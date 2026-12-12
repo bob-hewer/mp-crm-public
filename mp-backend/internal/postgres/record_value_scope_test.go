@@ -14,7 +14,7 @@ import (
 
 func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 	ctx := t.Context()
-	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"secret","dedup":true},{"field":"name","dedup":true},{"field":"serial","unique":true,"dedup":true},{"field":"quote","unique":true}],"groups":[{"id":"private-group","fields":["secret","extra"],"unique":true},{"id":"name-extra","fields":["name","extra"],"unique":true}]}},"fields":{"extra":{"type":"integer"},"serial":{"type":"short_text","settings":{"query":{"filter":false}}},"quote":{"type":"currency"},"owner":{"type":"relation"},"team":{"type":"relation_many"},"peers":{"type":"relation_many"},"amount":{"type":"currency"},"secret":{"type":"short_text"},"copyTitle":{"type":"expression","settings":{"expressionTemplate":{"source":"{name}"}}},"copySecret":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{secret}"}}},"viaCopy":{"type":"expression","settings":{"expressionTemplate":{"source":"{copySecret}"}}}},"relations":{"owner":{"targets":["User"]},"team":{"targets":["Group"]},"peers":{"targets":["Deal"]}}}`)}})
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"secret","dedup":true},{"field":"name","dedup":true},{"field":"serial","unique":true,"dedup":true},{"field":"quote","unique":true}],"groups":[{"id":35,"fields":["secret","extra"],"unique":true},{"id":37,"fields":["name","extra"],"unique":true}]}},"fields":{"extra":{"type":"integer"},"serial":{"type":"short_text","settings":{"query":{"filter":false}}},"quote":{"type":"currency"},"owner":{"type":"relation"},"team":{"type":"relation_many"},"peers":{"type":"relation_many"},"amount":{"type":"currency"},"secret":{"type":"short_text"},"copyTitle":{"type":"expression","settings":{"expressionTemplate":{"source":"{name}"}}},"copySecret":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{secret}"}}},"viaCopy":{"type":"expression","settings":{"expressionTemplate":{"source":"{copySecret}"}}}},"relations":{"owner":{"targets":["User"]},"team":{"targets":["Group"]},"peers":{"targets":["Deal"]}}}`)}})
 	accounts := (&Service{sessionPool: pool}).Accounts()
 	key, err := accounts.IssueRecordKey(ctx, admin, "Client", []string{iam.RecordReadScope, iam.RecordWriteScope})
 	if err != nil {
@@ -67,7 +67,7 @@ func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 	}
 	wantIndexes := &metadata.ObjectIndexes{
 		Fields: []metadata.FieldIndex{{Field: "name", Dedup: true}, {Field: "serial", Unique: true}},
-		Groups: []metadata.IndexGroup{{ID: "name-extra", Fields: []string{"name", "extra"}, Unique: true}},
+		Groups: []metadata.IndexGroup{{ID: 37, Fields: []string{"name", "extra"}, Unique: true}},
 	}
 	if !reflect.DeepEqual(schema.Indexes, wantIndexes) {
 		t.Fatalf("restricted indexes %v", schema.Indexes)
@@ -77,7 +77,7 @@ func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 	}
 	full, err := repo.RecordSchema(ctx, admin, "Deal")
 	if err != nil || full.Indexes == nil || len(full.Indexes.Fields) != 4 || len(full.Indexes.Groups) != 2 ||
-		full.Indexes.Fields[0].Field != "secret" || full.Indexes.Fields[3].Field != "quote" || full.Indexes.Groups[0].ID != "private-group" {
+		full.Indexes.Fields[0].Field != "secret" || full.Indexes.Fields[3].Field != "quote" || full.Indexes.Groups[0].ID != 35 {
 		t.Fatal(full.Indexes, err)
 	}
 	for _, key := range []string{"secret", "copySecret", "viaCopy"} {
@@ -105,7 +105,7 @@ func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 		vals := map[string]any{"name": sample.owner, "secret": sample.owner, "ownerId": sample.owner, "extra": 42}
 		sampleRow := makeRow("Deal", vals)
 		hits, err := repo.Duplicates(ctx, actor, "Deal", map[string]any{"name": sample.owner, "secret": sample.owner, "extra": 42}, "")
-		if err != nil || len(hits) != sample.want || len(hits) > 0 && (hits[0].GroupID != "name-extra" || hits[1].GroupID != "" ||
+		if err != nil || len(hits) != sample.want || len(hits) > 0 && (hits[0].GroupID != 37 || hits[1].GroupID != 0 ||
 			!slices.Equal(hits[0].Fields, []string{"name", "extra"}) || !slices.Equal(hits[1].Fields, []string{"name"})) {
 			t.Fatal(hits, err)
 		}

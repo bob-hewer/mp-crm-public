@@ -13,6 +13,8 @@ import (
 // SettingShape describes configuration JSON. It never evaluates a record
 // predicate, computes a default value or checks a user's authority.
 type SettingShape struct {
+	Minimum      *int64                  `json:"minimum,omitempty"`
+	Maximum      *int64                  `json:"maximum,omitempty"`
 	Const        *bool                   `json:"const,omitempty"`
 	Kind         string                  `json:"kind"`
 	Properties   map[string]SettingShape `json:"properties,omitempty"`
@@ -34,6 +36,14 @@ type SettingDescription struct {
 }
 
 func (s SettingShape) clone() SettingShape {
+	if s.Minimum != nil {
+		v := *s.Minimum
+		s.Minimum = &v
+	}
+	if s.Maximum != nil {
+		v := *s.Maximum
+		s.Maximum = &v
+	}
 	if s.Const != nil {
 		v := *s.Const
 		s.Const = &v
@@ -184,7 +194,17 @@ func (s SettingShape) validate(v any) error {
 		}
 	case "integer":
 		if n, ok := v.(json.Number); ok {
-			if _, err := n.Int64(); err == nil {
+			if value, err := n.Int64(); err == nil {
+				if s.Minimum != nil && value < *s.Minimum || s.Maximum != nil && value > *s.Maximum {
+					params := map[string]any{}
+					if s.Minimum != nil {
+						params["min"] = *s.Minimum
+					}
+					if s.Maximum != nil {
+						params["max"] = *s.Maximum
+					}
+					return InvalidSetting("value_out_of_range", params, fmt.Errorf("%w: integer out of bounds", ambiguousSource))
+				}
 				return nil
 			}
 		}

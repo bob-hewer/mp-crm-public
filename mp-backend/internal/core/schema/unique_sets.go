@@ -6,7 +6,8 @@ import "mpcrm/internal/core/metadata"
 // order so diagnostics can point to the exact definition after a failed DDL.
 type CompositeKey struct {
 	Fields, Attributes, Columns []string
-	GroupID, Constraint         string
+	GroupID                     int64
+	Constraint                  string
 }
 
 func CompositeKeys(c *metadata.Catalog, object string) []CompositeKey {

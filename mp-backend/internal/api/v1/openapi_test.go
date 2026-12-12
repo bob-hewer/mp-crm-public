@@ -213,8 +213,9 @@ func TestOpenAPIRecordIndexes(t *testing.T) {
 	}
 	const groupID = "#/components/schemas/IndexGroupId"
 	match := objectAt(t, schemas, "DuplicateMatch")
+	id := objectAt(t, schemas, "IndexGroupId")
 	if objectAt(t, group, "properties", "id")["$ref"] != groupID || objectAt(t, match, "properties", "groupId")["$ref"] != groupID ||
-		objectAt(t, schemas, "IndexGroupId")["pattern"] != "^[A-Za-z0-9_-]{1,64}$" {
+		id["type"] != "integer" || id["format"] != "int64" || id["minimum"] != float64(1) || id["maximum"] != float64(9007199254740991) {
 		t.Fatal("index and duplicate match group IDs must agree")
 	}
 	if objectAt(t, match, "if", "properties", "fields")["minItems"] != float64(2) ||

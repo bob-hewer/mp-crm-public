@@ -10,7 +10,7 @@ import (
 )
 
 func TestEmptyObjectDiscoversTypedSettingsWithProtectedFieldChoices(t *testing.T) {
-	source := sourceFiles(map[string]string{"definition/objects/Empty.json": "{}", "definition/objects/Contact.json": `{"fields":{"caption":{"type":"long_text"},"address":{"type":"email"},"hiddenKey":{"type":"short_text"},"somethingElse":{"type":"currency"}},"settings":{"titleField":"hiddenKey","indexes":{"fields":[{"field":"address","dedup":true},{"field":"hiddenKey","dedup":true}],"groups":[{"id":"hidden","fields":["hiddenKey","caption"],"unique":true}]}}}`})
+	source := sourceFiles(map[string]string{"definition/objects/Empty.json": "{}", "definition/objects/Contact.json": `{"fields":{"caption":{"type":"long_text"},"address":{"type":"email"},"hiddenKey":{"type":"short_text"},"somethingElse":{"type":"currency"}},"settings":{"titleField":"hiddenKey","indexes":{"fields":[{"field":"address","dedup":true},{"field":"hiddenKey","dedup":true}],"groups":[{"fields":["hiddenKey","caption"],"unique":true}]}}}`})
 	c, err := Load(resources.Factory(), source)
 	if err != nil {
 		t.Fatal(err)
@@ -52,6 +52,11 @@ func TestEmptyObjectDiscoversTypedSettingsWithProtectedFieldChoices(t *testing.T
 			}
 			variants := matches.Declaration.Shape.Properties
 			want := []string{"address", "caption", "name", "somethingElse"}
+			group := variants["groups"].Items
+			id := group.Properties["id"]
+			if id.Kind != "integer" || id.Minimum == nil || *id.Minimum != 1 || id.Maximum == nil || *id.Maximum != MaxIndexGroupID || slices.Contains(group.Required, "id") {
+				t.Fatalf("invalid automatic ID declaration: %+v", group)
+			}
 			fields := variants["groups"].Items.Properties["fields"]
 			if !slices.Equal(variants["fields"].Items.Properties["field"].Choices, want) || fields.MinItems != 2 || fields.MaxItems != 8 || !slices.Equal(fields.Items.Choices, want) || !*variants["groups"].Items.Properties["unique"].Const || *variants["groups"].Items.Properties["dedup"].Const {
 				t.Fatalf("wrong index choices: %+v", variants)

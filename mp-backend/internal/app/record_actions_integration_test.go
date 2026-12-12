@@ -11,7 +11,7 @@ import (
 	"mpcrm/internal/core/records"
 )
 
-func checkRecordActions(t *testing.T, client recordHTTPFixture) {
+func checkRecordActions(t *testing.T, client recordHTTPFixture, groupID int64) {
 	t.Helper()
 	type body = map[string]any
 	path := client.recordsPath("BatchItem")
@@ -40,7 +40,7 @@ func checkRecordActions(t *testing.T, client recordHTTPFixture) {
 		DuplicateFields []string
 	}
 	client.call("GET", path+"/schema", nil, 200, &schema)
-	if !reflect.DeepEqual(schema.Indexes, batchItemIndexes()) || schema.DuplicateFields != nil || schema.UniqueSets != nil || schema.Fields["phone"].Settings["unique"] != nil {
+	if !reflect.DeepEqual(schema.Indexes, batchItemIndexes(groupID, "position")) || schema.DuplicateFields != nil || schema.UniqueSets != nil || schema.Fields["phone"].Settings["unique"] != nil {
 		t.Fatal(schema)
 	}
 	var row records.Row

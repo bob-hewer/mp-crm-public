@@ -3338,9 +3338,11 @@
         ]
       },
       "IndexGroupId": {
-        "type": "string",
-        "pattern": "^[A-Za-z0-9_-]{1,64}$",
-        "description": "Index group identifier within the object. Returned as groupId for a matching composite key."
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1,
+        "maximum": 9007199254740991,
+        "description": "Server-assigned index group identifier within the object. Returned as groupId only for a matching composite key. Safe to use as a JavaScript integer."
       },
       "RecordFieldIndex": {
         "type": "object",

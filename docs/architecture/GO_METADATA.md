@@ -89,7 +89,7 @@ The object setting `settings.indexes` holds two ordered arrays. Each entry in `f
 | `{"field":"name","dedup":true}` | Yes | Offer a comparison when the name matches. |
 | `{"field":"code","unique":true}` | No | Identify one active record by its exact key and allow navigation on collision. |
 | `{"field":"name","unique":true,"dedup":true}` | Only distinct stored spellings | Enforce the key and also suggest names differing in case or outer spaces. |
-| `{"id":"invoiceLine","fields":["invoice","order","orderLine"],"unique":true}` | Only individual components may repeat in a complete tuple | Check the combination as one key. |
+| `{"fields":["invoice","order","orderLine"],"unique":true}` | Only individual components may repeat in a complete tuple | Check the combination as one key. |
 
 Optional flags default to false. Responses include both booleans. A field may have a single individual entry and also participate in multiple groups. Set both flags on that one entry if both behaviors are needed. Repeating a single-field entry or using an ineligible field returns `invalid_index_field`. The object accepts up to eight lookup-only entries and up to eight entries with `dedup` enabled, including those also marked unique. Individual unique keys have no separate count limit.
 
@@ -107,7 +107,7 @@ On an invoice line, declare the following key with three owning references.
     "indexes": {
       "fields": [{"field": "code", "dedup": true}],
       "groups": [
-        {"id": "invoiceLine", "fields": ["invoice", "order", "orderLine"], "unique": true}
+        {"fields": ["invoice", "order", "orderLine"], "unique": true}
       ]
     }
   }
@@ -116,7 +116,9 @@ On an invoice line, declare the following key with three owning references.
 
 Another invoice can cover the same line. Omitting `invoice` would prohibit this across all invoices. The key does not check whether the line belongs to the order. Use the relation filter for that business rule.
 
-Assign each group a stable, case-sensitive `id` when creating it. Use 1–64 ASCII letters, digits, underscores or hyphens. A UUID string works. Use the same ID when editing the members or reordering groups. Copying a group requires a fresh ID. The server checks uniqueness within the object and returns `duplicate_index_group_id` at the repeated ID. Invalid characters return `invalid_index_group_id`. An ID is independent of the SQL index name, which depends on the table and columns. Reordering groups alone therefore leaves the physical keys intact.
+Omit `id` when creating a group. The server assigns a positive integer unique within the object and persists it in the definition. After a successful manager save, refresh `GET /api/web/admin/metadata` and use the returned `id` for edits, including member changes and reordering. Preserve it as a JSON number from 1 through 9,007,199,254,740,991. Its value has no ordering or sequence semantics. A copy with different members gets a new ID by omitting the property.
+
+Initial assignment uses the object and sorted member keys with collision checks. Repeating an unchanged group without an ID recovers its current ID. A duplicated ID returns `duplicate_index_group_id` at the repeated member. An ID unknown to the active object or reassigned to another existing combination returns `invalid_index_group_id`. Strings, null, fractions, zero and out-of-range numbers are invalid. The SQL index name depends on the table and columns. Reordering groups alone therefore leaves the physical keys intact.
 
 A group requires `unique: true` and permits only false or omitted `dedup`. Configure an independent suggestion on a member with a separate `field` entry. Allow up to eight groups per object, each with two to eight distinct fields and at most sixteen physical columns. The limits bound write and preview costs when groups overlap. A repeated member returns `invalid_unique_member`. Repeating a set in another order returns `invalid_unique_set`.
 

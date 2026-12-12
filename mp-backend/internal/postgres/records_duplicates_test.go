@@ -7,14 +7,14 @@ import (
 )
 
 func TestDuplicateHintsAreSeparateFromUniqueKeys(t *testing.T) {
-	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Customer.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"email","dedup":true,"unique":true},{"field":"phone","dedup":true}],"groups":[{"id":"regionalName","fields":["name","region"],"unique":true}]}},"fields":{"region":{"type":"integer"},"phone":{"type":"phone"},"email":{"type":"email"}}}`)}})
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Customer.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"email","dedup":true,"unique":true},{"field":"phone","dedup":true}],"groups":[{"id":9007199254740991,"fields":["name","region"],"unique":true}]}},"fields":{"region":{"type":"integer"},"phone":{"type":"phone"},"email":{"type":"email"}}}`)}})
 	ctx := t.Context()
 	view, err := repo.RecordSchema(ctx, p, "Customer")
 	if err != nil || view.Indexes == nil || len(view.Indexes.Fields) != 2 || len(view.Indexes.Groups) != 1 {
 		t.Fatal(view, err)
 	}
 	group := view.Indexes.Groups[0]
-	if group.ID != "regionalName" || !group.Unique || !slices.Equal(group.Fields, []string{"name", "region"}) {
+	if group.ID != 9007199254740991 || !group.Unique || !slices.Equal(group.Fields, []string{"name", "region"}) {
 		t.Fatal(group)
 	}
 	a := fCreate(t, repo, p, "Customer", map[string]any{"phone": "+12345", "email": "a@example.test", "name": "One", "region": 1})
@@ -33,7 +33,7 @@ func TestDuplicateHintsAreSeparateFromUniqueKeys(t *testing.T) {
 			if h.GroupID != group.ID {
 				t.Fatal(h)
 			}
-		} else if h.GroupID != "" || len(h.Fields) != 1 {
+		} else if h.GroupID != 0 || len(h.Fields) != 1 {
 			t.Fatal(h)
 		}
 	}

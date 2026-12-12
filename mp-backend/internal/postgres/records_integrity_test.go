@@ -66,7 +66,7 @@ func TestOneToOneOwnerAndInverse(t *testing.T) {
 
 func TestCompositeUniqueGraphAndPreview(t *testing.T) {
 	repo, _, p := recordFixture(t, fstest.MapFS{
-		"definition/objects/Allocation.json": {Data: []byte(`{"settings":{"indexes":{"groups":[{"id":"paymentCode","fields":["payment","code"],"unique":true}]}},"fields":{"payment":{"type":"relation"},"code":{"type":"short_text"}},"relations":{"payment":{"targets":["Payment"]}}}`)},
+		"definition/objects/Allocation.json": {Data: []byte(`{"settings":{"indexes":{"groups":[{"id":21,"fields":["payment","code"],"unique":true}]}},"fields":{"payment":{"type":"relation"},"code":{"type":"short_text"}},"relations":{"payment":{"targets":["Payment"]}}}`)},
 		"definition/objects/Payment.json":    {Data: []byte(`{"fields":{"items":{"type":"relation_many"}},"relations":{"items":{"targets":["Allocation"],"inverseOf":"payment"}}}`)},
 	})
 	ctx := t.Context()
@@ -126,7 +126,7 @@ func TestCompositeUniqueGraphAndPreview(t *testing.T) {
 
 func TestCompositeUniqueConcurrentCreates(t *testing.T) {
 	repo, _, p := recordFixture(t, fstest.MapFS{
-		"definition/objects/Item.json": {Data: []byte(`{"settings":{"indexes":{"groups":[{"id":"codeName","fields":["code","name"],"unique":true}]}},"fields":{"code":{"type":"integer"}}}`)},
+		"definition/objects/Item.json": {Data: []byte(`{"settings":{"indexes":{"groups":[{"id":51,"fields":["code","name"],"unique":true}]}},"fields":{"code":{"type":"integer"}}}`)},
 	})
 	ctx := t.Context()
 	results := make(chan error, 2)
@@ -150,7 +150,7 @@ func TestCompositeUniqueConcurrentCreates(t *testing.T) {
 }
 
 func TestCompositeUniqueGraphSwaps(t *testing.T) {
-	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"settings":{"indexes":{"groups":[{"id":"codeName","fields":["code","name"],"unique":true}]}},"fields":{"code":{"type":"short_text"},"next":{"type":"relation"}},"relations":{"next":{"targets":["Batch"]}}}`)}})
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"settings":{"indexes":{"groups":[{"id":51,"fields":["code","name"],"unique":true}]}},"fields":{"code":{"type":"short_text"},"next":{"type":"relation"}},"relations":{"next":{"targets":["Batch"]}}}`)}})
 	ctx := t.Context()
 	child := records.NewID()
 	row, err := repo.Create(ctx, p, "Batch", records.Change{Values: map[string]any{"code": "A", "name": "same", "nextId": child}, Related: []records.Node{{Object: "Batch", ID: child, Values: map[string]any{"code": "B", "name": "same"}}}})
@@ -217,7 +217,7 @@ func TestCompositeUniquePublicationChecksTrash(t *testing.T) {
 		return c
 	}
 	checkConflict(`{"fields":[{"field":"code","unique":true}]}`, "/settings/indexes/fields/0")
-	c := checkConflict(`{"fields":[{"field":"code"}],"groups":[{"id":"nameCode","fields":["name","code"],"unique":true}]}`, "/settings/indexes/groups/0")
+	c := checkConflict(`{"fields":[{"field":"code"}],"groups":[{"id":71,"fields":["name","code"],"unique":true}]}`, "/settings/indexes/groups/0")
 	if err := repo.Delete(ctx, p, "Item", duplicate.ID, duplicate.Version); err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +254,7 @@ func TestInvoicePositionUniqueWithinInvoice(t *testing.T) {
 		"definition/objects/Invoice.json":     {Data: []byte(`{}`)},
 		"definition/objects/Order.json":       {Data: []byte(`{}`)},
 		"definition/objects/OrderLine.json":   {Data: []byte(`{}`)},
-		"definition/objects/InvoiceLine.json": {Data: []byte(`{"settings":{"indexes":{"groups":[{"id":"invoiceLine","fields":["invoice","order","orderLine"],"unique":true}]}},"fields":{"invoice":{"type":"relation"},"order":{"type":"relation"},"orderLine":{"type":"relation"}},"relations":{"invoice":{"targets":["Invoice"]},"order":{"targets":["Order"]},"orderLine":{"targets":["OrderLine"]}}}`)},
+		"definition/objects/InvoiceLine.json": {Data: []byte(`{"settings":{"indexes":{"groups":[{"id":81,"fields":["invoice","order","orderLine"],"unique":true}]}},"fields":{"invoice":{"type":"relation"},"order":{"type":"relation"},"orderLine":{"type":"relation"}},"relations":{"invoice":{"targets":["Invoice"]},"order":{"targets":["Order"]},"orderLine":{"targets":["OrderLine"]}}}`)},
 	})
 	makeID := func(object string) string { return fCreate(t, repo, p, object, map[string]any{"name": "test"}).ID }
 	first, second, order, line := makeID("Invoice"), makeID("Invoice"), makeID("Order"), makeID("OrderLine")

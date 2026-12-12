@@ -61,7 +61,7 @@ func Compile(input Definitions) (*Catalog, error) {
 		if err != nil {
 			return nil, AtObjectSource(name, err)
 		}
-		indexes[name], err = compileFieldIndexes(&object, defs.FieldTypes)
+		indexes[name], err = compileFieldIndexes(name, &object, defs.FieldTypes)
 		if err != nil {
 			return nil, AtObjectSource(name, err)
 		}

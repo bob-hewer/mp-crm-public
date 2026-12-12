@@ -13,15 +13,75 @@ import (
 func TestIndexGroupIdentity(t *testing.T) {
 	const file = "definition/objects/Entry.json"
 	for _, tc := range []struct{ groups, path, code string }{
-		{`[{"fields":["name","code"],"unique":true}]`, "0/id", "missing_member"},
-		{`[{"id":"bad id","fields":["name","code"],"unique":true}]`, "0/id", "invalid_index_group_id"},
-		{`[{"id":"pair","fields":["name","code"],"unique":true},{"id":"pair","fields":["name","region"],"unique":true}]`, "1/id", "duplicate_index_group_id"},
+
+		{`[{"id":0,"fields":["name","code"],"unique":true}]`, "0/id", "value_out_of_range"},
+		{`[{"id":-1,"fields":["name","code"],"unique":true}]`, "0/id", "value_out_of_range"},
+		{`[{"id":9007199254740992,"fields":["name","code"],"unique":true}]`, "0/id", "value_out_of_range"},
+		{`[{"id":1.5,"fields":["name","code"],"unique":true}]`, "0/id", "invalid_type"},
+		{`[{"id":null,"fields":["name","code"],"unique":true}]`, "0/id", "invalid_type"},
+		{`[{"id":"bad id","fields":["name","code"],"unique":true}]`, "0/id", "invalid_type"},
+		{`[{"id":51,"fields":["name","code"],"unique":true},{"id":51,"fields":["name","region"],"unique":true}]`, "1/id", "duplicate_index_group_id"},
 	} {
 		_, err := Load(resources.Factory(), sourceFiles(map[string]string{file: `{"settings":{"indexes":{"groups":` + tc.groups + `}},"fields":{"code":{"type":"integer"},"region":{"type":"integer"}}}`}))
 		issue, ok := ObjectChangeIssue(err)
 		if !ok || issue.Path != "/settings/indexes/groups/"+tc.path || issue.Code != tc.code {
 			t.Fatalf("%s: %+v %v", tc.groups, issue, err)
 		}
+	}
+}
+
+func TestIndexGroupAllocation(t *testing.T) {
+	load := func(groups string) *Catalog {
+		t.Helper()
+		catalog, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Entry.json": `{"fields":{"code":{"type":"integer"},"region":{"type":"short_text"}},"settings":{"indexes":{"groups":` + groups + `}}}`}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return catalog
+	}
+	first := load(`[{"fields":["code","region"],"unique":true},{"fields":["name","code"],"unique":true}]`).Indexes("Entry").Groups
+	reordered := load(`[{"fields":["name","code"],"unique":true},{"fields":["region","code"],"unique":true}]`).Indexes("Entry").Groups
+	if first[0].ID == first[1].ID || first[0].ID != reordered[1].ID || first[1].ID != reordered[0].ID {
+		t.Fatal(first, reordered)
+	}
+	for _, g := range first {
+		if g.ID < 1 || g.ID > MaxIndexGroupID {
+			t.Fatal(g.ID)
+		}
+	}
+	// A persisted group whose members were edited can now own the ID
+	// another new group would otherwise get.
+	collision := load(fmt.Sprintf(`[{"fields":["code","region"],"unique":true},{"id":%d,"fields":["name","code"],"unique":true}]`, first[0].ID))
+	groups := collision.Indexes("Entry").Groups
+	if groups[1].ID != first[0].ID || groups[0].ID == groups[1].ID {
+		t.Fatal(groups)
+	}
+	edited := ObjectIndexes{Fields: []FieldIndex{}, Groups: []IndexGroup{{Fields: []string{"code", "region"}, Unique: true}}}
+	propose := func() (*Catalog, error) {
+		raw, err := json.Marshal(map[string]any{"settings": map[string]any{"indexes": edited}, "fields": map[string]Field{"code": {Type: "integer"}, "region": {Type: "short_text"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := collision.ManagerOverrides(resources.Factory(), nil, map[string]json.RawMessage{"Entry": raw})
+		if err != nil {
+			return nil, err
+		}
+		return LoadObjects(resources.Factory(), nil, out)
+	}
+	repeated, err := propose()
+	if err != nil || repeated.Indexes("Entry").Groups[0].ID != groups[0].ID {
+		t.Fatal("reissued ID for existing membership", err)
+	}
+	edited.Groups[0].ID = groups[1].ID
+	if _, err := propose(); err == nil {
+		t.Fatal("swapped group identities")
+	}
+	edited.Groups[0].ID = 0
+	edited.Groups[0].Fields = []string{"name", "code"}
+	edited.Groups = append(edited.Groups, IndexGroup{Fields: []string{"code", "region"}, Unique: true})
+	repeated, err = propose()
+	if err != nil || repeated.Indexes("Entry").Groups[0].ID != groups[1].ID {
+		t.Fatal("repeat lost persisted ID", err)
 	}
 }
 
@@ -36,7 +96,7 @@ func TestEffectiveIndexes(t *testing.T) {
    "h":{"type":"phone"},"c":{"type":"email"},"g":{"type":"phone"},"b":{"type":"email"},"e":{"type":"phone"},"f":{"type":"email"},"d":{"type":"phone"},"a":{"type":"email"}
   }}`,
 		"definition/objects/Disabled.json": `{"fields":{"email":{"type":"email"}},"settings":{"indexes":{"fields":[]}}}`,
-		"definition/objects/Entry.json":    `{"fields":{"cost":{"type":"currency"},"mail":{"type":"email"},"buyer":{"type":"relation"},"parent":{"type":"parent"}},"relations":{"buyer":{"targets":["Contact"]},"parent":{"targets":["Entry","Contact"]}},"settings":{"indexes":{"fields":[{"field":"parent","dedup":true},{"field":"name","dedup":true,"unique":true},{"field":"cost"},{"field":"buyer","unique":true}],"groups":[{"id":"buyerCost","fields":["buyer","cost"],"unique":true}]}}}`,
+		"definition/objects/Entry.json":    `{"fields":{"cost":{"type":"currency"},"mail":{"type":"email"},"buyer":{"type":"relation"},"parent":{"type":"parent"}},"relations":{"buyer":{"targets":["Contact"]},"parent":{"targets":["Entry","Contact"]}},"settings":{"indexes":{"fields":[{"field":"parent","dedup":true},{"field":"name","dedup":true,"unique":true},{"field":"cost"},{"field":"buyer","unique":true}],"groups":[{"id":9007199254740991,"fields":["buyer","cost"],"unique":true}]}}}`,
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -53,14 +113,14 @@ func TestEffectiveIndexes(t *testing.T) {
 	if len(catalog.Indexes("Disabled").Fields) != 0 || len(catalog.Indexes("Missing").Fields) != 0 {
 		t.Fatal("unexpected indexes")
 	}
-	want := ObjectIndexes{Fields: []FieldIndex{{Field: "parent", Dedup: true}, {Field: "name", Unique: true, Dedup: true}, {Field: "cost"}, {Field: "buyer", Unique: true}}, Groups: []IndexGroup{{ID: "buyerCost", Fields: []string{"buyer", "cost"}, Unique: true}}}
+	want := ObjectIndexes{Fields: []FieldIndex{{Field: "parent", Dedup: true}, {Field: "name", Unique: true, Dedup: true}, {Field: "cost"}, {Field: "buyer", Unique: true}}, Groups: []IndexGroup{{ID: 9007199254740991, Fields: []string{"buyer", "cost"}, Unique: true}}}
 	got := catalog.Indexes("Entry")
 	if !reflect.DeepEqual(got, want) || !catalog.IsUnique("Entry", "name") || catalog.IsUnique("Entry", "cost") || catalog.IndexPath("Entry", []string{"buyer", "cost"}) != "/settings/indexes/groups/0" || catalog.IndexPath("Entry", []string{"buyer"}) != "/settings/indexes/fields/3" {
 		t.Fatal(got)
 	}
 	got.Fields[0].Field = "changed"
 	got.Groups[0].Fields[0] = "changed"
-	got.Groups[0].ID = "other"
+	got.Groups[0].ID = 2
 	if !reflect.DeepEqual(catalog.Indexes("Entry"), want) {
 		t.Fatal("shared backing array")
 	}
@@ -97,13 +157,13 @@ func TestIndexValidationPaths(t *testing.T) {
 		{`{"fields":[{"field":"description"}]}`, "/fields/0/field", "invalid_index_field"},
 		{`{"fields":[{"field":"retired"}]}`, "/fields/0/field", "invalid_index_field"},
 		{`{"fields":[{"field":"child"}]}`, "/fields/0/field", "invalid_index_field"},
-		{`{"groups":[{"fields":["name","parent"],"id":"g0"}]}`, "/groups/0/unique", "missing_member"},
-		{`{"groups":[{"fields":["name","parent"],"unique":false,"id":"g0"}]}`, "/groups/0/unique", "invalid_choice"},
-		{`{"groups":[{"fields":["name","parent"],"unique":true,"dedup":true,"id":"g0"}]}`, "/groups/0/dedup", "invalid_choice"},
-		{`{"groups":[{"fields":["name","parent"],"field":"name","unique":true,"id":"g0"}]}`, "/groups/0/field", "unknown_member"},
-		{`{"groups":[{"fields":["name"],"unique":true,"id":"g0"}]}`, "/groups/0/fields", "length_out_of_range"},
-		{`{"groups":[{"fields":["name","list"],"unique":true,"id":"g0"}]}`, "/groups/0/fields/1", "invalid_unique_member"},
-		{`{"groups":[{"fields":["name","parent"],"unique":true,"id":"g0"},{"fields":["parent","name"],"unique":true,"id":"g1"}]}`, "/groups/1/fields", "invalid_unique_set"},
+		{`{"groups":[{"fields":["name","parent"],"id":1}]}`, "/groups/0/unique", "missing_member"},
+		{`{"groups":[{"fields":["name","parent"],"unique":false,"id":1}]}`, "/groups/0/unique", "invalid_choice"},
+		{`{"groups":[{"fields":["name","parent"],"unique":true,"dedup":true,"id":1}]}`, "/groups/0/dedup", "invalid_choice"},
+		{`{"groups":[{"fields":["name","parent"],"field":"name","unique":true,"id":1}]}`, "/groups/0/field", "unknown_member"},
+		{`{"groups":[{"fields":["name"],"unique":true,"id":1}]}`, "/groups/0/fields", "length_out_of_range"},
+		{`{"groups":[{"fields":["name","list"],"unique":true,"id":1}]}`, "/groups/0/fields/1", "invalid_unique_member"},
+		{`{"groups":[{"fields":["name","parent"],"unique":true,"id":1},{"fields":["parent","name"],"unique":true,"id":2}]}`, "/groups/1/fields", "invalid_unique_set"},
 	} {
 		t.Run(tc.list, func(t *testing.T) {
 			_, err := Load(resources.Factory(), sourceFiles(map[string]string{
@@ -128,7 +188,7 @@ func TestIndexLimitsAreIndependent(t *testing.T) {
 		unique = append(unique, FieldIndex{Field: fmt.Sprint("u", i), Unique: true})
 		lookup = append(lookup, FieldIndex{Field: fmt.Sprint("l", i)})
 		hints = append(hints, FieldIndex{Field: fmt.Sprint("h", i), Unique: true, Dedup: true})
-		groups = append(groups, IndexGroup{ID: fmt.Sprint("g", i), Fields: []string{"name", fmt.Sprint("l", i)}, Unique: true})
+		groups = append(groups, IndexGroup{Fields: []string{"name", fmt.Sprint("l", i)}, Unique: true})
 	}
 	for code, list := range map[string]ObjectIndexes{
 		"":                        {Fields: slices.Concat(unique, lookup[:8], hints[:8]), Groups: groups[:8]},

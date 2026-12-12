@@ -10,7 +10,27 @@ import (
 	"mpcrm/internal/core/records"
 )
 
-func batchItemIndexes() map[string]any {
+func batchItemDefinition(t *testing.T, id int64, member string) json.RawMessage {
+	t.Helper()
+	type body = map[string]any
+	group := body{"fields": []string{"name", member}, "unique": true}
+	if id != 0 {
+		group["id"] = id
+	}
+	raw, err := json.Marshal(body{
+		"settings": body{"indexes": body{
+			"fields": []body{{"field": "name", "dedup": true}, {"field": "email", "dedup": true}, {"field": "phone", "unique": true}, {"field": "memo"}},
+			"groups": []body{group},
+		}},
+		"fields": body{"phone": body{"type": "phone"}, "position": body{"type": "integer"}, "email": body{"type": "email"}, "memo": body{"type": "short_text"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func batchItemIndexes(id int64, member string) map[string]any {
 	return map[string]any{
 		"fields": []any{
 			map[string]any{"field": "name", "unique": false, "dedup": true},
@@ -19,12 +39,12 @@ func batchItemIndexes() map[string]any {
 			map[string]any{"field": "memo", "unique": false, "dedup": false},
 		},
 		"groups": []any{
-			map[string]any{"id": "name-position_1", "fields": []any{"name", "position"}, "unique": true, "dedup": false},
+			map[string]any{"id": float64(id), "fields": []any{"name", member}, "unique": true, "dedup": false},
 		},
 	}
 }
 
-func checkIndexManager(t *testing.T, web recordHTTPFixture) {
+func checkIndexManager(t *testing.T, web recordHTTPFixture, member string) (int64, string) {
 	t.Helper()
 	var manager metadata.ManagerView
 	web.call("GET", "/api/web/admin/metadata", nil, 200, &manager)
@@ -37,7 +57,7 @@ func checkIndexManager(t *testing.T, web recordHTTPFixture) {
 				t.Fatal("legacy unique property on field", field.Key)
 			}
 		}
-		found := false
+		var groupID int64
 		for _, prop := range object.Properties {
 			if prop.Path == "/settings/uniqueSets" || prop.Path == "/settings/duplicateFields" {
 				t.Fatal(prop.Path)
@@ -49,11 +69,15 @@ func checkIndexManager(t *testing.T, web recordHTTPFixture) {
 				t.Fatal(prop)
 			}
 			lists := prop.Declaration.Shape.Properties
-			if lists["fields"].Items == nil || lists["groups"].Items == nil || lists["groups"].MaxItems != 8 || !slices.Contains(lists["groups"].Items.Required, "id") {
+			if lists["fields"].Items == nil || lists["groups"].Items == nil || lists["groups"].MaxItems != 8 || slices.Contains(lists["groups"].Items.Required, "id") {
 				t.Fatal(lists)
 			}
 			single := lists["fields"].Items.Properties
 			group := lists["groups"].Items.Properties
+			id := group["id"]
+			if id.Kind != "integer" || id.Minimum == nil || *id.Minimum != 1 || id.Maximum == nil || *id.Maximum != metadata.MaxIndexGroupID {
+				t.Fatal(id)
+			}
 			if !slices.Contains(single["field"].Choices, "memo") || single["dedup"].Kind != "boolean" || single["unique"].Kind != "boolean" {
 				t.Fatal(single)
 			}
@@ -64,20 +88,28 @@ func checkIndexManager(t *testing.T, web recordHTTPFixture) {
 			if unique == nil || !*unique || dedup == nil || *dedup {
 				t.Fatal(group)
 			}
-			var indexes map[string]any
-			if err := json.Unmarshal(prop.Value, &indexes); err != nil || !reflect.DeepEqual(indexes, batchItemIndexes()) {
+			var typed metadata.ObjectIndexes
+			if err := json.Unmarshal(prop.Value, &typed); err != nil || len(typed.Groups) != 1 {
 				t.Fatal(string(prop.Value), err)
 			}
-			found = true
+			groupID = typed.Groups[0].ID
+			if groupID < 1 || groupID > metadata.MaxIndexGroupID {
+				t.Fatal("invalid automatic index group ID", groupID)
+			}
+			var indexes map[string]any
+			if err := json.Unmarshal(prop.Value, &indexes); err != nil || !reflect.DeepEqual(indexes, batchItemIndexes(groupID, member)) {
+				t.Fatal(string(prop.Value), err)
+			}
 		}
-		if found {
-			return
+		if groupID != 0 {
+			return groupID, manager.Revision
 		}
 	}
 	t.Fatal("index settings missing from object manager")
+	return 0, ""
 }
 
-func checkMatchingCommands(t *testing.T, web, public recordHTTPFixture) {
+func checkMatchingCommands(t *testing.T, web, public recordHTTPFixture, groupID int64) {
 	t.Helper()
 	type body = map[string]any
 	const object = "BatchItem"
@@ -105,8 +137,12 @@ func checkMatchingCommands(t *testing.T, web, public recordHTTPFixture) {
 		}
 		var link records.RecordSchema
 		client.call("GET", client.recordsPath("BatchLink")+"/schema", nil, 200, &link)
-		if !reflect.DeepEqual(link.Indexes, &metadata.ObjectIndexes{Fields: []metadata.FieldIndex{}, Groups: []metadata.IndexGroup{{ID: "item-name", Fields: []string{"item", "name"}, Unique: true}}}) {
+		if link.Indexes == nil || link.Indexes.Fields == nil || len(link.Indexes.Fields) != 0 || len(link.Indexes.Groups) != 1 {
 			t.Fatal("expected a group and an empty fields array", link.Indexes)
+		}
+		group := link.Indexes.Groups[0]
+		if group.ID < 1 || group.ID > metadata.MaxIndexGroupID || !group.Unique || group.Dedup || !slices.Equal(group.Fields, []string{"item", "name"}) {
+			t.Fatal(group)
 		}
 		path := client.recordsPath(object) + "/duplicates"
 		var hits struct {
@@ -115,7 +151,7 @@ func checkMatchingCommands(t *testing.T, web, public recordHTTPFixture) {
 				Version int64
 				Fields  []string
 				Unique  bool
-				GroupID *string `json:"groupId"`
+				GroupID *int64 `json:"groupId"`
 			}
 		}
 		client.call("POST", path, body{"values": body{"memo": "Lookup only"}}, 200, &hits)
@@ -132,6 +168,7 @@ func checkMatchingCommands(t *testing.T, web, public recordHTTPFixture) {
 			t.Fatal(hits)
 		}
 		seen := map[string]bool{}
+		groupMatched := false
 		for _, hit := range hits.Items {
 			if hit.ID != created.ID || hit.Version != 1 || len(hit.Fields) == 0 {
 				t.Fatal(hit)
@@ -140,10 +177,10 @@ func checkMatchingCommands(t *testing.T, web, public recordHTTPFixture) {
 				t.Fatal(hit)
 			}
 			if len(hit.Fields) > 1 {
-				if hit.GroupID == nil || *hit.GroupID != "name-position_1" || !slices.Equal(hit.Fields, []string{"name", "position"}) {
+				if hit.GroupID == nil || *hit.GroupID != groupID || !slices.Equal(hit.Fields, []string{"name", "position"}) {
 					t.Fatal(hit)
 				}
-				seen[*hit.GroupID] = true
+				groupMatched = true
 				continue
 			}
 			if hit.GroupID != nil {
@@ -151,7 +188,7 @@ func checkMatchingCommands(t *testing.T, web, public recordHTTPFixture) {
 			}
 			seen[hit.Fields[0]] = true
 		}
-		if !seen["name"] || !seen["phone"] || !seen["email"] || !seen["name-position_1"] {
+		if !seen["name"] || !seen["phone"] || !seen["email"] || !groupMatched {
 			t.Fatal(hits)
 		}
 		query["excludeId"] = created.ID

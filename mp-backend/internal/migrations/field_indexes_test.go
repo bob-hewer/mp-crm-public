@@ -15,7 +15,7 @@ func TestPublishIndexesOnPopulatedObject(t *testing.T) {
 	publisher := Executor{Pool: pool}
 	const payment = `"fields":{"email":{"type":"email"},"code":{"type":"integer"}}`
 	before := upgradedCatalog(t, `{"settings":{"indexes":{"fields":[]}},`+payment+`}`)
-	next := upgradedCatalog(t, `{"settings":{"indexes":{"fields":[{"field":"name","dedup":true},{"field":"email","unique":true,"dedup":true}],"groups":[{"id":"nameCode","fields":["name","code"],"unique":true}]}},`+payment+`}`)
+	next := upgradedCatalog(t, `{"settings":{"indexes":{"fields":[{"field":"name","dedup":true},{"field":"email","unique":true,"dedup":true}],"groups":[{"id":63,"fields":["name","code"],"unique":true}]}},`+payment+`}`)
 	if err := schema.Publish(ctx, before, "", publisher.Apply); err != nil {
 		t.Fatal(err)
 	}

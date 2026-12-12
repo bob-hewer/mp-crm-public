@@ -98,13 +98,13 @@ Both record APIs return an optional top-level `indexes` object. When present it 
       {"field":"status","unique":false,"dedup":false}
     ],
     "groups": [
-      {"id":"invoiceLine","fields":["invoice","order","orderLine"],"unique":true,"dedup":false}
+      {"id":48231,"fields":["invoice","order","orderLine"],"unique":true,"dedup":false}
     ]
   }
 }
 ```
 
-* Use `indexes.groups[].id` to keep group identity across reordering and to resolve `groupId` from duplicate matches. A single field is identified by its own key.
+* Use the server-assigned numeric `indexes.groups[].id` to keep group identity across reordering and to resolve `groupId` from duplicate matches. A single field is identified by its own key.
 * Resolve `field` or each member of `fields` through the logical `fields` map. Send values using the ordinary write attributes, such as `invoiceId` for the invoice reference.
 * Offer the [comparison action](RECORDS.md#finding-duplicates) independently for every `dedup` entry, including a title or a read-only field. The server has applied contact defaults. Both flags false describe an ordinary lookup.
 * For `unique`, check the complete key when any member changes. A composite never implies individual uniqueness. Search for a collision only with readable, filterable inputs.

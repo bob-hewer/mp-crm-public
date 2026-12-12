@@ -4,9 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
-	"strings"
 )
 
 const (
@@ -31,13 +29,11 @@ type FieldIndex struct {
 }
 
 type IndexGroup struct {
-	ID     string   `json:"id"`
+	ID     int64    `json:"id,omitempty"`
 	Fields []string `json:"fields"`
 	Unique bool     `json:"unique"`
 	Dedup  bool     `json:"dedup"`
 }
-
-var indexGroupID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 func (c *Catalog) Indexes(object string) ObjectIndexes {
 	out := c.indexes[object]
@@ -87,7 +83,7 @@ func defaultIndexes(o Object, types map[string]FieldType) []FieldIndex {
 	return out
 }
 
-func compileFieldIndexes(o *Object, types map[string]FieldType) (ObjectIndexes, error) {
+func compileFieldIndexes(object string, o *Object, types map[string]FieldType) (ObjectIndexes, error) {
 	raw, explicit := o.Settings["indexes"]
 	indexes := ObjectIndexes{Fields: []FieldIndex{}, Groups: []IndexGroup{}}
 	if !explicit {
@@ -117,16 +113,12 @@ func compileFieldIndexes(o *Object, types map[string]FieldType) (ObjectIndexes, 
 			}
 		}
 	}
-	ids, groups := map[string]bool{}, map[string]bool{}
+	if err := assignIndexGroupIDs(object, indexes.Groups, nil); err != nil {
+		return ObjectIndexes{}, err
+	}
+	groups := map[string]bool{}
 	for i, group := range indexes.Groups {
 		path := fmt.Sprintf("/settings/indexes/groups/%d", i)
-		if !indexGroupID.MatchString(group.ID) {
-			return ObjectIndexes{}, AtSourcePath(path+"/id", InvalidSetting("invalid_index_group_id", nil, fmt.Errorf("%w: invalid index group ID", ambiguousSource)))
-		}
-		if ids[group.ID] {
-			return ObjectIndexes{}, AtSourcePath(path+"/id", InvalidSetting("duplicate_index_group_id", nil, fmt.Errorf("%w: repeated index group ID", ambiguousSource)))
-		}
-		ids[group.ID] = true
 		if err := validateIndexGroup(*o, types, group, path, groups); err != nil {
 			return ObjectIndexes{}, err
 		}
@@ -162,9 +154,7 @@ func validateIndexGroup(o Object, types map[string]FieldType, index IndexGroup, 
 		}
 		columns += n
 	}
-	keys := slices.Clone(index.Fields)
-	slices.Sort(keys)
-	identity := strings.Join(keys, ",")
+	identity := indexGroupKey(index.Fields)
 	if groups[identity] || columns > MaxUniqueColumns {
 		return AtSourcePath(path+"/fields", InvalidSetting("invalid_unique_set", nil, fmt.Errorf("%w: repeated or oversized unique set", ambiguousSource)))
 	}

@@ -14,7 +14,7 @@ import (
 func testGroups(sets [][]string) []metadata.IndexGroup {
 	groups := make([]metadata.IndexGroup, len(sets))
 	for i, fields := range sets {
-		groups[i] = metadata.IndexGroup{ID: fmt.Sprintf("g%d", i), Fields: fields, Unique: true}
+		groups[i] = metadata.IndexGroup{ID: int64(i + 1), Fields: fields, Unique: true}
 	}
 	return groups
 }
@@ -52,8 +52,8 @@ func TestCompositeConstraintsFromSettings(t *testing.T) {
 }
 
 func TestReorderingIndexGroupsLeavesSQLKeysIntact(t *testing.T) {
-	const a = `{"id":"nameRegion","fields":["name","region"],"unique":true}`
-	const b = `{"id":"regionCode","fields":["region","code"],"unique":true}`
+	const a = `{"id":21,"fields":["name","region"],"unique":true}`
+	const b = `{"id":52,"fields":["region","code"],"unique":true}`
 	projectGroups := func(first, second string) Model {
 		t.Helper()
 		spec := `{"settings":{"indexes":{"groups":[` + first + "," + second + `]}},"fields":{"region":{"type":"integer"},"code":{"type":"integer"}}}`

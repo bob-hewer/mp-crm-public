@@ -13,7 +13,7 @@ func TestBusinessIndexesReuseCompatibleKeys(t *testing.T) {
  {"field":"phone","dedup":true},
  {"field":"status"},
  {"field":"parent","dedup":true}],
- "groups":[{"id":"parentStatus","fields":["parent","status"],"unique":true}
+ "groups":[{"id":13,"fields":["parent","status"],"unique":true}
  ]}},
  "fields":{"email":{"type":"email"},"phone":{"type":"phone"},"status":{"type":"integer"},"parent":{"type":"relation"}},
  "relations":{"parent":{"targets":["Customer"]}}}`})

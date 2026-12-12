@@ -12,7 +12,7 @@ type DuplicateMatch struct {
 	Version int64    `json:"version"`
 	Fields  []string `json:"fields"`
 	Unique  bool     `json:"unique"`
-	GroupID string   `json:"groupId,omitempty"`
+	GroupID int64    `json:"groupId,omitempty"`
 }
 
 type DuplicateRepository interface {

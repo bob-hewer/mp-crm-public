@@ -89,7 +89,7 @@ func TestPreviewUniqueUsesFinalGraphAndDatabaseKeysWithoutWriting(t *testing.T) 
 }
 
 func TestDraftReportsOverlappingKeysWithoutRepeatingFields(t *testing.T) {
-	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Line.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"email","dedup":true,"unique":true}],"groups":[{"id":"ab","fields":["a","b"],"unique":true},{"id":"cd","fields":["c","d"],"unique":true},{"id":"ad","fields":["a","d"],"unique":true}]}},"fields":{"a":{"type":"integer"},"b":{"type":"integer"},"c":{"type":"integer"},"d":{"type":"integer"},"email":{"type":"email"}}}`)}})
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Line.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"email","dedup":true,"unique":true}],"groups":[{"id":1,"fields":["a","b"],"unique":true},{"id":2,"fields":["c","d"],"unique":true},{"id":3,"fields":["a","d"],"unique":true}]}},"fields":{"a":{"type":"integer"},"b":{"type":"integer"},"c":{"type":"integer"},"d":{"type":"integer"},"email":{"type":"email"}}}`)}})
 	vals := map[string]any{"name": "old", "a": 1, "b": 2, "c": 3, "d": 4, "email": "user@example.com"}
 	fCreate(t, repo, p, "Line", vals)
 	vals["email"] = "user@EXAMPLE.COM"

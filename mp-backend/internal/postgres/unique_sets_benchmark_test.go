@@ -47,7 +47,7 @@ func measureUniqueSets(t *testing.T, groups, width int) {
 	}
 	indexes := metadata.ObjectIndexes{Fields: []metadata.FieldIndex{}, Groups: make([]metadata.IndexGroup, len(sets))}
 	for i, set := range sets {
-		indexes.Groups[i] = metadata.IndexGroup{ID: fmt.Sprintf("line%d", i), Fields: set, Unique: true}
+		indexes.Groups[i] = metadata.IndexGroup{ID: int64(i + 1), Fields: set, Unique: true}
 	}
 	raw, err := json.Marshal(map[string]any{"settings": map[string]any{"indexes": indexes}, "fields": fields})
 	if err != nil {
