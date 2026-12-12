@@ -75,7 +75,9 @@ function style(
   return { size, weight, leading, tracking, words }
 }
 
-const regular = style('md', 300)
+const regular = style('md', 300, 1.25)
+const emphasis = style('md', 500, 1.25)
+
 export const textStyles = {
   h1: style('4xl', headingWeight, 1.2, -0.025),
   h2: style('3xl', headingWeight, 1.25, -0.025),
@@ -84,14 +86,14 @@ export const textStyles = {
   h5: style('lg', headingWeight, 1.375),
   h6: style('md', headingWeight),
   body: regular,
-  strong: style('md', 700),
+  strong: emphasis,
   em: regular,
-  code: style('md', 500),
-  link: style('md', 500),
+  code: emphasis,
+  link: emphasis,
   small: style('xs', 400),
-  numbers: style('md', 500),
+  numbers: regular,
   del: regular,
-  mark: regular,
+  mark: style('md', 400, 1.25),
 }
 export type TextRole = keyof typeof textStyles
 

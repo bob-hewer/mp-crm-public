@@ -1,14 +1,21 @@
 import { expect, it } from 'vitest'
 import { textClasses, textStyles } from './typography'
 
-it('uses a common medium size with distinct text weights', () => {
-  for (const role of ['body', 'em', 'del', 'mark'] as const) {
-    expect(textClasses(role).split(' ')).toEqual(expect.arrayContaining(['text-base', 'font-light']))
-  }
-  expect(textClasses('code').split(' ')).toEqual(expect.arrayContaining(['text-base', 'font-medium', 'font-mono']))
+it.each([
+  ['body', 'font-light'],
+  ['em', 'font-light'],
+  ['numbers', 'font-light'],
+  ['del', 'font-light'],
+  ['strong', 'font-medium'],
+  ['code', 'font-medium'],
+  ['link', 'font-medium'],
+  ['mark', 'font-normal'],
+] as const)('uses the compact medium scale for %s', (role, weight) => {
+  expect(textClasses(role).split(' ')).toEqual(expect.arrayContaining(['text-base', 'leading-tight', weight]))
 })
 
 it('preserves the role when changing size', () => {
+  expect(textClasses('code')).toContain('font-mono')
   expect(textClasses('code', 'sm')).toBe(textClasses('code').replace('text-base', 'text-sm'))
   expect(textClasses('em', 'lg')).toContain('italic')
 })
