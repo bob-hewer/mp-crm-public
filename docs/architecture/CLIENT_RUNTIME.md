@@ -24,6 +24,25 @@ The [appearance editor](../../mp-frontend/src/ui/OrderThemeEditor.tsx) uses neut
 
 The [button comparison](../../mp-frontend/src/ui/OrderButtons.tsx) displays Base UI buttons in rows by visual variant. Select a row name to edit its Tailwind color, radius and border width for the active theme. All sizes in that row share the same normal, hover and pressed colors and opacity for fill, border and text. Auto mode follows interaction. Select a state to inspect it across the grid. These are exploratory styles confined to the order story.
 
+**Theme documents.** The [browser client](../../mp-frontend/src/theme.ts) reads the shared and personal documents together. The [format adapter](../../mp-frontend/src/ui/theme-settings.ts) translates version 1 values to the settings used by the order preview. The standalone preview keeps its local state and makes no requests. The client does not yet load a theme on sign-in.
+
+Each key names one atomic value. A dot groups related names for readability. A color or paint is replaced as a unit. For example, a shared document can contain the following values.
+
+```json
+{
+  "mode": "system",
+  "typography.family": "Nunito Sans",
+  "typography.ytlc": 520,
+  "typography.body.weight": 400,
+  "light.colors.surface": { "palette": "slate", "shade": "white" },
+  "dark.buttons.solid.hover.fill": { "color": "current", "alpha": 90 }
+}
+```
+
+A personal document containing only `{"mode":"dark"}` inherits every other setting. For each recognized key the adapter takes the first valid value from personal settings, shared settings and built-in defaults, in that order. The adapters accept known tokens and bounded numbers. Arbitrary CSS and class strings cannot be supplied by a document. The server has no per-key policy.
+
+Use `editThemeValues` on the original layer to preserve unfamiliar keys when saving. Passing `undefined` removes a local key and restores inheritance. An empty document resets the layer. Use `themePreset` only for complete exports, since saving resolved values as personal preferences would mask future changes to shared defaults. Add compatible keys within the current format. An incompatible change requires a new format version and an explicit conversion. The client falls back to built-in settings and refuses writes for an unknown format. A revision conflict requires reloading the snapshot before reapplying edits.
+
 The shared Tailwind theme loads Nunito Sans with the variable lowercase height axis (`YTLC`) for upright and italic text. The order preview can adjust this axis from 440 to 540 independently of weight. Reset restores the theme value of 520 and the default text block gap of `gap-y-3`. Only Nunito Sans exports the axis value.
 
 ### Libraries available to features
