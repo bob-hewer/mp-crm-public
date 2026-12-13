@@ -30,41 +30,44 @@ export function RecordLine({ layout, title, reference, icon, branch, detail, sta
         onClick={onOpen}>{title}</Button>
     } />
   )
+  const checkbox = (
+    <div className="w-control-md shrink-0">
+      <CheckboxControl appearance={{ ...defaultAppearance, variant: 'none', dark: selection.dark }} label={selection.label}
+        checked={selection.checked} onCheckedChange={selection.onChange}>{false}</CheckboxControl>
+    </div>
+  )
+  if (layout === 'twoLines') return (
+    <div className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-1">
+      {checkbox}
+      <div className="flex items-center gap-2">
+        {icon && <span className="hidden shrink-0 text-muted sm:inline-flex">{icon}</span>}
+        {name}
+        <span className="max-w-1/4 shrink-0 sm:max-w-none">{status}</span>
+        <span className="ms-auto shrink-0 font-semibold tabular-nums">{amount}</span>
+      </div>
+      <div className={`flex min-w-0 items-center gap-2 text-muted ${textClasses('small')} ${branch ? 'col-span-2 ps-1.75' : 'col-start-2'}`}>
+        {branch}
+        <span className="hidden shrink-0 tabular-nums sm:inline">{reference}</span>
+        <span className="truncate">{detail}</span>
+        <span aria-hidden>·</span>
+        <span className="min-w-0 truncate">{person}</span>
+        <span className="ms-auto shrink-0 tabular-nums">{date}</span>
+      </div>
+    </div>
+  )
   return (
     <>
-      <div className="w-control-md shrink-0">
-        <CheckboxControl appearance={{ ...defaultAppearance, variant: 'none', dark: selection.dark }} label={selection.label}
-          checked={selection.checked} onCheckedChange={selection.onChange}>{false}</CheckboxControl>
+      {checkbox}
+      <div className="flex min-w-5xl flex-1 items-center gap-4">
+        {branch !== undefined && <span className="inline-flex min-w-14 shrink-0">{branch}</span>}
+        <span className="w-16 shrink-0 text-muted tabular-nums">{reference}</span>
+        <div className="flex min-w-0 flex-1">{name}</div>
+        <span className="w-44 truncate">{detail}</span>
+        <span className="w-36">{status}</span>
+        <span className="flex w-44">{person}</span>
+        <span className="w-20 tabular-nums">{date}</span>
+        <span className="w-24 text-end tabular-nums">{amount}</span>
       </div>
-      {layout === 'singleLine' ? (
-        <div className="flex min-w-5xl flex-1 items-center gap-4">
-          {branch !== undefined && <span className="inline-flex min-w-14 shrink-0">{branch}</span>}
-          <span className="w-16 shrink-0 text-muted tabular-nums">{reference}</span>
-          <div className="flex min-w-0 flex-1">{name}</div>
-          <span className="w-44 truncate">{detail}</span>
-          <span className="w-36">{status}</span>
-          <span className="flex w-44">{person}</span>
-          <span className="w-20 tabular-nums">{date}</span>
-          <span className="w-24 text-end tabular-nums">{amount}</span>
-        </div>
-      ) : (
-        <div className="flex w-0 min-w-0 flex-1 flex-col gap-1 py-1">
-          <div className="flex items-center gap-2">
-            {icon && <span className="hidden shrink-0 text-muted sm:inline-flex">{icon}</span>}
-            {name}
-            <span className="max-w-1/4 shrink-0 sm:max-w-none">{status}</span>
-            <span className="ms-auto shrink-0 font-semibold tabular-nums">{amount}</span>
-          </div>
-          <div className={`flex min-w-0 items-center gap-2 text-muted ${textClasses('small')}`}>
-            {branch}
-            <span className="hidden shrink-0 tabular-nums sm:inline">{reference}</span>
-            <span className="truncate">{detail}</span>
-            <span aria-hidden>·</span>
-            <span className="min-w-0 truncate">{person}</span>
-            <span className="ms-auto shrink-0 tabular-nums">{date}</span>
-          </div>
-        </div>
-      )}
     </>
   )
 }

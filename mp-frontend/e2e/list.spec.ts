@@ -23,6 +23,49 @@ const order = (view: Locator, ...ids: string[]) => expect.poll(() =>
   view.locator('li[data-record]').evaluateAll(elements => elements.map(item => item.dataset.record)),
 ).toEqual(ids)
 
+test('two-line rows align selection with the title and put the branch control below it', async ({ page }) => {
+  await select(page, 'Макет строки', 'Двухстрочный')
+  const hierarchy = page.getByRole('switch', { name: 'Иерархический список' })
+  for (const [grouping, nested] of [['Без группировки', false], ['Этап', false], ['Этап', true], ['Без группировки', true]] as const) {
+    await select(page, 'Группировка', grouping)
+    if (await hierarchy.isChecked() !== nested) await hierarchy.click()
+    const item = row(page, '2048')
+    const checkbox = await center(item.getByRole('checkbox').locator('span').first())
+    const title = await center(item.getByRole('button', { name: album, exact: true }))
+    const detail = await center(item.locator('time'))
+    expect(Math.abs(checkbox.y - title.y)).toBeLessThan(1)
+    expect(checkbox.y).toBeLessThan(detail.y)
+    if (nested) {
+      const toggle = item.locator('button[aria-expanded]')
+      const arrow = await center(toggle.locator('svg').first())
+      expect(Math.abs(arrow.x - checkbox.x)).toBeLessThan(1)
+      expect(Math.abs(arrow.y - detail.y)).toBeLessThan(1)
+      await expect(toggle).toHaveText(grouping === 'Этап' ? '0/1' : '1/2')
+    }
+  }
+})
+
+test('keyboard moves a root between groups at a specific position and retains selection and focus', async ({ page }) => {
+  await select(page, 'Группировка', 'Этап')
+  await page.getByRole('switch', { name: 'Иерархический список' }).click()
+  const item = row(page, '2040')
+  await item.getByRole('checkbox').click()
+  for (const key of ['Escape', 'Space']) {
+    await item.press('Space')
+    await page.keyboard.press('ArrowUp')
+    const destination = region(page, 'Заявка')
+    await order(destination, '2040', '2047', '2045', '2043')
+    await page.keyboard.press('Shift+ArrowDown')
+    await order(destination, '2047', '2040', '2045', '2043')
+    await page.keyboard.press(key)
+    await settled(item)
+    await expect(item).toBeFocused()
+    await expect(item.getByRole('checkbox')).toBeChecked()
+    if (key === 'Escape') await order(region(page, 'В работе'), '2048', '2044', '2040')
+    else await order(destination, '2047', '2040', '2045', '2043')
+  }
+})
+
 test('flat rows have their own corners, grouped rows share one frame and leave a gap between groups', async ({ page }) => {
   const item = row(page, '2048')
   await expect(item).toHaveCSS('border-radius', '8px')

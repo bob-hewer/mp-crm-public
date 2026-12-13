@@ -17,6 +17,7 @@ export type RecordHierarchy<T> = {
 export type Branch<T> = {
   id: string
   record: T
+  group?: string
   parent?: Branch<T>
   children: Branch<T>[]
   depth: number
@@ -24,17 +25,20 @@ export type Branch<T> = {
 }
 export type Direction = 'up' | 'down' | 'left' | 'right'
 export type Placement<T> = {
+  group?: string
   parent?: Branch<T>
   index: number
   inside?: boolean
 }
 
-export function recordOutline<T>(data: readonly T[], rowId: (record: T) => string, hierarchy: RecordHierarchy<T>) {
+export function recordOutline<T>(
+  data: readonly T[], rowId: (record: T) => string, hierarchy: RecordHierarchy<T>, groupBy?: (record: T) => string,
+) {
   const nodes = new Map<string, Branch<T>>()
   const roots: Branch<T>[] = []
   for (const record of hierarchy.allRecords ?? data) {
     const id = rowId(record)
-    nodes.set(id, { id, record, children: [], depth: 0, height: 0 })
+    nodes.set(id, { id, record, group: groupBy?.(record), children: [], depth: 0, height: 0 })
   }
   const peers = (parent?: Branch<T>) => parent?.children ?? roots
   function contains(branch: Branch<T>, target?: Branch<T>) {
@@ -48,20 +52,41 @@ export function recordOutline<T>(data: readonly T[], rowId: (record: T) => strin
     peers(node.parent).push(node)
   }
 
-  // Keep the path to each search result. Hidden descendants still contribute
-  // to the height used for drop validation, even in a collapsed branch.
+  // The actual parent chain and depth include other groups and hidden rows.
+  // Only the displayed edges stop at a group boundary. A cross-group child
+  // becomes a root in its own group, in the original record order.
+  const parentOf = (node: Branch<T>) => node.parent?.group === node.group ? node.parent : undefined
   const matches = new Set(data.map(rowId))
+  const visible = new Set<Branch<T>>()
   function visit(node: Branch<T>, depth: number): boolean {
     node.depth = depth
     node.children = node.children.filter(child => {
       const shown = visit(child, depth + 1)
       node.height = Math.max(node.height, child.height + 1)
-      return shown
+      return shown && child.group === node.group
     })
-    return matches.has(node.id) || node.children.length > 0
+    if (!matches.has(node.id) && !node.children.length) return false
+    visible.add(node)
+    return true
   }
-  const shown = roots.filter(root => visit(root, 0))
-  const siblings = (parent?: Branch<T>) => parent?.children ?? shown
+  for (const root of roots) visit(root, 0)
+  const groups = new Map<string | undefined, Branch<T>[]>()
+  for (const node of nodes.values()) {
+    if (!visible.has(node) || parentOf(node)) continue
+    const rows = groups.get(node.group)
+    if (rows) rows.push(node)
+    else groups.set(node.group, [node])
+  }
+  const siblings = (parent?: Branch<T>, group?: string) => parent?.children ?? groups.get(group) ?? []
+  // Promoted children keep their source order relative to the other roots.
+  function remainingRoots(source: Branch<T>) {
+    return [...nodes.values()].filter(node => node.group === source.group && node !== source &&
+      visible.has(node) && (!parentOf(node) || node.parent === source))
+  }
+  function inBranch(source: Branch<T>, target: Branch<T>) {
+    for (let node: Branch<T> | undefined = target; node; node = parentOf(node)) if (node === source) return true
+    return false
+  }
   const canMove = (node: Branch<T>) => hierarchy.canMove?.(node.record) ?? true
   function accepts(source: Branch<T>, parent?: Branch<T>) {
     if (!canMove(source) || contains(source, parent)) return false
@@ -71,24 +96,25 @@ export function recordOutline<T>(data: readonly T[], rowId: (record: T) => strin
   }
   function inside(source: Branch<T>, parent: Branch<T>): Placement<T> | undefined {
     if (!accepts(source, parent)) return
-    const index = source.parent === parent ? parent.children.indexOf(source) : parent.children.length
-    return { parent, index, inside: true }
+    const index = parentOf(source) === parent ? parent.children.indexOf(source) : parent.children.length
+    return { group: parent.group, parent, index, inside: true }
   }
   function beside(source: Branch<T>, anchor: Branch<T>, after: boolean): Placement<T> | undefined {
-    const { parent } = anchor
+    const parent = parentOf(anchor)
     if (anchor === source || !accepts(source, parent)) return
-    const index = siblings(parent).filter(row => row !== source).indexOf(anchor)
-    if (index >= 0) return { parent, index: index + Number(after) }
+    const index = siblings(parent, anchor.group).filter(row => row !== source).indexOf(anchor)
+    if (index >= 0) return { group: anchor.group, parent, index: index + Number(after) }
   }
   function step(source: Branch<T>, current: Placement<T> | undefined, direction: Direction): Placement<T> | undefined {
-    const parent = current ? current.parent : source.parent
-    const rows = siblings(parent)
+    const parent = current ? current.parent : parentOf(source)
+    const group = current ? current.group : source.group
+    const rows = siblings(parent, group)
     const index = current?.index ?? rows.indexOf(source)
     const rest = rows.filter(node => node !== source)
     if (direction === 'left') return parent && beside(source, parent, true)
     if (direction === 'right') return index > 0 ? inside(source, rest[index - 1]) : undefined
     const next = index + (direction === 'up' ? -1 : 1)
-    if (next >= 0 && next <= rest.length) return { parent, index: next }
+    if (next >= 0 && next <= rest.length) return { group, parent, index: next }
   }
-  return { nodes, siblings, canMove, accepts, inside, beside, step }
+  return { nodes, visible, parentOf, siblings, remainingRoots, canMove, inBranch, accepts, inside, beside, step }
 }

@@ -2,7 +2,7 @@ import { DragDropProvider, DragOverlay, type DragDropEventHandlers } from '@dnd-
 import { isSortable } from '@dnd-kit/react/sortable'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 
-type RecordColumn<T> = { id: string; records: readonly T[] }
+export type RecordColumn<T> = { id: string; records: readonly T[] }
 
 type SortableProps<T, Column extends RecordColumn<T>> = {
   label: string

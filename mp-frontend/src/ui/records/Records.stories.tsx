@@ -30,10 +30,10 @@ const stages = { received: 'blue', active: 'violet', review: 'amber', done: 'eme
 const owners = { ownerA: 'text-blue-500', ownerB: 'text-violet-500', ownerC: 'text-rose-500', ownerD: 'text-teal-500' }
 const views = { table: IconTable, list: IconList, kanban: IconLayoutKanban, gallery: IconLayoutGrid }
 type View = keyof typeof views
-const groupOptions = ['ungrouped', 'hierarchy', 'stage', 'client', 'owner'] as const
+const groupOptions = ['ungrouped', 'stage', 'client', 'owner'] as const
 const imageModes = ['cover', 'avatar'] as const
 type GroupOption = typeof groupOptions[number]
-type Props = { view?: View; grouping?: GroupOption; layout?: LineLayout }
+type Props = { view?: View }
 type Stage = keyof typeof stages
 type Message = keyof typeof en
 type Translate = (key: Message) => string
@@ -126,10 +126,10 @@ function OrderDialog({ order, t, dark, onClose, apply, amount, date }: {
   )
 }
 
-function Orders({ locale, dark, view, grouping, layout }: Props & { locale: keyof typeof messages; dark: boolean }) {
-  const [groupBy, group] = useState<GroupOption>(grouping ?? 'ungrouped')
-  const [customLayout, setLineLayout] = useState<LineLayout | undefined>(layout)
-  const lineLayout = customLayout ?? (groupBy === 'hierarchy' ? 'twoLines' : 'singleLine')
+function Orders({ locale, dark, view }: Props & { locale: keyof typeof messages; dark: boolean }) {
+  const [groupBy, group] = useState<GroupOption>('ungrouped')
+  const [hierarchical, setHierarchical] = useState(false)
+  const [lineLayout, setLineLayout] = useState<LineLayout>('singleLine')
   const [parents, setParents] = useState(orderParents)
   const [showDone, setShowDone] = useState(true)
   const [checked, setChecked] = useState<Set<string>>(new Set())
@@ -200,7 +200,7 @@ function Orders({ locale, dark, view, grouping, layout }: Props & { locale: keyo
   }
   function moveToGroup(row: Order, destination: Order) {
     if (groupBy === 'stage') return move(row, destination.stage)
-    if (groupBy === 'ungrouped' || groupBy === 'hierarchy') return
+    if (groupBy === 'ungrouped') return
     const key = groupBy === 'client' ? 'clientKey' : 'ownerKey'
     change(previous => ({ ...previous, [row.id]: { ...previous[row.id], [key]: destination[key] } }))
   }
@@ -214,7 +214,7 @@ function Orders({ locale, dark, view, grouping, layout }: Props & { locale: keyo
     if (mode === 'list') return (
       <RecordList<Order> label={t('list')} data={data} rowId={row => row.id} emptyLabel={t('empty')}
         moveLabel={row => t('move') + ' ' + row.title} onReorder={reorderVisible}
-        {...(groupBy === 'hierarchy' ? { hierarchy: {
+        hierarchy={hierarchical ? {
           parentId: row => parents[row.id], allRecords, maxDepth: 4,
           canAccept: row => row.stage !== 'done',
           completed: showDone ? row => row.stage === 'done' : undefined,
@@ -222,14 +222,15 @@ function Orders({ locale, dark, view, grouping, layout }: Props & { locale: keyo
           toggleLabel: (row, expanded) => t(expanded ? 'collapseBranch' : 'expandBranch') + ' ' + row.title,
           collapseAllLabel: t('collapseBranches'), expandAllLabel: t('expandBranches'), rootLabel: t('moveToRoot'),
           onParentChange: (row, parent) => setParents(previous => ({ ...previous, [row.id]: parent?.id })),
-        } } : groupBy === 'ungrouped' ? {} : { grouping: {
+        } : undefined}
+        grouping={groupBy === 'ungrouped' ? undefined : {
           key: row => groupBy + ':' + (groupBy === 'stage' ? row.stage : groupBy === 'client' ? row.clientKey : row.ownerKey),
           compare: (a, b) => groupBy === 'stage'
             ? stageKeys.indexOf(a.stage) - stageKeys.indexOf(b.stage)
             : a[groupBy].localeCompare(b[groupBy], locale),
           heading: row => groupBy === 'stage' ? badge(row.stage) : groupBy === 'owner' ? person(row) : row.client,
           summary: subtotal, onMove: moveToGroup, collapseAllLabel: t('collapseAll'), expandAllLabel: t('expandAll'),
-        } })}>
+        }}>
         {(row, branch) => (
           <RecordLine layout={lineLayout} branch={branch} title={row.title} reference={<>№ {row.id}</>} icon={<IconMusic aria-hidden className="size-icon-sm" />}
             detail={row.client} status={badge(row.stage)} person={lineLayout === 'singleLine' ? person(row) : row.owner}
@@ -296,7 +297,7 @@ function Orders({ locale, dark, view, grouping, layout }: Props & { locale: keyo
           </Tabs.List>
         )}
         {current === 'list' && (
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <SelectControl width="auto" label={t('layout')} items={lineLayouts} value={lineLayout}
               itemLabels={{ singleLine: t('singleLine'), twoLines: t('twoLines') }} emptyLabel={t('singleLine')}
               appearance={{ ...defaultAppearance, variant: 'subtle', size: 'sm', fontSize: 'sm', dark }}
@@ -305,7 +306,11 @@ function Orders({ locale, dark, view, grouping, layout }: Props & { locale: keyo
               itemLabels={Object.fromEntries(groupOptions.map(key => [key, t(key)]))} emptyLabel={t('ungrouped')}
               appearance={{ ...defaultAppearance, variant: 'subtle', size: 'sm', fontSize: 'sm', dark }}
               onValueChange={value => group(groupOptions.find(key => key === value) ?? 'ungrouped')} />
-            {groupBy === 'hierarchy' && (
+            <div>
+              <SwitchControl label={t('hierarchy')} checked={hierarchical} onCheckedChange={setHierarchical}
+                appearance={{ ...defaultAppearance, variant: 'none', size: 'sm', fontSize: 'sm', dark }} />
+            </div>
+            {hierarchical && (
               <div>
                 <SwitchControl label={t('showDone')} checked={showDone} onCheckedChange={setShowDone}
                   appearance={{ ...defaultAppearance, variant: 'none', size: 'sm', fontSize: 'sm', dark }} />
@@ -355,7 +360,5 @@ type Story = StoryObj<typeof meta>
 export const Default: Story = {}
 export const Table: Story = { args: { view: 'table' } }
 export const List: Story = { args: { view: 'list' } }
-export const GroupedList: Story = { args: { view: 'list', grouping: 'stage', layout: 'twoLines' } }
-export const HierarchicalList: Story = { args: { view: 'list', grouping: 'hierarchy' } }
 export const Kanban: Story = { args: { view: 'kanban' } }
 export const Gallery: Story = { args: { view: 'gallery' } }
