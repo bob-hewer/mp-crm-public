@@ -1,13 +1,23 @@
 # Record Cards
 
-The [record opening host](../../app/client/src/core/records/views/RecordOpeningHost.vue) combines opening context with the configured presentation. A record can open in a route, dialog or panel stack. The [card](../../app/client/src/core/records/views/RecordCard.vue) renders the applicable layout, data, sections and capabilities while the create surface owns unsaved record data.
+## Data for a card
 
-Draft preparation and inline editing track changes against the original record version. Field validators and server draft preview supply feedback. Saving uses the same authorized record commands as other surfaces. Departure handling protects unsaved changes at the hosting boundary.
+The browser API supports saved records, private creation forms and read-only related values. The [React application](CLIENT_RUNTIME.md) currently provides its entry flow. The presentation guidance below applies when integrating the card renderer.
 
-Clicking a read-only value leaves its inline editor inactive. Copy controls, links and viewers remain available where the field provides them.
+1. Request the [layout and authorized schema](LAYOUTS.md#loading-an-editor) for the active identity and object. If a form creates related nodes of another type, obtain that object's editor schema too. Values and field descriptions have separate lifetimes.
+2. For a saved card load `GET /api/web/records/{object}/{id}` and keep the returned `version`. Open a separate [private draft](RECORDS.md#editing-a-server-side-draft) for each creation form. Track its UUID and `revision` across reloads. A draft can contain new related nodes as well as references to saved records.
+3. Request [related display paths](QUERY_API_GO.md#related-display-fields) explicitly. Keep `relatedValues` out of writes. A missing value can reflect restricted access. Never turn it into an explicit clear. Apply [navigation hints](RECORDS.md#relation-labels-and-navigation) to each member separately, including mixed collections.
+4. Use field descriptions, row values, [rule states](FIELD_VALUES_GO.md#field-state-on-the-form) and available [row actions](QUERY_API_GO.md#object-catalog-and-row-actions) together. The global [hidden setting](GO_METADATA.md#hidden-record-fields) excludes a field from record responses. A control suppressed only by presentation can still supply an authorized rule input.
+5. Load the [attachment tree](GO_ATTACHMENTS.md#expand-the-attachment-tree), [discussion](GO_COLLABORATION.md), [history](GO_HISTORY.md) and [workflow actions](GO_WORKFLOWS.md#discover-and-invoke-actions) as needed. Expand a file branch in place, one page at a time. Never walk every related record when opening a card.
 
-Cards share relation, collaboration and action mechanisms with record workspaces. Reuse card projection and opening services when linking a record from another feature so lifecycle and nested navigation remain consistent.
+## Editing and leaving
 
-The layout editor previews swaps of fields, widgets, rows, sections and tabs through the [shared pointer adapter](UI_COMPONENTS.md#pointer-drag). To reverse a swap in the same gesture, the pointer must cross the displaced item’s current midpoint along the axis on which it moved. When the displaced item still covers the previous hit beyond this midpoint, the pointer must move toward the displaced item to reverse the swap. Hit testing uses the preview layout geometry independently of the swap animation.
+Keep local text separate from the last parsed value and the accepted server state. Check local constraints before submitting a change. An unfinished number is still an edit. A local validation failure should keep it available for correction. Use [validation without saving](FIELD_VALUES_GO.md#browser-editor) for checks requiring server state when leaving a field or attempting to save. A successful check cannot reserve a value or guarantee a later commit.
 
-Related-record fields use the same layout placements as the card's own fields and display read-only values. Their visibility rules use the related record. A legacy personal selection appears in the fixed group if the active layout variant has no placement for it. Layout authoring works with the published placements independently of personal selections.
+Submit changed fields with the version the user edited. Use [membership deltas](RECORDS.md#atomic-membership-edits) when the editor has a partial list. A saved card and a [draft graph](RECORDS.md#saving-a-draft-graph) have different write and retry rules. Bind errors to the submitted node, field and row at the time of submission. Discard feedback superseded by newer input. Preserve local edits across conflicts and [live updates](LIVE_UPDATES.md#editing-and-concurrent-saves). Confirm abandonment before deleting a draft.
+
+## Planned presentation
+
+A responsive card can appear in a route, dialog or panel stack. The host owns the return destination and protects unsaved work on departure. The same field and edit behavior should apply in every host. Clicking read-only content should retain copy, viewer and permitted link actions without entering edit mode. The renderer can position a related display value alongside local controls while keeping it read-only. Request its schema and data separately from the layout's local dependencies.
+
+Layout authoring can preview swaps of fields, widgets, rows, sections and tabs. Hit testing should follow preview geometry independently of animation. To reverse a swap in one gesture, cross the displaced item's current midpoint along its movement axis. If an overlap already puts the pointer past that midpoint, require movement back toward the displaced item. These interactions belong to the renderer. The server stores an [opaque layout document](GO_METADATA.md#editor-layouts).

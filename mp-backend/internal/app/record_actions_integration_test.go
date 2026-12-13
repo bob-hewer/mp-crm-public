@@ -73,7 +73,7 @@ func checkRecordActions(t *testing.T, client recordHTTPFixture, groupID int64) {
 		t.Fatal(schema)
 	}
 	var row records.Row
-	client.call("POST", path, body{"values": body{"name": "pass two", "phone": "+1234567", "position": 1}}, 201, &row)
+	client.call("POST", path, body{"values": body{"name": "pass two", "phone": "+79991234567", "position": 1}}, 201, &row)
 	var caps struct {
 		Items []struct {
 			ID      string
@@ -138,7 +138,7 @@ func checkRecordActions(t *testing.T, client recordHTTPFixture, groupID int64) {
 	}
 	if client.key == "" {
 		var taken records.Row
-		client.call("POST", path, body{"values": body{"name": "replacement", "phone": " +1234567 "}}, 201, &taken)
+		client.call("POST", path, body{"values": body{"name": "replacement", "phone": " +79991234567 "}}, 201, &taken)
 		var failure struct{ Error string }
 		client.call("POST", url+"/restore", body{"version": version}, 409, &failure)
 		if failure.Error != "record_restore_unique_conflict" {

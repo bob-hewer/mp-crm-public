@@ -88,6 +88,8 @@ A [pipeline](architecture/GO_PIPELINES.md) must enforce the same transitions, re
 
 ### Editing and selecting records in the Go backend
 
+The editor and Go must agree on [international phone numbers](architecture/FIELD_VALUES_GO.md#international-phone-numbers) for records, drafts and contacts, including lists. Reject unknown calling codes and impossible lengths. A warning about an unfamiliar number range must allow saving.
+
 A new record or related node must receive [configured defaults](architecture/FIELD_VALUES_GO.md#creation-defaults) for omitted inputs. Explicit clearing must preserve an empty value where allowed and report an error for a required field. A [draft](architecture/CALCULATIONS.md#private-draft-results) must expose authorized calculations for the proposed graph separately from user edits. Preview must leave persisted records untouched.
 
 Users with the corresponding permissions must be able to inspect the [trash](architecture/RECORDS.md#trash-and-restoration) and restore records. Permanent purge from the trash requires explicit administrator confirmation. A cascade is optional on each endpoint independently and off by default. A checked endpoint moves to the trash when deletion removes its last active peer in that relation. Ordinary unlinking does not trigger deletion. Restore the dependents of that removal together. An explicit edit to a single link supersedes a hidden reference. Replacing an active collection preserves its links to trashed members. The system must also [expire eligible trash](architecture/GO_JOBS.md#trash-retention) and preserve required references. A user must be able to change an explicit set of versioned records or [all matching records](architecture/RECORDS.md#selecting-and-changing-multiple-records) from a fixed selection. The user must know before submission whether a failure rolls back the entire command or can leave earlier pages committed.
@@ -102,7 +104,7 @@ Users with the corresponding permissions must be able to inspect the [trash](arc
 
 Administrators must be able to inspect queue groups, add capacity without routing individual jobs and configure immediate or scheduled release for a group. Recurring jobs must use their group's existing queues. Accepted work, its owner and progress must survive a daemon restart. Ordinary record reads and writes remain synchronous. Import, export and explicitly requested background changes must process bounded batches under the initiating user's current record permissions. See [Go background jobs](architecture/GO_JOBS.md).
 
-Redis is required at startup and for private drafts. Retrying a completed command must never repeat its effects. [Response cleanup](architecture/GO_JOBS.md#receipt-cleanup-and-cancellation) may clear permanently inaccessible copies after a permissions revision. Preserve command keys, fingerprints and record history. Users must be able to cancel supported jobs while retaining batches already committed.
+Redis is required for application service and private drafts. Retrying a completed command must never repeat its effects. [Response cleanup](architecture/GO_JOBS.md#receipt-cleanup-and-cancellation) may clear permanently inaccessible copies after a permissions revision. Preserve command keys, fingerprints and record history. Users must be able to cancel supported jobs while retaining batches already committed.
 
 The browser must support [CSV and XLSX exchange](architecture/GO_JOBS_API.md#csv-and-xlsx-exchange) with column mapping, preview, permission checks and explicit creation. A [legacy configuration import](architecture/GO_LEGACY_IMPORT.md) must preserve the identity and relationships of selected compatible business records. Unsupported sections require explicit selection of a compatible subset. No import may implicitly replace accounts, credentials or access policies.
 
@@ -147,6 +149,10 @@ The product must support deployment on the user's own infrastructure without man
 
 Users must retain control over their data and system configuration, including the ability to back up, restore, and migrate their installations.
 
+The Go operator must be able to pause all application traffic and background work, wait for the daemon to release its database and cache connections, inspect its state and resume service. The pause must survive a restart and take precedence over installation. Clearing this installation's disposable caches must preserve drafts and durable data.
+
+The installer must check whether a migration is needed and request it explicitly through the [operator interface](../mp-backend/README.md#migrations-and-maintenance). A failed migration must leave the application offline with a diagnostic and a way to retry manually.
+
 ### Security and Reliability
 
 Configuration flexibility must not compromise data integrity, access restrictions, or system reliability.
@@ -155,7 +161,7 @@ Configuration flexibility must not compromise data integrity, access restriction
 
 When a browser opens a CRM page, a valid session keeps the original address. When sign-in is required, successful sign-in returns the user to the intended page within this CRM. A fresh installation directs the visitor to first administrator registration. An identity service failure leaves the address unchanged and allows the user to retry. The server independently checks access to each protected resource.
 
-Password sign-in must limit consecutive failures per login and per client IP, including unknown logins. Operators can configure the thresholds and reset an IP. The [password sign-in policy](architecture/AUTHENTICATION.md#password-sign-in-limits-in-go) specifies the default thresholds, escalation and recovery.
+Password sign-in must limit consecutive failures per login and per client IP, including unknown logins. Operators can configure the thresholds and reset an IP. The browser must receive the remaining count for the last five attempts and the time left on a temporary restriction. Indefinite restrictions must indicate that manual intervention is required. The [password sign-in policy](architecture/AUTHENTICATION.md#password-sign-in-limits-in-go) specifies the default thresholds, escalation and recovery.
 
 Active browser sessions must survive daemon restarts and loss of cached state. Each login has its own persistent session linked to the account, so ending one session leaves the others usable. Operators can select expiry from the latest activity or a fixed lifetime from sign-in. A configurable idle threshold is reserved for a future PIN check. The [session storage contract](ARCHITECTURE.md#durable-browser-sessions) specifies renewal and recovery.
 

@@ -1,6 +1,7 @@
 package iam
 
 import (
+	"errors"
 	"net/netip"
 	"testing"
 	"time"
@@ -77,6 +78,42 @@ func TestLoginAddressCanonicalIP(t *testing.T) {
 		got, ok := LoginAddress(addr)
 		if ok != (tc.want != "") || ok && got.String() != tc.want {
 			t.Error(tc, got, ok)
+		}
+	}
+}
+
+func TestLoginFeedbackCombinesActiveLimits(t *testing.T) {
+	now := time.Unix(100, 0)
+	limits := DefaultLoginLimits()
+	for _, tc := range []struct {
+		ip   LoginIPState
+		name *LoginNameState
+		want LoginRejection
+	}{
+		{LoginIPState{Failures: 94}, &LoginNameState{Failures: 4}, LoginRejection{}},
+		{LoginIPState{Failures: 95}, nil, LoginRejection{RemainingAttempts: 5}},
+		{LoginIPState{Failures: 99}, &LoginNameState{Failures: 5}, LoginRejection{RemainingAttempts: 1}},
+		{LoginIPState{Failures: 1}, &LoginNameState{Failures: 5}, LoginRejection{RemainingAttempts: 5}},
+		{LoginIPState{Stage: 1, Failures: 1}, &LoginNameState{Failures: 7}, LoginRejection{RemainingAttempts: 3}},
+		{LoginIPState{Stage: 2, Failures: 1}, nil, LoginRejection{RemainingAttempts: 4}},
+		{LoginIPState{}, &LoginNameState{Until: now.Add(time.Nanosecond)}, LoginRejection{RetryAfterSeconds: 1}},
+		{LoginIPState{Stage: 1, Until: now.Add(time.Hour)}, &LoginNameState{Until: now.Add(time.Minute)}, LoginRejection{RetryAfterSeconds: 3600}},
+		{LoginIPState{Stage: 2, Until: now.Add(time.Second + time.Nanosecond)}, nil, LoginRejection{RetryAfterSeconds: 2}},
+		{LoginIPState{Stage: 3}, &LoginNameState{Until: now.Add(time.Minute)}, LoginRejection{RequiresManualReset: true}},
+	} {
+		err := limits.Rejection(now, tc.ip, tc.name)
+		var detail *LoginRejection
+		if tc.want == (LoginRejection{}) {
+			if err != ErrInvalidCredential {
+				t.Fatalf("unexpected details: %v", err)
+			}
+			continue
+		}
+		if !errors.As(err, &detail) || *detail != tc.want {
+			t.Fatalf("wanted %+v, got %+v", tc.want, detail)
+		}
+		if errors.Is(err, ErrInvalidCredential) != (tc.want.RemainingAttempts > 0) || errors.Is(err, ErrLoginThrottled) != (tc.want.RemainingAttempts == 0) {
+			t.Fatal(err)
 		}
 	}
 }

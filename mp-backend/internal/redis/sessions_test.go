@@ -16,7 +16,7 @@ import (
 
 func TestFreshSessionCacheStartsANewGeneration(t *testing.T) {
 	s := &Service{}
-	if s.NewSessionCache().prefix == s.NewSessionCache().prefix {
+	if s.NewSessionCache("installation").prefix == s.NewSessionCache("installation").prefix {
 		t.Fatal("two cache generations share a namespace")
 	}
 }
@@ -36,7 +36,7 @@ func TestSessionCacheRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer service.Close()
-	cache := service.NewSessionCache()
+	cache := service.NewSessionCache("installation")
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	record := iam.SessionRecord{Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(rand.Text()))), SubjectID: "session-user", CSRFToken: "csrf",
 		Lifetime: time.Hour + 123*time.Nanosecond, Sliding: true, CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Hour), IP: "127.0.0.1", UserAgent: "integration test"}
@@ -48,7 +48,7 @@ func TestSessionCacheRoundTrip(t *testing.T) {
 	if err != nil || got != record {
 		t.Fatalf("session round-trip failed: %v", err)
 	}
-	if _, err := service.NewSessionCache().Get(ctx, record.Digest); !errors.Is(err, iam.ErrInvalidCredential) {
+	if _, err := service.NewSessionCache("installation").Get(ctx, record.Digest); !errors.Is(err, iam.ErrInvalidCredential) {
 		t.Fatalf("old cache visible to new generation: %v", err)
 	}
 	record.LastSeenAt = now.Add(time.Minute)

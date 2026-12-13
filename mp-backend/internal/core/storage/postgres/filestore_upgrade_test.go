@@ -2,8 +2,12 @@ package storagepg_test
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 
+	storageadapter "mpcrm/internal/adapters/storage"
+	"mpcrm/internal/core/storage"
+	"mpcrm/internal/postgres"
 	testmetadata "mpcrm/internal/testutil/metadata"
 )
 
@@ -37,6 +41,12 @@ func TestUpgradeRegistersLegacyRepairSetAtomically(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The trigger rejects attempts to enqueue these repairs. A read-only
+	// startup must report the pending upgrade without running the transfer.
+	rules := storage.NewAdapters(&storageadapter.Local{})
+	if _, err := fixtureService(t, pool).LoadFileStore(ctx, key, rules); !errors.Is(err, postgres.ErrServiceMigrationRequired) {
+		t.Fatal("load must leave the legacy queue for migration", err)
+	}
 	if _, err := openTestStore(t, pool, key); err == nil {
 		t.Fatal("queue rejected new jobs but upgrade succeeded")
 	}

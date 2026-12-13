@@ -40,6 +40,94 @@ func (s *Service) activate(c *metadata.Catalog) {
 
 func (s *Service) Snapshot() *metadata.Catalog { return s.active.Load() }
 
+// ErrMigrationRequired distinguishes a missing installation step from a
+// database that cannot be inspected or an installation that needs recovery.
+var ErrMigrationRequired = errors.New("CRM metadata migration required")
+var errMissingInstallation = errors.New("installed CRM schema is missing; restore the database")
+
+// LoadAccepted activates only a previously committed catalog. Unlike Publish it
+// cannot finish journals, repair inputs, adopt new role grants or issue DDL.
+func (s *Service) LoadAccepted(ctx context.Context) error {
+	s.publishLock.Lock()
+	defer s.publishLock.Unlock()
+	if s.db.SourceFiles == nil || s.db.Current == nil || s.db.Verify == nil {
+		return errors.New("missing metadata verification adapter")
+	}
+	needsInstall, err := s.instance.NeedsInstall()
+	if err != nil {
+		return err
+	}
+	pending, err := s.instance.Pending()
+	if err != nil {
+		return err
+	}
+	if pending {
+		// Only a publication may resolve the journal against the SQL receipt.
+		accepted, err := s.db.Current(ctx)
+		if err != nil {
+			return err
+		}
+		if accepted == "" && !needsInstall {
+			return errMissingInstallation
+		}
+		return fmt.Errorf("%w: pending source journal", ErrMigrationRequired)
+	}
+	src, err := s.sources(ctx)
+	if err != nil {
+		return err
+	}
+	if src.accepted == "" {
+		// An existing but damaged namespace cannot bootstrap a new instance.
+		prior, err := s.db.Current(ctx)
+		if err != nil {
+			return err
+		}
+		if prior != "" {
+			return metadata.ErrRevisionConflict
+		}
+		if !needsInstall {
+			return errMissingInstallation
+		}
+	}
+	c, err := src.candidate(Changes{})
+	if err != nil {
+		return fmt.Errorf("load CRM definitions: %w", err)
+	}
+	if src.accepted == "" {
+		return fmt.Errorf("%w: first installation", ErrMigrationRequired)
+	}
+	c = c.WithSourceFiles(src.prior)
+	// Verify the exact candidate, including the semantic transition if a
+	// different definition has been prepared since the last publication.
+	if err = s.db.Verify(ctx, c); err != nil {
+		return err
+	}
+	if src.accepted != c.Digest() {
+		return metadata.ErrRevisionConflict
+	}
+	if needsInstall || src.prior == nil || !maps.EqualFunc(src.prior, src.observed, bytes.Equal) {
+		return fmt.Errorf("%w: metadata sources differ from the accepted snapshot", ErrMigrationRequired)
+	}
+	roles, err := s.pendingRoles(ctx)
+	if err != nil {
+		return err
+	}
+	// A changed factory recipe can require migration even if the effective
+	// grants and the SQL model still have the same digest.
+	changes := Changes{}
+	if _, _, err := src.roleDefinitions(&changes, roles, true); err != nil {
+		return err
+	}
+	if len(roles) != 0 || changes.count() != 0 {
+		return fmt.Errorf("%w: pending role changes", ErrMigrationRequired)
+	}
+	if err = src.verifyObserved(); err != nil {
+		return err
+	}
+	s.activate(c)
+	return nil
+}
+
 func (s *Service) Publish(ctx context.Context) error {
 	_, err := s.PublishCatalog(ctx)
 	return err
@@ -60,16 +148,19 @@ func (s *Service) PublishCatalog(ctx context.Context) (*metadata.Catalog, error)
 	if err != nil {
 		return nil, err
 	}
+	firstAllowed, err := s.instance.NeedsInstall()
+	if err != nil {
+		return nil, err
+	}
+	if !firstAllowed && s.db.SourceFiles != nil && src.accepted == "" {
+		return nil, errMissingInstallation
+	}
 	if err := src.repair(); err != nil {
 		return nil, fmt.Errorf("read metadata for publication: %w", err)
 	}
 	c, err := src.candidate(Changes{})
 	if err != nil {
 		return nil, fmt.Errorf("load CRM definitions: %w", err)
-	}
-	firstAllowed, err := s.instance.NeedsInstall()
-	if err != nil {
-		return nil, err
 	}
 	var expected string
 	if active := s.active.Load(); active != nil {

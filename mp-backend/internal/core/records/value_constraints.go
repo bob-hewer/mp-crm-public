@@ -5,7 +5,6 @@ import (
 	"math/big"
 	"net/mail"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -46,8 +45,6 @@ func EditorValidation() *ValidationProfile {
 	p.Limits.Collection.MaxItems = maxCollectionItems
 	return p
 }
-
-var phoneNumber = regexp.MustCompile(`^\+[1-9][0-9]{1,14}$`)
 
 func limitIssue(key, code, param string, value any) *FieldError {
 	e := issue(key, code)
@@ -267,7 +264,7 @@ func (c valueConstraints) check(key string, a metadata.AttributeTemplate, value 
 			s = s[:split+1] + strings.ToLower(s[split+1:])
 		case "phone", "multi_phone":
 			s = strings.TrimSpace(s)
-			if !phoneNumber.MatchString(s) {
+			if !possiblePhone(s) {
 				return nil, issue(key, "invalid_phone")
 			}
 		}

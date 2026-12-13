@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"testing"
+	"time"
+
 	"github.com/jackc/pgx/v5/pgconn"
+
 	storageadapter "mpcrm/internal/adapters/storage"
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/storage"
 	"mpcrm/internal/iam"
-	"testing"
-	"time"
+	testmetadata "mpcrm/internal/testutil/metadata"
 )
 
 func TestFileStoreAdminMutationRechecksAndLocksGrant(t *testing.T) {
@@ -86,5 +89,61 @@ func TestFileStoreAdminMutationRechecksAndLocksGrant(t *testing.T) {
 	}
 	if err = s.WithSettingsAccess(ctx, admin, "update", create); !errors.Is(err, access.ErrForbidden) || called {
 		t.Fatal("revoked grant reached mutation", err)
+	}
+}
+
+func TestLoadFileStoreRequiresExplicitServiceMigration(t *testing.T) {
+	ctx := t.Context()
+	pool := testmetadata.Database(t)
+	db := &Service{sessionPool: pool}
+	rules := storage.NewAdapters(&storageadapter.Local{})
+	key := bytes.Repeat([]byte{7}, 32)
+	requiresMigration := func() {
+		t.Helper()
+		if store, err := db.LoadFileStore(ctx, key, rules); store != nil || !errors.Is(err, ErrServiceMigrationRequired) {
+			t.Fatalf("want explicit migration, got %v", err)
+		}
+	}
+	requiresMigration()
+	var absent bool
+	if err := pool.QueryRow(ctx, `SELECT to_regnamespace('mpcrm_filestore') IS NULL`).Scan(&absent); err != nil || !absent {
+		t.Fatal("load installed the file schema", err)
+	}
+	if _, err := db.OpenFileStore(ctx, key, rules); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `DROP TABLE mpcrm_filestore.pending_uploads; ALTER TABLE mpcrm_filestore.files DROP COLUMN folder_id, DROP COLUMN blob_key`); err != nil {
+		t.Fatal(err)
+	}
+	requiresMigration()
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('mpcrm_filestore.pending_uploads') IS NULL AND NOT EXISTS (
+    SELECT FROM pg_attribute WHERE attrelid='mpcrm_filestore.files'::regclass AND attname IN ('folder_id','blob_key') AND NOT attisdropped)`).Scan(&absent); err != nil || !absent {
+		t.Fatal("load applied storage schema migrations", err)
+	}
+	if _, err := db.OpenFileStore(ctx, key, rules); err != nil {
+		t.Fatal(err)
+	}
+	ready, err := db.LoadFileStore(ctx, key, rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, err := ready.ListAssignments(ctx); err != nil || len(a) != 3 {
+		t.Fatal(a, err)
+	}
+	if _, err := db.LoadFileStore(ctx, make([]byte, 32), rules); err == nil || errors.Is(err, ErrServiceMigrationRequired) {
+		t.Fatal("wrong installation key treated as pending migration", err)
+	}
+	if _, err := pool.Exec(ctx, `ALTER TABLE mpcrm_filestore.repairs DROP COLUMN job_id`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.LoadFileStore(ctx, key, rules); err == nil || errors.Is(err, ErrServiceMigrationRequired) {
+		t.Fatal("lost repair job IDs treated as an older queue", err)
+	}
+	if _, err := pool.Exec(ctx, `ALTER TABLE mpcrm_filestore.repairs ADD COLUMN job_id uuid NOT NULL UNIQUE;
+ DELETE FROM mpcrm_filestore.assignments WHERE purpose='logs'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.LoadFileStore(ctx, key, rules); err == nil || errors.Is(err, ErrServiceMigrationRequired) {
+		t.Fatal("lost assignment treated as pending migration", err)
 	}
 }

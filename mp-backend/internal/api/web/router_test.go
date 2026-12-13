@@ -207,3 +207,24 @@ func TestRecordPreflightAllowsConditionalRead(t *testing.T) {
 		}
 	}
 }
+
+func TestLoginErrorFeedback(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+		after  string
+		body   string
+	}{
+		{iam.ErrInvalidCredential, 401, "", `{"error":"unauthorized"}`},
+		{&iam.LoginRejection{RemainingAttempts: 5}, 401, "", `{"error":"unauthorized","remainingAttempts":5}`},
+		{iam.ErrLoginThrottled, 429, "", `{"error":"too_many_login_attempts"}`},
+		{&iam.LoginRejection{RetryAfterSeconds: 17}, 429, "17", `{"error":"too_many_login_attempts","retryAfterSeconds":17}`},
+		{&iam.LoginRejection{RequiresManualReset: true}, 429, "", `{"error":"too_many_login_attempts","requiresManualReset":true}`},
+	} {
+		w := httptest.NewRecorder()
+		loginError(w, tc.err)
+		if w.Code != tc.status || w.Header().Get("Retry-After") != tc.after || strings.TrimSpace(w.Body.String()) != tc.body {
+			t.Fatalf("status %d, headers %v, body %s", w.Code, w.Header(), w.Body.String())
+		}
+	}
+}

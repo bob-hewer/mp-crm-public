@@ -1,14 +1,17 @@
 # Options
 
-An enum field has a local option list or a catalog reference by UUID. The [source resolver](../../app/server/src/mp_crm/options/sources.py) canonicalizes ordered items and computes a source digest. Stable option keys are stored in field values. Labels, colors, descriptions, icons and ordering describe their presentation. Catalogs may also carry ownership and active state.
+## Published choices
 
-[Availability](../../app/server/src/mp_crm/options/availability.py) evaluates option rules with field context. Pickers request contextual options, and the server validates selections on commands. Historical saved selections can remain displayable after new selection of an item is disabled.
+A single `enum` stores a key. A `multi_enum` stores ordered keys. Send the technical key even if a translated caption is displayed. The [field codec](FIELD_VALUES_GO.md#factory-types) defines normalization, duplicate handling, inactive keys and the grammar of custom input. Options on ordinary text fields are suggestions.
 
-[EnumSelection](../../app/client/src/core/fields/views/EnumSelection.vue) supplies the same contextual choices to the [single, row and tag controls](UI_COMPONENTS.md#arrays-and-options). It preserves unavailable selected keys and their labels. The custom-option command starts in the picker’s search and reports a rejected value alongside the field.
+* Author `settings.options` locally, or reference a shared UUID in `settings.optionSource`. The [catalog binder](../../mp-backend/internal/core/metadata/option_catalogs.go) resolves the UUID at publication. The same catalog can serve fields on several objects. See the [complete example and source constraints](FIELD_VALUES_GO.md#contacts-and-shared-choices).
+* A list accepts up to 1,000 entries. The [setting shape](../../mp-backend/internal/core/metadata/structured_settings.go) accepts a string or a descriptor with `key`, `label` and optional `id`, `order`, `color`, `active`, `icon` and `description`. Keep keys stable when changing labels, order or presentation.
+* Read the effective list from the authorized field schema. A picker has no reason to load the object that owns a shared catalog. A value accepted through `allowCustomOptions` belongs to that record. Adding a choice for everyone requires [publication](CONFIGURATION.md#publishing-metadata).
 
-For a creation form with a [generated reservation](RECORDS.md), the resolver
-uses the authenticated draft identity to add server-reserved values to the rule
-context. The create command validates the selection with the same reserved
-values. Pickers submit the draft identity and writable inputs.
+## Selecting a value
 
-Catalog changes go through [configuration publication](CONFIGURATION.md). Additions through the custom-option route and the use of pipeline stages as option sources are separate contracts covered by [option runtime](../../app/server/src/mp_crm/options/runtime.py) and [pipelines](PIPELINES.md).
+[Availability rules](FIELD_VALUES_GO.md#available-options) narrow the active list for a particular record. The field schema can expose safe `optionRules`. The current record or creation draft can supply `ruleStates[field].optionKeys`. An empty array forbids all listed choices. An omitted state carries no such decision. The write checks the resulting values independently.
+
+For a picker, retain saved values and their labels when a condition changes. Distinguish an unavailable selection from an empty field. A change to a controlling field need not clear the selection. Omit unchanged values from a partial update. Explicit assignment of an inactive key can fail even when the previous value is readable.
+
+A [pipeline](GO_PIPELINES.md) binds stages to active keys of a fixed enum. Discover allowed transitions through its record endpoint. An option shown in the schema alone cannot authorize a move.

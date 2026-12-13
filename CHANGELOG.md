@@ -1,76 +1,59 @@
 # Changelog
 
+Published sections describe their respective releases. For current installation and recovery procedures see [Operations](docs/OPERATIONS.md).
+
 ## Unreleased
 
 ### Added
 
+- The [Go runtime](docs/ARCHITECTURE.md#go-process-and-service-ownership) runs the HTTP API, background work and local operator interface in one daemon. [Browser sessions](docs/architecture/AUTHENTICATION.md), [integration credentials](docs/architecture/INTEGRATIONS.md) and [role grants](docs/architecture/ACL.md) protect separate entry points.
+- The browser API supports [comments, favorites and the inbox](docs/architecture/GO_COLLABORATION.md), [live updates](docs/architecture/LIVE_UPDATES.md), [Web Push](docs/architecture/GO_PUSH.md) and [preferences](docs/architecture/PREFERENCES.md).
+- A local [table benchmark](docs/TESTING.md#concurrent-browser-table-benchmark) measures throughput, response latency, CPU and memory across five load levels using a disposable installation. The [mixed workload](docs/TESTING.md#concurrent-users-on-different-tables) compares simultaneous requests across three objects and three permission profiles.
+- The [Go sign-in API](docs/architecture/AUTHENTICATION.md#password-sign-in-limits-in-go) reports the last five attempts before a block and the remaining wait or need for a manual reset.
+- The [Go CLI](mp-backend/README.md#migrations-and-maintenance) can pause and resume the application for backups, clear disposable caches and apply migrations on request. The development installer requests pending migrations through the CLI.
+- GitHub Actions builds a [Linux amd64 Go backend preview](docs/RELEASING.md#go-backend-preview) and checks a fresh installation and restart alongside [parallel backend tests](docs/TESTING.md#go-backend-checks).
 - Tables, cards and browser drafts can request [related values](docs/architecture/QUERY_API_GO.md#related-display-fields) through up to two singular links. The Go reader batches membership and label queries across fields.
 - [Hidden fields](docs/architecture/GO_METADATA.md#hidden-record-fields) are excluded from runtime record and editor responses, including attachment access through those fields.
 - Administrators can [protect individual fields](docs/architecture/ACL.md#protected-field-values) and grant access per object to browser and API users. Existing row and field permissions still apply.
 - The Go [record editor API](docs/architecture/FIELD_VALUES_GO.md#browser-editor) supports selected fields, shared layouts, draft and record validation without saving, and atomic changes to multi-relations.
 - The Go backend supports [tasks](docs/architecture/GO_TASKS.md) with private lists, dependencies, reminders and recurrence, task workflow triggers and [resource reservations](docs/architecture/GO_RESOURCES.md).
 - Browser users can [import and export CSV and XLSX](docs/architecture/GO_JOBS_API.md#csv-and-xlsx-exchange). Administrators can [import selected business definitions, records and links from legacy ZIP archives](docs/architecture/GO_LEGACY_IMPORT.md).
-
 - New Go record uploads use [named storage folders](docs/architecture/GO_STORAGE.md#record-file-layout) that follow record titles and use a short suffix only for name collisions. The browser API can [expand an attachment tree](docs/architecture/GO_ATTACHMENTS.md#expand-the-attachment-tree) through up to four levels of readable relations.
 - The Go browser API supports [kanban, calendars and analytics](docs/architecture/GO_PRESENTATION.md). Both APIs can preview and commit [pipeline transitions](docs/architecture/GO_PIPELINES.md) with capacity limits and stage history.
 - Administrators can publish [versioned processes](docs/architecture/GO_WORKFLOWS.md) in Go. Buttons, API calls, record changes, pipeline transitions and schedules can start work that continues across restarts, including forms and approvals.
 - Administrators can rotate integration credentials. API clients can invoke bound processes, receive [signed webhooks](docs/architecture/GO_WEBHOOKS.md) and discover [their permitted API](docs/architecture/GO_OPENAPI.md).
-
 - The Go [browser and integration APIs](docs/architecture/QUERY_API_GO.md) support selected record fields, typed and text filters, cursor pagination, sorting, optional totals, NDJSON pages and title search across accessible objects.
-
 - The Go [storage settings API](docs/architecture/GO_STORAGE.md#browse-and-create-cloud-folders) can browse and create folders on Google Drive and Yandex Disk before saving a connection.
-
 - The Go backend stores files, backups and logs on reusable connections with an optional parallel replica. A failed copy can be repaired in the background. See the [transfer API, administration and status command](docs/architecture/GO_STORAGE.md).
 - The Go daemon runs durable background jobs, configurable queues and scheduled exports. A user can submit a bulk import or export and find their own runs and results through the [jobs web API](docs/architecture/GO_JOBS_API.md).
-
 - File access and delegable administration settings now use published per-resource role grants. The General role can upload and download ordinary files after assignment. See [file and administration permissions](docs/architecture/ACL.md#file-and-administration-permissions).
-
 - Go password sign-in now limits consecutive failures per login and IP. Operators can override the four attempt thresholds and reset an IP through the web administration API or the local CLI. See [password sign-in limits](docs/architecture/AUTHENTICATION.md#password-sign-in-limits-in-go).
-
 - The Go backend provides record operations through its web and public APIs. Browser sessions and integration keys can save a draft graph in one transaction, read both ends of a relation and update a single link. New objects receive a configurable, required title field. See the [Go record API](docs/architecture/RECORDS.md#go-record-api).
-
-- Store verified forward and reverse migration packages in a persistent `./deploy` directory. Supported rollbacks apply reverse migrations to the current database, preserving data saved after the upgrade.
-- Show the latest relevant release and the number of published updates in the application version label.
-
-- The Go web and integration APIs can keep a private creation draft in Redis for 24 hours after access. Field edits validate on blur without saving CRM rows. Final save verifies the complete graph and supports retry after a lost response.
+- The Go web and integration APIs can keep a private creation draft in Redis for 24 hours after access. Draft edits validate on the server without saving CRM rows. Final save verifies the complete graph and supports retry after a lost response.
 - Go clients can address validation failures by field and draft UUID, edit several versioned records in a graph and see nonblocking required-field warnings when opening an incomplete record.
 
 ### Changed
 
+- [Phone and contact fields](docs/architecture/FIELD_VALUES_GO.md#international-phone-numbers) in Go now reject unknown international calling codes and impossible lengths on assignment, including draft edits. A number of possible length can still be saved when its range is unfamiliar. Existing values remain readable. Check configured phone defaults before publishing metadata.
 - Go record lists, search results and relation pickers include [avatars and optional covers](docs/architecture/GO_IMAGES.md#record-images-in-collections). A readable label can display a small avatar on a closed link. Before upgrading, check source label grants and keep at most one active `image` field per object. Record image uploads validate JPEG, PNG, GIF and WebP content before transfer.
-
 - Go record reads expose [navigation per linked record](docs/architecture/RECORDS.md#relation-labels-and-navigation). A readable relation name now shows the target title even without target read access. Review source name grants before upgrading. Clients must handle items with a name and `canOpen: false` but no ID. Regenerate pending record exports if their projection has changed.
-
 - General and newly created roles now have [materialized permissions](docs/architecture/ACL.md#role-templates-creation-and-migration). New objects receive explicit role entries. Template upgrades preserve permissions customized on existing objects.
-
 - Go metadata files carry [format and edit versions](docs/architecture/GO_METADATA.md#file-versions-and-manual-recovery). Object ACL saves reject stale edits. A definite rollback of a draft save allows further edits. The [browser API documentation generator](docs/ARCHITECTURE.md#browser-and-integration-api-contracts) produces an offline OpenAPI document.
-
 - In the Go record APIs, creators and assigned users both own a record. Group access includes owned records and any record sharing a group with the caller. A user without groups can create and read their own records with group-level grants.
-
 - Making a CRM field required no longer forces existing records to be backfilled. Saving another field remains possible. Go migrations index both directions of ordinary record relationships.
-
 - Go roles now require a unique key on creation. ACL files group permissions by this key. Fields and attributes can inherit their parent access or restrict it to owned records, group records or no records. Existing role assignments and ACL files remain usable.
-
 - Go installations publish record permissions from per-object metadata files. Saving a factory object or its ACL keeps only the local overrides. Existing PostgreSQL policies are imported during upgrade. Preserve the instance’s custom metadata directory with its database and installation state. See [authorization](docs/architecture/ACL.md#managing-a-policy).
-
-- **Breaking deployment change.** `0.1.0-alpha.3` starts a new compatibility chain. The legacy Compose files, `.env` settings and split-role database layout from `alpha.1` and `alpha.2` are incompatible with it. For an existing installation, use the [one-time conversion or a fresh installation with configuration import](docs/OPERATIONS.md#upgrading-from-alpha1-or-alpha2). `alpha.3` has no supported rollback target.
-- Use one database owner for the installer, application and worker. Fresh bundled PostgreSQL volumes create the configured owner and database. For external PostgreSQL, supply the existing database and owner.
-- Start the application after the one-shot installer succeeds. Register the first administrator in the browser on a fresh installation. Existing accounts remain available after supported transitions.
-- Configure the image repository and version tag separately. The grouped `.env` template includes the public URL, required database settings, and optional Redis and S3 settings.
-- Assign a persistent Redis namespace and clean up a replaced namespace after writers stop. Correct or revert a failed Redis configuration in `.env`, then rerun the installer. Credential or TLS changes on the same endpoint use the new connection.
-- Run development reloads and deployment updates with the current data. Use the separate `backup` command to create a snapshot.
-
-### Removed
-
-- Remove the separate publisher and restore services from the maintained Compose deployment. The application handles authorized configuration publication and restoration directly.
+- The [development installer](docs/ARCHITECTURE.md#installation-readiness-and-development-builds) coordinates startup with the daemon over its control socket. It checks the migration state, requests migration when required and verifies the API and data services before confirming installation. A maintenance pause survives restart.
+- [Detached startup](docs/architecture/GO_CLI.md#process-control) with `mpcrm start -d` reports the child process and its control state. Check `mpcrm status` for application readiness.
+- The [React development client](docs/architecture/CLIENT_RUNTIME.md) supports initial setup, invitation registration, sign-in and the authenticated home page.
 
 ### Fixed
 
+- A [clean development installation](mp-backend/README.md#clean-installation) now creates a private directory for the Go webhook key so the service account can complete its first startup. The installer reports the failing stage on timeout and checks the daemon’s data connections before recording success.
 - Go integration upserts now publish history, live changes and automation events once per committed change. Cancelling a draft save during history processing releases the draft for editing.
 - Go checks division in dependent virtual comparisons and templates before accepting a source change. Boards, calendars and analytics now include readable virtual dependencies in their live subscriptions.
 - A relation offered by the Go picker can be saved when only an intermediate display label is hidden.
 - File copy repair checks the current lifetime of a Go draft before skipping an upload whose initial deadline has passed.
-
 - The Go record graph now saves single membership edits made from the opposite side of a replaced relation. Contradictory full replacements still fail.
 - Role imports keep retrying permission publication after a temporary outage or worker restart without creating the roles again.
 - The Go metadata API identifies field type changes that require migration and points to invalid relation targets and inverse fields. Custom integer fields reject limits outside the supported integer range.

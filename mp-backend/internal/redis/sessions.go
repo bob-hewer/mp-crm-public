@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
@@ -17,13 +18,24 @@ type SessionCache struct {
 	prefix string
 }
 
-// NewSessionCache isolates startup recovery from keys left by an earlier daemon.
-// Those keys retain their original Redis expiry and need no scan or flush.
-func (s *Service) NewSessionCache() *SessionCache {
-	return &SessionCache{client: s.sessionClient, prefix: "mpcrm:web:sessions:" + rand.Text() + ":"}
+func sessionCachePrefix(namespace string) string {
+	return "mpcrm:web:sessions:v1:{" + url.QueryEscape(namespace) + "}:"
+}
+
+// NewSessionCache keeps startup recovery independent of earlier generations.
+// The installation prefix permits an explicit sweep across those generations.
+// Legacy keys without installation ownership keep their original expiry.
+func (s *Service) NewSessionCache(namespace string) *SessionCache {
+	if s == nil || namespace == "" {
+		return &SessionCache{}
+	}
+	return &SessionCache{client: s.sessionClient, prefix: sessionCachePrefix(namespace) + rand.Text() + ":"}
 }
 
 func (cache *SessionCache) Put(ctx context.Context, r iam.SessionRecord) error {
+	if cache == nil || cache.client == nil {
+		return ErrUnavailable
+	}
 	if r.Digest == "" || r.ExpiresAt.IsZero() {
 		return errors.New("session cache requires a digest and an expiration time")
 	}
@@ -36,6 +48,9 @@ func (cache *SessionCache) Put(ctx context.Context, r iam.SessionRecord) error {
 }
 
 func (cache *SessionCache) Get(ctx context.Context, digest string) (iam.SessionRecord, error) {
+	if cache == nil || cache.client == nil {
+		return iam.SessionRecord{}, ErrUnavailable
+	}
 	body, err := cache.client.Get(ctx, cache.prefix+digest).Bytes()
 	if errors.Is(err, goredis.Nil) {
 		return iam.SessionRecord{}, iam.ErrInvalidCredential
@@ -54,5 +69,8 @@ func (cache *SessionCache) Get(ctx context.Context, digest string) (iam.SessionR
 }
 
 func (cache *SessionCache) Delete(ctx context.Context, digest string) error {
+	if cache == nil || cache.client == nil {
+		return ErrUnavailable
+	}
 	return cache.client.Del(ctx, cache.prefix+digest).Err()
 }

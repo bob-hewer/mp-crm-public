@@ -19,6 +19,10 @@ import (
 const recordReplays = recordNamespace + ".command_replays"
 
 func reconcileRecordReplays(ctx context.Context, tx pgx.Tx) error {
+	return checkRecordReplays(ctx, tx, true)
+}
+
+func checkRecordReplays(ctx context.Context, tx pgx.Tx, migrate bool) error {
 	var installed bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_catalog.pg_attribute
  WHERE attrelid=$1::regclass AND attname='record_replay_store' AND NOT attisdropped)`, accountRegistration).Scan(&installed); err != nil {
@@ -51,6 +55,12 @@ func reconcileRecordReplays(ctx context.Context, tx pgx.Tx) error {
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_catalog.pg_constraint
  WHERE conrelid=$1::regclass AND conname='record_response_status')`, recordReplays).Scan(&upgraded); err != nil {
 		return err
+	}
+	if !migrate {
+		if !upgraded {
+			return migrationNeeded("record response status")
+		}
+		return nil
 	}
 	if !upgraded {
 		_, err := tx.Exec(ctx, `ALTER TABLE `+recordReplays+` DROP CONSTRAINT command_replays_status_check,

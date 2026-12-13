@@ -1,234 +1,45 @@
 # Developing MP CRM
 
-For development in `mp-backend`, start with the [Go development container guide](../mp-backend/README.md#development-container).
+For development in `mp-backend`, start with the [Go development container guide](../mp-backend/README.md#development-container). To reproduce a GitHub Actions job with disposable services, see [Go backend checks](TESTING.md#go-backend-checks).
 For the React client in `mp-frontend/`, see the [frontend development guide](../mp-frontend/README.md).
-The host setup, pnpm commands and Compose overlays below apply to the [earlier Python/Vue checkout](../README.md#quick-start).
 
 ## Development Environment
 
-Develop on Linux or WSL 2. On WSL, store the checkout in the Linux filesystem so
-file notifications and permissions work as expected. Native Windows is outside
-the supported environments. macOS compatibility is best effort.
+Use Linux or WSL with Bash, GNU core utilities, Docker Engine and Docker Compose v2.24.4 or newer for the full development stack. The first build needs access to the image registries, the Go module proxy and checksum service, and the npm registry. The images supply the application toolchains, PostgreSQL, Redis and Caddy.
 
-Install Git, Bash, GNU core utilities, `flock`, Docker Engine access, and Docker
-Compose v2.24.4 or newer. The Compose client must support `up --wait` and the
-`!reset` YAML tag. Docker Desktop with WSL integration provides the Engine for
-WSL users. `docker info` verifies access to the selected Engine and
-`docker compose version` verifies the Compose client. Runtime containers are
-built from the Linux checkout.
+For native Go builds and tests use the toolchain in [go.mod](../mp-backend/go.mod). Run module commands from `mp-backend/`. The [native build instructions](../mp-backend/README.md#build-and-try-it) explain how to start a separate daemon. For a test with disposable dependencies, use the [CI scripts](TESTING.md#go-backend-checks).
 
-The [development installer](../README.md#development-setup)
-prepares missing host tools with operator consent. It supports a new Git clone
-or an existing checkout without changing its branch or uncommitted source.
-It reads the required pnpm, Node.js, uv and Python versions from that checkout.
-To prepare a remote development branch with its matching installer, use the
-[documented `--branch` command](OPERATIONS.md#installing-from-a-branch).
-The branch must be pushed first; its name is shown by `git branch --show-current`
-in the local checkout or by GitHub's branch selector. An explicit branch skips
-the source and branch menus and pins a new checkout to the installer's commit.
+For frontend-only work use the Node.js and pnpm versions in the [React guide](../mp-frontend/README.md). From `mp-frontend/` run the following commands.
 
-The installer optionally creates the local instance configuration. It does
-not install project dependencies or start application services.
+```sh
+pnpm install --frozen-lockfile
+pnpm dev
+```
 
-Open a new terminal if tool installation changed your PATH. From the
-repository root, install the locked project dependencies:
-
-    pnpm setup:dev
-
-This installs both JavaScript dependency sets, provisions the pinned Node.js
-runtime, synchronizes the Python virtual environment, and prepares generated
-Nuxt UI resources. It does not update dependency versions.
-
-Run it again after changing branches or dependency manifests. Existing host
-tools and project-managed runtimes are reused where compatible.
-
-[TESTING.md](TESTING.md) owns test requirements and selection. Container builds
-use the same lockfiles and do not require a host dependency installation.
-
-The pinned Vue DOM runtime uses a pnpm patch for DOM event ordering. Its event
-listener and dispatch timestamps use the monotonic browser clock so a system
-clock adjustment cannot discard a user's click. Remove the patch when the Vue
-version selected for the client passes `vue-event-timing.test.ts` unpatched.
+Vite listens on port 3201. Standalone Vite has no Go IAM provider. Use the same-origin Compose URL for the application with real browser API access. Run `pnpm storybook` for isolated component development on port 6006.
 
 ## Local Environment
 
-After preparing the environment and configuring an instance, run
-`pnpm setup:dev`, followed by `pnpm dev`, from the checkout.
+From the repository root, copy [.env.example](../.env.example) to `.env` only if that file does not exist. Restrict its permissions with `chmod 600 .env`. Choose a unique `COMPOSE_PROJECT_NAME`, private nonempty `DB_PASSWORD` and `REDIS_PASSWORD` values and an available `HTTP_PORT`. Keep the service names and internal ports for the bundled databases. Use `POSTGRES_PORT=0` and `REDIS_PUBLISH_PORT=0` for Docker-assigned loopback ports.
 
-On the first launch, the one-shot installer initializes the database before
-the application starts. Once the stack is ready, open its browser URL and
-[register the first administrator](OPERATIONS.md#creating-the-first-administrator).
-
-Subsequent launches preserve the existing configuration and data.
-New installer-managed development projects use unique names so multiple
-prepared checkouts do not accidentally share Docker resources. A selected
-web port must still be free when the instance starts.
-
-Use `pnpm dev:down` to stop the stack. For manual setup without the
-interactive installer, follow the steps below.
-
-Create a private `.env` from `.env.example` in the Python/Vue checkout.
-
-```sh
-cp .env.example .env
-chmod 600 .env
+```bash
+bash scripts/dev/test-up.sh --build
+docker compose wait install
+docker compose ps -a
+docker compose exec -T server mpcrm status
 ```
 
-For bundled PostgreSQL, set the public URL and one database connection in
-`.env`. Replace the password placeholder with a random password, for example
-one generated by `openssl rand -hex 24`.
+The installer should exit with code 0 and the application should report `ready`. Open `http://localhost:3200` with the default settings or use your configured hostname and port. Keep the installation private until [first administrator registration](OPERATIONS.md#creating-the-first-administrator). See [operations](OPERATIONS.md) for startup diagnostics and persistent data.
 
-```dotenv
-MP_CRM_URL=http://localhost:3200
-
-DB_HOST=db
-DB_PORT=5432
-DB_NAME=mp_crm
-DB_USER=mp_crm
-DB_PASSWORD=<generated-password>
-```
-
-The development launcher builds and selects a project-specific image. By
-default Caddy listens on loopback port `3200`.
-
-```sh
-pnpm dev
-bash deploy/crm.sh --development status
-pnpm dev:down
-```
-
-Use `http://localhost:3200` or `http://127.0.0.1:3200` through Caddy.
-For a development HTTP origin configured with either hostname, the server
-accepts both hostnames on the configured port for API and WebSocket requests.
-The configured origin remains the base of invitation and password reset links.
-Browser sessions are scoped to each hostname. Caddy routes API requests to the
-internal backend and other requests
-to Vite, including its HMR WebSocket. Vite reads the mounted client source and
-resources. Backend Python, dependencies and factory metadata come from the
-built image. With HMR enabled, Vite handles source updates and reloads after
-its server restarts. Set `MP_CRM_VITE_HMR=0` to use the application's client
-revision prompt for source edits. For local API diagnostics, explicitly add
-`--override compose.local.yaml` on each launcher invocation to publish
-`API_PORT` on loopback.
-
-Outside Compose, `pnpm --dir app dev` starts Vite for frontend-only work.
-To connect Vite to a standalone backend, run these commands from the
-repository root in separate terminals. Start the backend on port 3201
-with `MP_CRM_AUTH_WEB_ORIGIN=http://localhost:3200`.
-
-```sh
-MP_CRM_VITE_HMR=1 pnpm --dir app dev --port 3211
-MP_CRM_WEB_MODE=development MP_CRM_WEB_VITE=127.0.0.1:3211 \
-  MP_CRM_WEB_API=127.0.0.1:3201 caddy run --config deploy/Caddyfile
-```
-
-Open `http://localhost:3200` for the same-origin application.
-`pnpm --dir app preview` uses Caddy to serve a locally built frontend with
-the same standalone API port. These commands require a local Caddy binary.
-The Compose workflow includes Caddy in the image.
-
-Rebuild the stack after changing any of those inputs, a lockfile, or Vite
-configuration.
-
-```sh
-pnpm dev:reload
-```
-
-Reload builds the new development image before stopping the application
-services. It runs the one-shot installer and starts the updated services
-using their existing PostgreSQL, configuration and attachment volumes.
-The command takes no backup. If the installer fails, inspect its logs.
-[OPERATIONS.md](OPERATIONS.md) explains backup and recovery and external
-services.
-
-For database inspection from Linux or WSL, add `--publish-postgres` to the
-launcher options. It publishes only to loopback. `POSTGRES_PORT=0` (the
-implicit default) asks Docker to choose an available port. Use the same
-options on subsequent launcher calls for that project. An explicit fixed port
-may be useful for local tools. Run the following to find the published port.
-
-```sh
-bash deploy/crm.sh --development --publish-postgres compose port db 5432
-```
-
-### PostgreSQL and Redis Only
-
-In the Python/Vue checkout, use `deploy/refactor.sh` to start PostgreSQL and Redis
-for local development. In a private `.env.data`, set the bundled PostgreSQL
-connection described above, including `MP_CRM_URL` for Compose configuration.
-Set a unique `COMPOSE_PROJECT_NAME` for the checkout, `POSTGRES_PORT=5432`, and
-optionally `REDIS_PUBLISH_PORT=6379` and `REDIS_PASSWORD`.
-
-```sh
-./deploy/refactor.sh up
-```
-
-Connect to `127.0.0.1:5432` and `127.0.0.1:6379` from local clients, including
-Windows clients when WSL localhost forwarding is available. If either host
-port is already in use, change `POSTGRES_PORT` or `REDIS_PUBLISH_PORT` in
-`.env.data`. This command leaves the CRM web port available for other checkouts.
-PostgreSQL creates the configured database and owner on first startup, and
-its project-specific volume retains the data between launches. Redis runs
-without persistence.
-
-To stop the two services and keep the PostgreSQL data:
-
-```sh
-./deploy/refactor.sh down
-```
+The React source, translations and public files are mounted from the checkout. Changes to Go code, container scripts or frontend dependencies require a rebuild. Rerun the start command with `--build` after those changes. Stop this project with `bash scripts/dev/test-down.sh`. Its data volumes and the files under `mpcrm-data/` survive the stop.
 
 ### Parallel Development
 
-Reuse an assigned Git worktree when it is idle and has no pending changes.
-Create new branches on the base specified by the [branching model](../CONTRIBUTING.md#branching-model).
-
-Use a separate checkout and environment file for each concurrent stack. Set a
-unique `COMPOSE_PROJECT_NAME`, `WEB_PORT`, and
-`MP_CRM_AUTH_COOKIE_NAME`, and adjust `MP_CRM_URL` to match the web
-port. Cookies are scoped by host and name, regardless of port. Each Compose
-project gets its own database, configuration, files, network, and
-development image tag.
-
-```sh
-bash deploy/crm.sh --development --env-file .env.parallel start
-bash deploy/crm.sh --development --env-file .env.parallel stop
-```
-
-For externally hosted dependencies, give each stack its own PostgreSQL database
-and owner, Redis namespace, and object storage bucket if used.
+Use a distinct checkout, project name, published ports and browser session for each installation. The project name scopes the Compose network and named volumes. The bind mount under `mpcrm-data/` belongs to the checkout. A new project name in the same directory would still use those files. Cookies can be shared across ports on the same host, so separate browser profiles or hostnames may be needed. Keep database and Redis instances separate.
 
 ### Disposable Test Stands
 
-For manual verification of the current working tree, create an independent
-test installation without committing changes or modifying an existing
-development environment.
-
-    bash scripts/dev/test-up.sh
-    bash scripts/dev/test-up.sh --port 3300
-    bash scripts/dev/test-down.sh --list
-    bash scripts/dev/test-down.sh
-    bash scripts/dev/test-down.sh --all
-
-Each invocation of `test-up.sh` builds a separate application image from
-the current checkout, including uncommitted changes. The stand uses the
-built frontend, a local HTTP origin, an isolated PostgreSQL database,
-bundled Redis, private Compose resources and generated credentials.
-
-The registry is stored under `~/.local/state/mp-crm/test-stands/`, separately
-for each Docker Engine. Stands can be managed across local Git worktrees.
-The startup command prints the browser address, administrator login,
-and a command to read the password from a private `administrator-password` file.
-Passwords are not printed automatically.
-
-`test-down.sh` accepts a stand identifier, an interactive selection, or
-an explicit `--all` option. Destruction requires both a valid registry
-entry and matching Docker ownership labels. It removes the selected
-stand's containers, volumes, networks, application image tag and local
-state. Shared dependency images and build caches are retained.
-
-Interrupted or failed installations remain registered for explicit cleanup.
-These scripts require a local Linux Docker Engine and are supported on
-Linux and WSL 2. They must not be used as production deployment tools.
+For a temporary clean installation check with Python 3 available on the host, run `bash scripts/dev/test-go-container.sh --fresh-install`. The script stages an independent checkout of the build inputs, selects a free loopback port starting at 3300 in steps of 100, starts through `scripts/dev/test-up.sh` and cleans up its own project. See [installation checks](TESTING.md#installation-upgrades-and-recovery) for coverage and the extended scenario.
 
 ## Source Code Organization
 
@@ -237,6 +48,10 @@ The source code structure must reflect the system architecture and component res
 Follow established dependency directions, component interaction rules, and ownership of functionality.
 
 The overall architecture and application structure are described in [ARCHITECTURE.md](ARCHITECTURE.md). Individual mechanism contracts are defined in the corresponding documents in [architecture/](architecture/).
+
+The Go executable starts in `mp-backend/cmd`. Under `internal/`, `app` assembles the running services, `cli` owns local commands, `api/web` and `api/v1` handle the two HTTP contracts, `core` contains domain behavior, and `postgres` and `redis` implement persistence. Factory metadata lives in `mp-backend/resources/metadata`. Instance files belong under the configured data directory. See [Go CLI](architecture/GO_CLI.md) and the [OpenAPI discovery](architecture/GO_OPENAPI.md) when changing public contracts.
+
+The React client lives in `mp-frontend/`. Browser features use the web API. Follow the [client runtime](architecture/CLIENT_RUNTIME.md) for its components, data access and state management.
 
 Do not introduce directories, modules, layers, or abstractions solely to make the source code appear more organized.
 
@@ -322,6 +137,8 @@ Avoid widespread source code reformatting as part of unrelated changes.
 
 Changes to shared formatting and static analysis rules must be justified and agreed upon as changes to the project's engineering conventions.
 
+Use `gofmt` on changed Go files. Run `go vet ./...` and `go mod tidy -diff` from `mp-backend/` for the static and module checks. Run `pnpm typecheck` from `mp-frontend/` for the React client. See [test selection](TESTING.md#test-selection) for behavioral checks.
+
 ## Dependency Management
 
 Prefer supported capabilities of existing dependencies over developing custom equivalents.
@@ -330,7 +147,7 @@ New dependencies may be introduced without separate approval when there is a jus
 
 Significant changes to the technology stack, including replacement of foundational libraries and frameworks, require prior discussion and agreement.
 
-When selecting a dependency, consider:
+Evaluate dependencies against these criteria.
 
 - Compliance with functional requirements.
 - Compatibility with existing technologies.
@@ -344,6 +161,8 @@ Do not introduce dependencies that duplicate existing capabilities without a jus
 Tool and dependency versions must support reproducible builds and verification.
 
 Dependency lockfiles must be tracked in the repository and updated using the established package management tools.
+
+Review changes to `mp-backend/go.mod` and `mp-backend/go.sum` together. Keep `mp-frontend/package.json` and `mp-frontend/pnpm-lock.yaml` consistent with the pinned package manager.
 
 Do not update unrelated dependencies as part of regular functional changes.
 
@@ -407,7 +226,7 @@ Do not manually modify generated files when changes should instead be made to th
 
 Generated files may be tracked in the repository when required for reproducibility, distribution, or the established development process.
 
-Caches, installed dependencies, local virtual environments, temporary files, diagnostic materials, and local build artifacts must not be included in the repository without a justified need.
+Caches, installed dependencies, temporary files, diagnostic materials, and local build artifacts must not be included in the repository without a justified need.
 
 File exclusion rules must be kept up to date.
 

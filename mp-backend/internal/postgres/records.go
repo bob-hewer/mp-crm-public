@@ -29,6 +29,10 @@ const lifecycle = recordNamespace + ".lifecycle"
 // Keep technical record state outside the metadata-owned model. Adding this
 // store can upgrade the previous release without changing the catalog digest.
 func reconcileRecordStore(ctx context.Context, tx pgx.Tx) error {
+	return checkRecordStore(ctx, tx, true)
+}
+
+func checkRecordStore(ctx context.Context, tx pgx.Tx, migrate bool) error {
 	var present bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_catalog.pg_attribute WHERE attrelid=$1::regclass AND attname='record_lifecycle_store' AND NOT attisdropped)`, accountRegistration).Scan(&present); err != nil {
 		return err
@@ -59,14 +63,16 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if missing {
 		return errors.New("incomplete record lifecycle storage")
 	}
-	// Bound age-ordered retention scans by the number of tombstones.
-	if _, err := tx.Exec(ctx, "CREATE INDEX IF NOT EXISTS lifecycle_expired ON "+lifecycle+" (deleted_at,id) WHERE deleted_at IS NOT NULL"); err != nil {
-		return err
+	if migrate {
+		// Bound age-ordered retention scans by the number of tombstones.
+		if _, err := tx.Exec(ctx, "CREATE INDEX IF NOT EXISTS lifecycle_expired ON "+lifecycle+" (deleted_at,id) WHERE deleted_at IS NOT NULL"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "ALTER TABLE "+lifecycle+" ADD COLUMN IF NOT EXISTS cascade_id uuid, ADD COLUMN IF NOT EXISTS cascade_parent uuid; CREATE INDEX IF NOT EXISTS lifecycle_parent ON "+lifecycle+"(cascade_parent,cascade_id) WHERE cascade_parent IS NOT NULL"); err != nil {
+			return err
+		}
 	}
-	if err := reconcileRecordReplays(ctx, tx); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, "ALTER TABLE "+lifecycle+" ADD COLUMN IF NOT EXISTS cascade_id uuid, ADD COLUMN IF NOT EXISTS cascade_parent uuid; CREATE INDEX IF NOT EXISTS lifecycle_parent ON "+lifecycle+"(cascade_parent,cascade_id) WHERE cascade_parent IS NOT NULL"); err != nil {
+	if err := checkRecordReplays(ctx, tx, migrate); err != nil {
 		return err
 	}
 	if err := reconcileRecordMerges(ctx, tx); err != nil {
@@ -99,8 +105,10 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if err := reconcileTasks(ctx, tx); err != nil {
 		return err
 	}
-	if err := reconcileExpressionSQL(ctx, tx); err != nil {
-		return err
+	if migrate {
+		if err := reconcileExpressionSQL(ctx, tx); err != nil {
+			return err
+		}
 	}
 	if err := reconcileUploads(ctx, tx); err != nil {
 		return err

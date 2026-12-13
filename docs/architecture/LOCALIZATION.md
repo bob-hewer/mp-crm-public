@@ -1,11 +1,18 @@
 # Localization
 
-Bundled [English](../../app/resources/client/i18n/en) and [Russian](../../app/resources/client/i18n/ru) dictionaries provide factory UI and resource labels. User language and time zone come from preferences. A domain identifier remains stable when its displayed label changes.
+## React application
 
-The [client label service](../../app/client/src/core/i18n/use-labels.ts) observes the authenticated translation projection in Vue Query. A published translation update invalidates that query. The [Vue I18n message runtime](../../app/client/src/core/i18n/message-runtime.ts) resolves UI text from the projected common entries under the prefix `ui.`, then the factory messages for the selected language, then the original key. Components and non-component formatters use the same active translator. Before preferences and the authenticated projection load, the same helpers use factory text. An explicit language different from the active one uses its factory text.
+[The React entry point](../../mp-frontend/src/main.tsx) creates the Lingui instance, sets the document language and supplies the translator to the component tree. [Locale selection](../../mp-frontend/src/i18n.ts) walks the browser's preferred languages in order, compares their lowercased base language and falls back to English. For example, `fr-CA, ru-RU` selects Russian. [The workspace tests](../../mp-frontend/src/Home.test.tsx) cover regional tags and fallback.
 
-UI messages are stored and published as flat keys and plain text. Use `{value1}`, `{value2}` and subsequent one-based placeholders for positional arguments, including API validation messages. Existing named placeholders such as `{name}` belong to callers that supply their named values. The client maps supplied values to Vue I18n interpolation at render time. Unused placeholders, literal expression examples such as `{{ expression }}`, and punctuation retain their spelling. Render localized strings as text. Vue I18n linking and plural syntax are outside the stored message format.
+Use stable message IDs and provide text in both [English](../../mp-frontend/resources/i18n/en/app.json) and [Russian](../../mp-frontend/resources/i18n/ru/app.json). Keep user-supplied values separate from the message template. The application's initial language comes from the browser. The [theme API](PREFERENCES.md#browser-theme-in-go) has no language preference contract.
 
-Custom object, field and navigation labels enter through configuration resources. The server validates references and projects the translation resources for the actor. The client keeps object singular and plural labels as separate resource values. Field labels prefer explicit projected captions, including canonical audit aliases, followed by factory field captions and metadata defaults. System option labels use UI messages when the option keeps its factory caption.
+## Data for CRM screens
 
-When adding an interface string or factory resource label, add the corresponding catalogue entries and exercise the [localization check](../../app/client/scripts/check-interface-localization.mjs).
+| Source | Rendering contract |
+| --- | --- |
+| [Object catalog](QUERY_API_GO.md#object-catalog-and-row-actions) and [field schema](QUERY_API_GO.md#record-schema-for-editors) | Use the returned caption where available. Fall back to an authorized technical key. Keep object and field keys stable across language changes. |
+| [Enum options](OPTIONS.md) | Store the key. Display the option label if available. A caption need not be unique. |
+| [Expression arguments](QUERY_API_GO.md#discover-functions-for-an-expression-editor) | Resolve `hintKey` such as `expression.ROUND.places` in the application catalog. Preserve function names, syntax and argument order. |
+| [Validation issues](FIELD_VALUES_GO.md#browser-editor) | Localize the code using permitted parameters. Preserve exact decimal strings. Render the administrator's correction for `invalid_when` as plain text. For `invalid_value` use a generic message that advises contacting the administrator. |
+
+Account-level locale selection and management of translated installation labels are separate UI work. Keep singular and plural resource labels distinct when introducing them. A localized caption cannot identify a permission, an API path, a stored option or a record.

@@ -1,82 +1,61 @@
-# Manual production installation
+# Installing the MP CRM Go preview
 
-Place `compose.yaml` and `.env` in a new directory. The verified deployment archive provides the Compose definition, an environment template and optional tooling. You need Docker Engine and Docker Compose 2.24.4 or newer. Run the commands from the installation directory. If you extracted the archive, create `.env` from the template.
+The Linux amd64 preview contains a Go executable and a container image. It provides the API, workers and local operator CLI. It has no bundled frontend, development installer, public release channel or automated upgrade path. Use a new isolated installation. To run the React client and backend together, use the [development project](../docs/OPERATIONS.md#installing-from-a-branch).
+
+## Verify the artifact
+
+Download the [preview artifact](../docs/RELEASING.md#go-backend-preview) from a successful GitHub Actions run. Check its commit against the intended source revision. Extract the artifact into an empty directory and verify both archives before using them.
 
 ```sh
-cp .env.example .env
-chmod 600 .env
+sha256sum -c SHA256SUMS
+tar -xzf mpcrm-linux-amd64.tar.gz
+./mpcrm version
+docker image load -i mpcrm-go-image-linux-amd64.tar.gz
 ```
 
-Set `MP_CRM_IMAGE` and `MP_CRM_IMAGE_TAG` to the repository and version tag from the selected release. Set `MP_CRM_URL` to your public HTTPS URL. Supply all five database settings. To use the bundled PostgreSQL, start from this example and replace the password with a strong secret.
+Expect `mpcrm version preview-<commit>` and the image tag `mpcrm-go:preview-<commit>` with the same full Git SHA.
 
-```dotenv
-DB_HOST=db
-DB_PORT=5432
-DB_NAME=mp_crm
-DB_USER=mp_crm
-DB_PASSWORD=<operator-supplied-password>
+## Check the image with disposable services
+
+Use Linux or WSL with Bash, Docker Engine, Docker Compose v2.24.4 or newer and Python 3. From the root of a clean checkout at the artifact's exact commit, run the following command after loading the image.
+
+```bash
+bash scripts/ci/test-go-production.sh "mpcrm-go:preview-$(git rev-parse HEAD)"
 ```
 
-The bundled PostgreSQL creates the configured database and login on an empty
-volume. Use a dedicated login such as `mp_crm` for a new bundled database.
-The bundled image reserves `postgres` for its cluster administrator. For
-external PostgreSQL, add `compose.external-postgres.yaml` and supply the
-existing database and login authorised to own CRM objects and create new ones.
+The [test project](../scripts/ci/go-production.compose.yaml) supplies authenticated PostgreSQL and Redis, a private state volume and a loopback API port. The script starts the backend through `scripts/dev/test-up.sh`, applies the first migration through the CLI, exercises browser API requests and checks restart and maintenance behavior. It removes its own containers and data on exit.
 
-## Bundled HTTPS
+## Configure an independent instance
 
-```dotenv
-COMPOSE_FILE=compose.yaml:compose.https.yaml
-WEB_HOST=0.0.0.0
-WEB_PORT=443
-WEB_HTTP_PORT=80
-MP_CRM_WEB_ADDRESS=crm.example.com
-MP_CRM_URL=https://crm.example.com
-```
+Give the backend its own PostgreSQL database and Redis service. The test configuration uses PostgreSQL 19 and Redis 8. The application login owns its database. Configure a persistent Redis dataset for drafts. Supply the following [service settings](../mp-backend/README.md#environment-variables) privately.
 
-Point DNS at the server and allow inbound HTTP and HTTPS connections. With a reverse proxy on the host, use only `compose.yaml` and bind the web listener to `127.0.0.1:3200`. Set `MP_CRM_URL` to the proxy's public URL. See [External services](https://github.com/bob-hewer/mp-crm-public/blob/main/docs/OPERATIONS.md#external-services) for external databases and Docker networks.
+| Settings | Purpose |
+| --- | --- |
+| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | PostgreSQL endpoint and application credentials. The default endpoint is `db:5432`. |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | Authenticated Redis endpoint. The default is `redis:6379`. |
+| `HTTP_TRUSTED_ORIGIN` | Exact browser origin, including scheme and any non-default port. For a loopback mapping to host port 3300, use `http://127.0.0.1:3300` if the client uses that address. |
 
-To use bundled Redis, set `COMPOSE_PROFILES=cache`, `REDIS_HOST=redis` and a strong `REDIS_PASSWORD`. The default Redis port is `6379`. Leave `REDIS_HOST` blank to disable the cache. Fill out the `S3_*` group to use an S3-compatible bucket for attachments.
+The image starts `mpcrm start` as UID and GID 10001. Give that user a private persistent mount at `/var/lib/mpcrm` and a writable private runtime directory at `/run/mpcrm` with mode `0700`. With a read-only root filesystem also supply writable temporary space at `/tmp`. The image listens on port 3200. Publish only to loopback for local access. See the [Compose example](../scripts/ci/go-production.compose.yaml) for mounts and networking. The control socket is local to the container.
+
+For native execution supply CA certificates, timezone data and `rclone` on the host. Use a dedicated account, private `XDG_STATE_HOME` and `XDG_RUNTIME_DIR` and a private settings file selected by `MPCRM_ENV_FILE`. Point service hosts at reachable addresses. Enable native HTTP with `HTTP_ENABLED=true` to listen on `127.0.0.1:3200` by default. Start `./mpcrm start` in the foreground and run `./mpcrm` commands in a second terminal with the same account and runtime directory.
 
 ## Start and create the first administrator
 
-```sh
-docker compose pull && docker compose up -d
-docker compose ps -a
-```
-
-After `install` exits successfully and the application becomes healthy, open the site in a browser. The first successful registration creates the administrator and closes initial registration. Sign in with the credentials you entered.
-
-Compose creates the visible `deploy/` directory. The installer stores portable migration packages there. Keep this directory with the installation when moving it or preserving rollback material.
-
-To update or roll back within a supported release chain, change `MP_CRM_IMAGE_TAG` and run the same `pull` and `up -d` commands with the same project and storage settings. Check the target release notes for support. Use the separate backup and recovery commands to recover a snapshot.
-
-## Converting alpha.1 or alpha.2
-
-`0.1.0-alpha.3` starts the maintained deployment chain. `alpha.1` and
-`alpha.2` use incompatible Compose files, `.env` settings and database roles.
-For a standard legacy split-role installation, use this one-time conversion.
-
-Keep the legacy project available and leave its Compose files and `.env` in
-their original directory. In a separate directory, prepare the maintained
-Compose definition and a `.env` selecting `0.1.0-alpha.3`. Select the same
-bundled or external PostgreSQL topology and retain the HTTPS, reverse proxy and
-network overlays needed by the instance. The converter reads the live legacy
-configuration, writes the existing database owner credentials into the target
-`.env`, and uses the original Compose project name and volumes.
+Start the container with its default command. A new installation opens the CLI first. The application healthcheck will fail until the installation is ready. Set the shell variable `container` to the running container name. For native execution use `./mpcrm` in place of `docker exec "$container" mpcrm`.
 
 ```sh
-python3 /path/to/maintained/deploy/legacy-convert.py /path/to/legacy /path/to/maintained
+docker exec "$container" mpcrm --output ndjson status
+docker exec "$container" mpcrm migrate status
 ```
 
-The converter stops legacy CRM services, transfers ownership to the retained
-database login, retires the legacy application roles, and starts the maintained
-deployment. If interrupted, rerun it with the same directories. Custom database
-or storage layouts, or an external Redis prefix whose ownership cannot be
-verified, require a separate conversion.
+When the state is `migration_required` and the check prints `required`, run `docker exec "$container" mpcrm migrate --start`. If the check reports `current`, inspect the application state. An existing healthy installation starts automatically. A manual maintenance pause requires a deliberate `maintenance leave` after the work is finished.
 
-This is a one-way conversion. Keep the old directory as a record of the
-original configuration. Use the maintained directory for subsequent Compose
-operations. The converted database requires the maintained deployment. To
-recover an earlier installation, use a matching pre-conversion backup and
-image as a separate recovery operation.
+```sh
+docker exec "$container" mpcrm status
+docker exec "$container" mpcrm postgres status
+docker exec "$container" mpcrm redis status
+docker exec "$container" mpcrm metadata status
+docker exec "$container" mpcrm storage status
+```
+
+Confirm `ready` and successful service probes. Keep access private and use the [first administrator registration procedure](../docs/OPERATIONS.md#creating-the-first-administrator). The backend image serves API routes only. Use the [operator CLI](../docs/architecture/GO_CLI.md) for diagnostics, migrations and maintenance. Keep the complete [backup set](../docs/OPERATIONS.md#backup-and-recovery) together when retaining or restoring this installation.

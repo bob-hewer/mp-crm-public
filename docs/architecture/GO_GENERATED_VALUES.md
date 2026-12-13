@@ -48,11 +48,15 @@ row. A transaction rollback undoes the allocation. Raising the configured
 start raises the lower bound for future allocations. Lowering it cannot
 rewind a committed counter.
 
-Opening a form or adding new nodes through a patch reserves values by
+Opening a [creation draft](RECORDS.md#editing-a-server-side-draft) or adding new nodes through a patch reserves values by
 authenticated owner scope, root object and draft UUID, node and field.
 Redis owns the form and its renewable 24-hour lifetime. PostgreSQL owns
 the reservations. Repeated opens reuse the reservations. Reads, validation,
 formula evaluation and query planning never allocate numbers.
+
+During maintenance, [`mpcrm cache clear`](../../mp-backend/internal/redis/cache.go)
+leaves drafts, their command receipts and number reservations intact.
+The ordinary Redis expiry still applies.
 
 Saving freezes the Redis form and consumes its reservations in the SQL
 transaction that writes the graph and its replay receipt. That receipt can
@@ -74,3 +78,6 @@ Publication fills missing values for existing rows before rebuilding
 dependent expressions. The backfill uses creation order and UUID as a
 tie-breaker. Previously stored UUIDs and formatted `auto_number` strings
 remain intact. Changes to these generators use synchronous publication.
+The [background plan](GO_SCHEMA_PLANS.md#admission-and-limits) excludes generator changes.
+The [repository tests](../../mp-backend/internal/postgres/generated_values_test.go)
+cover concurrent creation, purge and cleanup racing a save.

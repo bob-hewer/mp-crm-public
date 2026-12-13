@@ -34,7 +34,11 @@ func NewPreferenceCache(c goredis.UniversalClient, namespace string) *Preference
 	}
 	// The installation hash tag keeps defaults and personal values in the
 	// same Redis slot, so a single MGET can fetch both layers.
-	return &PreferenceCache{client: c, prefix: "mpcrm:preferences:v1:{" + url.QueryEscape(namespace) + "}:"}
+	return &PreferenceCache{client: c, prefix: preferenceCachePrefix(namespace)}
+}
+
+func preferenceCachePrefix(namespace string) string {
+	return "mpcrm:preferences:v1:{" + url.QueryEscape(namespace) + "}:"
 }
 
 func (c *PreferenceCache) key(k preferences.CacheKey) string {

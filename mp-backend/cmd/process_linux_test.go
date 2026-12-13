@@ -28,7 +28,27 @@ func TestMain(m *testing.M) {
 	if os.Getenv("MPCRM_PROCESS_TEST") == "1" {
 		main()
 	}
-	os.Exit(m.Run())
+
+	flag.Parse()
+	if *services {
+		// All process tests use the same disposable database. Its encrypted
+		// connections and file markers belong to one installation across restarts.
+		dir, err := os.MkdirTemp("", "mp-cli-install-")
+		if err != nil {
+			panic(err)
+		}
+		defer os.RemoveAll(dir)
+		for key, sub := range map[string]string{"XDG_STATE_HOME": "state", "METADATA_DIR": "metadata", "STORAGE_DIR": "storage"} {
+			path := filepath.Join(dir, sub)
+			if err := os.Mkdir(path, 0700); err != nil {
+				panic(err)
+			}
+			if err := os.Setenv(key, path); err != nil {
+				panic(err)
+			}
+		}
+	}
+	m.Run()
 }
 
 func process(ctx context.Context, dir string, args ...string) *exec.Cmd {
@@ -152,11 +172,114 @@ func TestStatusDuringStartup(t *testing.T) {
 	}
 }
 
+func activateInstallation(t *testing.T, ctx context.Context, dir string) statusData {
+	t.Helper()
+	get := func() statusData { return statusResult(t, expectExit(t, ctx, dir, 0, "--output", "ndjson", "status")) }
+	before := get()
+	if before.ApplicationState == "migration_required" {
+		if text := expectExit(t, ctx, dir, 0, "migrate", "status"); text != "required\n" {
+			t.Fatal(text)
+		}
+		expectExit(t, ctx, dir, 1, "metadata", "status")
+		expectExit(t, ctx, dir, 0, "migrate", "--start")
+	}
+	if text := expectExit(t, ctx, dir, 0, "migrate", "status"); text != "current\n" {
+		t.Fatal(text)
+	}
+	after := get()
+	if after.ApplicationState != "ready" || after.InstanceID != before.InstanceID {
+		t.Fatalf("activation: %+v -> %+v", before, after)
+	}
+	return after
+}
+
+func TestOperatorMaintenanceSurvivesProcessRestart(t *testing.T) {
+	if !*services {
+		t.Skip("requires -services and configured PostgreSQL and Redis")
+	}
+	t.Setenv("HTTP_ENABLED", "false")
+	dir, err := os.MkdirTemp("", "mp-ops-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	defer func() { _ = process(ctx, dir, "shutdown").Run() }()
+	expectExit(t, ctx, dir, 0, "start", "-d")
+	initial := activateInstallation(t, ctx, dir)
+	for _, action := range [][]string{{"migrate"}, {"cache", "clear"}} {
+		message := expectExit(t, ctx, dir, 1, append([]string{"--output", "ndjson"}, action...)...)
+		if !strings.Contains(message, "APPLICATION_RUNNING") || !strings.Contains(message, "maintenance enter") {
+			t.Fatal(message)
+		}
+	}
+	enter := statusResult(t, expectExit(t, ctx, dir, 0, "--output", "ndjson", "maintenance", "enter"))
+	if enter.ApplicationState != "maintenance" || enter.InstanceID != initial.InstanceID {
+		t.Fatal(enter)
+	}
+	expectExit(t, ctx, dir, 1, "postgres", "status")
+	expectExit(t, ctx, dir, 1, "redis", "status")
+	expectExit(t, ctx, dir, 0, "shutdown")
+	for !processExited(initial.PID) {
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	expectExit(t, ctx, dir, 0, "start", "-d")
+	pending := statusResult(t, expectExit(t, ctx, dir, 0, "--output", "ndjson", "status"))
+	if pending.ApplicationState != "maintenance" || pending.InstanceID == initial.InstanceID {
+		t.Fatal(pending)
+	}
+	expectExit(t, ctx, dir, 1, "migrate", "--start")
+	expectExit(t, ctx, dir, 0, "cache", "clear")
+	key := filepath.Join(os.Getenv("XDG_STATE_HOME"), "mpcrm", "webhooks", "key")
+	if err := os.Rename(key, key+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if reply := expectExit(t, ctx, dir, 1, "migrate"); !strings.Contains(reply, "webhook key") {
+		t.Fatal(reply)
+	}
+	if _, err := os.Stat(key); !os.IsNotExist(err) {
+		t.Fatalf("lost key replaced: %v", err)
+	}
+	if err := os.Rename(key+".saved", key); err != nil {
+		t.Fatal(err)
+	}
+	// A failed migration must leave both the operator channel and the pause intact.
+	obj := filepath.Join(os.Getenv("METADATA_DIR"), "definition", "objects", "BrokenInput.json")
+	if err := os.MkdirAll(filepath.Dir(obj), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(obj, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(obj)
+	failure := expectExit(t, ctx, dir, 1, "--output", "ndjson", "migrate")
+	if !strings.Contains(failure, "MIGRATION_FAILED") || !strings.Contains(failure, "metadata") || !strings.Contains(failure, "retry mpcrm migrate") {
+		t.Fatal(failure)
+	}
+	if report := expectExit(t, ctx, dir, 0, "status"); !strings.Contains(report, "Application maintenance") || !strings.Contains(report, "metadata") {
+		t.Fatal(report)
+	}
+	if err := os.Remove(obj); err != nil {
+		t.Fatal(err)
+	}
+	if state := statusResult(t, expectExit(t, ctx, dir, 0, "--output", "ndjson", "migrate")); state.ApplicationState != "maintenance" {
+		t.Fatal(state)
+	}
+	expectExit(t, ctx, dir, 0, "maintenance", "leave")
+	if current := activateInstallation(t, ctx, dir); current.InstanceID != pending.InstanceID {
+		t.Fatal(current)
+	}
+}
+
 func TestDetachedLifecycleAndClientSignals(t *testing.T) {
 	if !*services {
 		t.Skip("requires -services and configured PostgreSQL and Redis")
 	}
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("HTTP_ENABLED", "false")
 	// Keep sockaddr_un short regardless of the length of t.Name() or the checkout.
 	dir, err := os.MkdirTemp("", "mp-cli-")
@@ -209,10 +332,9 @@ func TestDetachedLifecycleAndClientSignals(t *testing.T) {
 	if !strings.Contains(first.output, filepath.Join(dir, "app.log")) {
 		t.Fatal(first.output)
 	}
-	status := expectExit(t, ctx, dir, 0, "--output", "ndjson", "status")
-	snapshot := statusResult(t, status)
+	snapshot := activateInstallation(t, ctx, dir)
 	if snapshot.InstanceID == "" || snapshot.ApplicationState != "ready" || snapshot.PID <= 0 || snapshot.ProtocolVersion != 3 {
-		t.Fatalf("unexpected status: %s", status)
+		t.Fatalf("unexpected status: %+v", snapshot)
 	}
 
 	for _, service := range []string{"postgres", "redis"} {
@@ -315,7 +437,6 @@ func TestForegroundSignalDrainsProcess(t *testing.T) {
 	if !*services {
 		t.Skip("requires -services and configured PostgreSQL and Redis")
 	}
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	// A CLI-only daemon can use PostgreSQL and Redis while the web port is occupied.
 	t.Setenv("HTTP_ENABLED", "false")
 	occupyHTTPPort(t)
@@ -343,7 +464,8 @@ func TestForegroundSignalDrainsProcess(t *testing.T) {
 		if err := ctx.Err(); err != nil {
 			t.Fatal(err)
 		}
-		if output, err := process(ctx, dir, "--output", "ndjson", "status").Output(); err == nil && bytes.Contains(output, []byte(`"applicationState":"ready"`)) {
+		if output, err := process(ctx, dir, "--output", "ndjson", "status").Output(); err == nil && (bytes.Contains(output, []byte(`"applicationState":"ready"`)) || bytes.Contains(output, []byte(`"applicationState":"migration_required"`))) {
+			activateInstallation(t, ctx, dir)
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -383,7 +505,6 @@ func TestStartupFailureReleasesInstance(t *testing.T) {
 	if !*services {
 		t.Skip("requires -services and configured PostgreSQL and Redis")
 	}
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	for _, key := range []string{"DB_PASSWORD", "REDIS_PASSWORD", "HTTP listener"} {
 		t.Run(key, func(t *testing.T) {
 			dir, err := os.MkdirTemp("", "mp-init-")
@@ -393,6 +514,18 @@ func TestStartupFailureReleasesInstance(t *testing.T) {
 			defer os.RemoveAll(dir)
 			const marker = "wrong-private-test-value"
 			if key == "HTTP listener" {
+				// Exercise the bind failure even when this test runs first on an empty database.
+				t.Setenv("HTTP_ENABLED", "false")
+				expectExit(t, t.Context(), dir, 0, "start", "-d")
+				initial := activateInstallation(t, t.Context(), dir)
+				expectExit(t, t.Context(), dir, 0, "shutdown")
+				for !processExited(initial.PID) {
+					select {
+					case <-time.After(10 * time.Millisecond):
+					case <-t.Context().Done():
+						t.Fatal(t.Context().Err())
+					}
+				}
 				t.Setenv("HTTP_ENABLED", "true")
 				occupyHTTPPort(t)
 			} else {

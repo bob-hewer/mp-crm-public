@@ -52,7 +52,7 @@ func reconcilePipelineStore(ctx context.Context, tx pgx.Tx) error {
 // Activation cannot manufacture a business transition. Existing cards must
 // already contain a valid option, including cards that can later be restored.
 // Close visits for retired fields before admitting new configurations.
-func publishPipelines(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, defs metadata.Definitions, roles map[string]bool) error {
+func checkPipelines(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, defs metadata.Definitions, roles map[string]bool, migrate bool) error {
 	models, err := pipelines.Compile(c, defs)
 	if err != nil {
 		return fmt.Errorf("%w: %w", metadata.ErrInvalidChange, err)
@@ -68,10 +68,12 @@ func publishPipelines(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, defs 
 			}
 		}
 	}
-	if _, err := tx.Exec(ctx, `UPDATE `+pipelineVisits+` v SET exited_at=greatest(v.entered_at,statement_timestamp())
+	if migrate {
+		if _, err := tx.Exec(ctx, `UPDATE `+pipelineVisits+` v SET exited_at=greatest(v.entered_at,statement_timestamp())
  WHERE v.exited_at IS NULL AND NOT EXISTS(SELECT FROM unnest($1::text[],$2::text[]) active(object_key,field_key)
  WHERE active.object_key=v.object_key AND active.field_key=v.field_key)`, objects, fields); err != nil {
-		return err
+			return err
+		}
 	}
 	for _, object := range objects {
 		m := models[object]
@@ -88,6 +90,9 @@ func publishPipelines(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, defs 
 				return fmt.Errorf("%w: %s exceeds pipeline capacity", metadata.ErrInvalidChange, object)
 			}
 			return err
+		}
+		if !migrate {
+			continue
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO `+pipelineVisits+`(object_key,field_key,record_id,stage,entered_at)
  SELECT $1,$2,o.id,o.`+field+`,statement_timestamp() FROM `+objectTable(object)+` o JOIN `+lifecycle+` l USING(id)

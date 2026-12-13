@@ -34,21 +34,27 @@ type LoginIPState struct {
 	Until           time.Time
 }
 
-func (s LoginIPState) Blocked(now time.Time) bool { return s.Stage >= 3 || now.Before(s.Until) }
+func (s LoginIPState) permanent() bool            { return s.Stage >= 3 }
+func (s LoginIPState) Blocked(now time.Time) bool { return s.permanent() || now.Before(s.Until) }
+
+func (s LoginIPState) limit(limits LoginLimits) int {
+	switch s.Stage {
+	case 1:
+		return limits.IPAfterHour
+	case 2:
+		return limits.IPAfterDay
+	default:
+		return limits.IPInitial
+	}
+}
+
 func (s LoginIPState) Failed(now time.Time, limits LoginLimits) LoginIPState {
 	if s.Blocked(now) {
 		return s
 	}
 	s.Until = time.Time{}
 	s.Failures++
-	limit := limits.IPInitial
-	switch s.Stage {
-	case 1:
-		limit = limits.IPAfterHour
-	case 2:
-		limit = limits.IPAfterDay
-	}
-	if s.Failures < limit {
+	if s.Failures < s.limit(limits) {
 		return s
 	}
 	s.Failures = 0
@@ -83,3 +89,43 @@ func (s LoginNameState) Failed(now time.Time, limits LoginLimits) LoginNameState
 	return s
 }
 func (s LoginNameState) Succeeded() LoginNameState { return LoginNameState{} }
+
+// LoginRejection carries only the next actionable limit. It does not identify
+// the account, the client address or which counter was responsible.
+type LoginRejection struct {
+	RemainingAttempts   int
+	RetryAfterSeconds   int
+	RequiresManualReset bool
+}
+
+func (r *LoginRejection) Error() string { return r.Unwrap().Error() }
+func (r *LoginRejection) Unwrap() error {
+	if r.RequiresManualReset || r.RetryAfterSeconds > 0 {
+		return ErrLoginThrottled
+	}
+	return ErrInvalidCredential
+}
+
+// Rejection uses the same database clock and states as admission. Call it for
+// a known block or after counting a failed verification. A challenge or an
+// invalid login name has no applicable name counter.
+func (limits LoginLimits) Rejection(now time.Time, ip LoginIPState, name *LoginNameState) error {
+	if ip.permanent() {
+		return &LoginRejection{RequiresManualReset: true}
+	}
+	until := ip.Until
+	if name != nil && name.Until.After(until) {
+		until = name.Until
+	}
+	if wait := until.Sub(now); wait > 0 {
+		return &LoginRejection{RetryAfterSeconds: int(1 + (wait-1)/time.Second)}
+	}
+	remaining := ip.limit(limits) - ip.Failures
+	if name != nil {
+		remaining = min(remaining, limits.Name-name.Failures)
+	}
+	if remaining > 0 && remaining <= 5 {
+		return &LoginRejection{RemainingAttempts: remaining}
+	}
+	return ErrInvalidCredential
+}
