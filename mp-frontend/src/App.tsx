@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useLingui } from '@lingui/react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { AuthForm } from './AuthForm'
 import { Home } from './Home'
@@ -11,7 +11,7 @@ import { defaultAppearance } from './ui/control-appearance'
 import { initialThemes, themeVariables } from './ui/order-theme'
 import { Alert } from './ui/feedback/Feedback'
 import { textClasses } from './ui/typography'
-import { IAMError, readAuth, register, signIn } from './iam'
+import { IAMError, readAuth, readProfile, register, signIn, signOut, type BrowserSession } from './iam'
 
 const authKey = ['web', 'iam', 'auth'] as const
 function returnPath(target: unknown) {
@@ -23,6 +23,41 @@ function returnPath(target: unknown) {
   } catch {
     return '/'
   }
+}
+
+function SessionHome({ session, dark }: { session: BrowserSession; dark: boolean }) {
+  const client = useQueryClient()
+  const profile = useQuery({
+    queryKey: ['web', 'profile', session.subjectId],
+    queryFn: ({ signal }) => readProfile(signal),
+    retry: false,
+    networkMode: 'always',
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  })
+  // Another tab can replace the cookie between reading auth and the profile.
+  // Never render that response under the previous user's session.
+  const changed = profile.data !== undefined && profile.data.subjectId !== session.subjectId
+  const expired = profile.error instanceof IAMError && profile.error.status === 401
+  useEffect(() => {
+    if (changed || expired) void client.invalidateQueries({ queryKey: authKey })
+  }, [changed, expired, client])
+
+  const logout = useMutation({
+    mutationFn: () => signOut(session.csrfToken),
+    networkMode: 'always',
+    retry: false,
+    onSuccess: () => client.resetQueries({ queryKey: authKey }),
+    onError: error => {
+      if (error instanceof IAMError && (error.status === 401 || error.status === 403)) {
+        return client.invalidateQueries({ queryKey: authKey })
+      }
+    },
+  })
+
+  return <Home dark={dark} profile={changed ? undefined : profile.data} profileFailed={profile.isError || changed}
+    retryProfile={() => void profile.refetch()} signOut={() => logout.mutate()}
+    signingOut={logout.isPending} signOutFailed={logout.isError} />
 }
 
 export function App() {
@@ -98,7 +133,7 @@ export function App() {
         className={`min-h-dvh bg-page text-content ${dark ? 'scheme-dark' : 'scheme-light'}`}>
         {appearance.failed && <Alert tone="warning" dark={dark} title={i18n._('auth.preferencesUnavailable')} />}
         <Routes>
-          <Route path="/" element={<Home />} />
+          <Route path="/" element={<SessionHome key={auth.data.subjectId} session={auth.data} dark={dark} />} />
           <Route path="*" element={<main className="grid min-h-dvh place-content-center gap-3 p-5 text-center">
             <h1 className={textClasses('h3')}>{i18n._('route.notFound')}</h1>
             <Link className={textClasses('link')} to="/">{i18n._('route.home')}</Link>

@@ -1,6 +1,9 @@
 {
   "app.name": "MP CRM",
-  "home.description": "Среда разработки",
+  "auth.signOut": "Выйти",
+  "auth.signOutFailed": "Не удалось выйти. Попробуйте ещё раз.",
+  "auth.profileLoading": "Загружаем профиль…",
+  "auth.profileFailed": "Не удалось загрузить профиль",
   "auth.checking": "Проверяем сессию…",
   "auth.signIn": "Войти",
   "auth.create": "Зарегистрироваться",

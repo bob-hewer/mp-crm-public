@@ -7,6 +7,12 @@ const auth = z.discriminatedUnion('state', [
   z.object({ state: z.literal('setup_required') }),
 ])
 
+const profile = z.object({
+  subjectId: z.string().min(1), login: z.string().min(1), name: z.string(),
+})
+
+export type BrowserSession = Extract<z.infer<typeof auth>, { state: 'authenticated' }>
+
 // An absent or malformed hint must not hide a recognized IAM error.
 const loginLimits = z.object({
   remainingAttempts: z.int().min(1).max(5).optional().catch(undefined),
@@ -34,8 +40,8 @@ export class IAMError extends Error {
   }
 }
 
-async function request(action: string, init?: RequestInit) {
-  const response = await fetch('/api/web/iam/' + action, {
+async function request(path: string, init?: RequestInit) {
+  const response = await fetch('/api/web/' + path, {
     credentials: 'same-origin', cache: 'no-store', redirect: 'error', ...init,
   })
   if (!response.ok) {
@@ -49,22 +55,34 @@ async function request(action: string, init?: RequestInit) {
 }
 
 export async function readAuth() {
-  const response = await request('auth')
+  const response = await request('iam/auth')
   return auth.parse(await response.json())
+}
+
+export async function readProfile(signal: AbortSignal) {
+  const response = await request('profile', { signal })
+  return profile.parse(await response.json())
+}
+
+export async function signOut(csrfToken: string) {
+  const response = await request('iam/logout', {
+    method: 'POST', headers: { 'X-CSRF-Token': csrfToken },
+  })
+  if (response.status !== 204) throw new IAMError(response.status)
 }
 
 export async function signIn(login: string, password: string) {
   // Challenges are single-use. Each explicit attempt asks for a fresh one.
-  const challenge = await request('login/challenge', { method: 'POST' })
+  const challenge = await request('iam/login/challenge', { method: 'POST' })
   const { csrfToken } = csrf.parse(await challenge.json())
-  await request('login', {
+  await request('iam/login', {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
     body: JSON.stringify({ login, password }),
   })
 }
 
 export async function register(login: string, password: string, invitationKey?: string) {
-  await request('register', {
+  await request('iam/register', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ login, password, invitationKey }),
   })

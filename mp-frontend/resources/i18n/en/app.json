@@ -1,6 +1,9 @@
 {
   "app.name": "MP CRM",
-  "home.description": "Development workspace",
+  "auth.signOut": "Sign out",
+  "auth.signOutFailed": "Could not sign out. Try again.",
+  "auth.profileLoading": "Loading profile…",
+  "auth.profileFailed": "Could not load profile",
   "auth.checking": "Checking your session…",
   "auth.signIn": "Sign in",
   "auth.create": "Register",

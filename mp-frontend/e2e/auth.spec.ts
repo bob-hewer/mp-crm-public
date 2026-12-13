@@ -145,10 +145,10 @@ test('remembers the explicit choices across registration and reload, then saves 
   const saved = page.waitForResponse('**/api/web/theme/preferences')
   await page.getByRole('button', { name: 'Войти' }).click()
   expect(await (await saved).finished()).toBeNull()
-  await expect(page.getByText('Среда разработки')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Выйти' })).toBeVisible()
   await expect.poll(() => iam.preferences).toEqual({ 'extra.key': [1, null], mode: 'dark', locale: 'ru' })
   await page.reload()
-  await expect(page.getByText('Среда разработки')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Выйти' })).toBeVisible()
   expect(iam.requests.filter(req => req.method() === 'PUT')).toHaveLength(1)
 })
 
@@ -157,7 +157,7 @@ test('applies account language and theme without writing browser defaults on a r
   iam.preferences = { mode: 'dark', locale: 'ru' }
   await page.emulateMedia({ colorScheme: 'light' })
   await page.goto('/')
-  await expect(page.getByText('Среда разработки')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Выйти' })).toBeVisible()
   await expect(page.getByRole('main')).toHaveCSS('color-scheme', 'dark')
   expect(iam.requests.every(req => req.method() === 'GET')).toBe(true)
 })

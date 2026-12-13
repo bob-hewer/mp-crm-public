@@ -9,6 +9,8 @@ import { createI18n } from './i18n'
 
 const base = '/api/web/iam/'
 const themeUrl = '/api/web/theme'
+const profileUrl = '/api/web/profile'
+const profile = { subjectId: 'user-id', login: 'first.user', name: 'First User', version: 1 }
 const theme = {
   theme: { formatVersion: 1, revision: 3, values: { mode: 'system' } },
   personal: { revision: 1, values: { 'future.key': 42 } }, canManage: false,
@@ -20,7 +22,11 @@ function Path() {
   return <output aria-label="Location">{pathname + search + hash}</output>
 }
 function mount(path: string, handler: (url: string, init?: RequestInit) => Response, state?: unknown, language = 'en') {
-  const fetcher = vi.fn(async (url: string, init?: RequestInit) => url === themeUrl ? json(theme) : handler(url, init))
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === themeUrl) return json(theme)
+    if (url === profileUrl) return json(profile)
+    return handler(url, init)
+  })
   vi.stubGlobal('fetch', fetcher)
   const client = new QueryClient()
   const { pathname, search, hash } = new URL(path, 'http://localhost')
@@ -85,7 +91,8 @@ it('recovers the initial target after an outage without showing either auth form
   available = true
   await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
   await screen.findByRole('heading', { name: 'MP CRM' })
-  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([base + 'auth', base + 'auth', themeUrl])
+  await screen.findByText(profile.login)
+  expect(fetcher.mock.calls.map(([url]) => url).sort()).toEqual([base + 'auth', base + 'auth', profileUrl, themeUrl])
 })
 
 it('creates the challenge only on submit, sends CSRF, then returns to the complete internal URL', async () => {
@@ -322,11 +329,39 @@ it('does not resubmit, roll back the selection or fail sign-in on a preferences 
   await userEvent.type(screen.getByLabelText('Password'), 'password')
   await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
   await screen.findByText(/Account preferences are unavailable/)
-  expect(screen.getByText('Development workspace')).toBeVisible()
+  expect(await screen.findByText(profile.login)).toBeVisible()
   expect(screen.getByRole('main').closest('.scheme-dark')).not.toBeNull()
   const writes = fetcher.mock.calls.filter(([url]) => url === themeUrl + '/preferences')
   expect(writes).toHaveLength(1)
   expect(JSON.parse(String(writes[0][1]?.body))).toEqual({
     themeRevision: 3, revision: 1, values: { 'future.key': 42, mode: 'dark' },
   })
+})
+
+it('keeps the active profile on rejected logout and leaves only after Go confirms revocation', async () => {
+  let signOuts = 0
+  const fetcher = mount('/', (url, init) => {
+    if (url === base + 'auth') return json(signOuts === 2 ? { state: 'login_required' } : signedIn)
+    if (url !== base + 'logout') throw new Error('unexpected request')
+    signOuts++
+    return new Response(null, { status: signOuts === 1 ? 503 : 204 })
+  })
+  await screen.findByText(profile.name)
+  const button = screen.getByRole('button', { name: 'Sign out' })
+  await userEvent.click(button)
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not sign out.')
+  expect(screen.getByText(profile.login)).toBeVisible()
+  expect(button).toBeEnabled()
+  await userEvent.click(button)
+  await screen.findByRole('heading', { name: 'Sign in' })
+  expect(screen.queryByText(profile.login)).not.toBeInTheDocument()
+  expect(screen.getByLabelText('Location')).toHaveTextContent(/^\/login$/)
+  const requests = fetcher.mock.calls.filter(([url]) => url === base + 'logout')
+  expect(requests).toHaveLength(2)
+  for (const [, init] of requests) {
+    expect(init?.method).toBe('POST')
+    expect(init?.body).toBeUndefined()
+    expect(new Headers(init?.headers).get('X-CSRF-Token')).toBe(signedIn.csrfToken)
+  }
+  expect(fetcher.mock.calls.filter(([url]) => url === base + 'auth')).toHaveLength(2)
 })

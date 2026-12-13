@@ -27,6 +27,12 @@ export const test = base.extend<{ iam: BrowserIAM }>({
       const key = req.method() + ' ' + new URL(req.url()).pathname
       iam.requests.push(req)
       switch (key) {
+        case 'GET /api/web/profile':
+          expect(iam.state).toBe('authenticated')
+          await route.fulfill({ json: {
+            subjectId: session.subjectId, login: credentials.login, name: 'Alex Doe', version: 1,
+          } })
+          break
         case 'GET /api/web/theme':
           expect(iam.state).toBe('authenticated')
           await route.fulfill({ json: theme() })
@@ -64,6 +70,12 @@ export const test = base.extend<{ iam: BrowserIAM }>({
           }
           iam.state = 'authenticated'
           await route.fulfill({ json: { csrfToken: session.csrfToken } })
+          break
+        case 'POST /api/web/iam/logout':
+          expect(iam.state).toBe('authenticated')
+          expect(req.headers()['x-csrf-token']).toBe(session.csrfToken)
+          iam.state = 'login_required'
+          await route.fulfill({ status: 204 })
           break
         case 'POST /api/web/iam/register':
           iam.state = 'login_required'
