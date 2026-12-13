@@ -14,7 +14,7 @@ if (import.meta.env.DEV) {
 }
 
 const i18n = createI18n(navigator.languages)
-document.documentElement.lang = i18n.locale
+document.title = i18n._('app.name')
 const queryClient = new QueryClient()
 const container = document.getElementById('root')
 if (!container) throw new Error('Missing React root element')

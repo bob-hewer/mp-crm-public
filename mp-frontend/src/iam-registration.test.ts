@@ -27,3 +27,9 @@ it('counts code points in a new password without trimming or accepting unpaired 
     expect(registrationProblems('', password).password).toBeDefined()
   }
 })
+
+it('identifies which public username rule failed', () => {
+  expect(registrationProblems('short', '').login).toBe('auth.usernameLength')
+  expect(registrationProblems('12345678', '').login).toBe('auth.usernameStart')
+  expect(registrationProblems('hello-world', '').login).toBe('auth.usernameRules')
+})

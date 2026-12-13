@@ -87,5 +87,6 @@
   "tagExamples": "Size xs tags in md controls",
   "tagPartner": "Partner",
   "tagVendor": "Supplier",
-  "tagContractor": "Contractor"
+  "tagContractor": "Contractor",
+  "systemTheme": "System theme"
 }

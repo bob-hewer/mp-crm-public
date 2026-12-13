@@ -24,6 +24,10 @@ in isolation on port 6006.
 
 ## Component previews
 
+**Workspace → Auth** contains **Login**, **Registration** and **Invitation**. Use **Page settings** to adjust the field width from 200 to 480 px (336 px initially), switch the single button between full and natural width, align it or simulate a service error. The panel floats over the page and starts collapsed on smaller screens. Layout choices follow you across these examples within a tab. Each form validates locally. Submit sample values to preview success. The examples never send credentials or save account settings.
+
+The registration previews collect a full name, email, username and password. Invitation email is selectable text with a lock. The connected [registration flow](../docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) uses the current IAM contract.
+
 Open **Components → Records** in Storybook to switch between table, list, kanban and gallery views. Sort the table by column. Choose single-line or two-line list rows. Drag a row to a highlighted slot in the flat list or open **Grouped List** to place it within a group or between groups. With focus on a row, press Space to pick up or drop and Escape to cancel. Up and Down step through rows in a flat list or through groups in a grouped list. Hold Shift with Up or Down to adjust the position inside a group. In **Hierarchical List**, use the child count to expand a branch. Hold a dragged row over a new parent for half a second and release when it highlights. Use Left and Right to promote or nest a grabbed row. Drag kanban cards between or within columns. **Components → Feedback** includes notifications, dialogs, field messages and a locally validated form.
 
 **Foundations → Fields** presents card fields in view and edit modes. **Foundations → Admin Fields** keeps editors active and includes expressions and substitutions. In either set, open **Linear** for compact single-line groups or switch layouts in the preview. The tiled set also includes multiline entries, rich text, collections, attachments and both presentations of the main image. Changes in these previews stay local.

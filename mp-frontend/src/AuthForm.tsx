@@ -1,12 +1,31 @@
-import { useState, type FormEvent, type ReactElement } from 'react'
+import { useId, useState, type FormEvent, type ReactElement } from 'react'
 import { useLingui } from '@lingui/react'
+import { IconEye, IconEyeOff, IconLock } from '@tabler/icons-react'
 import { IAMError } from './iam'
-import { registrationProblems } from './iam-registration'
+import { registrationProblems, type RegistrationProfile } from './iam-registration'
+import { ButtonControl, InputControl } from './ui/ActionControls'
+import { CrmField, CrmValue } from './ui/CrmField'
+import { defaultAppearance } from './ui/control-appearance'
+import { Alert } from './ui/feedback/Feedback'
+import { textClasses } from './ui/typography'
+
+const buttonPositions = {
+  full: 'w-full',
+  left: 'justify-self-start',
+  center: 'justify-self-center',
+  right: 'justify-self-end',
+}
+const { border, radius } = defaultAppearance
 
 type Props = {
   mode: 'login' | 'setup' | 'invitation'
-  submit(login: string, password: string): Promise<void>
+  // The current IAM endpoint only accepts login and password. A host that
+  // supports profile registration opts in and supplies the invited address.
+  profile?: 'editable' | { invitedEmail: string }
+  submit(login: string, password: string, profile?: RegistrationProfile): Promise<void>
   retry?: ReactElement | null
+  dark: boolean
+  buttonPosition?: keyof typeof buttonPositions
 }
 
 function failureMessage(mode: Props['mode'], error: unknown) {
@@ -23,31 +42,58 @@ function failureMessage(mode: Props['mode'], error: unknown) {
   return 'auth.registrationFailed'
 }
 
-export function AuthForm({ mode, submit, retry }: Props) {
+function readForm(form: HTMLFormElement, mode: Props['mode'], profile: Props['profile']) {
+  const values = new FormData(form)
+  const login = String(values.get('login') ?? '')
+  const password = String(values.get('password') ?? '')
+  const details = profile && mode !== 'login' ? {
+    name: String(values.get('name') ?? ''),
+    email: profile === 'editable' ? String(values.get('email') ?? '') : profile.invitedEmail,
+  } : undefined
+  const registration = mode === 'login' ? undefined : registrationProblems(login, password, details)
+  const issues = {
+    name: registration?.name,
+    email: profile === 'editable' ? registration?.email : undefined,
+    login: /^\p{White_Space}*$/u.test(login) ? 'auth.required' : registration?.login,
+    password: password ? registration?.password : 'auth.required',
+  }
+  return { login, password, details, issues }
+}
+
+type Problems = Partial<ReturnType<typeof readForm>['issues']>
+
+export function AuthForm({ mode, profile, submit, retry, dark, buttonPosition = 'full' }: Props) {
   const { i18n } = useLingui()
+  const titleId = useId()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [problems, setProblems] = useState<Partial<ReturnType<typeof registrationProblems>>>({})
-  const login = mode === 'login'
+  const [problems, setProblems] = useState<Problems>({})
+  const [showPassword, setShowPassword] = useState(false)
+  const signingIn = mode === 'login'
+  const title = i18n._(signingIn ? 'auth.loginTitle' : mode === 'setup' ? 'auth.setupTitle' : 'auth.invitationTitle')
+  const field = { dark, standalone: true, outline: 'always', widthUnits: 'full' } as const
+
+  function recheck(key: keyof Problems, form: HTMLFormElement | null) {
+    if (!form || !problems[key]) return
+    const { issues } = readForm(form, mode, profile)
+    setProblems(previous => ({ ...previous, [key]: issues[key] }))
+  }
+
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy || retry) return
     const form = event.currentTarget
-    const values = new FormData(form)
-    const name = String(values.get('login'))
-    const password = String(values.get('password'))
+    const { login, password, issues, details } = readForm(form, mode, profile)
     setError('')
-    if (!login) {
-      const issues = registrationProblems(name, password)
-      setProblems(issues)
-      if (issues.login || issues.password) {
-        form.querySelector<HTMLInputElement>(issues.login ? '[name="login"]' : '[name="password"]')?.focus()
-        return
-      }
+    setProblems(issues)
+    const first = (['name', 'email', 'login', 'password'] as const).find(key => issues[key])
+    if (first) {
+      form.querySelector<HTMLInputElement>(`input[name="${first}"]`)?.focus()
+      return
     }
     setBusy(true)
     try {
-      await submit(name, password)
+      await submit(login, password, details)
     } catch (e) {
       setError(failureMessage(mode, e))
     } finally {
@@ -55,30 +101,56 @@ export function AuthForm({ mode, submit, retry }: Props) {
     }
   }
 
-  return <main className="auth-page"><section className="auth-panel" aria-labelledby="form-title">
-    <p className="brand">{i18n._('app.name')}</p>
-    <h1 id="form-title">{i18n._(login ? 'auth.signIn' : 'auth.create')}</h1>
-    <p>{i18n._(login ? 'auth.loginHint' : mode === 'setup' ? 'auth.setupHint' : 'auth.invitationHint')}</p>
-    <form method="post" onSubmit={onSubmit} aria-busy={busy}>
-      <div>
-        <label>{i18n._('auth.login')}<input name="login" autoComplete="username" required
-          aria-describedby={login ? undefined : 'login-rules'} aria-invalid={!!problems.login}
-          onChange={() => problems.login && setProblems({ ...problems, login: undefined })} /></label>
-        {!login && <p id="login-rules" role={problems.login ? 'alert' : undefined}>
-          {i18n._(problems.login ?? 'auth.loginRules')}
-        </p>}
+  return (
+    <form method="post" noValidate onSubmit={onSubmit} aria-busy={busy} aria-labelledby={titleId}
+      className="@container grid w-full min-w-0 grid-cols-1 gap-6">
+      {/* Leave room for pinned field messages as the available caption width shrinks. */}
+      <div className="grid min-w-0 grid-cols-1 gap-6 @max-[15rem]:gap-10 @max-[12rem]:gap-14">
+        <h1 id={titleId} className={`text-center ${textClasses('h4')}`}>{title}</h1>
+        {!signingIn && profile && (
+          <>
+            <CrmField {...field} fieldType="short_text" label={i18n._('auth.name')}
+              issue={problems.name && i18n._(problems.name)}>
+              {control => <InputControl {...control} name="name" autoComplete="name" required
+                onChange={event => recheck('name', event.currentTarget.form)} />}
+            </CrmField>
+            {profile === 'editable' ? (
+              <CrmField {...field} fieldType="email" label={i18n._('auth.email')}
+                issue={problems.email && i18n._(problems.email)}>
+                {control => <InputControl {...control} name="email" type="email" autoComplete="email" required
+                  onChange={event => recheck('email', event.currentTarget.form)} />}
+              </CrmField>
+            ) : (
+              <CrmValue widthUnits="full" fieldType="email" label={i18n._('auth.email')} value={profile.invitedEmail}
+                framed trailing={<IconLock aria-hidden className="size-icon-md shrink-0" />} />
+            )}
+          </>
+        )}
+        <CrmField {...field} fieldType="short_text" label={i18n._('auth.login')}
+          description={signingIn ? undefined : i18n._(profile ? 'auth.usernameHint' : 'auth.loginRules')}
+          issue={problems.login && i18n._(problems.login)}>
+          {control => <InputControl {...control} name="login" autoComplete="username" required
+            autoCapitalize="none" spellCheck={false} onChange={event => recheck('login', event.currentTarget.form)} />}
+        </CrmField>
+        <CrmField {...field} fieldType="password" label={i18n._('auth.password')}
+          description={signingIn ? undefined : i18n._('auth.passwordRules')}
+          issue={problems.password && i18n._(problems.password)}>
+          {control => <InputControl {...control} name="password" type={showPassword ? 'text' : 'password'}
+            autoComplete={signingIn ? 'current-password' : 'new-password'} required autoCapitalize="none" spellCheck={false}
+            onChange={event => recheck('password', event.currentTarget.form)}
+            trailingAction={{
+              label: i18n._(showPassword ? 'auth.hidePassword' : 'auth.showPassword'),
+              icon: showPassword ? <IconEyeOff /> : <IconEye />,
+              onClick: () => setShowPassword(visible => !visible),
+              focusInput: true,
+            }} />}
+        </CrmField>
       </div>
-      <div>
-        <label>{i18n._('auth.password')}<input name="password" type="password"
-          autoComplete={login ? 'current-password' : 'new-password'} required
-          aria-describedby={login ? undefined : 'password-rules'} aria-invalid={!!problems.password}
-          onChange={() => problems.password && setProblems({ ...problems, password: undefined })} /></label>
-        {!login && <p id="password-rules" role={problems.password ? 'alert' : undefined}>
-          {i18n._(problems.password ?? 'auth.passwordRules')}
-        </p>}
-      </div>
-      {retry ? <><p role="alert">{i18n._('auth.unavailable')}</p>{retry}</> : error && <p role="alert">{i18n._(error)}</p>}
-      <button type="submit" disabled={busy || !!retry}>{i18n._(login ? 'auth.signIn' : 'auth.create')}</button>
+      {(retry || error) && <Alert tone="error" dark={dark} title={i18n._(retry ? 'auth.unavailable' : error)} />}
+      {retry}
+      <ButtonControl type="submit" label={i18n._(signingIn ? 'auth.signIn' : 'auth.create')} loading={busy ? 'left' : undefined} disabled={!!retry}
+        appearance={{ dark, border, radius, size: 'md', variant: 'solid' }}
+        className={`mt-2 h-auto! min-h-control-md max-w-full whitespace-normal! ${buttonPositions[buttonPosition]}`} />
     </form>
-  </section></main>
+  )
 }

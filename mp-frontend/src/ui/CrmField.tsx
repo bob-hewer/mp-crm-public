@@ -16,8 +16,9 @@ function caption(linear: boolean) {
   return `flex min-w-0 items-center gap-1 text-muted ${inset} ${alignment} ${textClasses('small', linear ? 'sm' : 'xs')}`
 }
 
-function frame(linear: boolean, widthUnits: 1 | 1.5 = 1) {
+function frame(linear: boolean, widthUnits: Props['widthUnits'] = 1) {
   if (linear) return `grid w-full min-w-0 grid-cols-[min(var(--spacing-field-label),30%)_minmax(0,1fr)] items-center gap-x-1 px-1.25 ${dim}`
+  if (widthUnits === 'full') return `w-full min-w-0 ${dim}`
   // The two outer margins are part of the 320px grid unit.
   const width = widthUnits === 1.5 ? 'w-117.5' : 'w-77.5'
   return `m-1.25 ${width} min-w-0 max-w-full px-1.25 ${dim}`
@@ -33,7 +34,7 @@ export type FieldControl = {
 type Props = {
   label: string
   fieldType: string
-  widthUnits?: 1 | 1.5
+  widthUnits?: 1 | 1.5 | 'full'
   disabled?: boolean
   description?: string
   issue?: string
@@ -106,10 +107,13 @@ export function CrmField({ widthUnits, controlId, outline = 'focus', standalone 
   return <EditableField disabled={disabled} issue={issue} className={className} fieldType={fieldType}>{contents}</EditableField>
 }
 
-export function CrmValue({ label, fieldType, value, disabled, widthUnits, description, issue, warning, copy }: Props & { value: string }) {
+export function CrmValue({ label, fieldType, value, disabled, widthUnits, description, issue, warning, copy,
+  framed = false, trailing }: Props & { value: string; framed?: boolean; trailing?: ReactNode }) {
   const { linear, stretch, admin, describe, copy: defaultCopy } = useFieldPresentation()
   const copyLabels = copy ?? defaultCopy
   const control = useRef<HTMLElement>(null)
+  const width = framed || (linear && stretch) ? 'w-full justify-between' : 'w-fit'
+  const outline = framed ? 'cursor-default rounded-md inset-ring inset-ring-control-border text-muted' : ''
   return (
     <dl className={frame(linear, widthUnits)} data-field-type={fieldType} data-disabled={disabled ? '' : undefined}
       data-field-mode={admin ? 'edit' : 'view'} data-readonly="" data-field-layout={linear ? 'linear' : 'tile'} data-field-usage={admin ? 'admin' : 'card'}>
@@ -117,8 +121,9 @@ export function CrmValue({ label, fieldType, value, disabled, widthUnits, descri
         <Hint onlyOverflow content={label} trigger={<span className="truncate">{label}</span>} />
         <FieldHelp beside={linear ? control : undefined} description={description ?? describe?.(fieldType)} issue={issue} warning={warning} />
       </dt>
-      <dd ref={control} data-field-controls="" className={`${inset} ${textClasses('body')} flex min-h-control-md min-w-0 max-w-full items-center gap-1 ${linear && stretch ? 'w-full justify-between' : 'w-fit'}`}>
+      <dd ref={control} data-field-controls="" className={`${inset} ${textClasses('body')} flex min-h-control-md min-w-0 max-w-full items-center gap-1 ${width} ${outline}`}>
         <Hint onlyOverflow content={value} trigger={<span className={linear ? 'truncate' : 'wrap-anywhere'}>{value}</span>} />
+        {trailing}
         {!admin && !disabled && value && copyLabels && <CopyFieldValue value={value} labels={copyLabels} />}
       </dd>
     </dl>

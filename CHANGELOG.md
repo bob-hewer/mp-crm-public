@@ -4,6 +4,8 @@
 
 ### Added
 
+- The React [entry forms](docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) use tiled fields and localized validation. Users can select the system, light or dark theme and switch between Russian and English. Explicit choices sync after sign-in.
+
 - Tables, cards and browser drafts can request [related values](docs/architecture/QUERY_API_GO.md#related-display-fields) through up to two singular links. The Go reader batches membership and label queries across fields.
 - [Hidden fields](docs/architecture/GO_METADATA.md#hidden-record-fields) are excluded from runtime record and editor responses, including attachment access through those fields.
 - Administrators can [protect individual fields](docs/architecture/ACL.md#protected-field-values) and grant access per object to browser and API users. Existing row and field permissions still apply.

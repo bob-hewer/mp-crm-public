@@ -8,6 +8,11 @@ import { App } from './App'
 import { createI18n } from './i18n'
 
 const base = '/api/web/iam/'
+const themeUrl = '/api/web/theme'
+const theme = {
+  theme: { formatVersion: 1, revision: 3, values: { mode: 'system' } },
+  personal: { revision: 1, values: { 'future.key': 42 } }, canManage: false,
+}
 const signedIn = { state: 'authenticated', subjectId: 'user-id', csrfToken: 'session' }
 function json(value: unknown, status = 200) { return Response.json(value, { status }) }
 function Path() {
@@ -15,7 +20,7 @@ function Path() {
   return <output aria-label="Location">{pathname + search + hash}</output>
 }
 function mount(path: string, handler: (url: string, init?: RequestInit) => Response, state?: unknown, language = 'en') {
-  const fetcher = vi.fn(async (url: string, init?: RequestInit) => handler(url, init))
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => url === themeUrl ? json(theme) : handler(url, init))
   vi.stubGlobal('fetch', fetcher)
   const client = new QueryClient()
   const { pathname, search, hash } = new URL(path, 'http://localhost')
@@ -25,7 +30,11 @@ function mount(path: string, handler: (url: string, init?: RequestInit) => Respo
     </MemoryRouter></QueryClientProvider></I18nProvider>)
   return fetcher
 }
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  localStorage.clear()
+  sessionStorage.clear()
+  vi.unstubAllGlobals()
+})
 
 it.each(['login_required', 'setup_required'])('keeps unsent %s inputs on a failed background check and retries only the check', async state => {
   let offline = false
@@ -38,7 +47,7 @@ it.each(['login_required', 'setup_required'])('keeps unsent %s inputs on a faile
   window.dispatchEvent(new Event('visibilitychange'))
   const retry = await screen.findByRole('button', { name: 'Retry' })
   expect(screen.getByLabelText('Password')).toBe(password)
-  expect(screen.getByRole('button', { name: state === 'setup_required' ? 'Create account' : 'Sign in' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: state === 'setup_required' ? 'Register' : 'Sign in' })).toBeDisabled()
   expect(screen.getByRole('alert')).toHaveTextContent('Sign-in service unavailable')
   offline = false
   await userEvent.click(retry)
@@ -58,13 +67,13 @@ it('hides protected content when a background check fails', async () => {
   expect(screen.queryByRole('heading', { name: 'MP CRM' })).not.toBeInTheDocument()
 })
 
-it('keeps the authenticated target and performs only a read', async () => {
+it('keeps the authenticated target and only reads the session and preferences', async () => {
   const fetcher = mount('/crm/contact?id=7#tasks', () => json(signedIn))
   await screen.findByRole('heading', { name: 'Page not found' })
   expect(screen.getByLabelText('Location')).toHaveTextContent('/crm/contact?id=7#tasks')
-  expect(fetcher).toHaveBeenCalledTimes(1)
-  expect(fetcher.mock.calls[0][0]).toBe(base + 'auth')
-  expect(fetcher.mock.calls[0][1]?.method ?? 'GET').toBe('GET')
+  expect(fetcher.mock.calls.map(([url, init]) => [url, init?.method ?? 'GET'])).toEqual([
+    [base + 'auth', 'GET'], [themeUrl, 'GET'],
+  ])
 })
 
 it('recovers the initial target after an outage without showing either auth form', async () => {
@@ -76,7 +85,7 @@ it('recovers the initial target after an outage without showing either auth form
   available = true
   await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
   await screen.findByRole('heading', { name: 'MP CRM' })
-  expect(fetcher).toHaveBeenCalledTimes(2)
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([base + 'auth', base + 'auth', themeUrl])
 })
 
 it('creates the challenge only on submit, sends CSRF, then returns to the complete internal URL', async () => {
@@ -101,7 +110,7 @@ it('creates the challenge only on submit, sends CSRF, then returns to the comple
   await screen.findByRole('heading', {name:'Page not found'})
   expect(screen.getByLabelText('Location')).toHaveTextContent('/crm/a?view=mine#item')
   expect(fetcher.mock.calls.map(([url, o]) => [url, o?.method ?? 'GET'])).toEqual([
-    [base+'auth','GET'], [base+'login/challenge','POST'], [base+'login','POST'], [base+'auth','GET'],
+    [base+'auth','GET'], [base+'login/challenge','POST'], [base+'login','POST'], [base+'auth','GET'], [themeUrl,'GET'],
   ])
 })
 
@@ -112,12 +121,12 @@ it('accepts a direct invitation without fetching auth and removes the secret fro
     expect(JSON.parse(String(init?.body))).toEqual({login:'admin@example.com',password:'Test-password-123!',invitationKey:'private+key'})
     return new Response(null,{status:201})
   })
-  await screen.findByRole('heading', {name:'Create account'})
+  await screen.findByRole('heading', {name:'Join by invitation'})
   await waitFor(()=>expect(screen.getByLabelText('Location')).toHaveTextContent(/^\/register$/))
   expect(fetcher).not.toHaveBeenCalled()
   await userEvent.type(screen.getByLabelText('Login'), 'admin@example.com')
   await userEvent.type(screen.getByLabelText('Password'), 'Test-password-123!')
-  await userEvent.click(screen.getByRole('button',{name:'Create account'}))
+  await userEvent.click(screen.getByRole('button',{name:'Register'}))
   await screen.findByRole('heading',{name:'Sign in'})
   expect(screen.getByLabelText('Location')).toHaveTextContent(/^\/login$/)
 })
@@ -179,8 +188,8 @@ it('takes first setup through registration and sign-in back to the requested pag
     state = 'authenticated'
     return json({ csrfToken: 'rotated' })
   })
-  for (const action of ['Create account', 'Sign in']) {
-    await screen.findByRole('heading', { name: action })
+  for (const [heading, action] of [['Registration', 'Register'], ['Sign in', 'Sign in']]) {
+    await screen.findByRole('heading', { name: heading })
     await userEvent.type(screen.getByLabelText('Login'), 'First.User')
     await userEvent.type(screen.getByLabelText('Password'), 'Test-password-123!')
     await userEvent.click(screen.getByRole('button', { name: action }))
@@ -221,7 +230,7 @@ it('describes registration limits and flags both invalid entries before a reques
   expect(password).toHaveAccessibleDescription(/14.*1024/)
   await userEvent.type(login, 'admin')
   await userEvent.type(password, '😀'.repeat(13))
-  await userEvent.click(screen.getByRole('button', { name: 'Create account' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Register' }))
   expect(fetcher).toHaveBeenCalledTimes(1)
   expect(login).toBeInvalid()
   expect(password).toBeInvalid()
@@ -234,7 +243,7 @@ it('rejects a reserved email domain even on direct invitation', async () => {
   const login = await screen.findByLabelText('Login')
   await userEvent.type(login, 'qa@example.test')
   await userEvent.type(screen.getByLabelText('Password'), 'Test-password-123!')
-  await userEvent.click(screen.getByRole('button', { name: 'Create account' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Register' }))
   expect(fetcher).not.toHaveBeenCalled()
   expect(login).toBeInvalid()
   expect(login).toHaveAccessibleDescription(/domain/)
@@ -261,7 +270,7 @@ it.each([
   mount('/register#invitationKey=key', () => code ? json({ error: code }, 403) : new Response('Error', { status: 403 }))
   await userEvent.type(await screen.findByLabelText('Login'), 'First.User')
   await userEvent.type(screen.getByLabelText('Password'), 'Test-password-123!')
-  await userEvent.click(screen.getByRole('button', { name: 'Create account' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Register' }))
   expect(await screen.findByRole('alert')).toHaveTextContent(message)
 })
 
@@ -273,4 +282,31 @@ it('localizes a limit in Russian without applying the new password rule at sign-
   await userEvent.type(screen.getByLabelText('Пароль'), 'short')
   await userEvent.click(screen.getByRole('button', { name: 'Войти' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Слишком много попыток входа.')
+})
+
+it('does not resubmit, roll back the selection or fail sign-in on a preferences conflict', async () => {
+  let authenticated = false
+  const fetcher = mount('/login', url => {
+    if (url === base + 'auth') return json(authenticated ? signedIn : { state: 'login_required' })
+    if (url === base + 'login/challenge') return json({ csrfToken: 'pre' })
+    if (url === base + 'login') {
+      authenticated = true
+      return json({ csrfToken: 'session' })
+    }
+    if (url === themeUrl + '/preferences') return json({ error: 'theme_conflict' }, 409)
+    throw new Error('unexpected request')
+  })
+  await screen.findByLabelText('Login')
+  await userEvent.click(screen.getByRole('radio', { name: 'Dark theme' }))
+  await userEvent.type(screen.getByLabelText('Login'), 'First.User')
+  await userEvent.type(screen.getByLabelText('Password'), 'password')
+  await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+  await screen.findByText(/Account preferences are unavailable/)
+  expect(screen.getByText('Development workspace')).toBeVisible()
+  expect(screen.getByRole('main').closest('.scheme-dark')).not.toBeNull()
+  const writes = fetcher.mock.calls.filter(([url]) => url === themeUrl + '/preferences')
+  expect(writes).toHaveLength(1)
+  expect(JSON.parse(String(writes[0][1]?.body))).toEqual({
+    themeRevision: 3, revision: 1, values: { 'future.key': 42, mode: 'dark' },
+  })
 })
