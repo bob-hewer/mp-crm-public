@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 2,
   "objects": {
     "ownerField": "createdBy",
     "actions": {
@@ -13,6 +13,7 @@
       "read_feed": "all",
       "comment": "all",
       "attach": "all",
+      "protected_fields": "none",
       "archive": "none",
       "restore": "none"
     }

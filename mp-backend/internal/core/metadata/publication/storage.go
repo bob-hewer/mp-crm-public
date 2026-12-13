@@ -8,12 +8,17 @@ import (
 	"io/fs"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/jobs/bulk"
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
 )
 
 // Acceptance supplies the database operations that atomically verify and accept
 // a candidate, including the acting user's authority on administrative writes.
 type Acceptance struct {
+	PublishSheetImport    func(context.Context, *metadata.Catalog, string, access.Principal, bulk.SheetJob) (jobs.Job, error)
+	PublishImport         func(context.Context, *metadata.Catalog, string, access.Principal, [][]records.Node) error
 	Purge                 func(context.Context, *metadata.Catalog, string, metadata.PurgeTarget) error
 	SchemaPlans           SchemaPlans
 	PublishRoleDefinition func(context.Context, *metadata.Catalog, string, access.Principal, string) error

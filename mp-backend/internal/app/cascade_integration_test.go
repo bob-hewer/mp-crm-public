@@ -17,14 +17,14 @@ func checkLifecycleAPI(t *testing.T, web recordHTTPFixture) {
 	type body = map[string]any
 	web.call("GET", manager, nil, 200, &catalog)
 	web.call("POST", manager, body{"revision": catalog.Revision, "objects": map[string]json.RawMessage{
-		"Charge":  json.RawMessage(`{"fields":{"qty":{"type":"decimal"},"price":{"type":"decimal"},"total":{"type":"expression","settings":{"expressionTemplate":{"source":"{qty} * {price}"}}}}}`),
-		"Booking": json.RawMessage(`{"fields":{"closed":{"type":"boolean"},"reason":{"type":"short_text","settings":{"rules":{"required":[{"field":"closed","op":"eq","value":true}]}}}}}`),
-		"Seat":    json.RawMessage(`{"fields":{"booking":{"type":"relation"}},"relations":{"booking":{"targets":["Booking"],"cascadeDelete":true}}}`),
+		"Charge":      json.RawMessage(`{"fields":{"qty":{"type":"decimal"},"price":{"type":"decimal"},"total":{"type":"expression","settings":{"expressionTemplate":{"source":"{qty} * {price}"}}}}}`),
+		"SeatBooking": json.RawMessage(`{"fields":{"closed":{"type":"boolean"},"reason":{"type":"short_text","settings":{"rules":{"required":[{"field":"closed","op":"eq","value":true}]}}}}}`),
+		"Seat":        json.RawMessage(`{"fields":{"booking":{"type":"relation"}},"relations":{"booking":{"targets":["SeatBooking"],"cascadeDelete":true}}}`),
 	}}, 200, nil)
 	checkDraftOverflow(t, web)
 	var a, b records.Row
-	web.call("POST", web.recordsPath("Booking"), body{"values": body{"name": "new"}}, 201, &a)
-	path := web.recordsPath("Booking") + "/" + a.ID
+	web.call("POST", web.recordsPath("SeatBooking"), body{"values": body{"name": "new"}}, 201, &a)
+	path := web.recordsPath("SeatBooking") + "/" + a.ID
 	issues := web.rejectPatch(path, a.Version, body{"closed": true})
 	if len(issues) != 1 || issues[0].Field != "reason" || issues[0].Code != "required" || len(issues[0].CausedBy) != 1 || issues[0].CausedBy[0].Field != "closed" {
 		t.Fatal(issues)
@@ -46,7 +46,7 @@ func checkLifecycleAPI(t *testing.T, web recordHTTPFixture) {
 	}
 	web.call("DELETE", fmt.Sprintf("%s?version=%d", path, ready.Version), nil, 204, nil)
 	web.call("GET", web.recordsPath("Seat")+"/"+b.ID, nil, 404, nil)
-	web.call("POST", web.recordsPath("Booking")+"/trash/"+a.ID+"/restore", body{"version": ready.Version + 1}, 200, nil)
+	web.call("POST", web.recordsPath("SeatBooking")+"/trash/"+a.ID+"/restore", body{"version": ready.Version + 1}, 200, nil)
 	if web.get("Seat", b.ID).Values["bookingId"] != a.ID {
 		t.Fatal("missing restored relation")
 	}

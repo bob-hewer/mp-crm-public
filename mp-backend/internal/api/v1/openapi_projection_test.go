@@ -6,6 +6,7 @@ import (
 	"errors"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -64,6 +65,15 @@ func TestOpenAPIProjectionCoversPlatform(t *testing.T) {
 	schemas := objectAt(t, spec, "components", "schemas")
 	if schemas["CreateRecord_Contact"] != nil || schemas["UpdateRecord_Contact"] != nil {
 		t.Fatal("ungranted command schema")
+	}
+	if objectAt(t, schemas, "Record_Deal", "properties", "relatedValues")["$ref"] != "#/components/schemas/RelatedValues" {
+		t.Error("missing related values on specialized records")
+	}
+	for _, suffix := range []string{"/{id}", "/schema"} {
+		params := objectAt(t, paths, "/api/v1/records/Deal"+suffix, "get")["parameters"].([]any)
+		if !slices.ContainsFunc(params, func(p any) bool { return p.(apiMap)["$ref"] == "#/components/parameters/RelatedFields" }) {
+			t.Errorf("missing related fields on %s", suffix)
+		}
 	}
 	create := objectAt(t, schemas, "CreateRecordValues_Deal", "properties")
 	update := objectAt(t, schemas, "UpdateRecordValues_Deal", "properties")

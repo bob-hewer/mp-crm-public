@@ -56,6 +56,10 @@ A human session can list its own imports and exports and inspect their progress 
 | --- | --- | --- |
 | `POST /jobs/imports` | Import JSON object, or streamed NDJSON with `object` and optional `batchSize` query parameters | `202` with the run summary and a `Location` pointing to `/api/web/jobs/{id}` |
 | `POST /jobs/exports` | Export JSON object | `202` with the run summary and `Location` |
+| `POST /jobs/imports/preview` | [CSV or XLSX with options](#inspect-and-validate) | `200` with the preview |
+| `POST /jobs/imports/apply` | Same file, options with digest and required idempotency key | `202` with the run summary and `Location` |
+| `POST /jobs/exports/file` | [Worksheet export request](#export-a-selection) | `202` with the run summary and `Location` |
+| `GET /jobs/{id}/file` | No body | `200` with the completed worksheet |
 | `GET /jobs` | Optional `scheduleId`, `limit` and `offset` | `200` with the signed-in user’s import and export summaries, newest first |
 | `GET /jobs/{id}` | No body | `200` with the owner’s import or export summary |
 | `GET /jobs/{id}/result` | Optional `after`, a nonnegative page number, default 0 | `200` with one result page, available after successful completion |
@@ -68,7 +72,7 @@ A **JSON import** requires `object` and an array of 1–200 `rows`. Each row con
 
 When a failed import identifies a source row, the owner's list, status and repeated submission responses include `rowFailure` with its one-based `row` number across the entire JSON array or NDJSON stream. Where available, `issues` contains bounded record-validation details with the object, field, stable code and public constraint parameters. The diagnostic remains available after the input is discarded. Global run history and other users' responses omit it.
 
-An **export** requires `object`. An optional `ids` array selects 1–200 distinct canonical UUIDs. Omitting it starts a background export of all readable records in ID order, even when the total exceeds 200. The server selects the handler, group and effective user. An import requires both record create and read permissions. An export requires read permission. The consumer rechecks current access on every batch and uses the ordinary row and field rules. A multi-batch export does not guarantee a transaction-wide snapshot. For example, `{"object":"Invoice","batchSize":25}` exports the records this user can read. A supplied `ids` array preserves selection order. An inaccessible or missing selected record fails the run.
+A **JSON export** requires `object`. An optional `ids` array selects 1–200 distinct canonical UUIDs. Omitting it starts a background export of all readable records in ID order, even when the total exceeds 200. The server selects the handler, group and effective user. An import requires both record create and read permissions. An export requires read permission. The consumer rechecks current access on every batch and uses the ordinary row and field rules. A multi-batch export does not guarantee a transaction-wide snapshot. For example, `{"object":"Invoice","batchSize":25}` exports the records this user can read. A supplied `ids` array preserves selection order. An inaccessible or missing selected record fails the run.
 
 For larger imports, use `POST /api/web/jobs/imports?object=Invoice&batchSize=50` with `Content-Type: application/x-ndjson`. Each line contains one JSON object with a `values` property. The stream contains no array or header line.
 
@@ -79,9 +83,69 @@ For larger imports, use `POST /api/web/jobs/imports?object=Invoice&batchSize=50`
 
 The `object` query parameter is required, and `batchSize` is optional (1–200, default 50). The consumer checks the initiating account’s record access before reading any rows. Both the stream and its normalized temporary representation are limited to 100 MiB. Each input line and each stored page must fit within 1 MiB. The batch size limits each page. The file may contain more than 200 rows. The daemon accepts up to two concurrent streams. Waiting for an upload slot, reading the body and staging the input share a two-minute submission deadline. The server stages the stream privately and publishes the job and its input pages in one transaction. Invalid or interrupted input publishes no runnable job. Once accepted, the worker commits records batch by batch, as with JSON imports. The ordinary `202` summary, owner checks and optional idempotency key apply to both import representations.
 
-The two manual submission routes accept an optional `Idempotency-Key` header of 1–128 printable ASCII characters. The other jobs routes reject this header. A matching submission by the same user for the same operation returns `202` with the original `Location`, job ID and current owner summary. This also applies after success or failure, including when a previous response was lost. Check `state` and `processed` in the response. A retry requires the current record permissions. JSON whitespace and object member order do not affect the comparison. Number literals retain their spelling. Retry with the original representation and parameters. Switching between JSON and NDJSON does not reproduce the same input. A changed payload, operation parameters or representation with the same key returns `409`. Use a new key to request a new run. Omitting the header creates independent jobs. Keys remain associated with the run for its [history lifetime](GO_JOBS.md#bulk-records).
+The JSON and NDJSON submission routes and the file export route accept an optional `Idempotency-Key` header of 1–128 printable ASCII characters. Worksheet apply requires this header. The other jobs routes reject it. A matching submission by the same user for the same operation returns `202` with the original `Location`, job ID and current owner summary. This also applies after success or failure, including when a previous response was lost. Check `state` and `processed` in the response. A retry requires the current record permissions. JSON whitespace and object member order do not affect the comparison. Number literals retain their spelling. Retry with the original representation and parameters. Switching between JSON and NDJSON does not reproduce the same input. A changed payload, operation parameters or representation with the same key returns `409`. Use a new key to request a new run. Omitting the header creates independent jobs. Keys remain associated with the run for its [history lifetime](GO_JOBS.md#bulk-records).
 
 For an export, read `GET /jobs/{id}/result` and pass the returned `number` as `after` on the next request. Each populated response is `{"number":1,"rows":[...]}`. The worker fits at most the requested batch size and 1 MiB of serialized rows on a page. An individual record that cannot fit fails the run. Rows contain `id`, `version`, `values` and optional `warnings` about stored values. The worker and the download route use the same [export projection](../../mp-backend/internal/postgres/records_read.go) and exclude editor-only `ruleStates` and dynamic requiredness checks from both the page and its content digest. Use the record detail route for current editor hints. When no page remains, including after a successful import, the response is `{"number":null,"rows":[]}`. Each populated page is rebuilt under the current owner’s permissions. If a record’s version or visible contents have changed since processing, an affected page cannot be retrieved and the client should start a fresh export. Private execution manifests are never sent to the browser.
+
+## CSV and XLSX exchange
+
+Use the worksheet routes for interactive file exchange. The browser sends the original file and a mapping. The server parses the data and runs record creation or export under the signed-in user. No route accepts a supplied account, role or queue. These routes are manual only.
+
+### Inspect and validate
+
+Send `POST /jobs/imports/preview` with `multipart/form-data`. The first part must be a text field named `options` containing a JSON object up to 1 MiB. The second and last part must be `file` containing the source bytes. The browser can use `FormData.append("options", JSON.stringify(options))` followed by `FormData.append("file", file)`. Allow the browser to supply the multipart boundary.
+
+Start with `{"object":"Invoice","format":"csv"}`. The response includes `headers`, up to five `sample` rows, `rows` (excluding the header), and `columns` with zero-based `column` and `suggestedType`. Suggestions use this sample and never create fields automatically. Show the user the published record schema and offer fields with `create` permission. Repeat the preview with an explicit `mapping`. Each source position and each target field can appear at most once. Unmapped columns are ignored.
+
+```json
+{
+  "object": "Invoice",
+  "format": "csv",
+  "timeZone": "Europe/Moscow",
+  "batchSize": 50,
+  "mapping": [
+    {"column": 0, "field": "name"},
+    {"column": 1, "field": "customer", "target": "Customer"},
+    {"column": 2, "field": "paidAt", "newField": {"type": "datetime", "label": "Paid at"}}
+  ]
+}
+```
+
+An explicit `newField` requires `admin/metadata:update` and uses the ordinary publication checks. It adds a scalar or string-array field to an existing object. The supported types are listed in the web OpenAPI `SheetPreviewOptions` schema. The preview compiles the change without publishing it. `skipAutomations: true` requires administrative bypass and suppresses record workflows. Ordinary permissions, field validation and database constraints still apply. The default runs workflows as for ordinary record creation.
+
+* Use `format: "xlsx"` for the first sheet or `"csv"` for delimited text. Use nonempty headers, up to 512 columns and up to 100,000 data rows. Short rows are padded with empty cells. CSV accepts UTF-8 with optional BOM. The default delimiter is a semicolon. Comma and tab are available through `delimiter`. Encoding and delimiter only apply to CSV.
+* Set `legacy: true` when importing a worksheet exported by the older application. The legacy CSV adapter tries UTF-8 first, then Windows-1251. Select `encoding: "windows-1251"` explicitly if necessary. The source might contain formula protection apostrophes. The server can remove them from negative numbers and leading phone plus signs. It preserves ambiguous text apostrophes. XLSX uses original cell values, including Excel serial dates. An Excel error cell or formula without a cached result rejects the input. The legacy adapter wraps old rich text documents in the current versioned format. The legacy formats are input only.
+* Empty cells leave a field unspecified. Use exact decimal notation without grouping characters. Booleans accept `true`, `false`, `1`, `0`, `да` or `нет`. Lists accept JSON arrays. A single cell can hold a JSON object keyed by the roles of a compound field. A bare monetary amount requires a fixed currency on the destination field.
+* Use ISO dates or `DD.MM.YYYY`. Timestamps can carry an explicit offset. Offset-free timestamps use the supplied IANA `timeZone` or UTC. Local times in daylight-saving gaps and overlaps need an explicit offset.
+* Map a relation by exact readable title, canonical UUID or user login. Multi-relations accept a JSON array of those strings. Specify `target` for a relation with multiple possible object types. A missing or ambiguous match rejects that row. The importer never creates missing linked records.
+
+The mapped preview adds each mapped column’s `targetType` and the requested `newFields`. It reports `invalidRows`, `matches` with `matched`, `missing` and `ambiguous` occurrence counts and up to 20 public `errors`. Each error contains a logical `row` (header is 1), a stable `code`, and optional `field` and `params`. Only a valid, mapped preview includes `digest`. No records are reserved during preview. Live constraints, linked records, permissions and workflows can still affect execution.
+
+### Apply and track progress
+
+For `POST /jobs/imports/apply` repeat both parts and add the returned `digest` to `options`. Send a stable `Idempotency-Key` header. The server repeats validation and checks the source bytes, normalized mapping, target revision, initiating user and resolved values. A stale digest requires a new preview. Each original file and its normalized input must fit in 100 MiB, each row and stored page in 1 MiB. Upload, parsing and staging share a two-minute deadline.
+
+After validation, a single transaction publishes any requested new fields and queues the complete job. A rejected submission leaves the schema unchanged. A later cancellation or failed page leaves the published fields in place. The import creates records only and commits each page independently. Use `processed` to find the committed prefix. `rowFailure.row` counts data rows starting at 1, so add one for the logical worksheet row. Keep the same key and payload for retries after a lost response. After a partial failure, preview only the remaining rows with the current schema and use a new key.
+
+### Export a selection
+
+Send `POST /jobs/exports/file` as JSON. For example, the following request selects published fields from matching readable invoices.
+
+```json
+{
+  "object": "Invoice",
+  "format": "xlsx",
+  "columns": [
+    {"field": "name", "header": "Invoice"},
+    {"field": "customer", "header": "Customer"}
+  ],
+  "query": {"search": "July"}
+}
+```
+
+Select one of `ids` (1–200 distinct UUIDs in the requested order), `token` (a one-use active [record selection](RECORDS.md#selecting-and-changing-multiple-records)), or `query` (`filter`, `filterText` and `search` as on record selections). Omission selects all readable active records. Selection limits apply, including the 100,000-row cap and exclusion of `User`. Server-side selections use UUID order. `columns` lists 1–512 logical fields or `id` in output order with a nonempty `header` for each. Hidden row-specific values stay blank. Relations use authorized display labels only. Lists and compound values use JSON. The format is `csv` or `xlsx`. The optional `batchSize` and `Idempotency-Key` work as for other export submissions.
+
+The server freezes membership and record versions in the submission transaction. The worker verifies them and produces the bounded result manifests. After `succeeded`, request `GET /jobs/{id}/file`. The server builds a private file under one current read snapshot, checking every manifest before it sends a byte. A changed record, projection or grant can invalidate the file. Start a new export in that case. The download has a `Content-Length` and an attachment filename. UTF-8 CSV uses a BOM, semicolons and a protective apostrophe on formula-like cells. XLSX uses text cells, preserving decimal precision. A cell over the Excel limit of 32,767 characters fails the download with `413`. Neither format executes formulas.
 
 ## Failure responses
 
@@ -94,9 +158,9 @@ The shared web response is a JSON object with an `error` code. A known route sup
 | `403` | `jobs_forbidden` when the current jobs or record grant denies the action. The shared router may return `untrusted_origin`, `invalid_csrf` or `preflight_denied` |
 | `404` | `job_not_found` for an unknown or inaccessible run, schedule or other addressed job resource, including an unavailable referenced record. Unknown paths or malformed UUID routes use `not_found` |
 | `405` | `method_not_allowed`, with an `Allow` header |
-| `408` | `request_timeout` when a streamed import exceeds its submission deadline |
+| `408` | `request_timeout` when a streamed import or worksheet operation exceeds its deadline |
 | `409` | `job_conflict` for conflicting submission keys, results requested before success, or changed export data |
-| `413` | `request_too_large` |
+| `413` | `request_too_large` or `export_too_large` |
 | `415` | `unsupported_media_type` when the representation is unsupported. JSON bodies require `application/json`, and only the import route accepts `application/x-ndjson` |
 | `503` | `jobs_unavailable` or `iam_unavailable` when a required service cannot complete the operation |
 

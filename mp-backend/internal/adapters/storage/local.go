@@ -18,7 +18,7 @@ import (
 type Local struct {
 	LocalRoot string
 	// checkLocalRoot verifies the opened volume before accessing any connection.
-	// Only Put may initialize a volume. Get and Probe pass creating=false.
+	// Blob and marker writes may initialize a volume. Get and Probe pass creating=false.
 	checkLocalRoot func(root *os.Root, creating bool) error
 }
 
@@ -41,7 +41,7 @@ func (d Local) InitializeLocalVolume() error {
 // Open each directory as a separate rooted handle. Lstat and SameFile additionally
 // exclude in-tree symlinks, which could alias another purpose or connection.
 // For read-only probes a missing subdirectory falls back to its existing parent.
-func (d Local) directory(subroot, purpose string, create, probe bool) (*os.Root, error) {
+func (d Local) directory(subroot, directory string, create, probe bool) (*os.Root, error) {
 	if d.LocalRoot == "" || !filepath.IsAbs(d.LocalRoot) {
 		return nil, storage.ErrUnavailable
 	}
@@ -76,8 +76,8 @@ func (d Local) directory(subroot, purpose string, create, probe bool) (*os.Root,
 	if subroot != "" {
 		parts = strings.Split(subroot, "/")
 	}
-	if purpose != "" {
-		parts = append(parts, purpose)
+	if directory != "" {
+		parts = append(parts, strings.Split(directory, "/")...)
 	}
 	for _, part := range parts {
 		info, err = r.Lstat(part)
@@ -122,6 +122,18 @@ func sameDir(r *os.Root, info fs.FileInfo) bool {
 	return err == nil && os.SameFile(info, current)
 }
 
+var localRecords pathLocks
+
+// Coordinate directory pruning with writers that may have opened a record
+// directory but have not yet created their private temporary file.
+func (d Local) lockRecord(ctx context.Context, subroot, directory string) (func(), error) {
+	parts := strings.SplitN(directory, "/", 4)
+	if len(parts) < 4 {
+		return func() {}, nil
+	}
+	return localRecords.acquire(ctx, filepath.Join(d.LocalRoot, subroot, parts[0], parts[1], parts[2]))
+}
+
 func (Local) Type() string { return "local" }
 func (d Local) Validate(c storage.Config) error {
 	if c.Type == d.Type() && validRoot(c.Root) && len(c.Options) == 0 {
@@ -137,24 +149,29 @@ func (d Local) Prepare(_ context.Context, c storage.Config) (storage.Config, err
 func (d Local) Destination(c storage.Config) string                { return destination(d.Type(), c.Root) }
 func (d Local) SameCredentialTarget(old, next storage.Config) bool { return sameTarget(d, old, next) }
 func (d Local) Put(ctx context.Context, c storage.Config, key, path string, limit int64) error {
-	return upload(ctx, d.Validate(c), key, path, limit, func(ctx context.Context, purpose, id string, src *os.File) error {
-		root, err := d.directory(c.Root, purpose, true, false)
+	return upload(ctx, d.Validate(c), key, path, limit, func(ctx context.Context, directory, leaf string, src *os.File) error {
+		unlock, err := d.lockRecord(ctx, c.Root, directory)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		root, err := d.directory(c.Root, directory, true, false)
 		if err != nil {
 			return err
 		}
 		defer root.Close()
-		return atomicWrite(ctx, root, id, true, limit, func(w io.Writer) error { _, err := io.Copy(w, src); return err })
+		return atomicWrite(ctx, root, leaf, true, limit, func(w io.Writer) error { _, err := io.Copy(w, src); return err })
 	})
 }
 
 func (d Local) Get(ctx context.Context, c storage.Config, key, path string, limit int64) (string, error) {
-	return download(ctx, d.Validate(c), key, path, limit, func(ctx context.Context, purpose, id string, w io.Writer) error {
-		root, err := d.directory(c.Root, purpose, false, false)
+	return download(ctx, d.Validate(c), key, path, limit, func(ctx context.Context, directory, leaf string, w io.Writer) error {
+		root, err := d.directory(c.Root, directory, false, false)
 		if err != nil {
 			return err
 		}
 		defer root.Close()
-		f, err := root.OpenFile(id, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		f, err := root.OpenFile(leaf, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 		if err != nil {
 			return err
 		}

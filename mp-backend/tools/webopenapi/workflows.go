@@ -71,7 +71,7 @@ func workflowSchemas() map[string]obj {
 	}, "kind")
 	node["description"] = "A single command can stand alone. In a larger process every non-end node needs next. Conditions and approvals also need else. Use one command for command and up to 32 database commands for compound-command. A foreach invokes process with a bounded collection. HTTP uses an existing destination ID."
 	trigger := object(obj{
-		"events":    list(enum("create", "update", "restore", "delete")),
+		"events":    list(enum("create", "update", "restore", "delete", "task_assigned", "task_completed", "task_cancelled", "task_reopened", "task_rescheduled")),
 		"dateField": text, "cron": text, "zone": text, "pipeline": flag,
 		"webhookKey": obj{"$ref": "#/components/schemas/RecordId", "description": "Dedicated integration key ID authorized to start this process. Never send its bearer secret in a definition."},
 	})

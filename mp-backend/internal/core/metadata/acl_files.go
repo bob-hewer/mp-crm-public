@@ -33,13 +33,24 @@ type aclDocument struct {
 
 func grantKey(g RoleGrant) string { return g.RoleID + "/" + g.Action + "/" + g.Scope }
 
-var objectActions = [...]string{"create", "read", "update", "delete", "archive", "restore", "relate", "assign", "read_feed", "comment", "attach"}
+// ProtectedFieldsAction is an additional object permission. It never grants
+// access to a row or replaces the ordinary action and field checks.
+const ProtectedFieldsAction = "protected_fields"
+
+var objectActions = [...]string{"create", "read", "update", "delete", "archive", "restore", "relate", "assign", "read_feed", "comment", "attach", ProtectedFieldsAction}
 
 func validGrantAction(action string) bool { return slices.Contains(objectActions[:], action) }
 
+func validGrantScope(action, scope string) bool {
+	if action == ProtectedFieldsAction {
+		return scope == "all"
+	}
+	return scope == "all" || scope == "own" || scope == "group"
+}
+
 func parseGrantKey(key string) (RoleGrant, error) {
 	parts := strings.Split(key, "/")
-	if len(parts) != 3 || !identity.Valid(parts[0]) || !validGrantAction(parts[1]) || !slices.Contains([]string{"all", "own", "group"}, parts[2]) {
+	if len(parts) != 3 || !identity.Valid(parts[0]) || !validGrantAction(parts[1]) || !validGrantScope(parts[1], parts[2]) {
 		return RoleGrant{}, fmt.Errorf("invalid role/action/scope key %q", key)
 	}
 	return RoleGrant{RoleID: parts[0], Action: parts[1], Scope: parts[2]}, nil
@@ -130,13 +141,8 @@ func (c *Catalog) ValidScopeField(object, field, target string) bool {
 		return false
 	}
 	f := c.definitions.Objects[object].Fields[field]
-	if f.Type != "relation" && f.Type != "relation_many" && f.Type != "createdBy" || f.IsCredential() {
+	if f.Type != "relation" && f.Type != "relation_many" && f.Type != "createdBy" {
 		return false
-	}
-	for _, flag := range []string{"hidden", "archived", "deleted"} {
-		if string(f.Settings[flag]) == "true" {
-			return false
-		}
 	}
 	switch b.OwnerCardinality {
 	case "one":
@@ -163,8 +169,14 @@ func (c *Catalog) validateObjectACL(object string, p ObjectACL) error {
 		attrs[a.Key] = true
 	}
 	for _, g := range p.Grants {
+		if !validGrantScope(g.Action, g.Scope) {
+			return fmt.Errorf("invalid scope %q for %s", g.Scope, g.Action)
+		}
 		if !p.supportsScope(g.Scope) {
 			return fmt.Errorf("missing ownership field for %s", g.Scope)
+		}
+		if g.Action == ProtectedFieldsAction && (g.Fields != nil || g.FieldAccess != nil || g.AttributeAccess != nil) {
+			return errors.New("protected_fields cannot specify fields or attributes")
 		}
 		if g.Action == "delete" && (g.Fields != nil || len(g.FieldAccess) > 0 || len(g.AttributeAccess) > 0) {
 			return errors.New("delete grant cannot specify fields or attributes")
@@ -311,7 +323,8 @@ func validateACLDelta(p document) error {
 			}
 			for key, body := range grants {
 				path := "/grants/" + escapePointer(key)
-				if _, err := parseGrantKey(key); err != nil {
+				grant, err := parseGrantKey(key)
+				if err != nil {
 					return err
 				}
 				if body == nil {
@@ -320,6 +333,9 @@ func validateACLDelta(p document) error {
 				changes, ok := body.(document)
 				if !ok {
 					return AtSourcePath(path, errors.New("expected grant object"))
+				}
+				if grant.Action == ProtectedFieldsAction && len(changes) != 0 {
+					return AtSourcePath(path, errors.New("protected_fields requires an empty grant object"))
 				}
 				for setting, change := range changes {
 					member := path + "/" + escapePointer(setting)

@@ -80,13 +80,18 @@ func decodeRoleTemplate(doc document) (RoleTemplate, error) {
 	if t.Files == nil {
 		return t, AtSourcePath("/files", fmt.Errorf("missing storage settings"))
 	}
+	// Earlier role files, including General's saved factory baseline, predate
+	// this permission. Never infer it from existing read or write grants.
+	if _, ok := t.Objects.Actions[ProtectedFieldsAction]; !ok {
+		t.Objects.Actions[ProtectedFieldsAction] = "none"
+	}
 	for _, a := range objectActions {
 		if _, ok := t.Objects.Actions[a]; !ok {
 			return t, AtSourcePath("/objects/actions/"+escapePointer(a), fmt.Errorf("missing object action"))
 		}
 	}
 	for a, scope := range t.Objects.Actions {
-		if !validGrantAction(a) || !slices.Contains([]string{"none", "own", "all"}, scope) {
+		if !validGrantAction(a) || scope == "group" || scope != "none" && !validGrantScope(a, scope) {
 			return t, AtSourcePath("/objects/actions/"+escapePointer(a), fmt.Errorf("invalid object action or scope"))
 		}
 	}

@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"sync"
-
-	"mpcrm/internal/core/records/identity"
 )
 
 // Deletion is an optional driver capability. Ordinary transfer and health
@@ -26,7 +24,7 @@ func (a *Adapters) Remove(ctx context.Context, c Config, key string) error {
 // cleanup plan. Use both original assignments, including any interrupted PUT
 // whose ready bit was never committed. Missing objects are safe to retry.
 func (s *Service) RemoveBlobs(ctx context.Context, f File) error {
-	if f.Purpose != Files || !identity.Valid(f.ID) || f.PrimaryID == "" || f.PrimaryID == f.ReplicaID {
+	if f.Purpose != Files || !f.ValidBlobKey() || f.PrimaryID == "" || f.PrimaryID == f.ReplicaID {
 		return ErrInvalid
 	}
 	driver, ok := s.driver.(blobRemover)

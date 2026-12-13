@@ -405,6 +405,15 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	const manager = "/api/web/admin/metadata"
 	web.call("GET", manager, nil, 200, &catalog)
 	type objectMap = map[string]any
+	var preview struct {
+		Revision, Candidate string
+		Objects             []struct{ Key string }
+	}
+	web.call("POST", manager+"/preview", objectMap{"revision": catalog.Revision, "objects": objectMap{"QuotePreview": objectMap{"fields": objectMap{"budget": objectMap{"type": "decimal"}}}}}, 200, &preview)
+	if len(preview.Objects) != 1 || preview.Objects[0].Key != "QuotePreview" || preview.Revision != catalog.Revision || preview.Candidate == catalog.Revision {
+		t.Fatal(preview)
+	}
+	web.call("GET", web.recordsPath("QuotePreview")+"/schema", nil, 404, nil)
 	web.call("POST", manager, objectMap{"revision": catalog.Revision, "objects": map[string]json.RawMessage{
 		"LineItem":  json.RawMessage(`{"relations":{"parent":{"targets":["Tag","Team"]},"choice":{"targets":["Tag"]}},"fields":{"parent":{"type":"parent"},"choice":{"type":"relation","settings":{"rules":{"visible":[{"field":"limit","op":"eq","value":8}]}}},"qty":{"type":"integer","settings":{"defaultValue":1}},"price":{"type":"decimal"},"used":{"type":"integer"},"limit":{"type":"integer"},"total":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{qty} * {price}"}}},"display":{"type":"expression","settings":{"expressionTemplate":{"source":"Line {name}"}}}}}`),
 		"BatchItem": batchItemDefinition(t, 0, "memo"),
@@ -464,6 +473,32 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	}
 	checkWorkflowTransports(t, web, public, key.ID)
 	checkQuoteExample(t, web, public)
+	t.Run("conditional schema", func(t *testing.T) {
+		var tag string
+		for _, status := range []int{200, 304} {
+			req, err := http.NewRequestWithContext(t.Context(), "GET", web.addr+web.recordsPath("LineItem")+"/schema?fields=name", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Origin", graphOrigin)
+			if tag != "" {
+				req.Header.Set("If-None-Match", tag)
+			}
+			resp, err := web.client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if err != nil || resp.StatusCode != status || resp.Header.Get("ETag") == "" || resp.Header.Get("Access-Control-Expose-Headers") != "ETag" {
+				t.Fatal("conditional schema", resp.StatusCode, resp.Header.Get("Access-Control-Expose-Headers"), err)
+			}
+			if status == 304 && (resp.Header.Get("ETag") != tag || len(b) != 0) {
+				t.Fatal("cached schema response changed")
+			}
+			tag = resp.Header.Get("ETag")
+		}
+	})
 	for _, client := range []recordHTTPFixture{public, web} {
 		var info struct {
 			Revision, TitleField string
@@ -520,6 +555,8 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 			}
 		}
 	}
+	checkRelatedDisplay(t, web, otherTag)
+	checkRelatedDisplay(t, public, otherTag)
 	checkNumericQuery(t, web)
 	checkNumericQuery(t, public)
 	checkRecordActions(t, web, groupID)
@@ -885,7 +922,10 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		t.Fatal("stale warning", warnings)
 	}
 
+	t.Run("protected fields and discovery", func(t *testing.T) { checkProtectedAPI(t, web, public, role.ID) })
 	t.Run("browser lifecycle and autosave", func(t *testing.T) { checkLifecycleAPI(t, web) })
+	t.Run("task plan replay", func(t *testing.T) { testTaskPlanReplay(t, web, public) })
+	t.Run("legacy import", func(t *testing.T) { testLegacyImport(t, web) })
 	t.Run("stateful drafts", func(t *testing.T) { testRecordDraftsOverHTTP(t, pool, web, public) })
 	t.Run("explicitly disabled General survives a missing policy source", func(t *testing.T) {
 		const route = "/api/web/admin/acl/Team"
@@ -1060,4 +1100,119 @@ func checkQuoteExample(t *testing.T, web, public recordHTTPFixture) {
 	}
 	web.call("DELETE", web.recordsPath("QuoteLine")+"/"+line.ID+"?version="+fmt.Sprint(web.get("QuoteLine", line.ID).Version), nil, 204, nil)
 	public.call("GET", public.recordsPath("QuoteLine")+"/"+line.ID, nil, 404, nil)
+}
+
+func checkProtectedAPI(t *testing.T, web, public recordHTTPFixture, roleID string) {
+	web.T, public.T = t, t
+	web.idempotencyKey, public.idempotencyKey = "", ""
+	type doc = map[string]any
+	const object = "MemberProfile"
+	const field = "passportNumber"
+	const admin = "/api/web/admin/metadata"
+	const policy = "/api/web/admin/acl/" + object
+	publish := func(protect bool) {
+		t.Helper()
+		var catalog struct{ Revision string }
+		web.call("GET", admin, nil, 200, &catalog)
+		definition := doc{"fields": doc{field: doc{"type": "short_text", "settings": doc{"protected": protect}}}}
+		web.call("POST", admin, doc{"revision": catalog.Revision, "objects": doc{object: definition}}, 200, nil)
+	}
+	publish(false)
+	path := public.recordsPath(object)
+	keyed := public
+	keyed.idempotencyKey = "protected-prior-create"
+	input := doc{"values": doc{"name": "Sample", field: "test value"}}
+	var row records.Row
+	keyed.call("POST", path, input, 201, &row)
+	check := func(visible bool) {
+		t.Helper()
+		got := public.get(object, row.ID)
+		_, present := got.Values[field]
+		if present != visible || got.Values["name"] != "Sample" {
+			t.Fatal("incorrect API row projection", visible)
+		}
+		var schema records.RecordSchema
+		public.call("GET", path+"/schema", nil, 200, &schema)
+		if _, ok := schema.Fields[field]; ok != visible {
+			t.Fatal("schema visibility", visible)
+		}
+		if _, advertised := schema.Fields[field].Settings["protected"]; advertised {
+			t.Fatal("runtime schema sent administrative flag")
+		}
+		var spec json.RawMessage
+		public.call("GET", "/api/v1/openapi.json", nil, 200, &spec)
+		if bytes.Contains(spec, []byte(field)) != visible {
+			t.Fatal("API discovery visibility", visible)
+		}
+	}
+	check(true)
+	publish(true)
+	check(false)
+	keyed.call("POST", path, input, 403, nil)
+	public.call("PATCH", path+"/"+row.ID, doc{"version": row.Version, "values": doc{field: nil}}, 403, nil)
+	if web.get(object, row.ID).Values[field] != "test value" {
+		t.Fatal("admin lost protected value")
+	}
+	var current core.ACLView
+	web.call("GET", policy, nil, 200, &current)
+	before := current
+	current.Grants = append(current.Grants, core.RoleGrant{RoleID: roleID, Action: core.ProtectedFieldsAction, Scope: "all"})
+	web.call("PUT", policy, current, 204, nil)
+	check(true)
+	var granted core.ACLView
+	web.call("GET", policy, nil, 200, &granted)
+	before.Revision = granted.Revision
+	web.call("PUT", policy, before, 204, nil)
+	check(false)
+	var currentCatalog struct{ Revision string }
+	web.call("GET", admin, nil, 200, &currentCatalog)
+	hidden := doc{"fields": doc{field: doc{"type": "short_text", "settings": doc{"hidden": true}}}}
+	web.call("POST", admin, doc{"revision": currentCatalog.Revision, "objects": doc{object: hidden}}, 200, nil)
+	check(false)
+	if _, present := web.get(object, row.ID).Values[field]; present {
+		t.Fatal("administrator received a hidden value")
+	}
+	publish(false)
+	check(true)
+}
+
+func checkRelatedDisplay(t *testing.T, client recordHTTPFixture, tag records.Row) {
+	t.Helper()
+	type body = map[string]any
+	path := client.recordsPath("LineItem")
+	const key = "parent:Tag.name"
+	const projection = "?relatedFields=" + key
+	var schema records.RecordSchema
+	client.call("GET", path+"/schema"+projection, nil, 200, &schema)
+	if f := schema.RelatedFields[key]; f.Type == "" || f.Update || f.Create || len(f.Attributes) != 1 || f.Attributes[0].Key != key {
+		t.Fatal("related schema", f)
+	}
+	var page records.QueryPage
+	client.call("POST", path+"/query", body{"search": "Alpha", "fields": []string{}, "relatedFields": []string{key}}, 200, &page)
+	if len(page.Items) != 1 || len(page.Items[0].Values) != 0 || len(page.Items[0].RelationAccess) != 0 || page.Items[0].RelatedValues[key] != tag.Values["name"] {
+		t.Fatal("related page", page)
+	}
+	card := path + "/" + page.Items[0].ID
+	var row records.Row
+	client.call("GET", card+projection+"&includeAvatar=false", nil, 200, &row)
+	if row.RelatedValues[key] != tag.Values["name"] {
+		t.Fatal("related card", row)
+	}
+	client.call("GET", card+projection+"&relatedFields="+key, nil, 400, nil)
+	client.call("GET", card+"?relatedFields=", nil, 400, nil)
+	client.call("GET", path+"/schema?relatedFields=parent.name", nil, 400, nil)
+	if client.key != "" {
+		return
+	}
+	var initial, edited, plain, reloaded records.DraftView
+	client.call("POST", path+"/drafts"+projection, nil, 201, &initial)
+	draft := path + "/drafts/" + initial.ID
+	client.call("PATCH", draft+"?relatedFields=parent:Tag.missing", body{"revision": initial.Revision, "values": body{"name": "Reject"}}, 400, nil)
+	client.call("PATCH", draft+projection, body{"revision": initial.Revision, "values": body{"parentId": tag.ID, "parentParentType": "Tag"}}, 200, &edited)
+	client.call("GET", draft, nil, 200, &plain)
+	client.call("GET", draft+projection, nil, 200, &reloaded)
+	if edited.RelatedValues[key] != tag.Values["name"] || reloaded.RelatedValues[key] != edited.RelatedValues[key] || plain.RelatedValues != nil || plain.Revision != edited.Revision {
+		t.Fatal("draft projection", edited, plain, reloaded)
+	}
+	client.call("DELETE", fmt.Sprintf("%s?revision=%d", draft, edited.Revision), nil, 204, nil)
 }

@@ -31,6 +31,9 @@ func (r *RecordRepository) StageBulkImport(ctx context.Context, p access.Princip
 		if err := t.allow(object, "read"); err != nil {
 			return err
 		}
+		if err := t.checkSheetImport(object, req.Payload); err != nil {
+			return err
+		}
 		var err error
 		j, err = EnqueueJobTx(ctx, t.Tx, req)
 		if err != nil || j.State != "queued" && j.State != "running" {

@@ -32,7 +32,17 @@ Every object receives the four server-owned audit field types `createdAt`, `crea
 
 Even an empty custom object offers a label, description and optional title field. Title choices are restricted to eligible fields of that object. Each field type declares its own configurable settings. The technical key identifies the field and is read-only after creation. Settings include editability, presentation and copying, defaults and applicable query capabilities. Enum types also declare options and option sources. A setting declaration can restrict structured values to the members supported by that type. For example, an ordinary field can offer conditional visibility, editability, requiredness and invalidity (with a message). Generated and calculated types offer only visibility among those conditions. The catalog validates configuration and binds calculation programs. The [record repository](CALCULATIONS.md#computed-fields-in-go) evaluates computed fields and manages Lookup copies. The [rule compiler](FIELD_VALUES_GO.md#dynamic-rules) binds ordinary conditions to the same catalog before publication.
 
+Configurable field types declare the boolean [protected value setting](ACL.md#protected-field-values). The four server-owned audit types have fixed settings. A delegated metadata editor sees `/settings/protected` as read-only and can preserve it when editing other settings. Only a human administrator can change the effective set of protected fields through the manager. The server compares the published and proposed definitions, including omissions in replacement documents, and rechecks authorization when applying a background change.
+
 The [record image settings](GO_IMAGES.md#record-images-in-collections) determine which image appears in collections. The compiler checks the active field count and indexes its key and mode in the published catalog.
+
+### Hidden record fields
+
+Set `settings.hidden` to `true` on a configurable field to remove it from the runtime projection for every principal. Omission defaults to false. The metadata manager still follows factory setting protection so an authorized editor can reverse the change. The four system audit fields have fixed definitions and the factory identity discriminator stays hidden.
+
+This setting covers editor schemas, values, direct edits, related paths, search, filters, history and file access through the field. A hidden title cannot supply a relation label. An old draft containing a now-inaccessible assignment cannot be read back as authorized input. The setting preserves the stored column, data and record version. A separate calculation that uses the value retains its own output policy. Review those outputs when hiding an input.
+
+Use `presentation` for layout preferences and [protected fields](ACL.md#protected-field-values) for a role-dependent grant. A layout preference alone can leave a value available to the browser. The global visibility gate applies before role checks.
 
 ### Default titles and paired relations
 
@@ -333,3 +343,22 @@ The manager must show the object, field and both result types. Warn that the mig
 List every affected field exactly once and include each affected object in the batch. A malformed confirmation returns `invalid_metadata_request` (400). Missing, mismatched and unused approvals cannot authorize a migration. A stale revision returns `metadata_revision_conflict` (409). Reload the definitions and review the new change before requesting another confirmation. The approval is never saved in a definition, and startup and file publication cannot grant one. Other `migration_required` errors without the type pair and irreversible flag have no such confirmation path. For example, removing materialization, changing a stored Lookup mode or switching a captured path without changing its type requires a separate data conversion.
 
 [Schema preparation](../../mp-backend/internal/core/schema/retype.go) preserves previous results by renaming the original PostgreSQL column, together with the capture state column when applicable. [The transaction](../../mp-backend/internal/migrations/apply.go) then adds a nullable column under the original name, rebuilds stored results and accepts the revision. A failed rebuild rolls back the DDL as well. Private archive columns remain in the physical model across restarts and later migrations. They have no editable field or record API key. After success, reload metadata and invalidate cached values for the previous revision even when field keys are unchanged.
+
+## Editor layouts
+
+The browser API can compile a proposed batch with `POST /api/web/admin/metadata/preview`. Supply the active `revision` and `objects` from a normal publication request. Only users with read and update access to the metadata manager can preview it. The response includes the base `revision`, proposed `candidate` digest and filtered manager views for the submitted objects. Preview checks definitions and references in memory. SQL constraints, stored data, dependencies on saved layouts and any necessary retype confirmation are checked at actual publication. Publish against the original revision through the normal manager endpoint.
+
+A shared layout stores an opaque renderer document with an explicit list of all local field keys it needs. It contains presentation data only. Keep record values, private rules, secrets and per-user settings out of it. The renderer owns the internal format and must declare its inputs. The server never infers references by searching JSON strings.
+
+| Browser request under `/api/web/records/{object}` | Contract |
+| --- | --- |
+| `PUT /layouts/{key}` | Administrator publishes `{"version":0,"revision":"<catalog digest>","fields":["name","amount"],"content":{"sections":[]}}`. Use zero for creation and the last returned version for replacement. Content must be non-null JSON. The whole request body is limited to 1 MiB. Declare up to 1,000 different local field keys. The response returns the accepted layout and version. |
+| `GET /layouts/{key}` | Returns `{layout,schema}` in a single transaction. The schema contains the requested fields and the readable inputs required by their local rules and published calculations. |
+| `DELETE /layouts/{key}?version=…` | Administrator removes that exact version. Returns 204. A stale write or delete returns 409. |
+| `GET /schema?fields=name,amount` | Requests an [editor projection](FIELD_VALUES_GO.md#browser-editor) independently of a layout. Omit `fields` for the full authorized schema. |
+
+A shared layout whose declared fields cannot all be described for the caller is unavailable (404). The client can request the authorized schema to build a fallback. The catalog publisher checks layout dependencies before archiving or purging a referenced field or object. Retire or replace affected layouts first.
+
+The standalone schema GET also accepts [related display paths](QUERY_API_GO.md#related-display-fields). The validator includes the requested local fields and paths. Shared layout declarations remain local.
+
+Keep the exact `ETag` from either GET and send it as `If-None-Match` for that same request. The [repository](../../mp-backend/internal/postgres/layout.go) rechecks live membership, publication and layout version on every read. A match returns 304 with no body and skips fetching the content. The validator covers metadata only. Read actual row values under their own current permissions. Cached responses are private and require revalidation.

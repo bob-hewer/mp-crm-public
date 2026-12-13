@@ -11,8 +11,11 @@ import (
 	"testing"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/jobs/bulk"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/metadata/publication"
+	"mpcrm/internal/core/records"
 	testmetadata "mpcrm/internal/testutil/metadata"
 	"mpcrm/resources"
 )
@@ -52,6 +55,9 @@ func newSubmitRecoveryFixture(t *testing.T) *submitRecoveryFixture {
 		},
 		Current:  func(ctx context.Context) (string, error) { return f.db.Current(ctx) },
 		RoleKeys: func(context.Context) (map[string]string, error) { f.roleKeyReads++; return maps.Clone(f.roleKeys), nil },
+		PublishSheetImport: func(ctx context.Context, c *metadata.Catalog, base string, p access.Principal, sheet bulk.SheetJob) (jobs.Job, error) {
+			return f.db.PublishSheetImport(ctx, c, base, p, sheet)
+		},
 		PublishObjectACL: func(ctx context.Context, c *metadata.Catalog, revision string, p access.Principal, object string) error {
 			return f.db.PublishObjectACL(ctx, c, revision, p, object)
 		},
@@ -278,4 +284,27 @@ func TestSubmitDiscardsJournalAfterDefiniteDatabaseConflict(t *testing.T) {
 
 func (f *submitRecoveryFixture) candidate(objects map[string]json.RawMessage) (*metadata.Catalog, error) {
 	return metadata.LoadObjects(resources.Factory(), os.DirFS(f.files.directory), objects)
+}
+
+func TestSheetImportCannotInferJobReceiptFromCatalogRevision(t *testing.T) {
+	f := newSubmitRecoveryFixture(t)
+	actor := access.Principal{SubjectID: records.NewID()}
+	// Simulate a tentative job result followed by a lost commit reply.
+	// Another writer may have published the same catalog without this job.
+	f.db.PublishSheetImport = func(_ context.Context, c *metadata.Catalog, _ string, _ access.Principal, _ bulk.SheetJob) (jobs.Job, error) {
+		f.accepted = c.Digest()
+		return jobs.Job{ID: records.NewID(), SubjectID: actor.SubjectID}, context.Canceled
+	}
+	raw, err := json.Marshal(map[string]any{"object": "Lead", "input": "sheet", "batchSize": 1, "pages": 1, "rows": 1, "revision": f.next, "sha256": f.next})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheet := bulk.SheetJob{Object: "Lead", Request: jobs.Request{Payload: raw, Group: bulk.Group, Kind: bulk.ImportKind, SubjectID: actor.SubjectID, DedupKey: "worksheet"}, PageCount: 1}
+	j, err := f.service.SubmitSheetImport(t.Context(), actor, f.base, f.documents, sheet)
+	if !errors.Is(err, context.Canceled) || j.ID != "" {
+		t.Fatal("unconfirmed import was acknowledged", j, err)
+	}
+	f.checkFiles(t, true)
+	f.checkJournal(t, false)
+	f.checkView(t, f.next)
 }

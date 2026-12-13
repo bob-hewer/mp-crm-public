@@ -13,6 +13,19 @@ import (
 // Assert the shipped files themselves so runtime inheritance cannot mask a missing role.
 func TestFactoryGeneralIsExplicitAtEveryResource(t *testing.T) {
 	factory := resources.Factory()
+	raw, err := fs.ReadFile(factory, "acl/roles/general.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var template struct {
+		Objects struct{ Actions map[string]string }
+	}
+	if err = json.Unmarshal(raw, &template); err != nil {
+		t.Fatal(err)
+	}
+	if template.Objects.Actions["protected_fields"] != "none" {
+		t.Fatal("General must explicitly disable protected field access")
+	}
 	for _, dir := range []string{"objects", "files", "admin"} {
 		entries, err := fs.ReadDir(factory, "acl/"+dir)
 		if err != nil {
@@ -40,7 +53,11 @@ func TestFactoryGeneralIsExplicitAtEveryResource(t *testing.T) {
 				continue
 			}
 			if dir == "objects" {
-				if doc.FormatVersion != 2 || doc.Owner != "createdBy" {
+				owner := "createdBy"
+				if path == "acl/objects/Task.json" {
+					owner = "assignee"
+				}
+				if doc.FormatVersion != 2 || doc.Owner != owner {
 					t.Errorf("%s uses format %d owner %q", path, doc.FormatVersion, doc.Owner)
 				}
 				want := []string{"assign", "attach", "comment", "create", "delete", "read", "read_feed", "relate", "update"}

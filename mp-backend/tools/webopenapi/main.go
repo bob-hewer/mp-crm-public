@@ -16,6 +16,7 @@ import (
 
 	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/api/web"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/preferences"
 	"mpcrm/internal/core/records"
 )
@@ -88,6 +89,9 @@ func generate(origin string, raw []byte) (obj, error) {
 		},
 		"schemas": browserSchemas(),
 	}
+	for name, schema := range sheetSchemas() {
+		components["schemas"][name] = schema
+	}
 	for name, schema := range jobAndStorageSchemas() {
 		components["schemas"][name] = schema
 	}
@@ -102,14 +106,28 @@ func generate(origin string, raw []byte) (obj, error) {
 	for name, schema := range workflowSchemas() {
 		shared.Components["schemas"][name] = schema
 	}
+	for name, schema := range taskSchemas() {
+		shared.Components["schemas"][name] = schema
+	}
+	for name, schema := range transferSchemas() {
+		shared.Components["schemas"][name] = schema
+	}
+	extendEditorSchemas(shared.Components["schemas"])
+	shared.Components["responses"]["RecordSchema"]["headers"] = editorHeaders()
+	for name, schema := range planningSchemas() {
+		shared.Components["schemas"][name] = schema
+	}
 	for name, schema := range presentationSchemas() {
+		shared.Components["schemas"][name] = schema
+	}
+	for name, schema := range attachmentTreeSchemas() {
 		shared.Components["schemas"][name] = schema
 	}
 	for name, schema := range documentSchemas() {
 		shared.Components["schemas"][name] = schema
 	}
 	paths := obj{}
-	operations := slices.Concat(browserOperations, presentationEndpoints(), workflowEndpoints(), credentialEndpoints(), avatarEndpoints(), documentEndpoints(), profileEndpoints(), collaborationEndpoints(), pushEndpoints(), webhookEndpoints(), liveEndpoints())
+	operations := slices.Concat(browserOperations, presentationEndpoints(), planningEndpoints(), editorEndpoints(), transferEndpoints(), taskEndpoints(), workflowEndpoints(), credentialEndpoints(), avatarEndpoints(), documentEndpoints(), profileEndpoints(), collaborationEndpoints(), pushEndpoints(), webhookEndpoints(), liveEndpoints())
 	for _, r := range operations {
 		path := "/api/web" + r.path
 		if paths[path] == nil {
@@ -160,6 +178,10 @@ func generate(origin string, raw []byte) (obj, error) {
 				} else {
 					responses[code] = webError(code)
 				}
+			}
+			if path == "/api/v1/records/{object}/schema" && method == "get" {
+				params, _ := out["parameters"].([]any)
+				out["parameters"] = editorCache(append(params, obj{"in": "query", "name": "fields", "description": "Comma-separated keys plus their accessible local dependencies. Omit for the full schema.", "schema": obj{"type": "string"}}), responses)
 			}
 			out["responses"] = responses
 			secure(out, method, "/records")
@@ -287,6 +309,10 @@ func browserSchemas() map[string]obj {
 	object := func(required []string, properties obj) obj {
 		return obj{"type": "object", "required": required, "properties": properties}
 	}
+	grant := object([]string{"roleId", "action", "scope"}, obj{"roleId": str, "action": str, "scope": str, "fields": stringsArray, "fieldAccess": obj{"type": "object"}, "attributeAccess": obj{"type": "object"}})
+	grant["if"] = obj{"properties": obj{"action": obj{"const": metadata.ProtectedFieldsAction}}}
+	grant["then"] = obj{"properties": obj{"scope": obj{"const": "all"}}, "maxProperties": 3, "description": "Unlock protected fields for ordinary authorized operations on this object. Omit the grant to disable it."}
+	roleActions := obj{"type": "object", "additionalProperties": str, "properties": obj{metadata.ProtectedFieldsAction: obj{"type": "string", "enum": []string{"none", "all"}, "default": "none"}}}
 	return map[string]obj{
 		"UpsertConflict": {
 			"type": "object", "additionalProperties": false,
@@ -340,11 +366,11 @@ func browserSchemas() map[string]obj {
 			"properties":  obj{"object": str, "field": str, "from": str, "to": str, "irreversible": obj{"const": true}},
 		},
 		"RoleDefinition": object([]string{"revision", "definition"}, obj{"revision": str, "definition": object([]string{"objects", "admin", "files"}, obj{
-			"objects": object([]string{"ownerField", "actions"}, obj{"ownerField": str, "actions": obj{"type": "object", "additionalProperties": str}}),
+			"objects": object([]string{"ownerField", "actions"}, obj{"ownerField": str, "actions": roleActions}),
 			"admin":   obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
 			"files":   obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
 		})}),
-		"ObjectPolicy": object([]string{"revision", "grants"}, obj{"revision": str, "grants": obj{"type": "array", "items": object([]string{"roleId", "action", "scope"}, obj{"roleId": str, "action": str, "scope": str, "fields": stringsArray, "fieldAccess": obj{"type": "object"}, "attributeAccess": obj{"type": "object"}})}, "defaultRoleId": str, "ownerField": str, "groupField": str, "availableScopes": stringsArray}),
+		"ObjectPolicy": object([]string{"revision", "grants"}, obj{"revision": str, "grants": obj{"type": "array", "items": grant}, "defaultRoleId": str, "ownerField": str, "groupField": str, "availableScopes": stringsArray}),
 		"KeyGrant":     object([]string{"id", "userId", "token", "scopes"}, obj{"id": ref("RecordId"), "userId": ref("RecordId"), "token": obj{"type": "string", "description": "Returned only in this response."}, "scopes": stringsArray}),
 		"KeyRequest":   object([]string{"name", "scopes"}, obj{"name": str, "scopes": stringsArray}),
 		"IPReset":      object([]string{"ip"}, obj{"ip": str}),
@@ -433,6 +459,12 @@ func browserOperation(r endpoint) obj {
 				responses[code] = webError(code)
 			}
 		}
+	case attachmentTreePath:
+		params = []any{obj{"$ref": "#/components/parameters/ObjectKey"}, obj{"$ref": "#/components/parameters/RecordID"}}
+		success["content"] = jsonContent(ref("AttachmentTreePage"))
+		for _, code := range []string{"400", "401", "403", "404", "413", "415", "503"} {
+			responses[code] = webError(code)
+		}
 	case "/records/{object}/conflicts", "/records/{object}/conflicts/{id}/resolve":
 		params = []any{obj{"$ref": "#/components/parameters/ObjectKey"}}
 		for _, code := range []string{"400", "401", "403", "404", "503"} {
@@ -453,8 +485,12 @@ func browserOperation(r endpoint) obj {
 	case "/jobs/imports":
 		params = append(params, parameter("object", "query", "string", "Required for NDJSON input. Omit for JSON."), obj{"name": "batchSize", "in": "query", "schema": recordBatchSize(), "description": "Optional NDJSON batch size. Omit for JSON."})
 		fallthrough
-	case "/jobs/exports":
+	case "/jobs/exports", "/jobs/exports/file":
 		params = append(params, parameter("Idempotency-Key", "header", "string", "Optional key for submission retries."))
+	case "/jobs/imports/apply":
+		key := parameter("Idempotency-Key", "header", "string", "Stable key for this create-only import.")
+		key["required"] = true
+		params = append(params, key)
 	case "/jobs/{id}/result":
 		params = append(params, parameter("after", "query", "integer", "Page cursor. Defaults to zero."))
 	case "/jobs", "/admin/jobs/runs":
@@ -469,9 +505,22 @@ func browserOperation(r endpoint) obj {
 			params = append(params, parameter(q, "query", "integer", "Optional pagination setting."))
 		}
 	}
+	switch r.path {
+	case "/jobs/imports/preview", "/jobs/imports/apply", "/jobs/exports/file", "/jobs/{id}/file":
+		for _, code := range []string{"400", "401", "403", "404", "408", "409", "413", "503"} {
+			responses[code] = webError(code)
+		}
+		if r.method == "POST" {
+			responses["415"] = webError("415")
+		}
+	}
 	params = webhookParameters(r, params, success, responses)
 	params = addCollaborationParameters(r, params)
+	params = transferParameters(r, params, success, responses)
+	params = editorParameters(r, params, success, responses)
 	params = presentationParameters(r, params, success, responses)
+	params = planningParameters(r, params, success, responses)
+	params = taskParameters(r, params, success, responses)
 	params = workflowParameters(r, params, success, responses)
 	params = liveParameters(r, params, success, op)
 	if len(params) > 0 {
@@ -479,6 +528,12 @@ func browserOperation(r endpoint) obj {
 	}
 	if r.body != "" {
 		content := jsonContent(ref(r.body))
+		if r.body == "LegacyArchive" {
+			content = obj{"application/zip": obj{"schema": ref(r.body)}}
+		}
+		if r.body == "SheetPreviewForm" || r.body == "SheetApplyForm" {
+			content = obj{"multipart/form-data": obj{"schema": ref(r.body)}}
+		}
 		if r.path == "/jobs/imports" {
 			content["application/x-ndjson"] = obj{"schema": obj{"type": "string", "description": "One JSON object per line. Supply object and optional batchSize query parameters for streaming import."}}
 		}

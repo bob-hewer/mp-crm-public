@@ -1,0 +1,59 @@
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 1,
+  "settings": {
+    "titleField": "name",
+    "indexes": {
+      "fields": [
+        {
+          "field": "task",
+          "unique": true
+        }
+      ]
+    }
+  },
+  "fields": {
+    "name": {
+      "type": "short_text",
+      "settings": {
+        "required": true
+      }
+    },
+    "start": {
+      "type": "datetime",
+      "settings": {
+        "required": true
+      }
+    },
+    "end": {
+      "type": "datetime",
+      "settings": {
+        "required": true
+      }
+    },
+    "performer": {
+      "type": "relation",
+      "settings": {
+        "required": false
+      }
+    },
+    "task": {
+      "type": "relation",
+      "settings": {
+        "required": false
+      }
+    }
+  },
+  "relations": {
+    "performer": {
+      "targets": [
+        "PlanningResource"
+      ]
+    },
+    "task": {
+      "targets": [
+        "Task"
+      ]
+    }
+  }
+}

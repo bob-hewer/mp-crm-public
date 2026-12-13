@@ -170,3 +170,45 @@ func TestYandexFolderPageBoundsAndMalformedUpstream(t *testing.T) {
 		})
 	}
 }
+
+func TestYandexFindRecordFolder(t *testing.T) {
+	c := storage.Config{Type: "yandex_disk", Root: strings.Repeat("x", 249) + "/" + strings.Repeat("y", 255), Options: map[string]string{"access_token": "test-token", "user_id": "42"}}
+	for _, tc := range []struct {
+		second, want string
+		err          error
+	}{
+		{canonicalOrder, movedOrder, nil}, {movedOrder, "", storage.ErrConflict},
+	} {
+		d := diskFolderFixture(t, 200, func(r *http.Request) (int, string) {
+			q := r.URL.Query()
+			if r.Method != "GET" || q.Get("path") != "disk:/"+c.Root+"/"+orderFolder {
+				t.Fatal("wrong parent", q)
+			}
+			switch q.Get("offset") {
+			case "0":
+				return 200, `{"type":"dir","_embedded":{"offset":0,"total":3,"items":[{"type":"file","name":"ignore"},{"type":"dir","name":"` + movedOrder + `"}]}}`
+			case "2":
+				return 200, `{"type":"dir","_embedded":{"offset":2,"total":3,"items":[{"type":"dir","name":"` + tc.second + `"}]}}`
+			}
+			t.Fatal(q)
+			return 500, ""
+		})
+		got, err := d.findRecordFolder(t.Context(), c, orderFolder, orderID, canonicalOrder)
+		if got != tc.want || !errors.Is(err, tc.err) {
+			t.Fatal(got, err)
+		}
+	}
+}
+
+func TestYandexFindRecordFolderRejectsExcessiveListing(t *testing.T) {
+	c := storage.Config{Type: "yandex_disk", Options: map[string]string{"access_token": "test-token", "user_id": "42"}}
+	d := diskFolderFixture(t, 200, func(r *http.Request) (int, string) {
+		if r.Method != "GET" || r.URL.Query().Get("offset") != "0" {
+			t.Fatal("unexpected listing", r.URL)
+		}
+		return 200, `{"type":"dir","_embedded":{"offset":0,"total":10001,"items":[{"type":"dir","name":"` + movedOrder + `"}]}}`
+	})
+	if got, err := d.findRecordFolder(t.Context(), c, orderFolder, orderID, canonicalOrder); got != "" || !errors.Is(err, storage.ErrUnavailable) {
+		t.Fatal(got, err)
+	}
+}

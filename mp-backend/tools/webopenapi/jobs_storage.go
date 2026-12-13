@@ -121,7 +121,13 @@ func addJobOrStorageSuccess(r endpoint, success obj) {
 	case "/admin/jobs/schedules", "/admin/jobs/schedules/{id}":
 		schema = "JobSchedule"
 		list = r.method == "GET"
-	case "/jobs/imports", "/jobs/exports":
+	case "/jobs/imports/preview":
+		schema = "SheetPreview"
+	case "/jobs/{id}/file":
+		file := obj{"schema": obj{"type": "string", "format": "binary"}}
+		success["content"] = obj{"text/csv": file, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": file}
+		success["headers"] = obj{"Content-Disposition": obj{"schema": obj{"type": "string"}}}
+	case "/jobs/imports", "/jobs/exports", "/jobs/imports/apply", "/jobs/exports/file":
 		schema = "OwnedJobRun"
 		success["headers"] = obj{"Location": obj{"description": "Path to the owner's run summary", "schema": obj{"type": "string", "format": "uri-reference"}}}
 	case "/jobs":

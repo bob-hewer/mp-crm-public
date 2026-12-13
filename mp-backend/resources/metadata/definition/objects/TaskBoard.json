@@ -1,0 +1,35 @@
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 1,
+  "settings": {
+    "titleField": "name"
+  },
+  "fields": {
+    "name": {
+      "type": "short_text",
+      "settings": {
+        "required": true
+      }
+    },
+    "wipLimit": {
+      "type": "integer",
+      "settings": {
+        "min": 1,
+        "max": 2147483647
+      }
+    },
+    "requireOutcome": {
+      "type": "boolean"
+    },
+    "resources": {
+      "type": "relation_many"
+    }
+  },
+  "relations": {
+    "resources": {
+      "targets": [
+        "PlanningResource"
+      ]
+    }
+  }
+}

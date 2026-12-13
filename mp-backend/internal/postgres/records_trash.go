@@ -162,6 +162,9 @@ func (t *recordTx) lockLifecycle(object, action string, versions map[string]int6
 		if !records.ValidID(id) || versions[id] < 1 || versions[id] > records.MaxSafeInteger {
 			return nil, records.ErrInvalid
 		}
+		if action != "purge" && !t.reservationWriteAllowed(object, id) {
+			return nil, records.ErrForbidden
+		}
 		if object == "Role" && id == metadata.GeneralRoleID {
 			return nil, records.ErrForbidden
 		}

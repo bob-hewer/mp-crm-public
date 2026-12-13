@@ -116,7 +116,7 @@ func stageUpload(ctx context.Context, src io.Reader, limit int64) (path, digest 
 // Upload publishes a file ID only after one or more immutable copies and
 // their locations (including pending repairs) have been recorded durably.
 func (s *Service) Upload(ctx context.Context, purpose string, src io.Reader) (File, error) {
-	return s.upload(ctx, purpose, src, nil)
+	return s.upload(ctx, purpose, src, false, nil)
 }
 
 // UploadPrepared records the owner and both intended destinations before
@@ -126,14 +126,14 @@ func (s *Service) UploadPrepared(ctx context.Context, purpose string, src io.Rea
 	if reserve == nil {
 		return File{}, ErrInvalid
 	}
-	return s.upload(ctx, purpose, src, func(ctx context.Context, f File, _ string) error {
+	return s.upload(ctx, purpose, src, false, func(ctx context.Context, f File, _ string) error {
 		return reserve(ctx, f)
 	})
 }
 
 // prepare may inspect the staged bytes and reserve destinations. The path
 // is private to the service and valid only for the lifetime of this call.
-func (s *Service) upload(ctx context.Context, purpose string, src io.Reader, prepare func(context.Context, File, string) error) (File, error) {
+func (s *Service) upload(ctx context.Context, purpose string, src io.Reader, attachment bool, prepare func(context.Context, File, string) error) (File, error) {
 	if !ValidPurpose(purpose) || src == nil {
 		return File{}, ErrInvalid
 	}
@@ -147,6 +147,11 @@ func (s *Service) upload(ctx context.Context, purpose string, src io.Reader, pre
 	}
 	defer os.Remove(path)
 	f := File{ID: identity.New(), Purpose: purpose, SHA256: digest, Size: size, PrimaryID: a.PrimaryID, ReplicaID: a.ReplicaID}
+	if attachment {
+		// A draft may never be saved, and a direct create may not yet
+		// have an ID or a title. Publish a named path only after binding.
+		f.BlobKey = "files/_staged/" + f.ID
+	}
 	if prepare != nil {
 		if err := prepare(ctx, f, path); err != nil {
 			return File{}, err
@@ -180,8 +185,6 @@ func (s *Service) upload(ctx context.Context, purpose string, src io.Reader, pre
 	return f, nil
 }
 
-func blobKey(f File) string { return f.Purpose + "/" + f.ID }
-
 func (s *Service) logMissing(purpose, id string) {
 	s.log.Printf("file storage: copy unavailable, repair queued (purpose=%s connection=%s)", purpose, id)
 }
@@ -206,7 +209,7 @@ func (s *Service) verifiedCopy(ctx context.Context, f File, id string) (body *st
 	if err != nil {
 		return nil, false, err
 	}
-	if f.Size < 0 || f.Size > fieldtypes.MaxSafeInteger {
+	if !f.ValidBlobKey() || f.Size < 0 || f.Size > fieldtypes.MaxSafeInteger {
 		return nil, false, ErrInvalid
 	}
 	tmp, err := os.CreateTemp("", "mpcrm-download-*")
@@ -274,6 +277,18 @@ func (s *Service) Download(ctx context.Context, purpose, id string) (File, io.Re
 }
 
 func (s *Service) downloadFile(ctx context.Context, f File) (*stagedFile, error) {
+	body, err := s.downloadPlacement(ctx, f)
+	// A move can retire the old key between a metadata read and the GET.
+	if err != nil && f.BlobKey != "" && ctx.Err() == nil {
+		current, e := s.repo.GetFile(ctx, f.ID)
+		if e == nil && current.BlobKey != f.BlobKey && current.Purpose == f.Purpose && current.SHA256 == f.SHA256 && current.Size == f.Size {
+			return s.downloadPlacement(ctx, current)
+		}
+	}
+	return body, err
+}
+
+func (s *Service) downloadPlacement(ctx context.Context, f File) (*stagedFile, error) {
 	ids := [2]string{f.PrimaryID, f.ReplicaID}
 	if !f.PrimaryReady && f.ReplicaReady {
 		ids[0], ids[1] = ids[1], ids[0]
@@ -297,7 +312,7 @@ func (s *Service) downloadFile(ctx context.Context, f File) (*stagedFile, error)
 }
 
 func (s *Service) markMissing(ctx context.Context, f File, target string) {
-	first, err := s.repo.MarkMissing(ctx, f.ID, target)
+	first, err := s.repo.MarkMissing(ctx, f.ID, target, f.BlobKey)
 	if err != nil {
 		s.log.Printf("file storage: could not record missing copy (purpose=%s connection=%s)", f.Purpose, target)
 		return

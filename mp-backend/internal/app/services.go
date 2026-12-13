@@ -94,6 +94,9 @@ func openApplication(ctx context.Context) (*App, error) {
 	if err = queue.EnsureUploadCleanup(migration); err != nil {
 		return nil, errors.Join(fmt.Errorf("schedule upload cleanup: %w", err), cache.Close(), db.Close())
 	}
+	if err = queue.EnsureAttachmentPlacement(migration); err != nil {
+		return nil, errors.Join(fmt.Errorf("schedule attachment placement: %w", err), cache.Close(), db.Close())
+	}
 	storageRepo, err := db.OpenFileStore(migration, key, adapters)
 	if err != nil {
 		return nil, errors.Join(err, cache.Close(), db.Close())
@@ -118,12 +121,14 @@ func openApplication(ctx context.Context) (*App, error) {
 	adminJobs, handlers := jobServices(queue, store, catalog.Snapshot, store.FileRepair(files))
 	handlers.Register(integrations.OutboundGroup, integrations.OutboundKind, hooks.Run, nil)
 	handlers.Register(bulk.Group, postgres.UploadCleanupKind, store.UploadCleanup(files), nil)
+	handlers.Register(bulk.Group, postgres.AttachmentPlacementKind, store.PlaceAttachments(files), nil)
 	catalog.RegisterSchemaPlans(handlers)
 	handlers.Register(bulk.Group, postgres.ReservationCleanupKind, store.RunReservationCleanup, nil)
 	handlers.Register(bulk.Group, postgres.ReplayCleanupKind, store.RunReplayCleanup, nil)
 	registerPush(handlers, store, cfg.HTTPTrustedOrigin)
 	handlers.RegisterRecovery(workflows.Group, workflows.JobKind, store.RunWorkflow)
 	handlers.RegisterRecovery(workflows.Group, workflows.ScheduleKind, store.RunOccurrence)
+	handlers.RegisterRecovery(workflows.Group, postgres.TaskJobKind, store.RunTaskJob)
 	var web *api.Server
 	if cfg.HTTPEnabled {
 		accounts := db.Accounts().WithLoginLimits(cfg.LoginLimits)
@@ -193,6 +198,8 @@ func databaseCatalogService(directory, state string, db *postgres.Service) *publ
 		PublishObjectACL:         db.PublishObjectACL,
 		PublishRoleDefinition:    db.PublishRoleDefinition,
 		PublishObjectDefinitions: db.PublishObjectDefinitions,
+		PublishImport:            db.PublishImport,
+		PublishSheetImport:       db.PublishSheetImport,
 	}, db.PrepareRecordModel)
 }
 

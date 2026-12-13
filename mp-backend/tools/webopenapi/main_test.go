@@ -56,12 +56,38 @@ func TestWebContract(t *testing.T) {
 		}
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	for _, path := range []string{"availability", "calendar", "backlog", "assignments", "reservations/create", "reservations/change", "reservations/release"} {
+		if paths["/api/web/planning/"+path] == nil {
+			t.Errorf("missing planning endpoint %s", path)
+			continue
+		}
+		command := op("/planning/"+path, "post")
+		if dump(command["security"]) != `[{"csrf":[],"session":[]}]` || strings.Contains(dump(command), "Idempotency-Key") != strings.HasPrefix(path, "reservations/") {
+			t.Errorf("wrong planning command policy for %s", path)
+		}
+	}
+	for _, path := range []string{"/tasks/query", "/tasks/preview", "/tasks/apply", "/tasks/context", "/tasks/seen"} {
+		if paths["/api/web"+path] == nil {
+			t.Errorf("missing task endpoint %s", path)
+			continue
+		}
+		command := op(path, "post")
+		if !strings.Contains(dump(command["security"]), "csrf") || strings.Contains(dump(command), "Idempotency-Key") != (path == "/tasks/apply") {
+			t.Errorf("invalid task command %s", path)
+		}
+	}
 	for _, endpoint := range presentationEndpoints() {
 		action := op(endpoint.path, "post")
 		if dump(action["security"]) != `[{"csrf":[],"session":[]}]` || schemas[endpoint.body] == nil ||
 			!strings.Contains(dump(action["responses"]), "application/json") ||
 			strings.HasSuffix(endpoint.path, "/move") != strings.Contains(dump(action), "Idempotency-Key") {
 			t.Errorf("missing presentation contract for %s", endpoint.path)
+		}
+	}
+	for _, name := range []string{"BoardQuery", "CalendarQuery", "DatasetQuery"} {
+		schema := dump(schemas[name])
+		if strings.Count(schema, "#/components/schemas/RecordQuery") != strings.Count(schema, `"relatedFields":false`) {
+			t.Errorf("%s must exclude relatedFields on each embedded query", name)
 		}
 	}
 	for name, field := range map[string]string{"ImportInput": "rows", "ExportInput": "ids", "JobResultPage": "rows"} {
@@ -127,6 +153,26 @@ func TestWebContract(t *testing.T) {
 	if paths["/api/web/records/{object}/upsert"] != nil || schemas["UpsertCommand"] != nil || schemas["UpsertAccepted"] != nil {
 		t.Fatal("integration-only upsert is exposed to the browser")
 	}
+	treePath := "/records/{object}/{id}/attachment-tree"
+	if paths["/api/web"+treePath] == nil || strings.Contains(string(raw), "attachment-tree") {
+		t.Fatal("attachment tree must be limited to the browser API")
+	}
+	tree := op(treePath, "post")
+	if dump(tree["security"]) != `[{"csrf":[],"session":[]}]` || strings.Contains(dump(tree["parameters"]), "Idempotency-Key") ||
+		!strings.Contains(dump(tree["requestBody"]), "AttachmentTreeQuery") || !strings.Contains(dump(tree["responses"]), "AttachmentTreePage") {
+		t.Fatal("incomplete attachment tree operation", tree)
+	}
+	input := schemas["AttachmentTreeQuery"]["properties"].(obj)
+	if input["path"].(obj)["maxItems"] != 4 || input["limit"].(obj)["maximum"] != 200 || input["limit"].(obj)["default"] != 50 ||
+		input["offset"].(obj)["minimum"] != 0 || schemas["AttachmentTreeHop"]["additionalProperties"] != false {
+		t.Fatal("incorrect attachment tree input", input)
+	}
+	items := dump(schemas["AttachmentTreeItem"])
+	for _, kind := range []string{"image", "attachments", "relation", "record", "file"} {
+		if !strings.Contains(items, `"`+kind+`"`) {
+			t.Error("missing attachment tree item kind", kind)
+		}
+	}
 	list := op("/records/{object}/conflicts", "get")
 	resolve := op("/records/{object}/conflicts/{id}/resolve", "post")
 	if dump(list["security"]) != `[{"session":[]}]` || !strings.Contains(dump(list["parameters"]), "state") || !strings.Contains(dump(list["responses"]), "ConflictPage") || schemas["UpsertConflict"] == nil {
@@ -149,10 +195,42 @@ func TestWebContract(t *testing.T) {
 			t.Errorf("missing %s on attachment download", name)
 		}
 	}
-	for _, name := range []string{"ImageVariant", "RecordSearch", "Record", "TrashedRow", "RelationAccess", "FieldIssue", "VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "LifecyclePreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "RecordSchema", "ViewList", "SavedView", "ViewPreferences"} {
+	for _, name := range []string{"ImageVariant", "RecordSearch", "Record", "RelatedFields", "RelatedFieldPath", "RelatedValues", "RecordQuery", "TrashedRow", "RelationAccess", "FieldIssue", "VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "LifecyclePreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "ViewList", "SavedView", "ViewPreferences"} {
 		if schemas[name] == nil || dump(schemas[name]) != dump(public.Components.Schemas[name]) {
 			t.Fatalf("browser and public schemas diverge for %s", name)
 		}
+	}
+	for _, name := range []string{"RoleDefinition", "ObjectPolicy"} {
+		if !strings.Contains(dump(schemas[name]), "protected_fields") {
+			t.Fatalf("missing protected field grant in %s", name)
+		}
+	}
+	related := map[string]bool{
+		"get /api/web/records/{object}/{id}":          true,
+		"get /api/web/records/{object}/schema":        true,
+		"post /api/web/records/{object}/drafts":       true,
+		"get /api/web/records/{object}/drafts/{id}":   true,
+		"patch /api/web/records/{object}/drafts/{id}": true,
+	}
+	for path, methods := range paths {
+		for method, raw := range methods.(obj) {
+			id := method + " " + path
+			if strings.Contains(dump(raw.(obj)["parameters"]), "#/components/parameters/RelatedFields") != related[id] {
+				t.Errorf("wrong relatedFields support on %s", id)
+			}
+			delete(related, id)
+		}
+	}
+	if len(related) > 0 || dump(schemas["Draft"]["properties"].(obj)["relatedValues"]) != dump(ref("RelatedValues")) {
+		t.Fatal("missing related-field projections", related)
+	}
+	editor := schemas["RecordSchema"]
+	if !strings.Contains(dump(editor), "maxItems") || !strings.Contains(dump(schemas["Draft"]), "relatedRuleStates") || !strings.Contains(dump(op(layoutPath, "get")), "304") || !strings.Contains(dump(op("/records/{object}/schema", "get")), "fields") || !strings.Contains(dump(op(relationEditPath+"/validate", "post")), "MembershipDelta") {
+		t.Fatal("missing editor contract")
+	}
+	delete(editor["properties"].(obj), "validation")
+	if dump(editor) != dump(public.Components.Schemas["RecordSchema"]) {
+		t.Fatal("unrelated shared record schema changes")
 	}
 	if schemas["DraftPreview"] == nil || public.Components.Schemas["DraftPreview"] != nil {
 		t.Fatal("draft preview must be browser-only")
@@ -230,6 +308,9 @@ func TestStorageAndJobDocumentsExposePublicWireTypes(t *testing.T) {
 	for _, test := range []struct{ path, method, field, want string }{
 		{"/jobs", "get", "responses", "OwnedJobRun"}, {"/jobs/{id}", "get", "responses", "OwnedJobRun"},
 		{"/admin/jobs/runs", "get", "responses", "JobRun"}, {"/admin/metadata", "post", "responses", "MetadataChangeError"}, {"/jobs/{id}/result", "get", "responses", "JobResultPage"},
+		{"/jobs/imports/preview", "post", "requestBody", "multipart/form-data"}, {"/jobs/imports/preview", "post", "responses", "SheetPreview"},
+		{"/jobs/imports/apply", "post", "parameters", "Idempotency-Key"}, {"/jobs/imports/apply", "post", "responses", "Location"},
+		{"/jobs/exports/file", "post", "requestBody", "SheetExport"}, {"/jobs/{id}/file", "get", "responses", "text/csv"}, {"/jobs/{id}/file", "get", "responses", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
 		{"/jobs/imports", "post", "requestBody", "application/x-ndjson"}, {"/jobs/imports", "post", "requestBody", "ImportInput"}, {"/jobs/exports", "post", "responses", "Location"},
 		{"/admin/storage/connections", "post", "requestBody", "StorageConnectionInput"}, {"/admin/storage/connections", "get", "responses", "StorageConnection"},
 		{"/admin/storage/folders/list", "post", "responses", "StorageFolderPage"}, {"/admin/storage/folders/create", "post", "requestBody", "StorageFolderCreate"},

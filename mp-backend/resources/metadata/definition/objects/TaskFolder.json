@@ -1,0 +1,22 @@
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 1,
+  "settings": {
+    "titleField": "name"
+  },
+  "fields": {
+    "name": {
+      "type": "short_text",
+      "settings": {
+        "required": true
+      }
+    },
+    "position": {
+      "type": "integer",
+      "settings": {
+        "min": 0,
+        "max": 2147483647
+      }
+    }
+  }
+}

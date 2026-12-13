@@ -141,14 +141,17 @@ func signedDiskURL(u *url.URL) bool {
 	return false
 }
 
-func (d diskClient) link(ctx context.Context, c storage.Config, p, method string) (string, error) {
+func (d diskClient) link(ctx context.Context, c storage.Config, p, method string, overwrite bool) (string, error) {
 	params := url.Values{"path": {p}}
 	action := "download"
 	if method == "PUT" {
 		action = "upload"
-		params.Set("overwrite", "true")
+		params.Set("overwrite", strconv.FormatBool(overwrite))
 	}
 	status, doc, err := d.api(ctx, c, "GET", "/resources/"+action, params)
+	if method == "PUT" && !overwrite && status == http.StatusConflict {
+		return "", storage.ErrConflict
+	}
 	if err != nil || status != 200 || doc["method"] != method || doc["templated"] == true {
 		return "", storage.ErrUnavailable
 	}
@@ -175,7 +178,7 @@ func (d diskClient) transfer(req *http.Request) (*http.Response, error) {
 
 func (d diskClient) get(ctx context.Context, c storage.Config, key string, dst io.Writer, limit int64) error {
 	p := "disk:/" + path.Join(c.Root, key)
-	signed, err := d.link(ctx, c, p, "GET")
+	signed, err := d.link(ctx, c, p, "GET", false)
 	if err != nil {
 		return err
 	}
@@ -200,15 +203,11 @@ func (d diskClient) get(ctx context.Context, c storage.Config, key string, dst i
 
 func (d diskClient) put(ctx context.Context, c storage.Config, key string, src *os.File, limit int64) error {
 	name := path.Join(c.Root, key)
-	dir := "disk:"
-	for segment := range strings.SplitSeq(path.Dir(name), "/") {
-		dir += "/" + segment
-		if err := d.ensureDirectory(ctx, c, dir); err != nil {
-			return err
-		}
+	if err := d.ensureDirectories(ctx, c, path.Dir(name)); err != nil {
+		return err
 	}
 	object := "disk:/" + name
-	signed, err := d.link(ctx, c, object, "PUT")
+	signed, err := d.link(ctx, c, object, "PUT", true)
 	if err != nil {
 		return err
 	}
@@ -270,4 +269,40 @@ func (d diskClient) put(ctx context.Context, c storage.Config, key string, src *
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
+}
+
+func (d diskClient) ensureDirectories(ctx context.Context, c storage.Config, folder string) error {
+	dir := "disk:"
+	for segment := range strings.SplitSeq(folder, "/") {
+		dir += "/" + segment
+		if err := d.ensureDirectory(ctx, c, dir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Disk's DELETE can remove a whole directory. Pin the observed file so a
+// concurrent replacement cannot turn the request into a tree removal.
+func (d diskClient) removeDiskFile(ctx context.Context, c storage.Config, target, digest string) error {
+	sum, err := hex.DecodeString(digest)
+	if err != nil || len(sum) != 16 {
+		return storage.ErrUnavailable
+	}
+	status, _, err := d.api(ctx, c, http.MethodDelete, "/resources", url.Values{"path": {target}, "permanently": {"true"}, "md5": {digest}})
+	if err != nil {
+		return err
+	}
+	switch status {
+	case http.StatusNoContent, http.StatusNotFound:
+		return nil
+	case http.StatusAccepted:
+		// Never follow a supplied operation link. Keep the durable cleanup
+		// pending until a subsequent metadata read confirms absence.
+		status, _, err = d.info(ctx, c, target, "type")
+		if err == nil && status == http.StatusNotFound {
+			return nil
+		}
+	}
+	return storage.ErrUnavailable
 }

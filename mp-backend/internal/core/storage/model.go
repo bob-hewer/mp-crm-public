@@ -34,6 +34,10 @@ type Assignment struct {
 // File pins the destinations selected at upload, even if an administrator later
 // changes an assignment. A Ready bit records a previously verified copy.
 type File struct {
+	// Empty on existing files and raw transfers. Also persisted in the
+	// pending upload receipt so cleanup can locate an interrupted write.
+	FolderID     string `json:"folderId,omitempty"` // record UUID stored in the folder marker
+	BlobKey      string `json:"blobKey,omitempty"`
 	ID           string `json:"id"`
 	Purpose      string `json:"purpose"`
 	SHA256       string `json:"sha256"`
@@ -83,7 +87,7 @@ type Repository interface {
 	// The bool reports the start of an incident for a (purpose, destination) pair.
 	CommitFile(context.Context, File) (bool, error)
 	GetFile(context.Context, string) (File, error)
-	MarkMissing(context.Context, string, string) (bool, error)
+	MarkMissing(context.Context, string, string, string) (bool, error)
 	RepairForJob(context.Context, string) (Repair, error)
 	CompleteJobRepair(context.Context, jobs.Job, Repair) error
 	ClaimWarning(context.Context, time.Time, time.Duration) (Warning, error)

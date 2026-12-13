@@ -4,6 +4,8 @@
 
 ## Record images in collections
 
+The original and its prepared sizes share one [image directory](GO_STORAGE.md#record-file-layout). The [attachment tree](GO_ATTACHMENTS.md#expand-the-attachment-tree) lists the original once.
+
 An object can have one active `image` field. For example, declare `"picture": {"type": "image", "settings": {"mode": "avatar"}}` in its fields. A reader with field access can discover the mode in the [record schema](QUERY_API_GO.md#record-schema-for-editors). The server binds the mode to the field at metadata publication. A second active image fails publication with `duplicate_image_field`. Archiving or deleting the old field frees the slot. Hiding it or disabling the preview keeps the slot occupied. Use `attachments` for other files, including additional pictures.
 
 | Field mode | Read option | Default | Returned property | Source |

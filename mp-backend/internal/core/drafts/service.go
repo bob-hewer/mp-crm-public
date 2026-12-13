@@ -13,10 +13,10 @@ import (
 )
 
 type Backend interface {
-	ProjectDraft(context.Context, access.Principal, records.Node, []records.Node, map[records.Ref]map[string]any) (records.DraftProjection, error)
+	ProjectDraft(context.Context, access.Principal, records.Node, []records.Node, map[records.Ref]map[string]any, ...string) (records.DraftProjection, error)
 	InspectDraft(context.Context, access.Principal, records.Node, []records.Node) ([]records.DraftVersionConflict, error)
-	CanOpenDraft(context.Context, access.Principal, string) error
-	PreviewDraft(context.Context, access.Principal, records.Node, []records.Node, map[records.Ref]map[string]any) ([]records.FieldError, error)
+	CanOpenDraft(context.Context, access.Principal, string, ...string) error
+	PreviewDraft(context.Context, access.Principal, records.Node, []records.Node, map[records.Ref]map[string]any, ...string) ([]records.FieldError, error)
 	// ReplayDraft reports the outcome of the whole transaction, including its receipt.
 	ReplayDraft(context.Context, access.Principal, records.Ref, int64, records.Mutation) (records.MutationResponse, Outcome, error)
 }
@@ -48,8 +48,8 @@ func newNodesOnly(nodes []records.Node) error {
 	}
 	return nil
 }
-func (s *Service) Open(ctx context.Context, p access.Principal, object, key string) (records.DraftView, error) {
-	if err := s.backend.CanOpenDraft(ctx, p, object); err != nil {
+func (s *Service) Open(ctx context.Context, p access.Principal, object, key string, relatedFields ...string) (records.DraftView, error) {
+	if err := s.backend.CanOpenDraft(ctx, p, object, relatedFields...); err != nil {
 		return records.DraftView{}, err
 	}
 	state, err := s.cache.Allocate(ctx, ForPrincipal(p), object, key)
@@ -62,7 +62,7 @@ func (s *Service) Open(ctx context.Context, p access.Principal, object, key stri
 		}
 	}
 	result := view(state)
-	result.DraftProjection, err = s.backend.ProjectDraft(ctx, p, state.Root, state.Related, nil)
+	result.DraftProjection, err = s.backend.ProjectDraft(ctx, p, state.Root, state.Related, nil, relatedFields...)
 	return result, err
 }
 
@@ -72,11 +72,11 @@ func (s *Service) QueryInput(ctx context.Context, p access.Principal, ref record
 	return s.read(ctx, p, ref, false)
 }
 
-func (s *Service) Get(ctx context.Context, p access.Principal, ref records.Ref) (records.DraftView, error) {
-	return s.read(ctx, p, ref, true)
+func (s *Service) Get(ctx context.Context, p access.Principal, ref records.Ref, relatedFields ...string) (records.DraftView, error) {
+	return s.read(ctx, p, ref, true, relatedFields...)
 }
 
-func (s *Service) read(ctx context.Context, p access.Principal, ref records.Ref, project bool) (records.DraftView, error) {
+func (s *Service) read(ctx context.Context, p access.Principal, ref records.Ref, project bool, relatedFields ...string) (records.DraftView, error) {
 	state, err := s.cache.Get(ctx, ForPrincipal(p), ref)
 	if err != nil {
 		return records.DraftView{}, err
@@ -91,11 +91,11 @@ func (s *Service) read(ctx context.Context, p access.Principal, ref records.Ref,
 	result := view(state)
 	result.Conflicts = conflicts
 	if project && len(conflicts) == 0 {
-		result.DraftProjection, err = s.backend.ProjectDraft(ctx, p, state.Root, state.Related, nil)
+		result.DraftProjection, err = s.backend.ProjectDraft(ctx, p, state.Root, state.Related, nil, relatedFields...)
 	}
 	return result, err
 }
-func (s *Service) Patch(ctx context.Context, p access.Principal, ref records.Ref, revision int64, delta records.DraftPatch) (records.DraftView, error) {
+func (s *Service) Patch(ctx context.Context, p access.Principal, ref records.Ref, revision int64, delta records.DraftPatch, relatedFields ...string) (records.DraftView, error) {
 	owner := ForPrincipal(p)
 	state, err := s.cache.Get(ctx, owner, ref)
 	if err != nil {
@@ -111,11 +111,8 @@ func (s *Service) Patch(ctx context.Context, p access.Principal, ref records.Ref
 	if err = newNodesOnly(candidate.Related); err != nil {
 		return records.DraftView{}, err
 	}
-	selected := map[records.Ref]map[string]any{ref: delta.Values}
-	for _, n := range delta.Related {
-		selected[records.Ref{Object: n.Object, ID: n.ID}] = n.Values
-	}
-	issues, err := s.backend.PreviewDraft(ctx, p, candidate.Root, candidate.Related, selected)
+	selected := selectedInputs(ref, delta)
+	issues, err := s.backend.PreviewDraft(ctx, p, candidate.Root, candidate.Related, selected, relatedFields...)
 	if err != nil {
 		return records.DraftView{}, err
 	}
@@ -132,7 +129,7 @@ func (s *Service) Patch(ctx context.Context, p access.Principal, ref records.Ref
 		}
 	}
 	result := view(candidate)
-	result.DraftProjection, err = s.backend.ProjectDraft(ctx, p, candidate.Root, candidate.Related, selected)
+	result.DraftProjection, err = s.backend.ProjectDraft(ctx, p, candidate.Root, candidate.Related, selected, relatedFields...)
 	if err != nil {
 		return records.DraftView{}, err
 	}

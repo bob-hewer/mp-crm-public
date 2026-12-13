@@ -1,0 +1,51 @@
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 1,
+  "settings": {
+    "titleField": "name"
+  },
+  "fields": {
+    "name": {
+      "type": "short_text",
+      "settings": {
+        "required": true
+      }
+    },
+    "private": {
+      "type": "boolean"
+    },
+    "position": {
+      "type": "integer",
+      "settings": {
+        "min": 0,
+        "max": 2147483647
+      }
+    },
+    "folder": {
+      "type": "relation"
+    },
+    "members": {
+      "type": "relation_many"
+    },
+    "board": {
+      "type": "relation"
+    }
+  },
+  "relations": {
+    "folder": {
+      "targets": [
+        "TaskFolder"
+      ]
+    },
+    "members": {
+      "targets": [
+        "User"
+      ]
+    },
+    "board": {
+      "targets": [
+        "TaskBoard"
+      ]
+    }
+  }
+}

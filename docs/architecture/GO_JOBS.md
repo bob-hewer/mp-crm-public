@@ -11,7 +11,7 @@ A group selects which work can run and when it is eligible. A queue is a service
 | `workflows` | 2 | Immediate | [Process steps, timers and scheduled occurrences](GO_WORKFLOWS.md) |
 | `webhooks` | 1 | Immediate | [Browser push delivery and subscription expiry](GO_PUSH.md), [outgoing record webhooks](GO_WEBHOOKS.md) |
 | `mail` | 1 | Every five minutes, UTC | Reserved for mailbox polling |
-| `bulk` | 1 | Immediate | Record import, export, batch changes and trash retention |
+| `bulk` | 1 | Immediate | Record import, export, batch changes, trash retention, [file placement and cleanup](GO_STORAGE.md#placement-and-renames) |
 | `storage` | 1 | Immediate | Recovery of missing or corrupt file copies |
 
 Multiple jobs can wait for the same group. The dispatcher takes a free queue from that group and gives preference to groups that have waited longest since their last dispatch. Additional queues allow more jobs from one group to run concurrently, subject to a daemon-wide limit. Producers supply a group and handler kind. No producer or administrator assigns individual jobs to queue IDs. Pending work survives a restart even in immediate mode.
@@ -52,7 +52,7 @@ The streamed digest includes the normalized rows in order and the request descri
 
 The [record batch worker](../../mp-backend/internal/postgres/records_batch_job.go) handles `record_batch` submissions from the [record APIs](RECORDS.md#selecting-and-changing-multiple-records). Each step locks the current lease and checks the metadata digest, originating account, live credential scopes and record permissions. The record changes and the processed count commit together. A lost lease cannot advance the same page twice. The job owns its selection from submission through completion, including after the original token expires. Terminal cleanup drops the selection and submitted values while retaining the summary for polling. Unclaimed expired selections are reclaimed in bounded groups on later selection requests.
 
-An import accepts a bounded JSON request or a streamed NDJSON source of up to 100 MiB. The server validates the stream in a private temporary file before atomically queuing the complete input. No database connection is held while a browser sends the stream. The worker reads one stored input page at a time.
+An import accepts a bounded JSON request, a streamed NDJSON source or a validated [CSV/XLSX worksheet](GO_JOBS_API.md#csv-and-xlsx-exchange). The server validates the stream in a private temporary file before atomically queuing the complete input. No database connection is held while a browser sends the stream. The worker reads one stored input page at a time. When the mapping explicitly requests new fields, the catalog publisher stages the job and its input pages in the SQL transaction that accepts the schema. Recovery of a matching catalog alone cannot acknowledge a specific import. A client with a lost response retries using its original file, options and key.
 
 The import and export workers process up to 50 root records per page by default, configurable from 1 to 200. The [request limits](GO_JOBS_API.md#bulk-imports-and-exports) apply when submitting a job or saving an export schedule. Workers can still resume earlier jobs containing 201–10,000 JSON rows or explicit IDs. They keep the full input and resume at the stored checkpoint with the original batch size.
 
@@ -62,7 +62,9 @@ The worker validates each input graph independently. For a page of independent s
 
 A page that creates roles also commits a checkpoint for ACL publication. The runner recognizes that checkpoint before applying the attempt limit, including after a worker loses its lease. It retries the idempotent publication with backoff until it succeeds, without replaying the rows. Acknowledging publication clears the marker and restores the ordinary retry budget for the next input page. Commit progress counts records as soon as the page is durable.
 
-An export with no selection walks readable records in UUID order. An explicit selection respects the submitted order. Each step reads the authorized projections for a bounded page in one transaction and records references to them. Result retrieval repeats that page read under current grants and compares versions and projected contents. An edited record or a changed grant can make an old page unavailable. A long-running export is not a point-in-time database snapshot. See the [request limits, pagination and response codes](GO_JOBS_API.md).
+A JSON export with no selection walks readable records in UUID order. An explicit selection respects the submitted order. Each step reads the authorized projections for a bounded page in one transaction and records references to them. Result retrieval repeats that page read under current grants and compares versions and projected contents. An edited record or a changed grant can make an old page unavailable. A long-running export is not a point-in-time database snapshot. See the [request limits, pagination and response codes](GO_JOBS_API.md).
+
+A [worksheet export](GO_JOBS_API.md#export-a-selection) pins the same versioned selection as a record batch. Submission consumes the selection and enqueues the run atomically. Changes to the selection schema, ACL revision or root versions can invalidate a pending run. Terminal cleanup drops the selection and private filter while preserving the ordered column specification and result manifests. A download rebuilds all pages in a single transaction using the current owner and verifies the manifests before releasing the file. XLSX sheet data can spill to temporary storage. The database connection is released before the HTTP download starts.
 
 ## Adding a consumer
 
@@ -71,6 +73,10 @@ Implement one bounded, cancellable step as a `jobs.Handler`. Register its stable
 A database producer can call `postgres.EnqueueJobTx` in its existing transaction. For business writes, lock the live lease and call `postgres.FinishJobTx` inside the effects transaction. Report `Step.Committed` only after that transaction has committed. For external calls, use a stable provider idempotency key if the provider supports one. The dispatcher alone cannot guarantee exactly-once delivery to an external system.
 
 Back up the jobs schema with the rest of the CRM database, including records, storage metadata and the accepted metadata revision. Restore them to the same recovery point. The database contains job history, pending input, and export result references. Terminal record imports discard their input. History and export manifests currently have no automated retention policy. Restrict access to database backups accordingly.
+
+## Record file placement
+
+The `attachment_placement` maintenance schedule runs every minute in the `bulk` group. Each step claims at most one due file. A file can require several steps for [placement, retirement and a final title check](GO_STORAGE.md#placement-and-renames). The worker also retires a [folder marker](GO_STORAGE.md#duplicate-record-titles) once no upload references it. A failed transfer postpones the file by five minutes so another file can proceed. Placement and cleanup coordinate with the `storage` group's repair jobs through leases on the upload.
 
 ## Reservation cleanup
 

@@ -13,16 +13,21 @@ import (
 	"mpcrm/internal/core/storage"
 )
 
-const fileColumns = `f.id::text,f.purpose,f.size,f.sha256,f.primary_id,coalesce(f.replica_id,''),f.primary_ready,f.replica_ready`
+const fileColumns = `f.id::text,f.purpose,f.size,f.sha256,f.primary_id,coalesce(f.replica_id,''),f.primary_ready,f.replica_ready,f.blob_key,coalesce(f.folder_id::text,'')`
 const fileSelect = `SELECT ` + fileColumns + ` FROM mpcrm_filestore.files f WHERE f.id=$1`
 
 func fileFields(f *storage.File) []any {
-	return []any{&f.ID, &f.Purpose, &f.Size, &f.SHA256, &f.PrimaryID, &f.ReplicaID, &f.PrimaryReady, &f.ReplicaReady}
+	return []any{&f.ID, &f.Purpose, &f.Size, &f.SHA256, &f.PrimaryID, &f.ReplicaID, &f.PrimaryReady, &f.ReplicaReady, &f.BlobKey, &f.FolderID}
 }
-func getStoredFile(row Row) (storage.File, error) {
+func getStoredFile(row Row, extra ...any) (storage.File, error) {
 	var f storage.File
-	err := row.Scan(fileFields(&f)...)
-	return f, fileStoreError(err)
+	if err := row.Scan(append(fileFields(&f), extra...)...); err != nil {
+		return storage.File{}, fileStoreError(err)
+	}
+	if !f.ValidBlobKey() {
+		return storage.File{}, storage.ErrInvalid
+	}
+	return f, nil
 }
 func (s *FileStore) GetFile(ctx context.Context, id string) (storage.File, error) {
 	if !identity.Valid(id) {
@@ -34,7 +39,7 @@ func (s *FileStore) GetFile(ctx context.Context, id string) (storage.File, error
 // CommitFile takes the assignment captured before transfer. Changing an
 // assignment while an upload is in flight must not relabel an already written copy.
 func (s *FileStore) CommitFile(ctx context.Context, f storage.File) (bool, error) {
-	if !identity.Valid(f.ID) || !storage.ValidPurpose(f.Purpose) || f.Size < 0 || f.Size > fieldtypes.MaxSafeInteger {
+	if !f.ValidBlobKey() || f.Size < 0 || f.Size > fieldtypes.MaxSafeInteger {
 		return false, storage.ErrInvalid
 	}
 	if f.PrimaryID == "" || f.PrimaryID == f.ReplicaID || (!f.PrimaryReady && !f.ReplicaReady) || (f.ReplicaID == "" && f.ReplicaReady) {
@@ -48,7 +53,8 @@ func (s *FileStore) CommitFile(ctx context.Context, f storage.File) (bool, error
 	}
 	var first bool
 	err := s.db.Transaction(ctx, func(tx Transaction) error {
-		_, err := tx.Exec(ctx, `INSERT INTO mpcrm_filestore.files(id,purpose,size,sha256,primary_id,replica_id,primary_ready,replica_ready) VALUES($1,$2,$3,$4,$5,nullif($6,''),$7,$8)`, f.ID, f.Purpose, f.Size, f.SHA256, f.PrimaryID, f.ReplicaID, f.PrimaryReady, f.ReplicaReady)
+		_, err := tx.Exec(ctx, `INSERT INTO mpcrm_filestore.files(id,purpose,size,sha256,primary_id,replica_id,primary_ready,replica_ready,blob_key,folder_id)
+ VALUES($1,$2,$3,$4,$5,nullif($6,''),$7,$8,$9,nullif($10,'')::uuid)`, f.ID, f.Purpose, f.Size, f.SHA256, f.PrimaryID, f.ReplicaID, f.PrimaryReady, f.ReplicaReady, f.BlobKey, f.FolderID)
 		if err != nil {
 			return fileStoreError(err)
 		}
@@ -89,7 +95,7 @@ func enqueueFileRepair(ctx context.Context, tx Transaction, f storage.File, targ
 	_, err = tx.Exec(ctx, `INSERT INTO mpcrm_filestore.repairs(file_id,target_id,purpose,job_id) VALUES($1,$2,$3,$4)`, f.ID, target, f.Purpose, jobID)
 	return tag == 1, err
 }
-func (s *FileStore) MarkMissing(ctx context.Context, id, target string) (bool, error) {
+func (s *FileStore) MarkMissing(ctx context.Context, id, target, expectedBlobKey string) (bool, error) {
 	if !identity.Valid(id) || target == "" {
 		return false, storage.ErrInvalid
 	}
@@ -101,6 +107,10 @@ func (s *FileStore) MarkMissing(ctx context.Context, id, target string) (bool, e
 		}
 		if target != f.PrimaryID && target != f.ReplicaID {
 			return storage.ErrInvalid
+		}
+		// A read started before relocation can fail after the previous copy is removed.
+		if f.BlobKey != expectedBlobKey {
+			return nil
 		}
 		if target == f.PrimaryID && !f.PrimaryReady || target == f.ReplicaID && !f.ReplicaReady {
 			return nil
@@ -119,8 +129,10 @@ func (s *FileStore) RepairForJob(ctx context.Context, id string) (storage.Repair
 	if !identity.Valid(id) {
 		return r, storage.ErrInvalid
 	}
-	err := s.db.QueryRow(ctx, `SELECT `+fileColumns+`,r.target_id FROM mpcrm_filestore.repairs r JOIN mpcrm_filestore.files f ON f.id=r.file_id WHERE r.job_id=$1`, id).Scan(append(fileFields(&r.File), &r.TargetID)...)
-	return r, fileStoreError(err)
+	row := s.db.QueryRow(ctx, `SELECT `+fileColumns+`,r.target_id FROM mpcrm_filestore.repairs r JOIN mpcrm_filestore.files f ON f.id=r.file_id WHERE r.job_id=$1`, id)
+	var err error
+	r.File, err = getStoredFile(row, &r.TargetID)
+	return r, err
 }
 func (s *FileStore) CompleteJobRepair(ctx context.Context, j jobs.Job, r storage.Repair) error {
 	return s.db.Transaction(ctx, func(tx Transaction) error {
@@ -130,6 +142,9 @@ func (s *FileStore) CompleteJobRepair(ctx context.Context, j jobs.Job, r storage
 		f, err := getStoredFile(tx.QueryRow(ctx, fileSelect+` FOR UPDATE`, r.File.ID))
 		if err != nil {
 			return err
+		}
+		if f.BlobKey != r.File.BlobKey {
+			return storage.ErrLeaseLost
 		}
 		if err := lockFileDestination(ctx, tx, r.TargetID); err != nil {
 			return err

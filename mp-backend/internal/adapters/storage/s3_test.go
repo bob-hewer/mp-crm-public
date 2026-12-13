@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"path"
 	"strings"
 	"sync"
 	"testing"
@@ -23,7 +24,13 @@ func TestS3SignedTransfersThroughRclone(t *testing.T) {
 	if _, err := exec.LookPath("rclone"); err != nil {
 		t.Skip("requires rclone executable")
 	}
-	const target = "/test-bucket/office/" + objectKey
+	t.Run("legacy", func(t *testing.T) { checkS3RoundTrip(t, objectKey) })
+	t.Run("record", func(t *testing.T) { checkS3RoundTrip(t, recordKey) })
+	t.Run("marker", func(t *testing.T) { checkS3RoundTrip(t, markerKey) })
+}
+
+func checkS3RoundTrip(t *testing.T, key string) {
+	target := "/test-bucket/office/" + key
 	var mu sync.Mutex
 	var data []byte
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -37,8 +44,14 @@ func TestS3SignedTransfersThroughRclone(t *testing.T) {
 		case r.Method == "GET" && r.URL.Path == "/test-bucket":
 			w.Header().Set("Content-Type", "application/xml")
 			contents := ""
-			if data != nil && r.URL.Query().Get("prefix") == "office/files/" {
-				contents = fmt.Sprintf(`<Contents><Key>office/%s</Key><LastModified>2020-01-01T00:00:00Z</LastModified><ETag>"%x"</ETag><Size>%d</Size><StorageClass>STANDARD</StorageClass></Contents>`, objectKey, md5.Sum(data), len(data))
+			if key == recordKey && r.URL.Query().Get("prefix") == "office/"+orderFolder+"/" {
+				contents = "<CommonPrefixes><Prefix>office/" + orderFolder + "/" + movedOrder + "/</Prefix></CommonPrefixes>"
+			}
+			if key == markerKey && data != nil && r.URL.Query().Get("prefix") == "office/"+orderFolder+"/" {
+				contents = "<CommonPrefixes><Prefix>office/" + markerFolder + "/</Prefix></CommonPrefixes>"
+			}
+			if data != nil && r.URL.Query().Get("prefix") == "office/"+path.Dir(key)+"/" {
+				contents = fmt.Sprintf(`<Contents><Key>office/%s</Key><LastModified>2020-01-01T00:00:00Z</LastModified><ETag>"%x"</ETag><Size>%d</Size><StorageClass>STANDARD</StorageClass></Contents>`, key, md5.Sum(data), len(data))
 			}
 			fmt.Fprintf(w, `<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>test-bucket</Name><IsTruncated>false</IsTruncated>%s</ListBucketResult>`, contents)
 		case r.URL.Path == target && r.Method == "DELETE":
@@ -65,19 +78,31 @@ func TestS3SignedTransfersThroughRclone(t *testing.T) {
 	if err := d.Probe(t.Context(), c); err != nil {
 		t.Fatalf("S3 list: %v", err)
 	}
+	if key == markerKey {
+		checkRemoteMarker(t, d, c)
+		mu.Lock()
+		defer mu.Unlock()
+		if data != nil {
+			t.Fatal("S3 marker remains")
+		}
+		return
+	}
+	if key == recordKey {
+		checkRecordFolder(t, d, c, movedOrder, nil)
+	}
 	src := fixtureFile(t, "fixture bytes\x00")
-	if err := d.Put(t.Context(), c, objectKey, src, storage.DefaultUploadLimit); err != nil {
+	if err := d.Put(t.Context(), c, key, src, storage.DefaultUploadLimit); err != nil {
 		t.Fatalf("S3 upload: %v", err)
 	}
 	dst := fixtureFile(t, "old")
-	if _, err := d.Get(t.Context(), c, objectKey, dst, storage.DefaultUploadLimit); err != nil {
+	if _, err := d.Get(t.Context(), c, key, dst, storage.DefaultUploadLimit); err != nil {
 		t.Fatalf("S3 download: %v", err)
 	}
 	if got := readData(t, dst); got != "fixture bytes\x00" {
 		t.Fatal("incorrect content")
 	}
 	for range 2 {
-		if err := d.Remove(t.Context(), c, objectKey); err != nil {
+		if err := d.Remove(t.Context(), c, key); err != nil {
 			t.Fatal("remove S3 file", err)
 		}
 	}

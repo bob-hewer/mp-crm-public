@@ -268,7 +268,19 @@ func (t *recordTx) flushHistory() error {
 	if err := t.historyColumns(t.history, false); err != nil {
 		return err
 	}
+	if err := t.scheduleTitleChanges(); err != nil {
+		return err
+	}
 	if err := t.historyLinks(t.history, false); err != nil {
+		return err
+	}
+	if err := t.validateTaskChanges(); err != nil {
+		return err
+	}
+	if err := t.validateResourceTasks(); err != nil {
+		return err
+	}
+	if err := t.scheduleTasks(false); err != nil {
 		return err
 	}
 	var refs []records.Ref

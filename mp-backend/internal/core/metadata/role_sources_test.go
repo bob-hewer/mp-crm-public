@@ -84,3 +84,43 @@ func TestRoleFilesAreValidatedAndFenceTheCatalog(t *testing.T) {
 		t.Fatal("unlocated invalid baseline", err)
 	}
 }
+
+func TestProtectedGrantTemplateUpgrade(t *testing.T) {
+	recipe, err := ReadGeneralRoleTemplate(resources.Factory())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const action = "protected_fields"
+	if recipe.Objects.Actions[action] != "none" {
+		t.Errorf("factory default %q", recipe.Objects.Actions[action])
+	}
+
+	encode := func(value any) []byte {
+		t.Helper()
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	legacy := recipe.clone()
+	delete(legacy.Objects.Actions, action)
+	oldGeneral := map[string]any{"FormatVersion": 1, "RevisionVersion": 17, "objects": legacy.Objects, "admin": legacy.Admin, "files": legacy.Files, RoleFactoryBaseKey: legacy}
+	for key, raw := range map[string][]byte{"general": encode(oldGeneral), "sales": encode(legacy)} {
+		got, err := DecodeRoleDefinition(key, raw)
+		if err != nil || got.Objects.Actions[action] != "none" {
+			t.Errorf("%s upgrade: %q, %v", key, got.Objects.Actions[action], err)
+		}
+	}
+	for _, scope := range []string{"none", "all", "own", "group", "", "read"} {
+		recipe.Objects.Actions[action] = scope
+		_, err := DecodeRoleDefinition("sales", encode(recipe))
+		if (scope == "none" || scope == "all") != (err == nil) {
+			t.Errorf("scope %q: %v", scope, err)
+		}
+	}
+	delete(legacy.Objects.Actions, "read")
+	if _, err := DecodeRoleDefinition("sales", encode(legacy)); err == nil {
+		t.Fatal("missing pre-existing action accepted")
+	}
+}

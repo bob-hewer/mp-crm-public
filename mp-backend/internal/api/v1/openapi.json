@@ -163,6 +163,9 @@
           },
           {
             "$ref": "#/components/parameters/IncludeCover"
+          },
+          {
+            "$ref": "#/components/parameters/RelatedFields"
           }
         ],
         "responses": {
@@ -1391,6 +1394,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RelatedFields"
           }
         ],
         "responses": {
@@ -3633,6 +3639,46 @@
         "additionalProperties": true,
         "description": "Properties are determined by the published object and the credential. A rich_text field accepts a Document value or null when optional. Singular fields use flat attribute names such as amountValue, amountCurrency, payerId and payerParentType. Multiple relations are arrays of objects. On read each item carries canOpen and can include avatar and cover descriptors of type ImageVariant. A label-only item has name, canOpen=false and an optional avatar, without id, parentType or cover. For single links use relationAccess on the record. Names and navigation hints are outputs. Submit only the relation ID and, for polymorphic links, its parent type."
       },
+      "RelatedFieldPath": {
+        "type": "string",
+        "description": "Follow one or two single relations and end with a logical field that is not a relation. Qualify a polymorphic step with the target object key after a colon. A path stops before revisiting a record.",
+        "pattern": "^([a-z][A-Za-z0-9]{0,127}(:[A-Z][A-Za-z0-9]{0,127})?\\.){1,2}[a-z][A-Za-z0-9]{0,127}$",
+        "examples": [
+          "buyer.phone",
+          "buyer.office.city",
+          "owner:Client.phone"
+        ]
+      },
+      "RelatedFields": {
+        "type": "array",
+        "uniqueItems": true,
+        "maxItems": 1000,
+        "items": {
+          "$ref": "#/components/schemas/RelatedFieldPath"
+        },
+        "description": "Additional display paths independent of root field selection. The server omits inaccessible fields. Omit this list for count-only queries.",
+        "examples": [
+          [
+            "buyer.phone",
+            "buyer.office.city",
+            "buyer.price"
+          ]
+        ]
+      },
+      "RelatedValues": {
+        "type": "object",
+        "readOnly": true,
+        "additionalProperties": true,
+        "description": "Flat map of requested display values. Prefix each output attribute or collection key with its relation path. For example, buyer.price can yield buyer.priceValue and buyer.priceCurrency. Missing links and inaccessible values are omitted. An accessible empty scalar can be null.",
+        "examples": [
+          {
+            "buyer.phone": null,
+            "buyer.office.city": "Brno",
+            "buyer.priceValue": "125.50",
+            "buyer.priceCurrency": "RUB"
+          }
+        ]
+      },
       "RelationAccess": {
         "type": "object",
         "readOnly": true,
@@ -3673,6 +3719,9 @@
           },
           "values": {
             "$ref": "#/components/schemas/RecordValues"
+          },
+          "relatedValues": {
+            "$ref": "#/components/schemas/RelatedValues"
           },
           "avatar": {
             "$ref": "#/components/schemas/ImageVariant",
@@ -4415,6 +4464,9 @@
             "uniqueItems": true,
             "description": "Logical field names. Omit for all readable fields, or for the accessible title only with candidateField. An empty list requests no values. Image descriptors use the independent includeAvatar and includeCover options."
           },
+          "relatedFields": {
+            "$ref": "#/components/schemas/RelatedFields"
+          },
           "sort": {
             "type": "array",
             "items": {
@@ -4515,6 +4567,25 @@
                 "countOnly",
                 "cursor"
               ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "countOnly": {
+                  "const": true
+                }
+              },
+              "required": [
+                "countOnly"
+              ]
+            },
+            "then": {
+              "properties": {
+                "relatedFields": {
+                  "maxItems": 0
+                }
+              }
             }
           },
           {
@@ -4950,6 +5021,41 @@
             "type": "object",
             "additionalProperties": {
               "$ref": "#/components/schemas/RecordFieldDescription"
+            }
+          },
+          "relatedFields": {
+            "type": "object",
+            "readOnly": true,
+            "description": "Visible related fields keyed by the requested logical path. Attribute keys include the relation prefix. These fields are display-only and do not support filtering or sorting.",
+            "propertyNames": {
+              "$ref": "#/components/schemas/RelatedFieldPath"
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RecordFieldDescription",
+              "properties": {
+                "create": {
+                  "const": false
+                },
+                "update": {
+                  "const": false
+                },
+                "relation": false,
+                "targets": false,
+                "program": false,
+                "rules": false,
+                "optionRules": false,
+                "attributes": {
+                  "items": {
+                    "properties": {
+                      "sortable": {
+                        "const": false
+                      },
+                      "operators": false,
+                      "filterTargets": false
+                    }
+                  }
+                }
+              }
             }
           },
           "indexes": {
@@ -7109,6 +7215,16 @@
         "schema": {
           "type": "boolean",
           "default": false
+        }
+      },
+      "RelatedFields": {
+        "name": "relatedFields",
+        "in": "query",
+        "description": "Comma-separated display paths, for example buyer.phone,buyer.office.city. Omit to skip related field projection.",
+        "style": "form",
+        "explode": false,
+        "schema": {
+          "$ref": "#/components/schemas/RelatedFields"
         }
       },
       "Offset": {

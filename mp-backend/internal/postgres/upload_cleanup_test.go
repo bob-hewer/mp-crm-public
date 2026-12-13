@@ -179,7 +179,7 @@ func TestUploadCleanupTracksFailedCommitAndRetries(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec(`UPDATE `+recordUploads+` SET meta=$2,ready=true,bound_to=$3,expires_at=NULL WHERE id=$1`, saved.ID, saved, note.ID)
-	if _, err = store.MarkMissing(ctx, saved.ID, "local"); err != nil {
+	if _, err = store.MarkMissing(ctx, saved.ID, "local", saved.BlobKey); err != nil {
 		t.Fatal(err)
 	}
 	repair, err := queue.Claim(ctx, []string{storage.RepairKind}, time.Minute)
@@ -202,7 +202,7 @@ func TestUploadCleanupTracksFailedCommitAndRetries(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec(`UPDATE `+recordUploads+` SET repair_until=now()-interval '1 second' WHERE id=$1`, saved.ID)
-	if _, err = store.MarkMissing(ctx, saved.ID, "local"); err != nil {
+	if _, err = store.MarkMissing(ctx, saved.ID, "local", saved.BlobKey); err != nil {
 		t.Fatal(err)
 	}
 	j = tick()
@@ -253,7 +253,7 @@ func TestUploadCleanupRepairRechecksExpiredDraft(t *testing.T) {
 			}
 
 			// The next read succeeds from the replica and schedules a repair.
-			primary := filepath.Join(root, storage.Files, receipt.ID)
+			primary := filepath.Join(root, storage.Files, "_staged", receipt.ID)
 			if err := os.Remove(primary); err != nil {
 				t.Fatal(err)
 			}

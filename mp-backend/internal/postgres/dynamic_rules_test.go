@@ -228,6 +228,7 @@ func TestDynamicRuleScopesAndMessages(t *testing.T) {
 	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Proposal.json": {Data: []byte(`{"fields":{
  "hiddenInput":{"type":"boolean"},
  "entries":{"type":"relation_many","settings":{"rules":{"validation":{"relatedObject":"Entry","onEnter":[{"field":"hiddenInput","op":"eq","value":true}],"invalidWhen":[{"field":"qty","op":"gt","value":0}],"message":"Private related check"}}}},
+ "publicInput":{"type":"short_text","settings":{"rules":{"validation":{"invalidWhen":[{"op":"or","args":[{"field":"hiddenInput","op":"eq","value":false},{"field":"publicInput","op":"eq","value":"bad"}]}],"message":"Secret check"}}}},
  "audit":{"type":"short_text","settings":{"rules":{"validation":{"invalidWhen":[{"field":"hiddenInput","op":"eq","value":true},{"field":"audit","op":"eq","value":"invalid"}],"message":"Private"}}}},
  "ownInput":{"type":"integer"},
  "qty":{"type":"integer"},
@@ -293,6 +294,15 @@ func TestDynamicRuleScopesAndMessages(t *testing.T) {
 	_, err = repo.Update(ctx, actor, "Proposal", row.ID, records.Change{Version: row.Version, Values: map[string]any{"protected": "try"}})
 	if !errors.Is(err, records.ErrForbidden) || len(records.ValidationIssues(err)) > 0 {
 		t.Fatalf("private rule disclosed details: %v", err)
+	}
+	_, err = repo.Update(ctx, actor, "Proposal", row.ID, records.Change{Version: row.Version, Values: map[string]any{"publicInput": "bad"}})
+	if issues := records.ValidationIssues(err); len(issues) != 1 || issues[0].Code != "invalid_value" || issues[0].DiagnosticCode != "invalid_when" || issues[0].Field != "publicInput" || len(issues[0].Params) != 0 || len(issues[0].CausedBy) != 0 {
+		t.Fatalf("expected a safe generic error: %+v %v", issues, err)
+	}
+	_, err = repo.Update(ctx, actor, "Proposal", row.ID, records.Change{Version: row.Version, Values: map[string]any{"publicInput": "undecided"}})
+	var denied *records.RuleAccessError
+	if !errors.Is(err, records.ErrForbidden) || !errors.As(err, &denied) || denied.Field != "publicInput" {
+		t.Fatalf("unknown result must not authorize the edit: %v", err)
 	}
 	_, err = repo.Update(ctx, admin, "Proposal", row.ID, records.Change{Version: row.Version, Values: map[string]any{"note": "forbidden"}})
 	issues := records.ValidationIssues(err)

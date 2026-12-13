@@ -82,6 +82,62 @@ func testDelegatedSettings(t *testing.T, admin, member browserIAMClient, publish
 	if note.Values["label"] != "Written after delegated publication" {
 		t.Fatal("delegated schema save did not create its field")
 	}
+
+	// A delegated manager can edit the label without changing the additional
+	// grant requirement. Both the preview and the save must reject omission.
+	protection := func(revision, label string) []byte {
+		return []byte(fmt.Sprintf(`{"revision":%q,"objects":{"DelegatedNote":{"fields":{"label":{"type":"short_text","settings":{"protected":true,"label":%q}}}}}}`, revision, label))
+	}
+	checkProtection := func(v metadata.ManagerView, admin, templates bool) {
+		t.Helper()
+		var field, template []metadata.ManagerProperty
+		for _, obj := range v.Objects {
+			if obj.Key == "DelegatedNote" {
+				for _, f := range obj.Fields {
+					if f.Key == "label" {
+						field = f.Properties
+					}
+				}
+			}
+		}
+		check := func(props []metadata.ManagerProperty) {
+			t.Helper()
+			for _, p := range props {
+				if p.Path == "/settings/protected" {
+					if p.Editable != admin {
+						t.Fatalf("protected setting editable=%t, administrator=%t", p.Editable, admin)
+					}
+					return
+				}
+			}
+			t.Fatal("missing protected setting")
+		}
+		check(field)
+		if templates {
+			for _, typ := range v.FieldTypes {
+				if typ.Key == "short_text" {
+					template = typ.Properties
+				}
+			}
+			check(template)
+		}
+	}
+	proposed := protection(saved.Revision, "Passport")
+	member.call("POST", manager+"/preview", subject.CSRFToken, proposed, 403, nil)
+	member.call("POST", manager, subject.CSRFToken, proposed, 403, nil)
+	var preview metadata.ManagerView
+	admin.call("POST", manager+"/preview", operator.CSRFToken, proposed, 200, &preview)
+	checkProtection(preview, true, false)
+	admin.call("POST", manager, operator.CSRFToken, proposed, 200, &saved)
+	member.call("GET", manager, "", nil, 200, &view)
+	checkProtection(view, false, true)
+	member.call("POST", manager, subject.CSRFToken, change(view.Revision), 403, nil)
+	edits := protection(view.Revision, "Document number")
+	member.call("POST", manager+"/preview", subject.CSRFToken, edits, 200, &preview)
+	checkProtection(preview, false, false)
+	member.call("POST", manager, subject.CSRFToken, edits, 200, &saved)
+	admin.call("POST", manager, operator.CSRFToken, change(saved.Revision), 200, nil)
+
 	var key iam.RecordKeyGrant
 	issue(201, &key)
 	if !records.ValidID(key.ID) || !records.ValidID(key.UserID) || key.UserID == subject.SubjectID || key.Token == "" {

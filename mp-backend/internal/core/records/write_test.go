@@ -75,6 +75,27 @@ func TestCollectionInputPreservesItemsAndRejectsPartialRows(t *testing.T) {
 	}
 }
 
+func TestHiddenRecordValueIsUnavailableForWebAndAPI(t *testing.T) {
+	c := testCatalog(t)
+	raw := map[string]any{"secret": "previous"}
+	if _, known, err := ReadFieldValue(c, "Ticket", "secret", raw); known || err != nil {
+		t.Fatal("reconstructed hidden value", known, err)
+	}
+	for _, p := range []access.Principal{{SubjectID: firstID}, {SubjectID: firstID, KeyID: secondID}} {
+		if ReadableField(c, p, "Ticket", "secret") {
+			t.Fatal("hidden field is readable")
+		}
+		for _, create := range []bool{false, true} {
+			if WritableField(c, p, "Ticket", "secret", create) {
+				t.Fatal("hidden field is writable")
+			}
+			if _, err := DecodeValues(c, p, "Ticket", raw, create); !errors.Is(err, ErrForbidden) {
+				t.Fatal("unexpected hidden assignment result", err)
+			}
+		}
+	}
+}
+
 func TestCreateCannotOmitInaccessibleRequiredOrdinaryField(t *testing.T) {
 	c, err := metadata.Load(resources.Factory(), fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{"internal":{"type":"short_text","settings":{"required":true,"api":{"write":false}}}}}`)}})
 	if err != nil {

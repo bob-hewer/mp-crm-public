@@ -98,6 +98,15 @@ func testRecordDraftLifecycle(t *testing.T, pool *pgxpool.Pool, owner, other rec
 
 	first := draft.Revision
 	offered := "free-" + id
+	var check records.ValidationResult
+	owner.call("POST", path+"/validate", obj{"revision": first, "values": obj{"code": offered}}, 200, &check)
+	if check.Revision != first || check.SchemaRevision == "" {
+		t.Fatal(check)
+	}
+	owner.call("POST", path+"/validate", obj{"revision": first, "final": true}, 400, nil)
+	owner.call("POST", path+"/validate", obj{"revision": first + 1, "values": obj{"code": offered}}, 409, nil)
+	unchanged()
+	assertBusinessCount(0)
 	patch(obj{"code": offered})
 	if draft.Values["code"] != offered || len(draft.Values) != 1 {
 		t.Fatal("another field was required on blur", draft.Values)

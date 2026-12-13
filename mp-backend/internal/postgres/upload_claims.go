@@ -12,6 +12,7 @@ import (
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/drafts"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/storage"
 )
@@ -90,6 +91,13 @@ func (t *recordTx) checkTarget(v storage.Target) (bool, error) {
 		}
 		if err := t.allow(ref.Object, "read"); err != nil {
 			return false, err
+		}
+		// Every new row will belong to its creator. Check both the field and
+		// its value attribute before accepting bytes for a draft or API create.
+		d := t.decisions[ref.Object]
+		const created = metadata.ScopeAll | metadata.ScopeOwn
+		if !d.PermitsValue("read", created, v.Field, v.Field) || !d.PermitsValue("create", created, v.Field, v.Field) {
+			return false, records.ErrForbidden
 		}
 	} else {
 		if err := t.readableTarget(ref); err != nil {
@@ -258,6 +266,12 @@ func (r *RecordRepository) Attachment(ctx context.Context, p access.Principal, i
 		if err != nil {
 			return err
 		}
+		// A staged receipt can outlive the field's visibility. It has no
+		// bound record whose projection could enforce the current metadata.
+		if bound == "" && target.Field != storage.AvatarField && target.Field != storage.CommentField &&
+			!records.ReadableField(t.cat, p, target.Object, target.Field) {
+			return records.ErrNotFound
+		}
 		v.ID, v.Name, v.Size, v.SHA256 = id, target.Name, f.Size, f.SHA256
 		if bound != "" {
 			ref := records.Ref{Object: target.Object, ID: bound}
@@ -302,10 +316,13 @@ func (r *RecordRepository) Attachment(ctx context.Context, p access.Principal, i
 		}
 		return nil
 	})
+	if err != nil {
+		return storage.Attachment{}, storage.Target{}, err
+	}
 	// A draft may have been refreshed since the SQL cleanup deadline or
 	// expired early. Ask Redis after releasing the DB connection. Reading
 	// an attachment must never extend the lifetime of a form.
-	if err == nil && target.DraftID != "" {
+	if target.DraftID != "" {
 		if r.draftExpiry == nil {
 			return storage.Attachment{}, storage.Target{}, records.ErrUnavailable
 		}
@@ -318,7 +335,7 @@ func (r *RecordRepository) Attachment(ctx context.Context, p access.Principal, i
 		}
 		v.ExpiresAt = &at
 	}
-	return v, target, err
+	return v, target, nil
 }
 
 func (r *RecordRepository) DiscardUpload(ctx context.Context, p access.Principal, id string) error {

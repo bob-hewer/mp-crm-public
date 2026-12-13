@@ -17,7 +17,7 @@ A table needs a specific set of columns, a stable sort and the option to defer c
 * The browser sends the session cookie. Every browser POST, PUT or DELETE, including a POST used for reading, also requires a trusted Origin (or same-origin Referer) and `X-CSRF-Token` from the session. The browser API rejects Authorization headers.
 * The integration sends `Authorization: Bearer <key>` with the `records:read` scope. Changes to saved views and preferences also require `records:write`. The credential identifies its own API user. Browser cookies grant no access here.
 * For queries and searches both adapters pass the authenticated identity to the same repository. [Object, row and attribute grants](ACL.md#go-record-api) apply on every call, including calls with a valid cursor. Hiding a column in a table is independent of permission to read it.
-* Omit Idempotency-Key for the operations in this guide. See [bulk commands](RECORDS.md#selecting-and-changing-multiple-records) for mutation retries. Only deletion of a saved view takes a query parameter. Send GET and DELETE without a body. For POST and PUT send one UTF-8 JSON object with `Content-Type: application/json`, up to 1 MiB. Property names are case-sensitive. Duplicate names, null options, unknown properties and trailing documents are rejected.
+* Omit Idempotency-Key for the operations in this guide. See [bulk commands](RECORDS.md#selecting-and-changing-multiple-records) for mutation retries. Use the documented query parameters for deletion of a saved view and for [editor schema projections](GO_METADATA.md#editor-layouts). Send GET and DELETE without a body. For POST and PUT send one UTF-8 JSON object with `Content-Type: application/json`, up to 1 MiB. Property names are case-sensitive. Duplicate names, null options, unknown properties and trailing documents are rejected.
 
 The [v1 OpenAPI contract](../../mp-backend/internal/api/v1/openapi.json) defines the shared request and success schemas. The [browser generator](../ARCHITECTURE.md#browser-and-integration-api-contracts) uses these schemas and supplies the browser authentication and error contracts. Update both route tests and regenerate the browser description when adding a shared operation.
 
@@ -57,6 +57,8 @@ Active rows can advertise `read`, `update`, `assign`, `relate`, `archive` and `d
 `revision` identifies the metadata publication shared with the object schema. Refresh after an identity, permissions, membership or publication change, after an ownership change and on an access error. Permissions can change at the same revision. Keep these responses private to the current identity.
 
 ## Record schema for editors
+
+Browser clients can request [selected fields or a shared layout](GO_METADATA.md#editor-layouts) with conditional GET. Use the [versioned validation profile](FIELD_VALUES_GO.md#browser-editor) for type limits and pre-submission checks.
 
 Use `GET /api/web/records/{object}/schema` or `GET /api/v1/records/{object}/schema` with the same identity as the subsequent record request. The [repository](../../mp-backend/internal/postgres/record_schema.go) returns the caller's readable subset of one object. No record ID, administrator access or separate formula compilation call is needed. A key with only `records:read` receives false for both write hints.
 
@@ -172,6 +174,7 @@ A JSON response can look like this. The example uses a placeholder cursor. Copy 
 | Request member | Meaning |
 | --- | --- |
 | `fields` | Up to 1,000 distinct logical field keys. Omission requests all readable fields for ordinary queries and the readable title for relation candidates. An empty array returns ID, version and `"values":{}`. Image options apply independently. A compound field can produce several [wire attributes](FIELD_VALUES_GO.md). Access is checked for each row and attribute. |
+| `relatedFields` | Optional array of [related display paths](#related-display-fields). Separate from `fields`. Omit for a count-only query. |
 | `includeAvatar` | Boolean, default true. Include available avatars on rows and their projected links. |
 | `includeCover` | Boolean, default false. Include available covers on rows and their projected links. |
 | `source` | Identify the open record or a browser-only private draft for a source reference or candidate selection. Omit otherwise. |
@@ -189,6 +192,32 @@ For example, `{"fields":[],"includeCover":true}` can return a `cover` or `avatar
 For a deferred count send `{"filterText":"rank >= 2","countOnly":true}`. The example would return `{"items":[],"total":12}` if the selection has not changed. Omitting both count flags avoids a full count while scrolling.
 
 Follow `nextCursor` until absent, even on a short page. Restart from the beginning after changing the query or catalog. A cursor represents a position in the current ordering. Concurrent edits can move rows across that boundary between requests. Refresh by ID and version when reconciling changes. Separate page requests do not provide a frozen export snapshot.
+
+## Related display fields
+
+For a table, send `POST /records/Order/query` under either API prefix. For example, request the buyer's phone and office city without adding the buyer link to the visible columns.
+
+```json
+{"fields":["name"],"relatedFields":["buyer.phone","buyer.office.city"]}
+```
+
+An item may then contain the following values.
+
+```json
+{
+  "id":"00000000-0000-4000-8000-000000000001",
+  "version":3,
+  "values":{"name":"Order 42"},
+  "relatedValues":{"buyer.phone":"+4915112345678","buyer.office.city":"Berlin"}
+}
+```
+
+For a card or schema, append `?relatedFields=buyer.phone,buyer.office.city` to `GET /records/Order/{id}` or `GET /records/Order/schema`. The browser schema can also restrict local fields with `fields`. The same query parameter works on browser [draft open, read and edit](RECORDS.md#editing-a-server-side-draft). Only the object query accepts the array in a JSON body. A client must repeat its selection on each request. Skip the parameter for ordinary reads.
+
+* Specify up to 1,000 distinct logical paths. Each has one or two singular links followed by one non-relation field. Narrow a polymorphic link explicitly, for example `parent:Client.phone`. Collection hops, unknown fields and longer paths are invalid. A path stops if it would revisit the same record, including a self-link. Different records of the same type are allowed. No automatic expansion occurs.
+* Read the schema's `relatedFields` by logical path. Use its prefixed attribute keys to read `relatedValues`. For example `buyer.balance` may expose `buyer.balanceValue` and `buyer.balanceCurrency` separately. Collection values retain the ordinary array representation under the logical path. Calculations return their results. The schema provides display metadata without programs, rule predicates or write capabilities.
+* A permitted empty scalar is null. A missing link, a label-only link, an inaccessible step or an unavailable result leaves out the affected key. Row-specific permissions can further narrow the schema. Omit empty related maps. A traversal-only root link adds no attributes or navigation metadata to the result.
+* Treat the extra values as read-only. Exclude them from commands. The [filter language](QUERY_FILTERS_GO.md) keeps its own path rules. The display selection adds no sort, search or saved-view capabilities. It participates in cursor validation and the ordinary page byte limit.
 
 ## Saved views
 

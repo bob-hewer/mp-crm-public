@@ -30,7 +30,7 @@ func matchOperations(route Route, parts []string) (Route, bool) {
 		switch route.operation {
 		case "pipeline":
 			route.Methods = "GET"
-		case "transition", "transition-preview", "lifecycle-preview", "archive":
+		case "transition", "transition-preview", "lifecycle-preview", "archive", "attachment-tree":
 		default:
 			return Route{}, false
 		}
@@ -70,6 +70,8 @@ func (h *Handler) recordOperation(w http.ResponseWriter, r *http.Request, p iam.
 	}
 	ctx := r.Context()
 	switch path.operation {
+	case "attachment-tree":
+		return h.attachmentTree(r, p, path, m)
 	case "conflicts", "resolve":
 		return h.conflicts(ctx, p, path, q, m)
 	case "pipeline":

@@ -1,0 +1,36 @@
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 1,
+  "visible": true,
+  "open": false,
+  "objectUse": {
+    "visible": true,
+    "navigation": false,
+    "relatable": true,
+    "filterable": true,
+    "calculable": true,
+    "manualRelationTarget": false
+  },
+  "fields": {
+    "name": {
+      "visible": true,
+      "open": false
+    },
+    "weekday": {
+      "visible": true,
+      "open": false
+    },
+    "startMinute": {
+      "visible": true,
+      "open": false
+    },
+    "endMinute": {
+      "visible": true,
+      "open": false
+    },
+    "resource": {
+      "visible": true,
+      "open": false
+    }
+  }
+}

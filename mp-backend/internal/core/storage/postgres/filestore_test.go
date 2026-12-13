@@ -121,6 +121,90 @@ func TestFileStoreDestinationsRemainStable(t *testing.T) {
 	}
 }
 
+func TestFileStoreBlobKeySurvivesRestartAndRepair(t *testing.T) {
+	ctx := t.Context()
+	pool := testmetadata.Database(t)
+	key := bytes.Repeat([]byte{7}, 32)
+	s, err := openTestStore(t, pool, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := storage.File{
+		ID: "11111111-1111-4111-8111-111111111111", Purpose: storage.Files,
+		PrimaryID: "local", PrimaryReady: true, SHA256: strings.Repeat("a", 64),
+	}
+	f.BlobKey = "files/_staged/" + f.ID
+	if _, err := s.CommitFile(ctx, f); err != nil {
+		t.Fatal(err)
+	}
+	if first, err := s.MarkMissing(ctx, f.ID, f.PrimaryID, ""); err != nil || first {
+		t.Fatal("late failure for a different key started an incident", first, err)
+	}
+	if got, err := s.GetFile(ctx, f.ID); err != nil || got != f {
+		t.Fatal("late failure affected the current key", got, err)
+	}
+	if first, err := s.MarkMissing(ctx, f.ID, f.PrimaryID, f.BlobKey); err != nil || !first {
+		t.Fatal("failed to register a missing copy at the current key", first, err)
+	}
+	f.PrimaryReady = false
+	s, err = openTestStore(t, pool, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.GetFile(ctx, f.ID); err != nil || got != f {
+		t.Fatal("file placement changed on restart", got, err)
+	}
+	job, err := openTestJobs(t, pool).Claim(ctx, []string{storage.RepairKind}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repair, err := s.RepairForJob(ctx, job.ID)
+	if err != nil || repair.File != f || repair.TargetID != f.PrimaryID {
+		t.Fatal("repair lost the staged key", repair, err)
+	}
+
+	setKey := func(k string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `UPDATE mpcrm_filestore.files SET blob_key=$2 WHERE id=$1`, f.ID, k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A worker copying the staged object cannot confirm the final location.
+	f.BlobKey = "files/Заказы/Заказ № 1 - 33333333-3333-4333-8333-333333333333/Вложения/Файлы/quote - " + f.ID + ".pdf"
+	setKey(f.BlobKey)
+	if err := s.CompleteJobRepair(ctx, job, repair); !errors.Is(err, storage.ErrLeaseLost) {
+		t.Fatal("stale worker completed a repair after relocation", err)
+	}
+	current, err := s.RepairForJob(ctx, job.ID)
+	if err != nil || current.File != f {
+		t.Fatal("repair lost the final key", current, err)
+	}
+
+	// A persisted key must still match its own file before a transfer.
+	other := f
+	other.ID = "22222222-2222-4222-8222-222222222222"
+	other.PrimaryReady = true
+	if _, err := s.CommitFile(ctx, other); !errors.Is(err, storage.ErrInvalid) {
+		t.Fatal("accepted another file's key", err)
+	}
+	setKey("files/_staged/" + other.ID)
+	if _, err := s.GetFile(ctx, f.ID); !errors.Is(err, storage.ErrInvalid) {
+		t.Fatal("accepted mismatched key for download", err)
+	}
+	if _, err := s.RepairForJob(ctx, job.ID); !errors.Is(err, storage.ErrInvalid) {
+		t.Fatal("accepted mismatched key for repair", err)
+	}
+
+	setKey(f.BlobKey)
+	if err := s.CompleteJobRepair(ctx, job, current); err != nil {
+		t.Fatal(err)
+	}
+	f.PrimaryReady = true
+	if got, err := s.GetFile(ctx, f.ID); err != nil || got != f {
+		t.Fatal("completed repair changed the final key", got, err)
+	}
+}
+
 func TestFileStoreRepairSurvivesRestartAndFencesWorkers(t *testing.T) {
 	ctx := t.Context()
 	pool := testmetadata.Database(t)
@@ -149,7 +233,7 @@ func TestFileStoreRepairSurvivesRestartAndFencesWorkers(t *testing.T) {
 	if first, err := s.CommitFile(ctx, f); err != nil || first {
 		t.Fatal(first, err)
 	}
-	if first, err := s.MarkMissing(ctx, f.ID, f.ReplicaID); err != nil || first {
+	if first, err := s.MarkMissing(ctx, f.ID, f.ReplicaID, f.BlobKey); err != nil || first {
 		t.Fatal(first, err)
 	}
 	s, err = openTestStore(t, pool, key)
@@ -205,7 +289,7 @@ func TestFileStoreRepairSurvivesRestartAndFencesWorkers(t *testing.T) {
 	if n, u, err := s.RepairStatus(ctx, "files", replica.ID); err != nil || n != 0 || u {
 		t.Fatal(n, u, err)
 	}
-	if first, err := s.MarkMissing(ctx, f.ID, f.ReplicaID); err != nil || !first {
+	if first, err := s.MarkMissing(ctx, f.ID, f.ReplicaID, f.BlobKey); err != nil || !first {
 		t.Fatal("new incident", first, err)
 	}
 }
@@ -428,7 +512,7 @@ func TestFileStoreHourWarningsIndependentOfRepairs(t *testing.T) {
 		}
 
 	}
-	if first, err := restarted.MarkMissing(ctx, backupID, mirror.ID); err != nil || !first {
+	if first, err := restarted.MarkMissing(ctx, backupID, mirror.ID, ""); err != nil || !first {
 		t.Fatal(first, err)
 	}
 	if err = s.AcknowledgeWarning(ctx, b); !errors.Is(err, storage.ErrLeaseLost) {
@@ -502,6 +586,7 @@ func TestUpgradeTransfersPendingCopiesToSharedQueueOnce(t *testing.T) {
 	// Reproduce the previous schema revision with an overdue incident and a
 	// claimed file. Installation must retain both the file and warning history.
 	_, err = pool.Exec(ctx, `DELETE FROM mpcrm_jobs.jobs;
+ ALTER TABLE mpcrm_filestore.files DROP COLUMN blob_key;
  ALTER TABLE mpcrm_filestore.repairs DROP COLUMN job_id,ADD COLUMN due timestamptz NOT NULL DEFAULT clock_timestamp(),ADD COLUMN token text,ADD COLUMN attempts integer NOT NULL DEFAULT 0;
  UPDATE mpcrm_filestore.repairs SET token='old-worker',attempts=4;
  UPDATE mpcrm_filestore.incidents SET first_failure=clock_timestamp()-interval '2 hours',warned=true`)
@@ -526,7 +611,7 @@ func TestUpgradeTransfersPendingCopiesToSharedQueueOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	repair, err := fs.RepairForJob(ctx, j.ID)
-	if err != nil || repair.File.ID != f.ID || repair.TargetID != mirror.ID {
+	if err != nil || repair.File != f || repair.TargetID != mirror.ID {
 		t.Fatal(repair, err)
 	}
 }

@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 2,
+  "RevisionVersion": 3,
   "attributes": [
     {
       "role": "value",
@@ -22,6 +22,9 @@
     },
     "options": {
       "kind": "optionList"
+    },
+    "protected": {
+      "kind": "boolean"
     },
     "hidden": {
       "kind": "boolean"

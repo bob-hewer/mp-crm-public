@@ -22,7 +22,7 @@ func collaborationEndpoints() []endpoint {
 }
 
 func notificationCategory() obj {
-	return obj{"type": "string", "enum": []records.NotificationCategory{records.Mention, records.Reply, records.FavoriteChange}}
+	return obj{"type": "string", "enum": []records.NotificationCategory{records.Mention, records.Reply, records.FavoriteChange, records.TaskAssignment, records.TaskReminder, records.TaskDigest}}
 }
 
 func collaborationSchemas() map[string]obj {

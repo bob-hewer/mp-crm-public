@@ -28,12 +28,14 @@ var ErrTooLarge = errors.New("bulk import exceeds the input limit")
 type InputPages func() (json.RawMessage, error)
 
 type streamInput struct {
-	Object string `json:"object"`
-	Batch  int    `json:"batchSize"`
-	Input  string `json:"input"`
-	Digest string `json:"sha256"`
-	Rows   int    `json:"rows"`
-	Pages  int    `json:"pages"`
+	Revision        string `json:"revision,omitempty"`
+	SkipAutomations bool   `json:"skipAutomations,omitempty"`
+	Object          string `json:"object"`
+	Batch           int    `json:"batchSize"`
+	Input           string `json:"input"`
+	Digest          string `json:"sha256"`
+	Rows            int    `json:"rows"`
+	Pages           int    `json:"pages"`
 }
 
 // SubmitStream validates one NDJSON row at a time without reserving a database
@@ -68,6 +70,10 @@ func (s *Service) SubmitStream(ctx context.Context, p access.Principal, object s
 	if err = spoolInput(ctx, input, file, &info, MaxStreamBytes); err != nil {
 		return jobs.Job{}, err
 	}
+	return s.stageSpool(ctx, p, key, file, info, nil)
+}
+
+func (s *Service) stageSpool(ctx context.Context, p access.Principal, key string, file *os.File, info streamInput, publish func(SheetJob) (jobs.Job, error)) (jobs.Job, error) {
 	payload, err := json.Marshal(info)
 	if err != nil {
 		return jobs.Job{}, err
@@ -90,7 +96,11 @@ func (s *Service) SubmitStream(ctx context.Context, p access.Principal, object s
 			}
 			return nil, io.EOF
 		}
-		j, err := s.repo.StageBulkImport(ctx, p, object, req, info.Pages, read)
+		if publish != nil {
+			// The metadata publisher owns the transaction and its recovery.
+			return publish(SheetJob{Object: info.Object, Request: req, PageCount: info.Pages, Next: read})
+		}
+		j, err := s.repo.StageBulkImport(ctx, p, info.Object, req, info.Pages, read)
 		if !errors.Is(err, records.ErrConflict) || attempt >= 3 {
 			return j, err
 		}
@@ -198,7 +208,7 @@ func parseStream(raw json.RawMessage) (request, bool) {
 		return q, false
 	}
 	var info streamInput
-	if json.Unmarshal(raw, &info) != nil || info.Input != "ndjson" || !metadata.ValidObjectKey(info.Object) || info.Batch < 1 || info.Batch > records.MaxRequestRecords || info.Rows < 1 || info.Rows > MaxStreamBytes || info.Pages < 1 || info.Pages > info.Rows || info.Rows > info.Pages*info.Batch || len(info.Digest) != 64 {
+	if json.Unmarshal(raw, &info) != nil || (info.Input != "ndjson" && (info.Input != "sheet" || len(info.Revision) != 64)) || !metadata.ValidObjectKey(info.Object) || info.Batch < 1 || info.Batch > records.MaxRequestRecords || info.Rows < 1 || info.Rows > MaxStreamBytes || info.Pages < 1 || info.Pages > info.Rows || info.Rows > info.Pages*info.Batch || len(info.Digest) != 64 {
 		return q, false
 	}
 	if _, err := hex.DecodeString(info.Digest); err != nil {
@@ -240,4 +250,12 @@ func (s *Service) importStream(ctx context.Context, p access.Principal, j jobs.J
 	}
 	ck.Page++
 	return s.commitImportPage(ctx, p, j, q.object, ck, rows, done)
+}
+
+// SheetPolicy is only used on durable private job envelopes.
+func SheetPolicy(raw json.RawMessage) (string, bool) {
+	if q, ok := parseStream(raw); ok && q.stream.Input == "sheet" {
+		return q.stream.Revision, q.stream.SkipAutomations
+	}
+	return "", false
 }

@@ -385,6 +385,46 @@ func TestOpenAPICardAndCandidateContracts(t *testing.T) {
 	}
 }
 
+func TestOpenAPIRelatedFields(t *testing.T) {
+	doc := openAPI(t)
+	schemas := objectAt(t, doc, "components", "schemas")
+	p := objectAt(t, doc, "components", "parameters", "RelatedFields")
+	if p["in"] != "query" || p["name"] != "relatedFields" || p["style"] != "form" || p["explode"] != false {
+		t.Fatal("expected comma-separated relatedFields", p)
+	}
+	for _, ref := range []apiMap{objectAt(t, p, "schema"), objectAt(t, schemas, "RecordQuery", "properties", "relatedFields")} {
+		if ref["$ref"] != "#/components/schemas/RelatedFields" {
+			t.Fatal("query and URL must share the path list", ref)
+		}
+	}
+	list := objectAt(t, schemas, "RelatedFields")
+	if list["maxItems"] != float64(1000) || list["uniqueItems"] != true || objectAt(t, list, "items")["$ref"] != "#/components/schemas/RelatedFieldPath" {
+		t.Fatal("invalid projection budget", list)
+	}
+	path := regexp.MustCompile(objectAt(t, schemas, "RelatedFieldPath")["pattern"].(string))
+	for key, valid := range map[string]bool{
+		"buyer.phone": true, "buyer.office.city": true, "owner:Client.phone": true,
+		"name": false, "owner:client.phone": false, "buyer..phone": false,
+		"buyer.office.branch.name": false, "buyer.phone:Client": false,
+	} {
+		if path.MatchString(key) != valid {
+			t.Errorf("unexpected path validation for %q", key)
+		}
+	}
+	if objectAt(t, schemas, "Record", "properties", "relatedValues")["$ref"] != "#/components/schemas/RelatedValues" || objectAt(t, schemas, "RelatedValues")["readOnly"] != true {
+		t.Error("record lacks display-only output")
+	}
+	desc := objectAt(t, schemas, "RecordSchema", "properties", "relatedFields", "additionalProperties")
+	if desc["$ref"] != "#/components/schemas/RecordFieldDescription" || objectAt(t, desc, "properties", "create")["const"] != false || objectAt(t, desc, "properties", "update")["const"] != false {
+		t.Error("related field description must be read-only", desc)
+	}
+	for _, key := range []string{"program", "rules", "optionRules"} {
+		if objectAt(t, desc, "properties")[key] != false {
+			t.Errorf("related field description permits %s", key)
+		}
+	}
+}
+
 func TestOpenAPIRecordImages(t *testing.T) {
 	doc := openAPI(t)
 	schemas := objectAt(t, doc, "components", "schemas")
@@ -413,7 +453,7 @@ func TestOpenAPIRecordImages(t *testing.T) {
 	}
 	for path, want := range map[string][]string{
 		"records/{object}":                        {"includeAvatar", "includeCover"},
-		"records/{object}/{id}":                   {"includeAvatar", "includeCover"},
+		"records/{object}/{id}":                   {"includeAvatar", "includeCover", "relatedFields"},
 		"records/{object}/{id}/relations/{field}": {"includeAvatar", "includeCover"},
 		"records/{object}/trash":                  {"includeAvatar", "includeCover"},
 		"attachments/{id}":                        {"sourceObject", "sourceId", "sourceField"},
@@ -429,7 +469,7 @@ func TestOpenAPIRecordImages(t *testing.T) {
 			}
 		}
 		if !reflect.DeepEqual(got, want) {
-			t.Errorf("%s image options %v, want %v", path, got, want)
+			t.Errorf("%s query options %v, want %v", path, got, want)
 		}
 	}
 }

@@ -108,7 +108,7 @@ func (s *Service) applySchemaPlan(ctx context.Context, j jobs.Job, active, next 
 			if candidate.Digest() != next.Digest() || expected != active.Digest() {
 				return metadata.ErrRevisionConflict
 			}
-			return s.publishObjects(ctx, candidate, expected, actor, &final)
+			return s.publishObjects(ctx, candidate, expected, actor, catalogOperation{prepared: &final})
 		})
 		if !errors.Is(err, errInputsChanged) {
 			if err != nil {
@@ -157,6 +157,9 @@ func (s *Service) applySchemaPlan(ctx context.Context, j jobs.Job, active, next 
 			}
 		}
 		if err := requirePublishedSettings(ctx, tx, active, actor, "metadata", "update", records.ErrForbidden); err != nil {
+			return err
+		}
+		if err := requireProtectionEditor(ctx, tx, actor, active, next); err != nil {
 			return err
 		}
 		if !initial && len(plan.fields) > 0 {
