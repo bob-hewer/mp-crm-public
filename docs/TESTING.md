@@ -103,6 +103,21 @@ To compare filtering and counting on the same database, use `-run '^TestWideQuer
 
 For comparisons, keep the dataset and client count fixed and record the commit, Go and PostgreSQL versions and host conditions with the output. Repeat the run to evaluate variation before setting a latency target.
 
+## Profiling Go record edits
+
+From `mp-backend/`, capture CPU samples and heap allocations for the [record decoder](../mp-backend/internal/core/records/wide_bench_test.go) with the standard Go profiler. Keep the binary and profiles together outside the checkout.
+
+```bash
+profiles=$(mktemp -d)
+go test -run '^$' -bench '^BenchmarkWideRecord$/^Patch$/^100$' -benchmem \
+  -cpuprofile="$profiles/cpu.pprof" -memprofile="$profiles/memory.pprof" \
+  -o "$profiles/records.test" ./internal/core/records
+go tool pprof -top "$profiles/records.test" "$profiles/cpu.pprof"
+go tool pprof -top -alloc_space "$profiles/records.test" "$profiles/memory.pprof"
+```
+
+This exercises decoding one changed integer on a 100-field object. The heap profile includes setup. `alloc_space` estimates cumulative allocations, while `inuse_space` estimates memory still live at collection. Use the container benchmark below for the full HTTP and database path. The Go daemon exposes no profiling HTTP listener.
+
 ## Concurrent browser table benchmark
 
 Use the [local workload](../scripts/dev/benchmark_tables.py) to compare a compiled server with the same database, user permissions and page size across revisions. It uses the [preview installation check](../scripts/ci/test-go-production.sh) with an explicit `--benchmark` option. With no option the script follows the normal installation, maintenance and restart checks. Hosted CI runs [tests of the measurement code](../scripts/dev/test_benchmark_tables.py). Machine capacity and load timings have no pass threshold in CI.
@@ -154,13 +169,23 @@ Each ordinary account belongs to one profile for the whole run. Each client rota
 
 The probe verifies the exact authorized keys, ranks, protected reference when granted, calculated values and related fields before timing. Each table, profile and filter has a separate reference page. During the run each response must match its corresponding page excluding the continuation token. The second console table shows p95 by object and role across all stages. A missing combination fails the run. The stage JSON `breakdown` shows successful pages per second, latency percentiles, errors and body size for each object and role. CPU and memory describe the shared services over the full interval. Compare mixed stages with each other at the same concurrency and data scale.
 
+### Concurrent updates
+
+Run `bash scripts/ci/test-go-production.sh "$image" --benchmark --writes`. This uses the same three objects, account profiles, concurrency levels and recovery stage as the mixed read workload. It times versioned PATCH requests to existing records. Creation is confined to setup.
+
+Each client rotates through all three tables, updating a separate row in each. It increments `rank` and checks the recomputed `amount`. Only `full` can also update the protected `reference`. Each response must contain the expected ID, the next version and exactly the permitted values. After all stages the script reads every target with full access to confirm the final versions and contents, including previously hidden values.
+
+Before and after timing, three users submit different edits to one shared version on each table. Exactly one PATCH must succeed and the other two must return `409 record_version_conflict`. Each user reads back the winning change with their own permissions. The verification reads and intentional conflicts are outside the measured workload. A [short PostgreSQL test](../mp-backend/internal/postgres/record_conflicts_test.go) checks the single-commit rule for a restricted integration racing an administrator in regular CI.
+
+During timed updates a `409 record_conflict` counts as a failed operation. The client continues with the next table and retains the rolled-back version. Other unexpected responses or an uncertain write outcome stop that client and abort the run after the stage. Any timed error fails the check. Compare throughput and recovery on the same host. An unchanged throughput with rising p95 indicates saturation under this workload.
+
 ### Read the results
 
 The script prints installation progress, JSON lines and a summary table with one row per active stage. The table shows CPU and peak memory for the three services together. Use the JSON lines for individual services and idle periods. The first object identifies the image version, host logical CPU count, per-container limits and workload. Each following object describes one stage. With Bash, enable `set -o pipefail` when piping output so a failing benchmark remains visible to the caller.
 
 | Metric | Interpretation |
 | --- | --- |
-| `requests`, `errors`, `ok_rps` | Attempts, failure counts by kind and successful pages divided by actual elapsed seconds including final completions. A slow response delays that client's next request. This closed workload cannot predict how far a queue would grow with a fixed external arrival rate. |
+| `requests`, `errors`, `ok_rps` | Attempts, failure counts by kind and successful pages or updates divided by actual elapsed seconds including final completions. A slow response delays that client's next request. This closed workload cannot predict how far a queue would grow with a fixed external arrival rate. |
 | `p50_ms`, `p95_ms`, `p99_ms`, `p100_ms` | Nearest-rank percentiles and maximum for successful requests, measured from the HTTP call through the last body byte. The check of the returned rows is outside this timer. No successful responses yields null latencies. |
 | `mean_bytes` | Average successful JSON body without compression. The test bypasses Caddy, public networking, TLS and frontend rendering. Use the [instrumented query matrix](#wide-record-query-measurements-in-go) for SQL counts and timing within an individual request. |
 | `resources.*.cores` | Change in Linux `cpu.stat` usage divided by wall time. One core means one logical CPU kept busy throughout the interval. `driver_cores` measures the separate host process that issues requests. |
