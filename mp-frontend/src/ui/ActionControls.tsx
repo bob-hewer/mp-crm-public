@@ -3,7 +3,7 @@ import { Toggle } from '@base-ui/react/toggle'
 import { Input } from '@base-ui/react/input'
 import { IconLoader2, IconPlus } from '@tabler/icons-react'
 import { useContext, type ComponentProps, type ReactNode } from 'react'
-import { GroupSegment, useControlDisabled } from './ControlGroup'
+import { ControlDisabledContext, GroupSegment, useControlDisabled } from './ControlGroup'
 import { controlProps, iconClass, minimumHeight, smallerSize, squareClass, type ControlAppearance } from './control-appearance'
 import { colorTransition, type Variant } from './button-preview'
 import type { TextSize } from './typography'
@@ -118,8 +118,9 @@ export type InputFrameProps = Adornments & {
 }
 
 export function InputFrame({
-  appearance, leading, trailing, leadingAction, trailingAction, startContent, disabled, children, focus, grow,
+  appearance, leading, trailing, leadingAction, trailingAction, startContent, disabled: disabledProp, children, focus, grow,
 }: Omit<InputFrameProps, 'label'> & { children: ReactNode; focus?: () => void; grow?: boolean }) {
+  const disabled = useControlDisabled(disabledProp)
   const frame = controlProps(appearance, 'input')
   const height = grow ? `h-auto! ${minimumHeight[appearance.size]}` : ''
   const actionSize = smallerSize(appearance.size)
@@ -136,18 +137,20 @@ export function InputFrame({
 
   return (
     <div style={frame.style} data-disabled={disabled ? '' : undefined}
-      className={`${frame.className} ${height} w-full min-w-0 cursor-text`}
+      className={`${frame.className} ${height} w-full min-w-0 cursor-text data-disabled:[&_.control-frame]:opacity-100`}
       onClick={event => {
         if (event.target !== event.currentTarget || disabled) return
         if (focus) focus()
         else event.currentTarget.querySelector('input')?.focus()
       }}>
-      {leadingAction && actionButton(leadingAction)}
-      <IconSlot size={appearance.size}>{leading}</IconSlot>
-      {startContent}
-      {children}
-      <IconSlot size={appearance.size}>{trailing}</IconSlot>
-      {trailingAction && actionButton(trailingAction)}
+      <ControlDisabledContext.Provider value={disabled}>
+        {leadingAction && actionButton(leadingAction)}
+        <IconSlot size={appearance.size}>{leading}</IconSlot>
+        {startContent}
+        {children}
+        <IconSlot size={appearance.size}>{trailing}</IconSlot>
+        {trailingAction && actionButton(trailingAction)}
+      </ControlDisabledContext.Provider>
     </div>
   )
 }

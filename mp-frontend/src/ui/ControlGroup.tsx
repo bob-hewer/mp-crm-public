@@ -4,15 +4,17 @@ import { controlProps, minimumHeight, type ControlAppearance } from './control-a
 
 type Segment = {
   tone: ControlAppearance['tone']
-  disabled: boolean
   hideDividers: boolean
   autoWidth: boolean
 }
 
 export const GroupSegment = createContext<Segment | null>(null)
 
+// Slots inherit disabled state without becoming layout segments.
+export const ControlDisabledContext = createContext(false)
+
 export function useControlDisabled(disabled = false) {
-  return useContext(GroupSegment)?.disabled || disabled
+  return useContext(ControlDisabledContext) || disabled
 }
 
 type GroupProps = {
@@ -61,19 +63,21 @@ export function ControlGroup({
     <div role={label ? 'group' : undefined} aria-label={label} aria-disabled={disabled || undefined}
       data-disabled={disabled ? '' : undefined} style={frame.style}
       className={`${frame.className} ${minimumHeight[appearance.size]} ${width} ${groupFrame} ${stroke} ${separate ? 'border-0! inset-ring-0!' : sharedFrame} ${vertical ? 'flex-col' : ''}`}>
-      {Children.map(children, (child, index) => {
-        if (!child) return null
-        const autoWidth = !vertical && index !== growIndex
-        const layout = vertical ? verticalSegment
-          : `${horizontalSegment} ${autoWidth ? 'shrink-0' : 'min-w-0 flex-1'}`
-        return (
-          <div className={`${layout} ${edge} ${colorTransition}`}>
-            <GroupSegment.Provider value={{ tone, disabled, hideDividers, autoWidth }}>
-              {child}
-            </GroupSegment.Provider>
-          </div>
-        )
-      })}
+      <ControlDisabledContext.Provider value={disabled}>
+        {Children.map(children, (child, index) => {
+          if (!child) return null
+          const autoWidth = !vertical && index !== growIndex
+          const layout = vertical ? verticalSegment
+            : `${horizontalSegment} ${autoWidth ? 'shrink-0' : 'min-w-0 flex-1'}`
+          return (
+            <div className={`${layout} ${edge} ${colorTransition}`}>
+              <GroupSegment.Provider value={{ tone, hideDividers, autoWidth }}>
+                {child}
+              </GroupSegment.Provider>
+            </div>
+          )
+        })}
+      </ControlDisabledContext.Provider>
     </div>
   )
 }

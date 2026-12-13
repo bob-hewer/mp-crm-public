@@ -1,6 +1,7 @@
 import { Avatar } from '@base-ui/react/avatar'
 import { Button } from '@base-ui/react/button'
 import type { ComponentPropsWithoutRef, ComponentType, ReactNode } from 'react'
+import { useControlDisabled } from './ControlGroup'
 import { colorTransition, type State, type Variant } from './button-preview'
 import { controlFrame, iconClass, type ControlAppearance } from './control-appearance'
 import { controlSizeClasses, controlSizes, type CompactSize } from './control-size'
@@ -32,12 +33,14 @@ export type TagProps = {
   leadingAction?: Action
   trailingAction?: Action
   iconSize?: CompactSize
+  disabled?: boolean
   onClick?: () => void
 }
 
 export function Tag({
-  shape, label, appearance, avatar, leading, trailing, leadingAction, trailingAction, iconSize, onClick,
+  shape, label, appearance, avatar, leading, trailing, leadingAction, trailingAction, iconSize, onClick, disabled: disabledProp,
 }: TagProps) {
+  const disabled = useControlDisabled(disabledProp)
   const { size = tagDefaults.size, fontSize = size, radius = tagDefaults.radius, variant = tagDefaults.variant } = appearance
   const frame = controlFrame({ ...appearance, variant, radius: shape === 'pill' ? 'rounded-full' : radius }, 'button', appearance.state)
   const link = variant === 'link' ? 'underline underline-offset-2' : ''
@@ -46,7 +49,7 @@ export function Tag({
   function action(item: Action) {
     const ActionButton = item.component ?? Button
     return (
-      <ActionButton type="button" aria-label={item.label} onClick={item.onClick}
+      <ActionButton type="button" disabled={disabled} aria-label={item.label} onClick={item.onClick}
         className={`relative z-1 inline-grid cursor-pointer place-items-center rounded-full ${colorTransition} hover:bg-current/15 active:bg-current/15
           before:absolute before:-inset-0.5 [&_svg]:size-full ${icon}`}>
         {item.icon}
@@ -55,11 +58,12 @@ export function Tag({
   }
 
   return (
-    <span style={frame.style} className={`tag-frame relative isolate max-w-full cursor-default justify-center align-middle whitespace-nowrap font-medium
-      ${frame.className} ${controlSizeClasses(size, fontSize, false)}`}>
+    <span style={frame.style} data-disabled={disabled ? '' : undefined}
+      className={`tag-frame relative isolate max-w-full cursor-default justify-center align-middle whitespace-nowrap font-medium
+      in-data-disabled:data-disabled:opacity-100 ${frame.className} ${controlSizeClasses(size, fontSize, false)}`}>
       {leadingAction && action(leadingAction)}
       {/* A separate hit area keeps both actions independent and avoids nesting buttons. */}
-      {onClick && <Button type="button" aria-label={label} onClick={onClick}
+      {onClick && <Button type="button" disabled={disabled} aria-label={label} onClick={onClick}
         className="absolute inset-0 cursor-pointer rounded-[inherit]" />}
       {avatar && (
         <Avatar.Root aria-hidden className="@container pointer-events-none inline-grid aspect-square h-4/5 shrink-0 place-items-center

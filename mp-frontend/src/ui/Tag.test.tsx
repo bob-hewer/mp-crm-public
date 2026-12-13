@@ -1,9 +1,14 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
+import { InputControl } from './ActionControls'
+import { ControlGroup } from './ControlGroup'
+import { MonacoInput } from './MonacoInput'
 import { Tag, tagDefaults, type TagAppearance } from './Tag'
 import { states, variants } from './button-preview'
 import { controlProps, defaultAppearance } from './control-appearance'
+
+vi.mock('./MonacoEditor', () => ({ default: () => null }))
 
 const appearance = { variant: 'subtle', dark: false, border: { line: 'solid' } } satisfies TagAppearance
 
@@ -90,4 +95,47 @@ it.each([false, true])('shares button colors and keeps the subtle border tied to
       }
     }
   }
+})
+
+it.each([
+  ['Tag', null, false],
+  ['ControlGroup', null, true],
+  ['grouped InputControl', InputControl, true],
+  ['InputControl', InputControl, false],
+  ['MonacoInput', MonacoInput, false],
+] as const)('disables all tag actions with %s and restores them on re-enable', async (_, Input, grouped) => {
+  const user = userEvent.setup()
+  const activate = vi.fn()
+  function sample(disabled: boolean) {
+    const tag = (
+      <Tag shape="badge" label="Alex" appearance={appearance} disabled={!Input && !grouped && disabled} onClick={activate}
+        leadingAction={{ label: 'Pin', icon: <svg />, onClick: activate }}
+        trailingAction={{ label: 'Remove', icon: <svg />, onClick: activate }} />
+    )
+    const content = Input
+      ? <Input label="Owner" appearance={defaultAppearance} disabled={!grouped && disabled} startContent={tag} />
+      : tag
+    return <>
+      {grouped ? <ControlGroup appearance={defaultAppearance} disabled={disabled}>{content}</ControlGroup> : content}
+      <button>Next</button>
+    </>
+  }
+
+  const { rerender } = render(sample(true))
+  await user.tab()
+  expect(screen.getByText('Next')).toHaveFocus()
+  const buttons = ['Pin', 'Alex', 'Remove'].map(name => screen.getByRole('button', { name }))
+  for (const button of buttons) {
+    expect(button).toBeDisabled()
+    await user.click(button)
+  }
+  expect(activate).not.toHaveBeenCalled()
+
+  rerender(sample(false))
+  for (const button of buttons) {
+    expect(button).toBeEnabled()
+    button.focus()
+    await user.keyboard('{Enter}')
+  }
+  expect(activate).toHaveBeenCalledTimes(3)
 })

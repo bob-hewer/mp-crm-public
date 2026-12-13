@@ -74,14 +74,16 @@ it('respects a controlled selection and toggles options without duplicating them
   expect(screen.queryByRole('button', { name: 'Remove Author' })).not.toBeInTheDocument()
 })
 
-it('disables filtering, the trigger and individual tag removal in a disabled group', async () => {
+it.each([true, false])('disables filtering, the trigger and individual tag removal when grouped=%s', async grouped => {
   const user = userEvent.setup()
   const change = vi.fn()
-  render(
-    <ControlGroup appearance={props.appearance} disabled label="Permissions">
-      <MultiChoiceControl {...props} defaultValue={['Author']} onValueChange={change} />
-    </ControlGroup>,
-  )
+  const control = <MultiChoiceControl {...props} disabled={!grouped} defaultValue={['Author']} onValueChange={change} />
+  render(<>
+    {grouped ? <ControlGroup appearance={props.appearance} disabled label="Permissions">{control}</ControlGroup> : control}
+    <button>Next</button>
+  </>)
+  await user.tab()
+  expect(screen.getByText('Next')).toHaveFocus()
   const input = screen.getByRole('combobox', { name: props.label })
   expect(input).toBeDisabled()
   await user.type(input, 'editor')
