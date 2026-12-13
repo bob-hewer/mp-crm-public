@@ -4,7 +4,7 @@ export const menuBounds = { min: 180, max: 440 } as const
 
 const sizes = {
   rail: 64, railButton: 64, railIcon: 25, railGap: 0,
-  menu: 240, compact: 48, menuButton: 32, menuIcon: 18, menuGap: 4, searchHeight: 32, logo: 32,
+  menu: 260, compact: 48, menuButton: 32, menuIcon: 18, menuGap: 4, searchHeight: 32, logo: 32,
   header: 48, headerButton: 32, headerIcon: 18, headerGutter: 10,
   searchWidth: 440, searchMaxHeight: 600, popupWidth: 320,
   gutter: 0, border: 1,
@@ -67,8 +67,8 @@ function tones(dark: boolean) {
     page, surface, text, muted, divider, accent: blue('500'),
     railBg: slate('950'),
     railText: slate(dark ? '300' : '100'),
-    railHover: slate('800'),
-    railActive: slate(dark ? '900' : '700'),
+    railHover: dark ? slate('800') : gray('900'),
+    railActive: dark ? slate('900') : gray('800'),
     railSelected: slate('white'),
     menuBg: slate(dark ? '900' : 'white'),
     menuText: slate(dark ? '200' : '950'),

@@ -1,8 +1,8 @@
 import { Button } from '@base-ui/react/button'
 import { Popover } from '@base-ui/react/popover'
 import {
-  IconBell, IconCalendarMonth, IconChevronLeft, IconChevronRight, IconHelpCircle, IconLayoutDashboard, IconListCheck,
-  IconMessages, IconSettings, IconSparkles, IconTrash,
+  IconBell, IconCalendarMonth, IconChevronLeft, IconChevronRight, IconDownload, IconHelpCircle, IconLayoutDashboard,
+  IconListCheck, IconMessages, IconSettings, IconTrash,
 } from '@tabler/icons-react'
 import { useContext } from 'react'
 import { Breadcrumb, Breadcrumbs, Link } from 'react-aria-components/Breadcrumbs'
@@ -31,7 +31,7 @@ const headerButton = `grid shrink-0 cursor-pointer place-items-center rounded-lg
   @max-[12rem]:size-[min(1.75rem,calc(var(--shell-header)-var(--shell-border)-1.25rem))]`
 const sections = { crm: IconLayoutDashboard, tasks: IconListCheck, calendar: IconCalendarMonth }
 type Action = 'settings' | 'trash' | 'help' | 'updates' | 'messages' | 'notifications' | 'account'
-const actions = { settings: IconSettings, trash: IconTrash, help: IconHelpCircle, updates: IconSparkles,
+const actions = { settings: IconSettings, trash: IconTrash, help: IconHelpCircle, updates: IconDownload,
   messages: IconMessages, notifications: IconBell }
 
 function UserAvatar({ name }: { name: string }) {
@@ -136,7 +136,7 @@ export function ShellHeader({ context, trail }: { context: ShellContext; trail: 
               <span className="@max-sm:hidden">{crumb.label}</span>
             </Link>
             <IconChevronRight aria-hidden className="size-icon-sm shrink-0 opacity-50 @max-sm:hidden" />
-          </> : <h1 aria-current="page" className="truncate text-base font-semibold leading-tight @sm:text-xl">{crumb.label}</h1>}
+          </> : <h1 aria-current="page" className="truncate text-base font-bold text-accent leading-tight">{crumb.label}</h1>}
         </Breadcrumb>}
       </Breadcrumbs>
       <div className="flex shrink-0 items-center gap-0.5 @max-[12rem]:self-end @sm:gap-1">

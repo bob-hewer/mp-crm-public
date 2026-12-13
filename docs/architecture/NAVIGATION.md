@@ -21,10 +21,10 @@ The logo height matches the section rail width. Square section buttons fill that
 
 The header keeps its configured height, including its bottom border. Its side padding is independent of the workspace padding. By default the table starts directly below the header and spans the workspace from edge to edge.
 
-The [floating settings panel](../../mp-frontend/src/ui/shell/ShellSettings.tsx) edits shared dimensions and separate Tailwind colors for each theme. The [token adapter](../../mp-frontend/src/ui/shell/shell-theme.ts) keeps buttons and icons within the chosen panel sizes. Copying exports both palettes and the dimensions as JSON. The configuration remains local to the mounted story.
+The [floating settings panel](../../mp-frontend/src/ui/shell/ShellSettings.tsx) edits shared dimensions and separate Tailwind colors for each theme. The [token adapter](../../mp-frontend/src/ui/shell/shell-theme.ts) keeps buttons and icons within the chosen panel sizes. Copying exports both palettes and the dimensions as JSON. The configuration remains local to the mounted story. The updates switch simulates an available system update. When enabled, the rail shows a download icon that opens sample release notes.
 
 ## Planned shell behavior
 
-The shell will own the sidebar, account controls, search and breadcrumbs. Store an internal destination independently of its translated label. Preserve the originating workspace and any unresolved edits when opening a nested record.
+The shell will own the sidebar, account controls, search and breadcrumbs. The system update indicator will use release information from GitHub Releases. Store an internal destination independently of its translated label. Preserve the originating workspace and any unresolved edits when opening a nested record.
 
 The object catalog is a flat list. Shared folder order, authored links and personal expansion state need distinct ownership when sidebar editing is introduced. In a tree editor, distinguish placement before or after an item from nesting inside a folder or moving to the root. Delay nesting during pointer movement so a user can drag across a folder. A personal collapse should leave shared placement unchanged.

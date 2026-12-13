@@ -19,8 +19,13 @@ const search = (page: Page) => page.locator('input[role=combobox]').filter({ vis
 test('section and header actions are square, ordered and switch the contextual menu', async ({ page }) => {
   await expect(rail(page)).toHaveCSS('width', '64px')
   await expect(page.locator('[data-shell=logo]')).toHaveCSS('height', '64px')
-  await expect(menu(page)).toHaveCSS('width', '240px')
+  await expect(menu(page)).toHaveCSS('width', '260px')
   await expect(header(page)).toHaveCSS('height', '48px')
+  await expect(menu(page)).not.toHaveCSS('box-shadow', 'none')
+  const title = header(page).getByRole('heading', { level: 1 })
+  const parent = header(page).getByRole('link', { name: 'CRM' })
+  await expect(title).toHaveCSS('font-size', await parent.evaluate(node => getComputedStyle(node).fontSize))
+  await expect(title).toHaveCSS('font-weight', '700')
   const bar = (await rail(page).boundingBox())!
   for (const [region, names, axis] of [
     [rail(page), ['CRM', 'Задачи', 'Календарь', 'Обновления', 'Справка', 'Корзина', 'Настройки'], 'y'],
@@ -82,7 +87,7 @@ test('dragging the menu through its collapse threshold and back keeps a usable k
   await expect(button(menu(page), 'Развернуть меню')).toBeVisible()
   await drag(240)
   const width = (await menu(page).boundingBox())!.width
-  expect(width).toBeGreaterThan(240)
+  expect(width).toBeGreaterThan(260)
   await grip.press('ArrowLeft')
   expect((await menu(page).boundingBox())!.width).toBeLessThan(width)
   await grip.press('ArrowRight')
@@ -186,7 +191,7 @@ test('floating settings preserve layout, synchronize the logo and toggle updates
   await panel.getByRole('radio', { name: 'Тёмная тема' }).click()
   await expect(menu(page)).not.toHaveCSS('background-color', menuBackground)
   await expect(rail(page)).toHaveCSS('background-color', background)
-  await expect(menu(page)).toHaveCSS('width', '240px')
+  await expect(menu(page)).toHaveCSS('width', '260px')
   await panel.getByRole('tab', { name: 'Цвета' }).click()
   await button(panel, 'Фон разделов · slate-700').click()
   await expect(rail(page)).not.toHaveCSS('background-color', background)
@@ -207,17 +212,19 @@ test('floating settings preserve layout, synchronize the logo and toggle updates
   expect(await copySettings()).toMatchObject({
     sizes: {
       rail: 64, railButton: 64, railIcon: 25, railGap: 0,
-      menu: 240, compact: 48, menuButton: 32, menuIcon: 18, menuGap: 4, searchHeight: 32, logo: 32,
+      menu: 260, compact: 48, menuButton: 32, menuIcon: 18, menuGap: 4, searchHeight: 32, logo: 32,
       header: 48, headerButton: 32, headerIcon: 18, headerGutter: 10,
       searchWidth: 440, searchMaxHeight: 600, popupWidth: 320, gutter: 0, border: 1,
     },
     colors: {
       light: {
-        railBg: { palette: 'slate', shade: '950' }, railActive: { palette: 'slate', shade: '700' },
+        railBg: { palette: 'slate', shade: '950' },
+        railHover: { palette: 'gray', shade: '900' }, railActive: { palette: 'gray', shade: '800' },
         menuBg: { palette: 'slate', shade: 'white' }, headerBg: { palette: 'gray', shade: '100' },
       },
       dark: {
-        railBg: { palette: 'slate', shade: '950' }, railActive: { palette: 'slate', shade: '900' },
+        railBg: { palette: 'slate', shade: '950' },
+        railHover: { palette: 'slate', shade: '800' }, railActive: { palette: 'slate', shade: '900' },
         menuBg: { palette: 'slate', shade: '900' }, headerBg: { palette: 'slate', shade: '950' },
       },
     },

@@ -82,11 +82,11 @@ export function ShellSidebar({
       handle={<div role="separator" aria-controls={menuId} aria-label={t('resize')} aria-orientation="vertical"
         aria-valuenow={width} aria-valuemin={sizes.compact} aria-valuemax={menuBounds.max}
         tabIndex={0} onDoubleClick={() => setCollapsed(!compact)} onKeyDown={keyboard}
-        className={`absolute inset-y-0 -end-1 z-10 grid w-2 cursor-col-resize touch-none place-items-center
-          after:h-full after:w-0.5 hover:after:bg-accent focus-visible:after:bg-accent ${drag !== undefined ? 'after:bg-accent' : ''}`} />}>
+        className="absolute inset-y-0 -end-1 z-10 w-2 cursor-col-resize touch-none" />}>
       <aside data-shell="menu" id={menuId} aria-label={t('sidebar')}
         style={drag === undefined ? undefined : { width }}
         className={`relative z-10 flex h-full max-w-[calc(100dvw-var(--shell-rail))] shrink-0 flex-col bg-(--shell-menu-bg) text-(color:--shell-menu-text)
+          shadow-[4px_0_8px_-4px] ${search.dark ? 'shadow-black/25' : 'shadow-black/15'}
           ${compact ? 'w-(--shell-compact)' : 'w-(--shell-menu)'}`}>
         <div data-shell="logo" className={`@container flex h-(--shell-rail) shrink-0 items-center ${compact ? 'flex-col justify-center' : 'justify-between gap-2 ps-5 pe-3'}`}>
           <p className={`truncate leading-none font-extrabold tracking-tighter ${compact
