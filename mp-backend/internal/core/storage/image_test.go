@@ -307,7 +307,7 @@ func TestImageUploadFormat(t *testing.T) {
 				continue
 			}
 			for _, dir := range repo.dirs {
-				got, err := os.ReadFile(filepath.Join(dir, Files, out.ID))
+				got, err := os.ReadFile(filepath.Join(dir, Files, "_staged", out.ID))
 				if err != nil || !bytes.Equal(got, tc.src) {
 					t.Fatalf("original changed: %v", err)
 				}

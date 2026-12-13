@@ -105,6 +105,9 @@ func generate(origin string, raw []byte) (obj, error) {
 	for name, schema := range presentationSchemas() {
 		shared.Components["schemas"][name] = schema
 	}
+	for name, schema := range attachmentTreeSchemas() {
+		shared.Components["schemas"][name] = schema
+	}
 	for name, schema := range documentSchemas() {
 		shared.Components["schemas"][name] = schema
 	}
@@ -432,6 +435,12 @@ func browserOperation(r endpoint) obj {
 			for _, code := range []string{"409", "413", "415"} {
 				responses[code] = webError(code)
 			}
+		}
+	case attachmentTreePath:
+		params = []any{obj{"$ref": "#/components/parameters/ObjectKey"}, obj{"$ref": "#/components/parameters/RecordID"}}
+		success["content"] = jsonContent(ref("AttachmentTreePage"))
+		for _, code := range []string{"400", "401", "403", "404", "413", "415", "503"} {
+			responses[code] = webError(code)
 		}
 	case "/records/{object}/conflicts", "/records/{object}/conflicts/{id}/resolve":
 		params = []any{obj{"$ref": "#/components/parameters/ObjectKey"}}

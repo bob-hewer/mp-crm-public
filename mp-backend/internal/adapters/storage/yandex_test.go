@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"strings"
 	"testing"
 
@@ -16,15 +17,17 @@ import (
 
 func TestYandexUploadReadAndConfirm(t *testing.T) {
 	for _, payload := range []string{"", "fixture bytes\x00"} {
-		t.Run(fmt.Sprintf("%d-bytes", len(payload)), func(t *testing.T) { checkDiskRoundTrip(t, payload) })
+		t.Run(fmt.Sprintf("%d-bytes", len(payload)), func(t *testing.T) { checkDiskRoundTrip(t, objectKey, payload) })
 	}
+	t.Run("record", func(t *testing.T) { checkDiskRoundTrip(t, recordKey, "record file") })
 }
-func checkDiskRoundTrip(t *testing.T, payload string) {
+
+func checkDiskRoundTrip(t *testing.T, key, payload string) {
 	t.Helper()
 	sum := sha256.Sum256([]byte(payload))
 	digest := hex.EncodeToString(sum[:])
 	c := storage.Config{Type: "yandex_disk", Root: "office", Options: map[string]string{"access_token": "sample", "user_id": "123"}}
-	dirs := map[string]bool{}
+	dirs := map[string]bool{"disk:": true}
 	checked, uploaded := false, false
 	tr := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		status, body := 200, ""
@@ -36,16 +39,19 @@ func checkDiskRoundTrip(t *testing.T, payload string) {
 			p := r.URL.Query().Get("path")
 			switch {
 			case r.Method == "PUT" && r.URL.Path == "/v1/disk/resources":
+				if !dirs[path.Dir(p)] || p == "disk:/office/"+key {
+					t.Fatalf("unexpected directory %q", p)
+				}
 				dirs[p] = true
 				status = 201
-			case r.Method == "GET" && r.URL.Path == "/v1/disk/resources/upload" && p == "disk:/office/"+objectKey:
-				if !dirs["disk:/office"] || !dirs["disk:/office/files"] || r.URL.Query().Get("overwrite") != "true" {
+			case r.Method == "GET" && r.URL.Path == "/v1/disk/resources/upload" && p == "disk:/office/"+key:
+				if !dirs["disk:/office/"+path.Dir(key)] || r.URL.Query().Get("overwrite") != "true" {
 					t.Fatal("preparation did not create parents")
 				}
 				body = `{"href":"https://uploader.disk.yandex.net/blob?sig=test","method":"PUT","templated":false}`
-			case r.Method == "GET" && r.URL.Path == "/v1/disk/resources/download" && p == "disk:/office/"+objectKey:
+			case r.Method == "GET" && r.URL.Path == "/v1/disk/resources/download" && p == "disk:/office/"+key:
 				body = `{"href":"https://downloader.disk.yandex.net/blob?sig=test","method":"GET","templated":false}`
-			case r.Method == "GET" && r.URL.Path == "/v1/disk/resources" && p == "disk:/office/"+objectKey:
+			case r.Method == "GET" && r.URL.Path == "/v1/disk/resources" && p == "disk:/office/"+key:
 				if !uploaded {
 					t.Fatal("confirmed before upload")
 				}
@@ -80,11 +86,11 @@ func checkDiskRoundTrip(t *testing.T, payload string) {
 	}
 	defer f.Close()
 	client := diskClient{transport: tr}
-	if err := client.put(t.Context(), c, objectKey, f, storage.DefaultUploadLimit); err != nil || !checked {
+	if err := client.put(t.Context(), c, key, f, storage.DefaultUploadLimit); err != nil || !checked {
 		t.Fatal("did not confirm async upload", err)
 	}
 	var dst strings.Builder
-	if err := client.get(t.Context(), c, objectKey, &dst, storage.DefaultUploadLimit); err != nil || dst.String() != payload {
+	if err := client.get(t.Context(), c, key, &dst, storage.DefaultUploadLimit); err != nil || dst.String() != payload {
 		t.Fatal("download failed", err)
 	}
 }

@@ -46,6 +46,7 @@ const fileStoreSchema = `CREATE SCHEMA mpcrm_filestore;
    primary_id text NOT NULL REFERENCES mpcrm_filestore.connections,
    replica_id text REFERENCES mpcrm_filestore.connections,
    primary_ready boolean NOT NULL, replica_ready boolean NOT NULL,
+   blob_key text NOT NULL DEFAULT '',
    CHECK(primary_id <> replica_id), CHECK(replica_id IS NOT NULL OR NOT replica_ready));
  CREATE INDEX files_by_primary ON mpcrm_filestore.files(primary_id);
  CREATE INDEX files_by_replica ON mpcrm_filestore.files(replica_id) WHERE replica_id IS NOT NULL;
@@ -121,12 +122,21 @@ func Open(ctx context.Context, pool Database, key []byte, rules storage.ConfigRu
 		}
 		// Refuse to reseed a partial existing schema. Missing destinations or files
 		// represent lost data and require operator recovery.
-		var ok bool
-		if err := tx.QueryRow(ctx, `SELECT count(*)=3 AND to_regclass('mpcrm_filestore.files') IS NOT NULL AND to_regclass('mpcrm_filestore.repairs') IS NOT NULL AND to_regclass('mpcrm_filestore.incidents') IS NOT NULL FROM mpcrm_filestore.assignments`).Scan(&ok); err != nil {
+		var ok, hasBlobKey bool
+		if err := tx.QueryRow(ctx, `SELECT count(*)=3 AND to_regclass('mpcrm_filestore.files') IS NOT NULL
+ AND to_regclass('mpcrm_filestore.repairs') IS NOT NULL AND to_regclass('mpcrm_filestore.incidents') IS NOT NULL,
+ EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('mpcrm_filestore.files') AND attname='blob_key' AND NOT attisdropped)
+ FROM mpcrm_filestore.assignments`).Scan(&ok, &hasBlobKey); err != nil {
 			return err
 		}
 		if !ok {
 			return errors.New("incomplete file storage database")
+		}
+		// An empty key keeps existing objects and pending repairs at purpose/UUID.
+		if !hasBlobKey {
+			if _, err := tx.Exec(ctx, `ALTER TABLE mpcrm_filestore.files ADD COLUMN blob_key text NOT NULL DEFAULT ''`); err != nil {
+				return err
+			}
 		}
 		if err := installPendingUploads(ctx, tx); err != nil {
 			return err

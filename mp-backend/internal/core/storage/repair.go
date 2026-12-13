@@ -50,18 +50,35 @@ func (s *Service) recoverCopy(ctx context.Context, j Repair) bool {
 		_ = data.Close()
 		return true
 	}
-	if ctx.Err() != nil || peer == "" {
+	if ctx.Err() != nil {
 		return false
 	}
-	src, bad, err := s.verifiedCopy(ctx, f, peer)
-	if err != nil {
+	if peer != "" {
+		src, bad, err := s.verifiedCopy(ctx, f, peer)
+		if err == nil {
+			defer src.Close()
+			return s.put(ctx, j.TargetID, blobKey(f), src.Name(), f.Size) == nil
+		}
 		if bad && ctx.Err() == nil {
 			s.markMissing(ctx, f, peer)
 		}
+	}
+	// The folder may have been renamed outside CRM. Discovery is a last
+	// resort after the normal copy and replica have both failed.
+	src := s.renamedRecordCopy(ctx, f, j.TargetID)
+	if src == nil {
 		return false
 	}
 	defer src.Close()
-	return s.put(ctx, j.TargetID, blobKey(f), src.Name(), f.Size) == nil
+	if err := s.put(ctx, j.TargetID, blobKey(f), src.Name(), f.Size); err != nil {
+		return false
+	}
+	check, _, err := s.verifiedCopy(ctx, f, j.TargetID)
+	if err != nil {
+		return false
+	}
+	_ = check.Close()
+	return true
 }
 
 // Monitor incidents separately from transfers. A slow provider or a long repair

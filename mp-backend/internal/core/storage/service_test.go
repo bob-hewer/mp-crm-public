@@ -84,7 +84,7 @@ func (r *memoryStore) missing(id string) {
 	r.warned = false
 	r.next = r.now
 }
-func (r *memoryStore) MarkMissing(_ context.Context, _ string, id string) (bool, error) {
+func (r *memoryStore) MarkMissing(_ context.Context, _ string, id string, _ string) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 

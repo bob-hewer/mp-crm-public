@@ -11,7 +11,7 @@ A group selects which work can run and when it is eligible. A queue is a service
 | `workflows` | 2 | Immediate | [Process steps, timers and scheduled occurrences](GO_WORKFLOWS.md) |
 | `webhooks` | 1 | Immediate | [Browser push delivery and subscription expiry](GO_PUSH.md), [outgoing record webhooks](GO_WEBHOOKS.md) |
 | `mail` | 1 | Every five minutes, UTC | Reserved for mailbox polling |
-| `bulk` | 1 | Immediate | Record import, export, batch changes and trash retention |
+| `bulk` | 1 | Immediate | Record import, export, batch changes, trash retention, [file placement and cleanup](GO_STORAGE.md#placement-and-renames) |
 | `storage` | 1 | Immediate | Recovery of missing or corrupt file copies |
 
 Multiple jobs can wait for the same group. The dispatcher takes a free queue from that group and gives preference to groups that have waited longest since their last dispatch. Additional queues allow more jobs from one group to run concurrently, subject to a daemon-wide limit. Producers supply a group and handler kind. No producer or administrator assigns individual jobs to queue IDs. Pending work survives a restart even in immediate mode.
@@ -71,6 +71,10 @@ Implement one bounded, cancellable step as a `jobs.Handler`. Register its stable
 A database producer can call `postgres.EnqueueJobTx` in its existing transaction. For business writes, lock the live lease and call `postgres.FinishJobTx` inside the effects transaction. Report `Step.Committed` only after that transaction has committed. For external calls, use a stable provider idempotency key if the provider supports one. The dispatcher alone cannot guarantee exactly-once delivery to an external system.
 
 Back up the jobs schema with the rest of the CRM database, including records, storage metadata and the accepted metadata revision. Restore them to the same recovery point. The database contains job history, pending input, and export result references. Terminal record imports discard their input. History and export manifests currently have no automated retention policy. Restrict access to database backups accordingly.
+
+## Record file placement
+
+The `attachment_placement` maintenance schedule runs every minute in the `bulk` group. Each step claims at most one due file. A file can require several steps for [placement, retirement and a final title check](GO_STORAGE.md#placement-and-renames). A failed transfer postpones the file by five minutes so another file can proceed. Placement and cleanup coordinate with the `storage` group's repair jobs through leases on the upload.
 
 ## Reservation cleanup
 

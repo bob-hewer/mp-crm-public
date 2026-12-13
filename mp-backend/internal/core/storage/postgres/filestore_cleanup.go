@@ -30,21 +30,7 @@ func ForgetUpload(ctx context.Context, tx Transaction, f storage.File) error {
 		return err
 	}
 	if committed {
-		targets := []string{f.PrimaryID}
-		if f.ReplicaID != "" {
-			targets = append(targets, f.ReplicaID)
-		}
-		slices.Sort(targets)
-		for _, id := range targets {
-			if err := lockFileDestination(ctx, tx, id); err != nil {
-				return err
-			}
-		}
-		if _, err = tx.Exec(ctx, `DELETE FROM mpcrm_filestore.repairs WHERE file_id=$1`, f.ID); err != nil {
-			return err
-		}
-		if _, err = tx.Exec(ctx, `DELETE FROM mpcrm_filestore.incidents i WHERE purpose=$1 AND target_id=ANY($2::text[])
- AND NOT EXISTS(SELECT FROM mpcrm_filestore.repairs r WHERE r.purpose=i.purpose AND r.target_id=i.target_id)`, f.Purpose, targets); err != nil {
+		if err := clearFileRepairs(ctx, tx, f); err != nil {
 			return err
 		}
 		if _, err = tx.Exec(ctx, `DELETE FROM mpcrm_filestore.files WHERE id=$1`, f.ID); err != nil {
@@ -53,4 +39,26 @@ func ForgetUpload(ctx context.Context, tx Transaction, f storage.File) error {
 	}
 	_, err = tx.Exec(ctx, `DELETE FROM mpcrm_filestore.pending_uploads WHERE id=$1`, f.ID)
 	return err
+}
+
+// Caller holds the file row. Any outstanding repair job becomes a no-op.
+func clearFileRepairs(ctx context.Context, tx Transaction, f storage.File) error {
+	targets := []string{f.PrimaryID}
+	if f.ReplicaID != "" {
+		targets = append(targets, f.ReplicaID)
+	}
+	slices.Sort(targets)
+	for _, id := range targets {
+		if err := lockFileDestination(ctx, tx, id); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM mpcrm_filestore.repairs WHERE file_id=$1`, f.ID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM mpcrm_filestore.incidents i WHERE purpose=$1 AND target_id=ANY($2::text[])
+ AND NOT EXISTS(SELECT FROM mpcrm_filestore.repairs r WHERE r.purpose=i.purpose AND r.target_id=i.target_id)`, f.Purpose, targets); err != nil {
+		return err
+	}
+	return nil
 }

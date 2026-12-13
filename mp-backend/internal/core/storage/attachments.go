@@ -75,7 +75,7 @@ func (a Attachments) stage(ctx context.Context, p access.Principal, u Upload, bo
 	if preview != nil {
 		files = files.WithUploadLimit(min(files.UploadLimit(), maxImageBytes))
 	}
-	f, err := files.upload(ctx, Files, body, func(ctx context.Context, f File, path string) error {
+	f, err := files.upload(ctx, Files, body, true, func(ctx context.Context, f File, path string) error {
 		if preview != nil {
 			if err := preview.prepare(ctx, u.Target, path); err != nil {
 				return err

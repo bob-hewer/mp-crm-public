@@ -14,6 +14,7 @@ import (
 	"mpcrm/internal/utils/jsonutil"
 )
 
+var driveUploads pathLocks
 var folderID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,256}$`)
 var serviceEmail = regexp.MustCompile(`^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\.gserviceaccount\.com$`)
 

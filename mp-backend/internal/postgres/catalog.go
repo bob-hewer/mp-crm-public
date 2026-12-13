@@ -105,6 +105,9 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 			}
 		}
 		defs := c.Definitions()
+		if err := scheduleLabelChanges(ctx, tx, defs); err != nil {
+			return err
+		}
 		roles := map[string]bool{}
 		if err := publishPipelines(ctx, tx, c, defs, roles); err != nil {
 			return err
