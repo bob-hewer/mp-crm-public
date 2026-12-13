@@ -24,17 +24,17 @@ type linkLabel struct {
 	readable bool
 }
 
-func (t *recordTx) pageLinks(object string, plan *selection, scanned []recordPageRow, fields []string, attrs map[string][]metadata.Attribute) (map[string]map[string][]records.Item, error) {
+func (t *recordTx) pageLinks(object string, plan *selection, scanned []recordPageRow, fields []string, attrs map[string][]metadata.Attribute, access *pageReadAccess) (map[string]map[string][]records.Item, error) {
 	var links []pageLink
-	d := t.decisions[object]
-	for _, field := range fields {
+	for index, field := range fields {
 		b, ok := t.cat.RelationBinding(object, field)
 		if !ok {
 			continue
 		}
 		anchors := make([]string, 0, len(scanned))
-		for _, r := range scanned {
-			if d.Permits("read", r.scopes, field) {
+		for i := range scanned {
+			r := &scanned[i]
+			if access[r.scopes].field(index, field) {
 				anchors = append(anchors, r.row.ID)
 			}
 		}

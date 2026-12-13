@@ -229,6 +229,9 @@ func bindRecordOperation(op apiMap, o integrations.Object, components apiMap) {
 		ref, _ := raw.(apiMap)["$ref"].(string)
 		name := strings.TrimPrefix(ref, "#/components/responses/")
 		switch name {
+		case "UnlinkRepresentation":
+			template := components["responses"].(apiMap)[name].(apiMap)
+			responses[code] = bindJSON(template, schemaRef("Record"+suffix))
 		case "Record", "RecordPage", "QueryPage", "TrashedRow", "TrashPage":
 			template := components["responses"].(apiMap)[name].(apiMap)
 			responses[code] = bindJSON(template, schemaRef(name+suffix))

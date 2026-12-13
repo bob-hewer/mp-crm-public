@@ -32,6 +32,7 @@ type Handler struct {
 type Route struct {
 	relatedFields                    []string
 	images                           records.ImageOptions
+	returnRepresentation             bool
 	workflow                         bool
 	presentation                     bool
 	operation                        string
@@ -320,6 +321,20 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 		if !ok || version == 0 {
 			return Result{}, records.ErrInvalid
 		}
+		if r.Method == http.MethodDelete && route.Target.ID != "" && prefersRepresentation(r.Header) {
+			route.returnRepresentation = true
+			// The receipt stores the status and JSON body only. Confirm the
+			// preference on both the original success and a matching replay.
+			defer func() {
+				if failure != nil || result.Status != http.StatusOK {
+					return
+				}
+				w.Header().Set("Preference-Applied", "return=representation")
+				if p.KeyID == "" {
+					w.Header().Add("Access-Control-Expose-Headers", "Preference-Applied")
+				}
+			}()
+		}
 	} else if r.Method == http.MethodGet {
 		if route.Field == "" {
 			route.relatedFields, err = takeRelatedFields(q)
@@ -351,11 +366,13 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 	// Marshal the decoded command so whitespace and JSON object member order do
 	// not distinguish retries. The normalized path includes the draft/target
 	// endpoint, and the query version is distinct from a missing version.
+	// Omit the default response mode to preserve existing receipt fingerprints.
 	request, err := json.Marshal(struct {
-		Method, Path string
-		Version      int64
-		Change       records.Change
-	}{r.Method, r.URL.Path, version, cmd})
+		Method, Path         string
+		Version              int64
+		Change               records.Change
+		ReturnRepresentation bool `json:",omitempty"`
+	}{r.Method, r.URL.Path, version, cmd, route.returnRepresentation})
 	if err != nil {
 		return Result{}, err
 	}
@@ -473,7 +490,7 @@ func (h *Handler) relation(ctx context.Context, method string, p iam.Principal, 
 	if err != nil {
 		return Result{}, err
 	}
-	if method == "DELETE" {
+	if method == "DELETE" && !path.returnRepresentation {
 		return Result{204, nil}, nil
 	}
 	values := map[string]any{}

@@ -17,25 +17,48 @@ type Subscription struct {
 	Object string `json:"object,omitempty"`
 	ID     string `json:"id,omitempty"`
 	After  *int64 `json:"after,omitempty"`
+	// The browser adapter decodes Query with the ordinary HTTP query codec.
+	// Sources are held by the server only, never provided by the subscriber.
+	Query   *Query   `json:"-"`
+	Sources []string `json:"-"`
+	// A live window may change columns while keeping its current anchor.
+	CursorProjection *Query `json:"-"`
+	Refresh          bool   `json:"-"`
 }
 
 func (s Subscription) Valid() bool {
 	if s.Object == "" {
-		return s.ID == "" && s.After == nil
+		return s.ID == "" && s.After == nil && s.Query == nil
+	}
+	if q := s.Query; q != nil {
+		if q.LiveOffset < 0 || q.LiveOffset > 1<<31-1 || q.LiveOffset != 0 && (s.ID != "" || q.Cursor != "") {
+			return false
+		}
+		if q.Fields == nil || q.CandidateField != "" || q.Source != nil || q.CountOnly ||
+			q.Limit < 0 || q.Limit > MaxRequestRecords || len(q.Fields) > 1000 || len(q.Sort) > 5 {
+			return false
+		}
+		if s.ID != "" && (len(q.Filter) != 0 || q.FilterText != "" || q.Search != "" || q.Cursor != "" ||
+			len(q.Sort) != 0 || q.IncludeTotal || q.Limit > 1) {
+			return false
+		}
 	}
 	return metadata.ValidObjectKey(s.Object) && (s.ID == "" || ValidID(s.ID)) &&
 		(s.After == nil || *s.After >= 0 && *s.After <= MaxSafeInteger)
 }
 
 type LiveState struct {
-	Cursor   int64
-	Changes  []RecordChange
-	Resync   bool
-	Revision string
-	ACL      int64
-	Comment  string
-	Personal int64
-	Peers    []Presence
+	Cursor    int64
+	Changes   []RecordChange
+	Page      *QueryPage
+	UsesClock bool
+	Sources   []string
+	Resync    bool
+	Revision  string
+	ACL       int64
+	Comment   string
+	Personal  int64
+	Peers     []Presence
 }
 
 type LiveRepository interface {

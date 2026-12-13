@@ -24,7 +24,7 @@ The [browser router](../../mp-backend/internal/api/web/router.go) rejects any `A
 
 - Requests other than GET and HEAD require the exact trusted `Origin`. If the header is absent, the server can use the origin of a valid `Referer`. An explicit untrusted or null origin fails. Forwarded addresses do not determine origin.
 - A session-authenticated change requires a single `X-CSRF-Token` holding the session token. This also applies to read-only POST requests such as searches. Login uses its own challenge token. Registration, challenge issuance and password reset redemption require the trusted source without a session token.
-- An OPTIONS preflight checks the exact origin, known route and allowed method before invoking IAM. Allowed request headers are `Content-Type`, `X-CSRF-Token` and `Idempotency-Key`, plus `If-None-Match` for GET. A successful preflight grants no application privileges.
+- An OPTIONS preflight checks the exact origin, known route and allowed method before invoking IAM. Allowed request headers are `Content-Type`, `X-CSRF-Token` and `Idempotency-Key`, plus `If-None-Match` for GET and `Prefer` for [deleting a single relation member](RECORDS.md#atomic-membership-edits). A successful preflight grants no application privileges.
 - [WebSocket subscriptions](LIVE_UPDATES.md#go-browser-protocol) require the exact Origin, the session cookie and a CSRF token in the initial message. Keep the token out of the URL.
 
 Configure [`HTTP_TRUSTED_ORIGIN`](../../mp-backend/README.md#environment-variables) for the actual external HTTP or HTTPS origin if it differs from the default hostname and published port. A dynamically assigned port without an explicit trusted origin disables browser mutations. Browser responses default to `Cache-Control: no-store`.

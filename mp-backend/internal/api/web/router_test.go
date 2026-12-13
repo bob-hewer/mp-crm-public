@@ -208,6 +208,27 @@ func TestRecordPreflightAllowsConditionalRead(t *testing.T) {
 	}
 }
 
+func TestRecordPreflightAcceptsPreferOnlyForMemberRemoval(t *testing.T) {
+	h := NewRouter(origin, Providers{RecordAPI: &recordhttp.Handler{}})
+	const record = "/records/Invoice/7fe7314b-e496-45d2-8b2f-b60e445db0d1"
+	const field = record + "/relations/payers"
+	const member = field + "/User/03de518f-2ac5-429f-825c-4cc7c71042c0"
+	for _, tc := range []struct {
+		method, path string
+		status       int
+	}{
+		{"DELETE", member, 204},
+		{"PUT", member, 403},
+		{"DELETE", field, 403},
+		{"DELETE", record, 403},
+	} {
+		w := call(h, "OPTIONS", tc.path, "", "Origin", origin, "Access-Control-Request-Method", tc.method, "Access-Control-Request-Headers", "Idempotency-Key, X-CSRF-Token, prefer")
+		if w.Code != tc.status || strings.Contains(strings.ToLower(w.Header().Get("Access-Control-Allow-Headers")), "prefer") != (tc.status == 204) {
+			t.Errorf("%s %s: %d %v", tc.method, tc.path, w.Code, w.Header())
+		}
+	}
+}
+
 func TestLoginErrorFeedback(t *testing.T) {
 	for _, tc := range []struct {
 		err    error

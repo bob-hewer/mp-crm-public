@@ -24,6 +24,9 @@ func TestEnvironmentInputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !tree.UsesClock() {
+		t.Fatal("missed a clock parameter in a conjunction")
+	}
 	if v, err := env.Evaluate(tree, load); err != nil || v != True {
 		t.Fatal(v, err)
 	}
@@ -35,10 +38,13 @@ func TestEnvironmentInputs(t *testing.T) {
 	if v, err := other.Evaluate(tree, load); err != nil || v != False {
 		t.Fatal(v, err)
 	}
-	for _, text := range []string{"day > $context.today", "at = $context.now", "owner has $context.actor"} {
+	for text, clock := range map[string]bool{"day > $context.today": true, "at = $context.now": true, "owner has $context.actor": false} {
 		n, err := Parse(nil, text)
 		if err != nil {
 			t.Fatal(text, err)
+		}
+		if n.UsesClock() != clock {
+			t.Errorf("%s: expected clock dependency %v", text, clock)
 		}
 		if v, err := env.Evaluate(n, load); err != nil || v != True {
 			t.Fatal(text, v, err)

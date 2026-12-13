@@ -219,7 +219,7 @@ Start with the [metadata model](architecture/METADATA.md). A publication produce
 
 - [Service control](architecture/GO_CLI.md), [cache ownership](architecture/CACHE.md), [durable jobs](architecture/GO_JOBS.md) and [queue operations](architecture/GO_JOBS_API.md) describe what happens during startup, normal work, failure and maintenance.
 - [File storage](architecture/GO_STORAGE.md) owns placement, replicas and repair. [Storage adapters](architecture/STORAGE_ADAPTERS.md) describe provider configuration. [Attachments](architecture/GO_ATTACHMENTS.md) and [record images](architecture/GO_IMAGES.md) add binding, access checks and display variants.
-- [Live updates](architecture/LIVE_UPDATES.md) invalidate active views. [Web Push](architecture/GO_PUSH.md) has a separate subscription and delivery lifecycle.
+- [Live updates](architecture/LIVE_UPDATES.md) deliver current record projections or invalidate active views. [Web Push](architecture/GO_PUSH.md) has a separate subscription and delivery lifecycle.
 
 ## Business Processes and Automation
 

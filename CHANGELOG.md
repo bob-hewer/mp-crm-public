@@ -7,9 +7,11 @@ Published sections describe their respective releases. For current installation 
 ### Added
 
 - The React [entry forms](docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) use tiled fields and localized validation. Users can select the system, light or dark theme and switch between Russian and English. Explicit choices sync after sign-in.
+- Browser [live pages](docs/architecture/LIVE_UPDATES.md#live-pages) deliver the current card or table window and subsequent changes over WebSocket. Changing the visible columns refreshes their values on the same connection. The existing change notification mode remains available.
+- A [single relation member deletion](docs/architecture/RECORDS.md#atomic-membership-edits) can return the updated relation and version with `Prefer: return=representation`, saving a follow-up read.
 - The [Go runtime](docs/ARCHITECTURE.md#go-process-and-service-ownership) runs the HTTP API, background work and local operator interface in one daemon. [Browser sessions](docs/architecture/AUTHENTICATION.md), [integration credentials](docs/architecture/INTEGRATIONS.md) and [role grants](docs/architecture/ACL.md) protect separate entry points.
 - The browser API supports [comments, favorites and the inbox](docs/architecture/GO_COLLABORATION.md), [live updates](docs/architecture/LIVE_UPDATES.md), [Web Push](docs/architecture/GO_PUSH.md) and [preferences](docs/architecture/PREFERENCES.md).
-- A local [table benchmark](docs/TESTING.md#concurrent-browser-table-benchmark) measures throughput, response latency, CPU and memory across five load levels using a disposable installation. The [mixed workload](docs/TESTING.md#concurrent-users-on-different-tables) compares simultaneous requests across three objects and three permission profiles.
+- A local [table benchmark](docs/TESTING.md#concurrent-browser-table-benchmark) measures throughput, response latency, CPU and memory across five load levels using a disposable installation. The [mixed workload](docs/TESTING.md#concurrent-users-on-different-tables) compares simultaneous requests across three objects and three permission profiles. The [write workload](docs/TESTING.md#concurrent-updates) verifies saved versions, projected fields and competing edits.
 - The [Go sign-in API](docs/architecture/AUTHENTICATION.md#password-sign-in-limits-in-go) reports the last five attempts before a block and the remaining wait or need for a manual reset.
 - The [Go CLI](mp-backend/README.md#migrations-and-maintenance) can pause and resume the application for backups, clear disposable caches and apply migrations on request. The development installer requests pending migrations through the CLI.
 - GitHub Actions builds a [Linux amd64 Go backend preview](docs/RELEASING.md#go-backend-preview) and checks a fresh installation and restart alongside [parallel backend tests](docs/TESTING.md#go-backend-checks).
@@ -35,6 +37,8 @@ Published sections describe their respective releases. For current installation 
 
 ### Changed
 
+- Go [record queries](docs/architecture/QUERY_API_GO.md#related-display-fields) reuse access checks and related values within a page and avoid redundant JSON encoding when the result is known to fit.
+
 - [Phone and contact fields](docs/architecture/FIELD_VALUES_GO.md#international-phone-numbers) in Go now reject unknown international calling codes and impossible lengths on assignment, including draft edits. A number of possible length can still be saved when its range is unfamiliar. Existing values remain readable. Check configured phone defaults before publishing metadata.
 - Go record lists, search results and relation pickers include [avatars and optional covers](docs/architecture/GO_IMAGES.md#record-images-in-collections). A readable label can display a small avatar on a closed link. Before upgrading, check source label grants and keep at most one active `image` field per object. Record image uploads validate JPEG, PNG, GIF and WebP content before transfer.
 - Go record reads expose [navigation per linked record](docs/architecture/RECORDS.md#relation-labels-and-navigation). A readable relation name now shows the target title even without target read access. Review source name grants before upgrading. Clients must handle items with a name and `canOpen: false` but no ID. Regenerate pending record exports if their projection has changed.
@@ -50,6 +54,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Fixed
 
+- The Go [record history](docs/architecture/GO_HISTORY.md#commit-boundary) writer now looks up versions by record ID to avoid unnecessary conflicts between concurrent edits to different records.
 - A [clean development installation](mp-backend/README.md#clean-installation) now creates a private directory for the Go webhook key so the service account can complete its first startup. The installer reports the failing stage on timeout and checks the daemon’s data connections before recording success.
 - Go integration upserts now publish history, live changes and automation events once per committed change. Cancelling a draft save during history processing releases the draft for editing.
 - Go checks division in dependent virtual comparisons and templates before accepting a source change. Boards, calendars and analytics now include readable virtual dependencies in their live subscriptions.

@@ -19,6 +19,23 @@ type parameter struct {
 	zone       *time.Location
 }
 
+// UsesClock reports whether a predicate can change without a new record
+// version. A quoted context name is a literal, and the actor is not a clock.
+func (n *Node) UsesClock() bool {
+	if n == nil {
+		return false
+	}
+	if p, ok := n.Value.(parameter); ok {
+		return p.name == "now" || p.name == "today"
+	}
+	for _, child := range n.Args {
+		if child.UsesClock() {
+			return true
+		}
+	}
+	return false
+}
+
 func parseParameter(v map[string]any) (parameter, error) {
 	p := parameter{zone: time.UTC}
 	p.name, _ = v["context"].(string)

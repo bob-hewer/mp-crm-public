@@ -26,6 +26,61 @@ func (s relationStore) GetWithImages(context.Context, iam.Principal, string, str
 	return s.row, nil
 }
 
+func (s relationStore) ChangeLink(context.Context, iam.Principal, string, string, string, records.Ref, bool, int64) (records.Row, error) {
+	return s.row, nil
+}
+
+func TestUnlinkRepresentation(t *testing.T) {
+	catalog, err := metadata.Load(resources.Factory(), fstest.MapFS{
+		"definition/objects/Invoice.json": {Data: []byte(`{"fields":{"payers":{"type":"relation_many"}},"relations":{"payers":{"targets":["User"]}}}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := records.NewID()
+	store := relationStore{row: records.Row{
+		ID: id, Version: 4, Avatar: &fieldtypes.ImageVariant{ID: records.NewID()},
+		Values:         map[string]any{"payers": []any{}, "name": "Invoice"},
+		RelationAccess: map[string]records.RelationAccess{"createdBy": {CanOpen: true}},
+	}}
+	h := Handler{Repository: store, Snapshot: func() *metadata.Catalog { return catalog }}
+	path := "/records/Invoice/" + id + "/relations/payers/User/" + records.NewID() + "?version=3"
+	for _, tc := range []struct {
+		prefer []string
+		status int
+	}{
+		{nil, 204},
+		{[]string{"return=representation"}, 200},
+		{[]string{"wait=1", `handling=lenient, RETURN = "representation"; extra=true`}, 200},
+		{[]string{"return=minimal, return=representation"}, 204},
+		{[]string{`other="value, return=representation, value"`}, 204},
+	} {
+		r := httptest.NewRequest("DELETE", path, nil)
+		for _, preference := range tc.prefer {
+			r.Header.Add("Prefer", preference)
+		}
+		route, _ := Match(r.URL.Path)
+		w := httptest.NewRecorder()
+		result, err := h.Execute(w, r, iam.Principal{}, route)
+		if err != nil || result.Status != tc.status {
+			t.Errorf("Prefer %q: status %d, want %d, error %v", tc.prefer, result.Status, tc.status, err)
+			continue
+		}
+		if tc.status == 204 {
+			if result.Body != nil || w.Header().Get("Preference-Applied") != "" {
+				t.Errorf("Prefer %q: unexpected representation", tc.prefer)
+			}
+			continue
+		}
+		row := result.Body.(records.Row)
+		if w.Header().Get("Preference-Applied") != "return=representation" || w.Header().Get("Access-Control-Expose-Headers") != "Preference-Applied" ||
+			row.ID != id || row.Version != 4 ||
+			len(row.Values) != 1 || row.Values["payers"] == nil || len(row.RelationAccess) != 0 || row.Avatar != nil {
+			t.Errorf("Prefer %q: unexpected unlink response %+v, %v", tc.prefer, row, w.Header())
+		}
+	}
+}
+
 func TestRelationOmitsSourceImages(t *testing.T) {
 	catalog, err := metadata.Load(resources.Factory(), fstest.MapFS{
 		"definition/objects/Invoice.json": {Data: []byte(`{"fields":{"payer":{"type":"relation"}},"relations":{"payer":{"targets":["User"]}}}`)},

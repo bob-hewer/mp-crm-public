@@ -453,9 +453,17 @@ func (in *ruleInputs) state(ref records.Ref, rule expressions.FieldRules) (recor
 }
 
 func (in *ruleInputs) states(ref records.Ref) (map[string]records.RuleState, error) {
+	return in.statesFor(ref, in.t.dynamic[ref.Object])
+}
+
+func hasRuleState(rule expressions.FieldRules) bool {
+	return rule.Visible != nil || rule.Required != nil || rule.Editable != nil || len(rule.Options) > 0
+}
+
+func (in *ruleInputs) statesFor(ref records.Ref, rules []expressions.FieldRules) (map[string]records.RuleState, error) {
 	out := map[string]records.RuleState{}
-	for _, rule := range in.t.dynamic[ref.Object] {
-		if rule.Visible == nil && rule.Required == nil && rule.Editable == nil && len(rule.Options) == 0 {
+	for _, rule := range rules {
+		if !hasRuleState(rule) {
 			continue
 		}
 		state, err := in.state(ref, rule)

@@ -1,4 +1,4 @@
-"""Exercise browser table reads on a disposable go-production Compose project."""
+"""Exercise browser table reads or updates on a disposable go-production Compose project."""
 
 import argparse
 import hashlib
@@ -153,11 +153,14 @@ class Browser:
         self.conn = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
         self.headers = {"Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json"}
 
-    def call(self, method, path, body=None):
-        data = json.dumps(body).encode() if body is not None else None
+    def exchange(self, method, path, data):
         self.conn.request(method, PREFIX + path, data, self.headers)
         response = self.conn.getresponse()
-        raw = response.read()
+        return response, response.read()
+
+    def call(self, method, path, body=None):
+        data = json.dumps(body).encode() if body is not None else None
+        response, raw = self.exchange(method, path, data)
         if response.status not in (200, 201, 204):
             raise RuntimeError(f"{method} {path} returned {response.status}")
         for key, value in response.getheaders():
@@ -179,7 +182,7 @@ class Browser:
         return self.call("POST", "records/" + object_name, {"values": values})["id"]
 
 
-def grants(roles, table=None):
+def grants(roles, table=None, writes=False):
     permissions = []
     for profile, role in roles.items():
         grant = {"roleId": role, "action": "read", "scope": "all"}
@@ -189,12 +192,15 @@ def grants(roles, table=None):
             if len(roles) > 1:
                 grant["fields"] = list(table["fields"])
         permissions.append(grant)
+        if table and writes:
+            fields = ["rank", "reference"] if profile == "full" else ["rank"]
+            permissions.append({**grant, "action": "update", "fields": fields})
         if table and profile == "full":
             permissions.append({"roleId": role, "action": "protected_fields", "scope": "all"})
     return permissions
 
 
-def seed(port, clients, rows, mixed):
+def seed(port, clients, rows, mixed, writes=False):
     definitions = objects(mixed)
     profiles = PROFILES if mixed else ("team",)
     admin = Browser(port)
@@ -222,7 +228,7 @@ def seed(port, clients, rows, mixed):
         acl = "admin/acl/" + name
         revision = admin.call("GET", acl)["revision"]
         table = definitions.get(name) if name in MIXED_TABLES else None
-        policy = {"revision": revision, "grants": grants(roles, table)}
+        policy = {"revision": revision, "grants": grants(roles, table, writes)}
         if table:
             policy["groupField"] = "teams"
         admin.call("PUT", acl, policy)
@@ -296,14 +302,12 @@ def verify_page(page, width, offset, table, profile):
 
 
 def prepare(browser, width, rows, table, mixed):
-    path = f"{PREFIX}records/{table}/query"
+    path = f"records/{table}/query"
     cases = []
     for offset in range(4):
         start = offset * (rows // 50) * 10
         data = json.dumps(query(width, start, mixed)).encode()
-        browser.conn.request("POST", path, data, browser.headers)
-        response = browser.conn.getresponse()
-        raw = response.read()
+        response, raw = browser.exchange("POST", path, data)
         if response.status != 200:
             raise RuntimeError(f"Query returned HTTP {response.status}")
         verify_page(json.loads(raw), width, start, table, browser.profile if mixed else None)
@@ -318,6 +322,108 @@ def page_digest(raw):
     if not separator or not cursor.rstrip().endswith(b'"}'):
         raise ValueError("Missing or incomplete continuation")
     return hashlib.sha256(items).digest()
+
+
+@dataclass
+class WriteTarget:
+    table: str
+    id: str
+    version: int
+    values: dict
+
+    @property
+    def path(self):
+        return f"records/{self.table}/{self.id}"
+
+    def patch(self, profile, increment=1):
+        rank = self.values["rank"] + increment
+        values = {"rank": rank}
+        if profile == "full":
+            values["reference"] = f"{self.table}@{rank}"
+        return {"version": self.version, "values": values}
+
+    def verify(self, row, profile, patch=None):
+        # Keep the full reference even for a writer with a restricted projection.
+        values, version = self.values.copy(), self.version
+        if patch:
+            values.update(patch["values"])
+            values["amount"] = str(values["rank"] * 2)
+            version += 1
+        projected = values.copy()
+        if profile != "full":
+            del projected["reference"]
+        if (not isinstance(row, dict) or row.get("id") != self.id or
+                row.get("version") != version or row.get("values") != projected):
+            raise ValueError(f"Incorrect saved row for {profile} on {self.path} at version {version}")
+        if patch:
+            self.values, self.version = values, version
+
+
+def allocate_targets(table, rows, profiles):
+    remaining = iter(rows)
+
+    def take(profile):
+        row = next(item for item in remaining if profile != "team" or item["values"]["teams"])
+        return WriteTarget(table, row["id"], row["version"], row["values"])
+
+    # Reserve one shared row that is also writable by the group-restricted profile.
+    return take("team"), [take(profile) for profile in profiles]
+
+
+def prepare_writes(browsers):
+    reader = next(b for b in browsers if b.profile == "full")
+    profiles = [b.profile for b in browsers]
+    cases = [[] for _ in browsers]
+    shared = []
+    for table, width in MIXED_TABLES.items():
+        page = reader.call("POST", f"records/{table}/query", query(width, 0, mixed=True))
+        verify_page(page, width, 0, table, reader.profile)
+        common, targets = allocate_targets(table, page["items"], profiles)
+        shared.append(common)
+        for client, target in zip(cases, targets):
+            client.append(target)
+    reader.conn.close()
+    return cases, shared
+
+
+def verify_conflicts(target, outcomes):
+    winners = [outcome for outcome in outcomes if outcome[2] == 200]
+    if len(winners) != 1:
+        raise ValueError(f"Expected one successful PATCH to {target.path}, got {len(winners)}")
+    profile, patch, _, row = winners[0]
+    target.verify(row, profile, patch)
+    for profile, _, status, result in outcomes:
+        if status == 200:
+            continue
+        if status != 409 or result.get("error") != "record_version_conflict":
+            raise ValueError(f"Expected a version conflict for {profile} on {target.path}, got {status}")
+        if "current" in result:
+            target.verify(result["current"], profile)
+
+
+def check_contention(browsers, shared):
+    # Each role submits a different value for the same version. Exclude these
+    # deliberate conflicts and the verification reads from timed samples.
+    contenders = browsers[:len(PROFILES)]
+    ready = threading.Barrier(len(contenders), timeout=30)
+
+    def compete(browser, target, increment):
+        patch = target.patch(browser.profile, increment)
+        data = json.dumps(patch).encode()
+        ready.wait()
+        response, raw = browser.exchange("PATCH", target.path, data)
+        return browser.profile, patch, response.status, json.loads(raw)
+
+    with ThreadPoolExecutor(max_workers=len(contenders)) as pool:
+        for target in shared:
+            trials = [pool.submit(compete, browser, target, i + 1) for i, browser in enumerate(contenders)]
+            verify_conflicts(target, [trial.result() for trial in trials])
+            for browser in contenders:
+                target.verify(browser.call("GET", target.path), browser.profile)
+    for browser in contenders:
+        browser.conn.close()
+    print(f"Verified one winner and {len(contenders)-1} conflicts on each of {len(shared)} tables",
+          file=sys.stderr, flush=True)
 
 
 @dataclass
@@ -350,32 +456,49 @@ def request_report(results, elapsed):
     return report
 
 
-def run_reader(browser, cases, number, start, deadline):
+def run_client(browser, cases, number, start, deadline):
     results = defaultdict(Samples)
     start.wait()
     while time.monotonic() < deadline[0]:
-        table, path, data, digest = cases[number % len(cases)]
+        case = cases[number % len(cases)]
+        writing = isinstance(case, WriteTarget)
+        if writing:
+            patch = case.patch(browser.profile)
+            table, path, data = case.table, case.path, json.dumps(patch).encode()
+        else:
+            table, path, data, digest = case
         sample = results[table, browser.profile]
         number += 1
         before = time.monotonic()
         try:
-            browser.conn.request("POST", path, data, browser.headers)
-            response = browser.conn.getresponse()
-            raw = response.read()
+            response, raw = browser.exchange("PATCH" if writing else "POST", path, data)
             elapsed = time.monotonic() - before
+            if writing and response.status == 409:
+                # A rolled-back transaction leaves this private row's version unchanged.
+                # Keep the client active, but count the failure against throughput.
+                problem = json.loads(raw)
+                if isinstance(problem, dict) and problem.get("error") == "record_conflict":
+                    sample.errors["409 record_conflict"] += 1
+                    continue
             if response.status != 200:
                 sample.errors[str(response.status)] += 1
-            elif page_digest(raw) != digest:
+            elif not writing and page_digest(raw) != digest:
                 sample.errors["wrong_page"] += 1
             else:
+                if writing:
+                    case.verify(json.loads(raw), browser.profile, patch)
                 sample.latencies.append(elapsed * 1000)
                 sample.size += len(raw)
+                continue
         except ValueError:
             sample.errors["invalid_response"] += 1
         except (OSError, http.client.HTTPException) as exc:
             sample.errors[type(exc).__name__] += 1
             browser.conn.close()
-    # A reader may sit out other stages for longer than the HTTP idle timeout.
+        if writing:
+            # Never keep PATCHing with a potentially stale version after a lost reply.
+            break
+    # A client may sit out other stages for longer than the HTTP idle timeout.
     browser.conn.close()
     return results
 
@@ -385,7 +508,7 @@ def measure(paths, name, seconds, browsers=(), cases=(), width=None):
     deadline = []
     results = defaultdict(Samples)
     with ThreadPoolExecutor(max_workers=max(1, len(browsers))) as pool:
-        workers = [pool.submit(run_reader, b, cases[b.profile], i, ready, deadline)
+        workers = [pool.submit(run_client, b, cases[i], i, ready, deadline)
                    for i, b in enumerate(browsers)]
         samples = [sample_resources(paths)]
         cpu_start = time.process_time()
@@ -444,9 +567,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--clients", type=levels)
     parser.add_argument("--mixed", action="store_true", help="Interleave three tables and three access profiles")
+    parser.add_argument("--writes", action="store_true", help="Run the mixed workload with versioned PATCH requests")
     parser.add_argument("--seconds", type=int, default=15)
     parser.add_argument("--rows", type=int, default=1000)
     args = parser.parse_args()
+    if args.writes:
+        args.mixed = True
     if not args.clients:
         args.clients = (3, 6, 12, 24, 96) if args.mixed else (1, 4, 8, 24, 96)
     if args.mixed and args.clients[0] < len(PROFILES):
@@ -460,30 +586,49 @@ def main():
         parser.error("Unexpected server address")
     paths = cgroups()
     version = compose("exec", "-T", "server", "mpcrm", "version")
+    workload = "writes" if args.writes else "mixed" if args.mixed else "projection"
     print(json.dumps({
-        "version": version, "rows": args.rows, "page": PAGE, "clients": args.clients,
-        "workload": "mixed" if args.mixed else "projection",
+        "version": version, "rows": args.rows, "page": None if args.writes else PAGE, "clients": args.clients,
+        "workload": workload,
         "seconds": args.seconds, "host_cpus": os.cpu_count(),
         "cpu_max": {name: (p / "cpu.max").read_text().strip() for name, p in paths.items()},
         "memory_max": {name: (p / "memory.max").read_text().strip() for name, p in paths.items()},
     }), flush=True)
     pause = min(5, args.seconds)
     measure(paths, "empty", pause)
-    browsers = seed(port, args.clients[-1], args.rows, args.mixed)
+    browsers = seed(port, args.clients[-1], args.rows, args.mixed, args.writes)
     measure(paths, "seeded", pause)
     reports = []
     stages = [*zip(STAGES, args.clients), ("recovery", args.clients[0])]
-    series = ("mixed",) if args.mixed else (10, 100)
+    series = (workload,) if args.mixed else (10, 100)
     for width in series:
-        cases = {}
-        tables = MIXED_TABLES if args.mixed else {"BenchOrder": width}
-        for browser in browsers[:len(PROFILES) if args.mixed else 1]:
-            pages = [prepare(browser, n, args.rows, table, args.mixed) for table, n in tables.items()]
-            # Interleave objects at each filter threshold. Clients start on different objects.
-            cases[browser.profile] = [case for group in zip(*pages) for case in group]
+        if args.writes:
+            cases, shared = prepare_writes(browsers)
+            check_contention(browsers, shared)
+        else:
+            by_profile = {}
+            tables = MIXED_TABLES if args.mixed else {"BenchOrder": width}
+            for browser in browsers[:len(PROFILES) if args.mixed else 1]:
+                pages = [prepare(browser, n, args.rows, table, args.mixed) for table, n in tables.items()]
+                # Interleave objects at each filter threshold. Clients start on different objects.
+                by_profile[browser.profile] = [case for group in zip(*pages) for case in group]
+            cases = [by_profile[b.profile] for b in browsers]
         for stage, clients in stages:
-            reports.append(measure(paths, stage, args.seconds, browsers[:clients], cases, width))
+            report = measure(paths, stage, args.seconds, browsers[:clients], cases, width)
+            reports.append(report)
+            if args.writes and report["errors"].keys() - {"409 record_conflict"}:
+                raise RuntimeError(f"Cannot safely reuse write versions after {stage}: {report['errors']}")
         measure(paths, "idle", pause, width=width)
+        if args.writes:
+            check_contention(browsers, shared)
+            # A separate full projection also detects unintended changes to protected values.
+            reader = next(b for b in browsers if b.profile == "full")
+            for targets in cases:
+                for target in targets:
+                    target.verify(reader.call("GET", target.path), reader.profile)
+            reader.conn.close()
+            print(f"Verified final versions and values for {len(cases) * len(MIXED_TABLES)} rows",
+                  file=sys.stderr, flush=True)
 
     print("Fields Stage     Clients   OK/s  p50 ms  p95 ms  p99 ms   Cores  Peak MiB  Errors")
     for row in reports:

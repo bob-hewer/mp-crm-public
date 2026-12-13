@@ -52,6 +52,8 @@ A browser editor must be able to request a [specific layout](architecture/GO_MET
 
 ### Collaboration in the Go backend
 
+A browser must be able to follow the current authorized values of a card or a window of a table, including selected related fields. Revealing a column must fetch its current values even if the change happened while it was hidden. A successful background refresh should preserve the user's position and pending input without a loading transition or a flash of older data. Apply a link's identity, title, access, image and dependent fields together. A failed save or a conflict must remain visible to the user.
+
 Committed record changes must survive a process restart. A second authorized user can receive [live updates](architecture/LIVE_UPDATES.md#go-browser-protocol), see editing presence and compare a failed save with the current record. Reconnection or a missed change must allow resynchronization without overwriting unsaved input. Current record and field permissions apply to [history](architecture/GO_HISTORY.md), including historical references. Failed commands and replayed responses create no new event.
 
 The browser provides [comments, replies, mentions, favorites and inbox notifications](architecture/GO_COLLABORATION.md). Recheck access after a role or ownership change. An optional [Web Push wake-up](architecture/GO_PUSH.md) can signal that the inbox needs refreshing without sending business content to push providers.
