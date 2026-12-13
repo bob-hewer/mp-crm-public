@@ -189,9 +189,15 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		for _, p := range []string{"ObjectKey", "RecordID", "RelationKey", "TargetObject", "TargetID", "Version", "IdempotencyKey"} {
 			want = append(want, map[string]any{"$ref": "#/components/parameters/" + p})
 		}
+		if method == "delete" {
+			want = append(want, map[string]any{"$ref": "#/components/parameters/PreferUnlink"})
+		}
 		if !reflect.DeepEqual(params, want) {
 			t.Errorf("%s target path parameters: %v", method, params)
 		}
+	}
+	if objectAt(t, targets, "delete", "responses", "200")["$ref"] != "#/components/responses/UnlinkRepresentation" {
+		t.Fatal("missing optional unlink representation")
 	}
 	schemas := objectAt(t, doc, "components", "schemas")
 	for name, required := range map[string][]any{"DuplicateRequest": {"values"}, "DuplicateMatch": {"id", "version", "fields", "unique"}, "DuplicateMatches": {"items"}, "UpsertCommand": {"values"}, "MergeCommand": {"target", "source", "confirm"}, "MergeResult": {"target", "source", "suggestedValues", "targetWasTrashed", "sourceWasTrashed", "linked", "applied"}, "Record": {"id", "version", "values"}, "RelatedRecord": {"id", "object", "values"}, "SetRelation": {"version", "values"}, "UpdateRecord": {"version", "values"}} {

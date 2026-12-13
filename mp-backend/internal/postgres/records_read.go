@@ -216,6 +216,65 @@ type recordPageRow struct {
 	scopes metadata.RowScopes
 }
 
+// A selection has one object, principal and ordered field list. The SQL
+// mask includes every predicate needed by its field and attribute grants.
+// Keep these decisions local even when a transaction reads another page.
+type pageReadAccess [metadata.AnyScope + 1]rowReadAccess
+
+type rowReadAccess struct {
+	decision *metadata.RecordAccess
+	scopes   metadata.RowScopes
+	fields   []bool
+	attrs    map[string]string
+}
+
+func newPageReadAccess(d *metadata.RecordAccess, rows []recordPageRow, fields []string, attrs map[string][]metadata.Attribute) pageReadAccess {
+	var page pageReadAccess
+	for i := range rows {
+		scopes := rows[i].scopes
+		read := &page[scopes]
+		if read.decision == nil {
+			read.decision, read.scopes = d, scopes
+			continue
+		}
+		// A card or a mask seen only once needs no auxiliary tables.
+		if d.Admin || read.fields != nil {
+			continue
+		}
+		read.fields = make([]bool, len(fields))
+		read.attrs = make(map[string]string, len(fields))
+		for j, field := range fields {
+			if !d.Permits("read", scopes, field) {
+				continue
+			}
+			read.fields[j] = true
+			for _, a := range attrs[field] {
+				// Attribute keys are unique within this object. Still require
+				// the exact field/attribute pair allowed by a single grant.
+				if d.PermitsValue("read", scopes, field, a.Key) {
+					read.attrs[a.Key] = field
+				}
+			}
+		}
+	}
+	return page
+}
+
+func (r *rowReadAccess) field(index int, field string) bool {
+	if r.fields != nil {
+		return r.fields[index]
+	}
+	return r.decision.Admin || r.decision.Permits("read", r.scopes, field)
+}
+
+func (r *rowReadAccess) value(field, attribute string) bool {
+	if r.attrs != nil {
+		owner, ok := r.attrs[attribute]
+		return ok && owner == field
+	}
+	return r.decision.Admin || r.decision.PermitsValue("read", r.scopes, field, attribute)
+}
+
 // GetMany returns the authorized detail projections in input order. Missing or
 // unreadable rows are omitted so callers can enforce their page's own boundary.
 func (r *RecordRepository) GetMany(ctx context.Context, p access.Principal, object string, ids []string) ([]records.Row, error) {
@@ -319,10 +378,13 @@ func (t *recordTx) lifecycleSelection(object, condition string) selection {
 }
 
 type selection struct {
+	cursorProjection   *records.Query
 	filesReadable      *bool
 	includeAvatar      *bool
 	includeCover       bool
 	skipHints          bool
+	liveRules          *liveRulePlan
+	usesClock          bool
 	source             *records.QuerySource
 	args               []any
 	tables, from, mask string
@@ -383,7 +445,7 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 	offset := len(expr)
 	columns := map[string]bool{}
 	for _, a := range t.cat.Attributes(object) {
-		if plan.fields != nil && !plan.fields[a.Field] {
+		if plan.fields != nil && !plan.fields[a.Field] && (plan.liveRules == nil || !plan.liveRules.inputs[a.Field]) {
 			continue
 		}
 		if !d.Permits("read", metadata.AnyScope, a.Field) || !records.ReadableField(t.cat, t.actor, object, a.Field) || !t.cat.AttributeUse(object, a.Key).Visible {
@@ -529,7 +591,8 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 		return nil, err
 	}
 	fields := sortedKeys(attrs)
-	links, err := t.pageLinks(object, plan, scanned, fields, attrs)
+	access := newPageReadAccess(&d, scanned, fields, attrs)
+	links, err := t.pageLinks(object, plan, scanned, fields, attrs, &access)
 	if err != nil {
 		return nil, err
 	}
@@ -542,6 +605,7 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 	single := make([][]records.Item, len(fields))
 	for _, r := range scanned {
 		clear(loaded)
+		read := &access[r.scopes]
 		values := r.values
 		for index, field := range fields {
 			if guard := guards[field]; guard != nil {
@@ -559,12 +623,12 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 					}
 				}
 			}
-			if !d.Permits("read", r.scopes, field) {
+			if !read.field(index, field) {
 				continue
 			}
 			// Unsupported legacy documents remain in storage pending explicit
 			// import. Expose a warning only when the value itself is readable.
-			if obj.Fields[field].Type == "rich_text" && values[field] != nil && d.PermitsValue("read", r.scopes, field, field) {
+			if obj.Fields[field].Type == "rich_text" && values[field] != nil && read.value(field, field) {
 				if _, err := document.Parse(values[field]); err != nil {
 					r.row.Warnings = append(r.row.Warnings, records.FieldError{Object: object, ID: r.row.ID, Field: field, Code: "invalid_document", Severity: "warning"})
 					continue
@@ -591,15 +655,19 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 				loaded[field] = single[index]
 			}
 		}
-		err := t.projector.ProjectRow(&r.row, object, loaded, func(field, attribute string) bool { return d.PermitsValue("read", r.scopes, field, attribute) })
+		err := t.projector.ProjectRow(&r.row, object, loaded, read.value)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, r.row)
 	}
-	if warnings {
+	if warnings || plan.liveRules != nil {
 		var in *ruleInputs
-		if !plan.skipHints && len(t.dynamic[object]) > 0 {
+		rules := t.dynamic[object]
+		if plan.liveRules != nil {
+			rules = plan.liveRules.rules
+		}
+		if !plan.skipHints && len(rules) > 0 {
 			in = t.ruleInputs(nil)
 			in.page = len(out) > 1
 			for i, row := range out {
@@ -612,10 +680,15 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 			row := &out[i]
 			ref := records.Ref{Object: object, ID: row.ID}
 			if in != nil {
-				row.RuleStates, err = in.states(ref)
+				row.RuleStates, err = in.statesFor(ref, rules)
 				if err != nil {
 					return nil, err
 				}
+			}
+			if !warnings {
+				continue
+			}
+			if in != nil {
 				problems, err := in.validationWarnings(ref)
 				if err != nil {
 					return nil, err
@@ -627,6 +700,9 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 				return nil, err
 			}
 			row.Warnings = append(row.Warnings, missing...)
+		}
+		if plan.liveRules != nil {
+			plan.liveRules.removeInputs(t, object, out)
 		}
 	}
 	return out, nil

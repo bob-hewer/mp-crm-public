@@ -56,6 +56,11 @@ func TestOpenAPIProjectionCoversPlatform(t *testing.T) {
 		}
 	}
 	paths := objectAt(t, spec, "paths")
+	unlinked := objectAt(t, paths, "/api/v1/records/Deal/{id}/relations/{field}/{targetObject}/{targetId}", "delete", "responses", "200")
+	if objectAt(t, unlinked, "content", "application/json", "schema")["$ref"] != "#/components/schemas/Record_Deal" ||
+		objectAt(t, unlinked, "headers", "Preference-Applied", "schema")["const"] != "return=representation" {
+		t.Fatal("unlink must describe the projected source record and applied preference")
+	}
 	if objectAt(t, paths, "/api/v1/records/Contact")["post"] != nil || paths["/api/v1/records/Contact/{id}/transition"] != nil || paths["/api/v1/storage/logs/{id}"] != nil {
 		t.Fatal("ungranted operation")
 	}

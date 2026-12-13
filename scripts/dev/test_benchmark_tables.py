@@ -1,8 +1,10 @@
 """Checks for the local table benchmark. These tests need no running services."""
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 import benchmark_tables as bench
 
@@ -81,6 +83,77 @@ class TableBenchmarkTest(unittest.TestCase):
                 ("gold", "read", "all"), ("gold", "protected_fields", "all"),
             ])
             self.assertNotIn("fields", bench.query(width, 0, mixed=True))
+
+    def test_write_grants_are_limited_to_the_benchmarked_fields(self):
+        roles = {"team": "red", "audit": "blue", "full": "gold"}
+        table = bench.objects(mixed=True)["BenchClient"]
+        grants = bench.grants(roles, table, writes=True)
+        self.assertEqual([(g["roleId"], g["scope"], g["fields"]) for g in grants if g["action"] == "update"], [
+            ("red", "group", ["rank"]), ("blue", "all", ["rank"]), ("gold", "all", ["rank", "reference"]),
+        ])
+        self.assertFalse(any(g["action"] == "update" for g in bench.grants(roles, writes=True)))
+
+    def test_writers_never_share_their_timed_rows(self):
+        rows = [{"id": str(i), "version": 1, "values": {"rank": i, "teams": [] if i % 10 == 0 else ["sales"]}}
+                for i in range(bench.PAGE)]
+        profiles = [bench.PROFILES[i % 3] for i in range(128)]
+        common, targets = bench.allocate_targets("BenchOrder", rows, profiles)
+        self.assertEqual(len(targets), 128)
+        self.assertEqual(len({target.path for target in [common, *targets]}), 129)
+        self.assertTrue(common.values["teams"])
+        self.assertTrue(all(t.values["teams"] for t, p in zip(targets, profiles) if p == "team"))
+        self.assertTrue(any(not t.values["teams"] for t in targets))
+
+    def test_patch_checks_permissions_version_and_calculation_before_advancing(self):
+        target = bench.WriteTarget("BenchOrder", "a", 9, {"rank": 4, "amount": "8", "reference": "private"})
+        patch = target.patch("team")
+        self.assertEqual(patch, {"version": 9, "values": {"rank": 5}})
+        ok = {"id": "a", "version": 10, "values": {"rank": 5, "amount": "10"}}
+        for invalid in [dict(ok, version=9), dict(ok, version=11), dict(ok, id="b"),
+                        dict(ok, values={"rank": 5, "amount": "8"}),
+                        dict(ok, values={**ok["values"], "reference": "private"})]:
+            with self.assertRaises(ValueError):
+                target.verify(invalid, "team", patch)
+            self.assertEqual(target.patch("team"), patch)
+        target.verify(ok, "team", patch)
+        self.assertEqual(target.version, 10)
+        self.assertIn("reference", target.patch("full")["values"])
+        target.verify(dict(ok, values={**ok["values"], "reference": "private"}), "full")
+
+    def test_rolled_back_write_counts_as_error_without_reducing_load(self):
+        browser = Mock(profile="audit")
+        browser.exchange.side_effect = [
+            (Mock(status=409), b'{"error":"record_conflict"}'),
+            (Mock(status=200), b'{"id":"b","version":2,"values":{"rank":3,"amount":"6"}}'),
+            TimeoutError(),
+        ]
+        targets = [bench.WriteTarget("BenchOrder", key, 1, {"rank": 2, "amount": "4", "reference": "x"})
+                   for key in ("a", "b")]
+        results = bench.run_client(browser, targets, 0, Mock(), [float("inf")])
+        samples = results["BenchOrder", "audit"]
+        self.assertEqual(samples.errors, {"409 record_conflict": 1, "TimeoutError": 1})
+        self.assertEqual(len(samples.latencies), 1)
+        self.assertEqual([target.version for target in targets], [1, 2])
+        attempts = [call.args for call in browser.exchange.call_args_list]
+        self.assertEqual([path for _, path, _ in attempts], [targets[i].path for i in (0, 1, 0)])
+        self.assertTrue(all(method == "PATCH" and json.loads(data)["version"] == 1 for method, _, data in attempts))
+
+    def test_shared_update_needs_one_winner_and_version_conflicts(self):
+        def verify(outcomes):
+            target = bench.WriteTarget("BenchOrder", "a", 1, {"rank": 1, "amount": "2", "reference": "hidden"})
+            bench.verify_conflicts(target, outcomes)
+            self.assertEqual(target.version, 2)
+
+        updated = {"id": "a", "version": 2, "values": {"rank": 2, "amount": "4"}}
+        success = ("team", {"version": 1, "values": {"rank": 2}}, 200, updated)
+        stale = ("audit", {"version": 1, "values": {"rank": 3}}, 409,
+                 {"error": "record_version_conflict", "current": updated})
+        verify([success, stale])
+        for outcomes in [[success, success], [stale, stale], [success, (*stale[:2], 503, {})],
+                         [success, (*stale[:3], {"error": "record_conflict"})],
+                         [success, (*stale[:3], {**stale[3], "current": dict(updated, version=1)})]]:
+            with self.assertRaises(ValueError):
+                verify(outcomes)
 
     def test_slow_or_failing_role_is_visible_in_breakdown(self):
         results = {

@@ -1,7 +1,6 @@
 package web
 
 import (
-	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 	"mpcrm/internal/utils/jsonutil"
@@ -32,6 +32,8 @@ type liveHub struct {
 	closed  bool
 }
 type liveClient struct {
+	editMu  sync.Mutex
+	pending liveEdit
 	user    string
 	sub     records.Subscription
 	stop    context.CancelFunc
@@ -164,36 +166,127 @@ func (rt *Router) ShutdownSockets(ctx context.Context) error {
 	}
 }
 
-type initialWatch struct {
-	records.Subscription
-	CSRFToken string `json:"csrfToken"`
-}
-type focusChange struct {
-	Field *string `json:"field"`
-}
-type liveFrame struct {
-	Type     string                 `json:"type"`
-	Cursor   int64                  `json:"cursor"`
-	Changes  []records.RecordChange `json:"changes,omitempty"`
-	Presence []records.Presence     `json:"presence"`
-	Comments bool                   `json:"comments,omitempty"`
-	Personal bool                   `json:"personal,omitempty"`
+type liveEdit struct {
+	field   *string
+	query   *records.Query
+	queries int64
 }
 
-func liveRead(ctx context.Context, conn *websocket.Conn, value any) error {
+// Keep reading the socket even during a slow query or ping. A single
+// pending viewport and focus are sufficient, including an explicit blur.
+func (c *liveClient) queue(edit liveEdit) {
+	c.editMu.Lock()
+	if edit.field != nil {
+		c.pending.field = edit.field
+	}
+	if edit.query != nil {
+		c.pending.query = edit.query
+		c.pending.queries++
+	}
+	c.editMu.Unlock()
+	c.signal()
+}
+
+func (c *liveClient) take() liveEdit {
+	c.editMu.Lock()
+	defer c.editMu.Unlock()
+	edit := c.pending
+	c.pending = liveEdit{}
+	return edit
+}
+
+type liveFrame struct {
+	Type      string                 `json:"type"`
+	Cursor    int64                  `json:"cursor"`
+	Changes   []records.RecordChange `json:"changes,omitempty"`
+	Page      *livePageDelta         `json:"page,omitempty"`
+	Selection int64                  `json:"selection,omitempty"`
+	Presence  []records.Presence     `json:"presence"`
+	Comments  bool                   `json:"comments,omitempty"`
+	Personal  bool                   `json:"personal,omitempty"`
+}
+
+func liveRead(ctx context.Context, conn *websocket.Conn) (map[string]any, error) {
 	kind, data, err := conn.Read(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if kind != websocket.MessageText {
-		return records.ErrInvalid
+		return nil, records.ErrInvalid
 	}
-	if _, err = jsonutil.ParseObject(data); err != nil {
-		return err
+	frame, err := jsonutil.ParseObject(data)
+	if _, query := frame["query"]; !query && len(data) > 4096 {
+		return nil, records.ErrInvalid
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	return dec.Decode(value)
+	return frame, err
+}
+
+func liveSubscription(frame map[string]any, csrf string) (records.Subscription, bool) {
+	var sub records.Subscription
+	token, ok := frame["csrfToken"].(string)
+	if !ok || subtle.ConstantTimeCompare([]byte(token), []byte(csrf)) != 1 {
+		return sub, false
+	}
+	for k, value := range frame {
+		switch k {
+		case "csrfToken":
+			continue
+		case "object":
+			sub.Object, ok = value.(string)
+		case "id":
+			sub.ID, ok = value.(string)
+		case "after":
+			number, valid := value.(json.Number)
+			n, err := number.Int64()
+			sub.After, ok = &n, valid && err == nil
+		case "query":
+			sub.Query, ok = liveQuery(value)
+		default:
+			return sub, false
+		}
+		if !ok {
+			return sub, false
+		}
+	}
+	return sub, sub.Valid() && (sub.Query == nil || sub.After == nil)
+}
+
+func liveQuery(value any) (*records.Query, bool) {
+	raw, ok := value.(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	var offset int64
+	if v, present := raw["offset"]; present {
+		number, ok := v.(json.Number)
+		n, err := number.Int64()
+		if !ok || err != nil || n < 0 || n > 1<<31-1 {
+			return nil, false
+		}
+		if _, cursor := raw["cursor"]; cursor {
+			return nil, false
+		}
+		offset = n
+		delete(raw, "offset")
+	}
+	query, err := recordhttp.DecodeRecordQuery(raw)
+	query.LiveOffset = int(offset)
+	return &query, err == nil
+}
+
+func decodeLiveEdit(frame map[string]any, sub records.Subscription) (liveEdit, bool) {
+	if len(frame) != 1 {
+		return liveEdit{}, false
+	}
+	if field, ok := frame["field"].(string); ok && sub.ID != "" {
+		return liveEdit{field: &field}, true
+	}
+	if sub.Query != nil {
+		q, ok := liveQuery(frame["query"])
+		sub.Query = q
+		return liveEdit{query: q}, ok && sub.Valid()
+	}
+	return liveEdit{}, false
 }
 func liveSend(ctx context.Context, conn *websocket.Conn, frame liveFrame) error {
 	timeout, cancel := context.WithTimeout(ctx, liveTimeout)
@@ -233,34 +326,31 @@ func (rt *Router) liveSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.CloseNow()
-	conn.SetReadLimit(4096)
-	var req initialWatch
+	// A query may contain the ordinary 64 KiB continuation plus its fields.
+	conn.SetReadLimit(128 << 10)
 	first, end := context.WithTimeout(ctx, liveTimeout)
-	err = liveRead(first, conn, &req)
+	frame, err := liveRead(first, conn)
 	end()
-	if err != nil || !req.Valid() || subtle.ConstantTimeCompare([]byte(req.CSRFToken), []byte(session.CSRFToken)) != 1 {
+	sub, valid := liveSubscription(frame, session.CSRFToken)
+	if err != nil || !valid {
 		_ = conn.Close(websocket.StatusPolicyViolation, "invalid subscription")
 		return
 	}
-	edits := make(chan string, 1)
 	readerDone := make(chan struct{})
 	defer func() { cancel(); <-readerDone }()
 	go func() {
 		defer close(readerDone)
 		defer cancel()
 		for {
-			var change focusChange
-			if err := liveRead(ctx, conn, &change); err != nil || change.Field == nil || req.ID == "" {
+			frame, err := liveRead(ctx, conn)
+			change, ok := decodeLiveEdit(frame, sub)
+			if err != nil || !ok {
 				return
 			}
-			select {
-			case edits <- *change.Field:
-			case <-ctx.Done():
-				return
-			}
+			client.queue(change)
 		}
 	}()
-	rt.follow(ctx, conn, client, token, req.Subscription, edits)
+	rt.follow(ctx, conn, client, token, sub)
 }
 
 type passiveSession interface {
@@ -283,11 +373,17 @@ func (rt *Router) checkedState(ctx context.Context, c *liveClient, token string,
 	}
 	return rt.live.repo.LiveState(check, sess.Principal, sub, field, rt.live.peers(c, sub))
 }
-func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClient, token string, sub records.Subscription, edits <-chan string) {
+func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClient, token string, sub records.Subscription) {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	var prev *records.LiveState
 	var editing string
+	var page livePageState
+	var usesClock bool
+	var selection int64
+	if sub.Query != nil {
+		selection = 1
+	}
 	for {
 		if !time.Now().Before(c.expires) {
 			editing = ""
@@ -296,13 +392,15 @@ func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClien
 		if err != nil {
 			if errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) || errors.Is(err, iam.ErrInvalidCredential) {
 				_ = liveSend(ctx, conn, liveFrame{Type: "revoked"})
+			} else if sub.Query != nil && (errors.Is(err, records.ErrInvalid) || errors.Is(err, records.ErrQueryTooLarge)) {
+				_ = liveSend(ctx, conn, liveFrame{Type: "resync", Selection: selection})
 			} else {
 				_ = liveSend(ctx, conn, liveFrame{Type: "unavailable"})
 			}
 			return
 		}
 		rt.live.publish(c, sub, editing)
-		frame := liveFrame{Type: "update", Cursor: state.Cursor, Changes: state.Changes, Presence: state.Peers}
+		frame := liveFrame{Type: "update", Cursor: state.Cursor, Changes: state.Changes, Presence: state.Peers, Selection: selection}
 		if prev == nil {
 			frame.Type = "ready"
 			frame.Personal = true
@@ -316,28 +414,44 @@ func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClien
 			frame.Personal = true
 			frame.Comments = sub.ID != ""
 			frame.Changes = nil
-		}
-		if frame.Type != "update" || len(frame.Changes) > 0 || frame.Comments || frame.Personal || !slices.Equal(prev.Peers, state.Peers) {
-			if err = liveSend(ctx, conn, frame); err != nil {
+		} else if state.Page != nil {
+			usesClock = state.UsesClock
+			if prev != nil && sub.After == nil {
+				frame.Page, err = page.reselect(*state.Page)
+			} else {
+				frame.Page, err = page.update(*state.Page)
+			}
+			if err != nil {
+				_ = liveSend(ctx, conn, liveFrame{Type: "unavailable"})
 				return
 			}
 		}
+		if frame.Type != "update" || frame.Page != nil || len(frame.Changes) > 0 || frame.Comments || frame.Personal || !slices.Equal(prev.Peers, state.Peers) {
+			if err = liveSend(ctx, conn, frame); err != nil {
+				return
+			}
+			if frame.Type == "resync" && sub.Query != nil {
+				return // rebind to current schema and permissions with a fresh snapshot
+			}
+		}
+		state.Page, state.Changes = nil, nil
 		prev = &state
 		if sub.Object != "" {
 			sub.After = &state.Cursor
+			sub.Sources = state.Sources
+			sub.Refresh = false
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			sub.Refresh = usesClock
 			ping, cancel := context.WithTimeout(ctx, liveTimeout)
 			err = conn.Ping(ping)
 			cancel()
 			if err != nil {
 				return
 			}
-		case editing = <-edits:
-			c.expires = time.Now().Add(presenceLifetime)
 		case <-c.wake:
 		}
 		// Coalesce bursts and bound the read rate per connected tab.
@@ -345,6 +459,31 @@ func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClien
 		case <-ctx.Done():
 			return
 		case <-time.After(60 * time.Millisecond):
+		}
+		select {
+		case <-c.wake: // the next read includes all commits up to this point
+		default:
+		}
+		edit := c.take()
+		if edit.query != nil {
+			switch edit.query.Cursor {
+			case "":
+				sub.CursorProjection = nil
+			case sub.Query.Cursor:
+				if sub.CursorProjection == nil {
+					sub.CursorProjection = sub.Query
+				}
+			case page.nextCursor:
+				sub.CursorProjection = sub.Query
+			default:
+				sub.CursorProjection = nil
+			}
+			sub.Query, sub.After, sub.Sources = edit.query, nil, nil
+			selection += edit.queries
+		}
+		if edit.field != nil {
+			editing = *edit.field
+			c.expires = time.Now().Add(presenceLifetime)
 		}
 	}
 }

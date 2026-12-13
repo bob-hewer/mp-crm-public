@@ -564,6 +564,8 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	checkMatchingCommands(t, web, public, groupID)
 	t.Run("phone validation in drafts and saved records", func(t *testing.T) { checkPhoneValidation(t, web, public) })
 	checkQueryDraftSource(t, web, public, otherTag)
+	testLiveRelationTable(t, web, otherTag, ownTag)
+	ownTag = web.get("Tag", ownTag.ID)
 	public.call("POST", public.recordsPath("Tag")+"/drafts", nil, 404, nil)
 	public.call("DELETE", fmt.Sprintf("%s/%s?version=%d", public.recordsPath("Tag"), otherTag.ID, otherTag.Version), nil, 404, nil)
 	public.call("DELETE", fmt.Sprintf("%s/%s?version=%d", public.recordsPath("Tag"), ownTag.ID, ownTag.Version), nil, 204, nil)

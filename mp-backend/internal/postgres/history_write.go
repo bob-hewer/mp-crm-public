@@ -311,11 +311,15 @@ func (t *recordTx) flushHistory() error {
 		return err
 	}
 	var webhookEvents, workflowEvents []int64
+	// A join against jsonb_to_recordset can scan all lifecycle rows even for
+	// one edit. Under SERIALIZABLE that makes unrelated writers conflict.
+	// Look up each live version by primary key within the same batch.
 	err = t.QueryRow(t.ctx, `WITH inserted AS (
  INSERT INTO `+recordChanges+`(object_key,record_id,version,action,actor_id,values_before,values_after)
- SELECT c.object_key,c.record_id,coalesce(c.purge_version,l.version),c.action,$2,c.values_before,c.values_after
+ SELECT c.object_key,c.record_id,
+        coalesce(c.purge_version,(SELECT l.version FROM `+lifecycle+` l WHERE l.id=c.record_id)),
+        c.action,$2,c.values_before,c.values_after
  FROM pg_catalog.jsonb_to_recordset($1::jsonb) AS c(object_key text,record_id uuid,purge_version bigint,action text,values_before jsonb,values_after jsonb)
- LEFT JOIN `+lifecycle+` l ON l.id=c.record_id
  RETURNING event_id,object_key,action
 ), wake AS (SELECT pg_catalog.pg_notify('mpcrm_record_changes',''))
  SELECT ARRAY(SELECT h.event_id FROM inserted h WHERE EXISTS (

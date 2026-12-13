@@ -22,6 +22,7 @@ type displayPath struct {
 }
 type relatedPlan struct {
 	paths []displayPath
+	memo  displayMemo
 	// Relations requested only as a means to access a related value.
 	transport map[string]bool
 }
@@ -170,6 +171,38 @@ type displayRequest struct {
 	path *displayPath
 	ref  records.Ref
 }
+
+// Only multipart pages reuse projections, within one authorized snapshot.
+// Retain the next edge or the output already in the page, never the entire
+// target batch (which may contain large, unrelated columns).
+type displayLookup struct {
+	path  *displayPath
+	id    string
+	depth int
+}
+type displayResult struct {
+	next   records.Ref
+	values map[string]any
+}
+type displayMemo map[displayLookup]displayResult
+
+func (req displayRequest) copyValues(root *records.Row, values map[string]any, prefix string) {
+	for _, attr := range req.path.outputs {
+		if value, ok := values[prefix+attr]; ok {
+			req.path.put(&root.RelatedValues, attr, value)
+		}
+	}
+}
+
+func (req displayRequest) follow(next []displayRequest, linked records.Ref, rootID string) []displayRequest {
+	// A back edge can be a cycle for one root and valid for another.
+	if id := linked.ID; id != "" && id != rootID && id != req.ref.ID {
+		req.ref = linked
+		next = append(next, req)
+	}
+	return next
+}
+
 type displayBatch struct {
 	requests    []displayRequest
 	ids, fields map[string]bool
@@ -199,15 +232,24 @@ func (p *relatedPlan) project(t *recordTx, object string, roots []records.Row) e
 		}
 	}
 	p.removeLinks(t, object, roots)
-	return t.readDisplayRequests(roots, pending, 1)
+	return t.readDisplayRequests(roots, pending, 1, p.memo)
 }
 
 // The depth counts already traversed links. Only the next requested
 // attributes are selected. Unreadable targets never enter the next step.
-func (t *recordTx) readDisplayRequests(roots []records.Row, pending []displayRequest, depth int) error {
+func (t *recordTx) readDisplayRequests(roots []records.Row, pending []displayRequest, depth int, memo displayMemo) error {
 	for ; len(pending) > 0; depth++ {
 		groups := map[string]*displayBatch{}
+		next := pending[:0]
 		for _, req := range pending {
+			if len(memo) != 0 {
+				if hit, ok := memo[displayLookup{req.path, req.ref.ID, depth}]; ok {
+					root := &roots[req.root]
+					req.copyValues(root, hit.values, req.path.prefix)
+					next = req.follow(next, hit.next, root.ID)
+					continue
+				}
+			}
 			batch := groups[req.ref.Object]
 			if batch == nil {
 				batch = new(displayBatch)
@@ -215,7 +257,6 @@ func (t *recordTx) readDisplayRequests(roots []records.Row, pending []displayReq
 			}
 			batch.add(req, depth)
 		}
-		next := pending[:0]
 		for _, target := range sortedKeys(groups) {
 			for _, batch := range groups[target].split(depth) {
 				selection := t.baseSelection(target)
@@ -237,17 +278,18 @@ func (t *recordTx) readDisplayRequests(roots []records.Row, pending []displayReq
 						continue
 					}
 					root := &roots[req.root]
+					var result displayResult
 					if depth < len(req.path.steps) {
-						if linked, ok := req.path.steps[depth].fromRow(*row); ok && linked.ID != root.ID && linked.ID != row.ID {
-							req.ref = linked
-							next = append(next, req)
+						if linked, ok := req.path.steps[depth].fromRow(*row); ok {
+							result.next = linked
+							next = req.follow(next, linked, root.ID)
 						}
-						continue
+					} else {
+						req.copyValues(root, row.Values, "")
+						result.values = root.RelatedValues
 					}
-					for _, attr := range req.path.outputs {
-						if value, ok := row.Values[attr]; ok {
-							req.path.put(&root.RelatedValues, attr, value)
-						}
+					if memo != nil {
+						memo[displayLookup{req.path, req.ref.ID, depth}] = result
 					}
 				}
 			}
@@ -330,7 +372,7 @@ func (in *ruleInputs) projectRelatedDraft(out *records.DraftProjection, keys []s
 		}
 	}
 	for i, requests := range pending {
-		if err := in.t.readDisplayRequests(rows, requests, i+1); err != nil {
+		if err := in.t.readDisplayRequests(rows, requests, i+1, nil); err != nil {
 			return err
 		}
 	}

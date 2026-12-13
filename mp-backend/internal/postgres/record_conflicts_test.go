@@ -2,10 +2,76 @@ package postgres
 
 import (
 	"errors"
+	"sync"
 	"testing"
 
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/records"
 )
+
+func TestConcurrentUpdatesKeepOneVersionAndRespectFieldAccess(t *testing.T) {
+	ctx := t.Context()
+	repo, api, admin := upsertFixture(t, "all", "read", "update")
+	const original, replacement = "+12025550129", "+12025550130"
+	row := fCreate(t, repo, admin, "Lead", map[string]any{"name": "old", "restricted": original})
+	type attempt struct {
+		actor  access.Principal
+		values map[string]any
+		saved  records.Row
+		err    error
+	}
+	attempts := []*attempt{
+		{actor: api, values: map[string]any{"name": "integration"}},
+		{actor: admin, values: map[string]any{"name": "admin", "restricted": replacement}},
+	}
+
+	var ready, done sync.WaitGroup
+	ready.Add(len(attempts))
+	start := make(chan struct{})
+	for _, a := range attempts {
+		done.Go(func() {
+			ready.Done()
+			<-start
+			a.saved, a.err = repo.Update(ctx, a.actor, "Lead", row.ID, records.Change{Version: row.Version, Values: a.values})
+		})
+	}
+	ready.Wait()
+	close(start)
+	done.Wait()
+
+	winner, stale := attempts[0], attempts[1]
+	if winner.err != nil {
+		winner, stale = stale, winner
+	}
+	if winner.err != nil || !errors.Is(stale.err, records.ErrVersionConflict) {
+		t.Fatalf("expected one commit and one version conflict, got %v and %v", winner.err, stale.err)
+	}
+	if winner.saved.ID != row.ID || winner.saved.Version != row.Version+1 || winner.saved.Values["name"] != winner.values["name"] {
+		t.Fatal("wrong winner response", winner.saved)
+	}
+	if _, exposed := attempts[0].saved.Values["restricted"]; exposed {
+		t.Fatal("restricted value returned to the integration")
+	}
+	// The losing edit must leave no trace, even if it touched an extra field.
+	want := original
+	if winner.actor.SubjectID == admin.SubjectID {
+		want = replacement
+		if winner.saved.Values["restricted"] != replacement {
+			t.Fatal("missing administrative edit", winner.saved)
+		}
+	}
+	stored, err := repo.Get(ctx, admin, "Lead", row.ID)
+	if err != nil || stored.Version != row.Version+1 || stored.Values["name"] != winner.values["name"] || stored.Values["restricted"] != want {
+		t.Fatal("incorrect persisted result", stored, err)
+	}
+	visible, err := repo.Get(ctx, api, "Lead", row.ID)
+	if err != nil || visible.Version != stored.Version || visible.Values["name"] != stored.Values["name"] {
+		t.Fatal("wrong integration view", visible, err)
+	}
+	if _, exposed := visible.Values["restricted"]; exposed {
+		t.Fatal("restricted value visible after concurrent update")
+	}
+}
 
 func TestResolveUpsertConflictKeepsOriginalAndRejectsStaleWrite(t *testing.T) {
 	ctx := t.Context()

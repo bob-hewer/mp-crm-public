@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -243,34 +244,111 @@ func TestBatchFKConflictKeepsSubmittedAddressAndRollsBack(t *testing.T) {
 	}
 }
 
-func TestScalarPageBound(t *testing.T) {
-	probe := records.Row{ID: records.NewID(), Version: math.MaxInt64, Values: map[string]any{"<>&\n": strings.Repeat("\u0001", 1024), "num": int64(math.MinInt64), "null": nil, "bool": false}}
-	encoded, err := json.Marshal(probe)
+func TestQueryPageBound(t *testing.T) {
+	escaped := strings.Repeat("<>&\n\u0001\u2028\u2029\"\\\xff", 128)
+	image := &fieldtypes.ImageVariant{ID: escaped, Width: math.MaxInt, Height: math.MinInt}
+	for _, row := range []records.Row{
+		{},
+		{ID: escaped, Version: math.MinInt64, Values: map[string]any{escaped: escaped, "num": int64(math.MinInt64), "null": nil, "bool": false}},
+		{Avatar: image, Cover: image},
+		{RelationAccess: map[string]records.RelationAccess{escaped: {Avatar: image, Cover: image}, "team": {CanOpen: true}}},
+		{RelatedValues: map[string]any{escaped: strings.Repeat("\u0001", 1024)}},
+		{Values: map[string]any{"tags": []any{"a", "b", []any(nil), map[string]any(nil)}, "links": []any{
+			map[string]any{"name": escaped, "canOpen": false, "avatar": map[string]any{"id": escaped, "width": 128, "height": 128}},
+		}}},
+	} {
+		encoded, err := json.Marshal(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := []records.Row{row, row}
+		left, ok := queryPageBound(rows, queryPageBytes)
+		if !ok || queryPageBytes-left < 2*len(encoded) {
+			t.Fatalf("bound %d (supported %v), encoded %d", queryPageBytes-left, ok, 2*len(encoded))
+		}
+		if _, ok := queryPageBound(rows, 2*len(encoded)-1); ok {
+			t.Fatal("accepted over-budget page")
+		}
+	}
+	for _, row := range []records.Row{
+		{Warnings: []records.FieldError{{Code: "test"}}},
+		{RuleStates: map[string]records.RuleState{"team": {}}},
+		{Values: map[string]any{"raw": json.RawMessage("null")}},
+		{Values: map[string]any{"deep": []any{[]any{[]any{[]any{[]any{"end"}}}}}}},
+	} {
+		if _, ok := queryPageBound([]records.Row{row}, queryPageBytes); ok {
+			t.Fatal("expected exact encoding for", row)
+		}
+	}
+}
+
+func TestQueryPageBudgetAcrossChunks(t *testing.T) {
+	prefix := []records.Row{{ID: records.NewID(), Values: map[string]any{"name": "<Deal>"}, RelationAccess: map[string]records.RelationAccess{"client": {CanOpen: true}}}}
+	tail := []records.Row{{Values: map[string]any{"body": ""}}, {}}
+	head, _ := json.Marshal(prefix[0])
+	base, _ := json.Marshal(tail[0])
+	for _, extra := range []int{0, 1} {
+		budget := queryPageBudget{remaining: queryPageBytes}
+		if n, next, err := budget.take(nil, prefix, false); err != nil || n != 1 || next != maxQueryChunk || budget.exact {
+			t.Fatalf("ordinary first chunk: accepted %d, next %d, exact %v, error %v", n, next, budget.exact, err)
+		}
+		tail[0].Values["body"] = strings.Repeat("x", queryPageBytes-len(head)-len(base)+extra)
+		if n, _, err := budget.take(prefix, tail, true); err != nil || n != 1-extra || !budget.exact {
+			t.Fatalf("limit + %d: accepted %d, exact %v, error %v", extra, n, budget.exact, err)
+		}
+	}
+}
+
+func TestQueryPageBudgetLargeSample(t *testing.T) {
+	// This sample fits the budget even after pessimistic escaping, but the
+	// choice of the next fetch size depends on its actual encoded size.
+	sample := []records.Row{{Values: map[string]any{"body": strings.Repeat("x", queryPageBytes/40)}}}
+	data, err := json.Marshal(sample[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fitsScalarPage([]records.Row{probe}, len(encoded)-1) || !fitsScalarPage([]records.Row{probe}, queryPageBytes) {
-		t.Fatal("wrong scalar byte bound")
+	budget := queryPageBudget{remaining: queryPageBytes}
+	n, next, err := budget.take(nil, sample, false)
+	if err != nil || n != 1 || next != queryPageBytes/len(data) || budget.remaining != queryPageBytes-len(data) {
+		t.Fatalf("accepted %d, next %d, left %d, error %v", n, next, budget.remaining, err)
 	}
-	probe.Warnings = []records.FieldError{{Code: "test"}}
-	if fitsScalarPage([]records.Row{probe}, queryPageBytes) {
-		t.Fatal("warning excluded from budget")
+	invalid := []records.Row{{Values: map[string]any{"invalid": json.RawMessage("{")}}}
+	if _, _, err := budget.take(sample, invalid, true); err == nil {
+		t.Fatal("expected JSON encoding error")
 	}
-	probe.Warnings = nil
-	probe.RelationAccess = map[string]records.RelationAccess{"team": {CanOpen: true}}
-	if fitsScalarPage([]records.Row{probe}, queryPageBytes) {
-		t.Fatal("relation hint excluded from budget")
-	}
-	probe.RelationAccess = nil
-	image := &fieldtypes.ImageVariant{ID: records.NewID(), Width: 128, Height: 128}
-	for _, row := range []records.Row{{Avatar: image}, {Cover: image}} {
-		if fitsScalarPage([]records.Row{row}, queryPageBytes) {
-			t.Fatal("image descriptor excluded from budget")
+}
+
+func BenchmarkLinkedPageBudget(b *testing.B) {
+	rows := make([]records.Row, 200)
+	for i := range rows {
+		row := &rows[i]
+		row.ID, row.Version = records.NewID(), 1
+		row.Values = make(map[string]any)
+		for j := range 80 {
+			row.Values[fmt.Sprintf("field%d", j)] = int64(i + j)
 		}
+		row.RelationAccess = make(map[string]records.RelationAccess)
+		for j := range 20 {
+			key := fmt.Sprintf("link%d", j)
+			row.Values[key+"Id"], row.Values[key+"Name"] = records.NewID(), "Partner"
+			row.RelationAccess[key] = records.RelationAccess{CanOpen: true}
+		}
+		row.RelatedValues = map[string]any{"link0.phone": "+12025550129"}
+		row.Avatar = &fieldtypes.ImageVariant{ID: records.NewID(), Width: 128, Height: 128}
 	}
-	probe.Values["tags"] = []any{"a", "b"}
-	if fitsScalarPage([]records.Row{probe}, queryPageBytes) {
-		t.Fatal("nested values excluded from budget")
+	for _, exact := range []bool{true, false} {
+		b.Run(fmt.Sprintf("exact=%v", exact), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				budget := queryPageBudget{remaining: queryPageBytes, exact: exact}
+				for _, offset := range []int{0, 100} {
+					n, _, err := budget.take(rows[:offset], rows[offset:offset+100], offset == 100)
+					if err != nil || n != 100 || budget.exact != exact {
+						b.Fatalf("accepted %d rows, exact %v, error %v", n, budget.exact, err)
+					}
+				}
+			}
+		})
 	}
 }
 

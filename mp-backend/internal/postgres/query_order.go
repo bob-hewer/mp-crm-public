@@ -66,7 +66,7 @@ func (o queryOrder) decode(token string) (queryPosition, error) {
 	return c.queryPosition, nil
 }
 
-func (t *recordTx) queryOrder(object string, q records.Query, plan *selection) (queryOrder, error) {
+func (t *recordTx) queryFingerprint(object string, q records.Query) ([sha256.Size]byte, error) {
 	// A cursor identifies a position, never an access grant. Validate the query
 	// shape and catalog but recompute permissions on every page.
 	q.Cursor = ""
@@ -74,9 +74,17 @@ func (t *recordTx) queryOrder(object string, q records.Query, plan *selection) (
 	q.IncludeTotal = false
 	data, err := json.Marshal([]any{t.cat.Digest(), object, t.actor.SubjectID, t.actor.KeyID, q})
 	if err != nil {
-		return queryOrder{}, records.ErrInvalid
+		return [sha256.Size]byte{}, records.ErrInvalid
 	}
-	order := queryOrder{fingerprint: sha256.Sum256(data)}
+	return sha256.Sum256(data), nil
+}
+
+func (t *recordTx) queryOrder(object string, q records.Query, plan *selection) (queryOrder, error) {
+	fingerprint, err := t.queryFingerprint(object, q)
+	if err != nil {
+		return queryOrder{}, err
+	}
+	order := queryOrder{fingerprint: fingerprint}
 	seen := map[string]bool{}
 	for _, sort := range q.Sort {
 		if seen[sort.Field] {

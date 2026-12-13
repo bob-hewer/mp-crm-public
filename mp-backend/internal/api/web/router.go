@@ -119,6 +119,7 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Add("Vary", "Origin")
 	var method string
 	var action http.HandlerFunc
+	var relationMember bool
 	switch r.URL.Path {
 	case "/live":
 		method, action = "GET", rt.liveSocket
@@ -198,6 +199,7 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !matched && rt.records != nil {
 			if route, ok := recordhttp.Match(r.URL.Path); ok && !route.IntegrationOnly() {
 				method, matched = route.Methods, true
+				relationMember = route.Target.ID != ""
 				action = func(w http.ResponseWriter, r *http.Request) { rt.serveRecord(w, r, route) }
 			}
 		}
@@ -207,7 +209,7 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if r.Method == "OPTIONS" {
-		rt.preflight(w, r, method)
+		rt.preflight(w, r, method, relationMember)
 		return
 	}
 	if rt.origin != "" && single(r.Header, "Origin") == rt.origin {
@@ -271,28 +273,25 @@ func (rt *Router) allowOrigin(w http.ResponseWriter) {
 	w.Header().Set("Access-Control-Allow-Origin", rt.origin)
 	w.Header().Set("Access-Control-Allow-Credentials", "true")
 }
-func (rt *Router) preflight(w http.ResponseWriter, r *http.Request, method string) {
+func (rt *Router) preflight(w http.ResponseWriter, r *http.Request, method string, relationMember bool) {
 	w.Header().Add("Vary", "Access-Control-Request-Method")
 	w.Header().Add("Vary", "Access-Control-Request-Headers")
-	if rt.origin == "" || single(r.Header, "Origin") != rt.origin || !slices.Contains(strings.Split(method, ", "), single(r.Header, "Access-Control-Request-Method")) {
+	requested := single(r.Header, "Access-Control-Request-Method")
+	if rt.origin == "" || single(r.Header, "Origin") != rt.origin || !slices.Contains(strings.Split(method, ", "), requested) {
 		reject(w, 403, "preflight_denied")
 		return
 	}
-	headers := "Content-Type, X-CSRF-Token, Idempotency-Key"
-	read := single(r.Header, "Access-Control-Request-Method") == http.MethodGet
-	if read {
-		headers += ", If-None-Match"
+	headers := []string{"Content-Type", "X-CSRF-Token", "Idempotency-Key"}
+	if requested == http.MethodGet {
+		headers = append(headers, "If-None-Match")
+	}
+	if relationMember && requested == http.MethodDelete {
+		headers = append(headers, "Prefer")
 	}
 	for _, line := range r.Header.Values("Access-Control-Request-Headers") {
 		for _, token := range strings.Split(line, ",") {
-			switch strings.ToLower(strings.TrimSpace(token)) {
-			case "content-type", "x-csrf-token", "idempotency-key":
-			case "if-none-match":
-				if !read {
-					reject(w, 403, "preflight_denied")
-					return
-				}
-			default:
+			token = strings.TrimSpace(token)
+			if !slices.ContainsFunc(headers, func(name string) bool { return strings.EqualFold(name, token) }) {
 				reject(w, 403, "preflight_denied")
 				return
 			}
@@ -300,7 +299,7 @@ func (rt *Router) preflight(w http.ResponseWriter, r *http.Request, method strin
 	}
 	rt.allowOrigin(w)
 	w.Header().Set("Access-Control-Allow-Methods", method)
-	w.Header().Set("Access-Control-Allow-Headers", headers)
+	w.Header().Set("Access-Control-Allow-Headers", strings.Join(headers, ", "))
 	w.WriteHeader(http.StatusNoContent)
 }
 func reply(w http.ResponseWriter, status int, v any) {

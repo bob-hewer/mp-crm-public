@@ -30,18 +30,25 @@ type replayHTTP struct {
 	actor   iam.Principal
 }
 
-func (h replayHTTP) execute(t *testing.T, method, path, body, key string) (int, string, error) {
+func (h replayHTTP) execute(t *testing.T, method, path, body, key string, prefer ...string) (int, string, error) {
 	t.Helper()
 	r := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
 	}
 	r.Header.Set("Idempotency-Key", key)
+	for _, value := range prefer {
+		r.Header.Add("Prefer", value)
+	}
 	route, ok := recordhttp.Match(r.URL.Path)
 	if !ok {
 		t.Fatalf("invalid test path %q", path)
 	}
-	result, err := h.handler.Execute(httptest.NewRecorder(), r, h.actor, route)
+	w := httptest.NewRecorder()
+	result, err := h.handler.Execute(w, r, h.actor, route)
+	if len(prefer) > 0 && method == "DELETE" && err == nil && result.Status == 200 && w.Header().Get("Preference-Applied") != "return=representation" {
+		t.Fatal("missing confirmation on unlink")
+	}
 	if err != nil {
 		return 0, "", err
 	}
@@ -212,6 +219,32 @@ func TestRelationReplayDoesNotRequireCurrentVersionAndRejectsChangedTarget(t *te
 	repeat("DELETE", prefix+"/Note/"+b+"?version=2", "", "unlink", 204)
 	repeat("PUT", prefix, `{"values":{"links":[{"id":"`+c+`"}]},"version":3}`, "set", 200)
 	repeat("DELETE", prefix+"?version=4", "", "clear", 204)
+	repeat("PUT", prefix+"/Note/"+b+"?version=5", "", "relink", 200)
+	unlink := prefix + "/Note/" + b + "?version=6"
+	var first string
+	for i, pref := range []string{"return=representation", "wait=5, return=representation"} {
+		status, result, err := h.execute(t, "DELETE", unlink, "", "unlink-row", pref)
+		if err != nil || status != 200 || i != 0 && result != first {
+			t.Fatalf("unlink with projection: %d %q %v", status, result, err)
+		}
+		var row records.Row
+		if err := json.Unmarshal([]byte(result), &row); err != nil || row.ID != a || row.Version != 7 || len(row.Values) != 1 {
+			t.Fatal("missing updated source", row, err)
+		}
+		if links, ok := row.Values["links"].([]any); !ok || len(links) != 0 {
+			t.Fatal("removed member in projection", row.Values)
+		}
+		first = result
+	}
+	if _, _, err := h.execute(t, "DELETE", unlink, "", "unlink-row"); !errors.Is(err, records.ErrReplayKeyConflict) {
+		t.Fatal("changed representation reused receipt", err)
+	}
+	if _, _, err := h.execute(t, "DELETE", prefix+"/Note/"+b+"?version=2", "", "unlink", "return=representation"); !errors.Is(err, records.ErrReplayKeyConflict) {
+		t.Fatal("minimal response reused for representation", err)
+	}
+	if status, _, err := h.execute(t, "DELETE", prefix+"?version=4", "", "clear", "return=representation"); err != nil || status != 204 {
+		t.Fatal("Prefer changed whole-field deletion", status, err)
+	}
 }
 
 func TestReplayRollsBackOnReceiptFailureAndWithholdsHistoricalDataAfterACLChange(t *testing.T) {

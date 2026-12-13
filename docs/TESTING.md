@@ -29,6 +29,8 @@ The regular `core` suite covers normalization, possible lengths and error locati
 
 ### Focused checks
 
+For [live pages](architecture/LIVE_UPDATES.md#live-pages), the `core` group checks frame validation, row replacement, column additions and coalescing of viewport changes. The PostgreSQL groups cover visibility rules, linked values, cursor binding, time-dependent filters and skipped reads for unrelated commits. The `application` group exercises column reveal after a concurrent edit and replacement and renaming of a link through real loopback sockets. To isolate the cost of field grants and page sizing, run `go test -run '^$' -bench '^(BenchmarkPageReadAccess|BenchmarkLinkedPageBudget)$' -benchmem ./internal/postgres` in `mp-backend/`. These measurements exclude the database, network and browser.
+
 For Go collaboration, use the disposable PostgreSQL and Redis fixtures in the [backend guide](../mp-backend/README.md#verification). Run `go test -race -count=1 -run 'History|Collaboration|Push|Live|PassiveSession|BrowserAdministratorPublishesDurableMetadata|WebContract' ./internal/postgres ./internal/api/web ./internal/core/push ./internal/iam ./internal/app ./tools/webopenapi`. The browser test uses real session cookies and a loopback WebSocket to compare two users, deny an unrelated group, replay a change and handle a stale save and deletion. The Web Push tests use a local TLS receiver. They do not contact user devices.
 
 For CLI changes, run the [Go module checks](../mp-backend/README.md#verification) from `mp-backend/`. Run `bash scripts/ci/test-go.sh application` from the repository root for the process and service tests. Include the [production image check](#installation-upgrades-and-recovery) for changes to startup, migration, maintenance or storage.
@@ -103,6 +105,21 @@ To compare filtering and counting on the same database, use `-run '^TestWideQuer
 
 For comparisons, keep the dataset and client count fixed and record the commit, Go and PostgreSQL versions and host conditions with the output. Repeat the run to evaluate variation before setting a latency target.
 
+## Profiling Go record edits
+
+From `mp-backend/`, capture CPU samples and heap allocations for the [record decoder](../mp-backend/internal/core/records/wide_bench_test.go) with the standard Go profiler. Keep the binary and profiles together outside the checkout.
+
+```bash
+profiles=$(mktemp -d)
+go test -run '^$' -bench '^BenchmarkWideRecord$/^Patch$/^100$' -benchmem \
+  -cpuprofile="$profiles/cpu.pprof" -memprofile="$profiles/memory.pprof" \
+  -o "$profiles/records.test" ./internal/core/records
+go tool pprof -top "$profiles/records.test" "$profiles/cpu.pprof"
+go tool pprof -top -alloc_space "$profiles/records.test" "$profiles/memory.pprof"
+```
+
+This exercises decoding one changed integer on a 100-field object. The heap profile includes setup. `alloc_space` estimates cumulative allocations, while `inuse_space` estimates memory still live at collection. Use the container benchmark below for the full HTTP and database path. The Go daemon exposes no profiling HTTP listener.
+
 ## Concurrent browser table benchmark
 
 Use the [local workload](../scripts/dev/benchmark_tables.py) to compare a compiled server with the same database, user permissions and page size across revisions. It uses the [preview installation check](../scripts/ci/test-go-production.sh) with an explicit `--benchmark` option. With no option the script follows the normal installation, maintenance and restart checks. Hosted CI runs [tests of the measurement code](../scripts/dev/test_benchmark_tables.py). Machine capacity and load timings have no pass threshold in CI.
@@ -154,13 +171,25 @@ Each ordinary account belongs to one profile for the whole run. Each client rota
 
 The probe verifies the exact authorized keys, ranks, protected reference when granted, calculated values and related fields before timing. Each table, profile and filter has a separate reference page. During the run each response must match its corresponding page excluding the continuation token. The second console table shows p95 by object and role across all stages. A missing combination fails the run. The stage JSON `breakdown` shows successful pages per second, latency percentiles, errors and body size for each object and role. CPU and memory describe the shared services over the full interval. Compare mixed stages with each other at the same concurrency and data scale.
 
+### Concurrent updates
+
+Run `bash scripts/ci/test-go-production.sh "$image" --benchmark --writes`. This uses the same three objects, account profiles, concurrency levels and recovery stage as the mixed read workload. It times versioned PATCH requests to existing records. Creation is confined to setup.
+
+Each client rotates through all three tables, updating a separate row in each. It increments `rank` and checks the recomputed `amount`. Only `full` can also update the protected `reference`. Each response must contain the expected ID, the next version and exactly the permitted values. After all stages the script reads every target with full access to confirm the final versions and contents, including previously hidden values.
+
+Before and after timing, three users submit different edits to one shared version on each table. Exactly one PATCH must succeed and the other two must return `409 record_version_conflict`. Each user reads back the winning change with their own permissions. The verification reads and intentional conflicts are outside the measured workload. A [short PostgreSQL test](../mp-backend/internal/postgres/record_conflicts_test.go) checks the single-commit rule for a restricted integration racing an administrator in regular CI.
+
+During timed updates a `409 record_conflict` counts as a failed operation. The client continues with the next table and retains the rolled-back version. Other unexpected responses or an uncertain write outcome stop that client and abort the run after the stage. Any timed error fails the check. Compare throughput and recovery on the same host. An unchanged throughput with rising p95 indicates saturation under this workload.
+
+The [independent update test](../mp-backend/internal/postgres/history_test.go) keeps one edit open while a second transaction updates another row and commits. Both edits must commit on the first attempt and publish the correct versions in commit order. Run `go test -race -count=1 -run '^TestRecordHistoryIndependentUpdatesCommitWithoutRetry$' ./internal/postgres` from `mp-backend` with the disposable PostgreSQL fixture.
+
 ### Read the results
 
 The script prints installation progress, JSON lines and a summary table with one row per active stage. The table shows CPU and peak memory for the three services together. Use the JSON lines for individual services and idle periods. The first object identifies the image version, host logical CPU count, per-container limits and workload. Each following object describes one stage. With Bash, enable `set -o pipefail` when piping output so a failing benchmark remains visible to the caller.
 
 | Metric | Interpretation |
 | --- | --- |
-| `requests`, `errors`, `ok_rps` | Attempts, failure counts by kind and successful pages divided by actual elapsed seconds including final completions. A slow response delays that client's next request. This closed workload cannot predict how far a queue would grow with a fixed external arrival rate. |
+| `requests`, `errors`, `ok_rps` | Attempts, failure counts by kind and successful pages or updates divided by actual elapsed seconds including final completions. A slow response delays that client's next request. This closed workload cannot predict how far a queue would grow with a fixed external arrival rate. |
 | `p50_ms`, `p95_ms`, `p99_ms`, `p100_ms` | Nearest-rank percentiles and maximum for successful requests, measured from the HTTP call through the last body byte. The check of the returned rows is outside this timer. No successful responses yields null latencies. |
 | `mean_bytes` | Average successful JSON body without compression. The test bypasses Caddy, public networking, TLS and frontend rendering. Use the [instrumented query matrix](#wide-record-query-measurements-in-go) for SQL counts and timing within an individual request. |
 | `resources.*.cores` | Change in Linux `cpu.stat` usage divided by wall time. One core means one logical CPU kept busy throughout the interval. `driver_cores` measures the separate host process that issues requests. |
@@ -644,12 +673,14 @@ Individual test run results and temporary diagnostic materials are not part of t
 From `mp-backend`, set `MPCRM_TEST_METADATA_DATABASE_URL` to the disposable PostgreSQL fixture. Run the [cost checks](../mp-backend/internal/postgres/records_page_cost_test.go) without other workloads when comparing times.
 
 ```sh
-go test -count=1 -v -run '^Test(RulePage.*|InverseClear.*|InverseRemovalBudget|BatchFKConflict.*|HeavyPageCost|ScalarPageBound|PageRelationBatchCost|RelatedDisplayFields.*|DraftRelatedDisplayFields|HiddenRecordFieldPublication)$' ./internal/postgres
+go test -count=1 -v -run '^Test(RulePage.*|InverseClear.*|InverseRemovalBudget|BatchFKConflict.*|HeavyPageCost|QueryPageBound|QueryPageBudget.*|PageAccessReusesOnlyMatchingRowScopes|PageRelationBatchCost|RelatedDisplayFields.*|DraftRelatedDisplayFields|HiddenRecordFieldPublication)$' ./internal/postgres
+go test -run '^$' -bench '^BenchmarkLivePageWire$' -benchmem ./internal/api/web
 ```
 
 - Check [related display values](architecture/QUERY_API_GO.md#related-display-fields) with repeated targets, two steps, restricted attributes and draft nodes. Compare the SQL counts for one and many roots. Republish a hidden field and verify that both stored values and files become available again when visibility is restored. Run `TestRecordGraphThroughBrowserAndPublicAPI` in `./internal/app` with Redis to cover both transports and private draft revisions.
 - Compare statement counts for 1, 10 and 100 rows sharing one rule dependency. Check that the editor state still reflects the related value and that export reads skip presentation rules. The two-hop case varies visibility across roots.
 - Compare inverse clears at the same sizes, including statements inside pgx batches. Exercise scoped writers separately. Excessive discovered work must fail before changing links. A failed batched assignment must identify the submitted endpoint and roll back every affected owner.
 - Follow the query cursor through 100 rows of 256 KiB each. Compare the PostgreSQL row counts for the body projection with the number delivered. Verify all IDs and payloads, including the final short page.
+- Compare the live frame for an initial window with a single changed link title at a fixed root version. The benchmark includes comparison and JSON encoding for 40 or 200 rows with 100 fields and 20 links. `JSON-B/frame` excludes WebSocket framing and compression. The timing excludes SQL, network transfer and browser rendering.
 
 Use the [wide HTTP matrix](#wide-record-query-measurements-in-go) to check that small scalar projections retain their fast path. To diagnose duplicate serialization, pass `-cpuprofile` and `-memprofile` with private temporary paths and inspect `go tool pprof -alloc_objects` and the CPU profile. The profiles cover setup and client decoding as well as server work. Compare the warm request counters separately.
