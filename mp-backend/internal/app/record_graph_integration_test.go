@@ -555,6 +555,8 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 			}
 		}
 	}
+	checkRelatedDisplay(t, web, otherTag)
+	checkRelatedDisplay(t, public, otherTag)
 	checkNumericQuery(t, web)
 	checkNumericQuery(t, public)
 	checkRecordActions(t, web, groupID)
@@ -1162,4 +1164,55 @@ func checkProtectedAPI(t *testing.T, web, public recordHTTPFixture, roleID strin
 	before.Revision = granted.Revision
 	web.call("PUT", policy, before, 204, nil)
 	check(false)
+	var currentCatalog struct{ Revision string }
+	web.call("GET", admin, nil, 200, &currentCatalog)
+	hidden := doc{"fields": doc{field: doc{"type": "short_text", "settings": doc{"hidden": true}}}}
+	web.call("POST", admin, doc{"revision": currentCatalog.Revision, "objects": doc{object: hidden}}, 200, nil)
+	check(false)
+	if _, present := web.get(object, row.ID).Values[field]; present {
+		t.Fatal("administrator received a hidden value")
+	}
+	publish(false)
+	check(true)
+}
+
+func checkRelatedDisplay(t *testing.T, client recordHTTPFixture, tag records.Row) {
+	t.Helper()
+	type body = map[string]any
+	path := client.recordsPath("LineItem")
+	const key = "parent:Tag.name"
+	const projection = "?relatedFields=" + key
+	var schema records.RecordSchema
+	client.call("GET", path+"/schema"+projection, nil, 200, &schema)
+	if f := schema.RelatedFields[key]; f.Type == "" || f.Update || f.Create || len(f.Attributes) != 1 || f.Attributes[0].Key != key {
+		t.Fatal("related schema", f)
+	}
+	var page records.QueryPage
+	client.call("POST", path+"/query", body{"search": "Alpha", "fields": []string{}, "relatedFields": []string{key}}, 200, &page)
+	if len(page.Items) != 1 || len(page.Items[0].Values) != 0 || len(page.Items[0].RelationAccess) != 0 || page.Items[0].RelatedValues[key] != tag.Values["name"] {
+		t.Fatal("related page", page)
+	}
+	card := path + "/" + page.Items[0].ID
+	var row records.Row
+	client.call("GET", card+projection+"&includeAvatar=false", nil, 200, &row)
+	if row.RelatedValues[key] != tag.Values["name"] {
+		t.Fatal("related card", row)
+	}
+	client.call("GET", card+projection+"&relatedFields="+key, nil, 400, nil)
+	client.call("GET", card+"?relatedFields=", nil, 400, nil)
+	client.call("GET", path+"/schema?relatedFields=parent.name", nil, 400, nil)
+	if client.key != "" {
+		return
+	}
+	var initial, edited, plain, reloaded records.DraftView
+	client.call("POST", path+"/drafts"+projection, nil, 201, &initial)
+	draft := path + "/drafts/" + initial.ID
+	client.call("PATCH", draft+"?relatedFields=parent:Tag.missing", body{"revision": initial.Revision, "values": body{"name": "Reject"}}, 400, nil)
+	client.call("PATCH", draft+projection, body{"revision": initial.Revision, "values": body{"parentId": tag.ID, "parentParentType": "Tag"}}, 200, &edited)
+	client.call("GET", draft, nil, 200, &plain)
+	client.call("GET", draft+projection, nil, 200, &reloaded)
+	if edited.RelatedValues[key] != tag.Values["name"] || reloaded.RelatedValues[key] != edited.RelatedValues[key] || plain.RelatedValues != nil || plain.Revision != edited.Revision {
+		t.Fatal("draft projection", edited, plain, reloaded)
+	}
+	client.call("DELETE", fmt.Sprintf("%s?revision=%d", draft, edited.Revision), nil, 204, nil)
 }

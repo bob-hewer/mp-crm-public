@@ -48,12 +48,12 @@ func reconcileLayouts(ctx context.Context, tx pgx.Tx) error {
 
 // The digest includes the live grants as well as the publication. Never
 // acknowledge a browser cache hit on the basis of the catalog revision alone.
-func (t *recordTx) editorTag(object, key string, fields []string) string {
-	raw, _ := json.Marshal([]any{"editor-v1", t.cat.Digest(), object, key, fields, t.actor.SubjectID, t.membership})
+func (t *recordTx) editorTag(object, key string, fields, relatedFields []string) string {
+	raw, _ := json.Marshal([]any{"editor-v1", t.cat.Digest(), object, key, fields, relatedFields, t.actor.SubjectID, t.membership})
 	return fmt.Sprintf(`"%x-`, sha256.Sum256(raw))
 }
 
-func (r *RecordRepository) EditorPage(ctx context.Context, p iam.Principal, object, key string, fields []string, etag string) (records.EditorPage, error) {
+func (r *RecordRepository) EditorPage(ctx context.Context, p iam.Principal, object, key string, fields []string, etag string, relatedFields ...string) (records.EditorPage, error) {
 	var page records.EditorPage
 	if p.KeyID != "" {
 		return page, records.ErrForbidden
@@ -63,7 +63,7 @@ func (r *RecordRepository) EditorPage(ctx context.Context, p iam.Principal, obje
 		if err != nil {
 			return err
 		}
-		prefix := t.editorTag(object, key, fields)
+		prefix := t.editorTag(object, key, fields, relatedFields)
 		var version int64
 		if key != "" {
 			var known int64
@@ -90,6 +90,9 @@ func (r *RecordRepository) EditorPage(ctx context.Context, p iam.Principal, obje
 		}
 		page.Schema, err = t.projectSchema(object, write, fields)
 		if err != nil {
+			return err
+		}
+		if err := t.describeRelated(&page.Schema, relatedFields); err != nil {
 			return err
 		}
 		// The content is opaque. Never ship fragments of a shared layout whose

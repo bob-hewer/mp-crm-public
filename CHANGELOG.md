@@ -4,6 +4,8 @@
 
 ### Added
 
+- Tables, cards and browser drafts can request [related values](docs/architecture/QUERY_API_GO.md#related-display-fields) through up to two singular links. The Go reader batches membership and label queries across fields.
+- [Hidden fields](docs/architecture/GO_METADATA.md#hidden-record-fields) are excluded from runtime record and editor responses, including attachment access through those fields.
 - Administrators can [protect individual fields](docs/architecture/ACL.md#protected-field-values) and grant access per object to browser and API users. Existing row and field permissions still apply.
 - The Go [record editor API](docs/architecture/FIELD_VALUES_GO.md#browser-editor) supports selected fields, shared layouts, draft and record validation without saving, and atomic changes to multi-relations.
 - The Go backend supports [tasks](docs/architecture/GO_TASKS.md) with private lists, dependencies, reminders and recurrence, task workflow triggers and [resource reservations](docs/architecture/GO_RESOURCES.md).

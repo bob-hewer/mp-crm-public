@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 2,
   "composition": {
     "visible": true,
     "editable": false
@@ -26,10 +26,6 @@
       "editable": true
     },
     "properties": {
-      "/settings/hidden": {
-        "visible": false,
-        "editable": false
-      },
       "/settings/systemManaged": {
         "visible": false,
         "editable": false

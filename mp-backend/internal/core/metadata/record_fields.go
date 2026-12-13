@@ -72,7 +72,7 @@ func (c *Catalog) indexRecordFields() error {
 					return AtObjectSource(object, AtSourcePath(SourcePointer("fields", key, "type"), err))
 				}
 				hasImage = true
-				if string(f.Settings["hidden"]) != "true" && c.AttributeUse(object, key).Visible {
+				if c.AttributeUse(object, key).Visible {
 					switch string(f.Settings["mode"]) {
 					case `"avatar"`:
 						index.imageField, index.imageMode = key, "avatar"

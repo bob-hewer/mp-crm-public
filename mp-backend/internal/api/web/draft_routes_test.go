@@ -49,7 +49,7 @@ func TestDraftSaveUsesSessionOriginAndCSRF(t *testing.T) {
 	}
 }
 
-func (d *webDrafts) Patch(_ context.Context, _ iam.Principal, ref records.Ref, _ int64, _ records.DraftPatch) (records.DraftView, error) {
+func (d *webDrafts) Patch(_ context.Context, _ iam.Principal, ref records.Ref, _ int64, _ records.DraftPatch, _ ...string) (records.DraftView, error) {
 	return records.DraftView{}, &records.FieldError{Object: ref.Object, ID: ref.ID, Field: "name", Code: "required"}
 }
 func TestDraftPatchPreservesFieldErrorInWebEnvelope(t *testing.T) {

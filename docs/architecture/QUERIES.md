@@ -13,6 +13,14 @@ The [HTTP contract](QUERY_API_GO.md) covers browser sessions and versioned API k
 
 Global search validates the credential once, enumerates allowed objects in key order and stops when the shared limit is filled. Each eligible object uses its own title definition and scoped selection. The browser sends one request. The number of database reads can still grow with the number of eligible objects. A disabled search setting or an unavailable title excludes the object from global results.
 
+### Related values and cache lifetime
+
+The [link reader](../../mp-backend/internal/postgres/records_page_links.go) groups up to 32 endpoints in one membership query, using only each endpoint's permitted source rows. It deduplicates targets by object and ID for label and image reads within that chunk. Each source row still receives its own attribute permissions.
+
+The [display projection](../../mp-backend/internal/postgres/related_display.go) binds [requested paths](QUERY_API_GO.md#related-display-fields) once against the transaction's catalog and caller. For each of at most two steps, it batches target IDs and required fields by type. The ordinary reader checks target row scope and attribute visibility again. Stored formulas, lookups and rollups use their stored results. Virtual fields use the same read expressions as local fields.
+
+Cache the selected schema privately under its [validator](GO_METADATA.md#editor-layouts). Discard projected labels, decisions about individual rows and joined values with the request. A changed target, membership or definition can change a display value while the root version and draft revision stay the same. Never key a shared value cache by that version or revision alone.
+
 ### Source values and drafts
 
 The [query input resolver](../../mp-backend/internal/postgres/query_source.go) keeps the candidate and the open card distinct. It resolves a saved card through the ordinary authorized record reader. Only the Browser API accepts a creation draft as a query source. Its HTTP adapter fetches the private snapshot using the authenticated identity and checks the requested revision. The working graph can include new related nodes and references to existing records. Existing records supply their current stored values under the query transaction. The public API accepts a saved card as a source. The graph supplies the effective link and field values, including explicit clears. All source reads check permissions. The resolver binds a source value once per path as a typed parameter shared by all candidates.

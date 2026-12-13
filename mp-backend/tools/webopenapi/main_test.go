@@ -84,6 +84,12 @@ func TestWebContract(t *testing.T) {
 			t.Errorf("missing presentation contract for %s", endpoint.path)
 		}
 	}
+	for _, name := range []string{"BoardQuery", "CalendarQuery", "DatasetQuery"} {
+		schema := dump(schemas[name])
+		if strings.Count(schema, "#/components/schemas/RecordQuery") != strings.Count(schema, `"relatedFields":false`) {
+			t.Errorf("%s must exclude relatedFields on each embedded query", name)
+		}
+	}
 	for name, field := range map[string]string{"ImportInput": "rows", "ExportInput": "ids", "JobResultPage": "rows"} {
 		props := schemas[name]["properties"].(obj)
 		if props[field].(obj)["maxItems"] != 200 {
@@ -189,7 +195,7 @@ func TestWebContract(t *testing.T) {
 			t.Errorf("missing %s on attachment download", name)
 		}
 	}
-	for _, name := range []string{"ImageVariant", "RecordSearch", "Record", "TrashedRow", "RelationAccess", "FieldIssue", "VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "LifecyclePreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "ViewList", "SavedView", "ViewPreferences"} {
+	for _, name := range []string{"ImageVariant", "RecordSearch", "Record", "RelatedFields", "RelatedFieldPath", "RelatedValues", "RecordQuery", "TrashedRow", "RelationAccess", "FieldIssue", "VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "LifecyclePreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "ViewList", "SavedView", "ViewPreferences"} {
 		if schemas[name] == nil || dump(schemas[name]) != dump(public.Components.Schemas[name]) {
 			t.Fatalf("browser and public schemas diverge for %s", name)
 		}
@@ -198,6 +204,25 @@ func TestWebContract(t *testing.T) {
 		if !strings.Contains(dump(schemas[name]), "protected_fields") {
 			t.Fatalf("missing protected field grant in %s", name)
 		}
+	}
+	related := map[string]bool{
+		"get /api/web/records/{object}/{id}":          true,
+		"get /api/web/records/{object}/schema":        true,
+		"post /api/web/records/{object}/drafts":       true,
+		"get /api/web/records/{object}/drafts/{id}":   true,
+		"patch /api/web/records/{object}/drafts/{id}": true,
+	}
+	for path, methods := range paths {
+		for method, raw := range methods.(obj) {
+			id := method + " " + path
+			if strings.Contains(dump(raw.(obj)["parameters"]), "#/components/parameters/RelatedFields") != related[id] {
+				t.Errorf("wrong relatedFields support on %s", id)
+			}
+			delete(related, id)
+		}
+	}
+	if len(related) > 0 || dump(schemas["Draft"]["properties"].(obj)["relatedValues"]) != dump(ref("RelatedValues")) {
+		t.Fatal("missing related-field projections", related)
 	}
 	editor := schemas["RecordSchema"]
 	if !strings.Contains(dump(editor), "maxItems") || !strings.Contains(dump(schemas["Draft"]), "relatedRuleStates") || !strings.Contains(dump(op(layoutPath, "get")), "304") || !strings.Contains(dump(op("/records/{object}/schema", "get")), "fields") || !strings.Contains(dump(op(relationEditPath+"/validate", "post")), "MembershipDelta") {

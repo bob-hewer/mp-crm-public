@@ -10,6 +10,9 @@
           },
           {
             "$ref": "#/components/parameters/DraftOpenKey"
+          },
+          {
+            "$ref": "#/components/parameters/RelatedFields"
           }
         ],
         "responses": {
@@ -50,6 +53,9 @@
           },
           {
             "$ref": "#/components/parameters/DraftID"
+          },
+          {
+            "$ref": "#/components/parameters/RelatedFields"
           }
         ],
         "responses": {
@@ -88,6 +94,9 @@
           },
           {
             "$ref": "#/components/parameters/DraftID"
+          },
+          {
+            "$ref": "#/components/parameters/RelatedFields"
           }
         ],
         "responses": {
@@ -251,6 +260,9 @@
           },
           "values": {
             "$ref": "#/components/schemas/RecordValues"
+          },
+          "relatedValues": {
+            "$ref": "#/components/schemas/RelatedValues"
           },
           "related": {
             "type": "array",

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -52,9 +51,13 @@ func (t *recordTx) membersBetween(ids []string, b metadata.RelationBinding, targ
 	return t.readMembers(ids, b, targets, 0)
 }
 
+func activeMemberJoin(value string) string {
+	return " JOIN " + accountIdentities + " i ON i.id=" + value + " LEFT JOIN " + lifecycle + " l ON l.id=i.id WHERE (i.object_key='User' OR l.version IS NOT NULL) AND l.deleted_at IS NULL"
+}
+
 func (t *recordTx) readMembers(ids []string, b metadata.RelationBinding, targets []string, limit int) (map[string][]records.Ref, error) {
 	from, key, value := relationStorage(b)
-	stmt := "SELECT e." + key + "::text,i.object_key,i.id::text FROM " + from + " e JOIN " + accountIdentities + " i ON i.id=e." + value + " LEFT JOIN " + lifecycle + " l ON l.id=i.id WHERE e." + key + " IN (SELECT unnest($1::text[])::uuid) AND (i.object_key='User' OR l.version IS NOT NULL) AND l.deleted_at IS NULL"
+	stmt := "SELECT e." + key + "::text,i.object_key,i.id::text FROM " + from + " e" + activeMemberJoin("e."+value) + " AND e." + key + " IN (SELECT unnest($1::text[])::uuid)"
 	args := []any{ids}
 	if targets != nil {
 		stmt += " AND i.id IN (SELECT unnest($2::text[])::uuid)"
@@ -88,36 +91,8 @@ func (t *recordTx) relationTitle(object string) string {
 	return title
 }
 
-func (t *recordTx) linkItems(ids []string, object, field string, attrs []metadata.Attribute, plan *selection) (map[string][]records.Item, error) {
-	b, _ := t.cat.RelationBinding(object, field)
-	members, err := t.membersByAnchor(ids, b)
-	if err != nil {
-		return nil, err
-	}
-	for _, id := range ids {
-		if c := t.history[id]; c != nil && c.projecting {
-			if _, tracked := c.After.Links[field]; tracked {
-				// Keep identities before row-level filtering. A non-nil empty
-				// slice records a read that found the last member removed.
-				c.After.Links[field] = append([]records.Ref{}, members[id]...)
-			}
-		}
-	}
-	grouped := map[string]map[string]bool{}
-	for _, refs := range members {
-		for _, r := range refs {
-			if !slices.Contains(t.defs.Objects[object].Relations[field].Targets, r.Object) {
-				return nil, fmt.Errorf("stored relation target does not match %s.%s", object, field)
-			}
-
-			if grouped[r.Object] == nil {
-				grouped[r.Object] = map[string]bool{}
-			}
-			grouped[r.Object][r.ID] = true
-		}
-	}
-	labels := map[string]records.RelationLabel{}
-	visible := map[string]bool{}
+func (t *recordTx) readLinkLabels(grouped map[string]map[string]bool, plan *selection) (map[string]linkLabel, error) {
+	labels := map[string]linkLabel{}
 	// Load the title and row predicate together for every target type. Only
 	// a readable target can contribute an identity. A title may also be
 	// projected on its own through the source's name attribute.
@@ -165,7 +140,6 @@ func (t *recordTx) linkItems(ids []string, object, field string, attrs []metadat
 		}
 		_, err = pgx.ForEachRow(rows, dest, func() error {
 			canRead := readable && decision.Permits("read", matched, "")
-			visible[id] = canRead
 			label := records.RelationLabel{Name: name, AvatarRequiresOpen: plan.deletedAt != nil}
 			// A closed link carries only the small rendition authorized
 			// through its source label. Readable rows retain field-level ACLs.
@@ -176,19 +150,24 @@ func (t *recordTx) linkItems(ids []string, object, field string, attrs []metadat
 					label.Cover = variant
 				}
 			}
-			labels[id] = label
+			labels[id] = linkLabel{display: label, readable: canRead}
 			return nil
 		})
 		if err != nil {
 			return nil, err
 		}
 	}
-	out := map[string][]records.Item{}
+	return labels, nil
+}
+
+func linkItems(members map[string][]records.Ref, labels map[string]linkLabel, attrs []metadata.Attribute) (map[string][]records.Item, error) {
+	out := make(map[string][]records.Item, len(members))
 	for anchor, refs := range members {
 		for _, r := range refs {
-			if !visible[r.ID] {
-				if label := labels[r.ID]; label.Name != nil {
-					out[anchor] = append(out[anchor], records.Item{"name": label})
+			label := labels[r.ID]
+			if !label.readable {
+				if label.display.Name != nil {
+					out[anchor] = append(out[anchor], records.Item{"name": label.display})
 				}
 				continue
 			}
@@ -200,7 +179,7 @@ func (t *recordTx) linkItems(ids []string, object, field string, attrs []metadat
 				case "type":
 					item[a.Role] = r.Object
 				case "name":
-					item[a.Role] = labels[r.ID]
+					item[a.Role] = label.display
 				default:
 					return nil, fmt.Errorf("no relation reader for auxiliary role %q", a.Role)
 				}
@@ -210,6 +189,7 @@ func (t *recordTx) linkItems(ids []string, object, field string, attrs []metadat
 	}
 	return out, nil
 }
+
 func (t *recordTx) read(ref records.Ref) (records.Row, error) { return t.readRecord(ref, false) }
 
 func (t *recordTx) readRecord(ref records.Ref, warnings bool) (records.Row, error) {
@@ -548,25 +528,10 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 	if err != nil {
 		return nil, err
 	}
-	links := map[string]map[string][]records.Item{}
 	fields := sortedKeys(attrs)
-	for _, field := range fields {
-		if t.defs.FieldTypes[obj.Fields[field].Type].Relation != "" {
-			allowed := make([]string, 0, len(scanned))
-			for _, r := range scanned {
-				if d.Permits("read", r.scopes, field) {
-					allowed = append(allowed, r.row.ID)
-				}
-			}
-			if len(allowed) == 0 {
-				continue
-			}
-			items, err := t.linkItems(allowed, object, field, attrs[field], plan)
-			if err != nil {
-				return nil, err
-			}
-			links[field] = items
-		}
+	links, err := t.pageLinks(object, plan, scanned, fields, attrs)
+	if err != nil {
+		return nil, err
 	}
 	// Detail warnings use the same target-object grants throughout the page.
 	warningTargets := map[string]bool{}

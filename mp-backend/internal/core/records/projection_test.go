@@ -15,7 +15,7 @@ func testCatalog(t *testing.T) *metadata.Catalog {
 	t.Helper()
 	catalog, err := metadata.Load(resources.Factory(), fstest.MapFS{
 		"definition/field-types/lines.json": {Data: []byte(`{"collection":true,"attributes":[{"role":"unit","suffix":"Unit","kind":"text","storage":"column"},{"role":"count","suffix":"Count","kind":"integer","storage":"column"}]}`)},
-		"definition/objects/Ticket.json":    {Data: []byte(`{"fields":{"summary":{"type":"rollup"},"picture":{"type":"image"},"urls":{"type":"multi_url"},"amount":{"type":"currency"},"watchers":{"type":"relation_many"},"related":{"type":"parent_many"},"owner":{"type":"parent"},"lines":{"type":"lines"},"token":{"type":"short_text"}},"relations":{"watchers":{"targets":["User"]},"related":{"targets":["User","Ticket"]},"owner":{"targets":["User","Ticket"]}}}`)},
+		"definition/objects/Ticket.json":    {Data: []byte(`{"fields":{"summary":{"type":"rollup"},"picture":{"type":"image"},"urls":{"type":"multi_url"},"amount":{"type":"currency"},"watchers":{"type":"relation_many"},"related":{"type":"parent_many"},"owner":{"type":"parent"},"lines":{"type":"lines"},"secret":{"type":"short_text","settings":{"hidden":true}},"token":{"type":"short_text"}},"relations":{"watchers":{"targets":["User"]},"related":{"targets":["User","Ticket"]},"owner":{"targets":["User","Ticket"]}}}`)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -74,6 +74,7 @@ func TestProjectionRejectsIncompleteExtraOrUnauthorizedValues(t *testing.T) {
 	}{
 		{"unknown object", "Missing", nil},
 		{"unknown field", "Ticket", AuthorizedValues{"accessToken": {{"value": "secret marker"}}}},
+		{"hidden field", "Ticket", AuthorizedValues{"secret": {{"value": "secret marker"}}}},
 		{"credential service field", "User", AuthorizedValues{"name": {{"value": "Ana"}}, "passwordHash": {{"value": "secret marker"}}}},
 		{"credential access marker", "Ticket", AuthorizedValues{"token": {{"value": "secret marker"}}}},
 		{"incomplete tuple", "Ticket", AuthorizedValues{"related": {{"id": firstID, "name": "Ana"}}}},

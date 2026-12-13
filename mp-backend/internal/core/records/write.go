@@ -54,7 +54,7 @@ func hasValueCodec(t metadata.FieldType) bool {
 	return true
 }
 func readable(c *metadata.Catalog, p access.Principal, object, key string, f metadata.Field, t metadata.FieldType) bool {
-	if !c.FieldUse(object, key).Visible || f.IsCredential() || flag(f, "hidden") || flag(f, "archived") || flag(f, "deleted") || p.KeyID != "" && !apiAllows(f, "read") {
+	if !c.FieldUse(object, key).Visible || p.KeyID != "" && !apiAllows(f, "read") {
 		return false
 	}
 	if len(t.Attributes) == 1 && t.Attributes[0].Kind == "result" {
@@ -106,7 +106,7 @@ func (policy writePolicy) allows(p access.Principal, create bool) bool {
 }
 
 func compileWritePolicy(c *metadata.Catalog, object, key string, f metadata.Field, t metadata.FieldType) writePolicy {
-	if !hasValueCodec(t) || !c.FieldUse(object, key).Visible || f.IsCredential() || flag(f, "hidden") || flag(f, "archived") || flag(f, "deleted") || flag(f, "systemManaged") || string(f.Settings["editability"]) == `"read_only"` {
+	if !hasValueCodec(t) || !c.FieldUse(object, key).Visible || flag(f, "systemManaged") || string(f.Settings["editability"]) == `"read_only"` {
 		return writePolicy{}
 	}
 	switch f.Type {

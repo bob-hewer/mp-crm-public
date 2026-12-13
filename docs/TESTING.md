@@ -601,9 +601,10 @@ Individual test run results and temporary diagnostic materials are not part of t
 From `mp-backend`, set `MPCRM_TEST_METADATA_DATABASE_URL` to the disposable PostgreSQL fixture. Run the [cost checks](../mp-backend/internal/postgres/records_page_cost_test.go) without other workloads when comparing times.
 
 ```sh
-go test -count=1 -v -run '^Test(RulePage.*|InverseClear.*|InverseRemovalBudget|BatchFKConflict.*|HeavyPageCost|ScalarPageBound)$' ./internal/postgres
+go test -count=1 -v -run '^Test(RulePage.*|InverseClear.*|InverseRemovalBudget|BatchFKConflict.*|HeavyPageCost|ScalarPageBound|PageRelationBatchCost|RelatedDisplayFields.*|DraftRelatedDisplayFields|HiddenRecordFieldPublication)$' ./internal/postgres
 ```
 
+- Check [related display values](architecture/QUERY_API_GO.md#related-display-fields) with repeated targets, two steps, restricted attributes and draft nodes. Compare the SQL counts for one and many roots. Republish a hidden field and verify that both stored values and files become available again when visibility is restored. Run `TestRecordGraphThroughBrowserAndPublicAPI` in `./internal/app` with Redis to cover both transports and private draft revisions.
 - Compare statement counts for 1, 10 and 100 rows sharing one rule dependency. Check that the editor state still reflects the related value and that export reads skip presentation rules. The two-hop case varies visibility across roots.
 - Compare inverse clears at the same sizes, including statements inside pgx batches. Exercise scoped writers separately. Excessive discovered work must fail before changing links. A failed batched assignment must identify the submitted endpoint and roll back every affected owner.
 - Follow the query cursor through 100 rows of 256 KiB each. Compare the PostgreSQL row counts for the body projection with the number delivered. Verify all IDs and payloads, including the final short page.

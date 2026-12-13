@@ -9,8 +9,18 @@ import (
 	"mpcrm/internal/iam"
 )
 
-func (r *RecordRepository) CanOpenDraft(ctx context.Context, p iam.Principal, object string) error {
-	return r.run(ctx, p, func(t *recordTx) error { return t.allow(object, "create") })
+func (r *RecordRepository) CanOpenDraft(ctx context.Context, p iam.Principal, object string, relatedFields ...string) error {
+	return r.run(ctx, p, func(t *recordTx) error {
+		if err := t.allow(object, "create"); err != nil || len(relatedFields) == 0 {
+			return err
+		}
+		// Reject invalid paths before allocating an owner draft or reserving a number.
+		if err := t.allow(object, "read"); err != nil {
+			return err
+		}
+		_, err := t.displayPlan(object, relatedFields)
+		return err
+	})
 }
 
 // Rule states and query substitutions evaluate a detached copy. As in a
@@ -62,7 +72,7 @@ func (t *recordTx) authorizePreviewRows(g *records.Graph) error {
 // inserting identities, executing save rules or reserving unique values.
 // The selected map is keyed by submitted wire attributes. The rest of the
 // graph supplies context for compound values and same-graph uniqueness.
-func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, root records.Node, related []records.Node, selected map[records.Ref]map[string]any) ([]records.FieldError, error) {
+func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, root records.Node, related []records.Node, selected map[records.Ref]map[string]any, relatedFields ...string) ([]records.FieldError, error) {
 	var issues []records.FieldError
 	err := r.run(ctx, p, func(t *recordTx) error {
 		g, err := records.CommandGraph(t.cat, root, related)
@@ -73,6 +83,9 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 			return err
 		}
 		if err := t.authorizePreviewRows(g); err != nil {
+			return err
+		}
+		if _, err := t.displayPlan(root.Object, relatedFields); err != nil {
 			return err
 		}
 		decoded := map[records.Ref]records.Input{}

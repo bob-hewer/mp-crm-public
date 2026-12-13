@@ -452,13 +452,25 @@ func (r *RecordRepository) Get(ctx context.Context, p iam.Principal, object, id 
 	return r.GetWithImages(ctx, p, object, id, records.ImageOptions{})
 }
 
-func (r *RecordRepository) GetWithImages(ctx context.Context, p iam.Principal, object, id string, images records.ImageOptions) (records.Row, error) {
+func (r *RecordRepository) GetWithImages(ctx context.Context, p iam.Principal, object, id string, images records.ImageOptions, relatedFields ...string) (records.Row, error) {
 	var row records.Row
 	err := r.run(ctx, p, func(t *recordTx) error {
 		var err error
 		ref := records.Ref{Object: object, ID: id}
 		row, err = t.readWithImages(ref, true, images)
-		return err
+		if err != nil || len(relatedFields) == 0 {
+			return err
+		}
+		plan, err := t.displayPlan(object, relatedFields)
+		if err != nil {
+			return err
+		}
+		rows := []records.Row{row}
+		if err := plan.project(t, object, rows); err != nil {
+			return err
+		}
+		row = rows[0]
+		return nil
 	})
 	if err != nil {
 		return records.Row{}, err

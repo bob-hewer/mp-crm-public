@@ -30,6 +30,7 @@ type Handler struct {
 	Snapshot   func() *metadata.Catalog
 }
 type Route struct {
+	relatedFields                    []string
 	images                           records.ImageOptions
 	workflow                         bool
 	presentation                     bool
@@ -231,6 +232,12 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 		}
 		return h.validateOrEdit(w, r, p, route)
 	}
+	if route.schema || route.draft && !route.saveDraft && r.Method != http.MethodDelete {
+		route.relatedFields, err = takeRelatedFields(q)
+		if err != nil {
+			return Result{}, err
+		}
+	}
 	_, supportsLayouts := h.Repository.(records.LayoutRepository)
 	if route.operation == "layout" || (route.schema && p.KeyID == "" && supportsLayouts) {
 		return h.serveEditor(w, r, p, route, q)
@@ -261,7 +268,7 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 		if !ok {
 			return Result{}, records.ErrUnavailable
 		}
-		view, err := repo.RecordSchema(r.Context(), p, route.Object)
+		view, err := repo.RecordSchema(r.Context(), p, route.Object, route.relatedFields...)
 		return Result{http.StatusOK, view}, err
 	}
 	if route.functions {
@@ -314,6 +321,12 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 			return Result{}, records.ErrInvalid
 		}
 	} else if r.Method == http.MethodGet {
+		if route.Field == "" {
+			route.relatedFields, err = takeRelatedFields(q)
+			if err != nil {
+				return Result{}, err
+			}
+		}
 		route.images, err = imageOptions(q)
 		if err != nil {
 			return Result{}, err
@@ -388,7 +401,7 @@ func (h *Handler) dispatch(ctx context.Context, p iam.Principal, route Route, me
 	}
 	switch method {
 	case "GET":
-		v, e := h.Repository.GetWithImages(ctx, p, route.Object, route.ID, route.images)
+		v, e := h.Repository.GetWithImages(ctx, p, route.Object, route.ID, route.images, route.relatedFields...)
 		return Result{200, v}, e
 	case "POST":
 		v, e := h.Repository.Create(ctx, p, route.Object, cmd)
@@ -506,6 +519,22 @@ func listOptions(q url.Values) (records.ListOptions, error) {
 		return records.ListOptions{}, err
 	}
 	return records.ListOptions{Limit: int(limit), Offset: int(offset), ImageOptions: images}, nil
+}
+
+func takeRelatedFields(q url.Values) ([]string, error) {
+	values, present := q["relatedFields"]
+	if !present {
+		return nil, nil
+	}
+	if len(values) != 1 {
+		return nil, records.ErrInvalid
+	}
+	paths := strings.Split(values[0], ",")
+	if !records.ValidRelatedFields(paths) {
+		return nil, records.ErrInvalid
+	}
+	q.Del("relatedFields")
+	return paths, nil
 }
 
 func imageOptions(q url.Values) (records.ImageOptions, error) {

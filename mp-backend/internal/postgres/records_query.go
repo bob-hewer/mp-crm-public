@@ -22,7 +22,7 @@ func validSearch(s string) bool {
 
 func validQuery(q records.Query) bool {
 	return q.Limit >= 1 && q.Limit <= records.MaxRequestRecords && len(q.Fields) <= 1000 && len(q.Sort) <= 5 &&
-		(!q.CountOnly || q.Cursor == "") && (q.Search == "" || validSearch(q.Search))
+		(!q.CountOnly || q.Cursor == "" && len(q.RelatedFields) == 0) && (q.Search == "" || validSearch(q.Search))
 }
 
 func (r *RecordRepository) Query(ctx context.Context, p iam.Principal, object string, q records.Query) (records.QueryPage, error) {
@@ -133,7 +133,7 @@ func (n *rowSize) Write(p []byte) (int, error) { *n += rowSize(len(p)); return l
 // digits including its sign. Any uncertainty falls back to the real encoder.
 func fitsScalarPage(rows []records.Row, remaining int) bool {
 	for _, row := range rows {
-		if len(row.Warnings) > 0 || len(row.RuleStates) > 0 || len(row.RelationAccess) > 0 || row.Avatar != nil || row.Cover != nil {
+		if len(row.RelatedValues) > 0 || len(row.Warnings) > 0 || len(row.RuleStates) > 0 || len(row.RelationAccess) > 0 || row.Avatar != nil || row.Cover != nil {
 			return false
 		}
 		remaining -= 64 + 6*len(row.ID) // braces, fixed keys, quotes and version
@@ -158,24 +158,40 @@ func fitsScalarPage(rows []records.Row, remaining int) bool {
 // Start with a small sample for free-form documents. The component is only
 // a cost hint, never a validation or size limit. Ordinary list projections
 // keep the single-round-trip path for up to 100 rows.
-func (t *recordTx) initialQueryChunk(object string, plan selection) int {
+func (t *recordTx) initialQueryChunk(object string, plan selection, related *relatedPlan) int {
+	large := func(f metadata.Field) bool {
+		switch t.defs.FieldTypes[f.Type].Component {
+		case "long_text", "rich_text", "string_array", "attachments":
+			return true
+		}
+		return false
+	}
+	if related != nil {
+		for _, p := range related.paths {
+			if large(t.defs.Objects[p.object].Fields[p.field]) {
+				return 8
+			}
+		}
+	}
 	for field, f := range t.defs.Objects[object].Fields {
 		if plan.fields != nil && !plan.fields[field] {
 			continue
 		}
-		switch t.defs.FieldTypes[f.Type].Component {
-		case "long_text", "rich_text", "string_array", "attachments":
-			if records.ReadableField(t.cat, t.actor, object, field) && t.decisions[object].Permits("read", metadata.AnyScope, field) {
-				return 8
-			}
+		if large(f) && records.ReadableField(t.cat, t.actor, object, field) && t.decisions[object].Permits("read", metadata.AnyScope, field) {
+			return 8
 		}
 	}
 	return 100
 }
 
 func (t *recordTx) readQueryPage(object string, q records.Query, base selection, order queryOrder, pos queryPosition, page records.QueryPage) (records.QueryPage, error) {
+	related, err := t.displayPlan(object, q.RelatedFields)
+	if err != nil {
+		return page, err
+	}
+	related.includeLinks(base.fields)
 	remaining := queryPageBytes
-	chunk := t.initialQueryChunk(object, base)
+	chunk := t.initialQueryChunk(object, base, related)
 	var size rowSize
 	encoder := json.NewEncoder(&size)
 	for {
@@ -191,6 +207,9 @@ func (t *recordTx) readQueryPage(object string, q records.Query, base selection,
 		order.apply(&plan, pos, fetch)
 		rows, err := t.loadSelection(object, &plan, false)
 		if err != nil {
+			return page, err
+		}
+		if err := related.project(t, object, rows[:min(len(rows), requested)]); err != nil {
 			return page, err
 		}
 		final := len(rows) < fetch || len(rows) > requested

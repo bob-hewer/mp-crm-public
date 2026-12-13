@@ -22,15 +22,15 @@ type draftCalls struct {
 	change      records.DraftPatch
 }
 
-func (d *draftCalls) Open(_ context.Context, p iam.Principal, obj, key string) (records.DraftView, error) {
+func (d *draftCalls) Open(_ context.Context, p iam.Principal, obj, key string, _ ...string) (records.DraftView, error) {
 	d.action, d.actor, d.ref, d.key = "open", p, records.Ref{Object: obj}, key
 	return records.DraftView{ID: draftID, Revision: 1, Values: map[string]any{}}, nil
 }
-func (d *draftCalls) Get(_ context.Context, p iam.Principal, ref records.Ref) (records.DraftView, error) {
+func (d *draftCalls) Get(_ context.Context, p iam.Principal, ref records.Ref, _ ...string) (records.DraftView, error) {
 	d.action, d.actor, d.ref = "get", p, ref
 	return records.DraftView{ID: ref.ID, Revision: 2}, nil
 }
-func (d *draftCalls) Patch(_ context.Context, p iam.Principal, ref records.Ref, rev int64, cmd records.DraftPatch) (records.DraftView, error) {
+func (d *draftCalls) Patch(_ context.Context, p iam.Principal, ref records.Ref, rev int64, cmd records.DraftPatch, _ ...string) (records.DraftView, error) {
 	d.action, d.actor, d.ref, d.revision, d.change = "patch", p, ref, rev, cmd
 	return records.DraftView{ID: ref.ID, Revision: rev + 1, Values: cmd.Values}, nil
 }

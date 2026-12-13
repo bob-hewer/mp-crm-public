@@ -40,7 +40,7 @@ func (h *Handler) serveEditor(w http.ResponseWriter, r *http.Request, p iam.Prin
 				seen[key] = true
 			}
 		}
-		page, err := repo.EditorPage(r.Context(), p, route.Object, route.Field, fields, r.Header.Get("If-None-Match"))
+		page, err := repo.EditorPage(r.Context(), p, route.Object, route.Field, fields, r.Header.Get("If-None-Match"), route.relatedFields...)
 		if err != nil {
 			return Result{}, err
 		}

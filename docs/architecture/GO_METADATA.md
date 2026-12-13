@@ -36,6 +36,14 @@ Configurable field types declare the boolean [protected value setting](ACL.md#pr
 
 The [record image settings](GO_IMAGES.md#record-images-in-collections) determine which image appears in collections. The compiler checks the active field count and indexes its key and mode in the published catalog.
 
+### Hidden record fields
+
+Set `settings.hidden` to `true` on a configurable field to remove it from the runtime projection for every principal. Omission defaults to false. The metadata manager still follows factory setting protection so an authorized editor can reverse the change. The four system audit fields have fixed definitions and the factory identity discriminator stays hidden.
+
+This setting covers editor schemas, values, direct edits, related paths, search, filters, history and file access through the field. A hidden title cannot supply a relation label. An old draft containing a now-inaccessible assignment cannot be read back as authorized input. The setting preserves the stored column, data and record version. A separate calculation that uses the value retains its own output policy. Review those outputs when hiding an input.
+
+Use `presentation` for layout preferences and [protected fields](ACL.md#protected-field-values) for a role-dependent grant. A layout preference alone can leave a value available to the browser. The global visibility gate applies before role checks.
+
 ### Default titles and paired relations
 
 An ordinary new object receives a short text field named `name`, with `required: true`, and uses it as its default title. This is an ordinary editable field. Set `fields.name.settings.required` to `false` on a declared `short_text` field to make it optional. An explicit title selection survives publication. An existing field named `name` with an incompatible type is preserved and does not become an automatic title.
@@ -350,5 +358,7 @@ A shared layout stores an opaque renderer document with an explicit list of all 
 | `GET /schema?fields=name,amount` | Requests an [editor projection](FIELD_VALUES_GO.md#browser-editor) independently of a layout. Omit `fields` for the full authorized schema. |
 
 A shared layout whose declared fields cannot all be described for the caller is unavailable (404). The client can request the authorized schema to build a fallback. The catalog publisher checks layout dependencies before archiving or purging a referenced field or object. Retire or replace affected layouts first.
+
+The standalone schema GET also accepts [related display paths](QUERY_API_GO.md#related-display-fields). The validator includes the requested local fields and paths. Shared layout declarations remain local.
 
 Keep the exact `ETag` from either GET and send it as `If-None-Match` for that same request. The [repository](../../mp-backend/internal/postgres/layout.go) rechecks live membership, publication and layout version on every read. A match returns 304 with no body and skips fetching the content. The validator covers metadata only. Read actual row values under their own current permissions. Cached responses are private and require revalidation.

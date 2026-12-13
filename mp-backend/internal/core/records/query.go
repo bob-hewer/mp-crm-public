@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/expressions/formula"
 	"mpcrm/internal/core/metadata"
 )
 
@@ -55,6 +57,7 @@ type ListOptions struct {
 }
 
 type Query struct {
+	RelatedFields  []string        `json:"relatedFields,omitempty"`
 	CandidateField string          `json:"candidateField,omitempty"`
 	Source         *QuerySource    `json:"source,omitempty"`
 	Fields         []string        `json:"fields"`
@@ -94,4 +97,21 @@ type SearchItem struct {
 type QueryRepository interface {
 	Query(context.Context, access.Principal, string, Query) (QueryPage, error)
 	Search(context.Context, access.Principal, Search) (SearchPage, error)
+}
+
+// ValidRelatedFields checks the wire syntax. Binding to a catalog and a
+// principal happens separately, inside the read transaction.
+func ValidRelatedFields(paths []string) bool {
+	if len(paths) > 1000 {
+		return false
+	}
+	seen := make(map[string]bool, len(paths))
+	for _, path := range paths {
+		i := strings.LastIndexByte(path, '.')
+		if i < 0 || strings.Contains(path[i+1:], ":") || seen[path] || !formula.ValidPath(path) {
+			return false
+		}
+		seen[path] = true
+	}
+	return true
 }

@@ -45,7 +45,7 @@ func (r *RecordRepository) DraftRuleStates(ctx context.Context, p iam.Principal,
 // snapshot. Reuse the dependency cache across all requested graph nodes.
 // For an edit, only this revision's wire attributes can cause a rejection.
 // Reads pass nil and show the inputs of the full draft without rejecting it.
-func (r *RecordRepository) ProjectDraft(ctx context.Context, p iam.Principal, root records.Node, related []records.Node, selected map[records.Ref]map[string]any) (records.DraftProjection, error) {
+func (r *RecordRepository) ProjectDraft(ctx context.Context, p iam.Principal, root records.Node, related []records.Node, selected map[records.Ref]map[string]any, relatedFields ...string) (records.DraftProjection, error) {
 	var out records.DraftProjection
 	c := r.snapshot()
 	if c == nil {
@@ -55,7 +55,7 @@ func (r *RecordRepository) ProjectDraft(ctx context.Context, p iam.Principal, ro
 		hasResults := func(n records.Node) bool {
 			return len(model.dynamic[n.Object]) > 0 || len(model.previewFields[n.Object]) > 0 || n.Version == 0 && len(model.defaults[n.Object]) > 0
 		}
-		if !hasResults(root) && !slices.ContainsFunc(related, hasResults) {
+		if len(relatedFields) == 0 && !hasResults(root) && !slices.ContainsFunc(related, hasResults) {
 			return out, nil
 		}
 	}
@@ -138,7 +138,7 @@ func (r *RecordRepository) ProjectDraft(ctx context.Context, p iam.Principal, ro
 				out.Preview = append(out.Preview, result)
 			}
 		}
-		return nil
+		return in.projectRelatedDraft(&out, relatedFields)
 	})
 	if err != nil {
 		return records.DraftProjection{}, err

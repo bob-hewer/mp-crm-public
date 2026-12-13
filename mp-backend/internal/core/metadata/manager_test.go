@@ -38,6 +38,35 @@ func TestUseOfSystemValuesAndManualRelationTargets(t *testing.T) {
 	}
 }
 
+func TestHiddenFieldRemainsConfigurableAndCalculable(t *testing.T) {
+	c, err := Load(resources.Factory(), sourceFiles(map[string]string{
+		"definition/objects/Ticket.json": `{"fields":{"stage":{"type":"enum","settings":{"options":["ready"],"hidden":true}}}}`,
+		"definition/objects/User.json":   `{"fields":{"userType":{"settings":{"hidden":false}}}}`,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := c.Definitions()
+	for key, typ := range d.FieldTypes {
+		switch key {
+		case "createdAt", "createdBy", "updatedAt", "updatedBy":
+			continue
+		}
+		if typ.Settings["hidden"].Kind != "boolean" {
+			t.Errorf("%s lacks a boolean hidden setting", key)
+		}
+	}
+	if got := c.FieldSetting("Ticket", "stage", "/settings/hidden"); !got.Visible || !got.Editable || string(d.Objects["Ticket"].Fields["stage"].Settings["hidden"]) != "true" {
+		t.Fatalf("cannot configure a hidden enum: %+v", got)
+	}
+	if got := c.FieldUse("Ticket", "stage"); got.Visible || !got.Calculable || got != c.AttributeUse("Ticket", "stage") {
+		t.Fatalf("field or attribute visibility affected calculation use: %+v", got)
+	}
+	if got := c.FieldSetting("User", "userType", "/settings/hidden"); got.Visible || got.Editable || string(d.Objects["User"].Fields["userType"].Settings["hidden"]) != "true" {
+		t.Fatalf("factory user type is no longer protected: %+v", got)
+	}
+}
+
 func TestUseIntersectsObjectTypeFieldAndAttributeRole(t *testing.T) {
 	c, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Note.json": `{"fields":{"owner":{"type":"relation"}},"relations":{"owner":{"targets":["User"]}}}`}))
 	if err != nil {

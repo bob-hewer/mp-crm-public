@@ -22,7 +22,7 @@ type relationStore struct {
 	row records.Row
 }
 
-func (s relationStore) GetWithImages(context.Context, iam.Principal, string, string, records.ImageOptions) (records.Row, error) {
+func (s relationStore) GetWithImages(context.Context, iam.Principal, string, string, records.ImageOptions, ...string) (records.Row, error) {
 	return s.row, nil
 }
 

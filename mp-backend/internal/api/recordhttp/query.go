@@ -98,17 +98,25 @@ func decodeQuery(m map[string]any, global bool) (records.Query, error) {
 			}
 			q.Source = source
 			continue
-		case "fields":
+		case "fields", "relatedFields":
 			list, valid := value.([]any)
 			if !valid {
 				return q, records.ErrInvalid
 			}
 			// Keep an empty projection distinct from requesting all readable values.
-			q.Fields = make([]string, len(list))
+			fields := make([]string, len(list))
 			for i, v := range list {
-				if q.Fields[i], ok = v.(string); !ok {
+				if fields[i], ok = v.(string); !ok {
 					return q, records.ErrInvalid
 				}
+			}
+			if name == "relatedFields" {
+				if !records.ValidRelatedFields(fields) {
+					return q, records.ErrInvalid
+				}
+				q.RelatedFields = fields
+			} else {
+				q.Fields = fields
 			}
 			continue
 		case "sort":
@@ -178,7 +186,7 @@ func decodeQuery(m map[string]any, global bool) (records.Query, error) {
 			return q, records.ErrInvalid
 		}
 	}
-	if global && q.Search == "" || q.CandidateField != "" && q.Source == nil {
+	if global && q.Search == "" || q.CandidateField != "" && q.Source == nil || q.CountOnly && len(q.RelatedFields) > 0 {
 		return q, records.ErrInvalid
 	}
 	return q, nil

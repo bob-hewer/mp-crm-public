@@ -21,7 +21,7 @@ type EditorPage struct {
 	Unchanged bool         `json:"-"`
 }
 type LayoutRepository interface {
-	EditorPage(context.Context, access.Principal, string, string, []string, string) (EditorPage, error)
+	EditorPage(context.Context, access.Principal, string, string, []string, string, ...string) (EditorPage, error)
 	PutLayout(context.Context, access.Principal, string, string, Layout) (Layout, error)
 	DeleteLayout(context.Context, access.Principal, string, string, int64) error
 }

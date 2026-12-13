@@ -141,13 +141,8 @@ func (c *Catalog) ValidScopeField(object, field, target string) bool {
 		return false
 	}
 	f := c.definitions.Objects[object].Fields[field]
-	if f.Type != "relation" && f.Type != "relation_many" && f.Type != "createdBy" || f.IsCredential() {
+	if f.Type != "relation" && f.Type != "relation_many" && f.Type != "createdBy" {
 		return false
-	}
-	for _, flag := range []string{"hidden", "archived", "deleted"} {
-		if string(f.Settings[flag]) == "true" {
-			return false
-		}
 	}
 	switch b.OwnerCardinality {
 	case "one":

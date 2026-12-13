@@ -174,6 +174,7 @@ A JSON response can look like this. The example uses a placeholder cursor. Copy 
 | Request member | Meaning |
 | --- | --- |
 | `fields` | Up to 1,000 distinct logical field keys. Omission requests all readable fields for ordinary queries and the readable title for relation candidates. An empty array returns ID, version and `"values":{}`. Image options apply independently. A compound field can produce several [wire attributes](FIELD_VALUES_GO.md). Access is checked for each row and attribute. |
+| `relatedFields` | Optional array of [related display paths](#related-display-fields). Separate from `fields`. Omit for a count-only query. |
 | `includeAvatar` | Boolean, default true. Include available avatars on rows and their projected links. |
 | `includeCover` | Boolean, default false. Include available covers on rows and their projected links. |
 | `source` | Identify the open record or a browser-only private draft for a source reference or candidate selection. Omit otherwise. |
@@ -191,6 +192,32 @@ For example, `{"fields":[],"includeCover":true}` can return a `cover` or `avatar
 For a deferred count send `{"filterText":"rank >= 2","countOnly":true}`. The example would return `{"items":[],"total":12}` if the selection has not changed. Omitting both count flags avoids a full count while scrolling.
 
 Follow `nextCursor` until absent, even on a short page. Restart from the beginning after changing the query or catalog. A cursor represents a position in the current ordering. Concurrent edits can move rows across that boundary between requests. Refresh by ID and version when reconciling changes. Separate page requests do not provide a frozen export snapshot.
+
+## Related display fields
+
+For a table, send `POST /records/Order/query` under either API prefix. For example, request the buyer's phone and office city without adding the buyer link to the visible columns.
+
+```json
+{"fields":["name"],"relatedFields":["buyer.phone","buyer.office.city"]}
+```
+
+An item may then contain the following values.
+
+```json
+{
+  "id":"00000000-0000-4000-8000-000000000001",
+  "version":3,
+  "values":{"name":"Order 42"},
+  "relatedValues":{"buyer.phone":"+4915112345678","buyer.office.city":"Berlin"}
+}
+```
+
+For a card or schema, append `?relatedFields=buyer.phone,buyer.office.city` to `GET /records/Order/{id}` or `GET /records/Order/schema`. The browser schema can also restrict local fields with `fields`. The same query parameter works on browser [draft open, read and edit](RECORDS.md#editing-a-server-side-draft). Only the object query accepts the array in a JSON body. A client must repeat its selection on each request. Skip the parameter for ordinary reads.
+
+* Specify up to 1,000 distinct logical paths. Each has one or two singular links followed by one non-relation field. Narrow a polymorphic link explicitly, for example `parent:Client.phone`. Collection hops, unknown fields and longer paths are invalid. A path stops if it would revisit the same record, including a self-link. Different records of the same type are allowed. No automatic expansion occurs.
+* Read the schema's `relatedFields` by logical path. Use its prefixed attribute keys to read `relatedValues`. For example `buyer.balance` may expose `buyer.balanceValue` and `buyer.balanceCurrency` separately. Collection values retain the ordinary array representation under the logical path. Calculations return their results. The schema provides display metadata without programs, rule predicates or write capabilities.
+* A permitted empty scalar is null. A missing link, a label-only link, an inaccessible step or an unavailable result leaves out the affected key. Row-specific permissions can further narrow the schema. Omit empty related maps. A traversal-only root link adds no attributes or navigation metadata to the result.
+* Treat the extra values as read-only. Exclude them from commands. The [filter language](QUERY_FILTERS_GO.md) keeps its own path rules. The display selection adds no sort, search or saved-view capabilities. It participates in cursor validation and the ordinary page byte limit.
 
 ## Saved views
 

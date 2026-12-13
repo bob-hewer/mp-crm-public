@@ -13,10 +13,10 @@ import (
 // DraftService owns the server-side editable graph, its revision, and the
 // result of saving that revision. Only Open accepts an Idempotency-Key.
 type DraftService interface {
-	Open(context.Context, iam.Principal, string, string) (records.DraftView, error)
-	Get(context.Context, iam.Principal, records.Ref) (records.DraftView, error)
+	Open(context.Context, iam.Principal, string, string, ...string) (records.DraftView, error)
+	Get(context.Context, iam.Principal, records.Ref, ...string) (records.DraftView, error)
 	QueryInput(context.Context, iam.Principal, records.Ref) (records.DraftView, error)
-	Patch(context.Context, iam.Principal, records.Ref, int64, records.DraftPatch) (records.DraftView, error)
+	Patch(context.Context, iam.Principal, records.Ref, int64, records.DraftPatch, ...string) (records.DraftView, error)
 	Discard(context.Context, iam.Principal, records.Ref, int64) error
 	Save(context.Context, iam.Principal, records.Ref, int64) (records.Row, error)
 }
@@ -44,10 +44,10 @@ func (h *Handler) executeDraft(w http.ResponseWriter, r *http.Request, p iam.Pri
 	ref := records.Ref{Object: route.Object, ID: route.ID}
 	switch {
 	case open:
-		v, err := h.Drafts.Open(ctx, p, ref.Object, key)
+		v, err := h.Drafts.Open(ctx, p, ref.Object, key, route.relatedFields...)
 		return Result{http.StatusCreated, v}, err
 	case !route.saveDraft && r.Method == "GET":
-		v, err := h.Drafts.Get(ctx, p, ref)
+		v, err := h.Drafts.Get(ctx, p, ref, route.relatedFields...)
 		return Result{http.StatusOK, v}, err
 	case !route.saveDraft && r.Method == "DELETE":
 		rev, ok := number(q, "revision", 0, 1, 1<<63-1)
@@ -71,7 +71,7 @@ func (h *Handler) executeDraft(w http.ResponseWriter, r *http.Request, p iam.Pri
 		if err != nil {
 			return Result{}, err
 		}
-		v, err := h.Drafts.Patch(ctx, p, ref, rev, patch)
+		v, err := h.Drafts.Patch(ctx, p, ref, rev, patch, route.relatedFields...)
 		return Result{http.StatusOK, v}, err
 	}
 	return Result{}, records.ErrInvalid

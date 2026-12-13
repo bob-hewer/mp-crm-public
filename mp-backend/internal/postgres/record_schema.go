@@ -15,7 +15,7 @@ import (
 	"mpcrm/internal/core/schema"
 )
 
-func (r *RecordRepository) RecordSchema(ctx context.Context, p access.Principal, object string) (records.RecordSchema, error) {
+func (r *RecordRepository) RecordSchema(ctx context.Context, p access.Principal, object string, relatedFields ...string) (records.RecordSchema, error) {
 	var view records.RecordSchema
 	err := r.run(ctx, p, func(t *recordTx) error {
 		canWrite, err := t.readWithWriteScope(object)
@@ -23,7 +23,10 @@ func (r *RecordRepository) RecordSchema(ctx context.Context, p access.Principal,
 			return err
 		}
 		view, err = t.recordSchema(object, canWrite)
-		return err
+		if err != nil {
+			return err
+		}
+		return t.describeRelated(&view, relatedFields)
 	})
 	if err != nil {
 		return records.RecordSchema{}, err
