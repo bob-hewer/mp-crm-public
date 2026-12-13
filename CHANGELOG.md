@@ -4,6 +4,7 @@
 
 ### Added
 
+- The [Go sign-in API](docs/architecture/AUTHENTICATION.md#password-sign-in-limits-in-go) reports the last five attempts before a block and the remaining wait or need for a manual reset.
 - The [Go CLI](mp-backend/README.md#migrations-and-maintenance) can pause and resume the application for backups, clear disposable caches and apply migrations on request. The development installer requests pending migrations through the CLI.
 - GitHub Actions builds a [Linux amd64 Go backend preview](docs/RELEASING.md#go-backend-preview) and checks a fresh installation and restart alongside [parallel backend tests](docs/TESTING.md#go-backend-checks).
 - Tables, cards and browser drafts can request [related values](docs/architecture/QUERY_API_GO.md#related-display-fields) through up to two singular links. The Go reader batches membership and label queries across fields.

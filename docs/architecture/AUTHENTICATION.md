@@ -37,7 +37,19 @@ The browser password endpoint counts consecutive failed credential checks indepe
 
 Each threshold accepts a positive integer up to 2147483647. Omit any of the four to keep its default. The durations are fixed. Restart the server to apply changed thresholds. Existing bans keep their deadlines. The new thresholds apply at the next failed credential check.
 
-There is no observation window. A successful credential check clears the current series for its login and IP. An IP that has already served a ban stays at its current escalation stage. PostgreSQL retains the counters and stages across restarts. An unfinished series, including one for an unknown login, can therefore occupy a row indefinitely. Account keys are stored as digests. The [store](../../mp-backend/internal/postgres/login_guard.go) serializes each credential check with competing changes for that IP and login. A busy check can be retried without advancing a counter. A restriction returns HTTP 429 with `too_many_login_attempts` and does not identify which counter triggered it. Backend unavailability and exhausted server capacity can return 503.
+There is no observation window. A successful credential check clears the current series for its login and IP. An IP that has already served a ban stays at its current escalation stage. PostgreSQL retains the counters and stages across restarts. An unfinished series, including one for an unknown login, can therefore occupy a row indefinitely. Account keys are stored as digests. The [store](../../mp-backend/internal/postgres/login_guard.go) serializes each credential check with competing changes for that IP and login. A busy check can be retried without advancing a counter. Backend unavailability and exhausted server capacity can return 503.
+
+`POST /api/web/iam/login` returns HTTP 401 with `{"error":"unauthorized"}` for rejected credentials when no restriction takes effect. After a counted failure, the server takes the smallest number of remaining attempts across applicable limits. If that number is between 1 and 5 inclusive, the response includes it as an integer, for example `{"error":"unauthorized","remainingAttempts":5}`. The server omits the field above five and when the rejection did not count. The browser should use the latest response because another request can change the count.
+
+Both `POST /api/web/iam/login` and `POST /api/web/iam/login/challenge` can return HTTP 429. The response never identifies the counter, client address, login or existence of an account. The same formats apply to unknown logins.
+
+| HTTP 429 response body | Meaning |
+| --- | --- |
+| `{"error":"too_many_login_attempts","retryAfterSeconds":42}` | A temporary restriction is active. The server rounds the remaining duration up to a positive whole number of seconds and sends the same value in the `Retry-After` header. |
+| `{"error":"too_many_login_attempts","requiresManualReset":true}` | There is no automatic expiry. An administrator or local operator must reset the restriction. |
+| `{"error":"too_many_login_attempts"}` | A concurrent check or busy challenge prevented this attempt. There is no countdown. |
+
+Only the temporary response includes `Retry-After`. The two optional fields never appear together. The [browser contract](../../mp-backend/tools/webopenapi/account_credentials.go) defines the response schemas.
 
 A signed-in human administrator can clear one address with `POST /api/web/admin/iam/login-ip/reset`, a trusted origin, the session CSRF header and JSON such as `{"ip":"192.0.2.1"}`. Success returns 204, including when there was nothing to clear. A local operator can run `mpcrm iam unblock-ip 192.0.2.1` through the private control socket even when browser sign-in is blocked. Both paths clear the IP series, active ban and escalation stage. Future attempts start at the initial threshold. The reset leaves account cooldowns untouched. PostgreSQL records the prior state and the resetting administrator, or a local operator marker, when an address had state. The public API exposes no reset operation.
 

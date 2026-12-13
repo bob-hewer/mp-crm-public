@@ -15,11 +15,13 @@ import (
 func testLoginRestrictions(t *testing.T, admin, member browserIAMClient, adminLogin, memberLogin []byte, adminID string) {
 	t.Helper()
 	const (
-		challenge = "/api/web/iam/login/challenge"
-		login     = "/api/web/iam/login"
-		session   = "/api/web/iam/session"
-		reset     = "/api/web/admin/iam/login-ip/reset"
-		primary   = "198.51.100.10"
+		challenge     = "/api/web/iam/login/challenge"
+		login         = "/api/web/iam/login"
+		session       = "/api/web/iam/session"
+		reset         = "/api/web/admin/iam/login-ip/reset"
+		primary       = "198.51.100.10"
+		ipCooldown    = time.Hour
+		loginCooldown = 10 * time.Minute
 	)
 	type csrf struct{ CSRFToken string }
 	newBrowser := func(address string) browserIAMClient {
@@ -42,19 +44,27 @@ func testLoginRestrictions(t *testing.T, admin, member browserIAMClient, adminLo
 		}
 		return token.CSRFToken
 	}
-	throttled := func(b browserIAMClient, path, token string, credentials []byte) {
+	throttled := func(b browserIAMClient, path, token string, credentials []byte, cooldown time.Duration) {
 		t.Helper()
-		var problem struct{ Error string }
+		var problem map[string]json.RawMessage
 		b.call("POST", path, token, credentials, http.StatusTooManyRequests, &problem)
-		if problem.Error != "too_many_login_attempts" {
-			t.Fatalf("%s returned throttle code %q", path, problem.Error)
+		// A temporary block exposes only the shared error code and countdown.
+		var retry int
+		if len(problem) != 2 || string(problem["error"]) != `"too_many_login_attempts"` ||
+			json.Unmarshal(problem["retryAfterSeconds"], &retry) != nil || retry < 1 || retry > int(cooldown/time.Second) {
+			t.Fatalf("%s returned %d fields, error %s and retryAfterSeconds %s", path, len(problem), problem["error"], problem["retryAfterSeconds"])
 		}
 	}
 	attempt := func(b browserIAMClient, credentials []byte, want int) {
 		t.Helper()
 		token := prepare(b)
-		if want == http.StatusTooManyRequests {
-			throttled(b, login, token, credentials)
+		if want == http.StatusUnauthorized {
+			// This fixture allows two failures per login, including unknown names.
+			var problem map[string]json.RawMessage
+			b.call("POST", login, token, credentials, want, &problem)
+			if len(problem) != 2 || string(problem["error"]) != `"unauthorized"` || string(problem["remainingAttempts"]) != "1" {
+				t.Fatalf("login returned %d fields, error %s and remainingAttempts %s", len(problem), problem["error"], problem["remainingAttempts"])
+			}
 			return
 		}
 		b.call("POST", login, token, credentials, want, nil)
@@ -71,9 +81,9 @@ func testLoginRestrictions(t *testing.T, admin, member browserIAMClient, adminLo
 
 	pending := newBrowser(primary)
 	beforeBan := prepare(pending)
-	attempt(a, unknown(5), 429)
-	throttled(a, challenge, "", nil)
-	throttled(pending, login, beforeBan, adminLogin)
+	throttled(a, login, prepare(a), unknown(5), ipCooldown)
+	throttled(a, challenge, "", nil, ipCooldown)
+	throttled(pending, login, beforeBan, adminLogin, ipCooldown)
 	pending.call("GET", session, "", nil, 401, nil)
 
 	// The IP ban limits password admission. Existing sessions remain intact,
@@ -90,7 +100,7 @@ func testLoginRestrictions(t *testing.T, admin, member browserIAMClient, adminLo
 	member.call("POST", reset, user.CSRFToken, target, 403, nil)
 	admin.call("POST", "/api/v1/admin/iam/login-ip/reset", operator.CSRFToken, target, 404, nil)
 	admin.call("POST", reset, "", target, 403, nil)
-	throttled(a, challenge, "", nil)
+	throttled(a, challenge, "", nil, ipCooldown)
 	admin.call("POST", reset, operator.CSRFToken, target, 204, nil)
 	attempt(a, adminLogin, 200)
 
@@ -103,7 +113,7 @@ func testLoginRestrictions(t *testing.T, admin, member browserIAMClient, adminLo
 	}
 	wrong := []byte(fmt.Sprintf(`{"login":%q,"password":"wrong"}`, strings.ToUpper(invited.Login)))
 	attempt(b, wrong, 401)
-	attempt(b, wrong, 429)
-	attempt(c, memberLogin, 429)
+	throttled(b, login, prepare(b), wrong, loginCooldown)
+	throttled(c, login, prepare(c), memberLogin, loginCooldown)
 	attempt(c, adminLogin, 200)
 }

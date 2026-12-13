@@ -159,7 +159,7 @@ Configuration flexibility must not compromise data integrity, access restriction
 
 When a browser opens a CRM page, a valid session keeps the original address. When sign-in is required, successful sign-in returns the user to the intended page within this CRM. A fresh installation directs the visitor to first administrator registration. An identity service failure leaves the address unchanged and allows the user to retry. The server independently checks access to each protected resource.
 
-Password sign-in must limit consecutive failures per login and per client IP, including unknown logins. Operators can configure the thresholds and reset an IP. The [password sign-in policy](architecture/AUTHENTICATION.md#password-sign-in-limits-in-go) specifies the default thresholds, escalation and recovery.
+Password sign-in must limit consecutive failures per login and per client IP, including unknown logins. Operators can configure the thresholds and reset an IP. The browser must receive the remaining count for the last five attempts and the time left on a temporary restriction. Indefinite restrictions must indicate that manual intervention is required. The [password sign-in policy](architecture/AUTHENTICATION.md#password-sign-in-limits-in-go) specifies the default thresholds, escalation and recovery.
 
 Active browser sessions must survive daemon restarts and loss of cached state. Each login has its own persistent session linked to the account, so ending one session leaves the others usable. Operators can select expiry from the latest activity or a fixed lifetime from sign-in. A configurable idle threshold is reserved for a future PIN check. The [session storage contract](ARCHITECTURE.md#durable-browser-sessions) specifies renewal and recovery.
 
