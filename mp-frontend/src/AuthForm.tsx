@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useId, useState, type FormEvent, type ReactElement } from 'react'
-import { useLingui } from '@lingui/react'
+import { Trans, useLingui } from '@lingui/react'
 import { IconEye, IconEyeOff, IconLock } from '@tabler/icons-react'
 import { IAMError } from './iam'
 import { registrationProblems, type RegistrationProfile } from './iam-registration'
@@ -90,7 +90,12 @@ function LoginCountdown({ until, onExpire }: { until: number; onExpire: () => vo
   const minutes = Math.max(1, Math.ceil((until - now) / 60000))
   const hours = Math.floor(minutes / 60)
   const time = i18n._(hours ? 'auth.hoursMinutes' : 'auth.minutes', { hours, minutes: minutes % 60 })
-  return <span role="timer" className="block tabular-nums">{i18n._('auth.loginCountdown', { time })}</span>
+  const duration = <time dateTime={`PT${minutes}M`} className="inline-block whitespace-nowrap tabular-nums">{time}</time>
+  return (
+    <span role="timer" className="block">
+      <Trans id="auth.loginCountdown" values={{ time: duration }} />
+    </span>
+  )
 }
 
 export function AuthForm({ mode, profile, submit, retry, initialError, dark, buttonPosition = 'full' }: Props) {

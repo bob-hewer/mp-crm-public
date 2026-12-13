@@ -225,6 +225,20 @@ test('login limits use the last response, retain the form and expire without sub
   const lines = await alert.locator('p').evaluateAll(nodes => nodes.map(node =>
     Math.round(node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight))))
   expect(lines).toEqual([1, 2])
+  await page.setViewportSize({ width: 300, height: 640 })
+  const duration = timer.locator('time')
+  await expect(duration).toHaveText('1 ч, 2 м')
+  await expect(duration).toHaveCSS('white-space', 'nowrap')
+  const wraps = await timer.evaluate(line => {
+    const time = line.querySelector('time')!
+    const height = parseFloat(getComputedStyle(line).lineHeight)
+    return {
+      line: Math.round(line.getBoundingClientRect().height / height),
+      duration: Math.round(time.getBoundingClientRect().height / height),
+      fits: time.getBoundingClientRect().right <= line.getBoundingClientRect().right,
+    }
+  })
+  expect(wraps).toEqual({ line: 2, duration: 1, fits: true })
   await page.clock.fastForward(180000)
   await expect(timer).toHaveText('Разблокировка через 59 м')
   await page.clock.fastForward(3480000)
