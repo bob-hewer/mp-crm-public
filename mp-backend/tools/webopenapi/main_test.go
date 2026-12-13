@@ -127,6 +127,26 @@ func TestWebContract(t *testing.T) {
 	if paths["/api/web/records/{object}/upsert"] != nil || schemas["UpsertCommand"] != nil || schemas["UpsertAccepted"] != nil {
 		t.Fatal("integration-only upsert is exposed to the browser")
 	}
+	treePath := "/records/{object}/{id}/attachment-tree"
+	if paths["/api/web"+treePath] == nil || strings.Contains(string(raw), "attachment-tree") {
+		t.Fatal("attachment tree must be limited to the browser API")
+	}
+	tree := op(treePath, "post")
+	if dump(tree["security"]) != `[{"csrf":[],"session":[]}]` || strings.Contains(dump(tree["parameters"]), "Idempotency-Key") ||
+		!strings.Contains(dump(tree["requestBody"]), "AttachmentTreeQuery") || !strings.Contains(dump(tree["responses"]), "AttachmentTreePage") {
+		t.Fatal("incomplete attachment tree operation", tree)
+	}
+	input := schemas["AttachmentTreeQuery"]["properties"].(obj)
+	if input["path"].(obj)["maxItems"] != 4 || input["limit"].(obj)["maximum"] != 200 || input["limit"].(obj)["default"] != 50 ||
+		input["offset"].(obj)["minimum"] != 0 || schemas["AttachmentTreeHop"]["additionalProperties"] != false {
+		t.Fatal("incorrect attachment tree input", input)
+	}
+	items := dump(schemas["AttachmentTreeItem"])
+	for _, kind := range []string{"image", "attachments", "relation", "record", "file"} {
+		if !strings.Contains(items, `"`+kind+`"`) {
+			t.Error("missing attachment tree item kind", kind)
+		}
+	}
 	list := op("/records/{object}/conflicts", "get")
 	resolve := op("/records/{object}/conflicts/{id}/resolve", "post")
 	if dump(list["security"]) != `[{"session":[]}]` || !strings.Contains(dump(list["parameters"]), "state") || !strings.Contains(dump(list["responses"]), "ConflictPage") || schemas["UpsertConflict"] == nil {

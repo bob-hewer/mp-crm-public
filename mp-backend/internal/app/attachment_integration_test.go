@@ -172,6 +172,30 @@ func checkRecordImages(t *testing.T, web recordHTTPFixture, asset string, photo 
 	var poster, order records.Row
 	web.call("POST", web.recordsPath("Poster"), obj{"values": obj{"name": "Sunset", "banner": image.Value}}, 201, &poster)
 	web.call("POST", web.recordsPath("Order"), obj{"values": obj{"name": "Example", "assetId": asset, "assets": []obj{{"id": asset}}, "posterId": poster.ID}}, 201, &order)
+	tree := web.recordsPath("Order") + "/" + order.ID + "/attachment-tree"
+	expandFolder := func(q obj) []records.AttachmentTreeItem {
+		t.Helper()
+		var page records.AttachmentTreePage
+		web.call("POST", tree, q, 200, &page)
+		if page.MaxDepth != 4 || page.NextOffset != nil {
+			t.Fatal(page)
+		}
+		return page.Items
+	}
+	if items := expandFolder(obj{"field": "assets"}); len(items) != 1 || items[0].Kind != "record" || items[0].ID != asset || items[0].Name != "One" {
+		t.Fatal(items)
+	}
+	path := []obj{{"field": "asset", "object": "Asset", "id": asset}}
+	if items := expandFolder(obj{"path": path}); len(items) < 2 || items[0].Kind != "image" || items[0].Field != "picture" || items[1].Field != "files" {
+		t.Fatal(items)
+	}
+	if items := expandFolder(obj{"path": path, "field": "picture"}); len(items) != 1 || items[0].Kind != "file" || items[0].ID != photo.ID || items[0].Name != "sample" || items[0].Size == nil || *items[0].Size != int64(len(pngData)) {
+		t.Fatal(items)
+	}
+	if items := expandFolder(obj{"path": path, "field": "files"}); len(items) != 0 {
+		t.Fatal(items)
+	}
+
 	query := func(object string, q obj) records.Row {
 		t.Helper()
 		var page records.QueryPage
@@ -286,6 +310,7 @@ func checkRecordImages(t *testing.T, web recordHTTPFixture, asset string, photo 
 	orderPolicy.Revision = now.Revision
 	web.call("PUT", orderACL, orderPolicy, 204, nil)
 	web.call("PATCH", web.recordsPath("Order")+"/"+order.ID, obj{"version": order.Version, "values": obj{"assetId": nil}}, 200, nil)
+	web.call("POST", tree, obj{"path": path, "field": "picture"}, 404, nil)
 	apiTransfer("GET", endpoint+small.ID+via+"asset", nil, 404)
 	current := web.get("Order", order.ID)
 	web.call("POST", web.recordsPath("Order")+"/"+order.ID+"/archive", obj{"version": current.Version}, 204, nil)

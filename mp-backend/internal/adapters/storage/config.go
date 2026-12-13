@@ -15,7 +15,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"mpcrm/internal/core/records/identity"
 	"mpcrm/internal/core/storage"
 )
 
@@ -38,14 +37,6 @@ func validRoot(s string) bool {
 		}
 	}
 	return true
-}
-
-func splitKey(s string) (string, string, error) {
-	kind, id, ok := strings.Cut(s, "/")
-	if !ok || !identity.Valid(id) || !storage.ValidPurpose(kind) {
-		return "", "", errKey
-	}
-	return kind, id, nil
 }
 
 func options(o map[string]string, required, optional []string) bool {

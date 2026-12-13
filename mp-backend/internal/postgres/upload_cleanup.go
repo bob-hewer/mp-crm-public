@@ -70,14 +70,23 @@ func (r *RecordRepository) claimRepair(ctx context.Context, j jobs.Job) (repairC
 		if err := LockJobTx(ctx, tx, j); err != nil {
 			return err
 		}
-		err := tx.QueryRow(ctx, `WITH target AS (`+storagepg.RepairFileLookup+`),
- extended AS (
- UPDATE `+recordUploads+` SET repair_until=greatest(repair_until,clock_timestamp()+$2::interval)
- WHERE id IN (SELECT file_id FROM target) AND NOT deleting
- AND (expires_at IS NULL OR expires_at>statement_timestamp()) RETURNING 1)
- SELECT EXISTS(SELECT FROM extended), owner_id::text, object_key, coalesce(draft_id::text,'')
- FROM `+recordUploads+` WHERE id IN (SELECT file_id FROM target)`, j.ID, fileOperationLease).Scan(
-			&claim.allowed, &claim.owner, &claim.draft.Object, &claim.draft.ID)
+		// Lock first so the lease decision sees a concurrent move even
+		// when this transaction had to wait for the other claimant.
+		var moving bool
+		var fileID string
+		err := tx.QueryRow(ctx, `SELECT id::text,owner_id::text,object_key,coalesce(draft_id::text,''),
+ NOT deleting AND (expires_at IS NULL OR expires_at>statement_timestamp()),
+ coalesce(move_until>statement_timestamp(),false) OR
+ (bound_to IS NOT NULL AND alternate_key<>'' AND coalesce(placement_due<=statement_timestamp(),false))
+ FROM `+recordUploads+` WHERE id IN (`+storagepg.RepairFileLookup+`) FOR UPDATE`, j.ID).Scan(
+			&fileID, &claim.owner, &claim.draft.Object, &claim.draft.ID, &claim.allowed, &moving)
+		if err == nil && moving {
+			return jobs.ErrKeepRetrying
+		}
+		if err == nil && claim.allowed {
+			_, err = tx.Exec(ctx, `UPDATE `+recordUploads+` SET repair_until=greatest(repair_until,clock_timestamp()+$2::interval) WHERE id=$1`, fileID, fileOperationLease)
+			return err
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			// Ordinary files need no upload lease. A removed repair is a
 			// harmless no-op in the storage service.
@@ -94,8 +103,9 @@ type blobRemover interface {
 }
 
 type uploadClaim struct {
-	file  storage.File
-	token string
+	alternate string
+	file      storage.File
+	token     string
 }
 
 // Leave no database transaction or borrowed connection open during provider
@@ -112,11 +122,12 @@ func (r *RecordRepository) claimUpload(ctx context.Context, j jobs.Job) (uploadC
  SELECT id FROM `+recordUploads+` candidate_upload WHERE draft_id IS NULL AND expires_at<=statement_timestamp() AND bound_to IS NULL
  AND NOT EXISTS(SELECT FROM `+commentUploads+` WHERE file_id=candidate_upload.id AND comment_id IS NOT NULL)
  AND (repair_until IS NULL OR repair_until<=statement_timestamp())
+ AND (move_until IS NULL OR move_until<=statement_timestamp())
  AND (cleanup_after IS NULL OR cleanup_after<=statement_timestamp())
  ORDER BY expires_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
  UPDATE `+recordUploads+` u SET deleting=true,cleanup_after=clock_timestamp()+$1::interval,
  cleanup_token=pg_catalog.gen_random_uuid()
- FROM candidate c WHERE u.id=c.id RETURNING u.id::text,u.cleanup_token::text,u.meta`, fileOperationLease).Scan(&id, &claim.token, &claim.file)
+ FROM candidate c WHERE u.id=c.id RETURNING u.id::text,u.cleanup_token::text,u.meta,u.alternate_key`, fileOperationLease).Scan(&id, &claim.token, &claim.file, &claim.alternate)
 		if err != nil {
 			return err
 		}
@@ -144,6 +155,14 @@ func (r *RecordRepository) UploadCleanup(files blobRemover) jobs.Handler {
 		}
 		if err != nil {
 			return jobs.Step{}, err
+		}
+		// Detachment can interrupt a copy or the retirement of an old key.
+		if claim.alternate != "" {
+			other := claim.file
+			other.BlobKey = claim.alternate
+			if err := files.RemoveBlobs(work, other); err != nil {
+				return jobs.Step{}, err
+			}
 		}
 		if err := files.RemoveBlobs(work, claim.file); err != nil {
 			return jobs.Step{}, err

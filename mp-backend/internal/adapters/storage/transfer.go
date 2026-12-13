@@ -9,11 +9,39 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
 	"mpcrm/internal/core/storage"
 )
+
+// Only operations that may mutate the same directory tree wait for one
+// another. Drop idle keys immediately, including for deleted records.
+type pathLocks struct {
+	active sync.Map
+}
+
+func (l *pathLocks) acquire(ctx context.Context, key string) (func(), error) {
+	done := make(chan struct{})
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		owner, busy := l.active.LoadOrStore(key, done)
+		if !busy {
+			return func() {
+				l.active.Delete(key)
+				close(done)
+			}, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-owner.(chan struct{}):
+		}
+	}
+}
 
 func result(ctx context.Context, err error) error {
 	if err == nil {
@@ -35,9 +63,9 @@ func upload(ctx context.Context, valid error, key, sourcePath string, limit int6
 	if valid != nil {
 		return valid
 	}
-	purpose, id, err := splitKey(key)
-	if err != nil {
-		return err
+	directory, leaf, ok := storage.SplitBlobKey(key)
+	if !ok {
+		return errKey
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
@@ -52,16 +80,16 @@ func upload(ctx context.Context, valid error, key, sourcePath string, limit int6
 	if err := checkSource(src, limit); err != nil {
 		return result(ctx, err)
 	}
-	return result(ctx, write(ctx, purpose, id, src))
+	return result(ctx, write(ctx, directory, leaf, src))
 }
 
 func download(ctx context.Context, valid error, key, destinationPath string, limit int64, read func(context.Context, string, string, io.Writer) error) (string, error) {
 	if valid != nil {
 		return "", valid
 	}
-	purpose, id, err := splitKey(key)
-	if err != nil {
-		return "", err
+	directory, leaf, ok := storage.SplitBlobKey(key)
+	if !ok {
+		return "", errKey
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
@@ -79,7 +107,7 @@ func download(ctx context.Context, valid error, key, destinationPath string, lim
 	var readErr error
 	err = atomicWrite(ctx, dest, filepath.Base(destinationPath), false, limit, func(w io.Writer) error {
 		sink := &stagingWriter{dst: io.MultiWriter(w, hash)}
-		readErr = read(ctx, purpose, id, sink)
+		readErr = read(ctx, directory, leaf, sink)
 		if sink.failed {
 			// A provider subprocess may report only that streaming failed.
 			// The writer still knows whether the private destination caused it.
@@ -167,7 +195,7 @@ func (w *limitedWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func atomicWrite(ctx context.Context, r *os.Root, id string, durable bool, limit int64, write func(io.Writer) error) error {
+func atomicWrite(ctx context.Context, r *os.Root, leaf string, durable bool, limit int64, write func(io.Writer) error) error {
 	name := ".pending-" + rand.Text()
 	f, err := r.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
@@ -187,7 +215,7 @@ func atomicWrite(ctx context.Context, r *os.Root, id string, durable bool, limit
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := r.Rename(name, id); err != nil {
+	if err := r.Rename(name, leaf); err != nil {
 		return err
 	}
 	if durable {

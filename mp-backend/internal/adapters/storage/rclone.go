@@ -85,6 +85,15 @@ func (r remote) put(ctx context.Context, key, src string) error {
 	if err != nil {
 		return err
 	}
+	// Drive permits duplicate directory names. Two copyto processes could
+	// both create the same missing parent, splitting one record across them.
+	if r.options["type"] == "drive" {
+		release, err := driveUploads.acquire(ctx, r.options["root_folder_id"])
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	// The service stages an immutable regular file privately before invoking Put.
 	return command(ctx, r.options, "copyto", "--ignore-times", "--", absolute, r.path(key)).Run()
 }

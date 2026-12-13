@@ -18,7 +18,7 @@ Count the records the client is listing or acting on. Both APIs accept up to **2
 2. Create a `RateCard` through `/api/v1/records/RateCard` using `tariff` as `values`. Copy the returned UUID into `line.tariffId`.
 3. Create a `QuoteLine` through `/api/web/records/QuoteLine` using the extended `line` as `values`. Both price fields should equal the initial rate.
 4. PATCH the rate card with its latest version and `change` as `values`. Read the line on both transports. Compare the subset of `values` in `expected`. The stored offer keeps the original price until the tariff link changes. The live lookup follows the rate card immediately.
-5. Delete the line at its latest version. Its ordinary integration GET returns 404. See [file examples](GO_ATTACHMENTS.md) and [discussion examples](GO_COLLABORATION.md) for staging files and creating comments before deletion.
+5. Delete the line at its latest version. Its ordinary integration GET returns 404. The browser can also [expand the attachment tree](GO_ATTACHMENTS.md#expand-the-attachment-tree) of an active record. See [file examples](GO_ATTACHMENTS.md) and [discussion examples](GO_COLLABORATION.md) for staging files and creating comments before deletion.
 
 [Computed fields](CALCULATIONS.md#computed-fields-in-go) use the ordinary read-only scalar representation in `values` for both API families. Omit these keys from writes. A missing result and an explicitly returned null have different meanings.
 

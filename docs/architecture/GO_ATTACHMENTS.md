@@ -53,6 +53,84 @@ The 200 response contains a new receipt with the same original ID. Keep its exac
 
 `GET /profile/avatar` and `GET /profile/avatar/{userId}` return `{"value":null}` or the saved value in that property. To set your own avatar, send only the image value as the JSON body of `PUT /profile/avatar`. Use `DELETE /profile/avatar` to clear it. Both writes return 204.
 
+## Expand the attachment tree
+
+The browser can build an expandable file manager inside a saved record. Send `POST /api/web/records/{object}/{id}/attachment-tree` with a JSON object and normal session and CSRF headers. Keep the root record in the URL as the user expands branches in place. Fetch one page of one folder per request. There is no recursive expansion or provider directory listing. This operation is browser-only.
+
+### Root and field folders
+
+Send `{}` for the first page. An order with an image, receipts and a link to contacts could return the following page.
+
+```json
+{
+  "items": [
+    {"kind": "image", "field": "picture", "label": "Изображение"},
+    {"kind": "attachments", "field": "receipts", "label": "Чеки"},
+    {"kind": "relation", "field": "contacts", "label": "Контакты"}
+  ],
+  "maxDepth": 4
+}
+```
+
+Preserve server order. Image fields come first, then ordinary file fields, then business relations. Within a group the server orders folders by field key. Render the optional label with the field key as a fallback. A visible field can have an empty folder. The initial request reads metadata and access decisions without looking up every folder's contents. Discussion files and personal profile avatars use their own APIs.
+
+Send `{"field":"receipts"}` to open the order's receipts. The server lists saved originals in field order. An image folder has at most one original. Prepared image sizes are available through the [image contract](GO_IMAGES.md#record-images-in-collections).
+
+### Related records
+
+Send `{"field":"contacts","limit":1}` to expand the relation. Both single and multiple relations return record nodes. The example uses one of two contacts with the same display name.
+
+```json
+{
+  "items": [
+    {"kind":"record","object":"Contact","id":"652b0387-ac69-4985-93f1-5b615c40423d","name":"Иван Петров"}
+  ],
+  "maxDepth": 4,
+  "nextOffset": 1
+}
+```
+
+Records are ordered by object key and UUID. The name can be absent if the label is unavailable. Use the record identity from the response. A record can occur under different branches. Keep expansion state by root, complete path and field.
+
+Append a hop containing the relation field and the selected record's object and ID. Omit the top-level `field` to list that contact's folders. For example, the following request can reveal a `documents` folder.
+
+```json
+{
+  "path": [
+    {"field":"contacts","object":"Contact","id":"652b0387-ac69-4985-93f1-5b615c40423d"}
+  ]
+}
+```
+
+To open the contact's documents, add the field to the same request.
+
+```json
+{
+  "path": [
+    {"field":"contacts","object":"Contact","id":"652b0387-ac69-4985-93f1-5b615c40423d"}
+  ],
+  "field":"documents"
+}
+```
+
+A file item supplies the original file name, the size in bytes and the attachment ID for `GET /api/web/attachments/{id}`. The provider path remains private and may change while this view is open.
+
+```json
+{
+  "items": [
+    {"kind":"file","id":"8e69ba85-2d12-4f48-ac32-f5891b2b4231","name":"Договор.pdf","size":52763}
+  ],
+  "maxDepth":4
+}
+```
+
+### Limits and access
+
+- `limit` defaults to 50 and accepts 1 through 200. `offset` defaults to zero and accepts 0 through 2147483647. When `nextOffset` is present, pass it as `offset` for the same path and field. Its absence ends that folder. Each page uses a fresh database snapshot. Refresh a changed branch from the beginning.
+- The root is at depth zero. Only hops to other records count. Four hops allow customer → order → invoice → payment → receipt. The last record still shows its file fields. Its relation folders are omitted. Records already on the path cannot reappear as children.
+- A file read grant and read access to the root are required. The server rechecks each edge, the relation identity attributes, the linked row and the requested field in one transaction. Each related object type contributes its row predicate to the membership query before pagination. Closed records yield no item or count. The [label and avatar permission](RECORDS.md#relation-labels-and-navigation) alone never opens an attachment branch. Download checks current access again.
+- An empty page returns `"items":[]`. Unknown properties, invalid IDs, query parameters, out-of-range pagination and excessive depth return 400. Treat 403 or 404 as a reason to clear that branch and any cached previews. A removed edge, inaccessible field or attempt to revisit an ancestor can invalidate an earlier path.
+
 ## Read, discard and recover
 
 - `GET /attachments/{id}/info` returns metadata with the same receipt shape. A bound file has no expiry. `GET /attachments/{id}` returns verified bytes with an attachment disposition and `private, no-store`. For browser previews fetch the blob and revoke its object URL when the component unmounts or loses access.

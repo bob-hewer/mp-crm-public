@@ -1,6 +1,7 @@
 package storageadapter
 
 import (
+	"context"
 	"crypto/md5"
 	"crypto/rand"
 	"crypto/rsa"
@@ -9,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -23,6 +25,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"mpcrm/internal/core/storage"
@@ -88,16 +91,59 @@ func googleTransferProxy(t *testing.T, binary string, h http.Handler) {
 	t.Setenv("SSL_CERT_FILE", fixtureFile(t, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))))
 }
 
+func TestGoogleDriveUploadWaitsOnlyForItsRoot(t *testing.T) {
+	// No command should run while the upload waits. An independent root can
+	// proceed immediately, where its command will fail for lack of rclone.
+	t.Setenv("PATH", t.TempDir())
+	c := storage.Config{Type: "google_drive", Root: "office", Options: googleOptions(t)}
+	src := fixtureFile(t, "file")
+	synctest.Test(t, func(t *testing.T) {
+		release, err := driveUploads.acquire(t.Context(), c.Options["root_folder_id"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		d := &GoogleDrive{}
+		ctx, cancel := context.WithCancel(t.Context())
+		waiting := make(chan error, 1)
+		go func() { waiting <- d.Put(ctx, c, recordKey, src, 4) }()
+		synctest.Wait()
+		cancel()
+		if err := <-waiting; !errors.Is(err, context.Canceled) {
+			t.Fatal("waiting upload did not honor cancellation", err)
+		}
+		c.Options["root_folder_id"] = "independent-folder"
+		if err := d.Put(t.Context(), c, recordKey, src, 4); !errors.Is(err, storage.ErrUnavailable) {
+			t.Fatal("independent root did not reach rclone", err)
+		}
+	})
+}
+
 func TestGoogleDriveServiceAccountTransfersThroughRclone(t *testing.T) {
 	binary, err := exec.LookPath("rclone")
 	if err != nil {
 		t.Skip("requires rclone executable")
 	}
+	t.Run("legacy", func(t *testing.T) { checkGoogleRoundTrip(t, binary, objectKey) })
+	t.Run("record", func(t *testing.T) { checkGoogleRoundTrip(t, binary, recordKey) })
+}
+
+func checkGoogleRoundTrip(t *testing.T, binary, key string) {
 	c := storage.Config{Type: "google_drive", Options: googleOptions(t)}
 	const content = "Drive fixture\x00"
-	name := strings.TrimPrefix(objectKey, "files/")
+	parts := strings.Split(key, "/")
+	dirs, name := parts[:len(parts)-1], parts[len(parts)-1]
+	folderAtDepth := func(depth int) string {
+		if depth == 0 {
+			return c.Options["root_folder_id"]
+		}
+		return fmt.Sprintf("dir-%d", depth)
+	}
+	// Only the purpose directory exists before the first upload.
+	created := 1
 	var object map[string]any
 	var tokens, reads, writes int
+	var duplicate bool
 	var mu sync.Mutex
 	googleTransferProxy(t, binary, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -136,12 +182,32 @@ func TestGoogleDriveServiceAccountTransfersThroughRclone(t *testing.T) {
 		case r.Method == "GET" && r.URL.Path == "/drive/v3/files":
 			q := r.URL.Query().Get("q")
 			files := []any{}
-			if strings.Contains(q, "'"+c.Options["root_folder_id"]+"' in parents") && (!strings.Contains(q, "name=") || strings.Contains(q, "'files'")) {
-				files = append(files, map[string]any{"id": "purpose-dir", "name": "files", "mimeType": "application/vnd.google-apps.folder"})
-			} else if strings.Contains(q, "'purpose-dir' in parents") && !strings.Contains(q, "mimeType='application/vnd.google-apps.folder'") && object != nil {
+			for i, dir := range dirs[:created] {
+				if strings.Contains(q, "'"+folderAtDepth(i)+"' in parents") && (!strings.Contains(q, "name=") || strings.Contains(q, "'"+dir+"'")) {
+					if duplicate && i == 2 {
+						files = append(files, map[string]any{"id": "duplicate", "name": dir, "mimeType": "application/vnd.google-apps.folder"})
+					}
+					files = append(files, map[string]any{"id": folderAtDepth(i + 1), "name": dir, "mimeType": "application/vnd.google-apps.folder"})
+				}
+			}
+			if strings.Contains(q, "'"+folderAtDepth(len(dirs))+"' in parents") && !strings.Contains(q, "mimeType='application/vnd.google-apps.folder'") && object != nil {
 				files = append(files, object)
 			}
 			send(map[string]any{"files": files})
+		case r.Method == "POST" && r.URL.Path == "/drive/v3/files":
+			var folder struct {
+				Name, MimeType string
+				Parents        []string
+			}
+			if err := json.NewDecoder(r.Body).Decode(&folder); err != nil ||
+				created >= len(dirs) || folder.Name != dirs[created] || folder.MimeType != "application/vnd.google-apps.folder" ||
+				len(folder.Parents) != 1 || folder.Parents[0] != folderAtDepth(created) {
+				t.Errorf("unexpected Drive folder %v: %v", folder, err)
+				http.Error(w, "invalid folder", 400)
+				return
+			}
+			created++
+			send(map[string]any{"id": folderAtDepth(created), "name": folder.Name, "mimeType": folder.MimeType})
 		case r.Method == "POST" && r.URL.Path == "/upload/drive/v3/files" && r.URL.Query().Get("uploadType") == "multipart":
 			_, opts, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 			if err != nil {
@@ -158,7 +224,8 @@ func TestGoogleDriveServiceAccountTransfersThroughRclone(t *testing.T) {
 				Name    string
 				Parents []string
 			}
-			if err := json.NewDecoder(meta).Decode(&file); err != nil || file.Name != name || len(file.Parents) != 1 || file.Parents[0] != "purpose-dir" {
+			if err := json.NewDecoder(meta).Decode(&file); err != nil || file.Name != name ||
+				len(file.Parents) != 1 || file.Parents[0] != folderAtDepth(len(dirs)) || created != len(dirs) {
 				t.Errorf("incorrect object or parent %v: %v", file, err)
 				return
 			}
@@ -184,15 +251,25 @@ func TestGoogleDriveServiceAccountTransfersThroughRclone(t *testing.T) {
 		}
 	}))
 	driver := GoogleDrive{}
-	if err := driver.Put(t.Context(), c, objectKey, fixtureFile(t, content), storage.DefaultUploadLimit); err != nil {
+	if err := driver.Put(t.Context(), c, key, fixtureFile(t, content), storage.DefaultUploadLimit); err != nil {
 		t.Fatal("Drive upload", err)
 	}
+	if key == recordKey {
+		checkRecordFolder(t, &driver, c, "", storage.ErrNotFound)
+		mu.Lock()
+		duplicate = true
+		mu.Unlock()
+		checkRecordFolder(t, &driver, c, "", storage.ErrConflict)
+		mu.Lock()
+		duplicate = false
+		mu.Unlock()
+	}
 	dst := fixtureFile(t, "old")
-	if _, err := driver.Get(t.Context(), c, objectKey, dst, storage.DefaultUploadLimit); err != nil {
+	if _, err := driver.Get(t.Context(), c, key, dst, storage.DefaultUploadLimit); err != nil {
 		t.Fatal("Drive download", err)
 	}
 	for range 2 {
-		if err := driver.Remove(t.Context(), c, objectKey); err != nil {
+		if err := driver.Remove(t.Context(), c, key); err != nil {
 			t.Fatal("remove Drive file", err)
 		}
 	}

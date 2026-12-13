@@ -45,7 +45,7 @@ func (r Route) IntegrationOnly() bool {
 	return r.operation == "upsert" || r.workflow && r.operation == "webhook"
 }
 
-// BrowserOnly keeps private forms, presentation and administrative conflict review off the key-authenticated API.
+// BrowserOnly excludes operations that require an interactive session from the integration API.
 func (r Route) BrowserOnly() bool {
 	if r.workflow {
 		switch r.operation {
@@ -53,7 +53,7 @@ func (r Route) BrowserOnly() bool {
 			return true
 		}
 	}
-	return r.presentation || r.draft || r.operation == "conflicts" || r.operation == "resolve"
+	return r.presentation || r.draft || r.operation == "attachment-tree" || r.operation == "conflicts" || r.operation == "resolve"
 }
 
 // Action identifies the rejected request without exposing a path or any values.

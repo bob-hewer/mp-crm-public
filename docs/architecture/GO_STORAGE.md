@@ -10,9 +10,45 @@ Only the [concrete storage adapters](../../mp-backend/internal/adapters/storage)
 
 The daemon manages three namespaces. `files` contains user files, `backups` contains backup artifacts, and `logs` contains log artifacts. The service stores bytes supplied by a caller. Creating a database dump, rotating the daemon's diagnostic log, and deciding how long to retain artifacts belong to their producers.
 
-A connection names one private storage root. Each purpose selects one primary connection and optionally one different replica. Any configured connection can serve any number of purposes. For example, with a connection rooted at `crm`, the provider receives keys under `crm/files/`, `crm/backups/` and `crm/logs/`. Within those directories the key is a server-generated UUID. The caller cannot select a provider path. A fresh installation uses the built-in connection `local` for all three purposes.
+A connection names one private storage root. Each purpose selects one primary connection and optionally one different replica. Any configured connection can serve any number of purposes. For example, with a connection rooted at `crm`, the provider receives keys under `crm/files/`, `crm/backups/` and `crm/logs/`. Raw uploads, backups, logs and earlier files keep their UUID keys. New record uploads use the [record file layout](#record-file-layout). The caller cannot select a provider path. A fresh installation uses the built-in connection `local` for all three purposes.
 
 The shared connection catalog supports local disk, S3-compatible storage, WebDAV, Google Drive and Yandex Disk. See [adapter configuration](STORAGE_ADAPTERS.md) for all accepted settings, authentication requirements and restrictions. For independent failure protection, choose destinations on different infrastructure. Distinct directories on the same disk share its failure modes.
+
+## Record file layout
+
+The [record API](GO_ATTACHMENTS.md) uses stable file IDs throughout staging, binding and renaming. A new upload is first written to `files/_staged/<file UUID>`. This works even when no record ID has been assigned. After binding, the [placement worker](../../mp-backend/internal/postgres/upload_placement.go) derives the destination from the owning record. A provider with a connection root named `crm` can show the following paths. Each placeholder stands for the full UUID.
+
+```text
+crm/files/Заказы/Заказ № 42 - <record UUID>/
+  Изображение/
+    Фото - <original UUID>.jpg
+    128 - <small UUID>.png
+    512 - <preview UUID>.png
+  Вложения/
+    Чеки/
+      Чек - <file UUID>.pdf
+    Комментарии/
+      Уточнение - <file UUID>.txt
+```
+
+The object and attachment field use their base `settings.label`, falling back to the corresponding technical key. Provider paths are shared across users. A record directory uses the value of its configured title field, or `Без названия`, followed by its immutable ID. File names include the file ID before an ordinary extension. This distinguishes repeated record titles and repeated file names. Fields with identical sanitized labels can share a physical directory. The database retains their separate bindings. There is no marker file. Both image modes and personal avatars use `Изображение`. The size labels identify rendition limits. A small source can produce a smaller result.
+
+The [path builder](../../mp-backend/internal/core/storage/record_path.go) replaces separators, control characters and unsafe punctuation, protects reserved device names, and shortens long names on UTF-8 boundaries. The record key has a 511-byte budget excluding the connection root. The CRM keeps the original title and file name. Anyone with direct provider access can see names and content, so limit access to the entire root to trusted operators. Only the [browser attachment tree](GO_ATTACHMENTS.md#expand-the-attachment-tree) follows relations. Each file stays with its owning record regardless of how many paths lead to it.
+
+### Placement and renames
+
+1. Binding, including a change of owner during a record merge, schedules placement in the record transaction. A change to the title schedules that record's files. Publication compares object labels, title field keys and attachment field labels, scheduling only affected objects. Existing flat uploads retain their addresses.
+2. The worker reserves a second key and a time-limited claim in PostgreSQL. It verifies the size and SHA-256 at the reserved key on each assigned destination and fills missing or damaged copies from verified bytes. A single destination works by itself. With a replica, both new copies must verify before the address changes. Until then downloads continue to use the previous address.
+3. The worker switches the file address, updates the cleanup receipt, clears superseded repair work and checkpoints the job in one transaction. Reads that started with a stale address can retry at the new one. The next step verifies the new copies again before retiring the previous ones. A final check catches concurrent renames and rebindings. A failed transfer keeps both addresses available for retry or cleanup. Provider transfers hold no database transaction.
+4. The worker treats spelling changes that differ only by case or Unicode normalization as the same address to avoid deleting an alias on case-insensitive storage. Remote providers may retain empty folders. Keep the database and provider roots together in backups. UUIDs in file names alone cannot reconstruct record relations or access policies.
+
+### Recover a manually renamed record directory
+
+If a download fails, [repair](#replication-and-recovery) checks the stored address and any replica first. If neither supplies a verified copy, the worker can locate a sibling record folder by the trailing ` - <record UUID>`. This also works during a pending placement. The expected folder may already exist after recovery of another file. Only a single alternative is accepted. A duplicate match produces an ambiguous folder log entry and leaves recovery pending.
+
+The [lookup](../../mp-backend/internal/core/storage/record_recovery.go) examines only immediate children of the expected object directory. It stops after 30 seconds or 10,000 entries. The category, field directory and file name must still match. The worker verifies size and SHA-256 before copying bytes back and leaves the manually renamed folder intact. Retry the download after repair. No second storage account is required.
+
+Listing the CRM tree or opening a record never scans cloud storage. For a folder moved outside the object, a removed UUID, a changed file name, or a listing over the limit, restore the expected path manually. If every copy is lost, restore from backup.
 
 ## Integration API
 
@@ -118,9 +154,9 @@ See [record attachments](GO_ATTACHMENTS.md) for staging, binding, reading and re
 
 For record attachments, comments and image variants the [upload service](../../mp-backend/internal/core/storage/service.go) stages the body, computes its size and checksum, then registers the owner, target and both intended destinations **before any provider write**. The registration pins the connection IDs until a file receipt takes over or cleanup succeeds. Reassigning a purpose cannot redirect cleanup. A failed transfer or a failed receipt transaction leaves enough information to remove copies even when neither readiness flag was committed.
 
-Staged files expire after 24 hours. Binding the file clears its deadline. Detaching a bound file makes it eligible for removal. The system [cleanup job](../../mp-backend/internal/postgres/upload_cleanup.go) runs every 15 minutes. It claims one due, unbound file per step. A claimed file cannot be attached or selected for a new repair. A repair that started first protects its file for 20 minutes, longer than the 16-minute maximum duration of the entire repair attempt.
+Staged files expire after 24 hours. Binding the file clears its deadline. Detaching a bound file makes it eligible for removal. The system [cleanup job](../../mp-backend/internal/postgres/upload_cleanup.go) runs every 15 minutes. It claims one due, unbound file per step. A claimed file cannot be attached or selected for a new repair. A repair or relocation that started first protects its file for 20 minutes, longer than the 16-minute maximum duration of the entire attempt.
 
-Provider operations run without an open database transaction. Cleanup removes both original destinations, including any interrupted copy, and accepts an already missing object on retry. Only the worker with a live job lease and the current deletion token can finish the step. It removes the upload registration, unused comment reference, file metadata, repairs and any resolved incident in the transaction that advances the job. A failed or interrupted deletion leaves its registration for another attempt after the 20-minute claim expires.
+Provider operations run without an open database transaction. Cleanup removes the active and any reserved alternate key on both original destinations, including any interrupted copy, and accepts an already missing object on retry. Only the worker with a live job lease and the current deletion token can finish the step. It removes the upload registration, unused comment reference, file metadata, repairs and any resolved incident in the transaction that advances the job. A failed or interrupted deletion leaves its registration for another attempt after the 20-minute claim expires.
 
 ## Operator commands
 

@@ -27,7 +27,12 @@ import (
 	"mpcrm/internal/core/storage"
 )
 
-const objectKey = "files/12345678-9abc-4def-89ab-cdef12345678"
+const (
+	objectKey = "files/12345678-9abc-4def-89ab-cdef12345678"
+	stagedKey = "files/_staged/12345678-9abc-4def-89ab-cdef12345678"
+	recordDir = "files/Заказы/Заказ № 1 - 43554321-9abc-4def-89ab-cdef12345678/Вложения/Файлы"
+	recordKey = recordDir + "/Счёт - 12345678-9abc-4def-89ab-cdef12345678.pdf"
+)
 
 func fixtureFile(t *testing.T, data string) string {
 	t.Helper()
@@ -45,6 +50,82 @@ func readData(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func TestLocalNamedRecordFolders(t *testing.T) {
+	d := Local{LocalRoot: t.TempDir()}
+	checkRecordTransfers(t, d, storage.Config{Type: d.Type(), Root: "office/team"}, d.LocalRoot)
+}
+
+// The same file ID may exist at a staged and a final destination during promotion.
+// Removing either key must leave all other copies and siblings alone.
+func checkRecordTransfers(t *testing.T, provider storage.Adapter, c storage.Config, base string) {
+	t.Helper()
+	d := storage.NewAdapters(provider)
+	ctx := t.Context()
+	sibling := recordDir + "/Счёт - 22222222-9abc-4def-89ab-cdef12345678.pdf"
+	keys := []string{objectKey, stagedKey, recordKey, sibling}
+	for _, key := range keys {
+		src := fixtureFile(t, key)
+		if err := d.Put(ctx, c, key, src, storage.DefaultUploadLimit); err != nil {
+			t.Fatalf("put %q: %v", key, err)
+		}
+		if got := readData(t, filepath.Join(base, c.Root, key)); got != key {
+			t.Fatalf("stored %q for %q", got, key)
+		}
+	}
+	for _, key := range []string{stagedKey, recordKey} {
+		dst := fixtureFile(t, "previous")
+		if _, err := d.Get(ctx, c, key, dst, storage.DefaultUploadLimit); err != nil || readData(t, dst) != key {
+			t.Fatalf("get %q: %v", key, err)
+		}
+		for range 2 {
+			if err := d.Remove(ctx, c, key); err != nil {
+				t.Fatalf("remove %q: %v", key, err)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(base, c.Root, key)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected %q to be absent: %v", key, err)
+		}
+	}
+	entries, err := os.ReadDir(filepath.Join(base, c.Root, recordDir))
+	if err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(sibling) {
+		t.Fatalf("unexpected files left in record folder: %v, %v", entries, err)
+	}
+	for _, key := range []string{objectKey, sibling} {
+		if got := readData(t, filepath.Join(base, c.Root, key)); got != key {
+			t.Fatalf("changed neighboring file %q", key)
+		}
+	}
+}
+
+func TestLocalRecordDirectoryRejectsIntermediateLink(t *testing.T) {
+	d := Local{LocalRoot: t.TempDir()}
+	c := storage.Config{Type: d.Type()}
+	ctx := t.Context()
+	src := fixtureFile(t, "original")
+	if err := d.Put(ctx, c, recordKey, src, storage.DefaultUploadLimit); err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Dir(filepath.Join(d.LocalRoot, recordDir))
+	if err := os.Rename(parent, parent+"-other"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Base(parent)+"-other", parent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Get(ctx, c, recordKey, fixtureFile(t, ""), storage.DefaultUploadLimit); !errors.Is(err, storage.ErrUnavailable) {
+		t.Fatal("read through intermediate link", err)
+	}
+	if err := d.Put(ctx, c, recordKey, fixtureFile(t, "changed"), storage.DefaultUploadLimit); !errors.Is(err, storage.ErrUnavailable) {
+		t.Fatal("write through intermediate link", err)
+	}
+	if err := d.Remove(ctx, c, recordKey); !errors.Is(err, storage.ErrUnavailable) {
+		t.Fatal("removal through intermediate link", err)
+	}
+	if readData(t, filepath.Join(d.LocalRoot, recordKey)) != "original" {
+		t.Fatal("changed linked file")
+	}
 }
 
 func TestLocalPurposesAndProbe(t *testing.T) {
@@ -105,7 +186,7 @@ func (s *localDownloadStore) GetConnection(_ context.Context, id string) (storag
 	return storage.Connection{ID: id, Config: storage.Config{Type: "local", Root: id}}, nil
 }
 
-func (s *localDownloadStore) MarkMissing(_ context.Context, _ string, target string) (bool, error) {
+func (s *localDownloadStore) MarkMissing(_ context.Context, _ string, target string, _ string) (bool, error) {
 	s.missing = append(s.missing, target)
 	return true, nil
 }
@@ -345,6 +426,8 @@ func TestWebDAVTransfersThroughRclone(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, c.Root, objectKey)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("WebDAV file remains", err)
 	}
+	checkRecordTransfers(t, d, c, dir)
+	checkDiskFolders(t, d, c, dir)
 	if err := os.WriteFile(filepath.Join(dir, "occupied"), []byte("file, not collection"), 0600); err != nil {
 		t.Fatal(err)
 	}
