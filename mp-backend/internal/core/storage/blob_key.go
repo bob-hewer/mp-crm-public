@@ -18,12 +18,15 @@ func (f File) ValidBlobKey() bool {
 		return false
 	}
 	if f.BlobKey == "" {
-		return true
+		return f.FolderID == ""
 	}
 	if f.Purpose != Files || !strings.HasPrefix(f.BlobKey, Files+"/") {
 		return false
 	}
-	_, leaf, ok := SplitBlobKey(f.BlobKey)
+	dir, leaf, ok := SplitBlobKey(f.BlobKey)
+	if f.FolderID != "" && (!identity.Valid(f.FolderID) || strings.Count(dir, "/") < 3) {
+		return false
+	}
 	return ok && (leaf == f.ID || namedID(leaf, true) == f.ID)
 }
 
@@ -39,11 +42,14 @@ func SplitBlobKey(key string) (directory, leaf string, ok bool) {
 		return directory, leaf, identity.Valid(leaf)
 	}
 	parts := strings.Split(directory, "/")
-	if (len(parts) != 4 && len(parts) != 5) || parts[0] != Files || namedID(parts[2], false) == "" || namedID(leaf, true) == "" {
+	if parts[0] != Files || namedID(leaf, true) == "" {
+		return "", "", false
+	}
+	if !(len(parts) == 4 && parts[3] == "Изображение" || len(parts) == 5 && parts[3] == "Вложения") {
 		return "", "", false
 	}
 	for _, part := range append(parts[1:], leaf) {
-		if !ValidFolderName(part) || strings.TrimSpace(part) != part || strings.HasSuffix(part, ".") || strings.ContainsAny(part, `<>:"|?*`) {
+		if !validPathComponent(part) {
 			return "", "", false
 		}
 	}

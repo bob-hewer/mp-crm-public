@@ -109,7 +109,7 @@ func (d diskClient) listFolders(ctx context.Context, c storage.Config, parent, c
 
 // Connection setup filters to selectable roots. Repair uses an already
 // validated connection and may descend beyond the setup root's byte limit.
-func (d diskClient) readFolderPage(ctx context.Context, c storage.Config, parent string, offset int64, search *recordFolderSearch) (storage.FolderPage, error) {
+func (d diskClient) readFolderPage(ctx context.Context, c storage.Config, parent string, offset int64, visit func(string) error) (storage.FolderPage, error) {
 	var out storage.FolderPage
 	resp, err := d.request(ctx, c, http.MethodGet, "/resources", url.Values{"path": {"disk:/" + parent}, "sort": {"name"}, "offset": {strconv.FormatInt(offset, 10)}, "limit": {strconv.Itoa(diskFolderPageSize)}, "fields": {"type,_embedded.items.type,_embedded.items.name,_embedded.offset,_embedded.total"}})
 	if err != nil {
@@ -145,7 +145,7 @@ func (d diskClient) readFolderPage(ctx context.Context, c storage.Config, parent
 		return out, storage.ErrUnavailable
 	}
 	next := offset + n
-	if search != nil && (next > maxRecordFolderEntries || page.Total != nil && *page.Total > maxRecordFolderEntries) {
+	if visit != nil && (next > maxRecordFolderEntries || page.Total != nil && *page.Total > maxRecordFolderEntries) {
 		return out, storage.ErrUnavailable
 	}
 	if page.Total != nil && next < *page.Total || page.Total == nil && n == diskFolderPageSize {
@@ -160,8 +160,8 @@ func (d diskClient) readFolderPage(ctx context.Context, c storage.Config, parent
 		case "file":
 			continue
 		case "dir":
-			if search != nil {
-				if err := search.consider(item.Name); err != nil {
+			if visit != nil {
+				if err := visit(item.Name); err != nil {
 					return storage.FolderPage{}, err
 				}
 			} else if f, ok := diskChild(parent, item.Name); ok {
@@ -205,24 +205,28 @@ func (YandexDisk) FindRecordFolder(ctx context.Context, c storage.Config, parent
 
 func (d diskClient) findRecordFolder(ctx context.Context, c storage.Config, parent, recordID, expected string) (string, error) {
 	return findRecordFolder(ctx, (YandexDisk{}).Validate(c), parent, recordID, expected, func(ctx context.Context, search *recordFolderSearch) error {
-		verified, err := d.verifyAccount(ctx, c)
-		if err != nil {
+		return d.visitRecordFolders(ctx, c, parent, search.consider)
+	})
+}
+
+func (d diskClient) visitRecordFolders(ctx context.Context, c storage.Config, parent string, visit func(string) error) error {
+	verified, err := d.verifyAccount(ctx, c)
+	if err != nil {
+		return err
+	}
+	if c.Root != "" {
+		parent = c.Root + "/" + parent
+	}
+	var offset int64
+	for offset < maxRecordFolderEntries && ctx.Err() == nil {
+		page, err := d.readFolderPage(ctx, verified, parent, offset, visit)
+		if err != nil || page.NextCursor == "" {
 			return err
 		}
-		if c.Root != "" {
-			parent = c.Root + "/" + parent
+		offset, err = strconv.ParseInt(page.NextCursor, 10, 64)
+		if err != nil {
+			return storage.ErrUnavailable
 		}
-		var offset int64
-		for offset < maxRecordFolderEntries && ctx.Err() == nil {
-			page, err := d.readFolderPage(ctx, verified, parent, offset, search)
-			if err != nil || page.NextCursor == "" {
-				return err
-			}
-			offset, err = strconv.ParseInt(page.NextCursor, 10, 64)
-			if err != nil {
-				return storage.ErrUnavailable
-			}
-		}
-		return storage.ErrUnavailable
-	})
+	}
+	return storage.ErrUnavailable
 }

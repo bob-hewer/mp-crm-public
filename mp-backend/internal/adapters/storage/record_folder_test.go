@@ -96,8 +96,24 @@ func TestRecordFolderArgumentsAndLimits(t *testing.T) {
 		{"[" + item, storage.ErrUnavailable},
 	} {
 		search := recordFolderSearch{suffix: " - " + orderID, expected: canonicalOrder}
-		if err := search.readRclone([]byte(tc.list)); !errors.Is(err, tc.want) {
+		if err := readRemoteEntries([]byte(tc.list), true, func(entry remoteEntry) error { return search.consider(entry.Name) }); !errors.Is(err, tc.want) {
 			t.Fatalf("lookup response (%d bytes): %v", len(tc.list), err)
 		}
+	}
+}
+
+func TestRecordFolderNameCheckCanFindLateDuplicate(t *testing.T) {
+	const other = `{"Name":"other","Path":"other","IsDir":true},`
+	const match = `{"Name":"wanted","Path":"wanted","IsDir":true}`
+	data := "[" + match + "," + strings.Repeat(other, maxRecordFolderEntries) + match + "]"
+	var found int
+	err := readRemoteEntries([]byte(data), false, func(entry remoteEntry) error {
+		if entry.Name == "wanted" {
+			found++
+		}
+		return nil
+	})
+	if err != nil || found != 2 {
+		t.Fatal(found, err)
 	}
 }

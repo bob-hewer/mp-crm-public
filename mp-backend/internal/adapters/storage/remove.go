@@ -2,10 +2,8 @@ package storageadapter
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -154,28 +152,10 @@ func (d diskClient) remove(ctx context.Context, c storage.Config, key string) er
 		if status == http.StatusNotFound {
 			return nil
 		}
-		// Disk's DELETE also removes folders. Pin the observed file so a
-		// concurrent replacement cannot turn the request into a tree removal.
-		digest, _ := info["md5"].(string)
-		sum, err := hex.DecodeString(digest)
-		if status != http.StatusOK || info["type"] != "file" || err != nil || len(sum) != 16 {
+		if status != http.StatusOK || info["type"] != "file" {
 			return storage.ErrUnavailable
 		}
-		status, _, err = d.api(ctx, c, http.MethodDelete, "/resources", url.Values{"path": {target}, "permanently": {"true"}, "md5": {digest}})
-		if err != nil {
-			return err
-		}
-		switch status {
-		case http.StatusNoContent, http.StatusNotFound:
-			return nil
-		case http.StatusAccepted:
-			// Never follow a supplied operation link. Keep the durable cleanup
-			// pending until a subsequent metadata read confirms absence.
-			status, _, err = d.info(ctx, c, target, "type")
-			if err == nil && status == http.StatusNotFound {
-				return nil
-			}
-		}
-		return storage.ErrUnavailable
+		digest, _ := info["md5"].(string)
+		return d.removeDiskFile(ctx, c, target, digest)
 	})
 }

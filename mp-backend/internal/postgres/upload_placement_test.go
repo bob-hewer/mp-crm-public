@@ -46,7 +46,7 @@ func runPlacement(t *testing.T, queue *JobRepository, repo *RecordRepository, fi
 	ctx := t.Context()
 	t.Helper()
 	schedulePlacement(t, queue, repo)
-	for range 16 {
+	for range 48 {
 		j, err := queue.Claim(ctx, []string{AttachmentPlacementKind}, time.Minute)
 		if err != nil {
 			t.Fatal(err)
@@ -132,7 +132,7 @@ func TestAttachmentPlacement(t *testing.T) {
 	check(staged, "")
 	row := fCreate(t, repo, p, "Order", map[string]any{"name": "Новый", "files": []any{v.ID}})
 	key := func(title string) string {
-		return "files/Заказы/" + title + " - " + row.ID + "/Вложения/Договоры/Акт - " + v.ID + ".pdf"
+		return "files/Заказы/" + title + "/Вложения/Договоры/Акт - " + v.ID + ".pdf"
 	}
 	attempt := interrupt(key("Новый"))
 	check(staged, "")
@@ -185,9 +185,16 @@ func TestAttachmentPlacement(t *testing.T) {
 	runPlacement(t, queue, repo, files)
 	check(key("Готов"), key("Новый"))
 	check(key("Готов"), key("Черновой заголовок"))
+	for _, folder := range []string{"Новый", "Черновой заголовок"} {
+		for _, dir := range []string{"", "mirror"} {
+			if _, err := os.Stat(filepath.Join(root, dir, "files", "Заказы", folder)); !os.IsNotExist(err) {
+				t.Fatal(folder, err)
+			}
+		}
+	}
 	update(map[string]any{"name": "Приостановлен"})
 	failed := interrupt(key("Приостановлен"))
-	if err := queue.Fail(ctx, failed, time.Minute, false, jobs.Failure{Code: jobs.FailureHandler}); err != nil {
+	if err := queue.Fail(ctx, failed, 0, false, jobs.Failure{Code: jobs.FailureHandler}); err != nil {
 		t.Fatal(err)
 	}
 	update(map[string]any{"files": []any{}})
@@ -210,7 +217,13 @@ func TestAttachmentPlacement(t *testing.T) {
 	if _, err := store.GetFile(ctx, v.ID); !errors.Is(err, storage.ErrNotFound) {
 		t.Fatal("retained receipt", err)
 	}
+	runPlacement(t, queue, repo, files)
 	for _, dir := range []string{"", "mirror"} {
+		for _, title := range []string{"Готов", "Приостановлен"} {
+			if _, err := os.Stat(filepath.Join(root, dir, "files", "Заказы", title, storage.RecordMarkerName)); !os.IsNotExist(err) {
+				t.Fatal(dir, title, err)
+			}
+		}
 		if _, err := os.Stat(filepath.Join(root, dir, key("Готов"))); !os.IsNotExist(err) {
 			t.Fatal("orphaned blob", err)
 		}
@@ -256,8 +269,11 @@ func TestAttachmentPlacementSingleDestinationRecovery(t *testing.T) {
 	row := fCreate(t, repo, p, "Order", map[string]any{"name": "Новый", "picture": value})
 	runPlacement(t, queue, repo, files)
 	parent := filepath.Join(root, "files", "Order")
-	before := filepath.Join(parent, "Новый - "+row.ID)
-	after := filepath.Join(parent, "Изменено вручную - "+row.ID)
+	before := filepath.Join(parent, "Новый")
+	after := filepath.Join(parent, "Изменено вручную")
+	if data, err := os.ReadFile(filepath.Join(before, storage.RecordMarkerName)); err != nil || !bytes.Equal(data, storage.RecordMarker(row.ID)) {
+		t.Fatal(string(data), err)
+	}
 	if err := os.Rename(before, after); err != nil {
 		t.Fatal(err)
 	}
@@ -283,4 +299,147 @@ func TestAttachmentPlacementSingleDestinationRecovery(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestAttachmentPlacementDuplicateTitles(t *testing.T) {
+	ctx := t.Context()
+	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Order.json": {Data: []byte(`{"fields":{"docs":{"type":"attachments"}}}`)}})
+	db := &Service{sessionPool: pool}
+	queue, err := db.OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = queue.EnsureAttachmentPlacement(ctx); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	store, files, mirror := mirroredUploadStore(t, db, root)
+	uploads := storage.Attachments{Files: files, Claims: repo}
+	stage := func(name string) string {
+		t.Helper()
+		v, err := uploads.Stage(ctx, p, storage.Target{Object: "Order", Field: "docs", Name: name}, strings.NewReader(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.ID
+	}
+	create := func(title string, ids ...string) records.Row {
+		t.Helper()
+		list := make([]any, len(ids))
+		for i, id := range ids {
+			list[i] = id
+		}
+		row := fCreate(t, repo, p, "Order", map[string]any{"name": title, "docs": list})
+		runPlacement(t, queue, repo, files)
+		return row
+	}
+	marker := func(dir, folder string) string {
+		return filepath.Join(root, dir, "files", "Order", folder, storage.RecordMarkerName)
+	}
+	check := func(row records.Row, folder string, ids ...string) {
+		t.Helper()
+		for _, dir := range []string{"", "mirror"} {
+			b, err := os.ReadFile(marker(dir, folder))
+			if err != nil || !bytes.Equal(b, storage.RecordMarker(row.ID)) {
+				t.Fatalf("marker %s %s: %q, %v", dir, folder, b, err)
+			}
+			for _, id := range ids {
+				f, err := store.GetFile(ctx, id)
+				if err != nil || f.FolderID != row.ID || !strings.HasPrefix(f.BlobKey, "files/Order/"+folder+"/Вложения/docs/") {
+					t.Fatal(f, err)
+				}
+				if _, err := os.Stat(filepath.Join(root, dir, f.BlobKey)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	a, b, c := stage("one"), stage("two"), stage("three")
+	first := create("Заказ", a, b)
+	second := create("Заказ", c)
+	other := "Заказ - " + strings.ToUpper(second.ID[:8])
+	check(first, "Заказ", a, b)
+	check(second, other, c)
+
+	// A provider-side collision on the replica must protect the foreign
+	// marker and roll back the temporary marker on the primary.
+	taken := marker("mirror", "Чужой")
+	if err = os.MkdirAll(filepath.Dir(taken), 0700); err != nil {
+		t.Fatal(err)
+	}
+	foreign := storage.RecordMarker(records.NewID())
+	if err = os.WriteFile(taken, foreign, 0600); err != nil {
+		t.Fatal(err)
+	}
+	d := stage("four")
+	third := fCreate(t, repo, p, "Order", map[string]any{"name": "Чужой", "docs": []any{d}})
+	// Crash after reserving a destination and marking only the primary.
+	// Retrying must still be able to reject a conflict on the replica.
+	var interrupted placementClaim
+	if err := repo.run(ctx, p, func(tx *recordTx) error { return tx.claimPlacement(&interrupted) }); err != nil {
+		t.Fatal(err)
+	}
+	primary := interrupted.file
+	primary.ReplicaID = ""
+	if err := files.EnsureRecordFolder(ctx, primary, interrupted.folder, third.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE "+recordUploads+" SET move_until=now() WHERE id=$1", d); err != nil {
+		t.Fatal(err)
+	}
+	runPlacement(t, queue, repo, files)
+	check(third, "Чужой - "+strings.ToUpper(third.ID[:8]), d)
+	if now, err := os.ReadFile(taken); err != nil || !bytes.Equal(now, foreign) {
+		t.Fatal(string(now), err)
+	}
+	if _, err := os.Stat(marker("", "Чужой")); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+
+	// A title change frees its original slot only after all copies move.
+	if _, err := repo.Update(ctx, p, "Order", first.ID, records.Change{Version: first.Version, Values: map[string]any{"name": "Новый"}}); err != nil {
+		t.Fatal(err)
+	}
+	runPlacement(t, queue, repo, files)
+	check(first, "Новый", a, b)
+	check(second, other, c)
+	for _, dir := range []string{"", "mirror"} {
+		if _, err := os.Stat(marker(dir, "Заказ")); !os.IsNotExist(err) {
+			t.Fatal(dir, err)
+		}
+	}
+	e := stage("five")
+	check(create("Заказ", e), "Заказ", e)
+	// A later attachment may add a new destination. If that destination
+	// already belongs to somebody else, keep one name across both stores.
+	if err := store.SetAssignment(ctx, storage.Assignment{Purpose: storage.Files, PrimaryID: "local"}); err != nil {
+		t.Fatal(err)
+	}
+	primaryFile := stage("primary only")
+	later := create("Поставка", primaryFile)
+	if err := store.SetAssignment(ctx, storage.Assignment{Purpose: storage.Files, PrimaryID: "local", ReplicaID: mirror.ID}); err != nil {
+		t.Fatal(err)
+	}
+	occupied := marker("mirror", "Поставка")
+	if err = os.MkdirAll(filepath.Dir(occupied), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(occupied, foreign, 0600); err != nil {
+		t.Fatal(err)
+	}
+	added := stage("added")
+	if _, err := repo.Update(ctx, p, "Order", later.ID, records.Change{Version: later.Version, Values: map[string]any{"docs": []any{primaryFile, added}}}); err != nil {
+		t.Fatal(err)
+	}
+	runPlacement(t, queue, repo, files)
+	reassigned := "Поставка - " + strings.ToUpper(later.ID[:8])
+	check(later, reassigned, added)
+	original, err := store.GetFile(ctx, primaryFile)
+	if err != nil || original.ReplicaID != "" || !strings.HasPrefix(original.BlobKey, "files/Order/"+reassigned+"/") {
+		t.Fatal(original, err)
+	}
+	if now, err := os.ReadFile(occupied); err != nil || !bytes.Equal(now, foreign) {
+		t.Fatal(string(now), err)
+	}
+
 }

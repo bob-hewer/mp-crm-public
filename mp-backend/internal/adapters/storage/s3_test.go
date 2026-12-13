@@ -26,6 +26,7 @@ func TestS3SignedTransfersThroughRclone(t *testing.T) {
 	}
 	t.Run("legacy", func(t *testing.T) { checkS3RoundTrip(t, objectKey) })
 	t.Run("record", func(t *testing.T) { checkS3RoundTrip(t, recordKey) })
+	t.Run("marker", func(t *testing.T) { checkS3RoundTrip(t, markerKey) })
 }
 
 func checkS3RoundTrip(t *testing.T, key string) {
@@ -45,6 +46,9 @@ func checkS3RoundTrip(t *testing.T, key string) {
 			contents := ""
 			if key == recordKey && r.URL.Query().Get("prefix") == "office/"+orderFolder+"/" {
 				contents = "<CommonPrefixes><Prefix>office/" + orderFolder + "/" + movedOrder + "/</Prefix></CommonPrefixes>"
+			}
+			if key == markerKey && data != nil && r.URL.Query().Get("prefix") == "office/"+orderFolder+"/" {
+				contents = "<CommonPrefixes><Prefix>office/" + markerFolder + "/</Prefix></CommonPrefixes>"
 			}
 			if data != nil && r.URL.Query().Get("prefix") == "office/"+path.Dir(key)+"/" {
 				contents = fmt.Sprintf(`<Contents><Key>office/%s</Key><LastModified>2020-01-01T00:00:00Z</LastModified><ETag>"%x"</ETag><Size>%d</Size><StorageClass>STANDARD</StorageClass></Contents>`, key, md5.Sum(data), len(data))
@@ -73,6 +77,15 @@ func checkS3RoundTrip(t *testing.T, key string) {
 	d := S3{}
 	if err := d.Probe(t.Context(), c); err != nil {
 		t.Fatalf("S3 list: %v", err)
+	}
+	if key == markerKey {
+		checkRemoteMarker(t, d, c)
+		mu.Lock()
+		defer mu.Unlock()
+		if data != nil {
+			t.Fatal("S3 marker remains")
+		}
+		return
 	}
 	if key == recordKey {
 		checkRecordFolder(t, d, c, movedOrder, nil)

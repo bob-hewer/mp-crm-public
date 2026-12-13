@@ -57,7 +57,7 @@ func (s *Service) recoverCopy(ctx context.Context, j Repair) bool {
 		src, bad, err := s.verifiedCopy(ctx, f, peer)
 		if err == nil {
 			defer src.Close()
-			return s.put(ctx, j.TargetID, blobKey(f), src.Name(), f.Size) == nil
+			return s.ensureRepairFolder(ctx, f, j.TargetID) == nil && s.put(ctx, j.TargetID, blobKey(f), src.Name(), f.Size) == nil
 		}
 		if bad && ctx.Err() == nil {
 			s.markMissing(ctx, f, peer)
@@ -70,6 +70,9 @@ func (s *Service) recoverCopy(ctx context.Context, j Repair) bool {
 		return false
 	}
 	defer src.Close()
+	if s.ensureRepairFolder(ctx, f, j.TargetID) != nil {
+		return false
+	}
 	if err := s.put(ctx, j.TargetID, blobKey(f), src.Name(), f.Size); err != nil {
 		return false
 	}

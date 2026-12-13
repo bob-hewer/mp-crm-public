@@ -77,7 +77,7 @@ func TestLocalRemovalWaitsForWritesToSameRecord(t *testing.T) {
 			return nil
 		}
 		writeDone := make(chan error, 1)
-		other := strings.Replace(recordKey, "/Вложения/Файлы/", "/Комментарии/", 1)
+		other := strings.Replace(recordKey, "/Вложения/Файлы/", "/Изображение/", 1)
 		go func() { writeDone <- d.Put(t.Context(), c, other, src, 4) }()
 		synctest.Wait()
 		ctx, cancel := context.WithCancel(t.Context())
@@ -103,7 +103,7 @@ func TestLocalPrunesEmptyRecordFoldersOnly(t *testing.T) {
 	d := Local{LocalRoot: t.TempDir()}
 	c := storage.Config{Type: d.Type(), Root: "office/team"}
 	src := fixtureFile(t, "file")
-	other := strings.Replace(recordKey, "/Вложения/Файлы/", "/Комментарии/", 1)
+	other := strings.Replace(recordKey, "/Вложения/Файлы/", "/Изображение/", 1)
 	for _, key := range []string{recordKey, stagedKey, other} {
 		if err := d.Put(ctx, c, key, src, 4); err != nil {
 			t.Fatal(err)

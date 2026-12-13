@@ -19,7 +19,8 @@ The shared connection catalog supports local disk, S3-compatible storage, WebDAV
 The [record API](GO_ATTACHMENTS.md) uses stable file IDs throughout staging, binding and renaming. A new upload is first written to `files/_staged/<file UUID>`. This works even when no record ID has been assigned. After binding, the [placement worker](../../mp-backend/internal/postgres/upload_placement.go) derives the destination from the owning record. A provider with a connection root named `crm` can show the following paths. Each placeholder stands for the full UUID.
 
 ```text
-crm/files/Заказы/Заказ № 42 - <record UUID>/
+crm/files/Заказы/Заказ № 42/
+  .mpcrm.json
   Изображение/
     Фото - <original UUID>.jpg
     128 - <small UUID>.png
@@ -31,24 +32,32 @@ crm/files/Заказы/Заказ № 42 - <record UUID>/
       Уточнение - <file UUID>.txt
 ```
 
-The object and attachment field use their base `settings.label`, falling back to the corresponding technical key. Provider paths are shared across users. A record directory uses the value of its configured title field, or `Без названия`, followed by its immutable ID. File names include the file ID before an ordinary extension. This distinguishes repeated record titles and repeated file names. Fields with identical sanitized labels can share a physical directory. The database retains their separate bindings. There is no marker file. Both image modes and personal avatars use `Изображение`. The size labels identify rendition limits. A small source can produce a smaller result.
+The object and attachment field use their base `settings.label`, falling back to the corresponding technical key. Provider paths are shared across users. A record directory uses the value of its configured title field, or `Без названия`. The original, small and preview image files share `Изображение` for both image modes. The size labels identify rendition limits. A small source can produce a smaller result. Personal avatars use the same layout under their user record.
+
+The [directory marker](../../mp-backend/internal/core/storage/record_marker.go) is a private file named `.mpcrm.json` in the record directory. It contains only the full record ID, for example `{"recordId":"a3f91c2b-bd10-48b0-b594-d4a96ec78310"}`. It has no upload receipt and never appears in the attachment tree. Include hidden files in backups. File names still include their own full file ID before an ordinary extension. Fields with identical sanitized labels can share a physical directory. The database retains their separate bindings.
+
+### Duplicate record titles
+
+The first record to reserve a name gets the plain title. If `Заказ № 42` is taken, the example record gets `Заказ № 42 - A3F91C2B`. Only a collision adds a suffix. The [reservation](../../mp-backend/internal/postgres/placement_folders.go) starts with the first eight uppercase hexadecimal digits of the UUID. If the result is also taken, it tries two more digits at a time. Case and Unicode equivalents share a reservation. The selected spelling persists while files use it, even when another record frees the plain name.
+
+All fields and variants of the record use that reservation. Before writing any file, the worker verifies ownership at both assigned destinations. A foreign marker or a nonempty directory with no valid marker prevents a new claim there. A conflict at an additional destination can require a new common directory for existing files, each on its original connections. If a previously used directory no longer has the right marker, restore ownership before retrying. Do not edit markers in parallel with CRM.
 
 The [path builder](../../mp-backend/internal/core/storage/record_path.go) replaces separators, control characters and unsafe punctuation, protects reserved device names, and shortens long names on UTF-8 boundaries. The record key has a 511-byte budget excluding the connection root. The CRM keeps the original title and file name. Anyone with direct provider access can see names and content, so limit access to the entire root to trusted operators. Only the [browser attachment tree](GO_ATTACHMENTS.md#expand-the-attachment-tree) follows relations. Each file stays with its owning record regardless of how many paths lead to it.
 
 ### Placement and renames
 
-1. Binding, including a change of owner during a record merge, schedules placement in the record transaction. A change to the title schedules that record's files. Publication compares object labels, title field keys and attachment field labels, scheduling only affected objects. Existing flat uploads retain their addresses.
-2. The worker reserves a second key and a time-limited claim in PostgreSQL. It verifies the size and SHA-256 at the reserved key on each assigned destination and fills missing or damaged copies from verified bytes. A single destination works by itself. With a replica, both new copies must verify before the address changes. Until then downloads continue to use the previous address.
+1. Binding, including a change of owner during a record merge, schedules placement in the record transaction. A change to the title schedules that record's files. Publication compares object labels, title field keys and attachment field labels, scheduling only affected objects. The upgrade leaves earlier flat keys and directories with full UUID suffixes in place.
+2. The worker reserves a second key and a time-limited claim in PostgreSQL. It records when marker checks have succeeded and copying may begin. A restart can then distinguish an unconfirmed directory from a partially copied file. It verifies the size and SHA-256 at the reserved key on each assigned destination and fills missing or damaged copies from verified bytes. A single destination works by itself. With a replica, both new copies must verify before the address changes. Until then downloads continue to use the previous address.
 3. The worker switches the file address, updates the cleanup receipt, clears superseded repair work and checkpoints the job in one transaction. Reads that started with a stale address can retry at the new one. The next step verifies the new copies again before retiring the previous ones. A final check catches concurrent renames and rebindings. A failed transfer keeps both addresses available for retry or cleanup. Provider transfers hold no database transaction.
-4. The worker treats spelling changes that differ only by case or Unicode normalization as the same address to avoid deleting an alias on case-insensitive storage. Remote providers may retain empty folders. Keep the database and provider roots together in backups. UUIDs in file names alone cannot reconstruct record relations or access policies.
+4. The worker treats spelling changes that differ only by case or Unicode normalization as the same address to avoid deleting an alias on case-insensitive storage. After the last current or reserved file leaves a directory, the worker releases its marker on the recorded destinations. Remote providers may retain empty folders. Keep the database and provider roots together in backups. UUIDs in file names alone cannot reconstruct record relations or access policies.
 
 ### Recover a manually renamed record directory
 
-If a download fails, [repair](#replication-and-recovery) checks the stored address and any replica first. If neither supplies a verified copy, the worker can locate a sibling record folder by the trailing ` - <record UUID>`. This also works during a pending placement. The expected folder may already exist after recovery of another file. Only a single alternative is accepted. A duplicate match produces an ambiguous folder log entry and leaves recovery pending.
+If a download fails, [repair](#replication-and-recovery) checks the stored address and any replica first. If neither supplies a verified copy, the worker can locate a sibling record folder by reading its `.mpcrm.json` marker. For older directories it still recognizes the trailing ` - <record UUID>`. This also works during a pending placement. The expected folder may already exist after recovery of another file. Only a single alternative is accepted. A duplicate match produces an ambiguous folder log entry and leaves recovery pending.
 
 The [lookup](../../mp-backend/internal/core/storage/record_recovery.go) examines only immediate children of the expected object directory. It stops after 30 seconds or 10,000 entries. The category, field directory and file name must still match. The worker verifies size and SHA-256 before copying bytes back and leaves the manually renamed folder intact. Retry the download after repair. No second storage account is required.
 
-Listing the CRM tree or opening a record never scans cloud storage. For a folder moved outside the object, a removed UUID, a changed file name, or a listing over the limit, restore the expected path manually. If every copy is lost, restore from backup.
+Listing the CRM tree or opening a record never scans cloud storage. For a folder moved outside the object, a missing marker or legacy suffix, a changed file name, or a listing over the limit, restore the expected path manually. If every copy is lost, restore from backup.
 
 ## Integration API
 

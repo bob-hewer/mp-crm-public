@@ -428,6 +428,7 @@ func TestWebDAVTransfersThroughRclone(t *testing.T) {
 	}
 	checkRecordTransfers(t, d, c, dir)
 	checkDiskFolders(t, d, c, dir)
+	checkWebDAVMarkers(t, d, c, dir)
 	if err := os.WriteFile(filepath.Join(dir, "occupied"), []byte("file, not collection"), 0600); err != nil {
 		t.Fatal(err)
 	}

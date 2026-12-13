@@ -18,7 +18,7 @@ import (
 type Local struct {
 	LocalRoot string
 	// checkLocalRoot verifies the opened volume before accessing any connection.
-	// Only Put may initialize a volume. Get and Probe pass creating=false.
+	// Blob and marker writes may initialize a volume. Get and Probe pass creating=false.
 	checkLocalRoot func(root *os.Root, creating bool) error
 }
 

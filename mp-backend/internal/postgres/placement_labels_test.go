@@ -73,7 +73,7 @@ func TestAttachmentPlacementPublication(t *testing.T) {
 		t.Helper()
 		runPlacement(t, queue, repo.RecordRepository, files)
 		pending(false)
-		key := "files/" + objectLabel + "/Альфа - " + recordID + "/Вложения/" + fieldLabel + "/акт - " + fileID + ".pdf"
+		key := "files/" + objectLabel + "/Альфа/Вложения/" + fieldLabel + "/акт - " + fileID + ".pdf"
 		f, err := store.GetFile(ctx, fileID)
 		if err != nil || f.BlobKey != key {
 			t.Fatal("unexpected file location", f.BlobKey, err)
