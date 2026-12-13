@@ -23,12 +23,18 @@ var (
 // MaxRelated bounds newly attached nodes per transaction in both transports and storage.
 const MaxRelated = 127
 
+// RelationAccess describes a projected link, never a permission to edit it.
+type RelationAccess struct {
+	CanOpen bool `json:"canOpen"`
+}
+
 type Row struct {
-	RuleStates map[string]RuleState `json:"ruleStates,omitempty"`
-	Warnings   []FieldError         `json:"warnings,omitempty"`
-	ID         string               `json:"id"`
-	Version    int64                `json:"version"`
-	Values     map[string]any       `json:"values"`
+	RelationAccess map[string]RelationAccess `json:"relationAccess,omitempty"`
+	RuleStates     map[string]RuleState      `json:"ruleStates,omitempty"`
+	Warnings       []FieldError              `json:"warnings,omitempty"`
+	ID             string                    `json:"id"`
+	Version        int64                     `json:"version"`
+	Values         map[string]any            `json:"values"`
 }
 type Node struct {
 	Version int64          `json:"version,omitempty"`

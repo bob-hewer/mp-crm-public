@@ -8,6 +8,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 )
@@ -149,4 +150,56 @@ func TestObjectTypeRule(t *testing.T) {
 	}
 	_, e = repo.Create(ctx, p, "Note", records.Change{ID: n.ID, Values: n.Values})
 	expectDynamicIssue(t, e, "note", "required")
+}
+
+func TestRelationLabelOnlySchema(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Activity.json": {Data: []byte(`{"fields":{
+		  "customer":{"type":"relation","settings":{"label":"Customer","allowCreate":true,"rules":{"visible":[{"field":"name","op":"eq","value":"Public"}]}}},
+		  "links":{"type":"parent_many"},
+		  "private":{"type":"relation"},
+		  "noLabel":{"type":"relation_many"},
+		  "internal":{"type":"relation"}
+		},"relations":{
+		  "customer":{"targets":["Customer"]},"links":{"targets":["Customer","Internal"]},
+		  "private":{"targets":["Customer"]},"noLabel":{"targets":["Customer"]},"internal":{"targets":["Internal"]}
+		}}`)},
+		"definition/objects/Customer.json": {Data: []byte(`{"fields":{}}`)},
+		"definition/objects/Internal.json": {Data: []byte(`{"fields":{"name":{"type":"short_text","settings":{"api":{"read":false}}}}}`)},
+	})
+	actor, role := costActor(t, repo, admin)
+	acl := records.ObjectACL{Grants: []records.RoleGrant{
+		{RoleID: role, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{"private": metadata.AccessNone},
+			AttributeAccess: map[string]metadata.AccessLevel{"noLabelNames": metadata.AccessNone, "linksNames": metadata.AccessOwn}},
+		{RoleID: role, Action: "create", Scope: "all"},
+		{RoleID: role, Action: "update", Scope: "all"},
+		{RoleID: role, Action: "relate", Scope: "all"},
+	}}
+	if err := repo.publishACL(ctx, admin, "Activity", acl); err != nil {
+		t.Fatal(err)
+	}
+	schema, err := repo.RecordSchema(ctx, actor, "Activity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, label := range map[string]string{"customer": "customerName", "links": "linksNames"} {
+		field := schema.Fields[key]
+		if field.Create || field.Update || field.Multiple != (key == "links") || len(field.Targets) != 0 || len(field.Rules) != 0 || field.Settings["allowCreate"] != nil || len(field.Attributes) != 1 {
+			t.Errorf("%s should only describe a read-only label: %+v", key, field)
+			continue
+		}
+		a := field.Attributes[0]
+		if a.Role != "name" || a.Key != label || a.Sortable || len(a.Operators) != 0 || len(a.FilterTargets) != 0 {
+			t.Errorf("unexpected label attribute for %s: %+v", key, a)
+		}
+	}
+	if got := string(schema.Fields["customer"].Settings["label"]); got != `"Customer"` {
+		t.Errorf("field label = %q", got)
+	}
+	for _, key := range []string{"private", "noLabel", "internal"} {
+		if field, ok := schema.Fields[key]; ok {
+			t.Errorf("unexpected %s in schema: %+v", key, field)
+		}
+	}
 }

@@ -84,6 +84,20 @@ func (p *Projector) Project(object string, loaded AuthorizedValues) (map[string]
 // output key, including roles inside a collection item. A fully hidden field
 // must not reveal that the collection exists or how many members it contains.
 func (p *Projector) ProjectFields(object string, loaded AuthorizedValues, visible func(field, attribute string) bool) (map[string]any, error) {
+	return p.projectFields(nil, object, loaded, visible)
+}
+
+// ProjectRow adds navigation hints only to current record responses. Historical
+// values have no current navigation decision. An item containing just a name
+// never carries the identity of the linked record.
+func (p *Projector) ProjectRow(row *Row, object string, loaded AuthorizedValues, visible func(string, string) bool) error {
+	var err error
+	row.RelationAccess = nil
+	row.Values, err = p.projectFields(row, object, loaded, visible)
+	return err
+}
+
+func (p *Projector) projectFields(row *Row, object string, loaded AuthorizedValues, visible func(string, string) bool) (map[string]any, error) {
 	fields, ok := p.objects[object]
 	if !ok {
 		return nil, fmt.Errorf("unknown object %q", object)
@@ -97,14 +111,14 @@ func (p *Projector) ProjectFields(object string, loaded AuthorizedValues, visibl
 		if visible != nil && !slices.ContainsFunc(binding.attributes, func(a metadata.Attribute) bool { return visible(key, a.Key) }) {
 			continue
 		}
-		if err := binding.project(key, items, out, visible); err != nil {
+		if err := binding.project(row, key, items, out, visible); err != nil {
 			return nil, fmt.Errorf("field %s.%s: %w", object, key, err)
 		}
 	}
 	return out, nil
 }
 
-func (b *fieldBinding) project(key string, items []Item, out map[string]any, visible func(string, string) bool) error {
+func (b *fieldBinding) project(row *Row, key string, items []Item, out map[string]any, visible func(string, string) bool) error {
 	if !b.multiple && len(items) > 1 {
 		return fmt.Errorf("singular field received %d items", len(items))
 	}
@@ -121,14 +135,21 @@ func (b *fieldBinding) project(key string, items []Item, out map[string]any, vis
 		list = make([]any, 0, len(items))
 	}
 	for i, item := range items {
-		if len(item) != len(b.attributes) {
+		_, hasName := item["name"]
+		link := row != nil && b.cardinality != ""
+		labelOnly := link && hasName && len(item) == 1
+		if !labelOnly && len(item) != len(b.attributes) {
 			return fmt.Errorf("item %d has the wrong set of roles", i)
 		}
 		var tuple map[string]any
 		if b.multiple && b.compound {
 			tuple = make(map[string]any, len(b.attributes))
 		}
+		var hasID, hasType, projected bool
 		for _, a := range b.attributes {
+			if labelOnly && a.Role != "name" {
+				continue
+			}
 			if visible != nil && !visible(key, a.Key) {
 				continue
 			}
@@ -164,6 +185,13 @@ func (b *fieldBinding) project(key string, items []Item, out map[string]any, vis
 			if a.Role == "id" && b.cardinality != "" && (value == nil || value == "") {
 				return fmt.Errorf("item %d lacks a reference identity", i)
 			}
+			projected = true
+			if a.Role == "id" {
+				hasID = true
+			}
+			if a.Role == "type" {
+				hasType = true
+			}
 			switch {
 			case !b.multiple:
 				out[a.Key] = value
@@ -171,6 +199,21 @@ func (b *fieldBinding) project(key string, items []Item, out map[string]any, vis
 				tuple[role] = value
 			default:
 				list = append(list, value)
+			}
+		}
+		if link {
+			if !projected {
+				continue
+			}
+			polymorphic := b.cardinality == "parent" || b.cardinality == "parents"
+			canOpen := hasID && (!polymorphic || hasType)
+			if b.multiple {
+				tuple["canOpen"] = canOpen
+			} else {
+				if row.RelationAccess == nil {
+					row.RelationAccess = make(map[string]RelationAccess)
+				}
+				row.RelationAccess[key] = RelationAccess{CanOpen: canOpen}
 			}
 		}
 		if tuple != nil {

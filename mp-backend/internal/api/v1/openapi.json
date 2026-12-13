@@ -3582,7 +3582,24 @@
       "RecordValues": {
         "type": "object",
         "additionalProperties": true,
-        "description": "Properties are determined by the published object and the credential. A rich_text field accepts a Document value or null when optional. Singular fields use flat attribute names such as amountValue, amountCurrency, payerId and payerParentType. Multiple compound fields are arrays of items, for example contacts containing id and name. Title attributes and names in relation items are server outputs. Submit only the relation ID and, for polymorphic links, its parent type."
+        "description": "Properties are determined by the published object and the credential. A rich_text field accepts a Document value or null when optional. Singular fields use flat attribute names such as amountValue, amountCurrency, payerId and payerParentType. Multiple relations are arrays of objects. On read each item carries canOpen. A label-only item contains name and canOpen=false without id or parentType. For single links use relationAccess on the record. Names and navigation hints are outputs. Submit only the relation ID and, for polymorphic links, its parent type."
+      },
+      "RelationAccess": {
+        "type": "object",
+        "readOnly": true,
+        "description": "Navigation hints keyed by the logical field name of each projected single link. Open a target only when canOpen is true. This does not grant permission to modify a link. Multiple links carry canOpen on each item in values.",
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "canOpen"
+          ],
+          "properties": {
+            "canOpen": {
+              "type": "boolean"
+            }
+          }
+        }
       },
       "Record": {
         "type": "object",
@@ -3602,6 +3619,9 @@
           "values": {
             "$ref": "#/components/schemas/RecordValues"
           },
+          "relationAccess": {
+            "$ref": "#/components/schemas/RelationAccess"
+          },
           "warnings": {
             "type": "array",
             "items": {
@@ -3620,14 +3640,25 @@
           {
             "id": "843c85fd-e4f7-49ca-a033-8da8ed9c65e7",
             "version": 1,
+            "relationAccess": {
+              "payer": {
+                "canOpen": false
+              }
+            },
             "values": {
               "name": "Invoice 15",
+              "payerName": "Acme",
               "amountCurrency": "RUB",
               "amountValue": "125.50",
               "contacts": [
                 {
                   "id": "1ab9f7fe-b1a3-4f98-8577-595e578efe31",
-                  "name": "Supplier"
+                  "name": "Supplier",
+                  "canOpen": true
+                },
+                {
+                  "name": "Buyer",
+                  "canOpen": false
                 }
               ]
             }
@@ -4874,6 +4905,7 @@
             "type": "string"
           },
           "targets": {
+            "description": "Readable target objects. A display-only relation can have no targets. Use the record's navigation hints for individual links.",
             "type": "array",
             "items": {
               "type": "string"
@@ -5224,6 +5256,9 @@
           },
           "values": {
             "$ref": "#/components/schemas/RecordValues"
+          },
+          "relationAccess": {
+            "$ref": "#/components/schemas/RelationAccess"
           },
           "warnings": {
             "type": "array",

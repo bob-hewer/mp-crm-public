@@ -95,7 +95,12 @@ func TestBulkExportBatchesDetailProjections(t *testing.T) {
 		var got []string
 		for _, row := range rows {
 			got = append(got, row.ID)
-			if row.Values["nextName"] != name || len(row.Warnings) != 0 {
+			access, hasAccess := row.RelationAccess["next"]
+			if !hasAccess || access.CanOpen != (actor.SubjectID == p.SubjectID) {
+				t.Fatalf("exported navigation: %+v", row)
+			}
+			_, hasID := row.Values["nextId"]
+			if row.Values["nextName"] != name || hasID != (actor.SubjectID == p.SubjectID) || len(row.Warnings) != 0 {
 				t.Fatalf("unexpected linked projection: %+v", row)
 			}
 		}
@@ -112,7 +117,7 @@ func TestBulkExportBatchesDetailProjections(t *testing.T) {
 		name  string
 	}{
 		{p, "linked title", "readable target"},
-		{reader, nil, "hidden required target"},
+		{reader, "linked title", "label without target access"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			export(t, test.actor, test.label, []string{first.ID}) // Warm the relation projection and pool.

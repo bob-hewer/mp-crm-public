@@ -1,11 +1,14 @@
 package postgres
 
 import (
+	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 	"testing/fstest"
 	"time"
 
+	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
@@ -109,12 +112,13 @@ func TestRecordScopesPairFieldsWithTheirRows(t *testing.T) {
 		t.Fatal("own row did not combine direct and group attribute grants", ownValues)
 	}
 	links := ownValues["peers"].([]any)
-	if len(links) != 1 {
-		t.Fatal("hidden target leaked", links)
-	}
-	item := links[0].(map[string]any)
-	if len(item) != 1 || item["name"] != nil {
-		t.Fatal("hidden link ID or inaccessible target title", item)
+	// The link names are readable on this row. Its IDs are hidden, so even
+	// the shared member cannot be opened through the relation.
+	if !reflect.DeepEqual(links, []any{
+		map[string]any{"name": "Hidden", "canOpen": false},
+		map[string]any{"name": "Shared", "canOpen": false},
+	}) {
+		t.Fatal("expected non-navigable labels", links)
 	}
 	if _, err := repo.Get(ctx, actor, "Deal", hidden.ID); !errors.Is(err, records.ErrNotFound) {
 		t.Fatal(err)
@@ -335,5 +339,110 @@ func TestInverseRelationNoOpRequiresPhysicalOwnerPermission(t *testing.T) {
 	}
 	if _, err = f.Update(ctx, actor, "Box", box.ID, records.Change{Version: box.Version, Values: map[string]any{"contents": []any{map[string]any{"id": item.ID}}}}); !errors.Is(err, records.ErrForbidden) {
 		t.Fatalf("whole endpoint replacement omitted physical owner's relate permission: %v", err)
+	}
+}
+
+func TestRelationDisplayAndNavigation(t *testing.T) {
+	ctx := t.Context()
+	r, _, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Customer.json": {Data: []byte(`{"fields":{"owner":{"type":"relation"}},"relations":{"owner":{"targets":["User"]}}}`)},
+		"definition/objects/Order.json":    {Data: []byte(`{"fields":{"customer":{"type":"relation"},"buyer":{"type":"parent"},"customers":{"type":"relation_many"},"related":{"type":"parent_many"}},"relations":{"customer":{"targets":["Customer"]},"buyer":{"targets":["Customer","Order"]},"customers":{"targets":["Customer"]},"related":{"targets":["Customer","Order"]}}}`)},
+	})
+	actor, role := costActor(t, r, admin)
+	makeCustomer := func(name, owner string) records.Row {
+		return fCreate(t, r.RecordRepository, admin, "Customer", map[string]any{"name": name, "ownerId": owner})
+	}
+	closed := makeCustomer("Private", admin.SubjectID)
+	open := makeCustomer("Mine", actor.SubjectID)
+	order := fCreate(t, r.RecordRepository, admin, "Order", map[string]any{
+		"name": "Test", "customerId": closed.ID, "buyerId": closed.ID, "buyerParentType": "Customer",
+		"customers": []any{map[string]any{"id": closed.ID}, map[string]any{"id": open.ID}},
+		"related":   []any{map[string]any{"id": closed.ID, "parentType": "Customer"}, map[string]any{"id": open.ID, "parentType": "Customer"}},
+	})
+	grant := func(object string, policy records.ObjectACL) {
+		t.Helper()
+		if err := r.publishACL(ctx, admin, object, policy); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policy := records.ObjectACL{Grants: []records.RoleGrant{
+		{RoleID: role, Action: "read", Scope: "all"}, {RoleID: role, Action: "update", Scope: "all"}, {RoleID: role, Action: "relate", Scope: "all"},
+	}}
+	grant("Order", policy)
+	// The target object is entirely unavailable. The relation endpoint must
+	// only return the requested label and its own navigation hint.
+	h := replayHTTP{recordhttp.Handler{Repository: r, Snapshot: r.snapshot}, actor}
+	status, payload, err := h.execute(t, "GET", "/records/Order/"+order.ID+"/relations/customer", "", "")
+	var result struct {
+		Values map[string]any            `json:"values"`
+		Access map[string]map[string]any `json:"relationAccess"`
+	}
+	if err != nil || status != 200 || json.Unmarshal([]byte(payload), &result) != nil ||
+		!reflect.DeepEqual(result.Values, map[string]any{"customerName": "Private"}) ||
+		!reflect.DeepEqual(result.Access, map[string]map[string]any{"customer": {"canOpen": false}}) {
+		t.Fatalf("label-only response %d %s %v", status, payload, err)
+	}
+	grant("Customer", records.ObjectACL{OwnerField: "owner", Grants: []records.RoleGrant{{RoleID: role, Action: "read", Scope: "own"}}})
+	page, err := r.Query(ctx, actor, "Order", records.Query{Fields: []string{"buyer", "customers", "related"}})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatal(page, err)
+	}
+	row := page.Items[0]
+	if access, ok := row.RelationAccess["buyer"]; !ok || access.CanOpen || len(row.RelationAccess) != 1 {
+		t.Fatal("wrong singular access hints", row.RelationAccess)
+	}
+	if _, hasID := row.Values["buyerId"]; hasID || row.Values["buyerName"] != "Private" {
+		t.Fatal(row)
+	}
+	if _, hasType := row.Values["buyerParentType"]; hasType {
+		t.Fatal(row)
+	}
+	for _, field := range []string{"customers", "related"} {
+		items := row.Values[field].([]any)
+		if len(items) != 2 {
+			t.Fatal(field, items)
+		}
+		byName := map[any]any{}
+		for _, v := range items {
+			m := v.(map[string]any)
+			byName[m["name"]] = m
+		}
+		want := map[string]any{"id": open.ID, "name": "Mine", "canOpen": true}
+		if field == "related" {
+			want["parentType"] = "Customer"
+		}
+		if !reflect.DeepEqual(byName["Mine"], want) || !reflect.DeepEqual(byName["Private"], map[string]any{"name": "Private", "canOpen": false}) {
+			t.Fatal(field, items)
+		}
+	}
+	if _, err = r.Get(ctx, actor, "Customer", closed.ID); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal(err)
+	}
+	changed, err := r.Update(ctx, actor, "Order", order.ID, records.Change{Version: order.Version, Values: map[string]any{"name": "Revised"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.Update(ctx, actor, "Order", order.ID, records.Change{Version: changed.Version, Values: map[string]any{"customers": []any{}}}); err == nil {
+		t.Fatal("silently removed closed target")
+	}
+	_, err = r.ChangeLink(ctx, actor, "Order", order.ID, "customers", records.Ref{Object: "Customer", ID: open.ID}, false, changed.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := r.Get(ctx, admin, "Order", order.ID)
+	if err != nil || saved.Values["customerId"] != closed.ID || !reflect.DeepEqual(saved.Values["customers"], []any{map[string]any{"id": closed.ID, "name": "Private", "canOpen": true}}) {
+		t.Fatal(saved, err)
+	}
+	policy.Grants[0].AttributeAccess = map[string]metadata.AccessLevel{"customerName": metadata.AccessNone, "customersNames": metadata.AccessNone}
+	grant("Order", policy)
+	redacted, err := r.Get(ctx, actor, "Order", order.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, shown := redacted.RelationAccess["customer"]; shown {
+		t.Fatal("withheld label has a hint", redacted)
+	}
+	if _, shown := redacted.Values["customerName"]; shown || redacted.Values["customerId"] != nil || len(redacted.Values["customers"].([]any)) != 0 {
+		t.Fatal(redacted)
 	}
 }

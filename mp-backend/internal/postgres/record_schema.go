@@ -128,8 +128,10 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 		out.Document = document.Describe()
 	}
 	out.Multiple = ft.Collection || ft.Relation == "many" || ft.Relation == "parents"
+	labelsOnly := false
 	if ft.Relation != "" {
-		for _, target := range t.cat.RelationTargets(object, key) {
+		targets := t.cat.RelationTargets(object, key)
+		for _, target := range targets {
 			err := t.allow(target, "read")
 			if errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) {
 				continue
@@ -140,13 +142,23 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 			out.Targets = append(out.Targets, target)
 		}
 		if len(out.Targets) == 0 {
-			return out, nil
+			// A source label can still be displayed without offering a
+			// target to open, edit or use as a query path.
+			if !slices.ContainsFunc(targets, func(target string) bool { return t.relationTitle(target) != "" }) {
+				return out, nil
+			}
+			labelsOnly = true
+			canWrite = false
 		}
 	}
 	// Never send raw object definitions, candidate policies, validation
 	// predicates, hidden program inputs, defaults, ACLs or workflow settings.
 	out.Settings = map[string]json.RawMessage{}
-	for _, name := range []string{"label", "description", "presentation", "required", "editability", "nullable", "min", "max", "minLength", "maxLength", "minItems", "maxItems", "preserveEmpty", "precision", "currency", "allowCustomOptions", "options", "materialized", "allowCreate"} {
+	settings := []string{"label", "description", "presentation", "required", "editability", "nullable", "min", "max", "minLength", "maxLength", "minItems", "maxItems", "preserveEmpty", "precision", "currency", "allowCustomOptions", "options", "materialized", "allowCreate"}
+	if labelsOnly {
+		settings = []string{"label", "description"}
+	}
+	for _, name := range settings {
 		if raw := f.Settings[name]; raw != nil && t.cat.FieldSetting(object, key, "/settings/"+name).Visible {
 			out.Settings[name] = raw
 		}
@@ -165,6 +177,9 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 		out.Update = false
 	}
 	for _, a := range attrs {
+		if labelsOnly && a.Role != "name" {
+			continue
+		}
 		use := t.cat.AttributeUse(object, a.Key)
 		if !use.Visible || !d.PermitsValue("read", metadata.AnyScope, key, a.Key) {
 			if a.Storage != "derived" {
@@ -191,7 +206,7 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 				}
 			}
 		}
-		if use.Filterable {
+		if use.Filterable && !labelsOnly {
 			_, err := t.queryVisibility(object, a, &[]any{})
 			if err != nil && !errors.Is(err, records.ErrInvalid) {
 				return out, err

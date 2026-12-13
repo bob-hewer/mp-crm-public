@@ -189,8 +189,8 @@ func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 			t.Fatalf("unexpected peers: %v", links)
 		}
 		for _, link := range links {
-			if item := link.(map[string]any); item["name"] != nil {
-				t.Fatalf("disclosed target title: %v", item)
+			if item := link.(map[string]any); item["name"] != "Title" || item["canOpen"] != true {
+				t.Fatalf("missing independently readable relation label: %v", item)
 			}
 		}
 	}

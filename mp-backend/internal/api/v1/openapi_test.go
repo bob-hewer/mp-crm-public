@@ -361,6 +361,15 @@ func TestOpenAPICardAndCandidateContracts(t *testing.T) {
 			t.Errorf("%s has no rule states", name)
 		}
 	}
+	access := objectAt(t, schemas, "RelationAccess", "additionalProperties")
+	if !reflect.DeepEqual(access["required"], []any{"canOpen"}) || objectAt(t, access, "properties", "canOpen")["type"] != "boolean" {
+		t.Error("every single-link access hint requires canOpen")
+	}
+	for _, name := range []string{"CreateRecord", "UpdateRecord", "SetRelation", "RelatedRecord"} {
+		if objectAt(t, schemas, name, "properties")["relationAccess"] != nil {
+			t.Errorf("relationAccess on command %s", name)
+		}
+	}
 	field := objectAt(t, schemas, "RecordFieldDescription", "properties")
 	if objectAt(t, field, "program")["$ref"] != "#/components/schemas/FieldProgram" {
 		t.Error("no checked program on fields")

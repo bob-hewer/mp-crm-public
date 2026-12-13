@@ -29,6 +29,8 @@
 
 ### Changed
 
+- Go record reads expose [navigation per linked record](docs/architecture/RECORDS.md#relation-labels-and-navigation). A readable relation name now shows the target title even without target read access. Review source name grants before upgrading. Clients must handle items with a name and `canOpen: false` but no ID. Regenerate pending record exports if their projection has changed.
+
 - General and newly created roles now have [materialized permissions](docs/architecture/ACL.md#role-templates-creation-and-migration). New objects receive explicit role entries. Template upgrades preserve permissions customized on existing objects.
 
 - Go metadata files carry [format and edit versions](docs/architecture/GO_METADATA.md#file-versions-and-manual-recovery). Object ACL saves reject stale edits. A definite rollback of a draft save allows further edits. The [browser API documentation generator](docs/ARCHITECTURE.md#browser-and-integration-api-contracts) produces an offline OpenAPI document.
