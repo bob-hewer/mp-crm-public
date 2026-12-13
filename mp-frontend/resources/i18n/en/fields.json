@@ -23,6 +23,7 @@
   "contact": "Contact",
   "enum": "Status",
   "relation": "Owner",
+  "recordLabel": "Record",
   "relations": "Single relations",
   "performer": "Performer",
   "create": "Create",

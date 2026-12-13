@@ -94,11 +94,11 @@ test('the type trigger fits one quarter of the group and short options use the f
 })
 
 test('creation requires a concrete object and long suggestions can grow beyond the group', async ({ page }) => {
-  const updates = await record(page)
+  const name = 'Аудиостудия экспериментальной музыки «Северный звук»'
+  const updates = await record(page, { createdName: name })
   const field = page.locator('[data-field-type="parent"]')
   const group = field.getByRole('group', { name: 'Связано с' })
   const width = (await group.boundingBox())!.width
-  const name = 'Аудиостудия экспериментальной музыки «Северный звук»'
   const input = field.locator('input[role="combobox"]')
   await input.fill(name)
   await page.getByRole('option', { name: 'Создать' }).click()

@@ -7,7 +7,7 @@ import en from '../../resources/i18n/en/fields.json'
 import ru from '../../resources/i18n/ru/fields.json'
 import { ExpressionSamples } from './ExpressionSamples'
 import { previewTool } from './PreviewHeader'
-import { RelationSamples } from './RelationSamples'
+import { MixedMembers, RelationSamples } from './RelationSamples'
 import { TiledField, TiledValue } from './TiledField'
 import { SwitchControl } from './ValueControls'
 import { defaultAppearance } from './control-appearance'
@@ -77,7 +77,9 @@ function Fields({ locale, restricted = false }: { locale: 'ru' | 'en'; restricte
                   {types.map(fieldType => (
                     <TiledField key={fieldType} fieldType={fieldType} label={label(fieldType)} dark={dark}
                       disabled={disabled} required={fieldType === 'short_text'}>
-                      {control => <FieldSample {...control} fieldType={fieldType} t={t} />}
+                      {control => restricted && fieldType === 'relation_many'
+                        ? <MixedMembers {...control} t={t} />
+                        : <FieldSample {...control} fieldType={fieldType} t={t} />}
                     </TiledField>
                   ))}
                 </div>

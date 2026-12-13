@@ -12,7 +12,6 @@ export type RelationObjects = {
   objectLabel: string
   allLabel: string
   locale: string
-  typeAttribute: string
 }
 
 type Filter = {

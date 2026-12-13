@@ -62,6 +62,16 @@ it('shows a name and avatar without a card URL when a visible relation cannot be
   expect(screen.getByRole('link', { name: 'Alex' })).toHaveAttribute('href', '/records/User/a')
 })
 
+it('keeps a readable card link when the relation itself is read-only and never opens a picker', () => {
+  const { rerender } = render(<RelationControl {...props} value={records[0]} onValueChange={vi.fn()} readOnly />)
+  expect(screen.getByRole('link', { name: 'Alex' })).toHaveAttribute('href', '/records/User/a')
+  expect(screen.queryByRole('button')).toBeNull()
+  rerender(<RelationControl {...props} value={null} onValueChange={vi.fn()} readOnly />)
+  expect(screen.queryByRole('link')).toBeNull()
+  expect(screen.queryByRole('button')).toBeNull()
+  expect(screen.queryByRole('combobox')).toBeNull()
+})
+
 it('preserves a disabled value outside the candidates and blocks both actions', async () => {
   const user = userEvent.setup()
   const onValueChange = vi.fn()

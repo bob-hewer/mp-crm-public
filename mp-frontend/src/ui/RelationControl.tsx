@@ -3,6 +3,7 @@ import { Dialog } from '@base-ui/react/dialog'
 import { Field } from '@base-ui/react/field'
 import { IconFilter, IconListSearch, IconPlus, IconSearch, IconX } from '@tabler/icons-react'
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { readRelation, type RelationBinding } from '../relations'
 import { ButtonControl, InputControl, segmentButtonAppearance } from './ActionControls'
 import { ComboboxEntry, ComboboxPopup, itemClasses } from './ChoiceControls'
 import { ControlAvatar, type AvatarValue } from './ControlAvatar'
@@ -45,6 +46,7 @@ type Options = TileControl & Omit<Selection, 'value'> & {
 
 type Props = Options & {
   value: RelationValue | null
+  readOnly?: boolean
   onValueChange: (value: RelationRecord | null) => void
 }
 
@@ -61,19 +63,36 @@ function filterRecords(records: readonly RelationRecord[], object: string) {
 }
 
 // The record schema supplies the writable attributes. Titles and avatars stay local.
-export function EditableRelation({ attribute, initialValue, ...props }: Options & {
-  attribute: string
+export function EditableRelation({ binding, initialValue, fallback, ...props }: Options & {
+  binding: RelationBinding
+  fallback: string
   initialValue: RelationValue | null
 }) {
-  const [value, onValueChange] = useFieldDraft(initialValue, next => {
-    const { polymorphic } = props
-    // A withheld ID is distinct from an explicit clear when comparing drafts.
-    if (next && !next.id) return {}
-    if (!polymorphic) return { [attribute]: next?.id ?? null }
-    if (next && !next.object) throw new Error('A polymorphic relation requires the object key')
-    return { [attribute]: next?.id ?? null, [polymorphic.typeAttribute]: next?.object ?? null }
-  })
-  return <RelationControl {...props} value={value} onValueChange={onValueChange} />
+  const [value, onValueChange] = useFieldDraft<RelationValue | null | undefined>(initialValue, next => {
+    if (!binding.editable || !binding.id || next === undefined || (next && !next.id)) return {}
+    if (!binding.parent) return { [binding.id]: next?.id ?? null }
+    if (!binding.type || (next && !next.object)) throw new Error('A polymorphic relation requires the object key')
+    return { [binding.id]: next?.id ?? null, [binding.type]: next?.object ?? null }
+  }, row => readRelation(row, binding, fallback))
+  if (value === undefined) return null
+  return <RelationControl {...props} value={value} readOnly={!binding.editable} onValueChange={onValueChange} />
+}
+
+export function RelationName({ value, recordHref, appearance, disabled }: {
+  value: RelationValue
+  recordHref: Options['recordHref']
+  appearance: TileControl['appearance']
+  disabled?: boolean
+}) {
+  return (
+    <>
+      {value.avatar && <ControlAvatar avatar={value.avatar} className="size-control-xs text-accent" />}
+      {!disabled && value.canOpen === true && value.id ? (
+        <a className={`truncate text-accent ${textClasses('link', appearance.fontSize)}`}
+          href={recordHref(value)} title={value.label}>{value.label}</a>
+      ) : <span className="truncate" title={value.label}>{value.label}</span>}
+    </>
+  )
 }
 
 function RecordLabel({ record, object, dark, size }: {
@@ -176,7 +195,7 @@ function RelationPicker({ records, value, labels, dark, renderCreate, onApply, p
 }
 
 export function RelationControl({
-  appearance, disabled: disabledProp, label, labels, required, records, polymorphic, value, recordHref, onValueChange, allowCreate, renderCreate,
+  appearance, disabled: disabledProp, label, labels, required, records, polymorphic, value, recordHref, onValueChange, allowCreate, renderCreate, readOnly,
 }: Props) {
   const disabled = useControlDisabled(disabledProp)
   const field = useFieldSession()
@@ -220,22 +239,23 @@ export function RelationControl({
     setDialog(null)
   }
 
+  const missingIdentity = value && (!value.id || (polymorphic && !value.object))
+  const display = (value || readOnly) && (
+    <div className={`${frame.className} w-full min-w-0`} style={frame.style} data-field-view="">
+      {value && <RelationName value={value} appearance={appearance} recordHref={recordHref} disabled={disabled || !!missingIdentity} />}
+    </div>
+  )
+  // Replacing a relation also removes its old target. This requires a readable identity.
+  if (readOnly || missingIdentity) return display
+
   return (
     <>
       {/* Children.map counts the optional selector slot even when it is empty. */}
       <ControlGroup appearance={appearance} label={label} disabled={disabled} growIndex={1}
         segmentClasses={polymorphic ? ['min-w-0 max-w-1/4'] : undefined}>
-        {polymorphic && (!value || value.object) && <RelationObjectSelect config={polymorphic} appearance={appearance}
+        {polymorphic && <RelationObjectSelect config={polymorphic} appearance={appearance}
           value={value?.object ?? object} locked={!!value} onChange={setObject} />}
-        {value ? (
-          <div className={`${frame.className} w-full min-w-0`} style={frame.style} data-field-view="">
-            {value.avatar && <ControlAvatar avatar={value.avatar} className="size-control-xs text-accent" />}
-            {!disabled && value.canOpen && value.id && (!polymorphic || value.object) ? (
-              <a className={`truncate text-accent ${textClasses('link', appearance.fontSize)}`}
-                href={recordHref(value)} title={value.label}>{value.label}</a>
-            ) : <span className="truncate" title={value.label}>{value.label}</span>}
-          </div>
-        ) : (
+        {display || (
           <Combobox.Root<Option> items={items} disabled={disabled} required={required}
             value={null} inputValue={query} open={open && !disabled && !dialog}
             itemToStringLabel={option => option.label} itemToStringValue={recordKey}

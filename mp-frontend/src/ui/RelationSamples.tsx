@@ -1,8 +1,9 @@
 import { Field } from '@base-ui/react/field'
 import { IconX } from '@tabler/icons-react'
 import { useEffect, useState } from 'react'
+import { readRelation, readRelationMembers, relationBinding, type RelationBinding } from '../relations'
 import { ButtonControl, InputControl } from './ActionControls'
-import { EditableRelation, type RelationRecord, type RelationValue } from './RelationControl'
+import { EditableRelation, RelationName, type RelationRecord, type RelationValue } from './RelationControl'
 import { RelationObjectSelect, type RelationObjects } from './RelationObjects'
 import { TiledField, TiledValue, type TileControl } from './TiledField'
 import { ControlAvatar } from './ControlAvatar'
@@ -69,7 +70,8 @@ function CreateSample({ t, dark, initialName, initialObject, polymorphic, onCanc
   )
 }
 
-function SampleControl({ control, records, initialValue, t, allowCreate, onCreate, polymorphic }: {
+function SampleControl({ control, records, binding, initialValue, t, allowCreate, onCreate, polymorphic }: {
+  binding: RelationBinding
   initialValue: RelationValue | null
   polymorphic?: RelationObjects
   control: TileControl
@@ -80,7 +82,7 @@ function SampleControl({ control, records, initialValue, t, allowCreate, onCreat
 }) {
   return (
     <EditableRelation {...control} records={records} initialValue={initialValue}
-      attribute={polymorphic ? 'relatedId' : allowCreate ? 'performerId' : 'ownerId'} polymorphic={polymorphic}
+      binding={binding} fallback={t('recordLabel')} polymorphic={polymorphic}
       recordHref={record => sampleHref(record, allowCreate)}
       labels={{
         search: t('search'), empty: t('empty'), clear: t('clear'), filters: t('filters'),
@@ -109,10 +111,22 @@ function Sample({ t, dark, disabled, showTypes, allowCreate, polymorphic, restri
 }) {
   const [examples] = useState(() => polymorphic ? mixedCandidates(t) : candidates(t))
   const [records, setRecords] = useState(() => restricted ? examples.slice(1) : examples)
+  const key = polymorphic ? 'related' : allowCreate ? 'performer' : 'owner'
+  const onlyName = restricted && !polymorphic
+  const binding = relationBinding(key, {
+    relation: polymorphic ? 'parent' : 'one', update: !onlyName,
+    targets: onlyName ? undefined : polymorphic?.objects.map(item => item.key) ?? [allowCreate ? 'Artist' : 'User'],
+    attributes: [
+      { key: key + 'Name', role: 'name' },
+      ...onlyName ? [] : [{ key: key + 'Id', role: 'id' }],
+      ...polymorphic ? [{ key: key + 'ParentType', role: 'type' }] : [],
+    ],
+  })
   const first = examples[0]
-  const initialValue: RelationValue | null = restricted
-    ? { label: first.label, avatar: first.avatar, object: first.object, canOpen: false }
-    : allowCreate ? null : first
+  const projected = restricted ? readRelation({
+    values: { [key + 'Name']: first.label }, relationAccess: { [key]: { canOpen: false } },
+  }, binding, t('recordLabel')) : null
+  const initialValue = projected ? { ...projected, avatar: first.avatar } : allowCreate ? null : first
   const [hash, setHash] = useState(location.hash)
   const card = records.find(record => record.canOpen && sampleHref(record, allowCreate) === hash)
   const fieldType = polymorphic ? 'parent' : 'relation'
@@ -132,7 +146,8 @@ function Sample({ t, dark, disabled, showTypes, allowCreate, polymorphic, restri
     <>
       <TiledField fieldType={fieldType} label={showTypes ? fieldType : label} dark={dark} disabled={disabled}
         widthUnits={polymorphic ? 1.5 : 1}>
-        {control => <SampleControl {...{ control, records, initialValue, t, allowCreate, polymorphic }} onCreate={record => setRecords([record, ...records])} />}
+        {control => <SampleControl {...{ control, records, binding, initialValue, t, allowCreate, polymorphic }}
+          onCreate={record => setRecords([record, ...records])} />}
       </TiledField>
       <Modal open={!!card} title={card?.label ?? label} onClose={close}>
         {card && (
@@ -153,10 +168,27 @@ function Sample({ t, dark, disabled, showTypes, allowCreate, polymorphic, restri
   )
 }
 
+export function MixedMembers({ t, appearance, disabled }: TileControl & { t: FieldLabels }) {
+  const [closed, open] = candidates(t)
+  const members = readRelationMembers({ values: { people: [
+    { name: closed.label, canOpen: false },
+    { name: open.label, id: open.id, canOpen: true },
+  ] } }, 'people', 'many', t('recordLabel'))
+  return (
+    <div data-field-view="">
+      {members?.map((value, index) => (
+        <div key={value.id ?? index} className="flex min-h-control-md items-center gap-gutter-md px-inset-md">
+          <RelationName value={value} appearance={appearance} disabled={disabled} recordHref={record => sampleHref(record, false)} />
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export function RelationSamples({ locale, restricted, ...props }: SampleProps & { locale: string; restricted?: boolean }) {
   const { t } = props
   const polymorphic: RelationObjects = {
-    locale, objectLabel: t('objectType'), allLabel: t('allObjects'), typeAttribute: 'relatedParentType',
+    locale, objectLabel: t('objectType'), allLabel: t('allObjects'),
     objects: [
       { key: 'Company', label: t('company'), palette: 'teal' },
       { key: 'Contact', label: t('contact'), palette: 'sky' },

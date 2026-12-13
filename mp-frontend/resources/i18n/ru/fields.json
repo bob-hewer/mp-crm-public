@@ -23,6 +23,7 @@
   "contact": "Контакт",
   "enum": "Статус",
   "relation": "Ответственный",
+  "recordLabel": "Запись",
   "relations": "Одиночные связи",
   "performer": "Исполнитель",
   "create": "Создать",

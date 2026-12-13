@@ -16,6 +16,11 @@ const issue = z.object({
 const problem = z.object({ error: z.string(), issues: z.array(issue).optional() })
 
 export type RecordValues = z.infer<typeof attributes>
+const projection = z.object({
+  values: attributes,
+  relationAccess: z.record(z.string(), z.object({ canOpen: z.boolean() })).optional(),
+})
+export type RecordProjection = z.infer<typeof projection>
 
 export class RecordRequestError extends Error {
   constructor(
@@ -31,11 +36,11 @@ export class RecordRequestError extends Error {
 // only its writable attributes, including explicit nulls for a cleared value.
 export function createRecordPatcher(source: z.infer<typeof record>) {
   const { object, id, csrfToken, version: initialVersion } = record.parse(source)
-  const acknowledgement = z.object({ id: z.literal(id), version, values: z.object({}) })
+  const acknowledgement = projection.extend({ id: z.literal(id), version })
   let currentVersion = initialVersion
-  let pending = Promise.resolve()
+  let pending: Promise<unknown> = Promise.resolve()
 
-  return async (changes: RecordValues): Promise<void> => {
+  return async (changes: RecordValues): Promise<RecordProjection | undefined> => {
     // Capture the edit now, but read its version only when it reaches the queue head.
     const values = attributes.parse(changes)
     if (!Object.keys(values).length) return
@@ -50,15 +55,18 @@ export function createRecordPatcher(source: z.infer<typeof record>) {
         const { data } = problem.safeParse(await response.json().catch(() => null))
         throw new RecordRequestError(response.status, data?.error, data?.issues)
       }
-      currentVersion = acknowledgement.parse(await response.json()).version
+      const saved = acknowledgement.parse(await response.json())
+      currentVersion = saved.version
+      return saved
     }
 
-    pending = pending.then(send, error => {
+    const request = pending.then(send, error => {
       // A stale version requires a fresh snapshot. Other failed edits leave the
       // version untouched and do not prevent a separate correction.
       if (error instanceof RecordRequestError && error.status === 409) throw error
       return send()
     })
-    return pending
+    pending = request
+    return request
   }
 }

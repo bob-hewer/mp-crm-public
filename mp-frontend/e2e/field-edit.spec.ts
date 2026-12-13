@@ -112,13 +112,31 @@ test('a visible reference without card access keeps its label and avatar out of 
   await expect(owner.locator('img')).toBeVisible()
   await expect(related.locator('img')).toHaveCount(0)
   for (const [field, name] of [[owner, 'Алёна Журавлёва'], [related, 'Северный звук']] as const) {
-    await expect(field.locator('a, [role="link"]')).toHaveCount(0)
+    await expect(field.locator('a, [role="link"], button, [role="combobox"]')).toHaveCount(0)
     await field.getByText(name, { exact: true }).click()
     await expect(field).toHaveAttribute('data-field-mode', 'view')
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect(page).toHaveURL(url)
   }
   expect(updates).toEqual([])
+})
+
+test('saving a relation adopts the current card access even when the candidate was openable', async ({ page }) => {
+  await record(page)
+  const field = page.locator('[data-field-type="relation"]').filter({ hasText: 'Ответственный' })
+  await page.route('**/api/web/records/Album/*', async route => {
+    const id = route.request().url().split('/').pop()
+    expect(route.request().postDataJSON().values).toEqual({ ownerId: 'ce9100b6-47f4-4d37-b6ee-000000000002' })
+    await route.fulfill({ json: {
+      id, version: 5, values: { ownerName: 'Новый ответственный' }, relationAccess: { owner: { canOpen: false } },
+    } })
+  })
+  await field.getByRole('button', { name: 'Поиск' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('checkbox', { name: 'Максим Котов' }).click()
+  await dialog.getByRole('button', { name: 'Применить' }).click()
+  await expect(field.getByText('Новый ответственный')).toBeVisible()
+  await expect(field.locator('a, button')).toHaveCount(0)
 })
 
 test('a compound field keeps one edit across controls and a portalled choice list', async ({ page }) => {

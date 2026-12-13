@@ -3,10 +3,10 @@ import {
   createContext, useContext, useEffect, useMemo, useRef, useState,
   type Dispatch, type ReactNode, type SetStateAction,
 } from 'react'
-import { createRecordPatcher, RecordRequestError, type RecordValues } from '../records'
+import { createRecordPatcher, RecordRequestError, type RecordProjection, type RecordValues } from '../records'
 
 type RecordEditor = {
-  save: (values: RecordValues) => Promise<void>
+  save: ReturnType<typeof createRecordPatcher>
   error: string
   conflict: string
 }
@@ -42,8 +42,11 @@ export function useFieldSession() {
 
 // Bind one logical value per field. A compound control supplies its whole tuple
 // and serializes the writable attributes together at the end of the edit.
-export function useFieldDraft<T>(initial: T | (() => T), encode?: (value: T) => RecordValues):
-  [T, Dispatch<SetStateAction<T>>] {
+export function useFieldDraft<T>(
+  initial: T | (() => T),
+  encode?: (value: T) => RecordValues,
+  readSaved?: (row: RecordProjection) => T,
+): [T, Dispatch<SetStateAction<T>>] {
   const session = useFieldSession()
   const [value, setDraft] = useState(initial)
   // A picker can stage and finish in the same event, before React renders.
@@ -74,8 +77,16 @@ export function useFieldDraft<T>(initial: T | (() => T), encode?: (value: T) => 
         if (JSON.stringify(values) === JSON.stringify(encode(baseline.current))) return
         const request = ++submitted.current
         baseline.current = draft
-        return record.save(values).then(() => {
-          accepted.current = draft
+        return record.save(values).then(row => {
+          const saved = row && readSaved ? readSaved(row) : draft
+          accepted.current = saved
+          // Keep the new baseline for Escape without overwriting a newer edit.
+          if (request !== submitted.current) return
+          baseline.current = saved
+          if (Object.is(current.current, draft) && !Object.is(saved, draft)) {
+            current.current = saved
+            setDraft(saved)
+          }
         }, error => {
           if (request === submitted.current) baseline.current = accepted.current
           throw error
