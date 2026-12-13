@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"mime"
 	"mime/multipart"
@@ -126,11 +127,15 @@ func TestGoogleDriveServiceAccountTransfersThroughRclone(t *testing.T) {
 	}
 	t.Run("legacy", func(t *testing.T) { checkGoogleRoundTrip(t, binary, objectKey) })
 	t.Run("record", func(t *testing.T) { checkGoogleRoundTrip(t, binary, recordKey) })
+	t.Run("marker", func(t *testing.T) { checkGoogleRoundTrip(t, binary, markerKey) })
 }
 
 func checkGoogleRoundTrip(t *testing.T, binary, key string) {
 	c := storage.Config{Type: "google_drive", Options: googleOptions(t)}
-	const content = "Drive fixture\x00"
+	content := "Drive fixture\x00"
+	if key == markerKey {
+		content = string(storage.RecordMarker(orderID))
+	}
 	parts := strings.Split(key, "/")
 	dirs, name := parts[:len(parts)-1], parts[len(parts)-1]
 	folderAtDepth := func(depth int) string {
@@ -143,7 +148,7 @@ func checkGoogleRoundTrip(t *testing.T, binary, key string) {
 	created := 1
 	var object map[string]any
 	var tokens, reads, writes int
-	var duplicate bool
+	var duplicate, duplicateMarker bool
 	var mu sync.Mutex
 	googleTransferProxy(t, binary, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -192,6 +197,11 @@ func checkGoogleRoundTrip(t *testing.T, binary, key string) {
 			}
 			if strings.Contains(q, "'"+folderAtDepth(len(dirs))+"' in parents") && !strings.Contains(q, "mimeType='application/vnd.google-apps.folder'") && object != nil {
 				files = append(files, object)
+				if duplicateMarker {
+					second := maps.Clone(object)
+					second["id"] = "second"
+					files = append(files, second)
+				}
 			}
 			send(map[string]any{"files": files})
 		case r.Method == "POST" && r.URL.Path == "/drive/v3/files":
@@ -251,6 +261,34 @@ func checkGoogleRoundTrip(t *testing.T, binary, key string) {
 		}
 	}))
 	driver := GoogleDrive{}
+	if key == markerKey {
+		checkRemoteMarker(t, &driver, c)
+		mu.Lock()
+		if object != nil || writes != 1 {
+			t.Errorf("marker remains or unexpected writes: %v, %d", object, writes)
+		}
+		mu.Unlock()
+		if err := driver.EnsureRecordFolder(t.Context(), c, markerFolder, orderID); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		duplicateMarker = true
+		mu.Unlock()
+		if got, err := driver.FindMarkedFolder(t.Context(), c, orderFolder, orderID, "Прежнее название"); got != "" || !errors.Is(err, storage.ErrConflict) {
+			t.Fatal("duplicate markers in Drive folder", got, err)
+		}
+		if err := driver.RemoveRecordMarker(t.Context(), c, markerFolder, orderID); !errors.Is(err, storage.ErrConflict) {
+			t.Fatal("removed ambiguous marker", err)
+		}
+		mu.Lock()
+		duplicateMarker = false
+		duplicate = true
+		mu.Unlock()
+		if err := driver.EnsureRecordFolder(t.Context(), c, markerFolder, orderID); !errors.Is(err, storage.ErrConflict) {
+			t.Fatal("ambiguous Drive folder", err)
+		}
+		return
+	}
 	if err := driver.Put(t.Context(), c, key, fixtureFile(t, content), storage.DefaultUploadLimit); err != nil {
 		t.Fatal("Drive upload", err)
 	}

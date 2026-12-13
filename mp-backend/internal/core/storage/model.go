@@ -36,6 +36,7 @@ type Assignment struct {
 type File struct {
 	// Empty on existing files and raw transfers. Also persisted in the
 	// pending upload receipt so cleanup can locate an interrupted write.
+	FolderID     string `json:"folderId,omitempty"` // record UUID stored in the folder marker
 	BlobKey      string `json:"blobKey,omitempty"`
 	ID           string `json:"id"`
 	Purpose      string `json:"purpose"`

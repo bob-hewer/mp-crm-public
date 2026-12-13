@@ -13,9 +13,15 @@ import (
 // Reserve 512 bytes and a separator for the connection root in an S3 key.
 const maxRecordKeyBytes = 1024 - 512 - 1
 
+// RecordFolderBase excludes any disambiguating suffix. The repository
+// reserves the complete path once for all files of a record.
+func RecordFolderBase(object, objectLabel, recordTitle string) string {
+	return Files + "/" + recordPathPart(objectLabel, object, 80) + "/" + recordPathPart(recordTitle, "Без названия", 128)
+}
+
 // RecordBlobKey builds the destination for a bound upload. Directory budgets
 // stay independent of the file name so all parts of one image share a folder.
-func RecordBlobKey(u Upload, objectLabel, recordTitle, fieldLabel string, image bool) (string, error) {
+func RecordBlobKey(u Upload, folder, fieldLabel string, image bool) (string, error) {
 	if !identity.Valid(u.RecordID) || !identity.Valid(u.File.ID) || !metadata.ValidObjectKey(u.Object) ||
 		u.File.Purpose != "" && u.File.Purpose != Files {
 		return "", ErrInvalid
@@ -23,9 +29,10 @@ func RecordBlobKey(u Upload, objectLabel, recordTitle, fieldLabel string, image 
 	if u.Field != CommentField && u.Field != AvatarField && !metadata.ValidResourceKey(u.Field) {
 		return "", ErrInvalid
 	}
-	object := recordPathPart(objectLabel, u.Object, 80)
-	record := recordPathPart(recordTitle, "Без названия", 128) + " - " + u.RecordID
-	dir := Files + "/" + object + "/" + record + "/"
+	if !ValidRecordFolder(folder) {
+		return "", ErrInvalid
+	}
+	dir := folder + "/"
 	name := strings.TrimSpace(u.Name)
 	if u.Field == AvatarField || image {
 		dir += "Изображение/"
@@ -58,7 +65,7 @@ func RecordBlobKey(u Upload, objectLabel, recordTitle, fieldLabel string, image 
 	if limit < len("Файл") {
 		return "", ErrInvalid
 	}
-	file := File{ID: u.File.ID, Purpose: Files, BlobKey: dir + recordPathPart(name, "Файл", limit) + suffix}
+	file := File{ID: u.File.ID, Purpose: Files, FolderID: u.RecordID, BlobKey: dir + recordPathPart(name, "Файл", limit) + suffix}
 	if !file.ValidBlobKey() {
 		return "", ErrInvalid
 	}

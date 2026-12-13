@@ -102,6 +102,9 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if err := reconcilePlacement(ctx, tx); err != nil {
 		return err
 	}
+	if err := reconcileRecordFolders(ctx, tx); err != nil {
+		return err
+	}
 	if err := reconcileWebhooks(ctx, tx); err != nil {
 		return err
 	}

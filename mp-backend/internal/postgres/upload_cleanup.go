@@ -127,7 +127,7 @@ func (r *RecordRepository) claimUpload(ctx context.Context, j jobs.Job) (uploadC
  ORDER BY expires_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
  UPDATE `+recordUploads+` u SET deleting=true,cleanup_after=clock_timestamp()+$1::interval,
  cleanup_token=pg_catalog.gen_random_uuid()
- FROM candidate c WHERE u.id=c.id RETURNING u.id::text,u.cleanup_token::text,u.meta,u.alternate_key`, fileOperationLease).Scan(&id, &claim.token, &claim.file, &claim.alternate)
+ FROM candidate c WHERE u.id=c.id RETURNING u.id::text,u.cleanup_token::text,u.meta,CASE WHEN u.copy_started THEN u.alternate_key ELSE '' END`, fileOperationLease).Scan(&id, &claim.token, &claim.file, &claim.alternate)
 		if err != nil {
 			return err
 		}
@@ -160,6 +160,7 @@ func (r *RecordRepository) UploadCleanup(files blobRemover) jobs.Handler {
 		if claim.alternate != "" {
 			other := claim.file
 			other.BlobKey = claim.alternate
+			other.FolderID = "" // The alternate can belong to a different record or staging.
 			if err := files.RemoveBlobs(work, other); err != nil {
 				return jobs.Step{}, err
 			}

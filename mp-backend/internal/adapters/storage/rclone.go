@@ -34,6 +34,7 @@ func command(ctx context.Context, remote map[string]string, args ...string) *exe
 }
 
 type rcloneProvider interface {
+	Destination(storage.Config) string
 	Validate(storage.Config) error
 	remote(context.Context, storage.Config) (remote, error)
 }

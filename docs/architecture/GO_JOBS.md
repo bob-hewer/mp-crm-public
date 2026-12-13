@@ -74,7 +74,7 @@ Back up the jobs schema with the rest of the CRM database, including records, st
 
 ## Record file placement
 
-The `attachment_placement` maintenance schedule runs every minute in the `bulk` group. Each step claims at most one due file. A file can require several steps for [placement, retirement and a final title check](GO_STORAGE.md#placement-and-renames). A failed transfer postpones the file by five minutes so another file can proceed. Placement and cleanup coordinate with the `storage` group's repair jobs through leases on the upload.
+The `attachment_placement` maintenance schedule runs every minute in the `bulk` group. Each step claims at most one due file. A file can require several steps for [placement, retirement and a final title check](GO_STORAGE.md#placement-and-renames). The worker also retires a [folder marker](GO_STORAGE.md#duplicate-record-titles) once no upload references it. A failed transfer postpones the file by five minutes so another file can proceed. Placement and cleanup coordinate with the `storage` group's repair jobs through leases on the upload.
 
 ## Reservation cleanup
 

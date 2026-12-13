@@ -24,17 +24,29 @@ func (a *Adapters) FindRecordFolder(ctx context.Context, c Config, parent, recor
 // Use a renamed directory only as a source of verified bytes. Never delete
 // files found by discovery or change the address recorded by the CRM.
 func (s *Service) renamedRecordCopy(ctx context.Context, f File, target string) *stagedFile {
-	finder, ok := s.driver.(recordFolderFinder)
-	if !ok || ctx.Err() != nil || !f.ValidBlobKey() {
+	if ctx.Err() != nil || !f.ValidBlobKey() {
 		return nil
 	}
 	parts := strings.Split(f.BlobKey, "/")
 	if len(parts) < 5 {
 		return nil
 	}
-	recordID := namedID(parts[2], false)
-	if recordID == "" {
-		return nil
+	recordID := f.FolderID
+	var find func(context.Context, Config, string, string, string) (string, error)
+	if recordID != "" {
+		finder, ok := s.driver.(recordMarkerDriver)
+		if !ok {
+			return nil
+		}
+		find = finder.FindMarkedFolder
+	} else {
+		// Record directories created before markers carried the full ID.
+		recordID = namedID(parts[2], false)
+		finder, ok := s.driver.(recordFolderFinder)
+		if !ok || recordID == "" {
+			return nil
+		}
+		find = finder.FindRecordFolder
 	}
 	c, err := s.repo.GetConnection(ctx, target)
 	if err != nil {
@@ -42,11 +54,11 @@ func (s *Service) renamedRecordCopy(ctx context.Context, f File, target string) 
 	}
 	lookup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	folder, err := finder.FindRecordFolder(lookup, c.Config, strings.Join(parts[:2], "/"), recordID, parts[2])
+	folder, err := find(lookup, c.Config, strings.Join(parts[:2], "/"), recordID, parts[2])
 	if errors.Is(err, ErrConflict) {
 		s.log.Printf("file storage: ambiguous record folder (record=%s connection=%s)", recordID, target)
 	}
-	if err != nil || folder == parts[2] || !ValidFolderName(folder) || namedID(folder, false) != recordID {
+	if err != nil || folder == parts[2] || !ValidFolderName(folder) || f.FolderID == "" && namedID(folder, false) != recordID {
 		return nil
 	}
 	parts[2] = folder

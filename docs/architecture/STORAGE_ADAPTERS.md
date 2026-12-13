@@ -94,9 +94,13 @@ Downloads stage into a new private file. For each transfer, the service passes t
 
 A connection's destination identity excludes credentials. URL comparisons normalize DNS host case, default HTTPS ports and trailing collection slashes. WebDAV combines the endpoint path and the relative root before comparison. Google uses the folder ID and Yandex uses its verified account ID. Provider DNS aliases, alternate API hosts, alternate Drive paths to the same folder, filesystem mounts and case folding on a particular server can still identify the same underlying data. Administrators choosing a replica must use physically independent destinations appropriate to their failure model.
 
-## Finding renamed record directories
+## Record directory markers
 
-During [recovery](GO_STORAGE.md#recover-a-manually-renamed-record-directory), the adapter can look for a record directory immediately under the original object. An adapter returns a single name. It has no authority to move or delete the candidate. The local adapter lists a rooted directory. S3, WebDAV and Drive use a one-level `rclone lsjson` directory listing limited to 16 MiB. Yandex Disk pages through directory entries using the verified account. The same ambiguity, time and entry limits apply to all providers.
+Adapters implement dedicated creation, removal and lookup operations for [record directory markers](GO_STORAGE.md#record-file-layout). Ordinary file transfer keys cannot address the marker. Verify its owner before use or removal. For creation use an empty or missing directory, keep existing markers and read back the result. A marker must be a JSON object with one valid `recordId` and fit in 256 bytes. Local disk publishes by linking a completed temporary file. Yandex Disk requests creation without replacement and checks the observed MD5 when deleting. The rclone drivers use `copyto --ignore-existing` and read the marker before deleting it. A concurrent external edit between those calls cannot be excluded. Restrict writes to the CRM process.
+
+### Finding renamed record directories
+
+During [recovery](GO_STORAGE.md#recover-a-manually-renamed-record-directory), the adapter can look for a record directory immediately under the original object. An adapter returns a single name. It has no authority to move or delete the candidate. The local adapter lists a rooted directory. S3, WebDAV and Drive use a one-level `rclone lsjson` directory listing limited to 16 MiB. Yandex Disk pages through directory entries using the verified account. For a renamed directory the adapter checks sibling markers within the recovery budget. The same ambiguity, time and entry limits apply to all providers. Older UUID-suffixed directories retain their original lookup method.
 
 ## Removing file copies
 

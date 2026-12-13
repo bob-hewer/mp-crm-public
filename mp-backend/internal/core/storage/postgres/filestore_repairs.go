@@ -13,11 +13,11 @@ import (
 	"mpcrm/internal/core/storage"
 )
 
-const fileColumns = `f.id::text,f.purpose,f.size,f.sha256,f.primary_id,coalesce(f.replica_id,''),f.primary_ready,f.replica_ready,f.blob_key`
+const fileColumns = `f.id::text,f.purpose,f.size,f.sha256,f.primary_id,coalesce(f.replica_id,''),f.primary_ready,f.replica_ready,f.blob_key,coalesce(f.folder_id::text,'')`
 const fileSelect = `SELECT ` + fileColumns + ` FROM mpcrm_filestore.files f WHERE f.id=$1`
 
 func fileFields(f *storage.File) []any {
-	return []any{&f.ID, &f.Purpose, &f.Size, &f.SHA256, &f.PrimaryID, &f.ReplicaID, &f.PrimaryReady, &f.ReplicaReady, &f.BlobKey}
+	return []any{&f.ID, &f.Purpose, &f.Size, &f.SHA256, &f.PrimaryID, &f.ReplicaID, &f.PrimaryReady, &f.ReplicaReady, &f.BlobKey, &f.FolderID}
 }
 func getStoredFile(row Row, extra ...any) (storage.File, error) {
 	var f storage.File
@@ -53,8 +53,8 @@ func (s *FileStore) CommitFile(ctx context.Context, f storage.File) (bool, error
 	}
 	var first bool
 	err := s.db.Transaction(ctx, func(tx Transaction) error {
-		_, err := tx.Exec(ctx, `INSERT INTO mpcrm_filestore.files(id,purpose,size,sha256,primary_id,replica_id,primary_ready,replica_ready,blob_key)
- VALUES($1,$2,$3,$4,$5,nullif($6,''),$7,$8,$9)`, f.ID, f.Purpose, f.Size, f.SHA256, f.PrimaryID, f.ReplicaID, f.PrimaryReady, f.ReplicaReady, f.BlobKey)
+		_, err := tx.Exec(ctx, `INSERT INTO mpcrm_filestore.files(id,purpose,size,sha256,primary_id,replica_id,primary_ready,replica_ready,blob_key,folder_id)
+ VALUES($1,$2,$3,$4,$5,nullif($6,''),$7,$8,$9,nullif($10,'')::uuid)`, f.ID, f.Purpose, f.Size, f.SHA256, f.PrimaryID, f.ReplicaID, f.PrimaryReady, f.ReplicaReady, f.BlobKey, f.FolderID)
 		if err != nil {
 			return fileStoreError(err)
 		}

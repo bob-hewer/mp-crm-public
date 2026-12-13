@@ -8,9 +8,10 @@ import (
 
 // SwitchPlacement runs in the same transaction that redirects the upload's
 // cleanup receipt. A repair already in flight must finish before the switch.
-func SwitchPlacement(ctx context.Context, tx Transaction, f storage.File, nextKey string) error {
+func SwitchPlacement(ctx context.Context, tx Transaction, f storage.File, nextKey, folderID string) error {
 	next := f
 	next.BlobKey = nextKey
+	next.FolderID = folderID
 	if nextKey == "" || f.BlobKey == "" || !next.ValidBlobKey() || !f.ValidBlobKey() || nextKey == f.BlobKey {
 		return storage.ErrInvalid
 	}
@@ -18,7 +19,7 @@ func SwitchPlacement(ctx context.Context, tx Transaction, f storage.File, nextKe
 	if err != nil {
 		return err
 	}
-	if previous.BlobKey != f.BlobKey || previous.Purpose != storage.Files || previous.Size != f.Size || previous.SHA256 != f.SHA256 ||
+	if previous.FolderID != f.FolderID || previous.BlobKey != f.BlobKey || previous.Purpose != storage.Files || previous.Size != f.Size || previous.SHA256 != f.SHA256 ||
 		previous.PrimaryID != f.PrimaryID || previous.ReplicaID != f.ReplicaID {
 		return storage.ErrConflict
 	}
@@ -29,6 +30,6 @@ func SwitchPlacement(ctx context.Context, tx Transaction, f storage.File, nextKe
 			return err
 		}
 	}
-	_, err = tx.Exec(ctx, `UPDATE mpcrm_filestore.files SET blob_key=$2,primary_ready=true,replica_ready=(replica_id IS NOT NULL) WHERE id=$1`, f.ID, nextKey)
+	_, err = tx.Exec(ctx, `UPDATE mpcrm_filestore.files SET blob_key=$2,folder_id=$3,primary_ready=true,replica_ready=(replica_id IS NOT NULL) WHERE id=$1`, f.ID, nextKey, folderID)
 	return err
 }

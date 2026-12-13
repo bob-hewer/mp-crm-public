@@ -11,7 +11,7 @@ import (
 
 func TestRecordBlobKey(t *testing.T) {
 	recordID, fileID := identity.New(), identity.New()
-	dir := "files/Заказы/Заказ № 1 - " + recordID + "/"
+	dir := "files/Заказы/Заказ № 1/"
 	leaf := "Смета.итог - " + fileID + ".PDF"
 	for _, tc := range []struct {
 		field, variant string
@@ -30,7 +30,7 @@ func TestRecordBlobKey(t *testing.T) {
 			Target: Target{Object: "Order", RecordID: recordID, Field: tc.field, Name: "Смета.итог.PDF"},
 			File:   File{Purpose: Files, ID: fileID}, Variant: tc.variant,
 		}
-		key, err := RecordBlobKey(u, "Заказы", "Заказ № 1", "Документы", tc.image)
+		key, err := RecordBlobKey(u, RecordFolderBase(u.Object, "Заказы", "Заказ № 1"), "Документы", tc.image)
 		if err != nil || key != dir+tc.want {
 			t.Errorf("%s %s got %q with %v, want %q", tc.field, tc.variant, key, err, dir+tc.want)
 		}
@@ -47,16 +47,16 @@ func TestRecordBlobKeyPortableNames(t *testing.T) {
 		want                       string
 	}{
 		{"", " \n .. ", " ? ", "без расширения",
-			"Order/Без названия - " + u.RecordID + "/Вложения/files/без расширения - " + u.File.ID},
+			"Order/Без названия/Вложения/files/без расширения - " + u.File.ID},
 		{"Заказы / 2026.", " № 1: покупка\t«A» ", "КП\\Счета. ", "План<1>|\"*?.txt",
-			"Заказы 2026/№ 1 покупка «A» - " + u.RecordID + "/Вложения/КП Счета/План 1 - " + u.File.ID + ".txt"},
+			"Заказы 2026/№ 1 покупка «A»/Вложения/КП Счета/План 1 - " + u.File.ID + ".txt"},
 		{"CON", "Договор", "lpt1.txt", "a.оченьдлинное",
-			"_CON/Договор - " + u.RecordID + "/Вложения/_lpt1.txt/a.оченьдлинное - " + u.File.ID},
+			"_CON/Договор/Вложения/_lpt1.txt/a.оченьдлинное - " + u.File.ID},
 		{"..", ":", "", "...",
-			"Order/Без названия - " + u.RecordID + "/Вложения/files/Файл - " + u.File.ID},
+			"Order/Без названия/Вложения/files/Файл - " + u.File.ID},
 	} {
 		u.Name = tc.name
-		got, err := RecordBlobKey(u, tc.object, tc.title, tc.field, false)
+		got, err := RecordBlobKey(u, RecordFolderBase(u.Object, tc.object, tc.title), tc.field, false)
 		if err != nil || got != "files/"+tc.want {
 			t.Errorf("name %q got %q with %v, want files/%s", u.Name, got, err, tc.want)
 		}
@@ -69,15 +69,15 @@ func TestRecordBlobKeyLimitsKeepDirectoriesAndIDs(t *testing.T) {
 		Target: Target{Object: "Order", RecordID: identity.New(), Field: "files", Name: long + ".abcdefghijklmnop"},
 		File:   File{Purpose: Files, ID: identity.New()},
 	}
-	key, err := RecordBlobKey(u, long, long, long, false)
+	key, err := RecordBlobKey(u, RecordFolderBase(u.Object, long, long), long, false)
 	dir, leaf, valid := SplitBlobKey(key)
 	if err != nil || len(key) > 511 || !utf8.ValidString(key) || !valid ||
-		!strings.Contains(dir, " - "+u.RecordID+"/") || !strings.HasSuffix(leaf, " - "+u.File.ID+".abcdefghijklmnop") {
+		strings.Contains(dir, u.RecordID) || !strings.HasSuffix(leaf, " - "+u.File.ID+".abcdefghijklmnop") {
 		t.Fatalf("invalid long key %q (%d bytes), %v", key, len(key), err)
 	}
 	u.Name = "a"
 	u.File.ID = identity.New()
-	second, err := RecordBlobKey(u, long, long, long, false)
+	second, err := RecordBlobKey(u, RecordFolderBase(u.Object, long, long), long, false)
 	if err != nil || second != dir+"/a - "+u.File.ID {
 		t.Errorf("short name changed the directory %q, %v", second, err)
 	}
@@ -100,7 +100,7 @@ func TestRecordBlobKeyRejectsInvalidTarget(t *testing.T) {
 	} {
 		u := good
 		mutate(&u)
-		if key, err := RecordBlobKey(u, "", "", "", false); key != "" || !errors.Is(err, ErrInvalid) {
+		if key, err := RecordBlobKey(u, RecordFolderBase(u.Object, "", ""), "", false); key != "" || !errors.Is(err, ErrInvalid) {
 			t.Errorf("accepted invalid upload %+v with key %q, %v", u, key, err)
 		}
 	}

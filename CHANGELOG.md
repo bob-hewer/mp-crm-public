@@ -4,7 +4,7 @@
 
 ### Added
 
-- New Go record uploads use [named storage folders](docs/architecture/GO_STORAGE.md#record-file-layout) that follow record titles. The browser API can [expand an attachment tree](docs/architecture/GO_ATTACHMENTS.md#expand-the-attachment-tree) through up to four levels of readable relations.
+- New Go record uploads use [named storage folders](docs/architecture/GO_STORAGE.md#record-file-layout) that follow record titles and use a short suffix only for name collisions. The browser API can [expand an attachment tree](docs/architecture/GO_ATTACHMENTS.md#expand-the-attachment-tree) through up to four levels of readable relations.
 - The Go browser API supports [kanban, calendars and analytics](docs/architecture/GO_PRESENTATION.md). Both APIs can preview and commit [pipeline transitions](docs/architecture/GO_PIPELINES.md) with capacity limits and stage history.
 - Administrators can publish [versioned processes](docs/architecture/GO_WORKFLOWS.md) in Go. Buttons, API calls, record changes, pipeline transitions and schedules can start work that continues across restarts, including forms and approvals.
 - Administrators can rotate integration credentials. API clients can invoke bound processes, receive [signed webhooks](docs/architecture/GO_WEBHOOKS.md) and discover [their permitted API](docs/architecture/GO_OPENAPI.md).

@@ -15,6 +15,7 @@ func (s *Service) CopyPlacement(ctx context.Context, f File, nextKey string) err
 	}
 	next := f
 	next.BlobKey = nextKey
+	next.FolderID = "" // The destination may be staging or a different record during a merge.
 	if f.Purpose != Files || f.PrimaryID == "" || f.PrimaryID == f.ReplicaID ||
 		!f.ValidBlobKey() || nextKey == "" || nextKey == blobKey(f) || !next.ValidBlobKey() {
 		return ErrInvalid
