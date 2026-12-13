@@ -68,6 +68,49 @@ class TableBenchmarkTest(unittest.TestCase):
         cells = bench.summary_row(row).split()
         self.assertEqual(cells, ["100", "high", "24", "0.0", "-", "-", "-", "2.75", "512.3", "5"])
 
+    def test_mixed_profiles_use_the_same_requests_with_different_grants(self):
+        tables = bench.objects(mixed=True)
+        for name, width in (("BenchClient", 10), ("BenchInvoice", 30), ("BenchOrder", 100)):
+            spec = tables[name]
+            self.assertEqual(len(spec["fields"]), width)
+            self.assertTrue(spec["fields"]["reference"]["settings"]["protected"])
+            self.assertEqual(len(spec["relations"]), width // 5)
+            grants = bench.grants({"team": "red", "audit": "blue", "full": "gold"}, spec)
+            self.assertEqual([(g["roleId"], g["action"], g["scope"]) for g in grants], [
+                ("red", "read", "group"), ("blue", "read", "all"),
+                ("gold", "read", "all"), ("gold", "protected_fields", "all"),
+            ])
+            self.assertNotIn("fields", bench.query(width, 0, mixed=True))
+
+    def test_slow_or_failing_role_is_visible_in_breakdown(self):
+        results = {
+            ("BenchClient", "full"): bench.Samples([2, 4], {}, 1000),
+            ("BenchClient", "team"): bench.Samples([12], {"503": 1}, 400),
+        }
+        total = bench.request_report(results, 2)
+        self.assertEqual(total["requests"], 4)
+        self.assertEqual(total["ok_rps"], 1.5)
+        self.assertEqual(total["p95_ms"], 12)
+        self.assertEqual(total["errors"], {"503": 1})
+        team = next(row for row in total["breakdown"] if row["role"] == "team")
+        self.assertEqual(team["object"], "BenchClient")
+        self.assertEqual(team["mean_bytes"], 400)
+        self.assertEqual(team["ok_rps"], 0.5)
+        self.assertEqual(team["errors"], {"503": 1})
+
+    def test_mixed_result_requires_every_object_and_role_in_each_stage(self):
+        rows = [{"object": name, "role": role, "p95_ms": 42.5}
+                for name in ("BenchOrder", "BenchInvoice", "BenchClient")
+                for role in ("team", "audit", "full")]
+        sample = {"stage": "low", "breakdown": rows}
+        table = bench.mixed_latencies([sample])
+        self.assertEqual(len(table), 10)
+        self.assertIn("BenchOrder", table[-1])
+        self.assertIn("42.5", table[-1])
+        rows.pop()
+        with self.assertRaises(ValueError):
+            bench.mixed_latencies([sample])
+
     def test_invalid_load_steps_fail_before_startup(self):
         for value in ("0,1,2,3,4", "1,3,2,4,8", "1,1,2,3,4", "1,2,3,4", "1,2,3,4,99999"):
             with self.assertRaises(ValueError):

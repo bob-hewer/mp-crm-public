@@ -100,7 +100,7 @@ bash scripts/dev/test-go-container.sh --fresh-install
 
 The script stages a clean project, chooses a free loopback port starting at 3300 in steps of 100 and starts through `scripts/dev/test-up.sh`. It checks installation, first registration, record creation, persistent data after restart and manual maintenance. It removes its temporary project on exit. For package tests, CI groups and the extended lifecycle check, see [Testing](docs/TESTING.md#go-backend-checks).
 
-To measure CPU, memory and API latency on a separate backend, run the [five-stage table benchmark](docs/TESTING.md#concurrent-browser-table-benchmark). For a running installation, use the [resource checks](docs/OPERATIONS.md#inspecting-resource-use).
+To measure CPU, memory and API latency on a separate backend, run the [five-stage table benchmark](docs/TESTING.md#concurrent-browser-table-benchmark). Add `--mixed` to compare [users with different permissions across three objects](docs/TESTING.md#concurrent-users-on-different-tables). For a running installation, use the [resource checks](docs/OPERATIONS.md#inspecting-resource-use).
 
 ## Technology Stack
 

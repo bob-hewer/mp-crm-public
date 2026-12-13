@@ -59,6 +59,11 @@ For [protected fields](architecture/ACL.md#protected-field-values), run the foll
 go test -race -count=1 -p 4 -run 'Protected|FactoryGeneral|FactoryRoleUpgrade|EditorSchemaProjectionCost|RecordGraphThroughBrowserAndPublicAPI|BrowserAdministratorPublishesDurableMetadata|DelegatedSettings|SchemaPlan|WebContract' ./internal/core/metadata/... ./internal/postgres ./internal/api/web ./internal/app ./tools/webopenapi ./resources
 ```
 
+Two short concurrent read checks run in the ordinary Go suites. Both use a shared start signal and compare the actual results for each caller. Neither depends on a throughput threshold or on which goroutine finishes first.
+
+* The [projection unit test](../mp-backend/internal/core/records/projection_test.go) uses one catalog and projector for four readers. Ownership controls the two amount attributes and an independent role grant controls the protected reference. Run `go test -race -count=1 -run '^TestConcurrentRowProjectionsRespectCallerAndOwnership$' ./internal/core/records` without services.
+* The [repository integration test](../mp-backend/internal/postgres/protected_fields_test.go) issues six concurrent queries across two objects and three users. Sales and Finance switch between full and group-only access across objects. The auditor can see both rows without the protected field. Compare exact record IDs, values, page length, cursor and total. Run `go test -race -count=1 -run '^TestConcurrentQueriesIsolateProtectedFieldsByUserAndObject$' ./internal/postgres` with the disposable database. CI assigns this test to a PostgreSQL shard.
+
 For the browser editor, task plans, resources and file exchange, use the same disposable services. Run the following in `mp-backend`.
 
 ```bash
@@ -128,6 +133,20 @@ The script selects a free loopback port starting at 3300 in steps of 100 and cre
 | `recovery` | 1 | Return to baseline after the previous requests finish |
 
 These are scenario names. A host may saturate earlier or later. Look for an increase in p95 with little gain in successful pages per second. Adjust `--clients` to five increasing integers from 1 to 128 to bracket that point, then keep them fixed for comparisons. The defaults are 1,000 orders and 15 seconds per active stage. `--rows` accepts 600 to 100,000, `--seconds` accepts 1 to 600. Allow extra time for one HTTP write per order and registration of every user. All 10-field stages run before the 100-field stages. PostgreSQL buffers and the Go process stay warm across the two series.
+
+### Concurrent users on different tables
+
+Run `bash scripts/ci/test-go-production.sh "$image" --benchmark --mixed` with the same local image. This replaces the two projection series with a mixed series. Its default steps are 3, 6, 12, 24 and 96 simultaneous requests followed by 3 for recovery. Custom levels must start at 3 or higher. Use multiples of three to balance roles.
+
+Each ordinary account belongs to one profile for the whole run. Each client rotates through `BenchClient` (10 fields), `BenchInvoice` (30) and `BenchOrder` (100) with staggered starting points. Every table has its own records, 20% relation fields, calculations, a protected `reference` and links to the same pool of contacts and offices. These synthetic schemas exercise access and projection. The `--rows` count applies to **each** table. The authenticated clients all omit `fields` and use the same set of filters, sort order and related paths. Each grant limits the projection to business fields, so the role and group membership decide what the server actually returns.
+
+| Profile | Read scope | Expected page |
+| --- | --- | --- |
+| `team` | Group | Skip every tenth record. Omit `reference`. |
+| `audit` | All | Include records without a group. Omit `reference`. |
+| `full` | All plus protected field access | Include records without a group and their protected values. |
+
+The probe verifies the exact authorized keys, ranks, protected reference when granted, calculated values and related fields before timing. Each table, profile and filter has a separate reference page. During the run each response must match its corresponding page excluding the continuation token. The second console table shows p95 by object and role across all stages. A missing combination fails the run. The stage JSON `breakdown` shows successful pages per second, latency percentiles, errors and body size for each object and role. CPU and memory describe the shared services over the full interval. Compare mixed stages with each other at the same concurrency and data scale.
 
 ### Read the results
 
