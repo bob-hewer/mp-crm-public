@@ -11,6 +11,49 @@ describe('local checks before submitting an edit', () => {
     expect(unfamiliarZone('url', 'https://local')).toBeUndefined()
   })
 
+  it('checks international lengths before the optional number range advisory', () => {
+    const field = { type: 'phone' }
+    expect(checkInput(field, '')).toEqual({ status: 'ok', value: null })
+    expect(checkInput(field, '+')).toMatchObject({ status: 'incomplete' })
+    expect(checkInput(field, '+7')).toMatchObject({ status: 'incomplete' })
+    for (const [value, reason] of [
+      ['+7999', 'TOO_SHORT'], ['+3312', 'TOO_SHORT'], ['+12', 'TOO_SHORT'],
+      ['+9991234', 'INVALID_COUNTRY'], ['+123456789012345', 'TOO_LONG'],
+    ]) {
+      expect(checkInput(field, value)).toMatchObject({ status: 'invalid', code: 'invalid_phone', params: { reason } })
+    }
+    for (const value of ['+79991234567', '+77771234567', '+33123456789', '+4930123456', '+12025550129']) {
+      expect(checkInput(field, value)).toEqual({ status: 'ok', value })
+    }
+    expect(checkInput(field, '+12005550123')).toEqual({
+      status: 'ok', value: '+12005550123', warning: { code: 'phoneRange' },
+    })
+    expect(checkInput({ ...field, settings: { maxLength: 11 } }, '+12005550123')).toMatchObject({ code: 'max_length' })
+  })
+
+  it('checks shared codes, trunk prefixes, non-geographic numbers and gaps in possible lengths', () => {
+    const field = { type: 'phone' }
+    for (const value of ['+13101234', '+330123456789', '+80012345678']) {
+      expect(checkInput(field, value)).toEqual({ status: 'ok', value })
+    }
+    for (const value of ['+13111234', '+44162412345']) {
+      expect(checkInput(field, value)).toMatchObject({ status: 'invalid', code: 'invalid_phone' })
+    }
+    // A min/max interval would accept seven subscriber digits for +376.
+    expect(checkInput(field, '+376222222')).toMatchObject({ status: 'ok' })
+    expect(checkInput(field, '+3762222222')).toMatchObject({
+      status: 'invalid', code: 'invalid_phone', params: { reason: 'INVALID_LENGTH' },
+    })
+    expect(checkInput(field, '+37622222222')).toMatchObject({ status: 'ok' })
+  })
+
+  it('preserves the phone row index and prioritizes errors over earlier warnings', () => {
+    const field = { type: 'multi_phone' }
+    const values = ['+12025550129', '+12005550123']
+    expect(checkInput(field, values)).toEqual({ status: 'ok', value: values, warning: { code: 'phoneRange', index: 1 } })
+    expect(checkInput(field, [...values, '+3312'])).toMatchObject({ status: 'invalid', code: 'invalid_phone', index: 2 })
+  })
+
   it('distinguishes clearing from incomplete input and keeps user text separate from parsed values', () => {
     const field = { type: 'integer', settings: { min: 0 } }
     expect(checkInput(field, '')).toEqual({ status: 'ok', value: null })
@@ -39,7 +82,7 @@ describe('local checks before submitting an edit', () => {
 
   it('normalizes contacts and counts Unicode code points without trimming ordinary text', () => {
     expect(checkInput({ type: 'email' }, '  Music@EXAMPLE.ORG ')).toEqual({ status: 'ok', value: 'Music@example.org' })
-    expect(checkInput({ type: 'phone' }, ' +12 ')).toEqual({ status: 'ok', value: '+12' })
+    expect(checkInput({ type: 'phone' }, ' +12025550129 ')).toEqual({ status: 'ok', value: '+12025550129' })
     expect(checkInput({ type: 'phone' }, '+012')).toMatchObject({ code: 'invalid_phone' })
     expect(checkInput({ type: 'short_text', settings: { maxLength: 3 } }, ' 🎧 ')).toMatchObject({ value: ' 🎧 ' })
     expect(checkInput({ type: 'short_text', settings: { minLength: 2 } }, '🎧')).toMatchObject({ code: 'min_length' })
@@ -59,7 +102,7 @@ describe('local checks before submitting an edit', () => {
   })
 
   it('reports the submitted collection position and applies item limits after de-duplication', () => {
-    const invalid = checkInput({ type: 'multi_phone' }, ['+123', '+08'])
+    const invalid = checkInput({ type: 'multi_phone' }, ['+12025550129', '+08'])
     expect(invalid).toMatchObject({ code: 'invalid_phone', index: 1 })
     const field = { type: 'multi_enum', settings: { options: ['mix', 'master'], maxItems: 1 } }
     expect(checkInput(field, ['mix', 'mix'])).toEqual({ status: 'ok', value: ['mix'] })
@@ -83,8 +126,8 @@ describe('agreement with the Go record codecs', () => {
     const required = { type: 'short_text', settings: { required: true } }
     expect(checkInput(required, '\u0085')).toMatchObject({ code: 'required' })
     expect(checkInput(required, '\uFEFF')).toEqual({ status: 'ok', value: '\uFEFF' })
-    expect(checkInput({ type: 'phone' }, '\u0085+12\u0085')).toMatchObject({ value: '+12' })
-    expect(checkInput({ type: 'phone' }, '\uFEFF+12')).toMatchObject({ code: 'invalid_phone' })
+    expect(checkInput({ type: 'phone' }, '\u0085+12025550129\u0085')).toMatchObject({ value: '+12025550129' })
+    expect(checkInput({ type: 'phone' }, '\uFEFF+12025550129')).toMatchObject({ code: 'invalid_phone' })
     expect(checkInput({ type: 'email' }, 'Foo@EXAMPLE.ORG\u0085')).toMatchObject({ value: 'Foo@example.org' })
   })
 

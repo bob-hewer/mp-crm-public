@@ -26,6 +26,14 @@ const codes = [
 // render the command's top-level error message, which can include record IDs.
 export function describeIssue(issue: Pick<RecordRequestError['issues'][number], 'code' | 'params'>, t: FeedbackLabels) {
   const { code, params } = issue
+  if (code === 'invalid_phone') {
+    switch (params?.reason) {
+      case 'INVALID_COUNTRY': return t('phoneUnknownCode')
+      case 'TOO_SHORT': return t('phoneTooShort')
+      case 'TOO_LONG': return t('phoneTooLong')
+      case 'INVALID_LENGTH': return t('phoneLength')
+    }
+  }
   if (code === 'invalid_when' && typeof params?.message === 'string' && params.message.trim()) return params.message
   if (Object.hasOwn(limits, code)) {
     const key = code as keyof typeof limits

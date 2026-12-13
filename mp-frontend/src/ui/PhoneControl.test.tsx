@@ -5,6 +5,8 @@ import { expect, it, vi } from 'vitest'
 import { PhoneControl } from './PhoneControl'
 import { CrmField } from './CrmField'
 import { defaultAppearance } from './control-appearance'
+import { RecordFields, useFieldDraft } from './field-edit'
+import { checkInput } from './feedback/validation'
 
 it('formats a phone during input while sending only international digits to the field', async () => {
   const change = vi.fn()
@@ -30,6 +32,47 @@ it('formats a phone during input while sending only international digits to the 
   await user.unhover(country)
   await user.clear(input)
   expect(change).toHaveBeenLastCalledWith('')
+})
+
+it('blocks PATCH for an impossible number and submits the corrected digits even with a range advisory', async () => {
+  const user = userEvent.setup()
+  const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ id, version: 2, values: {} }))
+  const encode = vi.fn((phone: string) => ({ phone }))
+  function Editor() {
+    const [value, onValueChange] = useFieldDraft<string>('+12025550129', encode, undefined, text => {
+      const result = checkInput({ type: 'phone' }, text)
+      if (result.status !== 'ok') return { issue: result.status }
+      return { value: text, warning: result.warning?.code }
+    })
+    return <PhoneControl label="Mobile" appearance={defaultAppearance} locale="en" countryLabel="Country"
+      value={value} onValueChange={onValueChange} />
+  }
+
+  try {
+    render(<RecordFields object="Contact" id={id} version={1} csrfToken="fixture" error="Error" conflict="Conflict">
+      <CrmField fieldType="phone" label="Mobile" dark={false}>{() => <Editor />}</CrmField>
+    </RecordFields>)
+    const input = screen.getByRole('textbox')
+    await user.clear(input)
+    await user.type(input, '+7999{Enter}')
+    expect(screen.getByRole('alert')).toHaveTextContent('invalid')
+    expect(input).toHaveValue('999')
+    expect(encode).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+
+    await user.clear(input)
+    await user.type(input, '+12005550123')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
+    await user.keyboard('{Enter}')
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(fetch).toHaveBeenCalledWith('/api/web/records/Contact/' + id, expect.objectContaining({
+      method: 'PATCH', body: JSON.stringify({ version: 1, values: { phone: '+12005550123' } }),
+    }))
+  } finally {
+    fetch.mockRestore()
+  }
 })
 
 it('reads replacement phone values and locale even when the field is disabled', () => {

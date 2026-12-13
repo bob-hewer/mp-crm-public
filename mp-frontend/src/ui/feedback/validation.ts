@@ -1,4 +1,6 @@
+import { validatePhoneNumberLength } from 'libphonenumber-js'
 import { test as isLink } from 'linkifyjs'
+import { isPossiblePhoneNumber, isValidPhoneNumber } from 'react-phone-number-input'
 
 // A check consumes one logical editor input and the readable values of its dependencies.
 // "ok" covers only this local check. Graph and private rules still belong to the server.
@@ -28,8 +30,10 @@ export type EditorField = {
   validation?: unknown
 }
 
+type InputWarning = { code: 'phoneRange'; index?: number }
+
 export type InputCheck =
-  | { status: 'ok'; value: Atom | string[] }
+  | { status: 'ok'; value: Atom | string[]; warning?: InputWarning }
   | { status: 'unresolved' }
   | { status: 'incomplete' | 'invalid'; code: string; params?: Record<string, number | string>; index?: number }
 
@@ -149,6 +153,11 @@ function textInput(type: string, text: string, settings: Settings): InputCheck {
   } else if (type === 'phone') {
     if (/^\+[1-9]?$/.test(text)) return incomplete
     if (!/^\+[1-9]\d{1,14}$/.test(text)) return invalid('invalid_phone')
+    // Keep the acceptance test aligned with Go. Only ask for a detailed
+    // reason after a failed length check, using the same metadata.
+    if (!isPossiblePhoneNumber(text)) {
+      return invalid('invalid_phone', { reason: validatePhoneNumberLength(text) ?? 'INVALID_LENGTH' })
+    }
   } else if (type === 'url') {
     // ParseRequestURI checks escapes before '?' and leaves the query raw. Unlike
     // the browser URL constructor it keeps '#' in the authority or path.
@@ -171,6 +180,10 @@ function textInput(type: string, text: string, settings: Settings): InputCheck {
   const length = Array.from(text).length
   if (minLength !== undefined && length < minLength) return invalid('min_length', { minLength })
   if (maxLength !== undefined && length > maxLength) return invalid('max_length', { maxLength })
+  // Newly assigned prefixes may be absent from the bundled numbering plan.
+  if (type === 'phone' && !isValidPhoneNumber(text)) {
+    return { status: 'ok', value: text, warning: { code: 'phoneRange' } }
+  }
   return ok(text)
 }
 
@@ -188,6 +201,7 @@ function listInput(type: string, input: unknown, required: boolean, settings: Se
   if (required && !items.length) return invalid('required')
   if (items.length > 2048) return invalid('max_items', { maxItems: 2048 })
   const values: string[] = []
+  let warning: InputWarning | undefined
   for (const [index, raw] of items.entries()) {
     if (raw === undefined) return unresolved
     if (raw === null) return { ...invalid('missing_attribute'), index }
@@ -195,13 +209,14 @@ function listInput(type: string, input: unknown, required: boolean, settings: Se
     const result = textInput(type, raw, settings)
     if (result.status === 'unresolved') return result
     if (result.status !== 'ok') return { ...result, index }
+    if (result.warning && !warning) warning = { ...result.warning, index }
     if (typeof result.value === 'string') values.push(result.value)
   }
   const normalized = type === 'enum' ? [...new Set(values)] : values
   const { minItems, maxItems } = settings
   if (minItems !== undefined && normalized.length < minItems) return invalid('min_items', { minItems })
   if (maxItems !== undefined && normalized.length > maxItems) return invalid('max_items', { maxItems })
-  return ok(normalized)
+  return warning ? { status: 'ok', value: normalized, warning } : ok(normalized)
 }
 
 function scalarInput(type: string, input: unknown, required: boolean, settings: Settings): InputCheck {

@@ -1,4 +1,5 @@
 import { Field } from '@base-ui/react/field'
+import { parseIncompletePhoneNumber } from 'libphonenumber-js'
 import type { ReactNode, Ref } from 'react'
 import { parsePhoneNumber } from 'react-phone-number-input'
 import type en from '../../resources/i18n/en/fields.json'
@@ -121,7 +122,11 @@ function Contact({ label, appearance, t, locale = 'ru', ref, disabled, placehold
           if (kind === value.kind) return
           // A contact may have been pasted before its kind was selected.
           let text = value.text
-          if (kind === 'phone') text = parsePhoneNumber(text, { extract: false })?.number ?? ''
+          if (kind === 'phone') {
+            // Keep a pasted international number editable even if its calling code is unknown.
+            text = parsePhoneNumber(text, { extract: false })?.number
+              ?? (/^\s*\+[\d\s().-]*$/.test(text) ? parseIncompletePhoneNumber(text) : '')
+          }
           // Preserve an email as an invalid site instead of interpreting its
           // local part as URL credentials when switching the contact kind.
           if (kind === 'url' && !/^[^/?]*@/.test(text)) text = withUrlScheme(text)
@@ -185,6 +190,7 @@ export function FieldSample({ fieldType, ...props }: Sample & { fieldType: Field
     const atRow = (text: string) => index === undefined ? text : message('rowMessage', { row: index + 1, message: text })
     if (result.status === 'ok') {
       const value = typeof result.value === 'string' ? result.value : ''
+      if (result.warning) return { value, warning: atRow(message(result.warning.code)) }
       const zone = kind !== 'phone' && unfamiliarZone(kind, value)
       return { value, warning: zone ? atRow(message('unknownZone', { zone })) : undefined }
     }

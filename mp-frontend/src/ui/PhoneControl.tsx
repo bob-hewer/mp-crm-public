@@ -1,6 +1,6 @@
 import { Field } from '@base-ui/react/field'
 import { IconWorld } from '@tabler/icons-react'
-import { AsYouType } from 'libphonenumber-js'
+import { AsYouType, parseIncompletePhoneNumber } from 'libphonenumber-js'
 import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode, type Ref, type RefObject } from 'react'
 import PhoneInput, { getCountries, getCountryCallingCode, type Country } from 'react-phone-number-input'
 import flags from 'react-phone-number-input/flags'
@@ -51,8 +51,9 @@ function prefixOf(number: string) {
 // React Phone Number Input handles the international buffer and formatting.
 // Its basic input adapter only needs the entered value. The smart caret assumes
 // the complete buffer is visible and would count digits in the other segment.
-function SubscriberInput({ value, onChange, clear, ...props }: Omit<InputControlProps, 'value' | 'onChange'> & {
+function SubscriberInput({ value, onChange, clear, typed, ...props }: Omit<InputControlProps, 'value' | 'onChange'> & {
   value: string
+  typed: RefObject<string>
   onChange: (event: { target: { value: string } }) => void
 }) {
   const prefix = prefixOf(value)
@@ -78,6 +79,7 @@ function SubscriberInput({ value, onChange, clear, ...props }: Omit<InputControl
     const remaining = text.slice(input.selectionStart ?? text.length).replace(/\D/g, '').length
     cursor.current = { input, remaining }
     const number = !text || text.trimStart().startsWith('+') ? text : prefix + text
+    typed.current = number
     onChange({ target: { value: number } })
   }} />
 }
@@ -133,8 +135,15 @@ export function PhoneControl({
   const input = useRef<HTMLInputElement | null>(null)
   useImperativeHandle(ref, () => input.current!, [])
 
-  // A lone "+" or a prefix selected from the menu can remain in the
-  // library's editing buffer even though its external value is empty.
+  // The library reports both a cleared input and a typed "+" or matching
+  // country prefix as undefined. Only an actual clear may erase a saved number.
+  const typed = useRef('')
+  function changeNumber(next?: string) {
+    const draft = next ?? parseIncompletePhoneNumber(typed.current)
+    typed.current = ''
+    onValueChange(draft)
+  }
+
   const [reset, setReset] = useState(0)
   useLayoutEffect(() => {
     if (session?.editing === false && !value) setReset(previous => previous + 1)
@@ -147,7 +156,7 @@ export function PhoneControl({
   }
 
   return (
-    <PhoneInput international value={value || undefined} onChange={next => onValueChange(next ?? '')}
+    <PhoneInput international value={value.length > 1 ? value : undefined} onChange={changeNumber}
       smartCaret={false} labels={countryLabels[locale]} locales={locale} disabled={disabled}
       reset={reset}
       ref={(node: unknown) => { input.current = node instanceof HTMLInputElement ? node : null }}
@@ -156,7 +165,7 @@ export function PhoneControl({
       countrySelectComponent={CountrySelect} focusInputOnCountrySelection={false}
       countrySelectProps={{ appearance, label: countryLabel, input, number: value }}
       inputComponent={SubscriberInput}
-      numberInputProps={{ appearance, label, required, endContent, clear: clearLabel ? { label: clearLabel, onClear } : undefined }}
+      numberInputProps={{ typed, appearance, label, required, endContent, clear: clearLabel ? { label: clearLabel, onClear } : undefined }}
       onPaste={(event: ClipboardEvent<HTMLInputElement>) => {
         // A pasted international number replaces even a previously selected prefix.
         if (event.clipboardData.getData('text/plain').trimStart().startsWith('+')) event.currentTarget.select()

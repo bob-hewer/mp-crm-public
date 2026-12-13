@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import feedback from '../resources/i18n/ru/feedback.json' with { type: 'json' }
 
 test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'The isolated phone fixture is only served by Vite.')
 
@@ -33,6 +34,71 @@ test('typing and pasting an international number updates the country and keeps t
   await input.press('Escape')
   await expect(input).toHaveValue('999 123 45 67')
   await expect(country).toHaveText('+7')
+})
+
+test('phone rejects impossible lengths and unknown calling codes only on commit', async ({ page }) => {
+  await page.goto('/e2e/components.html?fields&linear')
+  const field = page.locator('[data-field-type=phone]')
+  const input = field.getByRole('textbox')
+  const error = field.getByRole('alert')
+  for (const [number, display, message] of [
+    ['+7999', '999', feedback.phoneTooShort],
+    ['+9991234', '+9991234', feedback.phoneUnknownCode],
+    ['+1', '', feedback.incomplete_value],
+    ['+', '+', feedback.incomplete_value],
+  ]) {
+    await input.fill(number)
+    await expect(error).toHaveCount(0)
+    if (number === '+7999') await input.press('Enter')
+    else await input.blur()
+    await expect(error).toHaveText(message)
+    await expect(input).toHaveValue(display)
+    await input.fill('+79991234567')
+    await expect(error).toHaveCount(0)
+    await input.press('Escape')
+    await expect(input).toHaveValue('202 555 0129')
+    await expect(field.getByRole('combobox')).toHaveText('+1')
+  }
+})
+
+test('a possible phone length with an unfamiliar range is saved with a warning', async ({ page }) => {
+  await page.goto('/e2e/relations.html')
+  const field = page.locator('[data-field-type=phone]')
+  const input = field.getByRole('textbox')
+  const warning = field.locator('[data-field-help=warning]')
+  await input.fill('+12005550123')
+  await expect(warning).toHaveCount(0)
+  await input.press('Enter')
+  await expect(field.getByRole('alert')).toHaveCount(0)
+  await expect(warning).toHaveAccessibleName(feedback.phoneRange)
+  await input.fill('+12025550129')
+  await expect(warning).toHaveCount(0)
+  await input.press('Escape')
+  await expect(input).toHaveValue('200 555 0123')
+  await expect(warning).toHaveCount(1)
+})
+
+test('phone collections reject a short row but accept a row with a range warning', async ({ page }) => {
+  await page.goto('/e2e/relations.html')
+  const field = page.locator('[data-field-type=multi_phone]')
+  const rows = field.getByRole('textbox')
+  const entry = rows.last()
+  const error = field.getByRole('alert')
+  await entry.fill('+3312')
+  await field.getByRole('button', { name: 'Добавить', exact: true }).click()
+  await expect(error).toHaveText('Строка 2. ' + feedback.phoneTooShort)
+  await expect(rows).toHaveCount(2)
+  await expect(entry).toHaveValue('1 2')
+  await expect(entry).toBeFocused()
+  await entry.fill('+12005550123')
+  await expect(error).toHaveCount(0)
+  await entry.press('Enter')
+  await expect(rows).toHaveCount(3)
+  await expect(rows.nth(1)).toHaveValue('200 555 0123')
+  await expect(entry).toHaveValue('')
+  await expect(field.locator('[data-field-help=warning]')).toHaveAccessibleName('Строка 2. ' + feedback.phoneRange)
+  await entry.press('Escape')
+  await expect(rows.nth(1)).toHaveValue('200 555 0123')
 })
 
 test('the country picker inserts a dialling code and adding a phone keeps a blank focused entry', async ({ page }) => {
@@ -88,11 +154,29 @@ test('adding a phone contact focuses the next entry even when its editor changes
   await page.getByRole('option', { name: 'Тел.' }).click()
   const input = field.locator('input[type="tel"]')
   await expect(input).not.toHaveAttribute('placeholder')
+  await input.fill('+7999')
+  await input.press('Enter')
+  await expect(field.getByRole('alert')).toHaveText('Строка 2. ' + feedback.phoneTooShort)
+  await expect(input).toHaveValue('999')
+  await expect(input).toBeFocused()
   await input.fill('+79991234567')
+  await expect(field.getByRole('alert')).toHaveCount(0)
   await input.press('Enter')
   await expect(input).toHaveValue('999 123 45 67')
   await expect(entry).toHaveValue('')
   await expect(entry).toBeFocused()
+})
+
+test('switching a pasted phone to the phone kind keeps an unknown prefix for correction', async ({ page }) => {
+  await page.goto('/e2e/relations.html')
+  const field = page.locator('[data-field-type=contact]')
+  await field.locator('input[inputmode=email]').fill('+999 1234')
+  await field.getByRole('combobox', { name: 'Способ связи' }).click()
+  await page.getByRole('option', { name: 'Тел.' }).click()
+  const input = field.locator('input[type=tel]')
+  await input.press('Enter')
+  await expect(field.getByRole('alert')).toHaveText(feedback.phoneUnknownCode)
+  await expect(input).toHaveValue('+9991234')
 })
 
 test('a contact can switch to phone and cancel the whole edit', async ({ page }) => {
@@ -105,7 +189,12 @@ test('a contact can switch to phone and cancel the whole edit', async ({ page })
   await expect(input).not.toHaveAttribute('placeholder')
   await expect(input).toHaveValue('1 23 45 67 89')
   await expect(field.getByRole('combobox', { name: 'Страна' })).toHaveText('+33')
+  await input.fill('+3312')
+  await input.press('Enter')
+  await expect(field.getByRole('alert')).toHaveText(feedback.phoneTooShort)
+  await expect(input).toHaveValue('1 2')
   await input.press('Escape')
+  await expect(field.getByRole('alert')).toHaveCount(0)
   await expect(field.locator('input[inputmode=email]')).toHaveValue('studio@example.org')
   await expect(field.getByRole('combobox', { name: 'Страна' })).toHaveCount(0)
 })
