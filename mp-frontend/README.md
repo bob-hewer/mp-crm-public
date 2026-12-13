@@ -22,6 +22,10 @@ pnpm dev
 Open `http://localhost:3201`. Standalone Vite has no Go IAM provider. Use the same-origin Compose URL for API access. The client keeps the current URL and shows a retry action when IAM is unavailable. Start `pnpm storybook` to develop components
 in isolation on port 6006.
 
+## Component previews
+
+Open **Components → Records** in Storybook to switch between table, kanban and gallery views. Use the grouping selector on the table or open **Grouped Table** directly. Drag rows between groups and cards between or within kanban columns. **Components → Feedback** includes notifications, dialogs, field messages and a locally validated form. **Foundations → Fields** includes the phone selector, rich text, attachments and both presentations of the main image. Changes in these previews stay local.
+
 ## Checks
 
 ```sh
@@ -35,4 +39,6 @@ The Chromium tests start a temporary Vite process. Navigation tests intercept IA
 
 The [relation tests](e2e/relations.spec.ts) mount the [relation samples](e2e/relations.tsx) and check card links, suggestions, creation, selection, dismissal and dialog positioning with local data. The [Fields stories](src/ui/Fields.stories.tsx) include Relations for the link, badge and collection layouts and Restricted Relations for visible labels without card access. The [tag tests](e2e/relation-tags.spec.ts) check navigation and independent removal. The [collection tests](e2e/relation-collections.spec.ts) cover row editing, multiple selection, object colors and members with restricted access. The [polymorphic relation tests](e2e/polymorphic.spec.ts) cover type filters, menu dimensions, creation and paired writes for records with matching IDs. The [relation clearing tests](e2e/relation-clear.spec.ts) cover modal dismissal, delayed acknowledgements and versioned writes for simple and polymorphic links, tags and collections. The [field editing tests](e2e/field-edit.spec.ts) exercise Enter, Escape, focus changes and collection edits. They intercept browser PATCH requests for the saved-record fixture and serve test thumbnails through the same browser routes used by candidate lists and saved references.
 
-Set `PLAYWRIGHT_BASE_URL` to the running project's URL to check application routes through Caddy. This mode still intercepts IAM responses and skips the isolated expression, field editing and relation tests because the development image excludes `e2e/`.
+The [phone tests](e2e/phone.spec.ts) exercise international typing, paste and country selection. The [components fixture](e2e/components.tsx) renders the same previews used in Storybook. Its [browser checks](e2e/components.spec.ts) cover editing, local files, settings, indicators, validation and gallery layout. The [kanban](e2e/kanban.spec.ts) and [grouped table](e2e/table-groups.spec.ts) checks exercise drag and drop with a pointer and keyboard.
+
+Set `PLAYWRIGHT_BASE_URL` to the running project's URL to check application routes through Caddy. This mode still intercepts IAM responses and skips the isolated component and editor tests because the development image excludes `e2e/`.
