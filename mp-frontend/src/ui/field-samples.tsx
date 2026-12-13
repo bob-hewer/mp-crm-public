@@ -3,7 +3,7 @@ import { IconPaperclip, IconPlus, IconX } from '@tabler/icons-react'
 import { useLayoutEffect, useRef, type ReactNode, type Ref } from 'react'
 import type en from '../../resources/i18n/en/fields.json'
 import { InputControl, type InputControlProps } from './ActionControls'
-import { ComboboxControl, SelectControl } from './ChoiceControls'
+import { SelectControl } from './ChoiceControls'
 import { ControlGroup } from './ControlGroup'
 import { MultiChoiceControl } from './MultiChoiceControl'
 import { Tag } from './Tag'
@@ -17,7 +17,7 @@ export type FieldLabels = (key: keyof typeof en | Parameters<Labels>[0]) => stri
 export const sections = {
   details: ['short_text', 'integer', 'decimal', 'currency', 'date', 'datetime', 'duration', 'boolean', 'long_text'],
   contacts: ['phone', 'email', 'url', 'contact'],
-  links: ['enum', 'parent', 'multi_enum', 'relation_many', 'parent_many'],
+  links: ['enum', 'multi_enum', 'relation_many', 'parent_many'],
   collections: ['string_array', 'multi_phone', 'multi_email', 'multi_url', 'multi_contact', 'attachments'],
 } as const
 
@@ -198,11 +198,6 @@ export function FieldSample({ fieldType, ...props }: Sample & { fieldType: Field
       <Draft<string | null> initial={t('progress')}>
         {draft => <SelectControl {...choice} items={[t('draft'), t('progress'), t('complete')]} {...draft}
           renderItem={value => <Tag label={value} shape="badge" appearance={{ dark: appearance.dark, border: { line: 'solid' } }} />} />}
-      </Draft>
-    )
-    case 'parent': return (
-      <Draft<string | null> initial={records[0]}>
-        {draft => <ComboboxControl {...choice} items={records} {...draft} />}
       </Draft>
     )
     case 'multi_enum':

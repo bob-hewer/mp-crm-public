@@ -2,28 +2,33 @@ import { Combobox } from '@base-ui/react/combobox'
 import { Dialog } from '@base-ui/react/dialog'
 import { Field } from '@base-ui/react/field'
 import { IconFilter, IconListSearch, IconPlus, IconSearch, IconX } from '@tabler/icons-react'
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ButtonControl, InputControl } from './ActionControls'
 import { ComboboxEntry, ComboboxPopup, itemClasses } from './ChoiceControls'
 import { ControlAvatar, type AvatarValue } from './ControlAvatar'
 import { ControlGroup, useControlDisabled } from './ControlGroup'
 import { Modal } from './Modal'
+import { RelationObjectSelect, RelationObjectTabs, type RelationObject, type RelationObjects } from './RelationObjects'
+import { Tag } from './Tag'
 import type { TileControl } from './TiledField'
 import { CheckboxControl } from './ValueControls'
+import { buttonTone } from './button-preview'
 import { controlProps, defaultAppearance } from './control-appearance'
 import { useFieldDraft, useFieldSession } from './field-edit'
 import { textClasses } from './typography'
 
-export type RelationRecord = { id: string; label: string; avatar?: AvatarValue }
+export type RelationRecord = { id: string; label: string; avatar?: AvatarValue; object?: string }
 
 type CreateForm = (props: {
   initialName: string
+  object?: string
   onCreated: (record: RelationRecord) => void
   onCancel: () => void
 }) => ReactNode
 
 type Selection = {
   records: readonly RelationRecord[]
+  polymorphic?: RelationObjects
   value: RelationRecord | null
   labels: Record<'create' | 'clear' | 'search' | 'filters' | 'close' | 'apply' | 'empty', string>
 }
@@ -42,49 +47,98 @@ type Props = Options & {
 
 type Option = RelationRecord | { id: null; label: string }
 
-// The record schema supplies the writable attribute. Titles and avatars stay local.
+// IDs are unique within an object, not across all candidates.
+function recordKey(record: Option) {
+  if (record.id === null) return ''
+  return record.object ? record.object + '/' + record.id : record.id
+}
+
+function filterRecords(records: readonly RelationRecord[], object: string) {
+  return object ? records.filter(record => record.object === object) : records
+}
+
+// The record schema supplies the writable attributes. Titles and avatars stay local.
 export function EditableRelation({ attribute, initialValue, ...props }: Options & {
   attribute: string
   initialValue: RelationRecord | null
 }) {
-  const [value, onValueChange] = useFieldDraft(initialValue, next => ({ [attribute]: next?.id ?? null }))
+  const [value, onValueChange] = useFieldDraft(initialValue, next => {
+    const { polymorphic } = props
+    if (!polymorphic) return { [attribute]: next?.id ?? null }
+    if (next && !next.object) throw new Error('A polymorphic relation requires the object key')
+    return { [attribute]: next?.id ?? null, [polymorphic.typeAttribute]: next?.object ?? null }
+  })
   return <RelationControl {...props} value={value} onValueChange={onValueChange} />
 }
 
-function RecordLabel({ record }: { record: RelationRecord }) {
+function RecordLabel({ record, object, dark, size }: {
+  record: RelationRecord
+  object?: RelationObject
+  dark: boolean
+  size: '2xs' | 'xs'
+}) {
   return (
     <>
       {record.avatar && <ControlAvatar avatar={record.avatar} className="size-control-xs text-accent" />}
-      <span className="truncate">{record.label}</span>
+      <span className="truncate" title={record.label}>{record.label}</span>
+      {object && (
+        <span className="pointer-events-none ms-auto flex max-w-2/5 shrink-0" title={object.label}>
+          <Tag shape="badge" label={object.label} appearance={{
+            dark, size, variant: 'soft', tone: buttonTone(dark, object.palette), border: defaultAppearance.border,
+          }} />
+        </span>
+      )}
     </>
   )
 }
 
-function RelationPicker({ records, value, labels, dark, renderCreate, onApply }: Selection & {
+function RelationPicker({ records, value, labels, dark, renderCreate, onApply, polymorphic, initialObject }: Selection & {
+  initialObject: string
   dark: boolean
   renderCreate?: CreateForm
   onApply: (record: RelationRecord) => void
 }) {
   // A filtered-out choice is still the draft. Only Apply replaces the field value.
   const [selected, select] = useState(value)
+  const [object, setObject] = useState(initialObject)
   const [filter, setFilter] = useState<string | null>(null)
   const [view, setView] = useState<'list' | 'create' | 'cancelled' | 'created'>('list')
   const { contains } = Combobox.useFilter()
-  const matches = filter ? records.filter(record => contains(record.label, filter.trim())) : records
+  const candidates = filterRecords(records, object)
+  const matches = filter ? candidates.filter(record => contains(record.label, filter.trim())) : candidates
   const row = { ...defaultAppearance, dark, variant: 'ghost' } as const
   const button = { dark, border: row.border, radius: row.radius, tone: 'content', variant: 'ghost' } as const
 
   if (view === 'create' && renderCreate) {
     return renderCreate({
       initialName: filter ?? '',
+      object: object || undefined,
       onCancel: () => setView('cancelled'),
       onCreated: record => {
         select(record)
+        if (object) setObject(record.object ?? '')
         setFilter(null)
         setView('created')
       },
     })
   }
+
+  const results = (
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain border-y-rule border-divider py-1.25">
+      {!matches.length && <div role="status" className="p-2 text-sm text-muted">{labels.empty}</div>}
+      {matches.map(record => {
+        const type = polymorphic?.objects.find(item => item.key === record.object)
+        return (
+          <Field.Root key={recordKey(record)}>
+            <CheckboxControl appearance={row} label={type ? record.label + ', ' + type.label : record.label}
+              checked={!!selected && recordKey(selected) === recordKey(record)} onCheckedChange={() => select(record)}>
+              <RecordLabel record={record} object={type} dark={dark} size="xs" />
+            </CheckboxControl>
+          </Field.Root>
+        )
+      })}
+    </div>
+  )
 
   return (
     <div className="flex h-100 w-125 min-h-0 min-w-0 max-h-full max-w-full flex-col gap-1.25">
@@ -104,17 +158,11 @@ function RelationPicker({ records, value, labels, dark, renderCreate, onApply }:
             appearance={{ ...defaultAppearance, dark }} value={filter} onValueChange={setFilter} />
         </Field.Root>
       )}
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain border-y-rule border-divider py-1.25">
-        {!matches.length && <div role="status" className="p-2 text-sm text-muted">{labels.empty}</div>}
-        {matches.map(record => (
-          <Field.Root key={record.id}>
-            <CheckboxControl appearance={row} label={record.label}
-              checked={selected?.id === record.id} onCheckedChange={() => select(record)}>
-              <RecordLabel record={record} />
-            </CheckboxControl>
-          </Field.Root>
-        ))}
-      </div>
+      {polymorphic ? (
+        <RelationObjectTabs config={polymorphic} value={object} onChange={setObject} dark={dark}>
+          {results}
+        </RelationObjectTabs>
+      ) : results}
       <ButtonControl className="self-end" label={labels.apply} disabled={!selected} autoFocus={view === 'created'}
         appearance={{ ...button, tone: 'accent', variant: 'solid' }}
         onClick={() => { if (selected) onApply(selected) }} />
@@ -123,7 +171,7 @@ function RelationPicker({ records, value, labels, dark, renderCreate, onApply }:
 }
 
 export function RelationControl({
-  appearance, disabled: disabledProp, label, labels, required, records, value, recordHref, onValueChange, allowCreate, renderCreate,
+  appearance, disabled: disabledProp, label, labels, required, records, polymorphic, value, recordHref, onValueChange, allowCreate, renderCreate,
 }: Props) {
   const disabled = useControlDisabled(disabledProp)
   const field = useFieldSession()
@@ -135,7 +183,15 @@ export function RelationControl({
   const [query, setQuery] = useState('')
   const [dialog, setDialog] = useState<'picker' | { initialName: string } | null>(null)
   const { contains } = Combobox.useFilter()
-  const items: readonly Option[] = allowCreate ? [{ id: null, label: labels.create }, ...records] : records
+  const [object, setObject] = useState('')
+  const sorted = useMemo(() => {
+    if (!polymorphic) return records
+    const collator = new Intl.Collator(polymorphic.locale, { numeric: true, sensitivity: 'base' })
+    return records.filter(record => polymorphic.objects.some(item => item.key === record.object))
+      .sort((a, b) => collator.compare(a.label, b.label))
+  }, [records, polymorphic])
+  const candidates = filterRecords(sorted, object)
+  const items: readonly Option[] = allowCreate ? [{ id: null, label: labels.create }, ...candidates] : candidates
   const button = { dark: appearance.dark, radius: appearance.radius, variant: 'ghost', border: { line: 'solid' } } as const
   const row = itemClasses(appearance)
 
@@ -152,6 +208,7 @@ export function RelationControl({
   }
 
   function commit(record: RelationRecord) {
+    setObject('')
     onValueChange(record)
     field?.finish(true)
     setQuery('')
@@ -161,7 +218,11 @@ export function RelationControl({
 
   return (
     <>
-      <ControlGroup appearance={appearance} label={label} disabled={disabled} growIndex={0}>
+      {/* Children.map counts the optional selector slot even when it is empty. */}
+      <ControlGroup appearance={appearance} label={label} disabled={disabled} growIndex={1}
+        segmentClasses={polymorphic ? ['min-w-0 max-w-1/4'] : undefined}>
+        {polymorphic && <RelationObjectSelect config={polymorphic} appearance={appearance}
+          value={value?.object ?? object} locked={!!value} onChange={setObject} />}
         {value ? (
           <div className={`${frame.className} w-full min-w-0`} style={frame.style} data-field-view="">
             {value.avatar && <ControlAvatar avatar={value.avatar} className="size-control-xs text-accent" />}
@@ -173,8 +234,8 @@ export function RelationControl({
         ) : (
           <Combobox.Root<Option> items={items} disabled={disabled} required={required}
             value={null} inputValue={query} open={open && !disabled && !dialog}
-            itemToStringLabel={option => option.label} itemToStringValue={option => option.id ?? ''}
-            isItemEqualToValue={(a, b) => a.id === b.id}
+            itemToStringLabel={option => option.label} itemToStringValue={recordKey}
+            isItemEqualToValue={(a, b) => recordKey(a) === recordKey(b)}
             filter={(option, text) => option.id === null || contains(option.label, text.trim())}
             onOpenChange={next => {
               setOpen(next)
@@ -195,10 +256,11 @@ export function RelationControl({
             <ComboboxPopup emptyLabel={labels.empty}>
               <Combobox.List className="max-h-64 overflow-y-auto overscroll-contain">
                 {(option: Option) => (
-                  <Combobox.Item key={option.id ?? ''} value={option} className={row}>
+                  <Combobox.Item key={recordKey(option)} value={option} className={row}>
                     {option.id === null
                       ? <><IconPlus aria-hidden />{option.label}</>
-                      : <RecordLabel record={option} />}
+                      : <RecordLabel record={option} dark={appearance.dark} size="2xs"
+                          object={polymorphic?.objects.find(item => item.key === option.object)} />}
                   </Combobox.Item>
                 )}
               </Combobox.List>
@@ -208,6 +270,7 @@ export function RelationControl({
         {value && !required && <ButtonControl data-field-view="" label={labels.clear} appearance={button} iconOnly leading={<IconX />}
           onClick={() => {
             focusOnClear.current = true
+            setObject('')
             setQuery('')
             onValueChange(null)
             setOpen(true)
@@ -222,9 +285,9 @@ export function RelationControl({
       </ControlGroup>
       <Modal open={dialog !== null && !disabled} onClose={cancel} title={label} anchor={search}>
         {dialog === 'picker'
-          ? <RelationPicker records={records} value={value} labels={labels} dark={appearance.dark}
+          ? <RelationPicker records={sorted} polymorphic={polymorphic} initialObject={object} value={value} labels={labels} dark={appearance.dark}
               renderCreate={allowCreate ? renderCreate : undefined} onApply={commit} />
-          : dialog && allowCreate && renderCreate({ ...dialog, onCreated: commit, onCancel: cancel })}
+          : dialog && allowCreate && renderCreate({ ...dialog, object: object || undefined, onCreated: commit, onCancel: cancel })}
       </Modal>
     </>
   )

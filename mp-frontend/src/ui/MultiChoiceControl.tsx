@@ -1,12 +1,11 @@
 import { Combobox } from '@base-ui/react/combobox'
 import { IconCheck, IconChevronDown, IconX } from '@tabler/icons-react'
-import { useContext, type Ref } from 'react'
-import { itemClasses, popup } from './ChoiceControls'
+import type { Ref } from 'react'
+import { ComboboxPopup, itemClasses } from './ChoiceControls'
 import { Tag } from './Tag'
 import { controlProps, iconClass, minimumHeight, type ControlAppearance } from './control-appearance'
 import { ChoiceContent, useChoiceWidth, type ChoiceWidth } from './ChoiceWidth'
 import { useControlDisabled } from './ControlGroup'
-import { ControlPortalContext } from './control-portal'
 import type { TextSize } from './typography'
 
 type MultiChoiceProps = {
@@ -30,7 +29,6 @@ export function MultiChoiceControl({
   appearance, label, items, width, emptyLabel, removeLabel, placeholder, arrow = appearance.size, ref, ...root
 }: MultiChoiceProps) {
   const { className, style } = controlProps(appearance, 'input')
-  const portal = useContext(ControlPortalContext)
   const disabled = useControlDisabled(root.disabled)
   const item = itemClasses(appearance)
   const sizing = useChoiceWidth(width, true)
@@ -67,23 +65,18 @@ export function MultiChoiceControl({
           </Combobox.Trigger>
         )}
       </Combobox.InputGroup>
-      <Combobox.Portal container={portal}>
-        <Combobox.Positioner sideOffset={4} className="z-20">
-          <Combobox.Popup className={popup}>
-            <Combobox.Empty className="p-2 text-sm text-muted empty:hidden">{emptyLabel}</Combobox.Empty>
-            <Combobox.List>
-              {(value: string) => (
-                <Combobox.Item key={value} value={value} className={item}>
-                  <span className="truncate">{value}</span>
-                  <Combobox.ItemIndicator className="ms-auto">
-                    <IconCheck aria-hidden className={iconClass(appearance.size)} />
-                  </Combobox.ItemIndicator>
-                </Combobox.Item>
-              )}
-            </Combobox.List>
-          </Combobox.Popup>
-        </Combobox.Positioner>
-      </Combobox.Portal>
+      <ComboboxPopup emptyLabel={emptyLabel}>
+        <Combobox.List>
+          {(value: string) => (
+            <Combobox.Item key={value} value={value} className={item}>
+              <span className="truncate">{value}</span>
+              <Combobox.ItemIndicator className="ms-auto">
+                <IconCheck aria-hidden className={iconClass(appearance.size)} />
+              </Combobox.ItemIndicator>
+            </Combobox.Item>
+          )}
+        </Combobox.List>
+      </ComboboxPopup>
     </Combobox.Root>
   )
 }

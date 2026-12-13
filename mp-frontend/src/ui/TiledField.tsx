@@ -4,9 +4,14 @@ import { EditableField } from './field-edit'
 import { defaultAppearance, type ControlAppearance } from './control-appearance'
 import { textClasses } from './typography'
 
-// Dim the whole tile once, including its caption, embedded tags and nested groups.
-const tile = `m-1.25 w-77.5 min-w-0 max-w-full px-1.25
+function tile(widthUnits: 1 | 1.5 = 1) {
+  // The two outer margins are part of the 320px grid unit.
+  const width = widthUnits === 1.5 ? 'w-117.5' : 'w-77.5'
+  // Dim the whole tile once, including its caption, embedded tags and nested groups.
+  return `m-1.25 ${width} min-w-0 max-w-full px-1.25
   data-disabled:grayscale data-disabled:opacity-50 data-disabled:[&_.control-frame]:text-content data-disabled:[&_.tag-frame]:text-content data-disabled:[&_.control-frame]:opacity-100`
+}
+
 const inset = 'px-inset-md'
 const caption = `block truncate text-muted ${inset} ${textClasses('small')}`
 
@@ -20,10 +25,11 @@ export type TileControl = {
 type Tile = {
   label: string
   fieldType: string
+  widthUnits?: 1 | 1.5
   disabled?: boolean
 }
 
-export function TiledField({ controlId, outline = 'focus', standalone = false, label, fieldType, dark, required, disabled = false, children }: Tile & {
+export function TiledField({ widthUnits, controlId, outline = 'focus', standalone = false, label, fieldType, dark, required, disabled = false, children }: Tile & {
   controlId?: string
   outline?: 'focus' | 'always'
   standalone?: boolean
@@ -48,14 +54,14 @@ export function TiledField({ controlId, outline = 'focus', standalone = false, l
   }
   // Standalone administrative editors own their keyboard and commit behavior.
   if (standalone) return (
-    <Field.Root disabled={disabled} className={tile} data-field-type={fieldType}>{contents(false)}</Field.Root>
+    <Field.Root disabled={disabled} className={tile(widthUnits)} data-field-type={fieldType}>{contents(false)}</Field.Root>
   )
-  return <EditableField disabled={disabled} className={tile} fieldType={fieldType}>{contents}</EditableField>
+  return <EditableField disabled={disabled} className={tile(widthUnits)} fieldType={fieldType}>{contents}</EditableField>
 }
 
-export function TiledValue({ label, fieldType, value, disabled }: Tile & { value: string }) {
+export function TiledValue({ label, fieldType, value, disabled, widthUnits }: Tile & { value: string }) {
   return (
-    <dl className={tile} data-field-type={fieldType} data-disabled={disabled ? '' : undefined}>
+    <dl className={tile(widthUnits)} data-field-type={fieldType} data-disabled={disabled ? '' : undefined}>
       <dt className={caption}>{label}</dt>
       <dd className={`${inset} ${textClasses('body')} flex min-h-control-md items-center wrap-anywhere`}>{value}</dd>
     </dl>

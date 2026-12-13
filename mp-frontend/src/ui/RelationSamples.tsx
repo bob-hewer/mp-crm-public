@@ -3,6 +3,7 @@ import { IconX } from '@tabler/icons-react'
 import { useEffect, useState } from 'react'
 import { ButtonControl, InputControl } from './ActionControls'
 import { EditableRelation, type RelationRecord } from './RelationControl'
+import { RelationObjectSelect, type RelationObjects } from './RelationObjects'
 import { TiledField, TiledValue, type TileControl } from './TiledField'
 import { ControlAvatar } from './ControlAvatar'
 import { Modal } from './Modal'
@@ -21,36 +22,55 @@ function candidates(t: FieldLabels): RelationRecord[] {
   })
 }
 
+function mixedCandidates(t: FieldLabels): RelationRecord[] {
+  const people = candidates(t)
+  // Two object types may each contain a record with the same ID and title.
+  return [
+    { id: people[0].id, object: 'Company', label: t('studio') },
+    { id: people[0].id, object: 'Project', label: t('studio') },
+    { id: people[1].id, object: 'Project', label: t('name') },
+    ...people.slice(0, 6).map(record => ({ ...record, object: 'Contact' })),
+  ]
+}
+
 type SampleProps = { t: FieldLabels; dark: boolean; disabled: boolean; showTypes: boolean }
 
-function CreateSample({ t, dark, initialName, onCancel, onCreate }: {
+function CreateSample({ t, dark, initialName, initialObject, polymorphic, onCancel, onCreate }: {
+  polymorphic?: RelationObjects
+  initialObject?: string
   t: FieldLabels
   dark: boolean
   initialName: string
   onCancel: () => void
-  onCreate: (name: string) => void
+  onCreate: (name: string, object?: string) => void
 }) {
   const [name, setName] = useState(initialName)
+  const [object, setObject] = useState(initialObject ?? '')
+  const label = t(polymorphic ? 'short_text' : 'fullName')
+  const valid = !!name.trim() && (!polymorphic || !!object)
   const button = { dark, border: defaultAppearance.border, radius: defaultAppearance.radius } as const
   return (
     <form className="flex w-77.5 max-w-full flex-col gap-2" onSubmit={event => {
       event.preventDefault()
-      if (name.trim()) onCreate(name.trim())
+      if (valid) onCreate(name.trim(), object || undefined)
     }}>
+      {polymorphic && <RelationObjectSelect concrete config={polymorphic} value={object} onChange={setObject}
+        appearance={{ ...defaultAppearance, dark }} />}
       <Field.Root>
-        <Field.Label className="px-inset-md text-xs text-muted">{t('fullName')}</Field.Label>
-        <InputControl label={t('fullName')} autoFocus required value={name} onValueChange={setName}
+        <Field.Label className="px-inset-md text-xs text-muted">{label}</Field.Label>
+        <InputControl label={label} autoFocus required value={name} onValueChange={setName}
           appearance={{ ...defaultAppearance, dark }} />
       </Field.Root>
       <div className="flex justify-end gap-1.25">
         <ButtonControl label={t('cancel')} appearance={{ ...button, variant: 'ghost', tone: 'content' }} onClick={onCancel} />
-        <ButtonControl label={t('create')} appearance={{ ...button, variant: 'solid' }} type="submit" disabled={!name.trim()} />
+        <ButtonControl label={t('create')} appearance={{ ...button, variant: 'solid' }} type="submit" disabled={!valid} />
       </div>
     </form>
   )
 }
 
-function SampleControl({ control, records, t, allowCreate, onCreate }: {
+function SampleControl({ control, records, t, allowCreate, onCreate, polymorphic }: {
+  polymorphic?: RelationObjects
   control: TileControl
   records: RelationRecord[]
   t: FieldLabels
@@ -59,32 +79,37 @@ function SampleControl({ control, records, t, allowCreate, onCreate }: {
 }) {
   return (
     <EditableRelation {...control} records={records} initialValue={allowCreate ? null : records[0]}
-      attribute={allowCreate ? 'performerId' : 'ownerId'}
+      attribute={polymorphic ? 'relatedId' : allowCreate ? 'performerId' : 'ownerId'} polymorphic={polymorphic}
       recordHref={record => sampleHref(record, allowCreate)}
       labels={{
         search: t('search'), empty: t('empty'), clear: t('clear'), filters: t('filters'),
         create: t('create'), apply: t('apply'), close: t('close'),
       }}
-      allowCreate={allowCreate} renderCreate={({ initialName, onCancel, onCreated }) => (
-        <CreateSample t={t} dark={control.appearance.dark} initialName={initialName} onCancel={onCancel} onCreate={name => {
-          const record = { id: crypto.randomUUID(), label: name }
-          onCreate(record)
-          onCreated(record)
-        }} />
+      allowCreate={allowCreate} renderCreate={({ initialName, object, onCancel, onCreated }) => (
+        <CreateSample t={t} dark={control.appearance.dark} initialName={initialName} polymorphic={polymorphic}
+          initialObject={object} onCancel={onCancel} onCreate={(name, key) => {
+            const record = { id: crypto.randomUUID(), label: name, object: key }
+            onCreate(record)
+            onCreated(record)
+          }} />
       )} />
   )
 }
 
 // Keep navigation within the standalone preview, including back and forward.
 function sampleHref(record: RelationRecord, performer: boolean) {
-  return '#/records/' + (performer ? 'Artist' : 'User') + '/' + encodeURIComponent(record.id)
+  return '#/records/' + (record.object ?? (performer ? 'Artist' : 'User')) + '/' + encodeURIComponent(record.id)
 }
 
-function Sample({ t, dark, disabled, showTypes, allowCreate }: SampleProps & { allowCreate: boolean }) {
-  const [records, setRecords] = useState(() => candidates(t))
+function Sample({ t, dark, disabled, showTypes, allowCreate, polymorphic }: SampleProps & {
+  allowCreate: boolean
+  polymorphic?: RelationObjects
+}) {
+  const [records, setRecords] = useState(() => polymorphic ? mixedCandidates(t) : candidates(t))
   const [hash, setHash] = useState(location.hash)
   const card = records.find(record => sampleHref(record, allowCreate) === hash)
-  const label = t(allowCreate ? 'performer' : 'relation')
+  const fieldType = polymorphic ? 'parent' : 'relation'
+  const label = t(polymorphic ? 'parent' : allowCreate ? 'performer' : 'relation')
   useEffect(() => {
     const navigate = () => setHash(location.hash)
     window.addEventListener('hashchange', navigate)
@@ -98,8 +123,9 @@ function Sample({ t, dark, disabled, showTypes, allowCreate }: SampleProps & { a
 
   return (
     <>
-      <TiledField fieldType="relation" label={showTypes ? 'relation' : label} dark={dark} disabled={disabled}>
-        {control => <SampleControl {...{ control, records, t, allowCreate }} onCreate={record => setRecords([record, ...records])} />}
+      <TiledField fieldType={fieldType} label={showTypes ? fieldType : label} dark={dark} disabled={disabled}
+        widthUnits={polymorphic ? 1.5 : 1}>
+        {control => <SampleControl {...{ control, records, t, allowCreate, polymorphic }} onCreate={record => setRecords([record, ...records])} />}
       </TiledField>
       <Modal open={!!card} title={card?.label ?? label} onClose={close}>
         {card && (
@@ -110,6 +136,8 @@ function Sample({ t, dark, disabled, showTypes, allowCreate }: SampleProps & { a
               <ButtonControl label={t('close')} iconOnly leading={<IconX />} onClick={close}
                 appearance={{ dark, variant: 'ghost', tone: 'content', radius: defaultAppearance.radius, border: defaultAppearance.border }} />
             </div>
+            {card.object && <TiledValue label={t('objectType')} fieldType="enum"
+              value={polymorphic?.objects.find(item => item.key === card.object)?.label ?? card.object} />}
             <TiledValue label={t('uuid')} fieldType="uuid" value={card.id} />
           </section>
         )}
@@ -118,11 +146,21 @@ function Sample({ t, dark, disabled, showTypes, allowCreate }: SampleProps & { a
   )
 }
 
-export function RelationSamples(props: SampleProps) {
+export function RelationSamples({ locale, ...props }: SampleProps & { locale: string }) {
+  const { t } = props
+  const polymorphic: RelationObjects = {
+    locale, objectLabel: t('objectType'), allLabel: t('allObjects'), typeAttribute: 'relatedParentType',
+    objects: [
+      { key: 'Company', label: t('company'), palette: 'teal' },
+      { key: 'Contact', label: t('contact'), palette: 'sky' },
+      { key: 'Project', label: t('projectType'), palette: 'violet' },
+    ],
+  }
   return (
     <>
       <Sample {...props} allowCreate />
       <Sample {...props} allowCreate={false} />
+      <Sample {...props} allowCreate polymorphic={polymorphic} />
     </>
   )
 }

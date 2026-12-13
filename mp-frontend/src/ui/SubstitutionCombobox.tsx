@@ -39,6 +39,32 @@ export function SubstitutionCombobox({
     inputRef.current?.focus()
   }
 
+  const popup = (
+    <ComboboxPopup emptyLabel={emptyLabel}>
+      <Combobox.List>
+        {(option: SubstitutionOption) => {
+          const { item } = option
+          if (item.kind === 'group') return (
+            <Menu.Root key={item.key} modal={false}>
+              <Combobox.Item value={option} role="option" tabIndex={-1}
+                render={<Menu.Trigger nativeButton={false} render={<div />} openOnHover />}
+                className={`${row} justify-between data-popup-open:bg-elevated/50`}>
+                <span className="truncate">{item.label}</span>
+                <IconChevronRight aria-hidden className="shrink-0" />
+              </Combobox.Item>
+              <ExpressionPopup appearance={appearance} items={item.items} onPick={pick} side="right" finalFocus={inputRef} />
+            </Menu.Root>
+          )
+          return (
+            <Combobox.Item key={item.key} value={option} className={row}>
+              <span className="truncate">{searching ? option.caption : item.label}</span>
+            </Combobox.Item>
+          )
+        }}
+      </Combobox.List>
+    </ComboboxPopup>
+  )
+
   return (
     <Combobox.Root<SubstitutionOption> disabled={disabled} actionsRef={actions} autoHighlight
       items={searching ? catalog.fields : catalog.root} value={selected}
@@ -52,47 +78,27 @@ export function SubstitutionCombobox({
         else onValueChange(option ? operand(option.item) : '')
       }}>
       {renderGroup(
-        <ComboboxEntry inputId={inputId} ref={inputRef} label={label} appearance={appearance} arrow="none"
-          items={[]} width="full" emptyLabel={emptyLabel} placeholder={insertLabel}
-          title={selected?.path} onFocus={event => event.currentTarget.select()}
-          onKeyDown={event => {
-            if (event.key !== 'ArrowRight' || event.nativeEvent.isComposing || event.shiftKey
-              || event.ctrlKey || event.altKey || event.metaKey) return
-            const id = event.currentTarget.getAttribute('aria-activedescendant')
-            const active = id && event.currentTarget.ownerDocument.getElementById(id)
-            if (active && active.getAttribute('aria-haspopup') === 'menu') {
-              event.preventDefault()
-              active.click()
-            }
-          }} />,
+        <>
+          <ComboboxEntry inputId={inputId} ref={inputRef} label={label} appearance={appearance} arrow="none"
+            items={[]} width="full" emptyLabel={emptyLabel} placeholder={insertLabel}
+            title={selected?.path} onFocus={event => event.currentTarget.select()}
+            onKeyDown={event => {
+              if (event.key !== 'ArrowRight' || event.nativeEvent.isComposing || event.shiftKey
+                || event.ctrlKey || event.altKey || event.metaKey) return
+              const id = event.currentTarget.getAttribute('aria-activedescendant')
+              const active = id && event.currentTarget.ownerDocument.getElementById(id)
+              if (active && active.getAttribute('aria-haspopup') === 'menu') {
+                event.preventDefault()
+                active.click()
+              }
+            }} />
+          {popup}
+        </>,
         <Combobox.Trigger aria-labelledby={undefined} render={
           <ButtonControl label={insertLabel} appearance={{ ...appearance, variant: 'subtle', tone: 'content' }}
             iconOnly leading={<IconListSearch />} />
         } />,
       )}
-      <ComboboxPopup emptyLabel={emptyLabel}>
-        <Combobox.List>
-          {(option: SubstitutionOption) => {
-            const { item } = option
-            if (item.kind === 'group') return (
-              <Menu.Root key={item.key} modal={false}>
-                <Combobox.Item value={option} role="option" tabIndex={-1}
-                  render={<Menu.Trigger nativeButton={false} render={<div />} openOnHover />}
-                  className={`${row} justify-between data-popup-open:bg-elevated/50`}>
-                  <span className="truncate">{item.label}</span>
-                  <IconChevronRight aria-hidden className="shrink-0" />
-                </Combobox.Item>
-                <ExpressionPopup appearance={appearance} items={item.items} onPick={pick} side="right" finalFocus={inputRef} />
-              </Menu.Root>
-            )
-            return (
-              <Combobox.Item key={item.key} value={option} className={row}>
-                <span className="truncate">{searching ? option.caption : item.label}</span>
-              </Combobox.Item>
-            )
-          }}
-        </Combobox.List>
-      </ComboboxPopup>
     </Combobox.Root>
   )
 }

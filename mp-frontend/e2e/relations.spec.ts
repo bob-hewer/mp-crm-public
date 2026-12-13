@@ -99,7 +99,7 @@ test('creation uses the typed name and keeps a picker draft until Apply', async 
 })
 
 test('the picker aligns with the search button and stays usable after a viewport resize', async ({ page }) => {
-  const search = page.getByRole('button', { name: 'Поиск' }).last()
+  const search = page.locator('[data-field-type="relation"]').last().getByRole('button', { name: 'Поиск' })
   const dialog = page.getByRole('dialog')
   await search.waitFor()
   await page.evaluate(() => document.fonts.ready)

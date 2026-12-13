@@ -19,7 +19,7 @@ function Title(control: TileControl) {
 }
 
 function Samples() {
-  const relations = <RelationSamples t={key => messages[key]} dark={false} disabled={false} showTypes={false} />
+  const relations = <RelationSamples locale="ru" t={key => messages[key]} dark={false} disabled={false} showTypes={false} />
   if (location.search === '?record') return (
     <RecordFields object="Album" id="439d64f1-2432-4453-a3ba-911d5c9ca0cc" version={4}
       csrfToken="fixture" error={labels.saveFailed} conflict={labels.saveConflict}>

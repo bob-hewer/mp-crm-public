@@ -1,25 +1,7 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
+import { record } from './record'
 
 test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'The isolated field fixture is only served by Vite.')
-
-async function record(page: Page) {
-  const updates: unknown[] = []
-  const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
-  await page.route('**/api/web/records/Album/' + id, async route => {
-    const request = route.request()
-    expect(request.method()).toBe('PATCH')
-    expect(request.headers()['x-csrf-token']).toBe('fixture')
-    const body = request.postDataJSON()
-    updates.push(body)
-    if (body.values.name === '') {
-      await route.fulfill({ status: 400, json: { error: 'invalid_record' } })
-    } else {
-      await route.fulfill({ json: { id, version: body.version + 1, values: body.values } })
-    }
-  })
-  await page.goto('/e2e/relations.html?record')
-  return updates
-}
 
 test('Enter and blur each patch only a changed value, Escape restores the last save', async ({ page }) => {
   const updates = await record(page)

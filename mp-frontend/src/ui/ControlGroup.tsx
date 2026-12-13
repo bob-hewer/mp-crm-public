@@ -1,8 +1,9 @@
-import { Children, createContext, useContext, type ReactNode } from 'react'
+import { Children, createContext, useContext, useRef, type ReactNode, type RefObject } from 'react'
 import { colorTransition } from './button-preview'
 import { controlProps, minimumHeight, type ControlAppearance } from './control-appearance'
 
 type Segment = {
+  anchor: RefObject<HTMLDivElement | null>
   tone: ControlAppearance['tone']
   hideDividers: boolean
   autoWidth: boolean
@@ -23,8 +24,8 @@ type GroupProps = {
   children: ReactNode
   disabled?: boolean
 } & (
-  | { orientation?: 'horizontal'; growIndex?: number; segmentBorders?: boolean }
-  | { orientation: 'vertical'; growIndex?: never; segmentBorders?: never }
+  | { orientation?: 'horizontal'; growIndex?: number; segmentBorders?: boolean; segmentClasses?: readonly string[] }
+  | { orientation: 'vertical'; growIndex?: never; segmentBorders?: never; segmentClasses?: never }
 )
 
 // Only the controls paint their hover fill.
@@ -46,9 +47,10 @@ const horizontalSegment = `flex items-stretch [&>*]:h-auto!
   [&_textarea.control-frame]:field-sizing-content [&_textarea.control-frame]:py-0!`
 
 export function ControlGroup({
-  appearance, label, children, orientation = 'horizontal', growIndex, segmentBorders, disabled: disabledProp,
+  appearance, label, children, orientation = 'horizontal', growIndex, segmentBorders, segmentClasses, disabled: disabledProp,
 }: GroupProps) {
   const parent = useContext(GroupSegment)
+  const anchor = useRef<HTMLDivElement>(null)
   const frame = controlProps(appearance)
   const vertical = orientation === 'vertical'
   const disabled = useControlDisabled(disabledProp)
@@ -60,7 +62,7 @@ export function ControlGroup({
   const edge = separate ? joined : vertical ? divider : `not-first:border-s ${divider}`
   const width = vertical || growIndex !== undefined ? 'w-full min-w-0' : ''
   return (
-    <div role={label ? 'group' : undefined} aria-label={label} aria-disabled={disabled || undefined}
+    <div ref={anchor} role={label ? 'group' : undefined} aria-label={label} aria-disabled={disabled || undefined}
       data-disabled={disabled ? '' : undefined} style={frame.style}
       className={`${frame.className} ${minimumHeight[appearance.size]} ${width} ${groupFrame} ${stroke} ${separate ? 'border-0! inset-ring-0!' : sharedFrame} ${vertical ? 'flex-col' : ''}`}>
       <ControlDisabledContext.Provider value={disabled}>
@@ -70,8 +72,8 @@ export function ControlGroup({
           const layout = vertical ? verticalSegment
             : `${horizontalSegment} ${autoWidth ? 'shrink-0' : 'min-w-0 flex-1'}`
           return (
-            <div className={`${layout} ${edge} ${colorTransition}`}>
-              <GroupSegment.Provider value={{ tone, hideDividers, autoWidth }}>
+            <div className={`${layout} ${edge} ${colorTransition} ${segmentClasses?.[index] ?? ''}`}>
+              <GroupSegment.Provider value={{ anchor, tone, hideDividers, autoWidth }}>
                 {child}
               </GroupSegment.Provider>
             </div>

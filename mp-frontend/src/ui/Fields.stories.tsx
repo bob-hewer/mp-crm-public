@@ -67,7 +67,7 @@ function Fields({ locale }: { locale: 'ru' | 'en' }) {
             <section className={block}>
               <h2 className={heading}>{t('relations')}</h2>
               <div className="flex flex-wrap items-start">
-                <RelationSamples t={t} dark={dark} disabled={disabled} showTypes={showTypes} />
+                <RelationSamples locale={locale} t={t} dark={dark} disabled={disabled} showTypes={showTypes} />
               </div>
             </section>
             {Object.entries(sections).map(([section, types]) => (

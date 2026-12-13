@@ -100,9 +100,11 @@ async function openFilter(page: Page) {
 
 test('the filter search button toggles the field list and typing selects one field by keyboard', async ({ page }) => {
   const { field, combo, trigger } = await openFilter(page)
+  const group = (await field.getByRole('group', { name: 'Динамический фильтр' }).boundingBox())!
   const list = page.getByRole('listbox')
   await trigger.click()
   await expect(list).toBeVisible()
+  await expect.poll(async () => (await list.locator('..').boundingBox())!.width).toBeGreaterThanOrEqual(group.width)
   await expect(list.getByRole('option', { name: 'Стоимость' })).toBeVisible()
   await expect(page.getByRole('menu')).toHaveCount(0)
   // Base UI exposes the input and listbox to assistive technology while

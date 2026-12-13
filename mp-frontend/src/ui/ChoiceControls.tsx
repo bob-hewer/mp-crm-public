@@ -5,7 +5,7 @@ import { useContext, useRef, type FocusEventHandler, type KeyboardEventHandler, 
 import { colorTransition } from './button-preview'
 import { controlProps, iconClass, type ControlAppearance } from './control-appearance'
 import { ChoiceContent, popupWidth, useChoiceWidth, type ChoiceWidth } from './ChoiceWidth'
-import { useControlDisabled } from './ControlGroup'
+import { GroupSegment, useControlDisabled } from './ControlGroup'
 import { ControlPortalContext } from './control-portal'
 import { controlSizeClasses } from './control-size'
 import type { TextSize } from './typography'
@@ -33,18 +33,25 @@ export function itemClasses({ size, fontSize }: ControlAppearance) {
 }
 
 export function SelectControl({
-  appearance, label, items, width, renderItem, arrow = appearance.size, emptyLabel, placeholder, ref, ...root
-}: ChoiceProps & { ref?: Ref<HTMLButtonElement> }) {
+  appearance, label, items, itemLabels, width, renderItem, arrow = appearance.size, emptyLabel, placeholder,
+  triggerClassName = '', ref, ...root
+}: ChoiceProps & {
+  ref?: Ref<HTMLButtonElement>
+  itemLabels?: Readonly<Record<string, string>>
+  triggerClassName?: string
+}) {
   const { className, style } = controlProps(appearance)
   const portal = useContext(ControlPortalContext)
   const disabled = useControlDisabled(root.disabled)
   const item = itemClasses(appearance)
   const sizing = useChoiceWidth(width)
+  const display = renderItem ?? (itemLabels && ((value: string) => itemLabels[value] ?? value))
+  const anchor = useContext(GroupSegment)?.anchor
   return (
-    <Select.Root<string> {...root} disabled={disabled}>
-      <Select.Trigger ref={ref} aria-label={label} style={style}
-        className={`${className} ${sizing.className} min-w-0 cursor-pointer justify-between`}>
-        <ChoiceContent auto={sizing.auto} items={items} renderItem={renderItem} fallback={placeholder ?? emptyLabel}>
+    <Select.Root<string> {...root} items={itemLabels} disabled={disabled}>
+      <Select.Trigger ref={ref} aria-label={label} style={style} title={root.value != null ? itemLabels?.[root.value] : undefined}
+        className={`${className} ${sizing.className} min-w-0 cursor-pointer justify-between ${triggerClassName}`}>
+        <ChoiceContent auto={sizing.auto} items={items} fallback={placeholder ?? emptyLabel} renderItem={display}>
           <Select.Value className={renderItem ? decorated : 'truncate'} placeholder={placeholder}>
             {renderItem && ((value: string | null) => value == null ? placeholder : renderItem(value))}
           </Select.Value>
@@ -56,12 +63,12 @@ export function SelectControl({
         )}
       </Select.Trigger>
       <Select.Portal container={portal}>
-        <Select.Positioner alignItemWithTrigger={false} sideOffset={4} className="z-20">
+        <Select.Positioner anchor={anchor} alignItemWithTrigger={false} sideOffset={4} className="z-20">
           <Select.Popup className={popup}>
             {items.length === 0 && <div className="p-2 text-sm text-muted">{emptyLabel}</div>}
             {items.map(value => (
-              <Select.Item key={value} value={value} label={value} className={item}>
-                <Select.ItemText className={renderItem ? decorated : 'truncate'}>{renderItem ? renderItem(value) : value}</Select.ItemText>
+              <Select.Item key={value} value={value} label={itemLabels?.[value] ?? value} className={item}>
+                <Select.ItemText className={renderItem ? decorated : 'truncate'}>{display ? display(value) : value}</Select.ItemText>
               </Select.Item>
             ))}
           </Select.Popup>
@@ -120,9 +127,10 @@ export function ComboboxPopup({ emptyLabel, children }: { emptyLabel: string; ch
   // Put submenus beside the scrolling popup, inside the positioner. Focus
   // can then move into a relation without dismissing the parent combobox.
   const nested = useRef<HTMLDivElement>(null)
+  const anchor = useContext(GroupSegment)?.anchor
   return (
     <Combobox.Portal container={portal}>
-      <Combobox.Positioner ref={nested} sideOffset={4} className="z-20">
+      <Combobox.Positioner ref={nested} anchor={anchor} sideOffset={4} className="z-20">
         <Combobox.Popup className={popup}>
           <Combobox.Empty className="p-2 text-sm text-muted empty:hidden">{emptyLabel}</Combobox.Empty>
           <ControlPortalContext.Provider value={nested}>{children}</ControlPortalContext.Provider>
