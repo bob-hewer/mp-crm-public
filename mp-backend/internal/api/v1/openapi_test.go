@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -381,6 +382,55 @@ func TestOpenAPICardAndCandidateContracts(t *testing.T) {
 	}
 	if objectAt(t, field, "optionRules", "items", "properties", "conditions", "items")["$ref"] != "#/components/schemas/QueryFilter" {
 		t.Error("availability conditions")
+	}
+}
+
+func TestOpenAPIRecordImages(t *testing.T) {
+	doc := openAPI(t)
+	schemas := objectAt(t, doc, "components", "schemas")
+	formats := objectAt(t, schemas, "ImageInfo", "properties", "format")["enum"].([]any)
+	if !slices.Contains(formats, "gif") {
+		t.Errorf("missing GIF support for record images: %v", formats)
+	}
+	for _, name := range []string{"RecordQuery", "RecordSearch"} {
+		for key, expected := range map[string]bool{"includeAvatar": true, "includeCover": false} {
+			flag := objectAt(t, schemas, name, "properties", key)
+			if flag["type"] != "boolean" || flag["default"] != expected {
+				t.Errorf("%s.%s: %v", name, key, flag)
+			}
+		}
+	}
+	for _, schema := range []apiMap{objectAt(t, schemas, "Record"), objectAt(t, schemas, "RelationAccess", "additionalProperties")} {
+		for _, role := range []string{"avatar", "cover"} {
+			if objectAt(t, schema, "properties", role)["$ref"] != "#/components/schemas/ImageVariant" {
+				t.Errorf("%s must use the shared image descriptor", role)
+			}
+		}
+	}
+	trash := objectAt(t, schemas, "TrashedRow", "properties")
+	if trash["avatar"] != nil || trash["cover"] != nil || trash["relationAccess"] == nil {
+		t.Fatal("only open links have downloadable previews in trash")
+	}
+	for path, want := range map[string][]string{
+		"records/{object}":                        {"includeAvatar", "includeCover"},
+		"records/{object}/{id}":                   {"includeAvatar", "includeCover"},
+		"records/{object}/{id}/relations/{field}": {"includeAvatar", "includeCover"},
+		"records/{object}/trash":                  {"includeAvatar", "includeCover"},
+		"attachments/{id}":                        {"sourceObject", "sourceId", "sourceField"},
+	} {
+		var got []string
+		for _, raw := range objectAt(t, doc, "paths", "/api/v1/"+path, "get")["parameters"].([]any) {
+			p := raw.(apiMap)
+			if ref, ok := p["$ref"].(string); ok {
+				p = objectAt(t, doc, strings.Split(strings.TrimPrefix(ref, "#/"), "/")...)
+			}
+			if p["in"] == "query" && p["name"] != "limit" && p["name"] != "offset" {
+				got = append(got, p["name"].(string))
+			}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s image options %v, want %v", path, got, want)
+		}
 	}
 }
 

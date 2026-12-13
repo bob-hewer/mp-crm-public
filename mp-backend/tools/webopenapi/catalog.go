@@ -57,7 +57,7 @@ func avatarEndpoints() []endpoint {
 	return []endpoint{
 		{"GET", "/profile/avatar", "Read your current avatar", "200", ""},
 		{"GET", "/profile/avatar/{id}", "Read a visible user's avatar", "200", ""},
-		{"PUT", "/profile/avatar", "Bind the returned image value to your profile", "204", "ImageValue"},
+		{"PUT", "/profile/avatar", "Bind the returned image value to your profile", "204", "ProfileAvatar"},
 		{"DELETE", "/profile/avatar", "Remove your avatar", "204", ""},
 	}
 }

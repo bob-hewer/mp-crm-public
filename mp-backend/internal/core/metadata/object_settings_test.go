@@ -121,3 +121,41 @@ func TestObjectSettingValidationKeepsExtensionSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestRecordImageUniqueness(t *testing.T) {
+	for _, settings := range []string{`{}`, `{"mode":"none"}`, `{"mode":"avatar"}`, `{"hidden":true}`} {
+		_, err := Load(resources.Factory(), sourceFiles(map[string]string{
+			"definition/objects/Contact.json": `{"fields":{"profile":{"type":"image","settings":{"mode":"cover"}},"alternate":{"type":"image","settings":` + settings + `}}}`,
+		}))
+		issue, ok := ObjectChangeIssue(err)
+		if !ok || issue.Object != "Contact" || issue.Field != "profile" || issue.Path != "/fields/profile/type" || issue.Code != "duplicate_image_field" {
+			t.Errorf("second active image with %s: %+v (%v)", settings, issue, err)
+		}
+	}
+}
+
+func TestRecordImageIndex(t *testing.T) {
+	c, err := Load(resources.Factory(), sourceFiles(map[string]string{
+		"definition/objects/Contact.json": `{"fields":{"profile":{"type":"image","settings":{"mode":"avatar"}}}}`,
+		"definition/objects/Event.json": `{"fields":{
+		  "archived":{"type":"image","settings":{"mode":"avatar","archived":true}},
+		  "deleted":{"type":"image","settings":{"mode":"avatar","deleted":true}},
+		  "banner":{"type":"image","settings":{"mode":"cover"}}
+		}}`,
+		"definition/objects/Legacy.json":    `{"fields":{"photo":{"type":"image"}}}`,
+		"definition/objects/NoPreview.json": `{"fields":{"photo":{"type":"image","settings":{"mode":"none"}}}}`,
+		"definition/objects/Hidden.json":    `{"fields":{"photo":{"type":"image","settings":{"mode":"avatar","hidden":true}}}}`,
+		"definition/objects/Archived.json":  `{"settings":{"archived":true},"fields":{"photo":{"type":"image","settings":{"mode":"cover"}}}}`,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for object, want := range map[string][2]string{
+		"Contact": {"profile", "avatar"}, "Event": {"banner", "cover"},
+		"Legacy": {}, "NoPreview": {}, "Hidden": {}, "Archived": {}, "Absent": {},
+	} {
+		if field, mode := c.RecordImage(object); field != want[0] || mode != want[1] {
+			t.Errorf("%s image = (%q, %q), want %v", object, field, mode, want)
+		}
+	}
+}

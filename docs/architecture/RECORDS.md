@@ -52,6 +52,8 @@ Record URLs are relative to either `/api/web` or `/api/v1`. See the [integration
 | `GET`, `PUT`, `DELETE` on `/records/{object}/{id}/relations/{field}` | Read, replace or clear the endpoint. PUT takes the record version and only that field's writable values. DELETE takes the version in the query. |
 | `PUT` or `DELETE` on `/records/{object}/{id}/relations/{field}/{targetObject}/{targetId}?version=N` | Set or remove one member atomically. Other members of a collection are preserved. |
 
+GET requests for active records, individual relations and the trash list accept `includeAvatar` (default `true`) and `includeCover` (default `false`) as query parameters. For example, `GET /records/Invoice?limit=20&includeAvatar=false&includeCover=true` requests covers and skips avatars. Look for an optional `avatar` or `cover` beside each row's `values`. See [record images in collections](GO_IMAGES.md#record-images-in-collections) for the download contract.
+
 For projected pages, filters, sorting, counts and cross-object title lookup, see [reading records over HTTP](QUERY_API_GO.md). The [query plan](QUERIES.md#go-record-queries) shares the authorization and projection path used here.
 
 The browser also supports [WebSocket updates and conflict comparison](LIVE_UPDATES.md#go-browser-protocol), [record history](GO_HISTORY.md), [comments and notifications](GO_COLLABORATION.md) and [Web Push](GO_PUSH.md).
@@ -71,7 +73,7 @@ To build a trash view, fetch `GET /records/Order/trash?limit=50&offset=0`. The s
 }
 ```
 
-The timestamp is UTC. The [read projector](#go-read-projection) applies current field and attribute permissions. Links to active records use the same [label and navigation rules](#relation-labels-and-navigation) as the active list. A linked name may therefore change while the record is in the trash. Trash responses omit edit states and warnings. For integration keys, viewing requires `records:read`, archiving and deleting require `records:write`, and restoring requires both. API keys cannot purge records. The generic trash operations exclude User. Only an administrator can change Group or Role. General is protected from removal.
+The timestamp is UTC. The [read projector](#go-read-projection) applies current field and attribute permissions. Links to active records use the same [label and navigation rules](#relation-labels-and-navigation) as the active list. A linked name may therefore change while the record is in the trash. File downloads require an active owner. In the trash the image options apply only to open links to active records. Trash responses omit the source record's previews, edit states and warnings. For integration keys, viewing requires `records:read`, archiving and deleting require `records:write`, and restoring requires both. API keys cannot purge records. The generic trash operations exclude User. Only an administrator can change Group or Role. General is protected from removal.
 
 Refresh the trash after a 204. Send the **trash version** from the list or detail when restoring or purging. Each move and restoration advances the version and updates audit fields. A stale version returns 409 `RECORD_VERSION_CONFLICT`. A row in the wrong lifecycle state or outside the allowed row scope returns 404. Missing object or operation permissions return 403. Use a fresh request after reloading the row or [replay the original request](#retrying-a-mutation) after a lost response.
 
@@ -439,7 +441,7 @@ An omitted field stays absent. An included singular field with no items yields n
 
 ### Relation labels and navigation
 
-Both Go APIs use this shape on current record reads, including query pages, command responses and `GET /records/{object}/{id}/relations/{field}`. The last route returns only the selected relation's values and navigation hints. Request the logical field in `fields`, for example `["customer","contacts"]`. Determine the shape from the [record schema](QUERY_API_GO.md#record-schema-for-editors).
+Both Go APIs use this shape on current record reads, including query pages, command responses and `GET /records/{object}/{id}/relations/{field}`. For a query, request the logical field in `fields`, for example `["customer","contacts"]`. Determine the shape from the [record schema](QUERY_API_GO.md#record-schema-for-editors). A query for both fields can return this row.
 
 ```json
 {
@@ -449,7 +451,11 @@ Both Go APIs use this shape on current record reads, including query pages, comm
     "customerName": "Acme",
     "contacts": [
       {"id": "1ab9f7fe-b1a3-4f98-8577-595e578efe31", "name": "Alex", "canOpen": true},
-      {"name": "Sam", "canOpen": false}
+      {
+        "name": "Sam",
+        "canOpen": false,
+        "avatar": {"id": "8b50d743-79d9-4bf1-9498-4ba66ceddee3", "width": 128, "height": 96}
+      }
     ]
   },
   "relationAccess": {"customer": {"canOpen": false}}
@@ -458,9 +464,11 @@ Both Go APIs use this shape on current record reads, including query pages, comm
 
 * For a single link, look up `relationAccess[field].canOpen` by logical field key. Keep reading flat attributes from `values`. An openable customer has `customerId` and, for a polymorphic link, `customerParentType`. Keeping access hints outside `values` avoids collisions with custom fields.
 * For a collection, read `canOpen` on **each** item. In this example only Alex has a link. Show the other names as plain text, including in a table. Load additional columns only for openable items. The client can use a compact list for mixed collections.
+* Look for `avatar` or `cover` beside `canOpen` in `relationAccess[field]` for a single link and in each `values[field]` item for a collection. Sam's `avatar.id` identifies the thumbnail. Keep the name and avatar unlinked when `canOpen` is false. Use the [source relation to fetch the thumbnail](GO_IMAGES.md#record-images-in-collections).
+* To refresh just the contacts with their available covers, send `GET /records/Order/{id}/relations/contacts?includeCover=true`. The response includes only the selected relation's values and hints alongside the source ID and version. It omits the source row's images.
 * A true flag requires read access to that target row and the complete reference identity on the source. When the target row is unreadable, a permitted name can still be displayed without an ID or type. A hidden name does not prevent navigation if the complete identity is available. The [label permission](ACL.md#field-and-attribute-access) grants no search, filter, candidate or edit rights on the target.
 * Empty single links have null visible attributes and no navigation hint. Empty collections are `[]`. A withheld or unrequested field carries no hint. Only enable navigation for explicit `true`. When replaying a response saved before navigation hints existed, reload the current row. Refresh after permission or ownership changes. The server checks every operation again.
-* Leave unedited relations out of writes. Send only IDs and required type attributes for an edit. Never copy labels, `relationAccess` or `canOpen` into a command. A collection with inaccessible members cannot be reconstructed from its visible IDs. Use the [single membership operation](#paired-relations-and-unique-sets) to edit one authorized member without replacing the others. A replacement that would remove an inaccessible member fails atomically.
+* Leave unedited relations out of writes. Send only IDs and required type attributes for an edit. Never copy labels, image descriptors, `relationAccess` or `canOpen` into a relation command. A collection with inaccessible members cannot be reconstructed from its visible IDs. Use the [single membership operation](#paired-relations-and-unique-sets) to edit one authorized member without replacing the others. A replacement that would remove an inaccessible member fails atomically.
 
 ## Python and Vue release
 

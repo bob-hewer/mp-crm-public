@@ -419,11 +419,15 @@ func activeClause(object string) string {
 	return "l.version IS NOT NULL AND l.deleted_at IS NULL"
 }
 func (r *RecordRepository) Get(ctx context.Context, p iam.Principal, object, id string) (records.Row, error) {
+	return r.GetWithImages(ctx, p, object, id, records.ImageOptions{})
+}
+
+func (r *RecordRepository) GetWithImages(ctx context.Context, p iam.Principal, object, id string, images records.ImageOptions) (records.Row, error) {
 	var row records.Row
 	err := r.run(ctx, p, func(t *recordTx) error {
 		var err error
 		ref := records.Ref{Object: object, ID: id}
-		row, err = t.readRecord(ref, true)
+		row, err = t.readWithImages(ref, true, images)
 		return err
 	})
 	if err != nil {
@@ -431,14 +435,14 @@ func (r *RecordRepository) Get(ctx context.Context, p iam.Principal, object, id 
 	}
 	return row, nil
 }
-func (r *RecordRepository) List(ctx context.Context, p iam.Principal, object string, limit, offset int) ([]records.Row, error) {
-	if limit < 1 || limit > records.MaxRequestRecords || offset < 0 {
+func (r *RecordRepository) List(ctx context.Context, p iam.Principal, object string, options records.ListOptions) ([]records.Row, error) {
+	if options.Limit < 1 || options.Limit > records.MaxRequestRecords || options.Offset < 0 {
 		return nil, records.ErrInvalid
 	}
 	out := []records.Row{}
 	err := r.run(ctx, p, func(t *recordTx) error {
 		var err error
-		out, err = t.projectSelection(object, nil, limit, offset, false, false)
+		out, err = t.projectSelection(object, nil, options, false, false)
 		return err
 	})
 	if err != nil {

@@ -23,6 +23,13 @@ type Target struct {
 	Name     string
 }
 
+// RelationSource identifies the saved field through which a thumbnail is displayed.
+type RelationSource struct {
+	Object   string
+	RecordID string
+	Field    string
+}
+
 type ImageValue struct {
 	ID    string    `json:"id"`
 	Image ImageInfo `json:"image"`
@@ -51,6 +58,7 @@ type Claims interface {
 	FinishUpload(context.Context, access.Principal, Upload) error
 	SetImage(context.Context, access.Principal, ImageValue) error
 	Attachment(context.Context, access.Principal, string) (Attachment, Target, error)
+	CheckRelationAvatar(context.Context, access.Principal, string, RelationSource) error
 	DiscardUpload(context.Context, access.Principal, string) error
 	ManagedUpload(context.Context, string) (bool, error)
 	SetAvatar(context.Context, access.Principal, *ImageValue) error
@@ -62,9 +70,17 @@ type Attachments struct {
 	Claims Claims
 }
 
-func (a Attachments) stage(ctx context.Context, p access.Principal, target Target, parent, variant string, body io.Reader) (File, error) {
-	u := Upload{Target: target, Original: parent, Variant: variant}
-	f, err := a.Files.UploadPrepared(ctx, Files, body, func(ctx context.Context, f File) error {
+func (a Attachments) stage(ctx context.Context, p access.Principal, u Upload, body io.Reader, preview *renderedImage) (File, error) {
+	files := a.Files
+	if preview != nil {
+		files = files.WithUploadLimit(min(files.UploadLimit(), maxImageBytes))
+	}
+	f, err := files.upload(ctx, Files, body, func(ctx context.Context, f File, path string) error {
+		if preview != nil {
+			if err := preview.prepare(ctx, u.Target, path); err != nil {
+				return err
+			}
+		}
 		u.File = f
 		return a.Claims.ReserveUpload(ctx, p, u)
 	})
@@ -80,13 +96,19 @@ func (a Attachments) Stage(ctx context.Context, p access.Principal, target Targe
 	if err != nil {
 		return Attachment{}, err
 	}
-	f, err := a.stage(ctx, p, target, "", "", body)
+	// Validate the record image before reserving or transferring the original.
+	// Keep just the two rendered PNGs while the immutable original is saved.
+	var preview *renderedImage
+	if image && target.Field != AvatarField {
+		preview = &renderedImage{}
+	}
+	f, err := a.stage(ctx, p, Upload{Target: target}, body, preview)
 	if err != nil {
 		return Attachment{}, err
 	}
 	out, _, err := a.Claims.Attachment(ctx, p, f.ID)
 	if err == nil && image {
-		return a.render(ctx, p, target, out, nil)
+		return a.render(ctx, p, target, out, nil, preview)
 	}
 	return out, err
 }
@@ -103,13 +125,20 @@ func (a Attachments) Recrop(ctx context.Context, p access.Principal, id string, 
 	if !image || out.Value == nil {
 		return Attachment{}, ErrInvalid
 	}
-	return a.render(ctx, p, target, out, &crop)
+	return a.render(ctx, p, target, out, &crop, nil)
 }
 
-func (a Attachments) render(ctx context.Context, p access.Principal, target Target, out Attachment, crop *ImageCrop) (Attachment, error) {
-	info, err := a.Files.RenderImage(ctx, out.ID, crop, func(ctx context.Context, variant string, body io.Reader) (File, error) {
-		return a.stage(ctx, p, target, out.ID, variant, body)
-	})
+func (a Attachments) render(ctx context.Context, p access.Principal, target Target, out Attachment, crop *ImageCrop, preview *renderedImage) (Attachment, error) {
+	save := func(ctx context.Context, variant string, body io.Reader) (File, error) {
+		return a.stage(ctx, p, Upload{Target: target, Original: out.ID, Variant: variant}, body, nil)
+	}
+	var info ImageInfo
+	var err error
+	if preview != nil {
+		info, err = preview.save(ctx, out.ID, save)
+	} else {
+		info, err = a.Files.RenderImage(ctx, out.ID, target, crop, save)
+	}
 	if err != nil {
 		return Attachment{}, err
 	}

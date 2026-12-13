@@ -269,7 +269,7 @@ func TestRootRecordLimits(t *testing.T) {
 				t.Errorf("%s(%d) returned %d and %v", name, n, size, err)
 			}
 		}
-		rows, err := repo.List(ctx, p, "Entry", n, 0)
+		rows, err := repo.List(ctx, p, "Entry", records.ListOptions{Limit: n})
 		check("list", len(rows), err)
 		rows, err = repo.GetMany(ctx, p, "Entry", ids[:n])
 		check("explicit IDs", len(rows), err)

@@ -247,7 +247,7 @@ CREATE CONSTRAINT TRIGGER fail_first AFTER INSERT ON `+objectTable("Note")+`
 	if err != nil || row.Version != 1 || attempts != 2 || committed != 1 {
 		t.Fatalf("row=%v err=%v attempts=%d notifications=%d", row, err, attempts, committed)
 	}
-	list, err := repo.List(ctx, p, "Note", 10, 0)
+	list, err := repo.List(ctx, p, "Note", records.ListOptions{Limit: 10})
 	if err != nil || len(list) != 1 || list[0].ID != row.ID {
 		t.Fatalf("unexpected committed rows: %v, %v", list, err)
 	}

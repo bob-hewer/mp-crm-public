@@ -24,6 +24,14 @@ func (t *recordTx) fileGrant(op string) error {
 		return records.ErrInvalid
 	}
 	if t.actor.KeyID == "" {
+		// Record reads already hold the human identity lock. Reuse their
+		// membership until a role or group change clears the transaction cache.
+		if op == "read" && len(t.permissions) > 0 && t.membership != nil {
+			if t.cat.AllowsResource("files", storage.Files, action, *t.membership) {
+				return nil
+			}
+			return records.ErrForbidden
+		}
 		scope = ""
 	}
 	allowed, err := checkResource(t.ctx, t.Tx, t.cat, t.actor, "files", storage.Files, action, scope)
@@ -172,6 +180,64 @@ func (r *RecordRepository) ManagedUpload(ctx context.Context, id string) (bool, 
 	var found bool
 	err := r.pool.QueryRow(ctx, "SELECT EXISTS(SELECT FROM "+recordUploads+" WHERE id=$1)", id).Scan(&found)
 	return found, err
+}
+
+// CheckRelationAvatar reuses the visible relation projection. A label can
+// include the small avatar even when the actor cannot open the target record.
+func (r *RecordRepository) CheckRelationAvatar(ctx context.Context, p access.Principal, id string, source storage.RelationSource) error {
+	if !records.ValidID(id) || !records.ValidID(source.RecordID) {
+		return records.ErrInvalid
+	}
+	return r.run(ctx, p, func(t *recordTx) error {
+		if err := t.fileGrant("read"); err != nil {
+			return err
+		}
+		if err := t.allow(source.Object, "read"); err != nil {
+			return err
+		}
+		if _, ok := t.cat.RelationBinding(source.Object, source.Field); !ok {
+			return records.ErrNotFound
+		}
+
+		plan := t.baseSelection(source.Object)
+		allowed := true // The download check above already verified file read access.
+		plan.filesReadable = &allowed
+		plan.from += " AND o.id=" + addArg(&plan.args, source.RecordID) + "::uuid"
+		plan.fields = map[string]bool{source.Field: true}
+		plan.skipHints = true
+		rows, err := t.loadSelection(source.Object, &plan, false)
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 || !projectsRelationAvatar(rows[0], source.Field, id) {
+			return records.ErrNotFound
+		}
+
+		var active bool
+		err = t.QueryRow(ctx, `SELECT EXISTS(SELECT FROM `+recordUploads+` WHERE id=$1
+			AND ready AND NOT deleting AND bound_to IS NOT NULL AND variant='small' AND original IS NOT NULL)`, id).Scan(&active)
+		if err != nil {
+			return err
+		}
+		if !active {
+			return records.ErrNotFound
+		}
+		return nil
+	})
+}
+
+func projectsRelationAvatar(row records.Row, field, id string) bool {
+	if v := row.RelationAccess[field].Avatar; v != nil && v.ID == id {
+		return true
+	}
+	items, _ := row.Values[field].([]any)
+	for _, value := range items {
+		item, _ := value.(map[string]any)
+		if v, _ := item["avatar"].(map[string]any); v["id"] == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *RecordRepository) Attachment(ctx context.Context, p access.Principal, id string) (storage.Attachment, storage.Target, error) {

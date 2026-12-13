@@ -41,6 +41,19 @@ type QuerySource struct {
 	Draft         *DraftView `json:"-"`
 }
 
+// ImageOptions controls display images independently of logical value fields.
+// An omitted IncludeAvatar defaults to true. Covers are opt-in.
+type ImageOptions struct {
+	IncludeAvatar *bool
+	IncludeCover  bool
+}
+
+// ListOptions controls offset pagination for active and trashed rows.
+type ListOptions struct {
+	Limit, Offset int
+	ImageOptions
+}
+
 type Query struct {
 	CandidateField string          `json:"candidateField,omitempty"`
 	Source         *QuerySource    `json:"source,omitempty"`
@@ -51,6 +64,8 @@ type Query struct {
 	Search         string          `json:"search,omitempty"`
 	Limit          int             `json:"limit,omitempty"`
 	Cursor         string          `json:"cursor,omitempty"`
+	IncludeAvatar  *bool           `json:"includeAvatar,omitempty"`
+	IncludeCover   bool            `json:"includeCover,omitempty"`
 	IncludeTotal   bool            `json:"includeTotal,omitempty"`
 	CountOnly      bool            `json:"countOnly,omitempty"`
 }
@@ -62,8 +77,10 @@ type QueryPage struct {
 }
 
 type Search struct {
-	Search string `json:"search"`
-	Limit  int    `json:"limit,omitempty"`
+	IncludeAvatar *bool  `json:"includeAvatar,omitempty"`
+	IncludeCover  bool   `json:"includeCover,omitempty"`
+	Search        string `json:"search"`
+	Limit         int    `json:"limit,omitempty"`
 }
 
 type SearchPage struct {

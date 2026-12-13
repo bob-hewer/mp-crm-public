@@ -102,6 +102,8 @@ Files, backups and logs must each have a primary destination and may have one pa
 
 Both record APIs must support [file and image fields](architecture/GO_ATTACHMENTS.md). The browser must also support draft uploads, discussion files and personal avatars. Saving the owning resource binds its files atomically. An abandoned upload must expire without removing a saved file or a live draft attachment.
 
+An object may define one [record image](architecture/GO_IMAGES.md#record-images-in-collections) for an avatar or cover. The server must verify the image data before sending it to file storage. Other files use ordinary attachments. Collections and relation pickers must return available avatars by default and covers on request, independently of the selected fields. A reader of an authorized relation label may see its permitted thumbnail even without access to the target record. This permission must never expose the original or a cover.
+
 ### Extensibility
 
 The platform aims to evolve into a general-purpose environment for building business applications, combining no-code and low-code capabilities, external integrations, and programmatic extensibility.

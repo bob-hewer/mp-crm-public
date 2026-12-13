@@ -171,7 +171,9 @@ A JSON response can look like this. The example uses a placeholder cursor. Copy 
 
 | Request member | Meaning |
 | --- | --- |
-| `fields` | Up to 1,000 distinct logical field keys. Omission requests all readable fields for ordinary queries and the readable title for relation candidates. An empty array keeps ID and version with empty values. A compound field can produce several [wire attributes](FIELD_VALUES_GO.md). Access is checked for each row and attribute. |
+| `fields` | Up to 1,000 distinct logical field keys. Omission requests all readable fields for ordinary queries and the readable title for relation candidates. An empty array returns ID, version and `"values":{}`. Image options apply independently. A compound field can produce several [wire attributes](FIELD_VALUES_GO.md). Access is checked for each row and attribute. |
+| `includeAvatar` | Boolean, default true. Include available avatars on rows and their projected links. |
+| `includeCover` | Boolean, default false. Include available covers on rows and their projected links. |
 | `source` | Identify the open record or a browser-only private draft for a source reference or candidate selection. Omit otherwise. |
 | `candidateField` | A relation field on `source`. Select [eligible targets](#relation-candidates) for this field. |
 | `filter`, `filterText` | Supply at most one. A [typed filter or its text form](QUERY_FILTERS_GO.md) restricts the selection before counting and paging. In the example, `"filterText":"rank >= 2"` expresses the same predicate. |
@@ -181,6 +183,8 @@ A JSON response can look like this. The example uses a placeholder cursor. Copy 
 | `cursor` | Continuation token, up to 64 KiB. Omit for the first page. Keep the same caller, object, selection, filter, search and sort. The limit and total preference may change. |
 | `includeTotal` | Boolean, default false. Requests an additional count of all matches before applying the cursor. |
 | `countOnly` | Boolean, default false. Omit the cursor. Returns an empty array and the total without fetching the rows. |
+
+For example, `{"fields":[],"includeCover":true}` can return a `cover` or `avatar` beside the empty `values` object. Use `{"fields":[],"includeAvatar":false}` to skip both. These flags control [record images in collections](GO_IMAGES.md#record-images-in-collections). They do not change the ordinary image fields selected in `values`.
 
 For a deferred count send `{"filterText":"rank >= 2","countOnly":true}`. The example would return `{"items":[],"total":12}` if the selection has not changed. Omitting both count flags avoids a full count while scrolling.
 
@@ -274,12 +278,15 @@ Send this body to `POST /api/web/records/Offer/query`. For `POST /api/v1/records
   "source": {"object":"Deal","id":"439d64f1-2432-4453-a3ba-911d5c9ca0cc","draftRevision":3},
   "search": "Alpha",
   "fields": ["name","price"],
+  "includeCover": true,
   "limit": 20,
   "includeTotal": true
 }
 ```
 
-The response is an ordinary query page. A one-to-one picker excludes records occupied by another active row. A browser form cannot release a saved association through a draft. Choosing a candidate does not reserve it. Save rechecks availability. Omit `fields` for ID, version and the readable title. Pass explicit fields for a preview, or `[]` for identity and version alone. For polymorphic links send one request for the chosen permitted target. Restart the cursor when changing the endpoint, source, draft revision or selection.
+The response is an ordinary query page. A one-to-one picker excludes records occupied by another active row. A browser form cannot release a saved association through a draft. Choosing a candidate does not reserve it. Save rechecks availability. For polymorphic links send one request for the chosen permitted target. Restart the cursor when changing the endpoint, source, draft revision or selection.
+
+For picker suggestions, omit `fields` to request the readable title in `values`. The candidate's avatar is included by default when available. The example requests a price and a cover for the preview. Use `"fields":[]` to omit field values and `"includeAvatar":false` to suppress avatars.
 
 [Candidate selection](../../mp-backend/internal/postgres/candidates.go) checks the source relation, its read and mutation grants, target read access and any necessary opposite write grants. An integration key needs both `records:read` and `records:write`. Occupied unique links are excluded. For an inverse one-to-many picker the target's foreign key must be empty or point to the source. This restriction applies before `includeTotal`, `countOnly` and cursor pagination. To move an occupied child explicitly, edit its owning link with the required permissions and versions. A concurrent change can still produce `relation_occupied` at save. Both endpoints' configured conditions, the optional user filter and the title search apply together before counting and paging. Each policy interprets `$source` relative to its own endpoint. On the inverse side this means the target row being offered. The caller cannot remove a configured condition with an OR group. A missing ad hoc filter is valid here.
 
@@ -364,7 +371,7 @@ Inside a numeric filter, `{qty} * {price}`, `qty * price` and `[qty] * [price]` 
 
 To compare rounded prices with the absolute difference on the source card, replace the condition with `{"expr":"ROUND({qty} * {price}, 2)","op":"gt","value":{"expr":"ABS({$source.limit} - {used})"}}`. Use the same `source` and restart from the first page. For a count alone send `countOnly: true` without a cursor. For the two matching rows above the response is `{"items":[],"total":2}`. Unknown functions, invalid argument types and out-of-range literal arguments return HTTP 400.
 
-For a scrolling client, keep pages and counts under the current identity, catalog revision, object, source (including draft revision), projection, condition, search and sort. Cancel superseded requests and discard late responses that belong to an earlier selection. When the draft or selection changes, reset the cursor and request the first page. Keep pending card edits independent of the list.
+For a scrolling client, keep pages and counts under the current identity, catalog revision, object, source (including draft revision), projection (including image options), condition, search and sort. Cancel superseded requests and discard late responses that belong to an earlier selection. When the draft or selection changes, reset the cursor and request the first page. Keep pending card edits independent of the list.
 
 ## Stream one page
 
@@ -379,10 +386,24 @@ An empty page still has an end frame. Only advance after receiving that frame. F
 
 ## Global search
 
-Send `{"search":"invoice","limit":5}` to either search route. Only `search` (required, same rules as above) and `limit` (1–200, default 50) are accepted. The limit applies across all objects. Results are ordered by object key and then ID. Objects without a searchable, permitted title are skipped. The response includes only the title projection, ID and version. Fetch the record separately to open it.
+Send `{"search":"invoice","limit":5}` to either search route. The required `search` follows the rules above. The optional `limit` (1–200, default 50) applies across all objects. Search also accepts `includeAvatar` and `includeCover` with the [same defaults as a query](#query-one-object). For text-only suggestions, send `{"search":"invoice","limit":5,"includeAvatar":false}`.
+
+Results are ordered by object key and then ID. Objects without a searchable, permitted title are skipped. Each `items[].row` contains the ID, version and only the title in `values`. An available image appears alongside `values`, as in this response to the first request. Fetch the record separately to open it.
 
 ```json
-{"items":[{"object":"Invoice","row":{"id":"439d64f1-2432-4453-a3ba-911d5c9ca0cc","version":3,"values":{"name":"Invoice 42"}}}]}
+{
+  "items": [
+    {
+      "object": "Invoice",
+      "row": {
+        "id": "439d64f1-2432-4453-a3ba-911d5c9ca0cc",
+        "version": 3,
+        "values": {"name": "Invoice 42"},
+        "avatar": {"id": "541f8116-12b9-4ad0-962c-6e9a1f7af49d", "width": 128, "height": 96}
+      }
+    }
+  ]
+}
 ```
 
 Search returns JSON without total or continuation. Narrow the search or reduce the limit if the combined items exceed 4 MiB.

@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/storage"
 )
@@ -22,7 +23,9 @@ func checkBoundUploads(t *testing.T, web recordHTTPFixture, rawID string, legacy
 	var catalog struct{ Revision string }
 	web.call("GET", manager, nil, 200, &catalog)
 	web.call("POST", manager, obj{"revision": catalog.Revision, "objects": obj{
-		"Asset": obj{"fields": obj{"picture": obj{"type": "image"}, "files": obj{"type": "attachments"}}},
+		"Asset":  obj{"fields": obj{"picture": obj{"type": "image", "settings": obj{"mode": "avatar"}}, "files": obj{"type": "attachments"}}},
+		"Poster": obj{"fields": obj{"banner": obj{"type": "image", "settings": obj{"mode": "cover"}}}},
+		"Order":  obj{"fields": obj{"asset": obj{"type": "relation"}, "assets": obj{"type": "relation_many"}, "poster": obj{"type": "relation"}}, "relations": obj{"asset": obj{"targets": []string{"Asset"}}, "assets": obj{"targets": []string{"Asset"}}, "poster": obj{"targets": []string{"Poster"}}}},
 	}}, 200, nil)
 	transfer := func(method, path string, data []byte, want int) []byte {
 		t.Helper()
@@ -62,6 +65,17 @@ func checkBoundUploads(t *testing.T, web recordHTTPFixture, rawID string, legacy
 		t.Fatal(err)
 	}
 	transfer("POST", base+"?object=Asset&name=bad&field=picture", plain, 400)
+	for _, ext := range []string{"jpg", "PNG", "webp", "gif"} {
+		transfer("POST", base+"?object=Asset&name=bad."+ext+"&field=picture", plain, 400)
+	}
+	transfer("POST", base+"?object=Asset&name=bad.png&field=picture", buf.Bytes()[:40], 400)
+	transfer("POST", base+"?object=Asset&name=bad.jpeg&field=picture", buf.Bytes(), 400)
+	var stagedImages int
+	if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM mpcrm_records.uploads WHERE field_key='picture'").Scan(&stagedImages); err != nil || stagedImages != 0 {
+		t.Errorf("invalid images reached storage: %d, %v", stagedImages, err)
+	}
+	// The same bytes and name remain valid in an ordinary attachment field.
+	transfer("POST", base+"?object=Asset&name=bad.jpg&field=files", plain, 201)
 	photo := upload("picture", buf.Bytes())
 	if photo.Value == nil || photo.Value.Image.Width != 60 {
 		t.Fatal(photo)
@@ -91,6 +105,7 @@ func checkBoundUploads(t *testing.T, web recordHTTPFixture, rawID string, legacy
 	transfer("GET", base+"/"+file.ID, nil, 404)
 	transfer("GET", base+"/"+photo.Value.Image.Preview.ID, nil, 404)
 	transfer("GET", base+"/"+next.Value.Image.Preview.ID, nil, 200)
+	checkRecordImages(t, web, row.ID, next.Value, buf.Bytes(), transfer, legacyGet)
 	comment := upload("$comment&recordId="+row.ID, plain)
 	web.call("POST", path+"/"+row.ID+"/comments", obj{"id": records.NewID(), "attachments": []string{comment.ID}}, 201, nil)
 	transfer("GET", base+"/"+comment.ID, nil, 200)
@@ -143,4 +158,156 @@ func checkKeyUpload(t *testing.T, api recordHTTPFixture, transfer func(string, s
 	}
 	transfer("GET", "/api/v1/storage/files/"+v.ID, nil, 404)
 	transfer("POST", path+"?object=Asset&field=files&name=sample&draftId="+records.NewID(), body, 400)
+}
+
+func checkRecordImages(t *testing.T, web recordHTTPFixture, asset string, photo *storage.ImageValue, pngData []byte, transfer, apiTransfer func(string, string, []byte, int) []byte) {
+	t.Helper()
+	type obj = map[string]any
+	const base = "/api/web/attachments"
+	var image storage.Attachment
+	data := transfer("POST", base+"?object=Poster&name=cover.png&field=banner", pngData, 201)
+	if err := json.Unmarshal(data, &image); err != nil || image.Value == nil {
+		t.Fatal(err)
+	}
+	var poster, order records.Row
+	web.call("POST", web.recordsPath("Poster"), obj{"values": obj{"name": "Sunset", "banner": image.Value}}, 201, &poster)
+	web.call("POST", web.recordsPath("Order"), obj{"values": obj{"name": "Example", "assetId": asset, "assets": []obj{{"id": asset}}, "posterId": poster.ID}}, 201, &order)
+	query := func(object string, q obj) records.Row {
+		t.Helper()
+		var page records.QueryPage
+		web.call("POST", web.recordsPath(object)+"/query", q, 200, &page)
+		if len(page.Items) != 1 {
+			t.Fatal(page)
+		}
+		return page.Items[0]
+	}
+	small, preview := photo.Image.Small, image.Value.Image.Preview
+	avatar := query("Asset", obj{"fields": []string{}})
+	if len(avatar.Values) != 0 || avatar.Avatar == nil || *avatar.Avatar != small || avatar.Cover != nil {
+		t.Fatal("empty projection should include only the avatar", avatar)
+	}
+	if v := query("Asset", obj{"fields": []string{}, "includeAvatar": false, "includeCover": true}); v.Avatar != nil || v.Cover != nil {
+		t.Fatal(v)
+	}
+	if v := query("Poster", obj{"fields": []string{"name"}}); v.Avatar != nil || v.Cover != nil {
+		t.Fatal(v)
+	}
+	if v := query("Poster", obj{"fields": []string{}, "includeCover": true}); v.Avatar != nil || v.Cover == nil || *v.Cover != preview || len(v.Values) != 0 {
+		t.Fatal(v)
+	}
+	pick := query("Asset", obj{"candidateField": "asset", "source": obj{"object": "Order", "id": order.ID}})
+	if pick.Avatar == nil || *pick.Avatar != small || pick.Values["picture"] != nil {
+		t.Fatal("candidate", pick)
+	}
+	linked := query("Order", obj{"fields": []string{"asset", "assets", "poster"}, "includeCover": true})
+	one, banner := linked.RelationAccess["asset"], linked.RelationAccess["poster"]
+	if !one.CanOpen || one.Avatar == nil || *one.Avatar != small || one.Cover != nil || banner.Cover == nil || *banner.Cover != preview || banner.Avatar != nil {
+		t.Fatal(linked)
+	}
+	many := linked.Values["assets"].([]any)[0].(obj)
+	if many["avatar"].(obj)["id"] != small.ID || many["canOpen"] != true {
+		t.Fatal(many)
+	}
+	var relation records.Row
+	web.call("GET", web.recordsPath("Order")+"/"+order.ID+"/relations/poster?includeCover=true", nil, 200, &relation)
+	if got := relation.RelationAccess["poster"].Cover; got == nil || *got != preview || len(relation.RelationAccess) != 1 {
+		t.Fatal(relation)
+	}
+	var list records.QueryPage
+	web.call("GET", web.recordsPath("Poster")+"?includeCover=true", nil, 200, &list)
+	if len(list.Items) != 1 || list.Items[0].Cover == nil || *list.Items[0].Cover != preview {
+		t.Fatal(list)
+	}
+	without := query("Order", obj{"includeAvatar": false})
+	if without.RelationAccess["asset"].Avatar != nil || without.RelationAccess["poster"].Cover != nil || without.Values["assets"].([]any)[0].(obj)["avatar"] != nil {
+		t.Fatal(without)
+	}
+	var results records.SearchPage
+	web.call("POST", "/api/web/search", obj{"search": "Sunset", "includeCover": true}, 200, &results)
+	if len(results.Items) != 1 || results.Items[0].Row.Cover == nil || *results.Items[0].Row.Cover != preview {
+		t.Fatal(results)
+	}
+	// A readable target with a restricted image field cannot supply a preview.
+	const acl = "/api/web/admin/acl/Asset"
+	var policy metadata.ACLView
+	web.call("GET", acl, nil, 200, &policy)
+	limited := obj{"roleId": policy.DefaultRoleID, "action": "read", "scope": "all", "fieldAccess": obj{"picture": "own"}}
+	web.call("PUT", acl, obj{"revision": policy.Revision, "grants": []obj{limited}}, 204, nil)
+	const endpoint = "/api/v1/attachments/"
+	via := "?sourceObject=Order&sourceId=" + order.ID + "&sourceField="
+	for _, path := range []string{"Asset/" + asset, "Order/" + order.ID} {
+		var restricted records.Row
+		if err := json.Unmarshal(apiTransfer("GET", "/api/v1/records/"+path, nil, 200), &restricted); err != nil {
+			t.Fatal(err)
+		}
+		hint := restricted.RelationAccess["asset"]
+		if restricted.Avatar != nil || restricted.Values["picture"] != nil || hint.Avatar != nil || (restricted.ID == order.ID && !hint.CanOpen) {
+			t.Fatal(restricted)
+		}
+	}
+	apiTransfer("GET", endpoint+small.ID+via+"asset", nil, 404)
+	// Remove all target grants from the integration user. The active source
+	// still permits display of the label and the small avatar alongside it.
+	var now metadata.ACLView
+	web.call("GET", acl, nil, 200, &now)
+	web.call("PUT", acl, obj{"revision": now.Revision, "grants": []obj{}}, 204, nil)
+	var closed records.Row
+	raw := apiTransfer("GET", "/api/v1/records/Order/"+order.ID, nil, 200)
+	if err := json.Unmarshal(raw, &closed); err != nil {
+		t.Fatal(err)
+	}
+	hidden := closed.RelationAccess["asset"]
+	if hidden.CanOpen || hidden.Avatar == nil || *hidden.Avatar != small || hidden.Cover != nil || closed.Values["assetId"] != nil || closed.Values["assetName"] != "One" {
+		t.Fatal(closed)
+	}
+	m := closed.Values["assets"].([]any)[0].(obj)
+	if m["canOpen"] != false || m["id"] != nil || m["avatar"].(obj)["id"] != small.ID {
+		t.Fatal(m)
+	}
+	for _, key := range []string{"asset", "assets"} {
+		raw := apiTransfer("GET", endpoint+small.ID+via+key, nil, 200)
+		if _, err := png.Decode(bytes.NewReader(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apiTransfer("GET", endpoint+small.ID, nil, 403)
+	for _, file := range []string{photo.ID, photo.Image.Preview.ID, preview.ID} {
+		apiTransfer("GET", endpoint+file+via+"asset", nil, 404)
+	}
+	apiTransfer("GET", endpoint+small.ID+via+"poster", nil, 404)
+	const orderACL = "/api/web/admin/acl/Order"
+	var orderPolicy metadata.ACLView
+	web.call("GET", orderACL, nil, 200, &orderPolicy)
+	noName := obj{"roleId": orderPolicy.DefaultRoleID, "action": "read", "scope": "all", "attributeAccess": obj{"assetName": "none"}}
+	web.call("PUT", orderACL, obj{"revision": orderPolicy.Revision, "grants": []obj{noName}}, 204, nil)
+	apiTransfer("GET", endpoint+small.ID+via+"asset", nil, 404)
+	apiTransfer("GET", endpoint+small.ID+via+"assets", nil, 200)
+	web.call("GET", orderACL, nil, 200, &now)
+	orderPolicy.Revision = now.Revision
+	web.call("PUT", orderACL, orderPolicy, 204, nil)
+	web.call("PATCH", web.recordsPath("Order")+"/"+order.ID, obj{"version": order.Version, "values": obj{"assetId": nil}}, 200, nil)
+	apiTransfer("GET", endpoint+small.ID+via+"asset", nil, 404)
+	current := web.get("Order", order.ID)
+	web.call("POST", web.recordsPath("Order")+"/"+order.ID+"/archive", obj{"version": current.Version}, 204, nil)
+	apiTransfer("GET", endpoint+small.ID+via+"assets", nil, 404)
+	var trash records.QueryPage
+	if err := json.Unmarshal(apiTransfer("GET", "/api/v1/records/Order/trash?includeCover=true", nil, 200), &trash); err != nil || len(trash.Items) != 1 {
+		t.Fatal(trash, err)
+	}
+	// A trashed source cannot authorize a download via its label. An open
+	// target still has its own independent download route.
+	member := trash.Items[0].Values["assets"].([]any)[0].(obj)
+	if member["avatar"] != nil || member["name"] != "One" || trash.Items[0].RelationAccess["poster"].Cover == nil {
+		t.Errorf("unexpected relation images in trash: %v", trash)
+	}
+	web.call("POST", web.recordsPath("Poster")+"/"+poster.ID+"/archive", obj{"version": poster.Version}, 204, nil)
+	transfer("GET", base+"/"+preview.ID, nil, 404)
+	var posters records.QueryPage
+	web.call("GET", web.recordsPath("Poster")+"/trash?includeCover=true", nil, 200, &posters)
+	if len(posters.Items) != 1 || posters.Items[0].Cover != nil {
+		t.Fatal("trash must not advertise an unavailable download", posters)
+	}
+	web.call("GET", acl, nil, 200, &now)
+	policy.Revision = now.Revision
+	web.call("PUT", acl, policy, 204, nil)
 }

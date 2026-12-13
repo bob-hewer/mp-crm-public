@@ -157,6 +157,8 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 	settings := []string{"label", "description", "presentation", "required", "editability", "nullable", "min", "max", "minLength", "maxLength", "minItems", "maxItems", "preserveEmpty", "precision", "currency", "allowCustomOptions", "options", "materialized", "allowCreate"}
 	if labelsOnly {
 		settings = []string{"label", "description"}
+	} else if f.Type == "image" {
+		settings = append(settings, "mode")
 	}
 	for _, name := range settings {
 		if raw := f.Settings[name]; raw != nil && t.cat.FieldSetting(object, key, "/settings/"+name).Visible {

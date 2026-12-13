@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/records/identity"
 	"mpcrm/internal/core/storage"
@@ -98,6 +99,13 @@ func attachmentJSON(r *http.Request, v any) error {
 	return nil
 }
 
+func relationSource(q url.Values) (storage.RelationSource, bool) {
+	source := storage.RelationSource{Object: q.Get("sourceObject"), RecordID: q.Get("sourceId"), Field: q.Get("sourceField")}
+	valid := len(q) == 3 && len(q["sourceObject"]) == 1 && len(q["sourceId"]) == 1 && len(q["sourceField"]) == 1 &&
+		metadata.ValidObjectKey(source.Object) && identity.Valid(source.RecordID) && metadata.ValidResourceKey(source.Field)
+	return source, valid
+}
+
 func (api Public) attachment(w http.ResponseWriter, r *http.Request, p access.Principal, id, op string, out PublicResponses) {
 	a := api.Attachments
 	if a.Files == nil || a.Claims == nil {
@@ -105,9 +113,18 @@ func (api Public) attachment(w http.ResponseWriter, r *http.Request, p access.Pr
 		return
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil || op != "stage" && len(q) > 0 || ((r.Method == "DELETE" || r.Method == "GET") && r.ContentLength != 0) {
+	if err != nil || ((r.Method == "DELETE" || r.Method == "GET") && r.ContentLength != 0) {
 		out.fileError(w, storage.ErrInvalid)
 		return
+	}
+	var source storage.RelationSource
+	if op != "stage" && len(q) != 0 {
+		var valid bool
+		source, valid = relationSource(q)
+		if !valid || op != "" || r.Method != http.MethodGet {
+			out.fileError(w, storage.ErrInvalid)
+			return
+		}
 	}
 	deadline := time.Now().Add(20 * time.Minute)
 	ctl := http.NewResponseController(w)
@@ -167,7 +184,13 @@ func (api Public) attachment(w http.ResponseWriter, r *http.Request, p access.Pr
 		status = 204
 	default:
 		var info storage.Attachment
-		info, _, err = a.Claims.Attachment(ctx, p, id)
+		if source.RecordID != "" {
+			// A linked thumbnail grants neither the original filename nor a receipt.
+			err = a.Claims.CheckRelationAvatar(ctx, p, id, source)
+			info.Name = "avatar.png"
+		} else {
+			info, _, err = a.Claims.Attachment(ctx, p, id)
+		}
 		if err == nil && op == "info" {
 			value = info
 			break

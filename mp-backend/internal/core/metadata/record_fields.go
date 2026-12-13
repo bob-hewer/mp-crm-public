@@ -2,6 +2,7 @@ package metadata
 
 import (
 	"encoding/json"
+	"fmt"
 	"iter"
 	"maps"
 	"slices"
@@ -25,8 +26,16 @@ func (c *Catalog) RecordField(object, key string) (Field, FieldType, bool) {
 }
 
 type recordFieldIndex struct {
-	keys, required []string
-	input          map[string]string
+	keys, required        []string
+	input                 map[string]string
+	imageField, imageMode string
+}
+
+// RecordImage returns the configured preview field and mode for a collection.
+// The caller still checks read permission on the field for each record.
+func (c *Catalog) RecordImage(object string) (field, mode string) {
+	index := c.recordFields[object]
+	return index.imageField, index.imageMode
 }
 
 func (f Field) UnconditionallyRequired() bool {
@@ -38,13 +47,33 @@ func (f Field) UnconditionallyRequired() bool {
 	return rules["required"] == nil
 }
 
-func indexRecordFields(defs Definitions) map[string]recordFieldIndex {
-	objects := make(map[string]recordFieldIndex, len(defs.Objects))
-	for object, o := range defs.Objects {
+func (c *Catalog) indexRecordFields() error {
+	defs := c.definitions
+	c.recordFields = make(map[string]recordFieldIndex, len(defs.Objects))
+	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {
+		o := defs.Objects[object]
 		index := recordFieldIndex{keys: slices.Sorted(maps.Keys(o.Fields)), input: map[string]string{}}
+		hasImage := false
 		for _, key := range index.keys {
 			f := o.Fields[key]
 			t := defs.FieldTypes[f.Type]
+			// Hiding an image or disabling its preview keeps the field active.
+			// Only archiving or deleting it frees the slot for a replacement.
+			if f.Type == "image" && !f.Inactive() {
+				if hasImage {
+					err := InvalidSetting("duplicate_image_field", nil, fmt.Errorf("%w: only one active image field is allowed", ambiguousSource))
+					return AtObjectSource(object, AtSourcePath(SourcePointer("fields", key, "type"), err))
+				}
+				hasImage = true
+				if string(f.Settings["hidden"]) != "true" && c.AttributeUse(object, key).Visible {
+					switch string(f.Settings["mode"]) {
+					case `"avatar"`:
+						index.imageField, index.imageMode = key, "avatar"
+					case `"cover"`:
+						index.imageField, index.imageMode = key, "cover"
+					}
+				}
+			}
 			if t.Relation == "" && f.UnconditionallyRequired() {
 				index.required = append(index.required, key)
 			}
@@ -52,9 +81,9 @@ func indexRecordFields(defs Definitions) map[string]recordFieldIndex {
 				index.input[attr] = key
 			}
 		}
-		objects[object] = index
+		c.recordFields[object] = index
 	}
-	return objects
+	return nil
 }
 
 // RecordInputKeys enumerates the wire attributes accepted for one assignment.

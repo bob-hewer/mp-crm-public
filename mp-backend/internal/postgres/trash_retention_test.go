@@ -100,7 +100,7 @@ func TestTrashRetentionSchedule(t *testing.T) {
 	if _, err := q.Claim(ctx, []string{TrashRetentionKind}, time.Minute); !errors.Is(err, jobs.ErrEmpty) {
 		t.Fatal(err)
 	}
-	remaining, err := repo.ListTrash(ctx, p, "Folder", 100, 0)
+	remaining, err := repo.ListTrash(ctx, p, "Folder", records.ListOptions{Limit: 100})
 	if err != nil || len(remaining) != 3 {
 		t.Fatal(remaining, err)
 	}
@@ -158,7 +158,7 @@ func TestTrashRetentionPreservesLastRequiredMember(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	remaining, err := repo.ListTrash(ctx, p, "Folder", 10, 0)
+	remaining, err := repo.ListTrash(ctx, p, "Folder", records.ListOptions{Limit: 10})
 	if err != nil || len(remaining) != 1 || remaining[0].ID != min(a.ID, b.ID) {
 		t.Fatal(remaining, err)
 	}
@@ -201,7 +201,7 @@ func TestEmptyTrashFreezesRows(t *testing.T) {
 	if err != nil || !step.Done || step.Processed != 2 {
 		t.Fatal(step, err)
 	}
-	remaining, err := repo.ListTrash(ctx, p, "Note", 100, 0)
+	remaining, err := repo.ListTrash(ctx, p, "Note", records.ListOptions{Limit: 100})
 	if err != nil || len(remaining) != 1 || remaining[0].ID != later.ID {
 		t.Fatal(remaining, err)
 	}

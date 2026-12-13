@@ -135,7 +135,21 @@ func TestWebContract(t *testing.T) {
 	if dump(resolve["security"]) != `[{"csrf":[],"session":[]}]` || !strings.Contains(dump(resolve["requestBody"]), "ResolveConflict") || !strings.Contains(dump(resolve["responses"]), "schemas/Record") {
 		t.Fatal("missing administrator conflict resolution")
 	}
-	for _, name := range []string{"Record", "TrashedRow", "RelationAccess", "FieldIssue", "VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "LifecyclePreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "RecordSchema", "ViewList", "SavedView", "ViewPreferences"} {
+	if !strings.Contains(dump(schemas["ProfileAvatar"]), `"enum":["png","jpeg","webp"]`) ||
+		!strings.Contains(dump(op("/profile/avatar", "put")["requestBody"]), "ProfileAvatar") ||
+		!strings.Contains(dump(op("/profile/avatar/{id}", "get")["responses"]), "ProfileAvatar") {
+		t.Error("profile avatar formats must stay independent of business record images")
+	}
+	download := op("/attachments/{id}", "get")
+	if !strings.Contains(dump(download["description"]), "sourceObject") {
+		t.Error("missing relation download instructions")
+	}
+	for _, name := range []string{"sourceObject", "sourceId", "sourceField"} {
+		if !strings.Contains(dump(download["parameters"]), name) {
+			t.Errorf("missing %s on attachment download", name)
+		}
+	}
+	for _, name := range []string{"ImageVariant", "RecordSearch", "Record", "TrashedRow", "RelationAccess", "FieldIssue", "VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "LifecyclePreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "RecordSchema", "ViewList", "SavedView", "ViewPreferences"} {
 		if schemas[name] == nil || dump(schemas[name]) != dump(public.Components.Schemas[name]) {
 			t.Fatalf("browser and public schemas diverge for %s", name)
 		}

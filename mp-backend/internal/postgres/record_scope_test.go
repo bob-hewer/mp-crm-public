@@ -93,7 +93,7 @@ func TestRecordScopesPairFieldsWithTheirRows(t *testing.T) {
 	if err != nil || count.Total == nil || *count.Total != 1 {
 		t.Fatalf("hidden field influenced count: %+v %v", count, err)
 	}
-	rows, err := repo.List(ctx, actor, "Deal", 1, 0)
+	rows, err := repo.List(ctx, actor, "Deal", records.ListOptions{Limit: 1})
 	if err != nil || len(rows) != 1 || rows[0].ID != shared.ID {
 		t.Fatalf("scope before limit: %#v %v", rows, err)
 	}
@@ -103,7 +103,7 @@ func TestRecordScopesPairFieldsWithTheirRows(t *testing.T) {
 	if _, ok := rows[0].Values["name"]; ok {
 		t.Fatal("own field leaked to group scope", rows)
 	}
-	rows, err = repo.List(ctx, actor, "Deal", 1, 1)
+	rows, err = repo.List(ctx, actor, "Deal", records.ListOptions{Limit: 1, Offset: 1})
 	if err != nil || len(rows) != 1 || rows[0].ID != private.ID {
 		t.Fatal(rows, err)
 	}

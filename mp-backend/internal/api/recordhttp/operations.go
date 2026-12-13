@@ -124,17 +124,16 @@ func (h *Handler) recordOperation(w http.ResponseWriter, r *http.Request, p iam.
 			row, err := repo.GetTrash(ctx, p, path.Object, path.ID)
 			return Result{200, row}, err
 		}
-		limit, ok := number(q, "limit", records.DefaultPageSize, 1, records.MaxRequestRecords)
-		offset, valid := number(q, "offset", 0, 0, 1<<31-1)
-		if !onlyQuery(q, "limit", "offset") || !ok || !valid {
-			return Result{}, records.ErrInvalid
+		options, err := listOptions(q)
+		if err != nil {
+			return Result{}, err
 		}
-		rows, err := repo.ListTrash(ctx, p, path.Object, int(limit), int(offset))
+		rows, err := repo.ListTrash(ctx, p, path.Object, options)
 		return Result{200, struct {
 			Items  []records.TrashedRow `json:"items"`
-			Limit  int64                `json:"limit"`
-			Offset int64                `json:"offset"`
-		}{rows, limit, offset}}, err
+			Limit  int                  `json:"limit"`
+			Offset int                  `json:"offset"`
+		}{rows, options.Limit, options.Offset}}, err
 	case "selections", "status":
 		repo, ok := h.Repository.(records.BatchRepository)
 		if !ok {
