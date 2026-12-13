@@ -4,10 +4,13 @@
 
 - Stabilize existing capabilities and resolve critical defects.
 - Improve the architecture, documentation, test coverage, and release automation.
-- Make installation, upgrade, backup, and recovery reproducible.
+- Extend the [backend preview](RELEASING.md#go-backend-preview) into an installable release. Verify upgrades, failed upgrades and full recovery of an installation in an empty environment.
+- Automate creation and verification of [consistent backups](OPERATIONS.md#backup-and-recovery), including files, pending jobs and workflows waiting for input.
 
 ## Platform Development
 
+- Connect [versioned layouts](architecture/LAYOUTS.md) to a visual editor and configurable navigation.
+- Support portable export and import of selected configuration and data with a preview of dependencies, identity mappings and conflicts. The current [version 1 ZIP reader](architecture/GO_LEGACY_IMPORT.md) covers selected imports.
 - Extend metadata configuration, automation, expressions, and calculations.
 - Improve task management, resource planning, and business processes.
 - Add management of additional system administrators, including their identity

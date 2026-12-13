@@ -16,6 +16,8 @@ go run ./tools/webopenapi -origin http://localhost:3300 > /tmp/mpcrm-web-openapi
 
 Use these documents for method lists, path and query parameters, supported request bodies, response schemas and error statuses. For dynamic object fields and permissions, request the current [record catalog, schema and capabilities](QUERY_API_GO.md#object-catalog-and-row-actions).
 
+For `GET /api/web/live`, HTTP 101 establishes the connection. The generated operation's [`x-websocket` extension](../../mp-backend/tools/webopenapi/live.go) describes the JSON messages that follow. Resolve `subscribe` for the first client message, `input` for subsequent messages and `output` for server frames. The [live protocol](LIVE_UPDATES.md#go-browser-protocol) defines which inputs are valid for the active subscription and how to apply a page.
+
 ## Browser entry point
 
 In the [development stack](../ARCHITECTURE.md#browser-access-and-frontend-development), [Caddy](../../deploy/go-dev/Caddyfile) checks the configured hostname and forwards `/api` and descendants to the Go server on port 3200. It forwards other paths to Vite on port 3201. An unmatched host receives 421. Caddy replaces incoming `X-Forwarded-For` with the peer address. Configure [trusted proxy handling](AUTHENTICATION.md#client-address-behind-a-proxy) at the daemon. A standalone backend exposes the API listener directly when HTTP is enabled.
@@ -50,7 +52,8 @@ Paths below are relative to the prefix in each heading, except where the full `/
 | Object `/drafts`, `/layouts/{key}` and `/conflicts` | Maintain [private drafts](RECORDS.md#editing-a-server-side-draft), fetch or change authorized [layouts](GO_METADATA.md#editor-layouts) and review [integration conflicts](RECORDS.md#reviewing-integration-conflicts). |
 | Record `/validate`, draft `/validate`, relation `/validate` and `/delta` | Check proposed changes before saving and apply [atomic membership edits](RECORDS.md#atomic-membership-edits). |
 | Record `/history`, `/comments`, `/favorite` and `/attachment-tree` | Read [history](GO_HISTORY.md), participate in [discussions](GO_COLLABORATION.md), mark favorites and expand [attachment folders](GO_ATTACHMENTS.md#expand-the-attachment-tree). |
-| `/favorites`, `/notifications`, `/notifications/push`, `/live` | Read personal lists and inbox items, register [push delivery](GO_PUSH.md) and subscribe to [WebSocket invalidations](LIVE_UPDATES.md#go-browser-protocol). |
+| `/favorites`, `/notifications`, `/notifications/push` | Read personal lists and inbox items and register [push delivery](GO_PUSH.md). |
+| `/live` | Subscribe over WebSocket to a [table window or saved card](LIVE_UPDATES.md#live-pages) with current values, or follow [change notifications](LIVE_UPDATES.md#change-notifications). |
 | `/presentation`, `/tasks`, `/planning` | [Boards, calendars and analytics](GO_PRESENTATION.md), [task operations](GO_TASKS.md), [availability and resource reservations](GO_RESOURCES.md). Each service checks access to the underlying data. |
 | `/workflow-inbox`, `/workflow-runs/{id}/answer` | Read assigned work and answer [human workflow steps](GO_WORKFLOWS.md#triggers-and-human-work). |
 | `/jobs`, `/jobs/imports`, `/jobs/exports`, `/jobs/{id}` | Start [imports and exports](GO_JOBS_API.md#bulk-imports-and-exports), inspect the caller's jobs, cancel a run or retrieve results. |
