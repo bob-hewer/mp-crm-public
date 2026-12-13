@@ -63,6 +63,7 @@ func TestSessionIncidentAcrossRestart(t *testing.T) {
 	t.Setenv("PGOPTIONS", "-c search_path="+schema)
 	cfg.HTTPAddress = "127.0.0.1:0"
 	dir := t.TempDir()
+	cacheID := rand.Text()
 	var stop func()
 	defer func() {
 		if stop != nil {
@@ -80,7 +81,7 @@ func TestSessionIncidentAcrossRestart(t *testing.T) {
 			db.Close()
 			t.Fatal(err)
 		}
-		mgr, end := openSessions(ctx, db, cache, cfg, dir)
+		mgr, end := openSessions(ctx, db, cache, cfg, dir, cacheID)
 		srv, err := openHTTP(cfg, mgr, web.Providers{}, recordAPI{})
 		if err != nil {
 			end()

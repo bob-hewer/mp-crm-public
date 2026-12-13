@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"mpcrm/internal/iam"
@@ -63,6 +64,28 @@ func (rt *Router) issueCookie(w http.ResponseWriter, name string, g iam.Grant, r
 	http.SetCookie(w, c)
 	return true
 }
+
+func loginError(w http.ResponseWriter, err error) {
+	var detail *iam.LoginRejection
+	if !errors.As(err, &detail) {
+		iamError(w, err)
+		return
+	}
+	status, code := http.StatusUnauthorized, "unauthorized"
+	if errors.Is(err, iam.ErrLoginThrottled) {
+		status, code = http.StatusTooManyRequests, "too_many_login_attempts"
+	}
+	if detail.RetryAfterSeconds > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(detail.RetryAfterSeconds))
+	}
+	reply(w, status, struct {
+		Error               string `json:"error"`
+		RemainingAttempts   int    `json:"remainingAttempts,omitempty"`
+		RetryAfterSeconds   int    `json:"retryAfterSeconds,omitempty"`
+		RequiresManualReset bool   `json:"requiresManualReset,omitempty"`
+	}{code, detail.RemainingAttempts, detail.RetryAfterSeconds, detail.RequiresManualReset})
+}
+
 func (rt *Router) loginChallenge(w http.ResponseWriter, r *http.Request) {
 	if rt.passwords == nil {
 		reject(w, 503, "iam_unavailable")
@@ -75,7 +98,7 @@ func (rt *Router) loginChallenge(w http.ResponseWriter, r *http.Request) {
 	}
 	g, err := rt.passwords.PrepareLogin(r.Context(), ip)
 	if err != nil {
-		iamError(w, err)
+		loginError(w, err)
 		return
 	}
 	if rt.issue(w, challengeCookie, g) {
@@ -124,7 +147,7 @@ func (rt *Router) login(w http.ResponseWriter, r *http.Request) {
 	}
 	g, err := rt.passwords.Login(r.Context(), ip, token, *in.Login, *in.Password)
 	if err != nil {
-		iamError(w, err)
+		loginError(w, err)
 		return
 	}
 	if g.Token == token {

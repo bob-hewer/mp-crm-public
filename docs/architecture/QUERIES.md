@@ -15,7 +15,7 @@ Global search validates the credential once, enumerates allowed objects in key o
 
 ### Related values and cache lifetime
 
-The [link reader](../../mp-backend/internal/postgres/records_page_links.go) groups up to 32 endpoints in one membership query, using only each endpoint's permitted source rows. It deduplicates targets by object and ID for label and image reads within that chunk. Each source row still receives its own attribute permissions.
+The [link reader](../../mp-backend/internal/postgres/records_page_links.go) groups up to 32 endpoints in one membership query, using only each endpoint's permitted source rows. It then deduplicates targets by object and ID across all endpoint batches for the current group of projected rows before reading labels and images. Each source row still receives its own attribute permissions.
 
 The [display projection](../../mp-backend/internal/postgres/related_display.go) binds [requested paths](QUERY_API_GO.md#related-display-fields) once against the transaction's catalog and caller. For each of at most two steps, it batches target IDs and required fields by type. The ordinary reader checks target row scope and attribute visibility again. Stored formulas, lookups and rollups use their stored results. Virtual fields use the same read expressions as local fields.
 
@@ -46,22 +46,3 @@ A byte-limited page can stop before the requested row count. Follow the [returne
 A detail batch shares one [rule input cache](../../mp-backend/internal/postgres/rule_inputs.go) within the transaction. Each relation step loads memberships for known anchors together and groups missing target values by object. A target that cannot be read suppresses the dependent hint for that root only. The reader checks actual active membership because the list of display labels may have been filtered. [Export pages](GO_JOBS_API.md#bulk-imports-and-exports) omit editor hints.
 
 The request context reaches pgx for cancellation. The transaction ends before the HTTP adapter writes the bounded page, including NDJSON. This avoids holding a pooled connection while a slow client drains the response. The final stream frame establishes page completion. See the [wide-query workload](../TESTING.md#wide-record-query-measurements-in-go) for reproducible measurements and their limits.
-
-## Python and Vue release
-
-A [record query plan](../../app/server/src/mp_crm/records/query.py) binds an object and its authorized selection, typed filters, search fields and sort definition. Server-side query services compile predicates and permission scope into the selection before reading rows. The general record query validates limits between 1 and 100 and a nonnegative offset. Explicit sorting requires an active sortable scalar field.
-
-The [query service](../../app/server/src/mp_crm/core/access/record_queries.py) owns record queries, counts, selections and labels. These operations need the same authorization scope to keep list contents, counts and bulk actions coherent. Filter and relation dependencies affect visibility even where a field is omitted from the response.
-
-The [reader](../../app/server/src/mp_crm/records/reader.py) distinguishes stored projections from virtual outputs. Hydration is requested for specific fields and relations. Consumers use the query contract for tables, other views and record export to preserve field visibility and pagination semantics.
-
-A condition operand stores its expression as `{"$expr": "source"}` for the
-legacy language or `{"$expr": {"source": "source", "version": 2}}` for the
-new arithmetic profile. The server validates version 2 before producing
-SQL. The initial subset covers bounded integer arithmetic with addition,
-subtraction and multiplication, text concatenation, equality, booleans,
-conditionals, absolute value and coalescing for integer, short text and
-boolean fields. Unsupported operations such as division are rejected during
-validation. Both versions use the same permission scope and derive dependencies
-from the parsed tree. A versioned filter remains editable in the condition
-builder with its version retained.

@@ -461,7 +461,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	public.call("GET", public.recordsPath("Ticket"), nil, 403, nil)
 	public.call("GET", public.recordsPath("Ticket")+"/schema", nil, 403, nil)
 	for _, suffix := range []string{"/duplicates", "/upsert"} {
-		public.call("POST", public.recordsPath("BatchItem")+suffix, objectMap{"values": objectMap{"phone": "+111222"}}, 403, nil)
+		public.call("POST", public.recordsPath("BatchItem")+suffix, objectMap{"values": objectMap{"phone": "+12025550129"}}, 403, nil)
 	}
 	// General is never implicit for an API subject. Its default delete scope
 	// follows the creator and is narrower than its object-wide read grant.
@@ -562,6 +562,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	checkRecordActions(t, web, groupID)
 	checkRecordActions(t, public, groupID)
 	checkMatchingCommands(t, web, public, groupID)
+	t.Run("phone validation in drafts and saved records", func(t *testing.T) { checkPhoneValidation(t, web, public) })
 	checkQueryDraftSource(t, web, public, otherTag)
 	public.call("POST", public.recordsPath("Tag")+"/drafts", nil, 404, nil)
 	public.call("DELETE", fmt.Sprintf("%s/%s?version=%d", public.recordsPath("Tag"), otherTag.ID, otherTag.Version), nil, 404, nil)

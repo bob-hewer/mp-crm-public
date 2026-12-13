@@ -329,9 +329,9 @@ func TestUniqueContactsAndConcurrentRestore(t *testing.T) {
 	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Person.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"email","dedup":true,"unique":true},{"field":"phone","dedup":true,"unique":true},{"field":"parent","unique":true}]}},"fields":{"email":{"type":"email"},"phone":{"type":"phone"},"parent":{"type":"parent"}},"relations":{"parent":{"targets":["Person"]}}}`)}})
 	ctx := t.Context()
 	parent := fCreate(t, repo, p, "Person", map[string]any{"name": "parent"})
-	data := map[string]any{"name": "first", "email": "a@example.test", "phone": "+12345", "parentId": parent.ID, "parentParentType": "Person"}
+	data := map[string]any{"name": "first", "email": "a@example.test", "phone": "+12025550129", "parentId": parent.ID, "parentParentType": "Person"}
 	row := fCreate(t, repo, p, "Person", data)
-	for _, v := range []map[string]any{{"email": " a@EXAMPLE.TEST "}, {"phone": " +12345 "}, {"parentId": parent.ID, "parentParentType": "Person"}} {
+	for _, v := range []map[string]any{{"email": " a@EXAMPLE.TEST "}, {"phone": " +12025550129 "}, {"parentId": parent.ID, "parentParentType": "Person"}} {
 		candidate := records.Node{Object: "Person", ID: records.NewID(), Values: v}
 		chosen := map[records.Ref]map[string]any{{Object: "Person", ID: candidate.ID}: v}
 		if issues, err := repo.PreviewDraft(ctx, p, candidate, nil, chosen); err != nil || len(issues) != 1 {

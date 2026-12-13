@@ -5,14 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
 	"mpcrm/internal/adapters/outbound"
-	storageadapter "mpcrm/internal/adapters/storage"
 	"mpcrm/internal/api"
+	"mpcrm/internal/cli"
 	"mpcrm/internal/cli/metadatacmd"
 	"mpcrm/internal/config"
 	"mpcrm/internal/core/drafts"
@@ -37,6 +36,43 @@ func openApplication(ctx context.Context) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load server configuration: %w", err)
 	}
+	root, err := installationStateDir()
+	if err != nil {
+		return nil, err
+	}
+	i := installation{cfg: cfg, dir: root}
+	a := New(nil, nil)
+	a.services = nil
+	a.control = &operatorActions{pause: i.pause, launch: i.launch, needed: i.needed, migrate: i.migrate, clear: i.clear}
+	hold, err := i.paused()
+	if err != nil {
+		return nil, err
+	}
+	if hold {
+		// Even the first connection probe must wait for an explicit operator resume.
+		a.state = paused
+		return a, nil
+	}
+	runtime, err := i.launch(ctx)
+	if requiresMigration(err) {
+		a.state = migrationRequired
+		log.Print("Migration required. Check mpcrm migrate status and run mpcrm migrate --start.")
+		return a, nil
+	}
+	var issue *cli.CommandError
+	if errors.As(err, &issue) && issue.Code == "INSTALLATION_FAILED" {
+		a.setState(migrationFailed, err)
+		return a, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	a.attach(runtime)
+	return a, nil
+}
+
+func (i installation) launch(ctx context.Context) (*services, error) {
+	cfg, stateDir := i.cfg, i.dir
 	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	db, err := postgres.Open(startup, cfg.Postgres)
@@ -47,66 +83,22 @@ func openApplication(ctx context.Context) (*App, error) {
 	if err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
-	stateDir, err := installationStateDir()
+	check, stop := context.WithTimeout(ctx, 90*time.Second)
+	defer stop()
+	loaded, err := i.prepare(check, db, false)
 	if err != nil {
 		return nil, errors.Join(err, cache.Close(), db.Close())
 	}
-	sourceDir := cfg.MetadataDir
-	if sourceDir == "" {
-		// A standalone installation also needs a durable home for materialized roles.
-		sourceDir = filepath.Join(stateDir, "custom", "metadata")
-		if err := os.MkdirAll(sourceDir, 0700); err != nil {
-			return nil, errors.Join(err, cache.Close(), db.Close())
-		}
-	}
-	catalog := databaseCatalogService(sourceDir, filepath.Join(stateDir, "metadata"), db)
-	// Database discovery and DDL have a separate budget from connection probes.
-	migration, stopMigration := context.WithTimeout(ctx, 90*time.Second)
-	defer stopMigration()
-	if err = catalog.Publish(migration); err != nil {
-		return nil, errors.Join(fmt.Errorf("initialize CRM metadata: %w", err), cache.Close(), db.Close())
-	}
-	storageState := filepath.Join(stateDir, "filestore")
-	key, err := storage.CredentialKey(storageState)
-	if err != nil {
-		return nil, errors.Join(err, cache.Close(), db.Close())
-	}
-	hookKey, err := storage.CredentialKey(filepath.Join(stateDir, "webhooks"))
-	if err != nil {
-		return nil, errors.Join(err, cache.Close(), db.Close())
-	}
-	localRoot := cfg.StorageDir
-	if localRoot == "" {
-		localRoot = filepath.Join(stateDir, "storage-data")
-	}
-	local := storageadapter.NewLocal(localRoot, storageState, key)
-	adapters := storage.NewAdapters(local, storageadapter.S3{}, storageadapter.WebDAV{}, &storageadapter.GoogleDrive{}, storageadapter.YandexDisk{})
-	queue, err := db.OpenJobs(migration)
-	if err != nil {
-		return nil, errors.Join(err, cache.Close(), db.Close())
-	}
-	if err := queue.EnsureTrashRetention(migration); err != nil {
-		return nil, errors.Join(fmt.Errorf("schedule trash retention: %w", err), cache.Close(), db.Close())
-	}
-	if err = queue.EnsureRecordMaintenance(migration); err != nil {
-		return nil, errors.Join(fmt.Errorf("schedule record maintenance: %w", err), cache.Close(), db.Close())
-	}
-	if err = queue.EnsureUploadCleanup(migration); err != nil {
-		return nil, errors.Join(fmt.Errorf("schedule upload cleanup: %w", err), cache.Close(), db.Close())
-	}
-	if err = queue.EnsureAttachmentPlacement(migration); err != nil {
-		return nil, errors.Join(fmt.Errorf("schedule attachment placement: %w", err), cache.Close(), db.Close())
-	}
-	storageRepo, err := db.OpenFileStore(migration, key, adapters)
-	if err != nil {
-		return nil, errors.Join(err, cache.Close(), db.Close())
-	}
+	local, adapters, catalog := loaded.local, loaded.adapters, loaded.catalog
+	queue, storageRepo, hookKey := loaded.queue, loaded.files, loaded.hookKey
 	// A missing disk cannot prevent cloud writes or recovery on another destination.
 	if err := local.InitializeLocalVolume(); err != nil {
 		log.Print("file storage: local data volume unavailable or not recognized")
 	}
 	files := storage.NewService(storageRepo, adapters, nil).WithUploadLimit(cfg.MaxUploadBytes)
-	sessions, stopSessions := openSessions(ctx, db, cache, cfg, filepath.Join(stateDir, "sessions"))
+	// The service cleanup below owns cancellation after the HTTP drain.
+	lifetime := context.WithoutCancel(ctx)
+	sessions, stopSessions := openSessions(lifetime, db, cache, cfg, filepath.Join(stateDir, "sessions"), loaded.identity)
 	// Controllers using the same database endpoint share drafts across restarts.
 	// No credentials or per-process session cache generation belong to this key.
 	namespace := fmt.Sprintf("%s:%d/%s", cfg.Postgres.Host, cfg.Postgres.Port, cfg.Postgres.Database)
@@ -132,7 +124,7 @@ func openApplication(ctx context.Context) (*App, error) {
 	var web *api.Server
 	if cfg.HTTPEnabled {
 		accounts := db.Accounts().WithLoginLimits(cfg.LoginLimits)
-		accounts = accounts.WithPreferenceCache(cache.NewPreferenceCache(namespace))
+		accounts = accounts.WithPreferenceCache(cache.NewPreferenceCache(loaded.identity))
 		data := recordAPI{repository: store, drafts: drafts.NewService(draftStore, store), keys: accounts, snapshot: catalog.Snapshot}
 		providers := webProviders(accounts, sessions, catalog, store)
 		providers.Webhooks = hooks
@@ -147,7 +139,7 @@ func openApplication(ctx context.Context) (*App, error) {
 		}
 	}
 
-	jobCtx, stopJobs := context.WithCancel(ctx)
+	jobCtx, stopJobs := context.WithCancel(lifetime)
 	jobsDone := make(chan struct{})
 	runner := jobs.NewRunner(queue, handlers, db.BackgroundSlots())
 	go func() {
@@ -157,37 +149,50 @@ func openApplication(ctx context.Context) (*App, error) {
 		workers.Go(func() { files.MonitorWarnings(jobCtx) })
 		workers.Wait()
 	}()
-	app := New([]CommandProvider{diagnostic.Service{}, db, cache, metadatacmd.Operator{Publisher: catalog}, jobsOperator{queues: queue}, storageOperator{files: files}, loginOperator{reset: db.Accounts().ResetLoginIPAsOperator}}, func(ctx context.Context) error {
-		// In web mode, drain the HTTP handlers before releasing their clients.
-		var webErr error
-		if web != nil {
-			webErr = errors.Join(web.Shutdown(ctx), web.Err())
-		}
-		stopJobs()
-		// A diagnostic writer can stall. Respect the daemon shutdown budget.
-		var jobErr error
-		select {
-		case <-jobsDone:
-		case <-ctx.Done():
-			jobErr = ctx.Err()
-		}
-		stopSessions()
-		return errors.Join(webErr, jobErr, cache.Close(), db.Close())
-	})
-	if web != nil {
-		go func() {
-			<-web.Done()
-			if web.Err() != nil {
-				app.requestShutdown()
+	runtime := &services{
+		providers: []CommandProvider{
+			diagnostic.Service{}, db, cache,
+			metadatacmd.Operator{Publisher: catalog},
+			jobsOperator{queues: queue},
+			storageOperator{files: files},
+			loginOperator{reset: db.Accounts().ResetLoginIPAsOperator},
+		},
+		quiesce: func(ctx context.Context) error {
+			stopJobs()
+			if web != nil {
+				return errors.Join(web.Shutdown(ctx), web.Err())
 			}
-		}()
+			return nil
+		},
+		cleanup: func(ctx context.Context) error {
+			// A diagnostic writer can stall. Respect the daemon shutdown budget.
+			var jobErr error
+			select {
+			case <-jobsDone:
+			case <-ctx.Done():
+				jobErr = ctx.Err()
+			}
+			stopSessions()
+			return errors.Join(jobErr, cache.Close(), db.Close())
+		},
 	}
-	return app, nil
+	if web != nil {
+		runtime.watch = func(failed func()) {
+			go func() {
+				<-web.Done()
+				if web.Err() != nil {
+					failed()
+				}
+			}()
+		}
+	}
+	return runtime, nil
 }
 
 func databaseCatalogService(directory, state string, db *postgres.Service) *publication.Service {
 	return publication.New(resources.Factory(), instance.NewFiles(directory, state), publication.Acceptance{
 		SchemaPlans:              db,
+		Verify:                   db.VerifyCatalog,
 		Purge:                    db.PurgeCatalogMember,
 		Apply:                    db.PublishCatalogExpected,
 		RoleKeys:                 db.RoleKeys,
@@ -204,9 +209,9 @@ func databaseCatalogService(directory, state string, db *postgres.Service) *publ
 }
 
 // Keep session recovery running until all web requests have drained.
-func openSessions(parent context.Context, db *postgres.Service, cache *redis.Service, cfg config.Config, dir string) (*iam.SessionManager, func()) {
+func openSessions(parent context.Context, db *postgres.Service, cache *redis.Service, cfg config.Config, dir, namespace string) (*iam.SessionManager, func()) {
 	repo := db.SessionRepository()
-	manager := iam.NewSessionManager(repo, cache.NewSessionCache(), cfg.SessionTTL, cfg.SessionSlidingExpiration)
+	manager := iam.NewSessionManager(repo, cache.NewSessionCache(namespace), cfg.SessionTTL, cfg.SessionSlidingExpiration)
 	manager.Suspend()
 	service := &monitoredSessions{manager, &sessionWitness{dir: dir}, repo}
 	manager.SetIntegrityHandler(service.Fault)

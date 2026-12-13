@@ -2,9 +2,9 @@
 
 ## Browser theme in Go
 
-The browser reads two independent layers of the `theme` settings section. The instance supplies the defaults for all accounts. Each person can store overrides on their own account. The same document can contain the light and dark modes. The browser chooses the active mode and applies a personal value in preference to the instance value for the same key. If neither layer has a key, use the built-in frontend default.
+The [Go theme API](../../mp-backend/internal/api/web/theme.go) exposes two independent layers of the `theme` settings section. The instance supplies the defaults for all accounts. Each person can store overrides on their own account. The same document can contain the light and dark modes. A client chooses the active mode and applies a personal value in preference to the instance value for the same key. If neither layer has a key, use the built-in frontend default. The [React client](CLIENT_RUNTIME.md#component-conventions) reads both layers after authentication and syncs explicit mode and language choices at sign-in.
 
-Every operation uses [browser authentication](../ARCHITECTURE.md#browser-access-and-frontend-development) and returns the same state on success. Use a session cookie and send `X-CSRF-Token` and the trusted origin for writes. These routes have no public v1 equivalent. GET and PUT responses use `Cache-Control: no-store`.
+Every operation uses [browser authentication](../ARCHITECTURE.md#browser-and-integration-api-contracts) and returns the same state on success. Use a session cookie and send `X-CSRF-Token` and the trusted origin for writes. These routes have no public v1 equivalent. GET and PUT responses use `Cache-Control: no-store`.
 
 | Method and path | Who | Request |
 | --- | --- | --- |
@@ -67,12 +67,6 @@ Instance replacement locks the current administrator grant in the write transact
 
 The [Redis cache](../../mp-backend/internal/redis/preferences.go) stores the two JSON payloads separately for 15 minutes. A read obtains live access, matching format, revisions and content digests from one PostgreSQL snapshot. The Redis keys include the installation, section, account scope, revision and digest. A committed change makes the former key ineligible immediately. Missing, damaged or unavailable cache entries fall back to a fresh database snapshot. Redis never grants administrator rights.
 
-To introduce another preferences section, register its key and initial defaults, define its format, write policy and request validation, and use the same section-scoped repository and cache. The browser currently exposes only the theme routes.
+An operator can clear this installation’s reconstructible theme entries during maintenance with [`mpcrm cache clear`](GO_CLI.md#cache-clear). A subsequent read repopulates them from PostgreSQL.
 
-## Legacy client preferences
-
-The [preference scope model](../../app/server/src/mp_crm/presentation/preference_scopes.py) combines factory defaults, instance overrides and per-user overrides. Stored overrides are sparse and grouped by scope. Global settings include appearance, localization and notifications. Object-scoped settings include table columns and widths, active views, kanban fields and calendar sizing.
-
-The [preference service](../../app/server/src/mp_crm/presentation/preference_service.py) validates and persists the actor's settings. [Client preferences](../../app/client/src/core/preferences) resolve effective state and coordinate writes and feedback. Theme startup also uses a local theme cookie for initial rendering.
-
-Every new preference needs a defined owner, scope, validation and default. [Configuration](CONFIGURATION.md) owns portable instance defaults, while each user's overrides stay attached to their account.
+To introduce another preferences section, register its key and initial defaults, define its format, write policy and request validation, and use the same section-scoped repository and cache. The web API currently exposes only the theme section.

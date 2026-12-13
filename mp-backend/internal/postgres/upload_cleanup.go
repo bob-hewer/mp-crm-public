@@ -26,7 +26,7 @@ const (
 )
 
 func (r *JobRepository) EnsureUploadCleanup(ctx context.Context) error {
-	return r.ensureMaintenance(ctx, uploadCleanupSchedule, UploadCleanupKind, "*/15 * * * *")
+	return r.ensureMaintenance(ctx, uploadCleanupSchedule)
 }
 
 // FileRepair coordinates background repair with detachment and expiry.

@@ -39,7 +39,7 @@ func (f *planFixture) launch(t *testing.T) {
 	t.Helper()
 	db := f.db
 	f.catalog = publication.New(resources.Factory(), instance.NewFiles(f.dir, f.state), publication.Acceptance{
-		Apply: db.PublishCatalogExpected, RoleKeys: db.RoleKeys, PendingRoleKeys: db.PendingRoleKeys, Current: db.CatalogPublication, SourceFiles: db.CatalogSourceFiles,
+		Verify: db.VerifyCatalog, Apply: db.PublishCatalogExpected, RoleKeys: db.RoleKeys, PendingRoleKeys: db.PendingRoleKeys, Current: db.CatalogPublication, SourceFiles: db.CatalogSourceFiles,
 		LegacyACL: db.LegacyRecordACL, PublishObjectDefinitions: db.PublishObjectDefinitions, SchemaPlans: db, Purge: db.PurgeCatalogMember,
 	}, db.PrepareRecordModel)
 	if err := f.catalog.Publish(t.Context()); err != nil {
@@ -134,6 +134,10 @@ func TestSchemaPlanResumesWithoutExposingPartialResults(t *testing.T) {
 	}
 	f.verify(t, f.base, false)
 	f.step(t)
+	f.verify(t, f.base, true)
+	if err := f.catalog.LoadAccepted(ctx); err != nil {
+		t.Fatal("loading accepted catalog with a pending stage", err)
+	}
 	f.verify(t, f.base, true)
 	abandoned := f.claim(t)
 	if _, err := f.db.sessionPool.Exec(ctx, "UPDATE mpcrm_jobs.jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", job.ID); err != nil {

@@ -116,7 +116,7 @@ func (r *AccountRepository) LoginIPAllowed(ctx context.Context, ip netip.Addr) e
 		return err
 	}
 	if s.Blocked(now) {
-		return iam.ErrLoginThrottled
+		return r.loginLimits.Rejection(now, s, nil)
 	}
 	return nil
 }
@@ -156,7 +156,7 @@ func (r *AccountRepository) AttemptPasswordLogin(ctx context.Context, ip netip.A
 			return err
 		}
 		if oldIP.Blocked(now) {
-			return iam.ErrLoginThrottled
+			return r.loginLimits.Rejection(now, oldIP, nil)
 		}
 		if login != "" {
 			if err := lockLoginKey(ctx, tx, key, false); err != nil {
@@ -167,7 +167,7 @@ func (r *AccountRepository) AttemptPasswordLogin(ctx context.Context, ip netip.A
 				return err
 			}
 			if oldName.Blocked(now) {
-				return iam.ErrLoginThrottled
+				return r.loginLimits.Rejection(now, oldIP, &oldName)
 			}
 			c, err = readCredential(ctx, tx, login)
 			if err != nil && !errors.Is(err, iam.ErrInvalidCredential) {
@@ -236,7 +236,6 @@ func (r *AccountRepository) AttemptPasswordLogin(ctx context.Context, ip netip.A
 	success := match && c.id != ""
 	var nextIP iam.LoginIPState
 	var nextName iam.LoginNameState
-	var result error
 	if success {
 		nextIP = oldIP.Succeeded()
 		nextName = oldName.Succeeded()
@@ -245,12 +244,8 @@ func (r *AccountRepository) AttemptPasswordLogin(ctx context.Context, ip netip.A
 			return iam.VerifiedLogin{}, err
 		}
 		nextIP = oldIP.Failed(now, r.loginLimits)
-		result = iam.ErrInvalidCredential
 		if login != "" {
 			nextName = oldName.Failed(now, r.loginLimits)
-		}
-		if nextIP.Blocked(now) || nextName.Blocked(now) {
-			result = iam.ErrLoginThrottled
 		}
 	}
 	if err = saveLoginIP(finish, tx, addr, oldIP, nextIP); err != nil {
@@ -264,8 +259,11 @@ func (r *AccountRepository) AttemptPasswordLogin(ctx context.Context, ip netip.A
 	if err = tx.Commit(finish); err != nil {
 		return iam.VerifiedLogin{}, err
 	}
-	if result != nil {
-		return iam.VerifiedLogin{}, result
+	if !success {
+		if login == "" {
+			return iam.VerifiedLogin{}, r.loginLimits.Rejection(now, nextIP, nil)
+		}
+		return iam.VerifiedLogin{}, r.loginLimits.Rejection(now, nextIP, &nextName)
 	}
 	return iam.VerifiedLogin{SubjectID: c.id, Version: c.version}, nil
 }

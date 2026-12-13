@@ -2,7 +2,7 @@
 
 ## React development client
 
-`mp-frontend/` is the TypeScript client for the Go rewrite. It includes browser sign-in, registration, a protected account page and sign-out. The [web IAM contract](../ARCHITECTURE.md#browser-and-integration-api-contracts) defines the entry states and credentials. The [browser access contract](../ARCHITECTURE.md#browser-access-and-frontend-development) describes how Caddy routes requests to Vite and Go.
+`mp-frontend/` contains the React and TypeScript browser client. It includes browser sign-in, registration, a protected account page and sign-out. The [web IAM contract](../ARCHITECTURE.md#browser-and-integration-api-contracts) defines the entry states and credentials. The [browser access contract](../ARCHITECTURE.md#browser-access-and-frontend-development) describes how Caddy routes requests to Vite and Go.
 
 ### Entry and navigation
 
@@ -24,7 +24,11 @@ The form displays [sign-in limits](AUTHENTICATION.md#password-sign-in-limits-in-
 
 Use `/register#invitationKey=<encoded-key>` for an invitation. A URL fragment does not travel in HTTP requests. The client removes the fragment from the address and submits the key only to the registration endpoint. Reloading after removal requires reopening the invitation. Registration creates the account, and a separate login establishes its session. Add future CRM screens inside the authenticated routes. Each data endpoint remains responsible for authorization.
 
+The form disables submission while a request is pending. The [IAM adapter](../../mp-frontend/src/iam.ts) sends requests to `/api/web/iam/` with same-origin credentials, disabled HTTP caching and redirect errors. Zod checks the entry state and the login challenge. Each explicit sign-in starts a fresh challenge. The login request carries its CSRF token. A successful sign-in refreshes the entry query before routing. The [router](../../mp-frontend/src/App.tsx) validates the internal destination and falls back to `/`. The authenticated routes currently provide a home page and a missing-page view.
+
 [Lingui initialization](../../mp-frontend/src/i18n.ts) selects the first supported language in the browser's preference list by base language, with English as the fallback. Components look up message IDs in the [English and Russian catalogs](../../mp-frontend/resources/i18n/). Add interface text to both catalogs. Tailwind CSS runs through the [Vite plugin](../../mp-frontend/vite.config.ts) and the [shared stylesheet](../../mp-frontend/src/styles.css).
+
+### Component conventions
 
 The Tailwind theme sets `--font-sans` to locally hosted Nunito Sans for the React client and Storybook. Controls inherit the default family. The [typography stories](../../mp-frontend/src/ui/Typography.stories.tsx) and Vite development entry also load [alternative font declarations](../../mp-frontend/src/ui/preview-fonts.css) for comparison. Browsers request font files as needed. The production entry excludes these alternatives.
 
@@ -208,23 +212,9 @@ The invoice example uses a local schema. The field previews check integers, deci
 
 Phone values in single and multiple phone and contact fields share the same local check. After trimming outer whitespace, require a leading `+` and 2–15 digits with a nonzero first digit. `isPossiblePhoneNumber` from `react-phone-number-input` checks the international number against the bundled `min` metadata. This accounts for shared calling codes and countries with multiple possible lengths. An unknown code or impossible length blocks saving with `invalid_phone`. The client uses `validatePhoneNumberLength` from `libphonenumber-js` to explain the failure. If the length is possible but `isValidPhoneNumber` does not recognize the range, show a warning and allow saving. Prefix allocations can change between metadata updates.
 
-Integration with saved records, drafts, the planned schema extensions and server verification below remains separate.
+The [Go browser editor API](FIELD_VALUES_GO.md#browser-editor) provides a versioned validation profile and checks without saving. The field previews run locally. The following guidance applies when connecting them to saved records and drafts.
 
-Use one authorized schema per object type, including every editable node in a [creation draft](RECORDS.md#editing-a-server-side-draft). Scope it to the current user, grants and schema revision. Derive checks from `type`, `multiple`, attribute roles and kinds, and the published `settings`. Use `component` to choose a presentation. The planned browser schema adds this top-level property for implicit limits.
-
-```json
-{
-  "validation": {
-    "version": 1,
-    "limits": {
-      "integer": { "min": -9007199254740991, "max": 9007199254740991 },
-      "duration": { "min": 0, "max": 315576000 },
-      "decimal": { "maxLength": 1000 },
-      "collection": { "maxItems": 2048 }
-    }
-  }
-}
-```
+Use one authorized schema per object type, including every editable node in a [creation draft](RECORDS.md#editing-a-server-side-draft). Scope it to the current user, grants and schema revision. Derive checks from `type`, `multiple`, attribute roles and kinds, and the published `settings`. Use `component` to choose a presentation. Read limits from the validation profile for that schema.
 
 For version 1, use exact decimal strings for decimal and currency bounds in settings and diagnostic parameters. Preserve fractional zeros. Apply [field normalization and constraints](FIELD_VALUES_GO.md) for the corresponding type, including Unicode code point lengths. Check the global collection limit before normalization and configured item counts afterward. Treat unknown versions, hidden constraints and checks that cannot be reproduced exactly as unresolved. A local guess cannot establish whether the value is valid.
 
@@ -234,23 +224,27 @@ For version 1, use exact decimal strings for decimal and currency bounds in sett
 
 **Before submission.** Run local validation before sending changes, including when blur or Enter triggers an autosave. Simply leaving an unchanged field triggers no validation. Block incomplete or known invalid edits and retain the user's text. If a validly formed edit still needs server checks, submit the pending changes together for validation without writing. Wait for a matching result before saving. Private predicates, graph checks and uniqueness stay on the server. A network error, an access denial or an indeterminate result cannot authorize a save. The final write rechecks the rules because data and permissions can change.
 
-The proposed browser routes below are design candidates. Their paths and request shapes still need verification against the implementation. They must leave the saved record, draft revision and event stream unchanged.
-
-| Proposed POST under `/api/web/records/{object}` | Input |
-| --- | --- |
-| `/{id}/validate` | Record PATCH payload with the expected version |
-| `/drafts/{id}/validate` | Revision and changes to the draft graph, distinguishing a partial edit from final validation |
-| `/{id}/relations/{field}/validate` | `{version, add: [{object, id}], remove: [{object, id}]}` for one or more changes |
-
-Check the final membership in one request against the original version, preserving withheld members. Atomic application of multiple changes needs a separate write contract. Bind results to the record version or draft revision, `schemaRevision` and the local edit attempt. Drop stale results even if an earlier attempt used the same server revision.
+Use the [validation operations](FIELD_VALUES_GO.md#browser-editor) for the corresponding write. Check the final membership in one request against the original version, preserving withheld members. Submit the same [atomic membership delta](RECORDS.md#atomic-membership-edits) when saving. Bind results to the record version or draft revision, `schemaRevision` and the local edit attempt. Drop stale results even if an earlier attempt used the same server revision.
 
 Publishing a simple, fully readable local validation condition through `fields[key].validation` remains a proposal. Existing disclosure restrictions apply to all inputs and branches of the condition. Never publish private predicates or their messages.
 
-Apply the root `ruleStates` for the accepted version or draft revision. The planned draft response adds `relatedRuleStates: [{object, id, ruleStates}]` for related nodes, including those without computed values. Replace the previous snapshot on each accepted response. Failed draft edits keep their prior revision. Never send these hints back as edits.
+Apply the root `ruleStates` for the accepted version or draft revision. The draft response includes `relatedRuleStates: [{object, id, ruleStates}]` for related nodes, including those without computed values. Replace the previous snapshot on each accepted response. Failed draft edits keep their prior revision. Never send these hints back as edits.
 
 **Diagnostics.** Handle both `validation_failed` and `invalid_record`. Associate each issue with its object, record or draft node ID and logical field. Retain the attribute, path, severity, code, params and causes. Keep the response action separate from the actions in `causedBy`. A path such as `/contacts/0/value` addresses the submitted row. Resolve it against that submission’s row identities before displaying an error. Ignore obsolete results when the value has changed since submission. Use localized messages by code and render server messages as plain text. When all required inputs are available, give the specific reason. For example, `minLength` produces `min_length` with `params.minLength`. The item and length bounds use snake case codes with the original setting name in `params`. Numeric bounds, precision and currency use the same name for code and parameter.
 
 A confirmed violation on a visible field with a hidden cause uses `invalid_value` without params, dependency details or hidden IDs. In Russian, display “Некорректное значение поля. Обратитесь к администратору”. Distinguish this case from a forbidden action (HTTP 403) and a check that could not complete. The server logs the reason for rejections it evaluates. Warnings from a successful detail response replace prior warnings and do not block unrelated edits.
+
+### Connecting feature screens
+
+The [field and interaction reference](UI_COMPONENTS.md) describes intended behavior for CRM screens. These screens, a theme editor and a live subscription client are outside the current entry flow. Use the contracts below when connecting a feature.
+
+| Client concern | Backend contract |
+| --- | --- |
+| Access and navigation | Use authorized [field projections](ACL.md#field-and-attribute-access) and [relation labels](RECORDS.md#relation-labels-and-navigation). A visible label can be returned without permission to open the linked record. |
+| Lists and cards | Request only the needed [query fields](QUERY_API_GO.md), [images](GO_IMAGES.md) and [presentation data](GO_PRESENTATION.md). Reuse responses only for compatible identity, permissions and selection. |
+| Form state | Keep incomplete text separate from parsed values and check the [editor schema and validation profile](FIELD_VALUES_GO.md#browser-editor) before a write. Preserve edits when a response arrives for an older version. |
+| Refresh | Treat [WebSocket updates](LIVE_UPDATES.md#go-browser-protocol) as invalidations. Use an authorized read to reconcile the displayed record and any unsaved edits. |
+| Appearance | The [theme API](PREFERENCES.md#browser-theme-in-go) separates instance values from per-account overrides. The entry flow syncs the selected mode and locale after sign-in. |
 
 ### Libraries available to features
 
@@ -268,23 +262,4 @@ The following dependencies are installed. None of the widgets in this table is m
 
 ### Component development and verification
 
-[Storybook](../../mp-frontend/.storybook/preview.tsx) renders component stories with the shared stylesheet and an English Lingui provider. [Vitest](../../mp-frontend/vitest.config.ts) and React Testing Library exercise the landing page and locale selection in Happy DOM. [Playwright](../../mp-frontend/playwright.config.ts) exercises the entry decision, sign-in and return navigation in Chromium with controlled IAM responses. It can start a standalone Vite process or target an existing Compose origin to include Caddy in the check. See the [frontend guide](../../mp-frontend/README.md#checks) for commands.
-
-## Python/Vue release client
-
-The [client entry point](../../app/client/src/bootstrap/main.ts) mounts Vue with Vue Router, Pinia, TanStack Vue Query and Nuxt UI. The [runtime composition root](../../app/client/src/bootstrap/runtime.ts) constructs the HTTP client, session coordinator and domain adapters. Components receive typed ports through Vue injection. Core modules provide cross-feature behavior and platform modules assemble domain workspaces and settings.
-
-Vue Query owns remote data and its cancellation, retry and invalidation policy. Pinia owns selected UI state, and feature composables own transient editing state. The session coordinator retires old request epochs and closes live subscriptions on expiry, keeping responses and saved drafts tied to the correct session.
-
-The [deployed-client check](../../app/client/src/core/ui/use-client-update.ts) shares one Vue Query observer per application runtime. It polls while the page is visible and connected. The application keeps a confirmed update prompt through session cache clearing, and its reload action uses the draft unload guard. [Revision stamping](../../app/client/build/client-revision.ts) runs in production builds and in Vite development sessions with hot module replacement disabled. When hot module replacement is enabled, Vite owns page updates and reloads.
-
-Extend an existing port and its typed adapter when adding behavior that spans features. Route composition and guards are described in [navigation](NAVIGATION.md), and invalidation in [live updates](LIVE_UPDATES.md).
-
-### Static architecture checks
-
-`pnpm --dir app architecture:check` checks TypeScript and Vue sources in `app/client/src` and `app/modules`, including both SFC script blocks. The client CI static checks run this command. The Node contract fixtures exercise allowed and forbidden imports through the checker.
-
-- Vite resolves imports with the client configuration and its plugins. Type-only imports can also resolve through the client TypeScript configuration. Plugin-generated imports must resolve and load successfully. File targets must exist inside the app workspace. For symlinked files, the checker applies layer rules to the original and real paths and uses the real path as the cycle graph identity.
-- File dependencies follow the core, platform and optional-module boundaries. Client code cannot import server implementations. Generic core cannot import platform or optional modules. Platform areas cannot import other platform areas or optional modules, and optional modules cannot import platform areas. Imports into another optional module use its `client/public.ts` entry point. These rules also apply to type-only dependencies.
-- Graphlib rejects cycles between checked source files through runtime imports, re-exports and dynamic imports with static specifiers. An `import type` or `export type` declaration still follows the layer rules and contributes no runtime edge.
-- Separate source and package rules reserve Pinia for shell state and bootstrap, reject legacy React, NestJS and core contract imports, and require known Tabler icon identifiers. The checker also rejects invalid SFCs, raw HTML directives, type or lint bypass directives, explicit `any`, and direct `eval` or `Function` calls and construction.
+[Storybook](../../mp-frontend/.storybook/preview.tsx) renders component stories with the shared stylesheet and an English Lingui provider. [Vitest](../../mp-frontend/vitest.config.ts) and React Testing Library exercise entry routing, authentication, the landing page and locale selection in Happy DOM. [Playwright](../../mp-frontend/playwright.config.ts) exercises the entry decision, sign-in and return navigation in Chromium with controlled IAM responses. It can start a standalone Vite process or target an existing Compose origin to include Caddy in the check. See the [frontend guide](../../mp-frontend/README.md#checks) for commands.

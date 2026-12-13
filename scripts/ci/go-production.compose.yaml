@@ -1,0 +1,52 @@
+# Reuse the authenticated data services without publishing their ports or
+# starting the development installer, frontend or proxy.
+services:
+  db:
+    extends:
+      file: ../../docker-compose.yaml
+      service: db
+    depends_on: !reset {}
+    ports: !reset []
+
+  redis:
+    extends:
+      file: ../../docker-compose.yaml
+      service: redis
+    depends_on: !reset {}
+    ports: !reset []
+
+  server:
+    image: ${MPCRM_TEST_IMAGE:?Provide a local Go image}
+    pull_policy: never
+    read_only: true
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_NAME: ${DB_NAME:?}
+      DB_USER: ${DB_USER:?}
+      DB_PASSWORD: ${DB_PASSWORD:?}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+      HTTP_TRUSTED_ORIGIN: http://127.0.0.1:${MPCRM_TEST_PORT:?}
+    ports:
+      - "127.0.0.1:${MPCRM_TEST_PORT:?}:3200"
+    volumes:
+      - state:/var/lib/mpcrm
+    tmpfs:
+      - /run/mpcrm:uid=10001,gid=10001,mode=0700
+      - /tmp:mode=1777
+    healthcheck:
+      interval: 2s
+      timeout: 5s
+      start_period: 30s
+      retries: 45
+    stop_grace_period: 90s
+
+volumes:
+  postgres-data:
+  redis-data:
+  state:

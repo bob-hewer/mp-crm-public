@@ -13,11 +13,16 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// Set by the release build so offline CLI and image versions agree.
+var buildVersion string
+
 // RunClient builds lightweight commands. Only start enters the process lifecycle.
 func RunClient(ctx context.Context, args []string, out, diag io.Writer, build func(func(*cobra.Command) error) []*cobra.Command, start func(context.Context, string, bool) error) error {
 	root := commandRoot(args, out, diag)
 	root.Version = "dev"
-	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+	if buildVersion != "" {
+		root.Version = buildVersion
+	} else if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
 		root.Version = info.Main.Version
 	}
 	var runtimeDir, mode string
@@ -44,7 +49,7 @@ func RunClient(ctx context.Context, args []string, out, diag io.Writer, build fu
 		}
 		return start(cmd.Context(), path, detach)
 	}}
-	launch.Flags().BoolVarP(&detach, "detach", "d", false, "Run in the background and wait for readiness")
+	launch.Flags().BoolVarP(&detach, "detach", "d", false, "Run in the background and wait for the control socket to respond")
 	version := &cobra.Command{Use: "version", Short: "Print the application version", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s version %s\n", root.Name(), root.Version)
 		return err

@@ -85,7 +85,8 @@ func TestLoginIPStagesAndManualReset(t *testing.T) {
 	}
 	attempt(addr, "stagetwolast", iam.ErrLoginThrottled)
 	repo = (&Service{sessionPool: pool}).Accounts()
-	if !errors.Is(repo.LoginIPAllowed(ctx, addr), iam.ErrLoginThrottled) {
+	var notice *iam.LoginRejection
+	if err := repo.LoginIPAllowed(ctx, addr); !errors.Is(err, iam.ErrLoginThrottled) || !errors.As(err, &notice) || !notice.RequiresManualReset || notice.RetryAfterSeconds != 0 {
 		t.Fatal("lifetime ban lost")
 	}
 	attempt(other, "stillpending", iam.ErrInvalidCredential)
@@ -137,6 +138,22 @@ func TestLoginNameCooldownAndAtomicAdmission(t *testing.T) {
 			}
 			if !errors.Is(err, want) {
 				t.Fatal(i, name, err)
+			}
+			var notice *iam.LoginRejection
+			has := errors.As(err, &notice)
+			switch {
+			case i < 4:
+				if has {
+					t.Fatal("early notice", i)
+				}
+			case i < 9:
+				if !has || notice.RemainingAttempts != 9-i {
+					t.Fatal("incorrect countdown", i, name)
+				}
+			default:
+				if !has || notice.RetryAfterSeconds != 600 {
+					t.Fatal("missing lock duration", name)
+				}
 			}
 		}
 		if _, err := repo.AttemptLogin(ctx, addr(21), name, func(string, string) (bool, error) { t.Fatal("blocked login executed verifier"); return false, nil }); !errors.Is(err, iam.ErrLoginThrottled) {

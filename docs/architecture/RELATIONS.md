@@ -1,17 +1,31 @@
 # Relations
 
-A relation definition binds stable endpoint identities to source and target objects. Cardinality and inverse projection are metadata contracts. The [relation graph](../../app/server/src/mp_crm/relations/graph.py) and [definitions](../../app/server/src/mp_crm/relations/definitions.py) govern endpoint resolution. A polymorphic target carries the object identity as well as a record identity, so the receiving context can distinguish permitted target types.
+A relation is a field on the source object. Its type determines whether it accepts one or many members and whether a member must specify its object. The object definition binds the allowed targets. A declared inverse exposes the same relationship from the other side. The [binding compiler](../../mp-backend/internal/core/metadata/relations.go) checks the endpoints. See [paired relations](GO_METADATA.md#default-titles-and-paired-relations) for supported combinations and ownership.
 
-[Relation routes](../../app/server/src/mp_crm/api/relation_routes.py) separate stored-source queries, previews, candidate lookup, draft lookup and mutations. Queries and mutation services authorize the source, relationship and targets and account for record lifecycle. The editor keeps draft selections separate from persisted links.
+## Reading a link
 
-A configured picker filter can read a field through a selected to-one
-relation. It uses the related form's values when the target is a draft and
-the authorized record when it is stored. The picker excludes compatible
-selections already used under a published unique field set. Save-time
-constraints remain authoritative. [Related creation drafts](RECORDS.md#new-records-added-through-a-relation)
+Use the [authorized schema](QUERY_API_GO.md#record-schema-for-editors) to discover readable attributes and possible picker targets. Include the logical field in a record query or request a single endpoint from `GET /records/{object}/{id}/relations/{field}`.
 
-The [field UI reference](UI_COMPONENTS.md#relations) describes the quick search, native tags, expanded picker and card presentations. The relation context supplies the available records, filters and pagination. The expanded picker stays open when appending to a collection so the user can select the next record. Opening either menu can start a membership read. Candidate selection and mutation wait for the full membership snapshot when the editor needs it to build the next value. The create command continues to use the registered record creation form.
+* A singular relation exposes flat attributes in `values` and a separate `relationAccess[field]`. A collection carries the permitted roles and `canOpen` on each member.
+* Follow a target only when its own `canOpen` is true. A name and an authorized avatar can remain visible without a target ID. For such an avatar use the [source relationship](GO_IMAGES.md#record-images-in-collections) when fetching the thumbnail. A label alone grants no permission to read the target.
+* To display another field of a linked object, request [related display fields](QUERY_API_GO.md#related-display-fields). These projections follow up to two single-valued hops. They require authorization at the target. An incomplete collection of labels cannot serve as a source of related rows.
 
-Filter operands use the same control with the filter candidate reader. A relation collection membership test takes one reference. An operator that accepts a list of references uses the multiple selector. Native tag removal updates the operand. The editor keeps user order and selections on other pages, identifies references by object and record, and preserves authorized labels separately from the query results.
+## Selecting a target
 
-Relation storage is implemented under [ORM relations](../../app/server/src/mp_crm/orm/relations). Use the relation command path for links, since cardinality, inverse consistency, change recording and derived values depend on these mutations.
+Send a [candidate query](QUERY_API_GO.md#relation-candidates) to the target object with `candidateField` and a `source` on the owning form. A saved source supplies current authorized data. A creation draft supplies the authenticated browser's accepted revision. Local edits that the server has never received cannot participate. A candidate list can change before save.
+
+Published picker conditions and the opposite endpoint's filters apply in their respective directions. [Graph validation](FIELD_VALUES_GO.md#validation-and-related-records) checks new links and any applicable business rules. A link can satisfy the picker filter and still fail a uniqueness or requiredness check during the write.
+
+## Editing the graph
+
+| Intent | Operation |
+| --- | --- |
+| Preserve all links | Omit the field from the patch. |
+| Change a single link, clear it or replace a complete collection | Submit the writable [relation attributes](RECORDS.md#paired-relations-and-unique-sets) with the source version. |
+| Add or remove one member while keeping all others | Use the member PUT or DELETE with target object, target ID and source version. |
+| Change several members of a partially loaded collection | Use the browser [membership delta](RECORDS.md#atomic-membership-edits) with a single initial version. |
+| Create a target and link it atomically | Use [related creation nodes](RECORDS.md#new-records-added-through-a-relation) or a [direct graph command](RECORDS.md#saving-a-draft-graph). |
+
+Never send projected names, image descriptors or navigation hints as edits. Replacing a collection with visible IDs alone can try to remove inaccessible members. A delta preserves unmentioned members. The [writer](../../mp-backend/internal/postgres/records_graph.go) checks both directions, physical ownership and final membership within the same transaction. Refresh affected endpoints after commit.
+
+[Trash and restoration](RECORDS.md#trash-and-restoration) preserve physical links until replacement or purge. The optional `cascadeDelete` flag belongs to each endpoint. [Lifecycle preview](RECORDS.md#cascade-preview-and-restoration) counts affected records before a move or restore. Ordinary unlinking does not trigger a cascade.

@@ -65,9 +65,10 @@ func Run(args []string, out, diagnostics io.Writer) int {
 }
 
 func clientCommands(forward func(*cobra.Command) error) []*cobra.Command {
-	return commandTree(forward, forward, []CommandProvider{
+	commands := commandTree(forward, forward, []CommandProvider{
 		diagnostic.ClientCommands(forward), postgres.ClientCommands(forward), redis.ClientCommands(forward), metadatacmd.ClientCommands(forward), jobsOperator{forward: forward}, storageOperator{forward: forward}, loginOperator{forward: forward},
 	})
+	return append(commands, operatorCommands(forward)...)
 }
 
 func commandTree(status, shutdown func(*cobra.Command) error, providers []CommandProvider) []*cobra.Command {

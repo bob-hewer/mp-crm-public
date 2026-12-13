@@ -291,8 +291,8 @@ func TestUpsertConflictKeepsInputAndReplay(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	a := fCreate(t, repo, admin, "Lead", map[string]any{"name": "first", "email": "a@example.test", "restricted": "+12345"})
-	for _, contact := range []string{"+12345", "+12346"} {
+	a := fCreate(t, repo, admin, "Lead", map[string]any{"name": "first", "email": "a@example.test", "restricted": "+12025550129"})
+	for _, contact := range []string{"+12025550129", "+12025550130"} {
 		if _, err := repo.Upsert(ctx, actor, "Lead", map[string]any{"email": "a@example.test", "restricted": contact}); !errors.Is(err, records.ErrForbidden) {
 			t.Fatal("restricted contact", err)
 		}
@@ -301,7 +301,7 @@ func TestUpsertConflictKeepsInputAndReplay(t *testing.T) {
 	const amount = "9007199254740993.125"
 	values := map[string]any{"name": "preserve", "source": "CRM", "external": 2, "email": "a@EXAMPLE.TEST", "amount": json.Number(amount)}
 	// Hidden fields cannot be smuggled into an administrator's queue.
-	values["restricted"] = "+123456"
+	values["restricted"] = "+12025550131"
 	if _, err := repo.Upsert(ctx, actor, "Lead", values); !errors.Is(err, records.ErrForbidden) {
 		t.Fatal(err)
 	}
@@ -364,9 +364,9 @@ func TestUpsertReviewContactChange(t *testing.T) {
 	if err != nil || first.Row == nil {
 		t.Fatal(err)
 	}
-	values["phone"] = " +12345 "
+	values["phone"] = " +12025550129 "
 	saved, err := repo.Upsert(ctx, actor, "Lead", values)
-	if err != nil || saved.Row == nil || saved.Row.Values["phone"] != "+12345" {
+	if err != nil || saved.Row == nil || saved.Row.Values["phone"] != "+12025550129" {
 		t.Fatal(saved, err)
 	}
 	delete(values, "email")
@@ -375,7 +375,7 @@ func TestUpsertReviewContactChange(t *testing.T) {
 		t.Fatal(unchanged, err)
 	}
 	for _, change := range []map[string]any{
-		{"email": "a@example.test", "phone": "+12346", "name": "wrong"},
+		{"email": "a@example.test", "phone": "+12025550130", "name": "wrong"},
 		{"source": "CRM", "external": 4, "email": "b@example.test", "name": "wrong"},
 	} {
 		got, err := repo.Upsert(ctx, actor, "Lead", change)
@@ -384,7 +384,7 @@ func TestUpsertReviewContactChange(t *testing.T) {
 		}
 	}
 	current, err := repo.Get(ctx, actor, "Lead", first.Row.ID)
-	if err != nil || current.Version != unchanged.Row.Version || current.Values["name"] != "original" || current.Values["email"] != "a@example.test" || current.Values["phone"] != "+12345" {
+	if err != nil || current.Version != unchanged.Row.Version || current.Values["name"] != "original" || current.Values["email"] != "a@example.test" || current.Values["phone"] != "+12025550129" {
 		t.Fatal(current, err)
 	}
 }

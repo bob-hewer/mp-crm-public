@@ -31,8 +31,11 @@ const (
 // App owns the instances shared by parallel requests, their ordinary request
 // contexts and one shutdown operation. An App serves a single listener.
 type App struct {
-	providers      []CommandProvider
-	cleanup        func(context.Context) error
+	services       *services
+	control        *operatorActions
+	admin          sync.Mutex
+	state          string
+	lastError      string
 	ordinary       context.Context
 	cancelOrdinary context.CancelFunc
 	instanceID     string
@@ -52,28 +55,46 @@ type App struct {
 // owned work and releases service dependencies after ordinary requests drain.
 func New(providers []CommandProvider, cleanup func(context.Context) error) *App {
 	ordinary, cancel := context.WithCancel(context.Background())
+	idle := make(chan struct{})
+	close(idle)
 	return &App{
-		providers: slices.Clone(providers), cleanup: cleanup,
+		services: &services{providers: slices.Clone(providers), cleanup: cleanup}, state: ready,
 		ordinary: ordinary, cancelOrdinary: cancel, instanceID: rand.Text(), grace: shutdownGrace,
-		stopping: make(chan struct{}), drained: make(chan struct{}), cleaned: make(chan struct{}),
+		stopping: make(chan struct{}), drained: idle, cleaned: make(chan struct{}),
 	}
 }
 
 func (a *App) execute(ctx context.Context, r cli.Request, out, diagnostics io.Writer) error {
-	return cli.RunRemote(ctx, r.Args, out, diagnostics, commandTree(a.status, a.shutdown, a.providers))
+	var providers []CommandProvider
+	if control, _ := ctx.Value(lifecycleRequestKey{}).(bool); !control {
+		a.mu.Lock()
+		if a.services != nil {
+			providers = a.services.providers
+		}
+		a.mu.Unlock()
+	}
+	cmds := commandTree(a.status, a.shutdown, providers)
+	return cli.RunRemote(ctx, r.Args, out, diagnostics, append(cmds, operatorCommands(a.operate)...))
 }
 
 func (a *App) admit(parent context.Context, r cli.Request) (context.Context, func(), error) {
-	// The two top-level lifecycle commands can observe stopping and wait for
-	// cleanup. Cobra validates their remaining argv, including a trailing --.
-	// None of the handlers being drained can wait for itself.
-	if len(r.Args) > 0 && (r.Args[0] == statusCommand || r.Args[0] == shutdownCommand) {
-		return context.WithValue(parent, lifecycleRequestKey{}, true), func() {}, nil
+	// Lifecycle operations never count themselves among the commands they drain.
+	if len(r.Args) > 0 {
+		switch r.Args[0] {
+		case statusCommand, shutdownCommand, "maintenance", "migrate", "cache":
+			return context.WithValue(parent, lifecycleRequestKey{}, true), func() {}, nil
+		}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.deadline.IsZero() {
 		return nil, nil, &cli.CommandError{Code: "APPLICATION_STOPPING", Message: "Application is stopping", ExitCode: 1}
+	}
+	if a.state != ready {
+		return nil, nil, pausedError(a.state)
+	}
+	if a.active == 0 {
+		a.drained = make(chan struct{})
 	}
 	a.active++
 	ctx, cancel := context.WithCancel(parent)
@@ -84,7 +105,7 @@ func (a *App) admit(parent context.Context, r cli.Request) (context.Context, fun
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.active--
-		if a.active == 0 && !a.deadline.IsZero() {
+		if a.active == 0 {
 			close(a.drained)
 		}
 	}
@@ -98,9 +119,6 @@ func (a *App) requestShutdown() {
 		return
 	}
 	a.deadline = time.Now().Add(a.grace)
-	if a.active == 0 {
-		close(a.drained)
-	}
 	close(a.stopping)
 	a.mu.Unlock()
 	a.cancelOrdinary()
@@ -108,7 +126,7 @@ func (a *App) requestShutdown() {
 
 func (a *App) status(cmd *cobra.Command) error {
 	a.mu.Lock()
-	state := "ready"
+	state, issue := a.state, a.lastError
 	if !a.deadline.IsZero() {
 		state = "stopping"
 	}
@@ -117,13 +135,39 @@ func (a *App) status(cmd *cobra.Command) error {
 	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Application %s | PID %d | Protocol %d | Uptime %d ms\n", state, os.Getpid(), cli.Version, uptime); err != nil {
 		return err
 	}
-	return cli.SetResult(cmd.Context(), map[string]any{
+	if issue != "" {
+		if _, err := fmt.Fprintln(cmd.OutOrStdout(), issue); err != nil {
+			return err
+		}
+	}
+	var hint string
+	switch state {
+	case migrationRequired:
+		hint = "Check mpcrm migrate status, then run mpcrm migrate --start."
+	case migrationFailed:
+		hint = "Check the server log. After correcting the error run mpcrm migrate --start."
+	case startPending:
+		hint = "Run mpcrm maintenance leave to start application services."
+	}
+	if hint != "" {
+		if _, err := fmt.Fprintln(cmd.OutOrStdout(), hint); err != nil {
+			return err
+		}
+	}
+	result := map[string]any{
 		"instanceId":       a.instanceID,
 		"pid":              os.Getpid(),
 		"protocolVersion":  cli.Version,
 		"applicationState": state,
 		"uptimeMs":         uptime,
-	})
+	}
+	if hint != "" {
+		result["hint"] = hint
+	}
+	if issue != "" {
+		result["lastError"] = issue
+	}
+	return cli.SetResult(cmd.Context(), result)
 }
 
 func (a *App) shutdown(cmd *cobra.Command) error {
@@ -207,9 +251,6 @@ func (a *App) finishServices(ctx context.Context) error {
 		return fmt.Errorf("wait for active commands: %w", ctx.Err())
 	case <-a.drained:
 	}
-	if a.cleanup == nil {
-		return ctx.Err()
-	}
 	// External services should honor ctx. A stuck implementation cannot extend
 	// the process's shutdown deadline.
 	completed := make(chan error, 1)
@@ -221,7 +262,9 @@ func (a *App) finishServices(ctx context.Context) error {
 			}
 			completed <- err
 		}()
-		err = a.cleanup(ctx)
+		a.admin.Lock()
+		defer a.admin.Unlock()
+		err = a.services.stop(ctx, nil)
 	}()
 	select {
 	case err := <-completed:

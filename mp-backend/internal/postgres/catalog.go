@@ -119,23 +119,7 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 		if err := scheduleLabelChanges(ctx, tx, defs); err != nil {
 			return err
 		}
-		roles := map[string]bool{}
-		if err := publishPipelines(ctx, tx, c, defs, roles); err != nil {
-			return err
-		}
-		for _, id := range c.ResourceRoleIDs() {
-			roles[id] = true
-		}
-		for object := range defs.Objects {
-			policy, _ := c.ObjectACL(object)
-			for _, grant := range policy.Grants {
-				roles[grant.RoleID] = true
-			}
-		}
-		if err := validatePolicyRoles(ctx, tx, roles, false); err != nil {
-			if errors.Is(err, records.ErrInvalid) {
-				return fmt.Errorf("%w: ACL references an unknown role: %w", metadata.ErrInvalidChange, err)
-			}
+		if err := checkCatalogRoles(ctx, tx, c, defs, true); err != nil {
 			return err
 		}
 		if err := ensureRecordACL(ctx, tx, c); err != nil {
@@ -251,4 +235,27 @@ func catalogConstraintIssue(c *metadata.Catalog, err error) error {
 // CatalogPublication returns the current global digest without applying source files or DDL.
 func (s *Service) CatalogPublication(ctx context.Context) (string, error) {
 	return migrations.CurrentPublication(ctx, s.sessionPool)
+}
+
+func checkCatalogRoles(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, defs metadata.Definitions, migrate bool) error {
+	roles := map[string]bool{}
+	if err := checkPipelines(ctx, tx, c, defs, roles, migrate); err != nil {
+		return err
+	}
+	for _, id := range c.ResourceRoleIDs() {
+		roles[id] = true
+	}
+	for object := range defs.Objects {
+		policy, _ := c.ObjectACL(object)
+		for _, grant := range policy.Grants {
+			roles[grant.RoleID] = true
+		}
+	}
+	if err := validatePolicyRoles(ctx, tx, roles, false); err != nil {
+		if errors.Is(err, records.ErrInvalid) {
+			return fmt.Errorf("%w: ACL references an unknown role: %w", metadata.ErrInvalidChange, err)
+		}
+		return err
+	}
+	return nil
 }

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 
@@ -15,6 +16,16 @@ import (
 // OpenFileStore supplies the shared PostgreSQL pool and settings authorizer.
 func (s *Service) OpenFileStore(ctx context.Context, key []byte, rules storage.ConfigRules) (*storagepg.FileStore, error) {
 	return storagepg.Open(ctx, storageDB{s.sessionPool}, key, rules)
+}
+
+// LoadFileStore checks the existing schema and key without installing tables,
+// seeding destinations or transferring repair leases to the job queue.
+func (s *Service) LoadFileStore(ctx context.Context, key []byte, rules storage.ConfigRules) (*storagepg.FileStore, error) {
+	store, err := storagepg.Load(ctx, storageDB{s.sessionPool}, key, rules)
+	if errors.Is(err, storagepg.ErrMigrationRequired) {
+		return nil, ErrServiceMigrationRequired
+	}
+	return store, err
 }
 
 type storageTx struct {

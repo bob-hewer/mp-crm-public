@@ -160,3 +160,15 @@ func TestUnknownHelpTargetsAndGroupCommandsFailLocally(t *testing.T) {
 		}
 	}
 }
+
+func TestPreviewVersion(t *testing.T) {
+	previous := buildVersion
+	buildVersion = "preview-123abc"
+	t.Cleanup(func() { buildVersion = previous })
+	for _, args := range [][]string{{"version"}, {"--version"}} {
+		var out bytes.Buffer
+		if err := RunClient(t.Context(), args, &out, io.Discard, sampleCommands, nil); err != nil || strings.TrimSpace(out.String()) != "mpcrm version preview-123abc" {
+			t.Fatal(args, out.String(), err)
+		}
+	}
+}

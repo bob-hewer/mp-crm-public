@@ -22,7 +22,13 @@ func batchItemDefinition(t *testing.T, id int64, member string) json.RawMessage 
 			"fields": []body{{"field": "name", "dedup": true}, {"field": "email", "dedup": true}, {"field": "phone", "unique": true}, {"field": "memo"}},
 			"groups": []body{group},
 		}},
-		"fields": body{"phone": body{"type": "phone"}, "position": body{"type": "integer"}, "email": body{"type": "email"}, "memo": body{"type": "short_text"}},
+		"fields": body{
+			"phone":    body{"type": "phone"},
+			"position": body{"type": "integer"},
+			"email":    body{"type": "email"},
+			"memo":     body{"type": "short_text"},
+			"contacts": body{"type": "multi_contact"},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -113,7 +119,7 @@ func checkMatchingCommands(t *testing.T, web, public recordHTTPFixture, groupID 
 	t.Helper()
 	type body = map[string]any
 	const object = "BatchItem"
-	const phone = "+111222"
+	const phone = "+12025550129"
 	const name = "Matched contact"
 	input := body{"values": body{"name": name, "phone": phone, "position": 7, "email": "contact@example.test", "memo": "Lookup only"}}
 	web.call("POST", web.recordsPath(object)+"/upsert", input, 404, nil)

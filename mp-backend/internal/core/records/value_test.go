@@ -222,8 +222,8 @@ func TestSharedOptionsAndContactItems(t *testing.T) {
 	if _, err := decode("Lead", map[string]any{"channel": "direct"}); err != nil {
 		t.Fatal(err)
 	}
-	input, err := decode("Deal", map[string]any{"channels": []any{"direct", "direct"}, "contacts": []any{map[string]any{"kind": "email", "value": "a@EXAMPLE.TEST", "label": "Office"}}, "officeKind": "phone", "officeValue": " +123 ", "officeLabel": "Office"})
-	if err != nil || len(input.Values["channels"].Items()) != 1 || input.Values["contacts"].Items()[0]["value"] != "a@example.test" || input.Columns["officeValue"] != "+123" {
+	input, err := decode("Deal", map[string]any{"channels": []any{"direct", "direct"}, "contacts": []any{map[string]any{"kind": "email", "value": "a@EXAMPLE.TEST", "label": "Office"}}, "officeKind": "phone", "officeValue": " +12025550129 ", "officeLabel": "Office"})
+	if err != nil || len(input.Values["channels"].Items()) != 1 || input.Values["contacts"].Items()[0]["value"] != "a@example.test" || input.Columns["officeValue"] != "+12025550129" {
 		t.Fatal(input, err)
 	}
 	for _, v := range []map[string]any{

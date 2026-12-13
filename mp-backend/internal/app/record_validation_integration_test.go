@@ -1,6 +1,7 @@
 package app
 
 import (
+	"reflect"
 	"testing"
 
 	"mpcrm/internal/core/records"
@@ -154,4 +155,58 @@ func (client recordHTTPFixture) rejectPatch(path string, version int64, values m
 		}
 	}
 	return issues
+}
+
+func checkPhoneValidation(t *testing.T, web, public recordHTTPFixture) {
+	web.T, public.T = t, t
+	const object = "BatchItem"
+	type body = map[string]any
+	type problem struct{ Issues []records.FieldError }
+	var draft records.DraftView
+	collection := web.recordsPath(object) + "/drafts"
+	web.call("POST", collection, nil, 201, &draft)
+	path := collection + "/" + draft.ID
+	contacts := []body{
+		{"kind": "email", "value": "sales@example.test", "label": "Sales"},
+		{"kind": "phone", "value": "+7999", "label": "Mobile"},
+	}
+	// The range is unknown, but the length is possible and must not block a save.
+	const phone = "+12005550123"
+	edit := body{"revision": draft.Revision, "values": body{"name": "Phone test", "phone": "\u0085" + phone + "\u0085", "contacts": contacts}}
+	wantContact := []records.FieldError{{
+		Object: object, ID: draft.ID, Field: "contacts", Attribute: "contactsValue",
+		Path: "/contacts/1/value", Code: "invalid_phone", Severity: "error",
+	}}
+	for _, request := range []struct{ method, url string }{{"POST", path + "/validate"}, {"PATCH", path}} {
+		var rejected problem
+		web.call(request.method, request.url, edit, 400, &rejected)
+		if !reflect.DeepEqual(rejected.Issues, wantContact) {
+			t.Fatalf("%s contact issue: %+v", request.method, rejected.Issues)
+		}
+	}
+	var current records.DraftView
+	web.call("GET", path, nil, 200, &current)
+	if !reflect.DeepEqual(current, draft) {
+		t.Fatal("invalid phone changed the draft", current)
+	}
+	contacts[1]["value"] = "+77771234567"
+	web.call("PATCH", path, edit, 200, &current)
+	var saved records.Row
+	web.call("POST", path+"/save", body{"revision": current.Revision}, 201, &saved)
+	if saved.ID != draft.ID || saved.Values["phone"] != phone || !reflect.DeepEqual(saved.Values["contacts"], []any{contacts[0], contacts[1]}) {
+		t.Fatal("saved phone values", saved)
+	}
+
+	change := body{"version": saved.Version, "values": body{"phone": "+9991234"}}
+	var browser problem
+	var integration struct{ Error problem }
+	web.call("PATCH", web.recordsPath(object)+"/"+saved.ID, change, 400, &browser)
+	public.call("PATCH", public.recordsPath(object)+"/"+saved.ID, change, 400, &integration)
+	want := []records.FieldError{{Object: object, ID: saved.ID, Field: "phone", Code: "invalid_phone", Severity: "error"}}
+	if !reflect.DeepEqual(browser.Issues, want) || !reflect.DeepEqual(integration.Error.Issues, want) {
+		t.Fatal("unknown calling code", browser, integration)
+	}
+	if got := public.get(object, saved.ID); got.Version != saved.Version || got.Values["phone"] != phone {
+		t.Fatal("invalid phone changed the record", got)
+	}
 }

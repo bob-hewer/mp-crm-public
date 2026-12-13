@@ -73,6 +73,9 @@ func TestUpgradeUnchangedCBBAEDCPhysicalModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := Verify(ctx, pool, schema.Publication{Model: next, Definition: definition, Expected: initial}, nil); !errors.Is(err, ErrMigrationRequired) {
+		t.Fatal("expected a pending projection upgrade", err)
+	}
 	// New business tables cannot be smuggled into a projection-only upgrade.
 	current, err := schema.Project(catalog)
 	if err != nil {

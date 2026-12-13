@@ -34,7 +34,12 @@ func (f *Files) ReadSources(read func(fs.FS) error) error {
 	defer root.Close()
 	return read(root.FS())
 }
-func (f *Files) PrepareSources() error  { return migrateObjectACLDirectory(f.directory) }
+func (f *Files) PrepareSources() error {
+	if err := os.MkdirAll(f.stateDir, 0700); err != nil {
+		return err
+	}
+	return migrateObjectACLDirectory(f.directory)
+}
 func (f *Files) Pending() (bool, error) { return hasObjectSave(f.stateDir) }
 func (f *Files) Recover(accepted string) error {
 	return recoverObjectSave(f.directory, f.stateDir, accepted)
@@ -65,9 +70,6 @@ func (f *Files) ReadOverride(collection publication.Collection, key string) (jso
 	return io.ReadAll(io.LimitReader(file, maxObjectJournalBytes+1))
 }
 func (f *Files) NeedsInstall() (bool, error) {
-	if err := os.MkdirAll(f.stateDir, 0700); err != nil {
-		return false, err
-	}
 	path := filepath.Join(f.stateDir, "installed")
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {

@@ -1,59 +1,37 @@
 # Database Schema
 
-PostgreSQL stores record identity, optimistic version and lifecycle information in `record_identity`. Metadata-defined scalar storage lives in typed columns of per-object `record_<key>` tables. Relation storage is managed separately. The [storage definitions](../../app/server/src/mp_crm/records/storage.py) also declare registry tables and active-record and trash-retention indexes.
+PostgreSQL holds the accepted record model and its physical bindings. The [projector](../../mp-backend/internal/core/schema/model.go) derives those bindings from a compiled catalog. The [migration executor](../../mp-backend/internal/migrations/apply.go) owns structural changes. Use [metadata publication](GO_METADATA.md#saving-an-object) to evolve a model. A matching table name alone is insufficient to adopt a table.
 
-Publication builds a [schema plan](../../app/server/src/mp_crm/records/schema_plan.py) from previous and candidate definitions. The plan checks stable identities, relation endpoints, field changes and removals. Incompatible or destructive changes require explicit handling. [DDL application](../../app/server/src/mp_crm/orm/record_schema_ddl.py), preflight and schema locks protect the published revision and in-flight record operations.
+## Storage ownership
 
-The [authored type guard](../../app/server/src/mp_crm/records/source_types.py) rejects arbitrary changes to installed field type tokens. Supported evolution uses explicit plans. Configuration-backed field retirement evaluates retained values and any requested disposition before removing storage.
+| Location | Responsibility |
+| --- | --- |
+| `mpcrm_data.publication_state` | Singleton receipt for the active definition, digest, physical model and catalog fingerprint. It also describes prepared and retained bindings when present. |
+| `mpcrm_data.record_identity` | Global record UUID and object key. |
+| `mpcrm_data.obj_…` | Typed object rows keyed by the record UUID. These include scalar attributes, single references, stored computations and audit columns. |
+| `mpcrm_data.rel_…` | Physical collection edges. A reverse endpoint can instead read a foreign key or an existing edge in the opposite direction. |
+| `mpcrm_records.lifecycle` | Optimistic version, deletion time and the recorded cascade relationship for records managed by the lifecycle service. |
+| `mpcrm_metadata.accepted_sources` | Current installation source snapshot bound to the committed digest, used for [recovery](GO_METADATA.md#file-versions-and-manual-recovery). |
 
-Archiving a field through the lifecycle command removes declared indexes that
-reference it, including multi-column indexes. The physical indexes are dropped
-in the same publication, and field values remain available on restoration.
-Generated UUID uniqueness follows the field's own `unique` setting.
+The [physical storage contract](GO_METADATA.md#physical-storage-and-publication) specifies the attribute types, polymorphic references, collection representation, audit constraints and supporting indexes. The mapping handles identifier length and collisions. A consumer must resolve a logical field through the catalog instead of deriving its column name from a label.
+
+A versioned [physical model](../../mp-backend/internal/core/schema/physical.go) allows a projection upgrade at the same logical digest. A [semantic transition check](../../mp-backend/internal/core/schema/transition.go) can also reject a change that would need no SQL type change. For example, two field types can both store text while accepting different input. See [definition archives](GO_METADATA.md#archiving-and-restoring-definitions) and [confirmed result retypes](GO_METADATA.md#confirming-a-change-of-stored-result-type) for operations that preserve private storage.
 
 ### Unique field sets
 
-In the object editor, the General tab can declare a unique combination of two
-or more fields. For example, a payment allocation can use `payment` and
-`serviceItem`. Two allocations may refer to the same order line in different
-payments. A second allocation of that line in the same payment conflicts.
-A set with a missing member follows PostgreSQL's NULL-distinct semantics.
-Trashed records retain their values and take part in the same constraint.
-When a proposed set conflicts with existing data, the server identifies whether
-the duplicate groups contain active records, trashed records, or both. An
-administrator can inspect the object's trash and permanently remove selected
-records before retrying. [Trash lifecycle](RECORDS.md#emptying-the-trash).
+A [published group](GO_METADATA.md#composite-uniqueness-in-go) expands into a single index on the object's stored attributes. The [comparison key](../../mp-backend/internal/core/schema/unique_sets.go) expands a compound field into its stored columns and uses the ID of an eligible owning single reference. The same binding supports record validation and identifies the submitted group if index creation fails.
 
-Metadata uses the existing `indexes` array with `unique: true`. Scalar sets
-use native storage indexes. A set containing a single-valued relation spans
-tables. Publication creates a derived table keyed by record UUID, with one
-typed column per member. Triggers on the scalar and relation storage maintain
-the tuple through writes from either end. A deferred unique constraint checks
-the final tuple when the transaction commits. Publication checks existing rows
-for conflicts before enabling the set. Existing duplicate tuples block publication.
-The administrator resolves the conflicting records or revises the proposed set
-and retries. A rejected publication preserves all records and the active schema. The publication role must be allowed to
-install triggers on the affected tables.
+For example, `payment` and `serviceItem` can prevent allocating one item twice in the same payment. A tuple containing a SQL null does not collide. An empty string is a stored value. A business record in the [trash](RECORDS.md#trash-and-restoration) releases the combination. Restoring it must reacquire the key and can conflict. The active-row marker changes in the same transaction as the lifecycle. User and Role keep unconditional identity keys.
 
-Archives carry the declared index and authoritative values and edges. The
-restore preview reconstructs the tuple from those values and the selected
-changes. Derived tables are rebuilt from the stored data.
-
-The [deployment layer](../../app/server/src/mp_crm/orm/deployment.py) owns installation-wide schema readiness. User metadata publication remains the mechanism for evolving custom objects and fields after installation. Use [release migration policy](../RELEASING.md#migrations-and-version-compatibility) for the application-version boundary and [configuration](CONFIGURATION.md) for authorship.
-
-When publication adds a Numerator, it reserves numbers for existing record
-identities while holding the schema publication fence. New records allocate
-numbers above the reservation under a transaction lock. The fill job consumes
-reserved numbers in creation order, with UUIDs breaking ties. The counter
-advance commits with the record writes. See [configuration transfer](CONFIGURATION_TRANSFER.md#selection-and-validation)
-for the portable counter state.
+A duplicate suggestion and a uniqueness constraint have different effects. Only the constraint prevents an incompatible commit. [Publication tests](../../mp-backend/internal/migrations/constraint_test.go) cover conflicting existing rows and rollback.
 
 ## Installation baseline and receipts
 
-The first public release creates the current service tables and factory definitions directly. Storage owners read their own revision markers and validate the shape of existing tables. The [deployment ledger](../../app/server/src/mp_crm/orm/deployment_state.py) records the active product version, factory digest, and service table contract. The first public release uses ledger format 2. A database carrying an earlier ledger format requires a separately prepared transition before it can be admitted to the public history.
+`mpcrm migrate status` checks whether the installation needs work. `mpcrm migrate` explicitly creates a fresh schema or applies supported changes. Startup and resume verify the accepted state and activate its catalog. See the [operator guide](../../mp-backend/README.md) for running these commands.
 
-The owner installer holds advisory locks across the schema transaction. Its plan runs the same schema reconciliation and rolls it back. API, worker, and publication startup validate the active receipt and factory digest before processing application work. Reverting to an installed release requires a compatible service contract and factory projection. For restore procedures that also recover durable data, see [operations](../OPERATIONS.md#backup-and-recovery).
+1. The [publication service](../../mp-backend/internal/core/metadata/publication/service.go) compares the installation marker, pending source journal, observed definitions, accepted sources and role initialization state. An existing marker with a missing database blocks a new installation.
+2. The [read-only verifier](../../mp-backend/internal/migrations/verify.go) takes the publication lock and verifies the stored definition against its digest. It checks the accepted model against PostgreSQL, including columns prepared by a running [schema plan](GO_SCHEMA_PLANS.md). A healthy preparation can remain in progress while the accepted revision serves requests.
+3. [Private store checks](../../mp-backend/internal/postgres/catalog_verify.go) verify the System user, registration seal, installed repository identities, lifecycle and trash consistency, General role, policy references and generated-value storage. The installation also checks the independent service stores required by the daemon.
+4. Supported pending changes can require a migration. Missing or replaced accepted storage, an incompatible definition or an unavailable database can prevent verification. Inspection never creates tables or finishes a source journal. Diagnose the reported failure before retrying.
 
-For `record_identity`, the first public release already includes the trash-expiry index.
-The installer recognizes the addition of the ordered generated-field fill index to that baseline. It verifies the complete table
-shape against the supported transition and retains the original service receipt.
+[Catalog tests](../../mp-backend/internal/postgres/catalog_test.go) exercise a first installation, loading through a read-only connection, explicit publication and failure after loss of accepted storage. [Plan tests](../../mp-backend/internal/postgres/schema_plan_test.go) exercise restart during preparation.

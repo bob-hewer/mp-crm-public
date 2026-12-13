@@ -23,6 +23,10 @@ const recordKeys = accountNamespace + ".record_keys"
 // under the catalog publication lock once. Retain its identity so loss of the
 // credential store on a later startup cannot be mistaken for an upgrade.
 func reconcileRecordKeys(ctx context.Context, tx pgx.Tx) error {
+	return checkRecordKeys(ctx, tx, true)
+}
+
+func checkRecordKeys(ctx context.Context, tx pgx.Tx, migrate bool) error {
 	var installed bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_catalog.pg_attribute
  WHERE attrelid=$1::regclass AND attname='api_key_store' AND NOT attisdropped)`, accountRegistration).Scan(&installed); err != nil {
@@ -56,14 +60,19 @@ func reconcileRecordKeys(ctx context.Context, tx pgx.Tx) error {
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_catalog.pg_constraint WHERE conrelid=$1::regclass AND conname='record_keys_storage_scopes')`, recordKeys).Scan(&current); err != nil {
 		return err
 	}
+	if !current && !migrate {
+		return migrationNeeded("API key scopes")
+	}
 	if !current {
 		_, err := tx.Exec(ctx, `ALTER TABLE `+recordKeys+` ADD CONSTRAINT record_keys_storage_scopes CHECK (scopes <@ ARRAY['records:read','records:write','storage:files:read','storage:files:write','storage:backups:read','storage:backups:write','storage:logs:read','storage:logs:write']::text[] AND array_position(scopes,NULL) IS NULL), DROP CONSTRAINT record_keys_scopes_check`)
 		if err != nil {
 			return err
 		}
 	}
-	if _, err := tx.Exec(ctx, `ALTER TABLE `+recordKeys+` ADD COLUMN IF NOT EXISTS generation bigint NOT NULL DEFAULT 1 CHECK(generation>0)`); err != nil {
-		return err
+	if migrate {
+		if _, err := tx.Exec(ctx, `ALTER TABLE `+recordKeys+` ADD COLUMN IF NOT EXISTS generation bigint NOT NULL DEFAULT 1 CHECK(generation>0)`); err != nil {
+			return err
+		}
 	}
 	_, err := tx.Exec(ctx, `SELECT id,user_id,digest,scopes,revoked_at,generation FROM `+recordKeys+` LIMIT 0`)
 	return err
