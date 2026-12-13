@@ -102,7 +102,8 @@ function ManySample({ initial, control, options, presentation }: {
 }) {
   return <EditableRelationCollection {...control} {...sampleOptions(options, control.appearance.dark)}
     field={options.polymorphic ? 'connections' : 'people'} target={options.target}
-    initialValues={initial} fallback={options.t('recordLabel')} presentation={presentation} removeLabel={options.t('remove')} />
+    initialValues={initial} fallback={options.t('recordLabel')} presentation={presentation}
+    placeholder={options.t('addRelationHint')} removeLabel={options.t('remove')} />
 }
 
 function sampleOptions({ records, target, onCreate, t, polymorphic }: SampleOptions, dark: boolean) {

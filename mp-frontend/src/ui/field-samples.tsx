@@ -54,7 +54,9 @@ function SampleInput({ initial, ...control }: InputControlProps & { initial: str
 type ContactValue = { kind: typeof contactTypes[number]; text: string; note: string }
 const emptyContact: ContactValue = { kind: 'email', text: '', note: '' }
 
-function Contact({ label, appearance, t, ref, disabled, value, onValueChange }: Sample & Binding<ContactValue> & {
+function Contact({ label, appearance, t, ref, disabled, placeholder, hideKind, value, onValueChange }: Sample & Binding<ContactValue> & {
+  placeholder?: string
+  hideKind?: boolean
   ref?: Ref<HTMLInputElement>
 }) {
   const options = [t('mailKind'), t('phoneKind'), t('webKind')]
@@ -62,13 +64,15 @@ function Contact({ label, appearance, t, ref, disabled, value, onValueChange }: 
     <ControlGroup orientation="vertical" disabled={disabled} appearance={appearance}>
       <ControlGroup appearance={appearance} label={label} growIndex={0}>
         <InputControl ref={ref} label={label} appearance={appearance} type={examples[value.kind].type}
-          value={value.text} onValueChange={text => onValueChange({ ...value, text })} />
-        <Field.Root className="flex items-stretch">
-          <SelectControl appearance={appearance} items={options} label={t('kind')} value={options[contactTypes.indexOf(value.kind)]}
-            emptyLabel={t('empty')} onValueChange={option => {
-              if (option) onValueChange({ ...value, kind: contactTypes[options.indexOf(option)] })
-            }} />
-        </Field.Root>
+          placeholder={placeholder} value={value.text} onValueChange={text => onValueChange({ ...value, text })} />
+        {!hideKind && (
+          <Field.Root className="flex items-stretch">
+            <SelectControl appearance={appearance} items={options} label={t('kind')} value={options[contactTypes.indexOf(value.kind)]}
+              emptyLabel={t('empty')} onValueChange={option => {
+                if (option) onValueChange({ ...value, kind: contactTypes[options.indexOf(option)] })
+              }} />
+          </Field.Root>
+        )}
       </ControlGroup>
       <Field.Root>
         <InputControl appearance={appearance} label={t('note')}
@@ -79,9 +83,11 @@ function Contact({ label, appearance, t, ref, disabled, value, onValueChange }: 
 }
 
 const lists = {
-  string_array: { type: 'text', initial: '' },
-  multi_email: examples.email, multi_phone: examples.phone, multi_url: examples.url,
-}
+  string_array: { type: 'text', initial: '', hint: 'addRowHint' },
+  multi_email: { ...examples.email, hint: 'addEmailHint' },
+  multi_phone: { ...examples.phone, hint: 'addPhoneHint' },
+  multi_url: { ...examples.url, hint: 'addUrlHint' },
+} as const
 
 function Files({ appearance, label, disabled }: TileControl) {
   const [names, setNames] = useFieldDraft<string[]>([])
@@ -155,16 +161,16 @@ export function FieldSample({ fieldType, ...props }: Sample & { fieldType: Field
       )
     }
     case 'multi_contact': return (
-      <CollectionControl {...control} addLabel={t('add')} removeLabel={t('remove')}
+      <CollectionControl {...control} addLabel={t('add')} removeLabel={t('remove')} placeholder={t('addContactHint')}
         initial={[contact]} blank={emptyContact} filled={row => !!row.text.trim()}>
-        {row => <Contact {...props} {...row} />}
+        {(row, preview) => <Contact {...props} {...row} hideKind={preview} />}
       </CollectionControl>
     )
     case 'string_array':
     case 'multi_phone':
     case 'multi_email':
     case 'multi_url': return (
-      <CollectionControl {...control} addLabel={t('add')} removeLabel={t('remove')}
+      <CollectionControl {...control} addLabel={t('add')} removeLabel={t('remove')} placeholder={t(lists[fieldType].hint)}
         initial={[lists[fieldType].initial || t('alias')]} blank="" filled={value => !!value.trim()}>
         {row => <InputControl {...row} appearance={appearance} type={lists[fieldType].type} />}
       </CollectionControl>

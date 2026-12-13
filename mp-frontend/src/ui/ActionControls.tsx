@@ -195,7 +195,7 @@ export function InputControl({
       leadingAction={leadingAction} trailingAction={trailingAction} startContent={startContent}>
       <Input aria-label={label} {...props} disabled={disabled}
         className={state => [
-          width, picker, 'h-full bg-transparent outline-none placeholder:text-current/60',
+          width, picker, 'h-full bg-transparent outline-none placeholder:text-neutral-ink/75',
           typeof className === 'function' ? className(state) : className,
         ].join(' ')} />
     </InputFrame>

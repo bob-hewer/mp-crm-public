@@ -9,6 +9,7 @@ import { useFieldDraft, useFieldSession } from './field-edit'
 
 type RowControl<T> = {
   label: string
+  placeholder?: string
   ref?: Ref<HTMLInputElement>
   value: T
   onValueChange: (value: T) => void
@@ -19,13 +20,14 @@ type CollectionProps<T> = TileControl & {
   blank: T
   filled: (item: T) => boolean
   addLabel: string
+  placeholder?: string
   removeLabel: string
   encode?: (values: T[]) => RecordValues
-  children: (row: RowControl<T>) => ReactNode
+  children: (row: RowControl<T>, entryPreview?: boolean) => ReactNode
 }
 
 export function CollectionControl<T>({
-  label, appearance, disabled, initial, blank, filled, addLabel, removeLabel, encode, children,
+  label, appearance, disabled, initial, blank, filled, addLabel, removeLabel, placeholder, encode, children,
 }: CollectionProps<T>) {
   const input = useRef<HTMLInputElement>(null)
   const session = useFieldSession()
@@ -81,8 +83,9 @@ export function CollectionControl<T>({
         <ControlGroup appearance={appearance} growIndex={0}>
           {children({
             label, ref: input, value: draft.pending.value,
+            placeholder: disabled ? undefined : placeholder,
             onValueChange: value => setDraft({ ...draft, pending: { ...draft.pending, value } }),
-          })}
+          }, disabled || session?.editing === false)}
           <ButtonControl label={addLabel} appearance={segmentButtonAppearance(appearance)}
             iconOnly leading={<IconPlus />} onClick={add} />
         </ControlGroup>

@@ -93,7 +93,7 @@ export function ComboboxEntry({
   function input(decorated: boolean) {
     return <Combobox.Input id={inputId} ref={ref} onFocus={onFocus} onKeyDown={onKeyDown} title={title}
       aria-label={label} placeholder={placeholder}
-      className={`h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-current/60 ${decorated ? 'not-focus:cursor-default not-focus:opacity-0' : ''}`} />
+      className={`h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-neutral-ink/75 ${decorated ? 'not-focus:cursor-default not-focus:opacity-0' : ''}`} />
   }
   return (
     <Combobox.InputGroup style={style} className={`${className} ${sizing.className} min-w-0 cursor-text`}>

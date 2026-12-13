@@ -30,6 +30,7 @@ type Change = {
 }
 
 type FieldSession = {
+  editing: boolean
   begin: () => void
   finish: (save: boolean) => void
   stage: (change: Change) => void
@@ -174,7 +175,7 @@ export function EditableField({ fieldType, className, disabled, children }: Prop
   }
 
   const session: FieldSession = {
-    begin, finish,
+    editing, begin, finish,
     stage(next) {
       begin()
       change.current = next

@@ -39,8 +39,11 @@ it('links the caption to its input and reserves the outline across focus changes
   expectFrame(true)
 })
 
-it.each(['string_array', 'multi_phone', 'multi_email', 'multi_url'] as const)(
-  'keeps one input below %s rows and cancels only the current draft', async fieldType => {
+it.each([
+  ['string_array', 'addRowHint'], ['multi_phone', 'addPhoneHint'],
+  ['multi_email', 'addEmailHint'], ['multi_url', 'addUrlHint'],
+] as const)(
+  'keeps one input below %s rows and cancels only the current draft', async (fieldType, hint) => {
     const user = userEvent.setup()
     render(<>
       <TiledField fieldType={fieldType} label="List" dark>
@@ -54,6 +57,8 @@ it.each(['string_array', 'multi_phone', 'multi_email', 'multi_url'] as const)(
     const add = screen.getByRole('button', { name: 'add' })
     const frame = input.closest('[data-field-type]')!.querySelector<HTMLElement>('.control-frame')!
     expect(rows()).toEqual([initial, input])
+    expect(initial).not.toHaveAttribute('placeholder')
+    expect(input).toHaveAttribute('placeholder', hint)
     expect(input).toHaveValue('')
     expect(frame).toHaveClass('bg-transparent!')
     for (const row of rows()) {
@@ -199,7 +204,10 @@ it('skips disabled tiles and preserves edits when enabling nested controls again
   const title = screen.getByRole('textbox', { name: 'short_text' })
   await user.clear(title)
   await user.type(title, 'Edited title')
+  expect(screen.getByPlaceholderText('addContactHint')).toHaveAccessibleName('multi_contact')
+  expect(screen.getAllByRole('combobox', { name: 'kind' })).toHaveLength(1)
   await user.type(screen.getByRole('textbox', { name: 'multi_contact' }), 'work@example.org')
+  expect(screen.getAllByRole('combobox', { name: 'kind' })).toHaveLength(2)
   await user.type(screen.getAllByRole('textbox', { name: 'note' })[1], 'Weekend')
   await user.click(screen.getByRole('button', { name: 'add' }))
   expect(screen.getByRole('textbox', { name: 'multi_contact' })).toHaveFocus()
@@ -210,6 +218,8 @@ it('skips disabled tiles and preserves edits when enabling nested controls again
   await user.click(before)
 
   rerender(sample(true))
+  expect(screen.queryByPlaceholderText('addContactHint')).toBeNull()
+  expect(screen.getAllByRole('combobox', { name: 'kind' })).toHaveLength(2)
   for (const control of [...screen.getAllByRole('textbox'), ...screen.getAllByRole('combobox')]) {
     expect(control).toBeDisabled()
   }

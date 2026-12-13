@@ -314,6 +314,8 @@ test('a collection reveals only the hovered row action in view mode', async ({ p
 
   await expect(add).toHaveCSS('opacity', '0')
   await first.hover()
+  await expect(first).not.toHaveAttribute('placeholder')
+  await expect(second).toHaveAttribute('placeholder', '+ Добавить номер телефона')
   await expect(add).toHaveCSS('opacity', '0')
   await expect(remove).toHaveCSS('opacity', '1')
   await remove.hover()
@@ -333,6 +335,8 @@ test('a collection reveals only the hovered row action in view mode', async ({ p
   await second.press('Enter')
   await expect(phones).toHaveAttribute('data-field-mode', 'edit')
   await expect(second).toHaveValue('123')
+  await expect(second).not.toHaveAttribute('placeholder')
+  await expect(phones.getByRole('textbox').last()).toHaveAttribute('placeholder', '+ Добавить номер телефона')
   const input = phones.getByRole('textbox').nth(2)
   await expect(input).toBeFocused()
   await expect(input).toHaveValue('')

@@ -13,7 +13,7 @@ function delayResponse() {
 }
 
 // Cancelling the modal discards only the choices made inside it.
-async function clearAndDismiss(page: Page, field: Locator, escape: boolean) {
+async function clearAndDismiss(page: Page, field: Locator, escape: boolean, hint: string | null = null) {
   const links = field.locator('a')
   const count = await links.count()
   await field.locator('button[aria-label="Очистить"], .tag-frame button').first().click()
@@ -33,7 +33,7 @@ async function clearAndDismiss(page: Page, field: Locator, escape: boolean) {
   await expect(links).toHaveCount(count - 1)
   const input = field.locator('input[role="combobox"]')
   await expect(input).not.toBeFocused()
-  await expect(input).not.toHaveAttribute('placeholder')
+  expect(await input.getAttribute('placeholder')).toBe(hint)
 }
 
 for (const poly of [false, true]) {
@@ -104,7 +104,8 @@ for (const poly of [false, true]) {
       await expect(field.getByRole('link')).toHaveCount(1)
       const deletion = 'DELETE ' + relation + '/' + object + '/' + member + '?version=4'
       try {
-        await clearAndDismiss(page, field, presentation === 'rows')
+        const rows = presentation === 'rows'
+        await clearAndDismiss(page, field, rows, rows ? '+ Добавить связь' : null)
         await expect.poll(() => calls).toEqual([deletion])
         await expect(field.getByText(hidden, { exact: true })).toBeVisible()
       } finally {

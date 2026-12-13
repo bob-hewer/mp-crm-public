@@ -41,6 +41,7 @@ type Single = Options & {
 
 type Multiple = Options & {
   presentation: 'rows' | 'tags'
+  placeholder?: string
   values: readonly RelationValue[]
   onValuesChange: (values: RelationValue[]) => void
   removeLabel: string
@@ -99,13 +100,13 @@ function ReferenceTag({ value, options, remove }: {
 
 // A collection can include members whose identity is withheld. Never send
 // a replacement list built from just the IDs the editor can see.
-export function EditableRelationCollection({ field, target, fallback, initialValues, ...props }: Options & {
+export function EditableRelationCollection({
+  field, target, fallback, initialValues, ...props
+}: Options & Pick<Multiple, 'presentation' | 'removeLabel' | 'placeholder'> & {
   field: string
   target?: string
   fallback: string
   initialValues: RelationValue[]
-  presentation: Multiple['presentation']
-  removeLabel: string
 }) {
   const { polymorphic } = props
   const key = identityFor(polymorphic)
@@ -309,6 +310,7 @@ function RelationEditor(props: Single | Multiple) {
     ref: input, label, appearance, items: [], arrow: 'none', width: 'full',
     emptyLabel: labels.empty, onFocus: () => setOpen(true),
   } as const
+  const idleRow = props.presentation === 'rows' && (disabled || field?.editing === false)
   const editor = chips ? (
     <Combobox.Root<Option, true> {...chooser} multiple autoHighlight={!allowCreate} value={selected}
       onValueChange={(next, details) => {
@@ -354,12 +356,12 @@ function RelationEditor(props: Single | Multiple) {
       if (option?.id) add(option)
       else if (option?.id === null && allowCreate) create()
     }}>
-      <ComboboxEntry {...entry} />
+      <ComboboxEntry {...entry} placeholder={idleRow && !disabled ? props.placeholder : undefined} />
       {popup}
     </Combobox.Root>
   )
 
-  const typeSelector = polymorphic && !chips && (
+  const typeSelector = polymorphic && !chips && !idleRow && (
     <RelationObjectSelect config={polymorphic} appearance={appearance}
       value={value?.object ?? object} locked={!!value} onChange={setObject} />
   )
