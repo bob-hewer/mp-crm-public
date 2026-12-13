@@ -37,27 +37,56 @@ func (r *RecordRepository) FileRepair(files *storage.Service) jobs.Handler {
 	return func(ctx context.Context, j jobs.Job) (jobs.Step, error) {
 		work, cancel := context.WithTimeout(ctx, fileOperationTimeout)
 		defer cancel()
-		var allowed bool
-		err := pgx.BeginFunc(work, r.pool, func(tx pgx.Tx) error {
-			if err := LockJobTx(work, tx, j); err != nil {
-				return err
+		claim, err := r.claimRepair(work, j)
+		if err == nil && !claim.allowed && claim.draft.ID != "" {
+			// A staged file can outlive its SQL deadline. Consult Redis outside
+			// the transaction, then recheck both the job and upload before I/O.
+			if err = r.refreshDraftUploads(work, claim.owner, claim.draft); err == nil {
+				claim, err = r.claimRepair(work, j)
 			}
-			return tx.QueryRow(work, `WITH target AS (`+storagepg.RepairFileLookup+`),
- extended AS (
- UPDATE `+recordUploads+` SET repair_until=greatest(repair_until,clock_timestamp()+$2::interval)
- WHERE id IN (SELECT file_id FROM target) AND NOT deleting
- AND (expires_at IS NULL OR expires_at>statement_timestamp()) RETURNING 1)
- SELECT EXISTS(SELECT FROM extended) OR NOT EXISTS(
- SELECT FROM `+recordUploads+` WHERE id IN (SELECT file_id FROM target))`, j.ID, fileOperationLease).Scan(&allowed)
-		})
+		}
 		if err != nil {
 			return jobs.Step{}, errors.Join(jobs.ErrKeepRetrying, err)
 		}
-		if !allowed {
+		if !claim.allowed {
+			if claim.draft.ID != "" {
+				return jobs.Step{}, jobs.ErrKeepRetrying
+			}
 			return jobs.Step{Done: true}, nil
 		}
 		return files.RepairJob(work, j)
 	}
+}
+
+type repairClaim struct {
+	allowed bool
+	owner   string
+	draft   records.Ref
+}
+
+func (r *RecordRepository) claimRepair(ctx context.Context, j jobs.Job) (repairClaim, error) {
+	var claim repairClaim
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := LockJobTx(ctx, tx, j); err != nil {
+			return err
+		}
+		err := tx.QueryRow(ctx, `WITH target AS (`+storagepg.RepairFileLookup+`),
+ extended AS (
+ UPDATE `+recordUploads+` SET repair_until=greatest(repair_until,clock_timestamp()+$2::interval)
+ WHERE id IN (SELECT file_id FROM target) AND NOT deleting
+ AND (expires_at IS NULL OR expires_at>statement_timestamp()) RETURNING 1)
+ SELECT EXISTS(SELECT FROM extended), owner_id::text, object_key, coalesce(draft_id::text,'')
+ FROM `+recordUploads+` WHERE id IN (SELECT file_id FROM target)`, j.ID, fileOperationLease).Scan(
+			&claim.allowed, &claim.owner, &claim.draft.Object, &claim.draft.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Ordinary files need no upload lease. A removed repair is a
+			// harmless no-op in the storage service.
+			claim.allowed = true
+			return nil
+		}
+		return err
+	})
+	return claim, err
 }
 
 type blobRemover interface {
@@ -164,17 +193,21 @@ func (r *RecordRepository) reviewStagedDraft(ctx context.Context) (bool, error) 
 	if err != nil {
 		return false, err
 	}
+	return true, r.refreshDraftUploads(ctx, owner, ref)
+}
+
+func (r *RecordRepository) refreshDraftUploads(ctx context.Context, owner string, ref records.Ref) error {
 	if r.draftExpiry == nil {
-		return false, records.ErrUnavailable
+		return records.ErrUnavailable
 	}
 	scope := drafts.ForPrincipal(access.Principal{SubjectID: owner}).Scope()
 	at, err := r.draftExpiry(ctx, scope, ref)
 	if err != nil {
-		return false, err
+		return err
 	}
 	_, err = r.pool.Exec(ctx, `UPDATE `+recordUploads+` SET
  expires_at=CASE WHEN $3 THEN statement_timestamp() ELSE greatest($4::timestamptz,statement_timestamp()+interval '1 minute') END,
  draft_id=CASE WHEN $3 THEN NULL ELSE draft_id END
  WHERE owner_id=$1 AND draft_id=$2 AND expires_at<=statement_timestamp()`, owner, ref.ID, at.IsZero(), at)
-	return true, err
+	return err
 }
