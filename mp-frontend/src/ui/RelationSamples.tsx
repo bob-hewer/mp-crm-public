@@ -1,6 +1,7 @@
 import { Field } from '@base-ui/react/field'
 import { IconX } from '@tabler/icons-react'
 import { useEffect, useState } from 'react'
+import { avatarInitials } from '../record-images'
 import { readRelation, readRelationMembers, relationBinding, type RelationBinding } from '../relations'
 import { ButtonControl, InputControl } from './ActionControls'
 import { EditableRelation, RelationName, type RelationRecord, type RelationValue } from './RelationControl'
@@ -12,13 +13,15 @@ import { defaultAppearance } from './control-appearance'
 import type { FieldLabels } from './field-samples'
 import avatar from './sample-avatar.svg'
 
+const album = { object: 'Album', id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc' }
+
 function candidates(t: FieldLabels): RelationRecord[] {
   const keys = ['editor', 'producer', 'artist', 'pianist', 'guitarist', 'singer', 'drummer', 'arranger',
     'violinist', 'conductor', 'soundEngineer', 'composer'] as const
   return keys.map((key, index) => {
     const id = 'ce9100b6-47f4-4d37-b6ee-' + String(index + 1).padStart(12, '0')
     const label = t(key)
-    const initials = label.split(' ').map(word => word[0]).join('')
+    const initials = avatarInitials(label)
     return { id, label, canOpen: true, avatar: index % 3 === 2 ? undefined : { initials, src: index === 0 ? avatar : undefined } }
   })
 }
@@ -124,7 +127,7 @@ function Sample({ t, dark, disabled, showTypes, allowCreate, polymorphic, restri
   })
   const first = examples[0]
   const projected = restricted ? readRelation({
-    values: { [key + 'Name']: first.label }, relationAccess: { [key]: { canOpen: false } },
+    ...album, values: { [key + 'Name']: first.label }, relationAccess: { [key]: { canOpen: false } },
   }, binding, t('recordLabel')) : null
   const initialValue = projected ? { ...projected, avatar: first.avatar } : allowCreate ? null : first
   const [hash, setHash] = useState(location.hash)
@@ -170,7 +173,8 @@ function Sample({ t, dark, disabled, showTypes, allowCreate, polymorphic, restri
 
 export function MixedMembers({ t, appearance, disabled }: TileControl & { t: FieldLabels }) {
   const [closed, open] = candidates(t)
-  const members = readRelationMembers({ values: { people: [
+  const avatars = [closed.avatar, open.avatar]
+  const members = readRelationMembers({ ...album, values: { people: [
     { name: closed.label, canOpen: false },
     { name: open.label, id: open.id, canOpen: true },
   ] } }, 'people', 'many', t('recordLabel'))
@@ -178,7 +182,8 @@ export function MixedMembers({ t, appearance, disabled }: TileControl & { t: Fie
     <div data-field-view="">
       {members?.map((value, index) => (
         <div key={value.id ?? index} className="flex min-h-control-md items-center gap-gutter-md px-inset-md">
-          <RelationName value={value} appearance={appearance} disabled={disabled} recordHref={record => sampleHref(record, false)} />
+          <RelationName value={{ ...value, avatar: avatars[index] }} appearance={appearance}
+            disabled={disabled} recordHref={record => sampleHref(record, false)} />
         </div>
       ))}
     </div>

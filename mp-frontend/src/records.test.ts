@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { createRecordPatcher, RecordRequestError } from './records'
+import { createRecordPatcher, queryRecords, RecordRequestError, searchRecords } from './records'
 
 const record = {
   object: 'Project', id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', version: 3, csrfToken: 'session-csrf',
@@ -8,6 +8,26 @@ const path = '/api/web/records/Project/' + record.id
 const saved = (version: number) => Response.json({ id: record.id, version, values: {} })
 
 afterEach(() => { vi.unstubAllGlobals() })
+
+it('keeps thumbnails separate from projected attributes in collection queries and global search', async () => {
+  const thumbnail = { id: '1ab9f7fe-b1a3-4f98-8577-595e578efe31', width: 128, height: 96 }
+  const row = { id: record.id, version: 3, values: { avatar: 'ordinary field' } }
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ items: [{ ...row, avatar: thumbnail }], total: 1 }))
+    .mockResolvedValueOnce(Response.json({ items: [{ object: 'Project', row: { ...row, cover: thumbnail } }] }))
+  vi.stubGlobal('fetch', fetch)
+  const page = await queryRecords('Project', { fields: [], includeTotal: true }, record.csrfToken)
+  expect(fetch).toHaveBeenNthCalledWith(1, '/api/web/records/Project/query', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ fields: [], includeTotal: true }),
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': record.csrfToken },
+  }))
+  expect(page).toEqual({ items: [{ ...row, object: 'Project', avatar: thumbnail }], total: 1 })
+  const options = { search: 'North', includeAvatar: false, includeCover: true }
+  expect(await searchRecords(options, record.csrfToken)).toEqual([{ ...row, object: 'Project', cover: thumbnail }])
+  expect(fetch).toHaveBeenNthCalledWith(2, '/api/web/search', expect.objectContaining({
+    method: 'POST', body: JSON.stringify(options),
+  }))
+})
 
 it('serializes field snapshots against the last acknowledged version for this record', async () => {
   let acknowledge!: (response: Response) => void

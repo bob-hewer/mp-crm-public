@@ -1,7 +1,11 @@
-import { StrictMode, useRef } from 'react'
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
+import { StrictMode, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import labels from '../resources/i18n/ru/fields.json'
 import '../src/styles.css'
+import { queryRecords } from '../src/records'
+import { relationCandidate } from '../src/relations'
+import { RelationControl, type RelationRecord } from '../src/ui/RelationControl'
 import { RelationSamples } from '../src/ui/RelationSamples'
 import { InputControl, ToggleControl, segmentButtonAppearance } from '../src/ui/ActionControls'
 import { ControlGroup } from '../src/ui/ControlGroup'
@@ -19,7 +23,27 @@ function Title(control: TileControl) {
   return <InputControl {...control} value={value} onValueChange={onValueChange} />
 }
 
+function Candidates() {
+  const [value, setValue] = useState<RelationRecord | null>(null)
+  const { data } = useQuery({
+    queryKey: ['candidates'],
+    queryFn: () => queryRecords('User', {
+      source: { object: 'Album', id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc' },
+      candidateField: 'owner', includeAvatar: true, includeCover: false,
+    }, 'fixture'),
+  })
+  if (!data) return null
+  return (
+    <TiledField fieldType="relation" label={labels.relation} dark={false}>
+      {control => <RelationControl {...control} labels={messages} value={value} onValueChange={setValue}
+        records={data.items.map(row => relationCandidate(row, 'name', labels.recordLabel))}
+        recordHref={record => '#/records/User/' + record.id} />}
+    </TiledField>
+  )
+}
+
 function Samples() {
+  if (location.search === '?thumbnails') return <Candidates />
   if (location.search === '?actions') return (
     <TiledField fieldType="short_text" label={labels.short_text} dark={false}>
       {control => (
@@ -68,4 +92,7 @@ function Fixture() {
   )
 }
 
-createRoot(document.querySelector('main')!).render(<StrictMode><Fixture /></StrictMode>)
+const client = new QueryClient()
+createRoot(document.querySelector('main')!).render(
+  <StrictMode><QueryClientProvider client={client}><Fixture /></QueryClientProvider></StrictMode>,
+)

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { record } from './record'
 
 test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'The isolated field fixture is only served by Vite.')
@@ -121,14 +121,19 @@ test('a visible reference without card access keeps its label and avatar out of 
   expect(updates).toEqual([])
 })
 
-test('saving a relation adopts the current card access even when the candidate was openable', async ({ page }) => {
+const albumId = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+const ownerAvatar = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0dd', width: 1, height: 1 }
+
+async function saveRestrictedOwner(page: Page, avatar?: typeof ownerAvatar) {
   await record(page)
   const field = page.locator('[data-field-type="relation"]').filter({ hasText: 'Ответственный' })
-  await page.route('**/api/web/records/Album/*', async route => {
-    const id = route.request().url().split('/').pop()
+  await page.route('**/api/web/records/**', async route => {
+    expect(route.request().method()).toBe('PATCH')
+    expect(new URL(route.request().url()).pathname).toBe('/api/web/records/Album/' + albumId)
     expect(route.request().postDataJSON().values).toEqual({ ownerId: 'ce9100b6-47f4-4d37-b6ee-000000000002' })
     await route.fulfill({ json: {
-      id, version: 5, values: { ownerName: 'Новый ответственный' }, relationAccess: { owner: { canOpen: false } },
+      id: albumId, version: 5, values: { ownerName: 'Новый ответственный' },
+      relationAccess: { owner: { canOpen: false, avatar } },
     } })
   })
   await field.getByRole('button', { name: 'Поиск' }).click()
@@ -137,7 +142,84 @@ test('saving a relation adopts the current card access even when the candidate w
   await dialog.getByRole('button', { name: 'Применить' }).click()
   await expect(field.getByText('Новый ответственный')).toBeVisible()
   await expect(field.locator('a, button')).toHaveCount(0)
+  return field
+}
+
+test('saving a relation adopts the current card access even when the candidate was openable', async ({ page }) => {
+  await saveRestrictedOwner(page)
 })
+
+const thumbnailResponse = {
+  contentType: 'application/octet-stream',
+  headers: { 'Content-Disposition': 'attachment; filename="avatar.png"' },
+  body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
+}
+
+test('candidate avatars use the same thumbnail in the combobox, selected value and picker', async ({ page }) => {
+  const avatar = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0de', width: 1, height: 1 }
+  const downloads: string[] = []
+  await page.route('**/api/web/records/User/query', async route => {
+    const query = route.request()
+    expect(query.method()).toBe('POST')
+    expect(query.headers()['x-csrf-token']).toBe('fixture')
+    expect(query.postDataJSON()).toEqual({
+      source: { object: 'Album', id: albumId }, candidateField: 'owner', includeAvatar: true, includeCover: false,
+    })
+    await route.fulfill({ json: { items: [
+      { id: 'ce9100b6-47f4-4d37-b6ee-000000000001', version: 1, values: { name: 'Анна Орлова' }, avatar },
+      { id: 'ce9100b6-47f4-4d37-b6ee-000000000002', version: 1, values: { name: 'Максим Котов' } },
+    ] } })
+  })
+  await page.route('**/api/web/attachments/*', async route => {
+    const url = new URL(route.request().url())
+    downloads.push(url.pathname + url.search)
+    await route.fulfill(thumbnailResponse)
+  })
+  await page.goto('/e2e/relations.html?thumbnails')
+  const field = page.locator('[data-field-type="relation"]')
+  await field.getByRole('combobox').click()
+  const option = page.getByRole('option', { name: 'Анна Орлова' })
+  await expect(option.locator('img')).toHaveJSProperty('naturalWidth', 1)
+  await expect(page.getByRole('option', { name: 'Максим Котов' }).locator('img')).toHaveCount(0)
+  await option.click()
+  await expect(field.getByRole('link')).toHaveText('Анна Орлова')
+  const image = field.locator('img')
+  await expect(image).toHaveJSProperty('naturalWidth', 1)
+  const url = await image.getAttribute('src')
+  await field.getByRole('button', { name: 'Поиск' }).click()
+  const row = page.getByRole('checkbox', { name: 'Анна Орлова' })
+  await expect(row.locator('img')).toHaveJSProperty('naturalWidth', 1)
+  expect(new Set(downloads)).toEqual(new Set(['/api/web/attachments/' + avatar.id]))
+  await page.keyboard.press('Escape')
+  await field.getByRole('button', { name: 'Очистить' }).click()
+  await expect(field.getByRole('link')).toHaveCount(0)
+  await expect.poll(() => page.evaluate(async src => {
+    try { await fetch(src!); return false } catch { return true }
+  }, url)).toBe(true)
+})
+
+for (const status of [200, 403]) {
+  test(`a saved restricted owner shows the thumbnail or initials without fetching the card (HTTP ${status})`, async ({ page }) => {
+    const path = '**/api/web/attachments/*'
+    await page.route(path, route => route.fulfill(status === 200 ? thumbnailResponse : { status, json: { error: 'forbidden' } }))
+    const [response, field] = await Promise.all([page.waitForResponse(path), saveRestrictedOwner(page, ownerAvatar)])
+    const url = new URL(response.url())
+    expect(response.request().method()).toBe('GET')
+    expect(url.pathname).toBe('/api/web/attachments/' + ownerAvatar.id)
+    expect(Object.fromEntries(url.searchParams)).toEqual({ sourceObject: 'Album', sourceId: albumId, sourceField: 'owner' })
+    await response.finished()
+    const image = field.locator('img')
+    if (status === 200) {
+      await expect(image).toHaveAttribute('src', /^blob:/)
+      await expect(image).toBeVisible()
+      await expect(image).toHaveJSProperty('naturalWidth', 1)
+    } else {
+      await expect(image).toHaveCount(0)
+      await expect(field.getByText('НО', { exact: true })).toBeVisible()
+    }
+    await expect(field.getByRole('link')).toHaveCount(0)
+  })
+}
 
 test('a compound field keeps one edit across controls and a portalled choice list', async ({ page }) => {
   await page.goto('/e2e/relations.html')
