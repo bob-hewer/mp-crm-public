@@ -158,7 +158,8 @@ func (t *recordTx) linkItems(ids []string, object, field string, attrs []metadat
 			stmt += "," + picture.column()
 			dest = append(dest, &variant)
 		}
-		rows, err := t.Query(t.ctx, stmt+" FROM "+objectTable(obj)+" o WHERE o.id IN (SELECT unnest($1::text[])::uuid)", args...)
+		condition := t.taskVisibility(obj, decision, &args)
+		rows, err := t.Query(t.ctx, stmt+" FROM "+objectTable(obj)+" o WHERE o.id IN (SELECT unnest($1::text[])::uuid) AND "+condition, args...)
 		if err != nil {
 			return nil, err
 		}

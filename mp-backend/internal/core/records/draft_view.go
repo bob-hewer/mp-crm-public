@@ -14,9 +14,16 @@ type DraftView struct {
 // DraftProjection is computed for one response under the reader's current
 // permissions. Only the original edits belong in the draft cache.
 type DraftProjection struct {
-	RuleStates map[string]RuleState `json:"ruleStates,omitempty"`
-	Preview    []DraftResult        `json:"preview,omitempty"`
-	Issues     []FieldError         `json:"issues,omitempty"`
+	RelatedRuleStates []NodeRuleStates     `json:"relatedRuleStates,omitempty"`
+	RuleStates        map[string]RuleState `json:"ruleStates,omitempty"`
+	Preview           []DraftResult        `json:"preview,omitempty"`
+	Issues            []FieldError         `json:"issues,omitempty"`
+}
+
+type NodeRuleStates struct {
+	Object     string               `json:"object"`
+	ID         string               `json:"id"`
+	RuleStates map[string]RuleState `json:"ruleStates"`
 }
 
 type DraftResult struct {

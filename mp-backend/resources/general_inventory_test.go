@@ -40,7 +40,11 @@ func TestFactoryGeneralIsExplicitAtEveryResource(t *testing.T) {
 				continue
 			}
 			if dir == "objects" {
-				if doc.FormatVersion != 2 || doc.Owner != "createdBy" {
+				owner := "createdBy"
+				if path == "acl/objects/Task.json" {
+					owner = "assignee"
+				}
+				if doc.FormatVersion != 2 || doc.Owner != owner {
 					t.Errorf("%s uses format %d owner %q", path, doc.FormatVersion, doc.Owner)
 				}
 				want := []string{"assign", "attach", "comment", "create", "delete", "read", "read_feed", "relate", "update"}

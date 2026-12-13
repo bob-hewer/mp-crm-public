@@ -14,7 +14,38 @@ import (
 	"mpcrm/internal/core/metadata"
 )
 
-const maxCollectionItems = 2048
+const (
+	maxCollectionItems = 2048
+	maxDurationSeconds = 315576000
+)
+
+type NumericLimits struct {
+	Min int64 `json:"min"`
+	Max int64 `json:"max"`
+}
+type ValidationProfile struct {
+	Version int `json:"version"`
+	Limits  struct {
+		Integer  NumericLimits `json:"integer"`
+		Duration NumericLimits `json:"duration"`
+		Decimal  struct {
+			MaxLength int `json:"maxLength"`
+		} `json:"decimal"`
+		Collection struct {
+			MaxItems int `json:"maxItems"`
+		} `json:"collection"`
+	} `json:"limits"`
+}
+
+// EditorValidation describes codec constraints independent of field settings.
+func EditorValidation() *ValidationProfile {
+	p := &ValidationProfile{Version: 1}
+	p.Limits.Integer = NumericLimits{-MaxSafeInteger, MaxSafeInteger}
+	p.Limits.Duration = NumericLimits{0, maxDurationSeconds}
+	p.Limits.Decimal.MaxLength = fieldtypes.MaxDecimalLength
+	p.Limits.Collection.MaxItems = maxCollectionItems
+	return p
+}
 
 var phoneNumber = regexp.MustCompile(`^\+[1-9][0-9]{1,14}$`)
 
@@ -178,7 +209,7 @@ func (c valueConstraints) check(key string, a metadata.AttributeTemplate, value 
 	switch a.Kind {
 	case "integer":
 		n := value.(int64)
-		if c.fieldType == "duration" && (n < 0 || n > 315576000) {
+		if c.fieldType == "duration" && (n < 0 || n > maxDurationSeconds) {
 			return nil, issue(key, "duration_range")
 		}
 		if min, ok := c.integers["min"]; ok && n < min {

@@ -128,6 +128,7 @@ func openApplication(ctx context.Context) (*App, error) {
 	registerPush(handlers, store, cfg.HTTPTrustedOrigin)
 	handlers.RegisterRecovery(workflows.Group, workflows.JobKind, store.RunWorkflow)
 	handlers.RegisterRecovery(workflows.Group, workflows.ScheduleKind, store.RunOccurrence)
+	handlers.RegisterRecovery(workflows.Group, postgres.TaskJobKind, store.RunTaskJob)
 	var web *api.Server
 	if cfg.HTTPEnabled {
 		accounts := db.Accounts().WithLoginLimits(cfg.LoginLimits)
@@ -197,6 +198,8 @@ func databaseCatalogService(directory, state string, db *postgres.Service) *publ
 		PublishObjectACL:         db.PublishObjectACL,
 		PublishRoleDefinition:    db.PublishRoleDefinition,
 		PublishObjectDefinitions: db.PublishObjectDefinitions,
+		PublishImport:            db.PublishImport,
+		PublishSheetImport:       db.PublishSheetImport,
 	}, db.PrepareRecordModel)
 }
 

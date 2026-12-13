@@ -60,6 +60,9 @@ func verifyArchiveViews(ctx context.Context, tx pgx.Tx, previous, current *metad
 			keys["parentType"], keys["parentTypes"] = true, true
 		}
 	}
+	if err := verifyLayoutFields(ctx, tx, blocked); err != nil {
+		return err
+	}
 	rows, err := tx.Query(ctx, "SELECT object_key,spec FROM "+savedViews)
 	if err != nil {
 		return err

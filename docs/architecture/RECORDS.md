@@ -253,7 +253,7 @@ For autosave, PATCH only the fields the user chose to edit. Omission preserves a
 | Result | Browser API | Public API |
 | --- | --- | --- |
 | Detail GET or accepted root PATCH, HTTP 200 | `warnings[]` if any | `warnings[]` if any |
-| Rejected command with an addressed `required` or `invalid_when`, HTTP 400 | `error: "validation_failed"`, `action`, `issues[]` | `error.code: "VALIDATION_FAILED"`, `error.action`, `error.issues[]` |
+| Rejected command with an addressed `required`, `invalid_value` or `invalid_when`, HTTP 400 | `error: "validation_failed"`, `action`, `issues[]` | `error.code: "VALIDATION_FAILED"`, `error.action`, `error.issues[]` |
 | Other invalid record values, HTTP 400 | `error: "invalid_record"`, optional `issues[]` | `error.code: "INVALID_RECORD"`, optional `error.issues[]` |
 
 Use the status and reason codes for control flow. Every field diagnostic has a `severity` of `warning` or `error`. Group by `object`, `id` and logical `field`. One command can affect several records and several issues can refer to the same field. Preserve `attribute`, `path` and `params` when provided. An issue may identify the submitted edits responsible for the failure in `causedBy`. Each entry addresses a visible input and its action. Unknown or private causes can be omitted. The array does not establish chronological order. A [calculation overflow](CALCULATIONS.md#result-limits-and-recovery) can identify both the result and an edited quantity.
@@ -541,3 +541,17 @@ the initial links to existing records. When entering a state validates its
 related records, save the parent and new related records before entering that
 state. Read-only preview evaluates the supplied drafts and their proposed
 relations through the calculation engine.
+
+## Atomic membership edits
+
+The browser can edit a partially loaded multi-relation without replacing the collection. Under `/api/web/records/{object}/{id}/relations/{field}`, send the same JSON to `POST /validate` for a [check](FIELD_VALUES_GO.md#browser-editor) and `POST /delta` to commit.
+
+```json
+{
+  "version": 7,
+  "remove": [{"object":"Contact","id":"154679d5-a333-47bd-861b-695f10af89fe"}],
+  "add": [{"object":"Contact","id":"6df9e7e9-9713-498c-84d0-45e6403e1452"}]
+}
+```
+
+Send at least one change and at most 2,048 distinct targets across the two arrays. A UUID may occur only once. The server checks the original version, the selected endpoints and the final membership in one transaction. Other participants, including participants missing from the current page, remain linked. A rejection applies no part of the change. The write returns the authorized updated row. Supply an `Idempotency-Key` on `/delta` to retry the same submission after a lost response. Validation accepts no replay key.

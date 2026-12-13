@@ -29,7 +29,7 @@ func (d Definition) ValidateDraft() error {
 		return bad("trigger.webhookKey")
 	}
 	for _, event := range d.Trigger.Events {
-		if !slices.Contains([]string{"create", "update", "restore", "delete"}, event) {
+		if !slices.Contains([]string{"create", "update", "restore", "delete"}, event) && !(d.Object == "Task" && slices.Contains([]string{"task_assigned", "task_completed", "task_cancelled", "task_reopened", "task_rescheduled"}, event)) {
 			return bad("trigger.events")
 		}
 	}

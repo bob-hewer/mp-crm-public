@@ -29,7 +29,20 @@ type FieldError struct {
 	Severity  string         `json:"severity"`
 	Params    map[string]any `json:"params,omitempty"`
 	Reason    string         `json:"-"`
+	// Stable internal code when the public code must be less specific.
+	// Never use it in Error, a response, or a persisted issue.
+	DiagnosticCode string `json:"-"`
 }
+
+// RuleAccessError identifies an unavailable validation input for the server.
+// A permission denial must not disclose even the rule's field to the caller.
+type RuleAccessError struct {
+	Object string `json:"-"`
+	Field  string `json:"-"`
+}
+
+func (*RuleAccessError) Error() string { return ErrForbidden.Error() }
+func (*RuleAccessError) Unwrap() error { return ErrForbidden }
 
 // Issues are errors by default. A projection must explicitly mark a
 // warning, including when its reason is the same as a rejected edit.

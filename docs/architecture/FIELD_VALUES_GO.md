@@ -118,6 +118,34 @@ Publishing a field checks its setting shapes, bounds and interval ordering. The 
 
 An addressed validation issue carries a stable `code`, an object, the record or draft ID, a logical field, and when applicable a generated attribute, a JSON Pointer relative to the submitted values, and localization parameters. For example, a rejected option at `/stages/1` belongs to the logical field `stages`. Bounds use the declared setting name as their parameter key. Independent fields can report errors together. An error on a hidden record, a permission failure or a storage failure cannot publish those details.
 
+## Browser editor
+
+`GET /api/web/records/{object}/schema` includes `validation.version` and `validation.limits`. [Selected fields and layouts](GO_METADATA.md#editor-layouts) share this contract. The integration schema is independent. A version 1 profile looks like this.
+
+```json
+{"version":1,"limits":{
+  "integer":{"min":-9007199254740991,"max":9007199254740991},
+  "duration":{"min":0,"max":315576000},
+  "decimal":{"maxLength":1000},
+  "collection":{"maxItems":2048}
+}}
+```
+
+Use these defaults alongside the published field settings, attribute roles, [field codecs](#factory-types), local rules and options. Count Unicode code points after the specified normalization. For decimal and currency fields `settings.min` and `settings.max` and their error parameters are exact decimal strings. Keep them out of binary floating point. Unknown versions require server validation. Missing input and an explicit null are different commands. Preserve partial text until it can be parsed. A presentation setting such as `presentation.detail=false` may hide an input on a form while still allowing its authorized value in rules. Server restrictions such as `hidden` and field ACLs continue to restrict disclosure.
+
+The browser controls when to show feedback. Check before sending an edit. No per-keystroke requests or reporting of locally rejected values are necessary. Use the following POST operations under `/api/web/records/{object}` when a check needs the server.
+
+| Path | Body | Scope |
+| --- | --- | --- |
+| `/{id}/validate` | Same as PATCH with `version`, `values` and optional `related` | Proposed edit of a saved graph |
+| `/drafts/{id}/validate` | `revision`, `values`, optional `related` and `removeRelated` | Edited inputs in the caller's current creation draft |
+| `/drafts/{id}/validate` with `final:true` | Same body, or just `revision` and `final:true` | Whole proposed creation graph including required fields |
+| `/{id}/relations/{field}/validate` | [Membership delta](RECORDS.md#atomic-membership-edits) | Combined additions and removals against the saved membership |
+
+A 200 response carries `schemaRevision`, the input `version` or `revision`, and applicable `ruleStates`, `relatedRuleStates`, `preview` and `issues`. Draft responses also carry `relatedRuleStates` entries shaped as `{object,id,ruleStates}` for child nodes even without calculated fields. Bind the response to the submitted snapshot. Discard stale responses. No draft change, file binding, durable job, identity or unique value is reserved by validation. A check cannot predict a concurrent write or the result of a save hook. Use the dedicated task and resource commands for scheduling constraints. The write checks the current state again.
+
+A 400 response may provide [addressed issues](RECORDS.md#errors-and-warnings). When an administrator rule fails and all its inputs are readable, `invalid_when` carries the correction text. If a violation is definite despite an inaccessible input, `invalid_value` identifies only the visible problem field without parameters or causes. Localize this as an invalid value with advice to contact the administrator. An unavailable input needed to decide the result prevents the operation with a permission failure. Keep this distinct from a stale revision (409) or an unavailable service (503). The record HTTP handler logs the operation, current catalog revision, affected field and internal validation code. A generated ID groups failures from one request. A restricted violation retains its actual code in the log. An inaccessible validation input has its own diagnostic. Logs exclude submitted values and private messages.
+
 ## Dynamic rules
 
 The [rule compiler](../../mp-backend/internal/core/expressions/rules.go) binds conditions at publication. The repository caches the plan with the accepted catalog. A condition array is a conjunction of [query filter nodes](QUERY_FILTERS_GO.md), including nested groups, typed paths, field references and supported Fx operands. Invalid paths, unsupported comparisons, unknown target objects and duplicate or unknown option keys reject publication with `invalid_condition` on the affected setting. A malformed setting can fail earlier during shape validation.
@@ -247,7 +275,7 @@ Browser and integration commands, direct link changes and imports share the grap
 
 The private draft retains the submitted representation for restoration. For `ruleStates`, [preview](CALCULATIONS.md#private-draft-results) and `$source` the server applies the write codecs to a separate evaluation graph, including pending edits on new related nodes and active creation defaults. For example, `a@EXAMPLE.TEST` compares as `a@example.test`, phone values lose surrounding whitespace and repeated multi-enum keys count once. Clients evaluating the same rules locally should normalize a copy. Incomplete edits elsewhere can remain pending. A successful field preview does not validate the whole graph.
 
-Draft preview overlays proposed nodes and links without writing them. A blur validates selected fields and changed links, allowing other required fields to remain incomplete until final save. A failed preview leaves the accepted draft revision untouched. Validation issues use `required`, `not_editable`, `option_unavailable`, `relation_filtered` or `invalid_when`. The latter carries administrator-authored plain text in `params.message`. Render it as text. Never include a validation predicate or linked input value in an error response.
+Draft preview overlays proposed nodes and links without writing them. A partial check validates selected fields and changed links, allowing other required fields to remain incomplete until final save. A failed preview leaves the accepted draft revision untouched. Validation issues use `required`, `not_editable`, `option_unavailable`, `relation_filtered` `invalid_value` or `invalid_when`. The latter carries administrator-authored plain text in `params.message`. Render it as text. Never include a validation predicate or linked input value in an error response.
 
 ## Versioned documents
 

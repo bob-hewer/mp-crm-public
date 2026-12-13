@@ -23,6 +23,10 @@ type Metadata interface {
 	SubmitAs(ctx context.Context, actor iam.Principal, expectedRevision string, objects map[string]json.RawMessage, retypes ...metadata.RetypeConfirmation) (string, error)
 }
 
+type metadataPreviewer interface {
+	PreviewObjects(context.Context, string, map[string]json.RawMessage) (*metadata.Catalog, error)
+}
+
 type backgroundMetadata interface {
 	QueueAs(context.Context, iam.Principal, string, map[string]json.RawMessage) (jobs.Job, error)
 }
@@ -70,6 +74,45 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 	}
 	change, ok := readMetadataChange(w, r)
 	if !ok {
+		return
+	}
+	if r.URL.Path == "/admin/metadata/preview" {
+		if change.background || len(change.retypes) != 0 || r.URL.RawQuery != "" {
+			reject(w, 400, "invalid_metadata_request")
+			return
+		}
+		provider, ok := rt.metadataProvider.(metadataPreviewer)
+		if !ok {
+			reject(w, 503, "metadata_unavailable")
+			return
+		}
+		allowed, err := rt.canAccessResource(r.Context(), session.Principal, "admin", "metadata", "read")
+		if err != nil {
+			reject(w, 503, "metadata_unavailable")
+			return
+		}
+		if !allowed {
+			reject(w, 403, "metadata_forbidden")
+			return
+		}
+		candidate, err := provider.PreviewObjects(r.Context(), change.revision, change.objects)
+		if err != nil {
+			metadataError(w, err, change.objects)
+			return
+		}
+		// Project through the manager's protection rules. Neither raw source
+		// documents nor unrelated objects belong in the preview.
+		objects := make([]metadata.ManagerObjectView, 0, len(change.objects))
+		for _, item := range candidate.ManagerView().Objects {
+			if _, selected := change.objects[item.Key]; selected {
+				objects = append(objects, item)
+			}
+		}
+		reply(w, 200, struct {
+			Revision  string                       `json:"revision"`
+			Candidate string                       `json:"candidate"`
+			Objects   []metadata.ManagerObjectView `json:"objects"`
+		}{change.revision, candidate.Digest(), objects})
 		return
 	}
 	if change.background {

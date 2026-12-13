@@ -17,7 +17,7 @@ A table needs a specific set of columns, a stable sort and the option to defer c
 * The browser sends the session cookie. Every browser POST, PUT or DELETE, including a POST used for reading, also requires a trusted Origin (or same-origin Referer) and `X-CSRF-Token` from the session. The browser API rejects Authorization headers.
 * The integration sends `Authorization: Bearer <key>` with the `records:read` scope. Changes to saved views and preferences also require `records:write`. The credential identifies its own API user. Browser cookies grant no access here.
 * For queries and searches both adapters pass the authenticated identity to the same repository. [Object, row and attribute grants](ACL.md#go-record-api) apply on every call, including calls with a valid cursor. Hiding a column in a table is independent of permission to read it.
-* Omit Idempotency-Key for the operations in this guide. See [bulk commands](RECORDS.md#selecting-and-changing-multiple-records) for mutation retries. Only deletion of a saved view takes a query parameter. Send GET and DELETE without a body. For POST and PUT send one UTF-8 JSON object with `Content-Type: application/json`, up to 1 MiB. Property names are case-sensitive. Duplicate names, null options, unknown properties and trailing documents are rejected.
+* Omit Idempotency-Key for the operations in this guide. See [bulk commands](RECORDS.md#selecting-and-changing-multiple-records) for mutation retries. Use the documented query parameters for deletion of a saved view and for [editor schema projections](GO_METADATA.md#editor-layouts). Send GET and DELETE without a body. For POST and PUT send one UTF-8 JSON object with `Content-Type: application/json`, up to 1 MiB. Property names are case-sensitive. Duplicate names, null options, unknown properties and trailing documents are rejected.
 
 The [v1 OpenAPI contract](../../mp-backend/internal/api/v1/openapi.json) defines the shared request and success schemas. The [browser generator](../ARCHITECTURE.md#browser-and-integration-api-contracts) uses these schemas and supplies the browser authentication and error contracts. Update both route tests and regenerate the browser description when adding a shared operation.
 
@@ -57,6 +57,8 @@ Active rows can advertise `read`, `update`, `assign`, `relate`, `archive` and `d
 `revision` identifies the metadata publication shared with the object schema. Refresh after an identity, permissions, membership or publication change, after an ownership change and on an access error. Permissions can change at the same revision. Keep these responses private to the current identity.
 
 ## Record schema for editors
+
+Browser clients can request [selected fields or a shared layout](GO_METADATA.md#editor-layouts) with conditional GET. Use the [versioned validation profile](FIELD_VALUES_GO.md#browser-editor) for type limits and pre-submission checks.
 
 Use `GET /api/web/records/{object}/schema` or `GET /api/v1/records/{object}/schema` with the same identity as the subsequent record request. The [repository](../../mp-backend/internal/postgres/record_schema.go) returns the caller's readable subset of one object. No record ID, administrator access or separate formula compilation call is needed. A key with only `records:read` receives false for both write hints.
 

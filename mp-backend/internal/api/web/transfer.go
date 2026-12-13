@@ -1,0 +1,128 @@
+package web
+
+import (
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/transfer"
+	"mpcrm/internal/iam"
+)
+
+func (rt *Router) legacyImport(w http.ResponseWriter, r *http.Request, p iam.Principal) {
+	ctx, cancel := importContext(w, r)
+	defer cancel()
+	publisher, ok := rt.metadataProvider.(transfer.Publisher)
+	if rt.records == nil || !ok || rt.isAdministrator == nil || rt.canAccessResource == nil {
+		reject(w, 503, "metadata_unavailable")
+		return
+	}
+	repo, ok := rt.records.Repository.(transfer.Repository)
+	if !ok {
+		reject(w, 503, "metadata_unavailable")
+		return
+	}
+	admin, err := rt.isAdministrator(ctx, p)
+	if err == nil && admin {
+		admin, err = rt.canAccessResource(ctx, p, "admin", "metadata", "update")
+	}
+	if err != nil {
+		reject(w, 503, "metadata_unavailable")
+		return
+	}
+	if !admin {
+		reject(w, 403, "metadata_forbidden")
+		return
+	}
+	media, _, err := mime.ParseMediaType(single(r.Header, "Content-Type"))
+	if err != nil || media != "application/zip" {
+		reject(w, 415, "unsupported_media_type")
+		return
+	}
+	choice, digest, ok := archiveOptions(r.URL.RawQuery, strings.HasSuffix(r.URL.Path, "/apply"))
+	if !ok {
+		reject(w, 400, "invalid_import")
+		return
+	}
+	if r.ContentLength > transfer.MaxCompressed {
+		reject(w, 413, "request_too_large")
+		return
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, transfer.MaxCompressed))
+	if err != nil {
+		var large *http.MaxBytesError
+		if errors.As(err, &large) {
+			reject(w, 413, "request_too_large")
+		} else {
+			reject(w, 400, "invalid_import")
+		}
+		return
+	}
+	archive, err := transfer.Decode(data)
+	if err != nil {
+		reject(w, 400, "invalid_archive")
+		return
+	}
+	if strings.HasSuffix(r.URL.Path, "/sections") {
+		if r.URL.RawQuery != "" {
+			reject(w, 400, "invalid_import")
+			return
+		}
+		inventory, _, err := archive.Select(publisher.Snapshot(), p.SubjectID, choice, "")
+		if err != nil {
+			reject(w, 503, "metadata_unavailable")
+			return
+		}
+		reply(w, 200, struct {
+			Selected    []string `json:"selected"`
+			Unsupported []string `json:"unsupported"`
+		}{inventory.Selected, inventory.Unsupported})
+		return
+	}
+	result, err := archive.Process(ctx, p, choice, digest, publisher, repo)
+	switch {
+	case err == nil:
+		reply(w, 200, result)
+	case errors.Is(err, metadata.ErrRevisionConflict), errors.Is(err, records.ErrConflict):
+		reject(w, 409, "import_conflict")
+	case errors.Is(err, metadata.ErrChangeForbidden), errors.Is(err, records.ErrForbidden):
+		reject(w, 403, "metadata_forbidden")
+	case errors.Is(err, records.ErrNotFound):
+		reject(w, 400, "missing_import_dependency")
+	case errors.Is(err, metadata.ErrInvalidChange), errors.Is(err, records.ErrInvalid):
+		reply(w, 400, struct {
+			Error  string               `json:"error"`
+			Issues []records.FieldError `json:"issues,omitempty"`
+		}{"invalid_import", records.ValidationIssues(err)})
+	default:
+		reject(w, 503, "metadata_unavailable")
+	}
+}
+
+func archiveOptions(query string, apply bool) (transfer.Selection, string, bool) {
+	var selection transfer.Selection
+	q, err := url.ParseQuery(query)
+	if err != nil || len(q["digest"]) > 1 || apply != (len(q["digest"]) == 1) || apply && !validMetadataRevision(q.Get("digest")) {
+		return selection, "", false
+	}
+	for k := range q {
+		if k != "digest" && k != "section" && k != "replace" {
+			return selection, "", false
+		}
+	}
+	selection.Keys = q["section"]
+	selection.Replacements = map[string]string{}
+	for _, pair := range q["replace"] {
+		from, to, found := strings.Cut(pair, ":")
+		if !found || !records.ValidID(from) || !records.ValidID(to) || selection.Replacements[from] != "" {
+			return selection, "", false
+		}
+		selection.Replacements[from] = to
+	}
+	return selection, q.Get("digest"), true
+}

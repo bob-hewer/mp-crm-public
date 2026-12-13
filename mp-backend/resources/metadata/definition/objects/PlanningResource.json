@@ -1,0 +1,80 @@
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 1,
+  "settings": {
+    "titleField": "name",
+    "indexes": {
+      "fields": [
+        {
+          "field": "contact",
+          "unique": true
+        }
+      ]
+    }
+  },
+  "fields": {
+    "name": {
+      "type": "short_text",
+      "settings": {
+        "required": true
+      }
+    },
+    "kind": {
+      "type": "enum",
+      "settings": {
+        "required": true,
+        "options": [
+          "place",
+          "person",
+          "equipment"
+        ]
+      }
+    },
+    "timeZone": {
+      "type": "short_text",
+      "settings": {
+        "required": true
+      }
+    },
+    "capacity": {
+      "type": "integer",
+      "settings": {
+        "min": 1,
+        "max": 1000000,
+        "required": true
+      }
+    },
+    "wipLimit": {
+      "type": "integer",
+      "settings": {
+        "min": 1,
+        "max": 1000000,
+        "required": false
+      }
+    },
+    "section": {
+      "type": "relation",
+      "settings": {
+        "required": false
+      }
+    },
+    "contact": {
+      "type": "relation",
+      "settings": {
+        "required": false
+      }
+    }
+  },
+  "relations": {
+    "section": {
+      "targets": [
+        "ResourceSection"
+      ]
+    },
+    "contact": {
+      "targets": [
+        "User"
+      ]
+    }
+  }
+}

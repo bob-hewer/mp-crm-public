@@ -405,6 +405,15 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	const manager = "/api/web/admin/metadata"
 	web.call("GET", manager, nil, 200, &catalog)
 	type objectMap = map[string]any
+	var preview struct {
+		Revision, Candidate string
+		Objects             []struct{ Key string }
+	}
+	web.call("POST", manager+"/preview", objectMap{"revision": catalog.Revision, "objects": objectMap{"QuotePreview": objectMap{"fields": objectMap{"budget": objectMap{"type": "decimal"}}}}}, 200, &preview)
+	if len(preview.Objects) != 1 || preview.Objects[0].Key != "QuotePreview" || preview.Revision != catalog.Revision || preview.Candidate == catalog.Revision {
+		t.Fatal(preview)
+	}
+	web.call("GET", web.recordsPath("QuotePreview")+"/schema", nil, 404, nil)
 	web.call("POST", manager, objectMap{"revision": catalog.Revision, "objects": map[string]json.RawMessage{
 		"LineItem":  json.RawMessage(`{"relations":{"parent":{"targets":["Tag","Team"]},"choice":{"targets":["Tag"]}},"fields":{"parent":{"type":"parent"},"choice":{"type":"relation","settings":{"rules":{"visible":[{"field":"limit","op":"eq","value":8}]}}},"qty":{"type":"integer","settings":{"defaultValue":1}},"price":{"type":"decimal"},"used":{"type":"integer"},"limit":{"type":"integer"},"total":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{qty} * {price}"}}},"display":{"type":"expression","settings":{"expressionTemplate":{"source":"Line {name}"}}}}}`),
 		"BatchItem": batchItemDefinition(t, 0, "memo"),
@@ -464,6 +473,32 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	}
 	checkWorkflowTransports(t, web, public, key.ID)
 	checkQuoteExample(t, web, public)
+	t.Run("conditional schema", func(t *testing.T) {
+		var tag string
+		for _, status := range []int{200, 304} {
+			req, err := http.NewRequestWithContext(t.Context(), "GET", web.addr+web.recordsPath("LineItem")+"/schema?fields=name", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Origin", graphOrigin)
+			if tag != "" {
+				req.Header.Set("If-None-Match", tag)
+			}
+			resp, err := web.client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if err != nil || resp.StatusCode != status || resp.Header.Get("ETag") == "" || resp.Header.Get("Access-Control-Expose-Headers") != "ETag" {
+				t.Fatal("conditional schema", resp.StatusCode, resp.Header.Get("Access-Control-Expose-Headers"), err)
+			}
+			if status == 304 && (resp.Header.Get("ETag") != tag || len(b) != 0) {
+				t.Fatal("cached schema response changed")
+			}
+			tag = resp.Header.Get("ETag")
+		}
+	})
 	for _, client := range []recordHTTPFixture{public, web} {
 		var info struct {
 			Revision, TitleField string
@@ -886,6 +921,8 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	}
 
 	t.Run("browser lifecycle and autosave", func(t *testing.T) { checkLifecycleAPI(t, web) })
+	t.Run("task plan replay", func(t *testing.T) { testTaskPlanReplay(t, web, public) })
+	t.Run("legacy import", func(t *testing.T) { testLegacyImport(t, web) })
 	t.Run("stateful drafts", func(t *testing.T) { testRecordDraftsOverHTTP(t, pool, web, public) })
 	t.Run("explicitly disabled General survives a missing policy source", func(t *testing.T) {
 		const route = "/api/web/admin/acl/Team"

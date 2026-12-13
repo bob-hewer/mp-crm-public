@@ -14,15 +14,15 @@ import (
 // legitimately be cheaper to find by a sequential scan.
 func TestQueryLiteralEqualityUsesBTree(t *testing.T) {
 	ctx := t.Context()
-	const obj = "Task"
-	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Task.json": {Data: []byte(`{
+	const obj = "SampleTask"
+	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/SampleTask.json": {Data: []byte(`{
  "settings":{"indexes":{"fields":[{"field":"price","unique":true},{"field":"stage"},{"field":"qty"},{"field":"name"}]}},
  "fields":{"qty":{"type":"integer"},"price":{"type":"decimal"},"stage":{"type":"enum","settings":{"options":["open","done"]}}}
  }`)}})
 	table := objectTable(obj)
 	columns := []string{"id", attr("name"), attr("qty"), attr("price"), attr("stage"), attr("createdAt"), attr("updatedAt"), attr("createdById"), attr("updatedById")}
 	stmt := `WITH data AS MATERIALIZED (SELECT gen_random_uuid() id,n FROM generate_series(1,10000) n),
- ids AS (INSERT INTO ` + accountIdentities + `(id,object_key) SELECT id,'Task' FROM data RETURNING id),
+ ids AS (INSERT INTO ` + accountIdentities + `(id,object_key) SELECT id,'SampleTask' FROM data RETURNING id),
  versions AS (INSERT INTO ` + lifecycle + `(id,version) SELECT id,1 FROM ids)
  INSERT INTO ` + table + "(" + strings.Join(columns, ",") + `)
  SELECT id,'Row '||n,n,n+0.25,CASE n WHEN 42 THEN 'open' ELSE 'done' END, now(),now(),$1,$1 FROM data`

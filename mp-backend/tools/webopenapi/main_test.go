@@ -56,6 +56,26 @@ func TestWebContract(t *testing.T) {
 		}
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	for _, path := range []string{"availability", "calendar", "backlog", "assignments", "reservations/create", "reservations/change", "reservations/release"} {
+		if paths["/api/web/planning/"+path] == nil {
+			t.Errorf("missing planning endpoint %s", path)
+			continue
+		}
+		command := op("/planning/"+path, "post")
+		if dump(command["security"]) != `[{"csrf":[],"session":[]}]` || strings.Contains(dump(command), "Idempotency-Key") != strings.HasPrefix(path, "reservations/") {
+			t.Errorf("wrong planning command policy for %s", path)
+		}
+	}
+	for _, path := range []string{"/tasks/query", "/tasks/preview", "/tasks/apply", "/tasks/context", "/tasks/seen"} {
+		if paths["/api/web"+path] == nil {
+			t.Errorf("missing task endpoint %s", path)
+			continue
+		}
+		command := op(path, "post")
+		if !strings.Contains(dump(command["security"]), "csrf") || strings.Contains(dump(command), "Idempotency-Key") != (path == "/tasks/apply") {
+			t.Errorf("invalid task command %s", path)
+		}
+	}
 	for _, endpoint := range presentationEndpoints() {
 		action := op(endpoint.path, "post")
 		if dump(action["security"]) != `[{"csrf":[],"session":[]}]` || schemas[endpoint.body] == nil ||
@@ -169,10 +189,18 @@ func TestWebContract(t *testing.T) {
 			t.Errorf("missing %s on attachment download", name)
 		}
 	}
-	for _, name := range []string{"ImageVariant", "RecordSearch", "Record", "TrashedRow", "RelationAccess", "FieldIssue", "VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "LifecyclePreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "RecordSchema", "ViewList", "SavedView", "ViewPreferences"} {
+	for _, name := range []string{"ImageVariant", "RecordSearch", "Record", "TrashedRow", "RelationAccess", "FieldIssue", "VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "LifecyclePreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "ViewList", "SavedView", "ViewPreferences"} {
 		if schemas[name] == nil || dump(schemas[name]) != dump(public.Components.Schemas[name]) {
 			t.Fatalf("browser and public schemas diverge for %s", name)
 		}
+	}
+	editor := schemas["RecordSchema"]
+	if !strings.Contains(dump(editor), "maxItems") || !strings.Contains(dump(schemas["Draft"]), "relatedRuleStates") || !strings.Contains(dump(op(layoutPath, "get")), "304") || !strings.Contains(dump(op("/records/{object}/schema", "get")), "fields") || !strings.Contains(dump(op(relationEditPath+"/validate", "post")), "MembershipDelta") {
+		t.Fatal("missing editor contract")
+	}
+	delete(editor["properties"].(obj), "validation")
+	if dump(editor) != dump(public.Components.Schemas["RecordSchema"]) {
+		t.Fatal("unrelated shared record schema changes")
 	}
 	if schemas["DraftPreview"] == nil || public.Components.Schemas["DraftPreview"] != nil {
 		t.Fatal("draft preview must be browser-only")
@@ -250,6 +278,9 @@ func TestStorageAndJobDocumentsExposePublicWireTypes(t *testing.T) {
 	for _, test := range []struct{ path, method, field, want string }{
 		{"/jobs", "get", "responses", "OwnedJobRun"}, {"/jobs/{id}", "get", "responses", "OwnedJobRun"},
 		{"/admin/jobs/runs", "get", "responses", "JobRun"}, {"/admin/metadata", "post", "responses", "MetadataChangeError"}, {"/jobs/{id}/result", "get", "responses", "JobResultPage"},
+		{"/jobs/imports/preview", "post", "requestBody", "multipart/form-data"}, {"/jobs/imports/preview", "post", "responses", "SheetPreview"},
+		{"/jobs/imports/apply", "post", "parameters", "Idempotency-Key"}, {"/jobs/imports/apply", "post", "responses", "Location"},
+		{"/jobs/exports/file", "post", "requestBody", "SheetExport"}, {"/jobs/{id}/file", "get", "responses", "text/csv"}, {"/jobs/{id}/file", "get", "responses", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
 		{"/jobs/imports", "post", "requestBody", "application/x-ndjson"}, {"/jobs/imports", "post", "requestBody", "ImportInput"}, {"/jobs/exports", "post", "responses", "Location"},
 		{"/admin/storage/connections", "post", "requestBody", "StorageConnectionInput"}, {"/admin/storage/connections", "get", "responses", "StorageConnection"},
 		{"/admin/storage/folders/list", "post", "responses", "StorageFolderPage"}, {"/admin/storage/folders/create", "post", "requestBody", "StorageFolderCreate"},

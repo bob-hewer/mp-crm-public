@@ -1,0 +1,173 @@
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 1,
+  "settings": {
+    "titleField": "name"
+  },
+  "fields": {
+    "name": {
+      "type": "short_text",
+      "settings": {
+        "required": true
+      }
+    },
+    "description": {
+      "type": "long_text"
+    },
+    "status": {
+      "type": "enum",
+      "settings": {
+        "required": true,
+        "options": [
+          "open",
+          "in_progress",
+          "completed",
+          "cancelled"
+        ],
+        "defaultValue": "open"
+      }
+    },
+    "position": {
+      "type": "integer",
+      "settings": {
+        "min": 0,
+        "max": 2147483647
+      }
+    },
+    "start": {
+      "type": "datetime"
+    },
+    "end": {
+      "type": "datetime"
+    },
+    "deadline": {
+      "type": "datetime"
+    },
+    "duration": {
+      "type": "integer",
+      "settings": {
+        "min": 0,
+        "max": 315360000
+      }
+    },
+    "milestone": {
+      "type": "boolean"
+    },
+    "outcome": {
+      "type": "long_text"
+    },
+    "reminderMinutes": {
+      "type": "integer",
+      "settings": {
+        "min": 0,
+        "max": 525600
+      }
+    },
+    "repeat": {
+      "type": "enum",
+      "settings": {
+        "options": [
+          "day",
+          "week",
+          "month",
+          "year"
+        ]
+      }
+    },
+    "repeatEvery": {
+      "type": "integer",
+      "settings": {
+        "min": 1,
+        "max": 365
+      }
+    },
+    "repeatWeekdays": {
+      "type": "multi_enum",
+      "settings": {
+        "options": [
+          "mon",
+          "tue",
+          "wed",
+          "thu",
+          "fri",
+          "sat",
+          "sun"
+        ]
+      }
+    },
+    "repeatNth": {
+      "type": "integer",
+      "settings": {
+        "min": -1,
+        "max": 5
+      }
+    },
+    "repeatZone": {
+      "type": "short_text"
+    },
+    "repeatUntil": {
+      "type": "datetime"
+    },
+    "afterCompletion": {
+      "type": "boolean"
+    },
+    "board": {
+      "type": "relation"
+    },
+    "list": {
+      "type": "relation"
+    },
+    "taskType": {
+      "type": "relation"
+    },
+    "tags": {
+      "type": "relation_many"
+    },
+    "assignee": {
+      "type": "relation"
+    },
+    "parentTask": {
+      "type": "relation"
+    },
+    "predecessors": {
+      "type": "relation_many"
+    }
+  },
+  "relations": {
+    "board": {
+      "targets": [
+        "TaskBoard"
+      ]
+    },
+    "list": {
+      "targets": [
+        "TaskList"
+      ]
+    },
+    "taskType": {
+      "targets": [
+        "TaskType"
+      ]
+    },
+    "tags": {
+      "targets": [
+        "TaskTag"
+      ]
+    },
+    "assignee": {
+      "targets": [
+        "User"
+      ]
+    },
+    "parentTask": {
+      "targets": [
+        "Task"
+      ]
+    },
+    "predecessors": {
+      "targets": [
+        "Task"
+      ]
+    }
+  }
+}

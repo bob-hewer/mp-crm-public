@@ -17,7 +17,7 @@ import (
 const workflowInterests = `ARRAY(SELECT h.event_id FROM inserted h WHERE EXISTS (
   SELECT FROM ` + workflowDrafts + ` d JOIN ` + workflowVersions + ` v ON v.key=d.key AND v.version=d.active
   WHERE v.definition->>'object'=h.object_key AND
-   ((v.definition->'trigger'->'events') ? h.action OR (v.definition->'trigger') ? 'dateField')
+   ((v.definition->'trigger'->'events') ? h.action OR (v.definition->'trigger') ? 'dateField' OR (h.object_key='Task' AND (v.definition->'trigger') ? 'events'))
  ))`
 
 func (t *recordTx) triggerWorkflows(ids []int64) error {
@@ -59,7 +59,7 @@ func (t *recordTx) triggerWorkflows(ids []int64) error {
 				return err
 			}
 			cause := fmt.Sprintf("%d:%s", e.id, t.workflowCause)
-			if slices.Contains(d.Trigger.Events, e.action) {
+			if slices.Contains(d.Trigger.Events, e.action) || matchesTaskEvent(t.history[e.record], d.Trigger.Events) {
 				if _, err := t.beginProcess(d, f, launch{Cause: "event:" + cause, Depth: t.workflowDepth}); err != nil {
 					return err
 				}

@@ -11,8 +11,8 @@ import (
 	"mpcrm/resources"
 )
 
-// These test definitions exercise the two directions of a system edge without
-// shipping an incomplete Task object or making its runtime a dependency.
+// Use a separate fixture for a protected relation pair so the shipped
+// task definitions and their bindings stay intact.
 func relationAuthoringFactory(t *testing.T) fstest.MapFS {
 	t.Helper()
 	base := resources.Factory()
@@ -31,10 +31,10 @@ func relationAuthoringFactory(t *testing.T) fstest.MapFS {
 		t.Fatal(err)
 	}
 	for name, doc := range map[string]string{
-		"definition/objects/Task.json": `{"fields":{"contexts":{"type":"parent_many"}},"relations":{"contexts":{"targets":["Case"]}}}`,
-		"protection/objects/Task.json": `{"objectUse":{"relatable":true}}`,
-		"definition/objects/Case.json": `{"fields":{"systemTasks":{"type":"parent_many"},"contact":{"type":"parent"}},"relations":{"systemTasks":{"targets":["Task"]},"contact":{"targets":["User"]}}}`,
-		"protection/objects/Case.json": `{"visible":true,"open":true,"addFields":true,"addRelations":true,"objectUse":{"relatable":true},"fields":{"systemTasks":{"visible":true,"open":true,"settings":{"/type":{"visible":true,"editable":true},"/relation/targets":{"visible":true,"editable":true}}},"contact":{"visible":true,"open":true,"settings":{"/relation/targets":{"visible":true,"editable":true}}}}}`,
+		"definition/objects/SampleTask.json": `{"fields":{"contexts":{"type":"parent_many"}},"relations":{"contexts":{"targets":["Case"]}}}`,
+		"protection/objects/SampleTask.json": `{"objectUse":{"relatable":true}}`,
+		"definition/objects/Case.json":       `{"fields":{"systemSampleTasks":{"type":"parent_many"},"contact":{"type":"parent"}},"relations":{"systemSampleTasks":{"targets":["SampleTask"]},"contact":{"targets":["User"]}}}`,
+		"protection/objects/Case.json":       `{"visible":true,"open":true,"addFields":true,"addRelations":true,"objectUse":{"relatable":true},"fields":{"systemSampleTasks":{"visible":true,"open":true,"settings":{"/type":{"visible":true,"editable":true},"/relation/targets":{"visible":true,"editable":true}}},"contact":{"visible":true,"open":true,"settings":{"/relation/targets":{"visible":true,"editable":true}}}}}`,
 	} {
 		files[name] = &fstest.MapFile{Data: []byte(doc)}
 	}
@@ -44,14 +44,14 @@ func relationAuthoringFactory(t *testing.T) fstest.MapFS {
 func TestLoadChecksOnlyNewlyAuthoredRelationTargets(t *testing.T) {
 	base := relationAuthoringFactory(t)
 	for _, tc := range []struct{ name, object, doc, blocked string }{
-		{"custom fixed target", "Issue", `{"fields":{"task":{"type":"relation"}},"relations":{"task":{"targets":["Task"]}}}`, "Task"},
-		{"custom polymorphic targets", "Issue", `{"fields":{"context":{"type":"parent_many"}},"relations":{"context":{"targets":["User","Task"]}}}`, "Task"},
-		{"new binding on factory object", "Case", `{"fields":{"owner":{"type":"relation"}},"relations":{"owner":{"targets":["Task"]}}}`, "Task"},
-		{"rebind editable factory relation", "Case", `{"relations":{"contact":{"targets":["Task"]}}}`, "Task"},
-		{"add forbidden target to existing allowed binding", "Case", `{"relations":{"contact":{"targets":["User","Task"]}}}`, "Task"},
-		{"retype existing factory binding", "Case", `{"fields":{"systemTasks":{"type":"parent"}}}`, "Task"},
-		{"unchanged factory binding", "Case", `{"relations":{"systemTasks":{"targets":["Task"]}}}`, ""},
-		{"preserve factory target with new authorized target", "Case", `{"relations":{"systemTasks":{"targets":["Task","User"]}}}`, ""},
+		{"custom fixed target", "Issue", `{"fields":{"task":{"type":"relation"}},"relations":{"task":{"targets":["SampleTask"]}}}`, "SampleTask"},
+		{"custom polymorphic targets", "Issue", `{"fields":{"context":{"type":"parent_many"}},"relations":{"context":{"targets":["User","SampleTask"]}}}`, "SampleTask"},
+		{"new binding on factory object", "Case", `{"fields":{"owner":{"type":"relation"}},"relations":{"owner":{"targets":["SampleTask"]}}}`, "SampleTask"},
+		{"rebind editable factory relation", "Case", `{"relations":{"contact":{"targets":["SampleTask"]}}}`, "SampleTask"},
+		{"add forbidden target to existing allowed binding", "Case", `{"relations":{"contact":{"targets":["User","SampleTask"]}}}`, "SampleTask"},
+		{"retype existing factory binding", "Case", `{"fields":{"systemSampleTasks":{"type":"parent"}}}`, "SampleTask"},
+		{"unchanged factory binding", "Case", `{"relations":{"systemSampleTasks":{"targets":["SampleTask"]}}}`, ""},
+		{"preserve factory target with new authorized target", "Case", `{"relations":{"systemSampleTasks":{"targets":["SampleTask","User"]}}}`, ""},
 		{"custom relation to eligible User", "Issue", `{"fields":{"owner":{"type":"relation"}},"relations":{"owner":{"targets":["User"]}}}`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -65,7 +65,7 @@ func TestLoadChecksOnlyNewlyAuthoredRelationTargets(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := c.Definitions().Objects["Task"].Relations["contexts"].Targets; !slices.Equal(got, []string{"Case"}) {
+			if got := c.Definitions().Objects["SampleTask"].Relations["contexts"].Targets; !slices.Equal(got, []string{"Case"}) {
 				t.Fatalf("factory contexts lost: %v", got)
 			}
 		})

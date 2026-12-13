@@ -14,6 +14,7 @@ import (
 // submitted as an administrative definition. Action hints are upper bounds:
 // row ownership, workflow and the proposed graph can narrow them further.
 type RecordSchema struct {
+	Validation *ValidationProfile          `json:"validation,omitempty"`
 	Indexes    *metadata.ObjectIndexes     `json:"indexes,omitempty"`
 	Object     string                      `json:"object"`
 	Revision   string                      `json:"revision"`

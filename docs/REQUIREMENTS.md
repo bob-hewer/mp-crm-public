@@ -48,6 +48,8 @@ A business object can reserve individual values and combinations across its acti
 
 The [field rules](architecture/FIELD_VALUES_GO.md#dynamic-rules) for visibility, requiredness, editability, validation and available options share the query language. Evaluate conditions on the resulting graph, including omitted inputs. For a partial update, the submitted edits determine which violations block the command as described above. Editors need access to safe local conditions and current rule states without exposing private validation predicates.
 
+A browser editor must be able to request a [specific layout](architecture/GO_METADATA.md#editor-layouts) and its authorized field dependencies together. An editor may hide a readable field for presentation. A user without read permission must never receive the restricted value. Browser validation uses the [published limits and rules](architecture/FIELD_VALUES_GO.md#browser-editor) before submission. The server must support checking proposed edits without advancing the record or draft, and must validate the final write again. A multi-relation edit must preserve participants omitted from the requested additions and removals.
+
 ### Collaboration in the Go backend
 
 Committed record changes must survive a process restart. A second authorized user can receive [live updates](architecture/LIVE_UPDATES.md#go-browser-protocol), see editing presence and compare a failed save with the current record. Reconnection or a missed change must allow resynchronization without overwriting unsaved input. Current record and field permissions apply to [history](architecture/GO_HISTORY.md), including historical references. Failed commands and replayed responses create no new event.
@@ -84,11 +86,19 @@ A new record or related node must receive [configured defaults](architecture/FIE
 
 Users with the corresponding permissions must be able to inspect the [trash](architecture/RECORDS.md#trash-and-restoration) and restore records. Permanent purge from the trash requires explicit administrator confirmation. A cascade is optional on each endpoint independently and off by default. A checked endpoint moves to the trash when deletion removes its last active peer in that relation. Ordinary unlinking does not trigger deletion. Restore the dependents of that removal together. An explicit edit to a single link supersedes a hidden reference. Replacing an active collection preserves its links to trashed members. The system must also [expire eligible trash](architecture/GO_JOBS.md#trash-retention) and preserve required references. A user must be able to change an explicit set of versioned records or [all matching records](architecture/RECORDS.md#selecting-and-changing-multiple-records) from a fixed selection. The user must know before submission whether a failure rolls back the entire command or can leave earlier pages committed.
 
+### Tasks and resources in the Go backend
+
+[Tasks](architecture/GO_TASKS.md) share the CRM record model. Private lists must narrow access in every view. Scheduling must enforce hierarchy, dependency and board constraints across changes. A user can preview a coordinated edit and apply it against the original versions. Reminders, recurring occurrences and process events must survive restart without duplicating their effects.
+
+[Resource reservations](architecture/GO_RESOURCES.md) must respect working windows, time zones, occupancy and capacity. The resource calendar must keep private occupancy details confidential. Updating a reservation and its linked task is atomic. Two concurrent requests cannot both claim the last available place.
+
 ### Background execution in the Go backend
 
 Administrators must be able to inspect queue groups, add capacity without routing individual jobs and configure immediate or scheduled release for a group. Recurring jobs must use their group's existing queues. Accepted work, its owner and progress must survive a daemon restart. Ordinary record reads and writes remain synchronous. Import, export and explicitly requested background changes must process bounded batches under the initiating user's current record permissions. See [Go background jobs](architecture/GO_JOBS.md).
 
 Redis is required at startup and for private drafts. Retrying a completed command must never repeat its effects. [Response cleanup](architecture/GO_JOBS.md#receipt-cleanup-and-cancellation) may clear permanently inaccessible copies after a permissions revision. Preserve command keys, fingerprints and record history. Users must be able to cancel supported jobs while retaining batches already committed.
+
+The browser must support [CSV and XLSX exchange](architecture/GO_JOBS_API.md#csv-and-xlsx-exchange) with column mapping, preview, permission checks and explicit creation. A [legacy configuration import](architecture/GO_LEGACY_IMPORT.md) must preserve the identity and relationships of selected compatible business records. Unsupported sections require explicit selection of a compatible subset. No import may implicitly replace accounts, credentials or access policies.
 
 ### Processes and integrations in the Go backend
 

@@ -65,14 +65,14 @@ func (in *ruleInputs) validationWarnings(ref records.Ref) ([]records.FieldError,
 		if rule.Invalid == nil || !in.fieldReadable(ref, rule.Field) {
 			continue
 		}
-		invalid, err := in.invalidWhen(ref, rule)
+		invalid, private, err := in.invalidWhen(ref, rule)
 		if errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) || errors.Is(err, errRuleLinkLimit) {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		if invalid {
+		if invalid && !private {
 			problem := validationIssue(ref, rule)
 			problem.Severity = "warning"
 			warnings = append(warnings, *problem)

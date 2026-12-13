@@ -229,7 +229,7 @@ func TestPresentationCalendar(t *testing.T) {
 func TestPresentationPermissions(t *testing.T) {
 	ctx := t.Context()
 	r, pool, p := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{
-        "fields":{"owner":{"type":"relation"},"price":{"type":"decimal"},"due":{"type":"date"},"secret":{"type":"short_text"}},
+        "fields":{"owner":{"type":"relation"},"price":{"type":"decimal"},"due":{"type":"date","settings":{"presentation":{"detail":false}}},"secret":{"type":"short_text"}},
         "relations":{"owner":{"targets":["User"]}}
     }`)}})
 	accounts := (&Service{sessionPool: pool}).Accounts()
@@ -245,12 +245,16 @@ func TestPresentationPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var ownDeal string
 	for i, id := range []string{actor.SubjectID, p.SubjectID} {
-		_, err := r.Create(ctx, p, "Deal", records.Change{Values: map[string]any{
+		deal, err := r.Create(ctx, p, "Deal", records.Change{Values: map[string]any{
 			"name": "Name", "ownerId": id, "price": []string{"1.23", "999.99"}[i], "due": "2026-10-10", "secret": "private",
 		}})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if i == 0 {
+			ownDeal = deal.ID
 		}
 	}
 	rights := map[string]metadata.AccessLevel{"price": metadata.AccessOwn, "secret": metadata.AccessNone, "due": metadata.AccessOwn}
@@ -262,6 +266,25 @@ func TestPresentationPermissions(t *testing.T) {
 		}
 	}
 	publish()
+	// A field hidden on the form is still available for authorized
+	// validation. Denied data must disappear in both the table and card.
+	list, err := r.Query(ctx, actor, "Deal", records.Query{Fields: []string{"name", "due", "price"}, Limit: 2})
+	if err != nil || len(list.Items) != 2 {
+		t.Fatal(list, err)
+	}
+	for _, item := range list.Items {
+		detail, err := r.Get(ctx, actor, "Deal", item.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range []records.Row{item, detail} {
+			_, price := row.Values["price"]
+			_, due := row.Values["due"]
+			if price != (row.ID == ownDeal) || due != price || price && (row.Values["price"] != "1.23" || row.Values["due"] != "2026-10-10") {
+				t.Fatal("incorrect scoped editor values", row)
+			}
+		}
+	}
 	feed := presentation.Dataset{Object: "Deal", Kind: "activity"}
 	if _, err := r.Analytics(ctx, actor, feed); !errors.Is(err, records.ErrForbidden) {
 		t.Fatal("missing feed grant", err)
@@ -298,6 +321,16 @@ func TestPresentationPermissions(t *testing.T) {
 	}
 	rights["due"], rights["price"] = metadata.AccessNone, metadata.AccessNone
 	publish()
+	detail, err := r.Get(ctx, actor, "Deal", ownDeal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := detail.Values["due"]; ok {
+		t.Fatal("revoked presentation input")
+	}
+	if _, ok := detail.Values["price"]; ok {
+		t.Fatal("revoked amount")
+	}
 	d.Kind, d.GroupBy = "metric", nil
 	if _, err = r.Analytics(ctx, actor, d); !errors.Is(err, records.ErrInvalid) {
 		t.Fatal("measure after revocation", err)

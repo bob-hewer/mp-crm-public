@@ -34,6 +34,30 @@ func (t *recordTx) normalizedDraftGraph(root records.Node, related []records.Nod
 	return g, generated, nil
 }
 
+// Read access can be narrower than update access. Authorize all persisted
+// participants before comparing any versions or calculating field errors.
+// The normal version checks also verify lifecycle for unrestricted readers.
+func (t *recordTx) authorizePreviewRows(g *records.Graph) error {
+	byObject := map[string][]string{}
+	for _, node := range g.Records() {
+		ref := node.Ref()
+		if err := t.allow(ref.Object, "read"); err != nil {
+			return err
+		}
+		d := t.decisions[ref.Object]
+		if node.IsDraft() || d.Admin || d.Scopes("read")&metadata.ScopeAll != 0 && !taskPrivateObject(ref.Object) {
+			continue
+		}
+		byObject[ref.Object] = append(byObject[ref.Object], ref.ID)
+	}
+	for _, object := range sortedKeys(byObject) {
+		if err := t.checkReadableTargets(object, byObject[object]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // PreviewDraft reads the current publication and live constraints without
 // inserting identities, executing save rules or reserving unique values.
 // The selected map is keyed by submitted wire attributes. The rest of the
@@ -48,6 +72,9 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 		if _, err := t.applyDefaults(g); err != nil {
 			return err
 		}
+		if err := t.authorizePreviewRows(g); err != nil {
+			return err
+		}
 		decoded := map[records.Ref]records.Input{}
 		chosen := map[records.Ref]map[string]bool{}
 		proposed := map[records.Ref]metadata.RowScopes{}
@@ -56,9 +83,6 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 				return err
 			}
 			ref := rec.Ref()
-			if err := t.allow(ref.Object, "read"); err != nil {
-				return err
-			}
 			if !rec.IsDraft() {
 				version, err := t.recordVersion(ref, false)
 				if err != nil {
@@ -95,7 +119,7 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 			}
 			plan.nodes[ref.ID] = &plannedRecord{ref: ref, create: rec.IsDraft(), data: decoded[ref]}
 		}
-		err = plan.previewRelations(g, proposed, chosen)
+		err = plan.previewRelations(g, proposed, chosen, false)
 		if err == nil {
 			err = plan.bindFiles(true)
 		}

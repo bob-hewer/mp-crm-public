@@ -52,6 +52,18 @@ func TestBulkImportReplayAndExportCurrentGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := bulk.New(repo.RecordRepository)
+	if _, _, err := repo.PrepareSheetImport(ctx, actor, "Note", repo.catalog.Digest(), repo.catalog, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := repo.PrepareSheetImport(ctx, actor, "Note", repo.catalog.Digest(), repo.catalog, true); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("non-admin skipped automations", err)
+	}
+	if _, _, err := repo.PrepareSheetImport(ctx, admin, "Note", repo.catalog.Digest(), repo.catalog, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SubmitSheetExport(ctx, actor, json.RawMessage(`{"object":"Note","format":"csv","columns":[{"field":"detail","header":"Hidden"}]}`), ""); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("selected hidden column", err)
+	}
 	enqueue := func(kind, input string) jobs.Job {
 		t.Helper()
 		if _, err := dbJobs.Enqueue(ctx, jobs.Request{Group: bulk.Group, Kind: kind, SubjectID: subject, Payload: json.RawMessage(input)}); err != nil {

@@ -111,10 +111,7 @@ func (s *Service) Patch(ctx context.Context, p access.Principal, ref records.Ref
 	if err = newNodesOnly(candidate.Related); err != nil {
 		return records.DraftView{}, err
 	}
-	selected := map[records.Ref]map[string]any{ref: delta.Values}
-	for _, n := range delta.Related {
-		selected[records.Ref{Object: n.Object, ID: n.ID}] = n.Values
-	}
+	selected := selectedInputs(ref, delta)
 	issues, err := s.backend.PreviewDraft(ctx, p, candidate.Root, candidate.Related, selected)
 	if err != nil {
 		return records.DraftView{}, err

@@ -425,6 +425,7 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 	// The same runner also consumes record commands. A retry of the original
 	// HTTP request must observe its job ID even after the job discarded its input.
 	checkQueuedRecordUpdate(t, ctx, admin)
+	checkBrowserSheetJobs(t, admin, member, wait)
 	// Advance only this database's protected schedule. Verify that the
 	// registered worker consumes it without a browser identity.
 	if _, err := pool.Exec(ctx, "UPDATE mpcrm_jobs.schedules SET next_run=now() WHERE id=$1", system[0].ID); err != nil {

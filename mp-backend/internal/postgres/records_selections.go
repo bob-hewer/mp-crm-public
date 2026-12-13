@@ -49,6 +49,12 @@ func reconcileSelections(ctx context.Context, tx pgx.Tx) error {
 }
 
 func (r *RecordRepository) SelectRecords(ctx context.Context, p access.Principal, object string, request records.SelectionRequest) (records.Selection, error) {
+	return r.selectRecordSet(ctx, p, object, request, nil)
+}
+
+// Explicit worksheet IDs retain the caller's order. Filters and selection
+// tokens use the same deterministic ID order as a batch operation.
+func (r *RecordRepository) selectRecordSet(ctx context.Context, p access.Principal, object string, request records.SelectionRequest, ids []string) (records.Selection, error) {
 	var out records.Selection
 	q := request.Query
 	if !validRecordIDs(request.Exclude) || q.CandidateField != "" || q.Source != nil || q.Fields != nil || q.Sort != nil || q.Limit != 0 || q.Cursor != "" || q.CountOnly || q.IncludeTotal || q.Search != "" && !validSearch(q.Search) {
@@ -87,10 +93,16 @@ func (r *RecordRepository) SelectRecords(ctx context.Context, p access.Principal
 		if _, err = t.Exec(ctx, "DELETE FROM "+recordSelections+" WHERE id IN (SELECT id FROM "+recordSelections+" WHERE expires_at<=now() AND job_id IS NULL ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED)"); err != nil {
 			return err
 		}
-		stmt := "WITH matches AS (SELECT o.id,l.version" + plan.tables + plan.from + " ORDER BY o.id LIMIT " + strconv.Itoa(records.SelectionLimit+1) + ") INSERT INTO " + recordSelections +
+		order := "o.id"
+		if ids != nil {
+			arg := addArg(&plan.args, ids) + "::text[]::uuid[]"
+			plan.from += " AND o.id=ANY(" + arg + ")"
+			order = "array_position(" + arg + ",o.id)"
+		}
+		stmt := "WITH matches AS (SELECT o.id,l.version," + order + " AS ordinal" + plan.tables + plan.from + " ORDER BY ordinal LIMIT " + strconv.Itoa(records.SelectionLimit+1) + ") INSERT INTO " + recordSelections +
 			"(actor,key_id,object_key,trash,digest,acl_revision,expires_at,ids,versions) SELECT " +
 			addArg(&plan.args, p.SubjectID) + "," + addArg(&plan.args, p.KeyID) + ",$1," + addArg(&plan.args, request.Trash) + "," + addArg(&plan.args, t.cat.Digest()) + "," + addArg(&plan.args, rev) +
-			",now()+interval '30 minutes',coalesce(array_agg(id ORDER BY id),'{}'),coalesce(array_agg(version ORDER BY id),'{}') FROM matches RETURNING id::text,cardinality(ids),expires_at"
+			",now()+interval '30 minutes',coalesce(array_agg(id ORDER BY ordinal),'{}'),coalesce(array_agg(version ORDER BY ordinal),'{}') FROM matches RETURNING id::text,cardinality(ids),expires_at"
 		if err = t.QueryRow(ctx, stmt, plan.args...).Scan(&out.Token, &out.Count, &out.ExpiresAt); err != nil {
 			return err
 		}

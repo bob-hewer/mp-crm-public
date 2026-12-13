@@ -83,6 +83,12 @@ func start(j jobs.Job, kind string) (request, cursor, access.Principal, error) {
 	// Keep the full input so saved checkpoints still address the same rows.
 	const maxQueuedRows = 10_000
 	q, err := parsePayload(kind, payload, maxQueuedRows)
+	if err != nil && kind == ExportKind {
+		if selection, e := ParseSheetExport(payload); e == nil {
+			q = request{object: selection.Object, batch: selection.BatchSize, sheet: true}
+			err = nil
+		}
+	}
 	if err != nil && kind == ImportKind {
 		if stream, ok := parseStream(payload); ok {
 			q = stream
@@ -95,7 +101,7 @@ func start(j jobs.Job, kind string) (request, cursor, access.Principal, error) {
 	if len(j.Checkpoint) > 0 && json.Unmarshal(j.Checkpoint, &ck) != nil {
 		return q, ck, p, jobs.ErrPermanent
 	}
-	if (q.stream == nil && ck.Page != 0) || ck.Index < 0 || (ck.After != "" && !identity.Valid(ck.After)) || (kind == ImportKind && ((q.stream == nil && ck.Index > len(q.rows)) || ck.After != "")) || (q.ids != nil && (ck.Index > len(q.ids) || ck.After != "")) || (kind == ExportKind && q.ids == nil && ck.Index > 0 && ck.After == "") {
+	if (q.stream == nil && ck.Page != 0) || ck.Index < 0 || (ck.After != "" && !identity.Valid(ck.After)) || (kind == ImportKind && ((q.stream == nil && ck.Index > len(q.rows)) || ck.After != "")) || (q.ids != nil && (ck.Index > len(q.ids) || ck.After != "")) || (kind == ExportKind && q.ids == nil && !q.sheet && ck.Index > 0 && ck.After == "") || (q.sheet && (int64(ck.Index) != j.Processed || ck.After != "")) {
 		return q, ck, p, jobs.ErrPermanent
 	}
 	return q, ck, p, nil
@@ -226,7 +232,23 @@ func (s *Service) Export(ctx context.Context, j jobs.Job) (jobs.Step, error) {
 	}
 	var ids []string
 	var exhausted bool
-	if q.ids != nil {
+	var selected []records.VersionedID
+	if q.sheet {
+		repo, ok := s.repo.(sheetExporter)
+		if !ok {
+			return jobs.Step{}, records.ErrUnavailable
+		}
+		selected, exhausted, err = repo.SheetSelection(ctx, p, j, q.object, q.batch)
+		if err != nil {
+			return jobs.Step{}, classify(err)
+		}
+		if !exhausted && len(selected) == 0 {
+			return jobs.Step{}, jobs.ErrPermanent
+		}
+		for _, ref := range selected {
+			ids = append(ids, ref.ID)
+		}
+	} else if q.ids != nil {
 		end := min(len(q.ids), ck.Index+q.batch)
 		ids = q.ids[ck.Index:end]
 		exhausted = end == len(q.ids)
@@ -254,6 +276,9 @@ func (s *Service) Export(ctx context.Context, j jobs.Job) (jobs.Step, error) {
 			return jobs.Step{}, classify(records.ErrNotFound)
 		}
 		row := rows[i]
+		if q.sheet && selected[i].Version != row.Version {
+			return jobs.Step{}, errors.Join(jobs.ErrPermanent, records.ErrConflict)
+		}
 		digest, n, err := fingerprint(row)
 		if err != nil {
 			return jobs.Step{}, classify(err)
@@ -277,7 +302,7 @@ func (s *Service) Export(ctx context.Context, j jobs.Job) (jobs.Step, error) {
 		if err != nil {
 			return jobs.Step{}, err
 		}
-		if q.ids == nil {
+		if q.ids == nil && !q.sheet {
 			ck.After = page.Rows[count-1].ID
 		}
 	}

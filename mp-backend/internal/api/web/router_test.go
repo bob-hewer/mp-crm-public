@@ -197,3 +197,13 @@ func TestRecordPreflightAllowsIdempotencyKey(t *testing.T) {
 		t.Fatal(w.Code, w.Header())
 	}
 }
+
+func TestRecordPreflightAllowsConditionalRead(t *testing.T) {
+	h := NewRouter(origin, Providers{RecordAPI: &recordhttp.Handler{}})
+	for _, path := range []string{"/records/Invoice/schema", "/records/Invoice/layouts/detail"} {
+		w := call(h, "OPTIONS", path, "", "Origin", origin, "Access-Control-Request-Method", "GET", "Access-Control-Request-Headers", "If-None-Match")
+		if w.Code != 204 || !strings.Contains(strings.ToLower(w.Header().Get("Access-Control-Allow-Headers")), "if-none-match") {
+			t.Fatal(path, w.Code, w.Header())
+		}
+	}
+}

@@ -88,6 +88,9 @@ func generate(origin string, raw []byte) (obj, error) {
 		},
 		"schemas": browserSchemas(),
 	}
+	for name, schema := range sheetSchemas() {
+		components["schemas"][name] = schema
+	}
 	for name, schema := range jobAndStorageSchemas() {
 		components["schemas"][name] = schema
 	}
@@ -102,6 +105,17 @@ func generate(origin string, raw []byte) (obj, error) {
 	for name, schema := range workflowSchemas() {
 		shared.Components["schemas"][name] = schema
 	}
+	for name, schema := range taskSchemas() {
+		shared.Components["schemas"][name] = schema
+	}
+	for name, schema := range transferSchemas() {
+		shared.Components["schemas"][name] = schema
+	}
+	extendEditorSchemas(shared.Components["schemas"])
+	shared.Components["responses"]["RecordSchema"]["headers"] = editorHeaders()
+	for name, schema := range planningSchemas() {
+		shared.Components["schemas"][name] = schema
+	}
 	for name, schema := range presentationSchemas() {
 		shared.Components["schemas"][name] = schema
 	}
@@ -112,7 +126,7 @@ func generate(origin string, raw []byte) (obj, error) {
 		shared.Components["schemas"][name] = schema
 	}
 	paths := obj{}
-	operations := slices.Concat(browserOperations, presentationEndpoints(), workflowEndpoints(), credentialEndpoints(), avatarEndpoints(), documentEndpoints(), profileEndpoints(), collaborationEndpoints(), pushEndpoints(), webhookEndpoints(), liveEndpoints())
+	operations := slices.Concat(browserOperations, presentationEndpoints(), planningEndpoints(), editorEndpoints(), transferEndpoints(), taskEndpoints(), workflowEndpoints(), credentialEndpoints(), avatarEndpoints(), documentEndpoints(), profileEndpoints(), collaborationEndpoints(), pushEndpoints(), webhookEndpoints(), liveEndpoints())
 	for _, r := range operations {
 		path := "/api/web" + r.path
 		if paths[path] == nil {
@@ -163,6 +177,10 @@ func generate(origin string, raw []byte) (obj, error) {
 				} else {
 					responses[code] = webError(code)
 				}
+			}
+			if path == "/api/v1/records/{object}/schema" && method == "get" {
+				params, _ := out["parameters"].([]any)
+				out["parameters"] = editorCache(append(params, obj{"in": "query", "name": "fields", "description": "Comma-separated keys plus their accessible local dependencies. Omit for the full schema.", "schema": obj{"type": "string"}}), responses)
 			}
 			out["responses"] = responses
 			secure(out, method, "/records")
@@ -462,8 +480,12 @@ func browserOperation(r endpoint) obj {
 	case "/jobs/imports":
 		params = append(params, parameter("object", "query", "string", "Required for NDJSON input. Omit for JSON."), obj{"name": "batchSize", "in": "query", "schema": recordBatchSize(), "description": "Optional NDJSON batch size. Omit for JSON."})
 		fallthrough
-	case "/jobs/exports":
+	case "/jobs/exports", "/jobs/exports/file":
 		params = append(params, parameter("Idempotency-Key", "header", "string", "Optional key for submission retries."))
+	case "/jobs/imports/apply":
+		key := parameter("Idempotency-Key", "header", "string", "Stable key for this create-only import.")
+		key["required"] = true
+		params = append(params, key)
 	case "/jobs/{id}/result":
 		params = append(params, parameter("after", "query", "integer", "Page cursor. Defaults to zero."))
 	case "/jobs", "/admin/jobs/runs":
@@ -478,9 +500,22 @@ func browserOperation(r endpoint) obj {
 			params = append(params, parameter(q, "query", "integer", "Optional pagination setting."))
 		}
 	}
+	switch r.path {
+	case "/jobs/imports/preview", "/jobs/imports/apply", "/jobs/exports/file", "/jobs/{id}/file":
+		for _, code := range []string{"400", "401", "403", "404", "408", "409", "413", "503"} {
+			responses[code] = webError(code)
+		}
+		if r.method == "POST" {
+			responses["415"] = webError("415")
+		}
+	}
 	params = webhookParameters(r, params, success, responses)
 	params = addCollaborationParameters(r, params)
+	params = transferParameters(r, params, success, responses)
+	params = editorParameters(r, params, success, responses)
 	params = presentationParameters(r, params, success, responses)
+	params = planningParameters(r, params, success, responses)
+	params = taskParameters(r, params, success, responses)
 	params = workflowParameters(r, params, success, responses)
 	params = liveParameters(r, params, success, op)
 	if len(params) > 0 {
@@ -488,6 +523,12 @@ func browserOperation(r endpoint) obj {
 	}
 	if r.body != "" {
 		content := jsonContent(ref(r.body))
+		if r.body == "LegacyArchive" {
+			content = obj{"application/zip": obj{"schema": ref(r.body)}}
+		}
+		if r.body == "SheetPreviewForm" || r.body == "SheetApplyForm" {
+			content = obj{"multipart/form-data": obj{"schema": ref(r.body)}}
+		}
 		if r.path == "/jobs/imports" {
 			content["application/x-ndjson"] = obj{"schema": obj{"type": "string", "description": "One JSON object per line. Supply object and optional batchSize query parameters for streaming import."}}
 		}

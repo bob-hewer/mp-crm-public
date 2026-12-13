@@ -49,8 +49,8 @@ func TestImplicitFactoryNameIsAnExistingProtectedField(t *testing.T) {
 
 func TestChangingInverseRequiresPermissionForThatTarget(t *testing.T) {
 	factory := relationAuthoringFactory(t)
-	factory["definition/objects/Task.json"] = &fstest.MapFile{Data: []byte(`{"fields":{"case":{"type":"relation"}},"relations":{"case":{"targets":["Case"]}}}`)}
-	factory["definition/objects/Case.json"] = &fstest.MapFile{Data: []byte(`{"fields":{"tasks":{"type":"relation_many"}},"relations":{"tasks":{"targets":["Task"]}}}`)}
+	factory["definition/objects/SampleTask.json"] = &fstest.MapFile{Data: []byte(`{"fields":{"case":{"type":"relation"}},"relations":{"case":{"targets":["Case"]}}}`)}
+	factory["definition/objects/Case.json"] = &fstest.MapFile{Data: []byte(`{"fields":{"tasks":{"type":"relation_many"}},"relations":{"tasks":{"targets":["SampleTask"]}}}`)}
 	factory["protection/objects/Case.json"] = &fstest.MapFile{Data: []byte(`{"visible":true,"open":true,"objectUse":{"relatable":true},"fields":{"tasks":{"visible":true,"open":true,"settings":{"/relation":{"visible":true,"editable":true}}}}}`)}
 	_, err := Load(factory, sourceFiles(map[string]string{"definition/objects/Case.json": `{"relations":{"tasks":{"inverseOf":"case"}}}`}))
 	if !errors.Is(err, ErrChangeForbidden) {

@@ -1,0 +1,81 @@
+package main
+
+import "maps"
+
+const layoutPath = "/records/{object}/layouts/{key}"
+const relationEditPath = "/records/{object}/{id}/relations/{field}"
+
+func editorEndpoints() []endpoint {
+	return []endpoint{
+		{"POST", "/admin/metadata/preview", "Compile an object batch and inspect protected manager views before publication", "200", "PreviewDefinitions"},
+		{"GET", layoutPath, "Read a shared layout and its authorized field dependencies", "200", ""},
+		{"PUT", layoutPath, "Publish a layout against the displayed layout version and catalog revision", "200", "EditorLayout"},
+		{"DELETE", layoutPath, "Remove one version of a layout", "204", ""},
+		{"POST", "/records/{object}/{id}/validate", "Check a proposed update without saving", "200", "UpdateRecord"},
+		{"POST", "/records/{object}/drafts/{id}/validate", "Check edits to a private draft without changing its revision", "200", "CheckDraft"},
+		{"POST", relationEditPath + "/validate", "Check additions and removals together without changing membership", "200", "MembershipDelta"},
+		{"POST", relationEditPath + "/delta", "Apply additions and removals atomically", "200", "MembershipDelta"},
+	}
+}
+
+func editorHeaders() obj {
+	return obj{"ETag": obj{"description": "Validator for this actor and projection.", "schema": obj{"type": "string"}}}
+}
+
+func editorCache(params []any, responses obj) []any {
+	responses["304"] = obj{"description": "The authorized projection is unchanged. Reuse the cached response for this actor.", "headers": editorHeaders()}
+	return append(params, obj{"name": "If-None-Match", "in": "header", "schema": obj{"type": "string"}})
+}
+
+func editorParameters(r endpoint, params []any, success, responses obj) []any {
+	switch r.path {
+	case "/admin/metadata/preview":
+		success["content"] = jsonContent(ref("MetadataPreview"))
+	case layoutPath:
+		switch r.method {
+		case "GET":
+			params = editorCache(params, responses)
+			success["headers"] = editorHeaders()
+			success["content"] = jsonContent(ref("EditorPage"))
+		case "PUT":
+			success["content"] = jsonContent(ref("EditorLayout"))
+		case "DELETE":
+			params = append(params, obj{"in": "query", "name": "version", "required": true, "schema": obj{"type": "integer", "minimum": 1}})
+		}
+	case relationEditPath + "/delta":
+		params = append(params, obj{"name": "Idempotency-Key", "in": "header", "schema": obj{"type": "string"}})
+		success["content"] = jsonContent(ref("Record"))
+	case "/records/{object}/{id}/validate", "/records/{object}/drafts/{id}/validate", relationEditPath + "/validate":
+		success["content"] = jsonContent(ref("ValidationResult"))
+	default:
+		return params
+	}
+	for _, code := range []string{"400", "401", "403", "404", "409", "413", "415", "503"} {
+		responses[code] = webError(code)
+	}
+	return params
+}
+
+func extendEditorSchemas(s map[string]obj) {
+	object := func(properties obj, required ...string) obj {
+		return obj{"type": "object", "properties": properties, "required": required, "additionalProperties": false}
+	}
+	integer := obj{"type": "integer"}
+	text := obj{"type": "string"}
+	s["PreviewDefinitions"] = object(obj{"revision": text, "objects": obj{"type": "object", "additionalProperties": obj{"type": "object"}}}, "revision", "objects")
+	s["MetadataPreview"] = object(obj{"revision": text, "candidate": text, "objects": obj{"type": "array", "items": obj{"type": "object", "required": []string{"key"}, "properties": obj{"key": text, "fields": obj{"type": "array", "items": obj{"type": "object"}}}}}}, "revision", "candidate", "objects")
+	bounds := object(obj{"min": integer, "max": integer}, "min", "max")
+	limits := object(obj{"integer": bounds, "duration": bounds, "decimal": object(obj{"maxLength": integer}, "maxLength"), "collection": object(obj{"maxItems": integer}, "maxItems")}, "integer", "duration", "decimal", "collection")
+	s["RecordSchema"]["properties"].(obj)["validation"] = object(obj{"version": obj{"const": 1}, "limits": limits}, "version", "limits")
+	s["EditorLayout"] = object(obj{"version": obj{"type": "integer", "minimum": 0, "description": "Zero creates a new layout."}, "revision": text, "fields": obj{"type": "array", "maxItems": 1000, "uniqueItems": true, "items": text}, "content": obj{"description": "Renderer-owned JSON. Declare all referenced fields in fields. The entire request body is limited to 1 MiB.", "not": obj{"type": "null"}}}, "version", "revision", "fields", "content")
+	s["EditorPage"] = object(obj{"layout": ref("EditorLayout"), "schema": ref("RecordSchema")}, "layout", "schema")
+	members := obj{"type": "array", "items": object(obj{"object": text, "id": ref("RecordId")}, "object", "id")}
+	s["MembershipDelta"] = object(obj{"version": integer, "add": members, "remove": members}, "version")
+	draft := s["Draft"]["properties"].(obj)
+	draft["relatedRuleStates"] = obj{"type": "array", "items": object(obj{"object": text, "id": ref("RecordId"), "ruleStates": draft["ruleStates"]}, "object", "id", "ruleStates")}
+	patch := maps.Clone(s["PatchDraft"]["properties"].(obj))
+	patch["final"] = obj{"type": "boolean", "default": false, "description": "Check all requirements for creation. With final=true, values may be omitted to check the stored draft."}
+	s["CheckDraft"] = object(patch, "revision")
+	s["CheckDraft"]["anyOf"] = []any{obj{"required": []string{"values"}}, obj{"required": []string{"final"}, "properties": obj{"final": obj{"const": true}}}}
+	s["ValidationResult"] = object(obj{"schemaRevision": text, "revision": integer, "version": integer, "ruleStates": draft["ruleStates"], "relatedRuleStates": draft["relatedRuleStates"], "preview": draft["preview"], "issues": draft["issues"]}, "schemaRevision")
+}

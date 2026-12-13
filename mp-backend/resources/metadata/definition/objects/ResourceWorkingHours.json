@@ -1,0 +1,52 @@
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 1,
+  "settings": {
+    "titleField": "name"
+  },
+  "fields": {
+    "name": {
+      "type": "short_text",
+      "settings": {
+        "required": true
+      }
+    },
+    "weekday": {
+      "type": "integer",
+      "settings": {
+        "min": 1,
+        "max": 7,
+        "required": true
+      }
+    },
+    "startMinute": {
+      "type": "integer",
+      "settings": {
+        "min": 0,
+        "max": 1439,
+        "required": true
+      }
+    },
+    "endMinute": {
+      "type": "integer",
+      "settings": {
+        "min": 1,
+        "max": 1440,
+        "required": true
+      }
+    },
+    "resource": {
+      "type": "relation",
+      "settings": {
+        "required": true
+      }
+    }
+  },
+  "relations": {
+    "resource": {
+      "targets": [
+        "PlanningResource"
+      ]
+    }
+  }
+}

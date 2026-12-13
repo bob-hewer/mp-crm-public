@@ -49,6 +49,9 @@ func (t *recordTx) authorizeGraphNode(rec *records.Record) error {
 
 func (t *recordTx) authorizeGraphAccess(rec *records.Record) error {
 	ref := rec.Ref()
+	if !t.reservationWriteAllowed(ref.Object, ref.ID) {
+		return records.ErrForbidden
+	}
 	if rec.IsDraft() {
 		return t.allow(ref.Object, "create")
 	}
@@ -195,7 +198,7 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 	t.notifyGraphCommit(root)
 	for _, id := range g.batchRoots {
 		if id != root.ID {
-			t.notifyGraphCommit(records.Ref{Object: root.Object, ID: id})
+			t.notifyGraphCommit(g.nodes[id].ref)
 		}
 	}
 	return graph, nil

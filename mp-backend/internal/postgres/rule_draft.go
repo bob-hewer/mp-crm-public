@@ -53,7 +53,7 @@ func (r *RecordRepository) ProjectDraft(ctx context.Context, p iam.Principal, ro
 	}
 	if model := r.modelFor(c); model != nil && model.defaultError == nil && len(model.dynamic[root.Object]) == 0 {
 		hasResults := func(n records.Node) bool {
-			return len(model.previewFields[n.Object]) > 0 || n.Version == 0 && len(model.defaults[n.Object]) > 0
+			return len(model.dynamic[n.Object]) > 0 || len(model.previewFields[n.Object]) > 0 || n.Version == 0 && len(model.defaults[n.Object]) > 0
 		}
 		if !hasResults(root) && !slices.ContainsFunc(related, hasResults) {
 			return out, nil
@@ -68,7 +68,7 @@ func (r *RecordRepository) ProjectDraft(ctx context.Context, p iam.Principal, ro
 		var refs []records.Ref
 		for _, node := range g.Records() {
 			ref := node.Ref()
-			if len(generated[ref]) != 0 || len(t.previewFields[ref.Object]) != 0 || node == g.Root() && len(t.dynamic[ref.Object]) != 0 {
+			if len(generated[ref]) != 0 || len(t.previewFields[ref.Object]) != 0 || len(t.dynamic[ref.Object]) != 0 {
 				refs = append(refs, ref)
 			}
 		}
@@ -80,6 +80,15 @@ func (r *RecordRepository) ProjectDraft(ctx context.Context, p iam.Principal, ro
 			return err
 		}
 		for _, ref := range refs {
+			if ref != g.Root().Ref() && len(t.dynamic[ref.Object]) > 0 {
+				states, err := in.states(ref)
+				if err != nil {
+					return err
+				}
+				if len(states) > 0 {
+					out.RelatedRuleStates = append(out.RelatedRuleStates, records.NodeRuleStates{Object: ref.Object, ID: ref.ID, RuleStates: states})
+				}
+			}
 			result := records.DraftResult{Object: ref.Object, ID: ref.ID, Values: map[string]any{}}
 			for _, attr := range generated[ref] {
 				result.Values[attr] = in.values[ref][attr]

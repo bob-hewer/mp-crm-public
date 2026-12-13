@@ -108,7 +108,7 @@ func (s *Service) applySchemaPlan(ctx context.Context, j jobs.Job, active, next 
 			if candidate.Digest() != next.Digest() || expected != active.Digest() {
 				return metadata.ErrRevisionConflict
 			}
-			return s.publishObjects(ctx, candidate, expected, actor, &final)
+			return s.publishObjects(ctx, candidate, expected, actor, catalogOperation{prepared: &final})
 		})
 		if !errors.Is(err, errInputsChanged) {
 			if err != nil {
