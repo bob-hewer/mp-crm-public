@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/resources"
 )
@@ -192,4 +194,65 @@ func TestUnresolvedResultCannotBeProjected(t *testing.T) {
 			t.Fatal("unresolved result exposed", values)
 		}
 	}
+}
+
+// The same catalog and field bindings serve all readers. Only the membership
+// and the row's relationship to that reader change between these projections.
+func TestConcurrentRowProjectionsRespectCallerAndOwnership(t *testing.T) {
+	const sales = firstID
+	const trusted = secondID
+	catalog, err := metadata.LoadWithRoleKeys(resources.Factory(), fstest.MapFS{
+		"definition/objects/Order.json": {Data: []byte(`{"fields":{"amount":{"type":"currency"},"reference":{"type":"short_text","settings":{"protected":true}}}}`)},
+		"acl/objects/Order.json": {Data: []byte(`{
+            "sales":{"read":{"all":{"fieldAccess":{"amount":"own"}}}},
+            "trusted":{"protected_fields":{"all":{}}}
+        }`)},
+	}, metadata.RoleKeys{"sales": sales, "trusted": trusted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	projector := NewProjector(catalog)
+	input := AuthorizedValues{
+		"name":      {{"value": "Order"}},
+		"amount":    {{"value": "12.50", "currency": "EUR"}},
+		"reference": {{"value": "internal"}},
+	}
+	start := make(chan struct{})
+	var ready, done sync.WaitGroup
+	for _, tc := range []struct {
+		name           string
+		own, protected bool
+		want           map[string]any
+	}{
+		{"reader", false, false, map[string]any{"name": "Order"}},
+		{"owner", true, false, map[string]any{"name": "Order", "amountValue": "12.50", "amountCurrency": "EUR"}},
+		{"trusted reader", false, true, map[string]any{"name": "Order", "reference": "internal"}},
+		{"trusted owner", true, true, map[string]any{"name": "Order", "reference": "internal", "amountValue": "12.50", "amountCurrency": "EUR"}},
+	} {
+		ready.Add(1)
+		done.Go(func() {
+			actor := access.Membership{Roles: map[string]bool{sales: true, trusted: tc.protected}}
+			matched := metadata.ScopeAll
+			if tc.own {
+				matched |= metadata.ScopeOwn
+			}
+			ready.Done()
+			<-start
+			policy, ok := catalog.RecordPermissions("Order", actor)
+			if !ok || !policy.Permits("read", matched, "") {
+				t.Errorf("%s cannot read order", tc.name)
+				return
+			}
+			var row Row
+			err := projector.ProjectRow(&row, "Order", input, func(field, attribute string) bool {
+				return policy.PermitsValue("read", matched, field, attribute)
+			})
+			if err != nil || !reflect.DeepEqual(row.Values, tc.want) {
+				t.Errorf("%s got %#v (%v), want %#v", tc.name, row.Values, err, tc.want)
+			}
+		})
+	}
+	ready.Wait()
+	close(start)
+	done.Wait()
 }

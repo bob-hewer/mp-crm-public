@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"errors"
+	"reflect"
+	"sync"
 	"testing"
 	"testing/fstest"
 
@@ -170,6 +172,93 @@ func TestProtectedFieldsRequireAdditionalObjectGrant(t *testing.T) {
 	if err != nil || cleared.Values["contact"] != nil || cleared.Values["priceValue"] != "5.25" {
 		t.Fatal(cleared, err)
 	}
+}
+
+func TestConcurrentQueriesIsolateProtectedFieldsByUserAndObject(t *testing.T) {
+	ctx := t.Context()
+	const definition = `{
+		"fields":{"team":{"type":"relation"},"code":{"type":"short_text","settings":{"protected":true}}},
+		"relations":{"team":{"targets":["Group"]}}
+	}`
+	repo, _, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Order.json":   {Data: []byte(definition)},
+		"definition/objects/Invoice.json": {Data: []byte(definition)},
+	})
+	type reader struct {
+		actor iam.Principal
+		role  string
+	}
+	newReader := func(key string) reader {
+		t.Helper()
+		user := discussionMember(t, repo, admin, key+"@example.com")
+		role := fCreate(t, repo, admin, "Role", map[string]any{
+			"name": key, "key": key, "users": []any{map[string]any{"id": user.SubjectID}},
+		})
+		return reader{user, role.ID}
+	}
+	sales, finance, auditor := newReader("sales"), newReader("finance"), newReader("auditor")
+	group := fCreate(t, repo, admin, "Group", map[string]any{
+		"name": "Staff", "users": []any{map[string]any{"id": sales.actor.SubjectID}, map[string]any{"id": finance.actor.SubjectID}},
+	})
+
+	type request struct {
+		object string
+		reader reader
+		want   map[string]map[string]any
+	}
+	var requests []request
+	seed := func(object string, full, restricted reader) {
+		t.Helper()
+		fields := []string{"name", "code"}
+		policy := records.ObjectACL{GroupField: "team", Grants: []records.RoleGrant{
+			{RoleID: restricted.role, Action: "read", Scope: "group", Fields: fields},
+			{RoleID: auditor.role, Action: "read", Scope: "all", Fields: fields},
+			{RoleID: full.role, Action: "read", Scope: "all", Fields: fields},
+			{RoleID: full.role, Action: metadata.ProtectedFieldsAction, Scope: "all"},
+		}}
+		if err := repo.publishACL(ctx, admin, object, policy); err != nil {
+			t.Fatal(err)
+		}
+		a := fCreate(t, repo, admin, object, map[string]any{"name": "First", "teamId": group.ID, "code": object + "1"})
+		b := fCreate(t, repo, admin, object, map[string]any{"name": "Second", "code": object + "2"})
+		requests = append(requests,
+			request{object, restricted, map[string]map[string]any{a.ID: {"name": "First"}}},
+			request{object, auditor, map[string]map[string]any{a.ID: {"name": "First"}, b.ID: {"name": "Second"}}},
+			request{object, full, map[string]map[string]any{
+				a.ID: {"name": "First", "code": object + "1"}, b.ID: {"name": "Second", "code": object + "2"},
+			}},
+		)
+	}
+	// Swap grants across objects so neither the user nor the object alone
+	// can identify the authorized projection for these identical queries.
+	seed("Order", sales, finance)
+	seed("Invoice", finance, sales)
+
+	var ready, done sync.WaitGroup
+	ready.Add(len(requests))
+	start := make(chan struct{})
+	for _, req := range requests {
+		done.Go(func() {
+			ready.Done()
+			<-start
+			page, err := repo.Query(ctx, req.reader.actor, req.object, records.Query{IncludeTotal: true})
+			if err != nil {
+				t.Errorf("%s role %s: %v", req.object, req.reader.role, err)
+				return
+			}
+			got := make(map[string]map[string]any)
+			for _, row := range page.Items {
+				got[row.ID] = row.Values
+			}
+			if !reflect.DeepEqual(got, req.want) || len(page.Items) != len(req.want) || page.NextCursor != "" ||
+				page.Total == nil || *page.Total != int64(len(req.want)) {
+				t.Errorf("%s role %s: got %+v, want exactly %v", req.object, req.reader.role, page, req.want)
+			}
+		})
+	}
+	ready.Wait()
+	close(start)
+	done.Wait()
 }
 
 func TestProtectedFieldResultsAndRelationLabelsAreIndependent(t *testing.T) {
