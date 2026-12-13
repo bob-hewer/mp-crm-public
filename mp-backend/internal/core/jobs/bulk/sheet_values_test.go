@@ -39,7 +39,7 @@ func TestSheetAppliesLegacyCellShapesWithoutNumericRounding(t *testing.T) {
 		t.Fatal(code, values)
 	}
 	f = records.FieldDescription{Type: "multi_phone", Multiple: true}
-	if code := input.putScalar(values, "phones", f, `["+7123", "+7124"]`, time.UTC); code != "" || len(values["phones"].([]any)) != 2 {
+	if code := input.putScalar(values, "phones", f, `["+79991234567", "+77771234567"]`, time.UTC); code != "" || len(values["phones"].([]any)) != 2 {
 		t.Fatal(code, values)
 	}
 	f = records.FieldDescription{Type: "short_text", Attributes: []records.AttributeDescription{{Key: "title", Kind: "text"}}}

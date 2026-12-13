@@ -155,14 +155,14 @@ func TestContactTupleQueryAndSharedChoices(t *testing.T) {
 		t.Fatal(attrs)
 	}
 	row, err := repo.Create(ctx, p, "Deal", records.Change{Values: map[string]any{
-		"name": "New", "channel": "direct", "officeKind": "phone", "officeValue": "  +123 ", "officeLabel": "Office",
+		"name": "New", "channel": "direct", "officeKind": "phone", "officeValue": "  +12025550129 ", "officeLabel": "Office",
 		"contacts": []any{map[string]any{"kind": "email", "value": "sales@EXAMPLE.TEST", "label": "Sales"}},
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	page, err := repo.Query(ctx, p, "Deal", records.Query{Fields: []string{"office", "contacts", "channel"}, FilterText: `contactsValue contains "sales@example.test" and officeKind = "phone"`})
-	if err != nil || len(page.Items) != 1 || page.Items[0].ID != row.ID || page.Items[0].Values["officeValue"] != "+123" || page.Items[0].Values["channel"] != "direct" {
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != row.ID || page.Items[0].Values["officeValue"] != "+12025550129" || page.Items[0].Values["channel"] != "direct" {
 		t.Fatal(page, err)
 	}
 }

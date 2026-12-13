@@ -17,12 +17,12 @@ func TestNormalizedDraftInputs(t *testing.T) {
  "stages":{"type":"multi_enum","settings":{"options":["a","b"]}},
  "stageCount":{"type":"expression","settings":{"expressionTemplate":{"source":"COUNT({stages})"}}},
  "note":{"type":"short_text","settings":{"rules":{"required":[{"field":"mail","op":"eq","value":"a@example.test"}]}}},
- "comment":{"type":"short_text","settings":{"rules":{"required":[{"field":"number","op":"eq","value":"+123"}]}}},
+ "comment":{"type":"short_text","settings":{"rules":{"required":[{"field":"number","op":"eq","value":"+12025550129"}]}}},
  "reason":{"type":"short_text","settings":{"rules":{"required":[{"field":"stageCount","op":"eq","value":"1"}]}}}
  }}`)},
 	})
 	n := records.Node{ID: records.NewID(), Object: "Proposal", Values: map[string]any{
-		"name": "New", "mail": "a@EXAMPLE.TEST", "number": "  +123  ", "stages": []any{"a", "a"}, "note": nil, "comment": nil, "reason": nil,
+		"name": "New", "mail": "a@EXAMPLE.TEST", "number": "  +12025550129  ", "stages": []any{"a", "a"}, "note": nil, "comment": nil, "reason": nil,
 	}}
 	states, err := repo.DraftRuleStates(ctx, p, n, nil)
 	if err != nil {
@@ -67,7 +67,7 @@ func TestNormalizedDraftInputs(t *testing.T) {
 		t.Fatal(issues, err)
 	}
 
-	if n.Values["mail"] != "a@EXAMPLE.TEST" || n.Values["number"] != "  +123  " || len(n.Values["stages"].([]any)) != 2 {
+	if n.Values["mail"] != "a@EXAMPLE.TEST" || n.Values["number"] != "  +12025550129  " || len(n.Values["stages"].([]any)) != 2 {
 		t.Fatal("draft input mutated", n.Values)
 	}
 }
@@ -89,9 +89,9 @@ func TestNormalizedDraftQuerySource(t *testing.T) {
 		return row
 	}
 	parent := create(map[string]any{"name": "Old", "mail": "old@example.test"})
-	target := create(map[string]any{"name": "Match", "mail": "a@example.test", "number": "+123", "stages": []any{"a"}})
+	target := create(map[string]any{"name": "Match", "mail": "a@example.test", "number": "+12025550129", "stages": []any{"a"}})
 	draft := &records.DraftView{ID: records.NewID(), Revision: 1, Values: map[string]any{
-		"mail": "a@EXAMPLE.TEST", "number": " +123 ", "stages": []any{"a", "a"}, "parentId": parent.ID,
+		"mail": "a@EXAMPLE.TEST", "number": " +12025550129 ", "stages": []any{"a", "a"}, "parentId": parent.ID,
 	}, Related: []records.Node{{Object: "Proposal", ID: parent.ID, Version: parent.Version, Values: map[string]any{"mail": "a@EXAMPLE.TEST"}}}}
 	q := records.Query{Source: &records.QuerySource{Object: "Proposal", ID: draft.ID, DraftRevision: 1, Draft: draft}}
 	for _, filter := range []string{

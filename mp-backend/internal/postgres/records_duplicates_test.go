@@ -17,9 +17,9 @@ func TestDuplicateHintsAreSeparateFromUniqueKeys(t *testing.T) {
 	if group.ID != 9007199254740991 || !group.Unique || !slices.Equal(group.Fields, []string{"name", "region"}) {
 		t.Fatal(group)
 	}
-	a := fCreate(t, repo, p, "Customer", map[string]any{"phone": "+12345", "email": "a@example.test", "name": "One", "region": 1})
-	b := fCreate(t, repo, p, "Customer", map[string]any{"phone": "+12345", "name": "Two"})
-	hints, err := repo.Duplicates(ctx, p, "Customer", map[string]any{"email": " a@EXAMPLE.TEST ", "phone": " +12345 ", "name": "One", "region": 1}, "")
+	a := fCreate(t, repo, p, "Customer", map[string]any{"phone": "+12025550129", "email": "a@example.test", "name": "One", "region": 1})
+	b := fCreate(t, repo, p, "Customer", map[string]any{"phone": "+12025550129", "name": "Two"})
+	hints, err := repo.Duplicates(ctx, p, "Customer", map[string]any{"email": " a@EXAMPLE.TEST ", "phone": " +12025550129 ", "name": "One", "region": 1}, "")
 	if err != nil || len(hints) != 4 {
 		t.Fatal(hints, err)
 	}
@@ -40,14 +40,14 @@ func TestDuplicateHintsAreSeparateFromUniqueKeys(t *testing.T) {
 	if groupHits != 1 {
 		t.Fatal(hints)
 	}
-	hits, err := repo.Duplicates(ctx, p, "Customer", map[string]any{"phone": "+12345", "name": "One"}, a.ID)
+	hits, err := repo.Duplicates(ctx, p, "Customer", map[string]any{"phone": "+12025550129", "name": "One"}, a.ID)
 	if err != nil || len(hits) != 1 || hits[0].ID != b.ID || hits[0].Unique {
 		t.Fatal(hits, err)
 	}
 	if err := repo.Delete(ctx, p, "Customer", b.ID, b.Version); err != nil {
 		t.Fatal(err)
 	}
-	hits, err = repo.Duplicates(ctx, p, "Customer", map[string]any{"phone": "+12345"}, a.ID)
+	hits, err = repo.Duplicates(ctx, p, "Customer", map[string]any{"phone": "+12025550129"}, a.ID)
 	if err != nil || len(hits) != 0 {
 		t.Fatal(hits, err)
 	}
@@ -86,9 +86,9 @@ func TestIndependentDuplicateFields(t *testing.T) {
 		t.Fatal(view, err)
 	}
 	parent := fCreate(t, repo, p, obj, vals{"name": "HQ"})
-	first := fCreate(t, repo, p, obj, vals{"name": "A", "code": "private", "display": "Анна Иванова", "phone": "+12345", "email": "a@example.test", "region": 1})
+	first := fCreate(t, repo, p, obj, vals{"name": "A", "code": "private", "display": "Анна Иванова", "phone": "+12025550129", "email": "a@example.test", "region": 1})
 	second := fCreate(t, repo, p, obj, vals{"name": "B", "display": "Иван Петров", "region": 2, "parentId": parent.ID})
-	hits, err := repo.Duplicates(ctx, p, obj, vals{"display": "  АННА иванова ", "email": "new@example.test", "region": 2, "phone": "+12345", "parentId": parent.ID}, "")
+	hits, err := repo.Duplicates(ctx, p, obj, vals{"display": "  АННА иванова ", "email": "new@example.test", "region": 2, "phone": "+12025550129", "parentId": parent.ID}, "")
 	if err != nil || len(hits) != 3 || hits[0].ID != first.ID || hits[1].ID != second.ID || hits[2].ID != second.ID {
 		t.Fatal(hits, err)
 	}
@@ -101,7 +101,7 @@ func TestIndependentDuplicateFields(t *testing.T) {
 	if err != nil || len(hits) != 2 || !hits[0].Unique || hits[1].Unique || hits[0].ID != first.ID || hits[1].ID != first.ID {
 		t.Fatal(hits, err)
 	}
-	hits, err = repo.Duplicates(ctx, p, obj, vals{"phone": "+12345", "display": "   ", "code": "private"}, "")
+	hits, err = repo.Duplicates(ctx, p, obj, vals{"phone": "+12025550129", "display": "   ", "code": "private"}, "")
 	if err != nil || len(hits) > 0 {
 		t.Fatal(hits, err)
 	}

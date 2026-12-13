@@ -21,6 +21,12 @@ for shard in 1 2 3 4; do bash scripts/ci/test-go.sh postgres "$shard" 4 || exit 
 
 For the development installer and proxy, use the [fresh installation check](../mp-backend/README.md#clean-installation). It checks that installation invokes the migration once, skips it on restart and respects an operator pause. The preview uses the same [HTTP checks](../scripts/dev/go_install_probe.py) directly against Go and needs no frontend.
 
+### International phone validation
+
+After `pnpm install --frozen-lockfile` in `mp-frontend/`, run `node scripts/dev/phone-plans.mjs --check` from the repository root. This verifies the [generated plans](architecture/FIELD_VALUES_GO.md#international-phone-numbers) and compares the Go validator with the editor's `react-phone-number-input` import at every calling code and input length, including shared plans and dialing prefixes. When updating either phone package, review changes to parsing and metadata, then run `node scripts/dev/phone-plans.mjs --write` to regenerate and compare. Commit the generated file with the dependency change. The preview job checks the pinned package versions without installing frontend dependencies.
+
+The regular `core` suite covers normalization, possible lengths and error locations for single and multiple fields. The `application` suite exercises draft validation, editing and saving, plus browser and integration updates.
+
 ### Focused checks
 
 For Go collaboration, use the disposable PostgreSQL and Redis fixtures in the [backend guide](../mp-backend/README.md#verification). Run `go test -race -count=1 -run 'History|Collaboration|Push|Live|PassiveSession|BrowserAdministratorPublishesDurableMetadata|WebContract' ./internal/postgres ./internal/api/web ./internal/core/push ./internal/iam ./internal/app ./tools/webopenapi`. The browser test uses real session cookies and a loopback WebSocket to compare two users, deny an unrelated group, replay a change and handle a stale save and deletion. The Web Push tests use a local TLS receiver. They do not contact user devices.

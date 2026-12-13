@@ -46,7 +46,7 @@ Scalar types use one typed PostgreSQL column for each stored role. Ordinary coll
 | `date` | String `YYYY-MM-DD` | `date`. A real calendar date from year 0001 to 9999. No time zone. |
 | `datetime`, `createdAt`, `updatedAt` | Timestamp string with timezone, returned in UTC | `timestamptz`. RFC 3339 with a numeric offset or Z. Excess nonzero fractional digits beyond PostgreSQL microseconds are refused. Audit values are server-owned. |
 | `email`, `multi_email` | One mailbox string or an ordered string array | `text` or JSONB. Outer whitespace removed. A plain address is required. Domain is lowercased. No DNS check. Text limits apply to each normalized address. |
-| `phone`, `multi_phone` | One international number string or an ordered array | `text` or JSONB. Outer whitespace removed. Accepts a leading plus and 2–15 digits starting with 1–9. No national-format parsing, carrier validation or inference from `defaultCountry`. Text limits apply to each number. |
+| `phone`, `multi_phone` | One international number string or an ordered array | `text` or JSONB. Apply the [international phone check](#international-phone-numbers) and text limits to each number. |
 | `url`, `multi_url` | One URL string or an ordered array | `text` or JSONB. Outer whitespace removed. Each URL requires HTTP or HTTPS and a host. No request is sent. Declared length limits apply. |
 | `enum`, `multi_enum` | One stable option key or an ordered array of keys | `text` or JSONB. Local string options and object options use their keys. Inactive keys cannot be assigned. `allowCustomOptions` accepts a new key matching `[a-z][a-z0-9_]{0,62}` without changing the catalog. Multi-enum keeps the first occurrence of each key. A shared catalog resolves at publication. [Option rules](#dynamic-rules) narrow the active choices for a record. |
 | `contact`, `multi_contact` | A `kind`, `value`, `label` tuple or an ordered array of these tuples | Three text columns or JSONB. Each item uses the corresponding email, phone or URL codec. |
@@ -63,6 +63,18 @@ Scalar types use one typed PostgreSQL column for each stored role. Ordinary coll
 
 Custom types made only of stored scalar roles use the same scalar codecs and tuple rules. Relation shapes with additional roles that need a resolver cannot be round-tripped by this repository. An unsupported composition cannot silently discard a role.
 
+## International phone numbers
+
+Apply the same check to `phone`, each `multi_phone` member and every `kind: "phone"` value in `contact` and `multi_contact`. This includes draft edits, validation without saving and record writes.
+
+1. Trim Unicode `White_Space` at both ends, including U+0085 and excluding U+FEFF. The remaining text must match `^\+[1-9][0-9]{1,14}$`. A national number without a calling code, an extension or internal formatting fails. The editor can format the display and must submit the international value. `defaultCountry` is a presentation hint.
+2. Require `isPossiblePhoneNumber(number)` with the editor's default `min` metadata. This uses the international calling code, the regional plan for shared codes and the allowed national lengths. For example, `+376222222` and `+37622222222` pass and `+3762222222` fails. A possible number can have an unknown range, as in `+12005550123`. The editor may warn based on `isValidPhoneNumber`. The warning allows saving.
+3. Apply the configured text limits and store the trimmed input. Any dialing prefix interpretation inside the length check leaves the submitted digits intact.
+
+A malformed number, unknown calling code or impossible length returns `invalid_phone` in `issues`, with a pointer such as `/phones/1` or `/contacts/1/value` for an array. A single contact identifies the generated value attribute. The usual [presence rules](#presence-and-requiredness) apply to omitted and cleared values. The check applies when assigning a phone. Reading an older record or changing an unrelated field preserves its stored number.
+
+Go uses [generated plans](../../mp-backend/internal/core/records/phone_plans_generated.go) derived from the exact packages pinned in [the editor](../../mp-frontend/package.json). The server needs no JavaScript runtime or external lookup. Run the [phone parity check](../TESTING.md#international-phone-validation) when updating the dependencies.
+
 ## Contacts and shared choices
 
 Use all three generated attributes for a single contact. A collection uses role names inside each item. For example, a request to create or update a record can supply this `values` member.
@@ -70,7 +82,7 @@ Use all three generated attributes for a single contact. A collection uses role 
 ```json
 {
   "values": {
-    "officeKind":"phone","officeValue":"+123","officeLabel":"Office",
+    "officeKind":"phone","officeValue":"+12025550129","officeLabel":"Office",
     "contacts":[{"kind":"email","value":"sales@example.test","label":"Sales"}]
   }
 }
