@@ -112,6 +112,8 @@ func TestCalculationInvalidation(t *testing.T) {
 	files := func(label, multiplier string) fstest.MapFS {
 		return fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(fmt.Sprintf(`{"fields":{
    "qty":{"type":"integer","settings":{"label":"%s"}},
+   "caption":{"type":"expression","settings":{"expressionTemplate":{"source":"Quantity {{ {qty} }}"}}},
+   "large":{"type":"expression","settings":{"expressionTemplate":{"source":"{qty} > 2"}}},
    "cost":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{qty} * 2"}}},
    "net":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{cost} * %s"}}},
    "gross":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{net} * 2"}}}
@@ -170,5 +172,57 @@ func TestCalculationInvalidation(t *testing.T) {
 	current, err := writer.Get(ctx, p, "Deal", row.ID)
 	if err != nil || current.Values["gross"] != "48" {
 		t.Fatal(current, err)
+	}
+}
+
+func TestVirtualCalculationRejectsInvalidSourceChange(t *testing.T) {
+	for _, tc := range []struct {
+		name, source string
+		want         any
+		guarded      bool
+	}{
+		{"decimal", "{customer.amount} / {customer.units}", "3", false},
+		{"comparison", "({customer.amount} / {customer.units}) > 1", true, false},
+		{"template", "Ratio {{ {customer.amount} / {customer.units} }}", "Ratio 3", false},
+		{"lazyNullable", "IF({customer.units} > 0, {customer.amount} / {customer.units} > 1, {fallback})", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			repo, _, p := recordFixture(t, fstest.MapFS{
+				"definition/objects/Customer.json": {Data: []byte(`{"fields":{"amount":{"type":"decimal"},"units":{"type":"decimal"}}}`)},
+				"definition/objects/Purchase.json": {Data: []byte(fmt.Sprintf(`{"fields":{
+				 "customer":{"type":"relation"},"fallback":{"type":"boolean"},
+				 "result":{"type":"expression","settings":{"expressionTemplate":{"source":%q}}}
+				},"relations":{"customer":{"targets":["Customer"]}}}`, tc.source))},
+			})
+			customer := fCreate(t, repo, p, "Customer", map[string]any{"name": "C", "amount": "6", "units": "2"})
+			purchase := fCreate(t, repo, p, "Purchase", map[string]any{"name": "P", "customerId": customer.ID})
+			if purchase.Values["result"] != tc.want {
+				t.Fatal(purchase.Values)
+			}
+			for _, units := range []any{"0", nil} {
+				saved, err := repo.Update(ctx, p, "Customer", customer.ID, records.Change{
+					Version: customer.Version, Values: map[string]any{"units": units},
+				})
+				want := tc.want
+				if tc.guarded {
+					if err != nil || saved.Version != customer.Version+1 || saved.Values["units"] != units {
+						t.Fatalf("unselected division with units=%v: %+v %v", units, saved, err)
+					}
+					customer = saved
+					want = nil
+				} else if !errors.Is(err, records.ErrInvalid) {
+					t.Errorf("expected rejection for units=%v, got %v", units, err)
+				}
+				source, err := repo.Get(ctx, p, "Customer", customer.ID)
+				if err != nil || source.Version != customer.Version || source.Values["units"] != customer.Values["units"] {
+					t.Errorf("source after units=%v: %+v %v", units, source, err)
+				}
+				dependent, err := repo.Get(ctx, p, "Purchase", purchase.ID)
+				if v, ok := dependent.Values["result"]; err != nil || !ok || v != want || dependent.Version != purchase.Version {
+					t.Fatalf("dependent after units=%v: %+v %v", units, dependent, err)
+				}
+			}
+		})
 	}
 }

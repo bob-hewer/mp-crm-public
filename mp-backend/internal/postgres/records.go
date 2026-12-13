@@ -226,6 +226,7 @@ func (t *recordTx) environment() expressions.Environment {
 }
 
 type recordTx struct {
+	viewCalculations     map[calculationKey]bool
 	workflowDepth        int
 	workflowCause        string
 	suppressWorkflows    bool

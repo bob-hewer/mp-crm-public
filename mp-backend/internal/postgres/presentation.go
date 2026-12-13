@@ -3,7 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
-	"slices"
+	"maps"
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/presentation"
@@ -21,12 +21,25 @@ func (t *recordTx) presentationScope() (presentation.Scope, error) {
 		return presentation.Scope{}, err
 	}
 	scope := presentation.Scope{Revision: t.cat.Digest(), ACL: acl}
+	// Freeze the direct reads first. A failed dependency check can populate
+	// the permission cache before reaching a hidden attribute.
+	objects := map[string]bool{}
 	for key, allowed := range t.permissions {
 		if allowed && key[1] == "read" {
-			scope.Objects = append(scope.Objects, key[0])
+			objects[key[0]] = true
 		}
 	}
-	slices.Sort(scope.Objects)
+	for field := range t.viewCalculations {
+		sources := map[string]bool{}
+		share, err := t.canShareProgram(field.object, field.field, sources)
+		if err != nil {
+			return presentation.Scope{}, err
+		}
+		if share {
+			maps.Copy(objects, sources)
+		}
+	}
+	scope.Objects = sortedKeys(objects)
 	err = t.QueryRow(t.ctx, changeHeadSQL).Scan(&scope.Cursor)
 	return scope, err
 }
@@ -51,6 +64,9 @@ func (t *recordTx) viewPlan(object string, q records.Query) (selection, error) {
 	}
 	if err := t.allow(object, "read"); err != nil {
 		return selection{}, err
+	}
+	if t.viewCalculations == nil {
+		t.viewCalculations = make(map[calculationKey]bool)
 	}
 	return t.querySelection(object, &q)
 }

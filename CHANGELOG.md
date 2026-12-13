@@ -55,6 +55,7 @@
 ### Fixed
 
 - Go integration upserts now publish history, live changes and automation events once per committed change. Cancelling a draft save during history processing releases the draft for editing.
+- Go checks division in dependent virtual comparisons and templates before accepting a source change. Boards, calendars and analytics now include readable virtual dependencies in their live subscriptions.
 
 - The Go record graph now saves single membership edits made from the opposite side of a replaced relation. Contradictory full replacements still fail.
 - Role imports keep retrying permission publication after a temporary outage or worker restart without creating the roles again.

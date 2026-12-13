@@ -180,7 +180,7 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 				continue
 			}
 			info.Kind = calc.Program.Result
-			share, err := t.canShareProgram(object, key)
+			share, err := t.canShareProgram(object, key, nil)
 			if err != nil {
 				return out, err
 			}

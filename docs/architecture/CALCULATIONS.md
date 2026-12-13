@@ -249,6 +249,8 @@ The [calculation plan](../../mp-backend/internal/postgres/computation.go) binds 
 
 For `qty → cost → total`, changing only the name skips the chain. Resubmitting the same quantity evaluates cost once. If its stored value stays equal, that input triggers no further work. Virtual intermediates propagate changes through their bound paths. The transaction writes changed results and capture state together. A record affected only through a stored result gets one version increment without changing audit inputs.
 
+Before committing a source change, PostgreSQL evaluates affected virtual programs that contain division, including comparisons and text templates on linked records. A zero or null denominator in a selected branch rejects the change. The [formula rules](QUERY_FILTERS_GO.md#functions-and-aggregation) still allow a null result and skip the unselected branch of `IF`. The check leaves the virtual result and the dependent record's version untouched.
+
 Publication compares the checked programs and bound paths with the locked previous revision. A label change skips recalculation. A changed program or binding rebuilds the affected stored fields and their consumers synchronously under the publication lock. Existing capture identities preserve historical copies. If a cold publisher cannot compile the prior catalog, it falls back to a full rebuild.
 
 ### Result limits and recovery

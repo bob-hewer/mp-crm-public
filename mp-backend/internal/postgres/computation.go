@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"mpcrm/internal/core/expressions/formula"
 	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
@@ -21,6 +22,16 @@ type calculationKey struct{ object, field string }
 
 func needsRangeCheck(calc metadata.Computation) bool {
 	return calc.Program.Result == "decimal" && calc.Program.Root.Op != "field" && calc.Program.Root.Op != "number"
+}
+
+// Even a boolean comparison or a template can divide by a changed input.
+// Mark the whole program so SQL evaluates only the selected branch of IF.
+func containsDivision(node *formula.Instruction) bool {
+	return node.Op == "/" || slices.ContainsFunc(node.Args, containsDivision)
+}
+
+func needsValidation(calc metadata.Computation) bool {
+	return needsRangeCheck(calc) || containsDivision(calc.Program.Root)
 }
 
 type calculationInput struct {
@@ -54,7 +65,7 @@ func calculationPlan(c *metadata.Catalog) []calculationStep {
 			return
 		}
 		step := calculationStep{calculationKey: key, mode: calc.Mode, kind: calc.Program.Result, stored: calc.Stored}
-		step.validate = needsRangeCheck(calc)
+		step.validate = needsValidation(calc)
 		for _, dep := range calc.Program.Dependencies {
 			path, err := c.CalculationPath(key.object, dep)
 			if err != nil {
@@ -92,7 +103,7 @@ func calculationPlan(c *metadata.Catalog) []calculationStep {
 		fields, _ := c.RecordFields(object)
 		for _, field := range fields {
 			calc, ok := c.Computation(object, field)
-			if !ok || (!calc.Stored && !needsRangeCheck(calc)) {
+			if !ok || (!calc.Stored && !needsValidation(calc)) {
 				continue
 			}
 			// A formula setting on an ordinary input is not a computed column.
@@ -452,6 +463,11 @@ func (s calculationStep) apply(ctx context.Context, tx pgx.Tx, c *metadata.Catal
 		if ids == nil {
 			stmt += " WHERE " + invalid + " LIMIT 1"
 		}
+	} else if invalid == "FALSE" {
+		// WHERE FALSE would skip the computation. Counting its non-null
+		// results forces evaluation for every affected row and accepts NULL.
+		_, err := tx.Exec(ctx, stmt+" SELECT count(v.result) FROM v", args...)
+		return nil, err
 	} else {
 		stmt += " SELECT v.id::text, true FROM v WHERE " + invalid + " LIMIT 1"
 	}

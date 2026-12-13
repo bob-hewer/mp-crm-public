@@ -316,3 +316,93 @@ func TestPresentationPermissions(t *testing.T) {
 		t.Fatal("count after revocation", out, err)
 	}
 }
+
+func TestPresentationScopeFollowsReadableVirtualInputs(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Company.json": {Data: []byte(`{"fields":{"limit":{"type":"integer"}}}`)},
+		"definition/objects/Purchase.json": {Data: []byte(`{"fields":{
+			"day":{"type":"date"},"customer":{"type":"relation"},
+			"customerLimit":{"type":"lookup","settings":{"calculation":{"path":"customer.limit","mode":"sync"}}},
+			"doubled":{"type":"expression","settings":{"expressionTemplate":{"source":"{customerLimit} * 2"}}},
+			"captured":{"type":"lookup","settings":{"materialized":true,"calculation":{"path":"customer.limit","mode":"copy_once"}}}
+		},"relations":{"customer":{"targets":["Company"]}}}`)},
+	})
+	customer := fCreate(t, repo, admin, "Company", map[string]any{"name": "Supplier", "limit": 2})
+	purchase := fCreate(t, repo, admin, "Purchase", map[string]any{"name": "Order", "day": "2026-03-01", "customerId": customer.ID})
+	reader, role := costActor(t, repo, admin)
+	grant := records.RoleGrant{RoleID: role, Action: "read", Scope: "all"}
+	publish := func(object string, g records.RoleGrant) {
+		t.Helper()
+		if err := repo.publishACL(ctx, admin, object, records.ObjectACL{Grants: []records.RoleGrant{g}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish("Company", grant)
+	publish("Purchase", grant)
+	metric := presentation.Dataset{Kind: "metric", Object: "Purchase", Measures: []presentation.Measure{{Op: "sum", Field: "customerLimit"}}}
+	read := func(d presentation.Dataset, want ...string) presentation.DatasetPage {
+		t.Helper()
+		page, err := repo.Analytics(ctx, reader, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(page.Scope.Objects, want) {
+			t.Errorf("%s scope %v, want %v", d.Kind, page.Scope.Objects, want)
+		}
+		return page
+	}
+	before := read(metric, "Company", "Purchase")
+	if _, err := repo.Update(ctx, admin, "Company", customer.ID, records.Change{Version: customer.Version, Values: map[string]any{"limit": 3}}); err != nil {
+		t.Fatal(err)
+	}
+	after := read(metric, "Company", "Purchase")
+	if before.Groups[0].Values[0] != "2" || after.Groups[0].Values[0] != "3" || after.Scope.ACL != before.Scope.ACL {
+		t.Fatal("lookup totals", before, after)
+	}
+	var events []records.RecordChange
+	for _, obj := range before.Scope.Objects {
+		page, err := repo.Changes(ctx, reader, records.Ref{Object: obj}, before.Scope.Cursor, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, page.Items...)
+	}
+	if len(events) != 1 || events[0].ID != customer.ID || events[0].Object != "Company" {
+		t.Errorf("expected a single source event from the returned scope, got %v", events)
+	}
+	rows := presentation.Dataset{Kind: "records", Object: "Purchase", Query: records.Query{Fields: []string{"doubled"}}}
+	got := read(rows, "Company", "Purchase").Records.Items[0]
+	if got.Version != purchase.Version || got.Values["doubled"] != "6" {
+		t.Fatal(got)
+	}
+	rows.Query.Fields = []string{"captured"}
+	read(rows, "Purchase")
+	rows.Query.FilterText = "customerLimit > 2"
+	read(rows, "Company", "Purchase")
+	rows.Query.FilterText = ""
+	rows.Query.Sort = []records.QuerySort{{Field: "doubled"}}
+	read(rows, "Company", "Purchase")
+
+	board, err := repo.Kanban(ctx, reader, presentation.Board{
+		Object: "Purchase", GroupBy: "customerLimit", Columns: []presentation.Column{{Value: int64(3)}},
+		Query: records.Query{Fields: []string{"name"}},
+	})
+	if err != nil || len(board.Columns[0].Items) != 1 || !slices.Equal(board.Scope.Objects, []string{"Company", "Purchase"}) {
+		t.Fatal("board group input", board, err)
+	}
+	calendar, err := repo.Calendar(ctx, reader, presentation.Calendar{
+		From: "2026-03-01", To: "2026-03-02", TimeZone: "UTC",
+		Sources: []presentation.Source{{Object: "Purchase", StartField: "day", Query: records.Query{Fields: []string{"doubled"}}}},
+	})
+	if err != nil || len(calendar.Items) != 1 || !slices.Equal(calendar.Scope.Objects, []string{"Company", "Purchase"}) {
+		t.Fatal("calendar projection input", calendar, err)
+	}
+
+	// A readable result does not entitle the reader to discover its inputs.
+	grant.FieldAccess = map[string]metadata.AccessLevel{"limit": metadata.AccessNone}
+	publish("Company", grant)
+	if masked := read(metric, "Purchase"); masked.Groups[0].Values[0] != "3" {
+		t.Fatal("private source changed independent result access", masked)
+	}
+}
