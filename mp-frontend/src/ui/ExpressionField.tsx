@@ -1,14 +1,14 @@
 import { IconMathFunction } from '@tabler/icons-react'
 import type { editor } from 'monaco-editor/editor/editor.api.js'
 import { useId, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
-import { ToggleControl } from './ActionControls'
+import { ToggleControl, clearAction } from './ActionControls'
 import { SubstitutionCombobox } from './SubstitutionCombobox'
 import { ControlGroup } from './ControlGroup'
 import { ExpressionMenu } from './ExpressionMenu'
 import { applyExpressionEdit, useExpressionView } from './ExpressionView'
 import { MonacoInput, useMonacoDraft } from './MonacoInput'
 import { buttonTone } from './button-preview'
-import { TiledField, type TileControl } from './TiledField'
+import { CrmField, type FieldControl } from './CrmField'
 import { expressionInsertion, type ExpressionItem, type ExpressionLeaf } from './expression'
 
 type Props = {
@@ -16,6 +16,7 @@ type Props = {
   onValueChange: (source: string) => void
   fields: readonly ExpressionItem[]
   formulas: ExpressionItem
+  clearLabel: string
   insertLabel: string
   fxLabel: string
   filter?: { emptyLabel: string; fx: boolean; onFxChange: (active: boolean) => void }
@@ -29,15 +30,15 @@ export function ExpressionField({ fieldType, label, dark, disabled, ...props }: 
 }) {
   const inputId = useId()
   return (
-    <TiledField standalone outline="always" controlId={inputId} fieldType={fieldType} label={label} dark={dark} disabled={disabled}>
+    <CrmField standalone outline="always" controlId={inputId} fieldType={fieldType} label={label} dark={dark} disabled={disabled}>
       {control => <ExpressionControl {...control} inputId={inputId} {...props} />}
-    </TiledField>
+    </CrmField>
   )
 }
 
 function ExpressionControl({
-  appearance, disabled, inputId, label, value, onValueChange, fields, formulas, insertLabel, fxLabel, filter,
-}: Props & TileControl & { inputId: string }) {
+  appearance, disabled, inputId, label, value, onValueChange, fields, formulas, insertLabel, clearLabel, fxLabel, filter,
+}: Props & FieldControl & { inputId: string }) {
   const [control, setControl] = useState<editor.IStandaloneCodeEditor | null>(null)
   const [hover, setHover] = useState(false)
   const focusAfterSwitch = useRef(false)
@@ -97,12 +98,16 @@ function ExpressionControl({
     return (
       <SubstitutionCombobox inputId={inputId} inputRef={combo} label={label} appearance={appearance} disabled={disabled}
         fields={fields} value={value} onValueChange={onValueChange} insertLabel={insertLabel}
-        emptyLabel={filter.emptyLabel} renderGroup={group} />
+        clearLabel={clearLabel} emptyLabel={filter.emptyLabel} renderGroup={group} />
     )
   }
 
   return group(
     <MonacoInput inputId={inputId} label={label} appearance={appearance} value={value}
+      trailingAction={clearAction({ label: clearLabel, onClear: () => {
+        if (control) applyExpressionEdit(control, { start: 0, end: value.length, text: '', caret: 0 })
+        else onValueChange('')
+      } }, value)}
       draft={filter ? draft : undefined} onReady={setControl} projection={projection} onValueChange={onValueChange} />,
     <ExpressionMenu label={insertLabel} appearance={appearance} items={items} disabled={!control} onPick={insert} />,
   )

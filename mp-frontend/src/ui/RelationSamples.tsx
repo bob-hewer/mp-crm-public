@@ -8,10 +8,11 @@ import { EditableRelation, EditableRelationCollection, type RelationRecord, type
 import { RelationObjectSelect, type RelationObjects } from './RelationObjects'
 import type { CreateForm } from './RelationPicker'
 import { textClasses } from './typography'
-import { TiledField, TiledValue, type TileControl } from './TiledField'
+import { CrmField, CrmValue, type FieldControl } from './CrmField'
 import { ControlAvatar } from './ControlAvatar'
 import { Modal } from './Modal'
 import { defaultAppearance } from './control-appearance'
+import { FieldLayoutGroup, FieldSet, useFieldPresentation } from './field-presentation'
 import type { FieldLabels } from './field-samples'
 import avatar from './sample-avatar.svg'
 
@@ -66,6 +67,7 @@ function CreateSample({ t, dark, initialName, initialObject, polymorphic, onCanc
       <Field.Root>
         <Field.Label className="px-inset-md text-xs text-muted">{label}</Field.Label>
         <InputControl label={label} autoFocus required value={name} onValueChange={setName}
+          clear={{ label: t('clear'), onClear: () => setName('') }}
           appearance={{ ...defaultAppearance, dark }} />
       </Field.Root>
       <div className="flex justify-end gap-1.25">
@@ -96,7 +98,7 @@ type SampleOptions = {
 
 function ManySample({ initial, control, options, presentation }: {
   initial: RelationValue[]
-  control: TileControl
+  control: FieldControl
   options: SampleOptions
   presentation: 'rows' | 'tags'
 }) {
@@ -164,13 +166,13 @@ function Sample(props: SampleProps & SampleOptions) {
   }
 
   return (
-    <TiledField fieldType={fieldType} label={showTypes ? fieldType : label} dark={dark} disabled={disabled}
+    <CrmField fieldType={fieldType} label={showTypes ? fieldType : label} dark={dark} disabled={disabled}
       widthUnits={polymorphic ? 1.5 : 1}>
       {control => many
         ? <ManySample control={control} initial={initialMembers()} options={props} presentation={presentation} />
         : <EditableRelation {...control} {...sampleOptions(props, dark)} presentation={presentation}
             binding={binding} initialValue={single} fallback={t('recordLabel')} />}
-    </TiledField>
+    </CrmField>
   )
 }
 
@@ -180,6 +182,8 @@ export function RelationSamples({ locale, restricted, mode = 'all', ...props }: 
   mode?: 'all' | 'single' | 'basic'
 }) {
   const { t, dark } = props
+  const { linear } = useFieldPresentation()
+  const presentations: Presentation[] = linear ? ['link', 'tag', 'tags'] : ['link', 'tag', 'rows', 'tags']
   const headings = { link: 'relations', tag: 'relationTags', rows: 'relationRows', tags: 'multipleTags' } as const
   const polymorphic: RelationObjects = {
     locale, objectLabel: t('objectType'), allLabel: t('allObjects'),
@@ -211,11 +215,13 @@ export function RelationSamples({ locale, restricted, mode = 'all', ...props }: 
     const single = presentation === 'link' || presentation === 'tag'
     const options = { ...props, presentation }
     return (
-      <div className="flex w-full min-w-0 flex-wrap items-start" data-presentation={presentation}>
-        {single && <Sample {...options} target="Artist" records={artists} onCreate={record => setArtists([record, ...artists])} />}
-        <Sample {...options} target="User" restricted={restricted} records={owners} />
-        {(single || mode === 'all') && <Sample {...options} polymorphic={polymorphic} restricted={restricted}
-          records={mixed} onCreate={record => setMixed([record, ...mixed])} />}
+      <div className="w-full min-w-0" data-presentation={presentation}>
+        <FieldLayoutGroup>
+          {single && <Sample {...options} target="Artist" records={artists} onCreate={record => setArtists([record, ...artists])} />}
+          <Sample {...options} target="User" restricted={restricted} records={owners} />
+          {(single || mode === 'all') && <Sample {...options} polymorphic={polymorphic} restricted={restricted}
+            records={mixed} onCreate={record => setMixed([record, ...mixed])} />}
+        </FieldLayoutGroup>
       </div>
     )
   }
@@ -224,7 +230,7 @@ export function RelationSamples({ locale, restricted, mode = 'all', ...props }: 
     <>
       {mode === 'all' ? (
         <div className="grid w-full min-w-0 grid-cols-1 gap-3">
-          {(['link', 'tag', 'rows', 'tags'] as const).map(presentation => (
+          {presentations.map(presentation => (
             <section key={presentation} className="rounded-lg border-card border-outline bg-surface p-2 sm:p-3">
               <h2 className={`${textClasses('h6')} px-3 py-1`}>{t(headings[presentation])}</h2>
               {samples(presentation)}
@@ -241,9 +247,11 @@ export function RelationSamples({ locale, restricted, mode = 'all', ...props }: 
               <ButtonControl label={t('close')} iconOnly leading={<IconX />} onClick={close}
                 appearance={{ dark, variant: 'ghost', tone: 'content', radius: defaultAppearance.radius, border: defaultAppearance.border }} />
             </div>
-            {card.object && <TiledValue label={t('objectType')} fieldType="enum"
-              value={polymorphic?.objects.find(item => item.key === card.object)?.label ?? card.object} />}
-            <TiledValue label={t('uuid')} fieldType="uuid" value={card.id} />
+            <FieldSet usage="card" layout="tile">
+              {card.object && <CrmValue label={t('objectType')} fieldType="enum"
+                value={polymorphic?.objects.find(item => item.key === card.object)?.label ?? card.object} />}
+              <CrmValue label={t('uuid')} fieldType="uuid" value={card.id} />
+            </FieldSet>
           </section>
         )}
       </Modal>

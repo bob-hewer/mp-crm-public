@@ -10,13 +10,15 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { ButtonControl, InputControl } from '../ActionControls'
+import { FieldControlHelp, FieldHelp } from '../FieldActions'
+import { Hint } from '../Hint'
 import { Showcase } from '../Showcase'
 import { SwitchControl } from '../ValueControls'
 import { buttonTone } from '../button-preview'
 import { defaultAppearance } from '../control-appearance'
 import { textClasses } from '../typography'
 import {
-  Alert, FieldMessage, Hint, MessageDialog, MessagePopover,
+  Alert, MessageDialog, MessagePopover,
   NotificationProvider, useNotification, type MessageTone, type NotificationPosition,
 } from './Feedback'
 import { describeIssue, feedbackLabels, messages, type FeedbackLabels } from './messages'
@@ -113,7 +115,7 @@ function Dialogs({ t, dark }: Preview) {
         <MessagePopover title={t('popoverTitle')} description={t('popoverBody')}
           trigger={<ButtonControl label={t('detail')} leading={<IconHistory />} appearance={button} />} />
         <Hint content={t('hintContent')}
-          trigger={<ButtonControl label={t('hint')} leading={<IconHelpCircle />} appearance={button} />} />
+          trigger={<ButtonControl label={t('hint')} className="cursor-default!" leading={<IconHelpCircle />} appearance={button} />} />
       </div>
       {dialog && (
         <MessageDialog dark={dark} open onClose={() => open(undefined)}
@@ -130,6 +132,7 @@ const schema = {
   name: { type: 'short_text', settings: { required: true, minLength: 3, maxLength: 64 } },
   quantity: { type: 'integer', settings: { required: true, min: 1, max: 500 } },
   price: { type: 'decimal', settings: { required: true, min: '0.01', precision: 2 } },
+  url: { type: 'url' },
   email: { type: 'email', rules: { required: [{ field: 'send', op: 'eq', value: true }] } },
 } satisfies Record<string, EditorField>
 type Key = keyof typeof schema
@@ -138,7 +141,7 @@ type Invoice = Record<Key, string> & { send: boolean }
 function ValidationForm({ t, dark }: Preview) {
   const notify = useNotification()
   const { handleSubmit, register, formState, reset, setValue, watch, trigger } = useForm<Invoice>({
-    defaultValues: { name: t('sampleName'), price: '', quantity: '1', send: true, email: '' },
+    defaultValues: { name: t('sampleName'), price: '', quantity: '1', send: true, email: '', url: '' },
     mode: 'onSubmit', reValidateMode: 'onChange',
   })
   const send = watch('send')
@@ -162,19 +165,13 @@ function ValidationForm({ t, dark }: Preview) {
     })
     return (
       <Field.Root invalid={!!error} className="min-w-0">
-        <Field.Label className={`block px-inset-md text-muted ${textClasses('small')}`}>
-          {t(name)}{required && <span aria-hidden className="ms-1">*</span>}
-        </Field.Label>
+        <div className={`flex items-center justify-between gap-1 px-inset-md text-muted ${textClasses('small')}`}>
+          <Field.Label>{t(name)}{required && <span aria-hidden className="ms-1">*</span>}</Field.Label>
+          <FieldControlHelp description={name === 'email' || name === 'url' ? undefined : t(`${name}Hint`)} issue={error?.message} />
+        </div>
         <InputControl label={t(name)} {...rules} aria-required={required}
-          inputMode={name === 'price' ? 'decimal' : name === 'quantity' ? 'numeric' : name === 'email' ? 'email' : 'text'}
+          inputMode={name === 'price' ? 'decimal' : name === 'quantity' ? 'numeric' : name === 'email' || name === 'url' ? name : 'text'}
           appearance={{ ...defaultAppearance, dark, border: error ? { ...border, tone: buttonTone(dark, 'red') } : border }} />
-        {error ? (
-          <Field.Error match role="alert" className="mt-1 px-inset-md">
-            <FieldMessage tone="error" dark={dark}>{error.message}</FieldMessage>
-          </Field.Error>
-        ) : (
-          <Field.Description className={`mt-1 px-inset-md text-muted ${textClasses('small')}`}>{t(`${name}Hint`)}</Field.Description>
-        )}
       </Field.Root>
     )
   }
@@ -189,6 +186,7 @@ function ValidationForm({ t, dark }: Preview) {
         <div className="sm:col-span-2">{entry('name')}</div>
         {entry('quantity')}
         {entry('price')}
+        <div className="sm:col-span-2">{entry('url')}</div>
         <div className="grid gap-1 sm:col-span-2">
           <SwitchControl label={t('send')} checked={send} onCheckedChange={value => {
             setValue('send', value)
@@ -206,7 +204,7 @@ function ValidationForm({ t, dark }: Preview) {
   )
 }
 
-function Diagnostics({ t, dark }: Preview) {
+function Diagnostics({ t }: Preview) {
   const examples = [
     { label: 'visibleRule', message: describeIssue({ code: 'invalid_when', params: { message: t('customRule') } }, t) },
     { label: 'privateRule', message: describeIssue({ code: 'invalid_value' }, t) },
@@ -218,9 +216,9 @@ function Diagnostics({ t, dark }: Preview) {
       <h2 className={heading}>{t('messages')}</h2>
       <dl className="divide-y divide-divider">
         {examples.map(({ label, message }) => (
-          <div className="grid gap-1 py-3 last:pb-0" key={label}>
+          <div className="flex items-center justify-between gap-2 py-3 last:pb-0" key={label}>
             <dt className={textClasses('strong', 'sm')}>{t(label)}</dt>
-            <dd><FieldMessage tone={label === 'staleValue' ? 'warning' : 'error'} dark={dark}>{message}</FieldMessage></dd>
+            <dd className="flex">{label === 'staleValue' ? <FieldHelp pinMessage={false} warning={message} /> : <FieldHelp pinMessage={false} issue={message} />}</dd>
           </div>
         ))}
       </dl>

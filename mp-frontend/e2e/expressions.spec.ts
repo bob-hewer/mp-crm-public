@@ -170,16 +170,22 @@ test('the editor and its group resize together when the available width changes'
   const { field, replace, switchFx } = await openFilter(page)
   await switchFx(true)
   await page.evaluate(() => document.fonts.ready)
-  await replace('1234567890 '.repeat(16))
+  // With the clear action in the input, two eight-digit words fit at
+  // regular width and only one fits after the group shrinks.
+  await replace('12345678 '.repeat(16))
   const editor = field.locator('.monaco-editor')
   const toggle = field.locator('[aria-pressed]')
   const height = () => editor.evaluate(element => element.clientHeight)
   await expect.poll(height).toBeGreaterThan(60)
   const initial = await height()
+  const width = () => editor.evaluate(element => element.clientWidth)
+  const initialWidth = await width()
   await page.setViewportSize({ width: 280, height: 800 })
+  await expect.poll(width).toBeLessThan(initialWidth)
   await expect.poll(height).toBeGreaterThan(initial)
   expect((await toggle.boundingBox())!.height).toBeGreaterThanOrEqual(await height())
   await page.setViewportSize({ width: 960, height: 800 })
+  await expect.poll(width).toBe(initialWidth)
   await expect.poll(height).toBe(initial)
 })
 

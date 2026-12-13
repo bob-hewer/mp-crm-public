@@ -1,0 +1,104 @@
+import { Button } from '@base-ui/react/button'
+import { Field } from '@base-ui/react/field'
+import { IconAlertTriangle, IconCheck, IconCopy, IconExclamationCircle, IconInfoCircle } from '@tabler/icons-react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
+import { Hint } from './Hint'
+import type { FieldCopyLabels } from './field-presentation'
+
+type HelpProps = {
+  description?: string
+  issue?: string
+  warning?: string
+  beside?: RefObject<HTMLElement | null>
+}
+
+export function FieldHelp({ description, issue, warning, beside, pinMessage = true }: HelpProps & { pinMessage?: boolean }) {
+  const gap = useRef<HTMLSpanElement>(null)
+  const content = issue || warning || description
+  if (!content) return null
+  const tone = issue ? 'danger' : warning ? 'warning' : 'neutral'
+  const Icon = issue ? IconExclamationCircle : warning ? IconAlertTriangle : IconInfoCircle
+  const color = issue ? 'text-danger' : warning ? 'text-warning' : 'text-muted hover:text-content'
+  const pinned = pinMessage && tone !== 'neutral'
+  // Fit short errors between the caption and its icon. In linear rows
+  // anchor them after the control, away from the value being corrected.
+  return (
+    <>
+      {pinned && !beside && <span aria-hidden ref={gap} className="min-w-0 flex-1 self-stretch" />}
+      <Hint content={content} tone={tone} pinned={pinned}
+        placement={!pinned ? undefined : beside ? {
+          anchor: beside, side: 'inline-end', collisionAvoidance: { fallbackAxisSide: 'none' },
+        } : {
+          anchor: gap, align: 'end', sideOffset: ({ anchor }) => 2 - anchor.height,
+        }}
+        trigger={
+          <Button type="button" data-field-view="" data-field-help={issue ? 'issue' : warning ? 'warning' : 'info'} aria-label={content}
+            className={`inline-grid size-icon-sm shrink-0 cursor-default place-items-center rounded-full ${color}`}>
+            <Icon aria-hidden className="size-icon-xs" />
+          </Button>
+        } />
+    </>
+  )
+}
+
+// Base UI links the message to the control even while the tooltip is closed.
+// Keep it out of the layout so errors cannot resize a row or tile.
+export function FieldControlHelp(props: HelpProps) {
+  const description = props.warning || props.description
+  return (
+    <>
+      <FieldHelp {...props} />
+      {props.issue ? (
+        <Field.Error match role="alert" className="sr-only">{props.issue}</Field.Error>
+      ) : description && (
+        <Field.Description className="sr-only">{description}</Field.Description>
+      )}
+    </>
+  )
+}
+
+export function CopyFieldValue({ value, labels }: { value: string | File; labels: FieldCopyLabels }) {
+  const [result, setResult] = useState<'copied' | 'failed'>()
+  useEffect(() => {
+    if (!result) return
+    const timeout = window.setTimeout(() => setResult(undefined), 1800)
+    return () => clearTimeout(timeout)
+  }, [result])
+  async function copy() {
+    try {
+      if (typeof value === 'string') await navigator.clipboard.writeText(value)
+      else await navigator.clipboard.write([new ClipboardItem({ 'image/png': png(value) })])
+      setResult('copied')
+    } catch {
+      setResult('failed')
+    }
+  }
+  const Icon = result === 'copied' ? IconCheck : result === 'failed' ? IconExclamationCircle : IconCopy
+  return (
+    <Hint content={labels[result ?? 'copy']} closeOnClick={false} trigger={
+      <Button type="button" data-field-view="" data-copy-field="" aria-label={labels.copy}
+        onClick={copy} className={`relative inline-grid size-control-sm shrink-0 cursor-pointer place-items-center rounded-md
+          field-idle:opacity-0 hover:bg-current/10 motion-safe:transition-colors ${result ? 'text-accent' : 'text-neutral-ink'}`}>
+        <Icon aria-hidden className="size-icon-sm" />
+        <span className="sr-only" role="status">{result && labels[result]}</span>
+      </Button>
+    } />
+  )
+}
+
+// PNG is the shared image clipboard format. Decode only on explicit copy.
+async function png(file: File) {
+  if (file.type === 'image/png') return file
+  const image = await createImageBitmap(file)
+  const canvas = document.createElement('canvas')
+  canvas.width = image.width
+  canvas.height = image.height
+  const context = canvas.getContext('2d')
+  try {
+    if (!context) throw new Error('Image conversion unavailable')
+    context.drawImage(image, 0, 0)
+  } finally {
+    image.close()
+  }
+  return new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(), 'image/png'))
+}

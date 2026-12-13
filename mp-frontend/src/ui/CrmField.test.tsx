@@ -3,17 +3,72 @@ import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 import { InputControl } from './ActionControls'
 import { CollectionControl } from './CollectionControl'
-import { RecordFields } from './field-edit'
-import { TiledField, TiledValue } from './TiledField'
+import { RecordFields, useFieldDraft } from './field-edit'
+import { FieldLayoutGroup, FieldSet } from './field-presentation'
+import { CrmField, CrmValue } from './CrmField'
 import { FieldSample } from './field-samples'
+import { checkInput } from './feedback/validation'
+
+it('keeps administrative edits local even inside a record and reads one width from the group', async () => {
+  const user = userEvent.setup()
+  const write = vi.fn((name: string) => ({ name }))
+  function Entry() {
+    const [value, setValue] = useFieldDraft<string>('A', write)
+    return <input aria-label="Name" value={value} onChange={event => setValue(event.target.value)} />
+  }
+  render(<RecordFields object="Album" id="439d64f1-2432-4453-a3ba-911d5c9ca0cc" version={1} csrfToken="csrf" error="Failed" conflict="Conflict">
+    <FieldSet layout="linear" usage="admin">
+      <FieldLayoutGroup labelWidth={148}>
+        <CrmField fieldType="short_text" label="Name" dark={false}>
+          {({ appearance }) => <div data-variant={appearance.variant}><Entry /></div>}
+        </CrmField>
+        <CrmValue fieldType="auto_number" label="No." value="42" />
+      </FieldLayoutGroup>
+    </FieldSet>
+    <button>Next</button>
+  </RecordFields>)
+  const input = screen.getByRole('textbox')
+  const group = input.closest<HTMLElement>('[data-field-group]')!
+  expect(group.style.getPropertyValue('--spacing-field-label')).toBe('148px')
+  expect(group.querySelectorAll('[data-field-layout=linear]')).toHaveLength(2)
+  expect(input.parentElement).toHaveAttribute('data-variant', 'outline')
+  await user.type(input, 'b{Enter}c')
+  expect(input).toHaveFocus()
+  await user.click(screen.getByText('Next'))
+  expect(write).not.toHaveBeenCalled()
+  expect(input).toHaveValue('Abc')
+  expect(input.closest('[data-field-mode]')).toHaveAttribute('data-field-mode', 'edit')
+})
+
+it.each(['tile', 'linear'] as const)('prioritizes an error over a warning and a description in a %s field', layout => {
+  const view = (warning?: string, issue?: string) => (
+    <FieldSet layout={layout}>
+      <CrmField fieldType="short_text" label="Title" description="Help" warning={warning} issue={issue} dark={false}>
+        {control => <InputControl {...control} />}
+      </CrmField>
+    </FieldSet>
+  )
+  const { rerender } = render(view('Check', 'Invalid'))
+  const input = screen.getByRole('textbox')
+  expect(input).toHaveAccessibleDescription('Invalid')
+  expect(input).toHaveAttribute('aria-invalid', 'true')
+  expect(screen.getByRole('button')).toHaveAttribute('data-field-help', 'issue')
+  rerender(view('Check'))
+  expect(input).not.toHaveAttribute('aria-invalid', 'true')
+  expect(input).toHaveAccessibleDescription('Check')
+  expect(screen.getByRole('button')).toHaveAttribute('data-field-help', 'warning')
+  rerender(view())
+  expect(input).toHaveAccessibleDescription('Help')
+  expect(screen.getByRole('button')).toHaveAttribute('data-field-help', 'info')
+})
 
 it('links the caption to its input and reserves the outline across focus changes', async () => {
   const user = userEvent.setup()
   render(<>
-    <TiledField fieldType="short_text" label="Title" required dark={false}>
+    <CrmField fieldType="short_text" label="Title" required dark={false}>
       {control => <InputControl {...control} defaultValue="Nine" data-variant={control.appearance.variant} />}
-    </TiledField>
-    <TiledValue fieldType="auto_number" label="Number" value="ALB-42" />
+    </CrmField>
+    <CrmValue fieldType="auto_number" label="Number" value="ALB-42" />
     <button>Next</button>
   </>)
   const input = screen.getByRole('textbox', { name: 'Title' })
@@ -46,9 +101,9 @@ it.each([
   'keeps one input below %s rows and cancels only the current draft', async (fieldType, hint) => {
     const user = userEvent.setup()
     render(<>
-      <TiledField fieldType={fieldType} label="List" dark>
+      <CrmField fieldType={fieldType} label="List" dark>
         {control => <FieldSample {...control} t={key => key} fieldType={fieldType} />}
-      </TiledField>
+      </CrmField>
       <button>Next</button>
     </>)
     const rows = () => screen.getAllByRole('textbox')
@@ -68,31 +123,33 @@ it.each([
     await user.click(add)
     expect(input).toHaveFocus()
     expect(rows()).toHaveLength(2)
-    await user.keyboard('123{Enter}')
+    const sample = (id: string) => fieldType === 'multi_email' ? id + '@example.org'
+      : fieldType === 'multi_url' ? 'https://example.org/' + id : id
+    await user.keyboard(sample('123') + '{Enter}')
     expect(rows()).toHaveLength(3)
-    expect(rows()[1]).toHaveValue('123')
+    expect(rows()[1]).toHaveValue(sample('123'))
     expect(input).toHaveValue('')
     expect(input).toHaveFocus()
-    await user.keyboard('456')
+    await user.keyboard(sample('456'))
     await user.click(add)
-    expect(rows()[2]).toHaveValue('456')
+    expect(rows()[2]).toHaveValue(sample('456'))
     expect(input).toHaveFocus()
     await user.keyboard('unfinished{Escape}')
     expect(input).not.toHaveFocus()
     expect(input).toHaveValue('')
     expect(rows()).toHaveLength(4)
-    expect(rows()[1]).toHaveValue('123')
-    expect(rows()[2]).toHaveValue('456')
+    expect(rows()[1]).toHaveValue(sample('123'))
+    expect(rows()[2]).toHaveValue(sample('456'))
     expect(frame.style.getPropertyValue('--opacity-action-normal-stroke')).toBe('0%')
 
     await user.click(screen.getByRole('button', { name: 'remove List 2' }))
     expect(input).toHaveFocus()
     expect(rows()).toHaveLength(3)
-    expect(rows()[1]).toHaveValue('456')
+    expect(rows()[1]).toHaveValue(sample('456'))
     expect(frame.style.getPropertyValue('--opacity-action-normal-stroke')).toBe('100%')
-    await user.keyboard('789')
+    await user.keyboard(sample('789'))
     await user.click(screen.getByText('Next'))
-    expect(rows()[2]).toHaveValue('789')
+    expect(rows()[2]).toHaveValue(sample('789'))
     expect(rows()[3]).toBe(input)
     expect(input).toHaveValue('')
     expect(frame.style.getPropertyValue('--opacity-action-normal-stroke')).toBe('0%')
@@ -105,14 +162,14 @@ it('starts empty and submits just the confirmed values without row IDs or pendin
   const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ id, version: 2, values: {} }))
   try {
     render(<RecordFields object="Album" id={id} version={1} csrfToken="fixture" error="Error" conflict="Conflict">
-      <TiledField fieldType="string_array" label="Aliases" dark={false}>
+      <CrmField fieldType="string_array" label="Aliases" dark={false}>
         {control => (
           <CollectionControl<string> {...control} initial={[]} blank="" filled={value => !!value.trim()}
             addLabel="Add" removeLabel="Remove" encode={aliases => ({ aliases })}>
             {row => <InputControl {...row} appearance={control.appearance} />}
           </CollectionControl>
         )}
-      </TiledField>
+      </CrmField>
     </RecordFields>)
     const input = screen.getByRole('textbox')
     expect(screen.getByRole('button')).toHaveAccessibleName('Add')
@@ -132,11 +189,57 @@ it('starts empty and submits just the confirmed values without row IDs or pendin
   }
 })
 
+it('holds the whole collection back until every address is valid and submits only normalized values', async () => {
+  const user = userEvent.setup()
+  const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ id, version: 2, values: {} }))
+  const encode = vi.fn((emails: string[]) => ({ emails }))
+  try {
+    render(<RecordFields object="Album" id={id} version={1} csrfToken="fixture" error="Error" conflict="Conflict">
+      <CrmField fieldType="multi_email" label="Emails" dark={false}>
+        {control => (
+          <CollectionControl<string> {...control} initial={['old@example.org']} blank="" filled={Boolean}
+            addLabel="Add" removeLabel="Remove" encode={encode} prepareItem={text => {
+              const result = checkInput({ type: 'email' }, text)
+              return result.status === 'ok' && typeof result.value === 'string'
+                ? { value: result.value } : { issue: 'Invalid address' }
+            }}>
+            {row => <InputControl {...row} appearance={control.appearance} />}
+          </CollectionControl>
+        )}
+      </CrmField>
+    </RecordFields>)
+    const first = screen.getByRole('textbox', { name: 'Emails 1' })
+    const pending = screen.getByRole('textbox', { name: 'Emails' })
+    await user.clear(first)
+    await user.type(first, 'Mix@EXAMPLE.ORG')
+    await user.type(pending, 'New@{Enter}')
+    expect(screen.getByRole('alert')).toHaveTextContent('Invalid address')
+    expect(first).toHaveValue('Mix@EXAMPLE.ORG')
+    expect(pending).toHaveValue('New@')
+    expect(encode).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+
+    await user.keyboard('EXAMPLE.ORG')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
+    await user.keyboard('{Enter}')
+    expect(first).toHaveValue('Mix@example.org')
+    expect(screen.getByRole('textbox', { name: 'Emails 2' })).toHaveValue('New@example.org')
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(fetch).toHaveBeenCalledWith('/api/web/records/Album/' + id, expect.objectContaining({
+      method: 'PATCH', body: JSON.stringify({ version: 1, values: { emails: ['Mix@example.org', 'New@example.org'] } }),
+    }))
+  } finally {
+    fetch.mockRestore()
+  }
+})
+
 it('keeps the input after the final row is removed and skips whitespace on Enter', async () => {
   const user = userEvent.setup()
-  render(<TiledField fieldType="string_array" label="Aliases" dark={false}>
+  render(<CrmField fieldType="string_array" label="Aliases" dark={false}>
     {control => <FieldSample {...control} t={key => key} fieldType="string_array" />}
-  </TiledField>)
+  </CrmField>)
   await user.click(screen.getByRole('button', { name: 'remove Aliases 1' }))
   const input = screen.getByRole('textbox')
   expect(input).toHaveFocus()
@@ -158,9 +261,9 @@ it('keeps the input after the final row is removed and skips whitespace on Enter
 it.each(['currency', 'contact'] as const)('shows %s separators only while the tile has focus', async fieldType => {
   const user = userEvent.setup()
   render(<>
-    <TiledField fieldType={fieldType} label="Value" dark={false}>
+    <CrmField fieldType={fieldType} label="Value" dark={false}>
       {control => <FieldSample {...control} t={key => key} fieldType={fieldType} />}
-    </TiledField>
+    </CrmField>
     <button>Next</button>
   </>)
   const group = screen.getByRole('group', { name: 'Value' })
@@ -183,6 +286,8 @@ it.each(['currency', 'contact'] as const)('shows %s separators only while the ti
   await user.click(screen.getByText('Value'))
   checkDividers(true)
   await user.tab()
+  expect(screen.getAllByRole('button', { name: 'clear' })[0]).toHaveFocus()
+  await user.tab()
   expect(screen.getByRole('combobox')).toHaveFocus()
   checkDividers(true)
   await user.click(screen.getByText('Next'))
@@ -194,9 +299,9 @@ it('skips disabled tiles and preserves edits when enabling nested controls again
   const sample = (disabled: boolean) => <>
     <button>Before</button>
     {(['short_text', 'multi_contact', 'attachments'] as const).map(fieldType => (
-      <TiledField key={fieldType} fieldType={fieldType} label={fieldType} disabled={disabled} dark={false}>
+      <CrmField key={fieldType} fieldType={fieldType} label={fieldType} disabled={disabled} dark={false}>
         {control => <FieldSample {...control} t={key => key} fieldType={fieldType} />}
-      </TiledField>
+      </CrmField>
     ))}
     <button>Next</button>
   </>
@@ -242,9 +347,9 @@ it('skips disabled tiles and preserves edits when enabling nested controls again
 it('keeps the admin outline and focuses a control with an explicit id from its caption', async () => {
   const user = userEvent.setup()
   render(<>
-    <TiledField fieldType="formula" dark={false} outline="always" label="Formula" controlId="source">
+    <CrmField fieldType="formula" dark={false} outline="always" label="Formula" controlId="source">
       {({ appearance }) => <textarea id="source" data-variant={appearance.variant} />}
-    </TiledField>
+    </CrmField>
     <button>Next</button>
   </>)
   const input = screen.getByRole('textbox', { name: 'Formula' })

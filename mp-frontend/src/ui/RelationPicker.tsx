@@ -6,6 +6,7 @@ import { useState, type ReactNode } from 'react'
 import { ButtonControl, InputControl } from './ActionControls'
 import { ControlAvatar, type AvatarValue } from './ControlAvatar'
 import { RelationObjectTabs, type RelationObject, type RelationObjects } from './RelationObjects'
+import { Hint } from './Hint'
 import { Tag } from './Tag'
 import { CheckboxControl } from './ValueControls'
 import { buttonTone } from './button-preview'
@@ -52,13 +53,15 @@ export function RecordLabel({ record, object, dark, size }: {
   return (
     <>
       {record.avatar && <ControlAvatar avatar={record.avatar} className="size-control-xs text-accent" />}
-      <span className="truncate" title={record.label}>{record.label}</span>
+      <Hint onlyOverflow content={record.label} trigger={<span className="truncate">{record.label}</span>} />
       {object && (
-        <span className="pointer-events-none ms-auto flex max-w-2/5 shrink-0" title={object.label}>
-          <Tag shape="badge" label={object.label} appearance={{
-            dark, size, variant: 'soft', tone: buttonTone(dark, object.palette), border: defaultAppearance.border,
-          }} />
-        </span>
+        <Hint onlyOverflow content={object.label} trigger={
+          <span className="ms-auto flex max-w-2/5 shrink-0 *:pointer-events-none">
+            <Tag shape="badge" label={object.label} appearance={{
+              dark, size, variant: 'soft', tone: buttonTone(dark, object.palette), border: defaultAppearance.border,
+            }} />
+          </span>
+        } />
       )}
     </>
   )
@@ -137,6 +140,7 @@ export function RelationPicker({ records, value, multiple, required, labels, dar
       {filter !== null && (
         <Field.Root>
           <InputControl label={labels.search} leading={<IconSearch />} autoFocus
+            clear={{ label: labels.clear, onClear: () => setFilter('') }}
             appearance={{ ...defaultAppearance, dark }} value={filter} onValueChange={setFilter} />
         </Field.Root>
       )}

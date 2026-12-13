@@ -136,3 +136,58 @@ describe('agreement with the Go record codecs', () => {
     expect(checkInput({ ...field, optionRules: [] }, 'custom')).toMatchObject({ value: 'custom' })
   })
 })
+
+describe('email and URL record values', () => {
+  it('accepts plain international mailboxes and lowercases only the domain', () => {
+    const field = { type: 'email' }
+    for (const [source, expected] of [
+      ['  A.B+invoice@EXAMPLE.ORG ', 'A.B+invoice@example.org'],
+      ['User@LOCALHOST', 'User@localhost'],
+      ['\u2003Иван.Петров@ПОЧТА.РФ\u00a0', 'Иван.Петров@почта.рф'],
+      ['藝術@例子.測試', '藝術@例子.測試'],
+      ['Foo@ΟΣ.gr', 'Foo@οσ.gr'],
+    ]) expect(checkInput(field, source)).toEqual({ status: 'ok', value: expected })
+    for (const text of ['person@[127.0.0.1]', 'person@[IPv6:::1]', 'name@İ.example']) {
+      expect(checkInput(field, text)).toEqual({ status: 'unresolved' })
+    }
+  })
+
+  it('rejects pasted display names, extra addresses and invalid dot atoms', () => {
+    for (const text of [
+      'Test <test@example.test>', '<test@example.test>', ' test@EXAMPLE.org (Test) ', 'mailto:a@b',
+      'a@b, c@d', 'a;b@c', 'a b@c', 'a@b@c', 'a@', '@test', 'bad', 'Иван @письмо.рф',
+      '.foo@example.org', 'foo.@example.org', 'a@.foo', 'a@foo.', 'a..b@host', 'a@host..test',
+    ]) expect(checkInput({ type: 'email' }, text)).toMatchObject({ status: 'invalid', code: 'invalid_email' })
+  })
+
+  it('preserves the submitted URL, including escaped paths and the raw query string', () => {
+    for (const text of [
+      'HTTPS://Example.ORG:8443/path-a;b/42?query=hello+world&flag#section',
+      'https://пример.рф/подборка товаров/музыка?название=трек №1',
+      'http://localhost:3000/%D0%BF%D1%83%D1%82%D1%8C/%2f?q=%26',
+      'https://example.org/a%20b#more', 'https://host?percent=100%', 'http://127.0.0.1:99999',
+    ]) expect(checkInput({ type: 'url' }, '  ' + text + '\t')).toEqual({ status: 'ok', value: text })
+    expect(checkInput({ type: 'url' }, 'https://user@host/path')).toEqual({ status: 'unresolved' })
+  })
+
+  it('rejects absent hosts, invalid ports, internal controls and malformed path escapes', () => {
+    for (const text of [
+      'file:///tmp/1', 'mailto:hi@host', 'example.com', '//host/path', 'https://', 'https:///path',
+      'https://?q=1', 'https://:443', 'https://host name', 'https://host:port', 'http://site:-1',
+      'https://host/path%2', 'https://host/a%XX?q=test', 'https://host/a\nb', 'https://host?q=a\tb',
+    ]) expect(checkInput({ type: 'url' }, text)).toMatchObject({ status: 'invalid', code: 'invalid_url' })
+  })
+
+  it('normalizes each list member and reports the submitted index without deduplicating', () => {
+    const email = { type: 'multi_email', settings: { minItems: 2, maxLength: 4 } }
+    expect(checkInput(email, [' A@Б ', 'A@б'])).toEqual({ status: 'ok', value: ['A@б', 'A@б'] })
+    expect(checkInput(email, ['a@b', 'xyz@имя'])).toMatchObject({ code: 'max_length', index: 1, params: { maxLength: 4 } })
+    expect(checkInput(email, ['a@b', ''])).toMatchObject({ code: 'invalid_email', index: 1 })
+    expect(checkInput(email, ['a@b'])).toMatchObject({ code: 'min_items', params: { minItems: 2 } })
+    const urls = { type: 'multi_url' }
+    const value = 'https://пример.рф/заказ%202'
+    expect(checkInput(urls, [' ' + value, value])).toEqual({ status: 'ok', value: [value, value] })
+    expect(checkInput(urls, [value, 'https://host/%'])).toMatchObject({ code: 'invalid_url', index: 1 })
+    expect(checkInput(urls, null)).toEqual({ status: 'ok', value: [] })
+  })
+})

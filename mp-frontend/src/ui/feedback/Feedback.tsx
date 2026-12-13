@@ -1,14 +1,13 @@
 import { Dialog } from '@base-ui/react/dialog'
 import { Popover } from '@base-ui/react/popover'
 import { Toast } from '@base-ui/react/toast'
-import { Tooltip } from '@base-ui/react/tooltip'
 import { IconAlertCircle, IconAlertTriangle, IconCircleCheck, IconInfoCircle, IconX } from '@tabler/icons-react'
-import { useContext, useId, useState, type ReactElement, type ReactNode } from 'react'
+import { useContext, type ReactElement, type ReactNode } from 'react'
 import { ButtonControl } from '../ActionControls'
 import { Modal } from '../Modal'
 import { buttonTone } from '../button-preview'
 import { defaultAppearance } from '../control-appearance'
-import { ControlPortalContext } from '../control-portal'
+import { ControlPortalContext, popupSurface } from '../control-portal'
 import { textClasses } from '../typography'
 
 const themes = {
@@ -43,17 +42,6 @@ export function Alert({ tone, dark, title, description, dismiss }: ToneProps & M
       {dismiss && <ButtonControl {...dismiss} iconOnly leading={<IconX />}
         appearance={{ dark, border, radius, tone: 'content', variant: 'ghost' }} />}
     </div>
-  )
-}
-
-export function FieldMessage({ tone, dark, children }: ToneProps & { children: ReactNode }) {
-  const theme = themes[tone]
-  const Icon = theme.icon
-  return (
-    <span className={`flex items-start gap-1 wrap-anywhere ${textClasses('small')} ${dark ? theme.dark : theme.color}`}>
-      <Icon aria-hidden className="mt-0.5 size-icon-xs shrink-0" />
-      {children}
-    </span>
   )
 }
 
@@ -146,30 +134,12 @@ export function MessagePopover({ title, description, trigger }: Message & { trig
       <Popover.Trigger render={trigger} />
       <Popover.Portal container={portal}>
         <Popover.Positioner sideOffset={4} className="z-40">
-          <Popover.Popup className="w-72 max-w-(--available-width) rounded-lg bg-surface p-3 text-content shadow-md ring ring-popup-border outline-none">
+          <Popover.Popup className={`w-72 max-w-(--available-width) rounded-lg p-3 outline-none ${popupSurface}`}>
             <Popover.Title className={textClasses('h6')}>{title}</Popover.Title>
             <Popover.Description className="mt-1 text-sm text-muted">{description}</Popover.Description>
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
-  )
-}
-
-export function Hint({ content, trigger }: { content: string; trigger: ReactElement }) {
-  const portal = useContext(ControlPortalContext)
-  const id = useId()
-  const [open, setOpen] = useState(false)
-  return (
-    <Tooltip.Root open={open} onOpenChange={setOpen}>
-      <Tooltip.Trigger render={trigger} aria-describedby={open ? id : undefined} delay={300} />
-      <Tooltip.Portal container={portal}>
-        <Tooltip.Positioner sideOffset={6} className="z-40">
-          <Tooltip.Popup id={id} role="tooltip" className="max-w-64 rounded-md bg-content px-2 py-1 text-sm text-surface shadow-sm">
-            {content}
-          </Tooltip.Popup>
-        </Tooltip.Positioner>
-      </Tooltip.Portal>
-    </Tooltip.Root>
   )
 }

@@ -8,23 +8,25 @@ import { ButtonControl, segmentButtonAppearance } from './ActionControls'
 import { ComboboxEntry, ComboboxPopup, itemClasses } from './ChoiceControls'
 import { ControlAvatar } from './ControlAvatar'
 import { ControlGroup, useControlDisabled } from './ControlGroup'
+import { Hint } from './Hint'
 import { Modal } from './Modal'
-import { MultiChoiceEntry } from './MultiChoiceControl'
+import { MultiChoiceEntry, singleLineTags } from './MultiChoiceControl'
 import { RelationObjectSelect, type RelationObject } from './RelationObjects'
 import {
   filterRecords, identityFor, RecordLabel, RelationPicker,
   type CreateForm, type Option, type RelationRecord, type RelationValue, type Selection,
 } from './RelationPicker'
 import { Tag, type TagProps } from './Tag'
-import type { TileControl } from './TiledField'
+import type { FieldControl } from './CrmField'
 import { buttonTone } from './button-preview'
 import { controlProps, defaultAppearance, minimumHeight } from './control-appearance'
 import { useFieldDraft, useFieldSession } from './field-edit'
+import { useFieldContent, useFieldPresentation } from './field-presentation'
 import { textClasses } from './typography'
 
 export type { RelationRecord, RelationValue } from './RelationPicker'
 
-type Options = TileControl & Selection & {
+type Options = FieldControl & Selection & {
   recordHref: (record: RelationRecord) => string
   palette?: RelationObject['palette']
   readOnly?: boolean
@@ -67,16 +69,16 @@ export function EditableRelation({ binding, initialValue, fallback, ...props }: 
 export function RelationName({ value, recordHref, appearance, disabled }: {
   value: RelationValue
   recordHref: Options['recordHref']
-  appearance: TileControl['appearance']
+  appearance: FieldControl['appearance']
   disabled?: boolean
 }) {
   return (
     <>
       {value.avatar && <ControlAvatar avatar={value.avatar} className="size-control-xs text-accent" />}
-      {!disabled && value.canOpen === true && value.id ? (
+      <Hint onlyOverflow content={value.label} trigger={!disabled && value.canOpen === true && value.id ? (
         <a className={`truncate text-accent ${textClasses('link', appearance.fontSize)}`}
-          href={recordHref(value)} title={value.label}>{value.label}</a>
-      ) : <span className="truncate" title={value.label}>{value.label}</span>}
+          href={recordHref(value)}>{value.label}</a>
+      ) : <span className="truncate">{value.label}</span>} />
     </>
   )
 }
@@ -190,6 +192,8 @@ function RelationEditor(props: Single | Multiple) {
   const tag = props.presentation === 'tag' && !!value
   const recordKey = identityFor(polymorphic)
   const selected = multiple ? props.values : value ? [value] : []
+  const { linear, stretch } = useFieldPresentation()
+  useFieldContent({ filled: selected.length > 0 })
   const editable = selected.filter(item => hasTarget(item, polymorphic))
   const selectedKeys = new Set(editable.map(recordKey))
   const disabled = useControlDisabled(disabledProp)
@@ -264,8 +268,9 @@ function RelationEditor(props: Single | Multiple) {
 
   const missingIdentity = value && !hasTarget(value, polymorphic)
   const removable = value && !readOnly && !required && !missingIdentity
+  const chipLayout = linear ? singleLineTags : `h-auto! ${minimumHeight[appearance.size]} flex-wrap gap-1 py-1`
   const display = (value || readOnly) && (
-    <div className={`${frame.className} w-full min-w-0 ${chips ? `h-auto! ${minimumHeight[appearance.size]} flex-wrap gap-1 py-1` : ''}`}
+    <div className={`${frame.className} w-full min-w-0 ${chips ? chipLayout : ''}`}
       style={frame.style} data-field-view="">
       {chips && props.values.map((member, index) => (
         <ReferenceTag key={recordKey(member) || index} options={props} value={member} />
@@ -365,7 +370,12 @@ function RelationEditor(props: Single | Multiple) {
     <RelationObjectSelect config={polymorphic} appearance={appearance}
       value={value?.object ?? object} locked={!!value} onChange={setObject} />
   )
-  const segmentClasses = typeSelector ? ['min-w-0 max-w-1/4'] : undefined
+  // A quarter of an empty compact line clips even the All label. Once
+  // selected, let both segments shrink in proportion to their contents.
+  const typeSegments = linear && !stretch
+    ? ['min-w-control-md shrink! max-w-[min(var(--spacing-choice-limit),50%)]', value ? 'basis-auto' : '']
+    : ['min-w-0 max-w-1/4']
+  const segmentClasses = typeSelector ? typeSegments : undefined
   const searchButton = !tag && (
     <ButtonControl ref={search} data-field-view="" label={labels.search} iconOnly leading={<IconListSearch />}
       aria-haspopup="dialog" appearance={segmentButtonAppearance(appearance)} onClick={() => {

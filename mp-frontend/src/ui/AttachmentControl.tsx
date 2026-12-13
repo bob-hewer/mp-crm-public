@@ -2,13 +2,13 @@ import { Field } from '@base-ui/react/field'
 import { IconPaperclip, IconX } from '@tabler/icons-react'
 import { useRef } from 'react'
 import { Tag } from './Tag'
-import type { TileControl } from './TiledField'
+import type { FieldControl } from './CrmField'
 import { controlProps, iconClass, minimumHeight } from './control-appearance'
 import { chipRows, editorRowVariables } from './control-size'
 
 // A selection contains local files only. The record host is responsible for
 // obtaining attachment receipts before passing values to the records API.
-export function AttachmentControl({ appearance, label, disabled, value, onValueChange, removeLabel }: TileControl & {
+export function AttachmentControl({ appearance, label, disabled, value, onValueChange, removeLabel }: FieldControl & {
   value: readonly File[]
   onValueChange: (files: File[]) => void
   removeLabel: string

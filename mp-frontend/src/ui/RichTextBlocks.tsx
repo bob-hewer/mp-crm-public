@@ -1,0 +1,123 @@
+import { Extension, type ChainedCommands } from '@tiptap/react'
+import { Suggestion, type SuggestionProps } from '@tiptap/suggestion'
+import {
+  IconBlockquote, IconCheckbox, IconH1, IconH2, IconH3, IconH4, IconH5, IconH6,
+  IconList, IconListNumbers, IconMinus, IconPilcrow, IconSourceCode,
+} from '@tabler/icons-react'
+import { useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { ControlPortalContext, popupSurface } from './control-portal'
+
+type Kind = 'paragraph' | 'heading' | 'bulletList' | 'orderedList' | 'taskList' | 'blockquote' | 'codeBlock' | 'horizontalRule'
+export type BlockLabels = (key: Kind | 'insertBlock') => string
+type Block = {
+  kind: Kind
+  icon: typeof IconList
+  level?: number
+  apply: (command: ChainedCommands) => ChainedCommands
+}
+
+const levels = [1, 2, 3, 4, 5, 6] as const
+const headings = [IconH1, IconH2, IconH3, IconH4, IconH5, IconH6]
+const blocks: Block[] = [
+  { kind: 'paragraph', icon: IconPilcrow, apply: chain => chain.setParagraph() },
+  ...levels.map((level, index): Block => ({
+    kind: 'heading', icon: headings[index], level, apply: chain => chain.setHeading({ level }),
+  })),
+  { kind: 'bulletList', icon: IconList, apply: chain => chain.toggleBulletList() },
+  { kind: 'orderedList', icon: IconListNumbers, apply: chain => chain.toggleOrderedList() },
+  { kind: 'taskList', icon: IconCheckbox, apply: chain => chain.toggleTaskList() },
+  { kind: 'blockquote', icon: IconBlockquote, apply: chain => chain.setBlockquote() },
+  { kind: 'codeBlock', icon: IconSourceCode, apply: chain => chain.setCodeBlock() },
+  { kind: 'horizontalRule', icon: IconMinus, apply: chain => chain.setHorizontalRule() },
+]
+
+function label(block: Block, t: BlockLabels) {
+  return block.level ? t(block.kind) + ' ' + block.level : t(block.kind)
+}
+
+type Options = SuggestionProps<Block, Block>
+type Menu = { options: Options; index: number }
+
+export function useBlockMenu(t: BlockLabels) {
+  const portal = useContext(ControlPortalContext)
+  const list = useRef<HTMLDivElement>(null)
+  const id = useId()
+  const labels = useRef(t)
+  const [menu, setMenu] = useState<Menu>()
+  useLayoutEffect(() => { labels.current = t }, [t])
+
+  // Keep the extension attached to the same editor across language changes.
+  const extension = useMemo(() => Extension.create({
+    name: 'blockCommands',
+    priority: 110,
+    addProseMirrorPlugins() {
+      return [Suggestion<Block, Block>({
+        editor: this.editor,
+        char: '/',
+        startOfLine: true,
+        allow: ({ state, range }) => {
+          const { $from } = state.selection
+          return $from.parent.type.name === 'paragraph' && $from.start() === range.from
+        },
+        items: ({ query }) => blocks.filter(block => {
+          const key = block.level ? 'h' + block.level : block.kind
+          return (label(block, labels.current) + ' ' + key).toLowerCase().includes(query.toLowerCase())
+        }),
+        command: ({ editor, range, props }) => props.apply(editor.chain().focus().deleteRange(range)).run(),
+        render() {
+          let current: Menu | undefined
+          function update(next?: Menu) {
+            current = next
+            setMenu(next)
+          }
+          return {
+            onUpdate(options) {
+              if (!options.loading) update(options.items.length ? { options, index: 0 } : undefined)
+            },
+            onExit: () => update(),
+            onKeyDown({ event }) {
+              if (!current || event.isComposing) return false
+              const { index, options } = current
+              const count = options.items.length
+              if (event.key === 'Enter') options.command(options.items[index])
+              else if (event.key === 'ArrowDown') update({ options, index: (index + 1) % count })
+              else if (event.key === 'ArrowUp') update({ options, index: (index + count - 1) % count })
+              else return false
+              return true
+            },
+          }
+        },
+      })]
+    },
+  }), [])
+
+  const options = menu?.options
+  useLayoutEffect(() => {
+    // Tiptap follows the caret and flips the popup near the viewport edges.
+    // The existing portal keeps it inside the current theme.
+    if (options && list.current) return options.mount(list.current)
+  }, [options])
+  useLayoutEffect(() => {
+    if (menu) list.current?.children[menu.index]?.scrollIntoView({ block: 'nearest' })
+  }, [menu])
+
+  return {
+    extension,
+    attributes: menu ? { 'aria-controls': id, 'aria-activedescendant': id + '-' + menu.index } : undefined,
+    popup: menu && createPortal(
+      <div ref={list} role="listbox" id={id} aria-label={t('insertBlock')}
+        className={`z-40 max-h-[min(18rem,45dvh)] max-w-[95vw] overflow-auto overscroll-contain rounded-md p-1 text-sm ${popupSurface}`}
+        onMouseDown={event => event.preventDefault()}>
+        {menu.options.items.map((block, index) => (
+          <div role="option" key={block.kind + index} id={id + '-' + index} aria-selected={menu.index === index}
+            className="flex min-h-control-sm cursor-pointer items-center gap-2 rounded px-2 aria-selected:bg-accent/10 hover:bg-elevated"
+            onClick={() => menu.options.command(block)}>
+            <block.icon aria-hidden className="size-icon-sm shrink-0 text-muted" />
+            {label(block, t)}
+          </div>
+        ))}
+      </div>, portal?.current ?? document.body,
+    ),
+  }
+}

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
 import { PhoneControl } from './PhoneControl'
-import { TiledField } from './TiledField'
+import { CrmField } from './CrmField'
 import { defaultAppearance } from './control-appearance'
 
 it('formats a phone during input while sending only international digits to the field', async () => {
@@ -23,7 +23,11 @@ it('formats a phone during input while sending only international digits to the 
   expect(input).toHaveValue('+33 1 23 45 67 89')
   expect(change).toHaveBeenLastCalledWith('+33123456789')
   expect(country).toHaveTextContent('FR')
-  expect(country).toHaveAttribute('title', 'France +33')
+  expect(country).not.toHaveAttribute('title')
+  expect(country).toHaveAttribute('aria-description', 'France +33')
+  await user.hover(country)
+  expect(await screen.findByRole('tooltip')).toHaveTextContent('France +33')
+  await user.unhover(country)
   await user.clear(input)
   expect(change).toHaveBeenLastCalledWith('')
 })
@@ -31,9 +35,9 @@ it('formats a phone during input while sending only international digits to the 
 it('reads replacement phone values and locale even when the field is disabled', () => {
   const change = vi.fn()
   const field = (value: string, locale: 'ru' | 'en') => (
-    <TiledField fieldType="phone" label="Mobile" dark={false} disabled>
+    <CrmField fieldType="phone" label="Mobile" dark={false} disabled>
       {control => <PhoneControl {...control} locale={locale} countryLabel="Country" value={value} onValueChange={change} />}
-    </TiledField>
+    </CrmField>
   )
   const { rerender } = render(field('', 'en'))
   const phone = screen.getByRole('textbox')
@@ -45,6 +49,6 @@ it('reads replacement phone values and locale even when the field is disabled', 
   expect(country).toHaveTextContent('US')
   rerender(field('+79991234567', 'ru'))
   expect(phone).toHaveValue('+7 999 123 45 67')
-  expect(country).toHaveAttribute('title', 'Россия +7')
+  expect(country).toHaveAttribute('aria-description', 'Россия +7')
   expect(change).not.toHaveBeenCalled()
 })

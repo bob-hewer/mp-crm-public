@@ -1,12 +1,13 @@
 import { Combobox } from '@base-ui/react/combobox'
 import { IconCheck, IconChevronDown, IconX } from '@tabler/icons-react'
-import type { ReactNode, Ref } from 'react'
+import { useLayoutEffect, useRef, type ReactNode, type Ref } from 'react'
 import { ComboboxPopup, itemClasses } from './ChoiceControls'
 import { Tag } from './Tag'
 import { controlProps, iconClass, minimumHeight, type ControlAppearance } from './control-appearance'
 import { ChoiceContent, useChoiceWidth, type ChoiceWidth } from './ChoiceWidth'
 import { useControlDisabled } from './ControlGroup'
 import { chipRows, editorRowVariables } from './control-size'
+import { useFieldPresentation } from './field-presentation'
 import type { TextSize } from './typography'
 
 type MultiChoiceProps = {
@@ -27,6 +28,9 @@ type MultiChoiceProps = {
   ref?: Ref<HTMLInputElement>
 }
 
+export const singleLineTags = `gap-1 overflow-x-auto overflow-y-hidden overscroll-x-contain
+  [&>:not(input)]:max-w-none [&>:not(input)]:shrink-0`
+
 // Both enums and record references use the same wrapping and query insets.
 export function MultiChoiceEntry({
   appearance, label, items, width, emptyLabel, placeholder, arrow = appearance.size, ref, children, onFocus,
@@ -37,6 +41,21 @@ export function MultiChoiceEntry({
   const { className, style } = controlProps(appearance, 'input')
   const row = editorRowVariables(appearance.size, appearance.border.line !== 'solid')
   const sizing = useChoiceWidth(width, true)
+  const { linear } = useFieldPresentation()
+  const viewport = useRef<HTMLDivElement>(null)
+  const flow = linear ? `flex min-w-0 flex-auto items-center self-stretch ${singleLineTags}` : chipRows
+  const query = linear ? 'min-w-control-md' : 'min-w-0 not-only:not-focus:-ms-1 focus:min-w-8'
+
+  // Keep the query in view when a new chip is inserted before the focused
+  // input. Base UI still owns focus and keyboard navigation between chips.
+  function revealQuery() {
+    const list = viewport.current
+    if (linear && list) list.scrollLeft = list.scrollWidth
+  }
+  useLayoutEffect(() => {
+    if (linear && viewport.current?.querySelector('input:focus')) revealQuery()
+  })
+
   const badge = { dark: appearance.dark, border: { line: 'solid' } } as const
   function measureTag(value: string) {
     return (
@@ -48,14 +67,16 @@ export function MultiChoiceEntry({
   }
   return (
     <Combobox.InputGroup style={style}
-      className={`${className} ${minimumHeight[appearance.size]} h-auto! ${sizing.className} min-w-0 cursor-text`}>
+      className={`${className} ${minimumHeight[appearance.size]} ${linear ? '' : 'h-auto!'} ${sizing.className} min-w-0 cursor-text`}>
       <ChoiceContent as="div" auto={sizing.auto} items={items} renderItem={measureTag} fallback={placeholder ?? emptyLabel}>
-        {/* A focused query can wrap. At rest it takes only leftover space, including
-            cancelling the flex gap after the last chip when the row is full. */}
-        <Combobox.Chips aria-label={label} style={row} className={chipRows}>
+        <Combobox.Chips ref={viewport} aria-label={label} style={row} className={flow}
+          onBlur={event => {
+            if (linear && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.scrollLeft = 0
+          }}>
           {children}
-          <Combobox.Input ref={ref} onFocus={onFocus} size={1} aria-label={label} placeholder={placeholder}
-            className="min-w-0 flex-1 bg-transparent outline-none not-only:not-focus:-ms-1 focus:min-w-8 placeholder:text-current/60" />
+          <Combobox.Input ref={ref} onFocus={() => { revealQuery(); onFocus?.() }} onInput={revealQuery}
+            size={1} aria-label={label} placeholder={placeholder}
+            className={`flex-1 bg-transparent outline-none placeholder:text-current/60 ${query}`} />
         </Combobox.Chips>
       </ChoiceContent>
       {arrow !== 'none' && (

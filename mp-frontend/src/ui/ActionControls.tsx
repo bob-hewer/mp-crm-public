@@ -1,12 +1,13 @@
 import { Button } from '@base-ui/react/button'
 import { Toggle } from '@base-ui/react/toggle'
 import { Input } from '@base-ui/react/input'
-import { IconLoader2, IconPlus } from '@tabler/icons-react'
+import { IconLoader2, IconPlus, IconX } from '@tabler/icons-react'
 import { useContext, type ComponentProps, type ReactNode } from 'react'
 import { ControlDisabledContext, GroupSegment, useControlDisabled } from './ControlGroup'
 import { controlProps, iconClass, minimumHeight, smallerSize, squareClass, type ControlAppearance } from './control-appearance'
 import { colorTransition, type Variant } from './button-preview'
 import { textSize, type TextSize } from './typography'
+import { useFieldPresentation } from './field-presentation'
 
 type Adornments = {
   label: string
@@ -126,10 +127,23 @@ type InputAction = {
   label: string
   icon: ReactNode
   onClick: () => void
+  disabled?: boolean
+  focusInput?: boolean
+}
+
+export type ClearEntry = { label: string; onClear: () => void }
+
+export function clearAction(clear: ClearEntry | undefined, value: InputControlProps['value']): InputAction | undefined {
+  if (!clear) return
+  return {
+    label: clear.label, icon: <IconX />, onClick: clear.onClear, focusInput: true,
+    disabled: value == null || value === '',
+  }
 }
 
 export type InputFrameProps = Adornments & {
   startContent?: ReactNode
+  endContent?: ReactNode
   appearance: ControlAppearance
   leadingAction?: InputAction
   trailingAction?: InputAction
@@ -137,18 +151,26 @@ export type InputFrameProps = Adornments & {
 }
 
 export function InputFrame({
-  appearance, leading, trailing, leadingAction, trailingAction, startContent, disabled: disabledProp, children, focus, grow,
+  appearance, leading, trailing, leadingAction, trailingAction, startContent, endContent, disabled: disabledProp, children, focus, grow,
 }: Omit<InputFrameProps, 'label'> & { children: ReactNode; focus?: () => void; grow?: boolean }) {
   const disabled = useControlDisabled(disabledProp)
   const frame = controlProps(appearance, 'input')
   const height = grow ? `h-auto! ${minimumHeight[appearance.size]}` : ''
   const actionSize = smallerSize(appearance.size)
 
+  function focusEntry(frame: HTMLElement) {
+    if (focus) focus()
+    else frame.querySelector<HTMLElement>('input, textarea')?.focus()
+  }
+
   function actionButton(action: InputAction) {
     return (
-      <Button type="button" disabled={disabled} aria-label={action.label} onClick={action.onClick}
+      <Button type="button" disabled={disabled || action.disabled} aria-label={action.label} onClick={event => {
+        if (action.focusInput) focusEntry(event.currentTarget.parentElement!)
+        action.onClick()
+      }}
         className={`inline-flex shrink-0 cursor-pointer items-center justify-center text-neutral-ink field-idle:opacity-0
-          ${colorTransition} enabled:hover:bg-current/10 enabled:active:bg-current/10 ${appearance.radius} ${squareClass(actionSize)}`}>
+          ${action.disabled ? 'disabled:cursor-default disabled:opacity-40' : ''} ${colorTransition} enabled:hover:bg-current/10 enabled:active:bg-current/10 ${appearance.radius} ${squareClass(actionSize)}`}>
         <IconSlot size={actionSize}>{action.icon}</IconSlot>
       </Button>
     )
@@ -159,14 +181,14 @@ export function InputFrame({
       className={`${frame.className} ${height} w-full min-w-0 cursor-text data-disabled:[&_.control-frame]:opacity-100`}
       onClick={event => {
         if (event.target !== event.currentTarget || disabled) return
-        if (focus) focus()
-        else event.currentTarget.querySelector('input')?.focus()
+        focusEntry(event.currentTarget)
       }}>
       <ControlDisabledContext.Provider value={disabled}>
         {leadingAction && actionButton(leadingAction)}
         <IconSlot size={appearance.size}>{leading}</IconSlot>
         {startContent}
         {children}
+        {endContent}
         <IconSlot size={appearance.size}>{trailing}</IconSlot>
         {trailingAction && actionButton(trailingAction)}
       </ControlDisabledContext.Provider>
@@ -188,23 +210,28 @@ export function AddHintIcon({ appearance }: Pick<InputFrameProps, 'appearance'>)
 
 export type InputControlProps = Omit<ComponentProps<typeof Input>, 'children'> & InputFrameProps & {
   addHint?: boolean
+  clear?: ClearEntry
 }
 
 export function InputControl({
-  appearance, label, leading, trailing, leadingAction, trailingAction, startContent, className, addHint, ...props
+  appearance, label, leading, trailing, leadingAction, trailingAction, startContent, endContent, className, addHint, clear, ...props
 }: InputControlProps) {
-  const width = useEntryClass()
+  const { linear } = useFieldPresentation()
+  const entry = useEntryClass()
   const disabled = useControlDisabled(props.disabled)
   // Firefox draws the calendar inside the input without a styleable indicator.
   const picker = props.type === 'date' || props.type === 'datetime-local'
     ? 'field-idle:[&::-webkit-calendar-picker-indicator]:opacity-0 field-idle:[@supports(-moz-appearance:none)]:[clip-path:inset(0_var(--spacing-control-xs)_0_0)]'
     : ''
+  const linearWidth = picker ? 'w-full min-w-0' : props.value === ''
+    ? 'field-sizing-content min-w-segment flex-auto'
+    : 'field-sizing-content min-w-0 flex-auto'
   return (
     <InputFrame appearance={appearance} disabled={disabled} leading={leading} trailing={trailing}
-      leadingAction={leadingAction} trailingAction={trailingAction} startContent={startContent}>
+      leadingAction={leadingAction} trailingAction={trailingAction ?? clearAction(clear, props.value)} startContent={startContent} endContent={endContent}>
       <Input aria-label={label} {...props} disabled={disabled}
         className={state => [
-          width, picker, 'h-full bg-transparent outline-none placeholder:text-neutral-ink/75',
+          linear ? linearWidth : entry, picker, 'h-full bg-transparent outline-none placeholder:text-neutral-ink/75',
           addHint && props.placeholder && !props.value ? `peer ${textSize[smallerSize(appearance.fontSize)]}` : '',
           typeof className === 'function' ? className(state) : className,
         ].join(' ')} />

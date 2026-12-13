@@ -57,7 +57,7 @@ function Sample({ name, t, dark, disabled, showTypes }: {
   return (
     <ExpressionField fieldType={name} label={showTypes ? name : t(name)} dark={dark} disabled={disabled}
       {...catalog(t)} filter={filter ? { fx, onFxChange: setFx, emptyLabel: t('empty') } : undefined}
-      insertLabel={t(fx ? 'insertFormula' : 'insertField')}
+      clearLabel={t('clear')} insertLabel={t(fx ? 'insertFormula' : 'insertField')}
       value={fx ? expression : substitution} onValueChange={fx ? setExpression : setSubstitution} />
   )
 }

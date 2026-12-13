@@ -6,9 +6,10 @@ import { RadioGroup } from '@base-ui/react/radio-group'
 import { Switch } from '@base-ui/react/switch'
 import { IconCheck, IconMinus, IconPlus } from '@tabler/icons-react'
 import type { ComponentProps, ReactNode } from 'react'
+import { InputFrame, clearAction, type ClearEntry } from './ActionControls'
 import { colorTransition } from './button-preview'
 import { useControlDisabled } from './ControlGroup'
-import { controlProps, iconClass, minimumHeight, smallerSize, type ControlAppearance } from './control-appearance'
+import { controlProps, iconClass, smallerSize, type ControlAppearance } from './control-appearance'
 
 type Control = {
   appearance: ControlAppearance
@@ -43,15 +44,16 @@ export function NumberControl({ appearance, label, decrease, increase, ...props 
   )
 }
 
-type Multiline = Control & Pick<ComponentProps<typeof Field.Control>,
+type Multiline = Control & { clear?: ClearEntry; endContent?: ReactNode } & Pick<ComponentProps<typeof Field.Control>,
   'defaultValue' | 'value' | 'onValueChange' | 'readOnly' | 'placeholder'>
 
-export function TextareaControl({ appearance, label, ...props }: Multiline) {
-  const frame = controlProps(appearance, 'input')
+export function TextareaControl({ appearance, label, clear, endContent, ...props }: Multiline) {
   const disabled = useControlDisabled(props.disabled)
   return (
-    <Field.Control {...props} disabled={disabled} aria-label={label} render={<textarea rows={2} cols={8} />}
-      style={frame.style} className={`${frame.className} ${minimumHeight[appearance.size]} h-auto! w-full min-w-0 resize-y py-1 placeholder:text-current/60`} />
+    <InputFrame appearance={appearance} disabled={disabled} grow endContent={endContent} trailingAction={clearAction(clear, props.value)}>
+      <Field.Control {...props} disabled={disabled} aria-label={label} render={<textarea rows={2} cols={8} />}
+        className="min-w-0 flex-auto resize-y bg-transparent py-1 outline-none placeholder:text-current/60" />
+    </InputFrame>
   )
 }
 

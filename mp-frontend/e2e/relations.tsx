@@ -10,7 +10,7 @@ import { RelationControl, RelationName, type RelationRecord } from '../src/ui/Re
 import { RelationSamples } from '../src/ui/RelationSamples'
 import { InputControl, ToggleControl, segmentButtonAppearance } from '../src/ui/ActionControls'
 import { ControlGroup } from '../src/ui/ControlGroup'
-import { TiledField, type TileControl } from '../src/ui/TiledField'
+import { CrmField, type FieldControl } from '../src/ui/CrmField'
 import { RecordFields, useFieldDraft } from '../src/ui/field-edit'
 import { FieldSample } from '../src/ui/field-samples'
 import { ControlPortalContext } from '../src/ui/control-portal'
@@ -21,7 +21,7 @@ const messages = { ...primitiveMessages.ru, ...labels }
 const album = { object: 'Album', id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc' }
 const recordHref = (record: RelationRecord) => '#/records/User/' + record.id
 
-function Title(control: TileControl) {
+function Title(control: FieldControl) {
   const [value, onValueChange] = useFieldDraft(labels.name, name => ({ name }))
   return <InputControl {...control} value={value} onValueChange={onValueChange} />
 }
@@ -37,11 +37,11 @@ function Candidates() {
   })
   if (!data) return null
   return (
-    <TiledField fieldType="relation" label={labels.relation} dark={false}>
+    <CrmField fieldType="relation" label={labels.relation} dark={false}>
       {control => <RelationControl {...control} labels={messages} value={value} onValueChange={setValue}
         records={data.items.map(row => relationCandidate(row, 'name', labels.recordLabel))}
         recordHref={recordHref} />}
-    </TiledField>
+    </CrmField>
   )
 }
 
@@ -53,13 +53,13 @@ function Members() {
   if (!data) return null
   const members = readRelationMembers(data, 'people', 'many', labels.recordLabel)
   return (
-    <TiledField fieldType="relation_many" label={labels.relation_many} dark={false}>
+    <CrmField fieldType="relation_many" label={labels.relation_many} dark={false}>
       {control => members?.map((value, index) => (
         <div key={value.id ?? index} data-field-view="">
           <RelationName value={value} appearance={control.appearance} recordHref={recordHref} />
         </div>
       ))}
-    </TiledField>
+    </CrmField>
   )
 }
 
@@ -67,14 +67,14 @@ function Samples() {
   if (location.search === '?members') return <Members />
   if (location.search === '?thumbnails') return <Candidates />
   if (location.search === '?actions') return (
-    <TiledField fieldType="short_text" label={labels.short_text} dark={false}>
+    <CrmField fieldType="short_text" label={labels.short_text} dark={false}>
       {control => (
         <ControlGroup {...control} growIndex={0}>
           <InputControl {...control} defaultValue={labels.name} />
           <ToggleControl label={messages.pin} appearance={segmentButtonAppearance(control.appearance)} activeTone="accent" />
         </ControlGroup>
       )}
-    </TiledField>
+    </CrmField>
   )
   const params = new URLSearchParams(location.search)
   const relations = <RelationSamples locale="ru" t={key => messages[key]} dark={false} disabled={false}
@@ -84,18 +84,18 @@ function Samples() {
     <RecordFields {...album} version={4}
       csrfToken="fixture" error={labels.saveFailed} conflict={labels.saveConflict}>
       {relations}
-      <TiledField fieldType="short_text" label={labels.short_text} dark={false}>
+      <CrmField fieldType="short_text" label={labels.short_text} dark={false}>
         {control => <Title {...control} />}
-      </TiledField>
+      </CrmField>
     </RecordFields>
   )
   return (
     <>
       {relations}
       {(['currency', 'long_text', 'string_array', 'multi_enum', 'phone', 'multi_phone', 'contact', 'multi_contact'] as const).map(fieldType => (
-        <TiledField key={fieldType} fieldType={fieldType} label={labels[fieldType]} dark={false}>
+        <CrmField key={fieldType} fieldType={fieldType} label={labels[fieldType]} dark={false}>
           {control => <FieldSample {...control} fieldType={fieldType} t={key => messages[key]} />}
-        </TiledField>
+        </CrmField>
       ))}
     </>
   )

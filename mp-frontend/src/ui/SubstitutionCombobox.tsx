@@ -5,15 +5,16 @@ import { useMemo, useRef, useState, type ReactElement, type RefObject } from 're
 import { ButtonControl } from './ActionControls'
 import { ComboboxEntry, ComboboxPopup, itemClasses } from './ChoiceControls'
 import { ExpressionPopup } from './ExpressionMenu'
-import type { TileControl } from './TiledField'
+import type { FieldControl } from './CrmField'
 import { substitutionOptions, type ExpressionItem, type ExpressionLeaf, type SubstitutionOption } from './expression'
 
-type Props = TileControl & {
+type Props = FieldControl & {
   fields: readonly ExpressionItem[]
   inputId: string
   inputRef: RefObject<HTMLInputElement | null>
   value: string
   onValueChange: (value: string) => void
+  clearLabel: string
   insertLabel: string
   emptyLabel: string
   renderGroup: (entry: ReactElement, search: ReactElement) => ReactElement
@@ -24,7 +25,7 @@ function operand(item: ExpressionItem) {
 }
 
 export function SubstitutionCombobox({
-  appearance, label, disabled, inputId, inputRef, fields, value, onValueChange, insertLabel, emptyLabel, renderGroup,
+  appearance, label, disabled, inputId, inputRef, fields, value, onValueChange, insertLabel, clearLabel, emptyLabel, renderGroup,
 }: Props) {
   const catalog = useMemo(() => substitutionOptions(fields), [fields])
   const selected = catalog.fields.find(option => operand(option.item) === value) ?? null
@@ -80,8 +81,8 @@ export function SubstitutionCombobox({
       {renderGroup(
         <>
           <ComboboxEntry inputId={inputId} ref={inputRef} label={label} appearance={appearance} arrow="none"
-            items={[]} width="full" emptyLabel={emptyLabel}
-            title={selected?.path} onFocus={event => event.currentTarget.select()}
+            items={[]} width="full" clearLabel={clearLabel} emptyLabel={emptyLabel}
+            inputHint={searching ? undefined : selected?.path} onFocus={event => event.currentTarget.select()}
             onKeyDown={event => {
               if (event.key !== 'ArrowRight' || event.nativeEvent.isComposing || event.shiftKey
                 || event.ctrlKey || event.altKey || event.metaKey) return

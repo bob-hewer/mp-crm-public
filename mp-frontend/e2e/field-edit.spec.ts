@@ -42,7 +42,8 @@ test('a delayed rejection keeps newer typing and a correction uses the last ackn
   await sent
   await title.fill('Исправление')
   release()
-  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveClass('sr-only')
+  await expect(page.locator('[data-field-help=issue]')).toBeVisible()
   await expect(title).toHaveValue('Исправление')
   await title.press('Enter')
   await expect.poll(() => updates).toEqual([
@@ -57,7 +58,9 @@ test('a failed PATCH keeps the draft for correction or explicit cancellation', a
   const title = page.getByRole('textbox', { name: 'Название' })
   await title.fill('')
   await title.press('Enter')
-  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveClass('sr-only')
+  await page.locator('[data-field-help=issue]').hover()
+  await expect(page.getByRole('tooltip')).toHaveText((await page.getByRole('alert').innerText()).trim())
   await expect(title).toHaveValue('')
   await title.press('Escape')
   await expect(title).toHaveValue('Девять песен')

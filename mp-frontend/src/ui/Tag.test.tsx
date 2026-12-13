@@ -6,7 +6,7 @@ import { InputControl } from './ActionControls'
 import { ControlGroup } from './ControlGroup'
 import { MonacoInput } from './MonacoInput'
 import { Tag, tagDefaults, type TagAppearance } from './Tag'
-import { TiledField } from './TiledField'
+import { CrmField } from './CrmField'
 import { states, variants } from './button-preview'
 import { controlProps, defaultAppearance } from './control-appearance'
 
@@ -45,7 +45,7 @@ it('keeps linked tags in view mode and allows keyboard activation inside a combo
   const user = userEvent.setup()
   const changed = vi.fn()
   const { container } = render(
-    <TiledField fieldType="relation_many" label="People" dark={false}>
+    <CrmField fieldType="relation_many" label="People" dark={false}>
       {() => (
         <Combobox.Root multiple items={['Alex']} defaultValue={['Alex']} onValueChange={changed}>
           <Combobox.InputGroup>
@@ -59,7 +59,7 @@ it('keeps linked tags in view mode and allows keyboard activation inside a combo
           </Combobox.InputGroup>
         </Combobox.Root>
       )}
-    </TiledField>,
+    </CrmField>,
   )
   const link = screen.getByRole('link', { name: 'Alex' })
   const remove = screen.getByRole('button', { name: 'Remove Alex' })

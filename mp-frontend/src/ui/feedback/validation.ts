@@ -122,20 +122,33 @@ function textInput(type: string, text: string, settings: Settings): InputCheck {
   if (text.includes('\0')) return invalid('invalid_text')
   if (type === 'email' || type === 'phone' || type === 'url') text = trimSpace(text)
   if (type === 'email') {
-    // Defer addresses outside the common unquoted subset to Go's mail parser.
+    // Go requires ParseAddress to reproduce the whole trimmed string, so names,
+    // wrappers, comments and quoted local parts cannot become a plain mailbox.
     const split = text.lastIndexOf('@')
-    if (split < 1 || split === text.length - 1) return invalid('invalid_email')
-    if (/["\\()[\]<>\P{ASCII}]/u.test(text)) return unresolved
-    if (/\s|^\.|\.@|@\.|\.$|\.\./u.test(text) || text.indexOf('@') !== split) return invalid('invalid_email')
-    if (!/^[\w.!#$%&'*+/=?^_{|}~^-]+@[\w.-]+$/.test(text)) return unresolved
-    text = text.slice(0, split + 1) + text.slice(split + 1).toLowerCase()
+    if (split < 1 || split === text.length - 1 || text.indexOf('@') !== split) return invalid('invalid_email')
+    if (/[\x01-\x20\x7f"\\()<>,;]|^\.|\.@|@\.|\.$|\.\./u.test(text)) return invalid('invalid_email')
+    const domain = text.slice(split + 1)
+    if (domain.startsWith('[') || /[\p{White_Space}\p{C}]/u.test(text)) return unresolved
+    if (/[:[\]]/.test(text)) return invalid('invalid_email')
+    // Go uses simple Unicode case mapping, without context-sensitive final sigma.
+    // Leave expansions such as dotted capital I to the server.
+    const lower = Array.from(domain, char => char.toLowerCase()).join('')
+    if (lower.length !== domain.length) return unresolved
+    text = text.slice(0, split + 1) + lower
   } else if (type === 'phone') {
     if (/^\+[1-9]?$/.test(text)) return incomplete
     if (!/^\+[1-9]\d{1,14}$/.test(text)) return invalid('invalid_phone')
   } else if (type === 'url') {
-    // ParseRequestURI treats # before the path or query as part of the authority.
-    if (!/^https?:\/\/[^/?]/i.test(text) || /^https?:\/\/[^/?]*[ #]/i.test(text)) return invalid('invalid_url')
-    if (!/^https?:\/\/[\w.-]+(:\d+)?([/?][\w./?#&=+-]*)?$/i.test(text)) return unresolved
+    // ParseRequestURI checks escapes before '?' and leaves the query raw. Unlike
+    // the browser URL constructor it keeps '#' in the authority or path.
+    const parts = /^https?:\/\/([^/?]+)(\/[^?]*)?/i.exec(text)
+    if (!parts || /[\x01-\x1f\x7f]/.test(text)) return invalid('invalid_url')
+    const [, authority, path = ''] = parts
+    if (/[ #\\]/.test(authority) || /%(?![\da-f]{2})/i.test(authority + path)) return invalid('invalid_url')
+    // Defer userinfo, IP literals and escaped hosts. Plain ports need only be decimal.
+    if (/[@%[\]]/.test(authority)) return unresolved
+    if (!/^[^:]+(?::\d*)?$/.test(authority)) return invalid('invalid_url')
+    if (!/^[\p{L}\p{N}\p{M}._~-]+(?::\d*)?$/u.test(authority)) return unresolved
   } else if (type === 'enum') {
     if (!options) return unresolved
     const option = options.find(item => (typeof item === 'string' ? item : item.key) === text)

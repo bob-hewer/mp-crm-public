@@ -28,13 +28,13 @@ test('parent suggestions mix types alphabetically and filter by object before co
   await options.filter({ hasText: 'Девять песен' }).click()
   await expect(field.getByRole('link')).toHaveText('Девять песен')
   await expect(type).toBeDisabled()
-  await expect(type).toHaveAttribute('title', 'Проект')
+  await expect(type.getByText('Проект', { exact: true }).filter({ visible: true })).toBeVisible()
   await expect(type.locator('svg')).toHaveCount(0)
   await expect(type).toHaveCSS('cursor', 'default')
   await field.getByRole('button', { name: 'Очистить' }).click()
   await input.press('Enter')
   await expect(type).toBeEnabled()
-  await expect(type).toHaveAttribute('title', 'Все')
+  await expect(type.getByText('Все', { exact: true }).filter({ visible: true })).toBeVisible()
   await expect.poll(() => updates).toEqual([
     { version: 4, values: { relatedId: 'ce9100b6-47f4-4d37-b6ee-000000000002', relatedParentType: 'Project' } },
     { version: 5, values: { relatedId: null, relatedParentType: null } },
@@ -77,7 +77,11 @@ test('the type trigger fits one quarter of the group and short options use the f
   expect((await type.boundingBox())!.width).toBeLessThanOrEqual(narrow.width / 4)
   const arrow = (await type.locator('svg').boundingBox())!
   expect(arrow.x + arrow.width).toBeLessThanOrEqual(narrow.x + narrow.width / 4)
+  await expect(type).not.toHaveAttribute('title')
+  await type.hover()
+  await expect(page.getByRole('tooltip')).toHaveText('Компания')
   await type.click()
+  await expect(page.getByRole('tooltip')).toBeHidden()
   await expect(label).toBeVisible()
   expect(await label.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
   await company.click()
@@ -109,7 +113,10 @@ test('creation requires a concrete object and long suggestions can grow beyond t
   await expect(page.getByRole('option', { name: 'Все' })).toHaveCount(0)
   await page.getByRole('option', { name: 'Компания' }).click()
   await submit.click()
-  await expect(field.getByRole('link')).toHaveText(name)
+  const link = field.getByRole('link')
+  await expect(link).toHaveText(name)
+  await link.hover()
+  await expect(page.getByRole('tooltip')).toHaveText(name)
   await field.getByRole('button', { name: 'Очистить' }).click()
   const list = page.getByRole('listbox')
   const title = list.getByText(name, { exact: true })
@@ -138,7 +145,7 @@ test('picker tabs distinguish same-ID records and commit a type change only on A
   const link = field.getByRole('link')
   const type = field.getByRole('combobox', { name: 'Тип объекта' })
   await expect(type).toBeDisabled()
-  await expect(type).toHaveAttribute('title', 'Компания')
+  await expect(type.getByText('Компания', { exact: true }).filter({ visible: true })).toBeVisible()
   await expect(link).toHaveAttribute('href', /\/Company\/[\da-f-]{36}$/)
   const relatedId = (await link.getAttribute('href'))!.split('/').pop()
   await search.click()
@@ -164,7 +171,7 @@ test('picker tabs distinguish same-ID records and commit a type change only on A
   expect(updates).toHaveLength(1)
   await dialog.getByRole('button', { name: 'Применить' }).click()
   await expect(link).toHaveAttribute('href', '#/records/Project/' + relatedId)
-  await expect(type).toHaveAttribute('title', 'Проект')
+  await expect(type.getByText('Проект', { exact: true }).filter({ visible: true })).toBeVisible()
   await expect(type).toBeDisabled()
   await expect.poll(() => updates).toEqual([
     { version: 4, values: { relatedId, relatedParentType: 'Company' } },

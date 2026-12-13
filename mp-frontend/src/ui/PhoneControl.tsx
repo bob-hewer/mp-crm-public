@@ -1,6 +1,6 @@
 import { Field } from '@base-ui/react/field'
 import { IconWorld } from '@tabler/icons-react'
-import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type Ref, type RefObject } from 'react'
+import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode, type Ref, type RefObject } from 'react'
 import PhoneInput, { getCountryCallingCode, type Country } from 'react-phone-number-input'
 import en from 'react-phone-number-input/locale/en'
 import ru from 'react-phone-number-input/locale/ru'
@@ -15,6 +15,8 @@ type PhoneProps = {
   appearance: ControlAppearance
   label: string
   countryLabel: string
+  clearLabel?: string
+  endContent?: ReactNode
   locale: 'ru' | 'en'
   value: string
   onValueChange: (value: string) => void
@@ -61,7 +63,7 @@ function CountrySelect({ appearance, label, options, value, onChange, input }: {
 }
 
 export function PhoneControl({
-  appearance, label, countryLabel, locale, value, onValueChange, disabled: disabledProp, required, ref,
+  appearance, label, countryLabel, clearLabel, endContent, locale, value, onValueChange, disabled: disabledProp, required, ref,
 }: PhoneProps) {
   const disabled = useControlDisabled(disabledProp)
   const session = useFieldSession()
@@ -75,6 +77,12 @@ export function PhoneControl({
     if (session?.editing === false && !value && input.current?.value) setReset(previous => previous + 1)
   }, [session?.editing, value])
 
+  function onClear() {
+    // Reset even the uncommitted dialling prefix kept by the library.
+    setReset(previous => previous + 1)
+    onValueChange('')
+  }
+
   return (
     <PhoneInput international value={value || undefined} onChange={next => onValueChange(next ?? '')}
       labels={locale === 'ru' ? ru : en} locales={locale} disabled={disabled}
@@ -85,7 +93,7 @@ export function PhoneControl({
       countrySelectComponent={CountrySelect} focusInputOnCountrySelection={false}
       countrySelectProps={{ appearance, label: countryLabel, input }}
       inputComponent={InputControl}
-      numberInputProps={{ appearance, label, required }}
+      numberInputProps={{ appearance, label, required, endContent, clear: clearLabel ? { label: clearLabel, onClear } : undefined }}
       onPaste={(event: ClipboardEvent<HTMLInputElement>) => {
         // A pasted international number replaces even a previously selected prefix.
         if (event.clipboardData.getData('text/plain').trimStart().startsWith('+')) event.currentTarget.select()

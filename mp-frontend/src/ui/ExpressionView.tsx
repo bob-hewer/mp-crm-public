@@ -1,6 +1,7 @@
 import { Fragment, useEffectEvent, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import type { editor, IKeyboardEvent } from 'monaco-editor/editor/editor.api.js'
 import { alignCaret, linePosition, type VisualPosition } from './expression-layout'
+import { Hint } from './Hint'
 import { Tag } from './Tag'
 import { editorInset } from './control-size'
 import { buttonTone } from './button-preview'
@@ -294,11 +295,13 @@ function FoldedSource({ control, source, tokens, highlights, caret, dark, beginS
       {tokens.map(({ start, end, palette, label }, index) => (
         <Fragment key={start}>
           {part(tokens[index - 1]?.end ?? 0, start)}
-          <span data-token-start={start} data-token-end={end} title={source.slice(start, end)}
-            className="inline-flex h-control-sm max-w-full items-center align-top [&_span]:cursor-pointer">
-            <Tag shape="badge" label={label}
-              appearance={{ dark, variant: 'soft', tone: buttonTone(dark, palette), border: { line: 'solid' } }} />
-          </span>
+          <Hint content={source.slice(start, end)} trigger={
+            <span data-token-start={start} data-token-end={end}
+              className="inline-flex h-control-sm max-w-full items-center align-top [&_span]:cursor-pointer">
+              <Tag shape="badge" label={label}
+                appearance={{ dark, variant: 'soft', tone: buttonTone(dark, palette), border: { line: 'solid' } }} />
+            </span>
+          } />
         </Fragment>
       ))}
       {part(tokens.at(-1)!.end, source.length)}

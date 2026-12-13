@@ -178,7 +178,8 @@ test('a rejected clear keeps an editable error and Escape can restore the saved 
   } finally {
     delay.resolve()
   }
-  await expect(field.getByRole('alert')).toBeVisible()
+  await expect(field.getByRole('alert')).toHaveClass('sr-only')
+  await expect(field.locator('[data-field-help=issue]')).toBeVisible()
   await expect(field.locator('a')).toHaveCount(0)
   await field.getByRole('combobox').press('Escape')
   await expect(field.getByRole('alert')).toHaveCount(0)

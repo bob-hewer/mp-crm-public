@@ -1,8 +1,9 @@
 import { Field } from '@base-ui/react/field'
 import {
-  createContext, useContext, useEffect, useMemo, useRef, useState,
+  createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type Dispatch, type ReactNode, type SetStateAction,
 } from 'react'
+import { useFieldPresentation } from './field-presentation'
 import { createRecordPatcher, recordNeedsReload, type RecordProjection, type RecordValues } from '../records'
 
 type RecordEditor = {
@@ -24,7 +25,10 @@ export function RecordFields({ object, id, version, csrfToken, error, conflict, 
   )
 }
 
+export type PreparedDraft<T> = { value: T } | { issue: string }
+
 type Change = {
+  check?: () => string | undefined
   cancel: () => void
   save: (record: RecordEditor | null) => Promise<void> | undefined
 }
@@ -53,7 +57,7 @@ export function useFieldDraft<T>(
   initial: T | (() => T),
   writer?: FieldWriter<T>,
   readSaved?: (row: RecordProjection) => T,
-  normalize?: (draft: T) => T,
+  prepare?: (draft: T) => PreparedDraft<T>,
 ): [T, Dispatch<SetStateAction<T>>] {
   const session = useFieldSession()
   const [value, setDraft] = useState(initial)
@@ -64,19 +68,26 @@ export function useFieldDraft<T>(
   const accepted = useRef(value)
   const baseline = useRef(value)
   const submitted = useRef(0)
+  const prepareNow = useRef(prepare)
+  useLayoutEffect(() => { prepareNow.current = prepare }, [prepare])
 
   function setValue(next: SetStateAction<T>) {
     const input = typeof next === 'function' ? (next as (value: T) => T)(current.current) : next
     current.current = input
     setDraft(input)
+    let draft = input
     session?.stage({
+      check: prepare && (() => {
+        const result = (prepareNow.current ?? prepare)(input)
+        if ('issue' in result) return result.issue
+        draft = result.value
+      }),
       cancel() {
         current.current = baseline.current
         setDraft(baseline.current)
       },
       save(record) {
         // Only a commit promotes unfinished collection input to a saved row.
-        const draft = normalize ? normalize(input) : input
         if (!Object.is(draft, input) && Object.is(current.current, input)) {
           current.current = draft
           setDraft(draft)
@@ -122,16 +133,19 @@ type Props = {
   fieldType: string
   className: string
   disabled: boolean
-  children: (editing: boolean) => ReactNode
+  issue?: string
+  children: (editing: boolean, error?: string) => ReactNode
 }
 
 // The focus boundary includes React portals. Moving between segments or into
 // a popup can dispatch blur before the destination receives its focus event.
-export function EditableField({ fieldType, className, disabled, children }: Props) {
+export function EditableField({ fieldType, className, disabled, issue, children }: Props) {
+  const { linear, admin, locale } = useFieldPresentation()
   const record = useContext(RecordContext)
   const [editing, setEditing] = useState(false)
   const [error, setError] = useState<string>()
   const active = useRef(false)
+  const correcting = useRef(false)
   const change = useRef<Change | null>(null)
   const generation = useRef(0)
   const leave = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -140,6 +154,11 @@ export function EditableField({ fieldType, className, disabled, children }: Prop
     clearTimeout(leave.current)
     clearTimeout(optionKey.current)
   }, [])
+
+  // Reformat a visible local issue without staging the value or retrying a save.
+  useEffect(() => {
+    if (correcting.current) setError(change.current?.check?.())
+  }, [locale])
 
   function begin() {
     if (disabled) return
@@ -154,6 +173,15 @@ export function EditableField({ fieldType, className, disabled, children }: Prop
     setEditing(false)
     const pending = change.current
     if (!pending) return
+    const problem = save ? pending.check?.() : undefined
+    if (problem) {
+      // Hold the raw input and its cancellation baseline until the user
+      // corrects it or cancels. A failed check must never reach the writer.
+      correcting.current = true
+      setError(problem)
+      return
+    }
+    correcting.current = false
     change.current = null
     setError(undefined)
     if (!save) return pending.cancel()
@@ -163,7 +191,9 @@ export function EditableField({ fieldType, className, disabled, children }: Prop
       setError(recordNeedsReload(reason) ? record.conflict : record.error)
     }
     try {
-      const request = pending.save(record)
+      // Administrative values belong to the enclosing form. Finalize local
+      // collection entries without ever dispatching a record PATCH.
+      const request = pending.save(admin ? null : record)
       if (!request) return
       const edit = ++generation.current
       void request.catch(reason => {
@@ -175,16 +205,18 @@ export function EditableField({ fieldType, className, disabled, children }: Prop
   }
 
   const session: FieldSession = {
-    editing, begin, finish,
+    editing: admin || editing, begin, finish,
     stage(next) {
       begin()
       change.current = next
+      if (correcting.current) setError(next.check?.())
     },
   }
 
   return (
-    <Field.Root disabled={disabled} className={className} data-field-type={fieldType}
-      data-field-mode={editing ? 'edit' : 'view'}
+    <Field.Root disabled={disabled} invalid={!!(issue || error)} className={className} data-field-type={fieldType}
+      data-field-layout={linear ? 'linear' : 'tile'} data-field-usage={admin ? 'admin' : 'card'}
+      data-field-mode={session.editing ? 'edit' : 'view'}
       onFocusCapture={event => {
         clearTimeout(leave.current)
         if (!event.target.closest('[data-field-view]')) begin()
@@ -195,7 +227,7 @@ export function EditableField({ fieldType, className, disabled, children }: Prop
         leave.current = setTimeout(() => finish(true), 0)
       }}
       onKeyDownCapture={event => {
-        if (!active.current || event.nativeEvent.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return
+        if (admin || !active.current || event.nativeEvent.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return
         if (event.key !== 'Escape' && event.key !== 'Enter') return
         const target = event.target as HTMLElement
         const field = event.currentTarget
@@ -203,6 +235,8 @@ export function EditableField({ fieldType, className, disabled, children }: Prop
         if (!field.contains(target) && target.closest('[role="dialog"]')) return
         // Some option lists continue the same edit by focusing another segment.
         if (enter && target.closest('[data-field-enter]')) return
+        // The first Escape dismisses the inline command menu in a rich text editor.
+        if (!enter && target.matches('[contenteditable][aria-activedescendant]')) return
         // Escape can reach the trigger before the popup has focused an option.
         // In both cases let the popup close before releasing restored focus.
         const closingSelect = !enter && target.matches('button[role="combobox"][aria-expanded="true"]')
@@ -225,8 +259,7 @@ export function EditableField({ fieldType, className, disabled, children }: Prop
         finish(enter)
         target.blur()
       }}>
-      <Session.Provider value={session}>{children(editing)}</Session.Provider>
-      {error && <div role="alert" className="px-inset-md text-xs text-red-500">{error}</div>}
+      <Session.Provider value={session}>{children(session.editing, error)}</Session.Provider>
     </Field.Root>
   )
 }
