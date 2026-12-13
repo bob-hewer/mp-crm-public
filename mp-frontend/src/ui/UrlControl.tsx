@@ -23,8 +23,8 @@ export function UrlControl({ label, appearance, disabled, clearLabel, value, onV
   const frame = controlProps({ ...appearance, variant: 'subtle' })
   return (
     <ControlGroup appearance={appearance} disabled={disabled} growIndex={1} label={label}>
-      <span style={frame.style} className={`${frame.className} pointer-events-none max-w-choice-limit text-neutral-ink`}>
-        <span className="truncate">{scheme}</span>
+      <span style={frame.style} className={`${frame.className} pointer-events-none max-w-choice-limit`}>
+        <span className="truncate text-muted">{scheme}</span>
       </span>
       <InputControl {...input} appearance={appearance} label={label} type="text" inputMode="url"
         aria-description={scheme} value={address} addHint={!!input.placeholder}
