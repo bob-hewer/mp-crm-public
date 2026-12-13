@@ -62,7 +62,7 @@ function Contact({ label, appearance, t, ref, disabled, value, onValueChange }: 
     <ControlGroup orientation="vertical" disabled={disabled} appearance={appearance}>
       <ControlGroup appearance={appearance} label={label} growIndex={0}>
         <InputControl ref={ref} label={label} appearance={appearance} type={examples[value.kind].type}
-          value={value.text} placeholder={t(value.kind)} onValueChange={text => onValueChange({ ...value, text })} />
+          value={value.text} onValueChange={text => onValueChange({ ...value, text })} />
         <Field.Root className="flex items-stretch">
           <SelectControl appearance={appearance} items={options} label={t('kind')} value={options[contactTypes.indexOf(value.kind)]}
             emptyLabel={t('empty')} onValueChange={option => {
@@ -71,7 +71,7 @@ function Contact({ label, appearance, t, ref, disabled, value, onValueChange }: 
         </Field.Root>
       </ControlGroup>
       <Field.Root>
-        <InputControl appearance={appearance} label={t('note')} placeholder={t('note')}
+        <InputControl appearance={appearance} label={t('note')}
           value={value.note} onValueChange={note => onValueChange({ ...value, note })} />
       </Field.Root>
     </ControlGroup>
@@ -83,13 +83,13 @@ const lists = {
   multi_email: examples.email, multi_phone: examples.phone, multi_url: examples.url,
 }
 
-function Files({ appearance, label, t, disabled }: Sample) {
+function Files({ appearance, label, disabled }: TileControl) {
   const [names, setNames] = useFieldDraft<string[]>([])
   const frame = controlProps(appearance, 'input')
   return (
     <div style={frame.style} data-disabled={disabled ? '' : undefined}
       className={`${frame.className} ${minimumHeight[appearance.size]} relative h-auto! w-full`}>
-      <span className="min-w-0 flex-1 wrap-anywhere">{names.length ? names.join(', ') : t('choose')}</span>
+      <span className="min-w-0 flex-1 wrap-anywhere">{names.join(', ')}</span>
       <IconPaperclip aria-hidden className={`${iconClass(appearance.size)} text-neutral-ink field-idle:opacity-0`} />
       <Field.Control type="file" multiple disabled={disabled} aria-label={label}
         onChange={event => {
@@ -166,9 +166,9 @@ export function FieldSample({ fieldType, ...props }: Sample & { fieldType: Field
     case 'multi_url': return (
       <CollectionControl {...control} addLabel={t('add')} removeLabel={t('remove')}
         initial={[lists[fieldType].initial || t('alias')]} blank="" filled={value => !!value.trim()}>
-        {row => <InputControl {...row} appearance={appearance} type={lists[fieldType].type} placeholder={label} />}
+        {row => <InputControl {...row} appearance={appearance} type={lists[fieldType].type} />}
       </CollectionControl>
     )
-    case 'attachments': return <Files {...props} />
+    case 'attachments': return <Files {...control} />
   }
 }

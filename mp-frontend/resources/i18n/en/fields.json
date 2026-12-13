@@ -1,7 +1,7 @@
 {
   "title": "Tiled fields",
   "saveFailed": "Could not save your change. Check the value or try again.",
-  "saveConflict": "The record has changed. Reload the card before saving.",
+  "saveConflict": "Reload the card to get the current values before saving.",
   "types": "Show types",
   "details": "Details",
   "contacts": "Contact details",
@@ -71,7 +71,6 @@
   "note": "Contact label",
   "work": "Work",
   "remove": "Remove",
-  "choose": "Choose files",
   "name": "Nine Songs",
   "description": "Studio recording with live instruments.",
   "alias": "Side A",

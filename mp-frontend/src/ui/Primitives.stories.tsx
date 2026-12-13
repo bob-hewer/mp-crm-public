@@ -28,7 +28,7 @@ function InputSample({ t, options, appearance, monaco }: SampleProps & { monaco:
   const Input = monaco ? MonacoInput : InputControl
   const [value, setValue] = useState('CRM-42')
   return (
-    <Input disabled={options.disabled} appearance={appearance} label={t(monaco ? 'monaco' : 'input')} placeholder={t('search')}
+    <Input disabled={options.disabled} appearance={appearance} label={t(monaco ? 'monaco' : 'input')}
       value={value} onValueChange={setValue}
       leading={options.leading && <IconSearch />} trailing={options.trailing && <IconCheck />}
       leadingAction={options.leadingAction ? {

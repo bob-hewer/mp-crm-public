@@ -2,7 +2,8 @@ import { Combobox } from '@base-ui/react/combobox'
 import { Field } from '@base-ui/react/field'
 import { IconListSearch, IconPlus, IconX } from '@tabler/icons-react'
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { readRelation, type RelationBinding } from '../relations'
+import type { MemberChange } from '../records'
+import { readRelation, readRelationMembers, type RelationBinding } from '../relations'
 import { ButtonControl, segmentButtonAppearance } from './ActionControls'
 import { ComboboxEntry, ComboboxPopup, itemClasses } from './ChoiceControls'
 import { ControlAvatar } from './ControlAvatar'
@@ -96,6 +97,45 @@ function ReferenceTag({ value, options, remove }: {
     appearance={{ dark, variant: 'soft', tone, border: defaultAppearance.border }} trailingAction={remove} />
 }
 
+// A collection can include members whose identity is withheld. Never send
+// a replacement list built from just the IDs the editor can see.
+export function EditableRelationCollection({ field, target, fallback, initialValues, ...props }: Options & {
+  field: string
+  target?: string
+  fallback: string
+  initialValues: RelationValue[]
+  presentation: Multiple['presentation']
+  removeLabel: string
+}) {
+  const { polymorphic } = props
+  const key = identityFor(polymorphic)
+  function members(values: readonly RelationValue[]) {
+    const visible = new Map<string, { object: string; id: string }>()
+    for (const value of values) {
+      if (!hasTarget(value, polymorphic)) continue
+      const object = polymorphic ? value.object : target
+      if (!object) throw new Error('Missing relation target')
+      visible.set(key(value), { object, id: value.id })
+    }
+    return visible
+  }
+  const [values, onValuesChange] = useFieldDraft<RelationValue[] | undefined>(initialValues, {
+    write(save, previous, next) {
+      if (!previous || !next) return
+      const before = members(previous)
+      const after = members(next)
+      const changes: MemberChange[] = []
+      // Add before removing so a required relation never goes through an empty state.
+      for (const [id, member] of after) if (!before.has(id)) changes.push({ ...member, add: true })
+      for (const [id, member] of before) if (!after.has(id)) changes.push({ ...member, add: false })
+      if (changes.length) return save.changeMembers(field, changes)
+    },
+  }, row => readRelationMembers(row, field, polymorphic ? 'parents' : 'many', fallback))
+  if (values === undefined) return null
+  return <RelationCollection {...props} values={values} onValuesChange={onValuesChange}
+    readOnly={props.readOnly || (!target && !polymorphic)} />
+}
+
 export function RelationCollection(props: Multiple) {
   return <RelationEditor {...props} />
 }
@@ -178,9 +218,11 @@ function RelationEditor(props: Single | Multiple) {
     }
   }, [value])
 
-  function cancel() {
+  function dismiss() {
+    // The dialog owns its pending choices. Closing it ends the outer edit
+    // like blur, preserving any clear or chip removal made before opening it.
     setDialog(null)
-    field?.finish(false)
+    field?.finish(true)
   }
 
   function accept(next: readonly RelationRecord[]) {
@@ -265,7 +307,7 @@ function RelationEditor(props: Single | Multiple) {
   )
   const entry = {
     ref: input, label, appearance, items: [], arrow: 'none', width: 'full',
-    emptyLabel: labels.empty, placeholder: chips && selected.length ? undefined : labels.search, onFocus: () => setOpen(true),
+    emptyLabel: labels.empty, onFocus: () => setOpen(true),
   } as const
   const editor = chips ? (
     <Combobox.Root<Option, true> {...chooser} multiple autoHighlight={!allowCreate} value={selected}
@@ -353,12 +395,12 @@ function RelationEditor(props: Single | Multiple) {
           {searchButton}
         </ControlGroup>
       )}
-      <Modal open={dialog !== null && !disabled} onClose={cancel} title={label} anchor={search}>
+      <Modal open={dialog !== null && !disabled} onClose={dismiss} title={label} anchor={search}>
         {dialog === 'picker'
           ? <RelationPicker records={sorted} polymorphic={polymorphic} initialObject={object} value={editable}
               multiple={multiple} labels={labels} dark={appearance.dark} required={required && editable.length === selected.length}
               renderCreate={allowCreate ? renderCreate : undefined} onApply={accept} />
-          : dialog && allowCreate && renderCreate({ ...dialog, object: object || undefined, onCreated: add, onCancel: cancel })}
+          : dialog && allowCreate && renderCreate({ ...dialog, object: object || undefined, onCreated: add, onCancel: dismiss })}
       </Modal>
     </>
   )

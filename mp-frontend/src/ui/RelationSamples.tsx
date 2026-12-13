@@ -4,11 +4,10 @@ import { useEffect, useState } from 'react'
 import { avatarInitials } from '../record-images'
 import { readRelation, readRelationMembers, relationBinding } from '../relations'
 import { ButtonControl, InputControl } from './ActionControls'
-import { EditableRelation, RelationCollection, type RelationRecord, type RelationValue } from './RelationControl'
+import { EditableRelation, EditableRelationCollection, type RelationRecord, type RelationValue } from './RelationControl'
 import { RelationObjectSelect, type RelationObjects } from './RelationObjects'
 import type { CreateForm } from './RelationPicker'
 import { textClasses } from './typography'
-import { useFieldDraft } from './field-edit'
 import { TiledField, TiledValue, type TileControl } from './TiledField'
 import { ControlAvatar } from './ControlAvatar'
 import { Modal } from './Modal'
@@ -101,9 +100,9 @@ function ManySample({ initial, control, options, presentation }: {
   options: SampleOptions
   presentation: 'rows' | 'tags'
 }) {
-  const [values, onValuesChange] = useFieldDraft(initial)
-  return <RelationCollection {...control} {...sampleOptions(options, control.appearance.dark)}
-    presentation={presentation} removeLabel={options.t('remove')} values={values} onValuesChange={onValuesChange} />
+  return <EditableRelationCollection {...control} {...sampleOptions(options, control.appearance.dark)}
+    field={options.polymorphic ? 'connections' : 'people'} target={options.target}
+    initialValues={initial} fallback={options.t('recordLabel')} presentation={presentation} removeLabel={options.t('remove')} />
 }
 
 function sampleOptions({ records, target, onCreate, t, polymorphic }: SampleOptions, dark: boolean) {

@@ -136,7 +136,7 @@ export function RelationPicker({ records, value, multiple, required, labels, dar
       </div>
       {filter !== null && (
         <Field.Root>
-          <InputControl label={labels.search} placeholder={labels.search} leading={<IconSearch />} autoFocus
+          <InputControl label={labels.search} leading={<IconSearch />} autoFocus
             appearance={{ ...defaultAppearance, dark }} value={filter} onValueChange={setFilter} />
         </Field.Root>
       )}

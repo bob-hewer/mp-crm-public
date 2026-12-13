@@ -80,7 +80,7 @@ export function SubstitutionCombobox({
       {renderGroup(
         <>
           <ComboboxEntry inputId={inputId} ref={inputRef} label={label} appearance={appearance} arrow="none"
-            items={[]} width="full" emptyLabel={emptyLabel} placeholder={insertLabel}
+            items={[]} width="full" emptyLabel={emptyLabel}
             title={selected?.path} onFocus={event => event.currentTarget.select()}
             onKeyDown={event => {
               if (event.key !== 'ArrowRight' || event.nativeEvent.isComposing || event.shiftKey

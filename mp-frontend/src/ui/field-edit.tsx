@@ -3,7 +3,7 @@ import {
   createContext, useContext, useEffect, useMemo, useRef, useState,
   type Dispatch, type ReactNode, type SetStateAction,
 } from 'react'
-import { createRecordPatcher, RecordRequestError, type RecordProjection, type RecordValues } from '../records'
+import { createRecordPatcher, recordNeedsReload, type RecordProjection, type RecordValues } from '../records'
 
 type RecordEditor = {
   save: ReturnType<typeof createRecordPatcher>
@@ -40,11 +40,17 @@ export function useFieldSession() {
   return useContext(Session)
 }
 
+// Collections with partially visible members must write only the changes
+// relative to the submitted baseline. Plain fields encode one PATCH payload.
+type FieldWriter<T> = ((value: T) => RecordValues) | {
+  write: (save: RecordEditor['save'], previous: T, next: T) => Promise<RecordProjection | undefined> | undefined
+}
+
 // Bind one logical value per field. A compound control supplies its whole tuple
 // and serializes the writable attributes together at the end of the edit.
 export function useFieldDraft<T>(
   initial: T | (() => T),
-  encode?: (value: T) => RecordValues,
+  writer?: FieldWriter<T>,
   readSaved?: (row: RecordProjection) => T,
   normalize?: (draft: T) => T,
 ): [T, Dispatch<SetStateAction<T>>] {
@@ -79,12 +85,19 @@ export function useFieldDraft<T>(
           accepted.current = baseline.current = draft
           return
         }
-        if (!encode) throw new Error('A record field needs a writable attribute mapping')
-        const values = encode(draft)
-        if (JSON.stringify(values) === JSON.stringify(encode(baseline.current))) return
+        if (!writer) throw new Error('A record field needs a writable attribute mapping')
+        let operation
+        if (typeof writer === 'function') {
+          const values = writer(draft)
+          if (JSON.stringify(values) === JSON.stringify(writer(baseline.current))) return
+          operation = record.save(values)
+        } else {
+          operation = writer.write(record.save, baseline.current, draft)
+          if (!operation) return
+        }
         const request = ++submitted.current
         baseline.current = draft
-        return record.save(values).then(row => {
+        return operation.then(row => {
           const saved = row && readSaved ? readSaved(row) : draft
           accepted.current = saved
           // Keep the new baseline for Escape without overwriting a newer edit.
@@ -146,7 +159,7 @@ export function EditableField({ fieldType, className, disabled, children }: Prop
     function failed(reason: unknown) {
       if (!record) return
       change.current ??= pending
-      setError(reason instanceof RecordRequestError && reason.status === 409 ? record.conflict : record.error)
+      setError(recordNeedsReload(reason) ? record.conflict : record.error)
     }
     try {
       const request = pending.save(record)

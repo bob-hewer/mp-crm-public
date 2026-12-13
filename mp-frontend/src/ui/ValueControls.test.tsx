@@ -26,9 +26,13 @@ it('preserves multiline input and control state when switching variants', async 
   const user = userEvent.setup()
   const { rerender } = render(<TextareaControl appearance={appearance} label="Notes" />)
   const notes = screen.getByRole('textbox', { name: 'Notes' })
+  expect(notes).not.toHaveAttribute('placeholder')
+  rerender(<TextareaControl appearance={appearance} label="Notes" placeholder="Optional details" />)
+  expect(notes).toHaveAttribute('placeholder', 'Optional details')
   await user.type(notes, 'One{Enter}Two')
   rerender(<TextareaControl appearance={{ ...appearance, variant: 'none' }} label="Notes" />)
   expect(notes).toHaveValue('One\nTwo')
+  expect(notes).not.toHaveAttribute('placeholder')
 })
 
 const choice = { ...appearance, variant: 'ghost' as const }

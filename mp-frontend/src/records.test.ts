@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { createRecordPatcher, getRecord, queryRecords, RecordRequestError, searchRecords } from './records'
+import { createRecordPatcher, getRecord, queryRecords, recordNeedsReload, RecordRequestError, searchRecords } from './records'
 
 const record = {
   object: 'Project', id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', version: 3, csrfToken: 'session-csrf',
@@ -116,4 +116,86 @@ it('does not send an empty edit or coerce a non-finite number to a clear', async
   await patch({})
   await expect(patch({ amount: NaN })).rejects.toThrow()
   expect(fetch).not.toHaveBeenCalled()
+})
+
+const member = { object: 'Contact', id: '1ab9f7fe-b1a3-4f98-8577-595e578efe31', add: false }
+const members = path + '/relations/people'
+
+it('queues membership changes between patches, refreshing the version after each bodyless delete', async () => {
+  const values = { people: [{ name: 'Private', canOpen: false }] }
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(saved(7))
+    .mockResolvedValueOnce(saved(10))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(Response.json({ id: record.id, version: 19, values }))
+    .mockResolvedValueOnce(saved(20))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  const edits = [{ ...member, object: 'Company', add: true }, member]
+  const first = patch({ name: 'North' })
+  const batch = patch.changeMembers('people', edits)
+  const last = patch({ name: 'South' })
+  edits[0].add = false
+  await first
+  await expect(batch).resolves.toMatchObject({ object: record.object, id: record.id, values })
+  await last
+  expect(fetch.mock.calls.map(([url, init]) => [init.method, url])).toEqual([
+    ['PATCH', path],
+    ['PUT', members + '/Company/' + member.id + '?version=7'],
+    ['DELETE', members + '/Contact/' + member.id + '?version=10'],
+    ['GET', members],
+    ['PATCH', path],
+  ])
+  for (const [, init] of fetch.mock.calls.slice(1, 3)) {
+    expect(init).not.toHaveProperty('body')
+    expect(init.credentials).toBe('same-origin')
+    expect(init.headers['X-CSRF-Token']).toBe(record.csrfToken)
+  }
+  expect(JSON.parse(fetch.mock.calls[4][1].body)).toEqual({ version: 19, values: { name: 'South' } })
+})
+
+it('validates every member before starting and skips empty batches', async () => {
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  await expect(patch.changeMembers('people', [])).resolves.toBeUndefined()
+  await expect(patch.changeMembers('bad/key', [member])).rejects.toThrow()
+  await expect(patch.changeMembers('people', [member, { ...member, object: '../' }])).rejects.toThrow()
+  await expect(patch.changeMembers('people', [member, { ...member, id: 'bad' }])).rejects.toThrow()
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('allows a correction after a rejected first member and returns the PUT projection', async () => {
+  const values = { people: [{ id: member.id, canOpen: true }] }
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ error: 'validation_failed' }, { status: 400 }))
+    .mockResolvedValueOnce(Response.json({ id: record.id, version: 3, values }))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  await expect(patch.changeMembers('people', [member])).rejects.toMatchObject({ status: 400, code: 'validation_failed' })
+  await expect(patch.changeMembers('people', [{ ...member, add: true }])).resolves.toMatchObject({ object: record.object, values })
+  expect(fetch.mock.calls[1][0]).toBe(members + '/Contact/' + member.id + '?version=3')
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it.each(['refresh', 'partial', 'conflict'])('blocks all writes after a membership %s failure', async failure => {
+  const fetch = vi.fn()
+  const batch = [member]
+  if (failure === 'refresh') fetch.mockResolvedValueOnce(new Response(null, { status: 204 }))
+  if (failure === 'partial') {
+    batch.unshift({ ...member, object: 'Company', add: true })
+    fetch.mockResolvedValueOnce(saved(5))
+  }
+  fetch.mockResolvedValueOnce(new Response(null, { status: failure === 'conflict' ? 409 : 400 }))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  const edit = patch.changeMembers('people', batch)
+  const queued = patch({ name: 'North' })
+  const failureReason = await edit.catch((error: unknown) => error)
+  expect(recordNeedsReload(failureReason)).toBe(true)
+  if (failure === 'conflict') expect(failureReason).toMatchObject({ status: 409 })
+  else expect(failureReason).toMatchObject({ cause: { status: 400 } })
+  await expect(queued).rejects.toBe(failureReason)
+  await expect(patch.changeMembers('people', [member])).rejects.toBe(failureReason)
+  expect(fetch).toHaveBeenCalledTimes(failure === 'conflict' ? 1 : 2)
 })

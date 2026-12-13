@@ -46,11 +46,11 @@ export function NumberControl({ appearance, label, decrease, increase, ...props 
 type Multiline = Control & Pick<ComponentProps<typeof Field.Control>,
   'defaultValue' | 'value' | 'onValueChange' | 'readOnly' | 'placeholder'>
 
-export function TextareaControl({ appearance, label, placeholder = label, ...props }: Multiline) {
+export function TextareaControl({ appearance, label, ...props }: Multiline) {
   const frame = controlProps(appearance, 'input')
   const disabled = useControlDisabled(props.disabled)
   return (
-    <Field.Control {...props} disabled={disabled} aria-label={label} placeholder={placeholder} render={<textarea rows={2} cols={8} />}
+    <Field.Control {...props} disabled={disabled} aria-label={label} render={<textarea rows={2} cols={8} />}
       style={frame.style} className={`${frame.className} ${minimumHeight[appearance.size]} h-auto! w-full min-w-0 resize-y py-1 placeholder:text-current/60`} />
   )
 }

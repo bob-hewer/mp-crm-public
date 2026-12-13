@@ -38,7 +38,7 @@ export function RelationObjectSelect({ config, value, onChange, appearance, conc
         disabled={locked} arrow={locked ? 'none' : undefined}
         triggerClassName={locked ? 'data-disabled:cursor-default!' : undefined}
         items={options.map(item => item.key)} itemLabels={Object.fromEntries(options.map(item => [item.key, item.label]))}
-        placeholder={concrete ? config.objectLabel : config.allLabel} value={concrete && !value ? null : value}
+        value={concrete && !value ? null : value}
         onValueChange={key => onChange?.(key ?? '')} />
     </Field.Root>
   )
