@@ -28,12 +28,18 @@ it('sorts raw numbers instead of formatted cell text and keeps an empty table us
   expect(screen.getByRole('table', { name: 'Orders' })).toHaveClass('w-full', 'border-y')
 })
 
-it('shares filtered records and confirmed stage edits across the three views', async () => {
+it('shares filtered records and confirmed stage edits across all four views', async () => {
   const user = userEvent.setup()
   const Records = records.component
   render(<Records />)
   await user.type(screen.getByRole('textbox'), '2048')
   expect(screen.getAllByRole('row')).toHaveLength(2)
+  expect(screen.queryByRole('combobox', { name: 'Группировка' })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('tab', { name: 'Список' }))
+  const checkbox = screen.getByRole('checkbox')
+  await user.click(checkbox)
+  expect(checkbox).toBeChecked()
+  expect(screen.getByRole('listitem')).toHaveTextContent('2048')
   await user.click(screen.getByRole('tab', { name: 'Галерея' }))
   const card = screen.getByRole('article')
   await user.click(within(card).getByRole('button'))
@@ -46,6 +52,9 @@ it('shares filtered records and confirmed stage edits across the three views', a
   const done = screen.getByRole('region', { name: 'Готово' })
   expect(within(done).getByRole('article')).toHaveTextContent('2048')
   await user.click(screen.getByRole('radio', { name: 'English' }))
+  await user.click(screen.getByRole('tab', { name: 'List' }))
+  expect(screen.getByRole('checkbox')).toBeChecked()
+  expect(screen.getByRole('listitem')).toHaveTextContent('Done')
   await user.click(screen.getByRole('tab', { name: 'Table' }))
   expect(screen.getAllByRole('row')[1]).toHaveTextContent('Done')
   await user.click(screen.getByRole('button', { name: 'Clear search' }))

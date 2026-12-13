@@ -1,6 +1,7 @@
-import { DragDropProvider, DragOverlay, useDroppable } from '@dnd-kit/react'
-import { isSortable, useSortable } from '@dnd-kit/react/sortable'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useDroppable } from '@dnd-kit/react'
+import { useSortable } from '@dnd-kit/react/sortable'
+import type { ReactNode } from 'react'
+import { SortableRecords } from './SortableRecords'
 import { colorTransition } from '../button-preview'
 import { textClasses } from '../typography'
 
@@ -67,104 +68,20 @@ function Lane<T>({ column, emptyLabel, isDropTarget, children, empty }: {
   )
 }
 
-type Slot = { column: string; index: number }
-
-function insertionSlot(board: HTMLElement, id: string, x: number, y: number): Slot | undefined {
-  for (const lane of board.querySelectorAll<HTMLElement>(':scope > [data-column]')) {
-    const rect = lane.getBoundingClientRect()
-    if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) continue
-    const list = lane.querySelector<HTMLElement>(':scope > [data-items]')
-    const column = lane.dataset.column
-    if (!list || !column) continue
-    const origin = list.getBoundingClientRect().top
-    let index = 0
-    // Layout offsets reflect where the neighbours are now, even while the
-    // sortable transition is animating them out of their previous positions.
-    for (const card of list.querySelectorAll<HTMLElement>(':scope > [data-record]')) {
-      if (card.dataset.record === id) continue
-      if (y < origin + card.offsetTop + card.offsetHeight / 2) break
-      index++
-    }
-    return { column, index }
-  }
-}
-
 export function RecordBoard<T>({ columns, label, onMove, rowId, moveLabel, emptyLabel, children }: BoardProps<T>) {
-  const board = useRef<HTMLElement>(null)
-  const pointer = useRef<{ x: number; y: number } | null>(null)
-  const [drag, setDrag] = useState<{ id: string; slot?: Slot }>()
-  const activeId = drag?.id
-  const recordById = (id: string) => columns.flatMap(column => column.records).find(record => rowId(record) === id)
-  const dragged = activeId !== undefined ? recordById(activeId) : undefined
-  const update = useCallback((slot?: Slot) => setDrag(previous => {
-    if (!previous || previous.slot?.column === slot?.column && previous.slot?.index === slot?.index) return previous
-    return { id: previous.id, slot }
-  }), [])
-
-  // Auto-scroll can move a neighbour under a stationary pointer.
-  useEffect(() => {
-    if (activeId === undefined) return
-    const refresh = () => {
-      if (!board.current || !pointer.current) return
-      update(insertionSlot(board.current, activeId, pointer.current.x, pointer.current.y))
-    }
-    window.addEventListener('scroll', refresh, true)
-    return () => window.removeEventListener('scroll', refresh, true)
-  }, [activeId, update])
-
   return (
-    <DragDropProvider
-      onDragStart={({ operation: { source } }) => {
-        if (!isSortable(source)) return
-        setDrag({ id: String(source.id), slot: { column: String(source.group), index: source.index } })
-      }}
-      onDragMove={({ operation, to }) => {
-        if (!board.current || !to || operation.activatorEvent instanceof KeyboardEvent) return
-        pointer.current = to
-        update(insertionSlot(board.current, String(operation.source?.id), to.x, to.y))
-      }}
-      onDragOver={event => {
-        // React owns the preview so moves to empty columns and cancellation
-        // use the same path as reordering a non-empty column.
-        event.preventDefault()
-        const { target, source, activatorEvent } = event.operation
-        if (!(activatorEvent instanceof KeyboardEvent) || !target || source?.id === target.id) return
-        if (isSortable(target)) update({ column: String(target.group), index: target.index })
-        else update({ column: String(target.id), index: 0 })
-      }}
-      onDragEnd={({ canceled, operation: { source }, nativeEvent }) => {
-        pointer.current = null
-        setDrag(undefined)
-        if (canceled || !source) return
-        const id = String(source.id)
-        const record = recordById(id)
-        // The last pointer move may still be queued when the button is released.
-        const slot = board.current && nativeEvent instanceof PointerEvent
-          ? insertionSlot(board.current, id, nativeEvent.clientX, nativeEvent.clientY)
-          : drag?.slot
-        if (!slot || record === undefined) return
-        const destination = columns.find(column => column.id === slot.column)
-        if (destination && destination.records[slot.index] !== record) onMove(record, destination, slot.index)
-      }}>
-      <section ref={board} aria-label={label} className="flex w-full min-w-0 gap-3 overflow-x-auto">
-        {columns.map(column => {
-          const records = drag?.slot ? column.records.filter(record => record !== dragged) : [...column.records]
-          const active = drag?.slot?.column === column.id
-          if (drag?.slot && active && dragged !== undefined) records.splice(drag.slot.index, 0, dragged)
-          return (
-            <Lane key={column.id} column={column} emptyLabel={emptyLabel} empty={!records.length} isDropTarget={active}>
-              {records.map((record, index) => (
-                <SortableCard key={rowId(record)} id={rowId(record)} label={moveLabel(record)} group={column.id} index={index}>
-                  {children(record)}
-                </SortableCard>
-              ))}
-            </Lane>
-          )
-        })}
-      </section>
-      <DragOverlay dropAnimation={null}>
-        {dragged !== undefined && <div inert className="rounded-lg shadow-lg ring ring-accent">{children(dragged)}</div>}
-      </DragOverlay>
-    </DragDropProvider>
+    <SortableRecords<T, BoardColumn<T>> label={label} columns={columns} onMove={onMove} rowId={rowId}
+      className="flex w-full min-w-0 gap-3 overflow-x-auto"
+      preview={record => <div className="rounded-lg shadow-lg ring ring-accent">{children(record)}</div>}>
+      {(column, records, active) => (
+        <Lane key={column.id} column={column} emptyLabel={emptyLabel} empty={!records.length} isDropTarget={active}>
+          {records.map((record, index) => (
+            <SortableCard key={rowId(record)} id={rowId(record)} label={moveLabel(record)} group={column.id} index={index}>
+              {children(record)}
+            </SortableCard>
+          ))}
+        </Lane>
+      )}
+    </SortableRecords>
   )
 }

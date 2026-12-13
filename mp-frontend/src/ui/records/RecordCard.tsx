@@ -1,5 +1,6 @@
 import { Button } from '@base-ui/react/button'
 import type { ReactNode } from 'react'
+import { coverAspect, type CoverFormat } from '../CoverFormat'
 import { colorTransition } from '../button-preview'
 import { textClasses } from '../typography'
 
@@ -41,17 +42,17 @@ type Detail = { key: string; label: string; value: ReactNode }
 type GalleryProps = Pick<CardProps, 'title' | 'reference' | 'action' | 'onOpen'> & {
   image: ReactNode
   mode: 'avatar' | 'cover'
+  coverFormat?: CoverFormat
   fields: readonly Detail[]
 }
 
-export function GalleryCard({ title, reference, action, image, mode, fields, onOpen }: GalleryProps) {
+export function GalleryCard({ title, reference, action, image, mode, coverFormat, fields, onOpen }: GalleryProps) {
   return (
     <article className={`relative flex min-w-0 flex-col overflow-hidden rounded-lg border-card border-outline
       bg-surface hover:border-control-border focus-within:border-accent ${colorTransition}`}>
-      <div data-image-mode={mode} className={mode === 'cover'
-        ? 'aspect-video overflow-hidden bg-elevated'
-        : 'mx-auto mt-4 size-28 overflow-hidden rounded-full bg-elevated'}>
-        {image}
+      <div data-image-mode={mode} className={`relative shrink-0 overflow-hidden bg-elevated ${mode === 'cover'
+        ? coverAspect(coverFormat) : 'mx-auto mt-4 size-28 rounded-full'}`}>
+        <div className="absolute inset-0 [&_img]:size-full [&_img]:object-cover">{image}</div>
       </div>
       <div className="flex grow flex-col gap-2 p-4">
         <header className="flex items-center justify-between gap-2">

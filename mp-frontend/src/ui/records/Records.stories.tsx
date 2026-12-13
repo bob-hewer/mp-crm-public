@@ -2,33 +2,38 @@ import { Button } from '@base-ui/react/button'
 import { Tabs } from '@base-ui/react/tabs'
 import { setupI18n } from '@lingui/core'
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { IconCalendar, IconLayoutGrid, IconLayoutKanban, IconSearch, IconTable, IconX } from '@tabler/icons-react'
+import { IconCalendar, IconLayoutGrid, IconLayoutKanban, IconList, IconMusic, IconSearch, IconTable, IconX } from '@tabler/icons-react'
 import { useMemo, useState } from 'react'
 import en from '../../../resources/i18n/en/record-views.json'
 import ru from '../../../resources/i18n/ru/record-views.json'
 import { ButtonControl, InputControl } from '../ActionControls'
 import { SelectControl } from '../ChoiceControls'
+import { CoverFormatControl, type CoverFormat } from '../CoverFormat'
 import { ControlAvatar } from '../ControlAvatar'
 import { Modal } from '../Modal'
 import { Showcase } from '../Showcase'
 import { Tag } from '../Tag'
+import { SwitchControl } from '../ValueControls'
 import { buttonTone } from '../button-preview'
 import { defaultAppearance } from '../control-appearance'
 import { textClasses } from '../typography'
 import { RecordBoard } from './RecordBoard'
 import { OrderArtwork } from './OrderArtwork'
 import { GalleryCard, RecordCard, RecordDetails, RecordGrid } from './RecordCard'
+import { RecordLine, lineLayouts, type LineLayout } from './RecordLine'
+import { RecordList } from './RecordList'
+import { moveVisibleRecord } from './SortableRecords'
 import { RecordTable, type RecordColumns } from './RecordTable'
 
 const messages = { en, ru: ru satisfies typeof en }
 const stages = { received: 'blue', active: 'violet', review: 'amber', done: 'emerald' } as const
 const owners = { ownerA: 'text-blue-500', ownerB: 'text-violet-500', ownerC: 'text-rose-500', ownerD: 'text-teal-500' }
-const views = { table: IconTable, kanban: IconLayoutKanban, gallery: IconLayoutGrid }
+const views = { table: IconTable, list: IconList, kanban: IconLayoutKanban, gallery: IconLayoutGrid }
 type View = keyof typeof views
-const groupOptions = ['ungrouped', 'stage', 'client', 'owner'] as const
+const groupOptions = ['ungrouped', 'hierarchy', 'stage', 'client', 'owner'] as const
 const imageModes = ['cover', 'avatar'] as const
 type GroupOption = typeof groupOptions[number]
-type Props = { view?: View; grouping?: GroupOption }
+type Props = { view?: View; grouping?: GroupOption; layout?: LineLayout }
 type Stage = keyof typeof stages
 type Message = keyof typeof en
 type Translate = (key: Message) => string
@@ -50,6 +55,10 @@ const orders = [
   ['2038', 'master', 'clientC', 'ownerD', '2026-12-14', 63000, 'review'],
   ['2037', 'series', 'clientF', 'ownerA', '2026-12-09', 81000, 'done'],
 ] as const
+
+const orderParents: Record<string, string | undefined> = {
+  '2044': '2048', '2042': '2048', '2038': '2044', '2039': '2047', '2041': '2043',
+}
 
 type Assignment = { clientKey: typeof orders[number][2]; ownerKey: keyof typeof owners }
 type Order = Assignment & {
@@ -117,8 +126,14 @@ function OrderDialog({ order, t, dark, onClose, apply, amount, date }: {
   )
 }
 
-function Orders({ locale, dark, view, grouping }: Props & { locale: keyof typeof messages; dark: boolean }) {
+function Orders({ locale, dark, view, grouping, layout }: Props & { locale: keyof typeof messages; dark: boolean }) {
   const [groupBy, group] = useState<GroupOption>(grouping ?? 'ungrouped')
+  const [customLayout, setLineLayout] = useState<LineLayout | undefined>(layout)
+  const lineLayout = customLayout ?? (groupBy === 'hierarchy' ? 'twoLines' : 'singleLine')
+  const [parents, setParents] = useState(orderParents)
+  const [showDone, setShowDone] = useState(true)
+  const [checked, setChecked] = useState<Set<string>>(new Set())
+  const [coverFormat, setCoverFormat] = useState<CoverFormat>('portrait')
   const [imageMode, setImageMode] = useState<typeof imageModes[number]>('cover')
   const [changes, change] = useState<Record<string, Partial<Assignment>>>({})
   const [ordered, reorder] = useState<readonly (typeof orders)[number][]>(orders)
@@ -135,17 +150,18 @@ function Orders({ locale, dark, view, grouping }: Props & { locale: keyof typeof
   }).format, [locale])
   const format = useMemo(() => new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }), [locale])
   const date = (row: Order) => <time dateTime={row.deadline}>{format.format(new Date(row.deadline))}</time>
-  const data = useMemo<Order[]>(() => {
+  const allRecords = useMemo<Order[]>(() => ordered.map(([id, title, client, owner, deadline, budget, stage]) => {
+    const clientKey = changes[id]?.clientKey ?? client
+    const ownerKey = changes[id]?.ownerKey ?? owner
+    return {
+      id, title: t(title), clientKey, client: t(clientKey), ownerKey, owner: t(ownerKey),
+      avatarColor: owners[ownerKey], deadline, budget, stage: assignments[id] ?? stage,
+    }
+  }), [t, ordered, assignments, changes])
+  const data = useMemo(() => {
     const term = query.trim().toLocaleLowerCase(locale)
-    return ordered.map(([id, title, client, owner, deadline, budget, stage]) => {
-      const clientKey = changes[id]?.clientKey ?? client
-      const ownerKey = changes[id]?.ownerKey ?? owner
-      return {
-        id, title: t(title), clientKey, client: t(clientKey), ownerKey, owner: t(ownerKey),
-        avatarColor: owners[ownerKey], deadline, budget, stage: assignments[id] ?? stage,
-      }
-    }).filter(row => [row.id, row.title, row.client, row.owner].some(text => text.toLocaleLowerCase(locale).includes(term)))
-  }, [locale, t, ordered, assignments, changes, query])
+    return allRecords.filter(row => [row.id, row.title, row.client, row.owner].some(text => text.toLocaleLowerCase(locale).includes(term)))
+  }, [locale, allRecords, query])
   const { border, radius } = defaultAppearance
   const badge = (stage: Stage) => (
     <Tag label={t(stage)} shape="badge" appearance={{ dark, border, variant: 'soft', tone: buttonTone(dark, stages[stage]) }} />
@@ -157,15 +173,15 @@ function Orders({ locale, dark, view, grouping }: Props & { locale: keyof typeof
         {row.original.title}
       </Button>
     ) },
-    { accessorKey: 'client', header: t('client'), getGroupingValue: row => row.clientKey },
+    { accessorKey: 'client', header: t('client') },
     { id: 'stage', header: t('stage'), accessorFn: order => stageKeys.indexOf(order.stage), cell: ({ row }) => badge(row.original.stage) },
-    { accessorKey: 'owner', header: t('owner'), getGroupingValue: row => row.ownerKey, cell: ({ row }) => person(row.original) },
+    { accessorKey: 'owner', header: t('owner'), cell: ({ row }) => person(row.original) },
     { accessorKey: 'deadline', header: t('deadline'), cell: ({ row }) => date(row.original) },
     { accessorKey: 'budget', header: t('budget'), cell: ({ row }) => amount(row.original.budget) },
   ], [dark, t, amount, format])
 
-  const subtotal = (rows: Order[]) => amount(rows.reduce((sum, row) => sum + row.budget, 0))
-  const selectedOrder = data.find(row => row.id === selected)
+  const subtotal = (rows: readonly Order[]) => amount(rows.reduce((sum, row) => sum + row.budget, 0))
+  const selectedOrder = allRecords.find(row => row.id === selected)
   function move(order: Order, stage: Stage) {
     assign(previous => ({ ...previous, [order.id]: stage }))
   }
@@ -184,25 +200,58 @@ function Orders({ locale, dark, view, grouping }: Props & { locale: keyof typeof
   }
   function moveToGroup(row: Order, destination: Order) {
     if (groupBy === 'stage') return move(row, destination.stage)
-    if (groupBy === 'ungrouped') return
+    if (groupBy === 'ungrouped' || groupBy === 'hierarchy') return
     const key = groupBy === 'client' ? 'clientKey' : 'ownerKey'
     change(previous => ({ ...previous, [row.id]: { ...previous[row.id], [key]: destination[key] } }))
   }
+  function reorderVisible(row: Order, items: readonly Order[], index: number) {
+    reorder(previous => moveVisibleRecord(previous, row.id, items.map(item => item.id), index, item => item[0]))
+  }
   function content(mode: View) {
     if (mode === 'table') return (
-      <RecordTable label={t('table')} columns={columns} data={data} rowId={row => row.id} alignEnd={['budget']} emptyLabel={t('empty')}
-        grouping={groupBy === 'ungrouped' ? undefined : {
-          column: groupBy, heading: row => groupBy === 'stage' ? badge(row.stage) : groupBy === 'owner' ? person(row) : row.client,
-          summary: subtotal, onMove: moveToGroup, moveLabel: row => t('move') + ' ' + row.title,
-          collapseAllLabel: t('collapseAll'), expandAllLabel: t('expandAll'),
-        }} />
+      <RecordTable label={t('table')} columns={columns} data={data} rowId={row => row.id} alignEnd={['budget']} emptyLabel={t('empty')} />
+    )
+    if (mode === 'list') return (
+      <RecordList<Order> label={t('list')} data={data} rowId={row => row.id} emptyLabel={t('empty')}
+        moveLabel={row => t('move') + ' ' + row.title} onReorder={reorderVisible}
+        {...(groupBy === 'hierarchy' ? { hierarchy: {
+          parentId: row => parents[row.id], allRecords, maxDepth: 4,
+          canAccept: row => row.stage !== 'done',
+          completed: showDone ? row => row.stage === 'done' : undefined,
+          countLabel: t(showDone ? 'doneCount' : 'childCount'),
+          toggleLabel: (row, expanded) => t(expanded ? 'collapseBranch' : 'expandBranch') + ' ' + row.title,
+          collapseAllLabel: t('collapseBranches'), expandAllLabel: t('expandBranches'), rootLabel: t('moveToRoot'),
+          onParentChange: (row, parent) => setParents(previous => ({ ...previous, [row.id]: parent?.id })),
+        } } : groupBy === 'ungrouped' ? {} : { grouping: {
+          key: row => groupBy + ':' + (groupBy === 'stage' ? row.stage : groupBy === 'client' ? row.clientKey : row.ownerKey),
+          compare: (a, b) => groupBy === 'stage'
+            ? stageKeys.indexOf(a.stage) - stageKeys.indexOf(b.stage)
+            : a[groupBy].localeCompare(b[groupBy], locale),
+          heading: row => groupBy === 'stage' ? badge(row.stage) : groupBy === 'owner' ? person(row) : row.client,
+          summary: subtotal, onMove: moveToGroup, collapseAllLabel: t('collapseAll'), expandAllLabel: t('expandAll'),
+        } })}>
+        {(row, branch) => (
+          <RecordLine layout={lineLayout} branch={branch} title={row.title} reference={<>№ {row.id}</>} icon={<IconMusic aria-hidden className="size-icon-sm" />}
+            detail={row.client} status={badge(row.stage)} person={lineLayout === 'singleLine' ? person(row) : row.owner}
+            date={date(row)} amount={amount(row.budget)} onOpen={() => select(row.id)}
+            selection={{
+              dark, label: t('select') + ' ' + row.title, checked: checked.has(row.id),
+              onChange: value => setChecked(previous => {
+                const next = new Set(previous)
+                if (value) next.add(row.id)
+                else next.delete(row.id)
+                return next
+              }),
+            }} />
+        )}
+      </RecordList>
     )
     if (!data.length) return <p role="status" className="py-6 text-center text-muted">{t('empty')}</p>
     if (mode === 'gallery') return (
       <RecordGrid label={t('gallery')}>
         {data.map(row => (
           <GalleryCard key={row.id} reference={<>№ {row.id}</>} title={row.title} onOpen={() => select(row.id)}
-            mode={imageMode} image={<OrderArtwork id={row.id} />} action={badge(row.stage)}
+            mode={imageMode} coverFormat={coverFormat} image={<OrderArtwork id={row.id} />} action={badge(row.stage)}
             fields={[
               { key: 'client', label: t('client'), value: row.client },
               { key: 'owner', label: t('owner'), value: row.owner },
@@ -223,19 +272,7 @@ function Orders({ locale, dark, view, grouping }: Props & { locale: keyof typeof
           const stage = stageKeys.find(key => key === column.id)
           if (!stage) return
           if (stage !== row.stage) move(row, stage)
-          // Anchor the move to visible neighbours so filtering never removes
-          // hidden orders or changes the relative order of untouched records.
-          const peers = column.records.filter(peer => peer.id !== row.id)
-          const anchor = peers[index] ?? peers.at(-1)
-          if (!anchor) return
-          reorder(previous => {
-            const item = previous.find(([id]) => id === row.id)
-            if (!item) return previous
-            const next = previous.filter(order => order !== item)
-            const position = next.findIndex(([id]) => id === anchor.id)
-            next.splice(position + (peers[index] ? 0 : 1), 0, item)
-            return next
-          })
+          reorderVisible(row, column.records, index)
         }}>
         {card}
       </RecordBoard>
@@ -258,17 +295,32 @@ function Orders({ locale, dark, view, grouping }: Props & { locale: keyof typeof
             })}
           </Tabs.List>
         )}
-        {current === 'table' && (
-          <SelectControl width="auto" label={t('groupBy')} items={groupOptions} value={groupBy}
-            itemLabels={Object.fromEntries(groupOptions.map(key => [key, t(key)]))} emptyLabel={t('ungrouped')}
-            appearance={{ ...defaultAppearance, variant: 'subtle', size: 'sm', fontSize: 'sm', dark }}
-            onValueChange={value => group(groupOptions.find(key => key === value) ?? 'ungrouped')} />
+        {current === 'list' && (
+          <div className="flex flex-wrap gap-2">
+            <SelectControl width="auto" label={t('layout')} items={lineLayouts} value={lineLayout}
+              itemLabels={{ singleLine: t('singleLine'), twoLines: t('twoLines') }} emptyLabel={t('singleLine')}
+              appearance={{ ...defaultAppearance, variant: 'subtle', size: 'sm', fontSize: 'sm', dark }}
+              onValueChange={value => setLineLayout(value === 'twoLines' ? value : 'singleLine')} />
+            <SelectControl width="auto" label={t('groupBy')} items={groupOptions} value={groupBy}
+              itemLabels={Object.fromEntries(groupOptions.map(key => [key, t(key)]))} emptyLabel={t('ungrouped')}
+              appearance={{ ...defaultAppearance, variant: 'subtle', size: 'sm', fontSize: 'sm', dark }}
+              onValueChange={value => group(groupOptions.find(key => key === value) ?? 'ungrouped')} />
+            {groupBy === 'hierarchy' && (
+              <div>
+                <SwitchControl label={t('showDone')} checked={showDone} onCheckedChange={setShowDone}
+                  appearance={{ ...defaultAppearance, variant: 'none', size: 'sm', fontSize: 'sm', dark }} />
+              </div>
+            )}
+          </div>
         )}
         {current === 'gallery' && (
-          <SelectControl width="auto" label={t('image')} items={imageModes} value={imageMode}
-            itemLabels={{ cover: t('cover'), avatar: t('avatar') }} emptyLabel={t('cover')}
-            appearance={{ ...defaultAppearance, variant: 'subtle', size: 'sm', fontSize: 'sm', dark }}
-            onValueChange={value => setImageMode(value === 'avatar' ? value : 'cover')} />
+          <div className="flex flex-wrap gap-2">
+            <SelectControl width="auto" label={t('image')} items={imageModes} value={imageMode}
+              itemLabels={{ cover: t('cover'), avatar: t('avatar') }} emptyLabel={t('cover')}
+              appearance={{ ...defaultAppearance, variant: 'subtle', size: 'sm', fontSize: 'sm', dark }}
+              onValueChange={value => setImageMode(value === 'avatar' ? value : 'cover')} />
+            {imageMode === 'cover' && <CoverFormatControl value={coverFormat} onChange={setCoverFormat} dark={dark} t={t} />}
+          </div>
         )}
         <div className="flex min-w-0 grow basis-80 flex-wrap items-center justify-between gap-x-3 gap-y-2 sm:justify-end">
           <span className="text-sm text-muted">{t('total')} · {data.length} · <strong className="font-semibold tabular-nums">{subtotal(data)}</strong></span>
@@ -302,6 +354,8 @@ export default meta
 type Story = StoryObj<typeof meta>
 export const Default: Story = {}
 export const Table: Story = { args: { view: 'table' } }
+export const List: Story = { args: { view: 'list' } }
+export const GroupedList: Story = { args: { view: 'list', grouping: 'stage', layout: 'twoLines' } }
+export const HierarchicalList: Story = { args: { view: 'list', grouping: 'hierarchy' } }
 export const Kanban: Story = { args: { view: 'kanban' } }
 export const Gallery: Story = { args: { view: 'gallery' } }
-export const GroupedTable: Story = { args: { view: 'table', grouping: 'stage' } }

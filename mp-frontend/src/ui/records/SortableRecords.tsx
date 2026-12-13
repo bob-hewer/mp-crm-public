@@ -1,0 +1,162 @@
+import { DragDropProvider, DragOverlay, type DragDropEventHandlers } from '@dnd-kit/react'
+import { isSortable } from '@dnd-kit/react/sortable'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+
+type RecordColumn<T> = { id: string; records: readonly T[] }
+
+type SortableProps<T, Column extends RecordColumn<T>> = {
+  label: string
+  className: string
+  columns: readonly Column[]
+  rowId: (record: T) => string
+  onMove: (record: T, column: Column, index: number) => void
+  sensors?: ComponentProps<typeof DragDropProvider>['sensors']
+  preview: (record: T, keyboard: boolean) => ReactNode
+  children: (column: Column, records: T[], active: boolean) => ReactNode
+}
+
+// Anchor a move to a visible neighbour. Replacing the complete order with
+// the filtered list would discard unrelated records and hidden neighbours.
+export function moveVisibleRecord<T>(
+  all: readonly T[], id: string, visibleIds: readonly string[], index: number, rowId: (row: T) => string,
+): readonly T[] {
+  const itemIndex = all.findIndex(row => rowId(row) === id)
+  if (itemIndex < 0 || visibleIds[index] === id) return all
+  const peers = visibleIds.filter(peer => peer !== id)
+  const anchor = peers[index] ?? peers.at(-1)
+  if (anchor === undefined) return all
+  const next = [...all]
+  const [item] = next.splice(itemIndex, 1)
+  const position = next.findIndex(row => rowId(row) === anchor)
+  if (position < 0) return all
+  next.splice(position + (index < peers.length ? 0 : 1), 0, item)
+  return next
+}
+
+// Keyboard sensors set their target directly. When a list scrolls, hit-testing
+// at the original pointer coordinates would undo a keyboard move.
+const pointerCollisions: DragDropEventHandlers['onCollision'] = (event, manager) => {
+  if (manager.dragOperation.activatorEvent instanceof KeyboardEvent) event.preventDefault()
+}
+
+type Slot = { column: string; index: number }
+
+function insertionSlot(viewport: HTMLElement, id: string, x: number, y: number): Slot | undefined {
+  for (const lane of viewport.querySelectorAll<HTMLElement>(':scope > [data-column]')) {
+    const rect = lane.getBoundingClientRect()
+    if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) continue
+    const list = lane.querySelector<HTMLElement>('[data-items]')
+    const column = lane.dataset.column
+    if (!list || !column) continue
+    const origin = list.getBoundingClientRect().top
+    let index = 0
+    // Layout offsets reflect where the neighbours are now, even while the
+    // sortable transition is animating them out of their previous positions.
+    for (const item of list.querySelectorAll<HTMLElement>(':scope > [data-record]')) {
+      if (item.dataset.record === id) continue
+      if (y < origin + item.offsetTop + item.offsetHeight / 2) break
+      index++
+    }
+    return { column, index }
+  }
+}
+
+// Each group is a column. The board and lists use the same insertion
+// thresholds, pointer tracking, keyboard preview and cancellation behaviour.
+export function SortableRecords<T, Column extends RecordColumn<T>>({
+  columns, label, className, onMove, rowId, sensors, preview, children,
+}: SortableProps<T, Column>) {
+  const viewport = useRef<HTMLElement>(null)
+  const pointer = useRef<{ x: number; y: number } | null>(null)
+  const [drag, setDrag] = useState<{ id: string; slot?: Slot }>()
+  const keyboardId = useRef<string | undefined>(undefined)
+  const activeId = drag?.id
+  const recordById = (id: string) => columns.flatMap(column => column.records).find(record => rowId(record) === id)
+  const dragged = activeId !== undefined ? recordById(activeId) : undefined
+  const update = useCallback((slot?: Slot) => setDrag(previous => {
+    if (!previous || previous.slot?.column === slot?.column && previous.slot?.index === slot?.index) return previous
+    return { id: previous.id, slot }
+  }), [])
+
+  // Crossing a group boundary, including Escape back to the original group,
+  // remounts the row. Restore focus after React has attached the new element.
+  useLayoutEffect(() => {
+    const id = keyboardId.current
+    if (!viewport.current || id === undefined) return
+    const row = viewport.current.querySelector<HTMLElement>(`[data-record="${CSS.escape(id)}"]`)
+    row?.focus({ preventScroll: true })
+    if (!drag) keyboardId.current = undefined
+  }, [drag])
+
+  // Auto-scroll can move a neighbour under a stationary pointer.
+  useEffect(() => {
+    if (activeId === undefined) return
+    const refresh = () => {
+      if (!viewport.current || !pointer.current) return
+      update(insertionSlot(viewport.current, activeId, pointer.current.x, pointer.current.y))
+    }
+    window.addEventListener('scroll', refresh, true)
+    return () => window.removeEventListener('scroll', refresh, true)
+  }, [activeId, update])
+
+  return (
+    <DragDropProvider sensors={sensors} onCollision={pointerCollisions}
+      onDragStart={({ operation: { source, activatorEvent } }, manager) => {
+        if (!isSortable(source)) return
+        if (activatorEvent instanceof KeyboardEvent) {
+          keyboardId.current = String(source.id)
+          source.element?.scrollIntoView({ block: 'nearest', inline: 'start' })
+          void manager.actions.setDropTarget(source.id)
+        }
+        setDrag({ id: String(source.id), slot: { column: String(source.group), index: source.index } })
+      }}
+      onDragMove={({ operation, to }) => {
+        if (!viewport.current || !to || operation.activatorEvent instanceof KeyboardEvent) return
+        pointer.current = to
+        update(insertionSlot(viewport.current, String(operation.source?.id), to.x, to.y))
+      }}
+      onDragOver={event => {
+        // React owns the preview so moves to empty columns and cancellation
+        // use the same path as reordering a non-empty column.
+        event.preventDefault()
+        const { target, source, activatorEvent } = event.operation
+        if (!(activatorEvent instanceof KeyboardEvent) || !target || source?.id === target.id) return
+        if (isSortable(target)) update({ column: String(target.group), index: target.index })
+        else update({ column: String(target.id), index: 0 })
+      }}
+      onDragEnd={({ canceled, operation: { source, target, activatorEvent }, nativeEvent }) => {
+        pointer.current = null
+        setDrag(undefined)
+        if (canceled || !source) return
+        const id = String(source.id)
+        const record = recordById(id)
+        // The last pointer move may still be queued when the button is released.
+        const slot = viewport.current && nativeEvent instanceof PointerEvent
+          ? insertionSlot(viewport.current, id, nativeEvent.clientX, nativeEvent.clientY)
+          : drag?.slot
+        if (!slot || record === undefined) return
+        const destination = columns.find(column => column.id === slot.column)
+        if (!destination || destination.records[slot.index] === record) return
+        if (activatorEvent instanceof KeyboardEvent && target?.element instanceof HTMLButtonElement && !isSortable(target)) {
+          // A collapsed destination hides the row when the drop completes.
+          target.element.focus({ preventScroll: true })
+        }
+        onMove(record, destination, slot.index)
+      }}>
+      <section ref={viewport} aria-label={label} className={className}>
+        {columns.map(column => {
+          const records = drag?.slot ? column.records.filter(record => record !== dragged) : [...column.records]
+          const active = drag?.slot?.column === column.id
+          if (drag?.slot && active && dragged !== undefined) records.splice(drag.slot.index, 0, dragged)
+          return children(column, records, active)
+        })}
+      </section>
+      <DragOverlay dropAnimation={null}>
+        {source => {
+          if (dragged === undefined) return null
+          return <div inert>{preview(dragged, source.manager?.dragOperation.activatorEvent instanceof KeyboardEvent)}</div>
+        }}
+      </DragOverlay>
+    </DragDropProvider>
+  )
+}
