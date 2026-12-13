@@ -11,6 +11,7 @@ import (
 	"testing"
 	"testing/fstest"
 	"testing/synctest"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -20,6 +21,8 @@ import (
 	"mpcrm/internal/core/jobs/bulk"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
+	"mpcrm/internal/redis"
+	"mpcrm/internal/testutil/draftredis"
 )
 
 type replayHTTP struct {
@@ -338,6 +341,79 @@ func TestReplayRechecksIntegrationCredentialAndRowOwnership(t *testing.T) {
 	}
 	if result, err := patch(); !errors.Is(err, iam.ErrInvalidCredential) || result != "" {
 		t.Fatal("revoked credential reached receipt", result, err)
+	}
+}
+
+func TestDraftCancellationDuringHistoryAppendThawsRevision(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
+	client, ns := draftredis.Client(t)
+	store := redis.NewDraftStore(client, ns)
+	svc := drafts.NewService(store, repo.WithDraftExpiry(store.DraftExpiry))
+	d, err := svc.Open(ctx, p, "Note", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := records.Ref{Object: "Note", ID: d.ID}
+	patch := func(name string) records.DraftPatch {
+		return records.DraftPatch{Values: map[string]any{"name": name}}
+	}
+	d, err = svc.Patch(ctx, p, ref, d.Revision, patch("Before"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The receipt is already written by the time the journal requests
+	// this lock. Wait for the actual blocked statement before cancelling.
+	blocker, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Rollback(context.Background())
+	if _, err = blocker.Exec(ctx, changeCommitLock); err != nil {
+		t.Fatal(err)
+	}
+	saveCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	done := make(chan error, 1)
+	go func(revision int64) {
+		_, err := svc.Save(saveCtx, p, ref, revision)
+		done <- err
+	}(d.Revision)
+	for {
+		var waiting bool
+		err := blocker.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_catalog.pg_locks
+ WHERE locktype='advisory' AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatal("save ended before waiting for journal", err)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	stop()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatal("cancelled save", err)
+	}
+	if err := blocker.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var saved bool
+	if err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT FROM "+recordReplays+" WHERE actor=$1 AND replay_key=$2) OR EXISTS(SELECT FROM "+lifecycle+" WHERE id=$3)", p.SubjectID, draftReceiptKey(p.KeyID, d.ID), d.ID).Scan(&saved); err != nil || saved {
+		t.Fatal("receipt or record survived rollback", saved, err)
+	}
+	edited, err := svc.Patch(ctx, p, ref, d.Revision, patch("After"))
+	if err != nil || edited.Revision != d.Revision+1 {
+		t.Fatal("revision must be editable immediately after rollback", edited, err)
+	}
+	row, err := svc.Save(ctx, p, ref, edited.Revision)
+	if err != nil || row.ID != d.ID || row.Version != 1 || row.Values["name"] != "After" {
+		t.Fatal("resave after cancellation", row, err)
 	}
 }
 

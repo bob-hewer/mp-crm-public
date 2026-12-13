@@ -54,6 +54,8 @@
 
 ### Fixed
 
+- Go integration upserts now publish history, live changes and automation events once per committed change. Cancelling a draft save during history processing releases the draft for editing.
+
 - The Go record graph now saves single membership edits made from the opposite side of a replaced relation. Contradictory full replacements still fail.
 - Role imports keep retrying permission publication after a temporary outage or worker restart without creating the roles again.
 - The Go metadata API identifies field type changes that require migration and points to invalid relation targets and inverse fields. Custom integer fields reject limits outside the supported integer range.

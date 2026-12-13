@@ -3,6 +3,7 @@ package postgres
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 
@@ -28,6 +29,22 @@ type pendingChange struct {
 	PurgeVersion int64         `json:"purge_version,omitempty"`
 	Before       historyValues `json:"values_before"`
 	After        historyValues `json:"values_after"`
+}
+
+// Savepoints may extend the baseline of a record already changed by the
+// outer transaction. The maps are mutable, their raw values and link lists
+// are replaced as a whole.
+func (t *recordTx) cloneHistory() map[string]*pendingChange {
+	history := maps.Clone(t.history)
+	for id, change := range history {
+		c := *change
+		c.Before.Columns = maps.Clone(change.Before.Columns)
+		c.Before.Links = maps.Clone(change.Before.Links)
+		c.After.Columns = maps.Clone(change.After.Columns)
+		c.After.Links = maps.Clone(change.After.Links)
+		history[id] = &c
+	}
+	return history
 }
 
 func (t *recordTx) trackChange(ref records.Ref) *pendingChange {

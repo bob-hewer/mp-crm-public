@@ -253,7 +253,8 @@ func (r *RecordRepository) run(ctx context.Context, p iam.Principal, op func(*re
 	if r.transaction != nil {
 		return op(r.transaction)
 	}
-	return recordError(r.runOnce(ctx, p, false, op))
+	_, err := r.runOnce(ctx, p, false, op)
+	return recordError(err)
 }
 
 const maxRecordAttempts = 7
@@ -273,7 +274,8 @@ func (r *RecordRepository) runMutation(ctx context.Context, p iam.Principal, obj
 		return op(r.transaction)
 	}
 	err := retryRecordTransaction(ctx, r.retryCounter(object), func(preferIndexes bool) error {
-		return r.runOnce(ctx, p, preferIndexes, op)
+		_, err := r.runOnce(ctx, p, preferIndexes, op)
+		return err
 	})
 	return recordError(err)
 }
@@ -314,9 +316,9 @@ func retryRecordTransaction(ctx context.Context, retries *atomic.Int64, run func
 	}
 }
 
-func (r *RecordRepository) runOnce(ctx context.Context, p iam.Principal, preferIndexes bool, op func(*recordTx) error) error {
+func (r *RecordRepository) runOnce(ctx context.Context, p iam.Principal, preferIndexes bool, op func(*recordTx) error) (commitAttempted bool, err error) {
 	var t *recordTx
-	err := pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
+	err = pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
 		digest, err := migrations.RecordPublication(ctx, tx)
 		if err != nil {
 			return err
@@ -341,7 +343,13 @@ func (r *RecordRepository) runOnce(ctx context.Context, p iam.Principal, preferI
 		if err := op(t); err != nil {
 			return err
 		}
-		return t.flushHistory()
+		if err := t.flushHistory(); err != nil {
+			return err
+		}
+		// pgx attempts COMMIT only when this entire callback succeeds.
+		// A receipt alone cannot establish that the transaction got this far.
+		commitAttempted = true
+		return nil
 	})
 	if err == nil {
 		for _, notify := range t.afterCommit {
@@ -349,12 +357,11 @@ func (r *RecordRepository) runOnce(ctx context.Context, p iam.Principal, preferI
 		}
 		if t.pendingRoles && !t.deferRolePublication {
 			if err := r.publishRoles(ctx); err != nil {
-				return &rolePublicationError{cause: err}
+				return commitAttempted, &rolePublicationError{cause: err}
 			}
 		}
-
 	}
-	return err
+	return commitAttempted, err
 }
 
 func recordError(err error) error {

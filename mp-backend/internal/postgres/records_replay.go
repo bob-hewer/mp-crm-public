@@ -95,22 +95,20 @@ func (r *RecordRepository) replayRecord(ctx context.Context, p iam.Principal, cm
 	outcome := drafts.RolledBack
 	var retriedUpsert bool
 	err := retryRecordTransaction(ctx, r.retryCounter(cmd.Object), func(preferIndexes bool) error {
-		var readyToCommit bool
-		err := r.runOnce(ctx, p, preferIndexes, func(t *recordTx) error {
+		commitAttempted, err := r.runOnce(ctx, p, preferIndexes, func(t *recordTx) error {
 			var err error
 			t.retriedUpsert = retriedUpsert
 			result, err = t.replay(cmd, execute)
 			if errors.Is(err, errUpsertRace) {
 				retriedUpsert = true
 			}
-			readyToCommit = err == nil
 			return err
 		})
 		var published *rolePublicationError
 		if err == nil || errors.As(err, &published) {
 			outcome = drafts.Committed
 		} else {
-			outcome = replayFailureOutcome(readyToCommit, err)
+			outcome = replayFailureOutcome(commitAttempted, err)
 		}
 		return err
 	})
@@ -122,8 +120,8 @@ func (r *RecordRepository) replayRecord(ctx context.Context, p iam.Principal, cm
 
 // A callback error prevents pgx from sending COMMIT. Once it sends COMMIT,
 // transport failures cannot distinguish a lost reply from a lost transaction.
-func replayFailureOutcome(readyToCommit bool, err error) drafts.Outcome {
-	if !readyToCommit || pgconn.SafeToRetry(err) || errors.Is(err, pgx.ErrTxCommitRollback) {
+func replayFailureOutcome(commitAttempted bool, err error) drafts.Outcome {
+	if !commitAttempted || pgconn.SafeToRetry(err) || errors.Is(err, pgx.ErrTxCommitRollback) {
 		return drafts.RolledBack
 	}
 	var pgErr *pgconn.PgError

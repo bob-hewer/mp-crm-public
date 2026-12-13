@@ -68,6 +68,12 @@ func TestNameSuggestionNeverSelectsUpsertDestination(t *testing.T) {
 func TestUpsertMatchesOneActiveRecord(t *testing.T) {
 	ctx := t.Context()
 	repo, actor, admin := upsertFixture(t, "all", "read", "create", "update")
+	queue, err := repo.service.OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := workflowFixture{t, repo.RecordRepository, repo.pool, admin, queue}
+	f.publish("leadChanges", `{"label":"Lead changes","scope":"record","object":"Lead","trigger":{"events":["create","update"]},"start":"done","nodes":{"done":{"kind":"end"}}}`)
 	type values = map[string]any
 	input := values{"name": "A", "email": "a@EXAMPLE.TEST", "source": "CRM", "external": 1}
 	a, err := repo.Upsert(ctx, actor, "Lead", input)
@@ -78,6 +84,17 @@ func TestUpsertMatchesOneActiveRecord(t *testing.T) {
 	a2, err := repo.Upsert(ctx, actor, "Lead", input)
 	if err != nil || a2.Row.ID != a.Row.ID || a2.Row.Version != 2 || a2.Row.Values["name"] != "A2" {
 		t.Fatal(a2, err)
+	}
+	h, err := repo.History(ctx, admin, records.Ref{Object: "Lead", ID: a.Row.ID}, records.HistoryQuery{})
+	if err != nil || len(h.Items) != 2 || h.Items[1].Action != "create" || h.Items[1].After["name"] != "A" ||
+		h.Items[0].Action != "update" || h.Items[0].Before["name"] != "A" || h.Items[0].After["name"] != "A2" ||
+		h.Items[0].ActorID != actor.SubjectID || h.Items[0].Version != 2 {
+		t.Fatal("upsert history", h, err)
+	}
+	f.drain()
+	var runs int
+	if err := repo.pool.QueryRow(ctx, "SELECT count(*) FROM "+workflowRuns+" WHERE key='leadChanges' AND status='completed'").Scan(&runs); err != nil || runs != 2 {
+		t.Fatal("upsert workflow runs", runs, err)
 	}
 	a3, err := repo.Upsert(ctx, actor, "Lead", values{"name": "A3", "source": "CRM", "external": 1})
 	if err != nil || a3.Row.ID != a.Row.ID || a3.Row.Version != 3 || a3.Row.Values["email"] != "a@example.test" {
@@ -154,6 +171,36 @@ func TestUpsertCannotClaimHiddenRecord(t *testing.T) {
 	}
 }
 
+func TestUpsertConflictPreservesOuterHistory(t *testing.T) {
+	ctx := t.Context()
+	repo, actor, admin := upsertFixture(t, "own", "read", "create", "update")
+	fCreate(t, repo, admin, "Lead", map[string]any{"name": "Private", "email": "taken@example.test"})
+	// Keep an earlier write in the same transaction. The failed insert in
+	// the savepoint must leave no record or event alongside the conflict.
+	command := records.ReplayCommand{Key: "conflict", Fingerprint: sha256.Sum256([]byte("conflict")), Object: "Lead", Action: "upsert", ReadRequired: true}
+	_, err := repo.Replay(ctx, actor, command, func(tx records.Repository, _ *metadata.Catalog) (records.MutationResponse, error) {
+		if _, err := tx.Create(ctx, actor, "Lead", records.Change{Values: map[string]any{"name": "Kept"}}); err != nil {
+			return records.MutationResponse{}, err
+		}
+		result, err := tx.(records.UpsertRepository).Upsert(ctx, actor, "Lead", map[string]any{"name": "Rejected", "email": "taken@example.test"})
+		if err != nil {
+			return records.MutationResponse{}, err
+		}
+		if result.ConflictID == "" {
+			t.Fatalf("expected conflict: %+v", result)
+		}
+		body, err := json.Marshal(result)
+		return records.MutationResponse{Status: 202, Body: body}, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := repo.pool.QueryRow(ctx, "SELECT count(*) FROM "+recordChanges+" WHERE object_key='Lead' AND actor_id=$1", actor.SubjectID).Scan(&count); err != nil || count != 1 {
+		t.Fatal("committed lead events", count, err)
+	}
+}
+
 func TestUpsertWithOnlyUpdate(t *testing.T) {
 	ctx := t.Context()
 	repo, actor, admin := upsertFixture(t, "all", "read", "update")
@@ -220,6 +267,11 @@ func TestConcurrentUpsertRetriesWithReceipt(t *testing.T) {
 	replay := upsert(actor, a.key)
 	if replay.err != nil || replay.row.ID != a.row.ID || replay.row.Version != a.row.Version || replay.row.Values["name"] != a.key || commits.Load() != 2 {
 		t.Fatal(replay)
+	}
+	changes, err := repo.Changes(ctx, actor, records.Ref{Object: "Lead"}, 0, 10)
+	if err != nil || len(changes.Items) != 2 || changes.Items[0].Action != "create" || changes.Items[1].Action != "update" ||
+		changes.Items[0].ID != a.row.ID || changes.Items[1].ID != a.row.ID || changes.Items[1].Version != 2 {
+		t.Fatal("events after concurrent upsert and receipt replay", changes, err)
 	}
 	actor.KeyScopes = []string{iam.RecordReadScope}
 	if denied := upsert(actor, a.key); !errors.Is(denied.err, records.ErrForbidden) || denied.row.ID != "" {
