@@ -39,6 +39,8 @@ Omitting the field leaves it untouched. Send `[]` to remove all files. Draft pre
 
 ## Images and avatars
 
+For [avatars and covers in collections](GO_IMAGES.md#record-images-in-collections), use the returned variant ID. A thumbnail on a closed link needs [the source relation parameters](GO_IMAGES.md#avatars-on-closed-relations) on the byte download. Supply all three together. They apply only to `GET /attachments/{id}`.
+
 For an image the receipt also contains `value`. Submit that entire object unchanged as the single field value. It contains `id` for the original and `image` with format, dimensions, crop and two PNG variants. Use `value.image.small.id` for a thumbnail and `value.image.preview.id` for a preview. Download each through the same authenticated route as the original. See [image geometry and limits](GO_IMAGES.md) before enabling the crop control.
 
 Send `POST /attachments/{originalId}/crop` with `application/json`. Coordinates refer to the unrotated original in integer pixels.

@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 )
@@ -261,6 +262,12 @@ func TestScalarPageBound(t *testing.T) {
 		t.Fatal("relation hint excluded from budget")
 	}
 	probe.RelationAccess = nil
+	image := &fieldtypes.ImageVariant{ID: records.NewID(), Width: 128, Height: 128}
+	for _, row := range []records.Row{{Avatar: image}, {Cover: image}} {
+		if fitsScalarPage([]records.Row{row}, queryPageBytes) {
+			t.Fatal("image descriptor excluded from budget")
+		}
+	}
 	probe.Values["tags"] = []any{"a", "b"}
 	if fitsScalarPage([]records.Row{probe}, queryPageBytes) {
 		t.Fatal("nested values excluded from budget")

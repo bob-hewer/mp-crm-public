@@ -71,7 +71,7 @@ func TestBulkImportReplayAndExportCurrentGrants(t *testing.T) {
 	if err := dbJobs.Fail(ctx, j, 0, true, jobs.Failure{Code: "permanent_failure"}); err != nil {
 		t.Fatal(err)
 	}
-	if rows, err := repo.List(ctx, actor, "Note", 100, 0); err != nil || len(rows) != 0 {
+	if rows, err := repo.List(ctx, actor, "Note", records.ListOptions{Limit: 100}); err != nil || len(rows) != 0 {
 		t.Fatal(rows, err)
 	}
 	j = enqueue(bulk.ImportKind, `{"object":"Note","rows":[{"values":{"name":"first"}},{"values":{"name":"second"}}]}`)
@@ -89,7 +89,7 @@ func TestBulkImportReplayAndExportCurrentGrants(t *testing.T) {
 	if _, err = svc.Import(ctx, j); !errors.Is(err, jobs.ErrLeaseLost) {
 		t.Fatal("old token still active", err)
 	}
-	rows, err := repo.List(ctx, actor, "Note", 100, 0)
+	rows, err := repo.List(ctx, actor, "Note", records.ListOptions{Limit: 100})
 	if err != nil || len(rows) != 2 {
 		t.Fatal(rows, err)
 	}
@@ -163,7 +163,7 @@ func TestBulkImportReplayAndExportCurrentGrants(t *testing.T) {
 	if err != nil || summary.State != "failed" || summary.Processed != 1 {
 		t.Fatal(summary, err)
 	}
-	all, err := repo.List(ctx, admin, "Note", 100, 0)
+	all, err := repo.List(ctx, admin, "Note", records.ListOptions{Limit: 100})
 	if err != nil || len(all) != 4 {
 		t.Fatal("mismatched durable effects", len(all), err)
 	}
@@ -241,7 +241,7 @@ func TestBulkCommitKeepsLaneDuringRecordTransaction(t *testing.T) {
 	if err != nil || after.State != "succeeded" || after.Processed != 1 {
 		t.Fatal(after, err)
 	}
-	rows, err := repo.List(ctx, p, "Note", 100, 0)
+	rows, err := repo.List(ctx, p, "Note", records.ListOptions{Limit: 100})
 	if err != nil || len(rows) != 1 {
 		t.Fatal(len(rows), err)
 	}

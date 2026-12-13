@@ -137,7 +137,7 @@ func TestInverseRequiredMembershipAndAtomicConstraints(t *testing.T) {
 	if err != nil || updated.Version != 2 || len(updated.Values["entries"].([]any)) != 1 {
 		t.Fatal(updated, err)
 	}
-	entries, err := repo.List(ctx, p, "Entry", 10, 0)
+	entries, err := repo.List(ctx, p, "Entry", records.ListOptions{Limit: 10})
 	if err != nil || len(entries) != 1 || entries[0].ID != two {
 		t.Fatal(entries, err)
 	}
@@ -243,7 +243,7 @@ func TestListLoadsMembershipsForWholePage(t *testing.T) {
 	size := func(limit int) ([]records.Row, int64) {
 		t.Helper()
 		counter.n.Store(0)
-		page, err := reader.List(ctx, p, "Note", limit, 0)
+		page, err := reader.List(ctx, p, "Note", records.ListOptions{Limit: limit})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -258,11 +258,11 @@ func TestListLoadsMembershipsForWholePage(t *testing.T) {
 	if len(page) != 3 {
 		t.Fatal(len(page))
 	}
-	middle, err := reader.List(ctx, p, "Note", 1, 1)
+	middle, err := reader.List(ctx, p, "Note", records.ListOptions{Limit: 1, Offset: 1})
 	if err != nil || len(middle) != 1 || middle[0].ID != page[1].ID || page[0].ID >= page[1].ID || page[1].ID >= page[2].ID {
 		t.Fatalf("unexpected page order or offset: full=%v middle=%v err=%v", page, middle, err)
 	}
-	end, err := reader.List(ctx, p, "Note", 1, 3)
+	end, err := reader.List(ctx, p, "Note", records.ListOptions{Limit: 1, Offset: 3})
 	if err != nil || len(end) != 0 {
 		t.Fatalf("expected empty final page, got %v, %v", end, err)
 	}

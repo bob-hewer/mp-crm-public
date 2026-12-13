@@ -134,6 +134,9 @@ func generate(origin string, raw []byte) (obj, error) {
 			// Shared handlers own inputs and successful responses. Authentication,
 			// credential scopes and all error envelopes belong to each transport.
 			out := obj{"summary": op["summary"], "operationId": op["operationId"], "parameters": op["parameters"]}
+			if path == "/api/v1/attachments/{id}" && method == "get" {
+				out["description"] = op["description"]
+			}
 			if path == "/api/v1/attachments" {
 				out["description"] = "Use field=$comment with object and recordId for a discussion, or field=$avatar for your own picture. For regular fields recordId is optional."
 				out["parameters"] = append(op["parameters"].([]any), obj{"in": "query", "name": "draftId", "schema": obj{"type": "string", "format": "uuid"}, "description": "The current creation form for this object. Mutually exclusive with recordId."})
@@ -369,7 +372,7 @@ func browserOperation(r endpoint) obj {
 	}
 	addJobOrStorageSuccess(r, success)
 	if strings.HasPrefix(r.path, "/profile/avatar") && r.method == "GET" {
-		success["content"] = jsonContent(obj{"type": "object", "required": []string{"value"}, "additionalProperties": false, "properties": obj{"value": obj{"oneOf": []any{ref("ImageValue"), obj{"type": "null"}}}}})
+		success["content"] = jsonContent(obj{"type": "object", "required": []string{"value"}, "additionalProperties": false, "properties": obj{"value": obj{"oneOf": []any{ref("ProfileAvatar"), obj{"type": "null"}}}}})
 	}
 	addCollaborationSuccess(r, success)
 	addPushSuccess(r, success)

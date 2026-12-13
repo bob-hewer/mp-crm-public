@@ -29,6 +29,7 @@ type Handler struct {
 	Snapshot   func() *metadata.Catalog
 }
 type Route struct {
+	images                           records.ImageOptions
 	workflow                         bool
 	presentation                     bool
 	operation                        string
@@ -218,22 +219,15 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 		return Result{}, records.ErrInvalid
 	}
 	if route.ID == "" && r.Method == "GET" {
-		if !onlyQuery(q, "limit", "offset") {
-			return Result{}, records.ErrInvalid
+		options, err := listOptions(q)
+		if err != nil {
+			return Result{}, err
 		}
-		limit, ok := number(q, "limit", records.DefaultPageSize, 1, records.MaxRequestRecords)
-		if !ok {
-			return Result{}, records.ErrInvalid
-		}
-		offset, ok := number(q, "offset", 0, 0, 1<<31-1)
-		if !ok {
-			return Result{}, records.ErrInvalid
-		}
-		rows, e := h.Repository.List(r.Context(), p, route.Object, int(limit), int(offset))
+		rows, e := h.Repository.List(r.Context(), p, route.Object, options)
 		if rows == nil {
 			rows = []records.Row{}
 		}
-		return Result{200, page{rows, int(limit), int(offset)}}, e
+		return Result{200, page{rows, options.Limit, options.Offset}}, e
 	}
 	var version int64
 	if r.Method == "DELETE" || route.Target.ID != "" {
@@ -244,6 +238,11 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 		version, ok = number(q, "version", 0, 1, 1<<63-1)
 		if !ok || version == 0 {
 			return Result{}, records.ErrInvalid
+		}
+	} else if r.Method == http.MethodGet {
+		route.images, err = imageOptions(q)
+		if err != nil {
+			return Result{}, err
 		}
 	} else if len(q) != 0 {
 		return Result{}, records.ErrInvalid
@@ -315,7 +314,7 @@ func (h *Handler) dispatch(ctx context.Context, p iam.Principal, route Route, me
 	}
 	switch method {
 	case "GET":
-		v, e := h.Repository.Get(ctx, p, route.Object, route.ID)
+		v, e := h.Repository.GetWithImages(ctx, p, route.Object, route.ID, route.images)
 		return Result{200, v}, e
 	case "POST":
 		v, e := h.Repository.Create(ctx, p, route.Object, cmd)
@@ -362,7 +361,7 @@ func (h *Handler) relation(ctx context.Context, method string, p iam.Principal, 
 	var err error
 	switch method {
 	case "GET":
-		row, err = h.Repository.Get(ctx, p, path.Object, path.ID)
+		row, err = h.Repository.GetWithImages(ctx, p, path.Object, path.ID, path.images)
 	case "PUT", "DELETE":
 		if path.Target.ID != "" {
 			row, err = h.Repository.ChangeLink(ctx, p, path.Object, path.ID, path.Field, path.Target, method == "PUT", version)
@@ -404,6 +403,7 @@ func (h *Handler) relation(ctx context.Context, method string, p iam.Principal, 
 	} else {
 		row.RelationAccess = nil
 	}
+	row.Avatar, row.Cover = nil, nil
 	row.Warnings = nil
 	row.Values = values
 	return Result{200, row}, nil
@@ -417,6 +417,44 @@ func emptyBody(r *http.Request) bool {
 	var b [1]byte
 	n, err := io.ReadFull(r.Body, b[:])
 	return n == 0 && errors.Is(err, io.EOF)
+}
+
+func listOptions(q url.Values) (records.ListOptions, error) {
+	limit, validLimit := number(q, "limit", records.DefaultPageSize, 1, records.MaxRequestRecords)
+	offset, validOffset := number(q, "offset", 0, 0, 1<<31-1)
+	if !validLimit || !validOffset {
+		return records.ListOptions{}, records.ErrInvalid
+	}
+	q.Del("limit")
+	q.Del("offset")
+	images, err := imageOptions(q)
+	if err != nil {
+		return records.ListOptions{}, err
+	}
+	return records.ListOptions{Limit: int(limit), Offset: int(offset), ImageOptions: images}, nil
+}
+
+func imageOptions(q url.Values) (records.ImageOptions, error) {
+	var options records.ImageOptions
+	if !onlyQuery(q, "includeAvatar", "includeCover") {
+		return options, records.ErrInvalid
+	}
+	for _, key := range []string{"includeAvatar", "includeCover"} {
+		values, set := q[key]
+		if !set {
+			continue
+		}
+		if len(values) != 1 || values[0] != "true" && values[0] != "false" {
+			return records.ImageOptions{}, records.ErrInvalid
+		}
+		enabled := values[0] == "true"
+		if key == "includeAvatar" {
+			options.IncludeAvatar = &enabled
+		} else {
+			options.IncludeCover = enabled
+		}
+	}
+	return options, nil
 }
 
 func number(q url.Values, key string, fallback, min, max int64) (int64, bool) {

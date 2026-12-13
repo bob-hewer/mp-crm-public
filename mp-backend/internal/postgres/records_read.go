@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/document"
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/utils/jsonutil"
@@ -87,7 +88,7 @@ func (t *recordTx) relationTitle(object string) string {
 	return title
 }
 
-func (t *recordTx) linkItems(ids []string, object, field string, attrs []metadata.Attribute) (map[string][]records.Item, error) {
+func (t *recordTx) linkItems(ids []string, object, field string, attrs []metadata.Attribute, plan *selection) (map[string][]records.Item, error) {
 	b, _ := t.cat.RelationBinding(object, field)
 	members, err := t.membersByAnchor(ids, b)
 	if err != nil {
@@ -115,7 +116,7 @@ func (t *recordTx) linkItems(ids []string, object, field string, attrs []metadat
 			grouped[r.Object][r.ID] = true
 		}
 	}
-	names := map[string]*string{}
+	labels := map[string]records.RelationLabel{}
 	visible := map[string]bool{}
 	// Load the title and row predicate together for every target type. Only
 	// a readable target can contribute an identity. A title may also be
@@ -135,20 +136,46 @@ func (t *recordTx) linkItems(ids []string, object, field string, attrs []metadat
 		}
 		args := []any{sortedKeys(grouped[obj])}
 		decision := t.decisions[obj]
-		mask := "0"
-		if readable {
-			mask = t.scopeExpr(obj, decision, decision.Scopes("read"), &args)
-		}
-		rows, err := t.Query(t.ctx, "SELECT o.id::text,"+labelColumn+","+mask+" FROM "+objectTable(obj)+" o WHERE o.id IN (SELECT unnest($1::text[])::uuid)", args...)
+		picture, err := t.recordPicture(obj, plan)
 		if err != nil {
 			return nil, err
 		}
+		mask := "0"
+		if readable {
+			scopes := decision.Scopes("read")
+			if picture.field != "" {
+				scopes = decision.RequiredScopes("read")
+			}
+			mask = t.scopeExpr(obj, decision, scopes, &args)
+		}
+		stmt := "SELECT o.id::text," + labelColumn + "," + mask
 		var id string
-		var label *string
+		var name *string
 		var matched metadata.RowScopes
-		_, err = pgx.ForEachRow(rows, []any{&id, &label, &matched}, func() error {
-			visible[id] = readable && decision.Permits("read", matched, "")
-			names[id] = label
+		var variant *fieldtypes.ImageVariant
+		dest := []any{&id, &name, &matched}
+		if picture.field != "" {
+			stmt += "," + picture.column()
+			dest = append(dest, &variant)
+		}
+		rows, err := t.Query(t.ctx, stmt+" FROM "+objectTable(obj)+" o WHERE o.id IN (SELECT unnest($1::text[])::uuid)", args...)
+		if err != nil {
+			return nil, err
+		}
+		_, err = pgx.ForEachRow(rows, dest, func() error {
+			canRead := readable && decision.Permits("read", matched, "")
+			visible[id] = canRead
+			label := records.RelationLabel{Name: name, AvatarRequiresOpen: plan.deletedAt != nil}
+			// A closed link carries only the small rendition authorized
+			// through its source label. Readable rows retain field-level ACLs.
+			if variant != nil && (!canRead || decision.PermitsValue("read", matched, picture.field, picture.field)) {
+				if picture.mode == "avatar" {
+					label.Avatar = variant
+				} else if canRead {
+					label.Cover = variant
+				}
+			}
+			labels[id] = label
 			return nil
 		})
 		if err != nil {
@@ -159,8 +186,8 @@ func (t *recordTx) linkItems(ids []string, object, field string, attrs []metadat
 	for anchor, refs := range members {
 		for _, r := range refs {
 			if !visible[r.ID] {
-				if label := names[r.ID]; label != nil {
-					out[anchor] = append(out[anchor], records.Item{"name": *label})
+				if label := labels[r.ID]; label.Name != nil {
+					out[anchor] = append(out[anchor], records.Item{"name": label})
 				}
 				continue
 			}
@@ -172,11 +199,7 @@ func (t *recordTx) linkItems(ids []string, object, field string, attrs []metadat
 				case "type":
 					item[a.Role] = r.Object
 				case "name":
-					if v := names[r.ID]; v != nil {
-						item[a.Role] = *v
-					} else {
-						item[a.Role] = nil
-					}
+					item[a.Role] = labels[r.ID]
 				default:
 					return nil, fmt.Errorf("no relation reader for auxiliary role %q", a.Role)
 				}
@@ -189,10 +212,14 @@ func (t *recordTx) linkItems(ids []string, object, field string, attrs []metadat
 func (t *recordTx) read(ref records.Ref) (records.Row, error) { return t.readRecord(ref, false) }
 
 func (t *recordTx) readRecord(ref records.Ref, warnings bool) (records.Row, error) {
+	return t.readWithImages(ref, warnings, records.ImageOptions{})
+}
+
+func (t *recordTx) readWithImages(ref records.Ref, warnings bool, images records.ImageOptions) (records.Row, error) {
 	if !records.ValidID(ref.ID) {
 		return records.Row{}, records.ErrInvalid
 	}
-	page, err := t.projectRows(ref.Object, []string{ref.ID}, warnings)
+	page, err := t.projectSelection(ref.Object, []string{ref.ID}, records.ListOptions{ImageOptions: images}, warnings, warnings)
 	if err != nil {
 		return records.Row{}, err
 	}
@@ -232,7 +259,7 @@ func (r *RecordRepository) getRows(ctx context.Context, p access.Principal, obje
 	var page []records.Row
 	err := r.run(ctx, p, func(t *recordTx) error {
 		var err error
-		page, err = t.projectSelection(object, ids, 0, 0, true, hints)
+		page, err = t.projectSelection(object, ids, records.ListOptions{}, true, hints)
 		return err
 	})
 	if err != nil {
@@ -256,20 +283,23 @@ func (t *recordTx) readMany(object string, ids []string) ([]records.Row, error) 
 }
 
 func (t *recordTx) projectRows(object string, ids []string, warnings bool) ([]records.Row, error) {
-	return t.projectSelection(object, ids, 0, 0, warnings, warnings)
+	return t.projectSelection(object, ids, records.ListOptions{}, warnings, warnings)
 }
 
 // With a page limit the projection selects and authorizes rows before pagination
 // in the same query. Identifier-based callers keep their explicit selection.
-func (t *recordTx) projectSelection(object string, ids []string, limit, offset int, warnings, hints bool) ([]records.Row, error) {
+func (t *recordTx) projectSelection(object string, ids []string, options records.ListOptions, warnings, hints bool) ([]records.Row, error) {
 	if err := t.allow(object, "read"); err != nil {
 		return nil, err
 	}
+	limit, offset := options.Limit, options.Offset
 	if limit == 0 && len(ids) == 0 {
 		return []records.Row{}, nil
 	}
 	plan := t.baseSelection(object)
 	plan.skipHints = !hints
+	plan.includeAvatar = options.IncludeAvatar
+	plan.includeCover = options.IncludeCover
 	if limit == 0 {
 		plan.from += " AND o.id=ANY(" + addArg(&plan.args, ids) + "::text[]::uuid[])"
 	}
@@ -308,6 +338,9 @@ func (t *recordTx) lifecycleSelection(object, condition string) selection {
 }
 
 type selection struct {
+	filesReadable      *bool
+	includeAvatar      *bool
+	includeCover       bool
 	skipHints          bool
 	source             *records.QuerySource
 	args               []any
@@ -316,6 +349,39 @@ type selection struct {
 	sortKeys           []string
 	positions          [][]*string
 	deletedAt          []time.Time
+}
+
+// Preview columns carry only the stored variant descriptor. The original
+// and crop remain part of the ordinary, independently requested field.
+type recordPicture struct{ field, mode string }
+
+func (p recordPicture) column() string {
+	path := "'{image,small}'"
+	if p.mode == "cover" {
+		path = "'{image,preview}'"
+	}
+	return "o." + attr(p.field) + " #> " + path
+}
+
+func (t *recordTx) recordPicture(object string, plan *selection) (recordPicture, error) {
+	field, mode := t.cat.RecordImage(object)
+	if field == "" || (mode == "avatar" && plan.includeAvatar != nil && !*plan.includeAvatar) ||
+		(mode == "cover" && !plan.includeCover) || !records.ReadableField(t.cat, t.actor, object, field) ||
+		!t.cat.AttributeUse(object, field).Visible {
+		return recordPicture{}, nil
+	}
+	if plan.filesReadable == nil {
+		err := t.fileGrant("read")
+		if err != nil && !errors.Is(err, records.ErrForbidden) {
+			return recordPicture{}, err
+		}
+		allowed := err == nil
+		plan.filesReadable = &allowed
+	}
+	if !*plan.filesReadable {
+		return recordPicture{}, nil
+	}
+	return recordPicture{field: field, mode: mode}, nil
 }
 
 func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) ([]records.Row, error) {
@@ -397,6 +463,19 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 		scanColumns = append(scanColumns, scanColumn{k, directText, integer})
 		expr = append(expr, col)
 	}
+	// Attachment reads require an active owner. A trash page can still
+	// display images fetched directly from its active linked records.
+	var picture recordPicture
+	if plan.deletedAt == nil {
+		var err error
+		picture, err = t.recordPicture(object, plan)
+		if err != nil {
+			return nil, err
+		}
+		if picture.field != "" {
+			expr = append(expr, picture.column())
+		}
+	}
 	q := "SELECT " + strings.Join(expr, ",") + plan.tables + plan.from
 	rows, err := t.Query(t.ctx, q, plan.args...)
 	if err != nil {
@@ -428,8 +507,19 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 			plan.deletedAt = append(plan.deletedAt, time.Time{})
 			dest[offset-1] = &plan.deletedAt[len(plan.deletedAt)-1]
 		}
+		var variant *fieldtypes.ImageVariant
+		if picture.field != "" {
+			dest[len(dest)-1] = &variant
+		}
 		if err := row.Scan(dest...); err != nil {
 			return out, err
+		}
+		if variant != nil && d.PermitsValue("read", out.scopes, picture.field, picture.field) {
+			if picture.mode == "avatar" {
+				out.row.Avatar = variant
+			} else {
+				out.row.Cover = variant
+			}
 		}
 		out.values = make(map[string]any, len(scanColumns))
 		for i, col := range scanColumns {
@@ -470,7 +560,7 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 			if len(allowed) == 0 {
 				continue
 			}
-			items, err := t.linkItems(allowed, object, field, attrs[field])
+			items, err := t.linkItems(allowed, object, field, attrs[field], plan)
 			if err != nil {
 				return nil, err
 			}

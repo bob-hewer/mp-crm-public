@@ -24,7 +24,10 @@ func (h *Handler) executeQuery(w http.ResponseWriter, r *http.Request, p iam.Pri
 		return Result{}, err
 	}
 	if route.search {
-		page, err := repo.Search(r.Context(), p, records.Search{Search: q.Search, Limit: q.Limit})
+		page, err := repo.Search(r.Context(), p, records.Search{
+			Search: q.Search, Limit: q.Limit,
+			IncludeAvatar: q.IncludeAvatar, IncludeCover: q.IncludeCover,
+		})
 		return Result{http.StatusOK, page}, err
 	}
 	// Only the owner's current server-side draft can supply uncommitted values.
@@ -80,7 +83,7 @@ func decodeQuerySource(value any) (*records.QuerySource, error) {
 func decodeQuery(m map[string]any, global bool) (records.Query, error) {
 	var q records.Query
 	for name, value := range m {
-		if global && name != "search" && name != "limit" {
+		if global && name != "search" && name != "limit" && name != "includeAvatar" && name != "includeCover" {
 			return q, records.ErrInvalid
 		}
 		var ok bool
@@ -100,7 +103,7 @@ func decodeQuery(m map[string]any, global bool) (records.Query, error) {
 			if !valid {
 				return q, records.ErrInvalid
 			}
-			// An explicit empty list asks for identity and version only.
+			// Keep an empty projection distinct from requesting all readable values.
 			q.Fields = make([]string, len(list))
 			for i, v := range list {
 				if q.Fields[i], ok = v.(string); !ok {
@@ -146,6 +149,15 @@ func decodeQuery(m map[string]any, global bool) (records.Query, error) {
 		case "cursor":
 			q.Cursor, ok = value.(string)
 			ok = ok && q.Cursor != ""
+		case "includeAvatar":
+			b, valid := value.(bool)
+			if !valid {
+				return q, records.ErrInvalid
+			}
+			q.IncludeAvatar = &b
+			continue
+		case "includeCover":
+			q.IncludeCover, ok = value.(bool)
 		case "includeTotal":
 			q.IncludeTotal, ok = value.(bool)
 		case "countOnly":

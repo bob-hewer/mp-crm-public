@@ -59,6 +59,8 @@ func (t *recordTx) queryPage(object string, q records.Query) (records.QueryPage,
 // active rows, SQL permissions, the filter compiler and title search.
 func (t *recordTx) querySelection(object string, q *records.Query) (selection, error) {
 	plan := t.baseSelection(object)
+	plan.includeAvatar = q.IncludeAvatar
+	plan.includeCover = q.IncludeCover
 	plan.source = q.Source
 	if q.CandidateField != "" && q.Fields == nil {
 		var title string
@@ -131,7 +133,7 @@ func (n *rowSize) Write(p []byte) (int, error) { *n += rowSize(len(p)); return l
 // digits including its sign. Any uncertainty falls back to the real encoder.
 func fitsScalarPage(rows []records.Row, remaining int) bool {
 	for _, row := range rows {
-		if len(row.Warnings) > 0 || len(row.RuleStates) > 0 || len(row.RelationAccess) > 0 {
+		if len(row.Warnings) > 0 || len(row.RuleStates) > 0 || len(row.RelationAccess) > 0 || row.Avatar != nil || row.Cover != nil {
 			return false
 		}
 		remaining -= 64 + 6*len(row.ID) // braces, fixed keys, quotes and version
@@ -263,6 +265,7 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 			return err
 		}
 		remaining := queryPageBytes
+		var filesReadable *bool // One file permission check across all searched objects.
 		for _, object := range slices.Sorted(t.cat.RecordObjects()) {
 			if !t.cat.ObjectUse(object).Visible {
 				continue
@@ -278,6 +281,8 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 				continue
 			}
 			plan := t.baseSelection(object)
+			plan.includeAvatar = q.IncludeAvatar
+			plan.includeCover = q.IncludeCover
 			title, err := t.matchTitle(object, q.Search, &plan)
 			if errors.Is(err, records.ErrInvalid) {
 				continue
@@ -287,7 +292,9 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 			}
 			plan.fields = map[string]bool{title: true}
 			plan.from += " ORDER BY o.id LIMIT " + addArg(&plan.args, q.Limit-len(page.Items))
+			plan.filesReadable = filesReadable
 			rows, err := t.loadSelection(object, &plan, false)
+			filesReadable = plan.filesReadable
 			if err != nil {
 				return err
 			}

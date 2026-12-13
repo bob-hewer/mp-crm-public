@@ -96,7 +96,7 @@ func TestWebhookEventDeliveryUsesLiveGrantsAndStableIDs(t *testing.T) {
 	if _, err := r.Create(ctx, admin, "Note", records.Change{Values: map[string]any{"name": "Must roll back"}}); err == nil {
 		t.Fatal("create without queue committed")
 	}
-	if rows, err := r.List(ctx, admin, "Note", 10, 0); err != nil || len(rows) != 0 {
+	if rows, err := r.List(ctx, admin, "Note", records.ListOptions{Limit: 10}); err != nil || len(rows) != 0 {
 		t.Fatal("record survived a failed enqueue", err)
 	}
 	queue, err := r.service.OpenJobs(ctx)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/records/identity"
 )
 
@@ -25,10 +26,14 @@ const MaxRelated = 127
 
 // RelationAccess describes a projected link, never a permission to edit it.
 type RelationAccess struct {
-	CanOpen bool `json:"canOpen"`
+	Avatar  *fieldtypes.ImageVariant `json:"avatar,omitempty"`
+	Cover   *fieldtypes.ImageVariant `json:"cover,omitempty"`
+	CanOpen bool                     `json:"canOpen"`
 }
 
 type Row struct {
+	Avatar         *fieldtypes.ImageVariant  `json:"avatar,omitempty"`
+	Cover          *fieldtypes.ImageVariant  `json:"cover,omitempty"`
 	RelationAccess map[string]RelationAccess `json:"relationAccess,omitempty"`
 	RuleStates     map[string]RuleState      `json:"ruleStates,omitempty"`
 	Warnings       []FieldError              `json:"warnings,omitempty"`
@@ -50,8 +55,8 @@ type Change struct {
 }
 type Repository interface {
 	ChangeLink(context.Context, access.Principal, string, string, string, Ref, bool, int64) (Row, error)
-	List(context.Context, access.Principal, string, int, int) ([]Row, error)
-	Get(context.Context, access.Principal, string, string) (Row, error)
+	List(context.Context, access.Principal, string, ListOptions) ([]Row, error)
+	GetWithImages(context.Context, access.Principal, string, string, ImageOptions) (Row, error)
 	Create(context.Context, access.Principal, string, Change) (Row, error)
 	Update(context.Context, access.Principal, string, string, Change) (Row, error)
 	Delete(context.Context, access.Principal, string, string, int64) error

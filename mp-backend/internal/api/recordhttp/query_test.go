@@ -15,6 +15,7 @@ import (
 type queryStore struct {
 	records.Repository
 	received records.Query
+	search   records.Search
 	calls    int
 }
 
@@ -27,6 +28,7 @@ func (s *queryStore) Query(_ context.Context, _ iam.Principal, object string, q 
 
 func (s *queryStore) Search(_ context.Context, _ iam.Principal, q records.Search) (records.SearchPage, error) {
 	s.calls++
+	s.search = q
 	return records.SearchPage{}, nil
 }
 
@@ -37,6 +39,7 @@ func TestQueryStrictBody(t *testing.T) {
 	for _, body := range []string{
 		`{"Sort":[]}`, `{"sort":[{"field":"name","Desc":true}]}`, `{"sort":[{"desc":true}]}`,
 		`{"filter":{"op":"eq","op":"ne"}}`, `{"filter":null}`, `{"fields":[null]}`, `{"limit":0}`, `{"limit":201}`,
+		`{"includeAvatar":null}`, `{"includeCover":"true"}`, `{"includeAvatar":1}`, `{"includeCover":null}`,
 		`{"includeTotal":1}`, `{"countOnly":null}`, `{"offset":2}`, `{}{}`,
 	} {
 		r := httptest.NewRequest("POST", "/records/Invoice/query", strings.NewReader(body))
@@ -47,6 +50,69 @@ func TestQueryStrictBody(t *testing.T) {
 	}
 	if store.calls != 0 {
 		t.Fatal(store.calls)
+	}
+}
+
+func TestImageProjectionOptions(t *testing.T) {
+	for _, path := range []string{"/records/Invoice/query", "/search"} {
+		store := new(queryStore)
+		h := Handler{Repository: store}
+		body := `{"search":"term","includeAvatar":false,"includeCover":true}`
+		r := httptest.NewRequest("POST", path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		route, _ := Match(path)
+		if _, err := h.Execute(httptest.NewRecorder(), r, iam.Principal{}, route); err != nil {
+			t.Errorf("%s image projection: %v", path, err)
+			continue
+		}
+		avatar, cover := store.received.IncludeAvatar, store.received.IncludeCover
+		if path == "/search" {
+			avatar, cover = store.search.IncludeAvatar, store.search.IncludeCover
+		}
+		if avatar == nil || *avatar || !cover {
+			t.Errorf("%s lost explicit image options", path)
+		}
+	}
+}
+
+type listStore struct {
+	records.Repository
+	records.TrashRepository
+	page records.ListOptions
+}
+
+func (s *listStore) List(_ context.Context, _ iam.Principal, _ string, page records.ListOptions) ([]records.Row, error) {
+	s.page = page
+	return []records.Row{}, nil
+}
+
+func (s *listStore) ListTrash(_ context.Context, _ iam.Principal, _ string, page records.ListOptions) ([]records.TrashedRow, error) {
+	s.page = page
+	return []records.TrashedRow{}, nil
+}
+
+func TestListImageProjection(t *testing.T) {
+	for _, path := range []string{"/records/Invoice", "/records/Invoice/trash"} {
+		route, _ := Match(path)
+		store := new(listStore)
+		h := Handler{Repository: store}
+		call := func(query string) error {
+			req := httptest.NewRequest("GET", path+"?"+query, nil)
+			_, err := h.Execute(httptest.NewRecorder(), req, iam.Principal{}, route)
+			return err
+		}
+		if err := call(""); err != nil || store.page != (records.ListOptions{Limit: records.DefaultPageSize}) {
+			t.Fatalf("%s defaults: %+v %v", path, store.page, err)
+		}
+		for _, invalid := range []string{"includeAvatar=", "includeCover=1", "includeAvatar=True", "includeCover=true&includeCover=false", "includeAvatar=null"} {
+			if err := call(invalid); !errors.Is(err, records.ErrInvalid) {
+				t.Errorf("%s accepted %s: %v", path, invalid, err)
+			}
+		}
+		err := call("limit=5&offset=2&includeAvatar=false&includeCover=true")
+		if err != nil || store.page.Limit != 5 || store.page.Offset != 2 || store.page.IncludeAvatar == nil || *store.page.IncludeAvatar || !store.page.IncludeCover {
+			t.Errorf("%s explicit image options: %+v %v", path, store.page, err)
+		}
 	}
 }
 
@@ -108,6 +174,8 @@ func TestQueryProjectionAndSearchBoundaries(t *testing.T) {
 		{"/records/Invoice/query", `{"fields":[]}`, 200},
 		{"/records/Invoice/query?limit=20", "{}", 400},
 		{"/search", `{"search":"  "}`, 400},
+		{"/search", `{"search":"x","includeAvatar":null}`, 400},
+		{"/search", `{"search":"x","includeCover":1}`, 400},
 		{"/search", `{"search":"term","fields":[]}`, 400},
 		{"/search", `{"search":"term","search":"again"}`, 400},
 	} {
@@ -185,6 +253,13 @@ func TestCandidateQueryRequiresSourceAndField(t *testing.T) {
 		if _, err := decodeQuery(in, false); err == nil {
 			t.Fatalf("invalid picker context accepted: %v", in)
 		}
+	}
+	query, err := decodeQuery(map[string]any{
+		"candidateField": "owner", "source": map[string]any{"object": "Deal", "id": "7fe7314b-e496-45d2-8b2f-b60e445db0d1"},
+		"includeAvatar": false, "includeCover": true,
+	}, false)
+	if err != nil || query.IncludeAvatar == nil || *query.IncludeAvatar || !query.IncludeCover {
+		t.Errorf("picker lost image options: %+v %v", query, err)
 	}
 	if _, ok := Match("/records/Deal/schema"); !ok {
 		t.Fatal("missing record schema")

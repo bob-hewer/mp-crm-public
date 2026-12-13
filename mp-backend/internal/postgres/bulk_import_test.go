@@ -124,7 +124,7 @@ func TestBulkImportReportsFirstDuplicateAcrossPages(t *testing.T) {
 	if issues := got.RowFailure.Issues; len(issues) != 1 || issues[0].Field != "code" || issues[0].Code != "unique" || issues[0].ID != "" {
 		t.Fatal(issues)
 	}
-	page, err := repo.List(ctx, p, "Note", 100, 0)
+	page, err := repo.List(ctx, p, "Note", records.ListOptions{Limit: 100})
 	if err != nil || len(page) != 3 || len(committed) != 3 {
 		t.Fatal(page, committed, err)
 	}
@@ -171,7 +171,7 @@ func TestBulkImportChecksRequiredLinksAfterRules(t *testing.T) {
 	if got := run(withRule); got.State != "succeeded" || got.Processed != 2 || calls != 2 {
 		t.Fatal(got, calls)
 	}
-	page, err := repo.List(ctx, p, "Note", 100, 0)
+	page, err := repo.List(ctx, p, "Note", records.ListOptions{Limit: 100})
 	if err != nil || len(page) != 2 {
 		t.Fatal(page, err)
 	}
@@ -199,7 +199,7 @@ func TestBulkImportChecksDynamicRulesBeforeCommit(t *testing.T) {
 	if err != nil || got.State != "failed" || got.Processed != 0 || got.RowFailure == nil || got.RowFailure.Row != 2 {
 		t.Fatal(got, err)
 	}
-	if page, err := repo.List(ctx, p, "Note", 100, 0); err != nil || len(page) != 0 {
+	if page, err := repo.List(ctx, p, "Note", records.ListOptions{Limit: 100}); err != nil || len(page) != 0 {
 		t.Fatal(page, err)
 	}
 }

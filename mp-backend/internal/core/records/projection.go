@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/utils/jsonutil"
 )
@@ -17,6 +18,14 @@ import (
 // Item contains the roles of one loaded value. CRM readers must
 // establish authorization for the entire field and any referenced display values.
 type Item map[string]any
+
+// RelationLabel keeps a target's optional image with its own display name.
+// It is used only while projecting current links, never as a writable value.
+type RelationLabel struct {
+	Name               *string
+	Avatar, Cover      *fieldtypes.ImageVariant
+	AvatarRequiresOpen bool // A trashed source cannot authorize a thumbnail download.
+}
 
 // AuthorizedValues contains only the logical fields approved by the caller.
 // An omitted field is never synthesized, even if it is normally present in records.
@@ -146,6 +155,7 @@ func (b *fieldBinding) project(row *Row, key string, items []Item, out map[strin
 			tuple = make(map[string]any, len(b.attributes))
 		}
 		var hasID, hasType, projected bool
+		var label RelationLabel
 		for _, a := range b.attributes {
 			if labelOnly && a.Role != "name" {
 				continue
@@ -156,6 +166,15 @@ func (b *fieldBinding) project(row *Row, key string, items []Item, out map[strin
 			value, exists := item[a.Role]
 			if !exists {
 				return fmt.Errorf("item %d is missing role %q", i, a.Role)
+			}
+			if link && a.Role == "name" {
+				if display, ok := value.(RelationLabel); ok {
+					label = display
+					value = nil
+					if display.Name != nil {
+						value = *display.Name
+					}
+				}
 			}
 			role, kind := a.Role, a.Kind
 			// A plural relation template describes an aggregate JSON attribute.
@@ -207,13 +226,25 @@ func (b *fieldBinding) project(row *Row, key string, items []Item, out map[strin
 			}
 			polymorphic := b.cardinality == "parent" || b.cardinality == "parents"
 			canOpen := hasID && (!polymorphic || hasType)
+			if !canOpen {
+				label.Cover = nil
+				if label.AvatarRequiresOpen {
+					label.Avatar = nil
+				}
+			}
 			if b.multiple {
 				tuple["canOpen"] = canOpen
+				if label.Avatar != nil {
+					tuple["avatar"] = imageVariantValue(label.Avatar)
+				}
+				if label.Cover != nil {
+					tuple["cover"] = imageVariantValue(label.Cover)
+				}
 			} else {
 				if row.RelationAccess == nil {
 					row.RelationAccess = make(map[string]RelationAccess)
 				}
-				row.RelationAccess[key] = RelationAccess{CanOpen: canOpen}
+				row.RelationAccess[key] = RelationAccess{CanOpen: canOpen, Avatar: label.Avatar, Cover: label.Cover}
 			}
 		}
 		if tuple != nil {
@@ -224,6 +255,11 @@ func (b *fieldBinding) project(row *Row, key string, items []Item, out map[strin
 		out[key] = list
 	}
 	return nil
+}
+
+// A multi-link lives inside Values, which graphs copy as plain JSON data.
+func imageVariantValue(v *fieldtypes.ImageVariant) map[string]any {
+	return map[string]any{"id": v.ID, "width": v.Width, "height": v.Height}
 }
 
 var numberGrammar = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([Ee][+-]?[0-9]+)?$`)

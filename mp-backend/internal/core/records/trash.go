@@ -20,7 +20,7 @@ type TrashedRow struct {
 }
 
 type TrashRepository interface {
-	ListTrash(context.Context, access.Principal, string, int, int) ([]TrashedRow, error)
+	ListTrash(context.Context, access.Principal, string, ListOptions) ([]TrashedRow, error)
 	GetTrash(context.Context, access.Principal, string, string) (TrashedRow, error)
 	Archive(context.Context, access.Principal, string, string, int64) error
 	Restore(context.Context, access.Principal, string, string, int64) (Row, error)

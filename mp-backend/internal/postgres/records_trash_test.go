@@ -162,7 +162,7 @@ func TestTrashAuthorizedBeforePaginationAndMutation(t *testing.T) {
 	if err := repo.Archive(ctx, admin, "Deal", other.ID, other.Version); err != nil {
 		t.Fatal(err)
 	}
-	page, err := repo.ListTrash(ctx, actor, "Deal", 1, 0)
+	page, err := repo.ListTrash(ctx, actor, "Deal", records.ListOptions{Limit: 1})
 	if err != nil || len(page) != 1 || page[0].ID != mine.ID || page[0].Values["name"] != "Mine" || len(page[0].Values) != 1 {
 		t.Fatal(page, err)
 	}
@@ -183,7 +183,7 @@ func TestTrashAuthorizedBeforePaginationAndMutation(t *testing.T) {
 	if _, err := repo.Restore(ctx, actor, "Deal", mine.ID, page[0].Version); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.ListTrash(ctx, admin, "User", 50, 0); !errors.Is(err, records.ErrForbidden) {
+	if _, err := repo.ListTrash(ctx, admin, "User", records.ListOptions{Limit: 50}); !errors.Is(err, records.ErrForbidden) {
 		t.Fatal("user trash", err)
 	}
 	if err := repo.Archive(ctx, admin, "Role", metadata.GeneralRoleID, 1); !errors.Is(err, records.ErrForbidden) {
@@ -230,7 +230,7 @@ func TestTrashBatchChangesLinkedRowsOnce(t *testing.T) {
 	if err := change("purge", 4, 4); err != nil {
 		t.Fatal(err)
 	}
-	page, err := repo.ListTrash(ctx, admin, "Pair", 10, 0)
+	page, err := repo.ListTrash(ctx, admin, "Pair", records.ListOptions{Limit: 10})
 	if err != nil || len(page) != 0 {
 		t.Fatal(page, err)
 	}

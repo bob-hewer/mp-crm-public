@@ -1,14 +1,56 @@
 package recordhttp
 
 import (
+	"context"
 	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/fstest"
 
+	"mpcrm/internal/core/fieldtypes"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
+	"mpcrm/resources"
 )
+
+type relationStore struct {
+	records.Repository
+	row records.Row
+}
+
+func (s relationStore) GetWithImages(context.Context, iam.Principal, string, string, records.ImageOptions) (records.Row, error) {
+	return s.row, nil
+}
+
+func TestRelationOmitsSourceImages(t *testing.T) {
+	catalog, err := metadata.Load(resources.Factory(), fstest.MapFS{
+		"definition/objects/Invoice.json": {Data: []byte(`{"fields":{"payer":{"type":"relation"}},"relations":{"payer":{"targets":["User"]}}}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := &fieldtypes.ImageVariant{ID: records.NewID(), Width: 100, Height: 100}
+	store := relationStore{row: records.Row{
+		Avatar:         &fieldtypes.ImageVariant{ID: records.NewID()},
+		Cover:          &fieldtypes.ImageVariant{ID: records.NewID()},
+		Values:         map[string]any{"payerName": "Sam", "name": "Invoice"},
+		RelationAccess: map[string]records.RelationAccess{"payer": {Avatar: image}, "createdBy": {CanOpen: true}},
+	}}
+	h := Handler{Repository: store, Snapshot: func() *metadata.Catalog { return catalog }}
+	r := httptest.NewRequest("GET", "/records/Invoice/"+records.NewID()+"/relations/payer", nil)
+	route, _ := Match(r.URL.Path)
+	result, err := h.Execute(httptest.NewRecorder(), r, iam.Principal{}, route)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := result.Body.(records.Row)
+	if row.Avatar != nil || row.Cover != nil || len(row.Values) != 1 || row.Values["payerName"] != "Sam" ||
+		len(row.RelationAccess) != 1 || row.RelationAccess["payer"].Avatar != image {
+		t.Fatalf("unexpected relation projection: %+v", row)
+	}
+}
 
 func TestRecordRoutesAndStrictCommands(t *testing.T) {
 	for path, want := range map[string]string{"/records/Invoice/query": "POST", "/search": "POST", "/records/Invoice": "GET, POST", "/records/Invoice/drafts": "POST", "/records/Invoice/7fe7314b-e496-45d2-8b2f-b60e445db0d1": "GET, PATCH, DELETE", "/records/Invoice/7fe7314b-e496-45d2-8b2f-b60e445db0d1/relations/tags": "GET, PUT, DELETE", "/records/Invoice/admin": "", "/records/Invoice/drafts/": ""} {

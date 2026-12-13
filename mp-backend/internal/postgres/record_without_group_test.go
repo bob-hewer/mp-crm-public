@@ -50,7 +50,7 @@ func TestCreatorAndAssigneeWithoutGroupsCanReadGroupScopedRecords(t *testing.T) 
 		if (want && (e != nil || got.Values["name"] != "Private proposal")) || (!want && !errors.Is(e, records.ErrNotFound)) {
 			t.Fatalf("detail for %s: got %v, %v, want visible=%t", user.SubjectID, got, e, want)
 		}
-		page, e := repo.List(ctx, user, "Proposal", 10, 0)
+		page, e := repo.List(ctx, user, "Proposal", records.ListOptions{Limit: 10})
 		if e != nil || (want && (len(page) != 1 || page[0].ID != row.ID)) || (!want && len(page) != 0) {
 			t.Fatalf("list for %s: got %v, %v, want visible=%t", user.SubjectID, page, e, want)
 		}

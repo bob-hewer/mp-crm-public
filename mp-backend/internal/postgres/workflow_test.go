@@ -87,7 +87,7 @@ func (f *workflowFixture) drain() {
 
 func (f *workflowFixture) rows() []records.Row {
 	f.Helper()
-	rows, err := f.List(f.Context(), f.admin, "Note", 200, 0)
+	rows, err := f.List(f.Context(), f.admin, "Note", records.ListOptions{Limit: 200})
 	if err != nil {
 		f.Fatal(err)
 	}
