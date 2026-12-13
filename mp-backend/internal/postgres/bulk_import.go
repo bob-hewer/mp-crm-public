@@ -42,6 +42,11 @@ func (t *recordTx) importRecords(object string, rows []map[string]any, offset in
 				return err
 			}
 			for _, plan := range plans {
+				change := t.trackChange(plan.ref)
+				change.Action = "create"
+				for key := range plan.data.Columns {
+					change.After.Columns[key] = nil
+				}
 				t.notifyGraphCommit(plan.ref)
 			}
 			return nil
@@ -52,6 +57,9 @@ func (t *recordTx) importRecords(object string, rows []map[string]any, offset in
 		if rollbackErr := sp.Rollback(t.ctx); rollbackErr != nil {
 			return rollbackErr
 		}
+		// This savepoint is the first record work in an import page. Drop
+		// tentative computation baselines before replaying rows individually.
+		t.history = nil
 	}
 	for i, values := range rows {
 		if err := t.createImportedRecord(object, values); err != nil {
@@ -74,7 +82,7 @@ func importDataError(err error) bool {
 // Rules may edit other records. A relation can depend on previous rows,
 // and Role creates a publication checkpoint. Keep those pages sequential.
 func (t *recordTx) planScalarImports(object string, rows []map[string]any) ([]*plannedRecord, error) {
-	if len(rows) < 2 || len(t.dynamic[object]) > 0 || t.rules.BeforeSave != nil || object == "Role" {
+	if len(rows) < 2 || t.pipelines[object] != nil || len(t.dynamic[object]) > 0 || len(t.generators[object]) > 0 || t.rules.BeforeSave != nil || object == "Role" {
 		return nil, nil
 	}
 	def := t.defs.Objects[object]
@@ -102,6 +110,11 @@ func (t *recordTx) planScalarImports(object string, rows []map[string]any) ([]*p
 			return nil, err
 		}
 		plan := g.nodes[root.ID]
+		for key := range plan.data.Columns {
+			if _, ft, ok := t.cat.RecordField(object, key); ok && (ft.Component == "image" || ft.Component == "attachments") {
+				return nil, nil
+			}
+		}
 		if len(plan.data.Relations) != 0 {
 			return nil, nil
 		}

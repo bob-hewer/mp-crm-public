@@ -9,6 +9,13 @@ import (
 	"mpcrm/internal/core/metadata"
 )
 
+// MaxRequestRecords counts root records or explicit root IDs. Related
+// records, field projections and full selection totals have separate bounds.
+const (
+	MaxRequestRecords = 200
+	DefaultPageSize   = 50
+)
+
 var ErrQueryTooLarge = errors.New("record exceeds the query page budget")
 
 // QueryScalar validates a comparison operand with the same representation as a stored value.

@@ -1,0 +1,65 @@
+name: Go backend
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [refactor/go-backend, refactor/full-rewrite]
+    paths:
+      - "mp-backend/**"
+      - ".github/workflows/go-backend.yml"
+  pull_request:
+    branches: [refactor/full-rewrite]
+    paths:
+      - "mp-backend/**"
+      - ".github/workflows/go-backend.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-backend-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: golang:1.27.5
+    # Disposable cluster and cache on the job network. No host ports.
+    services:
+      db:
+        image: postgres:19.0-alpine
+        env:
+          POSTGRES_PASSWORD: "fixture-${{ github.run_id }}-${{ github.run_attempt }}"
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+      redis:
+        image: redis:8.12.2-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    defaults:
+      run:
+        working-directory: mp-backend
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check formatting, module files and Go diagnostics
+        run: |
+          go mod tidy -diff
+          files=$(gofmt -l .)
+          if [[ -n "$files" ]]; then
+            printf '%s\n' "$files"
+            exit 1
+          fi
+          go vet ./...
+      - name: Exercise Go, PostgreSQL, Redis and both HTTP APIs
+        env:
+          MPCRM_TEST_METADATA_DATABASE_URL: "postgres://postgres:fixture-${{ github.run_id }}-${{ github.run_attempt }}@db:5432/postgres?sslmode=disable"
+          MPCRM_TEST_DRAFT_REDIS_URL: redis://redis:6379
+        run: |
+          go test -race -count=1 -p 4 -timeout=15m ./...
+          go run ./tools/webopenapi -origin http://localhost:3300 > /dev/null

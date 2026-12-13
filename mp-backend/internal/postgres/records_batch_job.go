@@ -52,7 +52,7 @@ func (r *RecordRepository) RunRecordBatch(ctx context.Context, j jobs.Job) (jobs
 	decoder := json.NewDecoder(bytes.NewReader(j.Payload))
 	decoder.UseNumber()
 	if j.Kind != BatchJobKind || j.Group != bulk.Group || !records.ValidID(j.SubjectID) || decoder.Decode(&data) != nil ||
-		!metadata.ValidObjectKey(data.Object) || data.Command.Validate() != nil || data.Command.Mode != "chunked" ||
+		!metadata.ValidObjectKey(data.Object) || data.Command.ValidateQueued() != nil ||
 		data.Total < 1 || data.Total > records.SelectionLimit || j.Processed < 0 || j.Processed >= data.Total ||
 		data.Command.Token == "" && data.Total != int64(len(data.Command.Items)) {
 		return jobs.Step{}, jobs.ErrPermanent
@@ -61,7 +61,7 @@ func (r *RecordRepository) RunRecordBatch(ctx context.Context, j jobs.Job) (jobs
 	if p.KeyID != "" {
 		p.KeyScopes = []string{iam.RecordReadScope, iam.RecordWriteScope}
 	}
-	end := min(j.Processed+records.AtomicLimit, data.Total)
+	end := min(j.Processed+records.MaxRequestRecords, data.Total)
 	step := jobs.Step{Done: end == data.Total, Processed: end - j.Processed}
 	if err := jobs.BeginAtomicStep(ctx); err != nil {
 		return jobs.Step{}, err
@@ -118,7 +118,7 @@ func discardBatch(ctx context.Context, tx pgx.Tx, id string) error {
 	_, err := tx.Exec(ctx, `WITH done AS (
  UPDATE mpcrm_jobs.jobs SET payload=json_build_object('object',payload->'object','keyId',payload->'keyId',
  'total',payload->'total','command',json_build_object('action',payload->'command'->'action'))
- WHERE id=$1 AND kind=$2 AND state IN ('succeeded','failed') RETURNING id)
+ WHERE id=$1 AND kind=$2 AND state IN ('succeeded','failed','canceled') RETURNING id)
  DELETE FROM `+recordSelections+` s USING done WHERE s.job_id=done.id`, id, BatchJobKind)
 	return err
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/preferences"
+	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/schema"
 	"mpcrm/internal/iam"
 	"mpcrm/internal/migrations"
@@ -55,6 +56,9 @@ CREATE TABLE `+invitations+` (digest bytea PRIMARY KEY CHECK(octet_length(digest
 		return err
 	}
 	if err := reconcilePreferences(ctx, tx); err != nil {
+		return err
+	}
+	if err := reconcileCredentials(ctx, tx); err != nil {
 		return err
 	}
 	return reconcileLoginGuard(ctx, tx)
@@ -113,36 +117,52 @@ func (a accountTransaction) SealRegistration(ctx context.Context) error {
 	}
 	return err
 }
-func (a accountTransaction) createHuman(ctx context.Context, login, password string) (string, error) {
-	verifier, err := iam.HashPassword(ctx, password)
-	if err != nil {
-		return "", err
-	}
+func (a accountTransaction) createHuman(ctx context.Context, login, verifier string) (string, error) {
 	var id string
-	if err = a.tx.QueryRow(ctx, `INSERT INTO `+accountIdentities+` (id, object_key) VALUES(pg_catalog.gen_random_uuid(),'User') RETURNING id::text`).Scan(&id); err != nil {
+	if err := a.tx.QueryRow(ctx, `INSERT INTO `+accountIdentities+` (id, object_key) VALUES(pg_catalog.gen_random_uuid(),'User') RETURNING id::text`).Scan(&id); err != nil {
 		return "", err
 	}
 	col := schema.AttributeColumn
-	_, err = a.tx.Exec(ctx, `INSERT INTO `+accountUsers+` (id,`+col("name")+`,`+col("userType")+`,`+col("login")+`,`+col("passwordHash")+`,`+col("createdAt")+`,`+col("updatedAt")+`,`+col("createdById")+`,`+col("updatedById")+`) VALUES ($1,$2,'user',$2,$3,now(),now(),$4,$4)`, id, login, verifier, iam.SystemUserID)
+	_, err := a.tx.Exec(ctx, `INSERT INTO `+accountUsers+` (id,`+col("name")+`,`+col("userType")+`,`+col("login")+`,`+col("createdAt")+`,`+col("updatedAt")+`,`+col("createdById")+`,`+col("updatedById")+`) VALUES ($1,$2,'user',$2,now(),now(),$3,$3)`, id, login, iam.SystemUserID)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return "", iam.ErrInvalidRegistration
 	}
+	if err == nil {
+		_, err = a.tx.Exec(ctx, "INSERT INTO "+accountCredentials+"(user_id,verifier) VALUES($1,$2)", id, verifier)
+	}
 	return id, err
 }
-func (a accountTransaction) CreateAdministrator(ctx context.Context, login, password string) error {
+func (a accountTransaction) CreateAdministrator(ctx context.Context, login, verifier string) error {
 	name, err := iam.NormalizeLogin(login)
 	if err != nil {
 		return err
 	}
-	id, err := a.createHuman(ctx, name, password)
+	id, err := a.createHuman(ctx, name, verifier)
 	if err != nil {
 		return err
 	}
 	_, err = a.tx.Exec(ctx, `INSERT INTO `+administrators+` (user_id) VALUES($1)`, id)
 	return err
 }
-func (a accountTransaction) CreateInvitedAccount(ctx context.Context, login, password, key string) error {
+func (r *AccountRepository) CheckInvitation(ctx context.Context, login, key string) error {
+	name, err := iam.NormalizeLogin(login)
+	if err != nil {
+		return err
+	}
+	digest := sha256.Sum256([]byte(key))
+	var valid bool
+	if err = r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM `+invitations+`
+	WHERE digest=$1 AND login=$2 AND expires_at>clock_timestamp())`, digest[:], name).Scan(&valid); err != nil {
+		return err
+	}
+	if !valid {
+		return iam.ErrInvalidInvitation
+	}
+	return nil
+}
+
+func (a accountTransaction) CreateInvitedAccount(ctx context.Context, login, verifier, key string) error {
 	name, err := iam.NormalizeLogin(login)
 	if err != nil {
 		return err
@@ -155,7 +175,7 @@ func (a accountTransaction) CreateInvitedAccount(ctx context.Context, login, pas
 	if tag.RowsAffected() != 1 {
 		return iam.ErrInvalidInvitation
 	}
-	_, err = a.createHuman(ctx, name, password)
+	_, err = a.createHuman(ctx, name, verifier)
 	return err
 }
 
@@ -165,13 +185,8 @@ func (r *AccountRepository) Credential(ctx context.Context, normalizedLogin stri
 }
 
 func lookupCredential(ctx context.Context, db rowReader, normalizedLogin string) (string, string, error) {
-	var id, verifier string
-	col := schema.AttributeColumn
-	err := db.QueryRow(ctx, `SELECT u.id::text,u.`+col("passwordHash")+` FROM `+accountUsers+` u JOIN `+accountIdentities+` i ON i.id=u.id AND i.object_key='User' WHERE u.`+col("login")+`=$1 AND u.`+col("userType")+`='user' AND u.`+col("passwordHash")+` IS NOT NULL AND u.id<>$2`, normalizedLogin, iam.SystemUserID).Scan(&id, &verifier)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", iam.ErrInvalidCredential
-	}
-	return id, verifier, err
+	c, err := readCredential(ctx, db, normalizedLogin)
+	return c.id, c.verifier, err
 }
 func humanPrincipal(p iam.Principal) (pgtype.UUID, bool) {
 	var id pgtype.UUID
@@ -189,11 +204,11 @@ func (r *AccountRepository) IsHumanUser(ctx context.Context, subjectID string) (
 		return false, nil
 	}
 	var found bool
-	err := r.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM `+accountUsers+` u JOIN `+accountIdentities+` i ON i.id=u.id AND i.object_key='User' WHERE u.id=$1 AND u.id<>$2 AND u.`+schema.AttributeColumn("userType")+`='user')`, id, iam.SystemUserID).Scan(&found)
+	err := r.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM `+activeHuman+` WHERE u.id=$1 AND u.id<>$2)`, id, iam.SystemUserID).Scan(&found)
 	return found, err
 }
 func adminQuery() string {
-	return `SELECT FROM ` + administrators + ` a JOIN ` + accountUsers + ` u ON a.user_id=u.id JOIN ` + accountIdentities + ` i ON i.id=u.id AND i.object_key='User' WHERE a.user_id=$1 AND u.` + schema.AttributeColumn("userType") + `='user' AND u.id<>$2`
+	return `SELECT FROM ` + activeHuman + ` JOIN ` + administrators + ` a ON a.user_id=u.id WHERE a.user_id=$1 AND u.id<>$2`
 }
 
 // Keep a live human administrator grant locked until the protected mutation commits.
@@ -203,7 +218,7 @@ func lockAdministrator(ctx context.Context, tx pgx.Tx, p iam.Principal, denied e
 		return denied
 	}
 	var allowed bool
-	err := tx.QueryRow(ctx, "SELECT EXISTS ("+adminQuery()+" FOR SHARE OF a,u,i)", id, iam.SystemUserID).Scan(&allowed)
+	err := tx.QueryRow(ctx, "SELECT EXISTS ("+adminQuery()+" FOR SHARE OF a,u,i,c)", id, iam.SystemUserID).Scan(&allowed)
 	if err != nil {
 		return err
 	}
@@ -236,13 +251,26 @@ func (r *AccountRepository) IssueInvitation(ctx context.Context, issuer iam.Prin
 	}
 	key := rand.Text()
 	digest := sha256.Sum256([]byte(key))
-	// The existence and grant checks are part of the insertion statement.
-	tag, err := r.pool.Exec(ctx, `INSERT INTO `+invitations+` (digest,login,expires_at,issuer) SELECT $3,$4,$5,$1 WHERE EXISTS (`+adminQuery()+`) AND $5::timestamptz>clock_timestamp() AND NOT EXISTS (SELECT FROM `+accountUsers+` WHERE `+schema.AttributeColumn("login")+`=$4)`, id, iam.SystemUserID, digest[:], name, expiresAt)
+	// Keep the administrator grant and active account locked until the
+	// digest is durable. Ordinary registration consumes it in its own transaction.
+	err = pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := lockAdministrator(ctx, tx, issuer, records.ErrForbidden); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO `+invitations+` (digest,login,expires_at,issuer)
+ SELECT $1,$2,$3,$4 WHERE $3::timestamptz>clock_timestamp() AND NOT EXISTS
+ (SELECT FROM `+accountUsers+` WHERE `+schema.AttributeColumn("login")+`=$2)`, digest[:], name, expiresAt, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return iam.ErrInvalidInvitation
+		}
+		_, err = tx.Exec(ctx, "DELETE FROM "+invitations+" WHERE expires_at<=transaction_timestamp()")
+		return err
+	})
 	if err != nil {
 		return "", err
-	}
-	if tag.RowsAffected() != 1 {
-		return "", iam.ErrInvalidInvitation
 	}
 	return key, nil
 }

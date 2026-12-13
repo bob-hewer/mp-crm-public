@@ -192,6 +192,7 @@ func (c *Catalog) fieldProperties(typ string, access func(string) SettingAccess,
 	properties.collect("/type", "fieldType", nil, typeValue, nil)
 	if ft.Relation != "" {
 		shape := SettingShape{Kind: "object", Properties: map[string]SettingShape{"targets": {Kind: "array", Items: &SettingShape{Kind: "objectKey"}}}}
+		shape.Properties["cascadeDelete"] = SettingShape{Kind: "boolean"}
 		if ft.Relation == "many" || ft.Relation == "one" {
 			shape.Properties["inverseOf"] = SettingShape{Kind: "fieldKey"}
 		}

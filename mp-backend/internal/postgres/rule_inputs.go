@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -14,12 +15,16 @@ import (
 // A rule sees a single snapshot. Before and after a graph save use different
 // instances. Draft previews overlay their assignments on the authorized rows.
 type ruleInputs struct {
+	// Detail pages can omit a hint on one row without losing the hints on
+	// other rows. A mutation or draft still requires complete inputs.
+	page     bool
 	t        *recordTx
 	draft    *records.Graph
 	values   map[records.Ref]map[string]any
 	members  map[endpoint][]records.Ref
 	masks    map[records.Ref]metadata.RowScopes
 	computed map[endpoint]any
+	numbers  map[endpoint]int64
 }
 
 func (t *recordTx) ruleInputs(draft *records.Graph) *ruleInputs {
@@ -40,6 +45,9 @@ func (in *ruleInputs) load(refs []records.Ref) error {
 				}
 				in.masks[ref] = mask
 				in.values[ref] = rec.Current()
+				if err := in.loadReserved(ref); err != nil {
+					return err
+				}
 				continue
 			}
 		}
@@ -53,10 +61,13 @@ func (in *ruleInputs) load(refs []records.Ref) error {
 		// object batch. Their projected versions fence the pending edits.
 		ids := sortedKeys(pending[object])
 		rows, err := in.t.readMany(object, ids)
+		if in.page && (errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound)) {
+			continue
+		}
 		if err != nil {
 			return err
 		}
-		if len(rows) != len(pending[object]) {
+		if !in.page && len(rows) != len(pending[object]) {
 			return records.ErrForbidden
 		}
 		masks, err := in.t.readableTrackedRows(object, ids)
@@ -92,16 +103,91 @@ func (in *ruleInputs) available(ref records.Ref, field, attribute string) bool {
 
 const maxRuleLinks = 500
 
-func (in *ruleInputs) links(ref records.Ref, field string) ([]records.Ref, error) {
-	ep := endpoint{ref, field}
-	if members, ok := in.members[ep]; ok {
-		return members, nil
+// An incomplete membership cannot prove a rule false. Writes fail closed.
+// A detail read can still display the card without this particular hint.
+var errRuleLinkLimit = fmt.Errorf("%w: too many members for a field rule", records.ErrInvalid)
+
+// Fetch the next relation hop once for the current frontier. A second hop
+// can discover more anchors of the same type. Never infer completeness from
+// display links, which omit the identities of inaccessible targets.
+func (in *ruleInputs) pageLinks(ep endpoint) ([]records.Ref, error) {
+	if _, known := in.members[ep]; !known {
+		var ids []string
+		for r := range in.values {
+			if r.Object == ep.anchor.Object {
+				if _, loaded := in.members[endpoint{r, ep.field}]; !loaded && in.linkAllowed(r, ep.field) {
+					ids = append(ids, r.ID)
+				}
+			}
+		}
+		b, ok := in.t.cat.RelationBinding(ep.anchor.Object, ep.field)
+		if !ok {
+			return nil, records.ErrInvalid
+		}
+		byAnchor, err := in.t.membersByAnchor(ids, b)
+		if err != nil {
+			return nil, err
+		}
+		var targets []records.Ref
+		for _, id := range ids {
+			refs := byAnchor[id]
+			in.members[endpoint{records.Ref{Object: ep.anchor.Object, ID: id}, ep.field}] = refs
+			if len(refs) <= maxRuleLinks {
+				targets = append(targets, refs...)
+			}
+		}
+		if err := in.load(targets); err != nil {
+			return nil, err
+		}
 	}
-	_, ft, _ := in.t.cat.RecordField(ref.Object, field)
-	for _, a := range ft.Attributes {
-		if !in.available(ref, field, field+a.Suffix) {
+	refs := in.members[ep]
+	if len(refs) > maxRuleLinks {
+		return nil, errRuleLinkLimit
+	}
+	for _, ref := range refs {
+		if _, ok := in.values[ref]; !ok {
 			return nil, records.ErrForbidden
 		}
+	}
+	return refs, nil
+}
+
+// Disclosing a warning or its cause still requires the complete field.
+func (in *ruleInputs) fieldReadable(ref records.Ref, field string) bool {
+	_, ft, ok := in.t.cat.RecordField(ref.Object, field)
+	for _, a := range ft.Attributes {
+		if !in.available(ref, field, field+a.Suffix) {
+			return false
+		}
+	}
+	return ok
+}
+
+// Like the SQL picker, traverse the ID and any polymorphic discriminator.
+// The derived display name is independent of the target's predicate inputs.
+func (in *ruleInputs) linkAllowed(ref records.Ref, field string) bool {
+	_, ft, ok := in.t.cat.RecordField(ref.Object, field)
+	if !ok || ft.Relation == "" {
+		return false
+	}
+	for _, a := range ft.Attributes {
+		if a.Storage == "reference" && !in.available(ref, field, field+a.Suffix) {
+			return false
+		}
+	}
+	return true
+}
+
+func (in *ruleInputs) links(ref records.Ref, field string) ([]records.Ref, error) {
+	ep := endpoint{ref, field}
+	if !in.linkAllowed(ref, field) {
+		return nil, records.ErrForbidden
+	}
+	if in.page {
+		return in.pageLinks(ep)
+	}
+	if members, ok := in.members[ep]; ok {
+		return members, nil
 	}
 	// A new node has no stored baseline. Even a colliding UUID cannot
 	// inherit links from an existing row during a private preview.
@@ -125,7 +211,7 @@ func (in *ruleInputs) links(ref records.Ref, field string) ([]records.Ref, error
 		}
 	}
 	if len(refs) > maxRuleLinks {
-		return nil, records.ErrInvalid
+		return nil, errRuleLinkLimit
 	}
 	// Never accept the ACL-trimmed display list as evidence that all members
 	// satisfy a rule. The physical membership and visible rows must agree.
@@ -246,7 +332,7 @@ func (in *ruleInputs) match(ref, owner records.Ref, p *expressions.Predicate) (b
 		}
 		inputs[name] = expressions.Value{Kind: path.Kind, Data: data}
 	}
-	result, err := expressions.Evaluate(p.Tree, func(key string) (expressions.Value, error) {
+	result, err := in.t.environment().Evaluate(p.Tree, func(key string) (expressions.Value, error) {
 		data, ok := inputs[key]
 		if !ok {
 			return data, records.ErrInvalid

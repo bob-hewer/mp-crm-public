@@ -1,6 +1,7 @@
 package expressions
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -14,7 +15,7 @@ import (
 // Generate the same input tree as a JSON client. Literals are JSON tokens,
 // including strings with escapes and numbers with their original precision.
 
-var filterToken = regexp.MustCompile(`^(?:` + formula.PathToken + `|"(?:[^"\\]|\\.)*"|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|==|!=|<=|>=|[=()<>\[\],])`)
+var filterToken = regexp.MustCompile(`^(?:\$context\.[a-z]+|` + formula.PathToken + `|"(?:[^"\\]|\\.)*"|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|==|!=|<=|>=|[=()<>\[\],])`)
 
 var textOperators = map[string]string{
 	"==": "eq", "=": "eq", "!=": "ne", ">": "gt", ">=": "gte", "<": "lt", "<=": "lte",
@@ -28,6 +29,19 @@ func (p *filterText) advance() {
 	p.rest = strings.TrimLeft(p.rest, " \r\n\t")
 	p.token = filterToken.FindString(p.rest)
 	p.rest = p.rest[len(p.token):]
+}
+
+// FilterJSON preserves the input AST when another consumer needs to combine
+// a textual selection with server-generated predicates before binding.
+func FilterJSON(text string) (json.RawMessage, error) {
+	if len(text) > maxFilterBytes {
+		return nil, records.ErrInvalid
+	}
+	root, err := parseFilterText(text)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(root)
 }
 
 func parseFilterText(text string) (map[string]any, error) {
@@ -146,6 +160,9 @@ func (p *filterText) operand(types bool) (any, error) {
 	}
 	token := p.token
 	p.advance()
+	if key, ok := strings.CutPrefix(token, "$context."); ok {
+		return map[string]any{"context": key}, nil
+	}
 	if source, ok := strings.CutPrefix(token, "$source."); ok {
 		return map[string]any{"source": source}, nil
 	}

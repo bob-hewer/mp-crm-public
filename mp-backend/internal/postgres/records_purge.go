@@ -54,6 +54,9 @@ func (t *recordTx) purgeLocked(object string, ids []string, retention bool) (int
 }
 
 func (t *recordTx) removeTombstones(object string, ids []string) error {
+	if err := t.purgeHistory(object, ids); err != nil {
+		return err
+	}
 	for _, owner := range sortedKeys(t.defs.Objects) {
 		relations := t.defs.Objects[owner].Relations
 		for _, field := range sortedKeys(relations) {

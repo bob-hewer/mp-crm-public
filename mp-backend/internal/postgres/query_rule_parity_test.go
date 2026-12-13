@@ -1,9 +1,11 @@
 package postgres
 
 import (
+	"errors"
 	"testing"
 	"testing/fstest"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
 
@@ -135,5 +137,82 @@ func TestSourcePolymorphicGuard(t *testing.T) {
 		if err != nil || len(page.Items) != 3 {
 			t.Errorf("wrong COUNTBLANK on source %+v: %+v %v", source, page, err)
 		}
+	}
+}
+
+func TestCandidateRuleTraversesIdentityWithoutDisplayName(t *testing.T) {
+	for _, tc := range []struct {
+		kind, targets, path string
+	}{
+		{"relation", `["Company"]`, "customer.limit"},
+		{"parent", `["Company","Purchase"]`, "customer:Company.limit"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			ctx := t.Context()
+			repo, _, admin := aclRecordFixture(t, fstest.MapFS{
+				"definition/objects/Company.json":  {Data: []byte(`{"fields":{"limit":{"type":"integer"}}}`)},
+				"definition/objects/Offer.json":    {Data: []byte(`{"fields":{"customer":{"type":"` + tc.kind + `"}},"relations":{"customer":{"targets":` + tc.targets + `}}}`)},
+				"definition/objects/Purchase.json": {Data: []byte(`{"fields":{"offer":{"type":"relation","settings":{"filters":{"Offer":[{"field":"` + tc.path + `","op":"gt","value":0}]}}}},"relations":{"offer":{"targets":["Offer"]}}}`)},
+			})
+			actor, role := costActor(t, repo, admin)
+			company := fCreate(t, repo, admin, "Company", map[string]any{"name": "Private label", "limit": 2})
+			values := map[string]any{"name": "Candidate", "customerId": company.ID}
+			if tc.kind == "parent" {
+				values["customerParentType"] = "Company"
+			}
+			offer := fCreate(t, repo, admin, "Offer", values)
+			purchase := fCreate(t, repo, admin, "Purchase", map[string]any{"name": "Order"})
+			grant := func(object string, hidden ...string) {
+				t.Helper()
+				read := records.RoleGrant{RoleID: role, Action: "read", Scope: "all", AttributeAccess: map[string]metadata.AccessLevel{}}
+				for _, key := range hidden {
+					read.AttributeAccess[key] = metadata.AccessNone
+				}
+				policy := records.ObjectACL{Grants: []records.RoleGrant{read}}
+				if object == "Purchase" {
+					for _, action := range []string{"update", "relate"} {
+						policy.Grants = append(policy.Grants, records.RoleGrant{RoleID: role, Action: action, Scope: "all"})
+					}
+				}
+				if err := repo.publishACL(ctx, admin, object, policy); err != nil {
+					t.Fatal(err)
+				}
+			}
+			grant("Purchase")
+			grant("Company")
+			grant("Offer", "customerName")
+			q := records.Query{CandidateField: "offer", Source: &records.QuerySource{Object: "Purchase", ID: purchase.ID}, Fields: []string{"customer"}}
+			page, err := repo.Query(ctx, actor, "Offer", q)
+			if err != nil || len(page.Items) != 1 || page.Items[0].ID != offer.ID || page.Items[0].Values["customerId"] != company.ID {
+				t.Fatal(page, err)
+			}
+			if _, exposed := page.Items[0].Values["customerName"]; exposed {
+				t.Fatal("returned hidden relation label")
+			}
+			save := func() (records.Row, error) {
+				return repo.Update(ctx, actor, "Purchase", purchase.ID, records.Change{Version: purchase.Version, Values: map[string]any{"offerId": offer.ID}})
+			}
+			// A choice made earlier must still satisfy today's grants.
+			denied := func(key string) {
+				t.Helper()
+				if _, err := save(); !errors.Is(err, records.ErrForbidden) {
+					t.Fatalf("saved with hidden %s: %v", key, err)
+				}
+			}
+			grant("Offer", "customerId")
+			denied("customerId")
+			if tc.kind == "parent" {
+				grant("Offer", "customerParentType")
+				denied("customerParentType")
+			}
+			grant("Offer", "customerName")
+			grant("Company", "limit")
+			denied("limit")
+			grant("Company")
+			saved, err := save()
+			if err != nil || saved.Values["offerId"] != offer.ID {
+				t.Fatalf("candidate could not be saved with only its intermediate label hidden: %+v %v", saved, err)
+			}
+		})
 	}
 }

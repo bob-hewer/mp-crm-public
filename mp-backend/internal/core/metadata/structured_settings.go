@@ -60,6 +60,7 @@ var structuredSettings = func() map[string]SettingShape {
 		"date": choiceShape("year", "month", "day", "time", "date", "datetime"), "path": text, "mode": lookupMode, "expression": text}, "id", "kind")
 	minID, maxID := int64(1), MaxIndexGroupID
 	return map[string]SettingShape{
+		"pipeline": pipelineShape(),
 		"indexes": objectShape(members{
 			"fields": keyedArrayShape(objectShape(members{"field": nonempty, "unique": boolean, "dedup": boolean}, "field"), 0, 0, "field"),
 			"groups": keyedArrayShape(objectShape(members{"id": {Kind: "integer", Minimum: &minID, Maximum: &maxID}, "fields": arrayShape(nonempty, 2, MaxUniqueFields), "unique": fixedBool(true), "dedup": fixedBool(false)}, "fields", "unique"), 0, MaxUniqueSets, "id"),
@@ -77,8 +78,8 @@ var structuredSettings = func() map[string]SettingShape {
 		"fieldRules":         objectShape(members{"visible": predicate, "required": predicate, "editable": predicate, "validation": validation}),
 		"visibilityRule":     objectShape(members{"visible": predicate}),
 		"fieldFormula":       objectShape(members{"enabled": boolean, "expression": source}, "enabled", "expression"),
-		"lookupCalculation":  objectShape(members{"path": nonempty, "mode": lookupMode}, "path"),
-		"rollupCalculation":  objectShape(members{"path": nonempty, "aggregate": choiceShape("count", "count_distinct", "sum", "avg", "min", "max")}, "path", "aggregate"),
+		LookupCalculation:    objectShape(members{"path": nonempty, "mode": lookupMode}, "path"),
+		RollupCalculation:    objectShape(members{"path": nonempty, "aggregate": choiceShape("count", "count_distinct", "sum", "avg", "min", "max")}, "path", "aggregate"),
 		"expressionTemplate": objectShape(members{"tags": keyedArrayShape(tag, 0, 48, "id"), "source": text, "archivePrevious": text, "start": integer, "timeZone": text}),
 	}
 }()

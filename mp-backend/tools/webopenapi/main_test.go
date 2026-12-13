@@ -18,7 +18,7 @@ func TestWebContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	paths := doc["paths"].(obj)
-	for _, p := range []string{"/expressions/functions", "/iam/auth", "/admin/metadata", "/admin/acl/{object}", "/admin/acl/roles/{key}", "/jobs/imports", "/admin/storage/assignments/{purpose}", "/records/{object}/drafts/{id}/save"} {
+	for _, p := range []string{"/attachments", "/attachments/{id}", "/attachments/{id}/crop", "/attachments/{id}/info", "/profile/avatar", "/profile/avatar/{id}", "/documents/convert", "/expressions/functions", "/iam/auth", "/admin/metadata", "/admin/acl/{object}", "/admin/acl/roles/{key}", "/jobs/imports", "/admin/storage/assignments/{purpose}", "/records/{object}/drafts/{id}/save"} {
 		if paths["/api/web"+p] == nil {
 			t.Fatalf("missing %s", p)
 		}
@@ -34,6 +34,15 @@ func TestWebContract(t *testing.T) {
 	if dump(op("/iam/register", "post")["security"]) != "[]" || !strings.Contains(dump(op("/iam/login", "post")["security"]), "challenge") {
 		t.Fatal("incorrect login boundary")
 	}
+	if dump(op("/iam/password/reset", "post")["security"]) != "[]" {
+		t.Fatal("reset key redemption requires a session")
+	}
+	for _, path := range []string{"/iam/session/rotate", "/iam/password/change", "/iam/sessions/revoke", "/admin/iam/accounts/{id}/block", "/admin/iam/accounts/{id}/password-reset"} {
+		auth := dump(op(path, "post")["security"])
+		if !strings.Contains(auth, "session") || !strings.Contains(auth, "csrf") {
+			t.Fatalf("missing browser credential checks %s", path)
+		}
+	}
 	if !strings.Contains(dump(op("/records/{object}/drafts/{id}/save", "post")), "SaveDraft") || !strings.Contains(dump(op("/admin/acl/{object}", "put")["requestBody"]), "ObjectPolicy") {
 		t.Fatal("missing mutation schemas")
 	}
@@ -47,11 +56,73 @@ func TestWebContract(t *testing.T) {
 		}
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	for _, endpoint := range presentationEndpoints() {
+		action := op(endpoint.path, "post")
+		if dump(action["security"]) != `[{"csrf":[],"session":[]}]` || schemas[endpoint.body] == nil ||
+			!strings.Contains(dump(action["responses"]), "application/json") ||
+			strings.HasSuffix(endpoint.path, "/move") != strings.Contains(dump(action), "Idempotency-Key") {
+			t.Errorf("missing presentation contract for %s", endpoint.path)
+		}
+	}
+	for name, field := range map[string]string{"ImportInput": "rows", "ExportInput": "ids", "JobResultPage": "rows"} {
+		props := schemas[name]["properties"].(obj)
+		if props[field].(obj)["maxItems"] != 200 {
+			t.Errorf("%s.%s does not enforce the root limit", name, field)
+		}
+		if batch, ok := props["batchSize"].(obj); ok && (batch["maximum"] != 200 || batch["default"] != 50) {
+			t.Errorf("%s batchSize %v", name, batch)
+		}
+	}
+	for _, endpoint := range profileEndpoints() {
+		operation := op(endpoint.path, strings.ToLower(endpoint.method))
+		if endpoint.method != "GET" && (dump(operation["security"]) != `[{"csrf":[],"session":[]}]` || !strings.Contains(dump(operation["responses"]), "409")) {
+			t.Fatal(operation)
+		}
+	}
+	for _, name := range []string{"Profile", "ProfileChange", "IssuedInvitation", "InvitationRequest"} {
+		if schemas[name] == nil {
+			t.Errorf("missing profile contract %s", name)
+		}
+	}
+	conversion := op("/documents/convert", "post")
+	if dump(conversion["security"]) != `[{"csrf":[],"session":[]}]` || !strings.Contains(dump(conversion["responses"]), "DocumentConversion") {
+		t.Fatal(conversion)
+	}
+	for _, name := range []string{"DocumentConversion", "DocumentConversionInput", "Document", "DocumentNode", "DocumentMark", "DocumentSchema"} {
+		if schemas[name] == nil {
+			t.Errorf("missing document contract %s", name)
+		}
+	}
 	var public struct {
 		Components struct{ Schemas map[string]obj }
 	}
 	if err := json.Unmarshal(raw, &public); err != nil {
 		t.Fatal(err)
+	}
+	for _, path := range []string{"/actions", "/actions/{key}/preview", "/actions/{key}/run", "/workflow-runs/{id}", "/workflow-runs/{id}/cancel", "/workflow-runs/{id}/retry", "/workflow-runs/{id}/answer", "/workflow-inbox", "/admin/workflows/{key}", "/admin/workflows/{key}/publish"} {
+		group, ok := paths["/api/web"+path].(obj)
+		if !ok {
+			t.Fatalf("missing workflow path %s", path)
+		}
+		for method, entry := range group {
+			security := dump(entry.(obj)["security"])
+			if !strings.Contains(security, "session") || strings.Contains(security, "csrf") != (method != "get") {
+				t.Fatalf("workflow security %s %s: %s", method, path, security)
+			}
+		}
+	}
+	if paths["/api/web/webhooks/{key}"] != nil || !strings.Contains(dump(schemas["WebError"]), "WorkflowIssue") {
+		t.Fatal("incorrect workflow transport")
+	}
+	for _, name := range []string{"WorkflowIssue", "WorkflowInput", "WorkflowRun", "WorkflowActions", "WorkflowReceipt", "WorkflowPreview"} {
+		if schemas[name] == nil || dump(schemas[name]) != dump(public.Components.Schemas[name]) {
+			t.Errorf("inconsistent workflow schema %s", name)
+		}
+	}
+	for _, name := range []string{"WorkflowDefinition", "WorkflowNode", "WorkflowCommand", "WorkflowBinding", "WorkflowDraft", "WorkflowInbox", "WorkflowAnswer", "SaveWorkflow", "PublishWorkflow"} {
+		if schemas[name] == nil || public.Components.Schemas[name] != nil {
+			t.Errorf("%s must be browser-only", name)
+		}
 	}
 	if paths["/api/web/records/{object}/upsert"] != nil || schemas["UpsertCommand"] != nil || schemas["UpsertAccepted"] != nil {
 		t.Fatal("integration-only upsert is exposed to the browser")
@@ -64,10 +135,13 @@ func TestWebContract(t *testing.T) {
 	if dump(resolve["security"]) != `[{"csrf":[],"session":[]}]` || !strings.Contains(dump(resolve["requestBody"]), "ResolveConflict") || !strings.Contains(dump(resolve["responses"]), "schemas/Record") {
 		t.Fatal("missing administrator conflict resolution")
 	}
-	for _, name := range []string{"VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "DraftPreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "RecordSchema", "ViewList", "SavedView", "ViewPreferences"} {
+	for _, name := range []string{"Record", "TrashedRow", "RelationAccess", "FieldIssue", "VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "LifecyclePreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "RecordSchema", "ViewList", "SavedView", "ViewPreferences"} {
 		if schemas[name] == nil || dump(schemas[name]) != dump(public.Components.Schemas[name]) {
 			t.Fatalf("browser and public schemas diverge for %s", name)
 		}
+	}
+	if schemas["DraftPreview"] == nil || public.Components.Schemas["DraftPreview"] != nil {
+		t.Fatal("draft preview must be browser-only")
 	}
 	if !strings.Contains(dump(schemas["RecordQuery"]), "QuerySource") || !strings.Contains(dump(schemas["QuerySource"]), "draftRevision") || !strings.Contains(dump(schemas["QueryFilter"]), "notOneOf") {
 		t.Fatal("missing source or collection schema")
@@ -155,8 +229,8 @@ func TestStorageAndJobDocumentsExposePublicWireTypes(t *testing.T) {
 	if got := dump(schemas["OwnedJobRun"]); !strings.Contains(got, "ImportRowFailure") || strings.Contains(dump(schemas["JobRun"]), "rowFailure") {
 		t.Fatalf("wrong owner-only diagnostic schema: %s", got)
 	}
-	if got := dump(schemas["Draft"]); !strings.Contains(got, "DraftVersionConflict") {
-		t.Fatalf("draft lacks its version conflict schema: %s", got)
+	if got := dump(schemas["Draft"]); strings.Contains(got, "DraftVersionConflict") || !strings.Contains(got, "NewRelatedRecord") {
+		t.Fatalf("draft must allow only new nodes: %s", got)
 	}
 	if got := dump(schemas["MetadataChangeError"]); !strings.Contains(got, "MetadataIssue") {
 		t.Fatalf("metadata change error lacks its issue schema: %s", got)

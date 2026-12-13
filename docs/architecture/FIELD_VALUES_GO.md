@@ -8,7 +8,7 @@ The shared [record codecs](../../mp-backend/internal/core/records/value.go) hand
 
 * Omission on update preserves the existing value. Explicit null clears a singular field. All stored members of a compound field must be provided together, and must all be set or all be null.
 * A collection accepts an array or null, which clears it. Empty collections are returned as `[]`. A submitted collection has at most 2,048 items before normalization. Declared `minItems` and `maxItems` apply after normalization.
-* Every new node must satisfy its active, unconditionally required business fields after [creation defaults](#creation-defaults) have been applied. If the caller cannot supply a required field, creation fails without revealing the inaccessible field. Server-produced audit values are assigned in persistence. A required relation can be supplied from either endpoint in the graph. The repository checks the resulting edges. An explicit empty assignment to a required field is invalid, even if the stored value is already empty. Updates of other fields remain valid.
+* Every new node must satisfy its active, unconditionally required business fields after [creation defaults](#creation-defaults) have been applied. If the caller cannot supply a required field, creation fails without revealing the inaccessible field. Server-produced audit values are assigned in persistence. A required relation can be supplied from either endpoint in the graph. The repository checks the resulting edges. An explicit empty assignment to a required field is invalid, even if the stored value is already empty. An unrelated update may leave an older value empty. See [validation on partial updates](#validation-on-partial-updates).
 * Required text must contain a non-whitespace character. Zero and false are present. Optional ordinary text preserves spaces and empty strings, subject to declared length limits. Explicit `preserveEmpty: false` on long text converts an empty string to null. A required collection or relation must have a member. Null cannot satisfy a required JSON field.
 * Publication permits old empty values when requiredness is enabled. A fully readable, unfilled required field can produce a nonblocking warning on the detail view. A partial projection cannot establish that an entire field is empty.
 
@@ -51,13 +51,14 @@ Scalar types use one typed PostgreSQL column for each stored role. Ordinary coll
 | `enum`, `multi_enum` | One stable option key or an ordered array of keys | `text` or JSONB. Local string options and object options use their keys. Inactive keys cannot be assigned. `allowCustomOptions` accepts a new key matching `[a-z][a-z0-9_]{0,62}` without changing the catalog. Multi-enum keeps the first occurrence of each key. A shared catalog resolves at publication. [Option rules](#dynamic-rules) narrow the active choices for a record. |
 | `contact`, `multi_contact` | A `kind`, `value`, `label` tuple or an ordered array of these tuples | Three text columns or JSONB. Each item uses the corresponding email, phone or URL codec. |
 | `string_array` | Ordered string array | JSONB, item count bounds. Free-text suggestions do not restrict stored strings. |
-| `attachments` | Ordered array of distinct canonical UUID strings | JSONB, item count bounds. File existence, access and lifecycle require a file service. A stored identifier is never an authorization to download a file. |
-| `rich_text`, `image` | Detached JSON data | JSONB. Values must be serializable JSON within the nesting limit. The record layer does not render HTML, validate a TipTap document, crop an image or resolve files. Consumers must interpret these as untrusted data. |
-| `uuid`, `auto_number` | Server-owned canonical UUID string or text | `uuid` or `text`. Clients cannot assign these fields. Automatic field population needs a generator. Record identity is allocated separately. |
+| `attachments` | Ordered array of distinct canonical UUID strings | JSONB, item count bounds. The [attachment service](GO_ATTACHMENTS.md) checks receipts in the graph transaction. A stored identifier is never an authorization to download a file. |
+| `rich_text` | [Versioned Document](#versioned-documents) | One validated Tiptap document in JSONB. |
+| `image` | [Image receipt value](GO_ATTACHMENTS.md#images-and-avatars) or `null` | JSONB. Submit the original ID, crop and generated variant metadata together. The server verifies the complete receipt before binding. |
+| `uuid`, `auto_number` | Server-owned canonical UUID string or text | `uuid` or `text`. The [generator](GO_GENERATED_VALUES.md) owns assignment and backfill. Record identity is allocated separately. |
 | `relation`, `createdBy`, `updatedBy` | One `Ref{Object, ID}`. Write the generated ID attribute. | A UUID foreign key. Target type is fixed. Name is derived and can be withheld independently of the ID. Audit references are server-owned. |
 | `parent` | One typed reference. Write the generated ID and parent type attributes together. | UUID reference to a typed identity, constrained to the published target allowlist. Name is derived. |
 | `relation_many`, `parent_many` | Typed references. Write an array of objects with `id` and, for polymorphic links, `parentType`. | Endpoints share an edge table or read an inverse from a foreign key. Duplicate IDs are rejected. Link order is not persisted. Stored membership may exceed the replacement limit when links accumulate over time. Names are read-only. |
-| `password_hash` | Credential-service value | Stored text. Excluded from record writes, record projection and logical-value reads. |
+| `password_hash` | Reserved credential field | Excluded from record writes, projection and logical-value reads. [IAM](AUTHENTICATION.md#browser-credentials-in-go) moves existing verifiers into private storage and leaves this column empty. |
 | `expression`, `lookup`, `rollup` | Read-only scalar of the inferred kind | [Computed fields](CALCULATIONS.md#computed-fields-in-go) support stored and virtual results. |
 
 Custom types made only of stored scalar roles use the same scalar codecs and tuple rules. Relation shapes with additional roles that need a resolver cannot be round-tripped by this repository. An unsupported composition cannot silently discard a role.
@@ -144,7 +145,7 @@ For example, the following instance fields make a reason mandatory when closing 
 
 A matching condition flips its base flag. An optional field becomes mandatory, a required one becomes optional, an ordinary visible field becomes hidden and an editable field becomes protected. Visibility affects presentation. A rule can never override a field type restriction, static write protection or an access policy.
 
-Both [record APIs](RECORDS.md#go-record-api) can return a top-level `ruleStates` map alongside `values` on the detail GET and on the root of a private draft. A draft with version conflicts needs resolution first. List and query projections skip this evaluation. Clients must treat the map as a read-only hint for the returned revision and must not include it with submitted values. An example excerpt for a closed ticket follows.
+Both [record APIs](RECORDS.md#go-record-api) can return a top-level `ruleStates` map alongside `values` on detail GET and the saved record. The browser also receives it on the root of a private creation draft. List and query projections skip this evaluation. Clients must treat the map as a read-only hint for the returned revision and must not include it with submitted values. An example excerpt for a closed ticket follows.
 
 ```json
 {
@@ -192,7 +193,7 @@ For enum fields the repository checks new selections. A controlling field can ch
 
 ### Validation and related records
 
-`settings.rules.validation` requires `invalidWhen` and a correction `message`. A matching predicate rejects the operation. For a local rule the subject is the proposed row. A relation rule can set `relatedObject` to an allowed target. Each active linked record of that type is one subject for the whole predicate. A right operand such as `{"source":"limit"}` reads the owner. Any matching subject rejects the owner field. A missing link is handled by requiredness.
+`settings.rules.validation` requires `invalidWhen` and a correction `message`. An affected rule rejects a write when its predicate matches. For a local rule the subject is the proposed row. A relation rule can set `relatedObject` to an allowed target. Each active linked record of that type is one subject for the whole predicate. A right operand such as `{"source":"limit"}` reads the owner. Any matching subject makes the owner field invalid. A missing link is handled by requiredness.
 
 ```json
 {
@@ -205,10 +206,113 @@ For enum fields the repository checks new selections. A controlling field can ch
 }
 ```
 
-The optional `onEnter` gate runs the related validation when the owner enters a matching state or is created in that state. An edit that leaves the gate true does not retrigger the check. Without the gate, every owner save validates the selection. Separately, `settings.filters` maps target object keys to condition arrays for candidate selection. Both directions of a newly established link must satisfy the configured filters. Existing links do not disappear when an input changes.
+An optional `onEnter` limits a related check to a matching gate on creation or restoration and edits to the gate inputs that leave the gate true. For example, closing the order above checks each quantity. Later editing only `limit` can produce a warning. Without a gate, assigning the relation or editing an input of `invalidWhen` on the affected graph triggers the check. Independently, `settings.filters` maps target object keys to condition arrays for candidate selection. Both directions of a newly established link must satisfy the configured filters. Existing links remain when an input changes.
 
-[Graph validation](../../mp-backend/internal/postgres/rule_validation.go) captures previous conditions before mutation. It evaluates the resulting graph, including stored values omitted from the patch, computed inputs and affected inverse endpoints, before commit. The same guard runs for browser and integration commands, direct link changes and imports. A failed operation rolls back the graph. Deletion suppresses detailed errors about incident records. Each evaluated relation is limited to 500 active members. Inaccessible inputs cannot silently become missing values or filtered-out members during validation.
+### Validation on partial updates
 
-The private draft retains the submitted representation for restoration. For `ruleStates`, [preview](CALCULATIONS.md#private-draft-results) and `$source` the server applies the write codecs to a separate evaluation graph, including pending edits on related nodes and active creation defaults. For example, `a@EXAMPLE.TEST` compares as `a@example.test`, phone values lose surrounding whitespace and repeated multi-enum keys count once. Clients evaluating the same rules locally should normalize a copy. Incomplete edits elsewhere can remain pending. A successful field preview does not validate the whole graph.
+The [graph validator](../../mp-backend/internal/postgres/rule_validation.go) separates **which checks apply** from **which values they see**. It selects checks from the submitted logical fields, then evaluates them on the proposed graph before commit. Stored inputs omitted from a patch still participate. A rule can fail even if its condition was already true before the operation. Publishing a stricter rule does not force an immediate repair of older records.
+
+| Operation | Blocking checks |
+| --- | --- |
+| Create a node or restore a record | All applicable requirements and validation rules on that node. |
+| Assign a field, including the same empty value | Its current requiredness and applicable validation. |
+| Edit an input of a requirement or validation | Recheck the affected rule. Include all branches of its condition, even when two different values both match. |
+| Change an unrelated field | Leave existing violations as [detail warnings](RECORDS.md#errors-and-warnings). |
+| Blur a field on a private creation form | Validate the selected fields and changed links. The remaining fields can be completed before submission. |
+
+The [input tracker](../../mp-backend/internal/postgres/rule_impact.go) follows bound paths, including computed dependencies, and matches the actual linked record. Both endpoints of an edited link participate. For a captured lookup, changing the link can replace the snapshot. Later changes to the captured source value alone do not update it. An independent write to a linked record does not rescan all referencing cards. An old violation on another card can appear as a warning when that card is next read.
+
+Consider these field definitions on `ServiceOrder`. The order can enter `work` or `review` only with a folder name and a balance different from the total. The example uses integer amounts and assumes both amounts are present.
+
+```json
+{
+  "stage":{"type":"enum","settings":{"options":["queue","work","review"]}},
+  "folder":{"type":"short_text","settings":{"rules":{"required":[
+    {"field":"stage","op":"oneOf","value":["work","review"]}
+  ]}}},
+  "total":{"type":"integer"},
+  "balance":{"type":"integer","settings":{"rules":{"validation":{
+    "invalidWhen":[
+      {"field":"stage","op":"oneOf","value":["work","review"]},
+      {"field":"balance","op":"eq","value":{"field":"total"}}
+    ],
+    "message":"Prepayment required"
+  }}}}
+}
+```
+
+An order in `work` when these rules are published can be renamed, moved back to `queue` or repaired one field at a time. Moving to `review` checks both rules. Changing only `balance` checks the payment condition. A folder still missing after payment remains a warning until an edit affects its rule. See the [request, response and retry](RECORDS.md#errors-and-warnings).
+
+Browser and integration commands, direct link changes and imports share the graph checks. A failure rolls back the transaction. Lifecycle operations suppress details about incident records. Each evaluated relation is limited to 500 active members. Beyond that limit a detail read omits the unevaluated hint. A write requiring that check fails without evaluating a partial set. Inaccessible inputs cannot silently become missing values or filtered-out members during validation. An option condition with `input: "persisted"` still uses the original baseline of an existing node, including in an internal preview.
+
+The private draft retains the submitted representation for restoration. For `ruleStates`, [preview](CALCULATIONS.md#private-draft-results) and `$source` the server applies the write codecs to a separate evaluation graph, including pending edits on new related nodes and active creation defaults. For example, `a@EXAMPLE.TEST` compares as `a@example.test`, phone values lose surrounding whitespace and repeated multi-enum keys count once. Clients evaluating the same rules locally should normalize a copy. Incomplete edits elsewhere can remain pending. A successful field preview does not validate the whole graph.
 
 Draft preview overlays proposed nodes and links without writing them. A blur validates selected fields and changed links, allowing other required fields to remain incomplete until final save. A failed preview leaves the accepted draft revision untouched. Validation issues use `required`, `not_editable`, `option_unavailable`, `relation_filtered` or `invalid_when`. The latter carries administrator-authored plain text in `params.message`. Render it as text. Never include a validation predicate or linked input value in an error response.
+
+## Versioned documents
+
+A `rich_text` field has one authoritative JSONB value. Its [record schema](QUERY_API_GO.md#record-schema-for-editors) includes a `document` descriptor with the version, node and mark names and size limits. Use the same `Document` shape in the browser and integration APIs, in an import row or in a field default. An optional field can also be null. A required field needs non-whitespace text or a mention.
+
+```json
+{
+  "schemaVersion": 1,
+  "doc": {
+    "type": "doc",
+    "content": [
+      {"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Handover"}]},
+      {"type":"paragraph","content":[
+        {"type":"text","text":"Review "},
+        {"type":"text","text":"today","marks":[{"type":"bold"}]}
+      ]}
+    ]
+  }
+}
+```
+
+The [value codec](../../mp-backend/internal/core/document/document.go) checks the structure before a record write. Version 1 accepts up to 1,000,000 bytes of compact encoded JSON, 10,000 nodes and 12 node levels including the root. The surrounding request keeps its own transport limits. Every node has a `type`. A container holds ordered `content`. Only a text node carries `text` or `marks`. Undeclared properties, attributes, node types and versions fail validation.
+
+| Node | Children and attributes |
+| --- | --- |
+| `doc`, `blockquote` | One or more blocks. Blocks can be paragraphs, headings, quotes, code blocks, horizontal rules or lists. |
+| `paragraph`, `heading` | Zero or more text, hard break or mention nodes. A heading requires integer `attrs.level` from 1 through 6. |
+| `bulletList`, `orderedList` | One or more `listItem` children. An ordered list can set integer `attrs.start` from 0 through 10,000 and `attrs.type` to `1`, `a`, `A`, `i` or `I` as a string. |
+| `taskList` | One or more `taskItem` children. |
+| `taskItem`, `listItem` | Begin with a paragraph, followed by optional blocks. A task item requires a boolean `attrs.checked`. |
+| `codeBlock` | Unmarked text only. Optional `attrs.language` uses up to 64 ASCII letters, digits or characters from `_+#.-`. |
+| `horizontalRule`, `hardBreak` | No children. |
+| `mention` | No children. Requires canonical UUID `attrs.id`. Optional `label` and `mentionSuggestionChar` take up to 256 and one Unicode code points respectively. A mention carries display data and triggers no lookup or notification. |
+| `text` | Nonempty UTF-8 text. Optional marks are unique by type. |
+
+Text marks are `bold`, `italic`, `strike`, `underline`, `code` and `link`. Inline code must be the only mark on that span. A link requires `attrs.href` of up to 4,096 bytes. Use an HTTP or HTTPS URL with host and without user information, or a local `/records/{Object}/{uuid}` path. Spaces, controls, backslashes and angle brackets are rejected. An optional title takes up to 1,000 Unicode code points. Target can be `_blank` or `_self`, rel can be `noopener noreferrer` or `noopener noreferrer nofollow`, and class may only be null. Record permissions still apply when following a link.
+
+A value saved by an older system can fail the current validation rules. An authorized record read omits that field and returns `invalid_document` as a warning. The original remains in storage. Convert an exported original separately and review any warnings before replacing the value.
+
+### Editor conversion
+
+Send `POST /api/web/documents/convert` with the browser session, trusted Origin, CSRF header and JSON content type. Choose exactly one of `{"markdown":"## Handover\n\nReview **today**"}` or `{"document": ...}` using the value above. The body limit is 1,001,024 bytes. Markdown input and generated Markdown are limited to 131,072 UTF-8 bytes each. A malformed document or unsupported version returns HTTP 400. Exceeding the body limit returns HTTP 413.
+
+The response contains the canonical `document`, editable `markdown`, full plain `text`, a whitespace-normalized `preview` of up to 160 Unicode code points including any ellipsis, and an `issues` array. Use text rendering for both plain forms. The [converter](../../mp-backend/internal/core/document/markdown.go) processes only the supplied value. It never saves records, renders HTML or downloads assets. Integration clients write the canonical value through ordinary record commands.
+
+Markdown covers paragraphs, headings, quotes, horizontal rules, ordered and unordered lists, task lists, hard breaks, inline and fenced code, bold, italics, strikethrough and permitted links. Soft line breaks become spaces. References and punctuation may be normalized. Review `issues` before applying an edit and retain the original when a conversion is lossy.
+
+| Issue | Effect |
+| --- | --- |
+| `unsupported_html`, `unsupported_table`, `unsupported_image` | Only a text approximation is available. Formatting, table structure or image information can be lost. |
+| `unsupported_link`, `unsupported_code_info` | An unsupported destination or code fence annotation was omitted. |
+| `mixed_task_list`, `nested_code_marks`, `repeated_mark` | Incompatible list items or marks were normalized. |
+| `unsupported_block`, `unsupported_inline` | An unrecognized construct was reduced to text. |
+| `markdown_roundtrip_changed` | Re-importing the exported Markdown changes the document. For example, underline, mention identity, link presentation or exact text node boundaries can be lost. The canonical response retains the document. |
+| `markdown_too_large` | The generated Markdown exceeded its byte limit. The response has an empty Markdown string and retains the complete document. |
+
+### Offline migration
+
+Run the [offline importer](../../mp-backend/tools/documentimport/main.go) once per source from the Go module directory. Choose a new private directory outside the checkout for each output. The command needs no service or database connection.
+
+```sh
+go run ./tools/documentimport -format markdown -input /private/source.md -output /private/archive/entry-1
+go run ./tools/documentimport -format rich_text -input /private/source.json -output /private/archive/entry-2
+```
+
+Use `rich_text` for a bare legacy Tiptap root and `document` for an already versioned value. The tool creates a directory with mode 0700, refuses to reuse an existing directory and copies the input to `original` byte for byte before conversion. Its `report.json` includes the source format, SHA-256 digest, conversion status and issue codes. Successful conversion produces `document.json` and, within the Markdown limit, `document.md`.
+
+An unsupported legacy tree, malformed source or excessive input size leaves the original and a report with `invalid_rich_text`, `invalid_document`, `invalid_markdown` or `source_too_large`. The command exits unsuccessfully in those cases. Review conversions before importing the canonical JSON through authorized record writes. The archive can contain private record data and must remain protected.

@@ -20,7 +20,7 @@ const (
 )
 
 // Node is either a logical group with Args or a comparison with a left Field.
-// The right operand is a literal, a path on this row or a source record path.
+// The right operand can also reference a source row or request context.
 type Node struct {
 	Op                  string
 	Args                []*Node
@@ -105,6 +105,14 @@ func parseNode(m map[string]any, depth int, nodes *int) (*Node, error) {
 	}
 	switch v := m["value"].(type) {
 	case map[string]any:
+		if _, ok := v["context"]; ok {
+			value, err := parseParameter(v)
+			if err != nil || n.Op == "oneOf" || n.Op == "notOneOf" {
+				return nil, records.ErrInvalid
+			}
+			n.Value = value
+			break
+		}
 		if expr, ok := v["expr"]; ok {
 			if len(v) != 1 {
 				return nil, records.ErrInvalid

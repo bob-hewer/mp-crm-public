@@ -17,7 +17,9 @@ import (
 
 	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/pipelines"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
 )
 
@@ -27,6 +29,8 @@ type Handler struct {
 	Snapshot   func() *metadata.Catalog
 }
 type Route struct {
+	workflow                         bool
+	presentation                     bool
 	operation                        string
 	Object, ID, Field, Methods       string
 	Target                           records.Ref
@@ -36,14 +40,63 @@ type Route struct {
 }
 
 // IntegrationOnly excludes commands that require an API key from the browser router.
-func (r Route) IntegrationOnly() bool { return r.operation == "upsert" }
+func (r Route) IntegrationOnly() bool {
+	return r.operation == "upsert" || r.workflow && r.operation == "webhook"
+}
 
-// BrowserOnly keeps administrative conflict review off the key-authenticated API.
-func (r Route) BrowserOnly() bool { return r.operation == "conflicts" || r.operation == "resolve" }
+// BrowserOnly keeps private forms, presentation and administrative conflict review off the key-authenticated API.
+func (r Route) BrowserOnly() bool {
+	if r.workflow {
+		switch r.operation {
+		case "workflow_draft", "workflow_publish", "workflow_inbox", "answer":
+			return true
+		}
+	}
+	return r.presentation || r.draft || r.operation == "conflicts" || r.operation == "resolve"
+}
+
+// Action identifies the rejected request without exposing a path or any values.
+// The same record operation has the same name on both transports.
+func (r Route) Action(method string) string {
+	switch {
+	case r.operation != "":
+		return r.operation
+	case r.saveDraft:
+		return "save_draft"
+	case r.draft:
+		return "draft_" + strings.ToLower(method)
+	case r.query:
+		return "query"
+	case r.search:
+		return "search"
+	case r.schema:
+		return "schema"
+	case r.functions:
+		return "functions"
+	case r.views || r.viewPreferences:
+		return "views"
+	case method == "GET":
+		return "read"
+	case method == "POST":
+		return "create"
+	case method == "DELETE" && r.Field == "":
+		return "delete"
+	default:
+		return "update"
+	}
+}
 
 var fieldKey = regexp.MustCompile(`^[a-z][A-Za-z0-9]{0,127}$`)
 
 func Match(path string) (Route, bool) {
+	if op, ok := strings.CutPrefix(path, "/presentation/"); ok {
+		switch op {
+		case "kanban", "calendar", "analytics", "kanban/move", "calendar/move":
+			return Route{Methods: "POST", operation: op, presentation: true}, true
+		default:
+			return Route{}, false
+		}
+	}
 	if path == "/records" {
 		return Route{Methods: "GET", operation: "catalog"}, true
 	}
@@ -56,7 +109,7 @@ func Match(path string) (Route, bool) {
 	var route Route
 	remainder, ok := strings.CutPrefix(path, "/records/")
 	if !ok {
-		return route, false
+		return matchWorkflow(path)
 	}
 	parts := strings.Split(remainder, "/")
 	if !metadata.ValidObjectKey(parts[0]) {
@@ -113,6 +166,12 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 	if err != nil {
 		return Result{}, records.ErrInvalid
 	}
+	if route.workflow {
+		return h.executeWorkflow(w, r, p, route)
+	}
+	if route.presentation {
+		return h.executePresentation(w, r, p, route.operation)
+	}
 	if route.operation != "" {
 		return h.recordOperation(w, r, p, route, q)
 	}
@@ -162,7 +221,7 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 		if !onlyQuery(q, "limit", "offset") {
 			return Result{}, records.ErrInvalid
 		}
-		limit, ok := number(q, "limit", 50, 1, 100)
+		limit, ok := number(q, "limit", records.DefaultPageSize, 1, records.MaxRequestRecords)
 		if !ok {
 			return Result{}, records.ErrInvalid
 		}
@@ -214,14 +273,8 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 	if err != nil {
 		return Result{}, err
 	}
-	action := "update"
-	if r.Method == "POST" {
-		action = "create"
-	} else if r.Method == "DELETE" && route.Field == "" {
-		action = "delete"
-	}
 	replay := records.ReplayCommand{
-		Key: keys[0], Object: route.Object, Action: action,
+		Key: keys[0], Object: route.Object, Action: route.Action(r.Method),
 		ReadRequired: r.Method != "DELETE" || route.Field != "",
 		Fingerprint:  sha256.Sum256(request),
 	}
@@ -346,6 +399,11 @@ func (h *Handler) relation(ctx context.Context, method string, p iam.Principal, 
 	if method == "GET" && len(values) == 0 {
 		return Result{}, records.ErrForbidden
 	}
+	if hint, ok := row.RelationAccess[path.Field]; ok && len(values) != 0 {
+		row.RelationAccess = map[string]records.RelationAccess{path.Field: hint}
+	} else {
+		row.RelationAccess = nil
+	}
 	row.Warnings = nil
 	row.Values = values
 	return Result{200, row}, nil
@@ -388,13 +446,17 @@ func onlyQuery(q url.Values, keys ...string) bool {
 }
 
 type Problem struct {
+	Workflow      *workflows.Issue
 	Status        int
 	Code, Message string
 	Issues        []records.FieldError
 }
 
 func Failure(err error) Problem {
+	var issue *workflows.Issue
 	switch {
+	case errors.As(err, &issue):
+		return Problem{Status: 400, Code: "INVALID_RECORD", Message: "Invalid workflow input.", Workflow: issue}
 	case errors.Is(err, records.ErrQueryTooLarge):
 		return Problem{Status: 413, Code: "QUERY_ROW_TOO_LARGE", Message: "The query result exceeds a size limit."}
 	case errors.Is(err, errTooLarge):
@@ -407,17 +469,30 @@ func Failure(err error) Problem {
 		if len(details) > 0 {
 			message = details[0].Error()
 		}
-		return Problem{Status: 400, Code: "INVALID_RECORD", Message: message, Issues: details}
+		code := "INVALID_RECORD"
+		for _, issue := range details {
+			if issue.Code == "required" || issue.Code == "invalid_when" {
+				code = "VALIDATION_FAILED"
+				break
+			}
+		}
+		return Problem{Status: 400, Code: code, Message: message, Issues: details}
 	case errors.Is(err, records.ErrForbidden):
 		return Problem{Status: 403, Code: "RECORD_FORBIDDEN", Message: "Access to this record operation is forbidden."}
 	case errors.Is(err, records.ErrNotFound):
 		return Problem{Status: 404, Code: "RECORD_NOT_FOUND", Message: "Record or relation not found."}
+	case errors.Is(err, pipelines.ErrModelRevision):
+		return Problem{Status: 409, Code: "PIPELINE_MODEL_CONFLICT", Message: "The pipeline model has changed."}
+	case errors.Is(err, pipelines.ErrWIP):
+		return Problem{Status: 409, Code: "PIPELINE_CAPACITY", Message: "The pipeline has reached its work in progress limit."}
 	case errors.Is(err, records.ErrVersionConflict):
 		return Problem{Status: 409, Code: "RECORD_VERSION_CONFLICT", Message: "The record version has changed."}
 	case errors.Is(err, records.ErrReplayKeyConflict):
 		return Problem{Status: 409, Code: "IDEMPOTENCY_KEY_CONFLICT", Message: "The idempotency key belongs to a different command."}
 	case errors.Is(err, records.ErrRestoreUnique):
 		return Problem{Status: 409, Code: "RECORD_RESTORE_UNIQUE_CONFLICT", Message: "A unique value would be duplicated by this restoration."}
+	case errors.Is(err, records.ErrCascadeLimit):
+		return Problem{Status: 409, Code: "CASCADE_LIMIT", Message: "More than 2048 records would change. Split the operation."}
 	case errors.Is(err, records.ErrInUse):
 		return Problem{Status: 409, Code: "RECORD_IN_USE", Message: "The record still has required dependencies."}
 	case errors.Is(err, records.ErrConflict):

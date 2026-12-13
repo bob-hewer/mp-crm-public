@@ -74,7 +74,7 @@ func (t *recordTx) workingGraph(input *records.Graph) (*records.Graph, error) {
 		var node *records.Record
 		var err error
 		if result == nil {
-			result, err = records.NewGraph(t.cat, source.Ref().Object, row)
+			result, err = records.NewGraphWithRoots(t.cat, source.Ref().Object, row, input.RootCount())
 			if err == nil {
 				node = result.Root()
 			}
@@ -128,7 +128,7 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 		return nil, err
 	}
 	edits := graph.MembershipEdits()
-	if len(edits) > 2048 {
+	if len(edits) > maxGraphReferences {
 		return nil, records.ErrInvalid
 	}
 	targets := make(map[records.Ref]bool, len(edits))
@@ -156,9 +156,22 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 	if err := g.prepare(true, edits...); err != nil {
 		return nil, err
 	}
+	if g.merge != nil {
+		delete(g.changed, g.merge.source)
+	}
 	prior, err := g.captureRules()
 	if err != nil {
 		return nil, err
+	}
+	if g.merge != nil && g.merge.restore {
+		// All restored links must satisfy the current selection predicates.
+		for ep, before := range prior {
+			if ep.anchor == root {
+				before.links = nil
+				before.requireValue = true
+				prior[ep] = before
+			}
+		}
 	}
 	if err := g.writePlanned(edits...); err != nil {
 		return nil, err
@@ -175,6 +188,9 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 		if err := t.checkRelationMutation(ep); err != nil {
 			return nil, err
 		}
+	}
+	if err := g.finishPipelines(); err != nil {
+		return nil, err
 	}
 	t.notifyGraphCommit(root)
 	for _, id := range g.batchRoots {
@@ -245,6 +261,9 @@ func (g *recordGraph) planGraphNodes(graph *records.Graph) error {
 			return err
 		}
 		g.nodes[ref.ID] = &plannedRecord{ref: ref, create: rec.IsDraft(), data: data}
+		if err := g.checkStageAssignment(g.nodes[ref.ID]); err != nil {
+			return err
+		}
 		if rec.IsDraft() || len(data.Values) > 0 {
 			g.changed[ref] = true
 		}

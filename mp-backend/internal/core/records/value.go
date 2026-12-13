@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"mpcrm/internal/core/document"
 	"mpcrm/internal/core/metadata"
 )
 
@@ -28,6 +29,22 @@ func (v FieldValue) Items() []Item {
 		out[i] = dst
 	}
 	return out
+}
+
+// Empty tests the entire logical value. Zero and false are both explicit
+// values, and a partially populated compound is never a blank destination.
+func (v FieldValue) Empty() bool {
+	if len(v.refs) != 0 {
+		return false
+	}
+	for _, item := range v.items {
+		for _, x := range item {
+			if !emptyFieldAtom(v.typeKey, x) {
+				return false
+			}
+		}
+	}
+	return true
 }
 func (v FieldValue) References() []Ref { return slices.Clone(v.refs) }
 
@@ -64,6 +81,14 @@ func multiple(t metadata.FieldType) bool {
 func pointer(key string) string {
 	return "/" + strings.ReplaceAll(strings.ReplaceAll(key, "~", "~0"), "/", "~1")
 }
+func emptyFieldAtom(kind string, x any) bool {
+	if kind == "rich_text" && x != nil {
+		doc, err := document.Parse(x)
+		return err == nil && strings.TrimSpace(doc.Text()) == ""
+	}
+	return emptyAtom(x)
+}
+
 func emptyAtom(x any) bool {
 	if x == nil {
 		return true
@@ -188,6 +213,15 @@ func decodeField(key string, f metadata.Field, t metadata.FieldType, targets []s
 		if e != nil {
 			return v, e
 		}
+		if f.Type == "rich_text" {
+			doc, err := document.Parse(x)
+			if err != nil {
+				return v, issue(key, "invalid_document")
+			}
+			if required && strings.TrimSpace(doc.Text()) == "" {
+				return v, issue(key, "required")
+			}
+		}
 		tuple[a.Role] = x
 	}
 	if nulls > 0 && len(tuple) > 0 {
@@ -205,8 +239,17 @@ func decodeField(key string, f metadata.Field, t metadata.FieldType, targets []s
 // RequiredWarning examines an already authorized projection. Missing members
 // may have been hidden, so they cannot justify a warning.
 func RequiredWarning(c *metadata.Catalog, ref Ref, key string, values map[string]any) *FieldError {
+	return RequiredWarningForState(c, ref, key, values, RuleState{})
+}
+
+// RequiredWarningForState uses only rules evaluated for the authorized projection.
+func RequiredWarningForState(c *metadata.Catalog, ref Ref, key string, values map[string]any, state RuleState) *FieldError {
 	f, t, ok := c.RecordField(ref.Object, key)
-	if !ok || !UnconditionallyRequired(f) || !hasValueCodec(t) {
+	required := UnconditionallyRequired(f)
+	if state.Required != nil {
+		required = *state.Required
+	}
+	if !ok || !required || !hasValueCodec(t) {
 		return nil
 	}
 	empty := false
@@ -223,7 +266,7 @@ func RequiredWarning(c *metadata.Catalog, ref Ref, key string, values map[string
 			if !ok {
 				return nil
 			}
-			if a.Storage != "derived" && emptyAtom(x) {
+			if a.Storage != "derived" && emptyFieldAtom(f.Type, x) {
 				empty = true
 			}
 		}

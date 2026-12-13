@@ -1,6 +1,7 @@
 package formula
 
 import (
+	"errors"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -16,15 +17,16 @@ type Program struct {
 // Instruction is the transport projection of a checked tree. It is never
 // accepted back from a client for evaluation or for generating SQL.
 type Instruction struct {
-	Op    string         `json:"op"`
-	Value string         `json:"value,omitempty"`
-	Path  string         `json:"path,omitempty"`
-	Name  string         `json:"name,omitempty"`
-	Args  []*Instruction `json:"args,omitempty"`
+	Op       string         `json:"op"`
+	Value    string         `json:"value,omitempty"`
+	Path     string         `json:"path,omitempty"`
+	Name     string         `json:"name,omitempty"`
+	Args     []*Instruction `json:"args,omitempty"`
+	location span
 }
 
 func instruction(f *Formula) *Instruction {
-	n := &Instruction{Op: f.Op, Name: f.Name, Value: f.Number, Path: f.Field}
+	n := &Instruction{location: f.location, Op: f.Op, Name: f.Name, Value: f.Number, Path: f.Field}
 	if f.Op == "source" {
 		n.Path = f.Source
 	}
@@ -40,6 +42,24 @@ func instruction(f *Formula) *Instruction {
 // Bind each path once, in source order. The caller supplies kinds from
 // authorized metadata, never from the current (possibly empty) row.
 func Compile(text string, kindOf func(string) (string, error)) (*Program, error) {
+	return CompileWithNumber(text, kindOf, NumberTag{})
+}
+
+// CompileWithNumber binds one optional, explicitly named server input.
+// Direct insertion in a template uses its text form. Every formula, even
+// a block consisting of just the tag, receives the underlying integer.
+func CompileWithNumber(text string, kindOf func(string) (string, error), number NumberTag) (*Program, error) {
+	p, err := compileProgram(text, kindOf, number)
+	if err != nil || number.Tag == "" {
+		return p, err
+	}
+	if !number.bind(p.Root) {
+		return nil, ErrInvalid
+	}
+	return p, nil
+}
+
+func compileProgram(text string, kindOf func(string) (string, error), number NumberTag) (*Program, error) {
 	if len(text) > MaxBytes || strings.TrimSpace(text) == "" || !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
 		return nil, ErrInvalid
 	}
@@ -47,6 +67,9 @@ func Compile(text string, kindOf func(string) (string, error)) (*Program, error)
 	kinds := map[string]string{}
 	var bindingErr error
 	bind := func(key string) (string, error) {
+		if number.Tag != "" && key == number.Tag {
+			return "integer", nil
+		}
 		if k, ok := kinds[key]; ok {
 			return k, nil
 		}
@@ -68,18 +91,21 @@ func Compile(text string, kindOf func(string) (string, error)) (*Program, error)
 	// A complete expression has priority. Only a text field in a sequence
 	// of direct insertions can turn an arithmetic-looking line into a label.
 	var nodes int
+	var scalarError error
 	if !strings.Contains(text, "{{") {
-		f, err := parseBody(text, &nodes, true)
+		f, err := parseBody(text, &nodes, true, 0)
+		scalarError = err
 		if err == nil {
 			kind, err := f.ResultKind(bind)
+			scalarError = err
 			// Unresolved references cannot become text. Retrying them as a template
 			// would repeatedly compile a failing chain of field dependencies.
 			if bindingErr != nil {
-				return nil, bindingErr
+				return nil, err
 			}
 			if err == nil {
 				if strings.HasSuffix(kind, "[]") {
-					return nil, ErrInvalid
+					return nil, f.location.issue(f.Op, ErrInvalid)
 				}
 				p.Root, p.Result = instruction(f), kind
 				return p, nil
@@ -89,7 +115,11 @@ func Compile(text string, kindOf func(string) (string, error)) (*Program, error)
 			}
 		}
 	}
-	if err := p.compileTemplate(text, bind); err != nil {
+	if err := p.compileTemplate(text, bind, number); err != nil {
+		var d *diagnostic
+		if scalarError != nil && !errors.As(err, &d) {
+			return nil, scalarError
+		}
 		return nil, err
 	}
 	return p, nil
@@ -120,16 +150,18 @@ var formulaTag = regexp.MustCompile(`^\{` + PathToken + `\}$`)
 var functionStart = regexp.MustCompile(`[a-zA-Z_][a-zA-Z_0-9]*\s*\(`)
 var literalText = regexp.MustCompile(`[^0-9+*/().,^%<>=!\s-]`)
 
-func (p *Program) compileTemplate(s string, bind func(string) (string, error)) error {
+func (p *Program) compileTemplate(s string, bind func(string) (string, error), number NumberTag) error {
 	root := &Instruction{Op: "template"}
+	total := len(s)
 	nodes := 1
 	literal, block, textField, call := false, false, false, false
 	for len(s) > 0 {
 		if nodes >= MaxNodes {
 			return ErrInvalid
 		}
+		offset := total - len(s)
 		if s[0] == '}' {
-			return ErrInvalid
+			return (span{offset, offset + 1}).issue("token", ErrInvalid)
 		}
 		if s[0] != '{' {
 			end := strings.IndexAny(s, "{}")
@@ -151,13 +183,14 @@ func (p *Program) compileTemplate(s string, bind func(string) (string, error)) e
 			block = true
 		}
 		if end <= 0 {
-			return ErrInvalid
+			return (span{offset, total}).issue("tag", ErrInvalid)
 		}
 		body := s[:end]
 		if isBlock {
 			body = body[2 : end-2]
+			offset += 2
 		}
-		f, err := parseBody(body, &nodes, true)
+		f, err := parseBody(body, &nodes, true, offset)
 		if err != nil {
 			return err
 		}
@@ -166,14 +199,18 @@ func (p *Program) compileTemplate(s string, bind func(string) (string, error)) e
 			return err
 		}
 		if strings.HasSuffix(kind, "[]") {
-			return ErrInvalid
+			return f.location.issue(f.Op, ErrInvalid)
 		}
 		if end == len(s) && len(root.Args) == 0 {
 			p.Root, p.Result = instruction(f), kind
 			return nil
 		}
 		textField = textField || kind == "text"
-		root.Args = append(root.Args, instruction(f))
+		part := instruction(f)
+		if !isBlock && number.Tag != "" && part.Op == "field" && part.Path == number.Tag {
+			part.Value = number.Width()
+		}
+		root.Args = append(root.Args, part)
 		s = s[end:]
 	}
 	// A broken numeric formula must not silently become a text result.

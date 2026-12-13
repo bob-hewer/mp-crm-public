@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"mpcrm/internal/core/pipelines"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 )
@@ -24,8 +25,15 @@ func matchOperations(route Route, parts []string) (Route, bool) {
 		}
 	case len(parts) == 3 && parts[1] == "bulk" && records.ValidID(parts[2]):
 		route.operation, route.ID, route.Methods = "status", parts[2], "GET"
-	case len(parts) == 3 && parts[2] == "archive" && records.ValidID(parts[1]):
-		route.operation, route.ID = "archive", parts[1]
+	case len(parts) == 3 && records.ValidID(parts[1]):
+		route.operation, route.ID = parts[2], parts[1]
+		switch route.operation {
+		case "pipeline":
+			route.Methods = "GET"
+		case "transition", "transition-preview", "lifecycle-preview", "archive":
+		default:
+			return Route{}, false
+		}
 	case len(parts) == 3 && parts[1] == "trash" && parts[2] == "empty":
 		route.operation = "empty"
 	case len(parts) == 3 && parts[1] == "trash" && records.ValidID(parts[2]):
@@ -42,7 +50,7 @@ func matchOperations(route Route, parts []string) (Route, bool) {
 
 func (h *Handler) recordOperation(w http.ResponseWriter, r *http.Request, p iam.Principal, path Route, q url.Values) (Result, error) {
 	keys := r.Header.Values("Idempotency-Key")
-	if path.operation != "trash" && path.operation != "conflicts" && len(q) > 0 || r.Method == "GET" && !emptyBody(r) {
+	if path.operation != "trash" && path.operation != "conflicts" && path.operation != "pipeline" && len(q) > 0 || r.Method == "GET" && !emptyBody(r) {
 		return Result{}, records.ErrInvalid
 	}
 	var m map[string]any
@@ -54,7 +62,7 @@ func (h *Handler) recordOperation(w http.ResponseWriter, r *http.Request, p iam.
 		}
 	}
 	switch path.operation {
-	case "archive", "restore", "purge", "bulk", "empty", "upsert":
+	case "archive", "restore", "purge", "bulk", "empty", "upsert", "transition", "transition-preview":
 		return h.applyOperation(r, p, path, keys, m)
 	}
 	if len(keys) > 0 {
@@ -64,6 +72,29 @@ func (h *Handler) recordOperation(w http.ResponseWriter, r *http.Request, p iam.
 	switch path.operation {
 	case "conflicts", "resolve":
 		return h.conflicts(ctx, p, path, q, m)
+	case "pipeline":
+		before, valid := number(q, "before", 0, 1, records.MaxSafeInteger)
+		if !valid || !onlyQuery(q, "before") {
+			return Result{}, records.ErrInvalid
+		}
+		repo, ok := h.Repository.(pipelines.Repository)
+		if !ok {
+			return Result{}, records.ErrUnavailable
+		}
+		state, err := repo.Pipeline(ctx, p, records.Ref{Object: path.Object, ID: path.ID}, before)
+		return Result{http.StatusOK, state}, err
+	case "lifecycle-preview":
+		repo, ok := h.Repository.(records.LifecyclePreviewer)
+		if !ok {
+			return Result{}, records.ErrUnavailable
+		}
+		version, ok := parseVersion(m["version"])
+		action, _ := m["action"].(string)
+		if !ok || len(m) != 2 || action == "" {
+			return Result{}, records.ErrInvalid
+		}
+		v, err := repo.PreviewLifecycle(ctx, p, path.Object, path.ID, action, version)
+		return Result{200, v}, err
 	case "duplicates":
 		return h.duplicates(ctx, p, path.Object, m)
 	case "merge":
@@ -93,7 +124,7 @@ func (h *Handler) recordOperation(w http.ResponseWriter, r *http.Request, p iam.
 			row, err := repo.GetTrash(ctx, p, path.Object, path.ID)
 			return Result{200, row}, err
 		}
-		limit, ok := number(q, "limit", 50, 1, 100)
+		limit, ok := number(q, "limit", records.DefaultPageSize, 1, records.MaxRequestRecords)
 		offset, valid := number(q, "offset", 0, 0, 1<<31-1)
 		if !onlyQuery(q, "limit", "offset") || !ok || !valid {
 			return Result{}, records.ErrInvalid
@@ -138,7 +169,7 @@ func takeTrash(m map[string]any) (bool, error) {
 
 func recordIDs(raw any) ([]string, bool) {
 	list, ok := raw.([]any)
-	if !ok || len(list) > 1000 {
+	if !ok || len(list) > records.MaxRequestRecords {
 		return nil, false
 	}
 	ids := make([]string, len(list))
@@ -210,7 +241,7 @@ func decodeBatch(m map[string]any) (records.BatchCommand, error) {
 			ok = ok && b.Confirm
 		case "items":
 			items, valid := v.([]any)
-			if !valid || len(items) == 0 || len(items) > 1000 {
+			if !valid || len(items) == 0 || len(items) > records.MaxRequestRecords {
 				return b, records.ErrInvalid
 			}
 			for _, item := range items {
@@ -234,6 +265,25 @@ func (h *Handler) applyOperation(r *http.Request, p iam.Principal, path Route, k
 	action := path.operation
 	var perform func(*Handler) (Result, error)
 	switch action {
+	case "transition", "transition-preview":
+		preview := action == "transition-preview"
+		version, ok := parseVersion(m["version"])
+		revision, _ := m["modelRevision"].(string)
+		to, _ := m["to"].(string)
+		values, _ := m["values"].(map[string]any)
+		if !ok || len(m) != 4 || revision == "" || to == "" || values == nil || preview && len(keys) != 0 {
+			return Result{}, records.ErrInvalid
+		}
+		action = "update"
+		cmd := pipelines.Command{ModelRevision: revision, Version: version, To: to, Values: values}
+		perform = func(h *Handler) (Result, error) {
+			repo, ok := h.Repository.(pipelines.Repository)
+			if !ok {
+				return Result{}, records.ErrUnavailable
+			}
+			row, err := repo.Transition(ctx, p, records.Ref{Object: path.Object, ID: path.ID}, cmd, preview)
+			return Result{http.StatusOK, row}, err
+		}
 	case "upsert":
 		if p.KeyID == "" {
 			return Result{}, records.ErrForbidden

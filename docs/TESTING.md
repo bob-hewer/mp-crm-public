@@ -1,8 +1,22 @@
 # Testing MP CRM
 
+The [Go backend workflow](../.github/workflows/go-backend.yml) checks formatting, the module graph, `go vet`, the race detector and OpenAPI generation. PostgreSQL and Redis run on a private job network. The optional credentialed session restart tests and external storage fixtures have separate setup below.
+
+For Go collaboration, use the disposable PostgreSQL and Redis fixtures in the [backend guide](../mp-backend/README.md#verification). Run `go test -race -count=1 -run 'History|Collaboration|Push|Live|PassiveSession|BrowserAdministratorPublishesDurableMetadata|WebContract' ./internal/postgres ./internal/api/web ./internal/core/push ./internal/iam ./internal/app ./tools/webopenapi`. The browser test uses real session cookies and a loopback WebSocket to compare two users, deny an unrelated group, replay a change and handle a stale save and deletion. The Web Push tests use a local TLS receiver. They do not contact user devices.
+
 For CLI changes, run the [Go module checks](../mp-backend/README.md#verification), including process tests over real Unix sockets. The same guide describes the disposable PostgreSQL fixture for Go metadata, accounts and record transactions. The draft HTTP integration tests also use a disposable Redis namespace. To exercise the Go backend with PostgreSQL and Redis, use the [Go development container](../mp-backend/README.md#development-container). For the React client, run the [focused frontend checks](../mp-frontend/README.md#checks). The pnpm preflight and Compose deployment drills below target the [Python/Vue checkout](../README.md#quick-start).
 
+Exercise the [root record limit](architecture/RECORDS.md#root-record-limit) with `go test -race -count=1 -run 'RootRecord|BatchPermissionsAndJob|BatchPageConflict|RecordGraphThroughBrowserAndPublicAPI|BrowserRunsPagedImportAndExport|WebContract' ./internal/api/... ./internal/postgres ./internal/app ./internal/core/jobs/bulk ./tools/webopenapi`. Check the first 200 roots with their links, the continuation and full total, rejection of 201 explicit items, and background processing beyond that boundary.
+
 For record query changes, use the disposable PostgreSQL and Redis settings above and run `go test -race -count=1 ./internal/core/expressions/... ./internal/core/metadata/... ./internal/postgres ./internal/api/... ./internal/app ./tools/webopenapi` from `mp-backend`. Include [shared filter examples](../mp-backend/internal/core/expressions/testdata/filter-cases.json) when changing operand semantics. The Go tests check these examples, compare stored queries with in-memory evaluation, cancel a blocked database read and exercise both HTTP contracts. Without the disposable services, integration tests can skip.
+
+For [views](architecture/GO_PRESENTATION.md), [pipelines](architecture/GO_PIPELINES.md), [processes](architecture/GO_WORKFLOWS.md) and [integrations](architecture/GO_WEBHOOKS.md), use both disposable services and run the following from `mp-backend`.
+
+```sh
+go test -race -count=1 -run 'Presentation|Calendar|Pipeline|Workflow|PublicationRejectsAmbiguous|RecordKey|Webhook|OpenAPI|RecordGraphThroughBrowserAndPublicAPI|WebContract' ./internal/core/{presentation,pipelines,workflows} ./internal/postgres ./internal/api/... ./internal/adapters/outbound ./internal/app ./tools/webopenapi
+```
+
+Check restricted totals and drilldowns, date boundaries, concurrent admission to the last stage slot, transactional rollback, worker recovery, approval after permission changes and replay of a lost response. The outbound adapter uses a local TLS receiver. Run `go test -race -count=1 ./internal/adapters/outbound ./internal/core/integrations` for the complete delivery and signing checks.
 
 For [browser settings](architecture/PREFERENCES.md#browser-theme-in-go), use disposable PostgreSQL and Redis with `go test -race -count=1 ./internal/api/web ./internal/app ./internal/postgres ./internal/redis ./tools/webopenapi` from `mp-backend`. Cover the two-account browser workflow, lost-update protection, format changes, cache separation, corruption and revocation of the live administrator grant.
 
@@ -12,7 +26,7 @@ To measure overlapping [unique keys](architecture/GO_METADATA.md#composite-uniqu
 
 For Go queues and bulk jobs, run `go test -race -count=1 ./internal/core/jobs/... ./internal/postgres ./internal/api/web ./internal/app ./internal/core/storage/...` from `mp-backend`. Set `MPCRM_TEST_METADATA_DATABASE_URL` to a disposable PostgreSQL cluster to exercise concurrent claims, recovery, scheduling and real record permissions.
 
-For Go file storage, run `go test -race -count=1 ./internal/core/storage/... ./internal/adapters/storage ./internal/api/v1 ./internal/api/web` from `mp-backend`. Set `MPCRM_TEST_METADATA_DATABASE_URL` to a disposable PostgreSQL cluster and include `./internal/postgres ./internal/app` to exercise encrypted credentials, repair leases, role boundaries and HTTP transfer to real directories. The adapter tests can run against a local protocol fixture when rclone is installed. No live cloud account is required.
+For Go file storage, run `go test -race -count=1 ./internal/core/storage/... ./internal/adapters/storage ./internal/api/v1 ./internal/api/web` from `mp-backend`. Set `MPCRM_TEST_METADATA_DATABASE_URL` to a disposable PostgreSQL cluster and include `./internal/postgres ./internal/app` to exercise encrypted credentials, repair leases, role boundaries and HTTP transfer to real directories. Set `MPCRM_TEST_DRAFT_REDIS_URL` as well and run `go test -race -count=1 -run "StorageAdministrator|UploadCleanup|RenderImage" ./internal/app ./internal/postgres ./internal/core/storage` for binding on both transports, live and discarded drafts, comments, crop, profiles and cleanup. The adapter tests can run against a local protocol fixture when rclone is installed. No live cloud account is required.
 
 With `rclone` on PATH, the adapter tests use local protocol fixtures for S3, WebDAV and the Google service-account token exchange and Drive transfer. Yandex tests exercise the OAuth header, signed data transfers and verification of the account on credential rotation. To check a separate S3 implementation, set `MPCRM_TEST_S3_ENDPOINT` (HTTPS), `MPCRM_TEST_S3_BUCKET`, `MPCRM_TEST_S3_KEY` and `MPCRM_TEST_S3_SECRET`, optionally `MPCRM_TEST_S3_REGION` and `MPCRM_TEST_S3_CA` (PEM file). Run `go test -race -v -count=1 -run '^TestS3CompatibleServerRoundTrip$' ./internal/adapters/storage`. Use a disposable bucket with authenticated access. This check writes uniquely named test objects for all three purposes and expects an invalid signature to fail. Dispose of the bucket and its contents with the fixture.
 
@@ -567,3 +581,17 @@ An unexecuted or interrupted mandatory check is not considered successful.
 Local verification results must be reported when submitting changes for review. Automated verification results are retained by CI.
 
 Individual test run results and temporary diagnostic materials are not part of the project's canonical documentation.
+
+## Go record page and inverse relation costs
+
+From `mp-backend`, set `MPCRM_TEST_METADATA_DATABASE_URL` to the disposable PostgreSQL fixture. Run the [cost checks](../mp-backend/internal/postgres/records_page_cost_test.go) without other workloads when comparing times.
+
+```sh
+go test -count=1 -v -run '^Test(RulePage.*|InverseClear.*|InverseRemovalBudget|BatchFKConflict.*|HeavyPageCost|ScalarPageBound)$' ./internal/postgres
+```
+
+- Compare statement counts for 1, 10 and 100 rows sharing one rule dependency. Check that the editor state still reflects the related value and that export reads skip presentation rules. The two-hop case varies visibility across roots.
+- Compare inverse clears at the same sizes, including statements inside pgx batches. Exercise scoped writers separately. Excessive discovered work must fail before changing links. A failed batched assignment must identify the submitted endpoint and roll back every affected owner.
+- Follow the query cursor through 100 rows of 256 KiB each. Compare the PostgreSQL row counts for the body projection with the number delivered. Verify all IDs and payloads, including the final short page.
+
+Use the [wide HTTP matrix](#wide-record-query-measurements-in-go) to check that small scalar projections retain their fast path. To diagnose duplicate serialization, pass `-cpuprofile` and `-memprofile` with private temporary paths and inspect `go tool pprof -alloc_objects` and the CPU profile. The profiles cover setup and client decoding as well as server work. Compare the warm request counters separately.

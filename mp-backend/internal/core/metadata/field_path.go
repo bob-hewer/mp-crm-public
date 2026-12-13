@@ -28,6 +28,9 @@ type PathStep struct {
 }
 
 func QueryEnabled(field Field, operation string) bool {
+	if field.Inactive() {
+		return false
+	}
 	data := field.Settings["query"]
 	if data == nil {
 		return true

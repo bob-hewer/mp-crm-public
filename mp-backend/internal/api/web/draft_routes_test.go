@@ -61,7 +61,7 @@ func TestDraftPatchPreservesFieldErrorInWebEnvelope(t *testing.T) {
 		Error  string
 		Issues []records.FieldError
 	}
-	if w.Code != 400 || json.Unmarshal(w.Body.Bytes(), &problem) != nil || problem.Error != "invalid_record" || len(problem.Issues) != 1 || problem.Issues[0].ID != id || problem.Issues[0].Field != "name" || problem.Issues[0].Code != "required" {
+	if w.Code != 400 || json.Unmarshal(w.Body.Bytes(), &problem) != nil || problem.Error != "validation_failed" || len(problem.Issues) != 1 || problem.Issues[0].Severity != "error" || problem.Issues[0].ID != id || problem.Issues[0].Field != "name" || problem.Issues[0].Code != "required" {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }

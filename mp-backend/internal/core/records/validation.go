@@ -1,22 +1,44 @@
 package records
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 )
+
+// IssueCause refers to a submitted change, never to a private rule input.
+type IssueCause struct {
+	Object string `json:"object,omitempty"`
+	ID     string `json:"id,omitempty"`
+	Field  string `json:"field,omitempty"`
+	Action string `json:"action,omitempty"`
+}
 
 // FieldError is safe for an authorized record. Params hold published limits,
 // never submitted values, SQL diagnostics, lookup results or authored rules.
 type FieldError struct {
+	CausedBy  []IssueCause   `json:"causedBy,omitempty"`
 	Object    string         `json:"object,omitempty"`
 	ID        string         `json:"id,omitempty"`
 	Field     string         `json:"field,omitempty"`
 	Attribute string         `json:"attribute,omitempty"`
 	Path      string         `json:"path,omitempty"`
 	Code      string         `json:"code"`
+	Severity  string         `json:"severity"`
 	Params    map[string]any `json:"params,omitempty"`
 	Reason    string         `json:"-"`
+}
+
+// Issues are errors by default. A projection must explicitly mark a
+// warning, including when its reason is the same as a rejected edit.
+func (e FieldError) MarshalJSON() ([]byte, error) {
+	type wire FieldError
+	if e.Severity == "" {
+		e.Severity = "error"
+	}
+	return json.Marshal(wire(e))
 }
 
 func (e *FieldError) Error() string {
@@ -43,6 +65,7 @@ func ValidationIssues(err error) []FieldError {
 		case *FieldError:
 			i := *e
 			i.Params = maps.Clone(e.Params)
+			i.CausedBy = slices.Clone(e.CausedBy)
 			if i.Code == "" {
 				i.Code = "invalid_value"
 			}

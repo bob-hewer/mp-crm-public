@@ -216,14 +216,16 @@ func (f Field) IsCredential() bool {
 func (c *Catalog) FieldUse(object, field string) UseAccess {
 	d := c.definitions
 	f, ok := d.Objects[object].Fields[field]
-	if !ok || f.IsCredential() {
+	if !ok || f.IsCredential() || f.Inactive() {
 		return UseAccess{}
 	}
 	typeUse := d.Protection["field-types/"+f.Type].Use
 	if typeUse == nil {
 		return UseAccess{}
 	}
-	o := c.ObjectUse(object)
+	// Scope declarations and stored program types still bind to the
+	// archived object's policy. Availability is checked at the object gate.
+	o := c.objectPolicy(object)
 	a := typeUse.intersect(UseAccess{o.Visible, o.Filterable, o.Calculable})
 	if restriction := d.Protection["objects/"+object].Fields[field].Use; restriction != nil {
 		a = a.intersect(*restriction)
@@ -287,6 +289,13 @@ func (c *Catalog) AttributeUse(object, key string) UseAccess {
 }
 
 func (c *Catalog) ObjectUse(key string) ObjectUseAccess {
+	if c.definitions.Objects[key].Archived() {
+		return ObjectUseAccess{}
+	}
+	return c.objectPolicy(key)
+}
+
+func (c *Catalog) objectPolicy(key string) ObjectUseAccess {
 	if _, ok := c.definitions.Objects[key]; !ok {
 		return ObjectUseAccess{}
 	}

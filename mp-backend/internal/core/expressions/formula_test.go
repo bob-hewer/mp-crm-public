@@ -79,7 +79,7 @@ func TestFormulaConditions(t *testing.T) {
 
 func TestRejectInvalidFormula(t *testing.T) {
 	for _, expr := range []string{
-		"", " ", "qty / 0", "a+", "1.2.3", "1e2", "02", "1 2", "a b", "a(b)", "(x", "x)", "(x % 3)", "x = 2", "x.y.z.w", "$source.", "$source.a.b.c.d", "x; --", strings.Repeat("-", 10) + "1", strings.Repeat("x+", 10) + "x", strings.Repeat("(", 10) + "1" + strings.Repeat(")", 10), strings.Repeat("1", 1001),
+		"", " ", "qty // 0", "a+", "1.2.3", "1e2", "02", "1 2", "a b", "a(b)", "(x", "x)", "(x % 3)", "x == 2", "x.y.z.w", "$source.", "$source.a.b.c.d", "x; --", strings.Repeat("-", 10) + "1", strings.Repeat("x+", 10) + "x", strings.Repeat("(", 10) + "1" + strings.Repeat(")", 10), strings.Repeat("1", 1001),
 	} {
 		raw := json.RawMessage(fmt.Sprintf(`{"expr":%q,"op":"eq","value":1}`, expr))
 		if _, err := Parse(raw, ""); !errors.Is(err, records.ErrInvalid) {

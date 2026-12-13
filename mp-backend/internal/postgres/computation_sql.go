@@ -8,35 +8,45 @@ import (
 
 	"mpcrm/internal/core/expressions/formula"
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/schema"
 )
 
 // computationSQL executes only catalog-bound programs. The caller authorizes
 // access to the result. Stored dependencies are read from their columns, so a
 // captured lookup never becomes an accidental live lookup inside a formula.
 func computationSQL(c *metadata.Catalog, object, key, alias string) (string, string, error) {
+	return stagedComputationSQL(c, object, key, alias, nil)
+}
+
+func pendingColumn(name string) string {
+	return pgx.Identifier{schema.StageName(name)}.Sanitize()
+}
+
+func stagedComputationSQL(c *metadata.Catalog, object, key, alias string, staging map[calculationKey]bool) (string, string, error) {
 	calc, ok := c.Computation(object, key)
 	if !ok {
 		return "", "", formula.ErrInvalid
 	}
-	compiler := fieldSQL{catalog: c, outer: alias}
+	compiler := fieldSQL{catalog: c, outer: alias, staging: staging}
 	root := calc.Program.Root
 	row := pgx.Identifier{alias}.Sanitize()
-	field, _, _ := c.RecordField(object, key)
-	if field.Type == "lookup" {
+	// All lookup modes return the path identity. Only snapshots persist it.
+	if calc.SettingKind == metadata.LookupCalculation {
 		path, err := c.CalculationPath(object, root.Path)
 		if err != nil {
 			return "", "", err
 		}
 		return compiler.scalar(row, path)
 	}
-	value, err := compiler.compile(object, row, root)
-	return value.sql, "NULL::jsonb", err
+	value, err := compiler.result(object, row, root)
+	return value, "NULL::jsonb", err
 }
 
 type fieldSQL struct {
 	catalog        *metadata.Catalog
 	outer          string
 	aliases, nodes int
+	staging        map[calculationKey]bool
 }
 
 func (c *fieldSQL) alias() string {
@@ -58,6 +68,16 @@ type fieldTerm struct {
 	kind string
 }
 
+// Normalize each arithmetic result at its field boundary, including inlined
+// virtual programs. A direct reference retains the source field's scale.
+func (c *fieldSQL) result(object, row string, root *formula.Instruction) (string, error) {
+	value, err := c.compile(object, row, root)
+	if value.kind == "decimal" && root.Op != "field" {
+		value.sql = "trim_scale(" + value.sql + ")"
+	}
+	return value.sql, err
+}
+
 func (c *fieldSQL) compile(object, row string, n *formula.Instruction) (fieldTerm, error) {
 	// Acyclic virtual definitions can still expand exponentially when a
 	// dependency is referenced several times at every level.
@@ -66,6 +86,12 @@ func (c *fieldSQL) compile(object, row string, n *formula.Instruction) (fieldTer
 		return fieldTerm{}, fmt.Errorf("expanded computation too large: %w", formula.ErrInvalid)
 	}
 	switch n.Op {
+	case "numerator":
+		term, kind := "reserved.number", "integer"
+		if n.Path == formula.NumberTextInput {
+			term, kind = "lpad(reserved.number::text,greatest(char_length(reserved.number::text),E'"+calculationEscape.Replace(n.Value)+"'::int),'0')", "text"
+		}
+		return fieldTerm{"(SELECT " + term + " FROM " + recordNumbers + " reserved WHERE reserved.record_id=" + row + ".id AND reserved.field_key=E'" + calculationEscape.Replace(n.Name) + "')", kind}, nil
 	case "number":
 		return fieldTerm{"E'" + calculationEscape.Replace(n.Value) + "'::numeric", "decimal"}, nil
 	case "text":
@@ -102,8 +128,8 @@ func (c *fieldSQL) compile(object, row string, n *formula.Instruction) (fieldTer
 	switch n.Op {
 	case "template":
 		return fieldTerm{"(" + strings.Join(values, " || ") + ")", "text"}, nil
-	case "+", "-", "*":
-		sql = "(COALESCE(" + values[0] + ",0) " + n.Op + " COALESCE(" + values[1] + ",0))"
+	case "+", "-", "*", "/", "eq", "ne", "lt", "lte", "gt", "gte":
+		sql, kind = binaryFormulaSQL(n.Op, values[0], values[1])
 	case "call":
 		if n.Name == "ROUND" && len(kinds) == 2 {
 			kinds[1] = "integer"
@@ -114,6 +140,10 @@ func (c *fieldSQL) compile(object, row string, n *formula.Instruction) (fieldTer
 			return fieldTerm{}, err
 		}
 		switch n.Name {
+		case "IF":
+			sql = chooseSQL(values[0], values[1], values[2])
+		case "SAME_CURRENCY":
+			sql = sameCurrencySQL(values[0], values[1])
 		case "ABS":
 			sql = "abs(" + values[0] + ")"
 		case "ROUND":
@@ -201,12 +231,14 @@ func (c *fieldSQL) scalar(row string, path metadata.FieldPath) (string, string, 
 		if !ok {
 			return "", "", formula.ErrInvalid
 		}
-		if !calc.Stored {
-			v, err := c.compile(path.Object, p.row, calc.Program.Root)
+		if calc.Stored && c.staging[calculationKey{path.Object, path.Attribute.Field}] {
+			value = p.row + "." + pendingColumn(schema.AttributeColumn(path.Attribute.Field))
+		} else if !calc.Stored {
+			v, err := c.result(path.Object, p.row, calc.Program.Root)
 			if err != nil {
 				return "", "", err
 			}
-			value = v.sql
+			value = v
 		}
 	}
 	fingerprint := "NULL::jsonb"

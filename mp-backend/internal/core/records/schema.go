@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/document"
 	"mpcrm/internal/core/expressions/formula"
 	"mpcrm/internal/core/metadata"
 )
@@ -21,6 +22,7 @@ type RecordSchema struct {
 	MaxHops    int                         `json:"maxHops"`
 }
 type FieldDescription struct {
+	Document    *document.Schema             `json:"document,omitempty"`
 	Type        string                       `json:"type"`
 	Component   string                       `json:"component,omitempty"`
 	Multiple    bool                         `json:"multiple"`

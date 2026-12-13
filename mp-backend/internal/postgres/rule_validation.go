@@ -11,17 +11,20 @@ import (
 )
 
 type ruleBefore struct {
-	restoring bool
-	rule      expressions.FieldRules
-	values    map[string]any
-	links     []records.Ref
-	matches   map[*expressions.Predicate]bool
+	graph        *recordGraph
+	restoring    bool
+	requireValue bool
+	rule         expressions.FieldRules
+	values       map[string]any
+	links        []records.Ref
+	matches      map[*expressions.Predicate]bool
 }
 
 type ruleBaseline map[endpoint]ruleBefore
 
-// Capture gates and persisted option predicates before any edge or row is
-// written. A later evaluation must not follow a link replaced by this command.
+// Only a directly affected field needs the old membership, option inputs or
+// value. Reading those for other fields would make an unrelated autosave
+// depend on the caller's access to private rule inputs.
 func (g *recordGraph) captureRules() (ruleBaseline, error) {
 	if g.t.ruleError != nil {
 		return nil, g.t.ruleError
@@ -38,6 +41,10 @@ func (g *recordGraph) captureRules() (ruleBaseline, error) {
 	}
 	for _, node := range g.nodes {
 		subjects[node.ref] = true
+		for field := range node.data.Values {
+			ep := endpoint{node.ref, field}
+			g.touchRuleInput(ep, ep)
+		}
 	}
 	for ref := range subjects {
 		needBaseline := false
@@ -46,8 +53,13 @@ func (g *recordGraph) captureRules() (ruleBaseline, error) {
 				continue
 			}
 			ep := endpoint{ref, rule.Field}
-			prior[ep] = ruleBefore{rule: rule}
-			needBaseline = true
+			_, assigned := g.ruleEdits[ep]
+			enforce := g.isNew(ref) || assigned || g.merge != nil && g.merge.restore && ref == g.root
+			if !enforce && rule.Invalid == nil && rule.Required == nil {
+				continue
+			}
+			prior[ep] = ruleBefore{graph: g, rule: rule, requireValue: enforce}
+			needBaseline = needBaseline || enforce
 		}
 		if needBaseline && !g.isNew(ref) {
 			existing = append(existing, ref)
@@ -59,10 +71,12 @@ func (g *recordGraph) captureRules() (ruleBaseline, error) {
 	for _, ref := range existing {
 		for _, rule := range g.t.dynamic[ref.Object] {
 			ep := endpoint{ref, rule.Field}
-			if _, ok := prior[ep]; !ok {
+			before, ok := prior[ep]
+			if !ok || !before.requireValue {
 				continue
 			}
-			before := ruleBefore{rule: rule, values: old.values[ref], matches: map[*expressions.Predicate]bool{}}
+			before.values = old.values[ref]
+			before.matches = map[*expressions.Predicate]bool{}
 			if _, link := g.t.cat.RelationBinding(ref.Object, rule.Field); link {
 				links, err := old.links(ref, rule.Field)
 				if err != nil {
@@ -70,7 +84,11 @@ func (g *recordGraph) captureRules() (ruleBaseline, error) {
 				}
 				before.links = links
 			}
-			for _, predicate := range persistedPredicates(rule) {
+			for _, option := range rule.Options {
+				if !option.Persisted || option.Predicate == nil {
+					continue
+				}
+				predicate := option.Predicate
 				match, err := old.match(ref, records.Ref{}, predicate)
 				if err != nil {
 					return nil, err
@@ -83,29 +101,23 @@ func (g *recordGraph) captureRules() (ruleBaseline, error) {
 	return prior, nil
 }
 
-func persistedPredicates(r expressions.FieldRules) []*expressions.Predicate {
-	var predicates []*expressions.Predicate
-	if r.OnEnter != nil {
-		predicates = append(predicates, r.OnEnter)
-	}
-	for _, option := range r.Options {
-		if option.Persisted && option.Predicate != nil {
-			predicates = append(predicates, option.Predicate)
-		}
-	}
-	return predicates
-}
-
 func (in *ruleInputs) validateRules(prior ruleBaseline, selected map[records.Ref]map[string]bool) error {
 	if len(prior) == 0 {
 		return nil
 	}
 	endpoints := sortedEndpoints(prior)
 	var subjects []records.Ref
+	var graph *recordGraph
 	for _, ep := range endpoints {
 		subjects = append(subjects, ep.anchor)
+		if graph == nil {
+			graph = prior[ep].graph
+		}
 	}
 	if err := in.load(subjects); err != nil {
+		return err
+	}
+	if err := in.loadCauseScopes(graph); err != nil {
 		return err
 	}
 	var problems []error
@@ -126,9 +138,24 @@ func (in *ruleInputs) validateField(ep endpoint, before ruleBefore, selected map
 	rule := before.rule
 	ref, key := ep.anchor, ep.field
 	f, ft, _ := in.t.cat.RecordField(ref.Object, key)
+	required, err := in.impact(before.graph, ref, rule, rule.Required)
+	if err != nil {
+		return err
+	}
+	validation := rule.Invalid
+	if rule.OnEnter != nil {
+		validation = rule.OnEnter
+	}
+	invalid, err := in.impact(before.graph, ref, rule, validation)
+	if err != nil {
+		return err
+	}
+	direct := before.requireValue || before.restoring
+	if !direct && !required.touched && !invalid.touched {
+		return nil
+	}
 	values := in.values[ref]
 	var links []records.Ref
-	var err error
 	var changed, present bool
 	if ft.Relation != "" {
 		links, err = in.links(ref, key)
@@ -136,7 +163,7 @@ func (in *ruleInputs) validateField(ep endpoint, before ruleBefore, selected map
 			return err
 		}
 		present = len(links) > 0
-		changed = !sameMembership(before.links, links)
+		changed = direct && !sameMembership(before.links, links)
 	} else {
 		present = true
 		for attr := range ft.RecordInputKeys(key) {
@@ -153,7 +180,7 @@ func (in *ruleInputs) validateField(ep endpoint, before ruleBefore, selected map
 			if ft.Collection && current == nil {
 				current = []any{}
 			}
-			changed = changed || !reflect.DeepEqual(previous, current)
+			changed = changed || direct && !reflect.DeepEqual(previous, current)
 			if current == nil {
 				present = false
 			}
@@ -174,8 +201,9 @@ func (in *ruleInputs) validateField(ep endpoint, before ruleBefore, selected map
 	if before.restoring {
 		changed = false
 	}
-	// A blur may leave other mandatory fields incomplete. Save always checks
-	// every rule against the final state, including omitted persisted inputs.
+	// A creation form can remain incomplete until final submission. On
+	// persisted rows the edit selects the checks, the final graph supplies
+	// every input (including those omitted from the request).
 	check := selected == nil || selected[ref][key] || ft.Relation != "" && changed
 	if check && changed && rule.Editable != nil {
 		blocked, err := in.match(ref, records.Ref{}, rule.Editable)
@@ -186,13 +214,19 @@ func (in *ruleInputs) validateField(ep endpoint, before ruleBefore, selected map
 			return &records.FieldError{Field: key, Code: "not_editable"}
 		}
 	}
-	if check && !present && rule.Required != nil {
+	var problems []error
+	enforce := direct || required.touched
+	if selected != nil {
+		enforce = check
+	}
+	if enforce && !present && rule.Required != nil {
 		flip, err := in.match(ref, records.Ref{}, rule.Required)
 		if err != nil {
 			return err
 		}
 		if flip != (string(f.Settings["required"]) == "true") {
-			return &records.FieldError{Field: key, Code: "required"}
+			required.add(in, before.graph, ep)
+			problems = append(problems, &records.FieldError{Field: key, Code: "required", CausedBy: required.causes})
 		}
 	}
 	if check && changed && len(rule.Options) > 0 && (f.Type == "enum" || f.Type == "multi_enum") {
@@ -209,6 +243,11 @@ func (in *ruleInputs) validateField(ep endpoint, before ruleBefore, selected map
 			}
 		}
 	}
+	// A dependency edit may require checking presence without selecting
+	// any members. Only newly established links run the picker predicates.
+	if !direct {
+		links = nil
+	}
 	for _, member := range links {
 		predicate := rule.Filters[member.Object]
 		if predicate == nil || slices.Contains(before.links, member) {
@@ -222,35 +261,61 @@ func (in *ruleInputs) validateField(ep endpoint, before ruleBefore, selected map
 			return &records.FieldError{Field: key, Code: "relation_filtered"}
 		}
 	}
-	if rule.Invalid == nil || (!check && rule.OnEnter == nil) {
-		return nil
+	validate := direct || invalid.touched
+	if selected != nil {
+		validate = check
 	}
 	if rule.OnEnter != nil {
-		if before.matches[rule.OnEnter] {
-			return nil
-		}
-		entered, err := in.match(ref, records.Ref{}, rule.OnEnter)
-		if err != nil || !entered {
-			return err
-		}
+		// An explicit entry gate reacts to edits of its own inputs even
+		// between two matching states. Other edits keep its entry-only semantics.
+		validate = invalid.touched || before.restoring || before.graph.isNew(ref) ||
+			before.graph.merge != nil && before.graph.merge.restore && ref == before.graph.root
 	}
-	candidates := []records.Ref{ref}
-	if rule.RelatedObject != "" {
-		candidates = links
-	}
-	for _, candidate := range candidates {
-		if rule.RelatedObject != "" && candidate.Object != rule.RelatedObject {
-			continue
-		}
-		invalid, err := in.match(candidate, ref, rule.Invalid)
+	if validate && rule.Invalid != nil {
+		failed, err := in.invalidWhen(ref, rule)
 		if err != nil {
 			return err
 		}
-		if invalid {
-			return &records.FieldError{Field: key, Code: "invalid_when", Params: map[string]any{"message": rule.Message}}
+		if failed {
+			problem := validationIssue(ref, rule)
+			invalid.add(in, before.graph, ep)
+			problem.CausedBy = invalid.causes
+			problems = append(problems, problem)
 		}
 	}
-	return nil
+	return errors.Join(problems...)
+}
+
+func validationIssue(ref records.Ref, rule expressions.FieldRules) *records.FieldError {
+	return &records.FieldError{Object: ref.Object, ID: ref.ID, Field: rule.Field, Code: "invalid_when", Params: map[string]any{"message": rule.Message}}
+}
+
+// Reads and writes evaluate the same predicate. A read reports an active
+// violation as a warning, a relevant write rejects the entire command.
+func (in *ruleInputs) invalidWhen(ref records.Ref, rule expressions.FieldRules) (bool, error) {
+	if rule.OnEnter != nil {
+		entered, err := in.match(ref, records.Ref{}, rule.OnEnter)
+		if err != nil || !entered {
+			return false, err
+		}
+	}
+	if rule.RelatedObject == "" {
+		return in.match(ref, ref, rule.Invalid)
+	}
+	links, err := in.links(ref, rule.Field)
+	if err != nil {
+		return false, err
+	}
+	for _, candidate := range links {
+		if candidate.Object != rule.RelatedObject {
+			continue
+		}
+		invalid, err := in.match(candidate, ref, rule.Invalid)
+		if err != nil || invalid {
+			return invalid, err
+		}
+	}
+	return false, nil
 }
 
 func sameMembership(a, b []records.Ref) bool {
@@ -336,12 +401,22 @@ func (in *ruleInputs) state(ref records.Ref, rule expressions.FieldRules) (recor
 	}
 	if len(rule.Options) > 0 {
 		prior := ruleBefore{matches: map[*expressions.Predicate]bool{}}
-		if in.draft == nil {
+		baseline := in
+		if in.draft != nil {
+			baseline = nil
+			if node, ok := in.draft.Lookup(ref); ok && !node.IsDraft() {
+				baseline = in.t.ruleInputs(nil)
+				if err := baseline.load([]records.Ref{ref}); err != nil {
+					return state, err
+				}
+			}
+		}
+		if baseline != nil {
 			for _, option := range rule.Options {
 				if !option.Persisted || option.Predicate == nil {
 					continue
 				}
-				match, err := in.match(ref, records.Ref{}, option.Predicate)
+				match, err := baseline.match(ref, records.Ref{}, option.Predicate)
 				if err != nil {
 					return state, err
 				}
@@ -364,7 +439,7 @@ func (in *ruleInputs) states(ref records.Ref) (map[string]records.RuleState, err
 			continue
 		}
 		state, err := in.state(ref, rule)
-		if errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) {
+		if errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) || in.draft == nil && errors.Is(err, errRuleLinkLimit) {
 			continue
 		}
 		if err != nil {

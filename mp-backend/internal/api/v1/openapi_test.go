@@ -5,6 +5,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"testing"
 )
 
@@ -67,36 +68,50 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 	doc := openAPI(t)
 	const collection = "/api/v1/records/{object}"
 	specs := map[string]map[string][]string{
-		"/api/v1/expressions/functions":        {"get": {"200", "ExpressionFunctions", ""}},
-		collection + "/schema":                 {"get": {"200", "RecordSchema", ""}},
-		"/api/v1/records":                      {"get": {"200", "ObjectCatalog", ""}},
-		collection + "/duplicates":             {"post": {"200", "DuplicateMatches", "DuplicateRequest"}},
-		collection + "/merge":                  {"post": {"200", "MergeResult", "MergeCommand"}},
-		collection + "/upsert":                 {"post": {"200", "Record", "UpsertCommand"}},
-		collection + "/capabilities":           {"post": {"200", "RowCapabilities", "CapabilityRequest"}},
-		collection + "/selections":             {"post": {"201", "RecordSelection", "SelectionRequest"}},
-		collection + "/bulk":                   {"post": {"200", "BatchResult", "BatchCommand"}},
-		collection + "/bulk/{id}":              {"get": {"200", "BatchResult", ""}},
-		collection + "/trash/empty":            {"post": {"201", "BatchResult", "EmptyTrashCommand"}},
-		collection + "/trash":                  {"get": {"200", "TrashPage", ""}},
-		collection + "/trash/{id}":             {"get": {"200", "TrashedRow", ""}},
-		collection + "/trash/{id}/restore":     {"post": {"200", "Record", "LifecycleCommand"}},
-		collection + "/trash/{id}/purge":       {"post": {"204", "", "PurgeCommand"}},
-		collection + "/{id}/archive":           {"post": {"204", "", "LifecycleCommand"}},
-		collection + "/views":                  {"get": {"200", "ViewList", ""}, "post": {"201", "SavedView", "ViewSpec"}},
-		collection + "/views/{id}":             {"put": {"200", "SavedView", "ReplaceView"}, "delete": {"204", "", ""}},
-		collection + "/views/preferences":      {"put": {"200", "ViewPreferences", "ViewPreferences"}},
-		collection + "/query":                  {"post": {"200", "QueryPage", "RecordQuery"}},
-		"/api/v1/search":                       {"post": {"200", "SearchPage", "RecordSearch"}},
-		"/api/v1/storage/{purpose}":            {"post": {"201", "StoredFile", "binary"}},
-		"/api/v1/storage/{purpose}/{id}":       {"get": {"200", "FileBytes", ""}},
-		"/api/v1":                              {"get": {"200", "Version", ""}},
-		collection:                             {"get": {"200", "RecordPage", ""}, "post": {"201", "Record", "CreateRecord"}},
-		collection + "/drafts":                 {"post": {"201", "Draft", ""}},
-		collection + "/drafts/{id}":            {"get": {"200", "Draft", ""}, "patch": {"200", "Draft", "PatchDraft"}, "delete": {"204", "", ""}},
-		collection + "/drafts/{id}/save":       {"post": {"201", "Record", "SaveDraft"}},
-		collection + "/{id}":                   {"get": {"200", "Record", ""}, "patch": {"200", "Record", "UpdateRecord"}, "delete": {"204", "", ""}},
-		collection + "/{id}/relations/{field}": {"get": {"200", "Record", ""}, "put": {"200", "Record", "SetRelation"}, "delete": {"204", "", ""}},
+		"/api/v1/actions":                       {"get": {"200", "WorkflowActions", ""}},
+		"/api/v1/actions/{key}/preview":         {"post": {"200", "WorkflowPreview", "WorkflowInput"}},
+		"/api/v1/actions/{key}/run":             {"post": {"202", "WorkflowReceipt", "WorkflowInput"}},
+		"/api/v1/webhooks/{key}":                {"post": {"202", "WorkflowReceipt", "WorkflowInput"}},
+		"/api/v1/workflow-runs/{id}":            {"get": {"200", "WorkflowRun", ""}},
+		"/api/v1/workflow-runs/{id}/cancel":     {"post": {"204", "", ""}},
+		"/api/v1/workflow-runs/{id}/retry":      {"post": {"204", "", ""}},
+		"/api/v1/openapi.json":                  {"get": {"200", "OpenAPI", ""}},
+		"/api/v1/expressions/functions":         {"get": {"200", "ExpressionFunctions", ""}},
+		collection + "/schema":                  {"get": {"200", "RecordSchema", ""}},
+		"/api/v1/records":                       {"get": {"200", "ObjectCatalog", ""}},
+		collection + "/duplicates":              {"post": {"200", "DuplicateMatches", "DuplicateRequest"}},
+		collection + "/merge":                   {"post": {"200", "MergeResult", "MergeCommand"}},
+		collection + "/upsert":                  {"post": {"200", "Record", "UpsertCommand"}},
+		collection + "/capabilities":            {"post": {"200", "RowCapabilities", "CapabilityRequest"}},
+		collection + "/selections":              {"post": {"201", "RecordSelection", "SelectionRequest"}},
+		collection + "/bulk":                    {"post": {"200", "BatchResult", "BatchCommand"}},
+		collection + "/bulk/{id}":               {"get": {"200", "BatchResult", ""}},
+		collection + "/trash/empty":             {"post": {"201", "BatchResult", "EmptyTrashCommand"}},
+		collection + "/trash":                   {"get": {"200", "TrashPage", ""}},
+		collection + "/trash/{id}":              {"get": {"200", "TrashedRow", ""}},
+		collection + "/trash/{id}/restore":      {"post": {"200", "Record", "LifecycleCommand"}},
+		collection + "/trash/{id}/purge":        {"post": {"204", "", "PurgeCommand"}},
+		collection + "/{id}/pipeline":           {"get": {"200", "PipelineState", ""}},
+		collection + "/{id}/transition":         {"post": {"200", "Record", "TransitionCommand"}},
+		collection + "/{id}/transition-preview": {"post": {"200", "Record", "TransitionCommand"}},
+		collection + "/{id}/lifecycle-preview":  {"post": {"200", "LifecyclePreview", "LifecyclePreviewRequest"}},
+		collection + "/{id}/archive":            {"post": {"204", "", "LifecycleCommand"}},
+		collection + "/views":                   {"get": {"200", "ViewList", ""}, "post": {"201", "SavedView", "ViewSpec"}},
+		collection + "/views/{id}":              {"put": {"200", "SavedView", "ReplaceView"}, "delete": {"204", "", ""}},
+		collection + "/views/preferences":       {"put": {"200", "ViewPreferences", "ViewPreferences"}},
+		collection + "/query":                   {"post": {"200", "QueryPage", "RecordQuery"}},
+		"/api/v1/search":                        {"post": {"200", "SearchPage", "RecordSearch"}},
+		"/api/v1/attachments":                   {"post": {"201", "Attachment", "binary"}},
+		"/api/v1/attachments/{id}":              {"get": {"200", "FileBytes", ""}, "delete": {"204", "", ""}},
+		"/api/v1/attachments/{id}/info":         {"get": {"200", "Attachment", ""}},
+		"/api/v1/attachments/{id}/crop":         {"post": {"200", "Attachment", "ImageCrop"}},
+		"/api/v1/storage/{purpose}":             {"post": {"201", "StoredFile", "binary"}},
+		"/api/v1/storage/{purpose}/{id}":        {"get": {"200", "FileBytes", ""}},
+		"/api/v1":                               {"get": {"200", "Version", ""}},
+		collection:                              {"get": {"200", "RecordPage", ""}, "post": {"201", "Record", "CreateRecord"}},
+
+		collection + "/{id}":                                             {"get": {"200", "Record", ""}, "patch": {"200", "Record", "UpdateRecord"}, "delete": {"204", "", ""}},
+		collection + "/{id}/relations/{field}":                           {"get": {"200", "Record", ""}, "put": {"200", "Record", "SetRelation"}, "delete": {"204", "", ""}},
 		collection + "/{id}/relations/{field}/{targetObject}/{targetId}": {"put": {"200", "Record", ""}, "delete": {"204", "", ""}},
 	}
 	paths := objectAt(t, doc, "paths")
@@ -134,12 +149,15 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		}
 	}
 	for path, methods := range map[string]map[string][]string{
-		collection + "/duplicates":       {"post": {"ObjectKey"}},
-		collection + "/merge":            {"post": {"ObjectKey"}},
-		collection + "/upsert":           {"post": {"ObjectKey", "IdempotencyKey"}},
-		collection + "/drafts":           {"post": {"ObjectKey", "DraftOpenKey"}},
-		collection + "/drafts/{id}":      {"get": {"ObjectKey", "DraftID"}, "patch": {"ObjectKey", "DraftID"}, "delete": {"ObjectKey", "DraftID", "DraftRevision"}},
-		collection + "/drafts/{id}/save": {"post": {"ObjectKey", "DraftID"}},
+		"/api/v1/actions/{key}/preview":     {"post": {"WorkflowKey"}},
+		"/api/v1/actions/{key}/run":         {"post": {"WorkflowKey", "WorkflowRequestKey"}},
+		"/api/v1/webhooks/{key}":            {"post": {"WorkflowKey", "WorkflowRequestKey"}},
+		"/api/v1/workflow-runs/{id}":        {"get": {"WorkflowRunID"}},
+		"/api/v1/workflow-runs/{id}/cancel": {"post": {"WorkflowRunID"}},
+		"/api/v1/workflow-runs/{id}/retry":  {"post": {"WorkflowRunID"}},
+		collection + "/duplicates":          {"post": {"ObjectKey"}},
+		collection + "/merge":               {"post": {"ObjectKey"}},
+		collection + "/upsert":              {"post": {"ObjectKey", "IdempotencyKey"}},
 	} {
 		for method, names := range methods {
 			var expected []any
@@ -175,15 +193,38 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		}
 	}
 	schemas := objectAt(t, doc, "components", "schemas")
-	for name, required := range map[string][]any{"DuplicateRequest": {"values"}, "DuplicateMatch": {"id", "version", "fields", "unique"}, "DuplicateMatches": {"items"}, "UpsertCommand": {"values"}, "MergeCommand": {"target", "source", "confirm"}, "MergeResult": {"target", "source", "linked", "applied"}, "Record": {"id", "version", "values"}, "Draft": {"id", "revision", "values"}, "DraftVersionConflict": {"object", "id", "expectedVersion", "currentVersion"}, "SaveDraft": {"revision"}, "PatchDraft": {"revision", "values"}, "RelatedRecord": {"id", "object", "values"}, "SetRelation": {"version", "values"}, "UpdateRecord": {"version", "values"}} {
+	for name, required := range map[string][]any{"DuplicateRequest": {"values"}, "DuplicateMatch": {"id", "version", "fields", "unique"}, "DuplicateMatches": {"items"}, "UpsertCommand": {"values"}, "MergeCommand": {"target", "source", "confirm"}, "MergeResult": {"target", "source", "suggestedValues", "targetWasTrashed", "sourceWasTrashed", "linked", "applied"}, "Record": {"id", "version", "values"}, "RelatedRecord": {"id", "object", "values"}, "SetRelation": {"version", "values"}, "UpdateRecord": {"version", "values"}} {
 		if s := objectAt(t, schemas, name); !reflect.DeepEqual(s["required"], required) || s["additionalProperties"] != false {
 			t.Errorf("wrong %s schema", name)
 		}
 	}
-	if conflict := objectAt(t, schemas, "Draft", "properties", "conflicts", "items"); conflict["$ref"] != "#/components/schemas/DraftVersionConflict" {
-		t.Errorf("Draft conflicts have the wrong schema: %v", conflict)
+	if _, ok := schemas["Draft"]; ok {
+		t.Fatal("form schema on public API")
 	}
 
+}
+
+func TestOpenAPIWorkflowContracts(t *testing.T) {
+	doc := openAPI(t)
+	key := objectAt(t, doc, "components", "parameters", "WorkflowRequestKey")
+	if key["name"] != "Idempotency-Key" || key["required"] != true || key["in"] != "header" {
+		t.Fatal(key)
+	}
+	schemas := objectAt(t, doc, "components", "schemas")
+	input := objectAt(t, schemas, "WorkflowInput")
+	ids := objectAt(t, input, "properties", "ids")
+	if ids["maxItems"] != float64(200) || ids["uniqueItems"] != true || input["additionalProperties"] != false ||
+		!reflect.DeepEqual(objectAt(t, input, "not")["required"], []any{"id", "ids"}) {
+		t.Fatal(input)
+	}
+	if objectAt(t, schemas, "WorkflowPreview", "properties")["id"] != nil ||
+		!reflect.DeepEqual(objectAt(t, schemas, "WorkflowReceipt")["required"], []any{"id", "version"}) {
+		t.Fatal("only accepted runs have an identity")
+	}
+	if objectAt(t, schemas, "Error", "properties", "issue")["$ref"] != "#/components/schemas/WorkflowIssue" ||
+		objectAt(t, doc, "paths", "/api/v1/webhooks/{key}", "post")["x-integration-only"] != true {
+		t.Fatal("missing workflow error or integration boundary")
+	}
 }
 
 func TestOpenAPIRecordIndexes(t *testing.T) {
@@ -240,7 +281,7 @@ func TestOpenAPIQuerySources(t *testing.T) {
 		t.Fatal("missing query source")
 	}
 	props := objectAt(t, schemas, "QuerySource", "properties")
-	if len(props) != 3 || props["object"] == nil || props["id"] == nil || props["draftRevision"] == nil {
+	if len(props) != 2 || props["object"] == nil || props["id"] == nil || props["draftRevision"] != nil {
 		t.Fatal(props)
 	}
 	objectAt(t, doc, "paths", "/api/v1/records/{object}/query", "post", "responses", "409")
@@ -313,11 +354,20 @@ func TestOpenAPICardAndCandidateContracts(t *testing.T) {
 	schemas := objectAt(t, openAPI(t), "components", "schemas")
 	q := objectAt(t, schemas, "RecordQuery")
 	if !reflect.DeepEqual(objectAt(t, q, "dependentRequired")["candidateField"], []any{"source"}) {
-		t.Error("candidate field requires a record or draft source")
+		t.Error("candidate field requires a saved source")
 	}
-	for _, name := range []string{"Record", "Draft"} {
+	for _, name := range []string{"Record"} {
 		if objectAt(t, schemas, name, "properties", "ruleStates", "additionalProperties")["$ref"] != "#/components/schemas/RuleState" {
 			t.Errorf("%s has no rule states", name)
+		}
+	}
+	access := objectAt(t, schemas, "RelationAccess", "additionalProperties")
+	if !reflect.DeepEqual(access["required"], []any{"canOpen"}) || objectAt(t, access, "properties", "canOpen")["type"] != "boolean" {
+		t.Error("every single-link access hint requires canOpen")
+	}
+	for _, name := range []string{"CreateRecord", "UpdateRecord", "SetRelation", "RelatedRecord"} {
+		if objectAt(t, schemas, name, "properties")["relationAccess"] != nil {
+			t.Errorf("relationAccess on command %s", name)
 		}
 	}
 	field := objectAt(t, schemas, "RecordFieldDescription", "properties")
@@ -331,5 +381,43 @@ func TestOpenAPICardAndCandidateContracts(t *testing.T) {
 	}
 	if objectAt(t, field, "optionRules", "items", "properties", "conditions", "items")["$ref"] != "#/components/schemas/QueryFilter" {
 		t.Error("availability conditions")
+	}
+}
+
+func TestOpenAPIRecordValidation(t *testing.T) {
+	schemas := objectAt(t, openAPI(t), "components", "schemas")
+	codes := objectAt(t, schemas, "Error", "properties", "code")["enum"].([]any)
+	if !slices.Contains(codes, "VALIDATION_FAILED") || !slices.Contains(codes, "INVALID_RECORD") {
+		t.Errorf("validation codes: %v", codes)
+	}
+	issue := objectAt(t, schemas, "FieldIssue")
+	if !slices.Contains(issue["required"].([]any), "severity") {
+		t.Error("severity must be explicit")
+	}
+	levels := objectAt(t, issue, "properties", "severity")["enum"].([]any)
+	if len(levels) != 2 || !slices.Contains(levels, "error") || !slices.Contains(levels, "warning") {
+		t.Fatal(levels)
+	}
+}
+
+func TestOpenAPIRootRecordLimits(t *testing.T) {
+	spec := openAPI(t)
+	schemas := objectAt(t, spec, "components", "schemas")
+	for _, name := range []string{"RecordQuery", "RecordSearch", "RecordPage", "TrashPage"} {
+		size := objectAt(t, schemas, name, "properties", "limit")
+		if size["maximum"] != float64(200) || size["minimum"] != float64(1) {
+			t.Errorf("%s: %v", name, size)
+		}
+		if (name == "RecordQuery" || name == "RecordSearch") && size["default"] != float64(50) {
+			t.Errorf("wrong default for %s", name)
+		}
+	}
+	if size := objectAt(t, spec, "components", "parameters", "Limit", "schema"); size["maximum"] != float64(200) || size["default"] != float64(50) {
+		t.Error(size)
+	}
+	for name, field := range map[string]string{"CapabilityRequest": "ids", "SelectionRequest": "exclude", "BatchCommand": "items"} {
+		if objectAt(t, schemas, name, "properties", field)["maxItems"] != float64(200) {
+			t.Errorf("wrong bound for %s.%s", name, field)
+		}
 	}
 }

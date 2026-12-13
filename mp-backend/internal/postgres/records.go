@@ -16,8 +16,10 @@ import (
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/pipelines"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/schema"
+	"mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
 	"mpcrm/internal/migrations"
 )
@@ -64,6 +66,12 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if err := reconcileRecordReplays(ctx, tx); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, "ALTER TABLE "+lifecycle+" ADD COLUMN IF NOT EXISTS cascade_id uuid, ADD COLUMN IF NOT EXISTS cascade_parent uuid; CREATE INDEX IF NOT EXISTS lifecycle_parent ON "+lifecycle+"(cascade_parent,cascade_id) WHERE cascade_parent IS NOT NULL"); err != nil {
+		return err
+	}
+	if err := reconcileRecordMerges(ctx, tx); err != nil {
+		return err
+	}
 	if err := reconcileUpsertConflicts(ctx, tx); err != nil {
 		return err
 	}
@@ -73,10 +81,36 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if err := reconcileSelections(ctx, tx); err != nil {
 		return err
 	}
+	if err := reconcileWorkflows(ctx, tx); err != nil {
+		return err
+	}
+	if err := reconcilePipelineStore(ctx, tx); err != nil {
+		return err
+	}
+	if err := reconcileHistory(ctx, tx); err != nil {
+		return err
+	}
+	if err := reconcileCollaboration(ctx, tx); err != nil {
+		return err
+	}
+	if err := reconcileExpressionSQL(ctx, tx); err != nil {
+		return err
+	}
+	if err := reconcileUploads(ctx, tx); err != nil {
+		return err
+	}
+	if err := reconcileWebhooks(ctx, tx); err != nil {
+		return err
+	}
+	if err := reconcilePush(ctx, tx); err != nil {
+		return err
+	}
 	return reconcileRolePublication(ctx, tx)
 }
 
 type RecordRepository struct {
+	workflowHTTP workflows.Transport
+	draftExpiry  func(context.Context, string, records.Ref) (time.Time, error)
 	publishRoles func(context.Context) error
 	rules        records.GraphRules
 	transaction  *recordTx
@@ -85,6 +119,8 @@ type RecordRepository struct {
 	models       *atomic.Pointer[recordModel]
 }
 type recordModel struct {
+	pipelines     map[string]*pipelines.Model
+	generators    map[string][]fieldGenerator
 	duplicateKeys map[string][]schema.CompositeKey
 	uniqueFields  map[string]map[string]schema.CompositeKey
 	compositeKeys map[string][]schema.CompositeKey
@@ -132,9 +168,19 @@ func newRecordModel(c *metadata.Catalog) *recordModel {
 	}
 	plan, err := expressions.CompileRules(c)
 	defaults, defaultErr := records.CompileDefaults(c)
-	return &recordModel{dynamic: plan, ruleError: err,
+	models, pipelineErr := pipelines.Compile(c, defs)
+	if err == nil {
+		err = pipelineErr
+	}
+	for object, m := range models {
+		if defaultErr == nil && defs.Objects[object].Fields[m.Field].Settings["defaultValue"] == nil {
+			defaults[object] = append(defaults[object], records.FieldDefault{Field: m.Field, Columns: map[string]any{m.Field: m.Start}})
+		}
+	}
+	return &recordModel{dynamic: plan, ruleError: err, pipelines: models,
 		cat: c, defs: defs, duplicateKeys: hints, uniqueFields: fields, retries: retries, compositeKeys: keys, calculations: calculationPlan(c),
 		previewFields: draftFields(c),
+		generators:    generatorPlan(c),
 		defaults:      defaults,
 		defaultError:  defaultErr,
 		projector:     records.NewProjector(c),
@@ -175,7 +221,19 @@ func (r *RecordRepository) WithRolePublication(publish func(context.Context) err
 	return &next
 }
 
+func (t *recordTx) environment() expressions.Environment {
+	return expressions.Environment{Actor: t.actor.SubjectID, Now: t.evaluationTime}
+}
+
 type recordTx struct {
+	viewCalculations     map[calculationKey]bool
+	workflowDepth        int
+	workflowCause        string
+	suppressWorkflows    bool
+	evaluationTime       time.Time
+	draftExpiry          func(context.Context, string, records.Ref) (time.Time, error)
+	history              map[string]*pendingChange
+	mergeRestoreObject   string
 	retriedUpsert        bool
 	rolePublisher        bool
 	pendingRoles         bool
@@ -196,7 +254,8 @@ func (r *RecordRepository) run(ctx context.Context, p iam.Principal, op func(*re
 	if r.transaction != nil {
 		return op(r.transaction)
 	}
-	return recordError(r.runOnce(ctx, p, false, op))
+	_, err := r.runOnce(ctx, p, false, op)
+	return recordError(err)
 }
 
 const maxRecordAttempts = 7
@@ -216,7 +275,8 @@ func (r *RecordRepository) runMutation(ctx context.Context, p iam.Principal, obj
 		return op(r.transaction)
 	}
 	err := retryRecordTransaction(ctx, r.retryCounter(object), func(preferIndexes bool) error {
-		return r.runOnce(ctx, p, preferIndexes, op)
+		_, err := r.runOnce(ctx, p, preferIndexes, op)
+		return err
 	})
 	return recordError(err)
 }
@@ -257,9 +317,9 @@ func retryRecordTransaction(ctx context.Context, retries *atomic.Int64, run func
 	}
 }
 
-func (r *RecordRepository) runOnce(ctx context.Context, p iam.Principal, preferIndexes bool, op func(*recordTx) error) error {
+func (r *RecordRepository) runOnce(ctx context.Context, p iam.Principal, preferIndexes bool, op func(*recordTx) error) (commitAttempted bool, err error) {
 	var t *recordTx
-	err := pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
+	err = pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
 		digest, err := migrations.RecordPublication(ctx, tx)
 		if err != nil {
 			return err
@@ -279,8 +339,18 @@ func (r *RecordRepository) runOnce(ctx context.Context, p iam.Principal, preferI
 				return err
 			}
 		}
-		t = &recordTx{rolePublisher: r.publishRoles != nil, Tx: tx, ctx: ctx, recordModel: model, actor: p, rules: r.rules, permissions: make(map[[2]string]bool), decisions: make(map[string]metadata.RecordAccess)}
-		return op(t)
+		t = &recordTx{evaluationTime: time.Now().UTC().Truncate(time.Microsecond), rolePublisher: r.publishRoles != nil, Tx: tx, ctx: ctx, recordModel: model, actor: p, rules: r.rules, permissions: make(map[[2]string]bool), decisions: make(map[string]metadata.RecordAccess)}
+		t.draftExpiry = r.draftExpiry
+		if err := op(t); err != nil {
+			return err
+		}
+		if err := t.flushHistory(); err != nil {
+			return err
+		}
+		// pgx attempts COMMIT only when this entire callback succeeds.
+		// A receipt alone cannot establish that the transaction got this far.
+		commitAttempted = true
+		return nil
 	})
 	if err == nil {
 		for _, notify := range t.afterCommit {
@@ -288,18 +358,19 @@ func (r *RecordRepository) runOnce(ctx context.Context, p iam.Principal, preferI
 		}
 		if t.pendingRoles && !t.deferRolePublication {
 			if err := r.publishRoles(ctx); err != nil {
-				return &rolePublicationError{cause: err}
+				return commitAttempted, &rolePublicationError{cause: err}
 			}
 		}
-
 	}
-	return err
+	return commitAttempted, err
 }
 
 func recordError(err error) error {
 	var cause *pgconn.PgError
 	if errors.As(err, &cause) {
 		switch cause.Code {
+		case "22012":
+			return expressions.ErrDivisionByZero
 		case "40001", "40P01", "23505":
 			return fmt.Errorf("%w: concurrent or conflicting record change", records.ErrConflict)
 		case "23502", "23503", "23514", "22003", "22007", "22008", "22P02":
@@ -361,13 +432,13 @@ func (r *RecordRepository) Get(ctx context.Context, p iam.Principal, object, id 
 	return row, nil
 }
 func (r *RecordRepository) List(ctx context.Context, p iam.Principal, object string, limit, offset int) ([]records.Row, error) {
-	if limit < 1 || limit > 100 || offset < 0 {
+	if limit < 1 || limit > records.MaxRequestRecords || offset < 0 {
 		return nil, records.ErrInvalid
 	}
 	out := []records.Row{}
 	err := r.run(ctx, p, func(t *recordTx) error {
 		var err error
-		out, err = t.projectSelection(object, nil, limit, offset, false)
+		out, err = t.projectSelection(object, nil, limit, offset, false, false)
 		return err
 	})
 	if err != nil {

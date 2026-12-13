@@ -37,7 +37,7 @@ func (r *RecordRepository) BulkIDsAfter(ctx context.Context, p access.Principal,
 	if _, ok := humanPrincipal(p); !ok {
 		return nil, access.ErrInvalidCredential
 	}
-	if !metadata.ValidObjectKey(object) || limit < 1 || limit > 100 || (after != "" && !records.ValidID(after)) {
+	if !metadata.ValidObjectKey(object) || limit < 1 || limit > records.MaxRequestRecords || (after != "" && !records.ValidID(after)) {
 		return nil, records.ErrInvalid
 	}
 	var ids []string
@@ -67,7 +67,7 @@ func (r *RecordRepository) CreateBulkPage(ctx context.Context, p access.Principa
 	if _, ok := humanPrincipal(p); !ok || p.SubjectID != j.SubjectID {
 		return jobs.Step{}, access.ErrInvalidCredential
 	}
-	if j.Group != bulk.Group || j.Kind != bulk.ImportKind || !records.ValidID(j.ID) || !metadata.ValidObjectKey(object) || len(rows) < 1 || len(rows) > 100 || step.Committed || step.Processed != int64(len(rows)) {
+	if j.Group != bulk.Group || j.Kind != bulk.ImportKind || !records.ValidID(j.ID) || !metadata.ValidObjectKey(object) || len(rows) < 1 || len(rows) > records.MaxRequestRecords || step.Committed || step.Processed != int64(len(rows)) {
 		return jobs.Step{}, jobs.ErrInvalid
 	}
 	if err := jobs.BeginAtomicStep(ctx); err != nil {

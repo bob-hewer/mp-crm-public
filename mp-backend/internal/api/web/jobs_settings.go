@@ -91,7 +91,7 @@ func (rt *Router) jobSettings(w http.ResponseWriter, r *http.Request, p iam.Prin
 			return
 		}
 		state := q.Get("state")
-		if !slices.Contains([]string{"", "queued", "running", "succeeded", "failed"}, state) {
+		if !slices.Contains([]string{"", "queued", "running", "succeeded", "failed", "canceled"}, state) {
 			jobError(w, jobs.ErrInvalid)
 			return
 		}

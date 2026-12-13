@@ -26,10 +26,13 @@ type MergeCommand struct {
 }
 
 type MergeResult struct {
-	Target  Row  `json:"target"`
-	Source  Row  `json:"source"`
-	Linked  int  `json:"linked"`
-	Applied bool `json:"applied"`
+	TargetWasTrashed bool           `json:"targetWasTrashed"`
+	SourceWasTrashed bool           `json:"sourceWasTrashed"`
+	SuggestedValues  map[string]any `json:"suggestedValues"`
+	Target           Row            `json:"target"`
+	Source           Row            `json:"source"`
+	Linked           int            `json:"linked"`
+	Applied          bool           `json:"applied"`
 }
 
 type MergeRepository interface {

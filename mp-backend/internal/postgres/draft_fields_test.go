@@ -33,7 +33,7 @@ func TestCreationDefaultsAndDraftProjection(t *testing.T) {
 	root := records.Node{ID: records.NewID(), Object: "Proposal"}
 	item := records.Node{ID: records.NewID(), Object: "Proposal", Values: map[string]any{"parentId": root.ID, "qty": 3, "mail": nil}}
 	related := []records.Node{item}
-	projection, err := repo.ProjectDraft(ctx, p, root, related)
+	projection, err := repo.ProjectDraft(ctx, p, root, related, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,16 +73,16 @@ func TestCreationDefaultsAndDraftProjection(t *testing.T) {
 	// independently reject an identity collision. A versioned edit must
 	// match the same row snapshot used to compute its result.
 	other := records.Node{Object: item.Object, ID: item.ID}
-	empty, err := repo.ProjectDraft(ctx, p, other, nil)
+	empty, err := repo.ProjectDraft(ctx, p, other, nil, nil)
 	if err != nil || len(empty.Preview) != 1 || empty.Preview[0].Values["address"] != nil {
 		t.Errorf("unexpected stored links: %+v %v", empty, err)
 	}
 	other.Version = child.Version
-	if _, err := repo.ProjectDraft(ctx, p, other, nil); !errors.Is(err, records.ErrVersionConflict) {
+	if _, err := repo.ProjectDraft(ctx, p, other, nil, nil); !errors.Is(err, records.ErrVersionConflict) {
 		t.Errorf("projected a stale record: %v", err)
 	}
 	other.Version = edited.Version
-	stored, err := repo.ProjectDraft(ctx, p, other, nil)
+	stored, err := repo.ProjectDraft(ctx, p, other, nil, nil)
 	if err != nil || len(stored.Preview) != 1 || stored.Preview[0].Values["address"] != "a@example.test" || stored.Preview[0].Values["mail"] != nil {
 		t.Errorf("wrong persisted projection: %+v %v", stored, err)
 	}
@@ -130,7 +130,7 @@ func TestDraftPreviewRestrictsDefaultsAndDerivedValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := records.Node{Object: "Proposal", ID: records.NewID(), Values: map[string]any{"name": "Private"}}
-	preview, err := repo.ProjectDraft(ctx, actor, n, nil)
+	preview, err := repo.ProjectDraft(ctx, actor, n, nil, nil)
 	if err != nil || len(preview.Preview) != 1 || len(preview.Issues) > 0 || !reflect.DeepEqual(preview.Preview[0].Values, map[string]any{"count": int64(2), "total": "4"}) {
 		t.Fatalf("unsafe preview: %+v %v", preview, err)
 	}
@@ -152,8 +152,8 @@ func TestDraftPreviewReportsOnlyFailedCalculation(t *testing.T) {
  }}`)}})
 	// Each input fits the record codec, but their product exceeds its limit.
 	root := records.Node{Object: "Proposal", ID: records.NewID(), Values: map[string]any{"amount": strings.Repeat("9", 501)}}
-	out, err := repo.ProjectDraft(t.Context(), p, root, nil)
-	want := []records.FieldError{{Object: root.Object, ID: root.ID, Field: "square", Code: "calculation_failed"}}
+	out, err := repo.ProjectDraft(t.Context(), p, root, nil, nil)
+	want := []records.FieldError{{Object: root.Object, ID: root.ID, Field: "square", Code: "calculation_overflow", CausedBy: []records.IssueCause{{Object: root.Object, ID: root.ID, Field: "amount", Action: "create"}}}}
 	if err != nil || !reflect.DeepEqual(out.Issues, want) || len(out.Preview) != 1 || !reflect.DeepEqual(out.Preview[0].Values, map[string]any{"mirror": nil}) {
 		t.Fatalf("preview = %+v, error %v", out, err)
 	}

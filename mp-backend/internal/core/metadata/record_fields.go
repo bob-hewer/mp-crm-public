@@ -30,7 +30,7 @@ type recordFieldIndex struct {
 }
 
 func (f Field) UnconditionallyRequired() bool {
-	if string(f.Settings["required"]) != "true" {
+	if string(f.Settings["required"]) != "true" || f.Inactive() {
 		return false
 	}
 	var rules map[string]json.RawMessage
@@ -45,7 +45,7 @@ func indexRecordFields(defs Definitions) map[string]recordFieldIndex {
 		for _, key := range index.keys {
 			f := o.Fields[key]
 			t := defs.FieldTypes[f.Type]
-			if t.Relation == "" && f.UnconditionallyRequired() && string(f.Settings["archived"]) != "true" && string(f.Settings["deleted"]) != "true" {
+			if t.Relation == "" && f.UnconditionallyRequired() {
 				index.required = append(index.required, key)
 			}
 			for attr := range t.RecordInputKeys(key) {

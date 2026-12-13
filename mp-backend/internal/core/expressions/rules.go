@@ -94,13 +94,13 @@ func (r *FieldRules) compileSetting(c *metadata.Catalog, object string, f metada
 			return err
 		}
 		var err error
-		if r.Visible, err = bindPredicate(c, object, "", v.Visible); err != nil {
+		if r.Visible, err = BindPredicate(c, object, "", v.Visible); err != nil {
 			return err
 		}
-		if r.Required, err = bindPredicate(c, object, "", v.Required); err != nil {
+		if r.Required, err = BindPredicate(c, object, "", v.Required); err != nil {
 			return err
 		}
-		if r.Editable, err = bindPredicate(c, object, "", v.Editable); err != nil {
+		if r.Editable, err = BindPredicate(c, object, "", v.Editable); err != nil {
 			return err
 		}
 		if len(v.Validation.InvalidWhen) == 0 {
@@ -117,11 +117,11 @@ func (r *FieldRules) compileSetting(c *metadata.Catalog, object string, f metada
 				return records.ErrInvalid
 			}
 			subject, source = r.RelatedObject, object
-			if r.OnEnter, err = bindPredicate(c, object, "", v.Validation.OnEnter); err != nil {
+			if r.OnEnter, err = BindPredicate(c, object, "", v.Validation.OnEnter); err != nil {
 				return err
 			}
 		}
-		r.Invalid, err = bindPredicate(c, subject, source, v.Validation.InvalidWhen)
+		r.Invalid, err = BindPredicate(c, subject, source, v.Validation.InvalidWhen)
 		return err
 	case "optionRules":
 		var options []json.RawMessage
@@ -162,7 +162,7 @@ func (r *FieldRules) compileSetting(c *metadata.Catalog, object string, f metada
 				}
 				seen[key] = true
 			}
-			condition, err := bindPredicate(c, object, "", v.Conditions)
+			condition, err := BindPredicate(c, object, "", v.Conditions)
 			if err != nil {
 				return err
 			}
@@ -178,7 +178,7 @@ func (r *FieldRules) compileSetting(c *metadata.Catalog, object string, f metada
 			if !slices.Contains(targets, target) {
 				return records.ErrInvalid
 			}
-			p, err := bindPredicate(c, target, object, filters[target])
+			p, err := BindPredicate(c, target, object, filters[target])
 			if err != nil {
 				return err
 			}
@@ -190,7 +190,9 @@ func (r *FieldRules) compileSetting(c *metadata.Catalog, object string, f metada
 	return nil
 }
 
-func bindPredicate(c *metadata.Catalog, object, source string, list []json.RawMessage) (*Predicate, error) {
+// BindPredicate compiles a conjunction of record conditions against the published schema.
+// An empty source disallows references to a second record.
+func BindPredicate(c *metadata.Catalog, object, source string, list []json.RawMessage) (*Predicate, error) {
 	if len(list) == 0 {
 		return nil, nil
 	}
@@ -246,12 +248,15 @@ func bindPredicate(c *metadata.Catalog, object, source string, list []json.RawMe
 				}
 				p.Inputs[n.Field] = collection
 				n.Op = "contains"
-				_, err = Literal(n.Op, collection.Kind, n.Value)
+				err = checkLiteral(n.Op, collection.Kind, n.Value)
 				return err
 			}
 			_, target, _ := strings.Cut(n.Field, ":")
 			p.Inputs[n.Field] = Path{Object: object, Kind: "relation", Attribute: a, Target: target}
-			_, err = Literal(n.Op, "relation", n.Value)
+			err = checkLiteral(n.Op, "relation", n.Value)
+			return err
+		}
+		if err := CheckCurrencies(c, n, object, source); err != nil {
 			return err
 		}
 		var left, right string
@@ -277,7 +282,7 @@ func bindPredicate(c *metadata.Catalog, object, source string, list []json.RawMe
 		case n.Source != "":
 			right, err = kind("$source." + n.Source)
 		default:
-			_, err = Literal(n.Op, left, n.Value)
+			err = checkLiteral(n.Op, left, n.Value)
 			if err == nil && strings.TrimSuffix(left, "[]") == "objectType" {
 				lhs, _ := n.Operands()
 				key := lhs.Field

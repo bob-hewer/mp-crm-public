@@ -10,12 +10,12 @@ import (
 )
 
 type keyStoreProbe struct {
-	issued, revoked int
-	principal       iam.Principal
-	name            string
-	scopes          []string
-	id              string
-	err             error
+	issued, rotated, revoked int
+	principal                iam.Principal
+	name                     string
+	scopes                   []string
+	id                       string
+	err                      error
 }
 
 func (s *keyStoreProbe) IssueRecordKey(_ context.Context, p iam.Principal, name string, scopes []string) (iam.RecordKeyGrant, error) {
@@ -25,6 +25,12 @@ func (s *keyStoreProbe) IssueRecordKey(_ context.Context, p iam.Principal, name 
 	s.scopes = scopes
 	return iam.RecordKeyGrant{ID: "52d77332-6194-402c-9e83-0b512ff46741", UserID: "ff11f130-738f-4e50-aa2d-ad9de15bb086", Token: "issued-token", Scopes: scopes}, s.err
 }
+func (s *keyStoreProbe) RotateRecordKey(_ context.Context, p iam.Principal, id string) (iam.RecordKeyGrant, error) {
+	s.rotated++
+	s.principal, s.id = p, id
+	return iam.RecordKeyGrant{ID: id, Token: "rotated-token"}, s.err
+}
+
 func (s *keyStoreProbe) RevokeRecordKey(_ context.Context, p iam.Principal, id string) error {
 	s.revoked++
 	s.principal = p
@@ -40,7 +46,7 @@ func TestBrowserAdminKeyLifecycle(t *testing.T) {
 	const body = `{"name":"Accounting","scopes":["records:read"]}`
 	headers := []string{"Cookie", h.cookie(sessionCookie, "signed-in").String(), "Origin", origin, "X-CSRF-Token", "session-csrf", "Content-Type", "application/json"}
 	for _, c := range []struct{ method, path string }{
-		{"POST", collection}, {"DELETE", collection + "/" + id},
+		{"POST", collection}, {"POST", collection + "/" + id + "/rotate"}, {"DELETE", collection + "/" + id},
 	} {
 		if w := call(h, c.method, c.path, body, headers[:2]...); w.Code != 403 {
 			t.Fatalf("%s without origin: %d", c.method, w.Code)
@@ -52,13 +58,20 @@ func TestBrowserAdminKeyLifecycle(t *testing.T) {
 			t.Fatalf("%s without session: %d", c.method, w.Code)
 		}
 	}
-	if probe.issued != 0 || probe.revoked != 0 {
+	if probe.issued != 0 || probe.rotated != 0 || probe.revoked != 0 {
 		t.Fatal("untrusted request reached service")
 	}
 	w := call(h, http.MethodPost, collection, body, headers...)
 	var g iam.RecordKeyGrant
 	if w.Code != 201 || w.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(w.Body.Bytes(), &g) != nil || g.Token != "issued-token" || probe.name != "Accounting" || len(probe.scopes) != 1 || probe.principal.SubjectID != "account" {
 		t.Fatal(w.Code, w.Body.String())
+	}
+	rotate := collection + "/" + id + "/rotate"
+	if w = call(h, "POST", rotate, body, headers...); w.Code != 400 || probe.rotated != 0 {
+		t.Fatal("rotation accepted new settings", w.Code)
+	}
+	if w = call(h, "POST", rotate, "", headers...); w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(w.Body.Bytes(), &g) != nil || g.Token != "rotated-token" || probe.id != id || probe.principal.SubjectID != "account" || probe.rotated != 1 {
+		t.Fatal("rotation failed", w.Code)
 	}
 	if w = call(h, http.MethodDelete, collection+"/"+g.ID, "", headers...); w.Code != 204 || probe.id != g.ID {
 		t.Fatal(w.Code, w.Body.String())

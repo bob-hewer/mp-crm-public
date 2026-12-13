@@ -55,9 +55,12 @@ func reconcileRecordReplays(ctx context.Context, tx pgx.Tx) error {
 	if !upgraded {
 		_, err := tx.Exec(ctx, `ALTER TABLE `+recordReplays+` DROP CONSTRAINT command_replays_status_check,
  ADD CONSTRAINT record_response_status CHECK(status IN (200,201,202,204))`)
-		return err
+		if err != nil {
+			return err
+		}
 	}
-	return nil
+	_, err := tx.Exec(ctx, `CREATE INDEX IF NOT EXISTS record_stale_responses ON `+recordReplays+` (acl_revision,actor,replay_key) WHERE body IS NOT NULL`)
+	return err
 }
 
 // Replay reserves (actor,key) before executing the mutation. A concurrent
@@ -71,6 +74,10 @@ func (r *RecordRepository) Replay(ctx context.Context, p iam.Principal, cmd reco
 	return result, err
 }
 
+func draftReceiptKey(keyID, rootID string) string {
+	return fmt.Sprintf("\x01draft:%s:%s", keyID, rootID)
+}
+
 // ReplayDraft has a server-owned key space outside printable HTTP replay keys.
 // (actor, transport, object, root UUID, revision) identifies one immutable save.
 // The receipt remains usable if Redis expired after a successful commit.
@@ -78,7 +85,7 @@ func (r *RecordRepository) ReplayDraft(ctx context.Context, p iam.Principal, ref
 	if !records.ValidID(ref.ID) || !metadata.ValidObjectKey(ref.Object) || revision < 1 || execute == nil {
 		return records.MutationResponse{}, drafts.RolledBack, records.ErrInvalid
 	}
-	key := fmt.Sprintf("\x01draft:%s:%s", p.KeyID, ref.ID)
+	key := draftReceiptKey(p.KeyID, ref.ID)
 	fp := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d", ref.Object, ref.ID, revision)))
 	return r.replayRecord(ctx, p, records.ReplayCommand{Key: key, Fingerprint: fp, Object: ref.Object, Action: "create", ReadRequired: true}, execute)
 }
@@ -88,22 +95,20 @@ func (r *RecordRepository) replayRecord(ctx context.Context, p iam.Principal, cm
 	outcome := drafts.RolledBack
 	var retriedUpsert bool
 	err := retryRecordTransaction(ctx, r.retryCounter(cmd.Object), func(preferIndexes bool) error {
-		var readyToCommit bool
-		err := r.runOnce(ctx, p, preferIndexes, func(t *recordTx) error {
+		commitAttempted, err := r.runOnce(ctx, p, preferIndexes, func(t *recordTx) error {
 			var err error
 			t.retriedUpsert = retriedUpsert
 			result, err = t.replay(cmd, execute)
 			if errors.Is(err, errUpsertRace) {
 				retriedUpsert = true
 			}
-			readyToCommit = err == nil
 			return err
 		})
 		var published *rolePublicationError
 		if err == nil || errors.As(err, &published) {
 			outcome = drafts.Committed
 		} else {
-			outcome = replayFailureOutcome(readyToCommit, err)
+			outcome = replayFailureOutcome(commitAttempted, err)
 		}
 		return err
 	})
@@ -115,8 +120,8 @@ func (r *RecordRepository) replayRecord(ctx context.Context, p iam.Principal, cm
 
 // A callback error prevents pgx from sending COMMIT. Once it sends COMMIT,
 // transport failures cannot distinguish a lost reply from a lost transaction.
-func replayFailureOutcome(readyToCommit bool, err error) drafts.Outcome {
-	if !readyToCommit || pgconn.SafeToRetry(err) || errors.Is(err, pgx.ErrTxCommitRollback) {
+func replayFailureOutcome(commitAttempted bool, err error) drafts.Outcome {
+	if !commitAttempted || pgconn.SafeToRetry(err) || errors.Is(err, pgx.ErrTxCommitRollback) {
 		return drafts.RolledBack
 	}
 	var pgErr *pgconn.PgError

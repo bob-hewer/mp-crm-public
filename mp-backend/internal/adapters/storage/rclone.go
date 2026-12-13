@@ -50,8 +50,8 @@ func (r remote) path(key string) string {
 	return "storage:" + name + key
 }
 
-func uploadRemote(ctx context.Context, p rcloneProvider, c storage.Config, key, file string) error {
-	return upload(ctx, p.Validate(c), key, file, func(ctx context.Context, _, _ string, src *os.File) error {
+func uploadRemote(ctx context.Context, p rcloneProvider, c storage.Config, key, file string, limit int64) error {
+	return upload(ctx, p.Validate(c), key, file, limit, func(ctx context.Context, _, _ string, src *os.File) error {
 		r, err := p.remote(ctx, c)
 		if err != nil {
 			return err
@@ -60,13 +60,13 @@ func uploadRemote(ctx context.Context, p rcloneProvider, c storage.Config, key, 
 	})
 }
 
-func downloadRemote(ctx context.Context, p rcloneProvider, c storage.Config, key, file string) (string, error) {
-	return download(ctx, p.Validate(c), key, file, func(ctx context.Context, _, _ string, w io.Writer) error {
+func downloadRemote(ctx context.Context, p rcloneProvider, c storage.Config, key, file string, limit int64) (string, error) {
+	return download(ctx, p.Validate(c), key, file, limit, func(ctx context.Context, _, _ string, w io.Writer) error {
 		r, err := p.remote(ctx, c)
 		if err != nil {
 			return err
 		}
-		return r.get(ctx, key, w)
+		return r.get(ctx, key, w, limit)
 	})
 }
 
@@ -89,30 +89,43 @@ func (r remote) put(ctx context.Context, key, src string) error {
 	return command(ctx, r.options, "copyto", "--ignore-times", "--", absolute, r.path(key)).Run()
 }
 
-func (r remote) get(ctx context.Context, key string, w io.Writer) error {
-	target := r.path(key)
-	// cat also accepts directories and may return an empty stream for a missing
-	// key on prefix-based stores. Require file metadata before streaming bytes.
+type remoteStat struct {
+	IsDir *bool
+	Size  *int64
+}
+
+func (r remote) stat(ctx context.Context, target string) (remoteStat, error) {
+	var stat remoteStat
 	var info bytes.Buffer
 	cmd := command(ctx, r.options, "lsjson", "--stat", "--no-modtime", "--no-mimetype", "--", target)
 	cmd.Stdout = &limitedWriter{ctx: ctx, dst: &info, remaining: 16 << 10}
 	if err := cmd.Run(); err != nil {
+		return stat, err
+	}
+	if json.Unmarshal(info.Bytes(), &stat) != nil || stat.IsDir == nil || !*stat.IsDir && (stat.Size == nil || *stat.Size < 0) {
+		return stat, storage.ErrUnavailable
+	}
+	return stat, nil
+}
+
+func (r remote) get(ctx context.Context, key string, w io.Writer, limit int64) error {
+	target := r.path(key)
+	// cat also accepts directories and may return an empty stream for a missing
+	// key on prefix-based stores. Require file metadata before streaming bytes.
+	stat, err := r.stat(ctx, target)
+	if err != nil {
 		return err
 	}
-	var stat struct {
-		IsDir *bool
-		Size  *int64
-	}
-	if json.Unmarshal(info.Bytes(), &stat) != nil || stat.IsDir == nil || *stat.IsDir || stat.Size == nil || *stat.Size < 0 {
+	if *stat.IsDir {
 		return storage.ErrUnavailable
 	}
-	if *stat.Size > storage.MaxFileSize {
+	if *stat.Size > limit {
 		return storage.ErrTooLarge
 	}
 	// Bound both the source stream and the destination, even if a provider
 	// changes the object or lies about its size between stat and download.
 	sink := &limitedWriter{ctx: ctx, dst: w, remaining: *stat.Size}
-	cmd = command(ctx, r.options, "cat", "--head", strconv.FormatInt(*stat.Size+1, 10), "--", target)
+	cmd := command(ctx, r.options, "cat", "--head", strconv.FormatInt(*stat.Size+1, 10), "--", target)
 	cmd.Stdout = sink
 	if err := cmd.Run(); err != nil {
 		return err

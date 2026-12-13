@@ -1,6 +1,8 @@
 package iam
 
 import (
+	"time"
+
 	"mpcrm/internal/core/access"
 )
 
@@ -20,4 +22,5 @@ type Session struct {
 type Grant struct {
 	Token     string
 	CSRFToken string
+	ExpiresAt time.Time
 }

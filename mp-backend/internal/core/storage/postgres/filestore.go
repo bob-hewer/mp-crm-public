@@ -99,6 +99,9 @@ func Open(ctx context.Context, pool Database, key []byte, rules storage.ConfigRu
 			if _, err := tx.Exec(ctx, fileStoreSchema); err != nil {
 				return err
 			}
+			if err := installPendingUploads(ctx, tx); err != nil {
+				return err
+			}
 			sealed, err := r.seal("local", local)
 			if err != nil {
 				return err
@@ -125,12 +128,26 @@ func Open(ctx context.Context, pool Database, key []byte, rules storage.ConfigRu
 		if !ok {
 			return errors.New("incomplete file storage database")
 		}
+		if err := installPendingUploads(ctx, tx); err != nil {
+			return err
+		}
 		return migrateRepairJobs(ctx, tx)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return r, nil
+}
+
+// An administrator can reassign a purpose during a transfer. Keep the
+// original connections pinned until a file row or a successful cleanup
+// takes over, including when both remote writes report failure.
+func installPendingUploads(ctx context.Context, tx Transaction) error {
+	_, err := tx.Exec(ctx, `CREATE TABLE IF NOT EXISTS mpcrm_filestore.pending_uploads(
+	  id uuid PRIMARY KEY,
+	  primary_id text NOT NULL REFERENCES mpcrm_filestore.connections,
+	  replica_id text REFERENCES mpcrm_filestore.connections)`)
+	return err
 }
 
 func (s *FileStore) seal(id string, c storage.Config) ([]byte, error) {

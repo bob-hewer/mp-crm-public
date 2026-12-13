@@ -14,7 +14,7 @@ func (t *recordTx) requiredWarnings(ref records.Ref, row records.Row, matched me
 	var warnings []records.FieldError
 	fields, _ := t.cat.RecordFields(ref.Object)
 	for _, key := range fields {
-		w := records.RequiredWarning(t.cat, ref, key, row.Values)
+		w := records.RequiredWarningForState(t.cat, ref, key, row.Values, row.RuleStates[key])
 		if w == nil {
 			continue
 		}
@@ -50,7 +50,33 @@ func (t *recordTx) requiredWarnings(ref records.Ref, row records.Row, matched me
 				continue
 			}
 		}
+		w.Severity = "warning"
 		warnings = append(warnings, *w)
+	}
+	return warnings, nil
+}
+
+// Existing violations are cues for an editor. The field, predicate inputs
+// and (for related rules) the entire membership must be readable before we
+// can disclose an administrator's correction message.
+func (in *ruleInputs) validationWarnings(ref records.Ref) ([]records.FieldError, error) {
+	var warnings []records.FieldError
+	for _, rule := range in.t.dynamic[ref.Object] {
+		if rule.Invalid == nil || !in.fieldReadable(ref, rule.Field) {
+			continue
+		}
+		invalid, err := in.invalidWhen(ref, rule)
+		if errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) || errors.Is(err, errRuleLinkLimit) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if invalid {
+			problem := validationIssue(ref, rule)
+			problem.Severity = "warning"
+			warnings = append(warnings, *problem)
+		}
 	}
 	return warnings, nil
 }

@@ -56,7 +56,7 @@ func TestDraftExchange(t *testing.T) {
 	}{
 		{"POST", draftCollection, "", "open-17", "open", 201, 0},
 		{"GET", draftPath, "", "", "get", 200, 0},
-		{"PATCH", draftPath, `{"revision":7,"values":{"count":null},"related":[{"object":"Line","id":"44645486-04e2-450e-a3bb-23efbcd633b1","version":3 ,"values":{"line":2}}],"removeRelated":["d9898dc6-7a8e-4e51-9fea-34cf9034481d"]}`, "", "patch", 200, 7},
+		{"PATCH", draftPath, `{"revision":7,"values":{"count":null},"related":[{"object":"Line","id":"44645486-04e2-450e-a3bb-23efbcd633b1","values":{"line":2}}],"removeRelated":["d9898dc6-7a8e-4e51-9fea-34cf9034481d"]}`, "", "patch", 200, 7},
 		{"DELETE", draftPath + "?revision=7", "", "", "discard", 204, 7},
 		{"POST", draftPath + "/save", `{"revision":8}`, "", "save", 201, 8},
 	} {
@@ -83,7 +83,7 @@ func TestDraftExchange(t *testing.T) {
 			}
 			if tc.action == "patch" {
 				value, ok := store.change.Values["count"]
-				if !ok || value != nil || !reflect.DeepEqual(store.change.RemoveRelated, []string{"d9898dc6-7a8e-4e51-9fea-34cf9034481d"}) || len(store.change.Related) != 1 || store.change.Related[0].Version != 3 || store.change.Related[0].Values["line"] != json.Number("2") {
+				if !ok || value != nil || !reflect.DeepEqual(store.change.RemoveRelated, []string{"d9898dc6-7a8e-4e51-9fea-34cf9034481d"}) || len(store.change.Related) != 1 || store.change.Related[0].Version != 0 || store.change.Related[0].Values["line"] != json.Number("2") {
 					t.Fatal(store.change)
 				}
 				v := out.Body.(records.DraftView)
@@ -105,6 +105,7 @@ func TestDraftExchangeRejectsAmbiguousCommands(t *testing.T) {
 		{"POST", draftCollection, `{}`, "", "", records.ErrInvalid}, {"POST", draftCollection + "?version=1", "", "", "", records.ErrInvalid},
 		{"GET", draftPath, "", "unsupported", "", records.ErrInvalid}, {"PATCH", draftPath, `{"revision":1,"values":{}}`, "unsupported", "application/json", records.ErrInvalid},
 		{"PATCH", draftPath, `{"revision":1,"values":{},"id":"x"}`, "", "application/json", records.ErrInvalid},
+		{"PATCH", draftPath, `{"revision":1,"values":{},"related":[{"object":"Line","id":"44645486-04e2-450e-a3bb-23efbcd633b1","version":3,"values":{}}]}`, "", "application/json", records.ErrInvalid},
 		{"PATCH", draftPath, `{"revision":1,"version":2,"values":{}}`, "", "application/json", records.ErrInvalid},
 		{"PATCH", draftPath, `{"revision":1,"values":{},"revision":2}`, "", "application/json", records.ErrInvalid},
 		{"PATCH", draftPath, `{"revision":1,"values":null}`, "", "application/json", records.ErrInvalid},

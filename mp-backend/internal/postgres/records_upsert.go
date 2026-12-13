@@ -176,18 +176,22 @@ func (t *recordTx) checkConflictAccess(object string, values map[string]any, tar
 // graph, including identity allocation, before storing the original input.
 func (t *recordTx) saveUpsert(ref records.Ref, version int64, values map[string]any) (records.Row, error) {
 	var row records.Row
+	child := *t
+	child.history = t.cloneHistory()
 	err := pgx.BeginFunc(t.ctx, t.Tx, func(sp pgx.Tx) error {
-		child := *t
 		child.Tx = sp
 		pinned := RecordRepository{transaction: &child}
 		var err error
 		row, err = pinned.save(t.ctx, t.actor, ref, records.Change{Values: values, Version: version})
-		if err == nil {
-			t.afterCommit = child.afterCommit
-			t.pendingRoles = child.pendingRoles
-		}
 		return err
 	})
+	// Publish the in-memory effects only after RELEASE SAVEPOINT succeeds.
+	// The outer transaction flushes the journal once, together with the receipt.
+	if err == nil {
+		t.history = child.history
+		t.afterCommit = child.afterCommit
+		t.pendingRoles = child.pendingRoles
+	}
 	return row, err
 }
 

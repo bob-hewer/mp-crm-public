@@ -15,6 +15,7 @@ import (
 
 type testStorageFiles struct{ purpose string }
 
+func (f *testStorageFiles) UploadLimit() int64 { return 5 }
 func (f *testStorageFiles) Upload(_ context.Context, purpose string, src io.Reader) (storage.File, error) {
 	f.purpose = purpose
 	b, err := io.ReadAll(src)
@@ -33,6 +34,7 @@ func TestStorageHTTPSeparatesPurposeAndAccess(t *testing.T) {
 			want                            int
 		}{
 			{"POST", "write", "", "Bearer key", "application/octet-stream", true, 201},
+			{"POST", "write", "", "Bearer key", "application/octet-stream", true, 413},
 			{"GET", "read", "/bb27eab7-d640-47bd-9dda-e616d31d5cf2", "Bearer key", "", true, 200},
 			{"GET", "read", "/bb27eab7-d640-47bd-9dda-e616d31d5cf2", "Bearer key", "", false, 403},
 			{"POST", "write", "", "Bearer key", "", true, 415}, {"POST", "write", "", "", "application/octet-stream", true, 401},
@@ -46,6 +48,9 @@ func TestStorageHTTPSeparatesPurposeAndAccess(t *testing.T) {
 			}}
 			h := NewStorageRouter(keyDecision(iam.Principal{SubjectID: "owner", KeyID: "key", KeyScopes: []string{"storage:" + purpose + ":" + tc.op}}, nil), nil, api)
 			r := httptest.NewRequest(tc.method, "/storage/"+purpose+tc.suffix, strings.NewReader("bytes"))
+			if tc.want == http.StatusRequestEntityTooLarge {
+				r.ContentLength = files.UploadLimit() + 1
+			}
 			r.Header.Set("Content-Type", tc.mime)
 			r.Header.Set("Authorization", tc.token)
 			w := httptest.NewRecorder()

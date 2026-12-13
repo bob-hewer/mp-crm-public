@@ -11,7 +11,7 @@ import (
 )
 
 func (c *filterCompiler) literal(n *expressions.Node, kind string) (any, error) {
-	v, err := expressions.Literal(n.Op, kind, n.Value)
+	v, err := c.tx.environment().Literal(n.Op, kind, n.Value)
 	if err != nil || strings.TrimSuffix(kind, "[]") != "objectType" || v == nil {
 		return v, err
 	}

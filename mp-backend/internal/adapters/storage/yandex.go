@@ -43,14 +43,16 @@ func (p YandexDisk) SameCredentialTarget(old, next storage.Config) bool {
 	return sameTarget(p, old, next)
 }
 
-func (p YandexDisk) Put(ctx context.Context, c storage.Config, key, file string) error {
-	return upload(ctx, p.Validate(c), key, file, func(ctx context.Context, _, _ string, src *os.File) error {
-		return (diskClient{}).put(ctx, c, key, src)
+func (p YandexDisk) Put(ctx context.Context, c storage.Config, key, file string, limit int64) error {
+	return upload(ctx, p.Validate(c), key, file, limit, func(ctx context.Context, _, _ string, src *os.File) error {
+		return (diskClient{}).put(ctx, c, key, src, limit)
 	})
 }
 
-func (p YandexDisk) Get(ctx context.Context, c storage.Config, key, file string) (string, error) {
-	return download(ctx, p.Validate(c), key, file, func(ctx context.Context, _, _ string, w io.Writer) error { return (diskClient{}).get(ctx, c, key, w) })
+func (p YandexDisk) Get(ctx context.Context, c storage.Config, key, file string, limit int64) (string, error) {
+	return download(ctx, p.Validate(c), key, file, limit, func(ctx context.Context, _, _ string, w io.Writer) error {
+		return (diskClient{}).get(ctx, c, key, w, limit)
+	})
 }
 
 func (p YandexDisk) Probe(ctx context.Context, c storage.Config) error {
@@ -171,7 +173,7 @@ func (d diskClient) transfer(req *http.Request) (*http.Response, error) {
 	return client.Do(req)
 }
 
-func (d diskClient) get(ctx context.Context, c storage.Config, key string, dst io.Writer) error {
+func (d diskClient) get(ctx context.Context, c storage.Config, key string, dst io.Writer, limit int64) error {
 	p := "disk:/" + path.Join(c.Root, key)
 	signed, err := d.link(ctx, c, p, "GET")
 	if err != nil {
@@ -189,14 +191,14 @@ func (d diskClient) get(ctx context.Context, c storage.Config, key string, dst i
 	if resp.StatusCode != 200 {
 		return storage.ErrUnavailable
 	}
-	if resp.ContentLength > storage.MaxFileSize {
+	if resp.ContentLength > limit {
 		return storage.ErrTooLarge
 	}
-	_, err = io.Copy(&limitedWriter{ctx: ctx, dst: dst, remaining: storage.MaxFileSize}, resp.Body)
+	_, err = io.Copy(&limitedWriter{ctx: ctx, dst: dst, remaining: limit}, resp.Body)
 	return err
 }
 
-func (d diskClient) put(ctx context.Context, c storage.Config, key string, src *os.File) error {
+func (d diskClient) put(ctx context.Context, c storage.Config, key string, src *os.File, limit int64) error {
 	name := path.Join(c.Root, key)
 	dir := "disk:"
 	for segment := range strings.SplitSeq(path.Dir(name), "/") {
@@ -215,7 +217,7 @@ func (d diskClient) put(ctx context.Context, c storage.Config, key string, src *
 		return err
 	}
 	size := stat.Size()
-	if size > storage.MaxFileSize {
+	if size > limit {
 		return storage.ErrTooLarge
 	}
 	h := sha256.New()

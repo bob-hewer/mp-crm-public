@@ -14,6 +14,9 @@ type Principal struct {
 	SubjectID string
 	KeyID     string
 	KeyScopes []string
+	// KeyGeneration binds an authenticated request to its token until it
+	// acquires the credential lock. Durable jobs run as the identity (zero).
+	KeyGeneration int64 `json:"-"`
 }
 
 // Membership contains current assignments for an authenticated subject. The

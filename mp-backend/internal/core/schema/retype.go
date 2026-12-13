@@ -60,7 +60,7 @@ func prepareColumns(previous Model, prior []byte, next Model, c *metadata.Catalo
 				return nil, fmt.Errorf("missing stored computation")
 			}
 			to := calc.Program.Result
-			if f.Type == "lookup" {
+			if before.FieldTypes[f.Type].Settings["calculation"].Kind == metadata.LookupCalculation {
 				if err := checkStoredLookup(object, key, f, calc, from == to); err != nil {
 					return nil, err
 				}

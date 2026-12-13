@@ -62,7 +62,10 @@ func reconcileRecordKeys(ctx context.Context, tx pgx.Tx) error {
 			return err
 		}
 	}
-	_, err := tx.Exec(ctx, `SELECT id,user_id,digest,scopes,revoked_at FROM `+recordKeys+` LIMIT 0`)
+	if _, err := tx.Exec(ctx, `ALTER TABLE `+recordKeys+` ADD COLUMN IF NOT EXISTS generation bigint NOT NULL DEFAULT 1 CHECK(generation>0)`); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `SELECT id,user_id,digest,scopes,revoked_at,generation FROM `+recordKeys+` LIMIT 0`)
 	return err
 }
 
@@ -86,10 +89,7 @@ func (r *AccountRepository) IssueRecordKey(ctx context.Context, issuer iam.Princ
 	if err != nil {
 		return iam.RecordKeyGrant{}, err
 	}
-	var raw [32]byte
-	rand.Read(raw[:])
-	token := "mpk_" + base64.RawURLEncoding.EncodeToString(raw[:])
-	digest := sha256.Sum256([]byte(token))
+	token, digest := newKeySecret()
 	grant := iam.RecordKeyGrant{Token: token, Scopes: scopes}
 	err = pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		if err := r.requireKeyManager(ctx, tx, issuer); err != nil {
@@ -103,6 +103,42 @@ func (r *AccountRepository) IssueRecordKey(ctx context.Context, issuer iam.Princ
 			return err
 		}
 		return tx.QueryRow(ctx, `INSERT INTO `+recordKeys+` (user_id,digest,scopes) VALUES ($1,$2,$3) RETURNING id::text`, grant.UserID, digest[:], scopes).Scan(&grant.ID)
+	})
+	if err != nil {
+		return iam.RecordKeyGrant{}, err
+	}
+	return grant, nil
+}
+
+func newKeySecret() (string, [32]byte) {
+	var raw [32]byte
+	rand.Read(raw[:])
+	token := "mpk_" + base64.RawURLEncoding.EncodeToString(raw[:])
+	digest := sha256.Sum256([]byte(token))
+	return token, digest
+}
+
+// Replacing the digest in place keeps role assignments, audit references,
+// subscriptions and command receipts tied to the same integration.
+func (r *AccountRepository) RotateRecordKey(ctx context.Context, issuer iam.Principal, keyID string) (iam.RecordKeyGrant, error) {
+	var id pgtype.UUID
+	if err := id.Scan(keyID); err != nil || !id.Valid {
+		return iam.RecordKeyGrant{}, iam.ErrInvalidKeyRequest
+	}
+	token, digest := newKeySecret()
+	grant := iam.RecordKeyGrant{Token: token}
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := r.requireKeyManager(ctx, tx, issuer); err != nil {
+			return err
+		}
+		err := tx.QueryRow(ctx, `UPDATE `+recordKeys+` k SET digest=$2,generation=generation+1
+ FROM `+accountUsers+` u WHERE k.id=$1 AND k.revoked_at IS NULL AND u.id=k.user_id
+ AND u.`+schema.AttributeColumn("userType")+`='api'
+ RETURNING k.id::text,k.user_id::text,k.scopes`, id, digest[:]).Scan(&grant.ID, &grant.UserID, &grant.Scopes)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return iam.ErrKeyNotFound
+		}
+		return err
 	})
 	if err != nil {
 		return iam.RecordKeyGrant{}, err
@@ -132,7 +168,7 @@ func (r *AccountRepository) RevokeRecordKey(ctx context.Context, issuer iam.Prin
 }
 
 func keyPrincipalQuery() string {
-	return `SELECT k.id::text,u.id::text,k.scopes FROM ` + recordKeys + ` k
+	return `SELECT k.id::text,u.id::text,k.scopes,k.generation FROM ` + recordKeys + ` k
  JOIN ` + accountUsers + ` u ON u.id=k.user_id
  JOIN ` + accountIdentities + ` i ON i.id=u.id AND i.object_key='User'
  WHERE k.revoked_at IS NULL AND u.` + schema.AttributeColumn("userType") + `='api' AND u.id<>$2`
@@ -140,7 +176,7 @@ func keyPrincipalQuery() string {
 
 func queryKeyPrincipal(ctx context.Context, db rowReader, stmt string, args ...any) (iam.Principal, error) {
 	var p iam.Principal
-	err := db.QueryRow(ctx, stmt, args...).Scan(&p.KeyID, &p.SubjectID, &p.KeyScopes)
+	err := db.QueryRow(ctx, stmt, args...).Scan(&p.KeyID, &p.SubjectID, &p.KeyScopes, &p.KeyGeneration)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return iam.Principal{}, iam.ErrInvalidCredential
 	}
@@ -165,9 +201,9 @@ func (r *AccountRepository) AuthenticateKey(ctx context.Context, token string) (
 func (t *recordTx) authorizeRecord(object, action string) error {
 	var scope string
 	switch action {
-	case "read", "list":
+	case "read", "list", "read_feed":
 		scope = iam.RecordReadScope
-	case "create", "update", "delete", "archive", "restore", "draft", "link", "unlink", "relate", "assign":
+	case "create", "update", "delete", "archive", "restore", "draft", "link", "unlink", "relate", "assign", "comment", "attach":
 		scope = iam.RecordWriteScope
 	default:
 		return records.ErrForbidden
@@ -195,7 +231,7 @@ func authorizePrincipal(ctx context.Context, tx pgx.Tx, p iam.Principal, scope s
 			return iam.ErrInvalidCredential
 		}
 		var allowed bool
-		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM `+accountUsers+` u JOIN `+accountIdentities+` i ON i.id=u.id AND i.object_key='User' WHERE u.id=$1 AND u.id<>$2 AND u.`+schema.AttributeColumn("userType")+`='user' FOR SHARE OF u,i)`, id, iam.SystemUserID).Scan(&allowed)
+		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM `+activeHuman+` WHERE u.id=$1 AND u.id<>$2 FOR SHARE OF u,i,c)`, id, iam.SystemUserID).Scan(&allowed)
 		if err != nil {
 			return err
 		}
@@ -210,6 +246,9 @@ func authorizePrincipal(ctx context.Context, tx pgx.Tx, p iam.Principal, scope s
 		live, err := queryKeyPrincipal(ctx, tx, keyPrincipalQuery()+" AND k.id=$1 AND u.id=$3 FOR SHARE OF k,u,i", id, iam.SystemUserID, subject)
 		if err != nil {
 			return err
+		}
+		if p.KeyGeneration != 0 && p.KeyGeneration != live.KeyGeneration {
+			return iam.ErrInvalidCredential
 		}
 		if !slices.Contains(live.KeyScopes, scope) || !slices.Contains(p.KeyScopes, scope) {
 			return records.ErrForbidden
