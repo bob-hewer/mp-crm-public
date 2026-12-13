@@ -567,11 +567,17 @@
           },
           {
             "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/PreferUnlink"
           }
         ],
         "responses": {
+          "200": {
+            "$ref": "#/components/responses/UnlinkRepresentation"
+          },
           "204": {
-            "description": "The change was committed."
+            "description": "Default success without a response body."
           },
           "400": {
             "$ref": "#/components/responses/BadRecord"
@@ -6766,6 +6772,25 @@
           }
         }
       },
+      "UnlinkRepresentation": {
+        "description": "The source record ID, resulting version and authorized projection of this relation, as for PUT. Use this version for the next edit.",
+        "headers": {
+          "Preference-Applied": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "return=representation"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Record"
+            }
+          }
+        }
+      },
       "RecordPage": {
         "description": "A page of saved records.",
         "content": {
@@ -7263,6 +7288,16 @@
           "$ref": "#/components/schemas/RecordId"
         },
         "description": "Record ID of the specified target object."
+      },
+      "PreferUnlink": {
+        "name": "Prefer",
+        "in": "header",
+        "required": false,
+        "description": "Send return=representation to receive the updated relation with status 200. Otherwise success returns 204. Keep this response choice unchanged when repeating an Idempotency-Key.",
+        "schema": {
+          "type": "string",
+          "example": "return=representation"
+        }
       },
       "IdempotencyKey": {
         "name": "Idempotency-Key",

@@ -24,6 +24,12 @@ func TestWebContract(t *testing.T) {
 		}
 	}
 	op := func(p, method string) obj { return paths["/api/web"+p].(obj)[method].(obj) }
+	unlink := op("/records/{object}/{id}/relations/{field}/{targetObject}/{targetId}", "delete")
+	unlinkResponses := unlink["responses"].(obj)
+	if unlinkResponses["204"] == nil || unlinkResponses["200"] == nil ||
+		unlinkResponses["200"].(obj)["$ref"] != "#/components/responses/UnlinkRepresentation" {
+		t.Fatal("missing browser unlink response")
+	}
 	dump := func(v any) string {
 		b, e := json.Marshal(v)
 		if e != nil {
