@@ -4,12 +4,14 @@ A shared layout is a versioned renderer document for one object. The Go service 
 
 Use the [layout HTTP contract](GO_METADATA.md#editor-layouts) to publish or read a layout. [Saved views](QUERY_API_GO.md#saved-views) are separate resources for reusable list criteria and column choices.
 
+The [React field components](CLIENT_RUNTIME.md#crm-fields) support tiled fields and linear groups with a shared label width. The examples supply those settings directly. Loading a published layout and editing its structure still require a host screen.
+
 ## Loading an editor
 
 1. For a known shared key, request `GET /api/web/records/Invoice/layouts/detail`. The [repository](../../mp-backend/internal/postgres/layout.go) reads the layout and its authorized schema in one record transaction. The response carries no row data.
 2. When the client already knows the controls, it can instead request `GET /api/web/records/Invoice/schema?fields=name,amount`. Supply a single comma-separated list of up to 1,000 distinct logical keys. For a [related display path](QUERY_API_GO.md#related-display-fields) use the separate `relatedFields` parameter on the schema and data requests.
 3. Build the controls from the [returned descriptors](QUERY_API_GO.md#record-schema-for-editors). The [schema projector](../../mp-backend/internal/postgres/record_schema.go) also follows the readable local inputs of visible programs and rules. For example, an amount required when `paid` is true can bring in the descriptor for `paid` even when its control stays off the form. A private rule remains on the server.
-4. Read the record or creation draft separately. Apply its current field values, [rule states](FIELD_VALUES_GO.md#browser-editor) and [link hints](RECORDS.md#relation-labels-and-navigation). A visible control does not guarantee that the current row supplies a value or accepts an edit.
+4. Load the [saved card or creation draft](RECORD_CARDS.md#data-for-a-card) separately. Apply its current field values, [rule states](FIELD_VALUES_GO.md#browser-editor) and [link hints](RECORDS.md#relation-labels-and-navigation). A visible control does not guarantee that the current row supplies a value or accepts an edit.
 
 The standalone schema can omit unavailable fields. A shared document cannot be safely pruned when an input becomes inaccessible. In that case the server withholds the layout. After a 404, rebuild from the permitted schema or offer another layout. Never reuse a previous user's copy.
 

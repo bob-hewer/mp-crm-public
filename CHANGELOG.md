@@ -6,7 +6,11 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
-- The React [entry forms](docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) use tiled fields and localized validation. Users can select the system, light or dark theme and switch between Russian and English. Explicit choices sync after sign-in.
+- The [React client](docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) supports first administrator setup, invitation registration, password sign-in, a protected account page and sign-out. Login shows remaining attempts and timed or manual blocks. Users can choose “Remember me” and sync their language and light, dark or system theme at sign-in.
+- [Storybook](mp-frontend/README.md#component-previews) includes a resizable workspace with contextual search, shared light and dark palettes, typography samples, controls, tags, dialogs and notifications.
+- [CRM field previews](docs/architecture/CLIENT_RUNTIME.md#crm-fields) cover tiled and linear layouts, card and administrative editing, relation pickers, international phone numbers, localized validation, expressions and rich text. Files, avatars and covers can be tried locally.
+- [Record view previews](docs/architecture/CLIENT_RUNTIME.md#record-views-and-feedback) include sortable tables, flat and hierarchical lists with optional grouping, kanban boards and a responsive gallery. List rows and kanban cards support pointer and keyboard moves.
+- [React live components](docs/architecture/CLIENT_RUNTIME.md#live-records-in-react) subscribe to the visible table rows and columns or a saved card. They share identical subscriptions and apply changes without an extra initial read.
 - Browser [live pages](docs/architecture/LIVE_UPDATES.md#live-pages) deliver the current card or table window and subsequent changes over WebSocket. Changing the visible columns refreshes their values on the same connection. The existing change notification mode remains available.
 - A [single relation member deletion](docs/architecture/RECORDS.md#atomic-membership-edits) can return the updated relation and version with `Prefer: return=representation`, saving a follow-up read.
 - The [Go runtime](docs/ARCHITECTURE.md#go-process-and-service-ownership) runs the HTTP API, background work and local operator interface in one daemon. [Browser sessions](docs/architecture/AUTHENTICATION.md), [integration credentials](docs/architecture/INTEGRATIONS.md) and [role grants](docs/architecture/ACL.md) protect separate entry points.
@@ -37,8 +41,8 @@ Published sections describe their respective releases. For current installation 
 
 ### Changed
 
+- The [React field editor](docs/architecture/CLIENT_RUNTIME.md#live-records-in-react) queues changes per record. Multi-relation edits now send additions and removals together in one [atomic request](docs/architecture/RECORDS.md#atomic-membership-edits), preserving members outside the visible selection.
 - Go [record queries](docs/architecture/QUERY_API_GO.md#related-display-fields) reuse access checks and related values within a page and avoid redundant JSON encoding when the result is known to fit.
-
 - [Phone and contact fields](docs/architecture/FIELD_VALUES_GO.md#international-phone-numbers) in Go now reject unknown international calling codes and impossible lengths on assignment, including draft edits. A number of possible length can still be saved when its range is unfamiliar. Existing values remain readable. Check configured phone defaults before publishing metadata.
 - Go record lists, search results and relation pickers include [avatars and optional covers](docs/architecture/GO_IMAGES.md#record-images-in-collections). A readable label can display a small avatar on a closed link. Before upgrading, check source label grants and keep at most one active `image` field per object. Record image uploads validate JPEG, PNG, GIF and WebP content before transfer.
 - Go record reads expose [navigation per linked record](docs/architecture/RECORDS.md#relation-labels-and-navigation). A readable relation name now shows the target title even without target read access. Review source name grants before upgrading. Clients must handle items with a name and `canOpen: false` but no ID. Regenerate pending record exports if their projection has changed.
@@ -50,10 +54,11 @@ Published sections describe their respective releases. For current installation 
 - Go installations publish record permissions from per-object metadata files. Saving a factory object or its ACL keeps only the local overrides. Existing PostgreSQL policies are imported during upgrade. Preserve the instance’s custom metadata directory with its database and installation state. See [authorization](docs/architecture/ACL.md#managing-a-policy).
 - The [development installer](docs/ARCHITECTURE.md#installation-readiness-and-development-builds) coordinates startup with the daemon over its control socket. It checks the migration state, requests migration when required and verifies the API and data services before confirming installation. A maintenance pause survives restart.
 - [Detached startup](docs/architecture/GO_CLI.md#process-control) with `mpcrm start -d` reports the child process and its control state. Check `mpcrm status` for application readiness.
-- The [React development client](docs/architecture/CLIENT_RUNTIME.md) supports initial setup, invitation registration, sign-in and the authenticated home page.
 
 ### Fixed
 
+- A delayed save response no longer replaces newer input in React fields. Changing a relation hides values belonging to the previous target, including when two object types share a record ID.
+- Closing a relation picker after clearing a link keeps the change. Links to inaccessible records display the permitted label and thumbnail without offering navigation.
 - The Go [record history](docs/architecture/GO_HISTORY.md#commit-boundary) writer now looks up versions by record ID to avoid unnecessary conflicts between concurrent edits to different records.
 - A [clean development installation](mp-backend/README.md#clean-installation) now creates a private directory for the Go webhook key so the service account can complete its first startup. The installer reports the failing stage on timeout and checks the daemon’s data connections before recording success.
 - Go integration upserts now publish history, live changes and automation events once per committed change. Cancelling a draft save during history processing releases the draft for editing.

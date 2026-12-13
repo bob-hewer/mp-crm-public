@@ -380,7 +380,7 @@ Test selection results must make it possible to determine which checks were sele
 
 Changes to test selection tools must undergo their own verification and must not be used to circumvent mandatory requirements.
 
-The Go workflow also supports manual dispatch. For changes outside its path filters, including documentation-only and frontend-only changes, check the affected contracts directly. A successful backend run does not exercise the React browser scenarios.
+The [Go workflow](../.github/workflows/go-backend.yml) also supports manual dispatch. Its path filters include `mp-frontend/package.json` for the [phone metadata check](#international-phone-validation). Edits limited to React source files or documentation fall outside those filters. Check the affected contracts directly. A successful backend run does not exercise the React browser scenarios.
 
 ### Preflight before a pull request
 
@@ -445,7 +445,7 @@ The [pull request workflow](../.github/workflows/pull-request.yml) for `main` an
 
 ## User Interface Testing
 
-Install the [React dependencies](DEVELOPMENT.md#development-environment). Run the following in `mp-frontend/`.
+Use the [React development environment](DEVELOPMENT.md#react-development) and run the checks below in `mp-frontend/`. The frontend checks in the root `pnpm typecheck` command and [test runner](../scripts/ci/check.mjs) target the earlier Vue client in `app/`. Run the Playwright install step when setting up Chromium or updating Playwright.
 
 ```sh
 pnpm typecheck
@@ -454,7 +454,28 @@ pnpm exec playwright install --with-deps chromium
 pnpm test:e2e
 ```
 
-Vitest runs the isolated checks. [Playwright](../mp-frontend/playwright.config.ts) starts Vite on loopback port 4173 and runs Chromium. Set `PLAYWRIGHT_BASE_URL` to an existing development URL to go through Caddy instead. Browser tests that intercept IAM still control those responses. For changes to actual sign-in, permissions or persistence, verify the affected flow with real services and the relevant accounts.
+### React checks
+
+[TypeScript](../mp-frontend/tsconfig.json) checks the source, stories, browser fixtures and configuration. [Vitest](../mp-frontend/vitest.config.ts) discovers `src/**/*.test.{ts,tsx}` and runs in Happy DOM. For focused checks, pass the affected files to the corresponding command. The [frontend test guide](../mp-frontend/README.md#checks) maps browser scenarios to the components they exercise.
+
+[Playwright](../mp-frontend/playwright.config.ts) runs Chromium. Choose the target before interpreting the result.
+
+| Target | Coverage |
+| --- | --- |
+| `PLAYWRIGHT_BASE_URL` unset | Playwright starts Vite at `http://127.0.0.1:4173`. Leave this port free. The local fixtures exercise controls, CRM fields, editors, record views, feedback and the workspace without a running Storybook or Go server. |
+| `PLAYWRIGHT_BASE_URL` set to the existing Caddy URL | Playwright uses the running application. The development image [excludes the fixture entries](../mp-frontend/.dockerignore), so isolated component scenarios skip this mode. Navigation tests still use [controlled IAM responses](../mp-frontend/e2e/iam.ts) in both modes. |
+| Live sign-in | The real session test requires `PLAYWRIGHT_BASE_URL=http://localhost:<port>` and the login and password of an existing test account in `MPCRM_E2E_LOGIN` and `MPCRM_E2E_PASSWORD`. It skips when these conditions are unmet. Keep credentials out of tracked files. |
+
+For example, these checks exercise [live records](architecture/CLIENT_RUNTIME.md#live-records-in-react) with `PLAYWRIGHT_BASE_URL` unset.
+
+```sh
+pnpm test src/record-live.test.ts src/records.test.ts src/relations.test.ts src/ui/records/RecordTable.test.tsx
+pnpm test:e2e e2e/record-live.spec.ts e2e/field-edit.spec.ts e2e/relation-clear.spec.ts
+```
+
+The live record fixture controls WebSocket frames and HTTP responses independently. It covers reconnection, pending input, access changes, linked values and virtual scrolling across rows and columns. For the server side of the protocol, see the [Go checks with loopback WebSockets](#focused-checks). For changes to actual sign-in, permissions or persistence, verify the affected flow with real services and the relevant accounts.
+
+### Interaction checks
 
 User interface changes must be verified in the running application, either directly or through browser tests.
 

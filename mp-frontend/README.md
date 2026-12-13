@@ -1,46 +1,72 @@
-# React development client
+# MP CRM React client
 
-See the [React client runtime](../docs/architecture/CLIENT_RUNTIME.md#react-development-client) for the frontend stack and the [browser access contract](../docs/ARCHITECTURE.md#browser-access-and-frontend-development) for ports, proxy routing and hot reload.
+The [application](src/App.tsx) connects to Go for account setup, invitation registration, sign-in, profile display, sign-out and language and theme preferences. The [Storybook catalog](#component-previews) runs independently with local examples. The [live record components](../docs/architecture/CLIENT_RUNTIME.md#live-records-in-react) are available for building CRM screens. The authenticated home route currently shows the account page.
 
-Frontend features must use the [web API](../docs/ARCHITECTURE.md#browser-and-integration-api-contracts) and must never fall back to integration endpoints. Follow the [Compose setup](../mp-backend/README.md#development-container)
-to configure the root `.env`. From the repository root run
-`bash scripts/dev/test-up.sh --build` and open the loopback address configured
-by `HTTP_PORT`. Save a file under `mp-frontend/src/` to see the change.
-Translations and public assets are also mounted from the checkout. The
-container uses dependencies installed from the frontend lockfile. Rebuild
-`web` after changing dependencies. Stop the project with
-`bash scripts/dev/test-down.sh` (data volumes are retained).
+## Local development
 
-For frontend-only work, use Node.js 26.14.0 and pnpm 12.26.0. Run the
-following commands from `mp-frontend/`:
+Run the following commands in `mp-frontend/`. Use Node.js **26.14.0** and pnpm **12.26.0**, matching the [development image](Dockerfile) and [package manifest](package.json). This directory has its own [lockfile](pnpm-lock.yaml).
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm dev
+pnpm storybook
 ```
 
-Open `http://localhost:3201`. Standalone Vite has no Go IAM provider. Use the same-origin Compose URL for API access. The client keeps the current URL and shows a retry action when IAM is unavailable. Start `pnpm storybook` to develop components
-in isolation on port 6006.
+| Goal | Start | Open |
+| --- | --- | --- |
+| Try a component with local data | `pnpm storybook` | [Storybook](http://localhost:6006) |
+| Inspect the standalone application entry | `pnpm dev` | [Vite](http://localhost:3201) |
+| Register or sign in with Go | Follow the [development setup](../README.md#development-setup) from the repository root | Caddy at the configured `HTTP_PORT`, by default [localhost:3200](http://localhost:3200) |
+
+Standalone Vite has no API proxy. Without the Go identity service the entry page offers a retry. For connected work, Caddy serves the application, the [browser API](../docs/ARCHITECTURE.md#browser-and-integration-api-contracts) and WebSocket upgrades on [one origin](../docs/ARCHITECTURE.md#browser-access-and-frontend-development). Use `/api/web` for browser features. The versioned integration API has a separate authentication contract.
+
+Compose mounts the source, translations, public assets, HTML entry and Vite configuration. Rebuild after dependency changes. Run `bash scripts/dev/test-down.sh` from the repository root to stop the project and retain its data.
+
+## Connected routes
+
+| Route | Current behavior |
+| --- | --- |
+| `/register` | The first administrator supplies a login and password. A private invitation link also supplies a key in the URL fragment. Use the invited login. After registration, sign in separately. |
+| `/login` | Sign in with an optional remembered session. The form handles the remaining attempts, timed blocks and blocks requiring a manual reset. |
+| `/` | Show the signed-in profile and sign-out action. An authenticated visit to an unknown path displays a link back home. |
+
+The [entry flow](../docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) uses React Router, TanStack Query, Lingui and the [IAM adapter](src/iam.ts). The page follows the system theme by default and supports English and Russian. [Entry preferences](src/entry-preferences.ts) remember local choices and sync explicit changes from the current tab at sign-in. Opening an existing session reads the account settings.
 
 ## Component previews
 
-**Workspace → Auth** contains **Login**, **Registration** and **Invitation**. They use the same layout as the entry page. **Login Warning**, **Login Locked** and **Login Blocked** show the remaining attempts, timed restriction and manual reset states. Set `retryAfterSeconds` on **Login Locked** to preview a different duration. To compare backgrounds, set the Storybook `ornament` argument to `dots`, `waves`, `cubes`, `orbits`, `fans` or `links`. Set `failure` to simulate a service error. Each form validates locally. Submit sample values to preview success. The examples never send credentials or save account settings.
+[Storybook](.storybook/main.ts) discovers `src/**/*.stories.tsx`. Its [preview](.storybook/preview.tsx) loads the shared stylesheet, scrolling behavior, Lingui and TanStack Query providers. The examples below use local data. Submitting a form in Storybook creates no account or CRM record.
 
-The registration previews collect a full name, email, username and password. The invitation email is a static value with a lock. The connected [registration flow](../docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) uses the current IAM contract.
+| Storybook group | What to try |
+| --- | --- |
+| Workspace → [Auth](src/Auth.stories.tsx) | Login, Registration and Invitation. The registration examples also show separate full name, email and username inputs. An invited address is locked. Choose Login Warning, Login Locked or Login Blocked to compare restrictions. |
+| Workspace → [Home](src/Home.stories.tsx) | Profile, loading, profile failure and sign-out failure. |
+| Workspace → [Shell](src/ui/shell/Shell.stories.tsx) | Resize or collapse the menu, switch sections, try contextual search and adjust both themes in the floating panel. |
+| Foundations → [Typography](src/ui/Typography.stories.tsx), [Type Scale](src/ui/TypeScale.stories.tsx) and [Order Preview](src/ui/OrderPreview.stories.tsx) | Compare twelve font families, adjust text roles, and preview spacing, surfaces and buttons on a sample order. |
+| Foundations → [Primitives](src/ui/Primitives.stories.tsx) and [Tags](src/ui/Tags.stories.tsx) | Compare control sizes, states, grouped segments, badges, pills, icons and avatars. |
+| Foundations → [Fields](src/ui/Fields.stories.tsx) | Try tiled or linear card fields, including read-only values. Open Relations and Restricted Relations to compare navigation, tags, collections and labels without card access. |
+| Foundations → [Admin Fields](src/ui/AdminFields.stories.tsx) | Compare always-active controls in both layouts. The tiled preview also includes the Monaco expression editor and dynamic filter substitutions. |
+| Components → [Records](src/ui/records/Records.stories.tsx) | Switch between Table, List, Kanban and Gallery. Virtual Table uses 25,000 local rows for scrolling and sorting. |
+| Components → [Rich Text](src/ui/RichText.stories.tsx) | Type `/` at the start of a paragraph to open the Tiptap block menu. Use arrows and Enter to choose or Escape to close. |
+| Components → [Feedback](src/ui/feedback/Feedback.stories.tsx) | Try alerts, toasts, dialogs and the local validation form. Submit first, then correct a value to see the message update. |
 
-Open **Workspace → Shell → Russian** or **English** for the [workspace preview](../docs/architecture/NAVIGATION.md#storybook-workspace). Drag the menu edge or focus it and use the arrow keys. Enter toggles the compact column. Search for `студия` or `studio` in Deals to compare both result groups. The lower-right button opens the movable settings panel. Copy the settings before reloading the story.
+### Comparing themes
 
-Open **Components → Records** in Storybook to switch between table, list, kanban and gallery views. Sort the table by column or drag kanban cards between and within columns. **Components → Feedback** includes notifications, dialogs, field messages and a locally validated form.
+In **Workspace → Shell**, choose a palette independently for each role in light and dark mode. Assign an element a role and shade to follow later palette changes, or choose a fixed swatch. Try changing Primary and compare the selected breadcrumb, record links and sorting icon across stories. The section rail starts with its own Slate swatches.
 
-In **Components → Records → List**, choose one or two lines per row, group by stage, client or owner and turn hierarchy on or off independently. A child whose parent belongs to another group appears at the top level of its own group. Clear grouping to see the full tree. Click the counter under the checkbox to expand or collapse a branch in the two-line layout. The completed count is optional.
+The [preview store](src/ui/preview-theme.ts) shares role palettes and color assignments across stories on the same origin when browser storage is available. Dimensions and other demonstration controls stay local to the story. Copy the full layout before reloading. The preview store is separate from the [account theme API](../docs/architecture/PREFERENCES.md#browser-theme-in-go).
 
-Drag a row to the highlighted slot. To nest the row, hold it over an eligible parent for half a second and release when the parent highlights. With the row focused, press Space to pick up or drop and Escape to cancel. Up and Down step through siblings or jump between groups. Hold Shift with Up or Down to adjust the position inside a group. In hierarchy mode, Left promotes a row and Right nests it under the previous sibling.
+For the entry form, change the `ornament` argument to `dots`, `waves`, `cubes`, `orbits`, `fans` or `links`. Use `failure` for a service error and `retryAfterSeconds` on Login Locked for a different duration.
 
-**Foundations → Fields** presents card fields in view and edit modes. **Foundations → Admin Fields** keeps editors active and includes expressions and substitutions. In either set, open **Linear** for compact single-line groups or switch layouts in the preview. The tiled set also includes multiline entries, rich text, collections, attachments and both presentations of the main image. Changes in these previews stay local.
+### Working with records
 
-**Components → Rich Text** opens a full-height Tiptap editor. Type `/` at the start of a paragraph to select a block. Choose with arrows and Enter or click a command. Escape closes the menu. The toolbar and counters stay in view when the document scrolls.
+- In **Fields**, edit a text value and press Enter or leave the field to commit locally. Escape cancels. In a relation, open the detailed picker, change the selection and apply. Dismissing the picker discards its unconfirmed choices.
+- In **Records → List**, choose one or two lines, group by stage, client or owner and toggle hierarchy. A child in another group appears at the top level of its own group. Clear grouping to see the full tree.
+- Drag a row to the highlighted slot. Hold it over an eligible parent for half a second to nest it. With a row focused, Space starts or finishes a move and Escape cancels. Up and Down move between siblings or groups. Shift with Up or Down adjusts position inside a group. In hierarchy mode, Left promotes a row and Right nests it under the previous sibling.
+
+See the [component conventions](../docs/architecture/CLIENT_RUNTIME.md#component-conventions) and [record views](../docs/architecture/CLIENT_RUNTIME.md#record-views-and-feedback) for the reusable controls and interaction contracts.
 
 ## Checks
+
+Run these commands in `mp-frontend/`. The Playwright install step prepares Chromium and its system dependencies.
 
 ```sh
 pnpm typecheck
@@ -49,14 +75,21 @@ pnpm exec playwright install --with-deps chromium
 pnpm test:e2e
 ```
 
-The Chromium tests start a temporary Vite process. Navigation tests intercept IAM responses in the browser. They exercise the client without calling the Go service. The [expression tests](e2e/expressions.spec.ts) mount the same samples as Storybook in a [local fixture](e2e/expressions.tsx) with the real Monaco editor, worker, fonts and styles.
+To verify a static build of the catalog, run `pnpm exec storybook build` in this directory. The output goes to `storybook-static/`. This builds the component catalog. The [Go preview artifact](../docs/RELEASING.md#go-backend-preview) ships without a browser bundle.
 
-The [relation tests](e2e/relations.spec.ts) mount the [relation samples](e2e/relations.tsx) and check card links, suggestions, creation, selection, dismissal and dialog positioning with local data. The [Fields stories](src/ui/Fields.stories.tsx) include Relations for the link, badge and collection layouts and Restricted Relations for visible labels without card access. The [tag tests](e2e/relation-tags.spec.ts) check navigation and independent removal. The [collection tests](e2e/relation-collections.spec.ts) cover row editing, multiple selection, object colors and members with restricted access. The [polymorphic relation tests](e2e/polymorphic.spec.ts) cover type filters, menu dimensions, creation and paired writes for records with matching IDs. The [relation clearing tests](e2e/relation-clear.spec.ts) cover modal dismissal, delayed acknowledgements and versioned writes for simple and polymorphic links, tags and collections. The [field editing tests](e2e/field-edit.spec.ts) exercise Enter, Escape, focus changes and collection edits. They intercept browser PATCH requests for the saved-record fixture and serve test thumbnails through the same browser routes used by candidate lists and saved references.
+[Playwright](playwright.config.ts) normally starts a temporary Vite process at `http://127.0.0.1:4173`. Select a browser suite with a path, for example `pnpm test:e2e e2e/record-live.spec.ts`.
 
-The [live record tests](e2e/record-live.spec.ts) control the order of WebSocket frames and HTTP responses in Chromium. They exercise pending edits, stale acknowledgements, access changes, disconnects and a table with 25,000 rows and 60 columns. They use the isolated Vite fixture. The [live components](../docs/architecture/CLIENT_RUNTIME.md#live-records-in-react) connect to the browser API when mounted with an authenticated session.
+| Area | Browser coverage |
+| --- | --- |
+| Entry and workspace | [Registration and login](e2e/auth.spec.ts), [account page](e2e/home.spec.ts) with intercepted IAM responses, [workspace shell](e2e/shell.spec.ts) with local data |
+| Fields | [Layouts and usage](e2e/field-layout.spec.ts), [editing](e2e/field-edit.spec.ts), [clear and copy](e2e/field-clear.spec.ts), [validation](e2e/field-validation.spec.ts), [dates and duration](e2e/calendar.spec.ts), [international phone numbers](e2e/phone.spec.ts) |
+| Relations | [Pickers](e2e/relations.spec.ts), [tags](e2e/relation-tags.spec.ts), [collections](e2e/relation-collections.spec.ts), [polymorphic links](e2e/polymorphic.spec.ts), [linear layouts](e2e/linear-relations.spec.ts), [clearing and atomic membership edits](e2e/relation-clear.spec.ts) |
+| Editors and feedback | [Monaco expressions](e2e/expressions.spec.ts), [Tiptap blocks](e2e/rich-text.spec.ts), [covers](e2e/cover.spec.ts), [components, local files and messages](e2e/components.spec.ts) |
+| Record views | [Lists](e2e/list.spec.ts), [hierarchy](e2e/outline-list.spec.ts), [kanban](e2e/kanban.spec.ts) and gallery examples in [components](e2e/components.spec.ts) |
+| Live data | [Controlled HTTP and WebSocket responses](e2e/record-live.spec.ts) exercise pending edits, stale acknowledgements, access changes, disconnects and virtual scrolling across 25,000 records and 60 columns. |
 
-The [workspace tests](e2e/shell.spec.ts) cover switching sections, resizing, search, breadcrumbs and theme settings. The [calendar tests](e2e/calendar.spec.ts) exercise the keyboard picker, date and time ranges, and duration masks. The [phone tests](e2e/phone.spec.ts) cover international typing, paste, the separate country code, caret position after formatting, length errors and range warnings in phones and contacts. The [components fixture](e2e/components.tsx) renders the same previews used in Storybook. Its [browser checks](e2e/components.spec.ts) cover editing, local files, settings, indicators, validation and gallery layout. The [kanban](e2e/kanban.spec.ts) and [list](e2e/list.spec.ts) checks exercise drag and drop with a pointer and keyboard. Browser tests also cover [cover formats](e2e/cover.spec.ts), [layouts and administrative mode](e2e/field-layout.spec.ts), [clear and copy](e2e/field-clear.spec.ts), [linear selections](e2e/linear-relations.spec.ts), [number, currency, email and URL checks](e2e/field-validation.spec.ts), [hierarchy](e2e/outline-list.spec.ts) and the [rich text editor](e2e/rich-text.spec.ts).
+### Checking a running installation
 
-Set `PLAYWRIGHT_BASE_URL` to the running project's URL to check application routes through Caddy. The navigation fixtures in `auth.spec.ts` and `home.spec.ts` still intercept IAM responses. The isolated component and editor tests are skipped because the development image excludes `e2e/`.
+Set `PLAYWRIGHT_BASE_URL` to an isolated development project's URL to use Caddy. The [development image](.dockerignore) excludes `e2e/`, so the standalone fixture tests skip this mode. The normal navigation tests still intercept IAM.
 
-The [live sign-in test](e2e/auth-live.spec.ts) uses an existing test account and real Go endpoints without request interception. Run it against an isolated development instance with `PLAYWRIGHT_BASE_URL` set to `http://localhost:<port>` and supply `MPCRM_E2E_LOGIN` and `MPCRM_E2E_PASSWORD` through the local environment. Execute `pnpm test:e2e e2e/auth-live.spec.ts` from this directory. The test checks the default session cookie and the expiry of a remembered session. It verifies the account shown after login, session continuity across a reload and the return to login after signing out and reloading. Without the local URL and both credentials this test is skipped.
+The [live sign-in test](e2e/auth-live.spec.ts) uses an existing account and real Go endpoints. Supply `PLAYWRIGHT_BASE_URL` with the local installation URL and set `MPCRM_E2E_LOGIN` and `MPCRM_E2E_PASSWORD` in the local environment. Run `pnpm test:e2e e2e/auth-live.spec.ts`. It checks account identity, default and remembered session cookies, reload and sign-out. See [UI testing](../docs/TESTING.md#user-interface-testing) for choosing the appropriate checks.

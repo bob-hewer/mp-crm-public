@@ -9,14 +9,24 @@ Use Linux or WSL with Bash, GNU core utilities, Docker Engine and Docker Compose
 
 For native Go builds and tests use the toolchain in [go.mod](../mp-backend/go.mod). Run module commands from `mp-backend/`. The [native build instructions](../mp-backend/README.md#build-and-try-it) explain how to start a separate daemon. For a test with disposable dependencies, use the [CI scripts](TESTING.md#go-backend-checks).
 
-For frontend-only work use the Node.js and pnpm versions in the [React guide](../mp-frontend/README.md). From `mp-frontend/` run the following commands.
+### React development
+
+The [React client](../mp-frontend/package.json) has its own package manifest, lockfile and scripts. Use the Node.js and pnpm versions in the [frontend guide](../mp-frontend/README.md). Start in the repository root.
 
 ```sh
+cd mp-frontend
 pnpm install --frozen-lockfile
-pnpm dev
 ```
 
-Vite listens on port 3201. Standalone Vite has no Go IAM provider. Use the same-origin Compose URL for the application with real browser API access. Run `pnpm storybook` for isolated component development on port 6006.
+Choose the environment for the behavior you want to exercise.
+
+| Goal | How to run it | What to expect |
+| --- | --- | --- |
+| Develop a component or compare layouts | `pnpm storybook` in `mp-frontend/` | Open [Storybook](http://localhost:6006) for the [component previews](../mp-frontend/README.md#component-previews). These use local examples and work without Go. |
+| Check the React entry point in isolation | `pnpm dev` in `mp-frontend/` | [Vite](../mp-frontend/vite.config.ts) requires port 3201. At `http://localhost:3201` the client offers a retry because standalone Vite has no IAM service. |
+| Exercise real sign-in, registration and account preferences | Follow [Local Environment](#local-environment) from the repository root | Use Caddy's browser URL. It serves the React client and forwards the [browser API](ARCHITECTURE.md#browser-and-integration-api-contracts) on the same origin. |
+
+At the repository root, [`pnpm build:client`](../package.json) builds the earlier [Vue client](../app/package.json). The React development image runs Vite from source. For a static copy of the previews, run `pnpm exec storybook build` in `mp-frontend/`. The output in `storybook-static/` contains the component catalog. See [UI testing](TESTING.md#user-interface-testing) for the React checks.
 
 ## Local Environment
 
@@ -51,7 +61,9 @@ The overall architecture and application structure are described in [ARCHITECTUR
 
 The Go executable starts in `mp-backend/cmd`. Under `internal/`, `app` assembles the running services, `cli` owns local commands, `api/web` and `api/v1` handle the two HTTP contracts, `core` contains domain behavior, and `postgres` and `redis` implement persistence. Factory metadata lives in `mp-backend/resources/metadata`. Instance files belong under the configured data directory. See [Go CLI](architecture/GO_CLI.md) and the [OpenAPI discovery](architecture/GO_OPENAPI.md) when changing public contracts.
 
-The React client lives in `mp-frontend/`. Browser features use the web API. Follow the [client runtime](architecture/CLIENT_RUNTIME.md) for its components, data access and state management.
+In `mp-frontend/`, [main.tsx](../mp-frontend/src/main.tsx) sets up the application providers and [App.tsx](../mp-frontend/src/App.tsx) owns browser routes. The [src/ui](../mp-frontend/src/ui/) directory contains reusable controls, CRM fields and record views. Browser features use the web API. Follow the [client runtime](architecture/CLIENT_RUNTIME.md) for components, data access and state management.
+
+[Storybook](../mp-frontend/.storybook/main.ts) discovers `src/**/*.stories.tsx`. Its [preview](../mp-frontend/.storybook/preview.tsx) supplies the shared stylesheet, overlay scrolling, Lingui and TanStack Query. Keep sample data and development controls in previews and test fixtures. Adding a story alone leaves the application routes unchanged.
 
 Do not introduce directories, modules, layers, or abstractions solely to make the source code appear more organized.
 
@@ -178,7 +190,7 @@ Do not create specialized components or independent interaction implementations 
 
 When modifying a shared component, account for all affected usage contexts.
 
-Specific conventions for component structure, visual design, and interactions are defined in [UI_COMPONENTS.md](architecture/UI_COMPONENTS.md) and the documentation of the corresponding mechanisms.
+Follow the [React component conventions](architecture/CLIENT_RUNTIME.md#component-conventions) for the shared primitives, Tailwind tokens and CRM fields. Use the [UI design reference](architecture/UI_COMPONENTS.md) when planning interactions on new screens.
 
 ## Localization
 
@@ -190,7 +202,7 @@ When adding or changing functionality, update the corresponding translation reso
 
 Do not use display labels or translations as technical identifiers or business logic conditions.
 
-Specific localization contracts are defined in [LOCALIZATION.md](architecture/LOCALIZATION.md).
+For React, update the matching [English](../mp-frontend/resources/i18n/en/) and [Russian](../mp-frontend/resources/i18n/ru/) Lingui catalogs together. See [localization](architecture/LOCALIZATION.md) for the distinction between interface messages and labels from the server.
 
 ## Configuration and Security
 

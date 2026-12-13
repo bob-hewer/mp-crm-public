@@ -13,6 +13,7 @@
 - [Project Status](#project-status)
 - [Quick start](#quick-start)
   - [Development setup](#development-setup)
+  - [Storybook](#storybook)
   - [Production preview](#production-preview)
 - [Disposable test stands](#disposable-test-stands)
 - [Technology Stack](#technology-stack)
@@ -38,6 +39,8 @@ It could be a CRM, a project management system, a resource planner, or something
 
 ## Features
 
+The [React client](mp-frontend/README.md) provides registration, sign-in and an account page in English and Russian. Explore the workspace, CRM fields and record views with sample data in [Storybook](#storybook).
+
 The Go backend exposes the following capabilities through its APIs. The links describe the request formats, permissions and current limits.
 
 | Area | Available capabilities |
@@ -56,7 +59,11 @@ The Go backend exposes the following capabilities through its APIs. The links de
 
 ## Project Status
 
-This branch is under active development. The React client supports first administrator registration, invitations, sign-in and a localized home page. The full record editor, tables, planning and administration screens are still in development. Use the [browser API](docs/ARCHITECTURE.md#browser-and-integration-api-contracts) for client work and the [integration API](docs/architecture/GO_OPENAPI.md) for external systems.
+This branch is under active development. The [connected application](docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) handles the first administrator, invitation links, password login with optional session persistence, profile display and sign-out. It syncs explicit language and theme choices after sign-in.
+
+The [component catalog](mp-frontend/README.md#component-previews) includes a configurable workspace, tiled and linear CRM fields, tables, lists, kanban boards and a gallery. The [live record components](docs/architecture/CLIENT_RUNTIME.md#live-records-in-react) support WebSocket updates and queued edits. Record views, planning and administration still need application routes.
+
+Use the [browser API](docs/ARCHITECTURE.md#browser-and-integration-api-contracts) for client work and the [integration API](docs/architecture/GO_OPENAPI.md) for external systems.
 
 The backend is available as a Linux preview. Use an isolated installation with test data. The preview has no supported upgrade or rollback path between product releases. See the [roadmap](docs/ROADMAP.md) for planned capabilities.
 
@@ -84,6 +91,18 @@ Open [http://localhost:3200](http://localhost:3200) with the default settings or
 
 React source changes reload through Vite. Rerun the start command with `--build` after changes to Go code, container scripts or frontend dependencies. Stop the project with `bash scripts/dev/test-down.sh`. Its volumes persist. Keep the checkout, project name, custom files and private state together.
 
+### Storybook
+
+To try the components without Go, a database or an account, use the [frontend toolchain](mp-frontend/README.md#local-development) and run these commands from the repository root.
+
+```sh
+cd mp-frontend
+pnpm install --frozen-lockfile
+pnpm storybook
+```
+
+Open [Storybook](http://localhost:6006). Start with **Workspace → Shell** for navigation and palettes, **Foundations → Fields** for editing, or **Components → Records → Virtual Table** for a 25,000-row example. Changes to example records stay in the preview.
+
 ### Production preview
 
 [GitHub Actions](.github/workflows/go-backend.yml) builds and tests a backend-only container and executable for Linux amd64. Download the [preview artifact](docs/RELEASING.md#go-backend-preview) from a successful run. Follow the [preview installation guide](deploy/INSTALL.md) to verify it and run an isolated check. A new standalone installation waits for an explicit CLI migration. This artifact includes no React production bundle.
@@ -106,6 +125,8 @@ To measure CPU, memory and API latency on a separate backend, run the [five-stag
 
 ### Go and React development stack
 
+The current Compose project uses [mp-backend](mp-backend/) and [mp-frontend](mp-frontend/). Run React commands in `mp-frontend/`. The root `pnpm build:client` script targets the earlier Vue client in `app/`. See the [library inventory](docs/architecture/CLIENT_RUNTIME.md#libraries-available-to-features) for packages used in the client and previews.
+
 | Component | Technologies and entry points |
 | --- | --- |
 | Backend | [Go 1.27](mp-backend/go.mod), `net/http`, coder/websocket, Cobra and pflag. One `mpcrm` binary runs the daemon and provides a [private Unix socket CLI](docs/architecture/GO_CLI.md#process-control), including `mpcrm start -d` for a native detached start. |
@@ -113,9 +134,12 @@ To measure CPU, memory and API latency on a separate backend, run the [five-stag
 | Records and jobs | PostgreSQL 19 with pgx v5 stores records, memberships, history and jobs. [Metadata files](docs/architecture/GO_METADATA.md) define schemas and role policies. Redis 8 with go-redis v9 stores private creation drafts and selected caches. The daemon runs [scheduled work](docs/architecture/GO_JOBS.md) with robfig/cron. |
 | Data exchange | Standard CSV support, Excelize for XLSX, decimal arithmetic with shopspring/decimal, OpenAPI 3.1 contracts, WebSocket events and Web Push. |
 | File services | A PostgreSQL catalog and [storage adapters](docs/architecture/STORAGE_ADAPTERS.md) for local files, S3, WebDAV, Google Drive and Yandex Disk. Record images accept JPEG, PNG, GIF and WebP. |
-| Browser | [React 19 and TypeScript 6](mp-frontend/package.json), React Router, TanStack Query, Lingui, Tailwind CSS and Vite 8. The [client runtime](docs/architecture/CLIENT_RUNTIME.md) distinguishes active screens from the libraries available to new features. |
+| Browser | [React 19 and TypeScript 6](mp-frontend/package.json), Vite 8, React Router 8, TanStack Query 5, Lingui 6 and Zod 4. |
+| Design system | Base UI, Tailwind CSS 4, Tabler Icons, Nunito Sans and Motion. [Storybook 11](mp-frontend/README.md#component-previews) hosts the interactive examples. |
+| Record views | TanStack Table and Virtual, dnd-kit and the browser WebSocket API for [live records](docs/architecture/CLIENT_RUNTIME.md#live-records-in-react). |
+| Field editors | Monaco Editor for expressions, Tiptap for rich text, React DatePicker with date-fns and IMask, and React Phone Number Input with libphonenumber-js. |
 | Development | [Compose](docker-compose.yaml) and Caddy 2 serve one browser origin for the API, React client and hot reload. The [frontend image](mp-frontend/Dockerfile) uses Node.js 26 and pnpm 12. |
-| Verification | Go tests with the race detector, disposable service fixtures, [concurrent table reads](docs/TESTING.md#concurrent-browser-table-benchmark), Vitest, Chromium through Playwright and GitHub Actions. |
+| Verification | Go tests with the race detector, disposable service fixtures, [concurrent table reads](docs/TESTING.md#concurrent-browser-table-benchmark), [Vitest, Testing Library and Playwright with Chromium](mp-frontend/README.md#checks), and GitHub Actions. |
 
 ## Documentation
 
@@ -125,6 +149,7 @@ To measure CPU, memory and API latency on a separate backend, run the [five-stag
 | [Architecture](docs/ARCHITECTURE.md) | Runtime boundaries and domain contracts |
 | [Development](docs/DEVELOPMENT.md) | Local setup, code organization and engineering conventions |
 | [Go backend](mp-backend/README.md) and [React client](mp-frontend/README.md) | Component-specific builds, configuration and checks |
+| [Client runtime](docs/architecture/CLIENT_RUNTIME.md) | Connected routes, component conventions, editing and live data |
 | [CLI reference](docs/architecture/GO_CLI.md) | Commands, states, output and exit codes |
 | [Operations](docs/OPERATIONS.md) | Installation, diagnostics, maintenance and recovery |
 | [Testing](docs/TESTING.md) | Focused checks, CI jobs and performance measurements |

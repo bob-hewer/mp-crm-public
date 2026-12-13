@@ -2,7 +2,7 @@
 
 ## Browser theme in Go
 
-The [Go theme API](../../mp-backend/internal/api/web/theme.go) exposes two independent layers of the `theme` settings section. The instance supplies the defaults for all accounts. Each person can store overrides on their own account. The same document can contain the light and dark modes. A client chooses the active mode and applies a personal value in preference to the instance value for the same key. If neither layer has a key, use the built-in frontend default. The [React client](CLIENT_RUNTIME.md#component-conventions) reads both layers after authentication and syncs explicit mode and language choices at sign-in.
+The [Go theme API](../../mp-backend/internal/api/web/theme.go) exposes two independent layers of the `theme` settings section. The instance supplies the defaults for all accounts. Each person can store overrides on their own account. The same document can contain the light and dark modes. A client chooses the active mode and applies a personal value in preference to the instance value for the same key. If neither layer has a key, use the built-in frontend default. The [React entry flow](CLIENT_RUNTIME.md#theme-documents) reads both layers after authentication and syncs explicit `mode` and `locale` choices at sign-in. [Storybook palettes](CLIENT_RUNTIME.md#workspace-and-preview-colors) stay in the browser and do not update either layer.
 
 Every operation uses [browser authentication](../ARCHITECTURE.md#browser-and-integration-api-contracts) and returns the same state on success. Use a session cookie and send `X-CSRF-Token` and the trusted origin for writes. These routes have no public v1 equivalent. GET and PUT responses use `Cache-Control: no-store`.
 
@@ -12,7 +12,7 @@ Every operation uses [browser authentication](../ARCHITECTURE.md#browser-and-int
 | `PUT /api/web/admin/theme` | Human administrator | Replace all instance values using the observed `theme.revision`. |
 | `PUT /api/web/theme/preferences` | Signed-in human | Replace only the caller's overrides using both observed revisions. |
 
-The initial `200` response has the following shape. `canManage` is true for administrators. It controls the instance editor. Personal edits require no per-key grants.
+The initial `200` response has the following shape. `canManage` is true for administrators. Clients can use it to decide whether to offer editing of instance defaults. Personal edits require no per-key grants.
 
 ```json
 {

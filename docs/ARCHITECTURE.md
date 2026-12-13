@@ -12,9 +12,9 @@ HTTP clients reach the Go listener through Caddy. Browsers and integrations use 
 
 | Caller | Destination | What crosses the boundary |
 | --- | --- | --- |
-| Browser | `localhost:${HTTP_PORT}` → `proxy:80` | HTTP and the development hot-reload WebSocket on one origin |
-| Caddy | `server:3200` | Requests for `/api` and `/api/*`, with the original path |
-| Caddy | `web:3201` | Other HTTP requests and WebSocket upgrades for the React development server |
+| Browser | `localhost:${HTTP_PORT}` → `proxy:80` | UI, API, live records and Vite hot reload on one origin |
+| Caddy | `server:3200` | Requests for `/api` and `/api/*`, including [WebSocket upgrades](architecture/LIVE_UPDATES.md#go-browser-protocol) on `/api/web/live`, with the original path |
+| Caddy | `web:3201` | Browser routes, static assets and the Vite hot-reload WebSocket |
 | CLI or installer | `control.sock` | One operator command and its private response stream |
 | Go daemon | `db` and `redis` | Authenticated PostgreSQL and Redis connections owned by their respective services |
 
@@ -30,7 +30,7 @@ Caddy gives the browser a single origin for UI, API and hot reload. The current 
 
 The [web image](../mp-frontend/Dockerfile) installs dependencies from the frontend lockfile. Compose mounts the source, translations, public assets, HTML entry and [Vite configuration](../mp-frontend/vite.config.ts) read-only. React Fast Refresh applies component edits in the browser without an image rebuild. Changing dependencies requires rebuilding the image. Vite receives the configured hostname and no database credentials. It uses a fixed internal port and exits if that port is occupied. Compose checks that Vite can serve `/` before starting Caddy. This check can succeed even if client JavaScript fails in the browser.
 
-The [React client runtime](architecture/CLIENT_RUNTIME.md#react-development-client) describes the landing page, localization, state ownership and installed feature libraries. Operator CLI messages remain in English.
+The [React client runtime](architecture/CLIENT_RUNTIME.md#react-development-client) describes the connected application and the components available to feature screens. [Storybook](../mp-frontend/README.md#component-previews) runs separately with local examples. Operator CLI messages remain in English.
 
 ### Browser and integration API contracts
 
@@ -227,11 +227,14 @@ Start with the [metadata model](architecture/METADATA.md). A publication produce
 
 ## Client Architecture and User Interface
 
-The [React client](architecture/CLIENT_RUNTIME.md) documents mounted screens and available libraries. An API capability alone says nothing about whether a particular screen has shipped.
+The [React Router entry flow](architecture/CLIENT_RUNTIME.md#entry-and-navigation) handles registration, sign-in and the account page. The [workspace preview](architecture/NAVIGATION.md#storybook-workspace) demonstrates navigation and search with local data. The [live record components](architecture/CLIENT_RUNTIME.md#live-records-in-react) can bind a saved card or a virtual table to Go when mounted by a feature screen.
 
-- Assemble navigation from [authorized objects](architecture/NAVIGATION.md). Use [layouts](architecture/LAYOUTS.md), [record cards](architecture/RECORD_CARDS.md) and [tables](architecture/TABLES.md) with the appropriate record projections.
-- [Presentation queries](architecture/GO_PRESENTATION.md) provide board columns, calendar items, summaries and drilldown.
-- Consult [preferences](architecture/PREFERENCES.md), [localization](architecture/LOCALIZATION.md) and the [component design reference](architecture/UI_COMPONENTS.md) for client conventions.
+| Building a feature | Contracts and examples |
+| --- | --- |
+| Appearance and messages | [Component conventions](architecture/CLIENT_RUNTIME.md#component-conventions), [theme documents](architecture/CLIENT_RUNTIME.md#theme-documents), [preferences](architecture/PREFERENCES.md) and [localization](architecture/LOCALIZATION.md) |
+| Editing a record | [Layouts](architecture/LAYOUTS.md), [CRM fields](architecture/CLIENT_RUNTIME.md#crm-fields), [record cards](architecture/RECORD_CARDS.md), [validation](architecture/CLIENT_RUNTIME.md#field-validation-contract-for-the-editor) and the [UI design reference](architecture/UI_COMPONENTS.md) |
+| Browsing records | [Authorized navigation](architecture/NAVIGATION.md), [saved views](architecture/RECORD_VIEWS.md), [tables](architecture/TABLES.md), [record view examples](architecture/CLIENT_RUNTIME.md#record-views-and-feedback) and [presentation queries](architecture/GO_PRESENTATION.md) |
+| Keeping data current | [Live pages and change notifications](architecture/LIVE_UPDATES.md#go-browser-protocol), [saving a field](architecture/CLIENT_RUNTIME.md#saving-a-field) and [membership edits](architecture/RECORDS.md#atomic-membership-edits) |
 
 ## Tasks and Planning
 
