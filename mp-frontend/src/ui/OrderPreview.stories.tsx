@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { IconAdjustments, IconCopy, IconMinus, IconMoon, IconPlus, IconSun, IconTruck } from '@tabler/icons-react'
 import { useState } from 'react'
+import { InterfaceSettings } from './InterfaceSettings'
 import { ButtonEditor, OrderButtons } from './OrderButtons'
 import { buttonDefaults, buttonSettings, type ButtonStyles, type Variant } from './button-preview'
 import { ControlSizeEditor } from './ControlSizeEditor'
@@ -192,7 +193,8 @@ function Settings({
   )
 }
 
-function OrderPreview({ locale }: { locale: 'ru' | 'en' }) {
+function OrderPreview({ locale: initialLocale }: { locale: 'ru' | 'en' }) {
+  const [locale, setLocale] = useState(initialLocale)
   const [dark, setDark] = useState(false)
   const [themes, setThemes] = useState(initialThemes)
   const mode = dark ? 'dark' : 'light'
@@ -212,7 +214,6 @@ function OrderPreview({ locale }: { locale: 'ru' | 'en' }) {
   const [open, setOpen] = useState(true)
   const font = fonts.find(font => font.name === family)?.family
   const text = (role: TextRole) => classes(role, draft[role])
-  const surface = dark ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-200'
   const card = `min-w-0 rounded-lg p-5 bg-surface border-card border-outline ${theme.elevation} shadow-elevation/(--opacity-elevation)`
   const muted = 'text-muted'
   const sampleTokens = {
@@ -226,11 +227,7 @@ function OrderPreview({ locale }: { locale: 'ru' | 'en' }) {
       <div style={sampleTokens} className="mx-auto max-w-6xl px-3 pb-12 font-sans sm:px-6">
         <header className="flex flex-wrap items-center justify-between gap-2 py-4 text-sm">
           <span className={muted}>{t('details')}</span>
-          <button onClick={() => setDark(!dark)}
-            className={`flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 ${surface}`}>
-            {dark ? <IconSun size={16} /> : <IconMoon size={16} />}
-            {t(dark ? 'light' : 'dark')}
-          </button>
+          <InterfaceSettings locale={locale} dark={dark} onLocaleChange={setLocale} onDarkChange={setDark} />
         </header>
         <main className={`@container grid wrap-anywhere ${font} ${gaps[gap]}`}>
           <div className="flex flex-wrap items-center gap-3">

@@ -167,7 +167,8 @@ function Matrix({ shape, t, dark, options, show, report }: {
   )
 }
 
-function Tags({ locale }: { locale: 'ru' | 'en' }) {
+function Tags({ locale: initialLocale }: { locale: 'ru' | 'en' }) {
+  const [locale, setLocale] = useState(initialLocale)
   const t = useLabels(locale)
   const [options, setOptions] = useState(() => defaults(t))
   const [dark, setDark] = useState(false)
@@ -189,7 +190,7 @@ function Tags({ locale }: { locale: 'ru' | 'en' }) {
   return (
     <main lang={locale} style={themeVariables(initialThemes[dark ? 'dark' : 'light'], dark)}
       className={`grid min-h-dvh grid-cols-1 content-start gap-4 bg-page px-3 py-5 font-sans text-content sm:p-6 ${dark ? 'scheme-dark' : 'scheme-light'}`}>
-      <PreviewHeader title={t('tags')} t={t} dark={dark} toggleTheme={() => { setDark(!dark); report('') }}
+      <PreviewHeader locale={locale} setLocale={setLocale} title={t('tags')} t={t} dark={dark} toggleTheme={() => { setDark(!dark); report('') }}
         reset={() => { change(defaults(t)); scroll.current?.scrollTo(0, 0) }} settings={options} />
       <div className="flex flex-wrap items-end gap-3 rounded-lg border-card border-outline bg-surface px-4 py-3">
         <PickOne label={t('size')} items={tagSizes} value={options.size} select={size => change({ size })} />

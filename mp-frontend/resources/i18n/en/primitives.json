@@ -1,4 +1,10 @@
 {
+  "themeChoice": "Theme",
+  "languageChoice": "Interface language",
+  "russian": "Русский",
+  "english": "English",
+  "ruShort": "RU",
+  "enShort": "EN",
   "primitives": "Primitives",
   "disabled": "Disabled",
   "frame": "Border",

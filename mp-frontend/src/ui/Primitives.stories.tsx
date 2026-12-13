@@ -190,7 +190,8 @@ function Matrix({ t, options, dark, open, headings = columns }: {
   )
 }
 
-function Primitives({ locale }: { locale: 'ru' | 'en' }) {
+function Primitives({ locale: initialLocale }: { locale: 'ru' | 'en' }) {
+  const [locale, setLocale] = useState(initialLocale)
   const t = useLabels(locale)
   const [dark, setDark] = useState(false)
   const [options, setOptions] = useState(initialOptions)
@@ -205,7 +206,7 @@ function Primitives({ locale }: { locale: 'ru' | 'en' }) {
       <main lang={locale} style={themeVariables(initialThemes[dark ? 'dark' : 'light'], dark)}
         className={`min-h-dvh bg-page px-3 py-5 font-sans text-content sm:p-6 ${dark ? 'scheme-dark' : 'scheme-light'}`}>
         <div className="mx-auto grid max-w-7xl grid-cols-1 gap-4">
-          <PreviewHeader title={t('primitives')} t={t} dark={dark} toggleTheme={() => setDark(!dark)}
+          <PreviewHeader locale={locale} setLocale={setLocale} title={t('primitives')} t={t} dark={dark} toggleTheme={() => setDark(!dark)}
             reset={() => change(initialOptions)} settings={options} />
           <div className="flex flex-wrap items-end gap-3 rounded-lg border-card border-outline bg-surface p-4">
             <CommonSettings t={t} options={options} change={change} />

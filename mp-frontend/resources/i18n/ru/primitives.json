@@ -1,4 +1,10 @@
 {
+  "themeChoice": "Тема",
+  "languageChoice": "Язык интерфейса",
+  "russian": "Русский",
+  "english": "English",
+  "ruShort": "RU",
+  "enShort": "EN",
   "primitives": "Примитивы",
   "disabled": "Неактивные",
   "frame": "Рамка",

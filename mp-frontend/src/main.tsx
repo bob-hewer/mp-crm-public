@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { App } from './App'
 import { createI18n } from './i18n'
 import './styles.css'
+import './ui/overlay-scroll'
 
 // Make the Storybook alternatives available for comparison on real screens during development.
 if (import.meta.env.DEV) {

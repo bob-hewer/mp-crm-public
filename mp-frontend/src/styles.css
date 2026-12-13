@@ -82,6 +82,7 @@
 
 /* Shared dimensions for single-line controls. */
 @theme {
+  --spacing-scroll-thumb: 0.375rem;
   --spacing-entry: 8ch;
   --spacing-segment: 5ch;
   --spacing-choice-limit: 100px;
@@ -137,7 +138,16 @@
   }
 }
 
+/* Keep the browser's scrolling, snapping and keyboard behavior. Hide native
+   tracks only while the floating indicators are mounted. */
 @layer base {
+  :root[data-overlay-scroll], :root[data-overlay-scroll] * {
+    scrollbar-width: none;
+    scrollbar-gutter: auto;
+  }
+  :root[data-overlay-scroll]::-webkit-scrollbar, :root[data-overlay-scroll] *::-webkit-scrollbar {
+    display: none;
+  }
   :focus-visible { @apply outline-1 -outline-offset-1; }
 }
 

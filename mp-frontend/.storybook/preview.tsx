@@ -3,6 +3,7 @@ import type { Preview } from '@storybook/react-vite'
 import { I18nProvider } from '@lingui/react'
 import { createI18n } from '../src/i18n'
 import '../src/styles.css'
+import '../src/ui/overlay-scroll'
 
 const client = new QueryClient()
 const i18n = createI18n(['en'])

@@ -1,14 +1,17 @@
 import { Button } from '@base-ui/react/button'
-import { IconCopy, IconMoon, IconRefresh, IconSun } from '@tabler/icons-react'
+import { IconCopy, IconRefresh } from '@tabler/icons-react'
 import { useState } from 'react'
+import { InterfaceSettings, type InterfaceLocale } from './InterfaceSettings'
 import type { Labels } from './primitive-preview'
 
 export const previewTool = 'inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-outline bg-surface px-3 py-2 text-sm font-medium hover:text-content'
 
-export function PreviewHeader({ title, t, dark, toggleTheme, reset, settings }: {
+export function PreviewHeader({ title, t, dark, locale, setLocale, toggleTheme, reset, settings }: {
   title: string
   t: Labels
   dark: boolean
+  locale: InterfaceLocale
+  setLocale: (locale: InterfaceLocale) => void
   toggleTheme: () => void
   reset: () => void
   settings: object
@@ -37,9 +40,9 @@ export function PreviewHeader({ title, t, dark, toggleTheme, reset, settings }: 
           <Button className={previewTool} onClick={copySettings}>
             <IconCopy className="size-4" />{t(status === 'copied' ? 'copied' : 'copyControls')}
           </Button>
-          <Button className={previewTool} onClick={toggleTheme}>
-            {dark ? <IconSun className="size-4" /> : <IconMoon className="size-4" />}{t(dark ? 'light' : 'dark')}
-          </Button>
+          <InterfaceSettings locale={locale} dark={dark} onLocaleChange={setLocale} onDarkChange={next => {
+            if (next !== dark) toggleTheme()
+          }} />
         </div>
       </header>
       {status === 'manual' && <label>{t('manual')}<textarea className="block w-full font-mono" readOnly value={serialized} onFocus={e => e.target.select()} /></label>}
