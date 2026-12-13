@@ -104,6 +104,23 @@ test('a relation patches a single ID or null, never a search query or an interim
   ])
 })
 
+test('a visible reference without card access keeps its label and avatar out of navigation', async ({ page }) => {
+  const updates = await record(page, { restricted: true })
+  const owner = page.locator('[data-field-type="relation"]').filter({ hasText: 'Ответственный' })
+  const related = page.locator('[data-field-type="parent"]')
+  const url = page.url()
+  await expect(owner.locator('img')).toBeVisible()
+  await expect(related.locator('img')).toHaveCount(0)
+  for (const [field, name] of [[owner, 'Алёна Журавлёва'], [related, 'Северный звук']] as const) {
+    await expect(field.locator('a, [role="link"]')).toHaveCount(0)
+    await field.getByText(name, { exact: true }).click()
+    await expect(field).toHaveAttribute('data-field-mode', 'view')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(page).toHaveURL(url)
+  }
+  expect(updates).toEqual([])
+})
+
 test('a compound field keeps one edit across controls and a portalled choice list', async ({ page }) => {
   await page.goto('/e2e/relations.html')
   const field = page.locator('[data-field-type="currency"]')

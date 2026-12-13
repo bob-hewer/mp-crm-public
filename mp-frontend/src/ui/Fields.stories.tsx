@@ -24,7 +24,7 @@ const messages = {
 const block = 'rounded-lg border-card border-outline bg-surface p-2 sm:p-3'
 const heading = `${textClasses('h6')} px-3 py-1`
 
-function Fields({ locale }: { locale: 'ru' | 'en' }) {
+function Fields({ locale, restricted = false }: { locale: 'ru' | 'en'; restricted?: boolean }) {
   const i18n = useMemo(() => setupI18n({ locale, messages }), [locale])
   const t: FieldLabels = key => i18n._(key)
   const [dark, setDark] = useState(false)
@@ -67,7 +67,7 @@ function Fields({ locale }: { locale: 'ru' | 'en' }) {
             <section className={block}>
               <h2 className={heading}>{t('relations')}</h2>
               <div className="flex flex-wrap items-start">
-                <RelationSamples locale={locale} t={t} dark={dark} disabled={disabled} showTypes={showTypes} />
+                <RelationSamples key={String(restricted)} restricted={restricted} locale={locale} t={t} dark={dark} disabled={disabled} showTypes={showTypes} />
               </div>
             </section>
             {Object.entries(sections).map(([section, types]) => (
@@ -104,3 +104,4 @@ export default meta
 type Story = StoryObj<typeof meta>
 export const Russian: Story = { args: { locale: 'ru' } }
 export const English: Story = { args: { locale: 'en' } }
+export const RestrictedRelations: Story = { args: { locale: 'ru', restricted: true } }

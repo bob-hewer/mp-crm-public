@@ -17,7 +17,10 @@ import { controlProps, defaultAppearance } from './control-appearance'
 import { useFieldDraft, useFieldSession } from './field-edit'
 import { textClasses } from './typography'
 
-export type RelationRecord = { id: string; label: string; avatar?: AvatarValue; object?: string }
+type RelationLabel = { label: string; avatar?: AvatarValue; object?: string }
+export type RelationRecord = RelationLabel & { id: string; canOpen: boolean }
+// The server can expose the saved label without exposing a selectable identity.
+export type RelationValue = RelationRecord | (RelationLabel & { id?: never; canOpen: false })
 
 type CreateForm = (props: {
   initialName: string
@@ -41,7 +44,7 @@ type Options = TileControl & Omit<Selection, 'value'> & {
 )
 
 type Props = Options & {
-  value: RelationRecord | null
+  value: RelationValue | null
   onValueChange: (value: RelationRecord | null) => void
 }
 
@@ -60,10 +63,12 @@ function filterRecords(records: readonly RelationRecord[], object: string) {
 // The record schema supplies the writable attributes. Titles and avatars stay local.
 export function EditableRelation({ attribute, initialValue, ...props }: Options & {
   attribute: string
-  initialValue: RelationRecord | null
+  initialValue: RelationValue | null
 }) {
   const [value, onValueChange] = useFieldDraft(initialValue, next => {
     const { polymorphic } = props
+    // A withheld ID is distinct from an explicit clear when comparing drafts.
+    if (next && !next.id) return {}
     if (!polymorphic) return { [attribute]: next?.id ?? null }
     if (next && !next.object) throw new Error('A polymorphic relation requires the object key')
     return { [attribute]: next?.id ?? null, [polymorphic.typeAttribute]: next?.object ?? null }
@@ -220,15 +225,15 @@ export function RelationControl({
       {/* Children.map counts the optional selector slot even when it is empty. */}
       <ControlGroup appearance={appearance} label={label} disabled={disabled} growIndex={1}
         segmentClasses={polymorphic ? ['min-w-0 max-w-1/4'] : undefined}>
-        {polymorphic && <RelationObjectSelect config={polymorphic} appearance={appearance}
+        {polymorphic && (!value || value.object) && <RelationObjectSelect config={polymorphic} appearance={appearance}
           value={value?.object ?? object} locked={!!value} onChange={setObject} />}
         {value ? (
           <div className={`${frame.className} w-full min-w-0`} style={frame.style} data-field-view="">
             {value.avatar && <ControlAvatar avatar={value.avatar} className="size-control-xs text-accent" />}
-            {disabled ? <span className="truncate">{value.label}</span> : (
+            {!disabled && value.canOpen && value.id && (!polymorphic || value.object) ? (
               <a className={`truncate text-accent ${textClasses('link', appearance.fontSize)}`}
                 href={recordHref(value)} title={value.label}>{value.label}</a>
-            )}
+            ) : <span className="truncate" title={value.label}>{value.label}</span>}
           </div>
         ) : (
           <Combobox.Root<Option> items={items} disabled={disabled} required={required}
@@ -285,7 +290,7 @@ export function RelationControl({
       </ControlGroup>
       <Modal open={dialog !== null && !disabled} onClose={cancel} title={label} anchor={search}>
         {dialog === 'picker'
-          ? <RelationPicker records={sorted} polymorphic={polymorphic} initialObject={object} value={value} labels={labels} dark={appearance.dark}
+          ? <RelationPicker records={sorted} polymorphic={polymorphic} initialObject={object} value={value?.id ? value : null} labels={labels} dark={appearance.dark}
               renderCreate={allowCreate ? renderCreate : undefined} onApply={commit} />
           : dialog && allowCreate && renderCreate({ ...dialog, object: object || undefined, onCreated: commit, onCancel: cancel })}
       </Modal>

@@ -7,7 +7,7 @@ import { defaultAppearance } from './control-appearance'
 const labels = {
   clear: 'Clear', search: 'Search', filters: 'Filters', create: 'Create', close: 'Close', apply: 'Apply', empty: 'Empty',
 }
-const records = [{ id: 'a', label: 'Alex' }, { id: 'b', label: 'Alex' }]
+const records = [{ id: 'a', label: 'Alex', canOpen: true }, { id: 'b', label: 'Alex', canOpen: true }]
 const props = {
   appearance: defaultAppearance, label: 'Owner', labels, records,
   recordHref: (record: typeof records[number]) => '/records/User/' + record.id,
@@ -35,10 +35,37 @@ it('uses record identity for duplicate titles in the list and the single-choice 
   expect(onValueChange).toHaveBeenLastCalledWith(records[0])
 })
 
+it('shows a name and avatar without a card URL when a visible relation cannot be opened', async () => {
+  const user = userEvent.setup()
+  const recordHref = vi.fn(props.recordHref)
+  const onValueChange = vi.fn()
+  const value = { label: 'Taylor', avatar: { initials: 'TA' }, canOpen: false } as const
+  const { rerender } = render(<RelationControl {...props} recordHref={recordHref} value={value} onValueChange={onValueChange} />)
+  const name = screen.getByText('Taylor')
+  expect(name).toBeVisible()
+  expect(screen.getByText('TA')).toBeVisible()
+  expect(screen.queryByRole('link')).toBeNull()
+  expect(name.closest('a,button,[tabindex]')).toBeNull()
+  await user.click(name)
+  expect(recordHref).not.toHaveBeenCalled()
+  expect(onValueChange).not.toHaveBeenCalled()
+  expect(screen.queryByRole('combobox')).toBeNull()
+  expect(screen.queryByRole('dialog')).toBeNull()
+
+  // An ID by itself does not grant navigation, even if the title matches an option.
+  rerender(<RelationControl {...props} recordHref={recordHref} value={{ ...records[0], canOpen: false }}
+    onValueChange={onValueChange} />)
+  expect(screen.getByText('Alex')).toBeVisible()
+  expect(screen.queryByRole('link')).toBeNull()
+  expect(recordHref).not.toHaveBeenCalled()
+  rerender(<RelationControl {...props} recordHref={recordHref} value={records[0]} onValueChange={onValueChange} />)
+  expect(screen.getByRole('link', { name: 'Alex' })).toHaveAttribute('href', '/records/User/a')
+})
+
 it('preserves a disabled value outside the candidates and blocks both actions', async () => {
   const user = userEvent.setup()
   const onValueChange = vi.fn()
-  render(<RelationControl {...props} value={{ id: 'saved', label: 'Taylor' }} onValueChange={onValueChange} disabled />)
+  render(<RelationControl {...props} value={{ id: 'saved', label: 'Taylor', canOpen: true }} onValueChange={onValueChange} disabled />)
   expect(screen.getByText('Taylor')).toBeVisible()
   expect(screen.queryByRole('link')).toBeNull()
   expect(screen.queryByRole('combobox')).toBeNull()

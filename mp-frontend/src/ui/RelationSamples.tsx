@@ -2,7 +2,7 @@ import { Field } from '@base-ui/react/field'
 import { IconX } from '@tabler/icons-react'
 import { useEffect, useState } from 'react'
 import { ButtonControl, InputControl } from './ActionControls'
-import { EditableRelation, type RelationRecord } from './RelationControl'
+import { EditableRelation, type RelationRecord, type RelationValue } from './RelationControl'
 import { RelationObjectSelect, type RelationObjects } from './RelationObjects'
 import { TiledField, TiledValue, type TileControl } from './TiledField'
 import { ControlAvatar } from './ControlAvatar'
@@ -18,7 +18,7 @@ function candidates(t: FieldLabels): RelationRecord[] {
     const id = 'ce9100b6-47f4-4d37-b6ee-' + String(index + 1).padStart(12, '0')
     const label = t(key)
     const initials = label.split(' ').map(word => word[0]).join('')
-    return { id, label, avatar: index % 3 === 2 ? undefined : { initials, src: index === 0 ? avatar : undefined } }
+    return { id, label, canOpen: true, avatar: index % 3 === 2 ? undefined : { initials, src: index === 0 ? avatar : undefined } }
   })
 }
 
@@ -26,9 +26,9 @@ function mixedCandidates(t: FieldLabels): RelationRecord[] {
   const people = candidates(t)
   // Two object types may each contain a record with the same ID and title.
   return [
-    { id: people[0].id, object: 'Company', label: t('studio') },
-    { id: people[0].id, object: 'Project', label: t('studio') },
-    { id: people[1].id, object: 'Project', label: t('name') },
+    { id: people[0].id, canOpen: true, object: 'Company', label: t('studio') },
+    { id: people[0].id, canOpen: true, object: 'Project', label: t('studio') },
+    { id: people[1].id, canOpen: true, object: 'Project', label: t('name') },
     ...people.slice(0, 6).map(record => ({ ...record, object: 'Contact' })),
   ]
 }
@@ -69,7 +69,8 @@ function CreateSample({ t, dark, initialName, initialObject, polymorphic, onCanc
   )
 }
 
-function SampleControl({ control, records, t, allowCreate, onCreate, polymorphic }: {
+function SampleControl({ control, records, initialValue, t, allowCreate, onCreate, polymorphic }: {
+  initialValue: RelationValue | null
   polymorphic?: RelationObjects
   control: TileControl
   records: RelationRecord[]
@@ -78,7 +79,7 @@ function SampleControl({ control, records, t, allowCreate, onCreate, polymorphic
   onCreate: (record: RelationRecord) => void
 }) {
   return (
-    <EditableRelation {...control} records={records} initialValue={allowCreate ? null : records[0]}
+    <EditableRelation {...control} records={records} initialValue={initialValue}
       attribute={polymorphic ? 'relatedId' : allowCreate ? 'performerId' : 'ownerId'} polymorphic={polymorphic}
       recordHref={record => sampleHref(record, allowCreate)}
       labels={{
@@ -88,7 +89,7 @@ function SampleControl({ control, records, t, allowCreate, onCreate, polymorphic
       allowCreate={allowCreate} renderCreate={({ initialName, object, onCancel, onCreated }) => (
         <CreateSample t={t} dark={control.appearance.dark} initialName={initialName} polymorphic={polymorphic}
           initialObject={object} onCancel={onCancel} onCreate={(name, key) => {
-            const record = { id: crypto.randomUUID(), label: name, object: key }
+            const record = { id: crypto.randomUUID(), label: name, object: key, canOpen: true }
             onCreate(record)
             onCreated(record)
           }} />
@@ -101,13 +102,19 @@ function sampleHref(record: RelationRecord, performer: boolean) {
   return '#/records/' + (record.object ?? (performer ? 'Artist' : 'User')) + '/' + encodeURIComponent(record.id)
 }
 
-function Sample({ t, dark, disabled, showTypes, allowCreate, polymorphic }: SampleProps & {
+function Sample({ t, dark, disabled, showTypes, allowCreate, polymorphic, restricted }: SampleProps & {
+  restricted?: boolean
   allowCreate: boolean
   polymorphic?: RelationObjects
 }) {
-  const [records, setRecords] = useState(() => polymorphic ? mixedCandidates(t) : candidates(t))
+  const [examples] = useState(() => polymorphic ? mixedCandidates(t) : candidates(t))
+  const [records, setRecords] = useState(() => restricted ? examples.slice(1) : examples)
+  const first = examples[0]
+  const initialValue: RelationValue | null = restricted
+    ? { label: first.label, avatar: first.avatar, object: first.object, canOpen: false }
+    : allowCreate ? null : first
   const [hash, setHash] = useState(location.hash)
-  const card = records.find(record => sampleHref(record, allowCreate) === hash)
+  const card = records.find(record => record.canOpen && sampleHref(record, allowCreate) === hash)
   const fieldType = polymorphic ? 'parent' : 'relation'
   const label = t(polymorphic ? 'parent' : allowCreate ? 'performer' : 'relation')
   useEffect(() => {
@@ -125,7 +132,7 @@ function Sample({ t, dark, disabled, showTypes, allowCreate, polymorphic }: Samp
     <>
       <TiledField fieldType={fieldType} label={showTypes ? fieldType : label} dark={dark} disabled={disabled}
         widthUnits={polymorphic ? 1.5 : 1}>
-        {control => <SampleControl {...{ control, records, t, allowCreate, polymorphic }} onCreate={record => setRecords([record, ...records])} />}
+        {control => <SampleControl {...{ control, records, initialValue, t, allowCreate, polymorphic }} onCreate={record => setRecords([record, ...records])} />}
       </TiledField>
       <Modal open={!!card} title={card?.label ?? label} onClose={close}>
         {card && (
@@ -146,7 +153,7 @@ function Sample({ t, dark, disabled, showTypes, allowCreate, polymorphic }: Samp
   )
 }
 
-export function RelationSamples({ locale, ...props }: SampleProps & { locale: string }) {
+export function RelationSamples({ locale, restricted, ...props }: SampleProps & { locale: string; restricted?: boolean }) {
   const { t } = props
   const polymorphic: RelationObjects = {
     locale, objectLabel: t('objectType'), allLabel: t('allObjects'), typeAttribute: 'relatedParentType',
@@ -159,8 +166,8 @@ export function RelationSamples({ locale, ...props }: SampleProps & { locale: st
   return (
     <>
       <Sample {...props} allowCreate />
-      <Sample {...props} allowCreate={false} />
-      <Sample {...props} allowCreate polymorphic={polymorphic} />
+      <Sample {...props} allowCreate={false} restricted={restricted} />
+      <Sample {...props} allowCreate polymorphic={polymorphic} restricted={restricted} />
     </>
   )
 }
