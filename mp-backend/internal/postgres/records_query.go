@@ -9,12 +9,16 @@ import (
 	"unicode/utf8"
 
 	"mpcrm/internal/core/expressions"
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 )
 
-const queryPageBytes = 4 << 20
+const (
+	queryPageBytes = 4 << 20
+	maxQueryChunk  = 100
+)
 
 func validSearch(s string) bool {
 	return strings.TrimSpace(s) != "" && utf8.ValidString(s) && utf8.RuneCountInString(s) <= 256 && !strings.ContainsRune(s, 0)
@@ -104,7 +108,20 @@ func (t *recordTx) pageFromSelection(object string, q records.Query, plan select
 	if err != nil {
 		return page, err
 	}
-	pos, err := order.decode(q.Cursor)
+	// A live reselection can keep the anchor issued for its old columns.
+	// All other inputs, including sort, predicates, actor and catalog, must
+	// still match. Subsequent cursors use the new projection as usual.
+	anchor := order
+	if old := plan.cursorProjection; old != nil && q.Cursor != "" {
+		previous := q
+		previous.Fields, previous.RelatedFields = old.Fields, old.RelatedFields
+		previous.IncludeAvatar, previous.IncludeCover = old.IncludeAvatar, old.IncludeCover
+		anchor.fingerprint, err = t.queryFingerprint(object, previous)
+		if err != nil {
+			return page, err
+		}
+	}
+	pos, err := anchor.decode(q.Cursor)
 	if err != nil {
 		return page, err
 	}
@@ -128,31 +145,125 @@ type rowSize int
 
 func (n *rowSize) Write(p []byte) (int, error) { *n += rowSize(len(p)); return len(p), nil }
 
-// Avoid a second JSON pass for typical scalar tables. Assume every byte
-// in a string could produce a six-byte escape, and every integer has 20
-// digits including its sign. Any uncertainty falls back to the real encoder.
-func fitsScalarPage(rows []records.Row, remaining int) bool {
-	for _, row := range rows {
-		if len(row.RelatedValues) > 0 || len(row.Warnings) > 0 || len(row.RuleStates) > 0 || len(row.RelationAccess) > 0 || row.Avatar != nil || row.Cover != nil {
-			return false
+// A byte can expand to a six-byte JSON escape, including in object keys.
+// Cap the multiplication once the string alone would exhaust the page.
+func escapedBound(s string) int { return 6 * min(len(s), queryPageBytes) }
+
+// Projected multi-links can nest an image descriptor inside an array of
+// tuples. Deeper documents and unfamiliar types use the real encoder.
+func queryValueBound(value any, depth int) int {
+	if depth > 4 {
+		return queryPageBytes + 1
+	}
+	switch v := value.(type) {
+	case nil, bool:
+		return 5
+	case int, int64:
+		return 20
+	case string:
+		return 2 + escapedBound(v)
+	case map[string]any:
+		n := 4 // braces or null
+		for key, item := range v {
+			n += 4 + escapedBound(key) + queryValueBound(item, depth+1)
+			if n > queryPageBytes {
+				break
+			}
 		}
-		remaining -= 64 + 6*len(row.ID) // braces, fixed keys, quotes and version
-		for k, v := range row.Values {
-			remaining -= 4 + 6*len(k) // key quotes, colon and separator
-			switch v := v.(type) {
-			case nil, bool, int64:
-				remaining -= 20
-			case string:
-				remaining -= 2 + 6*len(v)
-			default:
-				return false
+		return n
+	case []any:
+		n := 4 // brackets or null
+		for _, item := range v {
+			n += 1 + queryValueBound(item, depth+1)
+			if n > queryPageBytes {
+				break
+			}
+		}
+		return n
+	default:
+		return queryPageBytes + 1
+	}
+}
+
+func imageBound(v *fieldtypes.ImageVariant) int {
+	if v == nil {
+		return 0
+	}
+	// Include the longer "avatar" key and 20 bytes per dimension.
+	return len(`,"avatar":{"id":"","width":0,"height":0}`) + 40 + escapedBound(v.ID)
+}
+
+func queryPageBound(rows []records.Row, remaining int) (int, bool) {
+	for _, row := range rows {
+		if len(row.Warnings) > 0 || len(row.RuleStates) > 0 {
+			return 0, false
+		}
+		remaining -= 64 + escapedBound(row.ID) + queryValueBound(row.Values, 0) // fixed keys, quotes, braces and version
+		remaining -= imageBound(row.Avatar) + imageBound(row.Cover)
+		if len(row.RelatedValues) > 0 {
+			remaining -= len(`,"relatedValues":`) + queryValueBound(row.RelatedValues, 0)
+		}
+		if len(row.RelationAccess) > 0 {
+			remaining -= len(`,"relationAccess":{}`)
+			for key, link := range row.RelationAccess {
+				remaining -= len(`"":{"canOpen":false},`) + escapedBound(key) + imageBound(link.Avatar) + imageBound(link.Cover)
+				if remaining < 0 {
+					return 0, false
+				}
 			}
 		}
 		if remaining < 0 {
-			return false
+			return 0, false
 		}
 	}
-	return true
+	return remaining, true
+}
+
+type queryPageBudget struct {
+	remaining int
+	exact     bool
+}
+
+// Return the accepted row count and a hint for the next SQL fetch. An
+// estimate can save encoding work, but must never shorten a page or force
+// smaller fetches. Switch to exact accounting at most once per page.
+func (b *queryPageBudget) take(previous, rows []records.Row, final bool) (int, int, error) {
+	if len(rows) == 0 {
+		return 0, 0, nil
+	}
+	if !b.exact {
+		left, ok := queryPageBound(rows, b.remaining)
+		meanBound := (b.remaining - left) / len(rows)
+		if ok && (final || left >= maxQueryChunk*meanBound) {
+			b.remaining = left
+			return len(rows), maxQueryChunk, nil
+		}
+	}
+	var size rowSize
+	encoder := json.NewEncoder(&size)
+	if !b.exact {
+		for i := range previous {
+			if err := encoder.Encode(&previous[i]); err != nil {
+				return 0, 0, err
+			}
+		}
+		b.remaining = queryPageBytes - int(size) + len(previous) // exclude one newline per row
+		b.exact = true
+	}
+	before := b.remaining
+	for i := range rows {
+		size = 0
+		if err := encoder.Encode(&rows[i]); err != nil {
+			return 0, 0, err
+		}
+		n := int(size) - 1
+		if n > b.remaining {
+			return i, 0, nil
+		}
+		b.remaining -= n
+	}
+	mean := (before - b.remaining) / len(rows)
+	return len(rows), min(maxQueryChunk, b.remaining/mean+1), nil
 }
 
 // Start with a small sample for free-form documents. The component is only
@@ -181,7 +292,7 @@ func (t *recordTx) initialQueryChunk(object string, plan selection, related *rel
 			return 8
 		}
 	}
-	return 100
+	return maxQueryChunk
 }
 
 func (t *recordTx) readQueryPage(object string, q records.Query, base selection, order queryOrder, pos queryPosition, page records.QueryPage) (records.QueryPage, error) {
@@ -190,10 +301,8 @@ func (t *recordTx) readQueryPage(object string, q records.Query, base selection,
 		return page, err
 	}
 	related.includeLinks(base.fields)
-	remaining := queryPageBytes
+	budget := queryPageBudget{remaining: queryPageBytes}
 	chunk := t.initialQueryChunk(object, base, related)
-	var size rowSize
-	encoder := json.NewEncoder(&size)
 	for {
 		plan := base
 		plan.args = slices.Clone(base.args)
@@ -205,49 +314,45 @@ func (t *recordTx) readQueryPage(object string, q records.Query, base selection,
 			fetch++
 		}
 		order.apply(&plan, pos, fetch)
+		// Once the first batch is consumed, the normal seek position
+		// already includes the offset. Never skip it again within a page.
+		if pos.ID == "" && q.LiveOffset > 0 {
+			plan.from += " OFFSET " + addArg(&plan.args, q.LiveOffset)
+		}
 		rows, err := t.loadSelection(object, &plan, false)
 		if err != nil {
 			return page, err
 		}
-		if err := related.project(t, object, rows[:min(len(rows), requested)]); err != nil {
+		final := len(rows) < fetch || len(rows) > requested
+		if !final && related != nil && related.memo == nil {
+			related.memo = make(displayMemo)
+		}
+		candidates := rows[:min(len(rows), requested)]
+		if err := related.project(t, object, candidates); err != nil {
 			return page, err
 		}
-		final := len(rows) < fetch || len(rows) > requested
-		fits := final && fitsScalarPage(rows[:min(len(rows), requested)], remaining)
-		before := remaining
-		for i, row := range rows {
-			if i == requested {
-				page.NextCursor, err = order.encode(pos)
-				return page, err
-			}
-			if !fits {
-				size = 0
-				if err := encoder.Encode(row); err != nil {
-					return page, err
-				}
-				bytes := int(size) - 1 // Exclude the encoder newline from the page budget.
-				if bytes > remaining {
-					if len(page.Items) == 0 {
-						return page, records.ErrQueryTooLarge
-					}
-					page.NextCursor, err = order.encode(pos)
-					return page, err
-				}
-				remaining -= bytes
-			}
-			page.Items = append(page.Items, row)
-			pos = queryPosition{ID: row.ID}
+		n, next, err := budget.take(page.Items, candidates, final)
+		if err != nil {
+			return page, err
+		}
+		if n > 0 {
+			page.Items = append(page.Items, rows[:n]...)
+			pos = queryPosition{ID: rows[n-1].ID}
 			if len(plan.positions) > 0 {
-				pos.Values = plan.positions[i]
+				pos.Values = plan.positions[n-1]
 			}
+		}
+		if n < len(rows) {
+			if len(page.Items) == 0 {
+				return page, records.ErrQueryTooLarge
+			}
+			page.NextCursor, err = order.encode(pos)
+			return page, err
 		}
 		if final {
 			return page, nil
 		}
-		// Use the last sample to bound speculative hydration. A single
-		// oversized successor ends the page at the last accepted position.
-		mean := (before - remaining) / len(rows)
-		chunk = min(100, remaining/mean+1)
+		chunk = next
 	}
 }
 

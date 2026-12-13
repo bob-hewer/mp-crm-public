@@ -124,6 +124,7 @@ func (t *recordTx) queryFilter(object string, raw json.RawMessage, text string, 
 	if root == nil {
 		return "TRUE", nil
 	}
+	plan.usesClock = plan.usesClock || root.UsesClock()
 	compiler := filterCompiler{tx: t, object: object, plan: plan, args: &plan.args, joins: make(map[string]pathSource)}
 	stmt, err := compiler.node(root)
 	if err == nil && plan.source != nil && compiler.inputs == nil {

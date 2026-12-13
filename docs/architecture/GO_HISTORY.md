@@ -1,6 +1,6 @@
 # Go record history and live changes
 
-[Record commands](RECORDS.md#go-record-api) produce one committed change per affected identity per transaction. Two readers use the [history port](../../mp-backend/internal/core/records/history.go). The browser history route returns authorized differences for a single record. The live adapter uses IDs and versions to invalidate a card or list, then the client requests the current projection.
+[Record commands](RECORDS.md#go-record-api) produce one committed change per affected identity per transaction. The browser history route returns authorized differences for a single record. The [live adapter](LIVE_UPDATES.md) uses the committed journal to deliver change notifications or refresh an authorized selection.
 
 ## Commit boundary
 
@@ -38,4 +38,6 @@ Filters combine by intersection. Pagination and field matching run on the projec
 
 The same transaction issues `NOTIFY mpcrm_record_changes` with an empty payload. The listener uses an independent connection, subscribes to record and collaboration changes and wakes its consumer immediately after subscribing. The consumer can then read everything committed up to its snapshot, including changes made during a disconnection. Wake-ups can be coalesced. The database supplies the cursor and events.
 
-The live reader verifies `read` on every request and returns changes in ascending order. It may advance the cursor over other objects or inaccessible records. A full page stops at its last returned event. A cursor beyond the current head requires resynchronization, as does a gap too large for the live adapter to replay. Permanent removal or loss of access invalidates a single-card subscription. Live events contain no field names or values and confer no right to save over a newer version.
+The [notification reader](LIVE_UPDATES.md#change-notifications) verifies `read` on every request and returns changes in ascending order. It may advance the cursor over other objects or inaccessible records. A full page stops at its last returned event. A cursor beyond the current head requires resynchronization, as does a gap too large for the live adapter to replay. Permanent removal or loss of access invalidates a single-card subscription. The event envelope contains no field names or values and grants no right to save over a newer version.
+
+[Live pages](LIVE_UPDATES.md#live-pages) use the journal head as a refresh point. The ordinary authorized query reads the latest values from the same database snapshot. A change to a related object can affect the projection without an event on its root. The journal's private before and after images stay on the server.

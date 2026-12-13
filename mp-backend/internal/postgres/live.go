@@ -33,7 +33,11 @@ func (r *RecordRepository) LiveState(ctx context.Context, p access.Principal, s 
 		if err = t.allow(ref.Object, "read"); err != nil {
 			return err
 		}
-		if s.After != nil {
+		if s.Query != nil {
+			if err = t.livePage(s, &state); err != nil {
+				return err
+			}
+		} else if s.After != nil {
 			page, e := repo.Changes(ctx, p, ref, *s.After, 100)
 			if e != nil && !errors.Is(e, records.ErrConflict) {
 				return e
@@ -44,7 +48,7 @@ func (r *RecordRepository) LiveState(ctx context.Context, p access.Principal, s 
 				state.Resync = true
 			}
 		}
-		if s.After == nil || state.Resync {
+		if s.Query == nil && (s.After == nil || state.Resync) {
 			if err = t.QueryRow(ctx, changeHeadSQL).Scan(&state.Cursor); err != nil {
 				return err
 			}

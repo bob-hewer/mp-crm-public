@@ -195,6 +195,10 @@ Follow `nextCursor` until absent, even on a short page. Restart from the beginni
 
 ## Related display fields
 
+The browser can keep a [live window](LIVE_UPDATES.md#live-pages) of this projection over WebSocket. Both transports use the [same page reader](../../mp-backend/internal/postgres/records_query.go). Within a selection, rows with identical access masks reuse the same field and attribute decisions. Each linked target still has its own visibility checks. When a large page needs several SQL batches, the reader reuses authorized target outputs along identical paths in that snapshot. It checks navigation and cycles for each source and discards these results at the page boundary.
+
+The reader can skip measuring each encoded row when an upper bound proves that the projection fits the byte limit. If the bound cannot establish that, it measures the accepted prefix and the remaining rows with the JSON encoder. Only actual row sizes can shorten a page. Continuation always starts after the last row returned.
+
 For a table, send `POST /records/Order/query` under either API prefix. For example, request the buyer's phone and office city without adding the buyer link to the visible columns.
 
 ```json

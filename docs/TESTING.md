@@ -29,6 +29,8 @@ The regular `core` suite covers normalization, possible lengths and error locati
 
 ### Focused checks
 
+For [live pages](architecture/LIVE_UPDATES.md#live-pages), the `core` group checks frame validation, row replacement, column additions and coalescing of viewport changes. The PostgreSQL groups cover visibility rules, linked values, cursor binding, time-dependent filters and skipped reads for unrelated commits. The `application` group exercises column reveal after a concurrent edit and replacement and renaming of a link through real loopback sockets. To isolate the cost of field grants and page sizing, run `go test -run '^$' -bench '^(BenchmarkPageReadAccess|BenchmarkLinkedPageBudget)$' -benchmem ./internal/postgres` in `mp-backend/`. These measurements exclude the database, network and browser.
+
 For Go collaboration, use the disposable PostgreSQL and Redis fixtures in the [backend guide](../mp-backend/README.md#verification). Run `go test -race -count=1 -run 'History|Collaboration|Push|Live|PassiveSession|BrowserAdministratorPublishesDurableMetadata|WebContract' ./internal/postgres ./internal/api/web ./internal/core/push ./internal/iam ./internal/app ./tools/webopenapi`. The browser test uses real session cookies and a loopback WebSocket to compare two users, deny an unrelated group, replay a change and handle a stale save and deletion. The Web Push tests use a local TLS receiver. They do not contact user devices.
 
 For CLI changes, run the [Go module checks](../mp-backend/README.md#verification) from `mp-backend/`. Run `bash scripts/ci/test-go.sh application` from the repository root for the process and service tests. Include the [production image check](#installation-upgrades-and-recovery) for changes to startup, migration, maintenance or storage.
@@ -671,12 +673,14 @@ Individual test run results and temporary diagnostic materials are not part of t
 From `mp-backend`, set `MPCRM_TEST_METADATA_DATABASE_URL` to the disposable PostgreSQL fixture. Run the [cost checks](../mp-backend/internal/postgres/records_page_cost_test.go) without other workloads when comparing times.
 
 ```sh
-go test -count=1 -v -run '^Test(RulePage.*|InverseClear.*|InverseRemovalBudget|BatchFKConflict.*|HeavyPageCost|ScalarPageBound|PageRelationBatchCost|RelatedDisplayFields.*|DraftRelatedDisplayFields|HiddenRecordFieldPublication)$' ./internal/postgres
+go test -count=1 -v -run '^Test(RulePage.*|InverseClear.*|InverseRemovalBudget|BatchFKConflict.*|HeavyPageCost|QueryPageBound|QueryPageBudget.*|PageAccessReusesOnlyMatchingRowScopes|PageRelationBatchCost|RelatedDisplayFields.*|DraftRelatedDisplayFields|HiddenRecordFieldPublication)$' ./internal/postgres
+go test -run '^$' -bench '^BenchmarkLivePageWire$' -benchmem ./internal/api/web
 ```
 
 - Check [related display values](architecture/QUERY_API_GO.md#related-display-fields) with repeated targets, two steps, restricted attributes and draft nodes. Compare the SQL counts for one and many roots. Republish a hidden field and verify that both stored values and files become available again when visibility is restored. Run `TestRecordGraphThroughBrowserAndPublicAPI` in `./internal/app` with Redis to cover both transports and private draft revisions.
 - Compare statement counts for 1, 10 and 100 rows sharing one rule dependency. Check that the editor state still reflects the related value and that export reads skip presentation rules. The two-hop case varies visibility across roots.
 - Compare inverse clears at the same sizes, including statements inside pgx batches. Exercise scoped writers separately. Excessive discovered work must fail before changing links. A failed batched assignment must identify the submitted endpoint and roll back every affected owner.
 - Follow the query cursor through 100 rows of 256 KiB each. Compare the PostgreSQL row counts for the body projection with the number delivered. Verify all IDs and payloads, including the final short page.
+- Compare the live frame for an initial window with a single changed link title at a fixed root version. The benchmark includes comparison and JSON encoding for 40 or 200 rows with 100 fields and 20 links. `JSON-B/frame` excludes WebSocket framing and compression. The timing excludes SQL, network transfer and browser rendering.
 
 Use the [wide HTTP matrix](#wide-record-query-measurements-in-go) to check that small scalar projections retain their fast path. To diagnose duplicate serialization, pass `-cpuprofile` and `-memprofile` with private temporary paths and inspect `go tool pprof -alloc_objects` and the CPU profile. The profiles cover setup and client decoding as well as server work. Compare the warm request counters separately.

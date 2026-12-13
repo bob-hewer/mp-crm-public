@@ -200,7 +200,7 @@ func TestDraftRelatedDisplayFields(t *testing.T) {
 
 func TestRelatedDisplayFieldsCycleAndPageBudget(t *testing.T) {
 	ctx := t.Context()
-	repo, _, admin := recordFixture(t, fstest.MapFS{
+	repo, pool, admin := recordFixture(t, fstest.MapFS{
 		"definition/objects/Note.json": {Data: []byte(`{"fields":{"body":{"type":"long_text"},"parent":{"type":"relation"}},"relations":{"parent":{"targets":["Note"]}}}`)},
 	})
 	body := strings.Repeat("x", 256*1024)
@@ -214,14 +214,21 @@ func TestRelatedDisplayFieldsCycleAndPageBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := records.Query{Fields: []string{}, RelatedFields: []string{"parent.body", "parent.parent.name"}, Search: "Child", Sort: []records.QuerySort{{Field: "name"}}, Limit: 20}
-	page, err := repo.Query(ctx, admin, "Note", q)
+	reader, tr := costReader(t, repo, pool)
+	page, err := reader.Query(ctx, admin, "Note", q)
 	if err != nil || len(page.Items) != 15 || page.NextCursor == "" {
 		t.Fatal("expected a short page", len(page.Items), err)
 	}
+	if tr.hydrated != 1 {
+		t.Fatalf("read a shared parent body %d times within one page", tr.hydrated)
+	}
 	q.Cursor = page.NextCursor
-	tail, err := repo.Query(ctx, admin, "Note", q)
+	tail, err := reader.Query(ctx, admin, "Note", q)
 	if err != nil || len(tail.Items) != 1 || tail.NextCursor != "" {
 		t.Fatal("unexpected continuation", len(tail.Items), err)
+	}
+	if tr.hydrated != 2 {
+		t.Fatalf("each new page must recheck the parent, read count %d", tr.hydrated)
 	}
 	var cycles int
 	for _, row := range append(page.Items, tail.Items...) {

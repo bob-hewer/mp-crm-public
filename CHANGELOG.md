@@ -6,6 +6,9 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
+- Browser [live pages](docs/architecture/LIVE_UPDATES.md#live-pages) deliver the current card or table window and subsequent changes over WebSocket. Changing the visible columns refreshes their values on the same connection. The existing change notification mode remains available.
+- A [single relation member deletion](docs/architecture/RECORDS.md#atomic-membership-edits) can return the updated relation and version with `Prefer: return=representation`, saving a follow-up read.
+
 - The [Go runtime](docs/ARCHITECTURE.md#go-process-and-service-ownership) runs the HTTP API, background work and local operator interface in one daemon. [Browser sessions](docs/architecture/AUTHENTICATION.md), [integration credentials](docs/architecture/INTEGRATIONS.md) and [role grants](docs/architecture/ACL.md) protect separate entry points.
 - The browser API supports [comments, favorites and the inbox](docs/architecture/GO_COLLABORATION.md), [live updates](docs/architecture/LIVE_UPDATES.md), [Web Push](docs/architecture/GO_PUSH.md) and [preferences](docs/architecture/PREFERENCES.md).
 - A local [table benchmark](docs/TESTING.md#concurrent-browser-table-benchmark) measures throughput, response latency, CPU and memory across five load levels using a disposable installation. The [mixed workload](docs/TESTING.md#concurrent-users-on-different-tables) compares simultaneous requests across three objects and three permission profiles. The [write workload](docs/TESTING.md#concurrent-updates) verifies saved versions, projected fields and competing edits.
@@ -33,6 +36,8 @@ Published sections describe their respective releases. For current installation 
 - Go clients can address validation failures by field and draft UUID, edit several versioned records in a graph and see nonblocking required-field warnings when opening an incomplete record.
 
 ### Changed
+
+- Go [record queries](docs/architecture/QUERY_API_GO.md#related-display-fields) reuse access checks and related values within a page and avoid redundant JSON encoding when the result is known to fit.
 
 - [Phone and contact fields](docs/architecture/FIELD_VALUES_GO.md#international-phone-numbers) in Go now reject unknown international calling codes and impossible lengths on assignment, including draft edits. A number of possible length can still be saved when its range is unfamiliar. Existing values remain readable. Check configured phone defaults before publishing metadata.
 - Go record lists, search results and relation pickers include [avatars and optional covers](docs/architecture/GO_IMAGES.md#record-images-in-collections). A readable label can display a small avatar on a closed link. Before upgrading, check source label grants and keep at most one active `image` field per object. Record image uploads validate JPEG, PNG, GIF and WebP content before transfer.

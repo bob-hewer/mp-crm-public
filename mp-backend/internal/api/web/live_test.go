@@ -13,6 +13,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
+	"mpcrm/internal/utils/jsonutil"
 )
 
 type liveProbe struct {
@@ -50,7 +51,20 @@ func TestLiveBoundaryAndShutdown(t *testing.T) {
 			t.Fatal(tc, resp, e)
 		}
 	}
-	for _, raw := range []string{`{"csrfToken":"other"}`, `{"csrfToken":"session-csrf","after":12}`, `{"csrfToken":"session-csrf","object":"Note","after":-1}`, `{"csrfToken":"session-csrf","object":"Note","object":"Order"}`, `{"csrfToken":"session-csrf","id":"oops"}`, `{"csrfToken":"session-csrf","user":"wrong"}`} {
+	for _, raw := range []string{
+		`{"csrfToken":"other"}`, `{"csrfToken":"session-csrf","after":12}`, `{"csrfToken":"session-csrf","object":"Note","after":-1}`,
+		`{"csrfToken":"session-csrf","object":"Note","object":"Order"}`, `{"csrfToken":"session-csrf","id":"oops"}`, `{"csrfToken":"session-csrf","user":"wrong"}`,
+		`{"csrfToken":"session-csrf","query":{"fields":["name"]}}`,
+		`{"csrfToken":"session-csrf","object":"Note","query":{}}`,
+		`{"csrfToken":"session-csrf","object":"Note","query":{"fields":["name"],"limit":201}}`,
+		`{"csrfToken":"session-csrf","object":"Note","query":{"fields":["name"],"offset":-1}}`,
+		`{"csrfToken":"session-csrf","object":"Note","query":{"fields":[],"cursor":"abc","offset":0}}`,
+		`{"csrfToken":"session-csrf","object":"Note","query":{"fields":[],"offset":1.5}}`,
+		`{"csrfToken":"session-csrf","object":"Note","query":{"fields":[],"includeAvatar":null}}`,
+		`{"csrfToken":"session-csrf","object":"Note","query":{"fields":[],"countOnly":true}}`,
+		`{"csrfToken":"session-csrf","object":"Note","query":{"fields":[],"Filter":{}}}`,
+		`{"csrfToken":"session-csrf","object":"Note","after":0,"query":{"fields":[]}}`,
+	} {
 		c, _, e := websocket.Dial(ctx, addr, options(origin))
 		if e != nil {
 			t.Fatal(e)
@@ -84,5 +98,42 @@ func TestLiveBoundaryAndShutdown(t *testing.T) {
 	}
 	if _, _, e = c.Read(ctx); e == nil {
 		t.Fatal("shutdown retained a socket")
+	}
+}
+
+func TestLiveWindowPosition(t *testing.T) {
+	frame := func(raw string) map[string]any {
+		t.Helper()
+		m, err := jsonutil.ParseObject([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	sub, ok := liveSubscription(frame(`{"csrfToken":"token","object":"Note","query":{"fields":[],"offset":120,"limit":20}}`), "token")
+	if !ok || sub.Query.LiveOffset != 120 || sub.Query.Limit != 20 {
+		t.Fatal("invalid initial window", sub)
+	}
+	change, ok := decodeLiveEdit(frame(`{"query":{"fields":["name"],"offset":300}}`), sub)
+	if !ok || change.query.LiveOffset != 300 {
+		t.Fatal("invalid viewport edit", change)
+	}
+	sub.ID = records.NewID()
+	if _, ok := decodeLiveEdit(frame(`{"query":{"fields":["name"],"offset":300}}`), sub); ok {
+		t.Fatal("card accepted a viewport offset")
+	}
+}
+
+func TestLiveEditsCoalesceWithoutBlockingReader(t *testing.T) {
+	c := &liveClient{wake: make(chan struct{}, 1)}
+	c.queue(liveEdit{field: new("name")})
+	for i := range 120 {
+		c.queue(liveEdit{query: &records.Query{LiveOffset: i}})
+	}
+	c.queue(liveEdit{field: new("")})
+	edit := c.take()
+	if len(c.wake) != 1 || edit.query == nil || edit.query.LiveOffset != 119 || edit.queries != 120 ||
+		edit.field == nil || *edit.field != "" || c.take() != (liveEdit{}) {
+		t.Fatal("lost the final viewport, selection number or blur", edit)
 	}
 }

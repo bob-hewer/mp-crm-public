@@ -51,6 +51,12 @@ func (h *Handler) executeQuery(w http.ResponseWriter, r *http.Request, p iam.Pri
 	return Result{http.StatusOK, page}, err
 }
 
+// DecodeRecordQuery applies the same wire contract to nested browser queries.
+// The caller still restricts modes such as candidate and draft selections.
+func DecodeRecordQuery(m map[string]any) (records.Query, error) {
+	return decodeQuery(m, false)
+}
+
 func decodeQuerySource(value any) (*records.QuerySource, error) {
 	m, ok := value.(map[string]any)
 	if !ok {

@@ -2,13 +2,97 @@
 
 ## Go browser protocol
 
-This is the server contract for [record views](GO_PRESENTATION.md) and [collaboration](GO_COLLABORATION.md). The [React entry flow](CLIENT_RUNTIME.md#entry-and-navigation) currently has no subscription client.
+This is the server contract for [record views](GO_PRESENTATION.md) and [collaboration](GO_COLLABORATION.md). Use a [live page](#live-pages) to display current values or omit `query` to follow change notifications. See the [client runtime](CLIENT_RUNTIME.md) for browser integration.
 
 Open `/api/web/live` over WebSocket on the browser origin (WSS with HTTPS). One connection follows one list, one saved card or only the account's personal updates. Use the existing session cookie. The [router](../../mp-backend/internal/api/web/live.go) checks the exact configured Origin. It rejects query strings and Authorization headers. The public integration API has no browser subscriptions. A daemon accepts at most 256 connections and eight per user, responding with HTTP 429 before upgrade when full.
 
 ### Subscribing
 
-After HTTP 101 send one JSON text frame within five seconds. Obtain `csrfToken` from `GET /api/web/iam/session` and keep it out of URLs. Each incoming client message is limited to 4,096 bytes.
+After HTTP 101 send one JSON text frame within five seconds. Obtain `csrfToken` from `GET /api/web/iam/session` and keep it out of URLs. A client message carrying a query can use up to 128 KiB to accommodate the continuation and the projection. Other client messages are limited to 4,096 bytes.
+
+### Live pages
+
+Request the visible window and the columns needed to render it. For a table, send a [record query](QUERY_API_GO.md) with an explicit array of logical `fields`. A card adds the saved `id` and uses only projection options. Neither request uses `after`. The first `ready` includes the current selection and replaces the separate initial query for these values. The session, current permissions, journal head and data are checked before sending the page.
+
+```json
+{
+  "csrfToken":"<session token>",
+  "object":"Order",
+  "query":{
+    "fields":["name","buyer","balance"],
+    "relatedFields":["buyer.phone"],
+    "sort":[{"field":"name"}],
+    "limit":40,
+    "includeTotal":true
+  }
+}
+```
+
+```json
+{
+  "csrfToken":"<session token>",
+  "object":"Order",
+  "id":"09aa57a3-82d0-468c-9091-95706e6c6d15",
+  "query":{"fields":["name","balance"],"includeAvatar":false}
+}
+```
+
+For the card above, the first message can look like this.
+
+```json
+{
+  "type":"ready","cursor":184,"selection":1,"presence":[],"comments":true,"personal":true,
+  "page":{
+    "order":["09aa57a3-82d0-468c-9091-95706e6c6d15"],
+    "items":[{"id":"09aa57a3-82d0-468c-9091-95706e6c6d15","version":8,"values":{"name":"Order 42","balance":"7000"}}],
+    "nextCursor":""
+  }
+}
+```
+
+* The table supports `filter` or `filterText`, `sort`, `search`, `includeTotal`, `limit` and a position. The [200-row and 4 MiB limits](QUERY_API_GO.md) apply before comparing pages. Requests for candidates, draft sources and count-only queries stay on HTTP. Cards use the one identified row. Image options and [related fields](QUERY_API_GO.md#related-display-fields) work on both. An empty `fields` array requests no direct values.
+* Use `cursor` for sequential scrolling. For a jump, the table can instead use `offset`, a zero-based integer from 0 to 2147483647 in the authorized, filtered and sorted result. Repeat the offset when keeping that window. Deep offsets can cost more to scan. A request can use only one position mechanism. A short page with a continuation still has more rows.
+* A virtualized client can request a small margin around the visible rows. Keep the current window rendered while preparing its replacement. Share identical reads within the same account, permissions, schema and selection. Avoid an HTTP fetch for rows already supplied by this socket. If prefetching adjacent windows, bound the buffer, cancel superseded reads and refresh a returning window before relying on its contents.
+* A requested field can have [dynamic rules](FIELD_VALUES_GO.md#dynamic-rules). The server returns the available `ruleStates` for requested fields and keeps auxiliary values private. Keep conditionally visible fields in the request if the rule must stay current. When a column was left out entirely, request it again on reveal. A page is a query projection. It does not replace the [editor warning check](RECORDS.md#errors-and-warnings) on a detail read or save.
+
+#### Switching windows and applying changes
+
+Send a complete replacement `query` on the same socket when changing columns, sort, filter or window. This keeps the object and optional card ID fixed. Reuse the current cursor or the latest `nextCursor` on that socket when changing projection only. A change to criteria or order requires a fresh position. HTTP cursors keep their ordinary query binding.
+
+```json
+{"query":{"fields":["name","balance","status"],"includeAvatar":false}}
+```
+
+```json
+{
+  "type":"update","cursor":184,"selection":2,"presence":[],
+  "page":{
+    "items":[],
+    "extend":[{"id":"09aa57a3-82d0-468c-9091-95706e6c6d15","version":8,"values":{"status":"open"}}],
+    "nextCursor":""
+  }
+}
+```
+
+The initial `selection` is 1. Count each subsequent query sent on this socket. The server can combine rapid changes and acknowledge the last selection directly. Even an identical selection receives a page acknowledgement. Apply every received page in socket order to the confirmed snapshot. Render only the latest requested window. A cursor can repeat on a projection change or a clock tick. A linked value may change while the version of its source stays the same.
+
+| Member | Client action |
+| --- | --- |
+| `page.items` | Replace each returned row in the confirmed selection by ID. Remove old keys absent from the replacement. Treat the link identity, title, navigation rights, image and related values as one update. |
+| `page.extend` | Add only the supplied keys in `values` and `relatedValues` to the matching ID and version. Keep explicit nulls. A missing baseline requires a fresh subscription. |
+| `page.order` | Replace membership and order together after applying the rows. Evict missing IDs. An empty array clears the window. An omitted order preserves the prior order. |
+| `page.nextCursor` and `page.total` | Replace the continuation on every page. An empty string ends the selection. Only a query requesting a total gets a current count. |
+| No `page` | Preserve the selection on presence, personal or discussion updates. Handle connection and permission failures separately. |
+
+The [page reader](../../mp-backend/internal/postgres/live_page.go) checks the committed journal against the objects read by the plan. A direct card can skip changes to unrelated rows. Links include the sources of display names. If a private dependency cannot be narrowed down safely, a commit triggers a fresh authorized query. Time-dependent filters and rules also refresh on the 15-second check. The server re-evaluates the bounded selection so that a row entering or leaving a filter can change the order, count and continuation together.
+
+The [socket comparison](../../mp-backend/internal/api/web/live_page.go) retains row fingerprints, IDs, bounded column names and pagination metadata between reads. It compares the complete projected JSON. When adding columns it can send `extend` if removing the added keys reproduces the previous fingerprint. Access changes, removals or uncertainty use full replacement rows. Several committed changes can become one display update. Use [history](GO_HISTORY.md) to inspect individual edits.
+
+On reconnect, start with a fresh query and replace the old baseline. A projected `resync` ends the subscription. Refresh permissions and schema and check the selection, cursor and size before subscribing again. Avoid retrying a rejected projection unchanged. On `revoked`, remove inaccessible data immediately. Discard frames from retired sockets. Keep pending input separate from the server snapshot.
+
+### Change notifications
+
+Without `query`, the subscription follows the journal. For example, a reconnect for a saved card can send the following frame.
 
 ```json
 {"csrfToken":"<session token>","object":"Order","id":"09aa57a3-82d0-468c-9091-95706e6c6d15","after":183}
@@ -41,7 +125,11 @@ The cursor advances past changes outside the subscription. Gaps between event nu
 
 On a saved card send `{"field":"name"}` when focusing an editable field, repeat within 30 seconds while editing and send `{"field":""}` on blur. The indication expires after 45 seconds at the next refresh. Presence is advisory and local to the daemon. A readable user may appear without a field when the viewer lacks access to it. An invalid or forbidden focus can close the subscription. The server never accepts another user's identity in a focus frame.
 
-Keep the accepted record, submitted patch and any newer local changes separate. A live event can precede its own HTTP response. Use the successful response version to reconcile it. A higher version requires a fresh read. Preserve pending local input on every refresh. On a stale browser card PATCH, HTTP 409 `record_version_conflict` may include `current`, a fresh authorized root for comparison. If absent, repeat the authorized GET. Compare against the original baseline before submitting a corrected command with the current version and a new idempotency key. A failed operation never becomes a successful edit through WebSocket.
+Keep the accepted record, submitted patch and any newer local changes separate. Submit only changed writable attributes. Coalesce blur and explicit save of the same edit. Reuse the [same command key](RECORDS.md#retrying-a-mutation) when retrying a lost response. Use one [membership delta](RECORDS.md#atomic-membership-edits) for a set of additions and removals, preserving participants outside the loaded view.
+
+Keep the pending value visible until its acknowledgement or an explicit failure. Where a published calculation can be evaluated locally, show its result while waiting. A live event can precede its own HTTP response. Reconcile accepted versions without overwriting newer input or replacing a fresh live projection with stale related data from an acknowledgement. Merge a partial relation response only into its own field. Keep newly selected labels and images together with their target. A matching confirmation needs no redraw or duplicate read. A notification without an adequate projection requires an authorized refresh.
+
+On a stale browser card PATCH, HTTP 409 `record_version_conflict` may include `current`, a fresh authorized root for comparison. If absent, repeat the authorized GET. Compare against the original baseline before submitting a corrected command with the current version and a new idempotency key. A failed operation never becomes a successful edit through WebSocket.
 
 ### Delivery and recovery
 
