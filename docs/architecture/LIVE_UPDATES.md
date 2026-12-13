@@ -2,13 +2,13 @@
 
 ## Go browser protocol
 
-This is the server contract for [record views](GO_PRESENTATION.md) and [collaboration](GO_COLLABORATION.md). Use a [live page](#live-pages) to display current values or omit `query` to follow change notifications. See the [client runtime](CLIENT_RUNTIME.md) for browser integration.
+This is the server contract for [record views](GO_PRESENTATION.md) and [collaboration](GO_COLLABORATION.md). Use a [live page](#live-pages) to display current values or omit `query` to follow change notifications. See [live records in React](CLIENT_RUNTIME.md#live-records-in-react) for the subscription, display and editing lifecycle.
 
 Open `/api/web/live` over WebSocket on the browser origin (WSS with HTTPS). One connection follows one list, one saved card or only the account's personal updates. Use the existing session cookie. The [router](../../mp-backend/internal/api/web/live.go) checks the exact configured Origin. It rejects query strings and Authorization headers. The public integration API has no browser subscriptions. A daemon accepts at most 256 connections and eight per user, responding with HTTP 429 before upgrade when full.
 
 ### Subscribing
 
-After HTTP 101 send one JSON text frame within five seconds. Obtain `csrfToken` from `GET /api/web/iam/session` and keep it out of URLs. A client message carrying a query can use up to 128 KiB to accommodate the continuation and the projection. Other client messages are limited to 4,096 bytes.
+After HTTP 101 send one JSON text frame within five seconds. Use the `csrfToken` from the [authenticated entry state or session response](AUTHENTICATION.md#browser-sign-in) and keep it out of URLs. A client message carrying a query can use up to 128 KiB to accommodate the continuation and the projection. Other client messages are limited to 4,096 bytes.
 
 ### Live pages
 

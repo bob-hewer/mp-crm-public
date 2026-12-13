@@ -1,6 +1,6 @@
 # UI components
 
-This is a **design reference** for record fields, forms and interactions. It describes the intended experience on future CRM screens. The [React runtime](CLIENT_RUNTIME.md) lists the screens, libraries and checks currently available. The [authentication form](../../mp-frontend/src/AuthForm.tsx) uses native fields and an inline alert. A component described here may still need an implementation, and a design example grants no API capability.
+This **design reference** describes how to compose CRM screens. The [React runtime](CLIENT_RUNTIME.md) distinguishes mounted screens, component examples and available adapters. The [authentication form](../../mp-frontend/src/AuthForm.tsx) already uses tiled CRM fields, shared controls and field diagnostics. The record views, workspace and administrative examples in Storybook are separate from the application's routes.
 
 Use the [published editor schema](FIELD_VALUES_GO.md#browser-editor) to decide which fields, operations and constraints a user can access. The [field type catalog](FIELD_VALUES_GO.md#factory-types) defines submitted values. The [layout contract](GO_METADATA.md#editor-layouts) describes how to request a projection. Keep presentation decisions separate from these server contracts.
 
@@ -19,7 +19,7 @@ Use the [published editor schema](FIELD_VALUES_GO.md#browser-editor) to decide w
 
 ## Where fields appear
 
-Use a shared reader and editor for each field family. A surface supplies the current projection, accessible label, density, editing session and actions. Keep an editor's draft through a change in focus or appearance. The surrounding form owns submission and error reconciliation.
+A CRM field combines its caption, help, state and value with the appropriate control. A grouped control joins adjacent primitives inside one field. A [layout group](LAYOUTS.md) arranges multiple fields. Choose the [layout and editing policy](CLIENT_RUNTIME.md#crm-fields) independently. Card fields own an edit session, while administrative fields stay outlined and leave submission to the enclosing form.
 
 | Surface | Intended placement and behavior |
 | --- | --- |
@@ -41,11 +41,11 @@ Use a shared reader and editor for each field family. A surface supplies the cur
 
 | State or placement | Interaction and appearance |
 | --- | --- |
-| Editable card value at rest | Use a quiet background. The first focus or click should activate the field with the current value and any local draft. |
-| Editing | Show a clear outline without changing the allocated width. Keep labels, spacing and action segments stable. |
-| Immutable value | Keep text at normal opacity with no edit caret. A link, badge, avatar, document or file can have its own authorized action. |
+| Editable card value at rest | Start with the ghost variant. Enter editing through the control. Follow the specific [link behavior](#relations) for a filled reference. |
+| Editing | Use the outline variant. Keep one edit active across segments and their popups. Commit a valid edit on Enter or when focus leaves the field. Escape cancels. Allow editors and open pickers to handle their own keys first. |
+| Read-only or disabled | A read-only value has no edit caret and can keep authorized navigation, viewing or copying actions. Dim disabled controls and disable their actions. |
 | Required, visible and editable | Follow the [evaluated rules](FIELD_VALUES_GO.md#field-state-on-the-form). A setting that hides a placement can leave an authorized value available to a rule. A [hidden field](GO_METADATA.md#hidden-record-fields) or denied value must stay out of the projection. |
-| Label | Give every control an accessible name even when its visible label is omitted. Associate required state, help and errors with the input. Support vertical labels and compact horizontal rows. |
+| Label | Give every control an accessible name. Put optional help at the far end of a tile caption or immediately after the label in a linear row. Reserve text selection for editable inputs and editors. |
 | Incomplete or invalid | Preserve the text, incomplete row or time segment. Mark invalid input with `aria-invalid` and link the reason to the affected control. Keep the error understandable without color. |
 | Keyboard focus | Show a visible focus treatment on the control, including focus inside a segmented input. Buttons, checkboxes, switches and radio buttons need their own keyboard indication. |
 
@@ -55,15 +55,15 @@ For a create-only value, allow changes while editing a creation draft. After the
 
 | Action | Position and behavior |
 | --- | --- |
-| Copy a scalar | Place the copy button next to a vertical label or at the end of a compact value. Offer it when a copyable value is present. In collections, act on the selected row. |
+| Copy a value | Offer a trailing action in card view mode when a copyable value is present. Keep the action inside text and rich text controls. In text and contact collections, copy the individual row. |
 | Copy a title | Place one neutral icon button immediately after the title. Confirm a successful clipboard write with a check mark and a tooltip. Preserve focus and the editing mode. |
-| Open, call, email or clear | Use trailing controls with localized accessible names. Only offer safe destinations. A required field must retain its last required value. |
+| Open, call, email or clear | Use trailing controls with localized names. Only offer safe destinations. Offer the ghost clear action on editable text. Keep rich text free of a clear action. Validate required values before submitting. |
 | Remove an item | Use the tag's removal action or a separate row button. Preserve all remaining values and pending edits. |
-| Reference actions | After the value, order the permitted actions as open target, expanded selection, unlink and expression mode. Omit the copy action. |
+| Reference actions | Open the target through its label or tag where permitted. Place an optional clear button before Search in the link layout. Omit copying. |
 | Expression mode | Place the Fx toggle last. Preserve its pressed state on blur and keep keyboard focus distinct. |
-| Save feedback | Distinguish pending, accepted and failed submissions. Copying, expanding or navigating should never save a changed value by itself. |
+| Save feedback | Keep the submitted value visible without interrupting editing. Report failures and preserve newer input. Follow the [card editing lifecycle](RECORD_CARDS.md#editing-and-leaving). |
 
-Join adjacent segments along their shared edge. Allocate the remaining width to the value. Keep single-line icon actions square and allow a wrapping group to grow vertically. Apply invalid state to the whole segmented control. Give nested selectors their own internal focus behavior.
+Join adjacent segments with only the outer corners rounded, including nested groups. Allocate the remaining width to the value. Keep single-line icon actions square and stretch adjoining segments to the height of a wrapping group. Apply invalid state to the whole control. Show card actions on hover of the relevant control or row and keep them visible during editing. Retain active toggles and configured tag actions in view mode.
 
 ## Text and contact fields
 
@@ -73,12 +73,12 @@ Join adjacent segments along their shared edge. Allocate the remaining width to 
 | `long_text` | Preserve line breaks. Expand a compact value in place where space permits. Keep multiline editing available from a table. |
 | `url` | Keep unfinished input editable. Enable navigation only for an accepted HTTP or HTTPS address. |
 | `email` | Retain the draft on an invalid paste. A complete address can expose a mail action. |
-| `phone` | Present the country and number as one group with a searchable country selector. Format as the user types. A typed or pasted international number should update the selected country when it can be identified. |
+| `phone` | Group the subscriber number with a country and calling code selector. Format as the user types. A typed or pasted international number should update the selected country when it can be identified. |
 | `contact` | Group kind, value and label. Apply the corresponding phone, email or URL behavior to the value. Keep the [contact attributes](FIELD_VALUES_GO.md#contacts-and-shared-choices) together. |
 
-Use the phone library's country data and formatting rules. Preserve national digits when changing the selected country and keep partial international input editable. Do not insert example numbers or placeholders. For submission use the normalized international number required by the [phone codec](FIELD_VALUES_GO.md#factory-types). Leave incomplete input in the editor.
+Use the phone library's country data and formatting rules. Preserve national digits when changing the selected country and keep partial international input editable. Do not insert example numbers or placeholders. For submission use the normalized international number required by the [phone codec](FIELD_VALUES_GO.md#international-phone-numbers). Leave incomplete input in the editor.
 
-In a compact row the preferred phone width is 220 px, capped by the available column. Keep that width in empty, filled and active states. Start empty single-line text and numeric fields at the same preferred width.
+A filled linear control fits its value and actions up to the available width. Use the shared empty width for ordinary controls and reserve the mask width for dates. Keep one caption width across the group. Multiline and vertical collections need a tiled placement.
 
 ## Numbers, Boolean and time
 
@@ -98,21 +98,21 @@ For a [task schedule](GO_TASKS.md), keep related start, end and duration control
 
 ## Arrays and options
 
-- `string_array` supports separate rows with an addition row or editable tags. Free-text suggestions should preserve arbitrary valid strings.
+- `string_array` uses separate rows. Keep one addition row below saved items. Add or Enter accepts a new item. Removing an item removes its entire row.
 - `multi_url`, `multi_email`, `multi_phone` and `multi_contact` reuse the corresponding scalar editors. Keep per-value actions and errors attached to the right item even if the user reorders the list while waiting for a response.
 - `enum` shows a localized label for a stable key. A badge can carry its icon and color. Choose a simple control for a short fixed list and searchable selection for a larger catalog.
-- `multi_enum` offers rows or tags with a shared selector. Keep already selected values visible as more results load. Preserve historical labels for inactive options and follow [available option rules](FIELD_VALUES_GO.md#available-options) for new choices.
+- `multi_enum` uses removable tags in a combobox. Keep already selected values visible as more results load. Preserve historical labels for inactive options and follow [available option rules](FIELD_VALUES_GO.md#available-options) for new choices.
 
-Allow tag editing through the item itself. Keep an unfinished addition separate from the accepted items. Preserve item order where the type is ordered. Show any item-count error on the collection and a value-specific issue on its item.
+Keep the remove action visible on removable tags. A tile may wrap selected tags, but an empty input line should disappear after editing. Linear groups scroll tags horizontally. Keep an unfinished addition separate from the accepted items. Preserve item order where the type is ordered. Show any item-count error on the collection and a value-specific issue on its item.
 
 ## Relations
 
 Use the [relation response](RECORDS.md#relation-labels-and-navigation) for each displayed value. A title can be visible even when the target is closed. When `canOpen` is false show plain text and any [authorized avatar](GO_IMAGES.md#avatars-on-closed-relations). Omit target navigation and do not request the original image, a cover or additional fields from that card. A multi-relation can mix open and closed targets. Evaluate each member independently.
 
-- A single `relation` selects one target. A `parent` can add a target-object selector. Keep object type and identity together, since titles can repeat.
-- A `relation_many` or `parent_many` value can wrap as tags, appear in rows or use a related table. Use the displayed endpoint's cardinality. A selector edits membership and a separate section action expands the view.
+- A single `relation` selects one target. A `parent` adds a target-object selector. Lock the type when filled. Keep the object key and identity together, since IDs can repeat across objects. A filled single tag leaves its own clear action when permitted and hides Search until cleared.
+- A `relation_many` or `parent_many` value can use rows with one shared Search segment or a combobox with tags. In the tag layout use the target's color and omit the type selector. A related table would be a separate presentation.
 - Place the avatar before the title. Use initials and consistent fallback colors when a photo is missing. Respect the permissions on the source field, the [file grant](ACL.md#file-and-administration-permissions) and the image response.
-- Offer quick suggestions while typing. The expanded picker opens below the whole control and closes the suggestion list. Preserve selections across pages. Keep a link to create a record only where creation is allowed.
+- Focus on an empty combobox opens suggestions. Search replaces suggestions with a [modal picker](../../mp-frontend/src/ui/RelationPicker.tsx) anchored to the button. Apply commits the proposed choice. Dismissal discards only the modal selection, preserving a prior explicit clear. Offer creation only where permitted.
 - For a partial membership list submit an [atomic delta](RECORDS.md#atomic-membership-edits). Unseen members must survive the edit. A rejected change retains the proposed selection for correction.
 
 ## Documents and media
@@ -123,7 +123,7 @@ Use the [relation response](RECORDS.md#relation-labels-and-navigation) for each 
 | `image` | Respect the field's avatar or cover role. Use the prepared size requested for the placement, retain the original only where access allows it and surface [image validation failures](GO_IMAGES.md#limits-and-failure-handling) on the field. |
 | `attachments` | Show the authorized file entries with download and removal actions where permitted. Keep pending uploads and errors visible. Attach the returned file identities through the [record operation](GO_ATTACHMENTS.md#stage-a-file). |
 
-For an attachment browser, render expandable field folders followed by related-record folders. Load each [tree level](GO_ATTACHMENTS.md#expand-the-attachment-tree) on demand. Honor returned limits and access decisions at every step.
+The [Storybook field examples](../../mp-frontend/src/ui/Fields.stories.tsx) use local files and images. A future attachment browser should render expandable field folders followed by related-record folders. Load each [tree level](GO_ATTACHMENTS.md#expand-the-attachment-tree) on demand. Honor returned limits and access decisions at every step.
 
 ## Generated and calculated fields
 
@@ -139,7 +139,7 @@ Render results through their own type and [read policy](CALCULATIONS.md#reading-
 
 ## Expression fields
 
-- Use the regular field frame, density, error state and focus treatment. Render source references as compact tokens and make a read-only expression selectable without activating editing.
+- Use the [administrative expression editor](../../mp-frontend/src/ui/ExpressionField.tsx) for definitions and substitutions. Expression definitions keep Fx active. Filters can switch between a field-path combobox and the Monaco editor. Render recognized source references as compact tokens.
 - Keep source spelling, whitespace, delimiters, escaping and incomplete input. Support range selection, input composition, paste, undo, redo and atomic deletion around tokens.
 - Offer completion at the caret and a separate searchable source tree. Return focus and insert at the saved selection. Each consumer declares its allowed sources and result types.
 - Keep literal and expression drafts independently. Save the original source and its binding or version envelope. Preserve exact decimal text.
@@ -171,14 +171,14 @@ Use the local Tabler React icon package listed in the [client manifest](../../mp
 
 ## Pointer drag
 
-Use dnd-kit for sortable lists and draggable entries. Require an intentional drag before moving an item. Keep clicks, text selection and ordinary scrolling available. Show the prospective destination and keep the original position on cancellation. Provide a keyboard alternative and visible focus.
+Use dnd-kit for sortable lists and draggable entries. Require an intentional drag before moving an item. Keep clicks and ordinary scrolling available. Allow text selection inside editors. Show the prospective destination and keep the original position on cancellation. Provide a keyboard alternative and visible focus.
 
 For [board moves](GO_PRESENTATION.md#kanban), use the authorized move operation and reconcile the accepted result. Preserve the previous state on a rejection and explain the failure. Keep dragging, resizing and ordinary activation separate.
 
 ## Page messages
 
-Give page-level feedback a shared host below the header. Center the stack within the viewport and cap its width at 640 px. Use an opaque surface per message and transparent gaps. Respect reduced motion. The design calls for five seconds for errors and warnings, one second for success and explicit dismissal for information. Reset the deadline on replacement and clear messages when their view closes.
+Use the [shared feedback components](CLIENT_RUNTIME.md#record-views-and-feedback). Keep actionable page errors in an alert. Use the themed notification host for transient messages and request persistence when explicit dismissal is needed. The host chooses the viewport position. Respect reduced motion.
 
-Associate [validation issues](FIELD_VALUES_GO.md#validation-boundary) with the submitted field, attribute and collection item. Show the localized label and permitted reason. Preserve the user's input and keep a rejected dialog open. Closing a page message leaves the invalid state on the field until corrected. Treat access failures and unavailable services separately from input errors.
+Associate [validation issues](FIELD_VALUES_GO.md#validation-boundary) with the submitted field, attribute and collection item. The [caption indicator](CLIENT_RUNTIME.md#field-actions) shows an error first, then a warning, then help when no diagnostic remains. Pin the localized reason in a themed tooltip until resolved. Keep diagnostic text out of the layout so field heights stay stable. Preserve the user's input and keep a rejected dialog open. Closing a page message leaves the invalid state on the field until corrected. Treat access failures and unavailable services separately from input errors.
 
-Before submitting a record, check the [published validation profile](FIELD_VALUES_GO.md#browser-editor). Preserve partial text and distinguish missing input from an explicit clear. Use the server's validation operation when required. Reconcile only the result matching the submitted revision and local inputs. A failed request does not establish that the draft is valid.
+Follow the [editor validation sequence](CLIENT_RUNTIME.md#field-validation-contract-for-the-editor). Check on the first attempt to commit. After a failure, recheck corrections and their dependencies locally. Reserve server checks for submission. A failed request does not establish that a draft is valid.
