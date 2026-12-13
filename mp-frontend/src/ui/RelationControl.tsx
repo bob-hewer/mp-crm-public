@@ -356,7 +356,7 @@ function RelationEditor(props: Single | Multiple) {
       if (option?.id) add(option)
       else if (option?.id === null && allowCreate) create()
     }}>
-      <ComboboxEntry {...entry} placeholder={idleRow && !disabled ? props.placeholder : undefined} />
+      <ComboboxEntry {...entry} addHint={idleRow} placeholder={idleRow && !disabled ? props.placeholder : undefined} />
       {popup}
     </Combobox.Root>
   )

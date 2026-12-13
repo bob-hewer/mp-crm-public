@@ -1,6 +1,6 @@
 import { Field } from '@base-ui/react/field'
 import { IconPlus, IconX } from '@tabler/icons-react'
-import { useRef, type ReactNode, type Ref } from 'react'
+import { useLayoutEffect, useRef, type ReactNode, type Ref } from 'react'
 import type { RecordValues } from '../records'
 import { ButtonControl, segmentButtonAppearance } from './ActionControls'
 import { ControlGroup } from './ControlGroup'
@@ -42,8 +42,17 @@ export function CollectionControl<T>({
     }),
   )
 
+  // A compound entry may mount a different input after a commit (phone → email).
+  const focusNext = useRef(false)
+  useLayoutEffect(() => {
+    if (!focusNext.current) return
+    focusNext.current = false
+    input.current?.focus()
+  }, [draft.pending.id])
+
   // Each added row becomes the baseline for Escape while the entry stays focused.
   function add() {
+    focusNext.current = filled(draft.pending.value)
     session?.finish(true)
     session?.begin()
     input.current?.focus()

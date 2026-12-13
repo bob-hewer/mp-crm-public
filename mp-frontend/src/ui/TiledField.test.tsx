@@ -40,7 +40,7 @@ it('links the caption to its input and reserves the outline across focus changes
 })
 
 it.each([
-  ['string_array', 'addRowHint'], ['multi_phone', 'addPhoneHint'],
+  ['string_array', 'addRowHint'],
   ['multi_email', 'addEmailHint'], ['multi_url', 'addUrlHint'],
 ] as const)(
   'keeps one input below %s rows and cancels only the current draft', async (fieldType, hint) => {

@@ -6,7 +6,7 @@ import { useContext, type ComponentProps, type ReactNode } from 'react'
 import { ControlDisabledContext, GroupSegment, useControlDisabled } from './ControlGroup'
 import { controlProps, iconClass, minimumHeight, smallerSize, squareClass, type ControlAppearance } from './control-appearance'
 import { colorTransition, type Variant } from './button-preview'
-import type { TextSize } from './typography'
+import { textSize, type TextSize } from './typography'
 
 type Adornments = {
   label: string
@@ -179,10 +179,19 @@ export function useEntryClass() {
   return `min-w-0 flex-auto ${compact ? 'w-segment' : 'w-entry'}`
 }
 
-export type InputControlProps = Omit<ComponentProps<typeof Input>, 'children'> & InputFrameProps
+// Keep the native placeholder and the input's accessible name. The decorative
+// plus shares its type scale and disappears as soon as the user starts typing.
+export function AddHintIcon({ appearance }: Pick<InputFrameProps, 'appearance'>) {
+  return <IconPlus aria-hidden className={`pointer-events-none order-first ms-1 hidden text-neutral-ink/75
+    peer-placeholder-shown:inline ${iconClass(smallerSize(appearance.fontSize))}`} />
+}
+
+export type InputControlProps = Omit<ComponentProps<typeof Input>, 'children'> & InputFrameProps & {
+  addHint?: boolean
+}
 
 export function InputControl({
-  appearance, label, leading, trailing, leadingAction, trailingAction, startContent, className, ...props
+  appearance, label, leading, trailing, leadingAction, trailingAction, startContent, className, addHint, ...props
 }: InputControlProps) {
   const width = useEntryClass()
   const disabled = useControlDisabled(props.disabled)
@@ -196,8 +205,10 @@ export function InputControl({
       <Input aria-label={label} {...props} disabled={disabled}
         className={state => [
           width, picker, 'h-full bg-transparent outline-none placeholder:text-neutral-ink/75',
+          addHint && props.placeholder && !props.value ? `peer ${textSize[smallerSize(appearance.fontSize)]}` : '',
           typeof className === 'function' ? className(state) : className,
         ].join(' ')} />
+      {addHint && props.placeholder && <AddHintIcon appearance={appearance} />}
     </InputFrame>
   )
 }

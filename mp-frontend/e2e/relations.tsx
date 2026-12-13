@@ -3,6 +3,7 @@ import { StrictMode, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import labels from '../resources/i18n/ru/fields.json'
 import '../src/styles.css'
+import '../src/ui/overlay-scroll'
 import { getRecord, queryRecords } from '../src/records'
 import { readRelationMembers, relationCandidate } from '../src/relations'
 import { RelationControl, RelationName, type RelationRecord } from '../src/ui/RelationControl'
@@ -91,7 +92,7 @@ function Samples() {
   return (
     <>
       {relations}
-      {(['currency', 'long_text', 'multi_phone', 'multi_enum'] as const).map(fieldType => (
+      {(['currency', 'long_text', 'string_array', 'multi_enum', 'phone', 'multi_phone', 'contact', 'multi_contact'] as const).map(fieldType => (
         <TiledField key={fieldType} fieldType={fieldType} label={labels[fieldType]} dark={false}>
           {control => <FieldSample {...control} fieldType={fieldType} t={key => messages[key]} />}
         </TiledField>

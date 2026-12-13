@@ -105,7 +105,7 @@ for (const poly of [false, true]) {
       const deletion = 'DELETE ' + relation + '/' + object + '/' + member + '?version=4'
       try {
         const rows = presentation === 'rows'
-        await clearAndDismiss(page, field, rows, rows ? '+ Добавить связь' : null)
+        await clearAndDismiss(page, field, rows, rows ? 'Добавить связь' : null)
         await expect.poll(() => calls).toEqual([deletion])
         await expect(field.getByText(hidden, { exact: true })).toBeVisible()
       } finally {

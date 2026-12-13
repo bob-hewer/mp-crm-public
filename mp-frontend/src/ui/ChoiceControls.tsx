@@ -2,13 +2,14 @@ import { Combobox } from '@base-ui/react/combobox'
 import { Select } from '@base-ui/react/select'
 import { IconChevronDown } from '@tabler/icons-react'
 import { useContext, useRef, type FocusEventHandler, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
+import { AddHintIcon } from './ActionControls'
 import { colorTransition } from './button-preview'
-import { controlProps, iconClass, type ControlAppearance } from './control-appearance'
+import { controlProps, iconClass, smallerSize, type ControlAppearance } from './control-appearance'
 import { ChoiceContent, popupWidth, useChoiceWidth, type ChoiceWidth } from './ChoiceWidth'
 import { GroupSegment, useControlDisabled } from './ControlGroup'
 import { ControlPortalContext } from './control-portal'
 import { controlSizeClasses } from './control-size'
-import type { TextSize } from './typography'
+import { textSize, type TextSize } from './typography'
 
 type ChoiceProps = {
   appearance: ControlAppearance
@@ -34,11 +35,13 @@ export function itemClasses({ size, fontSize }: ControlAppearance) {
 
 export function SelectControl({
   appearance, label, items, itemLabels, width, renderItem, arrow = appearance.size, emptyLabel, placeholder,
-  triggerClassName = '', ref, ...root
+  triggerClassName = '', renderValue = renderItem, finalFocus, ref, ...root
 }: ChoiceProps & {
   ref?: Ref<HTMLButtonElement>
   itemLabels?: Readonly<Record<string, string>>
   triggerClassName?: string
+  renderValue?: (value: string) => ReactNode
+  finalFocus?: Select.Popup.Props['finalFocus']
 }) {
   const { className, style } = controlProps(appearance)
   const portal = useContext(ControlPortalContext)
@@ -52,8 +55,8 @@ export function SelectControl({
       <Select.Trigger ref={ref} aria-label={label} style={style} title={root.value != null ? itemLabels?.[root.value] : undefined}
         className={`${className} ${sizing.className} min-w-0 cursor-pointer justify-between ${triggerClassName}`}>
         <ChoiceContent auto={sizing.auto} items={items} fallback={placeholder ?? emptyLabel} renderItem={display}>
-          <Select.Value className={renderItem ? decorated : 'truncate'} placeholder={placeholder}>
-            {renderItem && ((value: string | null) => value == null ? placeholder : renderItem(value))}
+          <Select.Value className={renderValue ? decorated : 'truncate'} placeholder={placeholder}>
+            {renderValue && ((value: string | null) => value == null ? placeholder : renderValue(value))}
           </Select.Value>
         </ChoiceContent>
         {arrow !== 'none' && (
@@ -64,7 +67,7 @@ export function SelectControl({
       </Select.Trigger>
       <Select.Portal container={portal}>
         <Select.Positioner anchor={anchor} alignItemWithTrigger={false} sideOffset={4} className="z-20">
-          <Select.Popup className={popup}>
+          <Select.Popup className={popup} finalFocus={finalFocus} data-field-enter={finalFocus ? '' : undefined}>
             {items.length === 0 && <div className="p-2 text-sm text-muted">{emptyLabel}</div>}
             {items.map(value => (
               <Select.Item key={value} value={value} label={itemLabels?.[value] ?? value} className={item}>
@@ -80,20 +83,23 @@ export function SelectControl({
 
 export function ComboboxEntry({
   appearance, label, items, width, renderItem, arrow = appearance.size, emptyLabel, placeholder, ref,
-  inputId, onFocus, onKeyDown, title,
+  inputId, onFocus, onKeyDown, title, addHint,
 }: Pick<ChoiceProps, 'appearance' | 'label' | 'items' | 'width' | 'renderItem' | 'arrow' | 'emptyLabel' | 'placeholder'> & {
   ref?: Ref<HTMLInputElement>
   inputId?: string
+  addHint?: boolean
   title?: string
   onFocus?: FocusEventHandler<HTMLInputElement>
   onKeyDown?: KeyboardEventHandler<HTMLInputElement>
 }) {
   const { className, style } = controlProps(appearance, 'input')
   const sizing = useChoiceWidth(width)
+  const hint = addHint && placeholder
+  const hintClass = hint ? `peer ${textSize[smallerSize(appearance.fontSize)]}` : ''
   function input(decorated: boolean) {
     return <Combobox.Input id={inputId} ref={ref} onFocus={onFocus} onKeyDown={onKeyDown} title={title}
       aria-label={label} placeholder={placeholder}
-      className={`h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-neutral-ink/75 ${decorated ? 'not-focus:cursor-default not-focus:opacity-0' : ''}`} />
+      className={`h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-neutral-ink/75 ${hintClass} ${decorated ? 'not-focus:cursor-default not-focus:opacity-0' : ''}`} />
   }
   return (
     <Combobox.InputGroup style={style} className={`${className} ${sizing.className} min-w-0 cursor-text`}>
@@ -112,6 +118,7 @@ export function ComboboxEntry({
             )}
           </Combobox.Value>
         ) : input(false)}
+        {hint && <AddHintIcon appearance={appearance} />}
       </ChoiceContent>
       {arrow !== 'none' && (
         <Combobox.Trigger aria-label={label} className="shrink-0 cursor-pointer text-neutral-ink field-idle:opacity-0">

@@ -201,6 +201,8 @@ export function EditableField({ fieldType, className, disabled, children }: Prop
         const field = event.currentTarget
         const enter = event.key === 'Enter'
         if (!field.contains(target) && target.closest('[role="dialog"]')) return
+        // Some option lists continue the same edit by focusing another segment.
+        if (enter && target.closest('[data-field-enter]')) return
         // Escape can reach the trigger before the popup has focused an option.
         // In both cases let the popup close before releasing restored focus.
         const closingSelect = !enter && target.matches('button[role="combobox"][aria-expanded="true"]')
@@ -218,7 +220,7 @@ export function EditableField({ fieldType, className, disabled, children }: Prop
           }, 0)
           return
         }
-        if (enter && target.closest('[data-field-enter],a,button:not([role="switch"]),input[type="file"]')) return
+        if (enter && target.closest('a,button:not([role="switch"]),input[type="file"]')) return
         event.preventDefault()
         finish(enter)
         target.blur()

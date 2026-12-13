@@ -1,10 +1,12 @@
 import { Button } from '@base-ui/react/button'
 import { setupI18n } from '@lingui/core'
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { IconMoon, IconRefresh, IconSun } from '@tabler/icons-react'
+import { IconRefresh } from '@tabler/icons-react'
 import { useMemo, useRef, useState } from 'react'
 import en from '../../resources/i18n/en/fields.json'
 import ru from '../../resources/i18n/ru/fields.json'
+import { SpecialFields } from './SpecialFields'
+import { InterfaceSettings } from './InterfaceSettings'
 import { ExpressionSamples } from './ExpressionSamples'
 import { previewTool } from './PreviewHeader'
 import { RelationSamples } from './RelationSamples'
@@ -24,7 +26,8 @@ const messages = {
 const block = 'rounded-lg border-card border-outline bg-surface p-2 sm:p-3'
 const heading = `${textClasses('h6')} px-3 py-1`
 
-function Fields({ locale, restricted = false, relationsOnly = false }: { locale: 'ru' | 'en'; restricted?: boolean; relationsOnly?: boolean }) {
+function Fields({ locale: initialLocale, restricted = false, relationsOnly = false }: { locale: 'ru' | 'en'; restricted?: boolean; relationsOnly?: boolean }) {
+  const [locale, setLocale] = useState(initialLocale)
   const i18n = useMemo(() => setupI18n({ locale, messages }), [locale])
   const t: FieldLabels = key => i18n._(key)
   const [dark, setDark] = useState(false)
@@ -52,12 +55,10 @@ function Fields({ locale, restricted = false, relationsOnly = false }: { locale:
               <Button className={previewTool} onClick={() => reset(revision + 1)}>
                 <IconRefresh className="size-4" />{t('reset')}
               </Button>
-              <Button className={previewTool} onClick={() => setDark(!dark)}>
-                {dark ? <IconSun className="size-4" /> : <IconMoon className="size-4" />}{t(dark ? 'light' : 'dark')}
-              </Button>
+              <InterfaceSettings locale={locale} dark={dark} onLocaleChange={setLocale} onDarkChange={setDark} />
             </div>
           </header>
-          <div className="grid grid-cols-1 gap-3" key={`${locale}-${revision}`}>
+          <div className="grid grid-cols-1 gap-3" key={revision}>
             {!relationsOnly && <section className={block}>
               <h2 className={heading}>{t('expressions')}</h2>
               <div className="flex flex-wrap items-start">
@@ -72,12 +73,16 @@ function Fields({ locale, restricted = false, relationsOnly = false }: { locale:
                   {types.map(fieldType => (
                     <TiledField key={fieldType} fieldType={fieldType} label={label(fieldType)} dark={dark}
                       disabled={disabled} required={fieldType === 'short_text'}>
-                      {control => <FieldSample {...control} fieldType={fieldType} t={t} />}
+                      {control => <FieldSample {...control} fieldType={fieldType} locale={locale} t={t} />}
                     </TiledField>
                   ))}
                 </div>
               </section>
             ))}
+            {!relationsOnly && <section className={block}>
+              <h2 className={heading}>{t('specialFields')}</h2>
+              <SpecialFields t={t} dark={dark} disabled={disabled} showTypes={showTypes} />
+            </section>}
             {!relationsOnly && <section className={block}>
               <h2 className={heading}>{t('calculated')}</h2>
               <div className="flex flex-wrap items-start">

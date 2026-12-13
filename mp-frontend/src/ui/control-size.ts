@@ -44,6 +44,9 @@ export function controlSizeClasses(size: CompactSize, fontSize: CompactSize = si
 // its own line height (native text or an inline row of badges).
 export const editorInset = 'py-[max(var(--editor-min-inset,0px),(var(--spacing-editor-row)-1lh)/2)]'
 
+export const chipRows = `flex min-w-0 flex-1 flex-wrap items-center gap-1 leading-[max(1lh,var(--spacing-control-xs))]
+  [--editor-min-inset:--spacing(0.5)] ${editorInset}`
+
 export function editorRowVariables(size: TextSize, physicalBorder: boolean): CSSProperties & Record<string, string> {
   const height = `var(${controlTokens(size).height})`
   return {
