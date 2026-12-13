@@ -7,6 +7,10 @@ import '../src/ui/overlay-scroll'
 // Render the same stories in the standalone Vite fixture without the Storybook manager.
 async function preview() {
   const params = new URLSearchParams(location.search)
+  if (params.has('shell')) {
+    const { ShellPreview } = await import('../src/ui/shell/ShellPreview')
+    return <ShellPreview />
+  }
   if (params.has('rich-text')) {
     const { default: { component: RichText } } = await import('../src/ui/RichText.stories')
     return <RichText />

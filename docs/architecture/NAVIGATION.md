@@ -11,6 +11,16 @@
 3. For an object page, resolve the [selected view](RECORD_VIEWS.md) and request the [table data](TABLES.md). Use the dedicated [task workspace](GO_TASKS.md#browser-workspace) and [global search](QUERY_API_GO.md#global-search) contracts for those destinations.
 4. Open a [card](RECORD_CARDS.md) by object and UUID. Recheck access at the destination. A previously displayed route, menu item or action can outlive a permission change. Refresh the affected catalog or controls after an access error.
 
+## Storybook workspace
+
+The [workspace story](../../mp-frontend/src/ui/shell/Shell.stories.tsx) exercises the shell in isolation. [ShellPreview](../../mp-frontend/src/ui/shell/ShellPreview.tsx) owns navigation by object key and sample record ID. It uses local fixtures for CRM objects, task lists, calendar sources and service popovers. The story is outside application routes and makes no CRM requests.
+
+The section rail and logo share one dimension. The adjacent menu changes with the section. Its button, keyboard separator and drag handle all switch between a compact column and a resizable menu. Collapsing preserves the expanded width. Calendar checkboxes filter the sample events. React Aria breadcrumbs identify the destination, with the current item serving as the page heading.
+
+[Search](../../mp-frontend/src/ui/shell/ShellSearch.tsx) uses a Base UI combobox in both menu states. It shows up to five matches in the current object, then up to five from other objects. Each nonempty group can open all its matches. A scoped results view keeps the exact query and object context. The search implementation is local to the preview.
+
+The [floating settings panel](../../mp-frontend/src/ui/shell/ShellSettings.tsx) edits shared dimensions and separate Tailwind colors for each theme. The [token adapter](../../mp-frontend/src/ui/shell/shell-theme.ts) keeps buttons and icons within the chosen panel sizes. Copying exports both palettes and the dimensions as JSON. The configuration remains local to the mounted story.
+
 ## Planned shell behavior
 
 The shell will own the sidebar, account controls, search and breadcrumbs. Store an internal destination independently of its translated label. Preserve the originating workspace and any unresolved edits when opening a nested record.

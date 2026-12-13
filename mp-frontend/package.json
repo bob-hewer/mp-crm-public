@@ -83,6 +83,7 @@
     "@types/react-is": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
     "happy-dom": "21.0.4",
+    "react-aria-components": "1.23.0",
     "storybook": "11.0.3",
     "typescript": "6.0.3",
     "vite": "8.4.2",

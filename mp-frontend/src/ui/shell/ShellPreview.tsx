@@ -1,0 +1,89 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ControlPortalContext } from '../control-portal'
+import type { InterfaceLocale } from '../InterfaceSettings'
+import { SectionRail, ShellHeader, type Crumb } from './ShellChrome'
+import { ShellContent, type Results } from './ShellContent'
+import { ShellSettings } from './ShellSettings'
+import { ShellSidebar } from './ShellSidebar'
+import { searchLabels, searchRecords, type ObjectKey, type SearchRecord } from './search-data'
+import { firstObject, sectionOf, sources, useShellLabels, type CalendarSource } from './shell-labels'
+import { changeSize, initialShell, shellVariables } from './shell-theme'
+
+const narrow = '(width < 48rem)'
+
+type Destination = { current: ObjectKey; record?: string; results?: Results }
+
+export function ShellPreview({ initialLocale = 'ru' }: { initialLocale?: InterfaceLocale }) {
+  const [locale, setLocale] = useState(initialLocale)
+  const [dark, setDark] = useState(false)
+  const [settings, setSettings] = useState(initialShell)
+  const [collapsed, setCollapsed] = useState(() => matchMedia(narrow).matches)
+  const [enabled, setEnabled] = useState<readonly CalendarSource[]>(sources)
+  const [{ current, record, results }, navigate] = useState<Destination>({ current: 'deals' })
+  const portal = useRef<HTMLDivElement>(null)
+  const t = useShellLabels(locale)
+  const section = sectionOf(current)
+  const records = useMemo(() => searchRecords(locale), [locale])
+  const selected = records.find(item => item.id === record)
+  const context = { t, dark, locale, setDark, setLocale, user: searchLabels(locale)('contact1') }
+
+  useEffect(() => {
+    const media = matchMedia(narrow)
+    const adapt = () => setCollapsed(media.matches)
+    media.addEventListener('change', adapt)
+    return () => media.removeEventListener('change', adapt)
+  }, [])
+
+  const show = useCallback((next: Destination) => {
+    navigate(next)
+    if (matchMedia(narrow).matches) setCollapsed(true)
+  }, [])
+  const open = useCallback((row: SearchRecord) => show({ current: row.object, record: row.id }), [show])
+  const showObject = (key: ObjectKey) => show({ current: key })
+
+  const trail: Crumb[] = []
+  if (current !== 'calendar') {
+    trail.push({ id: 'section', label: t(section), select: () => showObject(firstObject[section]) })
+  }
+  trail.push({ id: 'object', label: t(current), select: selected || results ? () => showObject(current) : undefined })
+  if (selected) trail.push({ id: 'record', label: selected.title })
+  if (results) {
+    const scope = t(results.scope === 'others' ? 'otherResults' : 'searchResults')
+    trail.push({ id: 'results', label: [scope, results.query].filter(Boolean).join(' · ') })
+  }
+
+  return (
+    <ControlPortalContext.Provider value={portal}>
+      <div lang={locale} style={shellVariables(settings, dark)}
+        className="relative isolate flex h-dvh overflow-hidden bg-page font-sans text-content"
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !event.defaultPrevented && matchMedia(narrow).matches) setCollapsed(true)
+        }}>
+        <SectionRail context={context} section={section} updates={settings.updates}
+          onSection={key => showObject(firstObject[key])} />
+        <div className="relative z-10 h-full shrink-0 max-md:w-(--shell-compact)">
+          {!collapsed && <div aria-hidden className="fixed inset-y-0 start-(--shell-rail) end-0 bg-neutral-ink/15 md:hidden"
+            onClick={() => setCollapsed(true)} />}
+          <ShellSidebar t={t} locale={locale} dark={dark} sizes={settings.sizes}
+            setWidth={width => setSettings(previous => ({ ...previous, sizes: changeSize(previous.sizes, 'menu', width) }))}
+            collapsed={collapsed} setCollapsed={setCollapsed}
+            current={current} showObject={showObject} enabled={enabled}
+            toggleSource={source => setEnabled(active => active.includes(source)
+              ? active.filter(item => item !== source) : [...active, source])}
+            records={records} onSelect={open} onAll={(scope, query) => show({ current, results: { scope, query } })} />
+        </div>
+        <div className="@container flex min-w-0 flex-1 flex-col">
+          <ShellHeader context={context} trail={trail} />
+          <ShellContent context={context} current={current} selected={selected} results={results}
+            records={records} enabled={enabled} open={open} />
+        </div>
+        <ShellSettings locale={locale} setLocale={setLocale} dark={dark} setDark={setDark}
+          value={settings} onChange={next => {
+            if (next.sizes.menu !== settings.sizes.menu) setCollapsed(false)
+            setSettings(next)
+          }} />
+        <div className="absolute inset-x-0 top-0" ref={portal} />
+      </div>
+    </ControlPortalContext.Provider>
+  )
+}
