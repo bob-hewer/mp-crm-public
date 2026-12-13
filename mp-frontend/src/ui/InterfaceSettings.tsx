@@ -27,11 +27,11 @@ function ChoiceBar<T extends string>({ label, value, options, onChange, dark }: 
   const track = options.length === 3 ? 'grid-cols-3' : 'grid-cols-2'
   const width = options.length === 3 ? 'w-1/3' : 'w-1/2'
   const offset = value === options[2]?.value ? 'translate-x-[200%]' : value === options[1].value ? 'translate-x-full' : ''
-  const thumb = dark ? 'bg-accent/75' : 'bg-surface'
+  const thumb = dark ? 'bg-accent/75' : 'bg-accent/10'
   const selected = dark ? 'data-checked:text-content' : 'data-checked:text-accent'
   return (
     <RadioGroup<T> aria-label={label} value={value} onValueChange={onChange}
-      className={`relative inline-grid ${track} rounded-full bg-neutral-ink/8 p-0.5 inset-ring inset-ring-neutral-ink/10`}>
+      className={`relative inline-grid ${track} rounded-full bg-surface p-0.5 inset-ring inset-ring-neutral-ink/10`}>
       <span aria-hidden className="pointer-events-none absolute inset-0.5">
         <span className={`block h-full ${width} rounded-full shadow-sm motion-safe:transition-transform motion-safe:duration-200 ${thumb} ${offset}`} />
       </span>

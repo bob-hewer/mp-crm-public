@@ -22,7 +22,14 @@ async function enterCredential(field: Locator, value: string) {
 test('the Go session survives a reload and ends on explicit sign-out', async ({ page }) => {
   const signIn = page.getByRole('button', { name: /^(Sign in|Войти)$/ })
   const signOut = page.getByRole('button', { name: /^(Sign out|Выйти)$/ })
+  const remember = page.getByRole('checkbox', { name: /^(Remember me|Запомнить меня)$/ })
   const values = page.getByRole('main').locator('dd')
+
+  async function sessionExpiries() {
+    return (await page.context().cookies(baseURL))
+      .filter(({ name }) => name.startsWith('mpcrm-session-'))
+      .map(({ expires }) => expires)
+  }
 
   async function expectHome() {
     await expect(page).toHaveURL(new URL('/', baseURL).href)
@@ -33,25 +40,39 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
   }
 
   await page.goto(baseURL)
-  await expect(page).toHaveURL(new URL('/login', baseURL).href)
-  await expect(signIn).toBeVisible()
-  await enterCredential(page.getByLabel(/^(Login|Логин)$/), login)
-  await enterCredential(page.getByLabel(/^(Password|Пароль)$/), password)
-  const access = page.waitForResponse('**/api/web/iam/login')
-  const profile = page.waitForResponse('**/api/web/profile')
-  await signIn.click()
-  expect((await access).status()).toBe(200)
-  await expectHome()
-  expect((await profile).status()).toBe(200)
-  await page.reload()
-  await expectHome()
-
-  const logout = page.waitForResponse('**/api/web/iam/logout')
-  await signOut.click()
-  expect((await logout).status()).toBe(204)
-  await expect(page).toHaveURL(new URL('/login', baseURL).href)
-  await expect(signIn).toBeVisible()
-  await page.reload()
-  await expect(page).toHaveURL(new URL('/login', baseURL).href)
-  await expect(signIn).toBeVisible()
+  for (const rememberMe of [false, true]) {
+    await expect(page).toHaveURL(new URL('/login', baseURL).href)
+    await expect(signIn).toBeVisible()
+    await expect(remember).not.toBeChecked()
+    await enterCredential(page.getByLabel(/^(Login|Логин)$/), login)
+    await enterCredential(page.getByLabel(/^(Password|Пароль)$/), password)
+    if (rememberMe) {
+      await remember.click()
+      await expect(remember).toBeChecked()
+    }
+    const access = page.waitForResponse('**/api/web/iam/login')
+    const profile = page.waitForResponse('**/api/web/profile')
+    await signIn.click()
+    expect((await access).status()).toBe(200)
+    try {
+      await expectHome()
+      expect((await profile).status()).toBe(200)
+      const expiries = await sessionExpiries()
+      expect(expiries).toHaveLength(1)
+      if (rememberMe) expect(expiries[0]).toBeGreaterThan(Date.now() / 1000)
+      else expect(expiries[0]).toBe(-1)
+      await page.reload()
+      await expectHome()
+    } finally {
+      const logout = page.waitForResponse('**/api/web/iam/logout')
+      await signOut.click()
+      expect((await logout).status()).toBe(204)
+    }
+    await expect(page).toHaveURL(new URL('/login', baseURL).href)
+    await expect(signIn).toBeVisible()
+    expect(await sessionExpiries()).toHaveLength(0)
+    await page.reload()
+    await expect(page).toHaveURL(new URL('/login', baseURL).href)
+    await expect(signIn).toBeVisible()
+  }
 })

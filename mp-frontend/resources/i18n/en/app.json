@@ -8,6 +8,7 @@
   "auth.signIn": "Sign in",
   "auth.create": "Register",
   "auth.login": "Login",
+  "auth.rememberMe": "Remember me",
   "auth.password": "Password",
   "auth.loginRules": "Use an email address with a public domain or a username of 8–254 characters. Start the username with a Latin letter, then use Latin letters, digits, dots or underscores.",
   "auth.usernameRules": "Use A–Z, a–z, 0–9, dots or _",

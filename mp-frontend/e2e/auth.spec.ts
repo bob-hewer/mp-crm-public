@@ -26,6 +26,9 @@ test('sign-in restores the full protected URL across a login page reload', async
   await expect(brand).toHaveCSS('user-select', 'none')
   await expect(page.getByRole('form')).toHaveCSS('width', '320px')
   await expect(page.getByRole('button', { name: 'Sign in' })).toHaveCSS('width', '320px')
+  const remember = page.getByRole('checkbox', { name: 'Remember me', exact: true })
+  await expect(remember).toBeVisible()
+  await expect(remember).not.toBeChecked()
   expect(submissions(iam.requests, 'login/challenge')).toHaveLength(0)
   await submit(page, 'Sign in')
   await expect(page).toHaveURL(deepLink)
@@ -41,6 +44,7 @@ test('initial setup preserves the destination through registration and separate 
   await page.goto(deepLink)
   await expect(page).toHaveURL('/register')
   await expect(page.getByRole('heading', { name: 'Registration', exact: true })).toBeVisible()
+  await expect(page.getByRole('form').getByRole('checkbox')).toHaveCount(0)
   await submit(page, 'Register')
   await expect(page).toHaveURL('/login')
   expect(submissions(iam.requests, 'register').map(req => req.postDataJSON())).toEqual([credentials])
@@ -55,6 +59,7 @@ test('anonymous visitors can register directly with the key from their invitatio
   const invitationKey = 'test/a+b=c'
   await page.goto('/register#invitationKey=' + encodeURIComponent(invitationKey))
   await expect(page.getByRole('heading', { name: 'Join by invitation', exact: true })).toBeVisible()
+  await expect(page.getByRole('form').getByRole('checkbox')).toHaveCount(0)
   await expect(page).toHaveURL('/register')
   expect(iam.requests).toHaveLength(0)
   await submit(page, 'Register')
@@ -142,9 +147,17 @@ test('remembers the explicit choices across registration and reload, then saves 
   await expect(page.getByLabel('Пароль', { exact: true })).toHaveValue('')
   await page.getByLabel('Логин', { exact: true }).fill(credentials.login)
   await page.getByLabel('Пароль', { exact: true }).fill(credentials.password)
+  const remember = page.getByRole('checkbox', { name: 'Запомнить меня', exact: true })
+  await expect(remember).toBeVisible()
+  await expect(remember).not.toBeChecked()
+  await remember.click()
+  await expect(remember).toBeChecked()
   const saved = page.waitForResponse('**/api/web/theme/preferences')
   await page.getByRole('button', { name: 'Войти' }).click()
   expect(await (await saved).finished()).toBeNull()
+  expect(submissions(iam.requests, 'login').map(req => req.postDataJSON())).toEqual([
+    { ...credentials, rememberMe: true },
+  ])
   await expect(page.getByRole('button', { name: 'Выйти' })).toBeVisible()
   await expect.poll(() => iam.preferences).toEqual({ 'extra.key': [1, null], mode: 'dark', locale: 'ru' })
   await page.reload()
@@ -209,6 +222,12 @@ test('login limits use the last response, retain the form and expire without sub
   const alert = page.getByRole('alert')
   const button = page.getByRole('button', { name: 'Sign in', exact: true })
   await expect(alert).toContainText('Failed attempts remaining before lockout: 5')
+  const passwordBox = (await page.getByLabel('Password', { exact: true }).boundingBox())!
+  const rememberBox = (await page.getByRole('checkbox', { name: 'Remember me', exact: true }).boundingBox())!
+  const alertBox = (await alert.boundingBox())!
+  expect(passwordBox.y + passwordBox.height).toBeLessThanOrEqual(rememberBox.y)
+  expect(rememberBox.y + rememberBox.height).toBeLessThanOrEqual(alertBox.y)
+  expect(alertBox.y + alertBox.height).toBeLessThanOrEqual((await button.boundingBox())!.y)
   await button.click()
   await expect(alert).toContainText('Failed attempts remaining before lockout: 1')
   await button.click()

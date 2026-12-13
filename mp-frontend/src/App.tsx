@@ -150,8 +150,8 @@ export function App() {
   }
   if (!atLogin) return <Navigate to="/login" state={{ returnTo: target }} replace />
   return <AuthPage appearance={appearance}>
-    <AuthForm key="login" mode="login" dark={dark} retry={retry} submit={async (login, password) => {
-      await signIn(login, password)
+    <AuthForm key="login" mode="login" dark={dark} retry={retry} submit={async (login, password, { rememberMe }) => {
+      await signIn(login, password, rememberMe)
       appearance.signedIn()
       const result = await auth.refetch()
       if (result.isError) {

@@ -6,6 +6,7 @@ import { registrationProblems, type RegistrationProfile } from './iam-registrati
 import { ButtonControl, InputControl } from './ui/ActionControls'
 import { CrmField, CrmValue } from './ui/CrmField'
 import { defaultAppearance } from './ui/control-appearance'
+import { CheckboxControl } from './ui/ValueControls'
 import { Alert } from './ui/feedback/Feedback'
 import { textClasses } from './ui/typography'
 
@@ -22,7 +23,7 @@ type Props = {
   // The current IAM endpoint only accepts login and password. A host that
   // supports profile registration opts in and supplies the invited address.
   profile?: 'editable' | { invitedEmail: string }
-  submit(login: string, password: string, profile?: RegistrationProfile): Promise<void>
+  submit(login: string, password: string, options: { rememberMe?: boolean; profile?: RegistrationProfile }): Promise<void>
   retry?: ReactElement | null
   initialError?: IAMError
   dark: boolean
@@ -109,6 +110,7 @@ export function AuthForm({ mode, profile, submit, retry, initialError, dark, but
   const blocked = message === 'auth.loginBlocked'
   const [problems, setProblems] = useState<Problems>({})
   const [showPassword, setShowPassword] = useState(false)
+  const [rememberMe, setRememberMe] = useState(false)
   const signingIn = mode === 'login'
   const title = i18n._(signingIn ? 'auth.loginTitle' : mode === 'setup' ? 'auth.setupTitle' : 'auth.invitationTitle')
   const field = { dark, standalone: true, outline: 'always', widthUnits: 'full' } as const
@@ -133,7 +135,7 @@ export function AuthForm({ mode, profile, submit, retry, initialError, dark, but
     }
     setBusy(true)
     try {
-      await submit(login, password, details)
+      await submit(login, password, signingIn ? { rememberMe } : { profile: details })
     } catch (e) {
       setError(e instanceof IAMError ? e : new IAMError(503))
     } finally {
@@ -188,6 +190,10 @@ export function AuthForm({ mode, profile, submit, retry, initialError, dark, but
               focusInput: true,
             }} />}
         </CrmField>
+        {signingIn && (
+          <CheckboxControl appearance={{ ...defaultAppearance, variant: 'none', size: 'sm', fontSize: 'sm', dark }}
+            label={i18n._('auth.rememberMe')} checked={rememberMe} onCheckedChange={setRememberMe} disabled={busy} />
+        )}
       </div>
       {retry ? <Alert tone="error" dark={dark} title={i18n._('auth.unavailable')} />
         : blocked ? <Alert tone="error" dark={dark} title={i18n._('auth.loginBlocked')} description={<>

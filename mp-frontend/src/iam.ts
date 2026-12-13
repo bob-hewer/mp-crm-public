@@ -71,13 +71,13 @@ export async function signOut(csrfToken: string) {
   if (response.status !== 204) throw new IAMError(response.status)
 }
 
-export async function signIn(login: string, password: string) {
+export async function signIn(login: string, password: string, rememberMe = false) {
   // Challenges are single-use. Each explicit attempt asks for a fresh one.
   const challenge = await request('iam/login/challenge', { method: 'POST' })
   const { csrfToken } = csrf.parse(await challenge.json())
   await request('iam/login', {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-    body: JSON.stringify({ login, password }),
+    body: JSON.stringify({ login, password, rememberMe: rememberMe || undefined }),
   })
 }
 

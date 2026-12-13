@@ -51,5 +51,5 @@ it.each(['setup', 'invitation'] as const)('collects independent name, email and 
   await user.type(login, 'member01')
   await user.type(password, 'x'.repeat(14))
   await user.click(create)
-  expect(submit).toHaveBeenCalledExactlyOnceWith('member01', 'x'.repeat(14), { name: 'Alex Doe', email: address })
+  expect(submit).toHaveBeenCalledExactlyOnceWith('member01', 'x'.repeat(14), { profile: { name: 'Alex Doe', email: address } })
 })
