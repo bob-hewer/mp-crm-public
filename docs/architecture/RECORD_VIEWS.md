@@ -1,7 +1,16 @@
 # Record Views
 
-A [record workspace](../../app/client/src/core/records/views/RecordWorkspace.vue) owns current object context, criteria and view selection. Table, kanban and calendar have different data projections and edit capabilities. Published metadata declares available presentations, and [preferences](PREFERENCES.md) hold permitted personal overrides.
+A [saved view](QUERY_API_GO.md#saved-views) is a reusable definition for one object. It can supply a typed filter, order and column settings. A view stores no rows, active draft, authorization decision or continuation position. A [layout](LAYOUTS.md) instead describes the controls a renderer needs for an editor.
 
-Views share navigation, search, filters, visible field selection, action catalogues and record opening. The [presentation adapter](../../app/client/src/core/presentation/presentations-api.ts) requests the projection required by each surface and uses query invalidation to maintain consistency. Related widgets contribute additional record scope without introducing a second record model.
+## Applying a view
 
-Keep view-only settings separate from command validation. [Tables](TABLES.md), [kanban](KANBAN.md) and [calendars](CALENDAR.md) describe their specific contracts.
+1. Fetch `GET /records/{object}/views` under the browser or integration prefix. The response lists the views available to this actor, creation capabilities and independently versioned personal preferences.
+2. Apply the chosen definition to a new [object query](QUERY_API_GO.md#query-one-object). Pass the filter and sort terms. Build `fields` from the logical keys needed by this surface. Column width, pinning and visibility belong to the renderer. A saved view ID is not a query or a record selection token.
+3. Keep transient search text, related display paths and page position with the request. Start a new traversal after changing the selection or ordering. Use [record selections](RECORDS.md#selecting-and-changing-multiple-records) when acting on all matches.
+4. To change only favorites or the default, update the preferences using their own version. To replace a definition, submit the complete definition and its version. A conflict requires a fresh read.
+
+The [access checker](../../mp-backend/internal/postgres/views_access.go) validates the entire saved description, including columns marked hidden and literal references in filters. It can withhold a view after permissions, metadata or the referenced records change. Avoid silently dropping a failed condition and loading a wider result. The [repository tests](../../mp-backend/internal/postgres/views_test.go) cover scope, visibility and concurrent replacement.
+
+## Other projections
+
+Use [presentation queries](GO_PRESENTATION.md) for board columns, calendar sources and dashboard datasets. They share the record query language with tables and return a scope for invalidation. The endpoints have their own request shapes and limits. [Pipeline transitions](GO_PIPELINES.md#read-and-transition-a-card) control moves between pipeline stages. Read [row capabilities](QUERY_API_GO.md#object-catalog-and-row-actions) for controls and apply the appropriate versioned command for each edit.

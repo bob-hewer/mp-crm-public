@@ -81,6 +81,8 @@ Restoration competes for the same keys as an ordinary write. HTTP 409 `record_re
 
 The server checks required links on the final active graph. If an entry needs its folder, restore the folder first. Restoring an entry rechecks current relation filters and dynamic validation. Existing scalar values can survive becoming read-only. Surviving active endpoints whose membership changes receive new versions, and the server refreshes dependent computations. Refresh the affected records as well as the restored one. A rejected transition rolls back all changes. A validation failure involving other rows returns 400 `INVALID_RECORD` without identifying those rows.
 
+#### Emptying the trash
+
 Before [purging](../../mp-backend/internal/postgres/records_purge.go), ask for explicit confirmation and warn that recovery from the trash becomes impossible. Omitting `confirm: true` returns 400. Purge requires administrator status, `read` and `delete`. It detaches remaining physical links and removes the typed row and its identity. A surviving record, including another tombstone, must retain at least one stored member of each unconditionally required relation affected by the purge. Removing its last member returns 409 `RECORD_IN_USE`. The same error protects Role records because policy files can still refer to their keys. A trashed role can be restored. An atomic selection may remove mutually dependent records together. The server checks all versions before changing the first row and updates each selected record once.
 
 For one record, use `POST /records/{object}/trash/{id}/purge` with the current trash version and confirmation. For selected rows in the trash, send [a batch command](#selecting-and-changing-multiple-records) with `action` set to `purge` and include `confirm: true`.
@@ -177,7 +179,7 @@ A client can send one `Idempotency-Key` header with a persisted record or relati
 
 PostgreSQL commits the key, request fingerprint, HTTP status and projected response in the same transaction as the mutation. A matching retry, including one racing the original or reaching a restarted daemon, receives the original successful response. This includes server-allocated record IDs and empty 204 responses. The fingerprint covers the method, endpoint, expected version, values, draft IDs and related nodes. JSON object order and whitespace do not affect it. A different command with the same key returns 409. A failed transaction leaves the key free for a corrected command.
 
-A retry still authenticates and checks the required actions and current key scopes. The saved projection is withheld after a change to the published catalog, ACL revision, account type or administrator status. Policies, membership, changes to configured ownership and removal of records can invalidate the ACL revision even for another actor or object. A refused replay never reruns the mutation. Inspect the current record before issuing a new command with a new key. Receipts persist in PostgreSQL for the lifetime of the actor, with no automatic expiry.
+A retry still authenticates and checks the required actions and current key scopes. The saved projection is withheld after a change to the published catalog, ACL revision, account type or administrator status. Policies, membership, changes to configured ownership and removal of records can invalidate the ACL revision even for another actor or object. A refused replay never reruns the mutation. Inspect the current record before issuing a new command with a new key. PostgreSQL retains the receipt key, fingerprint and status for the lifetime of the actor. A [maintenance job](../../mp-backend/internal/postgres/maintenance.go) can discard the response body after an ACL revision invalidates it. The key stays reserved.
 
 ### Editing a server-side draft
 
@@ -185,11 +187,29 @@ Each new creation form opens a separate draft. The client keeps its UUID and cur
 
 Append [`relatedFields`](QUERY_API_GO.md#related-display-fields) to the open, GET or PATCH URL to project display values for the root. Paths can cross both new nodes in the accepted graph and readable saved records. PATCH uses the candidate graph and returns its projection only after the revision check succeeds. The response's `relatedValues` stay outside Redis, `values` and `related`. Read again with the desired paths to refresh an external dependency without editing the draft.
 
-For example, after opening a Payment draft at revision 1, send `PATCH /records/Payment/drafts/{id}` with `{"revision":1,"values":{"amountValue":"100.00","amountCurrency":"RUB"}}`. On success the response contains the new revision and current graph. A later blur can send only `{"revision":2,"values":{"name":"Deposit"}}`. The client can add or edit **new** nodes by UUID in `related` and drop them in `removeRelated`. Remove references to a discarded node in the same patch. Use a single root draft to edit those nodes. Refer to a saved record by ID in a link value. Submitting `related[].version` is invalid and leaves the accepted revision intact. Edit a saved card by its own versioned PATCH. A one-to-one picker excludes occupied records. Picking or changing a selection makes no reservation.
+For example, after opening a Payment draft at revision 1, send `PATCH /records/Payment/drafts/{id}` with `{"revision":1,"values":{"amountValue":"100.00","amountCurrency":"RUB"}}`. On success the response contains the new revision and current graph. A later blur can send only `{"revision":2,"values":{"name":"Deposit"}}`. A one-to-one picker excludes occupied records. Picking or changing a selection makes no reservation.
 
-A blur validates the submitted logical fields using their current definitions. Enter all attributes of a singular compound together on its first edit. Explicitly clearing a required field fails even in an incomplete draft. Unvisited required fields can remain absent. Unique fields are checked against the graph and current stored values. The service prepares one candidate from the owner’s current snapshot. After preview succeeds, Redis commits those prepared bytes only if the expected revision still matches and the draft is unfrozen. An invalid edit returns 400 with safely addressable issues and leaves the entire draft at its previous revision. A stale revision returns 409. Clients should serialize blurs within a form and fetch the known draft after a lost PATCH response. Preview reads the database without reserving keys, creating records or running save rules. Preview and Save compile relation assignments against their stored memberships using the same planning rules. Preview checks explicit changes and any inverse endpoints they clear, including the readability of removed members. A graph may still be incomplete while editing. Save also verifies connectivity and all new records in its write transaction.
+A draft PATCH validates the submitted logical fields using their current definitions. For a check without updating the draft use [draft validation](FIELD_VALUES_GO.md#browser-editor). Enter all attributes of a singular compound together on its first edit. Explicitly clearing a required field fails even in an incomplete draft. Unvisited required fields can remain absent. Unique fields are checked against the graph and current stored values. The service prepares one candidate from the owner’s current snapshot. After preview succeeds, Redis commits those prepared bytes only if the expected revision still matches and the draft is unfrozen. An invalid edit returns 400 with safely addressable issues and leaves the entire draft at its previous revision. A stale revision returns 409. Clients should serialize patches within a form and fetch the known draft after a lost PATCH response. Preview reads the database without reserving keys, creating records or running save rules. Preview and Save compile relation assignments against their stored memberships using the same planning rules. Preview checks explicit changes and any inverse endpoints they clear, including the readability of removed members. A graph may still be incomplete while editing. Save also verifies connectivity and all new records in its write transaction.
 
 To commit the accepted graph, POST `{"revision":3}` to its `/save` endpoint. PostgreSQL rechecks authorization, required values, uniqueness, connectivity and the resulting relations in one transaction. If PostgreSQL definitely rolled back, the same draft revision remains editable and can be discarded. This includes a receipt write failure after the graph was written inside the transaction. If the connection loses the commit reply, the graph stays frozen until a retry of the same save resolves the outcome or the draft expires. A successful response contains the saved root record and closes the draft. The same owner can retry that UUID and revision after losing the response, even if Redis has since expired. The PostgreSQL receipt enforces the same access checks as a replay of a persisted record operation. Opening a draft accepts an optional `Idempotency-Key` scoped to the owner's Redis state. Other draft operations use the revision and do not accept that header.
+
+#### New records added through a relation
+
+Keep new related records in the same private root draft. A draft PATCH can add or edit a new node by UUID in `related`. Supply a link in the submitted values using the [published endpoint](GO_METADATA.md#default-titles-and-paired-relations). For example, to add a new customer to an order at revision 2, submit the following patch.
+
+```json
+{
+  "revision": 2,
+  "values": {"customerId":"7cf0bdd2-bb2c-4c3b-ac32-5291d21552ef"},
+  "related": [
+    {"object":"Customer","id":"7cf0bdd2-bb2c-4c3b-ac32-5291d21552ef","values":{"name":"Acme"}}
+  ]
+}
+```
+
+Match [preview results](CALCULATIONS.md#private-draft-results) and child rule states by object and UUID. Reuse the same UUID for further edits. Drop a new node with `removeRelated` and remove references to it in that patch. Discarding the root abandons the new nodes and releases their [reservations](GO_GENERATED_VALUES.md#assignment-and-ownership).
+
+Use the ID of a saved record directly in a link. A private creation draft rejects `related[].version` and leaves the accepted revision intact. Use a direct versioned command to edit saved records together. Save checks connectivity across the proposed graph, including inverse links.
 
 ### Saving a draft graph
 
@@ -230,7 +250,7 @@ For example, given a Ticket with a single team, multiple tags and a currency fie
 
 The repository validates the published endpoints, field values and target types. One serializable transaction writes the identities, object rows, physical links, audit values and record versions. Publication cannot change the active SQL bindings during that transaction. An empty required field on a new node or an explicit attempt to clear one on an existing row returns 400. Checks on implicitly modified endpoints cover the affected field. Unrelated historical empty fields do not block a PATCH. A rejected request creates no new record or partial link, even when a database constraint fails on the last write. After correcting the problem, the caller may reuse the draft UUIDs. The repository evaluates [dynamic conditions](FIELD_VALUES_GO.md#dynamic-rules) and applies the [computed field policies](CALCULATIONS.md#computed-fields-in-go) to the proposed graph. Ordinary compound fields and collections work directly from their stored attribute declarations. A custom type that needs its own resolver, such as a contact link with an extra stored role, requires a record codec. The repository excludes these fields from reads and rejects submitted values before writing any node.
 
-PostgreSQL can reject independent writes when serializable transactions read overlapping index pages. For standalone record mutations and replay-protected commands, the repository retries a server-reported serialization failure or deadlock in a fresh serializable transaction. It rebuilds the operation from the original command, checks the current permissions and expected versions, and waits between attempts outside the connection pool. A command has at most seven attempts including the first; persistent contention returns a conflict. An obsolete record version still fails. A lost commit reply and a failure publishing permissions after commit do not trigger this automatic retry.
+PostgreSQL can reject independent writes when serializable transactions read overlapping index pages. For standalone record mutations and replay-protected commands, the repository retries a server-reported serialization failure or deadlock in a fresh serializable transaction. It rebuilds the operation from the original command, checks the current permissions and expected versions, and waits between attempts outside the connection pool. A command has at most seven attempts including the first. Persistent contention returns a conflict. An obsolete record version still fails. A lost commit reply and a failure publishing permissions after commit do not trigger this automatic retry.
 
 A sequential scan can make a serializable transaction track reads of an entire table, even when a command targets a single ID. While a serialization retry is pending, writers of the same root object type in this process and catalog revision ask PostgreSQL to prefer index scans and plan with the supplied parameters. This also covers new writers that overlap the retry. These settings are local to the write transaction. Reads, unrelated root types and subsequent writes after contention subsides use the ordinary planner settings.
 
@@ -312,7 +332,7 @@ Sending `{"version":4,"values":{"stage":"review"}}` to `PATCH /api/web/records/S
 3. Submit the intended stage and corrections together. With an editable balance and a total of 100, a possible retry is `{"version":4,"values":{"stage":"review","folder":"Project","balance":80}}`. If a separate payment has already changed the order, refresh the version and issue the stage and folder change against the updated record. Use a fresh idempotency key for changed payloads. On HTTP 409 `record_version_conflict`, reload and reconcile pending edits.
 4. Replace the errors for that attempt with the new result. After payment alone, another failed transition will identify only the missing folder. On success, use the returned values, version and warnings.
 
-Independent affected rules are checked together on a valid proposed graph. A malformed field, a failed access check or a failure to construct the graph can prevent later checks. Access denials and unavailable or unauthorized records carry no field diagnostics. The correction flow uses ordinary atomic record commands on both APIs. It needs no server-side editing session or pipeline endpoint.
+Independent affected rules are checked together on a valid proposed graph. A malformed field, a failed access check or a failure to construct the graph can prevent later checks. Access denials and unavailable or unauthorized records carry no field diagnostics. The example uses an ordinary editable enum. For a field controlled by a pipeline, submit the corrections through the [transition command](GO_PIPELINES.md#read-and-transition-a-card).
 
 A known duplicate business value or occupied unique relation returns 400, associated with the submitted field when it can be safely disclosed. A stale record version and reuse of an idempotency key for different input return separate 409 codes. An authorized replacement through the inverse endpoint releases the old FK before the new member claims it, provided the final graph satisfies requiredness and cardinality.
 
@@ -471,78 +491,6 @@ Both Go APIs use this shape on current record reads, including query pages, comm
 * A true flag requires read access to that target row and the complete reference identity on the source. When the target row is unreadable, a permitted name can still be displayed without an ID or type. A hidden name does not prevent navigation if the complete identity is available. The [label permission](ACL.md#field-and-attribute-access) grants no search, filter, candidate or edit rights on the target.
 * Empty single links have null visible attributes and no navigation hint. Empty collections are `[]`. A withheld or unrequested field carries no hint. Only enable navigation for explicit `true`. When replaying a response saved before navigation hints existed, reload the current row. Refresh after permission or ownership changes. The server checks every operation again.
 * Leave unedited relations out of writes. Send only IDs and required type attributes for an edit. Never copy labels, image descriptors, `relationAccess` or `canOpen` into a relation command. A collection with inaccessible members cannot be reconstructed from its visible IDs. Use the [single membership operation](#paired-relations-and-unique-sets) to edit one authorized member without replacing the others. A replacement that would remove an inaccessible member fails atomically.
-
-## Python and Vue release
-
-A record has a UUID, object identity, version and lifecycle state. A [record command](../../app/server/src/mp_crm/core/access/record_commands.py) resolves the effective object, authorizes the operation, prepares values and delegates to [record storage writers](../../app/server/src/mp_crm/records/writer.py). Individual updates, deletes and restores use expected record versions. Bulk commands can also use server-authorized selections with their own consistency fences. Effects and change events share the persistence boundary.
-
-The active and trash paths are distinct. [Record routes](../../app/server/src/mp_crm/api/record_routes.py) expose single and bulk writes, trash queries and restoration. Deletion retains a tombstone until retention processing. [Retention workers](../../app/server/src/mp_crm/workers/record_trash_cleanup.py) identify expired trash for purge. Dependent relations and attachments must follow lifecycle rules, and special record types may add domain constraints.
-
-### Emptying the trash
-
-An administrator can permanently delete a single trashed record or empty the
-trash for the object selected in the trash view. The toolbar action applies
-to every trashed record of that object, including records outside the current
-search or page. The row action applies to one record and checks its version.
-Both actions require confirmation in the UI and fresh authorization on the
-server. A restored or active row is ineligible for permanent deletion.
-
-The administrative purge runs in a transaction and removes incident relations
-through the record lifecycle before deleting the identity. A failure rolls back
-the operation. The retention worker continues to process records left in the
-trash after 100 days. An explicit purge releases unique values immediately at
-commit; see [unique field sets](SCHEMA.md#unique-field-sets).
-
-
-The built-in **UUID** field exposes the record identity through the read-only
-`recordId` envelope property. It can appear in layouts, sort orders, filters with
-text operators, and expressions and their field suggestions.
-Its descriptor follows metadata protection and field read access. The record
-envelope's `id` and the workflow record reference `.id` retain their existing
-identity contracts.
-
-The creation form uses a UUIDv4 throughout the draft. It sends `draftRecordId`
-for create previews and option queries and `recordId` for creation, separate
-from ordinary field values. Conditions and calculations can use this UUID before
-the record exists. The preview keeps a separate internal identity and performs
-no writes. Creation inserts the displayed identity and returns HTTP 409 if that
-UUID is already in use. The UUID is included in the idempotency request
-fingerprint. When a client omits it, the server allocates one. A subsequent write
-command checks the current record and model independently from the preview.
-
-The form reserves generated UUID field values, Numerators and Expression number
-tags against the draft identity before preview. The reservation belongs to the
-object and authenticated actor. Preview and available-option queries reuse it
-without allocating values. Creation consumes it within the record transaction,
-and discarding the draft releases the reservation without reusing issued numbers.
-A metadata refresh retains the form input and draft identity while refreshing
-the permitted generated values. An Expression result-type publication carries
-the reserved number to the replacement field identity.
-
-### New records added through a relation
-
-A creation form owns the directly related records added from its relation
-fields. A related form starts with the published inverse relation pointing to
-the parent draft UUID. Confirming the related form returns its writable values
-to the parent form. The parent can reopen or remove that draft before saving.
-Canceling the parent discards these forms and releases their generated-value
-reservations. Reference labels and linked field operands read the relevant
-form's values until the record is saved.
-
-The parent sends the related drafts with its create command. Each entry
-identifies the parent field, child object, child UUID, model revision and
-writable values. The server verifies the published endpoint and supplies the
-inverse link through the ordinary relation writer. This uses the existing
-record commands within one unit of work. A rejected child rolls back the
-writes, and its error identifies the affected draft and field. Repeating an
-identical idempotent request returns the saved parent.
-
-This is a temporary first-level implementation pending ORM support for
-validating a proposed record graph. The parent must be valid at insertion with
-the initial links to existing records. When entering a state validates its
-related records, save the parent and new related records before entering that
-state. Read-only preview evaluates the supplied drafts and their proposed
-relations through the calculation engine.
 
 ## Atomic membership edits
 

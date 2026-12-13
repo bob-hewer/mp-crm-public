@@ -12,8 +12,8 @@
 - [Features](#features)
 - [Project Status](#project-status)
 - [Quick start](#quick-start)
-  - [Production Setup](#production-setup)
   - [Development setup](#development-setup)
+  - [Production preview](#production-preview)
 - [Disposable test stands](#disposable-test-stands)
 - [Technology Stack](#technology-stack)
 - [Documentation](#documentation)
@@ -38,188 +38,97 @@ It could be a CRM, a project management system, a resource planner, or something
 
 ## Features
 
-- **Data modeling** — custom objects, fields, relations, and option catalogs.
-- **Interface customization** — configurable record cards, layouts, tables, Kanban boards, and calendars.
-- **Automation** — visual workflow editor, triggers, actions, conditions, and pipelines.
-- **Calculations** — formulas, lookups, and data aggregation.
-- **Task management** — lists, projects, schedules, and reminders.
-- **Resource planning** — booking, allocation, and availability management.
-- **Analytics** — configurable metrics, charts, and analytical views.
-- **Collaboration** — comments, attachments, notifications, and real-time updates.
-- **Access control** — configurable roles and granular data access permissions.
-- **Integrations** — API, webhooks, and connectivity with external systems.
-- **Data management** — import, export, backup, and restoration.
+The Go backend exposes the following capabilities through its APIs. The links describe the request formats, permissions and current limits.
+
+| Area | Available capabilities |
+| --- | --- |
+| [Data modeling](docs/architecture/GO_METADATA.md) | Define objects, typed fields, options, relations and indexes. Extend the factory definitions with instance-specific files. |
+| [Records](docs/architecture/RECORDS.md) | Create and edit records, work on related records in a draft, preview changes and submit a group of edits together. |
+| [Queries](docs/architecture/QUERY_API_GO.md) | Select fields, filter, sort and page through records. Read related values, calculations, lookups and rollups. |
+| [Access control](docs/architecture/ACL.md) | Assign roles, restrict rows and individual fields, and control access to protected values for users and integrations. |
+| [Views](docs/architecture/GO_PRESENTATION.md) | Request the data behind lists, boards and calendars, including grouped results and totals. |
+| [Tasks](docs/architecture/GO_TASKS.md) and [planning](docs/architecture/GO_RESOURCES.md) | Organize work in lists and boards, assign tasks, define resource availability and schedule bookings. |
+| [Pipelines](docs/architecture/GO_PIPELINES.md) and [workflows](docs/architecture/GO_WORKFLOWS.md) | Define permitted stage transitions, publish a process and run it from an action or a trigger. |
+| [Collaboration](docs/architecture/GO_COLLABORATION.md) | Read and post comments, track updates and access [record history](docs/architecture/GO_HISTORY.md). |
+| [Files](docs/architecture/GO_STORAGE.md) | Store attachments and [record images](docs/architecture/GO_IMAGES.md) locally or through configured providers. Choose a primary and optional replica for each purpose. |
+| [Background jobs](docs/architecture/GO_JOBS_API.md) | Submit bulk operations, preview and import CSV or XLSX data, and export a selection of records. |
+| [Integrations](docs/architecture/GO_OPENAPI.md) | Discover the operations available to an API key through OpenAPI and configure [webhooks](docs/architecture/GO_WEBHOOKS.md). |
 
 ## Project Status
 
-It's alive. I'm using it. It even works most of the time.
+This branch is under active development. The React client supports first administrator registration, invitations, sign-in and a localized home page. The full record editor, tables, planning and administration screens are still in development. Use the [browser API](docs/ARCHITECTURE.md#browser-and-integration-api-contracts) for client work and the [integration API](docs/architecture/GO_OPENAPI.md) for external systems.
 
-That said, MP CRM is still in alpha. Expect bugs, missing features, questionable design decisions, and breaking changes. Things may change quite a bit before the first stable release.
-
-Feedback, bug reports, and suggestions are very much appreciated.
+The backend is available as a Linux preview. Use an isolated installation with test data. The preview has no supported upgrade or rollback path between product releases. See the [roadmap](docs/ROADMAP.md) for planned capabilities.
 
 ## Quick start
 
-For the Go and React rewrite on this branch, see the [runtime architecture](docs/ARCHITECTURE.md#go-and-react-development-stack). To run it, follow the [development container guide](mp-backend/README.md#development-container) and [frontend guide](mp-frontend/README.md). GitHub Actions also builds a [standalone Go preview](docs/RELEASING.md#go-backend-preview) for testing on Linux.
-The installer, pnpm workflow and disposable test stands below use the Python/Vue stack. To run them, use a matching release checkout or the [Python/Vue Compose files at revision `8dbd771`](https://github.com/bob-hewer/mp-crm-public/tree/8dbd7711059ae37a399c4428dd57ba1517c5ffee).
-
-### Production Setup
-
-For an existing `0.1.0-alpha.1` or `0.1.0-alpha.2` installation, read the
-[legacy upgrade instructions](docs/OPERATIONS.md#upgrading-from-alpha1-or-alpha2)
-before applying the maintained Compose deployment.
-
-Run the following command:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/bob-hewer/\
-mp-crm-public/main/deploy/install-prod.sh | bash
-```
-
-The interactive installer prepares the infrastructure, installs a published release or builds from source, configures the instance, and starts the services. For a fresh installation using the maintained deployment, open the site in your browser to register the first administrator. See [Creating the first administrator](docs/OPERATIONS.md#creating-the-first-administrator).
-
-The installer supports both bundled infrastructure and existing PostgreSQL, Redis, reverse proxy, and S3-compatible storage services.
-
-Prefer configuring Docker Compose yourself? Download the deployment archive from [GitHub Releases](https://github.com/bob-hewer/mp-crm-public/releases), copy its `.env.example` to `.env`, and follow the included installation guide.
-
-See the [Operations Guide](docs/OPERATIONS.md) for additional deployment options.
-
-To test a specific source branch with its matching installer, see
-[Installing from a branch](docs/OPERATIONS.md#installing-from-a-branch).
-
 ### Development setup
 
-#### 1. Prepare the development environment
+Use Linux or WSL with Bash, GNU core utilities, Docker Engine and Docker Compose v2.24.4 or newer. The first build downloads images and dependencies. Docker supplies the Go and React toolchains, PostgreSQL, Redis and Caddy.
 
-For a new checkout:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/bob-hewer/\
-mp-crm-public/main/deploy/install-dev.sh | bash
-```
-
-For an existing local checkout:
+1. From a fresh checkout, copy [.env.example](.env.example) to `.env` in the repository root. Preserve any existing settings. Restrict access with `chmod 600 .env`.
+2. Set private nonempty `DB_PASSWORD` and `REDIS_PASSWORD` values. Add a unique `COMPOSE_PROJECT_NAME` for this installation. Use a separate checkout for each project because files under `mpcrm-data/` belong to that checkout.
+3. Choose an available loopback `HTTP_PORT` (default `3200`). Set `POSTGRES_PORT=0` and `REDIS_PUBLISH_PORT=0` for Docker-assigned database ports. Keep the internal service names and ports from the example.
+4. Start the project from the repository root and check the installation result.
 
 ```bash
-bash deploy/install-dev.sh
+bash scripts/dev/test-up.sh --build
+docker compose wait install
+docker compose ps -a
+docker compose exec -T server mpcrm status
 ```
 
-For a specific remote branch, use the
-[documented `--branch` option](docs/OPERATIONS.md#installing-from-a-branch).
-Without this option, the installer offers a branch menu for new checkouts.
+Expect `install` to exit with code 0, the other five services to be healthy and the application state to be `ready`. The development installer requests pending migrations through the CLI. If setup fails, inspect `docker compose logs install server db redis web proxy` and the [installation diagnostics](docs/OPERATIONS.md#installation-diagnostics).
 
-The installer checks and prepares Git, Docker, Docker Compose, Node.js, pnpm, Python, uv, and the required system dependencies. It can clone a repository or use an existing checkout, and optionally configure a local development instance.
+Open [http://localhost:3200](http://localhost:3200) with the default settings or use your configured hostname and port. Keep access private while [registering the first administrator](docs/OPERATIONS.md#creating-the-first-administrator). Sign in after registration. No administrator password ships with the application.
 
-It does not build or start the application.
+React source changes reload through Vite. Rerun the start command with `--build` after changes to Go code, container scripts or frontend dependencies. Stop the project with `bash scripts/dev/test-down.sh`. Its volumes persist. Keep the checkout, project name, custom files and private state together.
 
-Open a new Bash terminal if the installation changed your PATH, then navigate to the repository root.
+### Production preview
 
-#### 2. Install project dependencies
+[GitHub Actions](.github/workflows/go-backend.yml) builds and tests a backend-only container and executable for Linux amd64. Download the [preview artifact](docs/RELEASING.md#go-backend-preview) from a successful run. Follow the [preview installation guide](deploy/INSTALL.md) to verify it and run an isolated check. A new standalone installation waits for an explicit CLI migration. This artifact includes no React production bundle.
 
-```bash
-pnpm setup:dev
-```
-
-Installs the locked project dependencies, prepares the Python virtual environment, and generates the required UI resources for development, linting, type checking, and testing.
-
-Run this command again when switching to a branch with different dependencies.
-
-#### 3. Start the development stack
-
-```bash
-pnpm dev
-```
-
-Builds the development image, initializes the instance on its first launch, and starts the application, database, backend services, configured cache, and Vite development server.
-
-Frontend source changes are reflected through hot module replacement.
-
-#### 4. Stop the development stack
-
-```bash
-pnpm dev:down
-```
-
-Stops the development instance without deleting its data or configuration.
-
-#### 5. Rebuild the development stack
-
-```bash
-pnpm dev:reload
-```
-
-Rebuilds the image and restarts the development services with their existing data. The command takes no backup. Use it after changing backend code or other image build inputs.
-
-#### 6. Check your changes
-
-```bash
-pnpm lint
-pnpm typecheck
-pnpm format:check
-pnpm test
-```
-
-Runs static analysis, type checking, formatting checks, and local tests.
-
-See the [Development Guide](docs/DEVELOPMENT.md) and [Testing Guide](docs/TESTING.md) for additional commands and development conventions.
+Use the [operator CLI](docs/architecture/GO_CLI.md) to inspect application state, apply migrations, pause traffic and workers, clear reconstructible caches and resume service. Follow [backup and recovery](docs/OPERATIONS.md#backup-and-recovery) to preserve the database, Redis drafts, files and installation keys together.
 
 ## Disposable test stands
 
-Build and launch an isolated, production-like test stand from the current local working tree, including uncommitted source changes:
+With the development prerequisites and Python 3 available for the test probes, run the following from the repository root.
 
 ```bash
-bash scripts/dev/test-up.sh
+bash scripts/dev/test-go-container.sh --fresh-install
 ```
 
-Each test stand has its own database, configuration, file storage, network, credentials, and web port. An existing development instance is not required.
+The script stages a clean project, chooses a free loopback port starting at 3300 in steps of 100 and starts through `scripts/dev/test-up.sh`. It checks installation, first registration, record creation, persistent data after restart and manual maintenance. It removes its temporary project on exit. For package tests, CI groups and the extended lifecycle check, see [Testing](docs/TESTING.md#go-backend-checks).
 
-List existing test stands:
-
-```bash
-bash scripts/dev/test-down.sh --list
-```
-
-Select and completely destroy a test stand:
-
-```bash
-bash scripts/dev/test-down.sh
-```
-
-> **WARNING: These are disposable test stands.** Destroying a stand permanently deletes its containers, dedicated image, network, volumes, database, configuration, attachments, and stored credentials. All data within the selected stand is lost.
-
-Your source code, other instances, shared base images, and build cache are preserved.
+To measure CPU, memory and API latency on a separate backend, run the [five-stage table benchmark](docs/TESTING.md#concurrent-browser-table-benchmark). For a running installation, use the [resource checks](docs/OPERATIONS.md#inspecting-resource-use).
 
 ## Technology Stack
 
 ### Go and React development stack
 
-The rewrite uses Go, PostgreSQL and Redis behind Caddy. Its React and TypeScript client runs from source with Vite on Node.js. See the [runtime architecture](docs/ARCHITECTURE.md#go-and-react-development-stack) for the service boundaries and the [React client stack](docs/architecture/CLIENT_RUNTIME.md#react-development-client) for the libraries in use and those available for new screens. This checkout has no React production deployment.
-
-### Python/Vue release stack
-
-- **Frontend:** Vue, TypeScript, Vite, Vue Router, Pinia, TanStack Vue Query.
-- **UI:** Nuxt UI, Reka UI, Tailwind CSS, Tabler Icons, Iconify.
-- **Editors:** Tiptap, CodeMirror, Vue Flow.
-- **Scheduling and planning:** FullCalendar Scheduler, Vue Gantt, Temporal.
-- **Data processing:** Zod, ExcelJS Community, Papa Parse, libphonenumber-js.
-- **Backend:** Python, FastAPI, Starlette, Uvicorn, Dishka, Pydantic, SQLAlchemy, Psycopg.
-- **Storage:** PostgreSQL, Redis for caching, local and S3-compatible file storage.
-- **Infrastructure:** Docker, Docker Compose, Caddy.
-- **Development tools:** Node.js, pnpm, uv, Ruff, Pyright, ESLint, Prettier.
-- **Testing:** pytest, Vitest, Vue Test Utils, Happy DOM, Playwright.
+| Component | Technologies and entry points |
+| --- | --- |
+| Backend | [Go 1.27](mp-backend/go.mod), `net/http`, coder/websocket, Cobra and pflag. One `mpcrm` binary runs the daemon and provides a [private Unix socket CLI](docs/architecture/GO_CLI.md#process-control), including `mpcrm start -d` for a native detached start. |
+| Authentication | Argon2id password verification, server-side browser sessions, CSRF checks and dedicated Bearer keys for the [integration API](docs/architecture/INTEGRATIONS.md). |
+| Records and jobs | PostgreSQL 19 with pgx v5 stores records, memberships, history and jobs. [Metadata files](docs/architecture/GO_METADATA.md) define schemas and role policies. Redis 8 with go-redis v9 stores private creation drafts and selected caches. The daemon runs [scheduled work](docs/architecture/GO_JOBS.md) with robfig/cron. |
+| Data exchange | Standard CSV support, Excelize for XLSX, decimal arithmetic with shopspring/decimal, OpenAPI 3.1 contracts, WebSocket events and Web Push. |
+| File services | A PostgreSQL catalog and [storage adapters](docs/architecture/STORAGE_ADAPTERS.md) for local files, S3, WebDAV, Google Drive and Yandex Disk. Record images accept JPEG, PNG, GIF and WebP. |
+| Browser | [React 19 and TypeScript 6](mp-frontend/package.json), React Router, TanStack Query, Lingui, Tailwind CSS and Vite 8. The [client runtime](docs/architecture/CLIENT_RUNTIME.md) distinguishes active screens from the libraries available to new features. |
+| Development | [Compose](docker-compose.yaml) and Caddy 2 serve one browser origin for the API, React client and hot reload. The [frontend image](mp-frontend/Dockerfile) uses Node.js 26 and pnpm 12. |
+| Verification | Go tests with the race detector, disposable service fixtures, [concurrent table reads](docs/TESTING.md#concurrent-browser-table-benchmark), Vitest, Chromium through Playwright and GitHub Actions. |
 
 ## Documentation
 
-| Document | Description |
-|---|---|
-| [Requirements](docs/REQUIREMENTS.md) | Product vision and requirements |
-| [Architecture](docs/ARCHITECTURE.md) | System architecture and internal mechanisms |
-| [Development](docs/DEVELOPMENT.md) | Development guide |
-| [Operations](docs/OPERATIONS.md) | Installation and administration |
-| [Testing](docs/TESTING.md) | Testing strategy and requirements |
-| [Releasing](docs/RELEASING.md) | Versioning and release management |
-| [Roadmap](docs/ROADMAP.md) | Product development directions |
-| [Changelog](CHANGELOG.md) | Version history |
+| Guide | What it covers |
+| --- | --- |
+| [Requirements](docs/REQUIREMENTS.md) and [roadmap](docs/ROADMAP.md) | Product goals and planned work |
+| [Architecture](docs/ARCHITECTURE.md) | Runtime boundaries and domain contracts |
+| [Development](docs/DEVELOPMENT.md) | Local setup, code organization and engineering conventions |
+| [Go backend](mp-backend/README.md) and [React client](mp-frontend/README.md) | Component-specific builds, configuration and checks |
+| [CLI reference](docs/architecture/GO_CLI.md) | Commands, states, output and exit codes |
+| [Operations](docs/OPERATIONS.md) | Installation, diagnostics, maintenance and recovery |
+| [Testing](docs/TESTING.md) | Focused checks, CI jobs and performance measurements |
+| [Releasing](docs/RELEASING.md) and [changelog](CHANGELOG.md) | Preview artifacts, release policy and version history |
 
 ## Contributing
 

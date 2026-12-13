@@ -1,7 +1,3 @@
-# MP CRM server
+# MP CRM server documentation
 
-This package provides the MP CRM HTTP API, worker, and installation commands. It is built and operated together with the MP CRM client.
-
-- [Development](../../docs/DEVELOPMENT.md) describes the local toolchain.
-- [Operations](../../docs/OPERATIONS.md) covers installation and recovery.
-- [API architecture](../../docs/architecture/API.md) describes the HTTP boundary.
+Start with the [Go backend guide](../../mp-backend/README.md) for running MP CRM. The [operator reference](../../docs/architecture/GO_CLI.md) describes the management commands. See [HTTP contracts](../../docs/architecture/API.md) for the browser and integration entry points.

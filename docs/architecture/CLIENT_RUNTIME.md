@@ -2,7 +2,7 @@
 
 ## React development client
 
-`mp-frontend/` is the TypeScript client for the Go rewrite. It includes browser sign-in, registration and a protected development landing page. The [web IAM contract](../ARCHITECTURE.md#browser-and-integration-api-contracts) defines the entry states and credentials. The [browser access contract](../ARCHITECTURE.md#browser-access-and-frontend-development) describes how Caddy routes requests to Vite and Go.
+`mp-frontend/` contains the React and TypeScript browser client. It includes browser sign-in, registration and a protected development landing page. The [web IAM contract](../ARCHITECTURE.md#browser-and-integration-api-contracts) defines the entry states and credentials. The [browser access contract](../ARCHITECTURE.md#browser-access-and-frontend-development) describes how Caddy routes requests to Vite and Go.
 
 ### Entry and navigation
 
@@ -10,7 +10,23 @@ The [React entry point](../../mp-frontend/src/main.tsx) creates the TanStack Que
 
 Use `/register#invitationKey=<encoded-key>` for an invitation. A URL fragment does not travel in HTTP requests. The client removes the fragment from the address and submits the key only to the registration endpoint. Reloading after removal requires reopening the invitation. Registration creates the account, and a separate login establishes its session. Add future CRM screens inside the authenticated routes. Each data endpoint remains responsible for authorization.
 
+The [IAM adapter](../../mp-frontend/src/iam.ts) sends requests to `/api/web/iam/` with same-origin credentials, disabled HTTP caching and redirect errors. Zod checks the entry state and the login challenge. Each explicit sign-in starts a fresh challenge. The login request carries its CSRF token. A successful sign-in refreshes the entry query before routing. The [router](../../mp-frontend/src/App.tsx) validates the internal destination and falls back to `/`. The authenticated routes currently provide a home page and a missing-page view.
+
+The [authentication form](../../mp-frontend/src/AuthForm.tsx) uses required inputs, disables submission while busy and translates failures by status. The adapter exposes only the HTTP status of a failed request to this form. The Go API also supplies [sign-in limits](AUTHENTICATION.md#password-sign-in-limits-in-go). The current form does not display remaining attempts or a retry countdown.
+
 [Lingui initialization](../../mp-frontend/src/i18n.ts) selects the first supported language in the browser's preference list by base language, with English as the fallback. Components look up message IDs in the [English and Russian catalogs](../../mp-frontend/resources/i18n/). Add interface text to both catalogs. Tailwind CSS runs through the [Vite plugin](../../mp-frontend/vite.config.ts) and the [shared stylesheet](../../mp-frontend/src/styles.css).
+
+### Connecting feature screens
+
+The [field and interaction reference](UI_COMPONENTS.md) describes intended behavior for CRM screens. These screens, a theme editor and a live subscription client are outside the current entry flow. Use the contracts below when connecting a feature.
+
+| Client concern | Backend contract |
+| --- | --- |
+| Access and navigation | Use authorized [field projections](ACL.md#field-and-attribute-access) and [relation labels](RECORDS.md#relation-labels-and-navigation). A visible label can be returned without permission to open the linked record. |
+| Lists and cards | Request only the needed [query fields](QUERY_API_GO.md), [images](GO_IMAGES.md) and [presentation data](GO_PRESENTATION.md). Reuse responses only for compatible identity, permissions and selection. |
+| Form state | Keep incomplete text separate from parsed values and check the [editor schema and validation profile](FIELD_VALUES_GO.md#browser-editor) before a write. Preserve edits when a response arrives for an older version. |
+| Refresh | Treat [WebSocket updates](LIVE_UPDATES.md#go-browser-protocol) as invalidations. Use an authorized read to reconcile the displayed record and any unsaved edits. |
+| Appearance | The [theme API](PREFERENCES.md#browser-theme-in-go) separates instance values from per-account overrides. Browser language selection currently uses the local catalogs. |
 
 ### Libraries available to features
 
@@ -28,23 +44,4 @@ The following dependencies are installed. None of the widgets in this table is m
 
 ### Component development and verification
 
-[Storybook](../../mp-frontend/.storybook/preview.tsx) renders component stories with the shared stylesheet and an English Lingui provider. [Vitest](../../mp-frontend/vitest.config.ts) and React Testing Library exercise the landing page and locale selection in Happy DOM. [Playwright](../../mp-frontend/playwright.config.ts) exercises the entry decision, sign-in and return navigation in Chromium with controlled IAM responses. It can start a standalone Vite process or target an existing Compose origin to include Caddy in the check. See the [frontend guide](../../mp-frontend/README.md#checks) for commands.
-
-## Python/Vue release client
-
-The [client entry point](../../app/client/src/bootstrap/main.ts) mounts Vue with Vue Router, Pinia, TanStack Vue Query and Nuxt UI. The [runtime composition root](../../app/client/src/bootstrap/runtime.ts) constructs the HTTP client, session coordinator and domain adapters. Components receive typed ports through Vue injection. Core modules provide cross-feature behavior and platform modules assemble domain workspaces and settings.
-
-Vue Query owns remote data and its cancellation, retry and invalidation policy. Pinia owns selected UI state, and feature composables own transient editing state. The session coordinator retires old request epochs and closes live subscriptions on expiry, keeping responses and saved drafts tied to the correct session.
-
-The [deployed-client check](../../app/client/src/core/ui/use-client-update.ts) shares one Vue Query observer per application runtime. It polls while the page is visible and connected. The application keeps a confirmed update prompt through session cache clearing, and its reload action uses the draft unload guard. [Revision stamping](../../app/client/build/client-revision.ts) runs in production builds and in Vite development sessions with hot module replacement disabled. When hot module replacement is enabled, Vite owns page updates and reloads.
-
-Extend an existing port and its typed adapter when adding behavior that spans features. Route composition and guards are described in [navigation](NAVIGATION.md), and invalidation in [live updates](LIVE_UPDATES.md).
-
-### Static architecture checks
-
-`pnpm --dir app architecture:check` checks TypeScript and Vue sources in `app/client/src` and `app/modules`, including both SFC script blocks. The client CI static checks run this command. The Node contract fixtures exercise allowed and forbidden imports through the checker.
-
-- Vite resolves imports with the client configuration and its plugins. Type-only imports can also resolve through the client TypeScript configuration. Plugin-generated imports must resolve and load successfully. File targets must exist inside the app workspace. For symlinked files, the checker applies layer rules to the original and real paths and uses the real path as the cycle graph identity.
-- File dependencies follow the core, platform and optional-module boundaries. Client code cannot import server implementations. Generic core cannot import platform or optional modules. Platform areas cannot import other platform areas or optional modules, and optional modules cannot import platform areas. Imports into another optional module use its `client/public.ts` entry point. These rules also apply to type-only dependencies.
-- Graphlib rejects cycles between checked source files through runtime imports, re-exports and dynamic imports with static specifiers. An `import type` or `export type` declaration still follows the layer rules and contributes no runtime edge.
-- Separate source and package rules reserve Pinia for shell state and bootstrap, reject legacy React, NestJS and core contract imports, and require known Tabler icon identifiers. The checker also rejects invalid SFCs, raw HTML directives, type or lint bypass directives, explicit `any`, and direct `eval` or `Function` calls and construction.
+[Storybook](../../mp-frontend/.storybook/preview.tsx) renders component stories with the shared stylesheet and an English Lingui provider. [Vitest](../../mp-frontend/vitest.config.ts) and React Testing Library exercise entry routing, authentication, the landing page and locale selection in Happy DOM. [Playwright](../../mp-frontend/playwright.config.ts) exercises the entry decision, sign-in and return navigation in Chromium with controlled IAM responses. It can start a standalone Vite process or target an existing Compose origin to include Caddy in the check. See the [frontend guide](../../mp-frontend/README.md#checks) for commands.

@@ -9,7 +9,7 @@ The [Go backend workflow](../.github/workflows/go-backend.yml) runs six test job
 | `core` | Formatting, module graph, `go vet`, browser OpenAPI generation and every package outside the two groups below. Includes Redis sessions, module boundaries and local storage protocol tests with `rclone`. |
 | `application` | CLI processes with `-services`, explicit migrations, failed migration recovery, maintenance across restarts, application startup and shutdown, both HTTP APIs and authenticated session recovery. Process tests share installation keys for the lifetime of their database. The application uses another database. |
 | `postgres` | Four runners split the sorted list of top-level tests in `internal/postgres` by position. Subtests stay together. Each runner compares its selected and executed test names. |
-| `preview` | The compiled image waits for an explicit CLI migration, then creates the first administrator, a record and a draft via the browser API. Maintenance must disconnect PostgreSQL and Redis, block application commands and survive container replacement. Cache clearing must preserve the draft and login. The test checks the session, metadata revision, key files, storage health and installation markers and queries the job counters before packaging. |
+| `preview` | The compiled image waits for an explicit CLI migration. The probe creates the first administrator, a record and a draft via the browser API. It checks PostgreSQL connections, command rejection and persistence of maintenance across container replacement. Cache clearing must preserve the draft and login. The test checks the session, metadata revision, key files, storage health and installation markers and queries the job counters before packaging. |
 
 Run one or more groups from the repository root on Linux as a regular user with Go from [go.mod](../mp-backend/go.mod), a C compiler, Docker, OpenSSL and `rclone`. Each invocation starts its own authenticated PostgreSQL and Redis containers with random loopback ports and removes them on exit. This isolates database-wide session notifications. The scripts reject unexpected skipped tests. The external S3 bucket check and four performance measurements remain opt-in.
 
@@ -25,7 +25,9 @@ For the development installer and proxy, use the [fresh installation check](../m
 
 For Go collaboration, use the disposable PostgreSQL and Redis fixtures in the [backend guide](../mp-backend/README.md#verification). Run `go test -race -count=1 -run 'History|Collaboration|Push|Live|PassiveSession|BrowserAdministratorPublishesDurableMetadata|WebContract' ./internal/postgres ./internal/api/web ./internal/core/push ./internal/iam ./internal/app ./tools/webopenapi`. The browser test uses real session cookies and a loopback WebSocket to compare two users, deny an unrelated group, replay a change and handle a stale save and deletion. The Web Push tests use a local TLS receiver. They do not contact user devices.
 
-For CLI changes, run the [Go module checks](../mp-backend/README.md#verification), including process tests over real Unix sockets. The same guide describes the disposable PostgreSQL fixture for Go metadata, accounts and record transactions. The draft HTTP integration tests also use a disposable Redis namespace. To exercise the Go backend with PostgreSQL and Redis, use the [Go development container](../mp-backend/README.md#development-container). For the React client, run the [focused frontend checks](../mp-frontend/README.md#checks). The pnpm preflight and Compose deployment drills below target the [Python/Vue checkout](../README.md#quick-start).
+For CLI changes, run the [Go module checks](../mp-backend/README.md#verification) from `mp-backend/`. Run `bash scripts/ci/test-go.sh application` from the repository root for the process and service tests. Include the [production image check](#installation-upgrades-and-recovery) for changes to startup, migration, maintenance or storage.
+
+For login behavior, include `TestBrowserAdministratorPublishesDurableMetadata` in `./internal/app`. Its HTTP scenarios exercise account and IP restrictions, retry details and recovery. Use the application group for this test with real services and `go test -race -count=1 ./internal/api/web ./internal/iam` from `mp-backend/` for focused handler and IAM checks.
 
 Exercise the [root record limit](architecture/RECORDS.md#root-record-limit) with `go test -race -count=1 -run 'RootRecord|BatchPermissionsAndJob|BatchPageConflict|RecordGraphThroughBrowserAndPublicAPI|BrowserRunsPagedImportAndExport|WebContract' ./internal/api/... ./internal/postgres ./internal/app ./internal/core/jobs/bulk ./tools/webopenapi`. Check the first 200 roots with their links, the continuation and full total, rejection of 201 explicit items, and background processing beyond that boundary.
 
@@ -33,7 +35,7 @@ For record query changes, use the disposable PostgreSQL and Redis settings above
 
 For [views](architecture/GO_PRESENTATION.md), [pipelines](architecture/GO_PIPELINES.md), [processes](architecture/GO_WORKFLOWS.md) and [integrations](architecture/GO_WEBHOOKS.md), use both disposable services and run the following from `mp-backend`.
 
-```sh
+```bash
 go test -race -count=1 -run 'Presentation|Calendar|Pipeline|Workflow|PublicationRejectsAmbiguous|RecordKey|Webhook|OpenAPI|RecordGraphThroughBrowserAndPublicAPI|WebContract' ./internal/core/{presentation,pipelines,workflows} ./internal/postgres ./internal/api/... ./internal/adapters/outbound ./internal/app ./tools/webopenapi
 ```
 
@@ -53,14 +55,14 @@ With `rclone` on PATH, the adapter tests use local protocol fixtures for S3, Web
 
 For [protected fields](architecture/ACL.md#protected-field-values), run the following in `mp-backend` with disposable PostgreSQL and Redis. Check role upgrades, direct and group membership, delegated metadata editing, grants on compound fields, independent outputs, file uploads, API discovery and retries after a permission change.
 
-```sh
+```bash
 go test -race -count=1 -p 4 -run 'Protected|FactoryGeneral|FactoryRoleUpgrade|EditorSchemaProjectionCost|RecordGraphThroughBrowserAndPublicAPI|BrowserAdministratorPublishesDurableMetadata|DelegatedSettings|SchemaPlan|WebContract' ./internal/core/metadata/... ./internal/postgres ./internal/api/web ./internal/app ./tools/webopenapi ./resources
 ```
 
 For the browser editor, task plans, resources and file exchange, use the same disposable services. Run the following in `mp-backend`.
 
-```sh
-go test -race -count=1 -run 'Editor|DynamicRule|Task|Resource|Availability|Sheet|Import|Legacy|Convert|RecordGraphThroughBrowserAndPublicAPI|WebContract' ./internal/core/{tasks,planning,transfer,jobs/bulk} ./internal/postgres ./internal/api/... ./internal/app ./tools/webopenapi
+```bash
+go test -race -count=1 -run 'Editor|DynamicRule|Task|Resource|Availability|Sheet|Import|Manifest|RelationRows|ACLTransfer|ACLRejects|Convert|RecordGraphThroughBrowserAndPublicAPI|WebContract' ./internal/core/{tasks,planning,transfer,jobs/bulk} ./internal/postgres ./internal/api/... ./internal/app ./tools/webopenapi
 ```
 
 `TestEditorSchemaProjectionCost` compares full, narrow and conditional schema reads on an object with 300 custom fields. Adding 100 inaccessible protected fields to the requested selection must leave the response size unchanged without increasing the SQL count. Run it with `-v` without race instrumentation to inspect payload sizes, SQL counts and timings. Keep access checks active for every request. The synthetic ZIP in `internal/app/testdata` was generated by the v1 configuration writer. Exercise it with the browser session, a stale confirmation and a damaged member. Task and resource fixtures cover restart and competing attempts to reserve the remaining capacity.
@@ -69,7 +71,7 @@ go test -race -count=1 -run 'Editor|DynamicRule|Task|Resource|Availability|Sheet
 
 From `mp-backend`, point `MPCRM_TEST_METADATA_DATABASE_URL` at a disposable PostgreSQL cluster whose test role can create databases. Run this opt-in performance test separately from other suites. A loopback HTTP test server, a read-only API key and a database per shape are created and cleaned up by the test. No CRM instance or Redis is required.
 
-```sh
+```bash
 MPCRM_TEST_WIDE_QUERIES=1 go test -count=1 -v ./internal/postgres -run '^TestWideQueryMatrix$'
 ```
 
@@ -151,7 +153,7 @@ The same testing rules apply to all contributors, regardless of the tools or imp
 
 ## Test Classification
 
-Each test is classified by its type, criticality, and the system mechanisms it covers.
+Classify each test by its type, criticality and the system mechanisms it covers.
 
 This classification must be accessible to automated tools so that appropriate test suites can be selected.
 
@@ -176,7 +178,7 @@ Smoke testing is a compact set of checks that verifies the basic functionality o
 
 P0 tests verify mechanisms whose failure may compromise security, cause data loss or corruption, make the application unusable, or significantly compromise system integrity.
 
-These checks include:
+The following areas require critical checks.
 
 - Authentication and credential protection.
 - Enforcement of access restrictions and prevention of data leaks.
@@ -222,7 +224,7 @@ Source code coverage is used as a diagnostic metric to identify insufficiently t
 
 A high coverage percentage alone does not demonstrate the quality of testing.
 
-Test coverage must account for:
+Cover the following behaviors where applicable.
 
 - Primary usage scenarios.
 - Invalid and prohibited operations.
@@ -242,9 +244,7 @@ Test names must reflect the behavior or contract being verified.
 
 Tests must be readable, maintainable, and sufficiently clear to explain the scenario being verified.
 
-Run `node scripts/ci/test-selection.mjs --inventory` from the repository root to inspect each test entry point, its runner, types, priority, subsystem owners and operational driver. The [test model](../scripts/ci/test-model.mjs) records source boundaries, consumer dependencies, standalone scenarios and explicit classifications. Native runner discovery covers tracked and new test files. An unsupported test entry point fails inventory validation. Add its runner and execution path together. An unclassified scenario in a known runner defaults to P0; file-level selection includes all cases in that file.
-
-The Python suite uses pytest under `app/server/tests`. The client uses Vitest for isolated tests, Node's test runner for the Caddy edge contracts and repository tools, and Playwright for browser fixtures and the live stack. Operational drills in `scripts/ci` exercise release images through the Compose configuration and operator commands.
+Go tests live in `*_test.go` files alongside the package under test. From `mp-backend/`, use `go list ./...` for the package inventory and `go test -list '^(Test|Example|Fuzz)' ./internal/postgres` to inspect the top-level entries in one package. The [runner](../scripts/ci/test-go.sh) discovers packages for `core` and test names for `postgres`. The `application` group explicitly runs `./cmd` and `./internal/app`. Check the runner when changing package boundaries or the required fixtures. Criticality is a coverage requirement. The Go workflow selects jobs by paths and packages and does not infer a P0 classification for each test.
 
 Shared fixtures, data factories, and supporting mechanisms should be reused when they have equivalent responsibilities and do not conceal important test conditions.
 
@@ -256,7 +256,7 @@ Before creating a new test, examine the existing coverage of the relevant behavi
 
 Prefer updating or extending existing tests when doing so provides adequate verification without introducing duplication.
 
-New tests are created when:
+Create new tests in the following circumstances.
 
 - Previously unavailable functionality is implemented.
 - An existing contract or expected behavior changes.
@@ -305,7 +305,7 @@ Test implementations must not be used in application runtime paths.
 
 Test suites are selected by automated tools based on the nature of the changes, test classifications, and dependencies between system mechanisms.
 
-When determining affected areas, account for:
+Use the following inputs to determine the affected areas.
 
 - Modified source files and resources.
 - Modified public and internal contracts.
@@ -326,33 +326,19 @@ Test selection results must make it possible to determine which checks were sele
 
 Changes to test selection tools must undergo their own verification and must not be used to circumvent mandatory requirements.
 
-`node scripts/ci/test-selection.mjs <local|develop|main|release> [base] [--expand]` prints a JSON plan containing selected files, operations, affected subsystems and the reason for each exclusion. Changes propagate to direct and transitive consumers. Shared test infrastructure, unknown paths or an unavailable range expand the plan. A documentation-only PR checks relative links. The main target also exercises the live application for client changes.
-
-Use `node scripts/ci/check.mjs affected <base>` during development. For a focused investigation, `suite docs`, `suite ci`, `suite server` and `suite client` on the same command run individual source suites. Ordinary `pnpm test` reports its reduced local scope when PostgreSQL is unavailable.
+The Go workflow also supports manual dispatch. For changes outside its path filters, including documentation-only and frontend-only changes, check the affected contracts directly. A successful backend run does not exercise the React browser scenarios.
 
 ### Preflight before a pull request
 
 Before opening a pull request, fetch the current target branch and run focused checks for the modified mechanisms, affected consumers and regression scenarios. Include applicable formatting, linting and type checks.
 
-The complete preflight is normally executed by hosted CI. Local full-suite execution is optional for diagnosis or explicit qualification. To reproduce it on Linux or WSL2, use:
-
-```sh
-pnpm preflight main
-# For an integration PR
-pnpm preflight develop
-```
-
-The command defaults to `main`. Supply a comparison revision after the target to reproduce a particular PR, or append `--expand` for every applicable check. The local plan includes staged, unstaged and untracked source changes. Repeat the affected local checks after changing the proposed patch or its target. The GitHub workflow invokes the same executor independently on the proposed merge commit.
-
-Install the [development tools](DEVELOPMENT.md#development-environment), including Node 26, pnpm, uv, Git, Python 3 and Docker Engine with Compose. Preflight installs locked project dependencies, starts private PostgreSQL and Redis on dynamically allocated loopback ports, and runs browser tests in the Playwright image matching the installed package. The browser container for the live stack connects back to the private application on loopback. Missing services, browser binaries, required test execution or integration credentials fail the corresponding step.
-
-Each server test worker receives a private database. To provide PostgreSQL yourself for an integration run, use a disposable cluster whose test role can connect to the maintenance database and create databases. Preflight provisions this role automatically. The shared identity fixture prepares a migrated template and clones it for each scenario requiring committed state; migration and recovery tests still exercise the installer and persistent storage directly. Pytest reports slow calls. Independent execution groups and native test suites continue after failures. Local preflight uses up to four concurrent groups by default; `MP_CRM_CI_JOBS` controls this limit and `MP_CRM_CI_PYTEST_WORKERS` controls pytest workers per group (two locally by default). Logs, the selection plan, JUnit reports and the group summary are retained under `.runtime/ci-*`. Local execution emits progress every 15 seconds, including group state, elapsed duration and native test progress when available. Six pytest shards use deterministic longest-processing-time distribution based on versioned historical timing estimates in `scripts/ci/pytest-weights.json`; unmeasured files receive a median estimate. These estimates affect scheduling only, never test selection. Hosted CI distributes browser fixture specs across up to four independent weighted shards using `scripts/ci/browser-weights.json`. Each selected spec belongs to exactly one shard. Each runner verifies its complete assigned selection. Local preflight retains one browser fixture group to avoid concurrent generation of shared client resources. Live deployment browser tests remain separate and sequential. GitHub allows up to sixteen concurrent check groups. GitHub runs the groups on separate standard runners with matrix fail-fast disabled and retains test evidence for seven days. A test timeout and a preceding Python stack dump bound hanging cases. The disposable integration cluster uses memory-backed storage; the recovery drill uses its own persistent cluster to verify restart behavior. The executor reports elapsed time and removes its Compose projects and temporary image after use.
+The complete preflight normally runs in hosted CI. For local checks, compare the proposed change against the target, run `git diff --check` and select the applicable [Go jobs](#go-backend-checks) or [React checks](#user-interface-testing). For documentation run `node scripts/ci/check-docs.mjs` from the repository root with Node.js as specified in the [development guide](DEVELOPMENT.md#development-environment). Check heading anchors, examples and command behavior against their sources separately. The script checks local file links in the root documents and `docs/`.
 
 ## Local Development Checks
 
 Local checks are performed after each logically complete block of work and before submitting a pull request for review.
 
-During regular development, verify:
+Regular development checks cover the following areas.
 
 - Modified mechanisms and contracts.
 - Directly affected consumers.
@@ -385,7 +371,7 @@ The unfinished nature of experimental functionality is not, by itself, grounds f
 
 Changes accepted into `main` must meet stable operation requirements regardless of the results of their verification in `develop`.
 
-In addition to verifying affected behavior, confirm:
+In addition to the affected behavior, verify these conditions.
 
 - Compatibility with the current stable branch.
 - Compliance with affected architectural and public contracts.
@@ -401,29 +387,20 @@ Successful pull request checks do not replace mandatory release testing.
 
 Configure `Required pull request checks` as a required check for `main` and `develop`. Pull request CI checks the proposed merge result, verifies the merge direction, and reports a stable check name even when the affected-area plan omits runtime checks. To expand the plan for one pull request, assign the `ci:full` label before a validation-triggering event. Opening, reopening or pushing new commits triggers validation. Label changes and transitions from draft to ready do not trigger duplicate runs. Branch protection and review rules are configured by maintainers on the hosting service.
 
+The [pull request workflow](../.github/workflows/pull-request.yml) for `main` and `develop` and the [Go workflow](#go-backend-checks) for the refactoring branches have separate triggers and results. Verify the applicable runs for the proposed revision.
+
 ## User Interface Testing
 
-Install the necessary Playwright browsers with `pnpm --dir app exec playwright install --with-deps chromium firefox webkit` in a disposable runner. Where browser libraries are already installed, omit `--with-deps`. `node scripts/ci/browser-fixtures.mjs [file-fragment ...]` starts a loopback Vite server on a temporary port, supplies the fixture URLs, and stops it after Playwright exits. Record exchange uses generated samples. Chromium is sufficient for most fixtures. The record exchange suite also launches Firefox and WebKit.
+Install the [React dependencies](DEVELOPMENT.md#development-environment). Run the following in `mp-frontend/`.
 
-The `workflow-editor.html` fixture exercises nested navigation, editor connections, publishing, and human tasks through an in-memory adapter. Use `?publication-error` to check the published error contract and draft recovery. `field-geometry.html` and the card fixtures cover stable field bounds, focus and keyboard behavior, and editor and view controls with synthetic data. These fixtures have no live CRM dependency. The separate `node scripts/ci/lifecycle.mjs runtime <image>` drill checks the real browser and API against a disposable Compose deployment.
+```sh
+pnpm typecheck
+pnpm test
+pnpm exec playwright install --with-deps chromium
+pnpm test:e2e
+```
 
-The [order and payment integration suite](../app/server/tests/test_order_payments_postgres.py)
-publishes five related objects, writes records through HTTP, and checks their stored
-totals against an independent calculation in integer cents. It exercises both ways
-to aggregate completed payments, captured catalogue prices, and draft payment numbers.
-Creation and partial updates validate the selected order line against the proposed
-allocation amount, including after another payment changes its balance. Posting
-checks every allocation in the payment transaction. The concurrency test uses
-two application instances competing for the same outstanding balance.
-The [unique field set tests](../app/server/tests/test_unique_field_sets_postgres.py)
-exercise racing creates, inverse-side updates and publication over existing data.
-The backup HTTP suite checks preview and rejection of an imported duplicate.
-The [live allocation picker](../app/client/tests/e2e/payment-allocation.spec.ts)
-uses the same [public metadata fixture](../app/client/tests/fixtures/order-payments.json)
-in the disposable lifecycle installation. It covers parent references, eligible
-positions, preview totals, saving the parent and two allocations, and discarding
-both without writing them. It also checks that a rejected save opens the relevant
-child form with its draft intact and the rejected relation highlighted.
+Vitest runs the isolated checks. [Playwright](../mp-frontend/playwright.config.ts) starts Vite on loopback port 4173 and runs Chromium. Set `PLAYWRIGHT_BASE_URL` to an existing development URL to go through Caddy instead. Browser tests that intercept IAM still control those responses. For changes to actual sign-in, permissions or persistence, verify the affected flow with real services and the relevant accounts.
 
 User interface changes must be verified in the running application, either directly or through browser tests.
 
@@ -443,7 +420,7 @@ User acceptance does not replace engineering verification and is not mandatory f
 
 General release testing requirements are defined in [RELEASING.md](RELEASING.md).
 
-Release test suites are cumulative: each subsequent level includes the mandatory checks of the preceding level.
+Release test suites are cumulative. Each level includes the mandatory checks of the preceding level.
 
 ### PATCH
 
@@ -475,37 +452,7 @@ The required checks are determined by the purpose of the pre-release build and t
 
 Pre-release builds may be used for targeted, experimental, and extended verification of individual mechanisms.
 
-Release validation resolves the preceding applicable public version and derives the release type from the candidate manifests. PATCH selects baseline and affected checks, MINOR also includes all P0 checks and operational coverage, and MAJOR selects the full applicable inventory. The first public release always selects the full applicable suite. The pre-release purpose defaults to targeted verification for alpha, integration with P0 coverage for beta, and full qualification for a release candidate. The manual workflow can specify the purpose of a pre-release build. To inspect these plans locally, pass `--release-type=patch|minor|major|prerelease`, `--purpose=targeted|integration|qualification` (for pre-releases), or `--first-public` to the release selector.
-
-The release workflow verifies the pushed candidate digest and commit, then
-checks that the image contains the catalog from that source revision. It uses a
-fresh directory with only `compose.yaml` and `.env` to verify installation,
-writable deployment state, and first administrator registration on the exact
-candidate. `0.1.0-alpha.3` starts the maintained protocol with no rollback
-target. Its qualification runs the bounded one-time conversion from the
-published `alpha.2` with its legacy services running, then verifies administrator
-access, volume data, removal of old writers and roles, and retry.
-
-The image catalog defines the compatible release paths. Each declared
-historical version resolves to a published Git tag and immutable image digest.
-For each supported forward and reverse pair, the workflow selects the exact
-image and runs Compose `pull` and `up -d` with the same project and volumes.
-After the upgrade, it runs representative application operations on the newer
-release. It creates, edits and deletes records, changes relationships, adds an
-attachment, publishes configuration, creates a user, and changes an existing
-password. It then rolls back against that live state. When an earlier source is
-available, it also exercises rollback to an intermediate version that the
-instance has yet to run. Check the applied transition and verify the selected
-image and release become ready. The older version must read and update the
-current state successfully. The verification report records the candidate,
-historical image identities and qualified paths. An unavailable image or a
-failed path blocks release publication.
-
-When a candidate has a forward path, one scenario pauses the selected installer at the last phase update of its SQL transaction. A second installer must be rejected. The workflow kills the first installer, checks that the active version and receipts still describe the source, removes the test trigger, and repeats `up -d`. The same scenario then verifies that the application can write and preserve current data.
-
-The frozen F7 measurement programs require their own experiment manifest. Their measurement logic and SQL performance regressions run with the source suite.
-
-Before retaining release evidence, the release workflow installs the verified deployment archive in an empty directory and checks administrator initialization, frontend, API and login over HTTPS. Run `node scripts/ci/installed-release.mjs <asset-directory>` to repeat this check with a local release kit.
+A Go preview verifies the specific [CI jobs](#go-backend-checks) and their compiled image. Public release verification additionally requires the applicable operating scenarios and release artifacts. The preview has no supported cross-version upgrade or rollback matrix.
 
 ### Validity of Verification Results
 
@@ -529,16 +476,19 @@ Testing critical mechanisms must not be limited to successful scenarios.
 
 ## Installation, Upgrades, and Recovery
 
-Run `bash deploy/tests/compose-contract.sh` to check the resolved topology
-and launcher guards. Run `bash deploy/tests/install-host.sh` for host preflight conflicts, `python3 deploy/tests/installer.py` for terminal dialogue, external service preflight, interrupted installation, private credential delivery and configuration encoding, and `python3 deploy/tests/storage_snapshot.py` for the provider snapshot contract. The installer suite uses pseudo-terminals to check interactive output and ensures initial credentials do not enter redirected standard output or error. Its Compose encoding and real-service checks require Docker Engine with Compose. The real-service case starts disposable PostgreSQL and Redis containers on an isolated network, verifies read-only preflight and database/owner creation, and removes the test resources afterwards. Run `node --test deploy/tests/caddy.test.mjs` with Caddy
-on PATH, or set `CADDY_BINARY` to the binary from the Caddy image pinned in
-the Python/Vue checkout’s Dockerfile. The edge suite starts isolated Caddy
-listeners and exercises production and development routing against controlled
-upstreams, including streaming, archive authorization ordering and errors.
+From the repository root, use a Linux or WSL host with the [development prerequisites](DEVELOPMENT.md#development-environment) and Python 3 for the HTTP probes. The following checks create their own temporary projects and data.
+
+| Command | Scope |
+| --- | --- |
+| `bash scripts/dev/test-go-container.sh --fresh-install` | Start through the development installer and proxy. Verify migration on the empty installation, first registration and record creation. Check a repeat start, cold restart with persistent data, session reuse, key and storage continuity and the installer response to manual maintenance. |
+| `bash scripts/dev/test-go-container.sh` | Exercise the extended development lifecycle including offline compilation, Go checks, mounted data, proxy behavior, dependency outages, server restart, source update, rejected rollback and shutdown. |
+| `bash scripts/ci/test-go-production.sh mpcrm-go:preview-<commit>` | Use the locally loaded [Go preview](RELEASING.md#go-backend-preview) from the matching revision. Replace `<commit>` with its full SHA. Verify explicit migration, HTTP and CLI behavior, a cold restart and a persistent pause. Check that the application disconnected from PostgreSQL, that a write and implicit resume fail while paused, and that cache clearing preserves the draft and session. |
+
+A successful pause check proves that the tested application stopped serving traffic. Verify data restoration separately using an isolated copy of the complete [backup set](OPERATIONS.md#backup-and-recovery).
 
 Operational checks are performed in environments that reproduce supported installation and operating configurations.
 
-Mandatory scenarios include:
+For a public release, verify all applicable scenarios below.
 
 - Clean application installation.
 - Upgrading from the previous public release using the applicable supported
@@ -563,13 +513,11 @@ For irreversible migrations, verify the intended mechanism for restoring a compa
 
 Exercise historical backup restoration as a separate recovery scenario.
 
-Run `uv run --project app/server --locked python app/server/scripts/verify_database_recovery.py` to verify PostgreSQL outage handling in an independent backend test project. The test installs a disposable database, verifies readiness, stops PostgreSQL, and observes API shutdown after loss of runtime ownership. It then starts PostgreSQL and checks that a newly admitted API process is healthy in the same container.
-
 ## Performance Testing
 
 Measurable performance criteria and corresponding verification conditions must be defined for critical and performance-sensitive mechanisms.
 
-These metrics may include:
+Select suitable measurements from these examples.
 
 - Operation execution times and response latency.
 - Throughput.
@@ -583,7 +531,7 @@ Performance checks are performed when relevant mechanisms change and as part of 
 
 Results must be compared under equivalent conditions, accounting for the environment, data volume, workload characteristics, and system configuration.
 
-PostgreSQL ACL and SQL baseline tests run with the Python integration suite. For sustained workflow load, use the isolated workload harnesses in `app/server/tests/automation_f7_runtime.py` and `app/server/tests/automation_f7_mixed.py`. Run their `--help` from `app/server` using the pinned Python environment for required fixture and artifact inputs. These harnesses run separately from automated unit tests of their measurement logic.
+Use the [wide HTTP matrix](#wide-record-query-measurements-in-go) and [page and relation checks](#go-record-page-and-inverse-relation-costs) to separate SQL, application and transfer costs. Collect timings without race instrumentation, then verify concurrency in a separate run.
 
 A single measurement is not sufficient evidence of a performance improvement or regression when results exhibit significant variability.
 
@@ -613,7 +561,7 @@ A test is considered flaky when its results vary against the same implementation
 
 Flakiness is a defect in the test, test environment, or implementation being tested and must be investigated.
 
-Identify and resolve the underlying causes of instability, including:
+Check for and correct the following causes of instability.
 
 - Race conditions.
 - Incorrect synchronization.
@@ -635,7 +583,7 @@ The test suite must be maintained alongside the source code and documentation.
 
 When requirements, architecture, contracts, or source code organization change, review the corresponding tests, classifications, and dependencies for accuracy and relevance.
 
-When reviewing the test suite, identify:
+Review the test suite for the following problems.
 
 - Insufficient coverage of significant requirements and contracts.
 - Duplicate and redundant checks.
@@ -651,7 +599,7 @@ Changes to test classifications must be justified by the behavior being verified
 
 ## Test Results
 
-Verification results must make it possible to determine:
+Verification results must identify the following.
 
 - The source revision being tested.
 - The test suites executed.

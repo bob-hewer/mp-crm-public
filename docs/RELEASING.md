@@ -4,20 +4,13 @@
 
 The [Go backend workflow](../.github/workflows/go-backend.yml) builds a Linux amd64 preview on the refactoring branches. This temporary CI artifact has no frontend. The workflow creates no release, registry push, deployment or update channel entry. Its `preview-<commit>` build identifier records the tested Git SHA independently of the product version.
 
-Choose a successful run with a green `verify` job. Download `mpcrm-go-preview-linux-amd64-<commit>` from the run's **Artifacts** section within seven days. Extract it into an empty directory and verify both archives there.
-
-```sh
-sha256sum -c SHA256SUMS
-tar -xzf mpcrm-linux-amd64.tar.gz
-./mpcrm version
-docker image load -i mpcrm-go-image-linux-amd64.tar.gz
-```
+Choose a successful run with a green `verify` job. Download `mpcrm-go-preview-linux-amd64-<commit>` from the run's **Artifacts** section within seven days. The artifact includes the executable archive `mpcrm-linux-amd64.tar.gz`, the image archive `mpcrm-go-image-linux-amd64.tar.gz` and checksums for both in `SHA256SUMS`.
 
 The [build script](../scripts/ci/build-go-preview.sh) extracts the executable directly from the tested `mpcrm-go:preview-<commit>` image. The binary archive includes the license. The image includes CA certificates, timezone data and `rclone`. Native execution uses the [Go service settings](../mp-backend/README.md#environment-variables) and requires those runtime dependencies on the host.
 
-The image starts `mpcrm start` without a development installer. On empty volumes it waits with the private CLI available and the healthcheck failing. Once the container is running, use `docker exec <container> mpcrm migrate status` and, for `required`, `docker exec <container> mpcrm migrate --start`. Wait for healthy status after that command. See [migrations and maintenance](../mp-backend/README.md#migrations-and-maintenance) for recovery.
+See [installing a preview](../deploy/INSTALL.md) for verification commands, a disposable smoke test and an isolated installation with explicit migrations. The [Go CLI](architecture/GO_CLI.md) controls startup, migration and maintenance.
 
-To test the imported image with an isolated, disposable installation, run `bash scripts/ci/test-go-production.sh mpcrm-go:preview-<commit>` from the matching checkout, substituting the full commit hash. The [test configuration](../scripts/ci/go-production.compose.yaml) uses Docker Compose, Python 3 and a private state volume. It removes its containers and data on exit. Use it only with test data.
+The following sections define project policy for public releases. The Go preview workflow stops after verifying and packaging the backend. A green run alone cannot qualify a public release.
 
 ## General Guidelines
 
@@ -39,7 +32,7 @@ The version number reflects the nature of the changes, the significance of the p
 
 ### PATCH
 
-PATCH releases are intended for product maintenance:
+PATCH releases cover the following maintenance work.
 
 - Bug fixes.
 - Minor performance improvements and internal changes.
@@ -55,7 +48,7 @@ PATCH releases are published as needed, potentially several times a day.
 
 MINOR releases are the primary feature releases of the product.
 
-Increment the MINOR version when releasing:
+The following changes call for a MINOR version increment.
 
 - Substantial improvements to existing functionality.
 - New functionality beyond minor additions.
@@ -76,7 +69,7 @@ During active development, the intended release cadence is approximately one MIN
 
 A MAJOR version increment marks a significant strategic or product milestone in the development of MP CRM.
 
-Reasons for incrementing MAJOR may include:
+A MAJOR version increment can mark any of the following milestones.
 
 - Transitioning to a new stage of the product lifecycle.
 - Moving from public beta to a stable release.
@@ -123,7 +116,7 @@ The availability of an automated migration or another adaptation mechanism does 
 
 ### Changes That Are Not Inherently Breaking
 
-The following changes are not considered breaking changes provided that supported contracts are preserved:
+The following changes are compatible when they preserve supported contracts.
 
 - Internal code refactoring, regardless of its scope.
 - Changes to internal architecture.
@@ -162,11 +155,7 @@ All public versions with a zero MAJOR component (`0.x.y`) belong to the public b
 
 Public beta releases use ordinary version numbers without additional suffixes.
 
-Examples:
-
-- `0.1.0`
-- `0.1.1`
-- `0.2.0`
+Examples of public beta versions include `0.1.0`, `0.1.1` and `0.2.0`.
 
 During public beta, existing contracts may change provided that MINOR is incremented and breaking changes are documented.
 
@@ -180,7 +169,7 @@ Stable status does not eliminate the need to account for documented breaking cha
 
 ### Pre-release Builds
 
-Pre-release builds may be published for development, experimentation, and testing of upcoming versions using the following suffixes:
+Use the following suffixes for development, experimentation and testing of upcoming versions.
 
 - `alpha.N` — experimental builds.
 - `beta.N` — builds intended for feature testing.
@@ -188,7 +177,7 @@ Pre-release builds may be published for development, experimentation, and testin
 
 Pre-release numbering starts at one and increments within the corresponding target version and testing stage.
 
-Examples:
+A typical sequence progresses from alpha builds to release candidates and then to a public release.
 
 - `0.2.0-alpha.1`
 - `0.2.0-beta.1`
@@ -213,18 +202,7 @@ MP CRM has a single canonical product version.
 
 Server and client component versions, installation materials, Docker images, and other release artifacts must correspond to the product version.
 
-Automated tools convert the canonical product version into the formats required by the respective tools and ecosystems.
-
-Node.js uses a SemVer-compatible format. Python uses a PEP 440-compatible format.
-
-Examples:
-
-| Product version | Node.js         | Python     |
-| --------------- | --------------- | ---------- |
-| `0.2.0`         | `0.2.0`         | `0.2.0`    |
-| `0.2.0-alpha.1` | `0.2.0-alpha.1` | `0.2.0a1`  |
-| `0.2.0-beta.2`  | `0.2.0-beta.2`  | `0.2.0b2`  |
-| `0.2.0-rc.3`    | `0.2.0-rc.3`    | `0.2.0rc3` |
+For a release, build tools must carry the canonical version into the corresponding artifacts and make the source revision identifiable. The preview binary reports `preview-<commit>` via `mpcrm version`. The private React development package has no published product version.
 
 Version changes must be performed centrally, updating all relevant files and build metadata.
 
@@ -238,7 +216,7 @@ Public releases are based exclusively on changes accepted into `main` in accorda
 
 The `develop` branch is not a source of public releases.
 
-Release preparation includes:
+Maintainers follow these steps to prepare a release.
 
 1. Determining the release scope and version number.
 2. Identifying the required verification, migrations, and upgrade scenarios.
@@ -257,7 +235,7 @@ Acceptance of unrelated changes into `main` is suspended during final release ve
 
 If the revision intended for release changes, verification results must be updated according to the nature of the changes and the release testing requirements.
 
-From a clean `main` checkout, run `pnpm release:prepare <version>` to create the release branch and update the component manifests and Python lock. Write the release's `## <version>` section in CHANGELOG.md, optionally followed by ` - YYYY-MM-DD`, and submit the branch for review. The workflow derives publication notes from that exact section.
+The refactoring workflow does not prepare a release branch, edit product versions or publish deployment materials. Verify that the release tooling covers the Go backend and client before starting a public release.
 
 ## Release Testing
 
@@ -269,7 +247,7 @@ The scope of changes is determined relative to the preceding applicable public r
 
 ### PATCH Release Verification
 
-Before publishing a PATCH release, complete the following:
+Complete the following checks before publishing a PATCH release.
 
 - Mandatory baseline release checks.
 - Static checks of affected components.
@@ -285,7 +263,7 @@ The full project test suite is not mandatory for every PATCH release unless requ
 
 ### MINOR Release Verification
 
-Before publishing a MINOR release, complete all checks required for PATCH releases, as well as:
+Complete all PATCH checks and the following additional checks before publishing a MINOR release.
 
 - The complete test suite for critical system mechanisms.
 - Data integrity and preservation checks.
@@ -298,7 +276,7 @@ Before publishing a MINOR release, complete all checks required for PATCH releas
 - Verification of installation and operational tools.
 - Recovery tests for failed or interrupted installations, migrations, and upgrades.
 
-The specific set of critical tests and the version compatibility test matrix are defined in TESTING.md.
+Use the [criticality criteria](TESTING.md#criticality) and the [operational scenarios](TESTING.md#installation-upgrades-and-recovery) for every version pair declared compatible in the release metadata.
 
 ### MAJOR Release Verification
 
@@ -322,7 +300,7 @@ A successfully verified pre-release build does not waive the mandatory checks re
 
 ### Reusing Verification Results
 
-Previously obtained verification results may be reused if their applicability to the following has been established:
+Reuse verification results only when they apply to all of the following.
 
 - The exact source revision being released.
 - The applicable set of checks and their configuration.
@@ -341,7 +319,7 @@ Installation and upgrade mechanisms must account for the actual state of the dat
 
 Migrations must have their own stable identifiers and a defined execution order. Applied migrations and the current state of the corresponding mechanisms must be recorded by the system.
 
-Each release must provide sufficient machine-readable information to determine:
+Each release must include machine-readable information covering the following.
 
 - The product version and corresponding source revision.
 - Versions and identifiers of release artifacts.
@@ -357,39 +335,15 @@ Within supported upgrade scenarios, the upgrade process must account for all nec
 
 Deployment rollback preserves the current database, configuration, and attachments. A rollback is supported only when every change made after the upgrade can be retained. Restoring a historical backup is a separate recovery procedure. Recovery instructions account for changes made after the backup was created.
 
-The maintained Compose installer uses separate operator-managed backups. A
-future forward installer may take one verified snapshot of the database and
-current system state before installation work begins. If the operation is
-retried, it keeps the original snapshot. A successful installation deletes that
-snapshot. An operator can take a separate backup before an irreversible migration.
+For the Go preview, the supported starting point is a clean installation. The development installer can verify the current state and apply compatible forward changes. No released source versions, automatic rollback or cross-version downgrade paths are defined for this preview. See [migration checks](architecture/GO_CLI.md), [metadata publication](architecture/GO_METADATA.md#physical-storage-and-publication) and [recovery](OPERATIONS.md#backup-and-recovery).
 
-`0.1.0-alpha.3` establishes the first compatibility chain with an empty
-rollback matrix. `alpha.1` and `alpha.2` require the
-[legacy upgrade procedure](OPERATIONS.md#upgrading-from-alpha1-or-alpha2).
-Before releasing `0.1.0-alpha.4`, verify the first supported pair. Upgrade from
-`alpha.3`, exercise the application and save changes on `alpha.4`, then roll back
-to `alpha.3`. Verify that the required migrations apply in each direction, the
-selected image becomes ready, and the earlier version can read and write the
-current data. For each later release, verify both directions for every supported
-pair in the chain, including skipped versions. See the
-[release test procedure](TESTING.md#pre-release-builds).
-
-If a feature changes schema or metadata in a way that prevents a data-preserving
-rollback, document the forward transition and decide the rollback policy during
-feature design. An incompatible change may begin a new chain. Publish each
-release's supported paths with its release notes. The artifact evidence records
-the protocol, rollback floor, catalog checksum and declared compatibility graph.
-The selected image provides executable packages and the installed directory
-retains them for older installers. See
-[deployment transactions](architecture/TRANSACTIONS.md).
-
-Technical migration contracts are described in the corresponding architectural documentation. Upgrade, backup, and recovery procedures are defined in [OPERATIONS.md](OPERATIONS.md).
+If a feature changes schema or metadata in a way that prevents a data-preserving rollback, document the forward transition and decide the rollback policy during feature design. Publish supported paths with the release notes and verify each declared transition, including skipped versions, against the [operational scenarios](TESTING.md#installation-upgrades-and-recovery).
 
 ## Building Release Artifacts
 
 Release artifacts must be built from the exact source revision intended for publication.
 
-A public release includes:
+A public release must include the following artifacts and information.
 
 - A Git tag corresponding to the release version.
 - A GitHub Release.
@@ -406,13 +360,7 @@ A verified release artifact must not be rebuilt and replaced with a new, unverif
 
 Docker images must be identified by their immutable digests in addition to version tags.
 
-The deployment archive contains the canonical production Compose file, its HTTPS and external service network overlays, the blank `.env.example`, manual installation instructions, the release's management and verification tools, and the license. Caddy reads its configuration from the matching image. The generated `deploy/release.json` records the product version, Git commit and immutable image reference. Operators select the repository and version tag in `.env`. No checkout or development tools are required on the production host.
-
-The installer obtains the list of published versions from GitHub Releases. The default `latest` resolves to the newest published stable version and pins its verified digest. When only public betas or previews are available, the operator selects an exact version. A version with an `alpha.N`, `beta.N` or `rc.N` suffix requires explicit selection. An empty catalogue means that installation from published images is unavailable.
-
-For a selected version, the installer verifies the GitHub asset digests of `release-artifact.json`, `mp-crm-<version>-deployment.tar.gz` and its `.sha256` file. It checks the archive against the CI evidence and compares the embedded manifest to the evidence before activating the operational files. The publication workflow retains the extracted-and-verified archive from validation.
-
-For an isolated pre-publication drill, build the production target with the release build argument and OCI revision and version labels in a committed test checkout. Record its repository digest in the same image evidence format used by the validation workflow. A local Docker Engine with a loaded digest or a loopback registry can supply the image. Package a `localhost:<port>/mp-crm@sha256:…` reference using `node scripts/ci/release-bundle.mjs <evidence.json> <asset-directory> --local-registry`. Run the production installer with `MP_CRM_RELEASE_ASSETS` pointing to that trusted directory. Local evidence and its checksum must come from a trusted builder. Public release verification accepts only the project’s GHCR repository.
+The [preview build](#go-backend-preview) produces a binary and an image archive for a single platform. The product release requirements above still apply to distribution of an installable release.
 
 ## Publication
 
@@ -420,11 +368,7 @@ For an isolated pre-publication drill, build the production target with the rele
 
 Git tags for public releases use the `v` prefix.
 
-Examples:
-
-- `v0.2.0`
-- `v0.2.1`
-- `v1.0.0`
+For example, the tags for `0.2.0`, `0.2.1` and `1.0.0` are `v0.2.0`, `v0.2.1` and `v1.0.0`.
 
 The tag must point to the exact verified source revision.
 
@@ -436,7 +380,7 @@ Published version tags must not be moved, reused, or replaced.
 
 Each published image receives a tag corresponding to the exact product version.
 
-The following release channel tags are also used:
+The release channel tags track the newest versions in their respective channels.
 
 - `latest` — the most recently published stable release.
 - `beta` — the most recently published public beta release.
@@ -475,10 +419,6 @@ A published version is immutable. Corrections to its source code, installation m
 
 Previously published version contents must not be silently replaced.
 
-After the release branch is accepted, run **Validate release on main** for that revision. It builds the production candidate once, verifies the image by digest, and records the image, deployment archive, checksum, and source revision in one evidence artifact. Run **Publish GitHub Release** separately from the same `main` revision. Publication verifies that evidence before creating missing version references, uploads the exact verified files to a draft, and publishes the draft once the asset digests match. If publication is interrupted, set the publication workflow's `validation_run` input to the original validation `RUN_ID:ATTEMPT`. This reuses the validated digest and files even after another validation run. A previously verified digest or uploaded asset is an immutable part of that version.
-
-Publication uses the GitHub release ID returned by creation for asset uploads, state checks, and publishing. It does not depend on the general release list immediately reflecting those writes. Read-only checks briefly retry a missing release or incomplete draft state; conflicting metadata or asset digests stop publication immediately. Failed writes are recovered by rerunning publication with the same verified artifacts.
-
 ## Integration Branch Lifecycle
 
 The `develop` branch is used for integration testing and is not a mandatory intermediate stage for accepting changes into `main`.
@@ -497,7 +437,7 @@ Publication of a MINOR or MAJOR release without a pre-release suffix begins a ne
 
 The `develop` branch is rebuilt from the exact released revision.
 
-The rebuilding procedure includes:
+Maintainers rebuild the integration branch in the following order.
 
 1. Identifying active unfinished working branches and changes that must be preserved.
 2. Ensuring that all changes to be preserved remain available independently of the history of `develop`.

@@ -1,6 +1,6 @@
 # MP CRM Architecture
 
-MP CRM is a metadata-driven application. Factory and custom objects share record, relation, access and presentation mechanisms. Factory features such as identity, tasks and resource planning add domain rules to those mechanisms. [Product requirements](REQUIREMENTS.md) and the [roadmap](ROADMAP.md) describe the intended behavior and direction. This branch contains a Go/React development stack alongside the earlier Python/Vue release implementation. Their deployment and runtime contracts are described separately below.
+MP CRM is a metadata-driven application. Factory and custom objects share record, relation, access and presentation mechanisms. Factory features such as identity, tasks and resource planning add domain rules to those mechanisms. [Product requirements](REQUIREMENTS.md) and the [roadmap](ROADMAP.md) describe the intended behavior and direction. See the [backend overview](../mp-backend/README.md) for a runnable entry point and the [implementation map](#data-model-and-configuration) for individual contracts.
 
 ## Runtime Boundaries
 
@@ -8,7 +8,7 @@ MP CRM is a metadata-driven application. Factory and custom objects share record
 
 For this stack, start with [browser access](#browser-access-and-frontend-development), [Go services](#go-process-and-service-ownership), [the path of a command](#following-and-extending-an-operator-command), [the wire protocol](#unix-protocol-and-shutdown), [installer readiness](#installation-readiness-and-development-builds) or [persistent storage](#persistent-data-and-job-boundaries).
 
-There are two ways into this application. A browser reaches Caddy over TCP. An operator runs `mpcrm` under the daemon's OS account and reaches the daemon over a Unix socket. The browser has no route to the control socket. The Go listener hosts the [browser and integration APIs](#browser-and-integration-api-contracts). The React entry page can render without making an API call.
+HTTP clients reach the Go listener through Caddy. Browsers and integrations use [separate authentication and transport contracts](#browser-and-integration-api-contracts). An operator runs `mpcrm` under the daemon's OS account and reaches the daemon over a Unix socket. The browser has no route to the control socket.
 
 | Caller | Destination | What crosses the boundary |
 | --- | --- | --- |
@@ -18,15 +18,15 @@ There are two ways into this application. A browser reaches Caddy over TCP. An o
 | CLI or installer | `control.sock` | One operator command and its private response stream |
 | Go daemon | `db` and `redis` | Authenticated PostgreSQL and Redis connections owned by their respective services |
 
-The [Compose file](../docker-compose.yaml) is the runnable topology. See the [backend guide](../mp-backend/README.md#development-container) for starting it and the [frontend guide](../mp-frontend/README.md) for running the client on its own. The following sections through [runtime checks](#checking-the-runtime-contracts) describe the rewrite. The [Python/Vue release stack](#pythonvue-release-stack) and the domain chapters linked further down describe the earlier implementation unless they explicitly identify a Go or React implementation.
+The [Compose file](../docker-compose.yaml) is the runnable topology. See the [backend guide](../mp-backend/README.md#development-container) for starting it and the [frontend guide](../mp-frontend/README.md) for running the client on its own. For native startup, detached mode and container management see [the operator command reference](architecture/GO_CLI.md).
 
 ### Browser access and frontend development
 
-`MP_CRM_HOST` is the accepted public hostname, without scheme, path or port. `HTTP_PORT` is the **host port published by Caddy**, defaulting to 3200 on loopback. The matching backend port number is incidental. An operator can put two checkouts on different host ports while both keep the same internal service addresses. The earlier release setting `MP_CRM_URL` denotes a complete public origin. The new stack reads `MP_CRM_HOST` and `HTTP_PORT` separately. Neither Go nor Vite publishes a browser port in Compose. PostgreSQL and Redis have separate loopback publications so developers can use native database tools.
+`MP_CRM_HOST` is the accepted public hostname, without scheme, path or port. `HTTP_PORT` is the **host port published by Caddy**, defaulting to 3200 on loopback. The matching backend port number is incidental. An operator can put two checkouts on different host ports while both keep the same internal service addresses. Neither Go nor Vite publishes a browser port in Compose. PostgreSQL and Redis have separate loopback publications so developers can use native database tools.
 
-The [development Caddyfile](../deploy/go-dev/Caddyfile) rejects other hosts with HTTP 421. Unknown API paths, including `/api/`, return 404. Other paths reach the React client so that browser routes work on direct visits and reloads. The [proxy probe](../deploy/go-dev/probe-proxy.sh) sends the configured Host header to the web session endpoint and expects its anonymous 401 through Caddy. This exercises the upstream connection without introducing a public health endpoint. A wrong host or an unreachable upstream fails the probe. It does not check database operations or whether the browser can render the page.
+The [development Caddyfile](../deploy/go-dev/Caddyfile) rejects other hosts with HTTP 421. It removes client-supplied `X-Forwarded-For` before the reverse proxy adds its peer address. Unknown API paths, including `/api/`, return 404. Other paths reach the React client so that browser routes work on direct visits and reloads. The [proxy probe](../deploy/go-dev/probe-proxy.sh) sends the configured Host header to the web session endpoint and expects its anonymous 401 through Caddy. This exercises the upstream connection without introducing a public health endpoint. A wrong host or an unreachable upstream fails the probe. It does not check database operations or whether the browser can render the page.
 
-Caddy gives the browser a single origin for UI, API and hot reload. Both Caddy and Nginx can proxy traffic and serve static files. Caddy is already used by the earlier release and can manage certificate issuance and renewal when it is responsible for a public domain. The current configuration deliberately serves plain HTTP in development. It relies on Vite to serve assets from source. Serving a built React bundle directly from Caddy and terminating public HTTPS are production deployment options. Neither is configured by this development Compose file. An external TLS proxy may forward to the loopback HTTP port, so that port alone does not determine the public URL.
+Caddy gives the browser a single origin for UI, API and hot reload. The current configuration deliberately serves plain HTTP in development. It relies on Vite to serve assets from source. Serving a built React bundle directly from Caddy and terminating public HTTPS are production deployment options. Neither is configured by this development Compose file. An external TLS proxy may forward to the loopback HTTP port, so that port alone does not determine the public URL.
 
 The [web image](../mp-frontend/Dockerfile) installs dependencies from the frontend lockfile. Compose mounts the source, translations, public assets, HTML entry and [Vite configuration](../mp-frontend/vite.config.ts) read-only. React Fast Refresh applies component edits in the browser without an image rebuild. Changing dependencies requires rebuilding the image. Vite receives the configured hostname and no database credentials. It uses a fixed internal port and exits if that port is occupied. Compose checks that Vite can serve `/` before starting Caddy. This check can succeed even if client JavaScript fails in the browser.
 
@@ -38,22 +38,12 @@ The [React client runtime](architecture/CLIENT_RUNTIME.md#react-development-clie
 
 | Boundary | Credentials and response contract |
 | --- | --- |
-| [`/api/web`](../mp-backend/internal/api/web/router.go) | Server-side session cookie only. Any Authorization header on an operation is rejected, including when a valid cookie is present. The browser contract can evolve with the React client. |
+| [`/api/web`](../mp-backend/internal/api/web/router.go) | Authenticated operations use a server-side session cookie. Any Authorization header on an operation is rejected, including when a valid cookie is present. The browser contract can evolve with the React client. |
 | [`/api/v1`](../mp-backend/internal/api/v1/router.go) | A single `Authorization: Bearer …` header identifies the API key. Cookies are ignored and never refreshed, even if the key is rejected. The versioned [OpenAPI document](../mp-backend/internal/api/v1/openapi.json) describes the external contract. Breaking route, status, schema or authentication changes require a new version. |
 
-The initial public operation is `GET /api/v1`. Its successful representation is `{"version":"v1"}`. It authenticates an integration without exposing account or CRM data. An absent, malformed or rejected key yields 401 with a Bearer challenge. If the key service is unavailable, a well-formed credential yields 503. Integration clients get no cross-origin browser grants by default. There are no public login, IAM, metadata or layout routes.
+An integration can check a key with `GET /api/v1`. The response is `{"version":"v1"}`. Invalid credentials produce a 401 Bearer challenge. Failure to consult the credential service produces 503. See [integration credentials](architecture/INTEGRATIONS.md) for scopes and [route families](architecture/API.md#route-families) for supported operations.
 
-The [web IAM adapter](../mp-backend/internal/api/web/session.go) uses the PostgreSQL account repository for registration and password sign-in. A successful login issues a durable session for a human User. A short-lived, single-use challenge binds the login request to the browser. The [password sign-in limits](architecture/AUTHENTICATION.md#password-sign-in-limits-in-go) govern consecutive failures, client IP attribution and administrator resets. A human administrator or the holder of a delegated [API-key administration grant](architecture/ACL.md#file-and-administration-permissions) can issue a key at `POST /api/web/admin/api-keys` with a name and a list of scopes. Each key has a dedicated credential-free API user and its secret is returned once. The database retains the secret digest. With the same grant, send an empty `POST /api/web/admin/api-keys/{id}/rotate` without an idempotency header to issue a fresh secret once. This invalidates the previous credential generation and preserves the API user, scopes, role assignments and subscriptions. If the response is lost, rotate again. Revocation uses `DELETE /api/web/admin/api-keys/{id}` and preserves the actor identity used in audit fields. A revoked key cannot be rotated.
-
-| Web operation | Browser contract |
-| --- | --- |
-| `GET /api/web/iam/auth` | Read the entry state. Return 200 with `state` set to `authenticated`, `login_required` or `setup_required`. Only the authenticated response includes `subjectId` and the session’s `csrfToken`. Send no cookies or redirects. Successfully validating an existing session records activity under its renewal policy. |
-| `GET /api/web/iam/register` | Read-only hint `firstAdminAvailable` for the setup screen. This request is optional and does not reserve the administrator slot. |
-| `POST /api/web/iam/register` | Submit JSON with `login`, `password` and an optional `invitationKey`. Both initial setup and invitation redemption return 201 on success. Registration does not read or issue a session cookie. Sign in separately. |
-| `POST /api/web/iam/login/challenge` | With a trusted origin, request an anonymous challenge. The response sets an opaque challenge cookie and returns `csrfToken`. It does not create an authenticated session. |
-| `POST /api/web/iam/login` | Supply the challenge cookie, `X-CSRF-Token` and JSON containing `login`, `password` and optional [`rememberMe`](architecture/AUTHENTICATION.md#browser-credentials-in-go). IAM must verify the credentials and atomically consume the challenge. A successful response expires the challenge cookie, sets a fresh session cookie and returns a fresh CSRF token. |
-| `GET /api/web/iam/session` | Describe the authenticated browser session with `subjectId` and `csrfToken`. Read-only requests do not require an Origin header. |
-| `POST /api/web/iam/logout` | Require the session cookie, a trusted origin and its CSRF header. Return 204 and expire the cookie only after IAM confirms server-side revocation. |
+The [account service](architecture/IDENTITY.md) owns registration and the first administrator decision. The [web IAM adapter](../mp-backend/internal/api/web/session.go) handles [browser authentication](architecture/AUTHENTICATION.md) and its request protections. The [client](architecture/CLIENT_RUNTIME.md) reads the entry state before choosing an authenticated route, login or setup.
 
 For navigation and lists, use the [object catalog and row actions](architecture/QUERY_API_GO.md#object-catalog-and-row-actions), [saved views](architecture/QUERY_API_GO.md#saved-views), [trash](architecture/RECORDS.md#trash-and-restoration) and [batch commands](architecture/RECORDS.md#selecting-and-changing-multiple-records).
 
@@ -61,27 +51,9 @@ For editors, combine [draft results](architecture/CALCULATIONS.md#private-draft-
 
 For table reads, start with [query planning and pagination](architecture/QUERIES.md#go-record-queries), the [two HTTP contracts](architecture/QUERY_API_GO.md) and [filter syntax and semantics](architecture/QUERY_FILTERS_GO.md). Both adapters authorize a read even though the query body uses POST. Browser request-forgery checks still apply.
 
-Generate an offline OpenAPI 3.1 description for the Go browser routes from `mp-backend`:
-
-```sh
-go run ./tools/webopenapi -origin http://localhost:3300 > /tmp/mpcrm-web-openapi.json
-```
-
-Open the file with a local OpenAPI viewer such as Swagger UI. Set `-origin` to the installation's trusted origin for the correct cookie names. Generation uses no server, credentials, database or instance metadata. The file describes the browser's session and challenge cookies, CSRF, metadata and ACL revisions, shared record schemas and browser-only [creation drafts](../mp-backend/tools/webopenapi/drafts.json). The generated contract includes queue settings, owner run history, bulk import and export formats, and storage assignments. Consult the [provider guide](architecture/STORAGE_ADAPTERS.md) for the contents of adapter-specific options. Object-specific fields depend on the published catalog. The browser document is available offline. An integration can request [its authorized OpenAPI document](architecture/GO_OPENAPI.md) at `GET /api/v1/openapi.json`. The Go service exposes no Swagger UI.
+Generate the [browser OpenAPI description](architecture/API.md) offline. Use the configured browser origin to get the matching cookie names. The contract contains the transport schemas including [creation drafts](../mp-backend/tools/webopenapi/drafts.json). Object-specific fields depend on the published catalog. See [provider options](architecture/STORAGE_ADAPTERS.md) for adapter-specific settings. The Go service exposes no Swagger UI.
 
 When adding a browser-only path, update the [browser operation catalog](../mp-backend/tools/webopenapi/catalog.go). The generator obtains shared record operations from the public contract and checks each documented path and its full method set against the browser router. Run `go test ./tools/webopenapi` in the Go module after changing either contract.
-
-The browser and Go share one origin, so the browser uses a server-side session. The versioned API accepts integration keys independently. Federated sign-in could later establish the same session through an external identity provider. No OAuth server is required for local accounts.
-
-The entry check first considers the session. A valid session is sufficient even when registration status is unavailable. An absent, expired or revoked session leads to a registration availability check. Only affirmative evidence of a pristine installation produces `setup_required`. A failure to determine the state returns 503. Checking the entry state never allocates a login challenge. Requesting the challenge separately protects the password form from login CSRF without issuing credentials during navigation. See the [OWASP guidance on login forms](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html#possible-csrf-vulnerabilities-in-login-forms).
-
-The [registration policy](../mp-backend/internal/iam/registration.go) enforces [initial account registration](REQUIREMENTS.md#initial-account-registration) inside a storage transaction. With the key omitted it requires the storage adapter to establish all three eligibility conditions in that requirement. The account check counts human accounts. The separate business-data check must exclude `User` records, factory definitions, installation markers and temporary authentication state. A supplied key always selects invitation redemption. It cannot fall back to administrator creation. The object layer must validate the invited identity, apply the account password policy and consume a still-valid single-use invitation atomically with creation. The client cannot select privileges.
-
-Account creation, role assignment and a durable installation marker must commit together. Imports and any other first writes of users or business data must coordinate on that same installation lock. This prevents a second request from winning after an earlier form check or a partial setup. Once recorded, the marker survives deletion of all records. The [PostgreSQL account adapter](../mp-backend/internal/postgres/accounts.go) holds the registration seal, invitations and administrator grants in the private `mpcrm_iam` schema. The User record and its Argon2id verifier belong to CRM storage. Failure to establish registration eligibility returns 503. Restrict access to a new deployment until its operator creates the first administrator. Open registration alone cannot identify the intended operator. A missing invitation on a closed installation or a rejected invitation returns 403.
-
-Session identifiers stay in host-only HttpOnly cookies with path `/` and SameSite=Lax. With a trusted HTTPS origin the cookies use Secure and the `__Host-` prefix. Local plain HTTP uses separate cookie names. Names include a digest of the configured origin because browsers share cookies across ports on the same host. This avoids accidental collisions between worktrees. Untrusted tenants need separate hosts. Credential responses are not cacheable.
-
-Registration uses no ambient credential. It requires JSON and a trusted source, and never needs a login challenge. Cookie-authenticated mutations also require the CSRF token bound to the session. Web mutations compare the Origin exactly with the configured external origin. Only if Origin is absent may the Referer supply the origin. Unknown sources and `Origin: null` are rejected. Forwarded headers never establish the trusted origin. The trusted origin defaults to HTTP with the configured public hostname and published port. Use `HTTP_TRUSTED_ORIGIN` for an external TLS terminator. When Docker allocates a host port dynamically and no exact override is supplied, browser mutations are denied. A web preflight checks the known route, configured origin, method and permitted headers without invoking IAM. A CORS grant alone never authorizes a mutation.
 
 Both transports pass a verified [IAM principal](../mp-backend/internal/iam/principal.go) to the same [record repository](architecture/RECORDS.md#go-record-api). The record API rechecks the human identity or live key inside each transaction. Record operations use `records:read` and/or `records:write` scopes. [File transfers](architecture/GO_STORAGE.md) have separate per-purpose scopes. An empty scope set permits only the version resource. Writes that return a record require read access as well. System field restrictions remain effective on both transports. Both APIs enforce the [object, row, field and attribute permissions](architecture/ACL.md) of the authenticated User. A key scope alone grants no access to CRM data. The client uses `/api/web`. Integration endpoints remain a separate contract.
 
@@ -91,7 +63,7 @@ PostgreSQL owns the lifetime of each issued session. One row in `mpcrm_web_sessi
 
 On a fresh installation the daemon initializes the session table once. An upgrade adopts a matching existing table without changing its rows. The [schema guard](../mp-backend/internal/postgres/schema.go) records an installation UUID, the original PostgreSQL table OID and its structural fingerprint. A second copy of the UUID lives outside PostgreSQL and Redis. An established installation with a missing table, a replacement table of the same name or an unexpected guard identity cannot silently initialize an empty store.
 
-The [session monitor](../mp-backend/internal/postgres/session_monitor.go) commits `LISTEN mpcrm_session_changes` before reconciling active sessions. A PostgreSQL trigger emits only the session digest on committed inserts, updates and deletes. If the digest changes, it invalidates both keys. A truncate invalidates the entire local index. No cookie, CSRF token or session data travels on the notification channel. The hint tells IAM to discard its local proof. Redis entries without that proof must be revalidated against SQL. This permits writes through independent database connections, including a future management CLI. Delivery is asynchronous. The browser account check still rejects a revoked or rotated session before its cache invalidation arrives. A notification alone never grants access or establishes destructive loss.
+The [session monitor](../mp-backend/internal/postgres/session_monitor.go) commits `LISTEN mpcrm_session_changes` before reconciling active sessions. A PostgreSQL trigger emits only the session digest on committed inserts, updates and deletes. If the digest changes, it invalidates both keys. A truncate invalidates the entire local index. No cookie, CSRF token or session data travels on the notification channel. The hint tells IAM to discard its local proof. Redis entries without that proof must be revalidated against SQL. This permits writes through independent database connections, including another administrative connection. Delivery is asynchronous. The browser account check still rejects a revoked or rotated session before its cache invalidation arrives. A notification alone never grants access or establishes destructive loss.
 
 The monitor checks the protected schema and subscription health at two-second intervals, including when traffic otherwise hits only Redis. A lost connection suspends browser IAM until subscription and reconciliation succeed again. During recovery valid IAM requests return 503 without redirects or new cookies. The Unix control interface remains available. A confirmed structural failure on an ordinary session database operation can suspend IAM sooner. The session store uses the active PostgreSQL rows to rebuild the local index and a Redis namespace unique to this daemon start. Old Redis keys expire naturally. A Redis miss during normal operation can still use PostgreSQL. Reconciliation requires a healthy cache and never renews session deadlines.
 
@@ -206,7 +178,7 @@ The revision digest covers the copied Go sources, embedded factory metadata and 
 
 | Storage | Owner and reason for the boundary |
 | --- | --- |
-| `postgres-data`, `redis-data` | Project-scoped named volumes preserve the engines' own files across container replacement. PostgreSQL 19 and Redis 8 run independently of the Go image. This stack assumes a fresh PostgreSQL 19 cluster or a compatible existing volume. There is no migration from the earlier PostgreSQL major version. On an empty PostgreSQL volume, the [bootstrap SQL](../deploy/go-dev/10-crm-owner.sql) gives the configured database to an ordinary application login. The bootstrap administrator is separate. Changing the dotenv password does not change an existing SQL role. [Redis startup](../deploy/go-dev/start-redis.sh) enables authenticated access and append-only persistence with an every-second fsync. |
+| `postgres-data`, `redis-data` | Project-scoped named volumes preserve the engines' own files across container replacement. PostgreSQL 19 and Redis 8 run independently of the Go image. This stack assumes a fresh PostgreSQL 19 cluster or a compatible existing volume. On an empty PostgreSQL volume, the [bootstrap SQL](../deploy/go-dev/10-crm-owner.sql) gives the configured database to an ordinary application login. The bootstrap administrator is separate. Changing the dotenv password does not change an existing SQL role. [Redis startup](../deploy/go-dev/start-redis.sh) enables authenticated access and append-only persistence with an every-second fsync. |
 | `install-state`, `control` | Installer history and coordination files live separately from the private Unix socket, instance lock and runtime directory. Sharing the control volume lets the installer run real operator commands without publishing a management port. Machine-owned revision markers stay outside the user-editable migration directory. The server entrypoint prepares private state directories for the session identity, metadata marker and separate file storage and webhook keys before dropping privileges. |
 | `./mpcrm-data` → `/data/mpcrm` | A bind mount beside Compose makes `custom/` accessible to an editor, `installer/` accessible for future migration and reversal plans, and a private `storage/` root for file-service artifacts. Installer and server share the mount. New artifact directories inherit the data root's group, and the application account owns the files and backups directories. The two containers use a group-writable umask. The installer grants the daemon write access to the object-definition directory and retains the installation group there for host editors. It does not recursively change existing files. This ease of host access makes host permissions and independent backups the operator's responsibility. |
 | `caddy-data`, `caddy-config` | Caddy retains its own state separately from user files. These volumes alone do not enable HTTPS. |
@@ -215,7 +187,7 @@ The [Go metadata catalog and migrations](architecture/GO_METADATA.md) publish fa
 
 A normal Compose shutdown retains named volumes and bind-mounted files. Removing volumes destroys database and installation state. The [Go file service](architecture/GO_STORAGE.md) stores supplied artifacts. Scheduled database backups remain future work.
 
-The Go daemon runs the [shared job dispatcher and scheduler](architecture/GO_JOBS.md). File copy repair and record import/export share its durable execution mechanism. The [Python job system](architecture/JOBS.md) remains specific to the earlier stack.
+The Go daemon runs the [shared job dispatcher and scheduler](architecture/GO_JOBS.md). File copy repair and record import/export share its durable execution mechanism. [Workflows](architecture/GO_WORKFLOWS.md), [task reminders](architecture/GO_TASKS.md) and [outbound webhooks](architecture/GO_WEBHOOKS.md) use the same queues. [Maintenance](architecture/GO_CLI.md#migration-and-maintenance) drains application work before closing data connections.
 
 ### Checking the runtime contracts
 
@@ -223,91 +195,48 @@ The tests use the same boundaries as the application. Go files ending in `_test.
 
 The [Compose integration suite](../scripts/dev/test-go-container.sh) uses a disposable project and its own ports, data and credentials. It checks installation, offline Go dependencies, data-service outages and recovery, persistence, revision handling, and browser traffic through Caddy. Isolated React tests exercise the client without Go. Browser tests can target Vite directly or use a running project's URL. A passing page test alone cannot establish that the Caddy routes or installer handshake work. Commands are in the [backend](../mp-backend/README.md#verification) and [frontend](../mp-frontend/README.md#checks) guides.
 
-### Python/Vue release stack
-
-The [Vue application](../app/client/src/bootstrap/main.ts) uses typed HTTP adapters for server state. The [Caddy web service](architecture/API.md#browser-entry-point) serves the built application and forwards API traffic to the backend. The [FastAPI process](../app/server/src/mp_crm/bootstrap/application.py) mounts HTTP and live routes and assembles application services. The services own permissions and domain commands, while persistence adapters and database constraints enforce storage and transaction contracts.
-
-PostgreSQL is the authoritative store for application state, including durable jobs. The [worker entry point](../app/server/src/mp_crm/bootstrap/worker_cli.py) consumes committed work through the same application contracts. Runtime processes can delegate privileged configuration and restore activity to separately configured hosts. Redis can accelerate prepared reads, and file content uses private storage configured for the deployment. See [operations](OPERATIONS.md) for topology and service management.
-
-The interactive installers prepare an isolated Compose project. Compose gates application and worker startup on the one-shot installer and application readiness. One ordinary PostgreSQL owner serves the installer, application and worker. The application handles authorized configuration publication and archive import on that connection. The [deployment bundle](RELEASING.md#building-release-artifacts) records the verified image digest, and the operator selects version tags in `.env`. See [operation and recovery](OPERATIONS.md) for the responsibilities of the installer and the operator.
-
-[Factory resources](../app/resources) ship with the application. An installation owns its applied metadata configuration and user data. The model crosses process and client boundaries through revision-aware projections.
-
 ## Data Model and Configuration
 
-- [FIELD_VALUES_GO](architecture/FIELD_VALUES_GO.md) — Go record values, normalization, validation and supported field operations.
-- [GO_ATTACHMENTS](architecture/GO_ATTACHMENTS.md) — binding uploads to records, drafts, comments and profiles in the browser and integration APIs.
-- [GO_IMAGES](architecture/GO_IMAGES.md) — image formats, crop coordinates, limits and generated variants.
-- [GO_STORAGE](architecture/GO_STORAGE.md) — file transfer, reusable connections, durable repair, administration and status.
-- [GO_GENERATED_VALUES](architecture/GO_GENERATED_VALUES.md) — number and UUID allocation, draft reservations and reuse.
-- [GO_SCHEMA_PLANS](architecture/GO_SCHEMA_PLANS.md) — background preparation, resumable backfill and activation of a catalog revision.
-- [GO_METADATA](architecture/GO_METADATA.md) — Go factory definitions, object and field protection, storage binding and publication.
-- [METADATA](architecture/METADATA.md) — Python metadata model, object definitions, identifiers, system resources, and registry.
-- [CONFIGURATION](architecture/CONFIGURATION.md) — configuration sources, editing, validation, publication, and revision management.
-- [SCHEMA](architecture/SCHEMA.md) — physical database structure, schema generation and evolution, indexes, and migrations.
-- [FIELDS](architecture/FIELDS.md) — field types, value formats, settings, default values, and conversions.
-- [FIELD_RULES](architecture/FIELD_RULES.md) — conditional visibility, requiredness, editability, and validation of proposed record values against related fields.
-- [OPTIONS](architecture/OPTIONS.md) — option lists, catalogs, option sources, and availability rules.
-- [RELATIONS](architecture/RELATIONS.md) — relation types, cardinality, inverse and polymorphic relations, and relation mutations.
-- [RECORDS](architecture/RECORDS.md) — record creation, modification, deletion, restoration, and lifecycle.
-- [QUERIES](architecture/QUERIES.md) — record retrieval, filtering, search, sorting, pagination, projections, and data hydration.
-- [CALCULATIONS](architecture/CALCULATIONS.md) — formulas, lookups, rollups, expression typing, dependencies, and recalculation.
-- [RECORD_EXCHANGE](architecture/RECORD_EXCHANGE.md) — record data import, export, and transformation.
-- [CONFIGURATION_TRANSFER](architecture/CONFIGURATION_TRANSFER.md) — configuration archives, application-level data transfer, and restoration.
+Start with the [metadata model](architecture/METADATA.md). A publication produces one catalog for all readers. A request sees the accepted definition, including the installation's overrides. The following chapters follow a change from the editor to the data store.
+
+| Responsibility | Contracts |
+| --- | --- |
+| Publish an edit | [Manager requests, revision checks and installation files](architecture/GO_METADATA.md), [runtime configuration](architecture/CONFIGURATION.md) |
+| Define values | [Fields](architecture/FIELDS.md), [field codecs and editor validation](architecture/FIELD_VALUES_GO.md), [conditions](architecture/FIELD_RULES.md), [options](architecture/OPTIONS.md) |
+| Derive values | [Expressions, lookups, rollups and draft previews](architecture/CALCULATIONS.md), [number reservations and generated fields](architecture/GO_GENERATED_VALUES.md) |
+| Apply structural changes | [Physical schema](architecture/SCHEMA.md), [change planning](architecture/GO_SCHEMA_PLANS.md), [relation endpoints](architecture/RELATIONS.md) |
+| Read or write data | [Records, drafts and batch operations](architecture/RECORDS.md), [transaction boundaries](architecture/TRANSACTIONS.md), [history](architecture/GO_HISTORY.md) |
+| Assemble a collection | [Query execution](architecture/QUERIES.md), [request format and projections](architecture/QUERY_API_GO.md), [filters](architecture/QUERY_FILTERS_GO.md), [saved views](architecture/RECORD_VIEWS.md) |
+| Transfer definitions and data | [Record exchange](architecture/RECORD_EXCHANGE.md), [CSV and XLSX jobs](architecture/GO_JOBS_API.md), [configuration ZIP input](architecture/GO_LEGACY_IMPORT.md) |
 
 ## Identity and Access Control
 
-- [IDENTITY](architecture/IDENTITY.md) — users, accounts, invitations, profiles, and virtual identities.
-- [AUTHENTICATION](architecture/AUTHENTICATION.md) — authentication, passwords, sessions, tokens, API keys, and request protection.
-- [ACL](architecture/ACL.md) — roles, groups, access policies, record ownership, and authorization of operations on objects, records, fields, and actions.
+- [Identity](architecture/IDENTITY.md) covers accounts and the first administrator. [Authentication](architecture/AUTHENTICATION.md) covers browser sessions, sign-in limits, invitations and credential recovery.
+- [Authorization](architecture/ACL.md) defines role publication, row ownership, grants on fields and attributes, and delegated administration. [API behavior](architecture/API.md) describes the HTTP boundary.
+- [Integrations](architecture/INTEGRATIONS.md) use dedicated API users. [Discovery](architecture/GO_OPENAPI.md) projects the contract for an authenticated key. Incoming [workflow triggers](architecture/GO_WORKFLOWS.md) and [outgoing event subscriptions](architecture/GO_WEBHOOKS.md) have different delivery contracts.
 
 ## Cross-Cutting Mechanisms
 
-- [TRANSACTIONS](architecture/TRANSACTIONS.md) — transaction boundaries, Unit of Work, locking, concurrency, and command idempotency.
-- [AUDIT](architecture/AUDIT.md) — change tracking, execution context, authorship, and operation history.
-- [Go record views](architecture/GO_PRESENTATION.md) and [pipelines](architecture/GO_PIPELINES.md) — kanban, calendars, analytics, capacity, transition commands and stage history.
-- [Go workflows](architecture/GO_WORKFLOWS.md) — actions, publication, triggers, execution, forms and approvals.
-- [Go integrations](architecture/GO_WEBHOOKS.md) and [API discovery](architecture/GO_OPENAPI.md) — subscriptions, delivery, recovery and authorized schemas.
-- [Go background jobs](architecture/GO_JOBS.md) and [jobs web API](architecture/GO_JOBS_API.md) — queue management, schedules, run history, bulk transfers and recovery.
-- [Python background jobs](architecture/JOBS.md) — background execution in the earlier release stack.
-- [CACHE](architecture/CACHE.md) — server-side caching, Redis, cache keys, revisions, and cache refresh mechanisms.
-- [GO_HISTORY](architecture/GO_HISTORY.md) — transactional change journal and filtered card history.
-- [GO_COLLABORATION](architecture/GO_COLLABORATION.md) — discussions, favorites and the personal inbox.
-- [GO_PUSH](architecture/GO_PUSH.md) — subscriptions and encrypted Web Push wake-ups.
-- [LIVE_UPDATES](architecture/LIVE_UPDATES.md) — change events, subscriptions, WebSocket communication, and client-side data invalidation.
-- [API](architecture/API.md) — HTTP contracts, request and response formats, error handling, and OpenAPI.
-- [INTEGRATIONS](architecture/INTEGRATIONS.md) — external integrations, event subscriptions, webhooks, and event delivery.
-- [LOCALIZATION](architecture/LOCALIZATION.md) — localization of the user interface and custom resources, translation storage, and key resolution.
+- [Service control](architecture/GO_CLI.md), [cache ownership](architecture/CACHE.md), [durable jobs](architecture/GO_JOBS.md) and [queue operations](architecture/GO_JOBS_API.md) describe what happens during startup, normal work, failure and maintenance.
+- [File storage](architecture/GO_STORAGE.md) owns placement, replicas and repair. [Storage adapters](architecture/STORAGE_ADAPTERS.md) describe provider configuration. [Attachments](architecture/GO_ATTACHMENTS.md) and [record images](architecture/GO_IMAGES.md) add binding, access checks and display variants.
+- [Live updates](architecture/LIVE_UPDATES.md) invalidate active views. [Web Push](architecture/GO_PUSH.md) has a separate subscription and delivery lifecycle.
 
 ## Business Processes and Automation
 
-- [WORKFLOWS](architecture/WORKFLOWS.md) — workflow graph definitions, nodes, triggers, expressions, data bindings, validation, and publication.
-- [WORKFLOW_EXECUTION](architecture/WORKFLOW_EXECUTION.md) — graph execution, checkpoints, execution context, nested calls, timers, and human-in-the-loop interactions.
-- [ACTIONS](architecture/ACTIONS.md) — custom actions, scopes, placement, parameters, and invocation.
-- [PIPELINES](architecture/PIPELINES.md) — stage models, transitions, conditions, transition effects, and history.
+[Pipeline rules](architecture/PIPELINES.md) and the [transition API](architecture/GO_PIPELINES.md) constrain changes to a record. [Workflow publication and execution](architecture/GO_WORKFLOWS.md) cover version selection, bindings, triggers, waits, approvals and recovery.
 
 ## Client Architecture and User Interface
 
-- Client runtime — [React development client](architecture/CLIENT_RUNTIME.md#react-development-client) and [Python/Vue release client](architecture/CLIENT_RUNTIME.md#pythonvue-release-client).
-- [UI_COMPONENTS](architecture/UI_COMPONENTS.md) — the field-by-field Nuxt UI reference, editing states, placement of actions, menus, source contexts, icons and pointer interactions.
-- [NAVIGATION](architecture/NAVIGATION.md) — application shell, routing, menus, sidebar navigation, and breadcrumbs.
-- [LAYOUTS](architecture/LAYOUTS.md) — layout model, widgets, sections, layout editor, geometry, and rendering.
-- [RECORD_CARDS](architecture/RECORD_CARDS.md) — record cards, creation, inline editing, drafts, panels, and dialogs.
-- [RECORD_VIEWS](architecture/RECORD_VIEWS.md) — shared record view mechanisms, view switching, data preparation, and reuse.
-- [TABLES](architecture/TABLES.md) — tables, mini-tables, columns, record selection, and table editing.
-- [KANBAN](architecture/KANBAN.md) — grouping, columns, card ordering, movement, and conflict handling.
-- [CALENDAR](architecture/CALENDAR.md) — calendar projections, field mappings, events, movement, and the global calendar.
-- [ANALYTICS](architecture/ANALYTICS.md) — dashboards, analytical widgets, aggregates, metrics, and filter scopes.
-- [PREFERENCES](architecture/PREFERENCES.md) — user preferences, preference scopes, storage, and application.
+The [React client](architecture/CLIENT_RUNTIME.md) documents mounted screens and available libraries. An API capability alone says nothing about whether a particular screen has shipped.
+
+- Assemble navigation from [authorized objects](architecture/NAVIGATION.md). Use [layouts](architecture/LAYOUTS.md), [record cards](architecture/RECORD_CARDS.md) and [tables](architecture/TABLES.md) with the appropriate record projections.
+- [Presentation queries](architecture/GO_PRESENTATION.md) provide board columns, calendar items, summaries and drilldown.
+- Consult [preferences](architecture/PREFERENCES.md), [localization](architecture/LOCALIZATION.md) and the [component design reference](architecture/UI_COMPONENTS.md) for client conventions.
 
 ## Tasks and Planning
 
-- [TASKS](architecture/TASKS.md) — task model, lists, folders, subtasks, boards, distribution, and CRM relationships.
-- [TASK_PLANNING](architecture/TASK_PLANNING.md) — deadlines, schedules, task dependencies, recurrence, reminders, and Gantt charts.
-- [RESOURCE_PLANNING](architecture/RESOURCE_PLANNING.md) — resources, reservations, occupancy, working hours, resource utilization, and scheduling conflicts.
+[Task commands](architecture/GO_TASKS.md) extend the common record model with lists, dependencies, reminders and recurrence. [Resources](architecture/GO_RESOURCES.md) cover capacity, reservations and competing allocations.
 
 ## Collaboration
 
-- [COLLABORATION](architecture/COLLABORATION.md) — comments, discussions, and user collaboration in the context of records.
-- [FILES](architecture/FILES.md) — file storage, attachments, uploads, retrieval, bindings, and cleanup.
-- [NOTIFICATIONS](architecture/NOTIFICATIONS.md) — notifications, categories, delivery, read state, and Web Push.
+[Collaboration](architecture/GO_COLLABORATION.md) covers the feed, comments, mentions and personal notifications. Follow [attachment access](architecture/GO_ATTACHMENTS.md) for files and [history visibility](architecture/GO_HISTORY.md) for recorded changes.

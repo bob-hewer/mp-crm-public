@@ -1,72 +1,18 @@
 # Fields
 
-The [type catalogue](../../app/server/src/mp_crm/fields/catalogue.py) and [record codec](../../app/server/src/mp_crm/records/codec.py) define field kinds and normalized values. Field metadata carries constraints, defaults and presentation settings. Value preparation distinguishes a missing update key from an explicit null, checks field availability and converts wire values before storage.
+A field is identified by its key on one object. Its declared type provides the component, multiplicity, settings and a set of attribute roles. [The compiler](../../mp-backend/internal/core/metadata) binds those roles to concrete attribute names. Use the [record schema](QUERY_API_GO.md#record-schema-for-editors) to discover them. A label, a rendered string and a PostgreSQL column name are unsuitable as wire keys.
 
-Scalar types include text, numbers, Boolean, currency, dates, datetimes and durations. Collections, contact values, rich text and images have structured contracts with dedicated normalization. Enum and relation fields resolve through [options](OPTIONS.md) and [relations](RELATIONS.md). Contact value parsing and storage use the [contact codec](../../app/server/src/mp_crm/fields/contact_values.py).
+## Reading and editing values
 
-The UI uses field handlers and resource templates under [client fields](../../app/client/src/core/fields) and [field resources](../../app/resources/client/fields). Characteristics such as query sortability and value presence are explicit metadata capabilities. Keep API codecs, native storage and UI handlers aligned when extending a type.
+* Request fields by logical key. Read a singular compound value through its named attributes. For example, a currency field `amount` has `amountValue` and `amountCurrency`. Send the pair together on a write. The [field contract](FIELD_VALUES_GO.md#factory-types) describes the shapes, normalization and bounds for each type.
+* Distinguish an omitted input, an explicit clear and an empty collection. Omission can preserve an existing value or allow a [creation default](FIELD_VALUES_GO.md#creation-defaults). A missing response member can also mean it was outside the requested or permitted projection.
+* Use the declared [relation](RELATIONS.md) for links. Use [record images](GO_IMAGES.md) for an avatar or cover and [attachments](GO_ATTACHMENTS.md) for ordinary files. The file bytes are managed by the storage service.
+* Check the schema's `create` or `update` capability and the applicable [field rules](FIELD_RULES.md). The server checks the actual command, including both ends of a changed link.
 
-For date and datetime fields, `displayFormat` sets the order, separators and
-month style of absolute values shown in cards, tables and forms.
-The [date format adapter](../../app/client/src/core/fields/temporal-format.ts)
-interprets existing format tokens and uses `Intl` for localized month names.
-[Date fields](../../app/client/src/core/fields/views/DateEditor.vue)
-use the locale's segment order in the Nuxt UI editor. Date parts of all-day
-values use the same format without the trailing time portion. The separate
-`relativeDisplay` option applies to read mode.
-
-Calendar dates are independent of the time zone. Datetime input resolves local
-time in the selected time zone and rejects ambiguous or nonexistent times.
-Focusing or leaving an unchanged date preserves its stored precision. An
-incomplete edit is retained as a draft. The clear action explicitly empties the
-field. Editors embedded directly in other forms report incomplete input to the
-owner, which blocks submission or automatic persistence until the date is
-complete, cleared or reset.
-
-Calendar schedules with an explicit end field use the native range editor and
-the shared calendar picker. An optional open end is stored as null. Partially
-entered endpoints and times block save until completed or explicitly cleared.
-Duration editing keeps days and the time remainder separate and validates the
-result in whole seconds.
-
-Numeric controls keep editable digits in a string. Currency grouping and
-decimal separators follow the locale. The Maska adapter works on the digit
-string so paste, mid-string edits and trailing zeros retain their precision.
-The existing field handlers define the accepted wire values and display
-formatting.
+A control omitted by a layout can still provide an authorized rule input. A [hidden field](GO_METADATA.md#hidden-record-fields) is excluded from the runtime projection for everyone. A [protected field](ACL.md#protected-field-values) additionally requires the corresponding object grant. [Factory protection](GO_METADATA.md#factory-protection) governs changes to definitions.
 
 ## Generated values
 
-Stored UUID and Numerator fields are read-only. The record writer generates
-values for new records and preserves them on ordinary updates. A change to the
-generator settings affects future values. The [system UUID](RECORDS.md) is a
-projection of record identity with its own contract.
+The envelope's `id` identifies the record, including during creation in a browser draft. An ordinary `uuid` field has its own generated value. The server also assigns formatted `auto_number` values and can reserve a private number input for an expression. Read the [generation and reservation rules](GO_GENERATED_VALUES.md) before implementing creation, cancellation or retries.
 
-A UUID field stores a canonical string and accepts generator versions 1, 4 and
-7. Version 4 is the default. Version 1 uses a random multicast node identifier.
-The field's **Unique** setting enables a database uniqueness constraint and is
-on by default.
-
-A Numerator stores the formatted string. The prefix and suffix default to
-empty strings. `digits` sets a minimum width from 1 to 19 and defaults to 6.
-`start` is a nonnegative JSON safe integer and defaults to 1. The editor previews
-the format using the configured start. See [schema publication](SCHEMA.md) for
-number allocation and [jobs](JOBS.md#fill-generated-fields) for filling old
-records from a published field.
-
-An **Expression** is a separate read-only calculated field. Its result type is
-inferred from the expression. The settings use the same insertion and expression
-control as workflows and filters. Inserted tags can be edited, dragged within
-the source or removed with Backspace or Delete. **Recalculate all** is available
-in the editor and explains through a tooltip when the current changes need to be
-saved first. See
-[calculation contracts](CALCULATIONS.md#expression-templates).
-
-Opening an interactive creation form assigns the record UUID and reserves any
-published UUID field, Numerator and Expression sequence values. The reservation
-belongs to the authenticated actor, object and draft UUID, separate from saved
-records. A repeated request returns the same allocations. Saving uses and clears
-the reservation in the record transaction. In the Python backend cancelling
-leaves a gap. The [Go generator](GO_GENERATED_VALUES.md) returns cancelled and
-expired numbers for reuse. Imports and clients without a reservation allocate
-in the creation transaction.
+Audit fields are also server-owned. [Expressions, lookups and rollups](CALCULATIONS.md#computed-fields-in-go) have inferred result types. Their read policy applies independently from their inputs. An editor displays these results without submitting them as ordinary field changes.

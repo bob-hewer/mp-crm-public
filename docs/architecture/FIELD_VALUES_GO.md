@@ -110,7 +110,7 @@ Before upgrading an installation that accepted the full `bigint` range, inspect 
 
 Decimal bounds are compared with exact rational arithmetic. Within JSON-valued fields, numbers must be finite in the browser's numeric representation, and integer magnitudes must stay in the safe range. Use decimal fields for exact fractional quantities.
 
-The [Go query API](QUERY_API_GO.md) supports stored and virtual scalar ordering, title search and [typed predicates](QUERY_FILTERS_GO.md), including membership in typed relations. Query flags restrict the supported operations. Calculation flags do not enable a formula evaluator. No field type implicitly compares formatted decimal strings, orders connection targets, coalesces missing compound roles or adds amounts in different currencies.
+The [Go query API](QUERY_API_GO.md) supports stored and virtual scalar ordering, title search and [typed predicates](QUERY_FILTERS_GO.md), including membership in typed relations. Query flags restrict the supported operations. The independent `calculable` flag controls eligibility as an input to [published expressions](CALCULATIONS.md#computed-fields-in-go). No field type implicitly compares formatted decimal strings, orders connection targets, coalesces missing compound roles or adds amounts in different currencies.
 
 ## Validation boundary
 
@@ -171,9 +171,9 @@ For example, the following instance fields make a reason mandatory when closing 
 }
 ```
 
-A matching condition flips its base flag. An optional field becomes mandatory, a required one becomes optional, an ordinary visible field becomes hidden and an editable field becomes protected. Visibility affects presentation. A rule can never override a field type restriction, static write protection or an access policy.
+A matching condition flips its base flag. An optional field becomes mandatory, a required one becomes optional, an ordinary visible field becomes hidden and an editable field becomes read-only. Visibility affects presentation. A rule can never override a field type restriction, static write protection or an access policy.
 
-Both [record APIs](RECORDS.md#go-record-api) can return a top-level `ruleStates` map alongside `values` on detail GET and the saved record. The browser also receives it on the root of a private creation draft. List and query projections skip this evaluation. Clients must treat the map as a read-only hint for the returned revision and must not include it with submitted values. An example excerpt for a closed ticket follows.
+Both [record APIs](RECORDS.md#go-record-api) can return a top-level `ruleStates` map alongside `values` on detail GET and the saved record. A private creation draft can also carry it on the root. Use [`relatedRuleStates`](#browser-editor) to match child states by object and UUID. List and query projections skip this evaluation. Clients must treat the map as a read-only hint for the returned revision and must not include it with submitted values. An example excerpt for a closed ticket follows.
 
 ```json
 {
@@ -185,7 +185,7 @@ Both [record APIs](RECORDS.md#go-record-api) can return a top-level `ruleStates`
 }
 ```
 
-The server includes only properties with configured conditions. An empty `optionKeys` list means there are no available options. An omitted state can indicate an inaccessible input. Never infer additional privileges from it. The browser may recompute permitted presentation rules locally, but the server enforces the final state independently.
+The server includes only properties with configured conditions. An empty `optionKeys` list means there are no available options. An omitted state can indicate an inaccessible input. Never infer additional privileges from it. The browser may recompute permitted presentation rules locally. The server enforces the final state independently.
 
 ### Local updates from the record schema
 
@@ -246,7 +246,7 @@ The [graph validator](../../mp-backend/internal/postgres/rule_validation.go) sep
 | Assign a field, including the same empty value | Its current requiredness and applicable validation. |
 | Edit an input of a requirement or validation | Recheck the affected rule. Include all branches of its condition, even when two different values both match. |
 | Change an unrelated field | Leave existing violations as [detail warnings](RECORDS.md#errors-and-warnings). |
-| Blur a field on a private creation form | Validate the selected fields and changed links. The remaining fields can be completed before submission. |
+| Submit a partial PATCH to a private creation form | Validate the selected fields and changed links. The remaining fields can be completed before submission. |
 
 The [input tracker](../../mp-backend/internal/postgres/rule_impact.go) follows bound paths, including computed dependencies, and matches the actual linked record. Both endpoints of an edited link participate. For a captured lookup, changing the link can replace the snapshot. Later changes to the captured source value alone do not update it. An independent write to a linked record does not rescan all referencing cards. An old violation on another card can appear as a warning when that card is next read.
 
@@ -275,7 +275,7 @@ Browser and integration commands, direct link changes and imports share the grap
 
 The private draft retains the submitted representation for restoration. For `ruleStates`, [preview](CALCULATIONS.md#private-draft-results) and `$source` the server applies the write codecs to a separate evaluation graph, including pending edits on new related nodes and active creation defaults. For example, `a@EXAMPLE.TEST` compares as `a@example.test`, phone values lose surrounding whitespace and repeated multi-enum keys count once. Clients evaluating the same rules locally should normalize a copy. Incomplete edits elsewhere can remain pending. A successful field preview does not validate the whole graph.
 
-Draft preview overlays proposed nodes and links without writing them. A partial check validates selected fields and changed links, allowing other required fields to remain incomplete until final save. A failed preview leaves the accepted draft revision untouched. Validation issues use `required`, `not_editable`, `option_unavailable`, `relation_filtered` `invalid_value` or `invalid_when`. The latter carries administrator-authored plain text in `params.message`. Render it as text. Never include a validation predicate or linked input value in an error response.
+Draft preview overlays proposed nodes and links without writing them. A partial check validates selected fields and changed links, allowing other required fields to remain incomplete until final save. A failed preview leaves the accepted draft revision untouched. Validation issues use `required`, `not_editable`, `option_unavailable`, `relation_filtered`, `invalid_value` or `invalid_when`. The latter carries administrator-authored plain text in `params.message`. Render it as text. Never include a validation predicate or linked input value in an error response.
 
 ## Versioned documents
 
