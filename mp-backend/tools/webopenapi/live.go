@@ -5,9 +5,10 @@ import "maps"
 const historyEndpoint = "/records/{object}/{id}/history"
 
 func liveEndpoints() []endpoint {
-	return []endpoint{{"GET", "/live", "Subscribe to live invalidations using WebSocket", "101", ""}, {"GET", historyEndpoint, "Read authorized record history, newest first", "200", ""}}
+	return []endpoint{{"GET", "/live", "Follow a card, table window or change notifications over WebSocket", "101", ""}, {"GET", historyEndpoint, "Read authorized record history, newest first", "200", ""}}
 }
-func liveSchemas() map[string]obj {
+
+func liveSchemas(recordQuery obj) map[string]obj {
 	number := obj{"type": "integer", "minimum": 0, "maximum": 9007199254740991}
 	str := obj{"type": "string"}
 	boolean := obj{"type": "boolean"}
@@ -23,25 +24,88 @@ func liveSchemas() map[string]obj {
 	history["at"] = obj{"type": "string", "format": "date-time"}
 	history["actorId"] = identity
 	history["before"], history["after"] = obj{"type": "object"}, obj{"type": "object"}
+
+	// Reuse the HTTP codec's public field definitions, but keep the socket's
+	// position and projection rules local to this transport.
+	queryFields := recordQuery["properties"].(obj)
+	projection := obj{}
+	for _, key := range []string{"fields", "relatedFields", "includeAvatar", "includeCover"} {
+		projection[key] = queryFields[key]
+	}
+	names := maps.Clone(projection["fields"].(obj))
+	names["description"] = "Required logical fields. An empty array selects no direct values."
+	projection["fields"] = names
+	window := maps.Clone(projection)
+	projection["limit"] = obj{"const": 1}
+	for _, key := range []string{"filter", "filterText", "sort", "search", "limit", "includeTotal"} {
+		window[key] = queryFields[key]
+	}
+	cursor := maps.Clone(queryFields["cursor"].(obj))
+	cursor["description"] = "Page continuation. The same socket can keep its current position or advance to its latest nextCursor while changing columns."
+	window["cursor"] = cursor
+	window["offset"] = obj{"type": "integer", "minimum": 0, "maximum": 2147483647}
+	query := object([]string{"fields"}, window)
+	query["allOf"] = []any{
+		obj{"not": obj{"required": []string{"cursor", "offset"}}},
+		obj{"not": obj{"required": []string{"filter", "filterText"}}},
+	}
+	subscribe := object([]string{"csrfToken"}, obj{
+		"csrfToken": str, "object": str, "id": identity, "after": number, "query": ref("LiveQuery"),
+	})
+	subscribe["dependentRequired"] = obj{"id": []string{"object"}, "after": []string{"object"}, "query": []string{"object"}}
+	subscribe["not"] = obj{"required": []string{"query", "after"}}
+	subscribe["if"] = obj{"required": []string{"id"}}
+	subscribe["then"] = obj{"properties": obj{"query": ref("LiveCardQuery")}}
+
+	page := object([]string{"items", "nextCursor"}, obj{
+		"items":      array(ref("Record")),
+		"extend":     array(ref("LiveExtension")),
+		"order":      array(ref("RecordId")),
+		"nextCursor": obj{"type": "string", "description": "Empty at the end of the windowed result."},
+		"total":      obj{"type": "integer", "minimum": 0},
+	})
+	page["description"] = "Replace items by ID. Extend only adds new keys at the same version. The first page always supplies order. Later pages omit unchanged order. An absent total clears the previous count."
+	frame := object([]string{"type", "cursor", "presence"}, obj{
+		"type":      obj{"type": "string", "enum": []string{"ready", "update", "revoked", "resync", "unavailable"}},
+		"selection": obj{"type": "integer", "minimum": 1, "description": "Sequence of queries on this socket, starting at 1."},
+		"page":      ref("LivePage"),
+		"cursor":    number,
+		"changes":   array(ref("LiveChange")),
+		"comments":  boolean,
+		"personal":  boolean,
+		"presence":  array(object([]string{"userId"}, obj{"userId": identity, "field": str})),
+	})
+	frame["dependentRequired"] = obj{"page": []string{"selection"}}
+	// Notification-only ready frames have neither a selection nor a page.
+	frame["if"] = obj{"properties": obj{"type": obj{"const": "ready"}}, "required": []string{"selection"}}
+	frame["then"] = obj{"required": []string{"page"}, "properties": obj{"page": obj{"required": []string{"order"}}}}
 	return map[string]obj{
-		"LiveSubscribe": object([]string{"csrfToken"}, obj{"csrfToken": str, "object": str, "id": identity, "after": number}),
+		"LiveSubscribe": subscribe,
+		"LiveQuery":     query,
+		"LiveCardQuery": object([]string{"fields"}, projection),
+		"LiveReselect":  object([]string{"query"}, obj{"query": ref("LiveQuery")}),
 		"LiveFocus":     object([]string{"field"}, obj{"field": str}),
 		"LiveChange":    object(required, fields),
-		"LiveFrame": object([]string{"type", "cursor", "presence"}, obj{
-			"type":   obj{"type": "string", "enum": []string{"ready", "update", "revoked", "resync", "unavailable"}},
-			"cursor": number, "changes": array(ref("LiveChange")), "comments": boolean, "personal": boolean,
-			"presence": array(object([]string{"userId"}, obj{"userId": identity, "field": str})),
+		"LivePage":      page,
+		"LiveExtension": object([]string{"id", "version", "values"}, obj{
+			"id": ref("RecordId"), "version": ref("RecordVersion"), "values": ref("RecordValues"), "relatedValues": ref("RelatedValues"),
 		}),
+		"LiveFrame":   frame,
 		"HistoryItem": object(append(required, "at", "before", "after"), history),
 		"HistoryPage": object([]string{"items"}, obj{"items": array(ref("HistoryItem")), "nextBefore": number}),
 	}
 }
+
 func liveParameters(r endpoint, params []any, success, op obj) []any {
 	switch r.path {
 	case "/live":
-		success["description"] = "WebSocket upgrade. First client frame LiveSubscribe, subsequent input LiveFocus. Server sends LiveFrame."
-		op["description"] = "Requires the configured Origin and session cookie. Send csrfToken in the first frame within five seconds. Reload authorized data on ready and resync."
-		op["x-websocket"] = obj{"subscribe": ref("LiveSubscribe"), "input": ref("LiveFocus"), "output": ref("LiveFrame")}
+		success["description"] = "WebSocket upgrade. Send LiveSubscribe first. The server sends LiveFrame messages."
+		op["description"] = "Use the configured Origin and session cookie. Send csrfToken within five seconds. With query, ready supplies the initial page. Replace the query on the same socket, using LiveCardQuery for a fixed card. Reconnect after a projected resync. Without query, refresh on ready and resync. Only card subscriptions accept focus."
+		op["x-websocket"] = obj{
+			"subscribe": ref("LiveSubscribe"),
+			"input":     obj{"oneOf": []any{ref("LiveFocus"), ref("LiveReselect")}},
+			"output":    ref("LiveFrame"),
+		}
 	case historyEndpoint:
 		success["content"] = jsonContent(ref("HistoryPage"))
 		for _, k := range []string{"before", "limit", "action", "field", "actorId"} {

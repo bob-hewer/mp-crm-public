@@ -98,7 +98,8 @@ func generate(origin string, raw []byte) (obj, error) {
 	for name, schema := range themeSchemas() {
 		components["schemas"][name] = schema
 	}
-	for _, schemas := range []map[string]obj{credentialSchemas(), profileSchemas(), collaborationSchemas(), pushSchemas(), webhookSchemas(), liveSchemas()} {
+	live := liveSchemas(shared.Components["schemas"]["RecordQuery"])
+	for _, schemas := range []map[string]obj{credentialSchemas(), profileSchemas(), collaborationSchemas(), pushSchemas(), webhookSchemas(), live} {
 		for name, schema := range schemas {
 			components["schemas"][name] = schema
 		}

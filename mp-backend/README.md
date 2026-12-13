@@ -1,8 +1,17 @@
-# MP CRM Go control interface
+# MP CRM Go backend
 
 Use this guide to [install the development stack](#clean-installation), [run a native binary](#build-and-try-it), [pause for a backup](#pausing-for-a-backup) or [troubleshoot installation](#installation-diagnostics). For a standalone image and executable, see the [Go backend preview](../docs/RELEASING.md#go-backend-preview).
 
 The **[operator CLI reference](../docs/architecture/GO_CLI.md)** covers all commands, flags, application states, return values and errors. The same `mpcrm` executable runs the daemon and sends commands over a private Unix socket on Linux or WSL. The daemon owns the HTTP APIs, jobs, session monitor and data connections. The control socket remains available during manual maintenance.
+
+## Choosing an API
+
+| Client | Starting point | Working with records |
+| --- | --- | --- |
+| Browser | Use a [session](../docs/architecture/AUTHENTICATION.md#browser-sign-in) under `/api/web`. Generate the [browser OpenAPI document](../docs/architecture/API.md) locally. | Load an [editor schema or layout](../docs/architecture/LAYOUTS.md#loading-an-editor), keep a [creation draft](../docs/architecture/RECORDS.md#editing-a-server-side-draft) or subscribe to [live values](../docs/architecture/LIVE_UPDATES.md#live-pages) for saved records. |
+| Integration | Use a dedicated API user and bearer key under `/api/v1`. Request [OpenAPI for the key](../docs/architecture/GO_OPENAPI.md). | Submit a [record graph](../docs/architecture/RECORDS.md#saving-a-draft-graph) directly, [upsert by unique key](../docs/architecture/RECORDS.md#integration-intake) or receive [signed webhooks](../docs/architecture/GO_WEBHOOKS.md) configured through the browser API. |
+
+Both APIs support [record queries](../docs/architecture/QUERY_API_GO.md) and [versioned edits](../docs/architecture/RECORDS.md#go-record-api). The server checks [permissions](../docs/architecture/ACL.md) for each operation. Follow the [architecture guide](../docs/ARCHITECTURE.md#go-core-and-adapters) to find the Go package responsible for each contract.
 
 ## Development container
 
@@ -200,7 +209,11 @@ go test -v -count=1 ./cmd
 
 With `MPCRM_TEST_METADATA_DATABASE_URL` set to a disposable PostgreSQL cluster, tests create and drop their own databases. The test role needs `CREATEDB`. Set `MPCRM_TEST_DRAFT_REDIS_URL` to a disposable Redis URL for draft and HTTP lifecycle checks.
 
-For real session persistence, expiry, revocation and restart recovery, use `MPCRM_TEST_SESSION_STORAGE=1 go test -p 1 -count=1 ./internal/app ./internal/postgres ./internal/redis` with both isolated services available. The [Compose suite](../scripts/dev/test-go-container.sh) also exercises foreground and detached startup, failed credentials, HTTP bind conflicts, signals, shutdown, migration failure and retry, and manual maintenance across process replacement.
+For session persistence, expiry, revocation and restart recovery, prefer the [isolated Go test groups](../docs/TESTING.md#go-backend-checks). They configure disposable services for the session tests as well as the record tests.
+
+For a manual run, the session tests call the [application configuration loader](internal/config/config.go). The two test URLs above leave the session connections unchanged. Set `MPCRM_ENV_FILE` to a separate test file and verify that the effective `DB_*` and `REDIS_*` settings point exclusively to disposable services. Exported variables take precedence over the file. Only then run `MPCRM_TEST_SESSION_STORAGE=1 go test -p 1 -count=1 ./internal/app ./internal/postgres ./internal/redis`.
+
+The [Compose suite](../scripts/dev/test-go-container.sh) also exercises foreground and detached startup, failed credentials, HTTP bind conflicts, signals, shutdown, migration failure and retry, and manual maintenance across process replacement.
 
 ## Upgrading record keys
 

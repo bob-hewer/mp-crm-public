@@ -32,10 +32,12 @@ Record URLs are relative to either `/api/web` or `/api/v1`. See the [integration
 | --- | --- |
 | `POST /api/web/records/{object}/drafts` | Opens a private server-side draft and returns its UUID and revision. No business row exists yet. |
 | `GET`, `PATCH`, `DELETE` on `/api/web/records/{object}/drafts/{id}` | Read the known draft, validate and apply an edit, or discard the draft. DELETE takes the draft revision in the query. |
+| `POST /api/web/records/{object}/drafts/{id}/validate` | [Check a proposed draft edit](FIELD_VALUES_GO.md#browser-editor) without changing the revision. Use `final: true` to check creation requirements for the whole graph. |
 | `POST /api/web/records/{object}/drafts/{id}/save` | Validates and commits every node and relation. Takes the expected draft revision in the body. |
 | `POST /records/{object}` | Creates the record with the supplied UUID `id`, or generates one. Returns the committed `{id, version, values}`. |
 | `GET /records/{object}` and `GET /records/{object}/{id}` | Read a page ordered by ID or a single active record. The default `limit` is 50, with a maximum of 200. |
 | `PATCH /records/{object}/{id}` | Applies the supplied `values` against the supplied record `version`. Omitted fields keep their values. |
+| `POST /api/web/records/{object}/{id}/validate` | [Check a proposed PATCH](FIELD_VALUES_GO.md#browser-editor) without changing the saved record. |
 | `POST /records/{object}/duplicates` | Find [visible matches](#finding-duplicates) by submitted values. |
 | `POST /records/{object}/merge` | [Preview or confirm](#merging-two-cards) a versioned pair. |
 | `POST /api/v1/records/{object}/upsert` | Integration only. [Update or create](#integration-intake) by unique keys, or receive a conflict receipt. |
@@ -51,6 +53,7 @@ Record URLs are relative to either `/api/web` or `/api/v1`. See the [integration
 | `POST /records/{object}/trash/empty` | Confirm permanent deletion of every current tombstone of this object. Returns 201 with a job receipt or 200 for an empty trash. |
 | `GET`, `PUT`, `DELETE` on `/records/{object}/{id}/relations/{field}` | Read, replace or clear the endpoint. PUT takes the record version and only that field's writable values. DELETE takes the version in the query. |
 | `PUT` or `DELETE` on `/records/{object}/{id}/relations/{field}/{targetObject}/{targetId}?version=N` | [Set or remove one member atomically](#atomic-membership-edits). Other members of a collection are preserved. |
+| `POST /api/web/records/{object}/{id}/relations/{field}/validate` or `/delta` | [Check or apply additions and removals](#atomic-membership-edits) against a single source version. |
 
 GET requests for active records, individual relations and the trash list accept `includeAvatar` (default `true`) and `includeCover` (default `false`) as query parameters. For example, `GET /records/Invoice?limit=20&includeAvatar=false&includeCover=true` requests covers and skips avatars. Look for an optional `avatar` or `cover` beside each row's `values`. See [record images in collections](GO_IMAGES.md#record-images-in-collections) for the download contract.
 
@@ -490,7 +493,7 @@ Both Go APIs use this shape on current record reads, including query pages, comm
 * To refresh just the contacts with their available covers, send `GET /records/Order/{id}/relations/contacts?includeCover=true`. The response includes only the selected relation's values and hints alongside the source ID and version. It omits the source row's images.
 * A true flag requires read access to that target row and the complete reference identity on the source. When the target row is unreadable, a permitted name can still be displayed without an ID or type. A hidden name does not prevent navigation if the complete identity is available. The [label permission](ACL.md#field-and-attribute-access) grants no search, filter, candidate or edit rights on the target.
 * Empty single links have null visible attributes and no navigation hint. Empty collections are `[]`. A withheld or unrequested field carries no hint. Only enable navigation for explicit `true`. When replaying a response saved before navigation hints existed, reload the current row. Refresh after permission or ownership changes. The server checks every operation again.
-* Leave unedited relations out of writes. Send only IDs and required type attributes for an edit. Never copy labels, image descriptors, `relationAccess` or `canOpen` into a relation command. A collection with inaccessible members cannot be reconstructed from its visible IDs. Use the [single membership operation](#paired-relations-and-unique-sets) to edit one authorized member without replacing the others. A replacement that would remove an inaccessible member fails atomically.
+* Leave unedited relations out of writes. Send only IDs and required type attributes for an edit. Never copy labels, image descriptors, `relationAccess` or `canOpen` into a relation command. A collection with inaccessible members cannot be reconstructed from its visible IDs. Use [one member edit or a browser delta](#atomic-membership-edits) to preserve everyone outside the edit. A replacement that would remove an inaccessible member fails atomically.
 
 ## Atomic membership edits
 
@@ -506,4 +509,6 @@ The browser can edit a partially loaded multi-relation without replacing the col
 }
 ```
 
-Send at least one change and at most 2,048 distinct targets across the two arrays. A UUID may occur only once. The server checks the original version, the selected endpoints and the final membership in one transaction. Other participants, including participants missing from the current page, remain linked. A rejection applies no part of the change. The write returns the authorized updated row. Supply an `Idempotency-Key` on `/delta` to retry the same submission after a lost response. Validation accepts no replay key.
+Send at least one change and at most 2,048 distinct targets across the two arrays. A UUID may occur only once. The server checks the original version, the selected endpoints and the final membership in one transaction. Other participants, including participants missing from the current page, remain linked. A rejection applies no part of the change.
+
+`POST /delta` returns the authorized source row with its new version. A single-member PUT or DELETE with a representation returns a narrower relation projection. Keep the [live page](LIVE_UPDATES.md#switching-windows-and-applying-changes) as the baseline for WebSocket changes. An HTTP acknowledgement can cover a different set of fields or arrive after a more recent edit. Supply an `Idempotency-Key` on `/delta` to retry the same submission after a lost response. Validation accepts no replay key.

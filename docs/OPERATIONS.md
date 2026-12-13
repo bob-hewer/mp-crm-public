@@ -79,6 +79,8 @@ The local development store is `mpcrm-data/storage/`. Preserve its hidden volume
 
 ## Backup and recovery
 
+The CLI manages the pause and restart of application services. Operators create, verify and restore snapshots with the tools for each storage engine. A [record export or configuration import](architecture/RECORD_EXCHANGE.md) covers selected CRM data. Recovery of a running installation also depends on the matching database, private state, Redis and file storage described below.
+
 ### Pause application traffic
 
 Use the CLI of the running installation. In Compose, run the following commands.
@@ -103,6 +105,8 @@ Use the storage engines' supported backup or snapshot procedures while writers a
 | Private state | The development `install-state` volume, including revision history and `statehome/mpcrm/` with installation markers, session identity, maintenance state and encryption keys. For the preview image preserve `/var/lib/mpcrm`. Native installations use `$XDG_STATE_HOME/mpcrm` or `~/.local/state/mpcrm`. |
 | Instance files | The entire `mpcrm-data/` bind mount, including custom definitions, access policies and storage. Include separately configured metadata and storage directories. Preserve permissions, ownership and hidden files. |
 | External storage | All retained provider roots and replicas referenced by the catalog. Keep the corresponding [storage keys](architecture/GO_STORAGE.md#installation-and-backup) and [webhook key](architecture/GO_WEBHOOKS.md#recovery). |
+
+Record the effective `DB_HOST`, `DB_PORT` and `DB_NAME` alongside the Redis snapshot. The [daemon](../mp-backend/internal/app/services.go) uses these values to identify the [draft namespace](../mp-backend/internal/redis/draft_store.go). Changing even the database hostname makes existing drafts unreachable through the new namespace. For a recovery drill, reproduce the original names and ports inside an isolated network and verify that they resolve to the restored services. Draft expiry still applies.
 
 The control socket and runtime lock are local to the running process. Recreate the runtime directory when restoring. Do not copy a live database directory as a substitute for an engine-consistent backup.
 

@@ -47,14 +47,17 @@ The Go backend exposes the following capabilities through its APIs. The links de
 | --- | --- |
 | [Data modeling](docs/architecture/GO_METADATA.md) | Define objects, typed fields, options, relations and indexes. Extend the factory definitions with instance-specific files. |
 | [Records](docs/architecture/RECORDS.md) | Create and edit records, work on related records in a draft, preview changes and submit a group of edits together. |
+| [Browser editors](docs/architecture/LAYOUTS.md) | Load a versioned layout with the field definitions it needs. [Check edits](docs/architecture/FIELD_VALUES_GO.md#browser-editor) to a record, a private draft or a relation before saving. |
 | [Queries](docs/architecture/QUERY_API_GO.md) | Select fields, filter, sort and page through records. Read related values, calculations, lookups and rollups. |
+| [Live records](docs/architecture/LIVE_UPDATES.md#live-pages) | Receive a saved card or a window of table rows over WebSocket. Change visible fields and rows on the same connection. |
 | [Access control](docs/architecture/ACL.md) | Assign roles, restrict rows and individual fields, and control access to protected values for users and integrations. |
 | [Views](docs/architecture/GO_PRESENTATION.md) | Request the data behind lists, boards and calendars, including grouped results and totals. |
 | [Tasks](docs/architecture/GO_TASKS.md) and [planning](docs/architecture/GO_RESOURCES.md) | Organize work in lists and boards, assign tasks, define resource availability and schedule bookings. |
 | [Pipelines](docs/architecture/GO_PIPELINES.md) and [workflows](docs/architecture/GO_WORKFLOWS.md) | Define permitted stage transitions, publish a process and run it from an action or a trigger. |
 | [Collaboration](docs/architecture/GO_COLLABORATION.md) | Read and post comments, track updates and access [record history](docs/architecture/GO_HISTORY.md). |
 | [Files](docs/architecture/GO_STORAGE.md) | Store attachments and [record images](docs/architecture/GO_IMAGES.md) locally or through configured providers. Choose a primary and optional replica for each purpose. |
-| [Background jobs](docs/architecture/GO_JOBS_API.md) | Submit bulk operations, preview and import CSV or XLSX data, and export a selection of records. |
+| [Data exchange](docs/architecture/RECORD_EXCHANGE.md) | Preview and import new rows from CSV or XLSX, export selected records and import compatible definitions and records from a version 1 ZIP. |
+| [Background jobs](docs/architecture/GO_JOBS_API.md) | Submit bulk operations, follow progress, retrieve results and manage queue schedules. |
 | [Integrations](docs/architecture/GO_OPENAPI.md) | Discover the operations available to an API key through OpenAPI and configure [webhooks](docs/architecture/GO_WEBHOOKS.md). |
 
 ## Project Status
@@ -119,7 +122,7 @@ bash scripts/dev/test-go-container.sh --fresh-install
 
 The script stages a clean project, chooses a free loopback port starting at 3300 in steps of 100 and starts through `scripts/dev/test-up.sh`. It checks installation, first registration, record creation, persistent data after restart and manual maintenance. It removes its temporary project on exit. For package tests, CI groups and the extended lifecycle check, see [Testing](docs/TESTING.md#go-backend-checks).
 
-To measure CPU, memory and API latency on a separate backend, run the [five-stage table benchmark](docs/TESTING.md#concurrent-browser-table-benchmark). Add `--mixed` to compare [users with different permissions across three objects](docs/TESTING.md#concurrent-users-on-different-tables). For a running installation, use the [resource checks](docs/OPERATIONS.md#inspecting-resource-use).
+To measure CPU, memory and API latency on a separate backend, run the [five-stage table benchmark](docs/TESTING.md#concurrent-browser-table-benchmark). Choose `--mixed` for [reads across three objects and permission profiles](docs/TESTING.md#concurrent-users-on-different-tables) or `--writes` for [concurrent updates and edit conflicts](docs/TESTING.md#concurrent-updates). For a running installation, use the [resource checks](docs/OPERATIONS.md#inspecting-resource-use).
 
 ## Technology Stack
 
@@ -139,7 +142,7 @@ The current Compose project uses [mp-backend](mp-backend/) and [mp-frontend](mp-
 | Record views | TanStack Table and Virtual, dnd-kit and the browser WebSocket API for [live records](docs/architecture/CLIENT_RUNTIME.md#live-records-in-react). |
 | Field editors | Monaco Editor for expressions, Tiptap for rich text, React DatePicker with date-fns and IMask, and React Phone Number Input with libphonenumber-js. |
 | Development | [Compose](docker-compose.yaml) and Caddy 2 serve one browser origin for the API, React client and hot reload. The [frontend image](mp-frontend/Dockerfile) uses Node.js 26 and pnpm 12. |
-| Verification | Go tests with the race detector, disposable service fixtures, [concurrent table reads](docs/TESTING.md#concurrent-browser-table-benchmark), [Vitest, Testing Library and Playwright with Chromium](mp-frontend/README.md#checks), and GitHub Actions. |
+| Verification | Go tests with the race detector, disposable service fixtures, [concurrent reads and writes](docs/TESTING.md#concurrent-browser-table-benchmark), [Vitest, Testing Library and Playwright with Chromium](mp-frontend/README.md#checks), and GitHub Actions. |
 
 ## Documentation
 
