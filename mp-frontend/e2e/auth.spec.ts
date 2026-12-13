@@ -21,6 +21,11 @@ test('sign-in restores the full protected URL across a login page reload', async
   await expect(page).toHaveURL('/login')
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+  const brand = page.getByText('MP CRM', { exact: true })
+  await expect(brand).toHaveCSS('cursor', 'default')
+  await expect(brand).toHaveCSS('user-select', 'none')
+  await expect(page.getByRole('form')).toHaveCSS('width', '320px')
+  await expect(page.getByRole('button', { name: 'Sign in' })).toHaveCSS('width', '320px')
   expect(submissions(iam.requests, 'login/challenge')).toHaveLength(0)
   await submit(page, 'Sign in')
   await expect(page).toHaveURL(deepLink)
@@ -186,4 +191,65 @@ test('keeps the tile positions stable and checks both empty inputs in the active
   await expect(password).toHaveAttribute('type', 'password')
   await expect(page.locator('[role="tooltip"][data-tone="danger"]')).toHaveCount(0)
   expect(iam.requests.every(req => req.method() === 'GET')).toBe(true)
+})
+
+test('login limits use the last response, retain the form and expire without submitting', async ({ page, iam }) => {
+  await page.clock.install()
+  let attempts = 0
+  await page.route('**/api/web/iam/login', async route => {
+    attempts++
+    if (attempts <= 2) {
+      await route.fulfill({ status: 401, json: { error: 'unauthorized', remainingAttempts: attempts === 1 ? 5 : 1 } })
+      return
+    }
+    await route.fulfill({ status: 429, json: { error: 'too_many_login_attempts', retryAfterSeconds: 3690 } })
+  })
+  await page.goto('/login')
+  await submit(page, 'Sign in')
+  const alert = page.getByRole('alert')
+  const button = page.getByRole('button', { name: 'Sign in', exact: true })
+  await expect(alert).toContainText('Failed attempts remaining before lockout: 5')
+  await button.click()
+  await expect(alert).toContainText('Failed attempts remaining before lockout: 1')
+  await button.click()
+  const timer = page.getByRole('timer')
+  await expect(alert).toContainText('Sign-in blocked')
+  await expect(alert).toContainText('Too many failed sign-in attempts.')
+  await expect(timer).toHaveText('Sign-in unlocks in 1 hr, 2 min')
+  await expect(button).toBeDisabled()
+  await page.getByRole('radio', { name: 'Русский' }).click()
+  await expect(alert).toContainText('Вход заблокирован')
+  await expect(alert).toContainText('Превышено число неудачных попыток.')
+  await expect(timer).toHaveText('Разблокировка через 1 ч, 2 м')
+  await page.evaluate(() => document.fonts.ready)
+  const lines = await alert.locator('p').evaluateAll(nodes => nodes.map(node =>
+    Math.round(node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight))))
+  expect(lines).toEqual([1, 2])
+  await page.clock.fastForward(180000)
+  await expect(timer).toHaveText('Разблокировка через 59 м')
+  await page.clock.fastForward(3480000)
+  await expect(timer).toHaveText('Разблокировка через 1 м')
+  const password = page.getByLabel('Пароль', { exact: true })
+  await password.press('Enter')
+  await page.clock.fastForward(30000)
+  await expect(alert).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Войти' })).toBeEnabled()
+  await expect(password).toHaveValue(credentials.password)
+  expect(attempts).toBe(3)
+  expect(submissions(iam.requests, 'login/challenge')).toHaveLength(3)
+})
+
+test('manual lockout on the challenge has no timer and sends no credentials', async ({ page, iam }) => {
+  await page.route('**/api/web/iam/login/challenge', route => route.fulfill({
+    status: 429, json: { error: 'too_many_login_attempts', requiresManualReset: true },
+  }))
+  await page.goto('/login')
+  await submit(page, 'Sign in')
+  const alert = page.getByRole('alert')
+  await expect(alert.locator('p')).toHaveText(['Sign-in blocked', 'Too many failed sign-in attempts.'])
+  await page.getByRole('radio', { name: 'Русский' }).click()
+  await expect(alert.locator('p')).toHaveText(['Вход заблокирован', 'Превышено число неудачных попыток.'])
+  await expect(page.getByRole('timer')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Войти' })).toBeDisabled()
+  expect(submissions(iam.requests, 'login')).toHaveLength(0)
 })

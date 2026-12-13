@@ -7,7 +7,13 @@ const auth = z.discriminatedUnion('state', [
   z.object({ state: z.literal('setup_required') }),
 ])
 
-const problem = z.object({
+// An absent or malformed hint must not hide a recognized IAM error.
+const loginLimits = z.object({
+  remainingAttempts: z.int().min(1).max(5).optional().catch(undefined),
+  retryAfterSeconds: z.int().positive().optional().catch(undefined),
+  requiresManualReset: z.literal(true).optional().catch(undefined),
+})
+const problem = loginLimits.extend({
   error: z.enum([
     'unauthorized', 'invalid_csrf', 'untrusted_origin', 'too_many_login_attempts',
     'invalid_registration', 'invitation_required', 'invalid_invitation', 'iam_unavailable',
@@ -15,8 +21,16 @@ const problem = z.object({
 })
 
 export class IAMError extends Error {
-  constructor(readonly status: number, readonly code?: z.infer<typeof problem>['error']) {
+  readonly unlockAt?: number
+
+  constructor(
+    readonly status: number, readonly code?: z.infer<typeof problem>['error'],
+    readonly limits: z.infer<typeof loginLimits> = {},
+  ) {
     super('IAM request failed')
+    if (status === 429 && code === 'too_many_login_attempts' && limits.retryAfterSeconds && !limits.requiresManualReset) {
+      this.unlockAt = Date.now() + limits.retryAfterSeconds * 1000
+    }
   }
 }
 
@@ -27,7 +41,9 @@ async function request(action: string, init?: RequestInit) {
   if (!response.ok) {
     // An upstream proxy may send HTML or an empty response instead of an IAM problem.
     const parsed = problem.safeParse(await response.json().catch(() => null))
-    throw new IAMError(response.status, parsed.data?.error)
+    if (!parsed.success) throw new IAMError(response.status)
+    const { error, ...hints } = parsed.data
+    throw new IAMError(response.status, error, hints)
   }
   return response
 }

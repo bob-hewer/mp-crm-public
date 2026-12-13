@@ -262,6 +262,26 @@ it.each(['login/challenge', 'login'])('explains throttling on %s without a count
 })
 
 it.each([
+  [401, { error: 'unauthorized', remainingAttempts: 6 }, 'The login or password is incorrect.'],
+  [429, { error: 'too_many_login_attempts', retryAfterSeconds: -1 }, 'Too many sign-in attempts.'],
+  [429, { error: 'too_many_login_attempts', retryAfterSeconds: '60' }, 'Too many sign-in attempts.'],
+] as const)('keeps the normal %s message for malformed login hints %j', async (status, body, expected) => {
+  mount('/login', url => {
+    if (url === base + 'auth') return json({ state: 'login_required' })
+    if (url === base + 'login/challenge') return json({ csrfToken: 'pre' })
+    return json(body, status)
+  })
+  await userEvent.type(await screen.findByLabelText('Login'), 'First.User')
+  await userEvent.type(screen.getByLabelText('Password'), 'short')
+  const button = screen.getByRole('button', { name: 'Sign in' })
+  await userEvent.click(button)
+  expect(await screen.findByRole('alert')).toHaveTextContent(expected)
+  expect(screen.queryByText(/attempts remaining/i)).toBeNull()
+  expect(screen.queryByRole('timer')).toBeNull()
+  expect(button).toBeEnabled()
+})
+
+it.each([
   ['untrusted_origin', 'Check the CRM address'],
   ['invalid_invitation', 'This invitation is no longer valid.'],
   ['unknown', 'Could not create the account.'],

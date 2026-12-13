@@ -5,6 +5,39 @@ test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'The isolated story fixtures are on
 const field = (page: Page, type: string) => page.locator('[data-field-type="' + type + '"]')
 const controls = (page: Page, type: string) => field(page, type).locator('[data-field-controls]').first()
 
+test('text selection stays inside editable values and disabled fields never show a text cursor', async ({ page }) => {
+  await page.goto('/e2e/components.html?fields')
+  const title = field(page, 'short_text')
+  const caption = title.locator('label')
+  const number = field(page, 'auto_number').getByText('ALB-0042')
+  const tag = field(page, 'multi_enum').locator('.tag-frame').first()
+  for (const text of [page.locator('h1'), caption, number, tag]) {
+    await expect(text).toHaveCSS('user-select', 'none')
+    await expect(text).toHaveCSS('cursor', 'default')
+  }
+  await number.dblclick()
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe('')
+  await expect(field(page, 'auto_number').locator(':focus')).toHaveCount(0)
+
+  const short = title.getByRole('textbox')
+  const long = field(page, 'long_text').getByRole('textbox')
+  const editor = field(page, 'rich_text').getByRole('textbox')
+  for (const input of [short, long, editor]) await expect(input).toHaveCSS('user-select', 'text')
+  await caption.click()
+  await expect(short).toBeFocused()
+  await short.press('Control+a')
+  expect(await short.evaluate((input: HTMLInputElement) => input.selectionEnd! - input.selectionStart!))
+    .toBe((await short.inputValue()).length)
+
+  await page.getByRole('switch', { name: 'Неактивные' }).click()
+  for (const input of [short, long, editor]) {
+    await expect(input).toHaveCSS('cursor', 'default')
+    await expect(input).toHaveCSS('user-select', 'none')
+  }
+  await title.locator('.control-frame').click()
+  await expect(short).not.toBeFocused()
+})
+
 test('linear groups share one label width and offer only single-line presentations', async ({ page }) => {
   await page.goto('/e2e/components.html?fields&linear')
   await expect(field(page, 'short_text')).toBeVisible()

@@ -66,9 +66,8 @@ export function useExpressionView(
   }, [control, dark, highlights, tokens.length])
 
   function beginSelection(event: MouseEvent<HTMLDivElement>) {
-    if (event.button !== 0) return
     // Keep the text runs under the pointer stable when pressing on them
-    // blurs Monaco. The browser selects them until mouseup.
+    // blurs Monaco. The drag endpoints must refer to the same projection.
     const host = event.currentTarget
     selecting.current = true
     window.addEventListener('mouseup', release => {
@@ -155,12 +154,13 @@ export function useExpressionView(
     : null
 }
 
-function sourceOffset(node: Node, offset: number, edge: 'start' | 'end') {
-  const element = node instanceof HTMLElement ? node : node.parentElement
-  const run = element?.closest<HTMLElement>('[data-source-start]')
-  if (run) return Number(run.dataset.sourceStart) + (node === run && offset ? run.textContent.length : offset)
-  const token = element?.closest<HTMLElement>('[data-token-end]')
-  if (token) return Number(edge === 'start' ? token.dataset.tokenStart : token.dataset.tokenEnd)
+// A badge represents a whole source range. Its caption never participates in
+// browser text selection, so resolve both ends of a drag in source coordinates.
+function pointerSpan(event: MouseEvent<HTMLDivElement>) {
+  const token = (event.target as Element).closest<HTMLElement>('[data-token-start]')
+  if (token) return { start: Number(token.dataset.tokenStart), end: Number(token.dataset.tokenEnd) }
+  const point = linePosition(event.currentTarget, event.clientX, event.clientY)
+  if (point) return { start: point.offset, end: point.offset, point }
 }
 
 function FoldedSource({ control, source, tokens, highlights, caret, dark, beginSelection, open }: {
@@ -174,6 +174,7 @@ function FoldedSource({ control, source, tokens, highlights, caret, dark, beginS
   dark: boolean
 }) {
   const host = useRef<HTMLDivElement>(null)
+  const anchor = useRef<ReturnType<typeof pointerSpan>>(undefined)
   const marker = useRef<HTMLSpanElement>(null)
   const [target, setTarget] = useState<VisualPosition>()
 
@@ -226,34 +227,39 @@ function FoldedSource({ control, source, tokens, highlights, caret, dark, beginS
 
   function select(event: MouseEvent<HTMLDivElement>) {
     if (event.button !== 0) return
-    const range = window.getSelection()
-    if (range && !range.isCollapsed && event.currentTarget.contains(range.anchorNode)
-      && event.currentTarget.contains(range.focusNode)) {
-      const ordered = range.getRangeAt(0)
-      const start = sourceOffset(ordered.startContainer, ordered.startOffset, 'start')
-      const end = sourceOffset(ordered.endContainer, ordered.endOffset, 'end')
-      const backwards = range.anchorNode === ordered.endContainer && range.anchorOffset === ordered.endOffset
-      if (start !== undefined && end !== undefined) {
-        range.removeAllRanges()
-        if (backwards) edit(end, start)
-        else edit(start, end)
-        return
-      }
-    }
-    const badge = (event.target as HTMLElement).closest<HTMLElement>('[data-token-end]')
-    if (badge) {
-      const token = tokens.find(item => item.end === Number(badge.dataset.tokenEnd))
-      if (token) {
-        edit(token.end)
-        // The caret may already be here, so no selection event is guaranteed.
-        open(token)
-      }
+    const from = anchor.current
+    anchor.current = undefined
+    const to = pointerSpan(event)
+    if (!from || !to) return
+    const selection = window.getSelection()
+    if (from.start !== to.start || from.end !== to.end) {
+      selection?.removeAllRanges()
+      if (from.end <= to.start) edit(from.start, to.end)
+      else edit(from.end, to.start)
       return
     }
-    const position = linePosition(event.currentTarget, event.clientX, event.clientY)
-    if (position) {
-      setTarget(position)
-      edit(position.offset)
+    if (to.point) {
+      // Preserve the browser's word boundaries on a double click in a text run.
+      const text = selection?.anchorNode
+      const start = text?.parentElement?.dataset.sourceStart
+      if (selection && !selection.isCollapsed && start !== undefined && selection.focusNode === text &&
+        event.currentTarget.contains(text)) {
+        const base = Number(start)
+        const anchor = base + selection.anchorOffset
+        const focus = base + selection.focusOffset
+        selection.removeAllRanges()
+        edit(anchor, focus)
+        return
+      }
+      setTarget(to.point)
+      edit(to.point.offset)
+      return
+    }
+    const token = tokens.find(item => item.end === to.end)
+    if (token) {
+      edit(token.end)
+      // The caret may already be here, so no selection event is guaranteed.
+      open(token)
     }
   }
 
@@ -266,7 +272,7 @@ function FoldedSource({ control, source, tokens, highlights, caret, dark, beginS
     function append(to: number, highlight?: ExpressionHighlight) {
       if (start >= to) return
       const color = highlight && `${syntaxClass(highlight, dark)} text-(color:--color-syntax)`
-      spans.push(<span key={start} data-source-start={start} className={color}>{source.slice(start, to)}</span>)
+      spans.push(<span key={start} data-source-start={start} className={`select-text ${color ?? ''}`}>{source.slice(start, to)}</span>)
       start = to
     }
     while (index < highlights.length && highlights[index].start < end) {
@@ -291,7 +297,11 @@ function FoldedSource({ control, source, tokens, highlights, caret, dark, beginS
 
   return (
     <div ref={host} aria-hidden className={`${editorInset} cursor-text whitespace-pre-wrap wrap-anywhere leading-(--spacing-control-sm)`}
-      onMouseDown={beginSelection} onMouseUp={select}>
+      onMouseDown={event => {
+        if (event.button !== 0) return
+        anchor.current = pointerSpan(event)
+        beginSelection(event)
+      }} onMouseUp={select}>
       {tokens.map(({ start, end, palette, label }, index) => (
         <Fragment key={start}>
           {part(tokens[index - 1]?.end ?? 0, start)}

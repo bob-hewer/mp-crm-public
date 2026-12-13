@@ -104,7 +104,7 @@ export function controlFrame(
   }
   const className = [
     'inline-flex shrink-0 items-center leading-tight focus-visible:outline-none',
-    'data-disabled:cursor-not-allowed data-disabled:opacity-50 data-disabled:*:pointer-events-none',
+    'data-disabled:cursor-default data-disabled:opacity-50 data-disabled:*:pointer-events-none',
     colorTransition, border.line === 'solid' ? insetStroke : 'border-action',
     radius, lines[border.line], stateClasses[preview === 'auto' ? 'normal' : preview],
     plain || preview !== 'auto' ? '' : kind === 'input' ? inputHover : hover,

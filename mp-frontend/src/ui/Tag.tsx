@@ -62,7 +62,7 @@ export function Tag({
 
   return (
     <span style={frame.style} data-disabled={disabled ? '' : undefined}
-      className={`tag-frame relative isolate max-w-full cursor-default justify-center align-middle whitespace-nowrap font-medium
+      className={`tag-frame relative isolate max-w-full cursor-default select-none justify-center align-middle whitespace-nowrap font-medium
       in-data-disabled:data-disabled:opacity-100 ${frame.className} ${controlSizeClasses(size, fontSize, false)}`}>
       {leadingAction && action(leadingAction)}
       {/* A separate hit area keeps both actions independent and avoids nesting buttons. */}

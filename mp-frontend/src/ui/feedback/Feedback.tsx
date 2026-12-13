@@ -19,7 +19,7 @@ const themes = {
 
 export type MessageTone = keyof typeof themes
 type ToneProps = { tone: MessageTone; dark: boolean }
-type Message = { title: string; description?: string }
+type Message<Description = string> = { title: string; description?: Description }
 const { border, radius } = defaultAppearance
 
 function MessageIcon({ tone, dark }: ToneProps) {
@@ -28,7 +28,7 @@ function MessageIcon({ tone, dark }: ToneProps) {
   return <Icon aria-hidden className={`mt-0.5 size-icon-md shrink-0 ${dark ? theme.dark : theme.color}`} />
 }
 
-export function Alert({ tone, dark, title, description, dismiss }: ToneProps & Message & {
+export function Alert({ tone, dark, title, description, dismiss }: ToneProps & Message<string | ReactElement> & {
   dismiss?: { label: string; onClick: () => void }
 }) {
   return (

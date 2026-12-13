@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent, type ReactElement } from 'react'
+import { useEffect, useEffectEvent, useId, useState, type FormEvent, type ReactElement } from 'react'
 import { useLingui } from '@lingui/react'
 import { IconEye, IconEyeOff, IconLock } from '@tabler/icons-react'
 import { IAMError } from './iam'
@@ -24,6 +24,7 @@ type Props = {
   profile?: 'editable' | { invitedEmail: string }
   submit(login: string, password: string, profile?: RegistrationProfile): Promise<void>
   retry?: ReactElement | null
+  initialError?: IAMError
   dark: boolean
   buttonPosition?: keyof typeof buttonPositions
 }
@@ -33,7 +34,9 @@ function failureMessage(mode: Props['mode'], error: unknown) {
   if (error.status === 403 && error.code === 'untrusted_origin') return 'auth.untrustedOrigin'
   if (mode === 'login') {
     if (error.status === 401 && error.code === 'unauthorized') return 'auth.invalidCredentials'
-    if (error.status === 429 && error.code === 'too_many_login_attempts') return 'auth.tooManyAttempts'
+    if (error.status === 429 && error.code === 'too_many_login_attempts') {
+      return error.limits.requiresManualReset || error.unlockAt ? 'auth.loginBlocked' : 'auth.tooManyAttempts'
+    }
     if (error.status === 403 && error.code === 'invalid_csrf') return 'auth.expiredAttempt'
     return 'auth.signInFailed'
   }
@@ -62,11 +65,43 @@ function readForm(form: HTMLFormElement, mode: Props['mode'], profile: Props['pr
 
 type Problems = Partial<ReturnType<typeof readForm>['issues']>
 
-export function AuthForm({ mode, profile, submit, retry, dark, buttonPosition = 'full' }: Props) {
+function LoginCountdown({ until, onExpire }: { until: number; onExpire: () => void }) {
+  const { i18n } = useLingui()
+  const [now, setNow] = useState(Date.now)
+  const expire = useEffectEvent(onExpire)
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>
+    function refresh() {
+      clearTimeout(timer)
+      const current = Date.now()
+      const left = until - current
+      if (left <= 0) return expire()
+      setNow(current)
+      // Repaint on minute boundaries and catch up after a suspended tab.
+      timer = setTimeout(refresh, left % 60000 || 60000)
+    }
+    refresh()
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [until])
+  const minutes = Math.max(1, Math.ceil((until - now) / 60000))
+  const hours = Math.floor(minutes / 60)
+  const time = i18n._(hours ? 'auth.hoursMinutes' : 'auth.minutes', { hours, minutes: minutes % 60 })
+  return <span role="timer" className="block tabular-nums">{i18n._('auth.loginCountdown', { time })}</span>
+}
+
+export function AuthForm({ mode, profile, submit, retry, initialError, dark, buttonPosition = 'full' }: Props) {
   const { i18n } = useLingui()
   const titleId = useId()
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState(initialError)
+  const message = error && failureMessage(mode, error)
+  const attempts = message === 'auth.invalidCredentials' ? error?.limits.remainingAttempts : undefined
+  const unlockAt = mode === 'login' ? error?.unlockAt : undefined
+  const blocked = message === 'auth.loginBlocked'
   const [problems, setProblems] = useState<Problems>({})
   const [showPassword, setShowPassword] = useState(false)
   const signingIn = mode === 'login'
@@ -81,10 +116,10 @@ export function AuthForm({ mode, profile, submit, retry, dark, buttonPosition = 
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (busy || retry) return
+    if (busy || retry || blocked) return
     const form = event.currentTarget
     const { login, password, issues, details } = readForm(form, mode, profile)
-    setError('')
+    setError(undefined)
     setProblems(issues)
     const first = (['name', 'email', 'login', 'password'] as const).find(key => issues[key])
     if (first) {
@@ -95,7 +130,7 @@ export function AuthForm({ mode, profile, submit, retry, dark, buttonPosition = 
     try {
       await submit(login, password, details)
     } catch (e) {
-      setError(failureMessage(mode, e))
+      setError(e instanceof IAMError ? e : new IAMError(503))
     } finally {
       setBusy(false)
     }
@@ -130,7 +165,10 @@ export function AuthForm({ mode, profile, submit, retry, dark, buttonPosition = 
           description={signingIn ? undefined : i18n._(profile ? 'auth.usernameHint' : 'auth.loginRules')}
           issue={problems.login && i18n._(problems.login)}>
           {control => <InputControl {...control} name="login" autoComplete="username" required
-            autoCapitalize="none" spellCheck={false} onChange={event => recheck('login', event.currentTarget.form)} />}
+            autoCapitalize="none" spellCheck={false} onChange={event => {
+              if (attempts) setError(undefined)
+              recheck('login', event.currentTarget.form)
+            }} />}
         </CrmField>
         <CrmField {...field} fieldType="password" label={i18n._('auth.password')}
           description={signingIn ? undefined : i18n._('auth.passwordRules')}
@@ -146,9 +184,15 @@ export function AuthForm({ mode, profile, submit, retry, dark, buttonPosition = 
             }} />}
         </CrmField>
       </div>
-      {(retry || error) && <Alert tone="error" dark={dark} title={i18n._(retry ? 'auth.unavailable' : error)} />}
+      {retry ? <Alert tone="error" dark={dark} title={i18n._('auth.unavailable')} />
+        : blocked ? <Alert tone="error" dark={dark} title={i18n._('auth.loginBlocked')} description={<>
+          {i18n._('auth.loginLimitReason')}
+          {unlockAt && <LoginCountdown until={unlockAt} onExpire={() => setError(undefined)} />}
+        </>} />
+        : message && <Alert tone="error" dark={dark} title={i18n._(message)}
+          description={attempts ? i18n._('auth.remainingAttempts', { count: attempts }) : undefined} />}
       {retry}
-      <ButtonControl type="submit" label={i18n._(signingIn ? 'auth.signIn' : 'auth.create')} loading={busy ? 'left' : undefined} disabled={!!retry}
+      <ButtonControl type="submit" label={i18n._(signingIn ? 'auth.signIn' : 'auth.create')} loading={busy ? 'left' : undefined} disabled={!!retry || blocked}
         appearance={{ dark, border, radius, size: 'md', variant: 'solid' }}
         className={`mt-2 h-auto! min-h-control-md max-w-full whitespace-normal! ${buttonPositions[buttonPosition]}`} />
     </form>

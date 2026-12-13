@@ -55,8 +55,9 @@ test('clicks in plain text work without caretPositionFromPoint', async ({ page }
   await expect(input).toHaveValue('ROUND({price}, 2)1 + SUM({qty},{discount})')
 })
 
-test('a selection across two badge labels covers the original source in either direction', async ({ page }) => {
-  const { input, first, second } = await openWrapped(page)
+test('dragging between non-selectable badges selects the original source in either direction', async ({ page }) => {
+  const { input, first, second, badges } = await openWrapped(page)
+  await expect(badges.first().locator('.tag-frame')).toHaveCSS('user-select', 'none')
   for (const [from, to] of [[first, second], [second, first]]) {
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
     await page.mouse.down()
