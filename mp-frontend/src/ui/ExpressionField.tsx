@@ -29,7 +29,7 @@ export function ExpressionField({ fieldType, label, dark, disabled, ...props }: 
 }) {
   const inputId = useId()
   return (
-    <TiledField outline="always" controlId={inputId} fieldType={fieldType} label={label} dark={dark} disabled={disabled}>
+    <TiledField standalone outline="always" controlId={inputId} fieldType={fieldType} label={label} dark={dark} disabled={disabled}>
       {control => <ExpressionControl {...control} inputId={inputId} {...props} />}
     </TiledField>
   )

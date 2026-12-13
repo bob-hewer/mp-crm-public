@@ -8,7 +8,10 @@ const labels = {
   clear: 'Clear', search: 'Search', filters: 'Filters', create: 'Create', close: 'Close', apply: 'Apply', empty: 'Empty',
 }
 const records = [{ id: 'a', label: 'Alex' }, { id: 'b', label: 'Alex' }]
-const props = { appearance: defaultAppearance, label: 'Owner', labels, records }
+const props = {
+  appearance: defaultAppearance, label: 'Owner', labels, records,
+  recordHref: (record: typeof records[number]) => '/records/User/' + record.id,
+}
 
 it('uses record identity for duplicate titles in the list and the single-choice picker', async () => {
   const user = userEvent.setup()
@@ -36,9 +39,9 @@ it('preserves a disabled value outside the candidates and blocks both actions', 
   const user = userEvent.setup()
   const onValueChange = vi.fn()
   render(<RelationControl {...props} value={{ id: 'saved', label: 'Taylor' }} onValueChange={onValueChange} disabled />)
-  const input = screen.getByRole('combobox')
-  expect(input).toHaveValue('Taylor')
-  expect(input).toBeDisabled()
+  expect(screen.getByText('Taylor')).toBeVisible()
+  expect(screen.queryByRole('link')).toBeNull()
+  expect(screen.queryByRole('combobox')).toBeNull()
   for (const name of ['Search', 'Clear']) {
     const button = screen.getByRole('button', { name })
     expect(button).toBeDisabled()

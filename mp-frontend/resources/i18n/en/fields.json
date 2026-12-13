@@ -1,5 +1,7 @@
 {
   "title": "Tiled fields",
+  "saveFailed": "Could not save your change. Check the value or try again.",
+  "saveConflict": "The record has changed. Reload the card before saving.",
   "types": "Show types",
   "details": "Details",
   "contacts": "Contact details",

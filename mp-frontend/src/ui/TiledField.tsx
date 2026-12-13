@@ -1,5 +1,6 @@
 import { Field } from '@base-ui/react/field'
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
+import { EditableField } from './field-edit'
 import { defaultAppearance, type ControlAppearance } from './control-appearance'
 import { textClasses } from './typography'
 
@@ -22,31 +23,34 @@ type Tile = {
   disabled?: boolean
 }
 
-export function TiledField({ controlId, outline = 'focus', label, fieldType, dark, required, disabled = false, children }: Tile & {
+export function TiledField({ controlId, outline = 'focus', standalone = false, label, fieldType, dark, required, disabled = false, children }: Tile & {
   controlId?: string
   outline?: 'focus' | 'always'
+  standalone?: boolean
   dark: boolean
   required?: boolean
   children: (control: TileControl) => ReactNode
 }) {
-  const [hasFocus, setFocused] = useState(false)
-  const outlined = outline === 'always' || (hasFocus && !disabled)
-  const appearance: TileControl['appearance'] = {
-    ...defaultAppearance, dark, variant: outlined ? 'outline' : 'ghost',
-    border: { ...defaultAppearance.border, width: 1, alpha: outlined ? 100 : 0 },
+  function contents(editing: boolean) {
+    const outlined = outline === 'always' || (editing && !disabled)
+    const appearance: TileControl['appearance'] = {
+      ...defaultAppearance, dark, variant: outlined ? 'outline' : 'ghost',
+      border: { ...defaultAppearance.border, width: 1, alpha: outlined ? 100 : 0 },
+    }
+    return (
+      <>
+        <Field.Label className={caption} {...(controlId ? { htmlFor: controlId } : {})}>
+          <span>{label}</span>{required && <span aria-hidden className="ms-1">*</span>}
+        </Field.Label>
+        {children({ label, appearance, required, disabled })}
+      </>
+    )
   }
-  return (
-    <Field.Root disabled={disabled} className={tile} data-field-type={fieldType}
-      onFocusCapture={() => setFocused(true)}
-      onBlurCapture={event => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false)
-      }}>
-      <Field.Label className={caption} {...(controlId ? { htmlFor: controlId } : {})}>
-        <span>{label}</span>{required && <span aria-hidden className="ms-1">*</span>}
-      </Field.Label>
-      {children({ label, appearance, required, disabled })}
-    </Field.Root>
+  // Standalone administrative editors own their keyboard and commit behavior.
+  if (standalone) return (
+    <Field.Root disabled={disabled} className={tile} data-field-type={fieldType}>{contents(false)}</Field.Root>
   )
+  return <EditableField disabled={disabled} className={tile} fieldType={fieldType}>{contents}</EditableField>
 }
 
 export function TiledValue({ label, fieldType, value, disabled }: Tile & { value: string }) {

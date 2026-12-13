@@ -1,0 +1,82 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { createRecordPatcher, RecordRequestError } from './records'
+
+const record = {
+  object: 'Project', id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', version: 3, csrfToken: 'session-csrf',
+}
+const path = '/api/web/records/Project/' + record.id
+const saved = (version: number) => Response.json({ id: record.id, version, values: {} })
+
+afterEach(() => { vi.unstubAllGlobals() })
+
+it('serializes field snapshots against the last acknowledged version for this record', async () => {
+  let acknowledge!: (response: Response) => void
+  const first = new Promise<Response>(resolve => { acknowledge = resolve })
+  const fetch = vi.fn().mockReturnValueOnce(first).mockResolvedValueOnce(saved(12))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  const name = patch({ name: 'North' })
+  const values = { ownerId: null, amountValue: '10.00', amountCurrency: 'EUR' }
+  const assignment = patch(values)
+  values.amountValue = '20.00'
+  await Promise.resolve()
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(fetch).toHaveBeenCalledWith(path, expect.objectContaining({
+    method: 'PATCH', credentials: 'same-origin', redirect: 'error',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': record.csrfToken },
+    body: JSON.stringify({ version: 3, values: { name: 'North' } }),
+  }))
+  acknowledge(saved(11))
+  await Promise.all([name, assignment])
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(fetch).toHaveBeenLastCalledWith(path, expect.objectContaining({
+    body: JSON.stringify({ version: 11, values: { ownerId: null, amountValue: '10.00', amountCurrency: 'EUR' } }),
+  }))
+})
+
+it('reports a rejected value and allows a correction with the unchanged version', async () => {
+  const issues = [{ field: 'name', code: 'required' }]
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ error: 'invalid_record', issues }, { status: 400 }))
+    .mockResolvedValueOnce(saved(4))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  await expect(patch({ name: null })).rejects.toMatchObject({ status: 400, code: 'invalid_record', issues })
+  await patch({ name: 'Corrected' })
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(fetch).toHaveBeenLastCalledWith(path, expect.objectContaining({
+    body: JSON.stringify({ version: 3, values: { name: 'Corrected' } }),
+  }))
+})
+
+it('requires a fresh record after a version conflict and never replays pending edits', async () => {
+  const fetch = vi.fn(async () => Response.json({ error: 'record_version_conflict', version: 9 }, { status: 409 }))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  const first = patch({ name: 'North' })
+  const second = patch({ ownerId: null })
+  await expect(first).rejects.toMatchObject({ status: 409, code: 'record_version_conflict' })
+  await expect(second).rejects.toBeInstanceOf(RecordRequestError)
+  expect(fetch).toHaveBeenCalledOnce()
+})
+
+it('rejects invalid acknowledgements and preserves an HTTP failure without JSON', async () => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ id: 'other', version: 10, values: {} }))
+    .mockResolvedValueOnce(saved(1.5))
+    .mockResolvedValueOnce(new Response('Unavailable', { status: 503 }))
+  vi.stubGlobal('fetch', fetch)
+  await expect(createRecordPatcher(record)({ name: 'A' })).rejects.toThrow()
+  await expect(createRecordPatcher(record)({ name: 'B' })).rejects.toThrow()
+  await expect(createRecordPatcher(record)({ name: 'C' })).rejects.toMatchObject({ status: 503 })
+  expect(fetch).toHaveBeenCalledTimes(3)
+})
+
+it('does not send an empty edit or coerce a non-finite number to a clear', async () => {
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  await patch({})
+  await expect(patch({ amount: NaN })).rejects.toThrow()
+  expect(fetch).not.toHaveBeenCalled()
+})

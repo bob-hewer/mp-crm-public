@@ -73,11 +73,10 @@ export function SelectControl({
 
 export function ComboboxEntry({
   appearance, label, items, width, renderItem, arrow = appearance.size, emptyLabel, placeholder, ref,
-  inputId, onFocus, onKeyDown, title, startContent,
+  inputId, onFocus, onKeyDown, title,
 }: Pick<ChoiceProps, 'appearance' | 'label' | 'items' | 'width' | 'renderItem' | 'arrow' | 'emptyLabel' | 'placeholder'> & {
   ref?: Ref<HTMLInputElement>
   inputId?: string
-  startContent?: ReactNode
   title?: string
   onFocus?: FocusEventHandler<HTMLInputElement>
   onKeyDown?: KeyboardEventHandler<HTMLInputElement>
@@ -91,7 +90,6 @@ export function ComboboxEntry({
   }
   return (
     <Combobox.InputGroup style={style} className={`${className} ${sizing.className} min-w-0 cursor-text`}>
-      {startContent}
       <ChoiceContent auto={sizing.auto} items={items} renderItem={renderItem} fallback={placeholder ?? emptyLabel}>
         {renderItem ? (
           <Combobox.Value>
