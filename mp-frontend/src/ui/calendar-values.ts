@@ -1,0 +1,58 @@
+import { format, isValid, parseISO } from 'date-fns'
+import { checkInput } from './feedback/validation'
+
+export type CalendarKind = 'date' | 'datetime' | 'time' | 'dateRange' | 'datetimeRange'
+export type TemporalKind = CalendarKind | 'duration'
+
+export const rangeSeparator = ' – '
+const date = '0000-00-00'
+const datetime = date + ' 00:00'
+export const masks = {
+  date: { mask: date },
+  datetime: { mask: datetime },
+  time: { mask: '00:00' },
+  dateRange: { mask: date + rangeSeparator + date },
+  datetimeRange: { mask: datetime + rangeSeparator + datetime },
+  // Keep the familiar two digits for days while allowing long durations.
+  duration: { mask: [{ mask: '00:00:00' }, { mask: '000:00:00' }, { mask: '0000:00:00' }] },
+}
+
+export function durationSeconds(text: string) {
+  if (!/^\d{2,4}:(?:[01]\d|2[0-3]):[0-5]\d$/.test(text)) return
+  const [days, hours, minutes] = text.split(':').map(Number)
+  return ((days * 24 + hours) * 60 + minutes) * 60
+}
+
+export function calendarDay(text: string) {
+  if (!/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(text)) return null
+  const selected = parseISO(text)
+  return isValid(selected) ? selected : null
+}
+
+export function dayString(day: Date) {
+  // A calendar day is local. UTC conversion can move it to the previous day.
+  return format(day, 'yyyy-MM-dd')
+}
+
+const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/
+
+export function temporalIssue(kind: TemporalKind, text: string) {
+  if (!text) return
+  if (kind === 'duration') {
+    const seconds = durationSeconds(text)
+    if (seconds === undefined) return 'calendarDurationFormat'
+    if (checkInput({ type: 'duration' }, seconds).status !== 'ok') return 'calendarDurationLimit'
+    return
+  }
+  if (kind === 'time') return clock.test(text) ? undefined : 'calendarTimeFormat'
+  const timed = kind === 'datetime' || kind === 'datetimeRange'
+  const range = kind === 'dateRange' || kind === 'datetimeRange'
+  const dates = text.split(rangeSeparator)
+  for (const part of dates) {
+    if (!calendarDay(part.slice(0, 10))) return 'calendarDateFormat'
+    if (timed && (part[10] !== ' ' || !clock.test(part.slice(11)))) return 'calendarTimeFormat'
+    if (!timed && part.length !== 10) return 'calendarDateFormat'
+  }
+  if (dates.length !== (range ? 2 : 1)) return 'calendarIncompleteRange'
+  if (range && dates[0] > dates[1]) return 'calendarRangeOrder'
+}

@@ -4,23 +4,49 @@ type AuthState = 'authenticated' | 'login_required' | 'setup_required' | 'unavai
 interface BrowserIAM {
   state: AuthState
   requests: Request[]
+  preferences: Record<string, unknown>
 }
 
-export const credentials = { login: 'qa@example.test', password: 'Test-password-123!' }
+export const credentials = { login: 'qa@example.com', password: 'Test-password-123!' }
 
 // Mock only the HTTP boundary. The React router, history, forms and cookie jar
 // still run in Chromium. An unrecognized API call must fail the test.
 export const test = base.extend<{ iam: BrowserIAM }>({
   iam: [async ({ page }, use) => {
-    const iam: BrowserIAM = { state: 'login_required', requests: [] }
+    const iam: BrowserIAM = { state: 'login_required', requests: [], preferences: {} }
     const unexpected: string[] = []
     const challenge = 'fixture-challenge'
     const session = { subjectId: 'fixture-user', csrfToken: 'fixture-session-csrf' }
+    let revision = 1
+    const theme = () => ({
+      theme: { formatVersion: 1, revision: 2, values: {} },
+      personal: { revision, values: iam.preferences }, canManage: false,
+    })
     await page.route('**/api/**', async route => {
       const req = route.request()
       const key = req.method() + ' ' + new URL(req.url()).pathname
       iam.requests.push(req)
       switch (key) {
+        case 'GET /api/web/profile':
+          expect(iam.state).toBe('authenticated')
+          await route.fulfill({ json: {
+            subjectId: session.subjectId, login: credentials.login, name: 'Alex Doe', version: 1,
+          } })
+          break
+        case 'GET /api/web/theme':
+          expect(iam.state).toBe('authenticated')
+          await route.fulfill({ json: theme() })
+          break
+        case 'PUT /api/web/theme/preferences': {
+          expect(iam.state).toBe('authenticated')
+          expect(req.headers()['x-csrf-token']).toBe(session.csrfToken)
+          const edit = req.postDataJSON()
+          expect(edit).toMatchObject({ themeRevision: 2, revision })
+          iam.preferences = edit.values
+          revision++
+          await route.fulfill({ json: theme() })
+          break
+        }
         case 'GET /api/web/iam/auth':
           if (iam.state === 'unavailable') {
             await route.fulfill({ status: 503, json: { error: 'iam_unavailable' } })
@@ -44,6 +70,12 @@ export const test = base.extend<{ iam: BrowserIAM }>({
           }
           iam.state = 'authenticated'
           await route.fulfill({ json: { csrfToken: session.csrfToken } })
+          break
+        case 'POST /api/web/iam/logout':
+          expect(iam.state).toBe('authenticated')
+          expect(req.headers()['x-csrf-token']).toBe(session.csrfToken)
+          iam.state = 'login_required'
+          await route.fulfill({ status: 204 })
           break
         case 'POST /api/web/iam/register':
           iam.state = 'login_required'

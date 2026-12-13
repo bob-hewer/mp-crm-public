@@ -1,0 +1,129 @@
+import { Combobox } from '@base-ui/react/combobox'
+import { IconCheck, IconChevronDown, IconX } from '@tabler/icons-react'
+import { useLayoutEffect, useRef, type ReactNode, type Ref } from 'react'
+import { ComboboxPopup, itemClasses } from './ChoiceControls'
+import { Tag } from './Tag'
+import { controlProps, iconClass, minimumHeight, type ControlAppearance } from './control-appearance'
+import { ChoiceContent, useChoiceWidth, type ChoiceWidth } from './ChoiceWidth'
+import { useControlDisabled } from './ControlGroup'
+import { chipRows, editorRowVariables } from './control-size'
+import { useFieldPresentation } from './field-presentation'
+import type { TextSize } from './typography'
+
+type MultiChoiceProps = {
+  appearance: ControlAppearance
+  label: string
+  items: readonly string[]
+  itemLabels?: Readonly<Record<string, string>>
+  width?: ChoiceWidth
+  defaultValue?: string[]
+  value?: string[]
+  onValueChange?: (value: string[], details: Combobox.Root.ChangeEventDetails) => void
+  emptyLabel: string
+  removeLabel: string
+  placeholder?: string
+  arrow?: TextSize | 'none'
+  disabled?: boolean
+  name?: string
+  ref?: Ref<HTMLInputElement>
+}
+
+export const singleLineTags = `gap-1 overflow-x-auto overflow-y-hidden overscroll-x-contain
+  [&>:not(input)]:max-w-none [&>:not(input)]:shrink-0`
+
+// Both enums and record references use the same wrapping and query insets.
+export function MultiChoiceEntry({
+  appearance, label, items, width, emptyLabel, placeholder, arrow = appearance.size, ref, children, onFocus,
+}: Pick<MultiChoiceProps, 'appearance' | 'label' | 'items' | 'width' | 'emptyLabel' | 'placeholder' | 'arrow' | 'ref'> & {
+  children: ReactNode
+  onFocus?: () => void
+}) {
+  const { className, style } = controlProps(appearance, 'input')
+  const row = editorRowVariables(appearance.size, appearance.border.line !== 'solid')
+  const sizing = useChoiceWidth(width, true)
+  const { linear } = useFieldPresentation()
+  const viewport = useRef<HTMLDivElement>(null)
+  const flow = linear ? `flex min-w-0 flex-auto items-center self-stretch ${singleLineTags}` : chipRows
+  const query = linear ? 'min-w-control-md' : 'min-w-0 not-only:not-focus:-ms-1 focus:min-w-8'
+
+  // Keep the query in view when a new chip is inserted before the focused
+  // input. Base UI still owns focus and keyboard navigation between chips.
+  function revealQuery() {
+    const list = viewport.current
+    if (linear && list) list.scrollLeft = list.scrollWidth
+  }
+  useLayoutEffect(() => {
+    if (linear && viewport.current?.querySelector('input:focus')) revealQuery()
+  })
+
+  const badge = { dark: appearance.dark, border: { line: 'solid' } } as const
+  function measureTag(value: string) {
+    return (
+      <span className="inline-flex gap-1">
+        <Tag shape="badge" label={value} appearance={badge} trailing={<IconX />} />
+        <span className="w-8" />
+      </span>
+    )
+  }
+  return (
+    <Combobox.InputGroup style={style}
+      className={`${className} ${minimumHeight[appearance.size]} ${linear ? '' : 'h-auto!'} ${sizing.className} min-w-0 cursor-text`}>
+      <ChoiceContent as="div" auto={sizing.auto} items={items} renderItem={measureTag} fallback={placeholder ?? emptyLabel}>
+        <Combobox.Chips ref={viewport} aria-label={label} style={row} className={flow}
+          onBlur={event => {
+            if (linear && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.scrollLeft = 0
+          }}>
+          {children}
+          <Combobox.Input ref={ref} onFocus={() => { revealQuery(); onFocus?.() }} onInput={revealQuery}
+            size={1} aria-label={label} placeholder={placeholder}
+            className={`flex-1 bg-transparent outline-none placeholder:text-current/60 ${query}`} />
+        </Combobox.Chips>
+      </ChoiceContent>
+      {arrow !== 'none' && (
+        <Combobox.Trigger aria-label={label} className="shrink-0 cursor-pointer text-neutral-ink field-idle:opacity-0">
+          <IconChevronDown aria-hidden className={iconClass(arrow)} />
+        </Combobox.Trigger>
+      )}
+    </Combobox.InputGroup>
+  )
+}
+
+export function MultiChoiceControl({
+  appearance, label, items, itemLabels, width, emptyLabel, removeLabel, placeholder, arrow = appearance.size, ref, onValueChange, ...root
+}: MultiChoiceProps) {
+  const badge = { dark: appearance.dark, border: { line: 'solid' } } as const
+  const disabled = useControlDisabled(root.disabled)
+  const item = itemClasses(appearance)
+  const display = (value: string) => itemLabels?.[value] ?? value
+  return (
+    <Combobox.Root<string, true> multiple items={items} itemToStringLabel={display} autoHighlight {...root} disabled={disabled}
+      onValueChange={(next, details) => {
+        // Base UI clears a closed combobox on Escape. Leave cancellation to the field.
+        if (details.reason === 'escape-key') return details.cancel()
+        onValueChange?.(next, details)
+      }}>
+      <MultiChoiceEntry {...{ appearance, label, items: itemLabels ? items.map(display) : items, width, emptyLabel, placeholder, arrow, ref }}>
+        <Combobox.Value>
+          {(selected: string[]) => selected.map(value => (
+            <Combobox.Chip key={value} className="inline-flex min-h-lh max-w-full items-center rounded-md">
+              <Tag shape="badge" label={display(value)} appearance={badge}
+                trailingAction={{ label: `${removeLabel} ${display(value)}`, icon: <IconX aria-hidden />, component: Combobox.ChipRemove }} />
+            </Combobox.Chip>
+          ))}
+        </Combobox.Value>
+      </MultiChoiceEntry>
+      <ComboboxPopup emptyLabel={emptyLabel}>
+        <Combobox.List>
+          {(value: string) => (
+            <Combobox.Item key={value} value={value} className={item}>
+              <span className="truncate">{display(value)}</span>
+              <Combobox.ItemIndicator className="ms-auto">
+                <IconCheck aria-hidden className={iconClass(appearance.size)} />
+              </Combobox.ItemIndicator>
+            </Combobox.Item>
+          )}
+        </Combobox.List>
+      </ComboboxPopup>
+    </Combobox.Root>
+  )
+}

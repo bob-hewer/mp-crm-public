@@ -7,35 +7,82 @@ const auth = z.discriminatedUnion('state', [
   z.object({ state: z.literal('setup_required') }),
 ])
 
+const profile = z.object({
+  subjectId: z.string().min(1), login: z.string().min(1), name: z.string(),
+})
+
+export type BrowserSession = Extract<z.infer<typeof auth>, { state: 'authenticated' }>
+
+// An absent or malformed hint must not hide a recognized IAM error.
+const loginLimits = z.object({
+  remainingAttempts: z.int().min(1).max(5).optional().catch(undefined),
+  retryAfterSeconds: z.int().positive().optional().catch(undefined),
+  requiresManualReset: z.literal(true).optional().catch(undefined),
+})
+const problem = loginLimits.extend({
+  error: z.enum([
+    'unauthorized', 'invalid_csrf', 'untrusted_origin', 'too_many_login_attempts',
+    'invalid_registration', 'invitation_required', 'invalid_invitation', 'iam_unavailable',
+  ]),
+})
+
 export class IAMError extends Error {
-  constructor(readonly status: number) { super('IAM request failed') }
+  readonly unlockAt?: number
+
+  constructor(
+    readonly status: number, readonly code?: z.infer<typeof problem>['error'],
+    readonly limits: z.infer<typeof loginLimits> = {},
+  ) {
+    super('IAM request failed')
+    if (status === 429 && code === 'too_many_login_attempts' && limits.retryAfterSeconds && !limits.requiresManualReset) {
+      this.unlockAt = Date.now() + limits.retryAfterSeconds * 1000
+    }
+  }
 }
 
-async function request(action: string, init?: RequestInit) {
-  const response = await fetch('/api/web/iam/' + action, {
+async function request(path: string, init?: RequestInit) {
+  const response = await fetch('/api/web/' + path, {
     credentials: 'same-origin', cache: 'no-store', redirect: 'error', ...init,
   })
-  if (!response.ok) throw new IAMError(response.status)
+  if (!response.ok) {
+    // An upstream proxy may send HTML or an empty response instead of an IAM problem.
+    const parsed = problem.safeParse(await response.json().catch(() => null))
+    if (!parsed.success) throw new IAMError(response.status)
+    const { error, ...hints } = parsed.data
+    throw new IAMError(response.status, error, hints)
+  }
   return response
 }
 
 export async function readAuth() {
-  const response = await request('auth')
+  const response = await request('iam/auth')
   return auth.parse(await response.json())
 }
 
-export async function signIn(login: string, password: string) {
+export async function readProfile(signal: AbortSignal) {
+  const response = await request('profile', { signal })
+  return profile.parse(await response.json())
+}
+
+export async function signOut(csrfToken: string) {
+  const response = await request('iam/logout', {
+    method: 'POST', headers: { 'X-CSRF-Token': csrfToken },
+  })
+  if (response.status !== 204) throw new IAMError(response.status)
+}
+
+export async function signIn(login: string, password: string, rememberMe = false) {
   // Challenges are single-use. Each explicit attempt asks for a fresh one.
-  const challenge = await request('login/challenge', { method: 'POST' })
+  const challenge = await request('iam/login/challenge', { method: 'POST' })
   const { csrfToken } = csrf.parse(await challenge.json())
-  await request('login', {
+  await request('iam/login', {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-    body: JSON.stringify({ login, password }),
+    body: JSON.stringify({ login, password, rememberMe: rememberMe || undefined }),
   })
 }
 
 export async function register(login: string, password: string, invitationKey?: string) {
-  await request('register', {
+  await request('iam/register', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ login, password, invitationKey }),
   })

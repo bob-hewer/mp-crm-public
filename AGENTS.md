@@ -128,6 +128,17 @@ Follow the product requirements, architectural contracts, and engineering conven
 
 Treat an environment variable as optional unless the requirements explicitly mark it as required. Keep optional variables out of the standard Compose file, the default `.env` and templates that generate it, including `.env.example`. Do not add a placeholder or repeat its default in those files. Define the default in the component that consumes it. Document the name, accepted values, units, default and effect in the relevant environment variable reference. Operators can add an override to their own `.env` when needed. For the Go backend see its [environment variable reference](mp-backend/README.md#environment-variables).
 
+### CRM frontend terminology
+
+In UI discussions, **поле** (field) always means our own CRM field component. Design its presentation from scratch. Call the element inside it a control, input or primitive. A form element, text input or library primitive alone is not a CRM field. The field type determines which component displays and edits the value. For example, **поле номера телефона** contains a phone input.
+
+- **Обычное**, **стандартное** and **плиточное** describe the same two-row layout. The heading (label) sits above the control.
+- **Линейное**, **строчное** and **0.5U** describe the same single-row layout. The label and control sit side by side.
+- Agree the presentation of each **специальное поле** separately. Examples include **поле заголовка**, **поле тегов** and **поле текстового редактора**. Treat **аватар** and **обложка** as special fields representing two display variants of the same primary card image.
+- **Файловое**, **табличное**, **массивное** (also **коллекция**) and **составное** refer to information presentation widgets.
+
+A **составной контрол** or **сгруппированный контрол** (`GroupField`, `GroupInput`, `GroupButton`) combines adjacent controls or primitives within one shared border, with no gaps and only the four outer corners rounded. Even `GroupField` in this context groups controls, never multiple CRM fields. Such a group can be the control inside a single CRM field. For example, a currency selector and a text input together serve a **валютное** or **денежное поле**. Distinguish this control grouping from a **составное поле** presentation widget.
+
 ### Core Engineering Principles
 
 - Write human-readable and maintainable code. Use meaningful names, explicit contracts, and clear control flow. Do not substitute excessive code compactness for simplicity of design.

@@ -6,9 +6,9 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
+- The React [entry forms](docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) use tiled fields and localized validation. Users can select the system, light or dark theme and switch between Russian and English. Explicit choices sync after sign-in.
 - Browser [live pages](docs/architecture/LIVE_UPDATES.md#live-pages) deliver the current card or table window and subsequent changes over WebSocket. Changing the visible columns refreshes their values on the same connection. The existing change notification mode remains available.
 - A [single relation member deletion](docs/architecture/RECORDS.md#atomic-membership-edits) can return the updated relation and version with `Prefer: return=representation`, saving a follow-up read.
-
 - The [Go runtime](docs/ARCHITECTURE.md#go-process-and-service-ownership) runs the HTTP API, background work and local operator interface in one daemon. [Browser sessions](docs/architecture/AUTHENTICATION.md), [integration credentials](docs/architecture/INTEGRATIONS.md) and [role grants](docs/architecture/ACL.md) protect separate entry points.
 - The browser API supports [comments, favorites and the inbox](docs/architecture/GO_COLLABORATION.md), [live updates](docs/architecture/LIVE_UPDATES.md), [Web Push](docs/architecture/GO_PUSH.md) and [preferences](docs/architecture/PREFERENCES.md).
 - A local [table benchmark](docs/TESTING.md#concurrent-browser-table-benchmark) measures throughput, response latency, CPU and memory across five load levels using a disposable installation. The [mixed workload](docs/TESTING.md#concurrent-users-on-different-tables) compares simultaneous requests across three objects and three permission profiles. The [write workload](docs/TESTING.md#concurrent-updates) verifies saved versions, projected fields and competing edits.

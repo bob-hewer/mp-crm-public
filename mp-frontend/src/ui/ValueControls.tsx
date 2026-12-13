@@ -1,0 +1,132 @@
+import { Checkbox } from '@base-ui/react/checkbox'
+import { Field } from '@base-ui/react/field'
+import { NumberField } from '@base-ui/react/number-field'
+import { Radio } from '@base-ui/react/radio'
+import { RadioGroup } from '@base-ui/react/radio-group'
+import { Switch } from '@base-ui/react/switch'
+import { IconCheck, IconMinus, IconPlus } from '@tabler/icons-react'
+import type { ComponentProps, ReactNode } from 'react'
+import { InputFrame, clearAction, type ClearEntry } from './ActionControls'
+import { colorTransition } from './button-preview'
+import { useControlDisabled } from './ControlGroup'
+import { editorRowVariables } from './control-size'
+import { controlProps, iconClass, smallerSize, type ControlAppearance } from './control-appearance'
+
+type Control = {
+  appearance: ControlAppearance
+  label: string
+  name?: string
+  disabled?: boolean
+}
+
+type Numeric = Control & Pick<ComponentProps<typeof NumberField.Root>,
+  'min' | 'max' | 'step' | 'defaultValue' | 'value' | 'onValueChange'> & {
+  decrease: string
+  increase: string
+}
+
+export function NumberControl({ appearance, label, decrease, increase, ...props }: Numeric) {
+  const frame = controlProps(appearance, 'input')
+  const disabled = useControlDisabled(props.disabled)
+  const step = `text-neutral-ink field-idle:opacity-0 inline-flex h-full cursor-pointer items-center rounded ${colorTransition} enabled:hover:bg-current/10 disabled:cursor-default
+    ${disabled ? '' : 'disabled:opacity-50'}`
+  return (
+    <NumberField.Root {...props} disabled={disabled}>
+      <NumberField.Group style={frame.style} className={`${frame.className} w-full min-w-0`}>
+        <NumberField.Decrement aria-label={decrease} className={step}>
+          <IconMinus aria-hidden className={iconClass(appearance.size)} />
+        </NumberField.Decrement>
+        <NumberField.Input aria-label={label} size={4} className="h-full min-w-0 flex-1 text-center tabular-nums outline-none" />
+        <NumberField.Increment aria-label={increase} className={step}>
+          <IconPlus aria-hidden className={iconClass(appearance.size)} />
+        </NumberField.Increment>
+      </NumberField.Group>
+    </NumberField.Root>
+  )
+}
+
+type Multiline = Control & { clear?: ClearEntry; endContent?: ReactNode } & Pick<ComponentProps<typeof Field.Control>,
+  'defaultValue' | 'value' | 'onValueChange' | 'readOnly' | 'placeholder'>
+
+export function TextareaControl({ appearance, label, clear, endContent, ...props }: Multiline) {
+  const disabled = useControlDisabled(props.disabled)
+  // The text and its action share a grid cell. Reserve the button's width
+  // inside the textarea so its native resize handle stays at the outer edge.
+  const reserve = clear || endContent ? 'pe-(--spacing-editor-row)' : ''
+  return (
+    <InputFrame appearance={appearance} disabled={disabled} grow endContent={endContent} trailingAction={clearAction(clear, props.value)}
+      frameClassName="grid! grid-cols-1 *:col-start-1 *:row-start-1 [&>button]:mt-0.5 [&>button]:self-start [&>button]:justify-self-end">
+      <Field.Control {...props} disabled={disabled} aria-label={label} render={<textarea rows={2} cols={8} />}
+        style={editorRowVariables(appearance.size, false)}
+        className={`min-w-0 resize-y bg-transparent py-1 outline-none placeholder:text-current/60 ${reserve}`} />
+    </InputFrame>
+  )
+}
+
+type ChoiceControl = Omit<Control, 'appearance'> & { appearance: ControlAppearance<'ghost' | 'none'> }
+
+// Shrink the glyph, keeping the whole control as the pointer and keyboard target.
+function choiceSize({ size }: ChoiceControl['appearance']) {
+  return iconClass(size === 'xs' ? '2xs' : smallerSize(size))
+}
+
+const mark = `grid place-items-center bg-surface inset-ring inset-ring-control-border
+  group-data-checked/choice:bg-accent group-data-checked/choice:inset-ring-accent ${colorTransition}`
+
+type Checkable = ChoiceControl & { children?: ReactNode } & Pick<ComponentProps<typeof Checkbox.Root>, 'defaultChecked' | 'checked' | 'onCheckedChange'>
+
+export function CheckboxControl({ appearance, label, children, ...props }: Checkable) {
+  const frame = controlProps(appearance)
+  const disabled = useControlDisabled(props.disabled)
+  return (
+    <Checkbox.Root nativeButton render={<button type="button" />} {...props} disabled={disabled} aria-label={label} style={frame.style}
+      className={`${frame.className} group/choice w-full min-w-0 cursor-pointer whitespace-nowrap`}>
+      <span className={`${choiceSize(appearance)} ${mark} rounded-sm`}>
+        <Checkbox.Indicator className="grid size-full place-items-center text-surface">
+          <IconCheck aria-hidden stroke={2.5} className="size-full" />
+        </Checkbox.Indicator>
+      </span>
+      {children ?? label}
+    </Checkbox.Root>
+  )
+}
+
+type Choice = ChoiceControl & Pick<RadioGroup.Props<string>, 'defaultValue' | 'value' | 'onValueChange'> & {
+  options: readonly [string, string]
+}
+
+export function RadioControl({ appearance, label, options, ...props }: Choice) {
+  const frame = controlProps(appearance)
+  const disabled = useControlDisabled(props.disabled)
+  return (
+    <RadioGroup {...props} disabled={disabled} aria-label={label} style={frame.style}
+      className={`${frame.className} w-full justify-evenly whitespace-nowrap`}>
+      {options.map(option => (
+        <Radio.Root nativeButton render={<button type="button" />} key={option} value={option} aria-label={option}
+          className="group/choice inline-flex cursor-pointer items-center gap-1.5">
+          <span className={`${choiceSize(appearance)} ${mark} rounded-full`}>
+            <Radio.Indicator className="size-1/2 rounded-full bg-surface" />
+          </span>
+          {option}
+        </Radio.Root>
+      ))}
+    </RadioGroup>
+  )
+}
+
+type Toggle = ChoiceControl & Pick<ComponentProps<typeof Switch.Root>, 'defaultChecked' | 'checked' | 'onCheckedChange'>
+
+export function SwitchControl({ appearance, label, ...props }: Toggle) {
+  const frame = controlProps(appearance)
+  const disabled = useControlDisabled(props.disabled)
+  return (
+    <Switch.Root nativeButton render={<button type="button" />} {...props} disabled={disabled} aria-label={label} style={frame.style}
+      className={`${frame.className} group/choice w-full cursor-pointer whitespace-nowrap`}>
+      <span className={`${choiceSize(appearance)} inline-grid w-auto! grid-cols-2 rounded-full bg-control-border p-0.5
+        group-data-checked/choice:bg-accent ${colorTransition}`}>
+        <Switch.Thumb className="aspect-square h-full rounded-full bg-surface shadow-xs motion-safe:transition-transform data-checked:translate-x-full" />
+      </span>
+      {label}
+    </Switch.Root>
+  )
+}

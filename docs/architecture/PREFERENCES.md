@@ -2,7 +2,7 @@
 
 ## Browser theme in Go
 
-The [Go theme API](../../mp-backend/internal/api/web/theme.go) exposes two independent layers of the `theme` settings section. The instance supplies the defaults for all accounts. Each person can store overrides on their own account. The same document can contain the light and dark modes. A client chooses the active mode and applies a personal value in preference to the instance value for the same key. If neither layer has a key, use the built-in frontend default. The [React entry flow](CLIENT_RUNTIME.md#entry-and-navigation) currently uses its stylesheet and does not request these documents.
+The [Go theme API](../../mp-backend/internal/api/web/theme.go) exposes two independent layers of the `theme` settings section. The instance supplies the defaults for all accounts. Each person can store overrides on their own account. The same document can contain the light and dark modes. A client chooses the active mode and applies a personal value in preference to the instance value for the same key. If neither layer has a key, use the built-in frontend default. The [React client](CLIENT_RUNTIME.md#component-conventions) reads both layers after authentication and syncs explicit mode and language choices at sign-in.
 
 Every operation uses [browser authentication](../ARCHITECTURE.md#browser-and-integration-api-contracts) and returns the same state on success. Use a session cookie and send `X-CSRF-Token` and the trusted origin for writes. These routes have no public v1 equivalent. GET and PUT responses use `Cache-Control: no-store`.
 
@@ -32,7 +32,8 @@ An administrator can send this body to `PUT /api/web/admin/theme`.
     "mode": "system",
     "typography.body.weight": 400,
     "light.colors.surface": {"palette": "slate", "shade": "50"},
-    "dark.buttons.solid.hover.fill": {"palette": "blue", "shade": "400"}
+    "dark.buttons.solid.tone": {"palette": "blue", "shade": "400"},
+    "dark.buttons.solid.hover.fill": {"color": "current", "alpha": 90}
   }
 }
 ```
