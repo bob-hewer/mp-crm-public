@@ -7,6 +7,10 @@ import '../src/ui/overlay-scroll'
 // Render the same stories in the standalone Vite fixture without the Storybook manager.
 async function preview() {
   const params = new URLSearchParams(location.search)
+  if (params.has('rich-text')) {
+    const { default: { component: RichText } } = await import('../src/ui/RichText.stories')
+    return <RichText />
+  }
   if (params.has('records')) {
     const { default: { component: Records } } = await import('../src/ui/records/Records.stories')
     return <Records />
@@ -20,7 +24,7 @@ async function preview() {
     return <Primitives locale="ru" />
   }
   const { default: { component: Fields } } = await import('../src/ui/Fields.stories')
-  return <Fields locale="ru" />
+  return <Fields locale="ru" admin={params.has('admin')} linear={params.has('linear')} />
 }
 
 const client = new QueryClient()

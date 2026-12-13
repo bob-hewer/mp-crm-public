@@ -1,0 +1,18 @@
+{
+  "editorTitle": "Editor",
+  "commandKey": "/",
+  "commandHint": "opens commands at the start of a paragraph",
+  "document": "Document text",
+  "statistics": "Document statistics",
+  "words": "Words",
+  "characters": "Characters",
+  "paragraphs": "Paragraphs",
+  "sampleTitle": "Nine Songs",
+  "summary": "At the listening session on Friday we decided to keep the live sound of the room. We’ll record the vocals and guitars together and add the horns in a separate take.",
+  "quote": "I want to hear the musicians smiling at each other.",
+  "section": "Before recording",
+  "taskOne": "Check the piano microphones.",
+  "taskTwo": "Make a rough mix of the first song.",
+  "taskThree": "Send the band a link to the mix.",
+  "closing": "Our next session is on Tuesday. We’ll start with an acoustic version of the title track."
+}
