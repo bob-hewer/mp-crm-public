@@ -40,7 +40,7 @@ func (impact *ruleImpact) add(in *ruleInputs, g *recordGraph, ep endpoint) {
 		impact.touched = true
 		ref := address.anchor
 		node := g.nodes[ref.ID]
-		if node == nil || !in.linkAllowed(ref, address.field) {
+		if node == nil || !in.fieldReadable(ref, address.field) {
 			continue
 		}
 		action := "update"

@@ -228,6 +228,8 @@ The portable [JSON examples](../../mp-backend/internal/core/expressions/testdata
 
 The [text parser](../../mp-backend/internal/core/expressions/text.go) produces the same tree consumed by the [SQL compiler](../../mp-backend/internal/postgres/query_filter.go) for JSON. Only catalog-derived column names and known SQL operators enter the statement. Operands are bound separately. Unsupported expressions fail before row retrieval. No fallback scans records in application memory.
 
+When a condition traverses a relation, candidate selection and save both require the link ID, the type for a polymorphic link, access to the target row and the referenced value. Visibility of the link's display name is independent. For example, a user can filter on `customer.limit` with `customerName` hidden. A condition on `customer.name` still requires read access to that target field.
+
 The compiler requires visible, filterable metadata, record readability and a read grant for the attribute. An explicit `settings.query.filter: false` disables the operation. API keys also respect field API restrictions. A field unavailable to the caller is rejected. For a grant that varies by row, SQL evaluates the comparison only under the matching grant. A hidden comparison has unknown truth even for `isNull`, so negation cannot turn hidden data into a match. An independent true branch of an OR can still admit the row. The [PostgreSQL tests](../../mp-backend/internal/postgres/query_filter_test.go) cover both forms, relation membership and hidden null and non-null values.
 
 

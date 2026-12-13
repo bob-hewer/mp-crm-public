@@ -152,10 +152,26 @@ func (in *ruleInputs) pageLinks(ep endpoint) ([]records.Ref, error) {
 	return refs, nil
 }
 
-func (in *ruleInputs) linkAllowed(ref records.Ref, field string) bool {
-	_, ft, _ := in.t.cat.RecordField(ref.Object, field)
+// Disclosing a warning or its cause still requires the complete field.
+func (in *ruleInputs) fieldReadable(ref records.Ref, field string) bool {
+	_, ft, ok := in.t.cat.RecordField(ref.Object, field)
 	for _, a := range ft.Attributes {
 		if !in.available(ref, field, field+a.Suffix) {
+			return false
+		}
+	}
+	return ok
+}
+
+// Like the SQL picker, traverse the ID and any polymorphic discriminator.
+// The derived display name is independent of the target's predicate inputs.
+func (in *ruleInputs) linkAllowed(ref records.Ref, field string) bool {
+	_, ft, ok := in.t.cat.RecordField(ref.Object, field)
+	if !ok || ft.Relation == "" {
+		return false
+	}
+	for _, a := range ft.Attributes {
+		if a.Storage == "reference" && !in.available(ref, field, field+a.Suffix) {
 			return false
 		}
 	}

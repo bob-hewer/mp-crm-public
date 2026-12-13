@@ -62,7 +62,7 @@ func (t *recordTx) requiredWarnings(ref records.Ref, row records.Row, matched me
 func (in *ruleInputs) validationWarnings(ref records.Ref) ([]records.FieldError, error) {
 	var warnings []records.FieldError
 	for _, rule := range in.t.dynamic[ref.Object] {
-		if rule.Invalid == nil || !in.linkAllowed(ref, rule.Field) {
+		if rule.Invalid == nil || !in.fieldReadable(ref, rule.Field) {
 			continue
 		}
 		invalid, err := in.invalidWhen(ref, rule)
