@@ -72,6 +72,18 @@ func (rt *Router) jobRoute(path string) (string, http.HandlerFunc, bool) {
 		return "", nil, false
 	}
 	first, last, child := strings.Cut(rest, "/")
+	if last == "file" && (first == "exports" || identity.Valid(first)) {
+		method := "GET"
+		if first == "exports" {
+			method = "POST"
+		}
+		return method, rt.sessionAction(func(w http.ResponseWriter, r *http.Request, p iam.Principal) { rt.exportSheet(w, r, p, first) }), true
+	}
+	if first == "imports" && (last == "preview" || last == "apply") {
+		return "POST", rt.sessionAction(func(w http.ResponseWriter, r *http.Request, p iam.Principal) {
+			rt.importSheet(w, r, p, last == "apply")
+		}), true
+	}
 	method := ""
 	switch {
 	case !child && (first == "imports" || first == "exports"):

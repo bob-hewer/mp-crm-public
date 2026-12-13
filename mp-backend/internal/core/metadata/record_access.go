@@ -12,6 +12,9 @@ type RecordAccess struct {
 	Admin  bool
 	Groups []string
 	ObjectACL
+	// Nil for administrators, callers with the additional permission and
+	// objects with no protected fields. This is a read-only catalog index.
+	restricted map[string]bool
 }
 
 // Each bit denotes a predicate satisfied by THIS row. Keep fields paired with
@@ -44,6 +47,9 @@ func (d RecordAccess) Permits(action string, matched RowScopes, field string) bo
 func (d RecordAccess) PermitsValue(action string, matched RowScopes, field, attribute string) bool {
 	if d.Admin {
 		return true
+	}
+	if d.restricted != nil && d.restricted[field] {
+		return false
 	}
 	for _, g := range d.Grants {
 		if g.Action != action || matched&matchingScopes(g.Scope) == 0 {
@@ -132,5 +138,10 @@ func (c *Catalog) RecordPermissions(object string, actor access.Membership) (Rec
 	if !ok {
 		return RecordAccess{}, false
 	}
-	return RecordAccess{Admin: actor.Administrator, Groups: actor.Groups, ObjectACL: policy}, true
+	d := RecordAccess{Admin: actor.Administrator, Groups: actor.Groups, ObjectACL: policy}
+	// Resolve the extra object-wide permission once for all row masks.
+	if protected := c.recordFields[object].protected; protected != nil && d.Scopes(ProtectedFieldsAction)&ScopeAll == 0 {
+		d.restricted = protected
+	}
+	return d, true
 }

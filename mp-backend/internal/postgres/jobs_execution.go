@@ -168,6 +168,9 @@ func finishReservedJobTx(ctx context.Context, tx pgx.Tx, j jobs.Job, step jobs.S
 		if j.Kind == BatchJobKind {
 			return discardBatch(ctx, tx, j.ID)
 		}
+		if j.Kind == bulk.ExportKind {
+			return discardSheetSelection(ctx, tx, j.ID)
+		}
 		return discardTerminalImport(ctx, tx, j.ID)
 	}
 	return nil
@@ -223,6 +226,9 @@ func (r *JobRepository) Fail(ctx context.Context, j jobs.Job, delay time.Duratio
 			if j.Kind == BatchJobKind {
 				return discardBatch(ctx, tx, j.ID)
 			}
+			if j.Kind == bulk.ExportKind {
+				return discardSheetSelection(ctx, tx, j.ID)
+			}
 			return discardTerminalImport(ctx, tx, j.ID)
 		}
 		return nil
@@ -264,6 +270,9 @@ func (r *JobRepository) CancelOwnedJob(ctx context.Context, id, owner string) (j
 		case bulk.ImportKind:
 			return discardTerminalImport(ctx, tx, id)
 		case bulk.ExportKind:
+			if err = discardSheetSelection(ctx, tx, id); err != nil {
+				return err
+			}
 			_, err = tx.Exec(ctx, `DELETE FROM mpcrm_jobs.results WHERE job_id=$1`, id)
 			return err
 		}

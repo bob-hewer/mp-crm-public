@@ -274,6 +274,15 @@ func (t *recordTx) flushHistory() error {
 	if err := t.historyLinks(t.history, false); err != nil {
 		return err
 	}
+	if err := t.validateTaskChanges(); err != nil {
+		return err
+	}
+	if err := t.validateResourceTasks(); err != nil {
+		return err
+	}
+	if err := t.scheduleTasks(false); err != nil {
+		return err
+	}
 	var refs []records.Ref
 	batch := make([]*pendingChange, 0, len(t.history))
 	for _, id := range sortedKeys(t.history) {

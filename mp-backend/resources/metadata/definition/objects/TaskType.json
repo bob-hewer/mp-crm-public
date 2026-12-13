@@ -1,0 +1,28 @@
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 1,
+  "settings": {
+    "titleField": "name"
+  },
+  "fields": {
+    "name": {
+      "type": "short_text",
+      "settings": {
+        "required": true
+      }
+    },
+    "requireOutcome": {
+      "type": "boolean"
+    },
+    "board": {
+      "type": "relation"
+    }
+  },
+  "relations": {
+    "board": {
+      "targets": [
+        "TaskBoard"
+      ]
+    }
+  }
+}

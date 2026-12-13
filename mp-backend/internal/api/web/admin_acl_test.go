@@ -83,3 +83,13 @@ func TestACLWriteRequiresRevisionFromRead(t *testing.T) {
 		}
 	}
 }
+
+func TestProtectedGrantWire(t *testing.T) {
+	for _, extra := range []string{"", `,"fieldAccess":{}`, `,"attributeAccess":{}`, `,"fields":[]`} {
+		var doc aclRequest
+		err := json.Unmarshal([]byte(`{"revision":"r","grants":[{"roleId":"936ea7f4-4f0e-4936-99e7-eaa9e482a804","scope":"all","action":"protected_fields"`+extra+`}]}`), &doc)
+		if (err == nil) != (extra == "") {
+			t.Fatal(extra, err)
+		}
+	}
+}

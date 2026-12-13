@@ -55,7 +55,7 @@ func presentationSchemas() map[string]obj {
 	position := obj{"type": "string", "minLength": 1, "maxLength": 65536}
 	query := func(needFields bool, forbidden ...string) obj {
 		props := obj{"countOnly": obj{"const": false}}
-		for _, k := range append(forbidden, "source", "candidateField") {
+		for _, k := range append(forbidden, "source", "candidateField", "relatedFields") {
 			props[k] = false
 			if k == "includeTotal" {
 				props[k] = obj{"const": false}

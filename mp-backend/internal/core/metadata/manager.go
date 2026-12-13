@@ -230,6 +230,11 @@ func (c *Catalog) FieldUse(object, field string) UseAccess {
 	if restriction := d.Protection["objects/"+object].Fields[field].Use; restriction != nil {
 		a = a.intersect(*restriction)
 	}
+	// Hiding a record field must leave its manager settings and internal
+	// calculation inputs available under their own policies.
+	if string(f.Settings["hidden"]) == "true" {
+		a.Visible = false
+	}
 	return a
 }
 

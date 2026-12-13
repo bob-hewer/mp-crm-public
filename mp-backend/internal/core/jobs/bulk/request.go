@@ -20,6 +20,7 @@ const (
 )
 
 type request struct {
+	sheet  bool
 	stream *streamInput
 	object string
 	batch  int

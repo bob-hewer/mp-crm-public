@@ -14,12 +14,14 @@ import (
 // submitted as an administrative definition. Action hints are upper bounds:
 // row ownership, workflow and the proposed graph can narrow them further.
 type RecordSchema struct {
-	Indexes    *metadata.ObjectIndexes     `json:"indexes,omitempty"`
-	Object     string                      `json:"object"`
-	Revision   string                      `json:"revision"`
-	TitleField string                      `json:"titleField,omitempty"`
-	Fields     map[string]FieldDescription `json:"fields"`
-	MaxHops    int                         `json:"maxHops"`
+	RelatedFields map[string]FieldDescription `json:"relatedFields,omitempty"`
+	Validation    *ValidationProfile          `json:"validation,omitempty"`
+	Indexes       *metadata.ObjectIndexes     `json:"indexes,omitempty"`
+	Object        string                      `json:"object"`
+	Revision      string                      `json:"revision"`
+	TitleField    string                      `json:"titleField,omitempty"`
+	Fields        map[string]FieldDescription `json:"fields"`
+	MaxHops       int                         `json:"maxHops"`
 }
 type FieldDescription struct {
 	Document    *document.Schema             `json:"document,omitempty"`
@@ -50,5 +52,5 @@ type AttributeDescription struct {
 	FilterTargets []string `json:"filterTargets,omitempty"`
 }
 type SchemaRepository interface {
-	RecordSchema(context.Context, access.Principal, string) (RecordSchema, error)
+	RecordSchema(context.Context, access.Principal, string, ...string) (RecordSchema, error)
 }

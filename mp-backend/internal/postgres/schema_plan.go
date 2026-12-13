@@ -74,6 +74,9 @@ func (s *Service) QueueSchemaChange(ctx context.Context, actor access.Principal,
 		if err := requireSettings(ctx, tx, func() *metadata.Catalog { return active }, actor, "metadata", "update", records.ErrForbidden); err != nil {
 			return err
 		}
+		if err := requireProtectionEditor(ctx, tx, actor, active, next); err != nil {
+			return err
+		}
 		var err error
 		job, err = EnqueueJobTx(ctx, tx, jobs.Request{Group: bulk.Group, Kind: publication.SchemaPlanKind, SubjectID: actor.SubjectID, DedupKey: change.Base + change.Target, Payload: payload})
 		if errors.Is(err, jobs.ErrInvalid) || errors.Is(err, jobs.ErrConflict) {

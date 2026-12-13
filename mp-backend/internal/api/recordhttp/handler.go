@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -29,6 +30,7 @@ type Handler struct {
 	Snapshot   func() *metadata.Catalog
 }
 type Route struct {
+	relatedFields                    []string
 	images                           records.ImageOptions
 	workflow                         bool
 	presentation                     bool
@@ -47,13 +49,16 @@ func (r Route) IntegrationOnly() bool {
 
 // BrowserOnly excludes operations that require an interactive session from the integration API.
 func (r Route) BrowserOnly() bool {
+	if strings.HasPrefix(r.operation, "task_") || strings.HasPrefix(r.operation, "planning_") {
+		return true
+	}
 	if r.workflow {
 		switch r.operation {
 		case "workflow_draft", "workflow_publish", "workflow_inbox", "answer":
 			return true
 		}
 	}
-	return r.presentation || r.draft || r.operation == "attachment-tree" || r.operation == "conflicts" || r.operation == "resolve"
+	return r.operation == "validate" || r.operation == "delta" || r.operation == "layout" || r.presentation || r.draft || r.operation == "attachment-tree" || r.operation == "conflicts" || r.operation == "resolve"
 }
 
 // Action identifies the rejected request without exposing a path or any values.
@@ -90,6 +95,12 @@ func (r Route) Action(method string) string {
 var fieldKey = regexp.MustCompile(`^[a-z][A-Za-z0-9]{0,127}$`)
 
 func Match(path string) (Route, bool) {
+	if op, ok := strings.CutPrefix(path, "/planning/"); ok {
+		return matchPlanning(op)
+	}
+	if op, ok := strings.CutPrefix(path, "/tasks/"); ok {
+		return matchTasks(op)
+	}
 	if op, ok := strings.CutPrefix(path, "/presentation/"); ok {
 		switch op {
 		case "kanban", "calendar", "analytics", "kanban/move", "calendar/move":
@@ -118,6 +129,14 @@ func Match(path string) (Route, bool) {
 	}
 	route.Object = parts[0]
 	switch {
+	case len(parts) == 3 && records.ValidID(parts[1]) && parts[2] == "validate":
+		route.operation, route.ID, route.Methods = "validate", parts[1], "POST"
+	case len(parts) == 4 && parts[1] == "drafts" && records.ValidID(parts[2]) && parts[3] == "validate":
+		route.draft, route.operation, route.ID, route.Methods = true, "validate", parts[2], "POST"
+	case len(parts) == 5 && records.ValidID(parts[1]) && parts[2] == "relations" && fieldKey.MatchString(parts[3]) && (parts[4] == "validate" || parts[4] == "delta"):
+		route.operation, route.ID, route.Field, route.Methods = parts[4], parts[1], parts[3], "POST"
+	case len(parts) == 3 && parts[1] == "layouts" && fieldKey.MatchString(parts[2]):
+		route.Field, route.operation, route.Methods = parts[2], "layout", "GET, PUT, DELETE"
 	case len(parts) >= 2 && parts[1] == "views":
 		return matchViews(route, parts)
 	case len(parts) == 1:
@@ -159,13 +178,75 @@ type page struct {
 	Offset int           `json:"offset"`
 }
 
-func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principal, route Route) (Result, error) {
+// A generated correlation ID groups multiple failures without logging the
+// request path, row IDs, submitted values, private messages or SQL diagnostics.
+func logValidation(logger *log.Logger, method string, route Route, revision string, failure error) {
+	issues := records.ValidationIssues(failure)
+	var denied *records.RuleAccessError
+	if errors.As(failure, &denied) {
+		issues = append(issues, records.FieldError{Object: denied.Object, Field: denied.Field, Code: "inaccessible_input"})
+	}
+	if len(issues) == 0 {
+		return
+	}
+	request := records.NewID()
+	for _, issue := range issues {
+		object := issue.Object
+		if !metadata.ValidObjectKey(object) {
+			object = route.Object
+		}
+		if !fieldKey.MatchString(issue.Field) {
+			issue.Field = ""
+		}
+		reason := issue.DiagnosticCode
+		if reason == "" {
+			reason = issue.Code
+		}
+		logger.Printf("record validation: request=%s method=%s action=%s revision=%s object=%q field=%q reason=%q", request, method, route.Action(method), revision, object, issue.Field, reason)
+	}
+}
+
+func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principal, route Route) (result Result, failure error) {
+	defer func() {
+		if failure == nil || h == nil {
+			return
+		}
+		var revision string
+		if h.Snapshot != nil {
+			if c := h.Snapshot(); c != nil {
+				revision = c.Digest()
+			}
+		}
+		logValidation(log.Default(), r.Method, route, revision, failure)
+	}()
 	if h == nil {
 		return Result{}, records.ErrUnavailable
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		return Result{}, records.ErrInvalid
+	}
+	if route.operation == "validate" || route.operation == "delta" {
+		if len(q) != 0 || p.KeyID != "" {
+			return Result{}, records.ErrInvalid
+		}
+		return h.validateOrEdit(w, r, p, route)
+	}
+	if route.schema || route.draft && !route.saveDraft && r.Method != http.MethodDelete {
+		route.relatedFields, err = takeRelatedFields(q)
+		if err != nil {
+			return Result{}, err
+		}
+	}
+	_, supportsLayouts := h.Repository.(records.LayoutRepository)
+	if route.operation == "layout" || (route.schema && p.KeyID == "" && supportsLayouts) {
+		return h.serveEditor(w, r, p, route, q)
+	}
+	if op, ok := strings.CutPrefix(route.operation, "planning_"); ok {
+		return h.executePlanning(w, r, p, op)
+	}
+	if strings.HasPrefix(route.operation, "task_") {
+		return h.executeTask(w, r, p, route.operation)
 	}
 	if route.workflow {
 		return h.executeWorkflow(w, r, p, route)
@@ -187,7 +268,7 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 		if !ok {
 			return Result{}, records.ErrUnavailable
 		}
-		view, err := repo.RecordSchema(r.Context(), p, route.Object)
+		view, err := repo.RecordSchema(r.Context(), p, route.Object, route.relatedFields...)
 		return Result{http.StatusOK, view}, err
 	}
 	if route.functions {
@@ -240,6 +321,12 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 			return Result{}, records.ErrInvalid
 		}
 	} else if r.Method == http.MethodGet {
+		if route.Field == "" {
+			route.relatedFields, err = takeRelatedFields(q)
+			if err != nil {
+				return Result{}, err
+			}
+		}
 		route.images, err = imageOptions(q)
 		if err != nil {
 			return Result{}, err
@@ -314,7 +401,7 @@ func (h *Handler) dispatch(ctx context.Context, p iam.Principal, route Route, me
 	}
 	switch method {
 	case "GET":
-		v, e := h.Repository.GetWithImages(ctx, p, route.Object, route.ID, route.images)
+		v, e := h.Repository.GetWithImages(ctx, p, route.Object, route.ID, route.images, route.relatedFields...)
 		return Result{200, v}, e
 	case "POST":
 		v, e := h.Repository.Create(ctx, p, route.Object, cmd)
@@ -434,6 +521,22 @@ func listOptions(q url.Values) (records.ListOptions, error) {
 	return records.ListOptions{Limit: int(limit), Offset: int(offset), ImageOptions: images}, nil
 }
 
+func takeRelatedFields(q url.Values) ([]string, error) {
+	values, present := q["relatedFields"]
+	if !present {
+		return nil, nil
+	}
+	if len(values) != 1 {
+		return nil, records.ErrInvalid
+	}
+	paths := strings.Split(values[0], ",")
+	if !records.ValidRelatedFields(paths) {
+		return nil, records.ErrInvalid
+	}
+	q.Del("relatedFields")
+	return paths, nil
+}
+
 func imageOptions(q url.Values) (records.ImageOptions, error) {
 	var options records.ImageOptions
 	if !onlyQuery(q, "includeAvatar", "includeCover") {
@@ -509,7 +612,7 @@ func Failure(err error) Problem {
 		}
 		code := "INVALID_RECORD"
 		for _, issue := range details {
-			if issue.Code == "required" || issue.Code == "invalid_when" {
+			if issue.Code == "required" || issue.Code == "invalid_when" || issue.Code == "invalid_value" {
 				code = "VALIDATION_FAILED"
 				break
 			}

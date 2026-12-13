@@ -1,8 +1,10 @@
 package recordhttp
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -20,7 +22,7 @@ type relationStore struct {
 	row records.Row
 }
 
-func (s relationStore) GetWithImages(context.Context, iam.Principal, string, string, records.ImageOptions) (records.Row, error) {
+func (s relationStore) GetWithImages(context.Context, iam.Principal, string, string, records.ImageOptions, ...string) (records.Row, error) {
 	return s.row, nil
 }
 
@@ -108,5 +110,26 @@ func TestRecordValidationFailureClassification(t *testing.T) {
 		if got := Failure(tc.err); got.Status != 400 || got.Code != tc.code || len(got.Issues) != tc.n {
 			t.Errorf("%v: %+v", tc.err, got)
 		}
+	}
+}
+
+func TestLogValidationKeepsReasonsPrivate(t *testing.T) {
+	var buf bytes.Buffer
+	logger := log.New(&buf, "", 0)
+	err := errors.Join(&records.FieldError{Field: "note", Code: "invalid_value", DiagnosticCode: "invalid_when", ID: "record-id", Reason: "private cause", Params: map[string]any{"message": "private message"}}, &records.FieldError{Field: "price", Code: "required"})
+	route := Route{Object: "Deal", operation: "validate"}
+	logValidation(logger, "POST", route, "revision-1", err)
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 2 || strings.Contains(buf.String(), "private") || strings.Contains(buf.String(), "record-id") || !strings.Contains(lines[0], "invalid_when") || !strings.Contains(lines[1], "required") || !strings.Contains(lines[0], "revision-1") || !strings.Contains(lines[0], "validate") {
+		t.Fatal(buf.String())
+	}
+	buf.Reset()
+	denied := &records.RuleAccessError{Object: "Deal", Field: "note"}
+	if !errors.Is(denied, records.ErrForbidden) || records.ValidationIssues(denied) != nil || strings.Contains(denied.Error(), "note") {
+		t.Fatal("rule address must stay private")
+	}
+	logValidation(logger, "PATCH", route, "revision-2", denied)
+	if !strings.Contains(buf.String(), "inaccessible_input") {
+		t.Fatal(buf.String())
 	}
 }

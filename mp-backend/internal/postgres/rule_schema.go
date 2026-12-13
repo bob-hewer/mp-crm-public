@@ -33,18 +33,14 @@ func (t *recordTx) describeLocalRules(view records.RecordSchema) error {
 		return true
 	}
 	local := func(p *expressions.Predicate) bool {
-		if p == nil {
-			return true
-		}
-		for _, path := range p.Inputs {
-			attr := path.Attribute
-			if len(path.Steps) != 0 || path.Target != "" || path.Projection != nil || path.Object != object || attr.Storage != "column" || !public(attr.Field) {
-				return false
-			}
-		}
-		return true
+		_, ok := ruleDependencies(object, p, public)
+		return ok
 	}
-	for _, rule := range t.dynamic[object] {
+	for fieldKey := range view.Fields {
+		rule, exists := t.editorRules[object][fieldKey]
+		if !exists {
+			continue
+		}
 		key := rule.Field
 		if !public(key) {
 			continue
@@ -92,4 +88,58 @@ func (t *recordTx) describeLocalRules(view records.RecordSchema) error {
 		view.Fields[key] = out
 	}
 	return nil
+}
+
+// Include the complete inputs of a condition or none of them. A hidden branch
+// must not influence the set of fields advertised by a narrow editor request.
+func (t *recordTx) localInputs(object string, rule expressions.FieldRules) []string {
+	public := func(key string) bool {
+		if t.cat.HasComputation(object, key) || !records.ReadableField(t.cat, t.actor, object, key) {
+			return false
+		}
+		for _, a := range t.editorFields[object][key] {
+			if !t.cat.AttributeUse(object, a.Key).Visible || !t.decisions[object].PermitsValue("read", metadata.ScopeAll, key, a.Key) {
+				return false
+			}
+		}
+		return true
+	}
+	if !public(rule.Field) {
+		return nil
+	}
+	var fields []string
+	if t.cat.FieldSetting(object, rule.Field, "/settings/rules").Visible {
+		for _, p := range []*expressions.Predicate{rule.Required, rule.Visible, rule.Editable} {
+			inputs, _ := ruleDependencies(object, p, public)
+			fields = append(fields, inputs...)
+		}
+	}
+	if t.cat.FieldSetting(object, rule.Field, "/settings/optionRules").Visible && t.cat.FieldSetting(object, rule.Field, "/settings/options").Visible {
+		var opts []string
+		for _, o := range rule.Options {
+			inputs, ok := ruleDependencies(object, o.Predicate, public)
+			if !ok {
+				return fields
+			}
+			opts = append(opts, inputs...)
+		}
+		fields = append(fields, opts...)
+	}
+	return fields
+}
+
+// Apply one disclosure policy to both projection expansion and rule output.
+func ruleDependencies(object string, p *expressions.Predicate, public func(string) bool) ([]string, bool) {
+	if p == nil {
+		return nil, true
+	}
+	var keys []string
+	for _, path := range p.Inputs {
+		a := path.Attribute
+		if len(path.Steps) != 0 || path.Target != "" || path.Projection != nil || path.Object != object || a.Storage != "column" || !public(a.Field) {
+			return nil, false
+		}
+		keys = append(keys, a.Field)
+	}
+	return keys, true
 }

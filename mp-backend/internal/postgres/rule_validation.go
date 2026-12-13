@@ -272,14 +272,26 @@ func (in *ruleInputs) validateField(ep endpoint, before ruleBefore, selected map
 			before.graph.merge != nil && before.graph.merge.restore && ref == before.graph.root
 	}
 	if validate && rule.Invalid != nil {
-		failed, err := in.invalidWhen(ref, rule)
+		failed, private, err := in.invalidWhen(ref, rule)
+		if errors.Is(err, records.ErrForbidden) {
+			return &records.RuleAccessError{Object: ref.Object, Field: key}
+		}
 		if err != nil {
 			return err
 		}
 		if failed {
 			problem := validationIssue(ref, rule)
-			invalid.add(in, before.graph, ep)
-			problem.CausedBy = invalid.causes
+			if private {
+				if !in.fieldReadable(ref, key) {
+					return records.ErrForbidden
+				}
+				problem.DiagnosticCode = problem.Code
+				problem.Code = "invalid_value"
+				problem.Params = nil
+			} else {
+				invalid.add(in, before.graph, ep)
+				problem.CausedBy = invalid.causes
+			}
 			problems = append(problems, problem)
 		}
 	}
@@ -292,30 +304,38 @@ func validationIssue(ref records.Ref, rule expressions.FieldRules) *records.Fiel
 
 // Reads and writes evaluate the same predicate. A read reports an active
 // violation as a warning, a relevant write rejects the entire command.
-func (in *ruleInputs) invalidWhen(ref records.Ref, rule expressions.FieldRules) (bool, error) {
+func (in *ruleInputs) invalidWhen(ref records.Ref, rule expressions.FieldRules) (bool, bool, error) {
 	if rule.OnEnter != nil {
 		entered, err := in.match(ref, records.Ref{}, rule.OnEnter)
 		if err != nil || !entered {
-			return false, err
+			return false, false, err
 		}
 	}
-	if rule.RelatedObject == "" {
-		return in.match(ref, ref, rule.Invalid)
+	candidates := []records.Ref{ref}
+	if rule.RelatedObject != "" {
+		links, err := in.links(ref, rule.Field)
+		if err != nil {
+			return false, false, err
+		}
+		candidates = links
 	}
-	links, err := in.links(ref, rule.Field)
-	if err != nil {
-		return false, err
-	}
-	for _, candidate := range links {
-		if candidate.Object != rule.RelatedObject {
+	// Check the whole input set before returning a correction message.
+	// A hidden dependency must not turn a rejected write into a success.
+	var failed, private bool
+	for _, candidate := range candidates {
+		if rule.RelatedObject != "" && candidate.Object != rule.RelatedObject {
 			continue
 		}
-		invalid, err := in.match(candidate, ref, rule.Invalid)
-		if err != nil || invalid {
-			return invalid, err
+		invalid, err := in.matchInputs(candidate, ref, rule.Invalid, &private)
+		if err != nil {
+			return false, false, err
 		}
+		failed = failed || invalid
 	}
-	return false, nil
+	if private && !failed {
+		return false, true, records.ErrForbidden
+	}
+	return failed, private, nil
 }
 
 func sameMembership(a, b []records.Ref) bool {

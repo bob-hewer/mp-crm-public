@@ -84,6 +84,9 @@ func (r *RecordRepository) CreateBulkPage(ctx context.Context, p access.Principa
 		if err := t.allow(object, "read"); err != nil {
 			return err
 		}
+		if err := t.checkSheetImport(object, j.Payload); err != nil {
+			return err
+		}
 		if err := t.importRecords(object, rows, j.Processed); err != nil {
 			return err
 		}
@@ -105,16 +108,7 @@ func (r *RecordRepository) CreateBulkPage(ctx context.Context, p access.Principa
 
 func (t *recordTx) createImportedRecord(object string, values map[string]any) error {
 	root := records.Node{Object: object, ID: records.NewID(), Values: values}
-	graph, err := records.CommandGraph(t.cat, root, nil)
-	if err != nil {
-		return err
-	}
-	if _, err := t.persistGraph(graph); err != nil {
-		return err
-	}
-	// The importer must still be able to read the created row under its
-	// final ownership and group membership. No display values are returned.
-	return t.checkAccess(graph.Root().Ref(), "read", nil)
+	return t.createImportedGraph([]records.Node{root})
 }
 
 // Publication is idempotent and acknowledges the pending role identities in

@@ -60,10 +60,13 @@ const (
 	Mention        NotificationCategory = "mention"
 	Reply          NotificationCategory = "reply"
 	FavoriteChange NotificationCategory = "favorite"
+	TaskAssignment NotificationCategory = "task_assignment"
+	TaskReminder   NotificationCategory = "task_reminder"
+	TaskDigest     NotificationCategory = "task_digest"
 )
 
 func (category NotificationCategory) Valid() bool {
-	return category == Mention || category == Reply || category == FavoriteChange
+	return category == Mention || category == Reply || category == FavoriteChange || category == TaskAssignment || category == TaskReminder || category == TaskDigest
 }
 
 // The inbox contains references only. The client must resolve a reference

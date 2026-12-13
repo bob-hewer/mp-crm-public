@@ -134,6 +134,10 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		method, action = "PUT", rt.sessionAction(rt.theme)
 	case "/admin/iam/login-ip/reset":
 		method, action = "POST", rt.resetLoginIP
+	case "/admin/imports/legacy/sections", "/admin/imports/legacy/preview", "/admin/imports/legacy/apply":
+		method, action = "POST", rt.sessionAction(rt.legacyImport)
+	case "/admin/metadata/preview":
+		method, action = "POST", rt.adminMetadata
 	case "/admin/metadata":
 		method, action = "GET, POST", rt.adminMetadata
 	case "/iam/register":
@@ -274,10 +278,20 @@ func (rt *Router) preflight(w http.ResponseWriter, r *http.Request, method strin
 		reject(w, 403, "preflight_denied")
 		return
 	}
+	headers := "Content-Type, X-CSRF-Token, Idempotency-Key"
+	read := single(r.Header, "Access-Control-Request-Method") == http.MethodGet
+	if read {
+		headers += ", If-None-Match"
+	}
 	for _, line := range r.Header.Values("Access-Control-Request-Headers") {
 		for _, token := range strings.Split(line, ",") {
 			switch strings.ToLower(strings.TrimSpace(token)) {
 			case "content-type", "x-csrf-token", "idempotency-key":
+			case "if-none-match":
+				if !read {
+					reject(w, 403, "preflight_denied")
+					return
+				}
 			default:
 				reject(w, 403, "preflight_denied")
 				return
@@ -286,7 +300,7 @@ func (rt *Router) preflight(w http.ResponseWriter, r *http.Request, method strin
 	}
 	rt.allowOrigin(w)
 	w.Header().Set("Access-Control-Allow-Methods", method)
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-CSRF-Token, Idempotency-Key")
+	w.Header().Set("Access-Control-Allow-Headers", headers)
 	w.WriteHeader(http.StatusNoContent)
 }
 func reply(w http.ResponseWriter, status int, v any) {

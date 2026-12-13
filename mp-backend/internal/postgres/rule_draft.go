@@ -45,7 +45,7 @@ func (r *RecordRepository) DraftRuleStates(ctx context.Context, p iam.Principal,
 // snapshot. Reuse the dependency cache across all requested graph nodes.
 // For an edit, only this revision's wire attributes can cause a rejection.
 // Reads pass nil and show the inputs of the full draft without rejecting it.
-func (r *RecordRepository) ProjectDraft(ctx context.Context, p iam.Principal, root records.Node, related []records.Node, selected map[records.Ref]map[string]any) (records.DraftProjection, error) {
+func (r *RecordRepository) ProjectDraft(ctx context.Context, p iam.Principal, root records.Node, related []records.Node, selected map[records.Ref]map[string]any, relatedFields ...string) (records.DraftProjection, error) {
 	var out records.DraftProjection
 	c := r.snapshot()
 	if c == nil {
@@ -53,9 +53,9 @@ func (r *RecordRepository) ProjectDraft(ctx context.Context, p iam.Principal, ro
 	}
 	if model := r.modelFor(c); model != nil && model.defaultError == nil && len(model.dynamic[root.Object]) == 0 {
 		hasResults := func(n records.Node) bool {
-			return len(model.previewFields[n.Object]) > 0 || n.Version == 0 && len(model.defaults[n.Object]) > 0
+			return len(model.dynamic[n.Object]) > 0 || len(model.previewFields[n.Object]) > 0 || n.Version == 0 && len(model.defaults[n.Object]) > 0
 		}
-		if !hasResults(root) && !slices.ContainsFunc(related, hasResults) {
+		if len(relatedFields) == 0 && !hasResults(root) && !slices.ContainsFunc(related, hasResults) {
 			return out, nil
 		}
 	}
@@ -68,7 +68,7 @@ func (r *RecordRepository) ProjectDraft(ctx context.Context, p iam.Principal, ro
 		var refs []records.Ref
 		for _, node := range g.Records() {
 			ref := node.Ref()
-			if len(generated[ref]) != 0 || len(t.previewFields[ref.Object]) != 0 || node == g.Root() && len(t.dynamic[ref.Object]) != 0 {
+			if len(generated[ref]) != 0 || len(t.previewFields[ref.Object]) != 0 || len(t.dynamic[ref.Object]) != 0 {
 				refs = append(refs, ref)
 			}
 		}
@@ -80,6 +80,15 @@ func (r *RecordRepository) ProjectDraft(ctx context.Context, p iam.Principal, ro
 			return err
 		}
 		for _, ref := range refs {
+			if ref != g.Root().Ref() && len(t.dynamic[ref.Object]) > 0 {
+				states, err := in.states(ref)
+				if err != nil {
+					return err
+				}
+				if len(states) > 0 {
+					out.RelatedRuleStates = append(out.RelatedRuleStates, records.NodeRuleStates{Object: ref.Object, ID: ref.ID, RuleStates: states})
+				}
+			}
 			result := records.DraftResult{Object: ref.Object, ID: ref.ID, Values: map[string]any{}}
 			for _, attr := range generated[ref] {
 				result.Values[attr] = in.values[ref][attr]
@@ -129,7 +138,7 @@ func (r *RecordRepository) ProjectDraft(ctx context.Context, p iam.Principal, ro
 				out.Preview = append(out.Preview, result)
 			}
 		}
-		return nil
+		return in.projectRelatedDraft(&out, relatedFields)
 	})
 	if err != nil {
 		return records.DraftProjection{}, err

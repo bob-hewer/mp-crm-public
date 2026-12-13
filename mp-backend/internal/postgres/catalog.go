@@ -49,14 +49,14 @@ func (s *Service) PublishRoleDefinition(ctx context.Context, c *metadata.Catalog
 // PublishObjectDefinitions authorizes a browser definition save against the
 // previous publication while its lock is held, before the next digest is installed.
 func (s *Service) PublishObjectDefinitions(ctx context.Context, c *metadata.Catalog, expected string, p iam.Principal, retypes ...metadata.RetypeConfirmation) error {
-	return s.publishObjects(ctx, c, expected, p, nil, retypes...)
+	return s.publishObjects(ctx, c, expected, p, catalogOperation{}, retypes...)
 }
 
-func (s *Service) publishObjects(ctx context.Context, c *metadata.Catalog, expected string, p iam.Principal, prepared *schemaActivation, retypes ...metadata.RetypeConfirmation) error {
+func (s *Service) publishObjects(ctx context.Context, c *metadata.Catalog, expected string, p iam.Principal, operation catalogOperation, retypes ...metadata.RetypeConfirmation) error {
 	if expected == "" {
 		return metadata.ErrRevisionConflict
 	}
-	return s.publishCatalog(ctx, c, false, expected, catalogOperation{prepared: prepared}, func(ctx context.Context, tx pgx.Tx) error {
+	return s.publishCatalog(ctx, c, false, expected, operation, func(ctx context.Context, tx pgx.Tx) error {
 		// The migration executor matched expected under the exclusive
 		// publication lock. Grants introduced by c cannot authorize this save.
 		prior := s.recordModel.Load()
@@ -69,13 +69,24 @@ func (s *Service) publishObjects(ctx context.Context, c *metadata.Catalog, expec
 		if !c.HasSameACLOverrides(prior.cat) {
 			return records.ErrForbidden
 		}
-		return nil
+		return requireProtectionEditor(ctx, tx, p, prior.cat, c)
 	}, retypes...)
 }
 
+// A metadata update grant allows authoring definitions. Only a live human
+// administrator can change the set of fields requiring protected access.
+// Check the effective catalog even when a full document omits a previous flag.
+func requireProtectionEditor(ctx context.Context, tx pgx.Tx, actor iam.Principal, active, next *metadata.Catalog) error {
+	if next.HasSameProtectedFields(active) {
+		return nil
+	}
+	return lockAdministrator(ctx, tx, actor, records.ErrForbidden)
+}
+
 type catalogOperation struct {
-	prepared *schemaActivation
-	purge    *metadata.PurgeTarget
+	importRows func(pgx.Tx) error
+	prepared   *schemaActivation
+	purge      *metadata.PurgeTarget
 }
 
 func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allowInstall bool, expected string, operation catalogOperation, authorize func(context.Context, pgx.Tx) error, retypes ...metadata.RetypeConfirmation) error {
@@ -178,6 +189,9 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 		}
 		if err := storeCatalogSources(ctx, tx, c); err != nil {
 			return err
+		}
+		if operation.importRows != nil {
+			return operation.importRows(tx)
 		}
 		if prepared != nil {
 			return prepared.finish(ctx, tx)

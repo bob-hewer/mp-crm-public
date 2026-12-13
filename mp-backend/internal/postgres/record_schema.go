@@ -15,7 +15,7 @@ import (
 	"mpcrm/internal/core/schema"
 )
 
-func (r *RecordRepository) RecordSchema(ctx context.Context, p access.Principal, object string) (records.RecordSchema, error) {
+func (r *RecordRepository) RecordSchema(ctx context.Context, p access.Principal, object string, relatedFields ...string) (records.RecordSchema, error) {
 	var view records.RecordSchema
 	err := r.run(ctx, p, func(t *recordTx) error {
 		canWrite, err := t.readWithWriteScope(object)
@@ -23,7 +23,10 @@ func (r *RecordRepository) RecordSchema(ctx context.Context, p access.Principal,
 			return err
 		}
 		view, err = t.recordSchema(object, canWrite)
-		return err
+		if err != nil {
+			return err
+		}
+		return t.describeRelated(&view, relatedFields)
 	})
 	if err != nil {
 		return records.RecordSchema{}, err
@@ -32,19 +35,55 @@ func (r *RecordRepository) RecordSchema(ctx context.Context, p access.Principal,
 }
 
 func (t *recordTx) recordSchema(object string, canWrite bool) (records.RecordSchema, error) {
+	return t.projectSchema(object, canWrite, nil)
+}
+
+func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (records.RecordSchema, error) {
+	canWrite = canWrite && !reservationObject(object)
 	view := records.RecordSchema{Object: object, Revision: t.cat.Digest(), MaxHops: expressions.MaxHops, Fields: map[string]records.FieldDescription{}}
-	attrs := map[string][]metadata.Attribute{}
-	for _, a := range t.cat.Attributes(object) {
-		attrs[a.Field] = append(attrs[a.Field], a)
+	if t.actor.KeyID == "" {
+		view.Validation = records.EditorValidation()
 	}
-	keys, _ := t.cat.RecordFields(object)
-	for _, key := range keys {
-		field, err := t.describeRecordField(object, key, attrs[key], canWrite)
+	partial := keys != nil
+	if !partial {
+		keys, _ = t.cat.RecordFields(object)
+	}
+	pending := slices.Clone(keys)
+	seen := map[string]bool{}
+	for len(pending) > 0 {
+		key := pending[0]
+		pending = pending[1:]
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		attrs := t.editorFields[object][key]
+		if len(attrs) == 0 {
+			continue
+		}
+		field, err := t.describeRecordField(object, key, attrs, canWrite)
 		if err != nil {
 			return records.RecordSchema{}, err
 		}
-		if len(field.Attributes) != 0 {
-			view.Fields[key] = field
+		if len(field.Attributes) == 0 {
+			continue
+		}
+		view.Fields[key] = field
+		if partial {
+			if field.Program != nil {
+				for _, path := range field.Program.Dependencies {
+					first, _, _ := strings.Cut(path, ".")
+					name, _, _ := strings.Cut(first, ":")
+					if input, ok := t.cat.RecordInputField(object, name); ok {
+						pending = append(pending, input)
+					} else {
+						pending = append(pending, name)
+					}
+				}
+			}
+			if rule, ok := t.editorRules[object][key]; ok {
+				pending = append(pending, t.localInputs(object, rule)...)
+			}
 		}
 	}
 	t.describeIndexes(&view)
@@ -162,6 +201,11 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 	}
 	for _, name := range settings {
 		if raw := f.Settings[name]; raw != nil && t.cat.FieldSetting(object, key, "/settings/"+name).Visible {
+			// JSON numbers lose significant digits in a browser before a field
+			// editor can apply an exact decimal bound. Keep v1 unchanged.
+			if t.actor.KeyID == "" && (name == "min" || name == "max") && (f.Type == "decimal" || f.Type == "currency") && len(raw) > 0 && raw[0] != '"' {
+				raw, _ = json.Marshal(strings.TrimSpace(string(raw)))
+			}
 			out.Settings[name] = raw
 		}
 	}

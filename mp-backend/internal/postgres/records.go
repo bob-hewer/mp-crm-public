@@ -75,6 +75,9 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if err := reconcileUpsertConflicts(ctx, tx); err != nil {
 		return err
 	}
+	if err := reconcileLayouts(ctx, tx); err != nil {
+		return err
+	}
 	if err := reconcileViews(ctx, tx); err != nil {
 		return err
 	}
@@ -91,6 +94,9 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 		return err
 	}
 	if err := reconcileCollaboration(ctx, tx); err != nil {
+		return err
+	}
+	if err := reconcileTasks(ctx, tx); err != nil {
 		return err
 	}
 	if err := reconcileExpressionSQL(ctx, tx); err != nil {
@@ -125,6 +131,8 @@ type RecordRepository struct {
 	models       *atomic.Pointer[recordModel]
 }
 type recordModel struct {
+	editorFields  map[string]map[string][]metadata.Attribute
+	editorRules   map[string]map[string]expressions.FieldRules
 	pipelines     map[string]*pipelines.Model
 	generators    map[string][]fieldGenerator
 	duplicateKeys map[string][]schema.CompositeKey
@@ -183,7 +191,21 @@ func newRecordModel(c *metadata.Catalog) *recordModel {
 			defaults[object] = append(defaults[object], records.FieldDefault{Field: m.Field, Columns: map[string]any{m.Field: m.Start}})
 		}
 	}
-	return &recordModel{dynamic: plan, ruleError: err, pipelines: models,
+	// Index schema fragments once per publication. A small editor request
+	// should never walk every field of a wide object.
+	attrs := map[string]map[string][]metadata.Attribute{}
+	rules := map[string]map[string]expressions.FieldRules{}
+	for object := range c.RecordObjects() {
+		attrs[object] = map[string][]metadata.Attribute{}
+		for _, a := range c.Attributes(object) {
+			attrs[object][a.Field] = append(attrs[object][a.Field], a)
+		}
+		rules[object] = map[string]expressions.FieldRules{}
+		for _, rule := range plan[object] {
+			rules[object][rule.Field] = rule
+		}
+	}
+	return &recordModel{editorFields: attrs, editorRules: rules, dynamic: plan, ruleError: err, pipelines: models,
 		cat: c, defs: defs, duplicateKeys: hints, uniqueFields: fields, retries: retries, compositeKeys: keys, calculations: calculationPlan(c),
 		previewFields: draftFields(c),
 		generators:    generatorPlan(c),
@@ -232,6 +254,7 @@ func (t *recordTx) environment() expressions.Environment {
 }
 
 type recordTx struct {
+	reservationWrites    map[string]bool
 	viewCalculations     map[calculationKey]bool
 	workflowDepth        int
 	workflowCause        string
@@ -345,7 +368,8 @@ func (r *RecordRepository) runOnce(ctx context.Context, p iam.Principal, preferI
 				return err
 			}
 		}
-		t = &recordTx{evaluationTime: time.Now().UTC().Truncate(time.Microsecond), rolePublisher: r.publishRoles != nil, Tx: tx, ctx: ctx, recordModel: model, actor: p, rules: r.rules, permissions: make(map[[2]string]bool), decisions: make(map[string]metadata.RecordAccess)}
+		t = newRecordTx(ctx, tx, model, p, r.rules)
+		t.rolePublisher = r.publishRoles != nil
 		t.draftExpiry = r.draftExpiry
 		if err := op(t); err != nil {
 			return err
@@ -428,13 +452,25 @@ func (r *RecordRepository) Get(ctx context.Context, p iam.Principal, object, id 
 	return r.GetWithImages(ctx, p, object, id, records.ImageOptions{})
 }
 
-func (r *RecordRepository) GetWithImages(ctx context.Context, p iam.Principal, object, id string, images records.ImageOptions) (records.Row, error) {
+func (r *RecordRepository) GetWithImages(ctx context.Context, p iam.Principal, object, id string, images records.ImageOptions, relatedFields ...string) (records.Row, error) {
 	var row records.Row
 	err := r.run(ctx, p, func(t *recordTx) error {
 		var err error
 		ref := records.Ref{Object: object, ID: id}
 		row, err = t.readWithImages(ref, true, images)
-		return err
+		if err != nil || len(relatedFields) == 0 {
+			return err
+		}
+		plan, err := t.displayPlan(object, relatedFields)
+		if err != nil {
+			return err
+		}
+		rows := []records.Row{row}
+		if err := plan.project(t, object, rows); err != nil {
+			return err
+		}
+		row = rows[0]
+		return nil
 	})
 	if err != nil {
 		return records.Row{}, err
@@ -483,3 +519,7 @@ func (t *recordTx) recordVersion(ref records.Ref, lock bool) (int64, error) {
 	return version, err
 }
 func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }
+
+func newRecordTx(ctx context.Context, tx pgx.Tx, model *recordModel, p iam.Principal, rules records.GraphRules) *recordTx {
+	return &recordTx{evaluationTime: time.Now().UTC().Truncate(time.Microsecond), Tx: tx, ctx: ctx, recordModel: model, actor: p, rules: rules, permissions: make(map[[2]string]bool), decisions: make(map[string]metadata.RecordAccess)}
+}

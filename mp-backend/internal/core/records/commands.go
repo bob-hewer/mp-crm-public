@@ -32,6 +32,7 @@ type RelationAccess struct {
 }
 
 type Row struct {
+	RelatedValues  map[string]any            `json:"relatedValues,omitempty"`
 	Avatar         *fieldtypes.ImageVariant  `json:"avatar,omitempty"`
 	Cover          *fieldtypes.ImageVariant  `json:"cover,omitempty"`
 	RelationAccess map[string]RelationAccess `json:"relationAccess,omitempty"`
@@ -56,7 +57,7 @@ type Change struct {
 type Repository interface {
 	ChangeLink(context.Context, access.Principal, string, string, string, Ref, bool, int64) (Row, error)
 	List(context.Context, access.Principal, string, ListOptions) ([]Row, error)
-	GetWithImages(context.Context, access.Principal, string, string, ImageOptions) (Row, error)
+	GetWithImages(context.Context, access.Principal, string, string, ImageOptions, ...string) (Row, error)
 	Create(context.Context, access.Principal, string, Change) (Row, error)
 	Update(context.Context, access.Principal, string, string, Change) (Row, error)
 	Delete(context.Context, access.Principal, string, string, int64) error

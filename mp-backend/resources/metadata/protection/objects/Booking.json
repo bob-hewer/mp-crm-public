@@ -1,0 +1,36 @@
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 1,
+  "visible": true,
+  "open": false,
+  "objectUse": {
+    "visible": true,
+    "navigation": false,
+    "relatable": true,
+    "filterable": true,
+    "calculable": true,
+    "manualRelationTarget": false
+  },
+  "fields": {
+    "name": {
+      "visible": true,
+      "open": false
+    },
+    "start": {
+      "visible": true,
+      "open": false
+    },
+    "end": {
+      "visible": true,
+      "open": false
+    },
+    "performer": {
+      "visible": true,
+      "open": false
+    },
+    "task": {
+      "visible": true,
+      "open": false
+    }
+  }
+}

@@ -51,6 +51,10 @@ func (rt *Router) serveRecord(w http.ResponseWriter, r *http.Request, route reco
 	if result.WriteStream(w, r) {
 		return
 	}
+	if result.Status == http.StatusNotModified {
+		w.WriteHeader(result.Status)
+		return
+	}
 	if result.Status == 204 {
 		w.WriteHeader(204)
 		return

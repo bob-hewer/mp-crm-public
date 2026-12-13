@@ -85,7 +85,7 @@ func viewSelection(m map[string]any, object *string, q *records.Query) bool {
 	}
 	var err error
 	*q, err = decodeQuery(query, false)
-	return err == nil && q.Source == nil && q.CandidateField == "" && !q.CountOnly
+	return err == nil && q.RelatedFields == nil && q.Source == nil && q.CandidateField == "" && !q.CountOnly
 }
 
 func decodeBoard(m map[string]any) (presentation.Board, error) {

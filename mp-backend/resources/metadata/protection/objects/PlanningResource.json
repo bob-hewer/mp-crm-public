@@ -1,0 +1,44 @@
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 1,
+  "visible": true,
+  "open": false,
+  "objectUse": {
+    "visible": true,
+    "navigation": true,
+    "relatable": true,
+    "filterable": true,
+    "calculable": true,
+    "manualRelationTarget": false
+  },
+  "fields": {
+    "name": {
+      "visible": true,
+      "open": false
+    },
+    "kind": {
+      "visible": true,
+      "open": false
+    },
+    "timeZone": {
+      "visible": true,
+      "open": false
+    },
+    "capacity": {
+      "visible": true,
+      "open": false
+    },
+    "wipLimit": {
+      "visible": true,
+      "open": false
+    },
+    "section": {
+      "visible": true,
+      "open": false
+    },
+    "contact": {
+      "visible": true,
+      "open": false
+    }
+  }
+}

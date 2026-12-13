@@ -45,10 +45,14 @@ func (t *recordTx) scopeExpr(object string, d metadata.RecordAccess, scopes meta
 			}
 		}
 	}
-	return "(" + strings.Join(parts, " + ") + ")"
+	expr := "(" + strings.Join(parts, " + ") + ")"
+	if taskPrivateObject(object) && !d.Admin {
+		return "(CASE WHEN " + t.taskVisibility(object, d, args) + " THEN " + expr + " ELSE 0 END)"
+	}
+	return expr
 }
 func (t *recordTx) scopeFilter(object string, d metadata.RecordAccess, action string, args *[]any) string {
-	if d.Scopes(action)&metadata.ScopeAll != 0 {
+	if d.Scopes(action)&metadata.ScopeAll != 0 && !taskPrivateObject(object) {
 		return "TRUE"
 	}
 	return fmt.Sprintf("(%s & %d) <> 0", t.scopeExpr(object, d, d.Scopes(action), args), d.Scopes(action))
@@ -125,7 +129,7 @@ func (t *recordTx) checkAccessWith(batch relationScopes, ref records.Ref, action
 	}
 	if mask, ok := batch[ref]; ok {
 		matched = mask
-	} else if needed&(metadata.ScopeOwn|metadata.ScopeGroup) != 0 {
+	} else if taskPrivateObject(ref.Object) || needed&(metadata.ScopeOwn|metadata.ScopeGroup) != 0 {
 		args := []any{ref.ID}
 		expr := t.scopeExpr(ref.Object, d, needed, &args)
 		if err := t.QueryRow(t.ctx, "SELECT "+expr+" FROM "+objectTable(ref.Object)+" o WHERE o.id=$1", args...).Scan(&matched); err != nil {
@@ -334,6 +338,13 @@ func (g *recordGraph) authorizeResult() error {
 	}
 	invalidate := false
 	changedMembership := false
+	for _, node := range g.nodes {
+		if node.ref.Object == "TaskList" && !node.create {
+			if _, changed := node.data.Columns["private"]; changed {
+				invalidate = true
+			}
+		}
+	}
 	for ep := range endpoints {
 		action := "update"
 		if g.isNew(ep.anchor) {
@@ -345,7 +356,7 @@ func (g *recordGraph) authorizeResult() error {
 		d := g.t.decisions[ep.anchor.Object]
 		membership := ep.anchor.Object == "Role" && ep.field == "users" || ep.anchor.Object == "Group" && (ep.field == "users" || ep.field == "roles")
 		changedMembership = changedMembership || membership
-		if membership || !g.isNew(ep.anchor) && (ep.field == d.OwnerField || ep.field == d.GroupField) {
+		if membership || !g.isNew(ep.anchor) && (ep.field == d.OwnerField || ep.field == d.GroupField || ep.anchor.Object == "Task" && ep.field == "list" || ep.anchor.Object == "TaskList" && ep.field == "members") {
 			invalidate = true
 		}
 	}

@@ -312,6 +312,12 @@ func (in *ruleInputs) resolve(ref records.Ref, path expressions.Path) (any, erro
 }
 
 func (in *ruleInputs) match(ref, owner records.Ref, p *expressions.Predicate) (bool, error) {
+	return in.matchInputs(ref, owner, p, nil)
+}
+
+// Only invalidWhen can use a conclusive violation when an operand is
+// inaccessible. Never substitute a hidden value, including null, for it.
+func (in *ruleInputs) matchInputs(ref, owner records.Ref, p *expressions.Predicate, private *bool) (bool, error) {
 	if p == nil {
 		return true, nil
 	}
@@ -323,6 +329,11 @@ func (in *ruleInputs) match(ref, owner records.Ref, p *expressions.Predicate) (b
 			subject = owner
 		}
 		data, err := in.resolve(subject, path)
+		if private != nil && errors.Is(err, records.ErrForbidden) {
+			*private = true
+			inputs[name] = expressions.Value{Kind: path.Kind, Inaccessible: true}
+			continue
+		}
 		if err == errUnavailablePath {
 			inputs[name] = expressions.Value{Kind: path.Kind, Inaccessible: true}
 			continue

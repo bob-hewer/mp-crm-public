@@ -5,11 +5,12 @@ import (
 	"mpcrm/internal/core/records"
 )
 
-func (g *recordGraph) previewRelations(graph *records.Graph, scopes map[records.Ref]metadata.RowScopes, chosen map[records.Ref]map[string]bool) error {
-	if err := g.prepare(false); err != nil {
+func (g *recordGraph) previewRelations(graph *records.Graph, scopes map[records.Ref]metadata.RowScopes, chosen map[records.Ref]map[string]bool, complete bool) error {
+	edits := graph.MembershipEdits()
+	if err := g.prepare(complete, edits...); err != nil {
 		return err
 	}
-	plan, err := g.planRelations()
+	plan, err := g.planRelations(edits...)
 	if err != nil {
 		return err
 	}

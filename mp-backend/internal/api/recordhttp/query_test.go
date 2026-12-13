@@ -37,6 +37,8 @@ func TestQueryStrictBody(t *testing.T) {
 	h := Handler{Repository: store}
 	route, _ := Match("/records/Invoice/query")
 	for _, body := range []string{
+		`{"relatedFields":null}`, `{"relatedFields":[1]}`, `{"relatedFields":["a"]}`, `{"relatedFields":["a.b","a.b"]}`,
+		`{"relatedFields":["a.b.c.d"]}`, `{"relatedFields":["a.b:C"]}`, `{"relatedFields":["a.b"],"countOnly":true}`,
 		`{"Sort":[]}`, `{"sort":[{"field":"name","Desc":true}]}`, `{"sort":[{"desc":true}]}`,
 		`{"filter":{"op":"eq","op":"ne"}}`, `{"filter":null}`, `{"fields":[null]}`, `{"limit":0}`, `{"limit":201}`,
 		`{"includeAvatar":null}`, `{"includeCover":"true"}`, `{"includeAvatar":1}`, `{"includeCover":null}`,
@@ -177,6 +179,7 @@ func TestQueryProjectionAndSearchBoundaries(t *testing.T) {
 		{"/search", `{"search":"x","includeAvatar":null}`, 400},
 		{"/search", `{"search":"x","includeCover":1}`, 400},
 		{"/search", `{"search":"term","fields":[]}`, 400},
+		{"/search", `{"search":"term","relatedFields":["a.b"]}`, 400},
 		{"/search", `{"search":"term","search":"again"}`, 400},
 	} {
 		store := new(queryStore)

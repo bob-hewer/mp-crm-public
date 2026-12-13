@@ -13,6 +13,7 @@ import (
 	storageadapter "mpcrm/internal/adapters/storage"
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/metadata/publication"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/storage"
 	"mpcrm/internal/iam"
@@ -46,7 +47,7 @@ func TestDelegatedSettingsMutationsPinPriorGrantsUntilCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	store = store.WithCatalog(snap)
-	candidate := func(grantUpdate bool, object bool) *metadata.Catalog {
+	candidate := func(grantUpdate bool, object string) *metadata.Catalog {
 		t.Helper()
 		files := fstest.MapFS{}
 		starter, err := fs.ReadFile(resources.Factory(), metadata.GeneralRoleTemplatePath)
@@ -69,8 +70,8 @@ func TestDelegatedSettingsMutationsPinPriorGrantsUntilCommit(t *testing.T) {
 			}
 			files["acl/admin/"+k+".json"] = &fstest.MapFile{Data: []byte(`{"settings_manager":{` + grants + `}}`)}
 		}
-		if object {
-			files["definition/objects/Shared.json"] = &fstest.MapFile{Data: []byte(`{}`)}
+		if object != "" {
+			files["definition/objects/Shared.json"] = &fstest.MapFile{Data: []byte(object)}
 			// A definition save includes the same explicit per-role policy the web publisher authors.
 			policy, err := json.Marshal(map[string]any{"FormatVersion": 2, "RevisionVersion": 1, "$ownerField": "createdBy", "general": testmeta.InitialGeneralGrants(), "settings_manager": testmeta.InitialGeneralGrants()})
 			if err != nil {
@@ -89,7 +90,7 @@ func TestDelegatedSettingsMutationsPinPriorGrantsUntilCommit(t *testing.T) {
 		return catalog
 	}
 	activate := func(c *metadata.Catalog) { repo.catalog = c; repo.service.PrepareRecordModel(c) }
-	c := candidate(false, false)
+	c := candidate(false, "")
 	if err = repo.service.PublishObjectDefinitions(ctx, c, repo.catalog.Digest(), human); !errors.Is(err, records.ErrForbidden) {
 		t.Fatal("candidate granted its own publication", err)
 	}
@@ -112,7 +113,7 @@ func TestDelegatedSettingsMutationsPinPriorGrantsUntilCommit(t *testing.T) {
 	// Granting storage/update is a policy change. The definition publisher
 	// cannot carry that extra change even when its caller may edit definitions.
 	for _, principal := range []iam.Principal{human, admin} {
-		if err := repo.service.PublishObjectDefinitions(ctx, candidate(true, true), c.Digest(), principal); !errors.Is(err, records.ErrForbidden) {
+		if err := repo.service.PublishObjectDefinitions(ctx, candidate(true, "{}"), c.Digest(), principal); !errors.Is(err, records.ErrForbidden) {
 			t.Fatalf("definition save with another policy returned %v", err)
 		}
 	}
@@ -142,12 +143,40 @@ func TestDelegatedSettingsMutationsPinPriorGrantsUntilCommit(t *testing.T) {
 	if err := accounts.RevokeRecordKey(ctx, human, key.ID); err != nil {
 		t.Fatal(err)
 	}
-	next := candidate(false, true)
+	const plain = `{"fields":{"passport":{"type":"short_text"}}}`
+	const protected = `{"fields":{"passport":{"type":"short_text","settings":{"protected":true}}}}`
+	restricted := candidate(false, protected)
+	if err := repo.service.PublishObjectDefinitions(ctx, restricted, c.Digest(), human); !errors.Is(err, records.ErrForbidden) {
+		t.Fatalf("delegated creation of protected field: %v", err)
+	}
+	next := candidate(false, plain)
 	if err := repo.service.PublishObjectDefinitions(ctx, next, c.Digest(), human); err != nil {
 		t.Fatal(err)
 	}
 	activate(next)
-	c = candidate(true, true)
+	if err := repo.service.PublishObjectDefinitions(ctx, restricted, next.Digest(), human); !errors.Is(err, records.ErrForbidden) {
+		t.Fatalf("delegated protection change: %v", err)
+	}
+	if err := repo.service.PublishObjectDefinitions(ctx, restricted, next.Digest(), admin); err != nil {
+		t.Fatal(err)
+	}
+	activate(restricted)
+	if err := repo.service.PublishObjectDefinitions(ctx, next, restricted.Digest(), human); !errors.Is(err, records.ErrForbidden) {
+		t.Fatalf("delegated removal of protection by omission: %v", err)
+	}
+	const indexed = `{"settings":{"indexes":{"fields":[{"field":"passport"}]}},"fields":{"passport":{"type":"short_text","settings":{"protected":false}}}}`
+	proposed := candidate(false, indexed)
+	change := publication.SchemaChange{Version: 1, Base: restricted.Digest(), Target: proposed.Digest(), Objects: map[string]json.RawMessage{"Shared": json.RawMessage(indexed)}}
+	if _, err := repo.service.QueueSchemaChange(ctx, human, restricted, proposed, change); !errors.Is(err, records.ErrForbidden) {
+		t.Fatalf("delegated removal of protection via schema queue: %v", err)
+	}
+	// An ordinary edit can preserve a protected field and its setting.
+	edited := candidate(false, `{"fields":{"passport":{"type":"short_text","settings":{"protected":true,"label":"Passport"}}}}`)
+	if err := repo.service.PublishObjectDefinitions(ctx, edited, restricted.Digest(), human); err != nil {
+		t.Fatal(err)
+	}
+	activate(edited)
+	c = candidate(true, plain)
 	if err := repo.service.PublishCatalog(ctx, c, false); err != nil {
 		t.Fatal(err)
 	}

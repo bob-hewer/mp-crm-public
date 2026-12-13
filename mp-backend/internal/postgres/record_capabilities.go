@@ -42,6 +42,12 @@ func actions(d metadata.RecordAccess, ref records.Ref, mask metadata.RowScopes, 
 	if !writable || ref.Object == "User" {
 		return a
 	}
+	if reservationObject(ref.Object) {
+		if d.Admin && (trash || ref.ID == "") {
+			a = append(a, "purge")
+		}
+		return a
+	}
 	if ref.ID == "" && d.AllowsObject(ref.Object, "create") {
 		a = append(a, "create")
 	}

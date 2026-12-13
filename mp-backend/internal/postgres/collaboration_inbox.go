@@ -235,7 +235,7 @@ func (r *RecordRepository) CanPushNotification(ctx context.Context, recipientID,
 // membership or permission caches. A failed delivery decision rolls back the
 // originating write. A recipient who cannot read the discussion is skipped.
 func (t *recordTx) deliverNotification(ref records.Ref, recipient, commentID string, category records.NotificationCategory) error {
-	if recipient == t.actor.SubjectID {
+	if recipient == t.actor.SubjectID && category != records.TaskReminder && category != records.TaskDigest {
 		return nil
 	}
 	viewer := recordTx{Tx: t.Tx, ctx: t.ctx, recordModel: t.recordModel, actor: iam.Principal{SubjectID: recipient}, permissions: map[[2]string]bool{}, decisions: map[string]metadata.RecordAccess{}}

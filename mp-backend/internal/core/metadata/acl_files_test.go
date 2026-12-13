@@ -214,3 +214,45 @@ func TestInvalidFileACLPreventsPublication(t *testing.T) {
 		}
 	}
 }
+
+func TestProtectedGrantOnlyAllowsWholeObject(t *testing.T) {
+	factory := aclFactoryFiles(t)
+	roles := RoleKeys{"sales": roleKey}
+	c, err := LoadWithRoleKeys(factory, nil, roles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const action = "protected_fields"
+	grant := RoleGrant{RoleID: roleKey, Action: action, Scope: "all"}
+	policy, _ := c.ObjectACL("Invoice")
+	policy.Grants = append(policy.Grants, grant)
+	raw, err := c.ACLOverride("Invoice", policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	published, err := LoadWithRoleKeys(factory, sourceFiles(map[string]string{ObjectACLPath("Invoice"): string(raw)}), roles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := published.ObjectACL("Invoice")
+	if !reflect.DeepEqual(CanonicalACL(stored), CanonicalACL(policy)) || published.Definitions().ACLDigest == c.Definitions().ACLDigest {
+		t.Fatalf("protected grant did not survive publication: %s", raw)
+	}
+	for _, invalid := range []RoleGrant{
+		{Scope: "own"}, {Scope: "group"}, {Scope: "all", Fields: []string{}},
+		{Scope: "all", FieldAccess: map[string]AccessLevel{"name": AccessAll}},
+		{Scope: "all", AttributeAccess: map[string]AccessLevel{"amountCurrency": AccessNone}},
+		{Scope: "all", FieldAccess: map[string]AccessLevel{}},
+	} {
+		invalid.RoleID, invalid.Action = roleKey, action
+		if _, err := c.ACLOverride("Invoice", ObjectACL{Grants: []RoleGrant{invalid}}); err == nil {
+			t.Errorf("accepted grant: %+v", invalid)
+		}
+	}
+	for _, block := range []string{`{"own":{}}`, `{"group":null}`, `{"all":{"fields":[]}}`, `{"all":{"attributeAccess":{}}}`, `{"all":{"fieldAccess":{"name":"all"}}}`} {
+		input := `{"sales":{"protected_fields":` + block + `}}`
+		if _, err := LoadWithRoleKeys(factory, sourceFiles(map[string]string{ObjectACLPath("Invoice"): input}), roles); err == nil {
+			t.Errorf("accepted source %s", input)
+		}
+	}
+}

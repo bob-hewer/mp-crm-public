@@ -62,9 +62,24 @@ func (cat *Catalog) SingularLink(object, field string) bool {
 	return ok && (ft.Relation == "one" || ft.Relation == "parent")
 }
 
+func (cat *Catalog) pathRelation(object, key string, calculation bool) (string, string, bool) {
+	field, target, ok := cat.relationTarget(object, key, calculation)
+	if !ok {
+		return "", "", false
+	}
+	use := cat.ObjectUse(target)
+	return field, target, (calculation && use.Calculable) || (!calculation && use.Filterable)
+}
+
+// DisplayLink resolves the endpoint without requiring permission to filter on it.
+func (cat *Catalog) DisplayLink(object, key string) (string, string, bool) {
+	field, target, ok := cat.relationTarget(object, key, false)
+	return field, target, ok && cat.SingularLink(object, field)
+}
+
 // A polymorphic path explicitly narrows its target. The target must belong
 // to this relation's allowlist and is never inferred from user data.
-func (cat *Catalog) pathRelation(object, key string, calculation bool) (string, string, bool) {
+func (cat *Catalog) relationTarget(object, key string, calculation bool) (string, string, bool) {
 	field, target, typed := strings.Cut(key, ":")
 	b, ok := cat.RelationBinding(object, field)
 	if !ok {
@@ -80,8 +95,7 @@ func (cat *Catalog) pathRelation(object, key string, calculation bool) (string, 
 	if target == "" {
 		return "", "", false
 	}
-	use := cat.ObjectUse(target)
-	return field, target, (calculation && use.Calculable) || (!calculation && use.Filterable)
+	return field, target, true
 }
 
 func (cat *Catalog) resolveFieldPath(object, path string, collection bool, computed func(string, string) (string, error)) (FieldPath, error) {

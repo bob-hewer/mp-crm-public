@@ -4,6 +4,13 @@
 
 ### Added
 
+- Tables, cards and browser drafts can request [related values](docs/architecture/QUERY_API_GO.md#related-display-fields) through up to two singular links. The Go reader batches membership and label queries across fields.
+- [Hidden fields](docs/architecture/GO_METADATA.md#hidden-record-fields) are excluded from runtime record and editor responses, including attachment access through those fields.
+- Administrators can [protect individual fields](docs/architecture/ACL.md#protected-field-values) and grant access per object to browser and API users. Existing row and field permissions still apply.
+- The Go [record editor API](docs/architecture/FIELD_VALUES_GO.md#browser-editor) supports selected fields, shared layouts, draft and record validation without saving, and atomic changes to multi-relations.
+- The Go backend supports [tasks](docs/architecture/GO_TASKS.md) with private lists, dependencies, reminders and recurrence, task workflow triggers and [resource reservations](docs/architecture/GO_RESOURCES.md).
+- Browser users can [import and export CSV and XLSX](docs/architecture/GO_JOBS_API.md#csv-and-xlsx-exchange). Administrators can [import selected business definitions, records and links from legacy ZIP archives](docs/architecture/GO_LEGACY_IMPORT.md).
+
 - New Go record uploads use [named storage folders](docs/architecture/GO_STORAGE.md#record-file-layout) that follow record titles and use a short suffix only for name collisions. The browser API can [expand an attachment tree](docs/architecture/GO_ATTACHMENTS.md#expand-the-attachment-tree) through up to four levels of readable relations.
 - The Go browser API supports [kanban, calendars and analytics](docs/architecture/GO_PRESENTATION.md). Both APIs can preview and commit [pipeline transitions](docs/architecture/GO_PIPELINES.md) with capacity limits and stage history.
 - Administrators can publish [versioned processes](docs/architecture/GO_WORKFLOWS.md) in Go. Buttons, API calls, record changes, pipeline transitions and schedules can start work that continues across restarts, including forms and approvals.

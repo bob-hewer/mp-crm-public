@@ -54,9 +54,22 @@ func (c *Catalog) aclReceiptBytes() ([]byte, error) {
 		}
 		objects[key] = policy{p, grants}
 	}
+	// Changing just a field flag must invalidate previously authorized replies.
+	// Leave the encoding of catalogs without protected fields unchanged.
+	var protected map[string]map[string]bool
+	for object, index := range c.recordFields {
+		if len(index.protected) == 0 {
+			continue
+		}
+		if protected == nil {
+			protected = map[string]map[string]bool{}
+		}
+		protected[object] = index.protected
+	}
 	return json.Marshal(struct {
-		Objects      map[string]policy `json:"objects"`
-		Resources    resourcePolicies  `json:"resources"`
-		RowOwnership string            `json:"rowOwnership,omitempty"`
-	}{objects, c.resourcePolicies, rowOwnership})
+		Objects      map[string]policy          `json:"objects"`
+		Resources    resourcePolicies           `json:"resources"`
+		RowOwnership string                     `json:"rowOwnership,omitempty"`
+		Protected    map[string]map[string]bool `json:"protected,omitempty"`
+	}{objects, c.resourcePolicies, rowOwnership, protected})
 }

@@ -34,13 +34,22 @@ func TestUpgradeUnchangedCBBAEDCPhysicalModel(t *testing.T) {
 	ctx := t.Context()
 	pool := fixture.Database(t)
 	catalog := upgradedCatalog(t, upgradePayment)
-	// A projection upgrade reuses the accepted definition. Role.key is a
-	// subsequent factory change, so its DDL belongs to a later publication.
-	beforeKey := catalog.Definitions()
-	delete(beforeKey.Objects["Role"].Fields, "key")
-	delete(beforeKey.Objects["Role"].Settings, "indexes")
-	delete(beforeKey.Protection["objects/Role"].Fields, "key")
-	prior, err := metadata.Compile(beforeKey)
+	// The cbbaedc factory contained just the three IAM objects. Keep the
+	// fixture's Payment extension. Later factory objects and Role.key must
+	// be introduced by a separate publication with a new definition digest.
+	historical := catalog.Definitions()
+	for key := range historical.Objects {
+		switch key {
+		case "User", "Role", "Group", "Payment":
+			continue
+		}
+		delete(historical.Objects, key)
+		delete(historical.Protection, "objects/"+key)
+	}
+	delete(historical.Objects["Role"].Fields, "key")
+	delete(historical.Objects["Role"].Settings, "indexes")
+	delete(historical.Protection["objects/Role"].Fields, "key")
+	prior, err := metadata.Compile(historical)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,6 +72,14 @@ func TestUpgradeUnchangedCBBAEDCPhysicalModel(t *testing.T) {
 	initial, err := (Executor{Pool: pool}).Apply(ctx, schema.Publication{Model: old, Definition: definition})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// New business tables cannot be smuggled into a projection-only upgrade.
+	current, err := schema.Project(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Executor{Pool: pool}).Apply(ctx, schema.Publication{Model: current, Definition: definition, Expected: initial}); err == nil || !strings.Contains(err.Error(), "incompatible physical bindings") {
+		t.Fatalf("new factory schema with unchanged definition returned %v", err)
 	}
 	_, err = pool.Exec(ctx, `CREATE INDEX acl_role_users_by_user ON mpcrm_data.rel_role__users(target_id,source_id);
  CREATE INDEX acl_group_users_by_user ON mpcrm_data.rel_group__users(source_id,target_id);
