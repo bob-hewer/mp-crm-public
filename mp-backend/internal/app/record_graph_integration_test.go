@@ -920,6 +920,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		t.Fatal("stale warning", warnings)
 	}
 
+	t.Run("protected fields and discovery", func(t *testing.T) { checkProtectedAPI(t, web, public, role.ID) })
 	t.Run("browser lifecycle and autosave", func(t *testing.T) { checkLifecycleAPI(t, web) })
 	t.Run("task plan replay", func(t *testing.T) { testTaskPlanReplay(t, web, public) })
 	t.Run("legacy import", func(t *testing.T) { testLegacyImport(t, web) })
@@ -1097,4 +1098,68 @@ func checkQuoteExample(t *testing.T, web, public recordHTTPFixture) {
 	}
 	web.call("DELETE", web.recordsPath("QuoteLine")+"/"+line.ID+"?version="+fmt.Sprint(web.get("QuoteLine", line.ID).Version), nil, 204, nil)
 	public.call("GET", public.recordsPath("QuoteLine")+"/"+line.ID, nil, 404, nil)
+}
+
+func checkProtectedAPI(t *testing.T, web, public recordHTTPFixture, roleID string) {
+	web.T, public.T = t, t
+	web.idempotencyKey, public.idempotencyKey = "", ""
+	type doc = map[string]any
+	const object = "MemberProfile"
+	const field = "passportNumber"
+	const admin = "/api/web/admin/metadata"
+	const policy = "/api/web/admin/acl/" + object
+	publish := func(protect bool) {
+		t.Helper()
+		var catalog struct{ Revision string }
+		web.call("GET", admin, nil, 200, &catalog)
+		definition := doc{"fields": doc{field: doc{"type": "short_text", "settings": doc{"protected": protect}}}}
+		web.call("POST", admin, doc{"revision": catalog.Revision, "objects": doc{object: definition}}, 200, nil)
+	}
+	publish(false)
+	path := public.recordsPath(object)
+	keyed := public
+	keyed.idempotencyKey = "protected-prior-create"
+	input := doc{"values": doc{"name": "Sample", field: "test value"}}
+	var row records.Row
+	keyed.call("POST", path, input, 201, &row)
+	check := func(visible bool) {
+		t.Helper()
+		got := public.get(object, row.ID)
+		_, present := got.Values[field]
+		if present != visible || got.Values["name"] != "Sample" {
+			t.Fatal("incorrect API row projection", visible)
+		}
+		var schema records.RecordSchema
+		public.call("GET", path+"/schema", nil, 200, &schema)
+		if _, ok := schema.Fields[field]; ok != visible {
+			t.Fatal("schema visibility", visible)
+		}
+		if _, advertised := schema.Fields[field].Settings["protected"]; advertised {
+			t.Fatal("runtime schema sent administrative flag")
+		}
+		var spec json.RawMessage
+		public.call("GET", "/api/v1/openapi.json", nil, 200, &spec)
+		if bytes.Contains(spec, []byte(field)) != visible {
+			t.Fatal("API discovery visibility", visible)
+		}
+	}
+	check(true)
+	publish(true)
+	check(false)
+	keyed.call("POST", path, input, 403, nil)
+	public.call("PATCH", path+"/"+row.ID, doc{"version": row.Version, "values": doc{field: nil}}, 403, nil)
+	if web.get(object, row.ID).Values[field] != "test value" {
+		t.Fatal("admin lost protected value")
+	}
+	var current core.ACLView
+	web.call("GET", policy, nil, 200, &current)
+	before := current
+	current.Grants = append(current.Grants, core.RoleGrant{RoleID: roleID, Action: core.ProtectedFieldsAction, Scope: "all"})
+	web.call("PUT", policy, current, 204, nil)
+	check(true)
+	var granted core.ACLView
+	web.call("GET", policy, nil, 200, &granted)
+	before.Revision = granted.Revision
+	web.call("PUT", policy, before, 204, nil)
+	check(false)
 }

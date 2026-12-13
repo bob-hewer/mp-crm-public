@@ -12,6 +12,8 @@ The [repository](../../mp-backend/internal/postgres/records_openapi.go) checks t
 - Storage is checked independently for each namespace and direction using the key scope and the owner's file permissions. A storage-only caller sees its permitted transfers without the record catalog or metadata revision.
 - A missing, invalid or revoked key returns 401. A valid key without record read scope or any permitted file transfer receives 403. Authentication or catalog service failure returns 503. Discovery never falls back to the full platform document.
 
+For an integration such as an MCP client, omit [protected field access](ACL.md#protected-field-values) from every direct and group role of its API User on the relevant object. The key's discovery document will then omit protected properties from read, create and update schemas. Review separately authorized formula results and relation labels when configuring the integration.
+
 Responses use `Cache-Control: no-store`. Successful responses also vary on `Authorization`. The server shares no rendered document across requests. The top-level `x-mpcrm-revision` identifies the accepted record metadata publication. Membership changes, key rotation and workflow publication can change the document independently of this revision. Refresh discovery when those change.
 
 ## Reading the document

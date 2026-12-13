@@ -28,6 +28,7 @@ func (c *Catalog) RecordField(object, key string) (Field, FieldType, bool) {
 type recordFieldIndex struct {
 	keys, required        []string
 	input                 map[string]string
+	protected             map[string]bool
 	imageField, imageMode string
 }
 
@@ -57,6 +58,12 @@ func (c *Catalog) indexRecordFields() error {
 		for _, key := range index.keys {
 			f := o.Fields[key]
 			t := defs.FieldTypes[f.Type]
+			if string(f.Settings["protected"]) == "true" {
+				if index.protected == nil {
+					index.protected = map[string]bool{}
+				}
+				index.protected[key] = true
+			}
 			// Hiding an image or disabling its preview keeps the field active.
 			// Only archiving or deleting it frees the slot for a replacement.
 			if f.Type == "image" && !f.Inactive() {

@@ -24,6 +24,7 @@ type Metadata interface {
 }
 
 type metadataPreviewer interface {
+	Snapshot() *metadata.Catalog
 	PreviewObjects(context.Context, string, map[string]json.RawMessage) (*metadata.Catalog, error)
 }
 
@@ -59,6 +60,16 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Only the manager needs edit hints. Record projections never resolve
+	// administrator status separately for each field or each row.
+	var admin bool
+	if (r.Method == http.MethodGet || r.URL.Path == "/admin/metadata/preview") && rt.isAdministrator != nil {
+		admin, err = rt.isAdministrator(r.Context(), session.Principal)
+		if err != nil {
+			reject(w, 503, "metadata_unavailable")
+			return
+		}
+	}
 	if r.Method == http.MethodGet {
 		view, err := rt.metadataProvider.View(r.Context())
 		if err != nil {
@@ -68,6 +79,9 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 		if !validMetadataRevision(view.Revision) {
 			reject(w, 503, "metadata_unavailable")
 			return
+		}
+		if !admin {
+			view.RestrictProtectedSetting()
 		}
 		reply(w, http.StatusOK, view)
 		return
@@ -100,10 +114,25 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 			metadataError(w, err, change.objects)
 			return
 		}
+		if !admin {
+			active := provider.Snapshot()
+			if active == nil || active.Digest() != change.revision {
+				reject(w, 409, "metadata_revision_conflict")
+				return
+			}
+			if !candidate.HasSameProtectedFields(active) {
+				reject(w, 403, "metadata_forbidden")
+				return
+			}
+		}
 		// Project through the manager's protection rules. Neither raw source
 		// documents nor unrelated objects belong in the preview.
 		objects := make([]metadata.ManagerObjectView, 0, len(change.objects))
-		for _, item := range candidate.ManagerView().Objects {
+		view := candidate.ManagerView()
+		if !admin {
+			view.RestrictProtectedSetting()
+		}
+		for _, item := range view.Objects {
 			if _, selected := change.objects[item.Key]; selected {
 				objects = append(objects, item)
 			}

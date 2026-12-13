@@ -194,6 +194,11 @@ func TestWebContract(t *testing.T) {
 			t.Fatalf("browser and public schemas diverge for %s", name)
 		}
 	}
+	for _, name := range []string{"RoleDefinition", "ObjectPolicy"} {
+		if !strings.Contains(dump(schemas[name]), "protected_fields") {
+			t.Fatalf("missing protected field grant in %s", name)
+		}
+	}
 	editor := schemas["RecordSchema"]
 	if !strings.Contains(dump(editor), "maxItems") || !strings.Contains(dump(schemas["Draft"]), "relatedRuleStates") || !strings.Contains(dump(op(layoutPath, "get")), "304") || !strings.Contains(dump(op("/records/{object}/schema", "get")), "fields") || !strings.Contains(dump(op(relationEditPath+"/validate", "post")), "MembershipDelta") {
 		t.Fatal("missing editor contract")

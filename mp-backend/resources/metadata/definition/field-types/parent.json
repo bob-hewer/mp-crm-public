@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 2,
+  "RevisionVersion": 3,
   "relation": "parent",
   "attributes": [
     {
@@ -54,6 +54,9 @@
       "kind": "fieldPresentation"
     },
     "showInFeed": {
+      "kind": "boolean"
+    },
+    "protected": {
       "kind": "boolean"
     },
     "hidden": {

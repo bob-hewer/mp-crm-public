@@ -12,6 +12,7 @@ import (
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/drafts"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/storage"
 )
@@ -90,6 +91,13 @@ func (t *recordTx) checkTarget(v storage.Target) (bool, error) {
 		}
 		if err := t.allow(ref.Object, "read"); err != nil {
 			return false, err
+		}
+		// Every new row will belong to its creator. Check both the field and
+		// its value attribute before accepting bytes for a draft or API create.
+		d := t.decisions[ref.Object]
+		const created = metadata.ScopeAll | metadata.ScopeOwn
+		if !d.PermitsValue("read", created, v.Field, v.Field) || !d.PermitsValue("create", created, v.Field, v.Field) {
+			return false, records.ErrForbidden
 		}
 	} else {
 		if err := t.readableTarget(ref); err != nil {

@@ -13,6 +13,19 @@ import (
 // Assert the shipped files themselves so runtime inheritance cannot mask a missing role.
 func TestFactoryGeneralIsExplicitAtEveryResource(t *testing.T) {
 	factory := resources.Factory()
+	raw, err := fs.ReadFile(factory, "acl/roles/general.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var template struct {
+		Objects struct{ Actions map[string]string }
+	}
+	if err = json.Unmarshal(raw, &template); err != nil {
+		t.Fatal(err)
+	}
+	if template.Objects.Actions["protected_fields"] != "none" {
+		t.Fatal("General must explicitly disable protected field access")
+	}
 	for _, dir := range []string{"objects", "files", "admin"} {
 		entries, err := fs.ReadDir(factory, "acl/"+dir)
 		if err != nil {

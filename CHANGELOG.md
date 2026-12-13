@@ -4,6 +4,7 @@
 
 ### Added
 
+- Administrators can [protect individual fields](docs/architecture/ACL.md#protected-field-values) and grant access per object to browser and API users. Existing row and field permissions still apply.
 - The Go [record editor API](docs/architecture/FIELD_VALUES_GO.md#browser-editor) supports selected fields, shared layouts, draft and record validation without saving, and atomic changes to multi-relations.
 - The Go backend supports [tasks](docs/architecture/GO_TASKS.md) with private lists, dependencies, reminders and recurrence, task workflow triggers and [resource reservations](docs/architecture/GO_RESOURCES.md).
 - Browser users can [import and export CSV and XLSX](docs/architecture/GO_JOBS_API.md#csv-and-xlsx-exchange). Administrators can [import selected business definitions, records and links from legacy ZIP archives](docs/architecture/GO_LEGACY_IMPORT.md).

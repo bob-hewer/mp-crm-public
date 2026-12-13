@@ -16,6 +16,7 @@ import (
 
 	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/api/web"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/preferences"
 	"mpcrm/internal/core/records"
 )
@@ -308,6 +309,10 @@ func browserSchemas() map[string]obj {
 	object := func(required []string, properties obj) obj {
 		return obj{"type": "object", "required": required, "properties": properties}
 	}
+	grant := object([]string{"roleId", "action", "scope"}, obj{"roleId": str, "action": str, "scope": str, "fields": stringsArray, "fieldAccess": obj{"type": "object"}, "attributeAccess": obj{"type": "object"}})
+	grant["if"] = obj{"properties": obj{"action": obj{"const": metadata.ProtectedFieldsAction}}}
+	grant["then"] = obj{"properties": obj{"scope": obj{"const": "all"}}, "maxProperties": 3, "description": "Unlock protected fields for ordinary authorized operations on this object. Omit the grant to disable it."}
+	roleActions := obj{"type": "object", "additionalProperties": str, "properties": obj{metadata.ProtectedFieldsAction: obj{"type": "string", "enum": []string{"none", "all"}, "default": "none"}}}
 	return map[string]obj{
 		"UpsertConflict": {
 			"type": "object", "additionalProperties": false,
@@ -361,11 +366,11 @@ func browserSchemas() map[string]obj {
 			"properties":  obj{"object": str, "field": str, "from": str, "to": str, "irreversible": obj{"const": true}},
 		},
 		"RoleDefinition": object([]string{"revision", "definition"}, obj{"revision": str, "definition": object([]string{"objects", "admin", "files"}, obj{
-			"objects": object([]string{"ownerField", "actions"}, obj{"ownerField": str, "actions": obj{"type": "object", "additionalProperties": str}}),
+			"objects": object([]string{"ownerField", "actions"}, obj{"ownerField": str, "actions": roleActions}),
 			"admin":   obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
 			"files":   obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
 		})}),
-		"ObjectPolicy": object([]string{"revision", "grants"}, obj{"revision": str, "grants": obj{"type": "array", "items": object([]string{"roleId", "action", "scope"}, obj{"roleId": str, "action": str, "scope": str, "fields": stringsArray, "fieldAccess": obj{"type": "object"}, "attributeAccess": obj{"type": "object"}})}, "defaultRoleId": str, "ownerField": str, "groupField": str, "availableScopes": stringsArray}),
+		"ObjectPolicy": object([]string{"revision", "grants"}, obj{"revision": str, "grants": obj{"type": "array", "items": grant}, "defaultRoleId": str, "ownerField": str, "groupField": str, "availableScopes": stringsArray}),
 		"KeyGrant":     object([]string{"id", "userId", "token", "scopes"}, obj{"id": ref("RecordId"), "userId": ref("RecordId"), "token": obj{"type": "string", "description": "Returned only in this response."}, "scopes": stringsArray}),
 		"KeyRequest":   object([]string{"name", "scopes"}, obj{"name": str, "scopes": stringsArray}),
 		"IPReset":      object([]string{"ip"}, obj{"ip": str}),

@@ -185,6 +185,11 @@ func (p *aclRequest) UnmarshalJSON(raw []byte) error {
 				return records.ErrInvalid
 			}
 		}
+		// This object switch cannot carry selectors, even empty ones.
+		// The ACL serializer would otherwise omit empty maps.
+		if g["action"] == metadata.ProtectedFieldsAction && len(g) != 3 {
+			return records.ErrInvalid
+		}
 		for k, v := range g {
 			switch k {
 			case "roleId", "action", "scope":

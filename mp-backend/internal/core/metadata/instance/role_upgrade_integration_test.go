@@ -52,7 +52,7 @@ func releaseWithDelivery(t *testing.T, original fs.FS, recipe metadata.RoleTempl
 		prefix := fmt.Sprintf(`{"FormatVersion":%d,"RevisionVersion":%d`, format, revision)
 		next[path] = &fstest.MapFile{Data: append([]byte(prefix), raw...)}
 	}
-	put(metadata.GeneralRoleTemplatePath, map[string]any{"objects": recipe.Objects, "admin": recipe.Admin, "files": recipe.Files}, 1, 2)
+	put(metadata.GeneralRoleTemplatePath, map[string]any{"objects": recipe.Objects, "admin": recipe.Admin, "files": recipe.Files}, 1, 3)
 	put("definition/objects/Delivery.json", map[string]any{}, 1, 1)
 	put("protection/objects/Delivery.json", map[string]any{"visible": true, "objectUse": map[string]any{"visible": true, "relatable": true}, "fields": map[string]any{"createdBy": map[string]any{"visible": true}}}, 1, 1)
 	put(metadata.ObjectACLPath("Delivery"), recipe.ObjectPolicy(metadata.GeneralRoleKey), 2, 1)
@@ -78,7 +78,52 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 		}
 		return s
 	}
+	// The previously accepted role and its factory baseline predate
+	// protected field grants. Both must migrate without granting access.
+	prior, err := metadata.ReadGeneralRoleTemplate(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(prior.Objects.Actions, metadata.ProtectedFieldsAction)
+	legacy, err := json.Marshal(map[string]any{
+		"FormatVersion": 1, "RevisionVersion": 7,
+		"objects": prior.Objects, "files": prior.Files, "admin": prior.Admin,
+		metadata.RoleFactoryBaseKey: prior,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	generalPath := filepath.Join(root, metadata.GeneralRoleTemplatePath)
+	if err = os.MkdirAll(filepath.Dir(generalPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(generalPath, legacy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	accepted, err := metadata.Load(original, os.DirFS(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.PublishCatalog(ctx, accepted.WithSourceFiles(map[string][]byte{metadata.GeneralRoleTemplatePath: legacy}), true); err != nil {
+		t.Fatal(err)
+	}
 	s := launch(original)
+	migrated, err := os.ReadFile(generalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved struct {
+		RevisionVersion int
+		Objects         struct{ Actions map[string]string }
+		Baseline        metadata.RoleTemplate `json:"$factoryBase"`
+	}
+	if err = json.Unmarshal(migrated, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.RevisionVersion != 8 || saved.Objects.Actions[metadata.ProtectedFieldsAction] != "none" ||
+		saved.Baseline.Objects.Actions[metadata.ProtectedFieldsAction] != "none" {
+		t.Fatalf("role and baseline were not upgraded safely: %s", migrated)
+	}
 	accounts := db.Accounts()
 	if err := iam.NewRegistration(accounts).Register(ctx, "migrationadmin", "role migration test pass!", nil); err != nil {
 		t.Fatal(err)
@@ -113,6 +158,7 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 			policy.Grants[i].Fields = []string{"name"}
 		}
 	}
+	policy.Grants = append(policy.Grants, metadata.RoleGrant{RoleID: sales.ID, Action: metadata.ProtectedFieldsAction, Scope: "all"})
 	if err := s.SubmitACL(ctx, actor, "Invoice", policy.Revision, policy.ObjectACL); err != nil {
 		t.Fatal(err)
 	}
@@ -173,6 +219,13 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 		attach, _ := action(metadata.GeneralRoleID, "attach")
 		if fresh && attach != "all" || !fresh && attach != "" {
 			t.Fatalf("wrong General attach on %s: %s", object, attach)
+		}
+		if got, _ := action(metadata.GeneralRoleID, metadata.ProtectedFieldsAction); got != "" {
+			t.Fatalf("General gained protected access on %s", object)
+		}
+		protected, _ := action(sales.ID, metadata.ProtectedFieldsAction)
+		if object == "Invoice" && protected != "all" || object != "Invoice" && protected != "" {
+			t.Fatalf("wrong protected access on %s: %q", object, protected)
 		}
 		if got, _ := action(sales.ID, "read"); got != "all" {
 			t.Fatalf("sales read changed to %s on %s", got, object)

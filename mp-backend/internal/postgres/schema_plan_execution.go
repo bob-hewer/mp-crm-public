@@ -159,6 +159,9 @@ func (s *Service) applySchemaPlan(ctx context.Context, j jobs.Job, active, next 
 		if err := requirePublishedSettings(ctx, tx, active, actor, "metadata", "update", records.ErrForbidden); err != nil {
 			return err
 		}
+		if err := requireProtectionEditor(ctx, tx, actor, active, next); err != nil {
+			return err
+		}
 		if !initial && len(plan.fields) > 0 {
 			if err := checkSchemaInputs(ctx, tx, plan.inputs, cp.Head); errors.Is(err, errInputsChanged) {
 				if cp.Restarts >= maxSchemaRestarts {

@@ -3,6 +3,7 @@ package postgres
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -60,19 +61,39 @@ func TestEditorValidationAndNestedRuleStates(t *testing.T) {
 func TestEditorSchemaProjectionCost(t *testing.T) {
 	fields := map[string]any{}
 	for i := range 300 {
-		fields[fmt.Sprintf("field%d", i)] = map[string]any{"type": "short_text"}
+		field := map[string]any{"type": "short_text"}
+		if i%3 == 0 {
+			field["settings"] = map[string]any{"protected": true}
+		}
+		fields[fmt.Sprintf("field%d", i)] = field
 	}
 	source, _ := json.Marshal(map[string]any{"fields": fields})
-	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Batch.json": {Data: source}})
-	reader, tr := costReader(t, repo, pool)
-	selected := []string{"name", "field22", "field48", "field285"}
-	var fullSize int
-	var fullQueries int64
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Batch.json": {Data: source}})
+	p := discussionMember(t, repo, admin, "staff@example.com")
+	editor := fCreate(t, repo, admin, "Role", map[string]any{"key": "editor", "name": "Editor", "users": []any{map[string]any{"id": p.SubjectID}}})
+	if err := repo.publishACL(t.Context(), admin, "Batch", records.ObjectACL{Grants: []records.RoleGrant{{RoleID: editor.ID, Action: "read", Scope: "all"}}}); err != nil {
+		t.Fatal(err)
+	}
+	reader, tr := costReader(t, repo.RecordRepository, pool)
+	selected := []string{"name", "field22", "field49", "field286"}
+	mixed := slices.Clone(selected)
+	for i := 0; i < 300; i += 3 {
+		mixed = append(mixed, fmt.Sprintf("field%d", i))
+	}
+	var adminSize, fullSize int
+	var fullQueries, selectedQueries int64
+	var selectedSize int
 	tag := ""
-	for _, mode := range []string{"full", "selected", "cached"} {
+	for _, mode := range []string{"administrator", "full", "selected", "mixed", "cached"} {
+		actor := p
 		keys := selected
-		if mode == "full" {
+		switch mode {
+		case "administrator":
+			actor, keys = admin, nil
+		case "full":
 			keys = nil
+		case "mixed", "cached":
+			keys = mixed
 		}
 		if mode != "cached" {
 			tag = ""
@@ -84,7 +105,7 @@ func TestEditorSchemaProjectionCost(t *testing.T) {
 		const reads = 10
 		for range reads {
 			var err error
-			view, err = reader.EditorPage(t.Context(), p, "Batch", "", keys, tag)
+			view, err = reader.EditorPage(t.Context(), actor, "Batch", "", keys, tag)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -98,18 +119,41 @@ func TestEditorSchemaProjectionCost(t *testing.T) {
 		}
 		queries := tr.n.Load()
 		t.Logf("%s bytes=%d SQL/read=%.1f mean including JSON=%s", mode, size, float64(queries)/reads, time.Since(start)/reads)
-		if mode == "full" {
+		if mode == "administrator" || mode == "full" {
+			for i := range 300 {
+				key := fmt.Sprintf("field%d", i)
+				_, visible := view.Schema.Fields[key]
+				if visible != (mode == "administrator" || i%3 != 0) {
+					t.Fatalf("%s: wrong visibility for %s", mode, key)
+				}
+			}
+			if mode == "administrator" {
+				adminSize = size
+				continue
+			}
 			fullSize, fullQueries = size, queries
-			if len(view.Schema.Fields) < 300 {
-				t.Fatal("truncated schema")
+			if fullSize >= adminSize {
+				t.Fatal("restricted schema should omit fields")
 			}
 			continue
 		}
 		if size >= fullSize/10 || queries > fullQueries {
 			t.Fatal("projection budget exceeded", size, queries)
 		}
-		if mode == "selected" && (len(view.Schema.Fields) != len(keys) || size == 0 || view.ETag == "") {
-			t.Fatal("missing selected schema")
+		if mode == "selected" || mode == "mixed" {
+			if len(view.Schema.Fields) != len(selected) || size == 0 || view.ETag == "" {
+				t.Fatal("wrong selected schema")
+			}
+			for _, key := range selected {
+				if _, ok := view.Schema.Fields[key]; !ok {
+					t.Fatal("missing authorized selection", key)
+				}
+			}
+			if mode == "selected" {
+				selectedSize, selectedQueries = size, queries
+			} else if size != selectedSize || queries > selectedQueries {
+				t.Fatal("protected inputs expanded schema or SQL count", size, queries)
+			}
 		}
 		if mode == "cached" && (!view.Unchanged || size != 0) {
 			t.Fatal("conditional request transmitted a body")
