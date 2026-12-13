@@ -72,10 +72,13 @@ test('a selection across two badge labels covers the original source in either d
 
 async function openFilter(page: Page) {
   const field = page.locator('[data-field-type="dynamicFilter"]')
+  const combo = field.getByRole('combobox', { name: 'Динамический фильтр' })
+  const trigger = field.getByRole('button', { name: 'Подставить поле', exact: true })
   const input = field.locator('textarea.inputarea')
-  await expect(input).toBeAttached()
-  await field.locator('label').click()
-  await expect(input).toBeFocused()
+  const fx = field.locator('[aria-pressed]')
+  await expect(fx).toHaveAttribute('aria-pressed', 'false')
+  await expect(combo).toHaveValue('Ответственный.ФИО')
+  await expect(input).toBeHidden()
 
   async function replace(text: string) {
     await page.keyboard.press('Control+a')
@@ -83,17 +86,79 @@ async function openFilter(page: Page) {
     await expect(input).toHaveValue(text)
   }
 
-  async function toggle() {
-    await field.locator('[aria-pressed]').click()
-    await expect(input).toHaveAttribute('id', (await field.locator('label').getAttribute('for'))!)
-    await expect(input).toBeFocused()
+  async function switchFx(active: boolean) {
+    await fx.click()
+    await expect(fx).toHaveAttribute('aria-pressed', String(active))
+    const current = active ? input : combo
+    await expect(current).toBeFocused()
+    await expect(current).toHaveAttribute('id', (await field.locator('label').getAttribute('for'))!)
+    await expect(active ? combo : input).toBeHidden()
   }
 
-  return { field, input, replace, toggle }
+  return { field, combo, trigger, input, replace, switchFx }
 }
 
+test('the filter search button toggles the field list and typing selects one field by keyboard', async ({ page }) => {
+  const { field, combo, trigger } = await openFilter(page)
+  const list = page.getByRole('listbox')
+  await trigger.click()
+  await expect(list).toBeVisible()
+  await expect(list.getByRole('option', { name: 'Стоимость' })).toBeVisible()
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  // Base UI exposes the input and listbox to assistive technology while
+  // open. The same pointer trigger remains visible beside the input.
+  await field.locator('button[aria-haspopup="listbox"][aria-expanded="true"]').click()
+  await expect(list).toBeHidden()
+  await expect(combo).toHaveValue('Ответственный.ФИО')
+
+  await field.locator('label').click()
+  await expect(combo).toBeFocused()
+  await combo.fill('скид')
+  await expect(list.getByRole('option')).toHaveText(['Скидка'])
+  await combo.press('Enter')
+  await expect(list).toBeHidden()
+  await expect(combo).toHaveValue('Скидка')
+  await expect(field.locator('.tag-frame')).toHaveCount(0)
+})
+
+test('the two relation submenus stay open until the user picks a field', async ({ page }) => {
+  const { combo, trigger, switchFx } = await openFilter(page)
+  await trigger.click()
+  const list = page.getByRole('listbox')
+  await expect(list.getByRole('option', { name: 'Телефон' })).toHaveCount(0)
+  await list.getByRole('option', { name: 'Ответственный' }).hover()
+  await page.getByRole('menuitem', { name: 'Компания', exact: true }).hover()
+  await expect(list).toBeVisible()
+  await expect(page.getByRole('menu')).toHaveCount(2)
+  await page.getByRole('menuitem', { name: 'Телефон' }).click()
+  await expect(list).toBeHidden()
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(combo).toHaveValue('Ответственный.Компания.Телефон')
+  await switchFx(true)
+  await switchFx(false)
+  await expect(combo).toHaveValue('Ответственный.Компания.Телефон')
+})
+
+test('the keyboard can enter a relation, return to the list and search across relations', async ({ page }) => {
+  const { combo, trigger } = await openFilter(page)
+  await trigger.click()
+  const owner = page.getByRole('option', { name: 'Ответственный' })
+  for (let i = 0; i < 6; i++) await combo.press('ArrowDown')
+  await expect(owner).toHaveAttribute('data-highlighted', '')
+  await combo.press('ArrowRight')
+  await expect(page.getByRole('menuitem', { name: 'ФИО' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(combo).toBeFocused()
+  await expect(page.getByRole('listbox')).toBeVisible()
+  await combo.fill('название компании')
+  await expect(page.getByRole('option')).toHaveText(['Ответственный → Компания → Название компании'])
+  await combo.press('Enter')
+  await expect(combo).toHaveValue('Ответственный.Компания.Название компании')
+})
+
 test('the editor and its group resize together when the available width changes', async ({ page }) => {
-  const { field, replace } = await openFilter(page)
+  const { field, replace, switchFx } = await openFilter(page)
+  await switchFx(true)
   await page.evaluate(() => document.fonts.ready)
   await replace('1234567890 '.repeat(16))
   const editor = field.locator('.monaco-editor')
@@ -108,59 +173,42 @@ test('the editor and its group resize together when the available width changes'
   await expect.poll(height).toBe(initial)
 })
 
-test('Fx restores each draft, its selection and its undo and redo history', async ({ page }) => {
-  const { input, replace, toggle } = await openFilter(page)
-  await replace('plain')
-  await page.keyboard.press('Home')
-  await page.keyboard.press('ArrowRight')
-  await toggle()
+test('changing the substitution preserves the formula, its selection and undo and redo history', async ({ page }) => {
+  const { combo, trigger, input, replace, switchFx } = await openFilter(page)
+  await switchFx(true)
   await replace('formula')
   await page.keyboard.press('Shift+ArrowLeft')
-  await toggle()
-  await expect(input).toHaveValue('plain')
-  await expect(input).toHaveJSProperty('selectionStart', 1)
-  await expect(input).toHaveJSProperty('selectionEnd', 1)
-  await page.keyboard.press('Control+z')
-  await expect(input).toHaveValue('{owner.name}')
+  await switchFx(false)
+  await expect(combo).toHaveValue('Ответственный.ФИО')
+  await trigger.click()
+  await page.getByRole('option', { name: 'Стоимость' }).click()
+  await expect(combo).toHaveValue('Стоимость')
 
-  await toggle()
+  await switchFx(true)
   await expect(input).toHaveValue('formula')
   await expect(input).toHaveJSProperty('selectionStart', 6)
   await expect(input).toHaveJSProperty('selectionEnd', 7)
   await page.keyboard.press('Control+z')
   await expect(input).toHaveValue('')
 
-  await toggle()
-  await page.keyboard.press('Control+y')
-  await expect(input).toHaveValue('plain')
-  await toggle()
+  await switchFx(false)
+  await expect(combo).toHaveValue('Стоимость')
+  await switchFx(true)
   await page.keyboard.press('Control+y')
   await expect(input).toHaveValue('formula')
 })
 
-test('Fx isolates undo even if both drafts contain identical text', async ({ page }) => {
-  const { input, replace, toggle } = await openFilter(page)
-  await replace('first')
-  await replace('equal')
-  await toggle()
-  await replace('second')
-  await replace('equal')
-  await toggle()
-  await page.keyboard.press('Control+z')
-  await expect(input).toHaveValue('first')
-  await toggle()
-  await page.keyboard.press('Control+z')
-  await expect(input).toHaveValue('second')
-})
-
-test('Fx saves the position inside an open token before returning focus to Monaco', async ({ page }) => {
-  const { input, toggle } = await openFilter(page)
+test('Fx restores the caret inside an open formula token', async ({ page }) => {
+  const { input, replace, switchFx } = await openFilter(page)
+  await switchFx(true)
+  await replace('SUM(1,2) ')
   await page.keyboard.press('ArrowLeft')
   await page.keyboard.press('ArrowLeft')
-  await expect(input).toHaveJSProperty('selectionStart', 10)
-  await toggle()
-  await toggle()
-  await expect(input).toHaveJSProperty('selectionStart', 10)
-  await page.keyboard.insertText('X')
-  await expect(input).toHaveValue('{owner.namXe}')
+  await page.keyboard.press('ArrowLeft')
+  await expect(input).toHaveJSProperty('selectionStart', 6)
+  await switchFx(false)
+  await switchFx(true)
+  await expect(input).toHaveJSProperty('selectionStart', 6)
+  await page.keyboard.insertText('3')
+  await expect(input).toHaveValue('SUM(1,32) ')
 })

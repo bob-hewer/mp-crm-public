@@ -1,11 +1,11 @@
-import { useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react'
+import { useImperativeHandle, useLayoutEffect, useRef, type Ref, type RefObject } from 'react'
 import { editor } from 'monaco-editor/editor/editor.api.js'
 import 'monaco-editor/editor/contrib/wordOperations/browser/wordOperations.js'
 import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker'
 
 globalThis.MonacoEnvironment ??= { getWorker: () => new EditorWorker() }
 
-type Draft = {
+export type MonacoDraft = {
   model: editor.ITextModel
   view: editor.ICodeEditorViewState | null
 }
@@ -13,7 +13,7 @@ type Draft = {
 type Props = {
   ref: Ref<{ focus(): void }>
   inputId?: string
-  draftKey?: string
+  draft?: RefObject<MonacoDraft | null>
   onReady?: (editor: editor.IStandaloneCodeEditor | null) => void
   label: string
   value: string
@@ -37,13 +37,12 @@ function flatten(text: string) {
   return text.replace(/\r\n|[\r\n\u2028\u2029]/g, ' ')
 }
 
-export default function MonacoEditor({ ref, inputId, draftKey, onReady, label, value, singleLine, disabled, onChange }: Props) {
+export default function MonacoEditor({ ref, inputId, draft, onReady, label, value, singleLine, disabled, onChange }: Props) {
   const text = singleLine ? flatten(value) : value
   const wordWrap = singleLine ? 'off' : 'on'
   const ruler = useRef<HTMLDivElement>(null)
   const host = useRef<HTMLDivElement>(null)
   const instance = useRef<editor.IStandaloneCodeEditor | null>(null)
-  const drafts = useRef(new Map<string | undefined, Draft>())
   const change = useRef(onChange)
   const syncing = useRef(false)
   useImperativeHandle(ref, () => ({ focus: () => instance.current?.focus() }), [])
@@ -51,9 +50,12 @@ export default function MonacoEditor({ ref, inputId, draftKey, onReady, label, v
   useLayoutEffect(() => {
     const element = host.current!
     const measure = ruler.current!
+    // A caller-owned draft can outlive the editor when a filter switches
+    // to its combobox. Ordinary inputs use Monaco's own model lifetime.
+    const retained = draft && (draft.current ??= { model: editor.createModel(text, 'plaintext'), view: null })
     const control = editor.create(element, {
-      // An implicit Monaco model would be disposed on the first switch.
-      model: null, ariaLabel: label,
+      ...(retained ? { model: retained.model } : { value: text, language: 'plaintext' }),
+      ariaLabel: label,
       readOnly: disabled, tabIndex: disabled ? -1 : 0, tabFocusMode: true, editContext: false,
       minimap: { enabled: false }, lineNumbers: 'off', glyphMargin: false, folding: false,
       lineDecorationsWidth: 0, lineNumbersMinChars: 0, overviewRulerLanes: 0,
@@ -69,6 +71,7 @@ export default function MonacoEditor({ ref, inputId, draftKey, onReady, label, v
       selectionHighlight: false, links: false, dragAndDrop: false, multiCursorLimit: 1,
       ...metrics(measure),
     })
+    if (retained?.view) control.restoreViewState(retained.view)
     instance.current = control
     // Monaco reports visual lines, including soft wraps. Measure one line
     // separately so resizing the editor never changes its own font metrics.
@@ -100,39 +103,22 @@ export default function MonacoEditor({ ref, inputId, draftKey, onReady, label, v
       if (layoutFrame !== undefined) cancelAnimationFrame(layoutFrame)
       content.dispose()
       listener.dispose()
+      if (retained) {
+        control.pushUndoStop()
+        retained.view = control.saveViewState()
+      }
       control.dispose()
-      for (const draft of drafts.current.values()) draft.model.dispose()
-      drafts.current.clear()
       instance.current = null
     }
-  }, [])
+  }, [draft])
 
   useLayoutEffect(() => {
-    const control = instance.current!
-    let draft = drafts.current.get(draftKey)
-    if (!draft) {
-      draft = { model: editor.createModel(text, 'plaintext'), view: null }
-      drafts.current.set(draftKey, draft)
-    }
-    const switching = control.getModel() !== null
-    control.setModel(draft.model)
-    if (draft.view) control.restoreViewState(draft.view)
-    else if (switching) control.setPosition(draft.model.getFullModelRange().getEndPosition())
-    return () => {
-      if (instance.current !== control) return
-      control.pushUndoStop()
-      draft.view = control.saveViewState()
-    }
-  }, [draftKey])
-
-  useLayoutEffect(() => {
-    // Monaco recreates its textarea on each model switch. It exposes its
-    // accessible name via ariaLabel, but has no option for a native label id.
+    // Monaco exposes ariaLabel, but has no option for a native label id.
     const textarea = host.current?.querySelector('textarea')
     if (!textarea || !inputId) return
     textarea.id = inputId
     return () => textarea.removeAttribute('id')
-  }, [inputId, draftKey])
+  }, [inputId, draft])
 
   useLayoutEffect(() => {
     onReady?.(instance.current)

@@ -11,8 +11,35 @@ export type ExpressionLeaf = ExpressionFunction | (Entry & { kind: 'field' })
 
 export type ExpressionItem = ExpressionLeaf | {
   kind: 'group'
+  key: string
   label: string
   items: readonly ExpressionItem[]
+}
+
+export type SubstitutionOption = { item: ExpressionItem; path: string; caption: string }
+
+// Browse the hierarchy one relation at a time. Search spans the whole
+// catalog and includes the path to distinguish matching field captions.
+export function substitutionOptions(items: readonly ExpressionItem[]) {
+  const fields: SubstitutionOption[] = []
+  function visit(entries: readonly ExpressionItem[], parents: string[]) {
+    const level: SubstitutionOption[] = []
+    for (const item of entries) {
+      const names = [...parents, item.label]
+      const path = names.join('.')
+      const caption = names.join(' → ')
+      if (item.kind === 'group') {
+        const children = visit(item.items, names)
+        if (children.length) level.push({ item: { ...item, items: children.map(child => child.item) }, path, caption })
+      } else if (item.kind === 'field') {
+        const option = { item, path, caption }
+        fields.push(option)
+        level.push(option)
+      }
+    }
+    return level
+  }
+  return { root: visit(items, []), fields }
 }
 
 export type ExpressionHighlight = {

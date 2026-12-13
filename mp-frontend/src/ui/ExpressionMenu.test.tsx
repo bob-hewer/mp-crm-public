@@ -13,7 +13,7 @@ const props = {
   appearance: defaultAppearance,
   label: 'Insert',
   items: [
-    { kind: 'group', label: 'Customer', items: [{ kind: 'group', label: 'Company', items: [nested] }] },
+    { kind: 'group', key: 'customer', label: 'Customer', items: [{ kind: 'group', key: 'customer.company', label: 'Company', items: [nested] }] },
     field,
   ],
 } as const

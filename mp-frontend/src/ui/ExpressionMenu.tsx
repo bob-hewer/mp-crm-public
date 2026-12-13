@@ -14,17 +14,18 @@ type MenuItems = {
   onPick: (item: ExpressionLeaf) => void
 }
 
-function ExpressionPopup({ appearance, items, onPick, finalFocus }: MenuItems & {
-  finalFocus?: () => boolean
+export function ExpressionPopup({ appearance, items, onPick, finalFocus, side }: MenuItems & {
+  finalFocus?: Menu.Popup.Props['finalFocus']
+  side?: 'right'
 }) {
   const portal = useContext(ControlPortalContext)
   const row = `${itemClasses(appearance)} outline-none`
   return (
     <Menu.Portal container={portal}>
-      <Menu.Positioner align="start" sideOffset={4} className="z-20">
+      <Menu.Positioner side={side} align="start" sideOffset={4} className="z-20">
         <Menu.Popup finalFocus={finalFocus} className={`${popup} outline-none`}>
           {items.map(item => item.kind === 'group' ? (
-            <Menu.SubmenuRoot key={item.label}>
+            <Menu.SubmenuRoot key={item.key}>
               <Menu.SubmenuTrigger className={`${row} justify-between data-popup-open:bg-elevated/50`}>
                 <span className="truncate">{item.label}</span>
                 <IconChevronRight aria-hidden className="shrink-0" />

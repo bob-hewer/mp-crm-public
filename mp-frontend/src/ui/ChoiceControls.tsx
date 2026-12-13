@@ -1,7 +1,7 @@
 import { Combobox } from '@base-ui/react/combobox'
 import { Select } from '@base-ui/react/select'
 import { IconChevronDown } from '@tabler/icons-react'
-import { useContext, type ReactNode, type Ref } from 'react'
+import { useContext, useRef, type FocusEventHandler, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
 import { colorTransition } from './button-preview'
 import { controlProps, iconClass, type ControlAppearance } from './control-appearance'
 import { ChoiceContent, popupWidth, useChoiceWidth, type ChoiceWidth } from './ChoiceWidth'
@@ -71,57 +71,84 @@ export function SelectControl({
   )
 }
 
-export function ComboboxControl({
-  appearance, label, items, width, renderItem, arrow = appearance.size, emptyLabel, placeholder, ref, ...root
-}: ChoiceProps & { ref?: Ref<HTMLInputElement> }) {
+export function ComboboxEntry({
+  appearance, label, items, width, renderItem, arrow = appearance.size, emptyLabel, placeholder, ref,
+  inputId, onFocus, onKeyDown, title,
+}: Pick<ChoiceProps, 'appearance' | 'label' | 'items' | 'width' | 'renderItem' | 'arrow' | 'emptyLabel' | 'placeholder'> & {
+  ref?: Ref<HTMLInputElement>
+  inputId?: string
+  title?: string
+  onFocus?: FocusEventHandler<HTMLInputElement>
+  onKeyDown?: KeyboardEventHandler<HTMLInputElement>
+}) {
   const { className, style } = controlProps(appearance, 'input')
-  const portal = useContext(ControlPortalContext)
-  const disabled = useControlDisabled(root.disabled)
-  const item = itemClasses(appearance)
   const sizing = useChoiceWidth(width)
   function input(decorated: boolean) {
-    return <Combobox.Input ref={ref} aria-label={label} placeholder={placeholder}
+    return <Combobox.Input id={inputId} ref={ref} onFocus={onFocus} onKeyDown={onKeyDown} title={title}
+      aria-label={label} placeholder={placeholder}
       className={`h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-current/60 ${decorated ? 'not-focus:cursor-default not-focus:opacity-0' : ''}`} />
   }
   return (
+    <Combobox.InputGroup style={style} className={`${className} ${sizing.className} min-w-0 cursor-text`}>
+      <ChoiceContent auto={sizing.auto} items={items} renderItem={renderItem} fallback={placeholder ?? emptyLabel}>
+        {renderItem ? (
+          <Combobox.Value>
+            {(value: string | null) => (
+              <span className="group relative flex h-full min-w-0 flex-1 items-center">
+                {input(value != null)}
+                {value != null && (
+                  <span aria-hidden className={`pointer-events-none absolute inset-x-0 group-focus-within:hidden ${decorated}`}>
+                    {renderItem(value)}
+                  </span>
+                )}
+              </span>
+            )}
+          </Combobox.Value>
+        ) : input(false)}
+      </ChoiceContent>
+      {arrow !== 'none' && (
+        <Combobox.Trigger aria-label={label} className="shrink-0 cursor-pointer">
+          <IconChevronDown aria-hidden className={iconClass(arrow)} />
+        </Combobox.Trigger>
+      )}
+    </Combobox.InputGroup>
+  )
+}
+
+export function ComboboxPopup({ emptyLabel, children }: { emptyLabel: string; children: ReactNode }) {
+  const portal = useContext(ControlPortalContext)
+  // Put submenus beside the scrolling popup, inside the positioner. Focus
+  // can then move into a relation without dismissing the parent combobox.
+  const nested = useRef<HTMLDivElement>(null)
+  return (
+    <Combobox.Portal container={portal}>
+      <Combobox.Positioner ref={nested} sideOffset={4} className="z-20">
+        <Combobox.Popup className={popup}>
+          <Combobox.Empty className="p-2 text-sm text-muted empty:hidden">{emptyLabel}</Combobox.Empty>
+          <ControlPortalContext.Provider value={nested}>{children}</ControlPortalContext.Provider>
+        </Combobox.Popup>
+      </Combobox.Positioner>
+    </Combobox.Portal>
+  )
+}
+
+export function ComboboxControl({
+  appearance, label, items, width, renderItem, arrow, emptyLabel, placeholder, ref, ...root
+}: ChoiceProps & { ref?: Ref<HTMLInputElement> }) {
+  const disabled = useControlDisabled(root.disabled)
+  const item = itemClasses(appearance)
+  return (
     <Combobox.Root<string> items={items} autoHighlight {...root} disabled={disabled}>
-      <Combobox.InputGroup style={style} className={`${className} ${sizing.className} min-w-0 cursor-text`}>
-        <ChoiceContent auto={sizing.auto} items={items} renderItem={renderItem} fallback={placeholder ?? emptyLabel}>
-          {renderItem ? (
-            <Combobox.Value>
-              {(value: string | null) => (
-                <span className="group relative flex h-full min-w-0 flex-1 items-center">
-                  {input(value != null)}
-                  {value != null && (
-                    <span aria-hidden className={`pointer-events-none absolute inset-x-0 group-focus-within:hidden ${decorated}`}>
-                      {renderItem(value)}
-                    </span>
-                  )}
-                </span>
-              )}
-            </Combobox.Value>
-          ) : input(false)}
-        </ChoiceContent>
-        {arrow !== 'none' && (
-          <Combobox.Trigger aria-label={label} className="shrink-0 cursor-pointer">
-            <IconChevronDown aria-hidden className={iconClass(arrow)} />
-          </Combobox.Trigger>
-        )}
-      </Combobox.InputGroup>
-      <Combobox.Portal container={portal}>
-        <Combobox.Positioner sideOffset={4} className="z-20">
-          <Combobox.Popup className={popup}>
-            <Combobox.Empty className="p-2 text-sm text-muted empty:hidden">{emptyLabel}</Combobox.Empty>
-            <Combobox.List>
-              {(value: string) => (
-                <Combobox.Item key={value} value={value} className={item}>
-                  <span className={renderItem ? decorated : 'truncate'}>{renderItem ? renderItem(value) : value}</span>
-                </Combobox.Item>
-              )}
-            </Combobox.List>
-          </Combobox.Popup>
-        </Combobox.Positioner>
-      </Combobox.Portal>
+      <ComboboxEntry {...{ appearance, label, items, width, renderItem, arrow, emptyLabel, placeholder, ref }} />
+      <ComboboxPopup emptyLabel={emptyLabel}>
+        <Combobox.List>
+          {(value: string) => (
+            <Combobox.Item key={value} value={value} className={item}>
+              <span className={renderItem ? decorated : 'truncate'}>{renderItem ? renderItem(value) : value}</span>
+            </Combobox.Item>
+          )}
+        </Combobox.List>
+      </ComboboxPopup>
     </Combobox.Root>
   )
 }

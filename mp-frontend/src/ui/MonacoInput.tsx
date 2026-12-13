@@ -1,15 +1,24 @@
-import { lazy, Suspense, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { editor as Monaco } from 'monaco-editor/editor/editor.api.js'
+import type { MonacoDraft } from './MonacoEditor'
 import { useEntryClass, InputFrame, type InputFrameProps } from './ActionControls'
 import { editorInset, editorRowVariables } from './control-size'
 import { useControlDisabled } from './ControlGroup'
 
 const Editor = lazy(() => import('./MonacoEditor'))
 
+export function useMonacoDraft() {
+  const draft = useRef<MonacoDraft | null>(null)
+  useEffect(() => () => {
+    draft.current?.model.dispose()
+    draft.current = null
+  }, [])
+  return draft
+}
+
 type Props = InputFrameProps & {
   inputId?: string
-  /** Controlled drafts retain their Monaco history until the input unmounts. */
-  draftKey?: string
+  draft?: RefObject<MonacoDraft | null>
   onReady?: (editor: Monaco.IStandaloneCodeEditor | null) => void
   projection?: ReactNode
   singleLine?: boolean
@@ -20,7 +29,7 @@ type Props = InputFrameProps & {
 }
 
 export function MonacoInput({
-  label, inputId, draftKey, singleLine, projection, onReady, value, defaultValue = '', placeholder, onValueChange, ...frame
+  label, inputId, draft: retained, singleLine, projection, onReady, value, defaultValue = '', placeholder, onValueChange, ...frame
 }: Props) {
   const [draft, setDraft] = useState(defaultValue)
   const editor = useRef<{ focus(): void }>(null)
@@ -37,7 +46,7 @@ export function MonacoInput({
         {projection}
         <div className={layout}>
           <Suspense fallback={<span className="flex h-full items-center truncate">{text}</span>}>
-            <Editor ref={editor} inputId={inputId} draftKey={draftKey} onReady={onReady}
+            <Editor ref={editor} inputId={inputId} draft={retained} onReady={onReady}
               singleLine={singleLine} label={label} value={text} disabled={disabled}
               onChange={next => {
                 if (value === undefined) setDraft(next)

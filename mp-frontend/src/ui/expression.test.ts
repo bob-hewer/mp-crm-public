@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { expressionInsertion, expressionPresentation, expressionShortcut, expressionTokens, type ExpressionItem } from './expression'
+import { substitutionOptions, expressionInsertion, expressionPresentation, expressionShortcut, expressionTokens, type ExpressionItem } from './expression'
 
 const price = { kind: 'field', key: 'price', label: 'Стоимость', palette: 'sky' } as const
 const sum = { kind: 'function', key: 'SUM', label: 'SUM', palette: 'violet', arity: 2 } as const
@@ -7,18 +7,29 @@ const sum = { kind: 'function', key: 'SUM', label: 'SUM', palette: 'violet', ari
 const items: ExpressionItem[] = [
   price,
   { kind: 'field', key: 'discount', label: 'Скидка', palette: 'sky' },
-  { kind: 'group', label: 'Заказ', items: [
-    { kind: 'group', label: 'Клиент', items: [
+  { kind: 'group', key: 'order', label: 'Заказ', items: [
+    { kind: 'group', key: 'order.customer', label: 'Клиент', items: [
       { kind: 'field', key: 'order.customer.name', label: 'Имя', palette: 'teal' },
     ] },
   ] },
-  { kind: 'group', label: 'Формула', items: [
-    { kind: 'group', label: 'Математика', items: [
+  { kind: 'group', key: 'formula', label: 'Формула', items: [
+    { kind: 'group', key: 'math', label: 'Математика', items: [
       sum,
       { kind: 'function', key: 'ROUND', label: 'ROUND', palette: 'orange', arity: 2 },
     ] },
   ] },
 ]
+
+it('lists only selectable substitution fields with their original keys and localized paths', () => {
+  const options = substitutionOptions([...items, { ...price, key: 'other' }])
+  expect(options.root.map(({ item }) => item.key)).toEqual(['price', 'discount', 'order', 'other'])
+  expect(options.fields.map(({ item, path }) => [item.key, path])).toEqual([
+    ['price', 'Стоимость'],
+    ['discount', 'Скидка'],
+    ['order.customer.name', 'Заказ.Клиент.Имя'],
+    ['other', 'Стоимость'],
+  ])
+})
 
 function labels(source: string, caret: number | null = null) {
   return expressionTokens(source, items, caret).map(token => token.label)

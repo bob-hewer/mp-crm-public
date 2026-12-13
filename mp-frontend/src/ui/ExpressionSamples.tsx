@@ -8,30 +8,30 @@ function catalog(t: FieldLabels) {
   function field(key: string, label: string): ExpressionItem {
     return { kind: 'field', key, label, palette: 'sky' }
   }
-  function group(label: string, items: ExpressionItem[]): ExpressionItem {
-    return { kind: 'group', label, items }
+  function group(key: string, label: string, items: ExpressionItem[]): ExpressionItem {
+    return { kind: 'group', key, label, items }
   }
-  function category(label: string, palette: Tone['palette'], names: string[], arity: number) {
-    return group(label, names.map(key => ({ key, label: key, kind: 'function', palette, arity })))
+  function category(key: string, label: string, palette: Tone['palette'], names: string[], arity: number) {
+    return group(key, label, names.map(key => ({ key, label: key, kind: 'function', palette, arity })))
   }
   return {
     fields: [
       field('price', t('currency')), field('discount', t('discount')), field('qty', t('integer')),
       field('name', t('short_text')), field('status', t('enum')),
-      group(t('relation'), [
+      group('owner', t('relation'), [
         field('owner.name', t('fullName')), field('owner.email', t('email')),
-        group(t('company'), [
+        group('owner.company', t('company'), [
           field('owner.company.name', t('companyName')), field('owner.company.phone', t('phone')),
         ]),
       ]),
     ],
-    formulas: group(t('formula'), [
-      category(t('aggregates'), 'violet', ['SUM', 'AVG', 'MIN', 'MAX'], 2),
-      group(t('math'), [
+    formulas: group('formula', t('formula'), [
+      category('aggregates', t('aggregates'), 'violet', ['SUM', 'AVG', 'MIN', 'MAX'], 2),
+      group('math', t('math'), [
         { kind: 'function', key: 'ABS', label: 'ABS', palette: 'emerald', arity: 1 },
         { kind: 'function', key: 'ROUND', label: 'ROUND', palette: 'emerald', arity: 2 },
       ]),
-      category(t('counting'), 'orange', ['COUNT', 'COUNT_DISTINCT', 'COUNTBLANK'], 1),
+      category('counting', t('counting'), 'orange', ['COUNT', 'COUNT_DISTINCT', 'COUNTBLANK'], 1),
     ]),
     fxLabel: t('formulaMode'),
   }
@@ -56,7 +56,7 @@ function Sample({ name, t, dark, disabled, showTypes }: {
   const [substitution, setSubstitution] = useState(examples.dynamicFilter)
   return (
     <ExpressionField fieldType={name} label={showTypes ? name : t(name)} dark={dark} disabled={disabled}
-      {...catalog(t)} filter={filter ? { fx, onFxChange: setFx } : undefined}
+      {...catalog(t)} filter={filter ? { fx, onFxChange: setFx, emptyLabel: t('empty') } : undefined}
       insertLabel={t(fx ? 'insertFormula' : 'insertField')}
       value={fx ? expression : substitution} onValueChange={fx ? setExpression : setSubstitution} />
   )
