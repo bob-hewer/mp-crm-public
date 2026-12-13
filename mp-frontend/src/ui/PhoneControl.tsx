@@ -1,10 +1,12 @@
 import { Field } from '@base-ui/react/field'
 import { IconWorld } from '@tabler/icons-react'
+import { AsYouType } from 'libphonenumber-js'
 import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode, type Ref, type RefObject } from 'react'
-import PhoneInput, { getCountryCallingCode, type Country } from 'react-phone-number-input'
+import PhoneInput, { getCountries, getCountryCallingCode, type Country } from 'react-phone-number-input'
+import flags from 'react-phone-number-input/flags'
 import en from 'react-phone-number-input/locale/en'
 import ru from 'react-phone-number-input/locale/ru'
-import { InputControl } from './ActionControls'
+import { clearAction, InputControl, type InputControlProps } from './ActionControls'
 import { SelectControl } from './ChoiceControls'
 import { ControlGroup, useControlDisabled } from './ControlGroup'
 import { iconClass, type ControlAppearance } from './control-appearance'
@@ -26,7 +28,62 @@ type PhoneProps = {
 
 type CountryOption = { value?: Country; label: string }
 
-function CountrySelect({ appearance, label, options, value, onChange, input }: {
+function phoneLabels(locale: PhoneProps['locale'], labels: typeof ru) {
+  const regions = new Intl.DisplayNames(locale, { type: 'region', style: 'short', fallback: 'none' })
+  const names = { ...labels }
+  for (const country of getCountries()) {
+    const short = regions.of(country)
+    if (short && short.length < (labels[country]?.length ?? 0)) names[country] = short
+  }
+  return names
+}
+
+const countryLabels = { ru: phoneLabels('ru', ru), en: phoneLabels('en', en) }
+
+// Calling codes such as +7 are known before a particular country is identifiable.
+function prefixOf(number: string) {
+  const parser = new AsYouType()
+  parser.input(number)
+  const code = parser.getCallingCode()
+  return code ? '+' + code : ''
+}
+
+// React Phone Number Input handles the international buffer and formatting.
+// Its basic input adapter only needs the entered value. The smart caret assumes
+// the complete buffer is visible and would count digits in the other segment.
+function SubscriberInput({ value, onChange, clear, ...props }: Omit<InputControlProps, 'value' | 'onChange'> & {
+  value: string
+  onChange: (event: { target: { value: string } }) => void
+}) {
+  const prefix = prefixOf(value)
+  const local = value.slice(prefix.length).trimStart()
+  // Keep the number of unedited digits to the right of a mid-number edit
+  // when the formatter inserts or removes spaces.
+  const cursor = useRef<{ input: HTMLInputElement; remaining: number }>(undefined)
+  useLayoutEffect(() => {
+    if (!cursor.current) return
+    const { input, remaining } = cursor.current
+    cursor.current = undefined
+    if (!remaining || input !== document.activeElement) return
+    let position = local.length
+    let digits = remaining
+    while (digits && position) {
+      if (/\d/.test(local[--position])) digits--
+    }
+    input.setSelectionRange(position, position)
+  })
+  return <InputControl {...props} value={local} trailingAction={clearAction(clear, value)} onChange={event => {
+    const input = event.currentTarget
+    const text = input.value
+    const remaining = text.slice(input.selectionStart ?? text.length).replace(/\D/g, '').length
+    cursor.current = { input, remaining }
+    const number = !text || text.trimStart().startsWith('+') ? text : prefix + text
+    onChange({ target: { value: number } })
+  }} />
+}
+
+function CountrySelect({ appearance, label, options, value, onChange, input, number }: {
+  number: string
   appearance: ControlAppearance
   label: string
   options: CountryOption[]
@@ -42,13 +99,19 @@ function CountrySelect({ appearance, label, options, value, onChange, input }: {
     ])),
   }), [options])
 
-  // The number already contains its dialling prefix. Leave the country
-  // unspecified while a shared prefix could still refer to several countries.
+  const Flag = value && flags[value]
+  const prefix = value ? '+' + getCountryCallingCode(value) : prefixOf(number)
   return (
-    <Field.Root className="flex min-w-0 items-stretch">
+    <Field.Root className="flex w-full min-w-0 items-stretch">
       <SelectControl appearance={appearance} width="full" label={label} emptyLabel={label}
-        items={items} itemLabels={names} value={value ?? ''}
-        renderValue={key => key || <IconWorld aria-hidden className={iconClass(appearance.size)} />}
+        arrow="none" triggerClassName="[&>span]:w-full" items={items} itemLabels={names} value={value ?? ''}
+        renderValue={() => (
+          <span className="flex w-full items-center justify-between gap-1 tabular-nums">
+            {Flag ? <span aria-hidden className="w-5 shrink-0 [&>svg]:w-full"><Flag title="" /></span>
+              : <IconWorld aria-hidden className={iconClass(appearance.size)} />}
+            {prefix}
+          </span>
+        )}
         onValueChange={key => {
           chosen.current = true
           onChange(options.find(item => item.value === key)?.value)
@@ -74,7 +137,7 @@ export function PhoneControl({
   // library's editing buffer even though its external value is empty.
   const [reset, setReset] = useState(0)
   useLayoutEffect(() => {
-    if (session?.editing === false && !value && input.current?.value) setReset(previous => previous + 1)
+    if (session?.editing === false && !value) setReset(previous => previous + 1)
   }, [session?.editing, value])
 
   function onClear() {
@@ -85,14 +148,14 @@ export function PhoneControl({
 
   return (
     <PhoneInput international value={value || undefined} onChange={next => onValueChange(next ?? '')}
-      labels={locale === 'ru' ? ru : en} locales={locale} disabled={disabled}
+      smartCaret={false} labels={countryLabels[locale]} locales={locale} disabled={disabled}
       reset={reset}
       ref={(node: unknown) => { input.current = node instanceof HTMLInputElement ? node : null }}
       containerComponent={ControlGroup}
-      containerComponentProps={{ appearance, label, growIndex: 1, segmentClasses: ['w-16'], disabled }}
+      containerComponentProps={{ appearance, label, growIndex: 1, segmentClasses: ['w-20'], disabled }}
       countrySelectComponent={CountrySelect} focusInputOnCountrySelection={false}
-      countrySelectProps={{ appearance, label: countryLabel, input }}
-      inputComponent={InputControl}
+      countrySelectProps={{ appearance, label: countryLabel, input, number: value }}
+      inputComponent={SubscriberInput}
       numberInputProps={{ appearance, label, required, endContent, clear: clearLabel ? { label: clearLabel, onClear } : undefined }}
       onPaste={(event: ClipboardEvent<HTMLInputElement>) => {
         // A pasted international number replaces even a previously selected prefix.

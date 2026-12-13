@@ -151,8 +151,8 @@ export type InputFrameProps = Adornments & {
 }
 
 export function InputFrame({
-  appearance, leading, trailing, leadingAction, trailingAction, startContent, endContent, disabled: disabledProp, children, focus, grow,
-}: Omit<InputFrameProps, 'label'> & { children: ReactNode; focus?: () => void; grow?: boolean }) {
+  appearance, leading, trailing, leadingAction, trailingAction, startContent, endContent, disabled: disabledProp, children, focus, grow, frameClassName,
+}: Omit<InputFrameProps, 'label'> & { children: ReactNode; focus?: () => void; grow?: boolean; frameClassName?: string }) {
   const disabled = useControlDisabled(disabledProp)
   const frame = controlProps(appearance, 'input')
   const height = grow ? `h-auto! ${minimumHeight[appearance.size]}` : ''
@@ -178,7 +178,7 @@ export function InputFrame({
 
   return (
     <div style={frame.style} data-disabled={disabled ? '' : undefined}
-      className={`${frame.className} ${height} w-full min-w-0 cursor-text data-disabled:[&_.control-frame]:opacity-100`}
+      className={`${frame.className} ${height} ${frameClassName ?? ''} w-full min-w-0 cursor-text data-disabled:[&_.control-frame]:opacity-100`}
       onClick={event => {
         if (event.target !== event.currentTarget || disabled) return
         focusEntry(event.currentTarget)
@@ -219,11 +219,7 @@ export function InputControl({
   const { linear } = useFieldPresentation()
   const entry = useEntryClass()
   const disabled = useControlDisabled(props.disabled)
-  // Firefox draws the calendar inside the input without a styleable indicator.
-  const picker = props.type === 'date' || props.type === 'datetime-local'
-    ? 'field-idle:[&::-webkit-calendar-picker-indicator]:opacity-0 field-idle:[@supports(-moz-appearance:none)]:[clip-path:inset(0_var(--spacing-control-xs)_0_0)]'
-    : ''
-  const linearWidth = picker ? 'w-full min-w-0' : props.value === ''
+  const linearWidth = props.value === ''
     ? 'field-sizing-content min-w-segment flex-auto'
     : 'field-sizing-content min-w-0 flex-auto'
   return (
@@ -231,7 +227,7 @@ export function InputControl({
       leadingAction={leadingAction} trailingAction={trailingAction ?? clearAction(clear, props.value)} startContent={startContent} endContent={endContent}>
       <Input aria-label={label} {...props} disabled={disabled}
         className={state => [
-          linear ? linearWidth : entry, picker, 'h-full bg-transparent outline-none placeholder:text-neutral-ink/75',
+          linear ? linearWidth : entry, 'h-full bg-transparent outline-none placeholder:text-neutral-ink/75',
           addHint && props.placeholder && !props.value ? `peer ${textSize[smallerSize(appearance.fontSize)]}` : '',
           typeof className === 'function' ? className(state) : className,
         ].join(' ')} />

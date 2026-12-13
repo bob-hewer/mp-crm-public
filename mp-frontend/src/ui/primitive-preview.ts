@@ -28,6 +28,8 @@ export type Row = typeof rows[number]
 export type Segment = { kind: typeof segmentKinds[number]; variant: Variant | 'none' | 'row'; tone?: ControlAppearance['tone'] }
 export type Options = {
   disabled: boolean
+  buttonTone: 'content' | 'accent'
+  segmentBorders: boolean
   size: TextSize
   font: TextSize | 'auto'
   radius: ControlAppearance['radius']
@@ -47,7 +49,7 @@ export type Options = {
 }
 
 export const initialOptions: Options = {
-  disabled: false,
+  disabled: false, buttonTone: 'content', segmentBorders: false,
   size: defaultAppearance.size, font: 'auto', radius: defaultAppearance.radius,
   border: defaultAppearance.border,
   left: true, right: false, iconOnly: false, loading: 'off', icon: 'auto',

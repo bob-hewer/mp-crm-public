@@ -32,7 +32,7 @@ it('resolves known tokens individually and ignores invalid or unknown values', (
   expect(settings.buttons.dark.outline.radius).toBe('rounded-md')
   const values = themePreset(settings)
   expect(values).not.toHaveProperty('future.data')
-  expect(values['typography.ytlc']).toBe(520)
+  expect(values['typography.ytlc']).toBe(518)
   expect(resolveTheme({ theme: { ...current.theme, values }, personal: { revision: 0, values: {} } })).toEqual(settings)
 })
 

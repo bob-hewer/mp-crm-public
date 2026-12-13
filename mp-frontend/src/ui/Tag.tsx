@@ -3,16 +3,18 @@ import type { ComponentPropsWithoutRef, ComponentType, ReactNode } from 'react'
 import { ControlAvatar, type AvatarValue } from './ControlAvatar'
 import { useControlDisabled } from './ControlGroup'
 import { Hint } from './Hint'
-import { colorTransition, type State, type Variant } from './button-preview'
+import { colorTransition, variants, type State } from './button-preview'
 import { controlFrame, iconClass, type ControlAppearance } from './control-appearance'
 import { controlSizeClasses, controlSizes, type CompactSize } from './control-size'
 
+export const tagVariants = variants.filter(variant => variant !== 'link')
+export type TagVariant = typeof tagVariants[number]
 export const tagSizes = ['2xs', ...controlSizes] as const
 export const primaryTagVariants = ['subtle', 'soft'] as const
 export const tagDefaults = { size: 'xs', radius: 'rounded-md', variant: primaryTagVariants[0] } as const
 export type TagShape = 'pill' | 'badge'
-export type TagAppearance = Omit<ControlAppearance<Variant>, 'size' | 'fontSize' | 'radius' | 'variant'> & {
-  variant?: Variant
+export type TagAppearance = Omit<ControlAppearance<TagVariant>, 'size' | 'fontSize' | 'radius' | 'variant'> & {
+  variant?: TagVariant
   state?: State | 'auto'
   size?: CompactSize
   fontSize?: CompactSize
@@ -46,7 +48,6 @@ export function Tag({
   const disabled = useControlDisabled(disabledProp)
   const { size = tagDefaults.size, fontSize = size, radius = tagDefaults.radius, variant = tagDefaults.variant } = appearance
   const frame = controlFrame({ ...appearance, variant, radius: shape === 'pill' ? 'rounded-full' : radius }, 'button', appearance.state)
-  const link = variant === 'link' ? 'underline underline-offset-2' : ''
   const icon = iconClass(iconSize ?? tagSizes[Math.max(0, tagSizes.indexOf(size) - 1)])
 
   function action(item: Action) {
@@ -73,13 +74,13 @@ export function Tag({
       {href && !disabled ? (
         <Hint onlyOverflow content={label} trigger={
           <a href={href} data-field-view=""
-            className={`truncate cursor-pointer before:absolute before:inset-0 ${link}`}
+            className="truncate cursor-pointer before:absolute before:inset-0"
             onKeyDown={event => {
               // Combobox.Chip redirects Enter to its input and traps Tab on the link.
               if (event.key === 'Enter' || event.key === 'Tab') event.stopPropagation()
             }}>{label}</a>
         } />
-      ) : <span className={`truncate ${link}`} aria-hidden={onClick ? true : undefined}>{label}</span>}
+      ) : <span className="truncate" aria-hidden={onClick ? true : undefined}>{label}</span>}
       {trailing && <span aria-hidden className={`pointer-events-none [&_svg]:size-full ${icon}`}>{trailing}</span>}
       {trailingAction && action(trailingAction)}
     </span>

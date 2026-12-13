@@ -75,12 +75,16 @@ function FrameSettings({ t, options: { border }, change, dark }: Editor & { dark
   )
 }
 
-function Segments({ options: { segments }, change, t, dark }: Editor & { dark: boolean }) {
+function Segments({ options: { segments, segmentBorders }, change, t, dark }: Editor & { dark: boolean }) {
   function replace(index: number, patch: Partial<Segment>) {
     change({ segments: segments.map((item, i) => i === index ? { ...item, ...patch } : item) })
   }
   return (
     <>
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={segmentBorders} onChange={event => change({ segmentBorders: event.target.checked })} />
+        {t('segmentBorders')}
+      </label>
       <p className="text-xs">{t('groupHint')}</p>
       {segments.map(({ kind, variant, tone }, index) => (
         <div key={index} className="grid grid-cols-[1fr_1fr_1fr_auto] items-end gap-2">
@@ -132,6 +136,8 @@ export function PrimitiveSettings({ panel, show, close, dark, ...editor }: Edito
       <div className="grid min-h-0 gap-3 overflow-auto overscroll-contain p-4 text-sm">
         {panel === 'frame' && <FrameSettings dark={dark} {...editor} />}
         {panel === 'button' && <>
+          <PickOne label={t('color')} value={options.buttonTone} items={['content', 'accent'] as const}
+            display={tone => t(tone === 'content' ? 'neutral' : 'accent')} select={buttonTone => change({ buttonTone })} />
           <div className="grid grid-cols-2 gap-3">
             {flag('left', t('leftIcon'))}{flag('right', t('rightIcon'))}
           </div>

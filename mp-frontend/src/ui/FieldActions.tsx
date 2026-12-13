@@ -12,7 +12,10 @@ type HelpProps = {
   beside?: RefObject<HTMLElement | null>
 }
 
-export function FieldHelp({ description, issue, warning, beside, pinMessage = true }: HelpProps & { pinMessage?: boolean }) {
+export function FieldHelp({ description, issue, warning, beside, side = 'inline-end', pinMessage = true }: HelpProps & {
+  side?: 'inline-end' | 'bottom'
+  pinMessage?: boolean
+}) {
   const gap = useRef<HTMLSpanElement>(null)
   const content = issue || warning || description
   if (!content) return null
@@ -27,7 +30,7 @@ export function FieldHelp({ description, issue, warning, beside, pinMessage = tr
       {pinned && !beside && <span aria-hidden ref={gap} className="min-w-0 flex-1 self-stretch" />}
       <Hint content={content} tone={tone} pinned={pinned}
         placement={!pinned ? undefined : beside ? {
-          anchor: beside, side: 'inline-end', collisionAvoidance: { fallbackAxisSide: 'none' },
+          anchor: beside, side, collisionAvoidance: { fallbackAxisSide: 'none' },
         } : {
           anchor: gap, align: 'end', sideOffset: ({ anchor }) => 2 - anchor.height,
         }}

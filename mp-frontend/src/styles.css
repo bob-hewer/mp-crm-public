@@ -12,7 +12,7 @@
 
 @theme {
   --font-sans: "Nunito Sans Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-sans--font-variation-settings: "YTLC" 520;
+  --font-sans--font-variation-settings: "YTLC" 518;
 }
 
 @theme {
@@ -91,7 +91,9 @@
   --spacing-field-label: 11rem;
   --spacing-field-empty: 12.5rem;
   --spacing-field-date: 11.5rem;
-  --spacing-field-datetime: 16rem;
+  --spacing-field-datetime: 14rem;
+  --spacing-field-date-range: 18.5rem;
+  --spacing-field-datetime-range: 24.5rem;
   --spacing-entry: 8ch;
   --spacing-segment: 5ch;
   --spacing-choice-limit: 100px;
@@ -135,6 +137,23 @@
   --spacing-inset-5xl: 0.3125rem;
   --spacing-icon-5xl: 3rem;
   --spacing-gutter-5xl: 1.25rem;
+}
+
+/* The next segment owns each join. Paint outside the leaf's content box
+   into the reserved divider pixel, keeping both group layouts identical. */
+@utility segment-borders {
+  & .control-frame:not([data-control-group]) {
+    @apply relative border-0! inset-ring-0!;
+    &::after {
+      @apply pointer-events-none absolute inset-0 rounded-[inherit] border-action border-inherit;
+      content: '';
+      border-style: inherit;
+      inset-inline-start: var(--join-start, 0);
+      inset-block-start: var(--join-top, 0);
+      border-inline-end-width: var(--join-end, var(--border-width-action));
+      border-block-end-width: var(--join-bottom, var(--border-width-action));
+    }
+  }
 }
 
 /* A compound field has one action area. Each collection row has its own.

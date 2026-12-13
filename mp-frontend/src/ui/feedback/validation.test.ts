@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { checkInput, requiredState, type EditorField } from './validation'
+import { checkInput, requiredState, unfamiliarZone, type EditorField } from './validation'
 
 describe('local checks before submitting an edit', () => {
+  it('distinguishes an unfamiliar domain suffix from a syntax error', () => {
+    expect(unfamiliarZone('url', 'http://Example.orgsdvsdvsdv:8080/a.org')).toBe('.orgsdvsdvsdv')
+    expect(unfamiliarZone('email', 'studio@example.orgваиваиватв')).toBe('.orgваиваиватв')
+    expect(unfamiliarZone('email', 'me@пример.рф')).toBeUndefined()
+    expect(unfamiliarZone('url', 'https://example.museum')).toBeUndefined()
+    expect(unfamiliarZone('url', 'https://127.0.0.1')).toBeUndefined()
+    expect(unfamiliarZone('url', 'https://local')).toBeUndefined()
+  })
+
   it('distinguishes clearing from incomplete input and keeps user text separate from parsed values', () => {
     const field = { type: 'integer', settings: { min: 0 } }
     expect(checkInput(field, '')).toEqual({ status: 'ok', value: null })

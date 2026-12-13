@@ -44,9 +44,9 @@ test('linear groups share one label width and offer only single-line presentatio
   await page.evaluate(() => document.fonts.ready)
   const rows = page.locator('[data-field-group] [data-field-type]')
   expect(await rows.evaluateAll(nodes => [...new Set(nodes.map(node => node.getAttribute('data-field-type')))].sort())).toEqual([
-    'auto_number', 'boolean', 'contact', 'createdAt', 'createdBy', 'currency', 'date', 'datetime', 'decimal',
+    'auto_number', 'boolean', 'contact', 'createdAt', 'createdBy', 'currency', 'date', 'dateRange', 'datetime', 'datetimeRange', 'decimal',
     'duration', 'email', 'enum', 'expression', 'integer', 'lookup', 'multi_enum', 'parent', 'parent_many',
-    'phone', 'relation', 'relation_many', 'rollup', 'short_text', 'updatedAt', 'updatedBy', 'url', 'uuid',
+    'phone', 'relation', 'relation_many', 'rollup', 'short_text', 'time', 'updatedAt', 'updatedBy', 'url', 'uuid',
   ])
   expect(await rows.evaluateAll(nodes => nodes.every(node =>
     node.getBoundingClientRect().height === 32 && node.getAttribute('data-field-layout') === 'linear'))).toBe(true)
@@ -80,7 +80,7 @@ test('linear groups share one label width and offer only single-line presentatio
 
 test('date masks keep their editable width and can scroll inside a narrow group', async ({ page }) => {
   await page.goto('/e2e/components.html?fields&linear')
-  for (const [type, width] of [['date', 184], ['datetime', 256]] as const) {
+  for (const [type, width] of [['date', 184], ['datetime', 224], ['dateRange', 296], ['datetimeRange', 392]] as const) {
     const row = controls(page, type)
     await row.locator('input').focus()
     await row.getByRole('button', { name: 'Очистить' }).click()
@@ -91,7 +91,7 @@ test('date masks keep their editable width and can scroll inside a narrow group'
   await page.setViewportSize({ width: 320, height: 740 })
   const time = controls(page, 'datetime')
   await time.locator('input').focus()
-  expect(await time.evaluate(node => node.scrollWidth)).toBeGreaterThanOrEqual(256)
+  expect(await time.evaluate(node => node.scrollWidth)).toBeGreaterThanOrEqual(224)
   await time.evaluate(node => node.scrollTo(node.scrollWidth, 0))
   await expect.poll(() => time.evaluate(node => node.scrollLeft)).toBeGreaterThan(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)

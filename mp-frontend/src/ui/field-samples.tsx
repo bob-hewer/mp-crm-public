@@ -3,10 +3,14 @@ import type { ReactNode, Ref } from 'react'
 import { parsePhoneNumber } from 'react-phone-number-input'
 import type en from '../../resources/i18n/en/fields.json'
 import { InputControl, type InputControlProps } from './ActionControls'
+import { CalendarControl } from './CalendarControl'
+import { temporalIssue } from './calendar-values'
 import { SelectControl } from './ChoiceControls'
 import { CollectionControl } from './CollectionControl'
 import { ControlGroup } from './ControlGroup'
 import { MultiChoiceControl } from './MultiChoiceControl'
+import { CurrencyControl } from './CurrencyControl'
+import { UrlControl, withUrlScheme } from './UrlControl'
 import { PhoneControl } from './PhoneControl'
 import { CopyFieldValue } from './FieldActions'
 import { Tag } from './Tag'
@@ -15,13 +19,14 @@ import { SwitchControl, TextareaControl } from './ValueControls'
 import { AttachmentControl } from './AttachmentControl'
 import { useFieldDraft, useFieldSession, type PreparedDraft } from './field-edit'
 import { describeIssue, feedbackLabels } from './feedback/messages'
-import { checkInput } from './feedback/validation'
+import { checkInput, unfamiliarZone } from './feedback/validation'
 import { useFieldContent, useFieldPresentation } from './field-presentation'
 import type { Labels } from './primitive-preview'
 
 export type FieldLabels = (key: keyof typeof en | Parameters<Labels>[0]) => string
 export const sections = {
   details: ['short_text', 'integer', 'decimal', 'currency', 'date', 'datetime', 'duration', 'boolean', 'long_text'],
+  calendarTools: ['time', 'dateRange', 'datetimeRange'],
   contacts: ['phone', 'email', 'url', 'contact'],
   links: ['enum', 'multi_enum'],
   collections: ['string_array', 'multi_phone', 'multi_email', 'multi_url', 'multi_contact', 'attachments'],
@@ -37,6 +42,10 @@ export function staticValues(t: FieldLabels) {
 
 type Sample = FieldControl & { t: FieldLabels; locale?: 'ru' | 'en' }
 type FieldType = typeof sections[keyof typeof sections][number]
+const temporalValues = {
+  date: '2026-11-20', datetime: '2026-10-12 11:30', duration: '00:01:30',
+  time: '10:15', dateRange: '2026-10-12 – 2026-10-16', datetimeRange: '2026-10-12 11:30 – 2026-10-12 13:00',
+}
 const contactTypes = ['email', 'phone', 'url'] as const
 // Native email inputs convert international domains to ASCII. Address fields
 // keep the exact draft until commit and hint the appropriate mobile keyboard.
@@ -100,7 +109,8 @@ function Contact({ label, appearance, t, locale = 'ru', ref, disabled, placehold
   const input = { ref, label, appearance, endContent, value: value.text, onValueChange: (text: string) => onValueChange({ ...value, text }) }
   const entry = value.kind === 'phone'
     ? <PhoneControl {...input} locale={locale} countryLabel={t('country')} clearLabel={clearLabel} />
-    : <InputControl {...input} type="text" inputMode={value.kind} addHint={!!placeholder} placeholder={placeholder}
+    : value.kind === 'url' ? <UrlControl {...input} placeholder={placeholder} clearLabel={clearLabel} />
+    : <InputControl {...input} type="text" inputMode="email" addHint={!!placeholder} placeholder={placeholder}
         clear={clearText(clearLabel, input.onValueChange)} />
   const kind = !hideKind && (
     <Field.Root className="flex items-stretch">
@@ -110,7 +120,11 @@ function Contact({ label, appearance, t, locale = 'ru', ref, disabled, placehold
           const kind = contactTypes[options.indexOf(option)]
           if (kind === value.kind) return
           // A contact may have been pasted before its kind was selected.
-          const text = kind === 'phone' ? parsePhoneNumber(value.text, { extract: false })?.number ?? '' : value.text
+          let text = value.text
+          if (kind === 'phone') text = parsePhoneNumber(text, { extract: false })?.number ?? ''
+          // Preserve an email as an invalid site instead of interpreting its
+          // local part as URL credentials when switching the contact kind.
+          if (kind === 'url' && !/^[^/?]*@/.test(text)) text = withUrlScheme(text)
           onValueChange({ ...value, kind, text })
         }} />
     </Field.Root>
@@ -159,18 +173,26 @@ export function FieldSample({ fieldType, ...props }: Sample & { fieldType: Field
   const choice = { ...control, emptyLabel: t('empty') }
   const contact: ContactValue = { kind: 'email', text: examples.email.initial, note: t('work') }
   const message = diagnostics[props.locale ?? 'ru']
-  function address(kind: 'email' | 'url', text: string, index?: number): PreparedDraft<string> {
+  function numeric(type: 'integer' | 'decimal', input: string): PreparedDraft<string> {
+    const result = checkInput({ type }, input)
+    if (result.status === 'ok') return { value: result.value == null ? '' : String(result.value) }
+    return { issue: result.status === 'unresolved' ? message('unchecked') : describeIssue(result, message) }
+  }
+  function address(kind: 'email' | 'url' | 'phone', text: string, index?: number): PreparedDraft<string> {
     // A standalone address can be cleared. An existing row must have a value
     // until the user removes that row explicitly.
     const result = checkInput({ type: kind, settings: { required: index !== undefined } }, text)
-    if (result.status === 'ok') return { value: typeof result.value === 'string' ? result.value : '' }
-    const reason = result.status === 'unresolved' ? message('unchecked') : describeIssue(result, message)
-    return { issue: index === undefined ? reason : message('rowMessage', { row: index + 1, message: reason }) }
+    const atRow = (text: string) => index === undefined ? text : message('rowMessage', { row: index + 1, message: text })
+    if (result.status === 'ok') {
+      const value = typeof result.value === 'string' ? result.value : ''
+      const zone = kind !== 'phone' && unfamiliarZone(kind, value)
+      return { value, warning: zone ? atRow(message('unknownZone', { zone })) : undefined }
+    }
+    return { issue: atRow(result.status === 'unresolved' ? message('unchecked') : describeIssue(result, message)) }
   }
   function prepareContact(value: ContactValue, index?: number): PreparedDraft<ContactValue> {
-    if (value.kind === 'phone') return { value }
     const next = address(value.kind, value.text, index)
-    return 'issue' in next ? next : { value: { ...value, text: next.value } }
+    return 'issue' in next ? next : { value: { ...value, text: next.value }, warning: next.warning }
   }
   switch (fieldType) {
     case 'short_text': return <SampleInput {...entry} required={props.required} initial={t('name')} />
@@ -180,38 +202,48 @@ export function FieldSample({ fieldType, ...props }: Sample & { fieldType: Field
       </Draft>
     )
     case 'phone': return (
-      <Draft inlineCopy initial={examples.phone.initial} display={displayPhone}>
+      <Draft inlineCopy initial={examples.phone.initial} display={displayPhone} prepare={value => address('phone', value)}>
         {(draft, endContent) => <PhoneControl {...entry} {...draft} endContent={endContent} locale={props.locale ?? 'ru'} countryLabel={t('country')} />}
       </Draft>
     )
-    case 'email':
-    case 'url': return <SampleInput {...entry} type="text" {...examples[fieldType]} prepare={value => address(fieldType, value)} />
+    case 'email': return <SampleInput {...entry} type="text" {...examples.email} prepare={value => address('email', value)} />
+    case 'url': return (
+      <Draft inlineCopy initial={examples.url.initial} display={value => value} prepare={value => address('url', value)}>
+        {(draft, endContent) => <UrlControl {...entry} {...draft} endContent={endContent} />}
+      </Draft>
+    )
     case 'contact': return (
       <Draft inlineCopy initial={contact} display={displayContact} prepare={prepareContact}>
         {(draft, endContent) => <Contact {...props} {...draft} endContent={endContent} clearLabel={clearLabel} />}
       </Draft>
     )
     case 'integer':
-    case 'decimal':
-    case 'duration': return <SampleInput {...entry} inputMode={fieldType === 'decimal' ? 'decimal' : 'numeric'}
-      className="tabular-nums" initial={{ integer: '12', decimal: '10.0', duration: '2180' }[fieldType]} />
+    case 'decimal': return <SampleInput {...entry} inputMode={fieldType === 'decimal' ? 'decimal' : 'numeric'}
+      className="tabular-nums" initial={fieldType === 'integer' ? '12' : '10.0'} prepare={value => numeric(fieldType, value)} />
     case 'currency': return (
-      <Draft inlineCopy initial={{ amount: '1200.00', unit: 'RUB' }} display={value => value.amount ? value.amount + ' ' + value.unit : ''}>
-        {({ value, onValueChange }, endContent) => (
-          <ControlGroup {...control} growIndex={0}>
-            <InputControl {...control} className="tabular-nums" inputMode="decimal" value={value.amount} endContent={endContent}
-              clear={clearText(clearLabel, amount => onValueChange({ ...value, amount }))}
-              onValueChange={amount => onValueChange({ ...value, amount })} />
-            <Field.Root className="flex items-stretch">
-              <SelectControl {...choice} label={t('unit')} items={['RUB', 'EUR', 'USD']} value={value.unit}
-                onValueChange={unit => { if (unit) onValueChange({ ...value, unit }) }} />
-            </Field.Root>
-          </ControlGroup>
-        )}
+      <Draft inlineCopy initial={{ amount: '1200.00', unit: 'RUB' }} display={value => value.amount ? value.amount + ' ' + value.unit : ''}
+        prepare={value => {
+          const amount = numeric('decimal', value.amount)
+          return 'issue' in amount ? amount : { value: { ...value, amount: amount.value } }
+        }}>
+        {(draft, endContent) => <CurrencyControl {...choice} {...draft} endContent={endContent} clearLabel={clearLabel}
+          locale={props.locale ?? 'ru'} unitLabel={t('unit')} units={['RUB', 'EUR', 'USD']} />}
       </Draft>
     )
-    case 'date': return <SampleInput {...entry} type="date" initial="2026-11-20" />
-    case 'datetime': return <SampleInput {...entry} type="datetime-local" initial="2026-10-12T11:30" />
+    case 'date':
+    case 'datetime':
+    case 'time':
+    case 'dateRange':
+    case 'datetimeRange':
+    case 'duration': return (
+      <Draft inlineCopy initial={temporalValues[fieldType]} display={value => value} prepare={value => {
+        const issue = temporalIssue(fieldType, value)
+        return issue ? { issue: t(issue) } : { value }
+      }}>
+        {(draft, endContent) => <CalendarControl {...entry} {...draft} endContent={endContent} kind={fieldType}
+          t={t} locale={props.locale ?? 'ru'} />}
+      </Draft>
+    )
     case 'boolean': return (
       <Draft initial={true} display={value => t(value ? 'yes' : 'no')}>
         {({ value, onValueChange }) => <SwitchControl disabled={disabled} appearance={{ ...appearance, variant: 'ghost' }}
@@ -240,7 +272,8 @@ export function FieldSample({ fieldType, ...props }: Sample & { fieldType: Field
     )
     case 'multi_phone': return (
       <CollectionControl {...entry} addLabel={t('add')} removeLabel={t('remove')}
-        initial={[examples.phone.initial]} blank="" display={displayPhone} filled={value => !!value}>
+        initial={[examples.phone.initial]} blank="" display={displayPhone} filled={value => !!value}
+        prepareItem={(value, index) => address('phone', value, index)}>
         {row => <PhoneControl {...row} appearance={appearance} locale={props.locale ?? 'ru'} countryLabel={t('country')} />}
       </CollectionControl>
     )
@@ -251,8 +284,10 @@ export function FieldSample({ fieldType, ...props }: Sample & { fieldType: Field
         initial={[lists[fieldType].initial || t('alias')]} blank="" filled={value => !!value.trim()}
         prepareItem={fieldType === 'string_array' ? undefined
           : (value, index) => address(fieldType === 'multi_email' ? 'email' : 'url', value, index)}>
-        {({ clearLabel, ...row }) => <InputControl {...row} addHint={!!row.placeholder}
-          clear={clearText(clearLabel, row.onValueChange)} appearance={appearance} type="text" inputMode={lists[fieldType].inputMode} />}
+        {({ clearLabel, ...row }) => fieldType === 'multi_url'
+          ? <UrlControl {...row} appearance={appearance} clearLabel={clearLabel} />
+          : <InputControl {...row} addHint={!!row.placeholder}
+              clear={clearText(clearLabel, row.onValueChange)} appearance={appearance} type="text" inputMode={lists[fieldType].inputMode} />}
       </CollectionControl>
     )
     case 'attachments': return (

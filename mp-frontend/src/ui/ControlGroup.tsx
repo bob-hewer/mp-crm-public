@@ -1,4 +1,5 @@
 import { Children, createContext, useContext, useRef, type ReactNode, type RefObject } from 'react'
+import { useFieldPresentation } from './field-presentation'
 import { colorTransition } from './button-preview'
 import { controlProps, minimumHeight, type ControlAppearance } from './control-appearance'
 
@@ -7,6 +8,7 @@ type Segment = {
   sharePopupAnchor: boolean
   tone: ControlAppearance['tone']
   hideDividers: boolean
+  segmentBorders: boolean
   autoWidth: boolean
 }
 
@@ -23,11 +25,12 @@ type GroupProps = {
   appearance: ControlAppearance
   label?: string
   sharePopupAnchor?: boolean
+  segmentBorders?: boolean
   children: ReactNode
   disabled?: boolean
 } & (
-  | { orientation?: 'horizontal'; growIndex?: number; segmentBorders?: boolean; segmentClasses?: readonly string[] }
-  | { orientation: 'vertical'; growIndex?: never; segmentBorders?: never; segmentClasses?: never }
+  | { orientation?: 'horizontal'; growIndex?: number; segmentClasses?: readonly string[] }
+  | { orientation: 'vertical'; growIndex?: never; segmentClasses?: never }
 )
 
 // Only the controls paint their hover fill.
@@ -38,9 +41,12 @@ const sharedFrame = '[&_.control-frame]:rounded-none! [&_.control-frame]:border-
 const sharedStroke = `relative inset-ring-0! after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit]
   after:inset-ring-(length:--border-width-action) after:inset-ring-action-normal-stroke/(--opacity-action-normal-stroke)
   motion-safe:after:transition-shadow motion-safe:after:duration-150 motion-safe:after:ease-out`
-// Clip the trailing stroke so only the next segment paints a translucent join.
-const joined = `not-last:overflow-clip not-last:[&>*]:-me-(--border-width-action) not-last:[&>*]:grow
+// Each slot marks the edges that meet a neighbour. The markers propagate
+// through nested groups to the leaf controls that paint their own strokes.
+const joined = `not-first:border-s border-transparent not-first:[--join-start:-1px] not-last:[--join-end:0px]
   not-first:[&_.control-frame]:rounded-s-none! not-last:[&_.control-frame]:rounded-e-none!`
+const joinedRows = `border-transparent not-first:[--join-top:-1px] not-last:[--join-bottom:0px]
+  not-first:[&_.control-frame]:rounded-t-none! not-last:[&_.control-frame]:rounded-b-none!`
 
 // Vertical rows share one pixel with the divider to keep the sum of their control heights.
 const verticalSegment = 'flex min-w-0 flex-col not-first:-mt-px not-first:border-t'
@@ -64,14 +70,17 @@ export function ControlGroup({
   const hideDividers = parent?.hideDividers || appearance.variant === 'ghost'
   const tone = appearance.tone ?? parent?.tone ?? 'content'
   const divider = hideDividers ? 'border-transparent' : 'border-control-border'
-  const separate = !!segmentBorders && !parent
+  const presentation = useFieldPresentation()
+  const separate = parent?.segmentBorders ?? segmentBorders ?? presentation.segmentBorders ?? false
+  const outline = separate
+    ? `border-transparent! inset-ring-0! ${parent ? 'overflow-visible!' : 'segment-borders'}` : sharedFrame
   const stroke = !parent && !separate && appearance.border.line === 'solid' ? sharedStroke : ''
-  const edge = separate ? joined : vertical ? divider : `not-first:border-s ${divider}`
+  const edge = separate ? (vertical ? joinedRows : joined) : vertical ? divider : `not-first:border-s ${divider}`
   const width = vertical || growIndex !== undefined ? 'w-full min-w-0' : ''
   return (
-    <div ref={frameRef} role={label ? 'group' : undefined} aria-label={label} aria-disabled={disabled || undefined}
+    <div ref={frameRef} data-control-group="" role={label ? 'group' : undefined} aria-label={label} aria-disabled={disabled || undefined}
       data-disabled={disabled ? '' : undefined} style={frame.style}
-      className={`${frame.className} ${minimumHeight[appearance.size]} ${width} ${groupFrame} ${stroke} ${separate ? 'border-0! inset-ring-0!' : sharedFrame} ${vertical ? 'flex-col' : ''}`}>
+      className={`${frame.className} ${minimumHeight[appearance.size]} ${width} ${groupFrame} ${stroke} ${outline} ${vertical ? 'flex-col' : ''}`}>
       <ControlDisabledContext.Provider value={disabled}>
         {Children.map(children, (child, index) => {
           if (!child) return null
@@ -80,7 +89,7 @@ export function ControlGroup({
             : `${horizontalSegment} ${autoWidth ? 'shrink-0' : 'min-w-0 flex-1'}`
           return (
             <div className={`${layout} ${edge} ${colorTransition} ${segmentClasses?.[index] ?? ''}`}>
-              <GroupSegment.Provider value={{ anchor, sharePopupAnchor: shared, tone, hideDividers, autoWidth }}>
+              <GroupSegment.Provider value={{ anchor, sharePopupAnchor: shared, tone, hideDividers, autoWidth, segmentBorders: separate }}>
                 {child}
               </GroupSegment.Provider>
             </div>

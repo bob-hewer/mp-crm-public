@@ -8,8 +8,8 @@ import { FloatingPreviewPanel } from './FloatingPreviewPanel'
 import { PreviewHeader, previewTool } from './PreviewHeader'
 import { PickOne } from './PrimitiveSettings'
 import { TagExamples } from './TagExamples'
-import { Tag, tagDefaults, tagSizes, type TagShape } from './Tag'
-import { buttonTone, radii, states, variants, type State, type Variant } from './button-preview'
+import { Tag, tagDefaults, tagSizes, tagVariants, type TagShape, type TagVariant } from './Tag'
+import { buttonTone, radii, states, type State } from './button-preview'
 import { borderStyles, type ControlAppearance } from './control-appearance'
 import type { CompactSize } from './control-size'
 import { buttonPalettes, color, initialThemes, shades, themeVariables, widths, type ThemeTokens, type Tone } from './order-theme'
@@ -30,7 +30,7 @@ type Options = Record<typeof flags[number], boolean> & Row & {
   font: CompactSize | 'auto'
   icon: CompactSize | 'auto'
   state: State | 'auto'
-  rows: Partial<Record<Variant, Partial<Row>>>
+  rows: Partial<Record<TagVariant, Partial<Row>>>
 }
 
 function defaults(t: Labels): Options {
@@ -42,7 +42,7 @@ function defaults(t: Labels): Options {
 }
 
 type Editor = { t: Labels; options: Options; change: (patch: Partial<Options>) => void }
-type Panel = 'allTags' | Variant
+type Panel = 'allTags' | TagVariant
 
 function Settings({ t, options, change, panel, show, dark }: Editor & {
   panel: Panel; show: (panel: Panel | null) => void; dark: boolean
@@ -57,7 +57,7 @@ function Settings({ t, options, change, panel, show, dark }: Editor & {
       toolbar={<select className="rounded-md border border-current/20 bg-transparent p-1.5" aria-label={t('options')}
         value={panel} onChange={event => show(event.target.value as Panel)}>
         <option value="allTags">{t('allTags')}</option>
-        {variants.map(variant => <option key={variant}>{variant}</option>)}
+        {tagVariants.map(variant => <option key={variant}>{variant}</option>)}
       </select>}>
       <div className="grid min-h-0 gap-4 overflow-auto overscroll-contain p-4 text-sm">
         {panel === 'allTags' && <>
@@ -123,7 +123,7 @@ function Matrix({ shape, t, dark, options, show, report }: {
         </tr>
       </thead>
       <tbody>
-        {variants.map(variant => {
+        {tagVariants.map(variant => {
           const row = { ...options, ...options.rows[variant] }
           const shade = row.shade === 'auto' ? buttonTone(dark).shade : row.shade
           return (

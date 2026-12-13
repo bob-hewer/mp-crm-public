@@ -1,3 +1,5 @@
+import { test as isLink } from 'linkifyjs'
+
 // A check consumes one logical editor input and the readable values of its dependencies.
 // "ok" covers only this local check. Graph and private rules still belong to the server.
 type Atom = string | number | boolean | null
@@ -115,6 +117,15 @@ function trimSpace(text: string) {
   let end = text.length
   while (/\p{White_Space}/u.test(text[end - 1])) end--
   return text.slice(start, end)
+}
+
+// Go checks syntax, not public delegation. Advise about a possible typo
+// without blocking a private domain or a zone newer than the bundled list.
+export function unfamiliarZone(type: 'email' | 'url', normalized: string) {
+  const host = type === 'email' ? normalized.split('@')[1] : /^https?:\/\/([^/?#:]+)/i.exec(normalized)?.[1]
+  const zone = host?.split('.').at(-1)?.toLowerCase()
+  if (!host?.includes('.') || !zone || zone.startsWith('xn--') || /^\d+$/.test(zone)) return
+  if (!isLink('example.' + zone, 'url')) return '.' + zone
 }
 
 function textInput(type: string, text: string, settings: Settings): InputCheck {

@@ -10,7 +10,7 @@ test('pinned messages follow language changes and keep both linear values visibl
   const email = field(page, 'email').getByRole('textbox')
   const url = field(page, 'url').getByRole('textbox')
   for (const input of [email, url]) {
-    await input.fill('not-valid')
+    await input.fill(input === url ? 'not valid' : 'not-valid')
     await input.press('Enter')
   }
   const popups = page.getByRole('tooltip').filter({ hasText: /email|http/ })
@@ -52,6 +52,7 @@ const addresses = [
 ]
 
 for (const { type, invalid, message, input, normalized } of addresses) {
+  const visible = (text: string) => type === 'url' ? text.replace(/^\s*https:\/\//, '') : text
   test(type + ' checks on commit, keeps rejected text and normalizes only the accepted value', async ({ page }) => {
     await page.goto('/e2e/components.html?fields')
     const row = field(page, type)
@@ -63,15 +64,16 @@ for (const { type, invalid, message, input, normalized } of addresses) {
     if (type === 'email') await editor.press('Enter')
     else await editor.blur()
     await expect(alert).toHaveText(message)
-    await expect(editor).toHaveValue(invalid)
+    await expect(editor).toHaveValue(visible(invalid))
     await expect(editor).toHaveAttribute('aria-invalid', 'true')
     await expect(row.locator('[data-field-help=issue]')).toHaveAccessibleName(message)
 
     await editor.fill(input)
     await expect(alert).toHaveCount(0)
-    await expect(editor).toHaveValue(input)
+    await expect(editor).toHaveValue(visible(input))
     await editor.press('Enter')
-    await expect(editor).toHaveValue(normalized)
+    await expect(editor).toHaveValue(visible(normalized))
+    if (type === 'url') await expect(editor).toHaveAttribute('aria-description', 'https://')
     await expect(editor).not.toHaveAttribute('aria-invalid', 'true')
 
     await editor.fill(invalid)
@@ -79,7 +81,7 @@ for (const { type, invalid, message, input, normalized } of addresses) {
     await editor.blur()
     await expect(alert).toHaveText(message)
     await editor.press('Escape')
-    await expect(editor).toHaveValue(normalized)
+    await expect(editor).toHaveValue(visible(normalized))
     await expect(alert).toHaveCount(0)
   })
 
@@ -96,14 +98,14 @@ for (const { type, invalid, message, input, normalized } of addresses) {
     else await list.getByRole('button', { name: 'Добавить', exact: true }).click()
     await expect(alert).toHaveText('Строка 2. ' + message)
     await expect(rows).toHaveCount(2)
-    await expect(pending).toHaveValue(invalid)
+    await expect(pending).toHaveValue(visible(invalid))
     await expect(pending).toBeFocused()
 
     await pending.fill(input)
     await expect(alert).toHaveCount(0)
     await pending.press('Enter')
     await expect(rows).toHaveCount(3)
-    await expect(rows.nth(1)).toHaveValue(normalized)
+    await expect(rows.nth(1)).toHaveValue(visible(normalized))
     await expect(pending).toHaveValue('')
 
     await rows.nth(1).fill(invalid)
@@ -111,9 +113,9 @@ for (const { type, invalid, message, input, normalized } of addresses) {
     await pending.press('Enter')
     await expect(alert).toHaveText('Строка 2. ' + message)
     await expect(rows).toHaveCount(3)
-    await expect(pending).toHaveValue(input)
+    await expect(pending).toHaveValue(visible(input))
     await pending.press('Escape')
-    await expect(rows.nth(1)).toHaveValue(normalized)
+    await expect(rows.nth(1)).toHaveValue(visible(normalized))
     await expect(pending).toHaveValue('')
     await expect(alert).toHaveCount(0)
   })
@@ -163,4 +165,66 @@ test('multi_contact keeps an invalid entry and its note until a valid address is
   await expect(notes.nth(1)).toHaveValue('Вторая почта')
   await expect(emails.last()).toHaveValue('')
   await expect(notes.last()).toHaveValue('')
+})
+
+for (const kind of ['integer', 'decimal', 'currency']) {
+  test(kind + ' blocks invalid amounts on commit without losing the previous value', async ({ page }) => {
+    await page.goto('/e2e/components.html?fields&linear')
+    const row = field(page, kind)
+    const input = row.getByRole('textbox')
+    const previous = await input.inputValue()
+    const alert = row.getByRole('alert')
+    await input.fill('123x')
+    await expect(alert).toHaveCount(0)
+    await input.press('Enter')
+    await expect(alert).toHaveText(kind === 'integer' ? feedback.invalid_integer : feedback.invalid_decimal)
+    await expect(input).toHaveValue('123x')
+    await input.fill('25')
+    await expect(alert).toHaveCount(0)
+    await input.press('Escape')
+    await expect(input).toHaveValue(previous)
+  })
+}
+
+test('unknown email and URL zones warn without blocking the edit or changing the saved value', async ({ page }) => {
+  await page.goto('/e2e/components.html?fields')
+  for (const [kind, text] of [['email', 'studio@example.orgваиваиватв'], ['url', 'example.orgsdvsdvsdv']]) {
+    const row = field(page, kind)
+    const input = row.getByRole('textbox')
+    const warning = row.locator('[data-field-help=warning]')
+    await input.fill(text)
+    await expect(warning).toHaveCount(0)
+    await input.press('Enter')
+    await expect(row.getByRole('alert')).toHaveCount(0)
+    await expect(warning).toHaveAccessibleName(new RegExp(text.split('.')[1]))
+    await input.fill(kind === 'email' ? 'studio@example.org' : 'example.org')
+    await expect(warning).toHaveCount(0)
+    await input.press('Escape')
+    await expect(input).toHaveValue(text)
+    await expect(warning).toHaveCount(1)
+  }
+})
+
+test('URL uses a separate, read-only protocol and preserves the complete address when copied', async ({ page }) => {
+  await page.context().grantPermissions(['clipboard-write', 'clipboard-read'])
+  await page.goto('/e2e/components.html?fields')
+  const row = field(page, 'url')
+  const input = row.getByRole('textbox')
+  await input.clear()
+  await input.pressSequentially('http://example.org/Mix')
+  await expect(input).toHaveValue('example.org/Mix')
+  await expect(input).toHaveAttribute('aria-description', 'http://')
+  await input.press('Enter')
+  await row.getByRole('button', { name: 'Копировать значение' }).click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('http://example.org/Mix')
+  for (const protocol of ['ftp://', 'wss://']) {
+    await input.fill(protocol + 'example.org')
+    await expect(input).toHaveValue('example.org')
+    await expect(input).toHaveAttribute('aria-description', protocol)
+    await input.blur()
+    await expect(row.getByRole('alert')).toHaveText(feedback.invalid_url)
+  }
+  await input.press('Escape')
+  await expect(input).toHaveValue('example.org/Mix')
+  await expect(input).toHaveAttribute('aria-description', 'http://')
 })

@@ -14,6 +14,7 @@ type Settings = {
   layout?: FieldLayout
   usage?: FieldUsage
   stretch?: boolean
+  segmentBorders?: boolean
   describe?: (fieldType: string) => string | undefined
   copy?: FieldCopyLabels
 }

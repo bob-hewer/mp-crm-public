@@ -42,10 +42,14 @@ type Props = {
   copy?: FieldCopyLabels | false
 }
 
-function controlWidth(fieldType: string, empty: boolean) {
-  if (fieldType === 'date') return 'w-field-date'
-  if (fieldType === 'datetime') return 'w-field-datetime'
-  return empty ? 'w-field-empty' : 'w-fit'
+// Reserve the full mask and both actions even when the value is empty.
+function dateMaskWidth(fieldType: string) {
+  switch (fieldType) {
+    case 'date': return { width: 'w-field-date', minimum: 'min-w-field-date' }
+    case 'datetime': return { width: 'w-field-datetime', minimum: 'min-w-field-datetime' }
+    case 'dateRange': return { width: 'w-field-date-range', minimum: 'min-w-field-date-range' }
+    case 'datetimeRange': return { width: 'w-field-datetime-range', minimum: 'min-w-field-datetime-range' }
+  }
 }
 
 export function CrmField({ widthUnits, controlId, outline = 'focus', standalone = false, label, fieldType,
@@ -62,7 +66,7 @@ export function CrmField({ widthUnits, controlId, outline = 'focus', standalone 
   const [{ filled, copyText }, publish] = useState<FieldSummary>({ filled: false })
   const copyLabels = copy ?? defaultCopy
   const className = frame(linear, widthUnits)
-  function contents(editing: boolean, saveError?: string) {
+  function contents(editing: boolean, saveError?: string, localWarning?: string) {
     const problem = issue || saveError
     const outlined = admin || outline === 'always' || (editing && !disabled) || !!problem
     const appearance: FieldControl['appearance'] = {
@@ -70,11 +74,8 @@ export function CrmField({ widthUnits, controlId, outline = 'focus', standalone 
       border: { ...defaultAppearance.border, width: 1, alpha: outlined ? 100 : 0, tone: problem ? buttonTone(dark, 'red') : undefined },
     }
     const viewCopy = editing || admin || disabled || !copyLabels ? undefined : copyLabels
-    const width = linear && !stretch ? controlWidth(fieldType, !filled) : 'w-full'
-    // Native date editors have several fixed-width segments. On narrow cards
-    // scroll the whole mask, including its action, without clipping the time.
-    const mask = linear && (fieldType === 'date' || fieldType === 'datetime')
-    const minimum = fieldType === 'date' ? 'min-w-field-date' : 'min-w-field-datetime'
+    const mask = linear ? dateMaskWidth(fieldType) : undefined
+    const width = linear && !stretch ? mask?.width ?? (filled ? 'w-fit' : 'w-field-empty') : 'w-full'
     return (
       <>
         <div className={caption(linear)}>
@@ -83,10 +84,10 @@ export function CrmField({ widthUnits, controlId, outline = 'focus', standalone 
               <span>{label}</span>{required && <span aria-hidden className="ms-1">*</span>}
             </Field.Label>
           } />
-          <FieldControlHelp beside={linear ? control : undefined} description={description ?? describe?.(fieldType)} issue={problem} warning={warning} />
+          <FieldControlHelp beside={linear ? control : undefined} description={description ?? describe?.(fieldType)} issue={problem} warning={localWarning ?? warning} />
         </div>
         <div ref={control} data-field-controls={standalone ? undefined : ''} className={`min-w-0 max-w-full ${width} ${mask ? 'overflow-x-auto' : ''}`}>
-          <div className={`flex items-start ${mask ? minimum : ''}`}>
+          <div className={`flex items-start ${mask?.minimum ?? ''}`}>
             <div className="flex min-w-0 flex-auto flex-col">
               <FieldContent.Provider value={{ publish, copy: viewCopy }}>
                 {children({ label, appearance, required, disabled })}

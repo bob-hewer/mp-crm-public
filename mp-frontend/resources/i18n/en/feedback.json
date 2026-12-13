@@ -90,6 +90,7 @@
   "invalid_decimal": "Enter a decimal number without leading zeros.",
   "incomplete_value": "Finish entering the value.",
   "duration_range": "Enter 0 to 315576000 seconds.",
+  "unknownZone": "Check the domain ending “{zone}”.",
   "invalid_email": "Check the email address.",
   "invalid_phone": "Enter a number with “+” and the country code, 2 to 15 digits in total.",
   "invalid_url": "Use an http:// or https:// address.",

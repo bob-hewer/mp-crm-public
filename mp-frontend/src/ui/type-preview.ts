@@ -44,7 +44,7 @@ export function classes(role: Role, value: PreviewStyle) {
 export const roles = Object.keys(initial) as Role[]
 export { defaultGap, gaps }
 const defaultFamily = 'Nunito Sans'
-export const lowercaseAxis = { family: 'Nunito Sans', min: 440, default: 520, max: 540 } as const
+export const lowercaseAxis = { family: 'Nunito Sans', min: 440, default: 518, max: 540 } as const
 
 function options(map: object) {
   return Object.keys(map).map(Number).sort((a, b) => a - b)

@@ -8,7 +8,7 @@ const copy = (row: Locator) => row.getByRole('button', { name: 'Копирова
 
 test('text entries expose a single clear action during the edit and Escape restores the value', async ({ page }) => {
   await page.goto('/e2e/components.html?fields')
-  for (const type of ['short_text', 'long_text', 'integer', 'decimal', 'duration', 'currency', 'phone', 'email', 'url', 'date', 'datetime']) {
+  for (const type of ['short_text', 'long_text', 'integer', 'decimal', 'duration', 'currency', 'phone', 'email', 'url', 'date', 'datetime', 'time', 'dateRange', 'datetimeRange']) {
     const row = field(page, type)
     const input = row.locator('input[aria-label]:not([aria-hidden=true]), textarea')
     const previous = await input.inputValue()

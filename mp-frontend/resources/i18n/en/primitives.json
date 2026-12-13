@@ -60,6 +60,8 @@
   "lineNote": "Note",
   "done": "Done",
   "options": "Options",
+  "neutral": "Neutral",
+  "segmentBorders": "Individual segment borders",
   "groupHint": "Choose any control for each position. Match row follows the row variant.",
   "copyControls": "Copy",
   "primaryControls": "Main controls",

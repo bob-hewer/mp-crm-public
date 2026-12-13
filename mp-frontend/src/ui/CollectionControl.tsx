@@ -45,14 +45,16 @@ export function CollectionControl<T>({
     undefined,
     ({ rows, pending }) => {
       const items = filled(pending.value) ? [...rows, pending] : [...rows]
+      let warning: string | undefined
       if (prepareItem) {
         for (const [index, item] of items.entries()) {
           const result = prepareItem(item.value, index)
           if ('issue' in result) return result
+          warning ??= result.warning
           items[index] = { ...item, value: result.value }
         }
       }
-      return { value: { rows: items, pending: { id: pending.id + 1, value: blank } } }
+      return { warning, value: { rows: items, pending: { id: pending.id + 1, value: blank } } }
     },
   )
 

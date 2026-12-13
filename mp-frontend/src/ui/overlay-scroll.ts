@@ -1,7 +1,9 @@
+import { scrollWheel } from './wheel-scroll'
+
 // Use a single capture listener for the document, nested lists, portals and
 // native textareas. Wrapping a Base UI popup or table changes its sizing and
 // focus owner. Only recently scrolled elements need an indicator or observer.
-const idleDelay = 2000
+const idleDelay = 1000
 const canScroll = /^(auto|scroll|overlay)$/
 
 function showThumb(owner: HTMLElement, vertical: boolean) {
@@ -28,10 +30,7 @@ function showThumb(owner: HTMLElement, vertical: boolean) {
     }
   }
   thumb.onlostpointercapture = () => { drag = undefined }
-  thumb.onwheel = event => {
-    event.preventDefault()
-    owner.scrollBy(event.deltaX || (vertical ? 0 : event.deltaY), vertical ? event.deltaY : 0)
-  }
+  thumb.onwheel = event => scrollWheel(owner, event, !vertical)
 
   return {
     remove: () => thumb.remove(),

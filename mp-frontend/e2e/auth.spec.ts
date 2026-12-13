@@ -128,10 +128,18 @@ test('remembers the explicit choices across registration and reload, then saves 
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.goto('/register')
   const shell = page.locator('main')
+  const switches = shell.getByRole('radiogroup')
+  async function checkSurface() {
+    const background = await shell.locator('section').evaluate(el => getComputedStyle(el).backgroundColor)
+    await expect(switches).toHaveCount(2)
+    for (const control of await switches.all()) await expect(control).toHaveCSS('background-color', background)
+  }
   await expect(page.getByRole('radio', { name: 'System theme' })).toBeChecked()
   await expect(shell).toHaveCSS('color-scheme', 'dark')
+  await checkSurface()
   await page.emulateMedia({ colorScheme: 'light' })
   await expect(shell).toHaveCSS('color-scheme', 'light')
+  await checkSurface()
   await page.getByRole('radio', { name: 'Dark theme' }).click()
   await page.getByRole('radio', { name: 'Русский' }).click()
   await page.reload()

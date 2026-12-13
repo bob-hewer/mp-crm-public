@@ -5,6 +5,7 @@ import {
 } from '@tanstack/react-table'
 import { colorTransition } from '../button-preview'
 import { textClasses } from '../typography'
+import { splitWheelAxes } from '../wheel-scroll'
 
 const features = tableFeatures({
   rowSortingFeature,
@@ -31,7 +32,7 @@ export function RecordTable<T extends object>({ label, emptyLabel, data, columns
   const alignment = (id: string) => alignEnd?.includes(id) ? 'text-end tabular-nums' : 'text-start'
 
   return (
-    <div className="w-full min-w-0 overflow-auto bg-surface">
+    <div ref={splitWheelAxes} className="w-full min-w-0 overflow-auto bg-surface">
       <table aria-label={label} className={`w-full whitespace-nowrap border-y border-divider ${textClasses('body', 'sm')}`}>
         <thead className="bg-elevated/60 text-muted">
           {table.getHeaderGroups().map(group => (

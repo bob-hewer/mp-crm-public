@@ -5,9 +5,9 @@ import { expect, it, vi } from 'vitest'
 import { InputControl } from './ActionControls'
 import { ControlGroup } from './ControlGroup'
 import { MonacoInput } from './MonacoInput'
-import { Tag, tagDefaults, type TagAppearance } from './Tag'
+import { Tag, tagDefaults, tagVariants, type TagAppearance } from './Tag'
 import { CrmField } from './CrmField'
-import { states, variants } from './button-preview'
+import { states } from './button-preview'
 import { controlProps, defaultAppearance } from './control-appearance'
 
 vi.mock('./MonacoEditor', () => ({ default: () => null }))
@@ -21,6 +21,10 @@ it('defaults to a subtle tag with the current theme accent', () => {
   expect(frame.style.getPropertyValue('--color-accent')).toBe('var(--color-blue-400)')
   expect(frame.style.getPropertyValue('--opacity-action-normal-fill')).toBe('10%')
   expect(frame.style.getPropertyValue('--border-width-action')).toBe('1px')
+})
+
+it('limits tag styling to five variants', () => {
+  expect(tagVariants).toEqual(['solid', 'outline', 'soft', 'subtle', 'ghost'])
 })
 
 it.each(['badge', 'pill'] as const)('keeps the %s frame when adding a keyboard action', async shape => {
@@ -134,7 +138,7 @@ it('keeps avatar, both icons and both actions independent of the tag click', asy
 it.each([false, true])('shares button colors and keeps the subtle border tied to the text in dark=%s', dark => {
   const tone = { palette: 'teal', shade: '800' } as const
   const { container, rerender } = render(<Tag shape="badge" label="Client" appearance={appearance} />)
-  for (const variant of variants) {
+  for (const variant of tagVariants) {
     const look = { ...defaultAppearance, variant, dark, tone }
     rerender(<Tag shape="badge" label="Client" appearance={look} />)
     const style = (container.firstElementChild as HTMLElement).style

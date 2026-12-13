@@ -127,7 +127,7 @@ test('the gallery switches from a cover to an avatar and fits a narrow screen', 
   await expect(page.getByRole('dialog')).toBeVisible()
 })
 
-test('scrolling reveals draggable overlay thumbs with no layout change until two seconds idle', async ({ page }) => {
+test('scrolling reveals draggable overlay thumbs with no layout change until one second idle', async ({ page }) => {
   await page.setViewportSize({ width: 480, height: 420 })
   await page.goto('/e2e/components.html?records')
   const scroller = page.getByRole('table').locator('..')
@@ -152,11 +152,107 @@ test('scrolling reveals draggable overlay thumbs with no layout change until two
   await page.mouse.move(bounds.x + 40, bounds.y + 2)
   await page.mouse.up()
   await expect.poll(() => scroller.evaluate(el => el.scrollLeft)).toBeGreaterThan(72)
-  await page.waitForTimeout(1500)
+  await page.waitForTimeout(500)
   await expect(thumb).toBeVisible()
-  await expect(thumb).toHaveCount(0, { timeout: 2000 })
+  await expect(thumb).toHaveCount(0, { timeout: 1000 })
   await expect(vertical).toHaveCount(0)
   expect(await dimensions()).toEqual(initial)
+})
+
+test('the table and the page keep both axes of a single wheel gesture', async ({ page }) => {
+  await page.setViewportSize({ width: 480, height: 420 })
+  await page.goto('/e2e/components.html?records')
+  const table = page.getByRole('table').locator('..')
+  await expect(table).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+  await table.evaluate(el => el.scrollIntoView({ block: 'start' }))
+  const positions = () => table.evaluate(el => [el.scrollLeft, window.scrollY])
+  const [x, y] = await positions()
+  await page.mouse.move(160, 150)
+  await page.mouse.wheel(48, 24)
+  await expect.poll(positions).toEqual([x + 48, y + 24])
+  const thumb = page.locator('[data-scroll-thumb=horizontal]')
+  await thumb.hover()
+  await page.mouse.wheel(-24, -12)
+  await expect.poll(positions).toEqual([x + 24, y + 12])
+  await page.mouse.move(160, 150)
+  await page.mouse.wheel(24, 0)
+  await page.mouse.wheel(0, 12)
+  await expect.poll(positions).toEqual([x + 48, y + 24])
+})
+
+test('the primitive matrix keeps its geometry while toggling adornments and individual segment borders', async ({ page }) => {
+  await page.goto('/e2e/components.html?primitives')
+  const table = page.getByRole('table').first()
+  await expect(table.locator('.monaco-editor').first()).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+  const rows = table.locator('tbody tr')
+  const geometry = () => rows.evaluateAll(items => items.map(row => {
+    const group = row.querySelector('[data-control-group]')!
+    return [row, group, ...group.children].map(element => {
+      const { width, height } = element.getBoundingClientRect()
+      return [width, height]
+    })
+  }))
+  const initial = await geometry()
+  await table.getByRole('button', { name: 'Инпут', exact: true }).click()
+  await page.getByLabel('Иконка слева').uncheck()
+  expect(await geometry()).toEqual(initial)
+  await page.getByLabel('Кнопка слева').check()
+  expect(await geometry()).toEqual(initial)
+  await page.getByLabel('Параметры').selectOption('group')
+  await page.getByLabel('Отдельные рамки сегментов').check()
+  await page.getByRole('button', { name: 'Свернуть панель' }).click()
+  expect(await geometry()).toEqual(initial)
+  const group = table.getByRole('group', { name: 'Группа' }).first()
+  const input = group.getByRole('textbox')
+  const add = group.getByRole('button', { name: 'Добавить' })
+  await input.press('Tab')
+  await expect(add).toBeFocused()
+  await expect(add).toHaveCSS('outline-style', 'solid')
+  await expect(add).toHaveCSS('outline-width', '1px')
+  expect(await add.evaluate(el => getComputedStyle(el, '::after').borderInlineStartWidth)).toBe('1px')
+  await add.press('Enter')
+  await expect(input).toHaveValue('121')
+})
+
+test('a contact can switch its nested frames without moving rows', async ({ page }) => {
+  await page.goto('/e2e/components.html?fields')
+  const contact = page.locator('[data-field-type=contact]')
+  const address = contact.getByRole('textbox').first()
+  const borders = page.getByRole('switch', { name: 'Отдельные рамки сегментов' })
+  await expect(borders).not.toBeChecked()
+  await page.evaluate(() => document.fonts.ready)
+  const dimensions = () => contact.locator('.control-frame').evaluateAll(nodes => nodes.map(el => [el.clientWidth, el.clientHeight]))
+  await address.focus()
+  const initial = await dimensions()
+  await borders.click()
+  await address.focus()
+  expect(await dimensions()).toEqual(initial)
+  const corner = contact.getByRole('combobox')
+  await expect(corner).toHaveCSS('border-bottom-right-radius', '0px')
+  await expect(corner).toHaveCSS('border-top-left-radius', '0px')
+  await expect(corner).toHaveCSS('border-top-right-radius', '6px')
+  await borders.click()
+  await address.focus()
+  expect(await dimensions()).toEqual(initial)
+})
+
+test('textarea actions stay above the resize handle', async ({ page }) => {
+  await page.goto('/e2e/components.html?fields')
+  const field = page.locator('[data-field-type=long_text]')
+  const value = field.getByRole('textbox')
+  await value.evaluate(el => { el.style.height = '150px' })
+  await field.hover()
+  for (const action of ['Копировать значение', 'Очистить']) {
+    if (action === 'Очистить') await value.focus()
+    const button = field.getByRole('button', { name: action, exact: true })
+    await expect(button).toBeVisible()
+    const input = (await value.boundingBox())!
+    const box = (await button.boundingBox())!
+    expect(box.x + box.width).toBeCloseTo(input.x + input.width)
+    expect(box.y - input.y).toBeCloseTo(2)
+  }
 })
 
 test('a centered radio, checkbox and switch use the same compact accent mark', async ({ page }) => {

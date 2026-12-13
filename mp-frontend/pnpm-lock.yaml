@@ -257,6 +257,9 @@ importers:
       libphonenumber-js:
         specifier: 1.13.18
         version: 1.13.18
+      linkifyjs:
+        specifier: 4.4.0
+        version: 4.4.0
       monaco-editor:
         specifier: 0.58.0
         version: 0.58.0

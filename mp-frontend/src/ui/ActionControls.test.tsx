@@ -188,11 +188,10 @@ it.each([false, true])('keeps neutral and colored strokes consistent inside and 
     <ButtonControl appearance={teal} label="Apply" />
   </>)
   const group = screen.getByRole('group', { name: 'Formula' })
-  expect(group).toHaveClass('border-0!', 'inset-ring-0!')
+  expect(group).toHaveClass('segment-borders', 'inset-ring-0!')
   expect(group).not.toHaveClass('[&_.control-frame]:border-0!')
   for (const button of within(group).getAllByRole('button')) {
-    expect(button.parentElement).toHaveClass('not-last:overflow-clip', 'not-last:[&>*]:-me-(--border-width-action)')
-    expect(button.parentElement).not.toHaveClass('not-first:border-s')
+    expect(button.parentElement).toHaveClass('not-first:border-s', 'border-transparent', 'not-last:[--join-end:0px]')
     expect(button.style.getPropertyValue('--border-width-action')).toBe('1px')
   }
   for (const state of ['normal', 'hover', 'pressed']) {

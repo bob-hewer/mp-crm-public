@@ -5,7 +5,7 @@ import { useTypePreview } from './type-preview'
 it('exports independent role edits with global preview settings and resets them together', () => {
   const { result } = renderHook(() => useTypePreview('ru'))
   const original = result.current.settings
-  expect(original.split('\n')[0]).toBe('Nunito Sans · gap-y-3 · YTLC 520')
+  expect(original.split('\n')[0]).toBe('Nunito Sans · gap-y-3 · YTLC 518')
   act(() => {
     result.current.changeFamily('Onest')
     result.current.changeGap('8')
@@ -32,7 +32,7 @@ it('keeps lowercase height specific to Nunito Sans until reset', () => {
   act(() => result.current.changeFamily('Nunito Sans'))
   expect(result.current.lowercaseHeight).toBe(523)
   act(() => result.current.reset())
-  expect(result.current.lowercaseHeight).toBe(520)
+  expect(result.current.lowercaseHeight).toBe(518)
 })
 
 it('steps all roles through named sizes while preserving independent edits and limits', () => {

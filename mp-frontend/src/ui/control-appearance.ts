@@ -103,7 +103,8 @@ export function controlFrame(
     if (!button && border.alpha !== undefined) style[`--opacity-action-${state}-stroke`] = `${border.alpha}%`
   }
   const className = [
-    'inline-flex shrink-0 items-center leading-tight focus-visible:outline-none',
+    'inline-flex shrink-0 items-center align-middle leading-tight',
+    'focus-visible:outline-1 focus-visible:-outline-offset-2 focus-visible:outline-current',
     'data-disabled:cursor-default data-disabled:opacity-50 data-disabled:*:pointer-events-none',
     colorTransition, border.line === 'solid' ? insetStroke : 'border-action',
     radius, lines[border.line], stateClasses[preview === 'auto' ? 'normal' : preview],

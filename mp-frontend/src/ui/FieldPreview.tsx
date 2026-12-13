@@ -37,6 +37,7 @@ export type FieldPreviewOptions = {
 export function Fields({ locale: initialLocale, restricted = false, relationsOnly = false, linear: initialLinear = false, admin = false }: FieldPreviewOptions) {
   const [linear, setLinear] = useState(initialLinear)
   const [stretch, setStretch] = useState(false)
+  const [segmentBorders, setSegmentBorders] = useState(false)
   const [help, setHelp] = useState(true)
   const [copy, setCopy] = useState(true)
   const usage = admin ? 'admin' : 'card'
@@ -69,6 +70,7 @@ export function Fields({ locale: initialLocale, restricted = false, relationsOnl
           <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1">
             <div><SwitchControl label={t('linear')} checked={linear} onCheckedChange={setLinear} appearance={toggle} /></div>
             {linear && <div><SwitchControl label={t('stretch')} checked={stretch} onCheckedChange={setStretch} appearance={toggle} /></div>}
+            <div><SwitchControl label={t('segmentBorders')} checked={segmentBorders} onCheckedChange={setSegmentBorders} appearance={toggle} /></div>
             <div><SwitchControl label={t('fieldHelp')} checked={help} onCheckedChange={setHelp} appearance={toggle} /></div>
             {!admin && <div><SwitchControl label={t('fieldCopy')} checked={copy} onCheckedChange={setCopy} appearance={toggle} /></div>}
             <div>
@@ -81,7 +83,7 @@ export function Fields({ locale: initialLocale, restricted = false, relationsOnl
               <IconRefresh className="size-4" />{t('reset')}
             </Button>
           </div>
-          <FieldSet locale={locale} layout={linear ? 'linear' : 'tile'} usage={usage} stretch={stretch}
+          <FieldSet locale={locale} layout={linear ? 'linear' : 'tile'} usage={usage} stretch={stretch} segmentBorders={segmentBorders}
             describe={help ? describe : undefined}
             copy={copy && !admin ? { copy: t('copyField'), copied: t('fieldCopied'), failed: t('fieldCopyFailed') } : undefined}>
             <div className="grid grid-cols-1 gap-3" key={revision}>
@@ -98,7 +100,7 @@ export function Fields({ locale: initialLocale, restricted = false, relationsOnl
                   <FieldLayoutGroup>
                     {types.filter(fieldType => !linear || fieldType !== 'long_text').map(fieldType => (
                       <CrmField key={fieldType} fieldType={fieldType} label={label(fieldType)} dark={dark}
-                        disabled={disabled} required={fieldType === 'short_text'}>
+                        widthUnits={fieldType === 'datetimeRange' ? 1.5 : 1} disabled={disabled} required={fieldType === 'short_text'}>
                         {control => <FieldSample {...control} fieldType={fieldType} locale={locale} t={t} />}
                       </CrmField>
                     ))}

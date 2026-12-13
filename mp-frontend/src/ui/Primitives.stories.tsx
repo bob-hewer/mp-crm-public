@@ -102,7 +102,9 @@ function GroupSample({ t, options, appearance, row }: SampleProps & { row: Row }
       default: return <ValueSample key={index} appearance={look} t={t} column={item.kind} />
     }
   }
-  return <ControlGroup disabled={options.disabled} appearance={appearance} label={t('group')}>{options.segments.map(segment)}</ControlGroup>
+  return <ControlGroup disabled={options.disabled} appearance={appearance} label={t('group')} segmentBorders={options.segmentBorders}>
+    {options.segments.map(segment)}
+  </ControlGroup>
 }
 
 const columns = ['input', 'monaco', 'select', 'combo', 'group'] as const
@@ -228,7 +230,7 @@ function Primitives({ locale: initialLocale }: { locale: 'ru' | 'en' }) {
               {variants.map(variant => (
                 <div key={variant} className="grid justify-items-center gap-2">
                   <span className="font-mono text-xs text-muted">{variant}</span>
-                  <ButtonSample toggle={kind === 'toggle'} t={t} options={options} appearance={{ ...sharedAppearance(options, dark), variant }} />
+                  <ButtonSample toggle={kind === 'toggle'} t={t} options={options} appearance={{ ...sharedAppearance(options, dark), variant, tone: options.buttonTone }} />
                 </div>
               ))}
             </section>

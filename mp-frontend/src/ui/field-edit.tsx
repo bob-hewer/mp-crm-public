@@ -25,10 +25,11 @@ export function RecordFields({ object, id, version, csrfToken, error, conflict, 
   )
 }
 
-export type PreparedDraft<T> = { value: T } | { issue: string }
+export type PreparedDraft<T> = { value: T; warning?: string } | { issue: string }
+type Diagnostic = { issue?: string; warning?: string }
 
 type Change = {
-  check?: () => string | undefined
+  check?: () => Diagnostic
   cancel: () => void
   save: (record: RecordEditor | null) => Promise<void> | undefined
 }
@@ -79,8 +80,9 @@ export function useFieldDraft<T>(
     session?.stage({
       check: prepare && (() => {
         const result = (prepareNow.current ?? prepare)(input)
-        if ('issue' in result) return result.issue
+        if ('issue' in result) return result
         draft = result.value
+        return { warning: result.warning }
       }),
       cancel() {
         current.current = baseline.current
@@ -134,7 +136,7 @@ type Props = {
   className: string
   disabled: boolean
   issue?: string
-  children: (editing: boolean, error?: string) => ReactNode
+  children: (editing: boolean, error?: string, warning?: string) => ReactNode
 }
 
 // The focus boundary includes React portals. Moving between segments or into
@@ -143,7 +145,9 @@ export function EditableField({ fieldType, className, disabled, issue, children 
   const { linear, admin, locale } = useFieldPresentation()
   const record = useContext(RecordContext)
   const [editing, setEditing] = useState(false)
-  const [error, setError] = useState<string>()
+  const [{ issue: error, warning }, setDiagnostic] = useState<Diagnostic>({})
+  // Keep the accepted advisory across Escape and retranslate it on locale changes.
+  const acceptedWarning = useRef<Change['check']>(undefined)
   const active = useRef(false)
   const correcting = useRef(false)
   const change = useRef<Change | null>(null)
@@ -157,7 +161,8 @@ export function EditableField({ fieldType, className, disabled, issue, children 
 
   // Reformat a visible local issue without staging the value or retrying a save.
   useEffect(() => {
-    if (correcting.current) setError(change.current?.check?.())
+    if (correcting.current && change.current) setDiagnostic(change.current.check?.() ?? {})
+    else if (acceptedWarning.current) setDiagnostic(acceptedWarning.current())
   }, [locale])
 
   function begin() {
@@ -173,22 +178,23 @@ export function EditableField({ fieldType, className, disabled, issue, children 
     setEditing(false)
     const pending = change.current
     if (!pending) return
-    const problem = save ? pending.check?.() : undefined
-    if (problem) {
+    const diagnostic = save ? pending.check?.() : acceptedWarning.current?.()
+    if (diagnostic?.issue) {
       // Hold the raw input and its cancellation baseline until the user
       // corrects it or cancels. A failed check must never reach the writer.
       correcting.current = true
-      setError(problem)
+      setDiagnostic(diagnostic)
       return
     }
-    correcting.current = false
+    correcting.current = !!diagnostic?.warning
     change.current = null
-    setError(undefined)
+    setDiagnostic(diagnostic ?? {})
     if (!save) return pending.cancel()
+    acceptedWarning.current = diagnostic?.warning ? pending.check : undefined
     function failed(reason: unknown) {
       if (!record) return
       change.current ??= pending
-      setError(recordNeedsReload(reason) ? record.conflict : record.error)
+      setDiagnostic({ issue: recordNeedsReload(reason) ? record.conflict : record.error })
     }
     try {
       // Administrative values belong to the enclosing form. Finalize local
@@ -209,7 +215,7 @@ export function EditableField({ fieldType, className, disabled, issue, children 
     stage(next) {
       begin()
       change.current = next
-      if (correcting.current) setError(next.check?.())
+      if (correcting.current) setDiagnostic(next.check?.() ?? {})
     },
   }
 
@@ -259,7 +265,7 @@ export function EditableField({ fieldType, className, disabled, issue, children 
         finish(enter)
         target.blur()
       }}>
-      <Session.Provider value={session}>{children(session.editing, error)}</Session.Provider>
+      <Session.Provider value={session}>{children(session.editing, error, warning)}</Session.Provider>
     </Field.Root>
   )
 }
