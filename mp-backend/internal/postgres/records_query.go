@@ -131,7 +131,7 @@ func (n *rowSize) Write(p []byte) (int, error) { *n += rowSize(len(p)); return l
 // digits including its sign. Any uncertainty falls back to the real encoder.
 func fitsScalarPage(rows []records.Row, remaining int) bool {
 	for _, row := range rows {
-		if len(row.Warnings) > 0 || len(row.RuleStates) > 0 {
+		if len(row.Warnings) > 0 || len(row.RuleStates) > 0 || len(row.RelationAccess) > 0 {
 			return false
 		}
 		remaining -= 64 + 6*len(row.ID) // braces, fixed keys, quotes and version

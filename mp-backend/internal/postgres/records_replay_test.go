@@ -196,7 +196,7 @@ func TestRelationReplayDoesNotRequireCurrentVersionAndRejectsChangedTarget(t *te
 			}
 			if status == 200 {
 				var row records.Row
-				if err := json.Unmarshal([]byte(result), &row); err != nil || len(row.Values) != 1 || row.Values["links"] == nil {
+				if err := json.Unmarshal([]byte(result), &row); err != nil || len(row.Values) != 1 || len(row.RelationAccess) != 0 || row.Values["links"] == nil {
 					t.Fatal("unexpected response projection", row, err)
 				}
 			} else if result != "" {

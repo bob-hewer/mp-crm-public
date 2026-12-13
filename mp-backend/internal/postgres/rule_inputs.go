@@ -109,7 +109,7 @@ var errRuleLinkLimit = fmt.Errorf("%w: too many members for a field rule", recor
 
 // Fetch the next relation hop once for the current frontier. A second hop
 // can discover more anchors of the same type. Never infer completeness from
-// display links, which omit inaccessible targets.
+// display links, which omit the identities of inaccessible targets.
 func (in *ruleInputs) pageLinks(ep endpoint) ([]records.Ref, error) {
 	if _, known := in.members[ep]; !known {
 		var ids []string

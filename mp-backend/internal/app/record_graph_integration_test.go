@@ -120,7 +120,7 @@ func assertLinks(t *testing.T, row records.Row, field string, names map[string]s
 		link, ok := v.(map[string]any)
 		id, _ := link["id"].(string)
 		n, expected := names[id]
-		if !ok || len(link) != 2 || !expected || link["name"] != n || seen[id] {
+		if !ok || len(link) != 3 || link["canOpen"] != true || !expected || link["name"] != n || seen[id] {
 			t.Fatalf("invalid paired id and title for %s: %#v", field, v)
 		}
 		seen[id] = true
@@ -701,7 +701,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		t.Fatal("draft identity changed")
 	}
 	loaded := public.get("Ticket", g.ticket)
-	if loaded.Values["budgetValue"] != "2345.67" || loaded.Values["budgetCurrency"] != "RUB" || loaded.Values["teamId"] != g.team || loaded.Values["teamName"] != "Engineering" {
+	if !loaded.RelationAccess["team"].CanOpen || !ticket.RelationAccess["team"].CanOpen || loaded.Values["budgetValue"] != "2345.67" || loaded.Values["budgetCurrency"] != "RUB" || loaded.Values["teamId"] != g.team || loaded.Values["teamName"] != "Engineering" {
 		t.Fatalf("incorrect flat attributes %#v", loaded.Values)
 	}
 	if _, nested := loaded.Values["budget"]; nested {
@@ -743,7 +743,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	public.call("PUT", publicURL+"/relations/tags", objectMap{"version": latest.Version, "values": objectMap{"tags": []objectMap{{"id": g.last}}}}, 200, nil)
 	var links records.Row
 	public.call("GET", publicURL+"/relations/tags", nil, 200, &links)
-	if links.ID != g.ticket || len(links.Values) != 1 {
+	if links.ID != g.ticket || len(links.RelationAccess) != 0 || len(links.Values) != 1 {
 		t.Fatal("relation read did not return a scoped record")
 	}
 	assertLinks(t, links, "tags", map[string]string{g.last: "Urgent"})

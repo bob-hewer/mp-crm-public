@@ -71,7 +71,7 @@ To build a trash view, fetch `GET /records/Order/trash?limit=50&offset=0`. The s
 }
 ```
 
-The timestamp is UTC. The [read projector](#go-read-projection) applies current field and attribute permissions. Links display only active, readable targets. A linked name may therefore change while the record is in the trash. Trash responses omit edit states and warnings. For integration keys, viewing requires `records:read`, archiving and deleting require `records:write`, and restoring requires both. API keys cannot purge records. The generic trash operations exclude User. Only an administrator can change Group or Role. General is protected from removal.
+The timestamp is UTC. The [read projector](#go-read-projection) applies current field and attribute permissions. Links to active records use the same [label and navigation rules](#relation-labels-and-navigation) as the active list. A linked name may therefore change while the record is in the trash. Trash responses omit edit states and warnings. For integration keys, viewing requires `records:read`, archiving and deleting require `records:write`, and restoring requires both. API keys cannot purge records. The generic trash operations exclude User. Only an administrator can change Group or Role. General is protected from removal.
 
 Refresh the trash after a 204. Send the **trash version** from the list or detail when restoring or purging. Each move and restoration advances the version and updates audit fields. A stale version returns 409 `RECORD_VERSION_CONFLICT`. A row in the wrong lifecycle state or outside the allowed row scope returns 404. Missing object or operation permissions return 403. Use a fresh request after reloading the row or [replay the original request](#retrying-a-mutation) after a lost response.
 
@@ -425,17 +425,42 @@ The decision and the patch are atomic. Validation errors leave the conflict open
 
 The [Go projector](../../mp-backend/internal/core/records/projection.go) converts loaded record values to their JSON response shape. A reader must authorize the object, each field and any linked display values before calling it. The projector does not read storage or grant access. Both Go record transports use this projection.
 
-Construct a projector once for a compiled metadata revision. Supply values by logical field key, as an ordered list of items for each field. Each item must contain exactly the visible roles declared for its field type. Keeping roles together preserves the association between the ID, display name and object type of a reference.
+Construct a projector once for a compiled metadata revision. Supply values by logical field key, as an ordered list of items for each field. Supply the visible roles declared for the field type. For a current link whose identity is unavailable, the reader may supply just the authorized name. Keeping roles together preserves the association between the ID, display name and object type of a reference.
 
 | Loaded field | Result |
 | --- | --- |
 | A singular currency field named `amount` | `amountValue` and `amountCurrency` appear as separate properties. |
 | A singular polymorphic reference named `owner` | `ownerId`, `ownerName` and `ownerParentType` come from the same item. |
-| A multiple polymorphic reference named `related` | `related` holds an array with `id`, `name` and `parentType` in each item. |
+| A multiple polymorphic reference named `related` | `related` holds an array of objects with `canOpen` and the permitted `id`, `name` and `parentType` roles. |
 | A collection with one URL per item | The logical field holds an array of URL strings in the supplied order. |
 | A custom collection with several roles | Each array element is an object keyed by role. |
 
 An omitted field stays absent. An included singular field with no items yields null for each generated property, and an included empty collection yields `[]`. The projector checks system visibility for the object, field and each generated attribute in addition to the caller’s authorization. An invisible field or a field with no visible attributes cannot be requested. Supplying a hidden role also fails. An empty compound collection or one with a single visible role keeps the same array-of-objects shape. Visibility for this read path is independent of navigation, filtering and calculation permissions. An authorized reference can still point to a non-navigable object permitted by the relation. The projector also checks wire value types and validates any supplied polymorphic target against the relation’s allowed objects. Requesting a credential-only field fails the whole operation, including when a caller supplied its value. No partial result is returned on an error. Field-specific readers remain responsible for validating the meaning of each value before projection.
+
+### Relation labels and navigation
+
+Both Go APIs use this shape on current record reads, including query pages, command responses and `GET /records/{object}/{id}/relations/{field}`. The last route returns only the selected relation's values and navigation hints. Request the logical field in `fields`, for example `["customer","contacts"]`. Determine the shape from the [record schema](QUERY_API_GO.md#record-schema-for-editors).
+
+```json
+{
+  "id": "843c85fd-e4f7-49ca-a033-8da8ed9c65e7",
+  "version": 4,
+  "values": {
+    "customerName": "Acme",
+    "contacts": [
+      {"id": "1ab9f7fe-b1a3-4f98-8577-595e578efe31", "name": "Alex", "canOpen": true},
+      {"name": "Sam", "canOpen": false}
+    ]
+  },
+  "relationAccess": {"customer": {"canOpen": false}}
+}
+```
+
+* For a single link, look up `relationAccess[field].canOpen` by logical field key. Keep reading flat attributes from `values`. An openable customer has `customerId` and, for a polymorphic link, `customerParentType`. Keeping access hints outside `values` avoids collisions with custom fields.
+* For a collection, read `canOpen` on **each** item. In this example only Alex has a link. Show the other names as plain text, including in a table. Load additional columns only for openable items. The client can use a compact list for mixed collections.
+* A true flag requires read access to that target row and the complete reference identity on the source. When the target row is unreadable, a permitted name can still be displayed without an ID or type. A hidden name does not prevent navigation if the complete identity is available. The [label permission](ACL.md#field-and-attribute-access) grants no search, filter, candidate or edit rights on the target.
+* Empty single links have null visible attributes and no navigation hint. Empty collections are `[]`. A withheld or unrequested field carries no hint. Only enable navigation for explicit `true`. When replaying a response saved before navigation hints existed, reload the current row. Refresh after permission or ownership changes. The server checks every operation again.
+* Leave unedited relations out of writes. Send only IDs and required type attributes for an edit. Never copy labels, `relationAccess` or `canOpen` into a command. A collection with inaccessible members cannot be reconstructed from its visible IDs. Use the [single membership operation](#paired-relations-and-unique-sets) to edit one authorized member without replacing the others. A replacement that would remove an inaccessible member fails atomically.
 
 ## Python and Vue release
 

@@ -399,6 +399,11 @@ func (h *Handler) relation(ctx context.Context, method string, p iam.Principal, 
 	if method == "GET" && len(values) == 0 {
 		return Result{}, records.ErrForbidden
 	}
+	if hint, ok := row.RelationAccess[path.Field]; ok && len(values) != 0 {
+		row.RelationAccess = map[string]records.RelationAccess{path.Field: hint}
+	} else {
+		row.RelationAccess = nil
+	}
 	row.Warnings = nil
 	row.Values = values
 	return Result{200, row}, nil

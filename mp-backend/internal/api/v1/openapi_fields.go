@@ -53,7 +53,7 @@ func recordProperties(o integrations.Object, action string) apiMap {
 			if !write && !f.Create && !f.Update {
 				value["readOnly"] = true
 			}
-			if f.Relation != "" {
+			if f.Relation != "" && len(f.Targets) > 0 {
 				value["x-mpcrm-targets"] = f.Targets
 			}
 			return value
@@ -74,6 +74,9 @@ func recordProperties(o integrations.Object, action string) apiMap {
 						continue
 					}
 					value = apiMap{"type": "string", "readOnly": true}
+					if f.Multiple {
+						value["type"] = []string{"string", "null"}
+					}
 				case "id":
 					value = schemaRef("RecordId")
 				case "type":
@@ -97,6 +100,9 @@ func recordProperties(o integrations.Object, action string) apiMap {
 				tuple := apiMap{"type": "object", "properties": members, "additionalProperties": false}
 				if write {
 					tuple["required"] = slices.Sorted(maps.Keys(members))
+				} else if f.Relation != "" {
+					members["canOpen"] = apiMap{"type": "boolean", "readOnly": true}
+					tuple["required"] = []string{"canOpen"}
 				}
 				item = tuple
 			} else {
@@ -170,7 +176,8 @@ func relationChoices(o integrations.Object, id string) ([]string, []string) {
 	var fields []string
 	targets := map[string]bool{}
 	for key, f := range o.Fields {
-		if f.Relation == "" || len(f.Targets) == 0 || id != "getRecordRelation" && !f.Update {
+		// A label-only relation supports GET even without a readable target.
+		if f.Relation == "" || id != "getRecordRelation" && (len(f.Targets) == 0 || !f.Update) {
 			continue
 		}
 		fields = append(fields, key)

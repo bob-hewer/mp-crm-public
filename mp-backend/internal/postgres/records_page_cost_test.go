@@ -256,6 +256,11 @@ func TestScalarPageBound(t *testing.T) {
 		t.Fatal("warning excluded from budget")
 	}
 	probe.Warnings = nil
+	probe.RelationAccess = map[string]records.RelationAccess{"team": {CanOpen: true}}
+	if fitsScalarPage([]records.Row{probe}, queryPageBytes) {
+		t.Fatal("relation hint excluded from budget")
+	}
+	probe.RelationAccess = nil
 	probe.Values["tags"] = []any{"a", "b"}
 	if fitsScalarPage([]records.Row{probe}, queryPageBytes) {
 		t.Fatal("nested values excluded from budget")

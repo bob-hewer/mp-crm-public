@@ -74,6 +74,19 @@ func (t *recordTx) readMembers(ids []string, b metadata.RelationBinding, targets
 	return grouped, err
 }
 
+// A display name is authorized on the source relation. The title must
+// still be a field this transport may expose under the published metadata.
+func (t *recordTx) relationTitle(object string) string {
+	var title string
+	if !t.cat.ObjectUse(object).Visible ||
+		json.Unmarshal(t.defs.Objects[object].Settings["titleField"], &title) != nil ||
+		!records.ReadableField(t.cat, t.actor, object, title) ||
+		!t.cat.AttributeUse(object, title).Visible {
+		return ""
+	}
+	return title
+}
+
 func (t *recordTx) linkItems(ids []string, object, field string, attrs []metadata.Attribute) (map[string][]records.Item, error) {
 	b, _ := t.cat.RelationBinding(object, field)
 	members, err := t.membersByAnchor(ids, b)
@@ -104,25 +117,28 @@ func (t *recordTx) linkItems(ids []string, object, field string, attrs []metadat
 	}
 	names := map[string]*string{}
 	visible := map[string]bool{}
+	// Load the title and row predicate together for every target type. Only
+	// a readable target can contribute an identity. A title may also be
+	// projected on its own through the source's name attribute.
 	for _, obj := range sortedKeys(grouped) {
-		if err := t.allow(obj, "read"); errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) {
-			continue
-		} else if err != nil {
+		err := t.allow(obj, "read")
+		if err != nil && !errors.Is(err, records.ErrForbidden) && !errors.Is(err, records.ErrNotFound) {
 			return nil, err
 		}
-		decision := t.decisions[obj]
-		var title string
-		if raw := t.defs.Objects[obj].Settings["titleField"]; raw != nil {
-			if err := json.Unmarshal(raw, &title); err != nil {
-				return nil, err
-			}
-		}
+		readable := err == nil
+		title := t.relationTitle(obj)
 		labelColumn := "NULL::text"
-		if title != "" && records.ReadableField(t.cat, t.actor, obj, title) && t.cat.AttributeUse(obj, title).Visible && decision.PermitsValue("read", metadata.AnyScope, title, title) {
+		if title != "" {
 			labelColumn = "o." + attr(title)
+		} else if !readable {
+			continue
 		}
 		args := []any{sortedKeys(grouped[obj])}
-		mask := t.scopeExpr(obj, decision, decision.RequiredScopes("read"), &args)
+		decision := t.decisions[obj]
+		mask := "0"
+		if readable {
+			mask = t.scopeExpr(obj, decision, decision.Scopes("read"), &args)
+		}
 		rows, err := t.Query(t.ctx, "SELECT o.id::text,"+labelColumn+","+mask+" FROM "+objectTable(obj)+" o WHERE o.id IN (SELECT unnest($1::text[])::uuid)", args...)
 		if err != nil {
 			return nil, err
@@ -131,12 +147,8 @@ func (t *recordTx) linkItems(ids []string, object, field string, attrs []metadat
 		var label *string
 		var matched metadata.RowScopes
 		_, err = pgx.ForEachRow(rows, []any{&id, &label, &matched}, func() error {
-			if decision.Permits("read", matched, "") {
-				visible[id] = true
-				if title != "" && decision.PermitsValue("read", matched, title, title) {
-					names[id] = label
-				}
-			}
+			visible[id] = readable && decision.Permits("read", matched, "")
+			names[id] = label
 			return nil
 		})
 		if err != nil {
@@ -147,6 +159,9 @@ func (t *recordTx) linkItems(ids []string, object, field string, attrs []metadat
 	for anchor, refs := range members {
 		for _, r := range refs {
 			if !visible[r.ID] {
+				if label := names[r.ID]; label != nil {
+					out[anchor] = append(out[anchor], records.Item{"name": *label})
+				}
 				continue
 			}
 			item := records.Item{}
@@ -520,11 +535,10 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 				loaded[field] = single[index]
 			}
 		}
-		wire, err := t.projector.ProjectFields(object, loaded, func(field, attribute string) bool { return d.PermitsValue("read", r.scopes, field, attribute) })
+		err := t.projector.ProjectRow(&r.row, object, loaded, func(field, attribute string) bool { return d.PermitsValue("read", r.scopes, field, attribute) })
 		if err != nil {
 			return nil, err
 		}
-		r.row.Values = wire
 		out = append(out, r.row)
 	}
 	if warnings {

@@ -78,33 +78,42 @@ Direct commits and pushes to `main` and `develop` are prohibited. Changes to the
 
 ### Working Branches
 
-Use the current `main` as the base for independent work. When a change depends on work in progress, you may branch from the working branch that contains that dependency. Use the parent working branch as the pull request base when submitting the dependent change to it.
+Choose one immediate parent for each working branch. Start independent work from the current `main`. For related work, branch from the working branch that will receive the result. A child may have children of its own. Make the parent clear when coordinating the work and use it as the base for any pull request that returns the changes.
 
-A working branch should contain logically related changes within the scope of a specific task or an agreed set of changes.
-
-Features and fixes are developed and maintained in their respective working branches, not directly in `develop`.
-
-Working branches may be merged into `develop` for integration testing and into `main` for final acceptance.
-
-Merging a working branch into `develop` does not constitute acceptance of its changes into the stable product branch. The working branch must be retained for further development until its changes are accepted into `main` or the work is abandoned.
+Before branching, check which unmerged changes the new branch will inherit and whether they belong in its eventual submission. Keep each branch focused on one task or an agreed set of changes. Develop features and fixes in working branches.
 
 ### Combining Related Working Branches
 
-For a large feature or a development stage with an agreed shared goal, create a working branch from the current `main` to combine its related changes. Related working branches may start from the combined branch and are merged back into it with merge commits. These merges can be done locally. The combined branch provides a single revision for reviewing and testing the changes together.
+For a large feature or development stage, start a combined working branch from `main`. Integrate each part into its immediate parent with a merge commit. Merges between working branches can be done locally. Repeat one level at a time until the combined branch contains the agreed changes.
 
-Before opening the final pull request into `main`, fetch the current `main` and check for commits missing from the combined branch. With the combined branch checked out, `git rev-list --count HEAD..origin/main` gives that count. Merge `main` only when the count is nonzero and resolve conflicts in the combined branch.
+In this example, the backend and frontend share a parent. Queries and API work both start from the backend.
 
-Run the [focused checks](docs/TESTING.md#preflight-before-a-pull-request) on the combined result. One final pull request covers the whole agreed set of changes and follows the usual [review and acceptance](#review-and-acceptance) process.
+```text
+main
+└── refactor/full-rewrite
+    ├── refactor/go-backend
+    │   ├── feature/queries
+    │   └── feature/api
+    └── refactor/react-frontend
+```
+
+Merge the queries and API branches into the backend. Merge the backend and frontend separately into the rewrite. When the frontend needs a backend change, integrate it into the rewrite first, then update the frontend from the rewrite. A direct backend merge into the frontend would also bring unfinished backend work into future frontend branches. If only a shared contract is ready, develop it in a separate child of the rewrite so both sides can receive it independently.
+
+Before merging, fetch the current branch tips and inspect the incoming commits and changes. For example, `git log --oneline origin/refactor/full-rewrite..origin/refactor/go-backend` lists the commits the backend would contribute. Skip the merge if the target already contains them. Resolve conflicts and run the [focused checks](docs/TESTING.md#preflight-before-a-pull-request) on the combined result.
+
+Before opening the final pull request into `main`, fetch the current `main` and check for commits missing from the combined branch. With the combined branch checked out, `git rev-list --count HEAD..origin/main` gives that count. Merge `main` only when the count is nonzero and resolve conflicts in the combined branch. Verify the final result and follow the usual [review and acceptance](#review-and-acceptance) process.
 
 ### Allowed Merge Directions
 
-The following merge directions are permitted:
+| Source | Target | Purpose |
+| --- | --- | --- |
+| Working branch | Its immediate working parent | Integrate a completed part of the work. |
+| Working branch created from `main` | `main` | Submit the complete change for acceptance by pull request. |
+| Parent, including `main` | Its immediate working child | Bring the child up to date with its parent. |
+| Working branch | `develop` | Test changes together by pull request. |
+| `main` | `develop` | Synchronize the integration branch with the stable branch. |
 
-- Working branch → `develop` — integration testing.
-- Working branch → `main` — acceptance of completed changes.
-- Working branch → a working branch designated to combine related changes — integration for one final pull request.
-- `main` → `develop` — synchronization of the integration branch with the stable branch.
-- `main` → working branch — keeping the working branch up to date.
+Do not merge directly between siblings, across unrelated branches or past an intermediate parent. To share work, integrate it up to the nearest common parent and update the dependent branches from there, one level at a time. If the common parent is `main`, the shared change must pass normal acceptance first.
 
 Merging `develop` into `main` or any working branch is prohibited.
 
@@ -116,11 +125,9 @@ If a change depends on another feature that has not yet been accepted, explicitl
 
 ### Integration and Feature Acceptance
 
-Integrating a working branch into `develop` is not a mandatory step in accepting changes. Integration is performed through a pull request when features under development need to be tested together. A pull request may be opened directly from a working branch into `main` without prior integration into `develop`.
+Integration testing in `develop` is optional and does not change a branch's parent. Keep the working branch until its changes are accepted into `main` or the work is abandoned. Make further changes in the working branch and submit additional pull requests to `develop` as needed.
 
-After a feature is integrated into `develop`, further changes must be made in its working branch and merged into `develop` through additional pull requests as needed.
-
-Final acceptance requires a pull request into `main` from the feature's working branch or from the [combined working branch](#combining-related-working-branches) that includes it.
+Final acceptance requires a pull request from a direct child of `main`. For a [combined working branch](#combining-related-working-branches), one pull request covers the whole agreed set of changes.
 
 Before changes are accepted into `main`, their correctness and compatibility with the current stable branch must be verified independently of any testing performed in `develop`.
 
@@ -173,7 +180,7 @@ Preserve changes made by other contributors. Do not rewrite another contributor'
 
 Rewriting history is permitted only on your own working branch, provided that other contributors' changes are preserved and no existing integrations depend on the history being rewritten. Use `git push --force-with-lease` when a force push is necessary.
 
-Once a working branch has been merged into `develop` or a combined working branch, preserve the history of its integrated commits. Make subsequent changes through new commits.
+Once a working branch has been merged into `develop` or its parent, preserve the history of its integrated commits. Make subsequent changes through new commits.
 
 Rewriting history, force-pushing, and deleting the `main` branch are prohibited.
 
@@ -276,7 +283,7 @@ Squash merges and rebase merges are not used when integrating changes into the p
 
 If necessary, clean up the history of a working branch before its first integration, following the established Git history rules.
 
-A working branch may be deleted after its changes have been accepted into `main`, or after a decision has been made to abandon the corresponding work, provided that its contents are no longer needed.
+Keep a parent branch while active children still need to merge into it. A working branch may be deleted after its changes have been accepted into `main`, or after a decision has been made to abandon the corresponding work, provided that its contents are no longer needed.
 
 Release preparation and publication procedures are defined in [RELEASING.md](docs/RELEASING.md).
 

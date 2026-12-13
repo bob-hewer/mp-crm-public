@@ -24,6 +24,8 @@ func TestOpenAPIProjectionCoversPlatform(t *testing.T) {
 			"name":  {Type: "short_text", Create: true, Update: true, Attributes: []records.AttributeDescription{{Key: "name", Kind: "text", Role: "value"}}},
 			"stage": {Type: "short_text", Create: true, Attributes: []records.AttributeDescription{{Key: "stage", Kind: "text", Role: "value"}}},
 			"photo": {Type: "image", Update: true, Attributes: []records.AttributeDescription{{Key: "photo", Role: "value"}}},
+			"payer": {Type: "relation", Relation: "one", Compound: true,
+				Attributes: []records.AttributeDescription{{Key: "payerName", Role: "name"}}},
 			"contacts": {Type: "parents", Relation: "parents", Compound: true, Multiple: true, Targets: []string{"Contact"}, Update: true,
 				Attributes: []records.AttributeDescription{{Key: "contactsIds", Role: "id"}, {Key: "contactsParentTypes", Role: "type"}, {Key: "contactsNames", Role: "name"}}},
 		},
@@ -68,11 +70,39 @@ func TestOpenAPIProjectionCoversPlatform(t *testing.T) {
 	if create["name"] == nil || create["stage"] == nil || create["photo"] != nil || update["stage"] != nil || update["photo"] == nil {
 		t.Fatal("field permissions not reflected in command bodies")
 	}
-	read := objectAt(t, schemas, "RecordValues_Deal", "properties", "contacts", "items", "properties")
+	values := objectAt(t, schemas, "RecordValues_Deal", "properties")
+	items := objectAt(t, values, "contacts", "items")
+	read := objectAt(t, items, "properties")
 	member := objectAt(t, update, "contacts")["anyOf"].([]any)[0].(apiMap)
 	write := objectAt(t, member, "items", "properties")
 	if read["name"] == nil || write["name"] != nil || !reflect.DeepEqual(objectAt(t, write, "parentType")["enum"], []string{"Contact"}) {
 		t.Fatal("relation read and write shapes")
+	}
+	open := objectAt(t, read, "canOpen")
+	if open["type"] != "boolean" || open["readOnly"] != true || !reflect.DeepEqual(items["required"], []string{"canOpen"}) || write["canOpen"] != nil {
+		t.Fatal("only response items carry navigation hints", read, write)
+	}
+	for _, name := range []string{"Record_Deal", "TrashedRow_Deal"} {
+		if objectAt(t, schemas, name, "properties", "relationAccess")["$ref"] != "#/components/schemas/RelationAccess" {
+			t.Fatalf("missing single-link access in %s", name)
+		}
+	}
+	if objectAt(t, values, "payerName")["readOnly"] != true || values["payerId"] != nil || update["payerName"] != nil {
+		t.Fatal("expected a display-only relation", values)
+	}
+	relation := objectAt(t, paths, "/api/v1/records/Deal/{id}/relations/{field}")
+	for method, want := range map[string][]string{"get": {"contacts", "payer"}, "put": {"contacts"}, "delete": {"contacts"}} {
+		params := objectAt(t, relation, method)["parameters"].([]any)
+		var fields any
+		for _, raw := range params {
+			p := raw.(apiMap)
+			if p["name"] == "field" {
+				fields = objectAt(t, p, "schema")["enum"]
+			}
+		}
+		if !reflect.DeepEqual(fields, want) {
+			t.Errorf("%s relation fields %v, want %v", method, fields, want)
+		}
 	}
 	if !reflect.DeepEqual(objectAt(t, schemas, "TransitionCommand_Deal", "properties", "to")["enum"], []string{"won"}) {
 		t.Fatal("transition destinations")
