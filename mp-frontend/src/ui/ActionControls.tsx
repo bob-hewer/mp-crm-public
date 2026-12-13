@@ -24,17 +24,24 @@ function IconSlot({ children, size }: { children: ReactNode; size: TextSize }) {
   )
 }
 
+const defaultButtonSize = 'sm'
+type ButtonAppearance = Omit<ControlAppearance<Variant>, 'size' | 'fontSize'> & {
+  size?: TextSize
+  fontSize?: TextSize
+}
+
 type ButtonOptions = Adornments & {
-  appearance: ControlAppearance<Variant>
+  appearance: ButtonAppearance
   iconOnly?: boolean
   iconSize?: TextSize
   loading?: 'left' | 'right' | 'both'
 }
 
-function useButtonFrame(appearance: ControlAppearance<Variant>, iconOnly?: boolean) {
+function useButtonFrame(appearance: ButtonAppearance, iconOnly?: boolean) {
   const group = useContext(GroupSegment)
-  const frame = controlProps({ ...appearance, tone: appearance.tone ?? group?.tone }, 'button')
-  const shape = iconOnly ? squareClass(appearance.size) : ''
+  const { size = defaultButtonSize, fontSize = size, tone = group?.tone } = appearance
+  const frame = controlProps({ ...appearance, size, fontSize, tone }, 'button')
+  const shape = iconOnly ? squareClass(size) : ''
   return {
     className: [frame.className, shape, 'cursor-pointer justify-center whitespace-nowrap font-medium'].join(' '),
     style: frame.style,
@@ -42,7 +49,7 @@ function useButtonFrame(appearance: ControlAppearance<Variant>, iconOnly?: boole
 }
 
 function useButtonPresentation({
-  appearance, label, leading, trailing, iconOnly = false, iconSize = appearance.size,
+  appearance, label, leading, trailing, iconOnly = false, iconSize = appearance.size ?? defaultButtonSize,
   loading, disabled,
 }: ButtonOptions & { disabled?: boolean }) {
   const unavailable = useControlDisabled(disabled || Boolean(loading))

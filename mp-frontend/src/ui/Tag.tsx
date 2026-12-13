@@ -1,6 +1,6 @@
-import { Avatar } from '@base-ui/react/avatar'
 import { Button } from '@base-ui/react/button'
 import type { ComponentPropsWithoutRef, ComponentType, ReactNode } from 'react'
+import { ControlAvatar, type AvatarValue } from './ControlAvatar'
 import { useControlDisabled } from './ControlGroup'
 import { colorTransition, type State, type Variant } from './button-preview'
 import { controlFrame, iconClass, type ControlAppearance } from './control-appearance'
@@ -27,7 +27,7 @@ export type TagProps = {
   shape: TagShape
   label: string
   appearance: TagAppearance
-  avatar?: { src?: string; initials: string }
+  avatar?: AvatarValue
   leading?: ReactNode
   trailing?: ReactNode
   leadingAction?: Action
@@ -65,13 +65,7 @@ export function Tag({
       {/* A separate hit area keeps both actions independent and avoids nesting buttons. */}
       {onClick && <Button type="button" disabled={disabled} aria-label={label} onClick={onClick}
         className="absolute inset-0 cursor-pointer rounded-[inherit]" />}
-      {avatar && (
-        <Avatar.Root aria-hidden className="@container pointer-events-none inline-grid aspect-square h-4/5 shrink-0 place-items-center
-          overflow-hidden rounded-full bg-current/15">
-          {avatar.src && <Avatar.Image src={avatar.src} alt="" className="size-full object-cover" />}
-          <Avatar.Fallback className="translate-y-1/12 text-tag-initials font-semibold leading-none">{avatar.initials}</Avatar.Fallback>
-        </Avatar.Root>
-      )}
+      {avatar && <ControlAvatar avatar={avatar} className="h-4/5" />}
       {leading && <span aria-hidden className={`pointer-events-none [&_svg]:size-full ${icon}`}>{leading}</span>}
       <span className={`truncate ${link}`} aria-hidden={onClick ? true : undefined}>{label}</span>
       {trailing && <span aria-hidden className={`pointer-events-none [&_svg]:size-full ${icon}`}>{trailing}</span>}

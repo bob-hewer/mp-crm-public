@@ -33,4 +33,6 @@ pnpm test:e2e
 
 The Chromium tests start a temporary Vite process. Navigation tests intercept IAM responses in the browser. They exercise the client without calling the Go service. The [expression tests](e2e/expressions.spec.ts) mount the same samples as Storybook in a [local fixture](e2e/expressions.tsx) with the real Monaco editor, worker, fonts and styles.
 
-Set `PLAYWRIGHT_BASE_URL` to the running project's URL to check application routes through Caddy. This mode still intercepts IAM responses and skips the isolated expression tests because the development image excludes `e2e/`.
+The [relation tests](e2e/relations.spec.ts) mount the [single-relation samples](e2e/relations.tsx) and check suggestions, creation, selection, dismissal and dialog positioning with local data.
+
+Set `PLAYWRIGHT_BASE_URL` to the running project's URL to check application routes through Caddy. This mode still intercepts IAM responses and skips the isolated expression and relation tests because the development image excludes `e2e/`.

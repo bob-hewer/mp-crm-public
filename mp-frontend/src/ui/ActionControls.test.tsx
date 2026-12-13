@@ -9,6 +9,20 @@ import { defaultAppearance, iconClass, squareClass } from './control-appearance'
 
 const appearance = { ...defaultAppearance, size: 'md' as const }
 
+it('defaults button and toggle dimensions to sm and follows explicit sizes', () => {
+  const look = { dark: false, radius: 'rounded-md', border: { line: 'solid' }, variant: 'ghost' } as const
+  render(<>
+    <ButtonControl label="Search" appearance={look} iconOnly />
+    <ToggleControl label="Filter" appearance={look} />
+    <ButtonControl label="Large" appearance={{ ...look, size: 'lg' }} />
+  </>)
+  const search = screen.getByRole('button', { name: 'Search' })
+  expect(search).toHaveClass('size-control-sm', 'text-sm')
+  expect(search.firstElementChild).toHaveClass('size-icon-sm')
+  expect(screen.getByRole('button', { name: 'Filter' })).toHaveClass('h-control-sm', 'text-sm')
+  expect(screen.getByRole('button', { name: 'Large' })).toHaveClass('h-control-lg', 'text-lg')
+})
+
 it('keeps the button ref and accessible label when showing only an icon', async () => {
   const user = userEvent.setup()
   const ref = createRef<HTMLButtonElement>()

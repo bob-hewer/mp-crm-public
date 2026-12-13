@@ -16,7 +16,7 @@ export type FieldLabels = (key: keyof typeof en | Parameters<Labels>[0]) => stri
 export const sections = {
   details: ['short_text', 'integer', 'decimal', 'currency', 'date', 'datetime', 'duration', 'boolean', 'long_text'],
   contacts: ['phone', 'email', 'url', 'contact'],
-  links: ['enum', 'relation', 'parent', 'multi_enum', 'relation_many', 'parent_many'],
+  links: ['enum', 'parent', 'multi_enum', 'relation_many', 'parent_many'],
   collections: ['string_array', 'multi_phone', 'multi_email', 'multi_url', 'multi_contact', 'attachments'],
 } as const
 
@@ -150,11 +150,7 @@ export function FieldSample({ fieldType, ...props }: Sample & { fieldType: Field
     case 'boolean': return <SwitchControl disabled={disabled} appearance={{ ...appearance, variant: 'ghost' }} label={t('active')} defaultChecked />
     case 'enum': return <SelectControl {...choice} items={[t('draft'), t('progress'), t('complete')]} defaultValue={t('progress')}
       renderItem={value => <Tag label={value} shape="badge" appearance={{ dark: appearance.dark, border: { line: 'solid' } }} />} />
-    case 'relation':
-    case 'parent': {
-      const items = fieldType === 'relation' ? people : records
-      return <ComboboxControl {...choice} items={items} defaultValue={items[0]} />
-    }
+    case 'parent': return <ComboboxControl {...choice} items={records} defaultValue={records[0]} />
     case 'multi_enum':
     case 'relation_many':
     case 'parent_many': {

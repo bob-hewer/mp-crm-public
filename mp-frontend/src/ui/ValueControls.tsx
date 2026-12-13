@@ -5,7 +5,7 @@ import { Radio } from '@base-ui/react/radio'
 import { RadioGroup } from '@base-ui/react/radio-group'
 import { Switch } from '@base-ui/react/switch'
 import { IconCheck, IconMinus, IconPlus } from '@tabler/icons-react'
-import type { ComponentProps } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { colorTransition } from './button-preview'
 import { useControlDisabled } from './ControlGroup'
 import { controlProps, iconClass, minimumHeight, type ControlAppearance } from './control-appearance'
@@ -57,20 +57,20 @@ export function TextareaControl({ appearance, label, placeholder = label, ...pro
 
 type ChoiceControl = Omit<Control, 'appearance'> & { appearance: ControlAppearance<'ghost' | 'none'> }
 
-type Checkable = ChoiceControl & Pick<ComponentProps<typeof Checkbox.Root>, 'defaultChecked' | 'checked' | 'onCheckedChange'>
+type Checkable = ChoiceControl & { children?: ReactNode } & Pick<ComponentProps<typeof Checkbox.Root>, 'defaultChecked' | 'checked' | 'onCheckedChange'>
 
-export function CheckboxControl({ appearance, label, ...props }: Checkable) {
+export function CheckboxControl({ appearance, label, children, ...props }: Checkable) {
   const frame = controlProps(appearance)
   const disabled = useControlDisabled(props.disabled)
   return (
     <Checkbox.Root nativeButton render={<button type="button" />} {...props} disabled={disabled} aria-label={label} style={frame.style}
-      className={`${frame.className} w-full cursor-pointer whitespace-nowrap`}>
+      className={`${frame.className} w-full min-w-0 cursor-pointer whitespace-nowrap`}>
       <span className={`${iconClass(appearance.size)} grid place-items-center rounded-sm border border-current text-accent`}>
         <Checkbox.Indicator className="size-full">
           <IconCheck aria-hidden className="size-full" />
         </Checkbox.Indicator>
       </span>
-      {label}
+      {children ?? label}
     </Checkbox.Root>
   )
 }

@@ -7,6 +7,7 @@ import en from '../../resources/i18n/en/fields.json'
 import ru from '../../resources/i18n/ru/fields.json'
 import { ExpressionSamples } from './ExpressionSamples'
 import { previewTool } from './PreviewHeader'
+import { RelationSamples } from './RelationSamples'
 import { TiledField, TiledValue } from './TiledField'
 import { SwitchControl } from './ValueControls'
 import { defaultAppearance } from './control-appearance'
@@ -61,6 +62,12 @@ function Fields({ locale }: { locale: 'ru' | 'en' }) {
               <h2 className={heading}>{t('expressions')}</h2>
               <div className="flex flex-wrap items-start">
                 <ExpressionSamples t={t} dark={dark} disabled={disabled} showTypes={showTypes} />
+              </div>
+            </section>
+            <section className={block}>
+              <h2 className={heading}>{t('relations')}</h2>
+              <div className="flex flex-wrap items-start">
+                <RelationSamples t={t} dark={dark} disabled={disabled} showTypes={showTypes} />
               </div>
             </section>
             {Object.entries(sections).map(([section, types]) => (
