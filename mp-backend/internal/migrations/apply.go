@@ -141,6 +141,31 @@ func CurrentPublication(ctx context.Context, pool *pgxpool.Pool) (string, error)
 	return digest, nil
 }
 
+// checkProjection keeps migration detection and application aligned, including
+// retained bindings and the semantic checks that precede physical planning.
+func (previous baseline) checkProjection(model *schema.Model, definition []byte, digest string, check func([]byte, []byte) error) error {
+	model.Retired = previous.model.Retired
+	if err := model.CheckRetired(definition); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidModel, err)
+	}
+	upgrading := previous.exists && previous.model.Version < model.Version
+	if previous.model.Version > model.Version {
+		return errors.New("metadata storage projection downgrade requires an explicit migration")
+	}
+	if upgrading && previous.digest == digest && !schema.CompatibleProjectionUpgrade(previous.model, *model) {
+		return errors.New("unchanged metadata produced incompatible physical bindings")
+	}
+	// Check the accepted definition before the physical plan can reject
+	// the same edit without its authored field and property address.
+	if previous.exists && previous.digest != digest {
+		if check == nil {
+			return errors.New("changed metadata requires a semantic transition check")
+		}
+		return check(previous.definition, definition)
+	}
+	return nil
+}
+
 // Executor applies schema publications to one PostgreSQL database. Reconcile
 // participates in the same transaction before the accepted digest is updated.
 type Executor struct {
@@ -188,27 +213,10 @@ func (e Executor) Apply(ctx context.Context, p schema.Publication) (string, erro
 				return err
 			}
 		}
-		model.Retired = previous.model.Retired
-		if err := model.CheckRetired(definition); err != nil {
-			return fmt.Errorf("%w: %w", ErrInvalidModel, err)
+		if err := previous.checkProjection(&model, p.Definition, digest, check); err != nil {
+			return err
 		}
 		upgrading := previous.exists && previous.model.Version < model.Version
-		if previous.model.Version > model.Version {
-			return errors.New("metadata storage projection downgrade requires an explicit migration")
-		}
-		if upgrading && previous.digest == digest && !schema.CompatibleProjectionUpgrade(previous.model, model) {
-			return errors.New("unchanged metadata produced incompatible physical bindings")
-		}
-		// Check the accepted definition before the physical plan can reject
-		// the same edit without its authored field and property address.
-		if previous.exists && previous.digest != digest {
-			if check == nil {
-				return errors.New("changed metadata requires a semantic transition check")
-			}
-			if err := check(previous.definition, definition); err != nil {
-				return err
-			}
-		}
 		if err := e.settleStage(ctx, tx, &previous, model, digest); err != nil {
 			return err
 		}

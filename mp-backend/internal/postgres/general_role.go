@@ -80,7 +80,7 @@ WHERE attrelid=pg_catalog.to_regclass($1) AND attname='role_keys_installed' AND 
 // metadata readers, including archived roles because they still own their keys.
 func (s *Service) RoleKeys(ctx context.Context) (map[string]string, error) {
 	var keys map[string]string
-	err := pgx.BeginFunc(ctx, s.sessionPool, func(tx pgx.Tx) error {
+	err := pgx.BeginTxFunc(ctx, s.sessionPool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var published bool
 		if err := tx.QueryRow(ctx, `SELECT pg_catalog.to_regclass('mpcrm_data.publication_state') IS NOT NULL`).Scan(&published); err != nil || !published {
 			return err

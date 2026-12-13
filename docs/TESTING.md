@@ -7,9 +7,9 @@ The [Go backend workflow](../.github/workflows/go-backend.yml) runs six test job
 | Job | Coverage |
 | --- | --- |
 | `core` | Formatting, module graph, `go vet`, browser OpenAPI generation and every package outside the two groups below. Includes Redis sessions, module boundaries and local storage protocol tests with `rclone`. |
-| `application` | CLI processes with `-services`, application startup and shutdown, both HTTP APIs and authenticated session recovery. Process tests share installation keys for the lifetime of their database. The application uses another database. |
+| `application` | CLI processes with `-services`, explicit migrations, failed migration recovery, maintenance across restarts, application startup and shutdown, both HTTP APIs and authenticated session recovery. Process tests share installation keys for the lifetime of their database. The application uses another database. |
 | `postgres` | Four runners split the sorted list of top-level tests in `internal/postgres` by position. Subtests stay together. Each runner compares its selected and executed test names. |
-| `preview` | The compiled image starts against empty volumes, creates the first administrator and a record via the browser API, then reopens both after container replacement. The test checks the session, metadata revision, key files, storage health and installation markers and queries the job counters before packaging. |
+| `preview` | The compiled image waits for an explicit CLI migration, then creates the first administrator, a record and a draft via the browser API. Maintenance must disconnect PostgreSQL and Redis, block application commands and survive container replacement. Cache clearing must preserve the draft and login. The test checks the session, metadata revision, key files, storage health and installation markers and queries the job counters before packaging. |
 
 Run one or more groups from the repository root on Linux as a regular user with Go from [go.mod](../mp-backend/go.mod), a C compiler, Docker, OpenSSL and `rclone`. Each invocation starts its own authenticated PostgreSQL and Redis containers with random loopback ports and removes them on exit. This isolates database-wide session notifications. The scripts reject unexpected skipped tests. The external S3 bucket check and four performance measurements remain opt-in.
 
@@ -19,7 +19,7 @@ bash scripts/ci/test-go.sh application
 for shard in 1 2 3 4; do bash scripts/ci/test-go.sh postgres "$shard" 4 || exit 1; done
 ```
 
-For the development installer and proxy, use the [fresh installation check](../mp-backend/README.md#clean-installation). The preview uses the same [HTTP checks](../scripts/dev/go_install_probe.py) directly against Go and needs no frontend.
+For the development installer and proxy, use the [fresh installation check](../mp-backend/README.md#clean-installation). It checks that installation invokes the migration once, skips it on restart and respects an operator pause. The preview uses the same [HTTP checks](../scripts/dev/go_install_probe.py) directly against Go and needs no frontend.
 
 ### Focused checks
 

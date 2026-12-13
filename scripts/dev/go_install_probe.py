@@ -67,7 +67,16 @@ def check_browser(stage: str, address: str, temporary: Path, marker: str, host: 
             csrf=token,
             status=201,
         )
-        saved.write_text(json.dumps({"id": row["id"], "subject": call("iam/auth")["subjectId"]}))
+        # Drafts are authoritative in Redis. Cache maintenance must leave
+        # this unsaved edit intact across both ordinary and paused restarts.
+        draft = call("records/ContainerSave/drafts", method="POST", csrf=token, status=201)
+        call(
+            "records/ContainerSave/drafts/" + draft["id"],
+            method="PATCH",
+            body={"revision": draft["revision"], "values": {"name": marker + "-draft"}},
+            csrf=token,
+        )
+        saved.write_text(json.dumps({"id": row["id"], "draft": draft["id"], "subject": call("iam/auth")["subjectId"]}))
         jar.save(ignore_discard=True)
     else:
         jar.load(ignore_discard=True)
@@ -78,13 +87,30 @@ def check_browser(stage: str, address: str, temporary: Path, marker: str, host: 
     assert call("iam/register") == {"firstAdminAvailable": False}
     assert call("admin/metadata")["revision"]
     assert call("records/ContainerSave/" + record["id"])["values"]["name"] == marker
+    draft = call("records/ContainerSave/drafts/" + record["draft"])
+    assert draft["values"]["name"] == marker + "-draft"
+
+
+def cli_result(exit_code: int = 0) -> dict:
+    frames = [json.loads(line) for line in sys.stdin]
+    results = [frame for frame in frames if frame["type"] == "result"]
+    assert len(results) == 1 and frames[-1] == results[0], "expected one terminal CLI result"
+    result = results[0]
+    assert result["exitCode"] == exit_code, (result["exitCode"], exit_code)
+    return result
+
+
+def check_cache() -> None:
+    data = cli_result()["data"]
+    for field in ("sessions", "preferences"):
+        assert type(data[field]) is int and data[field] >= 0, field
+    assert data["sessions"] > 0, "the running browser session was never cleared"
+    print(f"Removed {data['sessions']} session and {data['preferences']} preference cache entries.")
 
 
 def check_storage() -> None:
     # A successful CLI call can report an unreachable or degraded connection.
-    result = [json.loads(line) for line in sys.stdin][-1]
-    assert result["type"] == "result" and result["exitCode"] == 0
-    items = result["data"]["purposes"]
+    items = cli_result()["data"]["purposes"]
     assert {item["purpose"] for item in items} == {"files", "backups", "logs"}
     for item in items:
         primary = item["primary"]
@@ -95,6 +121,9 @@ def check_storage() -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("status", help="Read application state from CLI NDJSON")
+    commands.add_parser("paused", help="Verify a rejected command during maintenance")
+    commands.add_parser("cache", help="Verify cache clearing counts")
     commands.add_parser("storage", help="Verify storage status from CLI NDJSON on stdin")
     ports = commands.add_parser("port", help="Find a free loopback port or check an explicit port")
     ports.add_argument("requested", nargs="?", default="")
@@ -106,6 +135,12 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "port":
         print(select_port(args.requested))
+    elif args.command == "status":
+        print(cli_result()["data"]["applicationState"])
+    elif args.command == "paused":
+        assert cli_result(1)["error"]["code"] == "APPLICATION_PAUSED"
+    elif args.command == "cache":
+        check_cache()
     elif args.command == "storage":
         check_storage()
     else:

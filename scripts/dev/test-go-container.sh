@@ -157,7 +157,7 @@ launch() {
         return 1
     fi
     installer=$("${compose[@]}" ps -aq install)
-    if [[ -z $installer ]] || ! exit_code=$(timeout 180 docker wait "$installer") || [[ $exit_code != 0 ]]; then
+    if [[ -z $installer ]] || ! exit_code=$(timeout 550 docker wait "$installer") || [[ $exit_code != 0 ]]; then
         "${compose[@]}" logs --tail 150 >&2
         return 1
     fi
@@ -358,6 +358,7 @@ saved_object=mpcrm-data/custom/metadata/definition/objects/ContainerSave.json
     fail "host group cannot edit a saved object document"
 if [[ $fresh_only == true ]]; then
     check_install_report "$revision"
+    [[ $(grep -Fxc 'Applying installation migrations through mpcrm migrate --start.' "$temporary/install.log") == 1 ]] || fail "expected one migration through the CLI"
     grep -Eq '^files  primary=.*healthy, reachable=true' "$temporary/install.log"
     first_identity=$(identity)
     first_image=$server_image
@@ -379,6 +380,9 @@ if [[ $fresh_only == true ]]; then
     launch --no-build
     check_services
     check_install_report "$saved"
+    if grep -Fq 'mpcrm migrate --start' "$temporary/install.log"; then
+        fail "unexpected migration on restart"
+    fi
     restarted_identity=$(identity)
     [[ ${restarted_identity% *} != "${first_identity% *}" ]] || fail "daemon identity was not renewed"
     restarted_state=$(installation_state)
@@ -387,6 +391,19 @@ if [[ $fresh_only == true ]]; then
     [[ -s $saved_object && $(as_crm mpcrm metadata status) == "$saved" ]] || fail "metadata revision was lost"
     check_data
     check_storage
+    check_browser restart
+
+    echo "Checking that the installer respects manual maintenance"
+    before_pause=$(identity)
+    server mpcrm maintenance enter
+    bash scripts/dev/test-up.sh --no-build install
+    installer=$("${compose[@]}" ps -aq install)
+    [[ $(timeout 30 docker wait "$installer") == 1 ]] || fail "installer accepted a paused server"
+    "${compose[@]}" logs --no-log-prefix --no-color install >"$temporary/install-paused.log"
+    grep -Fq 'The installer cannot resume the application.' "$temporary/install-paused.log"
+    [[ $(server mpcrm --output ndjson status | python3 -I "$probe" status) == maintenance ]] || fail "installer lifted maintenance"
+    server mpcrm maintenance leave
+    [[ $(identity) == "$before_pause" ]] || fail "maintenance replaced the daemon"
     check_browser restart
     echo "Go fresh installation and restart checks passed."
     exit 0

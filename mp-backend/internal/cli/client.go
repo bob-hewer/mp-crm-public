@@ -49,7 +49,7 @@ func RunClient(ctx context.Context, args []string, out, diag io.Writer, build fu
 		}
 		return start(cmd.Context(), path, detach)
 	}}
-	launch.Flags().BoolVarP(&detach, "detach", "d", false, "Run in the background and wait for readiness")
+	launch.Flags().BoolVarP(&detach, "detach", "d", false, "Run in the background and wait for the control socket to respond")
 	version := &cobra.Command{Use: "version", Short: "Print the application version", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s version %s\n", root.Name(), root.Version)
 		return err

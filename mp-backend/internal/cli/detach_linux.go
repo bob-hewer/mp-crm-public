@@ -81,35 +81,38 @@ func detach(ctx context.Context, socket, logPath, exe string) (string, error) {
 	if err != nil {
 		return "", errors.Join(err, terminateChild(cmd.Process, exited))
 	}
-	return fmt.Sprintf("Application ready (PID %d, instance %s). Log: %s", cmd.Process.Pid, status, logPath), nil
+	return fmt.Sprintf("Application %s (PID %d, instance %s). Log: %s", status.State, cmd.Process.Pid, status.ID, logPath), nil
 }
 
-func readyInstance(ctx context.Context, socket string, pid int) (string, error) {
+func readyInstance(ctx context.Context, socket string, pid int) (instance, error) {
 	client := NewClient(socket)
 	cwd, err := os.Getwd()
 	if err != nil {
-		return "", err
+		return instance{}, err
 	}
 	for {
-		instance, err := instanceStatus(ctx, client, cwd)
+		observed, err := instanceStatus(ctx, client, cwd)
 		if err == nil {
-			if instance.PID != int64(pid) {
-				return "", ErrAlreadyRunning
+			if observed.PID != int64(pid) {
+				return instance{}, ErrAlreadyRunning
 			}
-			if instance.State != "ready" {
-				return "", fmt.Errorf("child application is %s", instance.State)
+			// A second operator can already be migrating or pausing the
+			// instance. Any live control state verifies this child's startup.
+			if observed.State == "stopping" {
+				return instance{}, errors.New("child application is stopping")
 			}
-			return instance.ID, nil
+			return observed, nil
 		}
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return instance{}, ctx.Err()
 		}
-		if !IsOffline(err) {
-			return "", err
+		// The socket can be bound before the installation checks finish.
+		if !IsOffline(err) && !errors.Is(err, context.DeadlineExceeded) {
+			return instance{}, err
 		}
 		select {
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return instance{}, ctx.Err()
 		case <-time.After(statusInterval):
 		}
 	}

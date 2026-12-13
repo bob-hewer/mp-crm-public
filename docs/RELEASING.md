@@ -15,6 +15,8 @@ docker image load -i mpcrm-go-image-linux-amd64.tar.gz
 
 The [build script](../scripts/ci/build-go-preview.sh) extracts the executable directly from the tested `mpcrm-go:preview-<commit>` image. The binary archive includes the license. The image includes CA certificates, timezone data and `rclone`. Native execution uses the [Go service settings](../mp-backend/README.md#environment-variables) and requires those runtime dependencies on the host.
 
+The image starts `mpcrm start` without a development installer. On empty volumes it waits with the private CLI available and the healthcheck failing. Once the container is running, use `docker exec <container> mpcrm migrate status` and, for `required`, `docker exec <container> mpcrm migrate --start`. Wait for healthy status after that command. See [migrations and maintenance](../mp-backend/README.md#migrations-and-maintenance) for recovery.
+
 To test the imported image with an isolated, disposable installation, run `bash scripts/ci/test-go-production.sh mpcrm-go:preview-<commit>` from the matching checkout, substituting the full commit hash. The [test configuration](../scripts/ci/go-production.compose.yaml) uses Docker Compose, Python 3 and a private state volume. It removes its containers and data on exit. Use it only with test data.
 
 ## General Guidelines

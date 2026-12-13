@@ -64,9 +64,21 @@ const fileStoreSchema = `CREATE SCHEMA mpcrm_filestore;
    PRIMARY KEY(file_id,target_id), FOREIGN KEY(purpose,target_id) REFERENCES mpcrm_filestore.incidents);
  CREATE INDEX repairs_by_incident ON mpcrm_filestore.repairs(purpose,target_id);`
 
+// ErrMigrationRequired signals that an explicit installation or upgrade is needed.
+var ErrMigrationRequired = errors.New("file storage migration required")
+
+// Load checks the database in a read-only transaction before serving requests.
+func Load(ctx context.Context, pool Database, key []byte, rules storage.ConfigRules) (*FileStore, error) {
+	return open(ctx, pool, key, rules, false)
+}
+
 // Open installs defaults only on first initialization. Checking the sealed
 // local connection also catches a changed installation key before any new writes.
 func Open(ctx context.Context, pool Database, key []byte, rules storage.ConfigRules) (*FileStore, error) {
+	return open(ctx, pool, key, rules, true)
+}
+
+func open(ctx context.Context, pool Database, key []byte, rules storage.ConfigRules, migrate bool) (*FileStore, error) {
 	if pool == nil || rules == nil {
 		return nil, errors.New("file storage requires a database and configuration rules")
 	}
@@ -89,6 +101,11 @@ func Open(ctx context.Context, pool Database, key []byte, rules storage.ConfigRu
 	}
 	r := &FileStore{db: pool, cipher: aead, rules: rules}
 	err = r.db.Transaction(ctx, func(tx Transaction) error {
+		if !migrate {
+			if _, err := tx.Exec(ctx, `SET TRANSACTION READ ONLY`); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(ctx, `SET LOCAL search_path=pg_catalog; SELECT pg_advisory_xact_lock(hashtextextended('mpcrm_filestore.schema',0))`); err != nil {
 			return err
 		}
@@ -97,6 +114,9 @@ func Open(ctx context.Context, pool Database, key []byte, rules storage.ConfigRu
 			return err
 		}
 		if !installed {
+			if !migrate {
+				return ErrMigrationRequired
+			}
 			if _, err := tx.Exec(ctx, fileStoreSchema); err != nil {
 				return err
 			}
@@ -122,16 +142,28 @@ func Open(ctx context.Context, pool Database, key []byte, rules storage.ConfigRu
 		}
 		// Refuse to reseed a partial existing schema. Missing destinations or files
 		// represent lost data and require operator recovery.
-		var ok, hasBlobKey, hasFolderID bool
+		var ok, hasBlobKey, hasFolderID, hasPending bool
 		if err := tx.QueryRow(ctx, `SELECT count(*)=3 AND to_regclass('mpcrm_filestore.files') IS NOT NULL
  AND to_regclass('mpcrm_filestore.repairs') IS NOT NULL AND to_regclass('mpcrm_filestore.incidents') IS NOT NULL,
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('mpcrm_filestore.files') AND attname='blob_key' AND NOT attisdropped),
- EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('mpcrm_filestore.files') AND attname='folder_id' AND NOT attisdropped)
- FROM mpcrm_filestore.assignments`).Scan(&ok, &hasBlobKey, &hasFolderID); err != nil {
+ EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('mpcrm_filestore.files') AND attname='folder_id' AND NOT attisdropped),
+ to_regclass('mpcrm_filestore.pending_uploads') IS NOT NULL
+ FROM mpcrm_filestore.assignments`).Scan(&ok, &hasBlobKey, &hasFolderID, &hasPending); err != nil {
 			return err
 		}
 		if !ok {
 			return errors.New("incomplete file storage database")
+		}
+		if hasPending {
+			if _, err := tx.Exec(ctx, `SELECT id,primary_id,replica_id FROM mpcrm_filestore.pending_uploads LIMIT 0`); err != nil {
+				return err
+			}
+		}
+		if err := checkRepairJobs(ctx, tx, migrate); err != nil {
+			return err
+		}
+		if !migrate && (!hasBlobKey || !hasFolderID || !hasPending) {
+			return ErrMigrationRequired
 		}
 		// An empty key keeps existing objects and pending repairs at purpose/UUID.
 		if !hasBlobKey {
@@ -144,10 +176,10 @@ func Open(ctx context.Context, pool Database, key []byte, rules storage.ConfigRu
 				return err
 			}
 		}
-		if err := installPendingUploads(ctx, tx); err != nil {
-			return err
+		if !hasPending {
+			return installPendingUploads(ctx, tx)
 		}
-		return migrateRepairJobs(ctx, tx)
+		return nil
 	})
 	if err != nil {
 		return nil, err

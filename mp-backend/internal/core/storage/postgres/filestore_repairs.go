@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"strings"
 	"time"
 
@@ -174,10 +175,17 @@ const MigratedRepairJobIDs = `SELECT job_id FROM mpcrm_filestore.repairs`
 // Upgrade the earlier private queue under its installation lock. PostgreSQL
 // assigns a different UUID to each existing row. Both schemas change in this
 // transaction; an insertion failure leaves the old leases and incidents intact.
-func migrateRepairJobs(ctx context.Context, tx Transaction) error {
-	var installed bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_attribute WHERE attrelid='mpcrm_filestore.repairs'::regclass AND attname='job_id' AND NOT attisdropped)`).Scan(&installed); err != nil || installed {
+func checkRepairJobs(ctx context.Context, tx Transaction, migrate bool) error {
+	var installed, legacy bool
+	if err := tx.QueryRow(ctx, `SELECT bool_or(attname='job_id'),count(*) FILTER(WHERE attname IN ('due','token','attempts'))=3
+ FROM pg_attribute WHERE attrelid='mpcrm_filestore.repairs'::regclass AND NOT attisdropped`).Scan(&installed, &legacy); err != nil || installed {
 		return err
+	}
+	if !legacy {
+		return errors.New("incomplete file repair database")
+	}
+	if !migrate {
+		return ErrMigrationRequired
 	}
 	if _, err := tx.Exec(ctx, `ALTER TABLE mpcrm_filestore.repairs
  ADD COLUMN job_id uuid NOT NULL UNIQUE DEFAULT pg_catalog.gen_random_uuid(),

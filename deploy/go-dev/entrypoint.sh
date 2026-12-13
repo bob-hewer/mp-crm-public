@@ -70,6 +70,15 @@ check_installation() {
     fi
 }
 
+migration_help() {
+    echo 'Installation has not been confirmed. Check docker compose logs server install.' >&2
+    timeout 6 mpcrm status >&2 || :
+    echo 'Inspect with docker compose exec server mpcrm migrate status.' >&2
+    echo 'After correcting the error, run docker compose exec server mpcrm migrate --start for a pending migration.' >&2
+    echo 'If migration already succeeded (start_pending), run docker compose exec server mpcrm maintenance leave.' >&2
+    echo 'When ready, rerun bash scripts/dev/test-up.sh to finish installation checks.' >&2
+}
+
 install_stack() {
     exec 9>"$state/installer.lock"
     flock -n 9 || { echo 'Another installation is in progress.' >&2; return 1; }
@@ -101,6 +110,29 @@ install_stack() {
             stage='the server to accept the requested revision'
             services='db redis server'
         elif ! application_ready; then
+            case "$status" in
+                *'"applicationState":"migration_required"'*)
+                    echo 'Checking pending installation changes through mpcrm migrate status.'
+                    if ! migration=$(timeout 95 mpcrm migrate status) || [ "$migration" != required ]; then
+                        migration_help
+                        return 1
+                    fi
+                    echo 'Applying installation migrations through mpcrm migrate --start.'
+                    if ! timeout 195 mpcrm migrate --start; then
+                        migration_help
+                        return 1
+                    fi
+                    deadline=$(( $(date +%s) + 120 ))
+                    continue ;;
+                *'"applicationState":"migration_failed"'*|*'"applicationState":"start_pending"'*)
+                    migration_help
+                    return 1 ;;
+                *'"applicationState":"maintenance"'*|*'"applicationState":"maintenance_failed"'*|*'"applicationState":"draining"'*)
+                    echo 'Manual maintenance in progress. The installer cannot resume the application.' >&2
+                    timeout 6 mpcrm status >&2 || :
+                    echo 'After maintenance, resume manually and rerun bash scripts/dev/test-up.sh.' >&2
+                    return 1 ;;
+            esac
             stage='the Go control socket to report ready'
             services='server db redis'
         elif ! proxy_result=$(sh /opt/mpcrm/probe-proxy.sh proxy); then

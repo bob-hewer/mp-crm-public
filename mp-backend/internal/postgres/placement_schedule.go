@@ -14,7 +14,7 @@ const placementSchedule = "15b84af7-4448-4932-b548-107aa12fc9c4"
 const AttachmentPlacementKind = "attachment_placement"
 
 func (r *JobRepository) EnsureAttachmentPlacement(ctx context.Context) error {
-	return r.ensureMaintenance(ctx, placementSchedule, AttachmentPlacementKind, "* * * * *")
+	return r.ensureMaintenance(ctx, placementSchedule)
 }
 
 // The binding trigger covers drafts, comments, profile pictures and merges.

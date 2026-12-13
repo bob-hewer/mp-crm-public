@@ -33,6 +33,8 @@ const jobKeyUpgrade = `ALTER TABLE mpcrm_jobs.jobs ADD COLUMN retain_key boolean
  AND dedup_key<>'' AND state IN ('queued','running');
  DROP INDEX mpcrm_jobs.jobs_active_dedup;` + jobKeyIndex
 
+const requiredJobGroups = `('workflows'),('webhooks'),('mail'),('bulk'),('storage')`
+
 const jobSchema = `CREATE SCHEMA mpcrm_jobs;
  CREATE TABLE mpcrm_jobs.groups(id text PRIMARY KEY,enabled boolean NOT NULL DEFAULT true,
  cron text NOT NULL DEFAULT '',timezone text NOT NULL DEFAULT 'UTC',next_run timestamptz,cutoff timestamptz,last_claim timestamptz);
@@ -57,7 +59,7 @@ const jobSchema = `CREATE SCHEMA mpcrm_jobs;
  CREATE TABLE mpcrm_jobs.schedules(id uuid PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid(),group_id text NOT NULL REFERENCES mpcrm_jobs.groups,kind text NOT NULL,subject_id text NOT NULL,
  cron text NOT NULL,timezone text NOT NULL,enabled boolean NOT NULL,payload json NOT NULL CHECK(octet_length(payload::text)<=1048576),next_run timestamptz);
  CREATE INDEX scheduled_runs_due ON mpcrm_jobs.schedules(next_run,id) WHERE enabled;
- INSERT INTO mpcrm_jobs.groups(id) VALUES('workflows'),('webhooks'),('mail'),('bulk'),('storage');
+ INSERT INTO mpcrm_jobs.groups(id) VALUES` + requiredJobGroups + `;
  INSERT INTO mpcrm_jobs.queues(group_id) SELECT id FROM mpcrm_jobs.groups UNION ALL SELECT 'workflows';`
 
 // Keep the originating schedule ID with its run even after the schedule is deleted.
@@ -79,9 +81,28 @@ type JobRepository struct {
 var _ jobs.Store = (*JobRepository)(nil)
 var _ jobs.Administration = (*JobRepository)(nil)
 
+// ErrServiceMigrationRequired distinguishes an uninstalled or supported older
+// service schema from lost data, invalid settings and connection failures.
+var ErrServiceMigrationRequired = errors.New("service migration required")
+
+// OpenJobs installs or upgrades the queue schema during explicit migration.
 func (s *Service) OpenJobs(ctx context.Context) (*JobRepository, error) {
+	return s.openJobs(ctx, true)
+}
+
+// LoadJobs checks the schema and required schedules without changing them.
+// The returned repository supports normal job operations after the check.
+func (s *Service) LoadJobs(ctx context.Context) (*JobRepository, error) {
+	return s.openJobs(ctx, false)
+}
+
+func (s *Service) openJobs(ctx context.Context, migrate bool) (*JobRepository, error) {
 	r := &JobRepository{db: s.sessionPool}
-	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+	var opts pgx.TxOptions
+	if !migrate {
+		opts.AccessMode = pgx.ReadOnly
+	}
+	err := pgx.BeginTxFunc(ctx, s.sessionPool, opts, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SET LOCAL search_path=pg_catalog; SELECT pg_advisory_xact_lock(hashtextextended('mpcrm_jobs.schema',0))`); err != nil {
 			return err
 		}
@@ -90,41 +111,16 @@ func (s *Service) OpenJobs(ctx context.Context) (*JobRepository, error) {
 			return err
 		}
 		if installed {
-			// Do not replace missing jobs or reset the operator's settings on restart.
-			// This constraint had PostgreSQL's generated name before owner cancellation.
-			var updated bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_constraint WHERE conrelid='mpcrm_jobs.jobs'::regclass AND conname='job_lifecycle')`).Scan(&updated); err != nil {
+			if err := checkJobSchema(ctx, tx, migrate); err != nil {
 				return err
 			}
-			if !updated {
-				if _, err := tx.Exec(ctx, `ALTER TABLE mpcrm_jobs.jobs DROP CONSTRAINT jobs_state_check, ADD CONSTRAINT job_lifecycle CHECK(state IN ('queued','running','succeeded','failed','canceled'))`); err != nil {
-					return err
-				}
+			if !migrate {
+				return checkSystemSchedules(ctx, tx)
 			}
-			var hasHistory, hasRowFailure, hasRetainedKeys bool
-			if err := tx.QueryRow(ctx, `SELECT
-  coalesce(bool_or(attname='schedule_id'),false),coalesce(bool_or(attname='row_failure'),false),
-  coalesce(bool_or(attname='retain_key'),false)
-  FROM pg_attribute WHERE attrelid='mpcrm_jobs.jobs'::regclass AND NOT attisdropped`).Scan(&hasHistory, &hasRowFailure, &hasRetainedKeys); err != nil {
-				return err
-			}
-			if !hasHistory {
-				if _, err := tx.Exec(ctx, jobHistorySchema); err != nil {
-					return err
-				}
-			}
-			if !hasRowFailure {
-				if _, err := tx.Exec(ctx, jobFailureSchema); err != nil {
-					return err
-				}
-			}
-			if !hasRetainedKeys {
-				if _, err := tx.Exec(ctx, jobKeyUpgrade); err != nil {
-					return err
-				}
-			}
-			_, err := tx.Exec(ctx, `SELECT 'mpcrm_jobs.jobs_dedup'::regclass,g.id,q.id,j.id,j.payload_digest,j.requested_start,j.row_failure,s.id,r.page,i.ordinal FROM mpcrm_jobs.groups g,mpcrm_jobs.queues q,mpcrm_jobs.jobs j,mpcrm_jobs.schedules s,mpcrm_jobs.results r,mpcrm_jobs.import_pages i LIMIT 0`)
-			return err
+			return nil
+		}
+		if !migrate {
+			return ErrServiceMigrationRequired
 		}
 		if _, err := tx.Exec(ctx, jobSchema+jobHistorySchema+jobFailureSchema); err != nil {
 			return err
@@ -144,6 +140,52 @@ func (s *Service) OpenJobs(ctx context.Context) (*JobRepository, error) {
 		return nil, err
 	}
 	return r, nil
+}
+
+func checkJobSchema(ctx context.Context, tx pgx.Tx, migrate bool) error {
+	// Refuse to reseed a partial existing schema. Check the tables shared
+	// by all supported versions before considering any upgrades.
+	if _, err := tx.Exec(ctx, `SELECT g.id,q.id,j.id,j.payload_digest,j.requested_start,s.id,r.page,i.ordinal
+ FROM mpcrm_jobs.groups g,mpcrm_jobs.queues q,mpcrm_jobs.jobs j,mpcrm_jobs.schedules s,mpcrm_jobs.results r,mpcrm_jobs.import_pages i LIMIT 0`); err != nil {
+		return err
+	}
+	var missingQueue, lifecycle, legacyLifecycle, history, rowFailure, retainedKeys, dedup, legacyDedup bool
+	if err := tx.QueryRow(ctx, `SELECT
+ EXISTS(SELECT FROM (VALUES`+requiredJobGroups+`) AS expected(id)
+    WHERE NOT EXISTS (SELECT FROM mpcrm_jobs.groups g JOIN mpcrm_jobs.queues q ON q.group_id=g.id WHERE g.id=expected.id)),
+ EXISTS(SELECT FROM pg_constraint WHERE conrelid='mpcrm_jobs.jobs'::regclass AND conname='job_lifecycle'),
+ EXISTS(SELECT FROM pg_constraint WHERE conrelid='mpcrm_jobs.jobs'::regclass AND conname='jobs_state_check'),
+ bool_or(attname='schedule_id'),bool_or(attname='row_failure'),bool_or(attname='retain_key'),
+ to_regclass('mpcrm_jobs.jobs_dedup') IS NOT NULL, to_regclass('mpcrm_jobs.jobs_active_dedup') IS NOT NULL
+ FROM pg_attribute WHERE attrelid='mpcrm_jobs.jobs'::regclass AND NOT attisdropped`).Scan(
+		&missingQueue, &lifecycle, &legacyLifecycle, &history, &rowFailure, &retainedKeys, &dedup, &legacyDedup); err != nil {
+		return err
+	}
+	// A previous installation had the generated state constraint name and
+	// an active-only key index. Losing either is not a supported upgrade.
+	if missingQueue || (!lifecycle && !legacyLifecycle) || (retainedKeys && !dedup) || (!retainedKeys && !legacyDedup) {
+		return errors.New("incomplete job database")
+	}
+	for _, step := range []struct {
+		present bool
+		ddl     string
+	}{
+		{lifecycle, `ALTER TABLE mpcrm_jobs.jobs DROP CONSTRAINT jobs_state_check, ADD CONSTRAINT job_lifecycle CHECK(state IN ('queued','running','succeeded','failed','canceled'))`},
+		{history, jobHistorySchema},
+		{rowFailure, jobFailureSchema},
+		{retainedKeys, jobKeyUpgrade},
+	} {
+		if step.present {
+			continue
+		}
+		if !migrate {
+			return ErrServiceMigrationRequired
+		}
+		if _, err := tx.Exec(ctx, step.ddl); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (r *JobRepository) WithCatalog(snapshot catalogSnapshot) *JobRepository {

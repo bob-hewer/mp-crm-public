@@ -102,7 +102,7 @@ Users with the corresponding permissions must be able to inspect the [trash](arc
 
 Administrators must be able to inspect queue groups, add capacity without routing individual jobs and configure immediate or scheduled release for a group. Recurring jobs must use their group's existing queues. Accepted work, its owner and progress must survive a daemon restart. Ordinary record reads and writes remain synchronous. Import, export and explicitly requested background changes must process bounded batches under the initiating user's current record permissions. See [Go background jobs](architecture/GO_JOBS.md).
 
-Redis is required at startup and for private drafts. Retrying a completed command must never repeat its effects. [Response cleanup](architecture/GO_JOBS.md#receipt-cleanup-and-cancellation) may clear permanently inaccessible copies after a permissions revision. Preserve command keys, fingerprints and record history. Users must be able to cancel supported jobs while retaining batches already committed.
+Redis is required for application service and private drafts. Retrying a completed command must never repeat its effects. [Response cleanup](architecture/GO_JOBS.md#receipt-cleanup-and-cancellation) may clear permanently inaccessible copies after a permissions revision. Preserve command keys, fingerprints and record history. Users must be able to cancel supported jobs while retaining batches already committed.
 
 The browser must support [CSV and XLSX exchange](architecture/GO_JOBS_API.md#csv-and-xlsx-exchange) with column mapping, preview, permission checks and explicit creation. A [legacy configuration import](architecture/GO_LEGACY_IMPORT.md) must preserve the identity and relationships of selected compatible business records. Unsupported sections require explicit selection of a compatible subset. No import may implicitly replace accounts, credentials or access policies.
 
@@ -146,6 +146,10 @@ The product must support deployment on the user's own infrastructure without man
 ### Data Ownership
 
 Users must retain control over their data and system configuration, including the ability to back up, restore, and migrate their installations.
+
+The Go operator must be able to pause all application traffic and background work, wait for the daemon to release its database and cache connections, inspect its state and resume service. The pause must survive a restart and take precedence over installation. Clearing this installation's disposable caches must preserve drafts and durable data.
+
+The installer must check whether a migration is needed and request it explicitly through the [operator interface](../mp-backend/README.md#migrations-and-maintenance). A failed migration must leave the application offline with a diagnostic and a way to retry manually.
 
 ### Security and Reliability
 

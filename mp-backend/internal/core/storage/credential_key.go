@@ -28,6 +28,12 @@ func CredentialKey(dir string) ([]byte, error) {
 	} else if err != nil {
 		return nil, err
 	}
+	return ReadCredentialKey(dir)
+}
+
+// ReadCredentialKey never replaces a missing key during inspection or restart.
+func ReadCredentialKey(dir string) ([]byte, error) {
+	name := filepath.Join(dir, "key")
 	st, err := os.Lstat(name)
 	if err != nil {
 		return nil, err

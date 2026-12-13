@@ -41,6 +41,10 @@ CREATE TABLE `+invitations+` (digest bytea PRIMARY KEY CHECK(octet_length(digest
 			return fmt.Errorf("install account repository: %w", err)
 		}
 	}
+	return checkAccountStores(ctx, tx, true)
+}
+
+func checkAccountStores(ctx context.Context, tx pgx.Tx, migrate bool) error {
 	// Verify that the singleton and both private relations are still present on
 	// replay. Only a genuinely new CRM installation can create an open seal.
 	var sealed bool
@@ -52,7 +56,7 @@ CREATE TABLE `+invitations+` (digest bytea PRIMARY KEY CHECK(octet_length(digest
 	if err != nil {
 		return err
 	}
-	if err := reconcileRecordKeys(ctx, tx); err != nil {
+	if err := checkRecordKeys(ctx, tx, migrate); err != nil {
 		return err
 	}
 	if err := reconcilePreferences(ctx, tx); err != nil {

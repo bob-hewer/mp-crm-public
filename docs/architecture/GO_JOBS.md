@@ -1,6 +1,10 @@
 # Background jobs in the Go daemon
 
-The [jobs core](../../mp-backend/internal/core/jobs) owns the handler registry, retry rules, schedule validation and in-process execution. The [PostgreSQL adapter](../../mp-backend/internal/postgres/jobs.go) stores queue objects, settings, runs, leases, checkpoints and result pages in the private `mpcrm_jobs` schema. The daemon starts the dispatcher whether or not its HTTP listener is enabled. It requires no additional worker process, container or broker. Ordinary CRM reads and writes keep their synchronous APIs.
+The [jobs core](../../mp-backend/internal/core/jobs) owns the handler registry, retry rules, schedule validation and in-process execution. The [PostgreSQL adapter](../../mp-backend/internal/postgres/jobs.go) stores queue objects, settings, runs, leases, checkpoints and result pages in the private `mpcrm_jobs` schema. The dispatcher runs inside the active application even when HTTP is disabled. Ordinary CRM reads and writes keep their synchronous APIs.
+
+[`mpcrm migrate`](../../mp-backend/internal/app/installation.go) creates or upgrades the queue schema and installs five [protected schedules](../../mp-backend/internal/postgres/maintenance.go) for trash retention, replay cleanup, number reservation cleanup, upload cleanup and attachment placement. Reapplying the migration preserves their next run times. Application startup, resume and `mpcrm migrate status` check the schema, queues and schedules in a read-only transaction. A missing schedule requires migration. An invalid protected schedule or a group that has lost all its queues fails the check.
+
+[Maintenance entry](../../mp-backend/internal/app/maintenance.go) waits for the dispatcher and file warning monitor to stop before the daemon confirms `maintenance`. The private control socket stays available. Resuming the application starts a new dispatcher against the durable queue.
 
 ## Groups and queues
 
@@ -16,7 +20,7 @@ A group selects which work can run and when it is eligible. A queue is a service
 
 Multiple jobs can wait for the same group. The dispatcher takes a free queue from that group and gives preference to groups that have waited longest since their last dispatch. Additional queues allow more jobs from one group to run concurrently, subject to a daemon-wide limit. Producers supply a group and handler kind. No producer or administrator assigns individual jobs to queue IDs. Pending work survives a restart even in immediate mode.
 
-The local operator can run `mpcrm jobs status` for all groups or `mpcrm jobs status bulk` for one. The command displays queued, running, successful, failed and canceled counts plus the age in seconds of the oldest queued run. `mpcrm --output ndjson jobs status` emits control-protocol frames over the private socket. Read `data.groups` from the successful terminal result frame. Text mode reports one line per group, for example `bulk  queued=2  running=1  succeeded=8  failed=0  canceled=0  oldest=12s`. A group name that does not exist returns a nonzero exit code. These read-only commands never include job input or exported records. Use the web settings API to change capacity or scheduling.
+While application services are active, the local operator can run `mpcrm jobs status` for all groups or `mpcrm jobs status bulk` for one. The command displays queued, running, successful, failed and canceled counts plus the age in seconds of the oldest queued run. `mpcrm --output ndjson jobs status` emits control-protocol frames over the private socket. Read `data.groups` from the successful terminal result frame. Text mode reports one line per group, for example `bulk  queued=2  running=1  succeeded=8  failed=0  canceled=0  oldest=12s`. A group name that does not exist returns a nonzero exit code. These read-only commands never include job input or exported records. Use the web settings API to change capacity or scheduling.
 
 ## Two uses of cron
 
@@ -26,7 +30,7 @@ A **job schedule** creates a run for a registered operation on behalf of its own
 
 A producer can also submit a single job with a `NotBefore` time. An unfinished handler can return a checkpoint with its own `NotBefore` time and release the queue. [Workflow timers and triggers](GO_WORKFLOWS.md#triggers-and-human-work) use deferred jobs. Each workflow cron occurrence schedules its successor in the same transaction that starts the process. Deferred jobs use PostgreSQL time to establish when they may run. A wait requires no dedicated queue or sleeping worker.
 
-Expressions use five cron fields with minute precision and a separate IANA time zone. Database timestamps are authoritative. Due events are checked about once per second while the daemon is running. Finishing a step also wakes the dispatcher so short batches can continue without an extra polling delay.
+Expressions use five cron fields with minute precision and a separate IANA time zone. Database timestamps are authoritative. The active dispatcher checks due events about once per second. Finishing a step also wakes the dispatcher so short batches can continue without an extra polling delay.
 
 ## Execution and recovery
 
@@ -38,7 +42,7 @@ Expressions use five cron fields with minute precision and a separate IANA time 
 
 ## Trash retention
 
-The [retention handler](../../mp-backend/internal/postgres/trash_retention.go) runs once a day at 03:00 UTC in the `bulk` group. Startup installs a single protected schedule and preserves its due time across restarts. A missed occurrence follows the same catch-up rule as other schedules. Pausing the group delays the cleanup. An empty subject identifies system maintenance. No human account, API credential or client-supplied selection drives this job.
+The [retention handler](../../mp-backend/internal/postgres/trash_retention.go) runs once a day at 03:00 UTC in the `bulk` group. A missed occurrence follows the same catch-up rule as other schedules. Pausing the group delays the cleanup. An empty subject identifies system maintenance. No human account, API credential or client-supplied selection drives this job.
 
 Each run uses its database creation time as a fixed cutoff. Only tombstones at least 2,400 hours old qualify. Scanning the partial index in deletion time and UUID order allows the worker to resume after a full page of 100 tombstones. Within a page it locks the lifecycle rows, applies [the same physical purge](RECORDS.md#trash-and-restoration) by object and commits progress with the lease. A restoration or a second deletion starts from the current lifecycle state. Locked rows are left for a later run.
 

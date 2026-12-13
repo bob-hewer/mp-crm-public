@@ -1,6 +1,6 @@
 # MP CRM Go control interface
 
-One `mpcrm` binary runs the application or sends a command to a running instance over a private Unix socket. Linux and WSL are supported. Server startup requires working PostgreSQL and Redis connections and, when HTTP is explicitly enabled, a free listener port. Help, completion and offline status work without credentials or network services. The daemon verifies and applies compatible CRM schema migrations at startup. A background worker repairs missing file copies.
+One `mpcrm` binary runs the application or sends a command to a running instance over a private Unix socket. Linux and WSL are supported. Application service requires working PostgreSQL and Redis connections and, when HTTP is explicitly enabled, a free listener port. Help, completion and offline status work without credentials or network services. The daemon checks the installation on startup. The [operator CLI](#migrations-and-maintenance) applies migrations and controls a persistent maintenance pause. A background worker repairs missing file copies.
 
 For the compiled backend image and executable without the development stack, see the [Go backend preview](../docs/RELEASING.md#go-backend-preview).
 
@@ -47,6 +47,29 @@ From a running stack, use `docker compose exec server mpcrm` followed by the com
 | `jobs status` | Counts by group and age of the oldest queued job. These counters do not establish that a specific job ran successfully. |
 
 A successful installation does not create an administrator or test every application operation. The disposable clean installation check exercises the first browser session and a real record.
+
+### Migrations and maintenance
+
+Use the same runtime directory and OS account as the daemon. In Compose, prefix each command with `docker compose exec -T server`. Only `start` launches a process. A successful `start -d` means the private socket answers. Check the application state before sending traffic.
+
+| State from `mpcrm status` | Operator action |
+| --- | --- |
+| `ready` | The application is running. To change the installation, pause first. |
+| `migration_required` | Run `mpcrm migrate status`. If it prints `required`, run `mpcrm migrate --start`. The development installer does this automatically. |
+| `migration_failed` | Read the failed stage in `mpcrm status` and the server log. Correct the cause and retry `mpcrm migrate --start`. Preserve the installation directory, keys and database together. |
+| `start_pending` | An offline migration finished or startup after migration failed. Correct any reported error, then run `mpcrm maintenance leave`. |
+| `maintenance` | The operator pause is in force. Only resume after the backup or other maintenance has ended. |
+| `maintenance_failed` | The drain or persistence of the pause failed. Do not copy data. Check server logs and state directory access before restarting the daemon. Confirm the pause again. |
+
+`mpcrm migrate status` checks the database, metadata and local installation state without applying changes. It returns `current` or `required`, or exits nonzero if it cannot decide. For automation, read the final result's `data.required` in NDJSON mode. An explicit `mpcrm migrate` without `--start` keeps the application offline. During manual maintenance use that form, followed by `mpcrm maintenance leave` once ready. The installer cannot lift a manual pause. If installation stopped, run `bash scripts/dev/test-up.sh` again after recovery so the installer can verify the proxy, record the revision and exit successfully.
+
+#### Pausing for a backup
+
+1. Run `mpcrm maintenance enter`. Wait for exit code 0 and `applicationState=maintenance` in `mpcrm --output ndjson status`. If the command disconnects, check status and repeat `enter` to confirm. Never start a copy during `draining`, on an error or while the socket is unavailable.
+2. Keep the pause in place for the whole copy. Both reads and writes through this daemon stop. Its workers and data connections are closed. PostgreSQL, Redis and other writers are outside this command's control. Coordinate all independent writers and use the storage engines' supported backup tools. Include private state, custom files and storage with the database, and account for drafts in Redis. See [session storage recovery](#session-storage-recovery) for restore limitations.
+3. During the copy use only `mpcrm status`. The CLI remains available after a restart with the same state directory. A failed healthcheck is expected while paused. After the copy run `mpcrm maintenance leave` and confirm `ready` and both connection probes.
+
+For separate maintenance work, `mpcrm cache clear` opens a temporary Redis connection and reports removed session and preference cache keys for this installation. It preserves drafts, command receipts, other installations and durable logins. Older unscoped entries expire normally. `mpcrm migrate status` and `mpcrm migrate` open temporary PostgreSQL connections. The latter can change data. Run these commands outside the backup window. `mpcrm shutdown` ends the daemon and the CLI listener, preserving any manual pause.
 
 ### Development rebuilds
 
@@ -103,7 +126,7 @@ Automated backups, backup selection and importing a logical dump with new Postgr
 
 A signed-in administrator can use the [web metadata manager](../docs/architecture/GO_METADATA.md#saving-an-object). Saving publishes object definitions under `./mpcrm-data/custom/metadata/definition/objects/` and [record access policies](../docs/architecture/ACL.md#managing-a-policy) under `./mpcrm-data/custom/metadata/acl/objects/`. Each file belongs to one object. Factory properties with no local change stay inherited. The daemon also needs write access to role and resource ACLs in the instance directory. The [role lifecycle](../docs/architecture/ACL.md#role-templates-creation-and-migration) describes initialization, editing and upgrades.
 
-The private control socket offers the same publication mechanism to a trusted local operator. `mpcrm metadata view` shows available properties and permissions. `mpcrm metadata save <digest> '<object-map-json>'` saves one or more complete instance documents. For example, the object map `{"Note":{"fields":{"body":{"type":"long_text"}}}}` creates a Note object with the default audit fields. `mpcrm metadata status` prints the active digest. After editing files directly on the host, use `mpcrm metadata apply` to validate and publish them. Avoid editing the same files while a save is in progress. A rejected candidate does not become active. A failed startup publication prevents serving. See [archive, restore and operator removal of empty definitions](../docs/architecture/GO_METADATA.md#archiving-and-restoring-definitions).
+The private control socket offers the same publication mechanism to a trusted local operator. `mpcrm metadata view` shows available properties and permissions. `mpcrm metadata save <digest> '<object-map-json>'` saves one or more complete instance documents. For example, the object map `{"Note":{"fields":{"body":{"type":"long_text"}}}}` creates a Note object with the default audit fields. `mpcrm metadata status` prints the active digest. After editing files directly on the host, use `mpcrm metadata apply` to validate and publish them. Avoid editing the same files while a save is in progress. A rejected candidate does not become active. A failed installation check keeps the web API offline. See [archive, restore and operator removal of empty definitions](../docs/architecture/GO_METADATA.md#archiving-and-restoring-definitions).
 
 Keep the metadata installation marker under `$XDG_STATE_HOME/mpcrm/metadata` (by default `~/.local/state/mpcrm/metadata`) with the corresponding database. Compose stores it on the installation-state volume. Preserve the custom metadata directory with that database and marker. The database alone cannot restore the ACL files. Keep instance files and secrets out of Git and retain independent backups outside the checkout.
 
@@ -137,6 +160,10 @@ For a native daemon connecting to the Compose databases from the host, override 
 ```sh
 mpcrm start -d
 mpcrm status
+# Only for migration_required, after confirming that the check prints required
+mpcrm migrate status
+# mpcrm migrate --start
+# Continue once the application reports ready
 mpcrm echo -t 'report {name}.zip' -n 3 --interval-ms 250
 mpcrm --output ndjson echo -t hello -n 1
 mpcrm shutdown
@@ -168,7 +195,7 @@ go test -v -count=1 ./cmd
 
 With `MPCRM_TEST_METADATA_DATABASE_URL` set to a disposable PostgreSQL cluster, `go test -race -count=1 ./internal/migrations ./internal/postgres ./internal/app` also exercises migration integrity, registration, real browser login, metadata publication and record graph transactions. Set `MPCRM_TEST_DRAFT_REDIS_URL` to a disposable Redis URL as well to exercise the record lifecycle through both authenticated HTTP APIs and private creation drafts through the browser API. Include `./internal/core/drafts` for the draft workflow and `./internal/redis` to verify revision checks and expiry against Redis. Each test uses a separate Redis key namespace. The test role needs `CREATEDB`. Each database test creates and removes its own database.
 
-Offline tests cover local commands, the TCP listener and the Unix control protocol. The Compose integration suite also runs `go test -count=1 ./cmd -services` against its fixture databases in an isolated container. With isolated PostgreSQL and Redis, `MPCRM_TEST_SESSION_STORAGE=1 go test -p 1 -count=1 ./internal/app ./internal/postgres ./internal/redis` exercises real persistence, restart recovery, cache expiry and revocation. These tests write fixture sessions. The CLI process tests exercise foreground and detached startup, failed credentials, HTTP bind conflicts, signals and shutdown.
+Offline tests cover local commands, the TCP listener and the Unix control protocol. The Compose integration suite also runs `go test -count=1 ./cmd -services` against its fixture databases in an isolated container. With isolated PostgreSQL and Redis, `MPCRM_TEST_SESSION_STORAGE=1 go test -p 1 -count=1 ./internal/app ./internal/postgres ./internal/redis` exercises real persistence, restart recovery, cache expiry and revocation. These tests write fixture sessions. The CLI process tests exercise foreground and detached startup, failed credentials, HTTP bind conflicts, signals, shutdown, migration failure and retry, and a manual pause across process replacement.
 
 ## Upgrading record keys
 

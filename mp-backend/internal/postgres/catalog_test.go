@@ -2,12 +2,17 @@ package postgres
 
 import (
 	"errors"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/metadata/instance"
+	"mpcrm/internal/core/metadata/publication"
 	testmetadata "mpcrm/internal/testutil/metadata"
 	"mpcrm/resources"
 )
@@ -178,4 +183,126 @@ func TestCatalogSourcesFollowAcceptedPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(failed.Digest(), nil)
+}
+
+func TestVerifyCatalogDetectsMissingAndDamagedStorage(t *testing.T) {
+	ctx := t.Context()
+	pool := testmetadata.Database(t)
+	db := &Service{sessionPool: pool}
+	catalog, err := metadata.Load(resources.Factory(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.VerifyCatalog(ctx, catalog); !errors.Is(err, publication.ErrMigrationRequired) {
+		t.Fatal("empty database", err)
+	}
+	if prior, err := db.CatalogPublication(ctx); err != nil || prior != "" {
+		t.Fatal("check wrote a publication", prior, err)
+	}
+	if err = db.PublishCatalog(ctx, catalog, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.VerifyCatalog(ctx, catalog); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := metadata.Load(resources.Factory(), fstest.MapFS{"definition/objects/Example.json": {Data: []byte(`{"fields":{}}`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.VerifyCatalog(ctx, changed); !errors.Is(err, publication.ErrMigrationRequired) {
+		t.Fatal("changed definition", err)
+	}
+	if prior, err := db.CatalogPublication(ctx); err != nil || prior != catalog.Digest() {
+		t.Fatal("verification changed the publication", prior, err)
+	}
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	damaged := func() {
+		t.Helper()
+		if err := db.VerifyCatalog(ctx, catalog); err == nil || errors.Is(err, publication.ErrMigrationRequired) {
+			t.Fatal("storage damage must block startup", err)
+		}
+	}
+	exec("UPDATE mpcrm_data.obj_user SET a_name='Renamed' WHERE a_user_type='system'")
+	damaged()
+	exec("UPDATE mpcrm_data.obj_user SET a_name='System' WHERE a_user_type='system'")
+	exec("ALTER TABLE mpcrm_records.record_changes RENAME TO lost_history")
+	damaged()
+	exec("ALTER TABLE mpcrm_records.lost_history RENAME TO record_changes")
+	exec("DROP INDEX mpcrm_records.lifecycle_expired")
+	if err = db.VerifyCatalog(ctx, catalog); !errors.Is(err, publication.ErrMigrationRequired) {
+		t.Fatal("missing supporting index", err)
+	}
+	if err = db.PublishCatalog(ctx, catalog, false); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.VerifyCatalog(ctx, catalog); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.PublishCatalog(ctx, changed, false); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.VerifyCatalog(ctx, catalog); !errors.Is(err, metadata.ErrInvalidChange) || errors.Is(err, publication.ErrMigrationRequired) {
+		t.Fatal("rejected removal reported as an applicable migration", err)
+	}
+	catalog = changed
+	exec("ALTER TABLE mpcrm_data.obj_user ADD COLUMN unexpected text")
+	damaged()
+}
+
+func TestLoadAcceptedAfterMigrationAndExplicitPublication(t *testing.T) {
+	ctx := t.Context()
+	writable := testmetadata.Database(t)
+	config := writable.Config()
+	config.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
+	readOnly, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(readOnly.Close)
+	files := instance.NewFiles(t.TempDir(), filepath.Join(t.TempDir(), "state"))
+	service := func(pool *pgxpool.Pool) *publication.Service {
+		db := &Service{sessionPool: pool}
+		return publication.New(resources.Factory(), files, publication.Acceptance{
+			Verify: db.VerifyCatalog, Apply: db.PublishCatalogExpected, Current: db.CatalogPublication, SourceFiles: db.CatalogSourceFiles,
+			RoleKeys: db.RoleKeys, PendingRoleKeys: db.PendingRoleKeys, LegacyACL: db.LegacyRecordACL,
+		}, db.PrepareRecordModel)
+	}
+	if err := service(readOnly).LoadAccepted(ctx); !errors.Is(err, publication.ErrMigrationRequired) {
+		t.Fatal("empty database", err)
+	}
+	writer := service(writable)
+	if err := writer.Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check := func(expected string) {
+		t.Helper()
+		fresh := service(readOnly)
+		if err := fresh.LoadAccepted(ctx); err != nil || fresh.Snapshot() == nil || fresh.Snapshot().Digest() != expected {
+			t.Fatal("load accepted revision", expected, err)
+		}
+	}
+	initial := writer.Snapshot().Digest()
+	check(initial)
+	next, err := writer.Submit(ctx, initial, schemaDocument(initialPlanObject))
+	if err != nil || next == initial {
+		t.Fatal("explicit publication", err)
+	}
+	check(next)
+	// A fresh database with the original instance marker must require recovery.
+	empty := testmetadata.Database(t)
+	lost := service(empty)
+	if err := lost.LoadAccepted(ctx); err == nil || errors.Is(err, publication.ErrMigrationRequired) || lost.Snapshot() != nil {
+		t.Fatal("lost database misclassified", err)
+	}
+	if err := lost.Publish(ctx); err == nil {
+		t.Fatal("migrator reinstalled a lost database")
+	}
+	if digest, err := (&Service{sessionPool: empty}).CatalogPublication(ctx); err != nil || digest != "" {
+		t.Fatal("unexpected installation", digest, err)
+	}
 }
