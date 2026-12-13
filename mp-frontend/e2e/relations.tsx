@@ -3,7 +3,8 @@ import { createRoot } from 'react-dom/client'
 import labels from '../resources/i18n/ru/fields.json'
 import '../src/styles.css'
 import { RelationSamples } from '../src/ui/RelationSamples'
-import { InputControl } from '../src/ui/ActionControls'
+import { InputControl, ToggleControl, segmentButtonAppearance } from '../src/ui/ActionControls'
+import { ControlGroup } from '../src/ui/ControlGroup'
 import { TiledField, type TileControl } from '../src/ui/TiledField'
 import { RecordFields, useFieldDraft } from '../src/ui/field-edit'
 import { FieldSample } from '../src/ui/field-samples'
@@ -19,6 +20,16 @@ function Title(control: TileControl) {
 }
 
 function Samples() {
+  if (location.search === '?actions') return (
+    <TiledField fieldType="short_text" label={labels.short_text} dark={false}>
+      {control => (
+        <ControlGroup {...control} growIndex={0}>
+          <InputControl {...control} defaultValue={labels.name} />
+          <ToggleControl label={messages.pin} appearance={segmentButtonAppearance(control.appearance)} activeTone="accent" />
+        </ControlGroup>
+      )}
+    </TiledField>
+  )
   const relations = <RelationSamples locale="ru" t={key => messages[key]} dark={false} disabled={false} showTypes={false} />
   if (location.search === '?record') return (
     <RecordFields object="Album" id="439d64f1-2432-4453-a3ba-911d5c9ca0cc" version={4}
@@ -32,7 +43,7 @@ function Samples() {
   return (
     <>
       {relations}
-      {(['currency', 'long_text', 'multi_phone', 'multi_enum'] as const).map(fieldType => (
+      {(['currency', 'long_text', 'multi_phone', 'multi_enum', 'relation_many'] as const).map(fieldType => (
         <TiledField key={fieldType} fieldType={fieldType} label={labels[fieldType]} dark={false}>
           {control => <FieldSample {...control} fieldType={fieldType} t={key => messages[key]} />}
         </TiledField>

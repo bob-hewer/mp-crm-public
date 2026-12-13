@@ -50,7 +50,7 @@ export function Tag({
     const ActionButton = item.component ?? Button
     return (
       <ActionButton type="button" disabled={disabled} aria-label={item.label} onClick={item.onClick}
-        className={`relative z-1 inline-grid cursor-pointer place-items-center rounded-full ${colorTransition} hover:bg-current/15 active:bg-current/15
+        className={`relative z-1 inline-grid field-idle:opacity-0 cursor-pointer place-items-center rounded-full ${colorTransition} hover:bg-current/15 active:bg-current/15
           before:absolute before:-inset-0.5 [&_svg]:size-full ${icon}`}>
         {item.icon}
       </ActionButton>

@@ -6,6 +6,7 @@ import { Tag } from './Tag'
 import { controlProps, iconClass, minimumHeight, type ControlAppearance } from './control-appearance'
 import { ChoiceContent, useChoiceWidth, type ChoiceWidth } from './ChoiceWidth'
 import { useControlDisabled } from './ControlGroup'
+import { editorInset, editorRowVariables } from './control-size'
 import type { TextSize } from './typography'
 
 type MultiChoiceProps = {
@@ -31,6 +32,7 @@ export function MultiChoiceControl({
   const { className, style } = controlProps(appearance, 'input')
   const disabled = useControlDisabled(root.disabled)
   const item = itemClasses(appearance)
+  const row = editorRowVariables(appearance.size, appearance.border.line !== 'solid')
   const sizing = useChoiceWidth(width, true)
   const badge = { dark: appearance.dark, border: { line: 'solid' } } as const
   function measureTag(value: string) {
@@ -44,12 +46,15 @@ export function MultiChoiceControl({
   return (
     <Combobox.Root<string, true> multiple items={items} autoHighlight {...root} disabled={disabled}>
       <Combobox.InputGroup style={style}
-        className={`${className} ${minimumHeight[appearance.size]} h-auto! ${sizing.className} min-w-0 cursor-text py-0.5`}>
+        className={`${className} ${minimumHeight[appearance.size]} h-auto! ${sizing.className} min-w-0 cursor-text`}>
         <ChoiceContent as="div" auto={sizing.auto} items={items} renderItem={measureTag} fallback={placeholder ?? emptyLabel}>
-          <Combobox.Chips aria-label={label} className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+          {/* Keep a query-only line as tall as a line of badges, even after wrapping. */}
+          <Combobox.Chips aria-label={label} style={row}
+            className={`flex min-w-0 flex-1 flex-wrap items-center gap-1 leading-[max(1lh,var(--spacing-control-xs))]
+              [--editor-min-inset:--spacing(0.5)] ${editorInset}`}>
             <Combobox.Value>
               {(selected: string[]) => selected.map(value => (
-                <Combobox.Chip key={value} className="inline-flex max-w-full rounded-md">
+                <Combobox.Chip key={value} className="inline-flex min-h-lh max-w-full items-center rounded-md">
                   <Tag shape="badge" label={value} appearance={badge}
                     trailingAction={{ label: `${removeLabel} ${value}`, icon: <IconX aria-hidden />, component: Combobox.ChipRemove }} />
                 </Combobox.Chip>
@@ -60,7 +65,7 @@ export function MultiChoiceControl({
           </Combobox.Chips>
         </ChoiceContent>
         {arrow !== 'none' && (
-          <Combobox.Trigger aria-label={label} className="shrink-0 cursor-pointer">
+          <Combobox.Trigger aria-label={label} className="shrink-0 cursor-pointer text-neutral-ink field-idle:opacity-0">
             <IconChevronDown aria-hidden className={iconClass(arrow)} />
           </Combobox.Trigger>
         )}

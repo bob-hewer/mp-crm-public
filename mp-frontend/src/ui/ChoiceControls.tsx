@@ -57,7 +57,7 @@ export function SelectControl({
           </Select.Value>
         </ChoiceContent>
         {arrow !== 'none' && (
-          <Select.Icon className="shrink-0">
+          <Select.Icon className="shrink-0 text-neutral-ink field-idle:opacity-0">
             <IconChevronDown aria-hidden className={iconClass(arrow)} />
           </Select.Icon>
         )}
@@ -114,7 +114,7 @@ export function ComboboxEntry({
         ) : input(false)}
       </ChoiceContent>
       {arrow !== 'none' && (
-        <Combobox.Trigger aria-label={label} className="shrink-0 cursor-pointer">
+        <Combobox.Trigger aria-label={label} className="shrink-0 cursor-pointer text-neutral-ink field-idle:opacity-0">
           <IconChevronDown aria-hidden className={iconClass(arrow)} />
         </Combobox.Trigger>
       )}

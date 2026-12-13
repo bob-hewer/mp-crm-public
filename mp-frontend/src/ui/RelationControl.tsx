@@ -3,7 +3,7 @@ import { Dialog } from '@base-ui/react/dialog'
 import { Field } from '@base-ui/react/field'
 import { IconFilter, IconListSearch, IconPlus, IconSearch, IconX } from '@tabler/icons-react'
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ButtonControl, InputControl } from './ActionControls'
+import { ButtonControl, InputControl, segmentButtonAppearance } from './ActionControls'
 import { ComboboxEntry, ComboboxPopup, itemClasses } from './ChoiceControls'
 import { ControlAvatar, type AvatarValue } from './ControlAvatar'
 import { ControlGroup, useControlDisabled } from './ControlGroup'
@@ -192,7 +192,6 @@ export function RelationControl({
   }, [records, polymorphic])
   const candidates = filterRecords(sorted, object)
   const items: readonly Option[] = allowCreate ? [{ id: null, label: labels.create }, ...candidates] : candidates
-  const button = { dark: appearance.dark, radius: appearance.radius, variant: 'ghost', border: { line: 'solid' } } as const
   const row = itemClasses(appearance)
 
   useLayoutEffect(() => {
@@ -267,7 +266,8 @@ export function RelationControl({
             </ComboboxPopup>
           </Combobox.Root>
         )}
-        {value && !required && <ButtonControl data-field-view="" label={labels.clear} appearance={button} iconOnly leading={<IconX />}
+        {value && !required && <ButtonControl data-field-view="" label={labels.clear}
+          appearance={segmentButtonAppearance(appearance, 'remove')} iconOnly leading={<IconX />}
           onClick={() => {
             focusOnClear.current = true
             setObject('')
@@ -276,7 +276,7 @@ export function RelationControl({
             setOpen(true)
           }} />}
         <ButtonControl ref={search} data-field-view="" label={labels.search} iconOnly leading={<IconListSearch />}
-          aria-haspopup="dialog" appearance={button} onClick={() => {
+          aria-haspopup="dialog" appearance={segmentButtonAppearance(appearance)} onClick={() => {
             field?.begin()
             setOpen(false)
             setQuery('')

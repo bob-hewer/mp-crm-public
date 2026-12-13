@@ -25,7 +25,8 @@ function IconSlot({ children, size }: { children: ReactNode; size: TextSize }) {
 }
 
 const defaultButtonSize = 'sm'
-type ButtonAppearance = Omit<ControlAppearance<Variant>, 'size' | 'fontSize'> & {
+type ButtonAppearance = Omit<ControlAppearance<Variant>, 'size' | 'fontSize' | 'variant'> & {
+  variant?: Variant
   size?: TextSize
   fontSize?: TextSize
 }
@@ -37,10 +38,16 @@ type ButtonOptions = Adornments & {
   loading?: 'left' | 'right' | 'both'
 }
 
+// Leave the variant to the group unless the action explicitly overrides it.
+export function segmentButtonAppearance({ dark, radius, border }: ControlAppearance, action: 'action' | 'remove' = 'action') {
+  return { dark, radius, border: { line: border.line }, variant: action === 'remove' ? 'ghost' : undefined } as const
+}
+
 function useButtonFrame(appearance: ButtonAppearance, iconOnly?: boolean) {
   const group = useContext(GroupSegment)
   const { size = defaultButtonSize, fontSize = size, tone = group?.tone } = appearance
-  const frame = controlProps({ ...appearance, size, fontSize, tone }, 'button')
+  const variant = appearance.variant ?? (group?.hideDividers ? 'ghost' : 'subtle')
+  const frame = controlProps({ ...appearance, size, fontSize, tone, variant }, 'button')
   const shape = iconOnly ? squareClass(size) : ''
   return {
     className: [frame.className, shape, 'cursor-pointer justify-center whitespace-nowrap font-medium'].join(' '),
@@ -84,8 +91,12 @@ export function ButtonControl({
   appearance, label, leading, trailing, iconOnly, iconSize, loading, disabled, className, style, ...props
 }: ButtonControlProps) {
   const view = useButtonPresentation({ appearance, label, leading, trailing, iconOnly, iconSize, loading, disabled })
+  const group = useContext(GroupSegment)
   return <Button type="button" {...view} {...props}
-    className={state => [view.className, typeof className === 'function' ? className(state) : className].join(' ')}
+    className={state => [
+      view.className, group ? 'field-idle:opacity-0!' : '',
+      typeof className === 'function' ? className(state) : className,
+    ].join(' ')}
     style={state => ({ ...view.style, ...(typeof style === 'function' ? style(state) : style) })} />
 }
 
@@ -93,15 +104,16 @@ export function ToggleControl({
   appearance, activeTone, activeVariant, label, leading, trailing, iconOnly, iconSize, loading, disabled, className, style, ...props
 }: ToggleControlProps) {
   const view = useButtonPresentation({ appearance, label, leading, trailing, iconOnly, iconSize, loading, disabled })
-  // Change the fill even in groups where the shared frame hides segment borders.
+  // A segment using the group default keeps that variant when pressed.
+  const alternate = appearance.variant === 'soft' || appearance.variant === 'subtle' ? 'solid' : 'soft'
   const active = useButtonFrame({
     ...appearance,
     tone: activeTone ?? appearance.tone,
-    variant: activeVariant ?? (appearance.variant === 'soft' || appearance.variant === 'subtle' ? 'solid' : 'soft'),
+    variant: activeVariant ?? (appearance.variant ? alternate : undefined),
   }, iconOnly)
   return <Toggle {...view} {...props}
     className={state => [
-      state.pressed ? active.className : view.className,
+      state.pressed ? active.className : view.className + ' field-idle:opacity-0!',
       typeof className === 'function' ? className(state) : className,
     ].join(' ')}
     style={state => ({
@@ -135,7 +147,7 @@ export function InputFrame({
   function actionButton(action: InputAction) {
     return (
       <Button type="button" disabled={disabled} aria-label={action.label} onClick={action.onClick}
-        className={`inline-flex shrink-0 cursor-pointer items-center justify-center text-inherit
+        className={`inline-flex shrink-0 cursor-pointer items-center justify-center text-neutral-ink field-idle:opacity-0
           ${colorTransition} enabled:hover:bg-current/10 enabled:active:bg-current/10 ${appearance.radius} ${squareClass(actionSize)}`}>
         <IconSlot size={actionSize}>{action.icon}</IconSlot>
       </Button>
@@ -174,12 +186,16 @@ export function InputControl({
 }: InputControlProps) {
   const width = useEntryClass()
   const disabled = useControlDisabled(props.disabled)
+  // Firefox draws the calendar inside the input without a styleable indicator.
+  const picker = props.type === 'date' || props.type === 'datetime-local'
+    ? 'field-idle:[&::-webkit-calendar-picker-indicator]:opacity-0 field-idle:[@supports(-moz-appearance:none)]:[clip-path:inset(0_var(--spacing-control-xs)_0_0)]'
+    : ''
   return (
     <InputFrame appearance={appearance} disabled={disabled} leading={leading} trailing={trailing}
       leadingAction={leadingAction} trailingAction={trailingAction} startContent={startContent}>
       <Input aria-label={label} {...props} disabled={disabled}
         className={state => [
-          width, 'h-full bg-transparent outline-none placeholder:text-current/60',
+          width, picker, 'h-full bg-transparent outline-none placeholder:text-current/60',
           typeof className === 'function' ? className(state) : className,
         ].join(' ')} />
     </InputFrame>

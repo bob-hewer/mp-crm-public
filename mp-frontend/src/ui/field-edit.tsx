@@ -169,7 +169,10 @@ export function EditableField({ fieldType, className, disabled, children }: Prop
         const field = event.currentTarget
         const enter = event.key === 'Enter'
         if (!field.contains(target) && target.closest('[role="dialog"]')) return
-        if (target.closest('[role="option"]') || (enter && target.hasAttribute('aria-activedescendant'))) {
+        // Escape can reach the trigger before the popup has focused an option.
+        // In both cases let the popup close before releasing restored focus.
+        const closingSelect = !enter && target.matches('button[role="combobox"][aria-expanded="true"]')
+        if (closingSelect || target.closest('[role="option"]') || (enter && target.hasAttribute('aria-activedescendant'))) {
           // Let Base UI select and restore focus first. A Create option may have
           // opened a dialog, which should retain focus and the pending edit.
           if (!enter) finish(false)

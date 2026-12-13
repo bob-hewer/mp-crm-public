@@ -77,7 +77,7 @@ it.each([['md', 'sm'], ['xs', 'xs']] as const)('keeps both input icons and actio
   expect(onValueChange).toHaveBeenCalledWith('A', expect.anything())
   for (const action of [leadingAction, trailingAction]) {
     const button = screen.getByRole('button', { name: action.label })
-    expect(button).toHaveClass(...squareClass(step).split(' '))
+    expect(button).toHaveClass('text-neutral-ink', ...squareClass(step).split(' '))
     expect(button.firstElementChild).toHaveClass(...iconClass(step).split(' '))
     expect(within(button).queryByRole('button')).toBeNull()
     await user.click(button)

@@ -65,7 +65,7 @@ export function buttonSettings(styles: ButtonStyles) {
   }).join('\n')
 }
 
-export const colorTransition = 'motion-safe:transition-[color,background-color,border-color,box-shadow] motion-safe:duration-150 motion-safe:ease-out'
+export const colorTransition = 'motion-safe:transition-[color,background-color,border-color,box-shadow,opacity] motion-safe:duration-150 motion-safe:ease-out'
 export const insetStroke = 'inset-ring-(length:--border-width-action)'
 
 export const stateClasses = {

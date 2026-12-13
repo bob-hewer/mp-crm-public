@@ -2,7 +2,7 @@ import { Field } from '@base-ui/react/field'
 import { IconPaperclip, IconPlus, IconX } from '@tabler/icons-react'
 import { useLayoutEffect, useRef, type ReactNode, type Ref } from 'react'
 import type en from '../../resources/i18n/en/fields.json'
-import { InputControl, type InputControlProps } from './ActionControls'
+import { ButtonControl, InputControl, segmentButtonAppearance, type InputControlProps } from './ActionControls'
 import { SelectControl } from './ChoiceControls'
 import { ControlGroup } from './ControlGroup'
 import { MultiChoiceControl } from './MultiChoiceControl'
@@ -53,9 +53,8 @@ function SampleInput({ initial, ...control }: InputControlProps & { initial: str
 type ContactValue = { kind: typeof contactTypes[number]; text: string; note: string }
 const emptyContact: ContactValue = { kind: 'email', text: '', note: '' }
 
-function Contact({ label, appearance, t, trailingAction, ref, disabled, value, onValueChange }: Sample & Binding<ContactValue> & {
+function Contact({ label, appearance, t, ref, disabled, value, onValueChange }: Sample & Binding<ContactValue> & {
   ref?: Ref<HTMLInputElement>
-  trailingAction?: InputControlProps['trailingAction']
 }) {
   const options = [t('mailKind'), t('phoneKind'), t('webKind')]
   return (
@@ -71,7 +70,7 @@ function Contact({ label, appearance, t, trailingAction, ref, disabled, value, o
         </Field.Root>
       </ControlGroup>
       <Field.Root>
-        <InputControl appearance={appearance} label={t('note')} trailingAction={trailingAction} placeholder={t('note')}
+        <InputControl appearance={appearance} label={t('note')} placeholder={t('note')}
           value={value.note} onValueChange={note => onValueChange({ ...value, note })} />
       </Field.Root>
     </ControlGroup>
@@ -85,7 +84,6 @@ const lists = {
 
 type RowControl<T> = Binding<T> & {
   label: string
-  trailingAction: InputControlProps['trailingAction']
   ref?: Ref<HTMLInputElement>
 }
 
@@ -121,15 +119,23 @@ function Collection<T>({ label, appearance, t, disabled, initial, blank, childre
     <ControlGroup orientation="vertical" disabled={disabled} label={label} appearance={appearance}>
       {rows.map(({ id, value }, index) => {
         const name = index === 0 ? label : `${label} ${index + 1}`
-        const entry = children({
-          ref: index === 0 ? first : index === rows.length - 1 ? last : undefined,
-          label: name, value,
-          onValueChange: next => setRows(rows.map(row => row.id === id ? { id, value: next } : row)),
-          trailingAction: index === 0
-            ? { label: t('add'), icon: <IconPlus />, onClick: add }
-            : { label: `${t('remove')} ${name}`, icon: <IconX />, onClick: () => remove(id) },
-        })
-        return index === 0 ? <div key={id}>{entry}</div> : <Field.Root key={id}>{entry}</Field.Root>
+        const entry = (
+          <ControlGroup appearance={appearance} growIndex={0}>
+            {children({
+              ref: index === 0 ? first : index === rows.length - 1 ? last : undefined,
+              label: name, value,
+              onValueChange: next => setRows(rows.map(row => row.id === id ? { id, value: next } : row)),
+            })}
+            {index === 0
+              ? <ButtonControl label={t('add')} appearance={segmentButtonAppearance(appearance)}
+                  iconOnly leading={<IconPlus />} onClick={add} />
+              : <ButtonControl label={`${t('remove')} ${name}`} appearance={segmentButtonAppearance(appearance, 'remove')}
+                  iconOnly leading={<IconX />} onClick={() => remove(id)} />}
+          </ControlGroup>
+        )
+        return index === 0
+          ? <div key={id} data-field-controls="">{entry}</div>
+          : <Field.Root key={id} data-field-controls="">{entry}</Field.Root>
       })}
     </ControlGroup>
   )
@@ -142,7 +148,7 @@ function Files({ appearance, label, t, disabled }: Sample) {
     <div style={frame.style} data-disabled={disabled ? '' : undefined}
       className={`${frame.className} ${minimumHeight[appearance.size]} relative h-auto! w-full`}>
       <span className="min-w-0 flex-1 wrap-anywhere">{names.length ? names.join(', ') : t('choose')}</span>
-      <IconPaperclip aria-hidden className={iconClass(appearance.size)} />
+      <IconPaperclip aria-hidden className={`${iconClass(appearance.size)} text-neutral-ink field-idle:opacity-0`} />
       <Field.Control type="file" multiple disabled={disabled} aria-label={label}
         onChange={event => {
           setNames(Array.from(event.currentTarget.files ?? [], file => file.name))

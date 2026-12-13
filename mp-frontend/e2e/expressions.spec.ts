@@ -100,12 +100,20 @@ async function openFilter(page: Page) {
 
 test('the filter search button toggles the field list and typing selects one field by keyboard', async ({ page }) => {
   const { field, combo, trigger } = await openFilter(page)
-  const group = (await field.getByRole('group', { name: 'Динамический фильтр' }).boundingBox())!
+  const frame = field.getByRole('group', { name: 'Динамический фильтр' })
+  const group = (await frame.boundingBox())!
+  const fx = field.locator('[aria-pressed]')
+  await page.mouse.move(1, 1)
+  await expect(field.locator('[data-field-controls]')).toHaveCount(0)
+  await expect(trigger).toHaveCSS('opacity', '1')
+  await expect(fx).toHaveCSS('opacity', '1')
   const list = page.getByRole('listbox')
   await trigger.click()
   await expect(list).toBeVisible()
   await expect.poll(async () => (await list.locator('..').boundingBox())!.width).toBeGreaterThanOrEqual(group.width)
   await expect(list.getByRole('option', { name: 'Стоимость' })).toBeVisible()
+  await page.mouse.move(1, 1)
+  await expect(fx).toHaveCSS('opacity', '1')
   await expect(page.getByRole('menu')).toHaveCount(0)
   // Base UI exposes the input and listbox to assistive technology while
   // open. The same pointer trigger remains visible beside the input.

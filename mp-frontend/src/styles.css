@@ -127,6 +127,16 @@
   --spacing-gutter-5xl: 1.25rem;
 }
 
+/* A compound field has one action area. Each collection row has its own.
+   Keep the controls discoverable on devices without hover and in open popups. */
+@custom-variant field-idle {
+  @media (hover: hover) {
+    [data-field-controls]:not(:hover, :focus-within, :has([aria-expanded="true"])) & {
+      @slot;
+    }
+  }
+}
+
 @layer base {
   :focus-visible { @apply outline-1 -outline-offset-1; }
 }

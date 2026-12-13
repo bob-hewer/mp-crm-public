@@ -42,8 +42,10 @@ const joined = `not-last:overflow-clip not-last:[&>*]:-me-(--border-width-action
 
 // Vertical rows share one pixel with the divider to keep the sum of their control heights.
 const verticalSegment = 'flex min-w-0 flex-col not-first:-mt-px not-first:border-t'
-const horizontalSegment = `flex items-stretch [&>*]:h-auto!
-  [&_.control-frame]:h-auto! [&_.control-frame]:min-h-0! [&_.control-frame]:resize-none
+// Stretch only this segment's control, including a Field.Root wrapper.
+// A nested vertical group still owns the height of each of its rows.
+const horizontalSegment = `flex items-stretch [&>*]:h-auto! [&>.control-frame]:min-h-0!
+  [&>:not(.control-frame)>.control-frame]:h-auto! [&_.control-frame]:resize-none
   [&_textarea.control-frame]:field-sizing-content [&_textarea.control-frame]:py-0!`
 
 export function ControlGroup({

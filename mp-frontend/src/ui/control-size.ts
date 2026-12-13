@@ -42,7 +42,7 @@ export function controlSizeClasses(size: CompactSize, fontSize: CompactSize = si
 
 // Keep the first line at the same offset after a wrap. Each renderer supplies
 // its own line height (native text or an inline row of badges).
-export const editorInset = 'py-[max(0px,(var(--spacing-editor-row)-1lh)/2)]'
+export const editorInset = 'py-[max(var(--editor-min-inset,0px),(var(--spacing-editor-row)-1lh)/2)]'
 
 export function editorRowVariables(size: TextSize, physicalBorder: boolean): CSSProperties & Record<string, string> {
   const height = `var(${controlTokens(size).height})`

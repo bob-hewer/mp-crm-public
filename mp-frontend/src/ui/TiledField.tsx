@@ -48,7 +48,9 @@ export function TiledField({ widthUnits, controlId, outline = 'focus', standalon
         <Field.Label className={caption} {...(controlId ? { htmlFor: controlId } : {})}>
           <span>{label}</span>{required && <span aria-hidden className="ms-1">*</span>}
         </Field.Label>
-        {children({ label, appearance, required, disabled })}
+        <div data-field-controls={standalone || editing ? undefined : ''} className="flex min-w-0 flex-col">
+          {children({ label, appearance, required, disabled })}
+        </div>
       </>
     )
   }
