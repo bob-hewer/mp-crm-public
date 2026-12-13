@@ -12,6 +12,8 @@ The first value survives subsequent edits in the same transaction. The final rea
 
 The transaction enqueues favorite notifications, appends the journal and schedules matching [workflow triggers](GO_WORKFLOWS.md#triggers-and-human-work) and [outgoing webhooks](GO_WEBHOOKS.md#receive-events) before requesting commit. A cancellation during any of these steps is a definite rollback, even if a command receipt was already written. A [draft save](RECORDS.md#editing-a-server-side-draft) releases the revision for editing in that case. A failed operation, preview or discarded serialization attempt publishes nothing. A successful command replay reads its receipt without appending another event. Metadata publication and its initial materialization of new columns follow the catalog revision. Purely virtual results have no stored value history.
 
+The batch append looks up each changed record's final version by primary key within a single SQL statement. A join to the entire lifecycle table can cause PostgreSQL to scan all versions for a single edit. Under serializable isolation that can create read dependencies between writers editing unrelated records. A purge uses the version captured before removing the lifecycle row.
+
 Permanent purge removes that record's history and appends a value-free purge marker. This also applies to the source of a merge. A new draft with the same UUID has a new history. Earlier references from other records are suppressed using the target's latest purge marker. While a record exists, history has no automatic age limit. Backups therefore contain historical values even for fields now hidden. Large changed collections or text values increase the size of the transaction and the retained journal.
 
 ## Browser history

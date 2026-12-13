@@ -116,9 +116,11 @@ func TestRecordHistoryGraphAndLifecycle(t *testing.T) {
 	if _, err := r.Changes(ctx, p, ref, 0, 10); !errors.Is(err, records.ErrNotFound) {
 		t.Fatal(err)
 	}
-	var count int
-	if err := pool.QueryRow(ctx, "SELECT count(*) FROM "+recordChanges+" WHERE record_id=$1 AND (action<>'purge' OR values_before<>'{}' OR values_after<>'{}')", ref.ID).Scan(&count); err != nil || count != 0 {
-		t.Fatal(count, err)
+	var purged bool
+	if err := pool.QueryRow(ctx, `SELECT count(*)=1 AND bool_and(
+ action='purge' AND version=6 AND values_before='{}' AND values_after='{}')
+ FROM `+recordChanges+` WHERE record_id=$1`, ref.ID).Scan(&purged); err != nil || !purged {
+		t.Fatal("expected only a value-free purge marker with the last version", err)
 	}
 	if _, err := r.Create(ctx, p, ref.Object, records.Change{ID: ref.ID, Values: map[string]any{"name": "new"}}); err != nil {
 		t.Fatal(err)
@@ -128,6 +130,50 @@ func TestRecordHistoryGraphAndLifecycle(t *testing.T) {
 	}
 	if stale := page(owner, records.HistoryQuery{Field: "orders"}); len(stale.Items) != 0 {
 		t.Fatal("old reference exposed for reused UUID", stale)
+	}
+}
+
+func TestRecordHistoryIndependentUpdatesCommitWithoutRetry(t *testing.T) {
+	ctx := t.Context()
+	r, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
+	// Use distant keys in a populated table so single-row lookups have
+	// disjoint read sets. A scan of lifecycle reads both writers' versions.
+	columns := []string{"id", attr("name"), attr("createdAt"), attr("updatedAt"), attr("createdById"), attr("updatedById")}
+	stmt := `WITH ids AS (
+ INSERT INTO ` + accountIdentities + `(id,object_key)
+ SELECT ('00000001-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,'Note' FROM generate_series(1,3000) n RETURNING id
+), versions AS (INSERT INTO ` + lifecycle + `(id,version) SELECT id,1 FROM ids)
+ INSERT INTO ` + objectTable("Note") + "(" + strings.Join(columns, ",") + ") SELECT id,'old',now(),now(),$1,$1 FROM ids"
+	if _, err := pool.Exec(ctx, stmt, p.SubjectID); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{objectTable("Note"), accountIdentities, lifecycle} {
+		if _, err := pool.Exec(ctx, "ANALYZE "+table); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const first, second = "00000001-0000-4000-8000-000000000001", "00000001-0000-4000-8000-000000003000"
+	// Keep the first edit uncommitted while the second transaction appends
+	// its history. Neither transaction may hide a serialization failure by retrying.
+	edit := func(tx *recordTx, id string) error {
+		writer := RecordRepository{transaction: tx}
+		_, err := writer.Update(ctx, p, "Note", id, records.Change{Version: 1, Values: map[string]any{"name": "new"}})
+		return err
+	}
+	err := r.run(ctx, p, func(a *recordTx) error {
+		if err := edit(a, first); err != nil {
+			return err
+		}
+		return r.run(ctx, p, func(b *recordTx) error { return edit(b, second) })
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := r.Changes(ctx, p, records.Ref{Object: "Note"}, 0, 2)
+	if err != nil || page.More || len(page.Items) != 2 || page.Items[0].ID != second || page.Items[1].ID != first ||
+		page.Items[0].Version != 2 || page.Items[1].Version != 2 {
+		t.Fatal(page, err)
 	}
 }
 

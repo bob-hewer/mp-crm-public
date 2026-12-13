@@ -49,6 +49,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Fixed
 
+- The Go [record history](docs/architecture/GO_HISTORY.md#commit-boundary) writer now looks up versions by record ID to avoid unnecessary conflicts between concurrent edits to different records.
 - A [clean development installation](mp-backend/README.md#clean-installation) now creates a private directory for the Go webhook key so the service account can complete its first startup. The installer reports the failing stage on timeout and checks the daemon’s data connections before recording success.
 - Go integration upserts now publish history, live changes and automation events once per committed change. Cancelling a draft save during history processing releases the draft for editing.
 - Go checks division in dependent virtual comparisons and templates before accepting a source change. Boards, calendars and analytics now include readable virtual dependencies in their live subscriptions.

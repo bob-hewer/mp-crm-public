@@ -179,6 +179,8 @@ Before and after timing, three users submit different edits to one shared versio
 
 During timed updates a `409 record_conflict` counts as a failed operation. The client continues with the next table and retains the rolled-back version. Other unexpected responses or an uncertain write outcome stop that client and abort the run after the stage. Any timed error fails the check. Compare throughput and recovery on the same host. An unchanged throughput with rising p95 indicates saturation under this workload.
 
+The [independent update test](../mp-backend/internal/postgres/history_test.go) keeps one edit open while a second transaction updates another row and commits. Both edits must commit on the first attempt and publish the correct versions in commit order. Run `go test -race -count=1 -run '^TestRecordHistoryIndependentUpdatesCommitWithoutRetry$' ./internal/postgres` from `mp-backend` with the disposable PostgreSQL fixture.
+
 ### Read the results
 
 The script prints installation progress, JSON lines and a summary table with one row per active stage. The table shows CPU and peak memory for the three services together. Use the JSON lines for individual services and idle periods. The first object identifies the image version, host logical CPU count, per-container limits and workload. Each following object describes one stage. With Bash, enable `set -o pipefail` when piping output so a failing benchmark remains visible to the caller.
