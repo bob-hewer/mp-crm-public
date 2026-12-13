@@ -72,7 +72,9 @@ export function ShellPreview({ initialLocale = 'ru' }: { initialLocale?: Interfa
               ? active.filter(item => item !== source) : [...active, source])}
             records={records} onSelect={open} onAll={(scope, query) => show({ current, results: { scope, query } })} />
         </div>
-        <div className="@container flex min-w-0 flex-1 flex-col">
+        {/* When the table touches the header, the header owns their shared rule. */}
+        <div className="@container flex min-w-0 flex-1 flex-col data-flush:[&_table]:border-t-0"
+          data-flush={settings.sizes.gutter === 0 || undefined}>
           <ShellHeader context={context} trail={trail} />
           <ShellContent context={context} current={current} selected={selected} results={results}
             records={records} enabled={enabled} open={open} />

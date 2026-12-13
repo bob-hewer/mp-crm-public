@@ -15,9 +15,11 @@
 
 The [workspace story](../../mp-frontend/src/ui/shell/Shell.stories.tsx) exercises the shell in isolation. [ShellPreview](../../mp-frontend/src/ui/shell/ShellPreview.tsx) owns navigation by object key and sample record ID. It uses local fixtures for CRM objects, task lists, calendar sources and service popovers. The story is outside application routes and makes no CRM requests.
 
-The section rail and logo share one dimension. The adjacent menu changes with the section. Its button, keyboard separator and drag handle all switch between a compact column and a resizable menu. Collapsing preserves the expanded width. Calendar checkboxes filter the sample events. React Aria breadcrumbs identify the destination, with the current item serving as the page heading.
+The logo height matches the section rail width. Square section buttons fill that width as it changes unless a smaller button size is selected. The adjacent menu changes with the section. Its button, keyboard separator and drag handle all switch between a compact column and a resizable menu. Collapsing preserves the expanded width. Calendar checkboxes filter the sample events. React Aria breadcrumbs identify the destination, with the current item serving as the page heading.
 
 [Search](../../mp-frontend/src/ui/shell/ShellSearch.tsx) uses a Base UI combobox in both menu states. It shows up to five matches in the current object, then up to five from other objects. Each nonempty group can open all its matches. A scoped results view keeps the exact query and object context. The search implementation is local to the preview.
+
+The header keeps its configured height, including its bottom border. Its side padding is independent of the workspace padding. By default the table starts directly below the header and spans the workspace from edge to edge.
 
 The [floating settings panel](../../mp-frontend/src/ui/shell/ShellSettings.tsx) edits shared dimensions and separate Tailwind colors for each theme. The [token adapter](../../mp-frontend/src/ui/shell/shell-theme.ts) keeps buttons and icons within the chosen panel sizes. Copying exports both palettes and the dimensions as JSON. The configuration remains local to the mounted story.
 

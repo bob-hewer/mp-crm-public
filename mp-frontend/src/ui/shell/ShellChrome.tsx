@@ -23,9 +23,12 @@ export type ShellContext = {
   user: string
 }
 
-const railButton = 'grid size-(--shell-rail-button) shrink-0 cursor-pointer place-items-center rounded-lg'
+const railButton = 'grid size-(--shell-rail-button) shrink-0 cursor-pointer place-items-center'
 const railHover = 'hover:bg-(--shell-rail-hover) data-popup-open:bg-(--shell-rail-hover)'
-const headerButton = 'grid size-[min(var(--shell-header-button),max(1.75rem,16cqw))] shrink-0 cursor-pointer place-items-center rounded-lg hover:bg-(--shell-header-hover) data-popup-open:bg-(--shell-header-hover)'
+// In the narrow two-row layout, reserve one line for the breadcrumbs inside the configured height.
+const headerButton = `grid shrink-0 cursor-pointer place-items-center rounded-lg hover:bg-(--shell-header-hover) data-popup-open:bg-(--shell-header-hover)
+  size-[min(var(--shell-header-button),max(1.75rem,16cqw))]
+  @max-[12rem]:size-[min(1.75rem,calc(var(--shell-header)-var(--shell-border)-1.25rem))]`
 const sections = { crm: IconLayoutDashboard, tasks: IconListCheck, calendar: IconCalendarMonth }
 type Action = 'settings' | 'trash' | 'help' | 'updates' | 'messages' | 'notifications' | 'account'
 const actions = { settings: IconSettings, trash: IconTrash, help: IconHelpCircle, updates: IconSparkles,
@@ -94,7 +97,7 @@ export function SectionRail({ context, section, onSection, updates }: {
   const { t } = context
   return (
     <nav data-shell="rail" aria-label={t('sections')}
-      className="z-10 flex h-full w-(--shell-rail) shrink-0 flex-col items-center gap-(--shell-rail-gap) overflow-y-auto bg-(--shell-rail-bg) py-[calc((var(--shell-rail)-var(--shell-rail-button))/2)] text-(color:--shell-rail-text)">
+      className="z-10 flex h-full w-(--shell-rail) shrink-0 flex-col items-center gap-(--shell-rail-gap) overflow-y-auto bg-(--shell-rail-bg) text-(color:--shell-rail-text)">
       {(Object.keys(sections) as Section[]).map(key => {
         const Icon = sections[key]
         return <Hint key={key} content={t(key)} placement={{ side: 'right' }} trigger={
@@ -106,7 +109,7 @@ export function SectionRail({ context, section, onSection, updates }: {
           </Button>
         } />
       })}
-      <div className="mt-auto flex flex-col gap-(--shell-rail-gap)">
+      <div className="mt-auto flex shrink-0 flex-col gap-(--shell-rail-gap)">
         {updates && <ShellAction action="updates" context={context} rail />}
         <ShellAction action="help" context={context} rail />
         <ShellAction action="trash" context={context} rail />
@@ -120,15 +123,15 @@ export type Crumb = { id: string; label: string; select?: () => void }
 
 export function ShellHeader({ context, trail }: { context: ShellContext; trail: Crumb[] }) {
   return (
-    <header data-shell="header" className="flex h-(--shell-header) shrink-0 items-center justify-between gap-2 border-b-(length:--shell-border) border-divider bg-(--shell-header-bg) px-[min(var(--shell-gutter),4cqw)] text-(color:--shell-header-text)
-      @max-[14rem]:h-auto @max-[14rem]:min-h-(--shell-header) @max-[14rem]:flex-col-reverse @max-[14rem]:items-start @max-[14rem]:gap-1 @max-[14rem]:py-1">
+    <header data-shell="header" className="flex h-(--shell-header) shrink-0 items-center justify-between gap-2 border-b-(length:--shell-border) border-divider bg-(--shell-header-bg) px-(--shell-header-gutter) @max-sm:px-[min(var(--shell-header-gutter),6cqw)] text-(color:--shell-header-text)
+      @max-[12rem]:flex-col-reverse @max-[12rem]:items-start @max-[12rem]:justify-center @max-[12rem]:gap-0">
       <Breadcrumbs aria-label={context.t('breadcrumbs')} items={trail}
         onAction={id => trail.find(crumb => crumb.id === id)?.select?.()}
         className="flex min-w-0 max-w-full items-center gap-2 [&>li]:min-w-0">
         {crumb => <Breadcrumb id={crumb.id}
           className={`flex items-center gap-2 ${crumb.id === 'section' ? '@max-sm:hidden' : crumb.select ? 'shrink-0' : ''}`}>
           {crumb.select ? <>
-            <Link aria-label={crumb.label} className="inline-flex min-h-control-sm cursor-pointer items-center truncate text-base font-medium opacity-70 hover:opacity-100 hover:underline">
+            <Link aria-label={crumb.label} className="inline-flex min-h-control-sm @max-[12rem]:min-h-5 cursor-pointer items-center truncate text-base font-medium opacity-70 hover:opacity-100 hover:underline">
               <IconChevronLeft aria-hidden className="size-icon-md shrink-0 @sm:hidden" />
               <span className="@max-sm:hidden">{crumb.label}</span>
             </Link>
@@ -136,7 +139,7 @@ export function ShellHeader({ context, trail }: { context: ShellContext; trail: 
           </> : <h1 aria-current="page" className="truncate text-base font-semibold leading-tight @sm:text-xl">{crumb.label}</h1>}
         </Breadcrumb>}
       </Breadcrumbs>
-      <div className="flex shrink-0 items-center gap-0.5 @max-[14rem]:self-end @sm:gap-1">
+      <div className="flex shrink-0 items-center gap-0.5 @max-[12rem]:self-end @sm:gap-1">
         <ShellAction action="messages" context={context} />
         <ShellAction action="notifications" context={context} />
         <ShellAction action="account" context={context} />

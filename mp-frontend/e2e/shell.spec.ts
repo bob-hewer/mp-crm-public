@@ -17,19 +17,28 @@ const button = (parent: Locator, name: string) => parent.getByRole('button', { n
 const search = (page: Page) => page.locator('input[role=combobox]').filter({ visible: true })
 
 test('section and header actions are square, ordered and switch the contextual menu', async ({ page }) => {
-  await expect(rail(page)).toHaveCSS('width', '80px')
-  await expect(page.locator('[data-shell=logo]')).toHaveCSS('height', '80px')
-  await expect(menu(page)).toHaveCSS('width', '256px')
+  await expect(rail(page)).toHaveCSS('width', '64px')
+  await expect(page.locator('[data-shell=logo]')).toHaveCSS('height', '64px')
+  await expect(menu(page)).toHaveCSS('width', '240px')
+  await expect(header(page)).toHaveCSS('height', '48px')
+  const bar = (await rail(page).boundingBox())!
   for (const [region, names, axis] of [
     [rail(page), ['CRM', 'Задачи', 'Календарь', 'Обновления', 'Справка', 'Корзина', 'Настройки'], 'y'],
     [header(page), ['Центр коммуникаций', 'Центр уведомлений', 'Меню пользователя'], 'x'],
   ] as const) {
     let previous = -1
-    for (const name of names) {
+    for (const [index, name] of names.entries()) {
       const action = button(region, name)
       await expect(action).toBeVisible()
       const box = (await action.boundingBox())!
       expect(box.width).toBe(box.height)
+      if (axis === 'y') {
+        const offset = index < 3 ? index * 64 : bar.height - (names.length - index) * 64
+        expect(box).toMatchObject({ x: bar.x, y: bar.y + offset, width: 64 })
+        await expect(action).toHaveCSS('border-radius', '0px')
+      } else {
+        expect(box.width).toBe(32)
+      }
       expect(box[axis]).toBeGreaterThan(previous)
       previous = box[axis]
     }
@@ -68,17 +77,18 @@ test('dragging the menu through its collapse threshold and back keeps a usable k
   }
   await expect(grip).toHaveAttribute('aria-orientation', 'vertical')
   await drag(-200)
-  await expect(menu(page)).toHaveCSS('width', '60px')
+  await expect(menu(page)).toHaveCSS('width', '48px')
+  await expect(header(page)).toHaveCSS('height', '48px')
   await expect(button(menu(page), 'Развернуть меню')).toBeVisible()
   await drag(240)
   const width = (await menu(page).boundingBox())!.width
-  expect(width).toBeGreaterThan(256)
+  expect(width).toBeGreaterThan(240)
   await grip.press('ArrowLeft')
   expect((await menu(page).boundingBox())!.width).toBeLessThan(width)
   await grip.press('ArrowRight')
   await expect(menu(page)).toHaveCSS('width', width + 'px')
   await grip.press('Enter')
-  await expect(menu(page)).toHaveCSS('width', '60px')
+  await expect(menu(page)).toHaveCSS('width', '48px')
   await button(menu(page), 'Развернуть меню').click()
   await expect(menu(page)).toHaveCSS('width', width + 'px')
 })
@@ -112,7 +122,7 @@ test('search previews five matches per group and opens the complete filtered set
 
 test('compact menu search supports keyboard selection and the breadcrumb returns to the object', async ({ page }) => {
   await button(menu(page), 'Свернуть меню').click()
-  await expect(menu(page)).toHaveCSS('width', '60px')
+  await expect(menu(page)).toHaveCSS('width', '48px')
   const trigger = menu(page).locator('button[aria-label="Поиск"]')
   await trigger.click()
   await expect(search(page)).toBeFocused()
@@ -130,35 +140,96 @@ test('compact menu search supports keyboard selection and the breadcrumb returns
   await expect(header(page)).not.toContainText(records.deal1)
 })
 
+test('the table reaches the header and both edges until its own gutter changes', async ({ page }) => {
+  const table = page.getByRole('table')
+  const top = (await header(page).boundingBox())!
+  const flush = { x: top.x, y: top.y + top.height, width: top.width }
+  const expectHeaderPadding = async (padding: string) => {
+    await expect(header(page)).toHaveCSS('padding-left', padding)
+    await expect(header(page)).toHaveCSS('padding-right', padding)
+    await expect(header(page)).toHaveCSS('height', '48px')
+  }
+  await expectHeaderPadding('10px')
+  await expect(header(page)).toHaveCSS('border-bottom-width', '1px')
+  await expect(table).toHaveCSS('border-top-width', '0px')
+  await expect.poll(() => table.boundingBox()).toMatchObject(flush)
+
+  await page.getByRole('button', { name: 'Открыть настройки макета' }).click()
+  const panel = page.getByRole('complementary', { name: 'Настройки макета' })
+  await panel.getByRole('slider', { name: 'Боковые отступы шапки' }).press('ArrowRight')
+  await expectHeaderPadding('11px')
+  await expect.poll(() => table.boundingBox()).toMatchObject(flush)
+
+  await panel.getByRole('slider', { name: 'Отступы рабочей области' }).press('ArrowRight')
+  await expect.poll(() => table.boundingBox()).toMatchObject({
+    x: flush.x + 1, y: flush.y + 1, width: flush.width - 2,
+  })
+  await expectHeaderPadding('11px')
+  await expect(table).toHaveCSS('border-top-width', '1px')
+})
+
 test('floating settings preserve layout, synchronize the logo and toggle updates and theme', async ({ page }) => {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   const layout = await header(page).boundingBox()
   const background = await rail(page).evaluate(node => getComputedStyle(node).backgroundColor)
+  const menuBackground = await menu(page).evaluate(node => getComputedStyle(node).backgroundColor)
   await page.getByRole('button', { name: 'Открыть настройки макета' }).click()
   await expect.poll(() => header(page).boundingBox()).toEqual(layout)
   const panel = page.getByRole('complementary', { name: 'Настройки макета' })
   await panel.getByRole('slider', { name: 'Ширина панели разделов' }).press('End')
   await expect(rail(page)).toHaveCSS('width', '128px')
+  await expect(button(rail(page), 'CRM')).toHaveCSS('width', '128px')
+  await expect(button(rail(page), 'CRM')).toHaveCSS('height', '128px')
   await expect(page.locator('[data-shell=logo]')).toHaveCSS('height', '128px')
   await panel.getByRole('switch', { name: 'Есть обновления' }).click()
   await expect(button(rail(page), 'Обновления')).toHaveCount(0)
   await panel.getByRole('radio', { name: 'Тёмная тема' }).click()
-  await expect(rail(page)).not.toHaveCSS('background-color', background)
-  await expect(menu(page)).toHaveCSS('width', '256px')
-  const darkBackground = await rail(page).evaluate(node => getComputedStyle(node).backgroundColor)
+  await expect(menu(page)).not.toHaveCSS('background-color', menuBackground)
+  await expect(rail(page)).toHaveCSS('background-color', background)
+  await expect(menu(page)).toHaveCSS('width', '240px')
   await panel.getByRole('tab', { name: 'Цвета' }).click()
   await button(panel, 'Фон разделов · slate-700').click()
-  await expect(rail(page)).not.toHaveCSS('background-color', darkBackground)
+  await expect(rail(page)).not.toHaveCSS('background-color', background)
   await panel.getByRole('radio', { name: 'Светлая тема' }).click()
   await expect(rail(page)).toHaveCSS('background-color', background)
-  await button(panel, 'Скопировать всё').click()
-  await expect(button(panel, 'Скопировано')).toBeVisible()
-  expect(JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))).toMatchObject({
+  await expect(menu(page)).toHaveCSS('background-color', menuBackground)
+  const copySettings = async () => {
+    await button(panel, 'Скопировать всё').click()
+    await expect(button(panel, 'Скопировано')).toBeVisible()
+    return JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
+  }
+  expect(await copySettings()).toMatchObject({
     sizes: { rail: 128 }, colors: { dark: { railBg: { shade: '700' } } }, updates: false,
   })
   await button(panel, 'Сбросить всё').click()
-  await expect(rail(page)).toHaveCSS('width', '80px')
+  await expect(rail(page)).toHaveCSS('width', '64px')
   await expect(button(rail(page), 'Обновления')).toBeVisible()
+  expect(await copySettings()).toMatchObject({
+    sizes: {
+      rail: 64, railButton: 64, railIcon: 25, railGap: 0,
+      menu: 240, compact: 48, menuButton: 32, menuIcon: 18, menuGap: 4, searchHeight: 32, logo: 32,
+      header: 48, headerButton: 32, headerIcon: 18, headerGutter: 10,
+      searchWidth: 440, searchMaxHeight: 600, popupWidth: 320, gutter: 0, border: 1,
+    },
+    colors: {
+      light: {
+        railBg: { palette: 'slate', shade: '950' }, railActive: { palette: 'slate', shade: '700' },
+        menuBg: { palette: 'slate', shade: 'white' }, headerBg: { palette: 'gray', shade: '100' },
+      },
+      dark: {
+        railBg: { palette: 'slate', shade: '950' }, railActive: { palette: 'slate', shade: '900' },
+        menuBg: { palette: 'slate', shade: '900' }, headerBg: { palette: 'slate', shade: '950' },
+      },
+    },
+    updates: true,
+  })
+})
+
+test('the compact menu and header keep equal dimensions on narrow screens', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 680 })
+  await expect(menu(page)).toHaveCSS('width', '48px')
+  await expect(header(page)).toHaveCSS('height', '48px')
+  await expect.poll(() => page.getByRole('table').boundingBox()).toMatchObject({ x: 112, y: 48 })
 })
 
 test('small windows keep a readable title and all header controls with the largest panel dimensions', async ({ page }) => {
@@ -172,6 +243,7 @@ test('small windows keep a readable title and all header controls with the large
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 690 })
     await expect(menu(page)).toHaveCSS('width', '84px')
+    await expect(header(page)).toHaveCSS('height', '128px')
     expect(await title.evaluate(node => node.clientWidth >= node.scrollWidth && node.clientWidth > 0)).toBe(true)
     for (const action of await header(page).getByRole('button').all()) {
       const box = (await action.boundingBox())!

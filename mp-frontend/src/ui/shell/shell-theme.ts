@@ -3,11 +3,11 @@ import { color, initialThemes, themeVariables, type Tone } from '../order-theme'
 export const menuBounds = { min: 180, max: 440 } as const
 
 const sizes = {
-  rail: 80, railButton: 48, railIcon: 25, railGap: 8,
-  menu: 256, compact: 60, menuButton: 36, menuIcon: 19, menuGap: 4, searchHeight: 36, logo: 26,
-  header: 72, headerButton: 40, headerIcon: 22,
-  searchWidth: 448, searchMaxHeight: 560, popupWidth: 288,
-  gutter: 24, border: 1,
+  rail: 64, railButton: 64, railIcon: 25, railGap: 0,
+  menu: 240, compact: 48, menuButton: 32, menuIcon: 18, menuGap: 4, searchHeight: 32, logo: 32,
+  header: 48, headerButton: 32, headerIcon: 18, headerGutter: 10,
+  searchWidth: 440, searchMaxHeight: 600, popupWidth: 320,
+  gutter: 0, border: 1,
 }
 
 type Sizes = typeof sizes
@@ -18,7 +18,7 @@ type Limit = { min: number; max: number; fit?: (sizes: Sizes) => number }
 // shrink its buttons and icons in the same update.
 const limits: Record<Size, Limit> = {
   rail: { min: 64, max: 128 },
-  railButton: { min: 32, max: 80, fit: s => s.rail - 12 },
+  railButton: { min: 32, max: 128, fit: s => s.rail },
   railIcon: { min: 16, max: 48, fit: s => s.railButton - 10 },
   railGap: { min: 0, max: 24 },
   menu: menuBounds,
@@ -31,6 +31,7 @@ const limits: Record<Size, Limit> = {
   header: { min: 48, max: 128 },
   headerButton: { min: 28, max: 72, fit: s => s.header - 12 },
   headerIcon: { min: 16, max: 40, fit: s => s.headerButton - 10 },
+  headerGutter: { min: 0, max: 64 },
   searchWidth: { min: 288, max: 720 },
   searchMaxHeight: { min: 240, max: 840 },
   popupWidth: { min: 240, max: 480 },
@@ -45,6 +46,8 @@ export function sizeBounds(key: Size, current: Sizes) {
 
 export function changeSize(current: Sizes, key: Size, value: number): Sizes {
   const next = { ...current, [key]: Math.round(value) }
+  // Keep the buttons flush with the rail until a smaller button size is chosen.
+  if (key === 'rail' && current.railButton === current.rail) next.railButton = next.rail
   for (const name of Object.keys(limits) as Size[]) {
     const { min, max } = sizeBounds(name, next)
     next[name] = Math.max(min, Math.min(max, next[name]))
@@ -55,26 +58,29 @@ export function changeSize(current: Sizes, key: Size, value: number): Sizes {
 function tones(dark: boolean) {
   const slate = (shade: Tone['shade']): Tone => ({ palette: 'slate', shade })
   const blue = (shade: Tone['shade']): Tone => ({ palette: 'blue', shade })
-  const { surface, text, muted, divider } = initialThemes[dark ? 'dark' : 'light']
-  const page = dark ? slate('950') : slate('white')
+  const gray = (shade: Tone['shade']): Tone => ({ palette: 'gray', shade })
+  const { muted, divider } = initialThemes[dark ? 'dark' : 'light']
+  const page = dark ? slate('950') : gray('100')
+  const surface = dark ? slate('900') : gray('white')
+  const text = slate(dark ? '50' : '950')
   return {
     page, surface, text, muted, divider, accent: blue('500'),
-    railBg: slate(dark ? '950' : '200'),
-    railText: slate(dark ? '300' : '700'),
-    railHover: slate(dark ? '800' : '300'),
-    railActive: blue(dark ? '500' : '600'),
+    railBg: slate('950'),
+    railText: slate(dark ? '300' : '100'),
+    railHover: slate('800'),
+    railActive: slate(dark ? '900' : '700'),
     railSelected: slate('white'),
-    menuBg: slate(dark ? '900' : '100'),
-    menuText: slate(dark ? '200' : '700'),
-    menuHover: slate(dark ? '800' : '200'),
-    menuActive: blue(dark ? '950' : '100'),
-    menuSelected: blue(dark ? '300' : '700'),
+    menuBg: slate(dark ? '900' : 'white'),
+    menuText: slate(dark ? '200' : '950'),
+    menuHover: dark ? slate('800') : gray('100'),
+    menuActive: dark ? blue('950') : slate('200'),
+    menuSelected: dark ? blue('300') : slate('950'),
     logo: blue(dark ? '400' : '600'),
     search: slate(dark ? '800' : 'white'),
     searchText: text,
     headerBg: page,
     headerText: text,
-    headerHover: slate(dark ? '800' : '100'),
+    headerHover: slate(dark ? '800' : '200'),
   }
 }
 

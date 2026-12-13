@@ -33,7 +33,7 @@ const groups = [
   },
   {
     label: 'topbar',
-    sizes: ['header', 'headerButton', 'headerIcon', 'border'],
+    sizes: ['header', 'headerButton', 'headerIcon', 'headerGutter', 'border'],
     colors: ['headerBg', 'headerText', 'headerHover'],
   },
   {

@@ -81,7 +81,7 @@ export function ShellContent({ context, current, records, enabled, selected, res
   }, [calendar, current, dark, enabled, locale, open, others, records, results, t])
 
   return (
-    <main className="min-h-0 flex-1 overflow-auto p-2 sm:p-(--shell-gutter)">
+    <main className="min-h-0 flex-1 overflow-auto p-(--shell-gutter)">
       {selected ? (
         <div className="rounded-lg border border-divider bg-surface p-2 @sm:p-5">
           <RecordDetails fields={[
