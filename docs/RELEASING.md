@@ -1,5 +1,22 @@
 # Releasing MP CRM
 
+## Go backend preview
+
+The [Go backend workflow](../.github/workflows/go-backend.yml) builds a Linux amd64 preview on the refactoring branches. This temporary CI artifact has no frontend. The workflow creates no release, registry push, deployment or update channel entry. Its `preview-<commit>` build identifier records the tested Git SHA independently of the product version.
+
+Choose a successful run with a green `verify` job. Download `mpcrm-go-preview-linux-amd64-<commit>` from the run's **Artifacts** section within seven days. Extract it into an empty directory and verify both archives there.
+
+```sh
+sha256sum -c SHA256SUMS
+tar -xzf mpcrm-linux-amd64.tar.gz
+./mpcrm version
+docker image load -i mpcrm-go-image-linux-amd64.tar.gz
+```
+
+The [build script](../scripts/ci/build-go-preview.sh) extracts the executable directly from the tested `mpcrm-go:preview-<commit>` image. The binary archive includes the license. The image includes CA certificates, timezone data and `rclone`. Native execution uses the [Go service settings](../mp-backend/README.md#environment-variables) and requires those runtime dependencies on the host.
+
+To test the imported image with an isolated, disposable installation, run `bash scripts/ci/test-go-production.sh mpcrm-go:preview-<commit>` from the matching checkout, substituting the full commit hash. The [test configuration](../scripts/ci/go-production.compose.yaml) uses Docker Compose, Python 3 and a private state volume. It removes its containers and data on exit. Use it only with test data.
+
 ## General Guidelines
 
 A release is a published, identifiable, and verified version of the product intended for distribution and installation.

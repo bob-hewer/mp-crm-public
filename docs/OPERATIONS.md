@@ -1,6 +1,6 @@
 # Operating MP CRM
 
-The installation, upgrade and recovery procedures here cover the Python/Vue release stack. For local work on the Go rewrite, follow the [Go development container guide](../mp-backend/README.md#development-container). Source installation of the earlier stack requires its [matching Compose files](../README.md#quick-start).
+The installation, upgrade and recovery procedures here cover the Python/Vue release stack. For local work on the Go rewrite, follow the [Go development container guide](../mp-backend/README.md#development-container) or the [standalone preview instructions](RELEASING.md#go-backend-preview). Source installation of the earlier stack requires its [matching Compose files](../README.md#quick-start).
 
 For the Go daemon, use the [storage operator commands and recovery procedure](architecture/GO_STORAGE.md#operator-commands) and the [queue status and scheduling guide](architecture/GO_JOBS.md#groups-and-queues). Storage configuration and queue administration are available through the internal browser API.
 

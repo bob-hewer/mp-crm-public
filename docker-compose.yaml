@@ -6,7 +6,9 @@ x-dev: &dev
 services:
   install:
     <<: *dev
-    build: .
+    build:
+      context: .
+      target: development
     pull_policy: never
     command: [install]
     environment:

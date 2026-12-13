@@ -60,7 +60,7 @@ Feedback, bug reports, and suggestions are very much appreciated.
 
 ## Quick start
 
-For the Go and React rewrite on this branch, see the [runtime architecture](docs/ARCHITECTURE.md#go-and-react-development-stack). To run it, follow the [development container guide](mp-backend/README.md#development-container) and [frontend guide](mp-frontend/README.md).
+For the Go and React rewrite on this branch, see the [runtime architecture](docs/ARCHITECTURE.md#go-and-react-development-stack). To run it, follow the [development container guide](mp-backend/README.md#development-container) and [frontend guide](mp-frontend/README.md). GitHub Actions also builds a [standalone Go preview](docs/RELEASING.md#go-backend-preview) for testing on Linux.
 The installer, pnpm workflow and disposable test stands below use the Python/Vue stack. To run them, use a matching release checkout or the [Python/Vue Compose files at revision `8dbd771`](https://github.com/bob-hewer/mp-crm-public/tree/8dbd7711059ae37a399c4428dd57ba1517c5ffee).
 
 ### Production Setup

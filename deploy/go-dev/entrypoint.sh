@@ -63,6 +63,13 @@ prepare_storage() {
     done
 }
 
+check_installation() {
+    if ! timeout 6 mpcrm "$@"; then
+        echo "Installation check failed: mpcrm $*. Check: docker compose logs server db redis" >&2
+        return 1
+    fi
+}
+
 install_stack() {
     exec 9>"$state/installer.lock"
     flock -n 9 || { echo 'Another installation is in progress.' >&2; return 1; }
@@ -87,14 +94,49 @@ install_stack() {
     # Compose gates server startup on authenticated PostgreSQL and Redis checks.
     # Require the requested server revision to answer on the control socket.
     deadline=$(( $(date +%s) + 120 ))
-    until same_revision "$state/serving" && application_ready && sh /opt/mpcrm/probe-proxy.sh proxy; do
+    pending=
+    while :; do
+        proxy_result=
+        if ! same_revision "$state/serving"; then
+            stage='the server to accept the requested revision'
+            services='db redis server'
+        elif ! application_ready; then
+            stage='the Go control socket to report ready'
+            services='server db redis'
+        elif ! proxy_result=$(sh /opt/mpcrm/probe-proxy.sh proxy); then
+            stage='HTTP 401 from /api/web/iam/session through the proxy'
+            services='proxy web server'
+        else
+            break
+        fi
+        if [ "$pending" != "$stage" ]; then
+            echo "Waiting for $stage."
+            pending=$stage
+        fi
         if [ "$(date +%s)" -ge "$deadline" ]; then
-            echo 'Timed out waiting for the requested server and proxy.' >&2
+            echo "Timed out waiting for $stage. Run docker compose logs $services" >&2
+            if [ -n "$proxy_result" ]; then
+                echo "$proxy_result" >&2
+            else
+                timeout 6 mpcrm status >&2 || :
+            fi
             return 1
         fi
         sleep 1
     done
-    mpcrm status
+    echo 'Browser API reached through the proxy (HTTP 401).'
+    # Process readiness alone does not establish that the daemon's own
+    # connections still work. Check them before recording the installation.
+    check_installation status
+    check_installation postgres status
+    check_installation redis status
+    metadata_revision=$(check_installation metadata status)
+    echo "Metadata revision: $metadata_revision"
+    # Storage has its own recovery policy. Report health on first install
+    # without blocking recovery or probing cloud providers on every restart.
+    if [ ! -e "$state/installed" ]; then
+        timeout 8 mpcrm storage status || echo 'Storage report unavailable. Run mpcrm storage status.' >&2
+    fi
     touch "$state/history/$revision"
     record_revision "$state/installed"
     echo 'Development stack ready.'
@@ -125,7 +167,8 @@ run_server() {
     export XDG_STATE_HOME="$state/statehome"
     witness="$XDG_STATE_HOME/mpcrm/sessions"
     install -d -m 0755 "$XDG_STATE_HOME" "$XDG_STATE_HOME/mpcrm"
-    install -d -o crm -g crm -m 0700 "$witness" "$XDG_STATE_HOME/mpcrm/metadata" "$XDG_STATE_HOME/mpcrm/filestore"
+    install -d -o crm -g crm -m 0700 "$witness" "$XDG_STATE_HOME/mpcrm/metadata" \
+        "$XDG_STATE_HOME/mpcrm/filestore" "$XDG_STATE_HOME/mpcrm/webhooks"
     if [ -e "$state/installed" ]; then
         touch "$witness/installed"
     fi

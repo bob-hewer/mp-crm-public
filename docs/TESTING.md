@@ -1,6 +1,27 @@
 # Testing MP CRM
 
-The [Go backend workflow](../.github/workflows/go-backend.yml) checks formatting, the module graph, `go vet`, the race detector and OpenAPI generation. PostgreSQL and Redis run on a private job network. The optional credentialed session restart tests and external storage fixtures have separate setup below.
+## Go backend checks
+
+The [Go backend workflow](../.github/workflows/go-backend.yml) runs six test jobs with the race detector and one independent [production build](RELEASING.md#go-backend-preview). The final `verify` job requires all seven to pass. Pushes to `refactor/go-backend` and `refactor/full-rewrite` and pull requests into `refactor/full-rewrite` run the workflow for changes to the backend or its build and test inputs.
+
+| Job | Coverage |
+| --- | --- |
+| `core` | Formatting, module graph, `go vet`, browser OpenAPI generation and every package outside the two groups below. Includes Redis sessions, module boundaries and local storage protocol tests with `rclone`. |
+| `application` | CLI processes with `-services`, application startup and shutdown, both HTTP APIs and authenticated session recovery. Process tests share installation keys for the lifetime of their database. The application uses another database. |
+| `postgres` | Four runners split the sorted list of top-level tests in `internal/postgres` by position. Subtests stay together. Each runner compares its selected and executed test names. |
+| `preview` | The compiled image starts against empty volumes, creates the first administrator and a record via the browser API, then reopens both after container replacement. The test checks the session, metadata revision, key files, storage health and installation markers and queries the job counters before packaging. |
+
+Run one or more groups from the repository root on Linux as a regular user with Go from [go.mod](../mp-backend/go.mod), a C compiler, Docker, OpenSSL and `rclone`. Each invocation starts its own authenticated PostgreSQL and Redis containers with random loopback ports and removes them on exit. This isolates database-wide session notifications. The scripts reject unexpected skipped tests. The external S3 bucket check and four performance measurements remain opt-in.
+
+```bash
+bash scripts/ci/test-go.sh core
+bash scripts/ci/test-go.sh application
+for shard in 1 2 3 4; do bash scripts/ci/test-go.sh postgres "$shard" 4 || exit 1; done
+```
+
+For the development installer and proxy, use the [fresh installation check](../mp-backend/README.md#clean-installation). The preview uses the same [HTTP checks](../scripts/dev/go_install_probe.py) directly against Go and needs no frontend.
+
+### Focused checks
 
 For Go collaboration, use the disposable PostgreSQL and Redis fixtures in the [backend guide](../mp-backend/README.md#verification). Run `go test -race -count=1 -run 'History|Collaboration|Push|Live|PassiveSession|BrowserAdministratorPublishesDurableMetadata|WebContract' ./internal/postgres ./internal/api/web ./internal/core/push ./internal/iam ./internal/app ./tools/webopenapi`. The browser test uses real session cookies and a loopback WebSocket to compare two users, deny an unrelated group, replay a change and handle a stale save and deletion. The Web Push tests use a local TLS receiver. They do not contact user devices.
 

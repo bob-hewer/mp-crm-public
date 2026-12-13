@@ -1,6 +1,6 @@
 # Developing MP CRM
 
-For development in `mp-backend`, start with the [Go development container guide](../mp-backend/README.md#development-container).
+For development in `mp-backend`, start with the [Go development container guide](../mp-backend/README.md#development-container). To reproduce a GitHub Actions job with disposable services, see [Go backend checks](TESTING.md#go-backend-checks).
 For the React client in `mp-frontend/`, see the [frontend development guide](../mp-frontend/README.md).
 The host setup, pnpm commands and Compose overlays below apply to the [earlier Python/Vue checkout](../README.md#quick-start).
 

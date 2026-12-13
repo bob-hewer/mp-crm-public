@@ -2,30 +2,53 @@
 
 One `mpcrm` binary runs the application or sends a command to a running instance over a private Unix socket. Linux and WSL are supported. Server startup requires working PostgreSQL and Redis connections and, when HTTP is explicitly enabled, a free listener port. Help, completion and offline status work without credentials or network services. The daemon verifies and applies compatible CRM schema migrations at startup. A background worker repairs missing file copies.
 
-## Upgrading record keys
-
-Before starting the first server with [active record keys](../docs/architecture/GO_METADATA.md#composite-uniqueness-in-go), back up the database and accepted metadata together. Check for collection fields with `unique: true` and groups outside the documented bounds. Resolve these definitions explicitly on the previous version before upgrading. No collection interpretation or group removal is inferred. Stop every previous server and worker before applying the physical upgrade. Older writers do not maintain the trash marker and the metadata digest alone cannot distinguish them. Allow time and disk space to rebuild indexes. After the upgrade, run only the new binaries.
-
-Physical version 3 builds [configured lookup and duplicate indexes](../docs/architecture/GO_METADATA.md#object-indexes) at publication, including default email and phone lookups. Allow for index creation under the publication lock even if no field definitions changed. Manager clients write `settings.indexes.fields` and `settings.indexes.groups`. Record clients read the [scoped indexes](../docs/architecture/QUERY_API_GO.md#record-schema-for-editors) in both APIs.
+For the compiled backend image and executable without the development stack, see the [Go backend preview](../docs/RELEASING.md#go-backend-preview).
 
 ## Development container
 
 The Go development stack requires Linux or WSL, Bash, GNU core utilities, Docker Engine and Docker Compose v2.24.4 or newer. The first build needs access to Docker Hub, the Go module proxy/checksum service and the npm registry. Go, Node.js, PostgreSQL, Redis and Caddy come from versioned official images. Docker downloads the Go modules in `go.mod` and verifies them against `go.sum`. No host Go, Python, Node.js or database installation is required.
 
+### Clean installation
+
+Use a fresh checkout with only the tracked placeholders under `mpcrm-data`. Set a unique `COMPOSE_PROJECT_NAME` in the root `.env` for this installation. The name scopes Docker volumes and networks. The bind mount belongs to the checkout, so changing only the project name still reuses the same host files. Keep any existing installation and its data together.
+
 From the **repository root**, copy `.env.example` to `.env` only if you do not already have one. Set `DB_PASSWORD` and `REDIS_PASSWORD` to private, nonempty values, and restrict file access with `chmod 600 .env`. Compose reads this root file. Each data service receives only its own connection settings. There is no module-local dotenv file or copy of the secrets in the image.
 
+Choose an unused loopback `HTTP_PORT` in `.env`. Set `POSTGRES_PORT=0` and `REDIS_PUBLISH_PORT=0` for automatically assigned host ports if the defaults are in use. Start the stack and wait for the installer before checking readiness.
+
 ```bash
-docker compose up -d
+bash scripts/dev/test-up.sh
+docker compose wait install
 docker compose ps -a
 docker compose exec server mpcrm status
 docker compose exec server mpcrm postgres status
 docker compose exec server mpcrm redis status
 docker compose exec server mpcrm echo -t hello -n 1
-docker compose restart server
-docker compose down
 ```
 
 Expect `install` to exit with code 0 and `server`, `web`, `db`, `redis` and `proxy` to be healthy. If startup stalls, run `docker compose logs install proxy web server db redis`. The [installation and readiness sequence](../docs/ARCHITECTURE.md#installation-readiness-and-development-builds) explains what each service is waiting for.
+
+Keep access private until the first administrator has registered. On an empty installation `GET /api/web/iam/auth` returns `setup_required`. Use `docker compose down` to stop this stack while retaining its volumes. Always restart with the same project name and checkout.
+
+To exercise the installation without creating a persistent instance, run `bash scripts/dev/test-go-container.sh --fresh-install` from the repository root with Python 3 available. It copies build inputs to a temporary directory, chooses a loopback port starting at 3300 in increments of 100, starts through `test-up.sh` and checks initial registration and record creation. It repeats startup, recreates the containers with the same data and verifies the keys, session, storage and record before removing the temporary project.
+
+### Installation diagnostics
+
+Use `docker compose logs install` for the latest installation report and `docker compose ps -a` for the exit status. Check the [readiness sequence](../docs/ARCHITECTURE.md#installation-readiness-and-development-builds) before investigating a timeout. If the server has yet to acknowledge the revision, inspect `docker compose logs db redis server`. If Go is ready but the HTTP check fails, inspect `docker compose logs proxy web server`. HTTP 401 on the anonymous session probe is expected.
+
+From a running stack, use `docker compose exec server mpcrm` followed by the command in this table.
+
+| Command | What it establishes |
+| --- | --- |
+| `--output ndjson status` | Look for `applicationState` equal to `ready`. The client can report an offline state successfully. |
+| `postgres status` and `redis status` | Live checks through the daemon's own clients. |
+| `metadata status` | Active catalog digest. This command makes no changes. |
+| `storage status` | Inspect the primary and optional replica for each purpose. Review reachability, health and pending copies even when the report command succeeds. |
+| `jobs status` | Counts by group and age of the oldest queued job. These counters do not establish that a specific job ran successfully. |
+
+A successful installation does not create an administrator or test every application operation. The disposable clean installation check exercises the first browser session and a real record.
+
+### Development rebuilds
 
 After editing Go code or container scripts, run `docker compose up -d --build`. A restart alone reuses the installed image. The daemon can apply compatible [metadata migrations](../docs/architecture/GO_METADATA.md#physical-storage-and-publication). Application downgrade and automatic rollback are unavailable. The installer rejects previously applied revisions. Compose may already have stopped the previous backend during replacement. If an update fails before installation is recorded, restore the source of the still-installed revision or fix the failed revision and rebuild. A successful update cannot be reverted through the installer.
 
@@ -133,7 +156,7 @@ See [Unix protocol and shutdown](../docs/ARCHITECTURE.md#unix-protocol-and-shutd
 
 ## Verification
 
-The [backend workflow](../.github/workflows/go-backend.yml) uses disposable services. To capture a test database for a local reproduction before tearing down your own fixture, run `pg_dump --format=custom --no-owner --file="$HOME/mpcrm-fixture.dump" "$MPCRM_TEST_METADATA_DATABASE_URL"` with a matching client and a URL for that specific test database. Choose a new private output path. The default test URL points at the database used to provision separate test databases. Each test removes its own database at cleanup. Keep dumps outside the checkout.
+The [backend workflow](../.github/workflows/go-backend.yml) uses disposable services. See [Go backend checks](../docs/TESTING.md#go-backend-checks) to run its groups locally. To capture a test database for a local reproduction before tearing down your own fixture, run `pg_dump --format=custom --no-owner --file="$HOME/mpcrm-fixture.dump" "$MPCRM_TEST_METADATA_DATABASE_URL"` with a matching client and a URL for that specific test database. Choose a new private output path. The default test URL points at the database used to provision separate test databases. Each test removes its own database at cleanup. Keep dumps outside the checkout.
 
 ```sh
 gofmt -l .
@@ -145,4 +168,10 @@ go test -v -count=1 ./cmd
 
 With `MPCRM_TEST_METADATA_DATABASE_URL` set to a disposable PostgreSQL cluster, `go test -race -count=1 ./internal/migrations ./internal/postgres ./internal/app` also exercises migration integrity, registration, real browser login, metadata publication and record graph transactions. Set `MPCRM_TEST_DRAFT_REDIS_URL` to a disposable Redis URL as well to exercise the record lifecycle through both authenticated HTTP APIs and private creation drafts through the browser API. Include `./internal/core/drafts` for the draft workflow and `./internal/redis` to verify revision checks and expiry against Redis. Each test uses a separate Redis key namespace. The test role needs `CREATEDB`. Each database test creates and removes its own database.
 
-Offline tests cover local commands, the TCP listener and the Unix control protocol. The Compose integration suite also runs `go test -count=1 ./cmd -services` against its fixture databases in an isolated container. With isolated PostgreSQL and Redis, `MPCRM_TEST_SESSION_STORAGE=1 go test -count=1 ./internal/app ./internal/postgres ./internal/redis` exercises real persistence, restart recovery, cache expiry and revocation. These tests write fixture sessions. The CLI process tests exercise foreground and detached startup, failed credentials, HTTP bind conflicts, signals and shutdown.
+Offline tests cover local commands, the TCP listener and the Unix control protocol. The Compose integration suite also runs `go test -count=1 ./cmd -services` against its fixture databases in an isolated container. With isolated PostgreSQL and Redis, `MPCRM_TEST_SESSION_STORAGE=1 go test -p 1 -count=1 ./internal/app ./internal/postgres ./internal/redis` exercises real persistence, restart recovery, cache expiry and revocation. These tests write fixture sessions. The CLI process tests exercise foreground and detached startup, failed credentials, HTTP bind conflicts, signals and shutdown.
+
+## Upgrading record keys
+
+Before starting the first server with [active record keys](../docs/architecture/GO_METADATA.md#composite-uniqueness-in-go), back up the database and accepted metadata together. Check for collection fields with `unique: true` and groups outside the documented bounds. Resolve these definitions explicitly on the previous version before upgrading. No collection interpretation or group removal is inferred. Stop every previous server and worker before applying the physical upgrade. Older writers do not maintain the trash marker and the metadata digest alone cannot distinguish them. Allow time and disk space to rebuild indexes. After the upgrade, run only the new binaries.
+
+Physical version 3 builds [configured lookup and duplicate indexes](../docs/architecture/GO_METADATA.md#object-indexes) at publication, including default email and phone lookups. Allow for index creation under the publication lock even if no field definitions changed. Manager clients write `settings.indexes.fields` and `settings.indexes.groups`. Record clients read the [scoped indexes](../docs/architecture/QUERY_API_GO.md#record-schema-for-editors) in both APIs.

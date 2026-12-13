@@ -2,7 +2,16 @@
 # Exercises the native Compose lifecycle in a disposable checkout.
 set -euo pipefail
 
+fresh_only=false
+case $#:${1:-} in
+    0:) ;;
+    1:--fresh-install) fresh_only=true ;;
+    *) echo "Usage: bash scripts/dev/test-go-container.sh [--fresh-install]" >&2; exit 2 ;;
+esac
+
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+probe="$root/scripts/dev/go_install_probe.py"
+http_port=$(python3 -I "$probe" port "${MPCRM_TEST_HTTP_PORT:-}")
 temporary=$(mktemp -d)
 fixture="$temporary/project"
 project="mpcrm-go-test-${temporary##*.}-$$"
@@ -11,8 +20,9 @@ export COMPOSE_PROJECT_NAME="${project,,}"
 # Only the disposable project may supply ports, credentials and Compose options.
 unset DB_HOST DB_PORT DB_USER DB_NAME DB_PASSWORD REDIS_HOST REDIS_PORT REDIS_PASSWORD
 unset MPCRM_ENV_FILE MP_CRM_HOST HTTP_HOST HTTP_PORT HTTP_ENABLED HTTP_TRUSTED_ORIGIN HTTP_TRUSTED_PROXY
+unset MAX_UPLOAD_SIZE_MIB METADATA_DIR STORAGE_DIR
 unset LOGIN_ACCOUNT_ATTEMPTS LOGIN_IP_INITIAL_ATTEMPTS LOGIN_IP_AFTER_HOUR_ATTEMPTS LOGIN_IP_AFTER_DAY_ATTEMPTS
-unset POSTGRES_PORT REDIS_PUBLISH_PORT COMPOSE_FILE COMPOSE_ENV_FILES COMPOSE_PROFILES
+unset POSTGRES_PORT REDIS_PUBLISH_PORT COMPOSE_FILE COMPOSE_ENV_FILES COMPOSE_PROFILES COMPOSE_DISABLE_ENV_FILE
 compose=(docker compose --env-file "$fixture/.env" -p "$COMPOSE_PROJECT_NAME" -f "$fixture/docker-compose.yaml")
 started=false
 web_image="${COMPOSE_PROJECT_NAME}-web-dev:local"
@@ -20,10 +30,18 @@ web_image="${COMPOSE_PROJECT_NAME}-web-dev:local"
 cleanup() {
     local status=$?
     trap - EXIT
+    trap '' INT TERM
     if [[ $started == true ]]; then
         if ! "${compose[@]}" down --volumes --remove-orphans; then
             echo "Could not remove test project $COMPOSE_PROJECT_NAME." >&2
             status=1
+        fi
+        # The daemon owns the private 0700 storage tree. Return only this
+        # disposable bind mount to its creator before removing the fixture.
+        if [[ -d $fixture/mpcrm-data/storage && ! -w $fixture/mpcrm-data/storage ]]; then
+            docker run --rm --network none --user 0:0 --entrypoint sh \
+                --mount "type=bind,source=$fixture/mpcrm-data,target=/fixture" \
+                "$go_image" -ec 'chown -R "$(stat -c %u:%g /fixture)" /fixture' || status=1
         fi
         local image
         for image in "$go_image" "$web_image"; do
@@ -43,21 +61,30 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 mkdir -p "$fixture"
 cd "$root"
-cp --parents Dockerfile .dockerignore docker-compose.yaml scripts/dev/test-up.sh mpcrm-data/custom/.gitkeep mpcrm-data/custom/metadata/.gitkeep \
-    mp-backend/internal/api/v1/openapi.json "$fixture"
+cp --parents Dockerfile .dockerignore docker-compose.yaml scripts/dev/test-up.sh \
+    mp-backend/internal/api/v1/openapi.json mp-backend/internal/app/testdata/{legacy-v1.zip,quote.json} \
+    mp-backend/internal/core/expressions/testdata/filter-cases.json mp-backend/internal/migrations/testdata/cbbaedc_model.json \
+    mp-backend/tools/webopenapi/drafts.json "$fixture"
+if [[ $fresh_only == false ]]; then
+    # The transfer tests read these examples outside the Go module. Keep
+    # them out of the application image and mount only these public files.
+    examples=app/resources/server/metadata/examples
+    cp --parents "$examples"/{ExampleProject,ExampleContact,fields/FieldsExample}.json \
+        "$examples"/relations/Relation{Project,Tag,Item,Detail,Task}.json "$fixture"
+fi
 # Copy only build inputs, never a developer's .env, runtime files, binaries or caches.
 find deploy/go-dev -type f \( -name '*.sh' -o -name '*.sql' -o -name mpcrm -o -name Caddyfile \) -print0 |
     xargs -0 -r cp --parents -t "$fixture" --
 if [[ -e .git ]]; then
     git ls-files -z -- mp-backend/go.mod mp-backend/go.sum \
         ':(glob)mp-backend/cmd/**/*.go' ':(glob)mp-backend/internal/**/*.go' ':(glob)mp-backend/resources/*.go' \
-        ':(glob)mp-backend/resources/metadata/**/*.json' |
+        ':(glob)mp-backend/tools/**/*.go' ':(glob)mp-backend/resources/metadata/**/*.json' |
         xargs -0 -r cp --parents -t "$fixture" --
 else
     # The same suite also runs from an extracted source archive.
     cp --parents mp-backend/go.mod mp-backend/go.sum "$fixture"
     find mp-backend/resources/metadata -type f -name '*.json' -print0 | xargs -0 -r cp --parents -t "$fixture" --
-    find mp-backend/cmd mp-backend/internal mp-backend/resources -type f -name '*.go' -print0 |
+    find mp-backend/cmd mp-backend/internal mp-backend/resources mp-backend/tools -type f -name '*.go' -print0 |
         xargs -0 -r cp --parents -t "$fixture" --
 fi
 cp --parents mp-frontend/{Dockerfile,.dockerignore,package.json,pnpm-lock.yaml,pnpm-workspace.yaml,index.html,vite.config.ts,tsconfig.json} "$fixture"
@@ -65,6 +92,14 @@ find mp-frontend/src mp-frontend/resources/i18n -type d -name node_modules -prun
     -type f \( -name '*.ts' -o -name '*.tsx' -o -name '*.css' -o -name '*.json' \) -print0 |
     xargs -0 -r cp --parents -t "$fixture" --
 cd "$fixture"
+mkdir -m 0755 mpcrm-data
+if [[ $fresh_only == false ]]; then
+    # Keep process tests on a different database. Only the disposable full
+    # suite adds this initialization step. The fresh path uses the stock SQL.
+    printf '\nCREATE DATABASE fixture_process OWNER fixture_user;\n' >>deploy/go-dev/10-crm-owner.sql
+    printf 'CREATE DATABASE fixture_sessions OWNER fixture_user;\n' >>deploy/go-dev/10-crm-owner.sql
+    mkdir -p mpcrm-data/custom/metadata
+fi
 mkdir -p mp-frontend/public
 printf 'public fixture\n' >mp-frontend/public/probe.txt
 
@@ -80,12 +115,12 @@ REDIS_PASSWORD=fixture-redis-password
 POSTGRES_PORT=0
 REDIS_PUBLISH_PORT=0
 MP_CRM_HOST=crm.test
-# The test connects over an ephemeral loopback port using the external Host/Origin below.
+# The proxy test uses this external Host and Origin over loopback.
 HTTP_TRUSTED_ORIGIN=http://crm.test
-HTTP_PORT=0
 ENV
+printf 'HTTP_PORT=%s\n' "$http_port" >>.env
 "${compose[@]}" config --format json >"$temporary/compose.json"
-go_image=$(python3 -I - "$temporary/compose.json" "$COMPOSE_PROJECT_NAME" <<'PY'
+go_image=$(python3 -I - "$temporary/compose.json" "$COMPOSE_PROJECT_NAME" "$http_port" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -105,7 +140,8 @@ for volume in cfg["volumes"].values():
 for name, target in (("db", 5432), ("redis", 6379), ("proxy", 80)):
     ports = services[name]["ports"]
     assert len(ports) == 1 and ports[0]["target"] == target, f"unexpected {name} ports"
-    assert ports[0]["host_ip"] == "127.0.0.1" and str(ports[0].get("published", "0")) == "0", "unsafe port"
+    published = sys.argv[3] if name == "proxy" else "0"
+    assert ports[0]["host_ip"] == "127.0.0.1" and str(ports[0].get("published", "0")) == published, "unsafe port"
 assert all(not services[name].get("ports") for name in ("server", "install", "web")), "internal HTTP port is published"
 assert services["proxy"]["environment"] == {"MP_CRM_HOST": "crm.test"}, "unexpected proxy environment"
 print(image)
@@ -121,7 +157,7 @@ launch() {
         return 1
     fi
     installer=$("${compose[@]}" ps -aq install)
-    if [[ -z $installer ]] || ! exit_code=$(timeout 150 docker wait "$installer") || [[ $exit_code != 0 ]]; then
+    if [[ -z $installer ]] || ! exit_code=$(timeout 180 docker wait "$installer") || [[ $exit_code != 0 ]]; then
         "${compose[@]}" logs --tail 150 >&2
         return 1
     fi
@@ -216,15 +252,91 @@ check_data_processes() {
     check_data
 }
 
+check_connection() {
+    server mpcrm --output ndjson "$1" status | python3 -I -c '
+import json, sys
+result = [json.loads(line) for line in sys.stdin][-1]
+assert result["type"] == "result" and result["exitCode"] == 0 and result["data"]["connected"] is True
+'
+}
+
+seed_data() {
+    sql fixture-pg-password -c 'CREATE TABLE container_test (marker text NOT NULL)'
+    sql fixture-pg-password -c "INSERT INTO container_test VALUES ('$COMPOSE_PROJECT_NAME')"
+    [[ $(redis fixture-redis-password SET container_test "$COMPOSE_PROJECT_NAME") == OK ]] || fail "Redis write failed"
+    check_data
+}
+
+# Compare private state inside the server. Only checksums leave the container.
+installation_state() {
+    server sh -ec '
+        state=/var/lib/mpcrm
+        revision=$(cat /etc/mpcrm-revision)
+        for marker in requested serving installed; do
+            cmp -s /etc/mpcrm-revision "$state/$marker"
+        done
+        test "$(ls -A "$state/history")" = "$revision"
+        cd "$state/statehome/mpcrm"
+        for purpose in filestore webhooks; do
+            test "$(stat -c %a:%U "$purpose")" = 700:crm
+            test "$(stat -c %a:%U "$purpose/key")" = 600:crm
+            grep -Eq "^[0-9a-f]{64}$" "$purpose/key"
+        done
+        if cmp -s filestore/key webhooks/key; then exit 1; fi
+        sha256sum /etc/mpcrm-revision filestore/key webhooks/key sessions/identity metadata/installed /data/mpcrm/storage/.mpcrm-volume
+    '
+}
+
+check_storage() {
+    server mpcrm --output ndjson storage status | python3 -I "$probe" storage
+}
+
+# Exercise real first-admin setup, then reuse the same browser session and
+# record ID after the project's containers have been removed and recreated.
+check_browser() {
+    local address
+    address=$("${compose[@]}" port proxy 80)
+    [[ $address == "127.0.0.1:$http_port" ]] || fail "unexpected proxy listener"
+    python3 -I "$probe" "$1" "$address" "$temporary" "$COMPOSE_PROJECT_NAME" crm.test
+}
+
+check_install_report() {
+    local report="$temporary/install.log"
+    "${compose[@]}" logs --no-log-prefix --no-color install >"$report"
+    grep -Fq 'Application ready | PID ' "$report" || fail "missing daemon readiness report"
+    grep -Fxq 'PostgreSQL is connected.' "$report"
+    grep -Fxq 'Redis is connected.' "$report"
+    grep -Fxq "Metadata revision: $1" "$report"
+    grep -Fxq 'Browser API reached through the proxy (HTTP 401).' "$report"
+    grep -Fxq 'Development stack ready.' "$report"
+    if grep -Fq -e fixture-pg-password -e fixture-redis-password "$report"; then
+        fail "installer printed a service password"
+    fi
+    cat "$report"
+}
+
+# Refuse to adopt a previous project's volumes even if the temporary name
+# happens to match. Do this before authorizing cleanup of the project.
+volumes=$(docker volume ls --quiet --filter "name=${COMPOSE_PROJECT_NAME}_")
+containers=$(docker ps -aq --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")
+[[ -z $volumes && -z $containers ]] || fail "installation test requires a new project"
+for image in "$go_image" "$web_image"; do
+    if docker image inspect "$image" >/dev/null 2>&1; then
+        fail "test image already exists: $image"
+    fi
+done
 started=true
-echo "Testing fresh installation in $COMPOSE_PROJECT_NAME"
+echo "Testing fresh installation in $COMPOSE_PROJECT_NAME on 127.0.0.1:$http_port"
 metadata=mpcrm-data/custom/metadata.json
-printf '{"revision":1}\n' >"$metadata"
-launch
+if [[ $fresh_only == false ]]; then
+    printf '{"revision":1}\n' >"$metadata"
+fi
+launch --build
 check_services
 data_identity=$(data_processes)
 as_crm() { "${compose[@]}" exec -T --user crm server "$@"; }
 as_crm test -w /var/lib/mpcrm/statehome/mpcrm/metadata || fail "metadata marker directory is not writable by the daemon"
+[[ $(server stat -c %a:%U /data/mpcrm/storage) == 700:crm ]] || fail "local storage must be private to crm"
 config_root=/data/mpcrm/custom
 container_group=$(server stat -c %g /data/mpcrm)
 for directory in "$config_root" "$config_root/metadata" "$config_root/metadata/definition"; do
@@ -244,6 +356,41 @@ saved=$(as_crm mpcrm metadata save "$revision" '{"ContainerSave":{"fields":{"nam
 saved_object=mpcrm-data/custom/metadata/definition/objects/ContainerSave.json
 [[ -w $saved_object && $(stat -c %g "$saved_object") == "$(stat -c %g mpcrm-data)" ]] ||
     fail "host group cannot edit a saved object document"
+if [[ $fresh_only == true ]]; then
+    check_install_report "$revision"
+    grep -Eq '^files  primary=.*healthy, reachable=true' "$temporary/install.log"
+    first_identity=$(identity)
+    first_image=$server_image
+    first_state=$(installation_state)
+    check_connection postgres
+    check_connection redis
+    check_storage
+    check_browser setup
+    seed_data
+
+    echo "Testing idempotent startup of the running revision"
+    launch --no-build
+    check_services
+    [[ $(identity) == "$first_identity" ]] || fail "repeated startup replaced the daemon"
+    check_data_processes
+
+    echo "Testing a cold restart with the same revision and volumes"
+    "${compose[@]}" down
+    launch --no-build
+    check_services
+    check_install_report "$saved"
+    restarted_identity=$(identity)
+    [[ ${restarted_identity% *} != "${first_identity% *}" ]] || fail "daemon identity was not renewed"
+    restarted_state=$(installation_state)
+    [[ $server_image == "$first_image" && $restarted_state == "$first_state" ]] ||
+        fail "installed revision, keys or storage identity changed"
+    [[ -s $saved_object && $(as_crm mpcrm metadata status) == "$saved" ]] || fail "metadata revision was lost"
+    check_data
+    check_storage
+    check_browser restart
+    echo "Go fresh installation and restart checks passed."
+    exit 0
+fi
 [[ $(as_crm cat /data/mpcrm/custom/metadata.json) == '{"revision":1}' ]] || fail "server cannot read host metadata"
 printf '{"revision":2}\n' >"$metadata"
 
@@ -254,10 +401,16 @@ printf '{"revision":2}\n' >"$metadata"
     echo forward > /data/mpcrm/installer/test-plan
     echo reverse > /data/mpcrm/installer/test-rollback
 '
+# Check both the host-editable compatibility directories and the active
+# private file store. Only the daemon needs access to the latter.
 as_crm sh -ec '
     umask 0007
     echo upload > /data/mpcrm/files/test-file
     echo archive > /data/mpcrm/backups/test-backup
+    umask 0077
+    mkdir -p "$STORAGE_DIR/files" "$STORAGE_DIR/backups"
+    echo upload > "$STORAGE_DIR/files/test-file"
+    echo archive > "$STORAGE_DIR/backups/test-backup"
 '
 for file in installer/test-plan installer/test-rollback files/test-file backups/test-backup; do
     [[ -w mpcrm-data/$file ]] || fail "host cannot edit $file"
@@ -265,11 +418,16 @@ done
 check_custom() {
     [[ $(as_crm cat /data/mpcrm/custom/metadata.json) == '{"revision":2}' ]] || fail "metadata edit not visible"
     [[ $(cat mpcrm-data/installer/test-plan) == forward && $(cat mpcrm-data/installer/test-rollback) == reverse ]] || fail "installer artifacts changed"
-    [[ $(cat mpcrm-data/files/test-file) == upload && $(cat mpcrm-data/backups/test-backup) == archive ]] || fail "file service storage changed"
+    [[ $(cat mpcrm-data/files/test-file) == upload && $(cat mpcrm-data/backups/test-backup) == archive ]] || fail "host-accessible artifacts changed"
+    as_crm sh -ec '
+        test "$(cat "$STORAGE_DIR/files/test-file")" = upload
+        test "$(cat "$STORAGE_DIR/backups/test-backup")" = archive
+    ' || fail "file service storage changed"
 }
 check_custom
 # The project-specific Go image must support offline builds as its application user.
-docker run --rm --network none --user crm --entrypoint sh "$server_image" -ec '
+docker run --rm --network none --user crm --entrypoint sh \
+    --mount "type=bind,source=$fixture/$examples,target=/workspace/$examples,readonly" "$server_image" -ec '
     go version
     test ! -f .env
     export GOPROXY=off
@@ -277,12 +435,12 @@ docker run --rm --network none --user crm --entrypoint sh "$server_image" -ec '
     go mod verify
     go test -mod=readonly ./...
 '
-# These process tests start a second daemon with its own test socket. A
-# one-shot container gives it an independent TCP port namespace and access
-# to the same fixture databases without publishing another host port.
+# Process and session tests use independent databases and run outside the
+# serving daemon's port namespace. Session tests share a notification channel.
 "${compose[@]}" run --rm --no-deps -T --user crm --entrypoint sh server -ec '
-    GOPROXY=off go test -count=1 -mod=readonly ./cmd -services
-    MPCRM_TEST_SESSION_STORAGE=1 GOPROXY=off go test -count=1 -mod=readonly ./internal/app ./internal/postgres ./internal/redis
+    export GOPROXY=off
+    DB_NAME=fixture_process go test -count=1 -mod=readonly ./cmd -services
+    DB_NAME=fixture_sessions MPCRM_TEST_SESSION_STORAGE=1 go test -p 1 -count=1 -mod=readonly ./internal/app ./internal/postgres ./internal/redis
 '
 address=$("${compose[@]}" port proxy 80)
 python3 -I - "$address" <<'PYTHON'
@@ -332,13 +490,6 @@ PYTHON
 
 # Status runs a fresh authenticated probe. An outage must not replay a cached
 # success, and the same running daemon must recover when the service returns.
-check_connection() {
-    server mpcrm --output ndjson "$1" status | python3 -I -c '
-import json, sys
-result = [json.loads(line) for line in sys.stdin][-1]
-assert result["type"] == "result" and result["exitCode"] == 0 and result["data"]["connected"] is True
-'
-}
 first_identity=$(identity)
 for pair in db:postgres redis:redis; do
     service=${pair%:*}
@@ -365,10 +516,7 @@ if redis wrong-password PING >"$temporary/redis-auth.log" 2>&1; then
     fail "Redis accepted an incorrect password"
 fi
 grep -Eq 'WRONGPASS|NOAUTH' "$temporary/redis-auth.log" || fail "unexpected Redis connection error"
-sql fixture-pg-password -c 'CREATE TABLE container_test (marker text NOT NULL)'
-sql fixture-pg-password -c "INSERT INTO container_test VALUES ('$COMPOSE_PROJECT_NAME')"
-[[ $(redis fixture-redis-password SET container_test "$COMPOSE_PROJECT_NAME") == OK ]] || fail "Redis write failed"
-check_data
+seed_data
 
 message='Привет "fixture" {name}\path'
 server mpcrm --output ndjson echo -t "$message" -n 2 --interval-ms 0 | python3 -I -c '

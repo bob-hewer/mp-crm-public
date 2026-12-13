@@ -13,6 +13,14 @@
 !mp-backend/internal/**/
 !mp-backend/**/*.go
 !mp-backend/internal/api/v1/openapi.json
+!mp-backend/internal/app/testdata/legacy-v1.zip
+!mp-backend/internal/app/testdata/quote.json
+!mp-backend/internal/core/expressions/testdata/filter-cases.json
+!mp-backend/internal/migrations/testdata/cbbaedc_model.json
+!mp-backend/tools/
+!mp-backend/tools/**/
+!mp-backend/tools/**/*.go
+!mp-backend/tools/webopenapi/drafts.json
 !mp-backend/resources/
 !mp-backend/resources/metadata/
 !mp-backend/resources/metadata/**/

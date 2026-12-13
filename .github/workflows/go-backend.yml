@@ -6,12 +6,34 @@ on:
     branches: [refactor/go-backend, refactor/full-rewrite]
     paths:
       - "mp-backend/**"
+      - "app/resources/server/metadata/examples/**"
       - ".github/workflows/go-backend.yml"
+      - ".dockerignore"
+      - ".env.example"
+      - "Dockerfile"
+      - "LICENSE"
+      - "docker-compose.yaml"
+      - "deploy/go-dev/**"
+      - "scripts/ci/*go*"
+      - "scripts/dev/go_install_probe.py"
+      - "scripts/dev/test-go-container.sh"
+      - "scripts/dev/test-up.sh"
   pull_request:
     branches: [refactor/full-rewrite]
     paths:
       - "mp-backend/**"
+      - "app/resources/server/metadata/examples/**"
       - ".github/workflows/go-backend.yml"
+      - ".dockerignore"
+      - ".env.example"
+      - "Dockerfile"
+      - "LICENSE"
+      - "docker-compose.yaml"
+      - "deploy/go-dev/**"
+      - "scripts/ci/*go*"
+      - "scripts/dev/go_install_probe.py"
+      - "scripts/dev/test-go-container.sh"
+      - "scripts/dev/test-up.sh"
 
 permissions:
   contents: read
@@ -21,45 +43,74 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
+  tests:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    container: golang:1.27.5
-    # Disposable cluster and cache on the job network. No host ports.
-    services:
-      db:
-        image: postgres:19.0-alpine
-        env:
-          POSTGRES_PASSWORD: "fixture-${{ github.run_id }}-${{ github.run_attempt }}"
-        options: >-
-          --health-cmd "pg_isready -U postgres -d postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 12
-      redis:
-        image: redis:8.12.2-alpine
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s --health-timeout 5s --health-retries 12
-    defaults:
-      run:
-        working-directory: mp-backend
-        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [core, application]
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Check formatting, module files and Go diagnostics
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: mp-backend/go.mod
+          cache-dependency-path: mp-backend/go.sum
+      - name: Install rclone for local storage protocol tests
+        if: matrix.suite == 'core'
         run: |
-          go mod tidy -diff
-          files=$(gofmt -l .)
-          if [[ -n "$files" ]]; then
-            printf '%s\n' "$files"
-            exit 1
-          fi
-          go vet ./...
-      - name: Exercise Go, PostgreSQL, Redis and both HTTP APIs
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rclone
+      - name: Run Go tests with the race detector
+        run: bash scripts/ci/test-go.sh "${{ matrix.suite }}"
+
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: mp-backend/go.mod
+          cache-dependency-path: mp-backend/go.sum
+      - name: Run PostgreSQL shard with the race detector
+        run: bash scripts/ci/test-go.sh postgres "${{ matrix.shard }}" "${{ strategy.job-total }}"
+
+  preview:
+    name: Linux amd64 backend preview
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build, install, restart and package the Go production image
+        run: bash scripts/ci/build-go-preview.sh "$GITHUB_SHA" "$RUNNER_TEMP/go-preview"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mpcrm-go-preview-linux-amd64-${{ github.sha }}
+          path: ${{ runner.temp }}/go-preview/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  verify:
+    if: always()
+    needs: [tests, postgres, preview]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all test groups and the checked production build
         env:
-          MPCRM_TEST_METADATA_DATABASE_URL: "postgres://postgres:fixture-${{ github.run_id }}-${{ github.run_attempt }}@db:5432/postgres?sslmode=disable"
-          MPCRM_TEST_DRAFT_REDIS_URL: redis://redis:6379
-        run: |
-          go test -race -count=1 -p 4 -timeout=15m ./...
-          go run ./tools/webopenapi -origin http://localhost:3300 > /dev/null
+          TESTS: ${{ needs.tests.result }}
+          POSTGRES: ${{ needs.postgres.result }}
+          PREVIEW: ${{ needs.preview.result }}
+        run: '[[ "$TESTS" == success && "$POSTGRES" == success && "$PREVIEW" == success ]]'

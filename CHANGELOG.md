@@ -4,6 +4,7 @@
 
 ### Added
 
+- GitHub Actions builds a [Linux amd64 Go backend preview](docs/RELEASING.md#go-backend-preview) and checks a fresh installation and restart alongside [parallel backend tests](docs/TESTING.md#go-backend-checks).
 - Tables, cards and browser drafts can request [related values](docs/architecture/QUERY_API_GO.md#related-display-fields) through up to two singular links. The Go reader batches membership and label queries across fields.
 - [Hidden fields](docs/architecture/GO_METADATA.md#hidden-record-fields) are excluded from runtime record and editor responses, including attachment access through those fields.
 - Administrators can [protect individual fields](docs/architecture/ACL.md#protected-field-values) and grant access per object to browser and API users. Existing row and field permissions still apply.
@@ -66,6 +67,7 @@
 
 ### Fixed
 
+- A [clean development installation](mp-backend/README.md#clean-installation) now creates a private directory for the Go webhook key so the service account can complete its first startup. The installer reports the failing stage on timeout and checks the daemon’s data connections before recording success.
 - Go integration upserts now publish history, live changes and automation events once per committed change. Cancelling a draft save during history processing releases the draft for editing.
 - Go checks division in dependent virtual comparisons and templates before accepting a source change. Boards, calendars and analytics now include readable virtual dependencies in their live subscriptions.
 - A relation offered by the Go picker can be saved when only an intermediate display label is hidden.

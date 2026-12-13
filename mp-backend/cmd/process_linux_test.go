@@ -28,7 +28,27 @@ func TestMain(m *testing.M) {
 	if os.Getenv("MPCRM_PROCESS_TEST") == "1" {
 		main()
 	}
-	os.Exit(m.Run())
+
+	flag.Parse()
+	if *services {
+		// All process tests use the same disposable database. Its encrypted
+		// connections and file markers belong to one installation across restarts.
+		dir, err := os.MkdirTemp("", "mp-cli-install-")
+		if err != nil {
+			panic(err)
+		}
+		defer os.RemoveAll(dir)
+		for key, sub := range map[string]string{"XDG_STATE_HOME": "state", "METADATA_DIR": "metadata", "STORAGE_DIR": "storage"} {
+			path := filepath.Join(dir, sub)
+			if err := os.Mkdir(path, 0700); err != nil {
+				panic(err)
+			}
+			if err := os.Setenv(key, path); err != nil {
+				panic(err)
+			}
+		}
+	}
+	m.Run()
 }
 
 func process(ctx context.Context, dir string, args ...string) *exec.Cmd {
@@ -156,7 +176,6 @@ func TestDetachedLifecycleAndClientSignals(t *testing.T) {
 	if !*services {
 		t.Skip("requires -services and configured PostgreSQL and Redis")
 	}
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("HTTP_ENABLED", "false")
 	// Keep sockaddr_un short regardless of the length of t.Name() or the checkout.
 	dir, err := os.MkdirTemp("", "mp-cli-")
@@ -315,7 +334,6 @@ func TestForegroundSignalDrainsProcess(t *testing.T) {
 	if !*services {
 		t.Skip("requires -services and configured PostgreSQL and Redis")
 	}
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	// A CLI-only daemon can use PostgreSQL and Redis while the web port is occupied.
 	t.Setenv("HTTP_ENABLED", "false")
 	occupyHTTPPort(t)
@@ -383,7 +401,6 @@ func TestStartupFailureReleasesInstance(t *testing.T) {
 	if !*services {
 		t.Skip("requires -services and configured PostgreSQL and Redis")
 	}
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	for _, key := range []string{"DB_PASSWORD", "REDIS_PASSWORD", "HTTP listener"} {
 		t.Run(key, func(t *testing.T) {
 			dir, err := os.MkdirTemp("", "mp-init-")
