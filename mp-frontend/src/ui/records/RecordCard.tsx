@@ -23,7 +23,7 @@ export function RecordCard({ title, subtitle, reference, action, summary, footer
       </header>
       <div className="grow">
         <h3 className={textClasses('h6')}>
-          <Button type="button" onClick={onOpen} className={`cursor-pointer text-start wrap-anywhere hover:text-accent ${colorTransition}`}>
+          <Button type="button" onClick={onOpen} className={`cursor-pointer text-start wrap-anywhere hover:text-record-link ${colorTransition}`}>
             {title}
           </Button>
         </h3>
@@ -60,7 +60,7 @@ export function GalleryCard({ title, reference, action, image, mode, coverFormat
           {action}
         </header>
         <h3 className={`grow ${textClasses('h6')}`}>
-          <Button type="button" className="cursor-pointer text-start wrap-anywhere after:absolute after:inset-0 hover:text-accent"
+          <Button type="button" className="cursor-pointer text-start wrap-anywhere after:absolute after:inset-0 hover:text-record-link"
             onClick={onOpen}>{title}</Button>
         </h3>
         <dl className="mt-1 grid grid-cols-2 gap-3 border-t border-divider pt-3">

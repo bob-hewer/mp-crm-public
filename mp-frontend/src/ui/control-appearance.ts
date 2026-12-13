@@ -40,41 +40,47 @@ export function controlProps(appearance: ControlAppearance<Variant | 'none'>, ki
   return { ...frame, className: `control-frame ${frame.className} ${size} ${link}` }
 }
 
-// Neutral surfaces and secondary actions follow the text palette. The
-// stronger content color and the accent remain available to values and indicators.
+// Controls inherit the surrounding surface palette unless the theme overrides them.
+const controlColors = {
+  background: 'var(--color-control-bg, var(--color-surface))',
+  ink: 'var(--color-control-ink, var(--color-content))',
+  hover: 'var(--color-control-hover, var(--color-elevated))',
+  raised: 'var(--color-control-raised, var(--color-accented))',
+}
+
 function neutralColors(style: ThemeTokens, variant: Variant | 'none', button: boolean) {
-  const ink = button ? 'neutral-ink' : 'content'
+  const ink = button ? 'var(--color-neutral-ink)' : controlColors.ink
   for (const state of states) {
     const rest = state === 'normal'
-    let background = 'elevated'
+    let background = controlColors.hover
     let opacity = rest ? 0 : 100
     let foreground = ink
     switch (variant) {
       case 'solid':
-        foreground = 'surface'
-        background = 'content'
+        foreground = controlColors.background
+        background = controlColors.ink
         opacity = rest ? 100 : 90
         break
       case 'outline':
-        background = rest ? 'surface' : 'elevated'
+        background = rest ? controlColors.background : controlColors.hover
         opacity = 100
         break
       case 'soft':
       case 'subtle':
-        background = rest ? 'elevated' : 'accented'
+        background = rest ? controlColors.hover : controlColors.raised
         opacity = rest ? 100 : 75
         break
       case 'link':
-        foreground = rest ? 'muted' : ink
+        foreground = rest ? 'var(--color-muted)' : ink
         opacity = 0
         break
       case 'none':
         opacity = 0
         break
     }
-    style[`--color-action-${state}-fill`] = `var(--color-${background})`
+    style[`--color-action-${state}-fill`] = background
     style[`--opacity-action-${state}-fill`] = `${opacity}%`
-    style[`--color-action-${state}-ink`] = `var(--color-${foreground})`
+    style[`--color-action-${state}-ink`] = foreground
     style[`--opacity-action-${state}-ink`] = '100%'
     style[`--color-action-${state}-stroke`] = 'var(--color-control-border)'
     style[`--opacity-action-${state}-stroke`] = '100%'
@@ -91,7 +97,9 @@ export function controlFrame(
   const recipe = recipes[dark ? 'dark' : 'light'][plain ? 'ghost' : variant]
   const button = kind === 'button'
   const tone = appearance.tone ?? (button ? 'accent' : 'content')
-  const style = buttonVariables(recipe, !appearance.tone || tone === 'accent' ? recipe.tone : tone)
+  const useAccent = !appearance.tone || tone === 'accent'
+  const style = buttonVariables(recipe, useAccent ? recipe.tone : tone)
+  if (useAccent) style['--color-accent'] = `var(--color-control-accent, ${style['--color-accent']})`
   if (border.width !== undefined) style['--border-width-action'] = `${border.width}px`
   if (tone === 'content') neutralColors(style, variant, button)
   for (const state of states) {

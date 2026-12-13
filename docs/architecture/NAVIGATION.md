@@ -21,7 +21,13 @@ The logo height matches the section rail width. Square section buttons fill that
 
 The header keeps its configured height, including its bottom border. Its side padding is independent of the workspace padding. By default the table starts directly below the header and spans the workspace from edge to edge.
 
-The [floating settings panel](../../mp-frontend/src/ui/shell/ShellSettings.tsx) edits shared dimensions and separate Tailwind colors for each theme. The [token adapter](../../mp-frontend/src/ui/shell/shell-theme.ts) keeps buttons and icons within the chosen panel sizes. Copying exports both palettes and the dimensions as JSON. The configuration remains local to the mounted story. The updates switch simulates an available system update. When enabled, the rail shows a download icon that opens sample release notes.
+The [floating settings panel](../../mp-frontend/src/ui/shell/ShellSettings.tsx) edits shared dimensions and separate Tailwind colors for each theme. The [token adapter](../../mp-frontend/src/ui/shell/shell-theme.ts) keeps buttons and icons within the chosen panel sizes. Dimensions and the simulated system update stay local to the mounted story. Enabling updates adds a download icon that opens sample release notes.
+
+The Colors tab assigns palettes to three roles in the selected theme. Neutral supplies backgrounds, text, borders and hover shades. Primary supplies the main accents, including links, the current breadcrumb, control indicators and sorting. Secondary highlights the selected menu item and search results. The section rail starts with a fixed slate palette in both themes.
+
+Choose a role and a shade for each element or state. Changing Primary from blue to teal updates a Primary 600 logo and a Primary 500 breadcrumb together, preserving their different shades. Choosing a palette by name fixes that element to the palette. White and black stay constant across palettes. Explicit status and object colors keep their meaning.
+
+The [shared preview draft](../../mp-frontend/src/ui/preview-theme.ts) stores both themes' roles and bindings in local browser storage and synchronizes them across Storybook tabs on the same origin. Reset clears the draft. Copy all exports the dimensions, roles, bindings and resolved colors for both themes as JSON. This draft is independent of account preferences.
 
 ## Planned shell behavior
 

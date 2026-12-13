@@ -100,7 +100,22 @@ it('uses the group width and tone while allowing a button to opt into its own co
   expect(group.getByRole('textbox')).toHaveClass('w-segment')
   const accent = (name: string) => group.getByRole('button', { name }).style.getPropertyValue('--color-accent')
   expect(accent('Add')).toBe('var(--color-content)')
-  expect(accent('Apply')).not.toBe(accent('Add'))
+  expect(accent('Apply')).toBe('var(--color-control-accent, var(--color-blue-500))')
+})
+
+it('uses themed input colors with the original surface and interaction colors as fallbacks', () => {
+  render(<>
+    <InputControl appearance={appearance} label="Name" />
+    <InputControl appearance={{ ...appearance, variant: 'subtle' }} label="City" />
+  </>)
+  const frame = (name: string) => screen.getByRole('textbox', { name }).parentElement!.style
+  expect(frame('Name').getPropertyValue('--color-accent')).toBe('var(--color-control-accent, var(--color-blue-500))')
+  expect(frame('Name').getPropertyValue('--color-action-normal-ink')).toBe('var(--color-control-ink, var(--color-content))')
+  expect(frame('Name').getPropertyValue('--color-action-normal-fill')).toBe('var(--color-control-bg, var(--color-surface))')
+  const hover = 'var(--color-control-hover, var(--color-elevated))'
+  expect(frame('Name').getPropertyValue('--color-action-hover-fill')).toBe(hover)
+  expect(frame('City').getPropertyValue('--color-action-normal-fill')).toBe(hover)
+  expect(frame('City').getPropertyValue('--color-action-hover-fill')).toBe('var(--color-control-raised, var(--color-accented))')
 })
 
 it('disables every segment and input action while preserving values and independent restrictions', async () => {

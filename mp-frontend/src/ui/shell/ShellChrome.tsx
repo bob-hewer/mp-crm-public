@@ -36,7 +36,7 @@ const actions = { settings: IconSettings, trash: IconTrash, help: IconHelpCircle
 
 function UserAvatar({ name }: { name: string }) {
   return <ControlAvatar avatar={{ src: avatar, initials: name.split(' ').map(word => word[0]).join('') }}
-    className="size-4/5 text-accent" />
+    className="size-4/5 text-(color:--shell-avatar)" />
 }
 
 function ActionContent({ action, context }: { action: Action; context: ShellContext }) {
@@ -73,7 +73,7 @@ function ShellAction({ action, context, rail = false }: {
         <Popover.Trigger aria-label={label} className={`relative ${colorTransition} ${rail ? railButton + ' ' + railHover : headerButton}`}>
           {Icon ? <Icon aria-hidden stroke={1.75} className={rail ? 'size-(--shell-rail-icon)' : 'size-[min(var(--shell-header-icon),max(1rem,10cqw))]'} />
             : <UserAvatar name={context.user} />}
-          {action === 'updates' && <span className="absolute end-1 top-1 size-2 rounded-full bg-accent" />}
+          {action === 'updates' && <span className="absolute end-1 top-1 size-2 rounded-full bg-(--shell-update-dot)" />}
         </Popover.Trigger>
       } />
       <Popover.Portal container={portal}>
@@ -136,7 +136,7 @@ export function ShellHeader({ context, trail }: { context: ShellContext; trail: 
               <span className="@max-sm:hidden">{crumb.label}</span>
             </Link>
             <IconChevronRight aria-hidden className="size-icon-sm shrink-0 opacity-50 @max-sm:hidden" />
-          </> : <h1 aria-current="page" className="truncate text-base font-bold text-accent leading-tight">{crumb.label}</h1>}
+          </> : <h1 aria-current="page" className="truncate text-base font-bold text-(color:--shell-crumb) leading-tight">{crumb.label}</h1>}
         </Breadcrumb>}
       </Breadcrumbs>
       <div className="flex shrink-0 items-center gap-0.5 @max-[12rem]:self-end @sm:gap-1">

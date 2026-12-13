@@ -16,7 +16,8 @@ export function OrderThemeEditor({ t, theme, onChange }: EditorProps) {
       <div className="divide-y divide-current/10">
         {colorRoles.map(role => (
           <TonePicker key={role} label={t(role)} paletteLabel={t('palette')} tone={theme[role]}
-            palettes={palettes} onChange={tone => onChange({ ...theme, [role]: tone })} />
+            palettes={palettes.some(name => name === theme[role].palette) ? palettes : [theme[role].palette, ...palettes]}
+            onChange={tone => onChange({ ...theme, [role]: tone })} />
         ))}
       </div>
       <div className="grid grid-cols-2 gap-3 border-t border-current/10 pt-3 sm:grid-cols-3">

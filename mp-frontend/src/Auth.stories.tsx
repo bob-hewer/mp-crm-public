@@ -10,6 +10,7 @@ import { createI18n } from './i18n'
 import { ButtonControl } from './ui/ActionControls'
 import { defaultAppearance } from './ui/control-appearance'
 import { Alert } from './ui/feedback/Feedback'
+import { usePreviewTheme } from './ui/preview-theme'
 
 type ExampleProps = {
   mode: ComponentProps<typeof AuthForm>['mode']
@@ -30,11 +31,12 @@ function Example({ mode, ornament, failure, restriction, retryAfterSeconds = 600
     if (restriction === 'permanent') return new IAMError(429, 'too_many_login_attempts', { requiresManualReset: true })
   })
   const { dark } = appearance
+  const { style } = usePreviewTheme(dark)
   const { border, radius } = defaultAppearance
   const profile = mode === 'invitation' ? { invitedEmail: i18n._('preview.invitedEmail') }
     : mode === 'setup' ? 'editable' : undefined
   return (
-    <AuthPage appearance={appearance} ornament={ornament}>
+    <AuthPage appearance={appearance} ornament={ornament} themeStyle={style}>
       {success ? (
         <div className="grid gap-4">
           <Alert tone="success" dark={dark} title={i18n._(mode === 'login' ? 'preview.signInDone' : 'preview.registered')} />

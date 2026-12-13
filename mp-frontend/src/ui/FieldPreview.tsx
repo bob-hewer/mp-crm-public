@@ -15,7 +15,7 @@ import { SwitchControl } from './ValueControls'
 import { defaultAppearance } from './control-appearance'
 import { ControlPortalContext } from './control-portal'
 import { FieldSample, sections, staticValues, type FieldLabels } from './field-samples'
-import { initialThemes, themeVariables } from './order-theme'
+import { usePreviewTheme } from './preview-theme'
 import { primitiveMessages } from './primitive-preview'
 import { textClasses } from './typography'
 
@@ -45,6 +45,7 @@ export function Fields({ locale: initialLocale, restricted = false, relationsOnl
   const i18n = useMemo(() => setupI18n({ locale, messages }), [locale])
   const t: FieldLabels = key => i18n._(key)
   const [dark, setDark] = useState(false)
+  const { style } = usePreviewTheme(dark)
   const [disabled, setDisabled] = useState(false)
   const [showTypes, setTypes] = useState(false)
   const [revision, reset] = useState(0)
@@ -59,7 +60,7 @@ export function Fields({ locale: initialLocale, restricted = false, relationsOnl
 
   return (
     <ControlPortalContext.Provider value={portal}>
-      <main lang={locale} style={themeVariables(initialThemes[dark ? 'dark' : 'light'], dark)}
+      <main lang={locale} style={style}
         className={`min-h-dvh bg-page px-3 py-5 font-sans text-content sm:p-6 ${dark ? 'scheme-dark' : 'scheme-light'}`}>
         <div ref={portal} />
         <div className="mx-auto max-w-340">

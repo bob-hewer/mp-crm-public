@@ -10,10 +10,11 @@ type PageProps = {
   appearance: ReturnType<typeof useEntryPreferences>
   width?: number
   ornament?: Ornament
+  themeStyle?: CSSProperties
   children: ReactNode
 }
 
-export function AuthPage({ appearance, width, ornament = defaultOrnament, children }: PageProps) {
+export function AuthPage({ appearance, width, ornament = defaultOrnament, themeStyle, children }: PageProps) {
   const { i18n } = useLingui()
   const { locale, dark } = appearance
   const appName = i18n._('app.name')
@@ -23,14 +24,14 @@ export function AuthPage({ appearance, width, ornament = defaultOrnament, childr
   const style = width ? { '--spacing-auth': width + 'px' } as CSSProperties : undefined
   return (
     <ControlPortalContext.Provider value={portal}>
-      <main lang={locale} style={themeVariables(theme, dark)}
+      <main lang={locale} style={themeStyle ?? themeVariables(theme, dark)}
         className={`relative isolate grid h-dvh min-h-min grid-cols-1 grid-rows-[1fr_auto_1fr] place-items-center bg-page px-3 py-4 font-sans text-content ${dark ? 'scheme-dark' : 'scheme-light'}`}>
         <AuthOrnament variant={ornament} />
         <header className="absolute end-3 top-3 sm:end-6 sm:top-6">
           <InterfaceSettings {...appearance} />
         </header>
         <p className="pt-12 pb-6 text-5xl leading-none font-extrabold tracking-tighter whitespace-nowrap sm:text-6xl lg:text-7xl">
-          <span className="text-muted">{prefix}</span>{appName.slice(prefix.length)}
+          <span className="text-[color:var(--shell-logo,var(--color-muted))]">{prefix}</span>{appName.slice(prefix.length)}
         </p>
         <section className={`max-w-full rounded-lg border-card border-outline bg-surface p-5 ${theme.elevation}`}>
           <div className="w-auth max-w-full" style={style}>{children}</div>

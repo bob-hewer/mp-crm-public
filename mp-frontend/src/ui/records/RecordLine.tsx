@@ -26,7 +26,7 @@ type LineProps = {
 export function RecordLine({ layout, title, reference, icon, branch, detail, status, person, date, amount, onOpen, selection }: LineProps) {
   const name = (
     <Hint onlyOverflow content={title} trigger={
-      <Button type="button" className="min-w-0 cursor-pointer truncate text-start font-semibold hover:text-accent hover:underline"
+      <Button type="button" className="min-w-0 cursor-pointer truncate text-start font-semibold hover:text-record-link hover:underline"
         onClick={onOpen}>{title}</Button>
     } />
   )

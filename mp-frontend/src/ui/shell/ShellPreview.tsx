@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { setPreviewColors, usePreviewColors } from '../preview-theme'
 import { ControlPortalContext } from '../control-portal'
 import type { InterfaceLocale } from '../InterfaceSettings'
 import { SectionRail, ShellHeader, type Crumb } from './ShellChrome'
@@ -16,12 +17,15 @@ type Destination = { current: ObjectKey; record?: string; results?: Results }
 export function ShellPreview({ initialLocale = 'ru' }: { initialLocale?: InterfaceLocale }) {
   const [locale, setLocale] = useState(initialLocale)
   const [dark, setDark] = useState(false)
-  const [settings, setSettings] = useState(initialShell)
+  const [sizes, setSizes] = useState(initialShell.sizes)
+  const [updates, setUpdates] = useState(initialShell.updates)
+  const settings = { sizes, updates, ...usePreviewColors() }
   const [collapsed, setCollapsed] = useState(() => matchMedia(narrow).matches)
   const [enabled, setEnabled] = useState<readonly CalendarSource[]>(sources)
   const [{ current, record, results }, navigate] = useState<Destination>({ current: 'deals' })
   const portal = useRef<HTMLDivElement>(null)
   const t = useShellLabels(locale)
+  const { style } = shellVariables(settings, dark ? 'dark' : 'light')
   const section = sectionOf(current)
   const records = useMemo(() => searchRecords(locale), [locale])
   const selected = records.find(item => item.id === record)
@@ -54,7 +58,7 @@ export function ShellPreview({ initialLocale = 'ru' }: { initialLocale?: Interfa
 
   return (
     <ControlPortalContext.Provider value={portal}>
-      <div lang={locale} style={shellVariables(settings, dark)}
+      <div lang={locale} style={style}
         className="relative isolate flex h-dvh overflow-hidden bg-page font-sans text-content"
         onKeyDown={event => {
           if (event.key === 'Escape' && !event.defaultPrevented && matchMedia(narrow).matches) setCollapsed(true)
@@ -65,7 +69,7 @@ export function ShellPreview({ initialLocale = 'ru' }: { initialLocale?: Interfa
           {!collapsed && <div aria-hidden className="fixed inset-y-0 start-(--shell-rail) end-0 bg-neutral-ink/15 md:hidden"
             onClick={() => setCollapsed(true)} />}
           <ShellSidebar t={t} locale={locale} dark={dark} sizes={settings.sizes}
-            setWidth={width => setSettings(previous => ({ ...previous, sizes: changeSize(previous.sizes, 'menu', width) }))}
+            setWidth={width => setSizes(previous => changeSize(previous, 'menu', width))}
             collapsed={collapsed} setCollapsed={setCollapsed}
             current={current} showObject={showObject} enabled={enabled}
             toggleSource={source => setEnabled(active => active.includes(source)
@@ -82,7 +86,9 @@ export function ShellPreview({ initialLocale = 'ru' }: { initialLocale?: Interfa
         <ShellSettings locale={locale} setLocale={setLocale} dark={dark} setDark={setDark}
           value={settings} onChange={next => {
             if (next.sizes.menu !== settings.sizes.menu) setCollapsed(false)
-            setSettings(next)
+            setSizes(next.sizes)
+            setUpdates(next.updates)
+            if (next.colors !== settings.colors || next.roles !== settings.roles) setPreviewColors(next)
           }} />
         <div className="absolute inset-x-0 top-0" ref={portal} />
       </div>

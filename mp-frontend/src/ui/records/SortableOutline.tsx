@@ -175,7 +175,7 @@ export function SortableOutline<T>({
     return (
       <Hint content={hierarchy.countLabel} trigger={
         <Button type="button" aria-expanded={expanded} aria-label={`${hierarchy.toggleLabel(node.record, expanded)} · ${count}`}
-          onClick={() => toggle([node.id], expanded)} className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md pe-1 text-xs text-muted tabular-nums hover:bg-accent/10 hover:text-accent">
+          onClick={() => toggle([node.id], expanded)} className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md pe-1 text-xs text-muted tabular-nums hover:bg-record-link/10 hover:text-record-link">
           <IconChevronDown aria-hidden className={`size-icon-2xs motion-safe:transition-transform ${expanded ? '' : '-rotate-90'}`} />
           <IconSubtask aria-hidden className="size-icon-sm" />{count}
         </Button>
@@ -238,7 +238,7 @@ export function SortableOutline<T>({
             return renderColumn(column, <>
               {rows}
               {source && tree.parentOf(source) && !folded && (
-                <li aria-hidden className="flex h-control-md items-center gap-2 rounded-md bg-elevated px-3 text-xs text-muted">
+                <li aria-hidden className="flex h-control-md items-center gap-2 rounded-md bg-record-selection/10 px-3 text-xs text-muted">
                   <IconCornerLeftUp className="size-icon-sm" />{hierarchy.rootLabel}
                 </li>
               )}

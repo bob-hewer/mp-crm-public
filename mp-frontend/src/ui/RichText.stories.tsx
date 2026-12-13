@@ -13,7 +13,7 @@ import { defaultAppearance } from './control-appearance'
 import { ControlPortalContext } from './control-portal'
 import { EditableField } from './field-edit'
 import { FieldSet } from './field-presentation'
-import { initialThemes, themeVariables } from './order-theme'
+import { usePreviewTheme } from './preview-theme'
 import { textClasses } from './typography'
 
 const messages = {
@@ -67,6 +67,7 @@ function statistics(doc: JSONContent, locale: InterfaceLocale) {
 function RichText() {
   const [locale, setLocale] = useState<InterfaceLocale>('ru')
   const [dark, setDark] = useState(false)
+  const { style } = usePreviewTheme(dark)
   const portal = useRef<HTMLDivElement>(null)
   const i18n = useMemo(() => setupI18n({ locale, messages }), [locale])
   const t: Translate = key => i18n._(key)
@@ -74,7 +75,7 @@ function RichText() {
   const counts = useMemo(() => statistics(value.doc, locale), [value, locale])
   return (
     <ControlPortalContext.Provider value={portal}>
-      <main lang={locale} style={themeVariables(initialThemes[dark ? 'dark' : 'light'], dark)}
+      <main lang={locale} style={style}
         className={`h-dvh bg-page font-sans text-content ${dark ? 'scheme-dark' : 'scheme-light'}`}>
         <div ref={portal} />
         <div className="mx-auto flex h-full w-full max-w-162.5 flex-col gap-2 p-1.25">

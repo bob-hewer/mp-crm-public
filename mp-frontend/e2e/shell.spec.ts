@@ -219,8 +219,8 @@ test('floating settings preserve layout, synchronize the logo and toggle updates
     colors: {
       light: {
         railBg: { palette: 'slate', shade: '950' },
-        railHover: { palette: 'gray', shade: '900' }, railActive: { palette: 'gray', shade: '800' },
-        menuBg: { palette: 'slate', shade: 'white' }, headerBg: { palette: 'gray', shade: '100' },
+        railHover: { palette: 'slate', shade: '900' }, railActive: { palette: 'slate', shade: '800' },
+        menuBg: { palette: 'slate', shade: 'white' }, headerBg: { palette: 'slate', shade: '50' },
       },
       dark: {
         railBg: { palette: 'slate', shade: '950' },
@@ -230,6 +230,80 @@ test('floating settings preserve layout, synchronize the logo and toggle updates
     },
     updates: true,
   })
+})
+
+test('palette roles preserve each shade, direct colors and the other theme across previews', async ({ page }) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  const panel = page.getByRole('complementary', { name: 'Настройки макета' })
+  const title = header(page).getByRole('heading', { level: 1 })
+  const logo = page.locator('[data-shell=logo] span').first()
+  const color = (node: Locator) => node.evaluate(el => getComputedStyle(el).color)
+  const background = (node: Locator) => node.evaluate(el => getComputedStyle(el).backgroundColor)
+  const choose = (role: string, name: string) => panel.getByRole('radiogroup', { name: role })
+    .getByRole('radio', { name, exact: true }).click()
+  const group = (name: string) => panel.getByRole('tab', { name, exact: true }).click()
+  const assign = (name: string, target: string) =>
+    panel.getByRole('combobox', { name: name + ' · Источник цвета' }).selectOption(target)
+  const railBackground = await background(rail(page))
+  const original = await color(title)
+  const originalLogo = await color(logo)
+
+  await page.getByRole('button', { name: 'Открыть настройки макета' }).click()
+  await group('Цвета')
+  await expect(panel.getByRole('radiogroup', { name: 'Neutral' }).getByRole('radio')).toHaveCount(9)
+  await choose('Neutral', 'stone')
+  await expect(rail(page)).toHaveCSS('background-color', railBackground)
+  await choose('Primary', 'teal')
+  await expect(title).not.toHaveCSS('color', original)
+  await expect(logo).not.toHaveCSS('color', originalLogo)
+  const logoColor = await color(logo)
+  const primaryColor = await color(title)
+  expect(primaryColor).not.toBe(logoColor)
+
+  await group('Шапка')
+  await assign('Текущая страница', 'role.secondary')
+  await button(panel, 'Текущая страница · slate-600').click()
+  await choose('Secondary', 'violet')
+  await expect(title).toHaveCSS('color', await background(button(panel, 'Текущая страница · violet-600')))
+  await expect(logo).toHaveCSS('color', logoColor)
+  await group('Меню')
+  await assign('Логотип', 'teal')
+  await choose('Primary', 'rose')
+  await expect(logo).toHaveCSS('color', logoColor)
+  await choose('Primary', 'teal')
+  await group('Таблицы и списки')
+  await assign('Фон строки', 'role.primary')
+  await button(panel, 'Фон строки · teal-50').click()
+  const row = page.getByRole('table').locator('tbody tr').first()
+  const fill = await background(button(panel, 'Фон строки · teal-50'))
+  await expect(row).toHaveCSS('background-color', fill)
+  await row.hover({ position: { x: 8, y: 8 } })
+  await expect(row).not.toHaveCSS('background-color', fill)
+
+  await button(panel, 'Скопировать всё').click()
+  await expect(button(panel, 'Скопировано')).toBeVisible()
+  expect(JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))).toMatchObject({
+    roles: { light: { neutral: 'stone', primary: 'teal', secondary: 'violet' } },
+    colors: {
+      light: {
+        crumb: { role: 'secondary', palette: 'violet', shade: '600' },
+        logo: { palette: 'teal', shade: '600' },
+        railBg: { palette: 'slate', shade: '950' },
+      },
+      dark: { crumb: { role: 'primary', palette: 'blue', shade: '500' } },
+    },
+  })
+
+  await page.goto('/e2e/components.html?records')
+  await expect(page.getByRole('table').locator('tbody tr').first()).toHaveCSS('background-color', fill)
+  await page.goto('/e2e/components.html?primitives')
+  const mark = page.getByRole('switch', { checked: true }).first().locator('span').first()
+  await expect(mark).toHaveCSS('background-color', primaryColor)
+  await page.goto('/e2e/components.html?shell')
+  await page.getByRole('button', { name: 'Открыть настройки макета' }).click()
+  await button(panel, 'Сбросить всё').click()
+  await expect(title).toHaveCSS('color', original)
+  await expect(logo).toHaveCSS('color', originalLogo)
 })
 
 test('the compact menu and header keep equal dimensions on narrow screens', async ({ page }) => {

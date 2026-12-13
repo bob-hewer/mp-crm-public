@@ -33,8 +33,8 @@ export function RecordTable<T extends object>({ label, emptyLabel, data, columns
 
   return (
     <div ref={splitWheelAxes} className="w-full min-w-0 overflow-auto bg-surface">
-      <table aria-label={label} className={`w-full whitespace-nowrap border-y border-divider ${textClasses('body', 'sm')}`}>
-        <thead className="bg-elevated/60 text-muted">
+      <table aria-label={label} className={`w-full whitespace-nowrap border-y border-record-divider ${textClasses('body', 'sm')}`}>
+        <thead className="bg-record-header/60 text-record-header-ink">
           {table.getHeaderGroups().map(group => (
             <tr key={group.id}>
               {group.headers.map(header => {
@@ -48,9 +48,9 @@ export function RecordTable<T extends object>({ label, emptyLabel, data, columns
                     className={`px-3 py-1 font-semibold ${alignment(column.id)}`}>
                     {!header.isPlaceholder && (column.getCanSort() ? (
                       <Button type="button" onClick={column.getToggleSortingHandler()}
-                        className={`inline-flex h-control-sm cursor-pointer items-center gap-gutter-sm hover:text-content ${colorTransition}`}>
+                        className={`inline-flex h-control-sm cursor-pointer items-center gap-gutter-sm hover:text-record-ink ${colorTransition}`}>
                         {content}
-                        <Arrow aria-hidden className={`size-icon-xs ${sorted ? 'text-accent' : 'opacity-60'}`} />
+                        <Arrow aria-hidden className={`size-icon-xs ${sorted ? 'text-record-sort' : 'opacity-60'}`} />
                       </Button>
                     ) : content)}
                   </th>
@@ -61,7 +61,7 @@ export function RecordTable<T extends object>({ label, emptyLabel, data, columns
         </thead>
         <tbody>
           {rows.map(row => (
-            <tr key={row.id} className={`border-t border-divider hover:bg-elevated/60 focus-within:bg-elevated/60 ${colorTransition}`}>
+            <tr key={row.id} className={`border-t border-record-divider bg-record-row text-record-ink hover:bg-record-hover/60 focus-within:bg-record-hover/60 ${colorTransition}`}>
               {row.getAllCells().map(cell => (
                 <td key={cell.id} className={`px-3 py-2 ${alignment(cell.column.id)}`}>
                   <table.FlexRender cell={cell} />

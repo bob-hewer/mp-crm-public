@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { InterfaceSettings, type InterfaceLocale } from './InterfaceSettings'
 import { ControlPortalContext } from './control-portal'
-import { initialThemes, themeVariables } from './order-theme'
+import { usePreviewTheme } from './preview-theme'
 import { textClasses } from './typography'
 
 type View = { locale: InterfaceLocale; dark: boolean }
@@ -12,10 +12,11 @@ export function Showcase({ title, children }: {
 }) {
   const [locale, setLocale] = useState<InterfaceLocale>('ru')
   const [dark, setDark] = useState(false)
+  const { style } = usePreviewTheme(dark)
   const portal = useRef<HTMLDivElement>(null)
   return (
     <ControlPortalContext.Provider value={portal}>
-      <main lang={locale} style={themeVariables(initialThemes[dark ? 'dark' : 'light'], dark)}
+      <main lang={locale} style={style}
         className={`min-h-dvh bg-page px-3 py-5 font-sans text-content sm:p-6 ${dark ? 'scheme-dark' : 'scheme-light'}`}>
         {/* Always-mounted portals such as Toast resolve this ref on their first layout effect. */}
         <div ref={portal} />

@@ -50,7 +50,7 @@ function Lane<T>({ column, emptyLabel, isDropTarget, children, empty }: {
   return (
     <section ref={ref} data-column={column.id} aria-label={column.label}
       className={`min-h-56 w-72 min-w-72 flex-1 rounded-lg p-2 ${colorTransition} ${isDropTarget
-        ? 'bg-accent/10 inset-ring inset-ring-accent/50' : 'bg-elevated'}`}>
+        ? 'bg-record-selection/10 inset-ring inset-ring-record-selection/50' : 'bg-elevated'}`}>
       <header className="mb-3 flex flex-wrap items-center gap-1.5 px-1 pt-1">
         <h2>{column.heading}</h2>
         <span className={`text-muted ${textClasses('small')}`}>{column.records.length}</span>
@@ -72,7 +72,7 @@ export function RecordBoard<T>({ columns, label, onMove, rowId, moveLabel, empty
   return (
     <SortableRecords<T, BoardColumn<T>> label={label} columns={columns} onMove={onMove} rowId={rowId}
       className="flex w-full min-w-0 gap-3 overflow-x-auto"
-      preview={record => <div className="rounded-lg shadow-lg ring ring-accent">{children(record)}</div>}>
+      preview={record => <div className="rounded-lg shadow-lg ring ring-record-selection">{children(record)}</div>}>
       {(column, records, active) => (
         <Lane key={column.id} column={column} emptyLabel={emptyLabel} empty={!records.length} isDropTarget={active}>
           {records.map((record, index) => (

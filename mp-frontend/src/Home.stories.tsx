@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { fn } from 'storybook/test'
 import { Home } from './Home'
-import { initialThemes, themeVariables } from './ui/order-theme'
+import { usePreviewTheme } from './ui/preview-theme'
 
 const meta = {
   title: 'Workspace/Home',
@@ -15,11 +15,10 @@ const meta = {
     signingOut: false,
     signOutFailed: false,
   },
-  render: props => (
-    <div style={themeVariables(initialThemes[props.dark ? 'dark' : 'light'], props.dark)}>
-      <Home {...props} />
-    </div>
-  ),
+  render: function Render(props) {
+    const { style } = usePreviewTheme(props.dark)
+    return <div style={style}><Home {...props} /></div>
+  },
 } satisfies Meta<typeof Home>
 export default meta
 type Story = StoryObj<typeof meta>

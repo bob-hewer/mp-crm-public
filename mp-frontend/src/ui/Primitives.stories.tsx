@@ -16,7 +16,7 @@ import { CheckboxControl, NumberControl, RadioControl, SwitchControl, TextareaCo
 import { variants, type Variant } from './button-preview'
 import { defaultAppearance, type ControlAppearance } from './control-appearance'
 import { ControlPortalContext } from './control-portal'
-import { initialThemes, themeVariables } from './order-theme'
+import { usePreviewTheme } from './preview-theme'
 import {
   buttonSegmentVariant, choices, choiceRows, entries, initialOptions, rows, secondary, segmentVariant, useLabels,
   type Labels, type Options, type Panel, type Row, type Segment,
@@ -196,6 +196,7 @@ function Primitives({ locale: initialLocale }: { locale: 'ru' | 'en' }) {
   const [locale, setLocale] = useState(initialLocale)
   const t = useLabels(locale)
   const [dark, setDark] = useState(false)
+  const { style } = usePreviewTheme(dark)
   const [options, setOptions] = useState(initialOptions)
   const [panel, show] = useState<Panel | null>(null)
   const portal = useRef<HTMLDivElement>(null)
@@ -205,7 +206,7 @@ function Primitives({ locale: initialLocale }: { locale: 'ru' | 'en' }) {
   const props = { t, options, dark, open: show }
   return (
     <ControlPortalContext.Provider value={portal}>
-      <main lang={locale} style={themeVariables(initialThemes[dark ? 'dark' : 'light'], dark)}
+      <main lang={locale} style={style}
         className={`min-h-dvh bg-page px-3 py-5 font-sans text-content sm:p-6 ${dark ? 'scheme-dark' : 'scheme-light'}`}>
         <div className="mx-auto grid max-w-7xl grid-cols-1 gap-4">
           <PreviewHeader locale={locale} setLocale={setLocale} title={t('primitives')} t={t} dark={dark} toggleTheme={() => setDark(!dark)}

@@ -120,7 +120,7 @@ export function MessageDialog({ open, onClose, dark, title, description, tone, c
           {cancelLabel && <Dialog.Close render={<ButtonControl label={cancelLabel}
             appearance={{ dark, border, radius, variant: 'ghost', tone: 'content' }} />} />}
           <ButtonControl {...confirm}
-            appearance={{ dark, border, radius, variant: 'solid', tone: buttonTone(dark, tone === 'error' ? 'red' : 'blue') }} />
+            appearance={{ dark, border, radius, variant: 'solid', tone: tone === 'error' ? buttonTone(dark, 'red') : 'accent' }} />
         </div>
       </div>
     </Modal>

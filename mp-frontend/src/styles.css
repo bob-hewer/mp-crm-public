@@ -64,6 +64,15 @@
   --border-width-rule: 1px;
   --border-width-action: 0px;
   --color-accent: var(--color-blue-500);
+  --color-record-header: var(--color-elevated);
+  --color-record-header-ink: var(--color-muted);
+  --color-record-row: var(--color-surface);
+  --color-record-ink: var(--color-content);
+  --color-record-hover: var(--color-elevated);
+  --color-record-divider: var(--color-divider);
+  --color-record-sort: var(--color-accent);
+  --color-record-link: var(--color-accent);
+  --color-record-selection: var(--color-accent);
   --color-action-normal-fill: var(--color-accent);
   --opacity-action-normal-fill: 100%;
   --color-action-normal-stroke: var(--color-accent);

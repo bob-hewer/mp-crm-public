@@ -12,7 +12,8 @@ import { Tag, tagDefaults, tagSizes, tagVariants, type TagShape, type TagVariant
 import { buttonTone, radii, states, type State } from './button-preview'
 import { borderStyles, type ControlAppearance } from './control-appearance'
 import type { CompactSize } from './control-size'
-import { buttonPalettes, color, initialThemes, shades, themeVariables, widths, type ThemeTokens, type Tone } from './order-theme'
+import { buttonPalettes, color, shades, widths, type ThemeTokens, type Tone } from './order-theme'
+import { usePreviewTheme } from './preview-theme'
 import { useLabels, type Labels } from './primitive-preview'
 
 const shapes = ['pill', 'badge'] as const
@@ -172,6 +173,7 @@ function Tags({ locale: initialLocale }: { locale: 'ru' | 'en' }) {
   const t = useLabels(locale)
   const [options, setOptions] = useState(() => defaults(t))
   const [dark, setDark] = useState(false)
+  const { style } = usePreviewTheme(dark)
   const [message, report] = useState('')
   const [panel, show] = useState<Panel | null>(null)
   const scroll = useRef<HTMLDivElement>(null)
@@ -188,7 +190,7 @@ function Tags({ locale: initialLocale }: { locale: 'ru' | 'en' }) {
   }
 
   return (
-    <main lang={locale} style={themeVariables(initialThemes[dark ? 'dark' : 'light'], dark)}
+    <main lang={locale} style={style}
       className={`grid min-h-dvh grid-cols-1 content-start gap-4 bg-page px-3 py-5 font-sans text-content sm:p-6 ${dark ? 'scheme-dark' : 'scheme-light'}`}>
       <PreviewHeader locale={locale} setLocale={setLocale} title={t('tags')} t={t} dark={dark} toggleTheme={() => { setDark(!dark); report('') }}
         reset={() => { change(defaults(t)); scroll.current?.scrollTo(0, 0) }} settings={options} />

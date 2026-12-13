@@ -169,7 +169,7 @@ function Orders({ locale, dark, view }: Props & { locale: keyof typeof messages;
   const columns = useMemo<RecordColumns<Order>>(() => [
     { accessorKey: 'id', header: t('number'), cell: ({ row }) => <span className="text-muted">№ {row.original.id}</span> },
     { accessorKey: 'title', header: t('name'), cell: ({ row }) => (
-      <Button type="button" className="cursor-pointer font-semibold hover:text-accent hover:underline" onClick={() => select(row.original.id)}>
+      <Button type="button" className="cursor-pointer font-semibold hover:text-record-link hover:underline" onClick={() => select(row.original.id)}>
         {row.original.title}
       </Button>
     ) },

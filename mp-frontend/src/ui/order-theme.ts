@@ -43,16 +43,17 @@ export function color(tone: Tone) {
 
 export type ThemeTokens = Record<`--${'color' | 'border-width' | 'opacity'}-${string}`, string>
 
-export function themeVariables(theme: Theme, dark: boolean): ThemeTokens {
+export function themeVariables(theme: Theme, dark: boolean, neutralPalette = theme.text.palette): ThemeTokens {
+  const neutral = (shade: Tone['shade']) => color({ palette: neutralPalette, shade })
   return {
     '--color-page': color(theme.page),
     '--color-surface': color(theme.surface),
     '--color-content': color(theme.text),
-    '--color-neutral-ink': color({ ...theme.text, shade: dark ? '200' : '700' }),
-    '--color-elevated': color({ ...theme.text, shade: dark ? '800' : '100' }),
-    '--color-accented': color({ ...theme.text, shade: dark ? '700' : '200' }),
-    '--color-control-border': color({ ...theme.text, shade: dark ? '700' : '300' }),
-    '--color-popup-border': color({ ...theme.text, shade: dark ? '800' : '200' }),
+    '--color-neutral-ink': neutral(dark ? '200' : '700'),
+    '--color-elevated': neutral(dark ? '800' : '100'),
+    '--color-accented': neutral(dark ? '700' : '200'),
+    '--color-control-border': neutral(dark ? '700' : '300'),
+    '--color-popup-border': neutral(dark ? '800' : '200'),
     '--color-danger': color({ palette: 'red', shade: dark ? '300' : '700' }),
     '--color-danger-surface': color({ palette: 'red', shade: dark ? '950' : '50' }),
     '--color-warning': color({ palette: 'amber', shade: dark ? '300' : '700' }),

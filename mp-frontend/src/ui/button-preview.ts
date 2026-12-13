@@ -35,8 +35,7 @@ export function buttonTone(dark: boolean, palette: Tone['palette'] = 'blue'): To
   return { palette, shade: dark ? '400' : '500' }
 }
 
-export function buttonDefaults(dark: boolean) {
-  const tone = buttonTone(dark)
+export function buttonDefaults(dark: boolean, tone = buttonTone(dark)) {
   return {
     solid: recipe(tone, [100, 75], null, dark ? 'black' : 'white'),
     outline: recipe(tone, [0, 10], 50),

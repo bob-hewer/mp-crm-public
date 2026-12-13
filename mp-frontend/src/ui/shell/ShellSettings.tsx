@@ -8,12 +8,12 @@ import { ButtonControl } from '../ActionControls'
 import { FloatingPreviewPanel } from '../FloatingPreviewPanel'
 import { Hint } from '../Hint'
 import { InterfaceSettings, type InterfaceLocale } from '../InterfaceSettings'
-import { TonePicker } from '../TonePicker'
 import { NumberControl, SwitchControl } from '../ValueControls'
 import { defaultAppearance } from '../control-appearance'
-import { buttonPalettes, initialThemes, themeVariables } from '../order-theme'
+import { initialThemes, themeVariables } from '../order-theme'
 import { primitiveMessages } from '../primitive-preview'
-import { changeSize, initialShell, sizeBounds, type ShellSettingsValue } from './shell-theme'
+import { ShellColorRow, ShellPalettes } from './ShellPalettes'
+import { changeSize, exportShell, initialShell, shellColors, sizeBounds, type ShellSettingsValue } from './shell-theme'
 
 const messages = {
   en: { ...primitiveMessages.en, ...en },
@@ -24,17 +24,17 @@ const groups = [
   {
     label: 'sections',
     sizes: ['rail', 'railButton', 'railIcon', 'railGap'],
-    colors: ['railBg', 'railText', 'railHover', 'railActive', 'railSelected'],
+    colors: ['railBg', 'railText', 'railHover', 'railActive', 'railSelected', 'updateDot'],
   },
   {
     label: 'sidebar',
     sizes: ['menu', 'compact', 'menuButton', 'menuIcon', 'menuGap', 'searchHeight', 'logo'],
-    colors: ['menuBg', 'menuText', 'menuHover', 'menuActive', 'menuSelected', 'logo', 'search', 'searchText'],
+    colors: ['menuBg', 'menuText', 'menuHover', 'menuActive', 'menuSelected', 'logo', 'search', 'searchText', 'searchHighlight', 'searchAll'],
   },
   {
     label: 'topbar',
     sizes: ['header', 'headerButton', 'headerIcon', 'headerGutter', 'border'],
-    colors: ['headerBg', 'headerText', 'headerHover'],
+    colors: ['headerBg', 'headerText', 'headerHover', 'crumb'],
   },
   {
     label: 'popups',
@@ -44,9 +44,20 @@ const groups = [
   {
     label: 'workspace',
     sizes: ['gutter'],
-    colors: ['page', 'surface', 'text', 'muted', 'divider', 'accent'],
+    colors: ['page', 'surface', 'text', 'muted', 'divider', 'accent', 'avatar'],
+  },
+  {
+    label: 'controls',
+    sizes: [],
+    colors: ['controlAccent', 'controlBg', 'controlInk', 'neutralInk', 'controlHover', 'controlRaised', 'controlBorder', 'popupBorder', 'elevated'],
+  },
+  {
+    label: 'records',
+    sizes: [],
+    colors: ['recordHeader', 'recordHeaderInk', 'recordRow', 'recordInk', 'recordHover', 'recordDivider', 'recordSelection', 'recordSort', 'recordLink'],
   },
 ] as const
+const colorGroups = groups.filter(group => group.label !== 'popups')
 
 type Props = {
   value: ShellSettingsValue
@@ -66,7 +77,8 @@ export function ShellSettings({ value, onChange, dark, setDark, locale, setLocal
   const { border, radius } = defaultAppearance
   const action = { dark, border, radius }
   const compact = { ...defaultAppearance, dark, size: 'sm', fontSize: 'sm' } as const
-  const text = JSON.stringify(value, null, 2)
+  const colors = shellColors(value, mode)
+  const text = exportShell(value)
   const result = copy?.text === text ? copy.result : undefined
 
   async function copyAll() {
@@ -81,7 +93,11 @@ export function ShellSettings({ value, onChange, dark, setDark, locale, setLocal
   const toolbar = <InterfaceSettings locale={locale} dark={dark} onLocaleChange={setLocale} onDarkChange={setDark} />
 
   // Keep the editor usable even when the preview has matching text and background colors.
-  const editor = { ...themeVariables(initialThemes[mode], dark), colorScheme: mode, '--color-accent': 'var(--color-blue-500)' }
+  const editor = {
+    ...themeVariables(initialThemes[mode], dark), colorScheme: mode, '--color-accent': 'var(--color-blue-500)',
+    '--color-control-accent': 'initial', '--color-control-bg': 'initial', '--color-control-ink': 'initial',
+    '--color-control-hover': 'initial', '--color-control-raised': 'initial',
+  }
   return (
     <div className="contents" style={editor} onKeyDown={event => {
       if (event.key === 'Escape' && !event.defaultPrevented) setPanel('closed')
@@ -110,7 +126,7 @@ export function ShellSettings({ value, onChange, dark, setDark, locale, setLocal
               </div>
             </div>
             <Tabs.Panel value="sizes" className="min-h-0 flex-1 overflow-auto overscroll-contain px-3 pb-3">
-              {groups.map(group => (
+              {groups.filter(group => group.label !== 'controls' && group.label !== 'records').map(group => (
                 <fieldset key={group.label} className="min-w-0">
                   <legend className="pt-3 pb-1 font-semibold">{t(group.label)}</legend>
                   {group.sizes.map(key => {
@@ -135,17 +151,28 @@ export function ShellSettings({ value, onChange, dark, setDark, locale, setLocal
               ))}
             </Tabs.Panel>
             <Tabs.Panel value="colors" className="min-h-0 flex-1 overflow-auto overscroll-contain px-3 pb-3">
-              {groups.filter(group => group.colors.length).map(group => (
-                <fieldset key={group.label} className="min-w-0 divide-y divide-current/10">
-                  <legend className="pt-3 font-semibold">{t(group.label)}</legend>
-                  {group.colors.map(key => (
-                    <TonePicker key={key} label={t(`color.${key}`)} paletteLabel={t('palette')}
-                      palettes={buttonPalettes} tone={value.colors[mode][key]} onChange={tone => onChange({
-                        ...value, colors: { ...value.colors, [mode]: { ...value.colors[mode], [key]: tone } },
-                      })} />
+              <ShellPalettes t={t} value={value.roles[mode]}
+                onChange={roles => onChange({ ...value, roles: { ...value.roles, [mode]: roles } })} />
+              <Tabs.Root defaultValue="sections">
+                <Tabs.List aria-label={t('source')} className="sticky top-0 z-10 flex flex-wrap gap-1 bg-surface py-2">
+                  {colorGroups.map(group => (
+                    <Tabs.Tab key={group.label} value={group.label}
+                      className="cursor-pointer rounded-md px-2 py-1.5 font-semibold hover:bg-elevated data-active:bg-accent/15">
+                      {t(`group.${group.label}`)}
+                    </Tabs.Tab>
                   ))}
-                </fieldset>
-              ))}
+                </Tabs.List>
+                {colorGroups.map(group => (
+                  <Tabs.Panel key={group.label} value={group.label} className="min-w-0 divide-y divide-current/10">
+                    {group.colors.map(key => (
+                      <ShellColorRow key={key} t={t} label={t(`color.${key}`)} tone={colors[key]}
+                        onChange={tone => onChange({
+                          ...value, colors: { ...value.colors, [mode]: { ...value.colors[mode], [key]: tone } },
+                        })} />
+                    ))}
+                  </Tabs.Panel>
+                ))}
+              </Tabs.Root>
             </Tabs.Panel>
           </Tabs.Root>
           {result === 'manual' && (

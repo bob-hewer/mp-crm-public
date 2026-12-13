@@ -52,8 +52,8 @@ class ListKeyboard extends KeyboardSensor {
 }
 
 const listSensors = [PointerSensor, ListKeyboard]
-const rowText = `whitespace-nowrap ${textClasses('body', 'sm')}`
-const panel = 'rounded-lg border-card border-outline'
+const rowText = `whitespace-nowrap text-record-ink ${textClasses('body', 'sm')}`
+const panel = 'rounded-lg border-card border-record-divider'
 const rowContent = 'flex items-center gap-1 py-1.5 px-3'
 
 function SortableItem({ id, index, group, label, branch, children }: {
@@ -79,10 +79,10 @@ function SortableItem({ id, index, group, label, branch, children }: {
     <li ref={drag.ref} role="listitem" tabIndex={0} aria-label={label} data-record={id} data-drop-slot={slot || undefined}
       aria-level={branch && branch.depth + 1} data-parent={branch?.parentId} data-drop-placement={branch?.dropParent ? 'inside' : undefined}
       style={branch ? { '--depth': branch.depth } as CSSProperties : undefined}
-      className={`${branch?.disabled ? '' : 'cursor-grab'} ${group ? 'border-t border-divider' : panel}
-        ${slot || branch?.dropParent ? 'bg-accent/10' : 'bg-surface hover:bg-elevated focus-within:bg-elevated has-aria-checked:bg-accent/5'}
+      className={`${branch?.disabled ? '' : 'cursor-grab'} ${group ? 'border-t border-record-divider' : panel}
+        ${slot || branch?.dropParent ? 'bg-record-selection/10' : 'bg-record-row hover:bg-record-hover focus-within:bg-record-hover has-aria-checked:bg-record-selection/5'}
         ${branch ? indent : ''}
-        ${branch?.dropParent ? 'inset-ring-2 inset-ring-accent/70' : ''}
+        ${branch?.dropParent ? 'inset-ring-2 inset-ring-record-selection/70' : ''}
         ${hideContent ? '*:opacity-0' : ''}`}>
       <div className={rowContent}>{children}</div>
     </li>
@@ -109,10 +109,10 @@ function ListGroup({ id, heading, count, summary, collapsed, onToggle, active, c
       <div className={`${panel} overflow-clip bg-surface`}>
         <Button type="button" ref={ref} aria-expanded={!collapsed} onClick={onToggle}
           className={`flex w-full cursor-pointer items-center gap-2 py-2 ps-2.5 pe-3 text-start font-semibold ${colorTransition}
-            ${active ? 'bg-accent/5 text-accent' : 'bg-elevated/60 hover:bg-elevated'}`}>
+            ${active ? 'bg-record-selection/5 text-record-selection' : 'bg-record-header/60 text-record-header-ink hover:bg-record-hover'}`}>
           <IconChevronDown aria-hidden className={`size-icon-sm shrink-0 motion-safe:transition-transform ${collapsed ? '-rotate-90' : ''}`} />
           <span id={title} className="inline-flex min-w-0 items-center truncate [&_*]:cursor-pointer">{heading}</span>
-          <span className="rounded-full bg-content/5 px-2 text-xs font-medium text-muted tabular-nums">{count}</span>
+          <span className="rounded-full bg-record-header-ink/5 px-2 text-xs font-medium text-record-header-ink tabular-nums">{count}</span>
           <span className="ms-auto tabular-nums">{summary}</span>
         </Button>
         <ol data-items aria-labelledby={title} hidden={collapsed && !active} className="relative">{children}</ol>
@@ -183,7 +183,7 @@ export function RecordList<T extends object>({ label, emptyLabel, data, rowId, m
   }
   const className = `w-full min-w-0 overflow-auto ${rowText}`
   const preview = (row: T, branch?: ReactNode) => (
-    <div data-row-preview="" className={`${rowText} ${panel} bg-surface shadow-md`}>
+    <div data-row-preview="" className={`${rowText} ${panel} bg-record-row shadow-md`}>
       <div className={rowContent}>{children(row, branch)}</div>
     </div>
   )

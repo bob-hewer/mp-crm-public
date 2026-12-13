@@ -9,7 +9,8 @@ import { ControlSizeEditor } from './ControlSizeEditor'
 import { defaultControlScale, exportControlScale, scaleVariables, type ControlScale } from './control-size'
 import { FloatingPreviewPanel } from './FloatingPreviewPanel'
 import { OrderThemeEditor } from './OrderThemeEditor'
-import { exportThemes, initialThemes, themeVariables, type Theme } from './order-theme'
+import { exportThemes, themeVariables, type Theme } from './order-theme'
+import { usePreviewTheme } from './preview-theme'
 import { fonts } from './preview-fonts'
 import './preview-fonts.css'
 import {
@@ -141,13 +142,13 @@ type SettingsProps = {
   variant: Variant
   choose: (value: Variant) => void
   buttons: ButtonStyles
-  changeButtons: (value: ButtonStyles) => void
+  changeButtons: (value?: ButtonStyles) => void
   preview: Preview
   dark: boolean
   toggle: () => void
   close: () => void
   theme: Theme
-  onChange: (theme: Theme) => void
+  onChange: (theme?: Theme) => void
 }
 
 function Settings({
@@ -188,8 +189,8 @@ function Settings({
       )}
       <footer className="mt-auto flex shrink-0 items-center justify-between gap-2 border-t border-current/10 px-3 py-2 text-xs">
         <button className="cursor-pointer hover:underline" onClick={() => {
-          if (active === 'appearance') onChange(initialThemes[dark ? 'dark' : 'light'])
-          else if (active === 'buttons') changeButtons(buttonDefaults(dark))
+          if (active === 'appearance') onChange()
+          else if (active === 'buttons') changeButtons()
           else if (active === 'controlSizes') changeScale(defaultControlScale())
           else preview.reset()
         }}>{t(resets[active])}</button>
@@ -205,10 +206,20 @@ function Settings({
 function OrderPreview({ locale: initialLocale }: { locale: 'ru' | 'en' }) {
   const [locale, setLocale] = useState(initialLocale)
   const [dark, setDark] = useState(false)
-  const [themes, setThemes] = useState(initialThemes)
+  const light = usePreviewTheme(false)
+  const night = usePreviewTheme(true)
   const mode = dark ? 'dark' : 'light'
+  const current = dark ? night : light
+  // Local edits belong to one tab and mode. Reset resumes the shared preview palette.
+  const [themeOverrides, setThemes] = useState<Partial<Record<typeof mode, Theme>>>({})
+  const [buttonOverrides, setButtons] = useState<Partial<Record<typeof mode, ButtonStyles>>>({})
+  const themes = { light: themeOverrides.light ?? light.theme, dark: themeOverrides.dark ?? night.theme }
   const theme = themes[mode]
-  const [buttons, setButtons] = useState(() => ({ light: buttonDefaults(false), dark: buttonDefaults(true) }))
+  const style = themeOverrides[mode] ? { ...current.style, ...themeVariables(theme, dark) } : current.style
+  const buttons = {
+    light: buttonOverrides.light ?? buttonDefaults(false, light.accent),
+    dark: buttonOverrides.dark ?? buttonDefaults(true, night.accent),
+  }
   const [active, show] = useState<Tab>('appearance')
   const [variant, choose] = useState<Variant>('solid')
   const [scale, changeScale] = useState(defaultControlScale)
@@ -231,7 +242,7 @@ function OrderPreview({ locale: initialLocale }: { locale: 'ru' | 'en' }) {
   }
 
   return (
-    <div lang={locale} style={themeVariables(theme, dark)}
+    <div lang={locale} style={style}
       className={`min-h-dvh bg-page text-content ${dark ? 'scheme-dark' : 'scheme-light'}`}>
       <div style={sampleTokens} className="mx-auto max-w-6xl px-3 pb-12 font-sans sm:px-6">
         <header className="flex flex-wrap items-center justify-between gap-2 py-4 text-sm">
@@ -258,7 +269,7 @@ function OrderPreview({ locale: initialLocale }: { locale: 'ru' | 'en' }) {
               <span className={`${text('small')} ${muted}`}>{t('client')}</span>
               <h4 className={text('h4')}>{t('company')}</h4>
               <p className={text('body')}>{t('person')}</p>
-              <a className={`${text('link')} mt-2 w-fit ${dark ? 'text-blue-300' : 'text-blue-700'}`}
+              <a className={`${text('link')} mt-2 w-fit text-accent`}
                 href="mailto:orders@example.com">{t('contact')}</a>
             </section>
           </div>
@@ -269,7 +280,7 @@ function OrderPreview({ locale: initialLocale }: { locale: 'ru' | 'en' }) {
             </div>
             <div className="overflow-auto">
               <table className="w-full text-left">
-                <thead className={muted}>
+                <thead className="bg-record-header/60 text-record-header-ink">
                   <tr className="[&>th]:py-2">
                     <th className={text('small')}>{t('product')}</th>
                     <th className={`${text('small')} text-center`}>{t('qty')}</th>
@@ -278,7 +289,7 @@ function OrderPreview({ locale: initialLocale }: { locale: 'ru' | 'en' }) {
                 </thead>
                 <tbody>
                   {products.map(([name, count, amount]) => (
-                    <tr key={name} className="border-t-rule border-t-divider [&>td]:py-2.5">
+                    <tr key={name} className="border-t-rule border-t-record-divider bg-record-row text-record-ink hover:bg-record-hover/60 [&>td]:py-2.5">
                       <td className={text('body')}>{t(name)}</td>
                       <td className={`${text('numbers')} px-3 text-center`}>{count}</td>
                       <td className={`${text('numbers')} text-right whitespace-nowrap`}>{amount}</td>
@@ -315,9 +326,9 @@ function OrderPreview({ locale: initialLocale }: { locale: 'ru' | 'en' }) {
       </div>
       <div className={open ? '' : 'invisible'} inert={!open}>
         <Settings changeScale={changeScale} active={active} show={show} variant={variant} choose={choose}
-          buttons={buttons[mode]} changeButtons={value => setButtons({ ...buttons, [mode]: value })}
+          buttons={buttons[mode]} changeButtons={value => setButtons({ ...buttonOverrides, [mode]: value })}
           preview={preview} dark={dark} theme={theme} close={() => setOpen(false)}
-          toggle={() => setDark(!dark)} onChange={value => setThemes({ ...themes, [mode]: value })} />
+          toggle={() => setDark(!dark)} onChange={value => setThemes({ ...themeOverrides, [mode]: value })} />
       </div>
       {!open && <button onClick={() => setOpen(true)}
             className="fixed right-4 bottom-4 flex cursor-pointer items-center gap-2 rounded-full bg-blue-700 px-4 py-3 text-sm font-medium text-white shadow-lg">

@@ -49,6 +49,7 @@ export function ShellSearch({ locale, dark, current, records, objectLabel, onSel
   const row = itemClasses(appearance)
   const input = (
     <Combobox.InputGroup className="w-full min-w-0 [--spacing-control-md:var(--shell-search-height)]
+      [--color-control-bg:var(--shell-search)] [--color-control-ink:var(--shell-search-text)]
       [--color-surface:var(--shell-search)] [--color-content:var(--shell-search-text)]">
       <Combobox.Input ref={inputRef} onFocus={() => setOpen(true)} render={
         <InputControl label={t('search')} appearance={appearance} leading={<IconSearch />}
@@ -86,7 +87,7 @@ export function ShellSearch({ locale, dark, current, records, objectLabel, onSel
               max-h-[min(var(--available-height),var(--shell-search-max-height))] ${popupSurface}`}>
             {compact && <div className="p-1">{input}</div>}
             <Combobox.Empty className="p-2 text-sm text-muted empty:hidden">{t('empty')}</Combobox.Empty>
-            <Combobox.List aria-label={t('search')} className="min-h-0 divide-y divide-divider overflow-auto overscroll-contain">
+            <Combobox.List aria-label={t('search')} className="min-h-0 divide-y divide-divider overflow-auto overscroll-contain [--color-elevated:var(--shell-search-highlight)]">
               {(group: Group) => (
                 <Combobox.Group key={group.scope} items={group.items} className="py-1">
                   <Combobox.GroupLabel className="px-2 py-1 text-xs font-semibold text-muted">
@@ -95,7 +96,7 @@ export function ShellSearch({ locale, dark, current, records, objectLabel, onSel
                   <Combobox.Collection>
                     {(item: Choice) => 'scope' in item ? (
                       <Combobox.Item key={item.id} value={item} data-search-all={item.scope}
-                        className={`${row} px-2! font-medium text-accent`}>
+                        className={`${row} px-2! font-medium text-(color:--shell-search-all)`}>
                         {item.title}
                         <span className="tabular-nums">{item.count}</span>
                         <IconArrowRight aria-hidden className="ms-auto" />

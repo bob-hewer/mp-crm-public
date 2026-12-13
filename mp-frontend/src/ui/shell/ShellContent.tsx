@@ -43,7 +43,7 @@ export function ShellContent({ context, current, records, enabled, selected, res
       : calendar ? rows.filter(row => enabled.includes(source(row))) : rows
     const columns: Array<RecordColumns<SearchRecord>[number]> = [
       { accessorKey: 'title', header: t(!others && current === 'contacts' ? 'person' : 'name'), cell: ({ row }) => (
-        <Button className="cursor-pointer font-semibold hover:text-accent hover:underline" onClick={() => open(row.original)}>
+        <Button className="cursor-pointer font-semibold hover:text-record-link hover:underline" onClick={() => open(row.original)}>
           {row.original.title}
         </Button>
       ) },
@@ -69,7 +69,7 @@ export function ShellContent({ context, current, records, enabled, selected, res
           const name = owner(row.original)
           return (
             <span className="flex items-center gap-2">
-              <ControlAvatar avatar={{ initials: name.split(' ').map(word => word[0]).join('') }} className="size-6 text-accent" />
+              <ControlAvatar avatar={{ initials: name.split(' ').map(word => word[0]).join('') }} className="size-6 text-(color:--shell-avatar)" />
               {name}
             </span>
           )
