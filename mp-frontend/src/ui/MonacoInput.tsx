@@ -8,6 +8,8 @@ const Editor = lazy(() => import('./MonacoEditor'))
 
 type Props = InputFrameProps & {
   inputId?: string
+  /** Controlled drafts retain their Monaco history until the input unmounts. */
+  draftKey?: string
   onReady?: (editor: Monaco.IStandaloneCodeEditor | null) => void
   projection?: ReactNode
   singleLine?: boolean
@@ -18,7 +20,7 @@ type Props = InputFrameProps & {
 }
 
 export function MonacoInput({
-  label, inputId, singleLine, projection, onReady, value, defaultValue = '', placeholder, onValueChange, ...frame
+  label, inputId, draftKey, singleLine, projection, onReady, value, defaultValue = '', placeholder, onValueChange, ...frame
 }: Props) {
   const [draft, setDraft] = useState(defaultValue)
   const editor = useRef<{ focus(): void }>(null)
@@ -35,7 +37,8 @@ export function MonacoInput({
         {projection}
         <div className={layout}>
           <Suspense fallback={<span className="flex h-full items-center truncate">{text}</span>}>
-            <Editor ref={editor} inputId={inputId} onReady={onReady} singleLine={singleLine} label={label} value={text} disabled={disabled}
+            <Editor ref={editor} inputId={inputId} draftKey={draftKey} onReady={onReady}
+              singleLine={singleLine} label={label} value={text} disabled={disabled}
               onChange={next => {
                 if (value === undefined) setDraft(next)
                 onValueChange?.(next)

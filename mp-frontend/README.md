@@ -31,5 +31,6 @@ pnpm exec playwright install --with-deps chromium
 pnpm test:e2e
 ```
 
-The Chromium tests start a temporary Vite process and control IAM responses in the browser so navigation can be checked before persistent IAM is available. To test through
-Caddy instead, set `PLAYWRIGHT_BASE_URL` to the running project's URL.
+The Chromium tests start a temporary Vite process. Navigation tests intercept IAM responses in the browser. They exercise the client without calling the Go service. The [expression tests](e2e/expressions.spec.ts) mount the same samples as Storybook in a [local fixture](e2e/expressions.tsx) with the real Monaco editor, worker, fonts and styles.
+
+Set `PLAYWRIGHT_BASE_URL` to the running project's URL to check application routes through Caddy. This mode still intercepts IAM responses and skips the isolated expression tests because the development image excludes `e2e/`.

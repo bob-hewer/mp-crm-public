@@ -1,5 +1,6 @@
 import { Fragment, useEffectEvent, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import type { editor, IKeyboardEvent } from 'monaco-editor/editor/editor.api.js'
+import { alignCaret, linePosition, type VisualPosition } from './expression-layout'
 import { Tag } from './Tag'
 import { editorInset } from './control-size'
 import { buttonTone } from './button-preview'
@@ -153,12 +154,12 @@ export function useExpressionView(
     : null
 }
 
-function sourceOffset(node: Node | null, offset: number) {
-  const element = node instanceof HTMLElement ? node : node?.parentElement
+function sourceOffset(node: Node, offset: number, edge: 'start' | 'end') {
+  const element = node instanceof HTMLElement ? node : node.parentElement
   const run = element?.closest<HTMLElement>('[data-source-start]')
-  if (run) return Number(run.dataset.sourceStart) + offset
+  if (run) return Number(run.dataset.sourceStart) + (node === run && offset ? run.textContent.length : offset)
   const token = element?.closest<HTMLElement>('[data-token-end]')
-  if (token) return Number(offset ? token.dataset.tokenEnd : token.dataset.tokenStart)
+  if (token) return Number(edge === 'start' ? token.dataset.tokenStart : token.dataset.tokenEnd)
 }
 
 function FoldedSource({ control, source, tokens, highlights, caret, dark, beginSelection, open }: {
@@ -171,6 +172,45 @@ function FoldedSource({ control, source, tokens, highlights, caret, dark, beginS
   caret: number | null
   dark: boolean
 }) {
+  const host = useRef<HTMLDivElement>(null)
+  const marker = useRef<HTMLSpanElement>(null)
+  const [target, setTarget] = useState<VisualPosition>()
+
+  useLayoutEffect(() => {
+    const element = marker.current
+    if (!element || !host.current || !target || target.offset !== caret) return
+    const align = () => alignCaret(element, target.edge)
+    align()
+    const resize = new ResizeObserver(align)
+    resize.observe(host.current)
+    return () => {
+      resize.disconnect()
+      element.style.removeProperty('--caret-x')
+      element.style.removeProperty('--caret-y')
+    }
+  }, [caret, target, source])
+
+  const navigate = useEffectEvent((event: IKeyboardEvent) => {
+    const key = event.browserEvent.key
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(key) || event.ctrlKey || event.shiftKey
+      || event.altKey || event.metaKey || event.browserEvent.isComposing || control.inComposition) return
+    const element = host.current
+    const stroke = marker.current?.firstElementChild
+    if (!element || !stroke || !control.getSelection()?.isEmpty() || control.getValue() !== source) return
+    const cursor = stroke.getBoundingClientRect()
+    const position = linePosition(element, cursor.left, cursor.top + cursor.height / 2, key)
+    if (!position) return
+    event.preventDefault()
+    event.stopPropagation()
+    setTarget(position)
+    edit(position.offset)
+  })
+
+  useLayoutEffect(() => {
+    const listener = control.onKeyDown(event => navigate(event))
+    return () => listener.dispose()
+  }, [control])
+
   function edit(start: number, end = start) {
     const model = control.getModel()
     if (!model) return
@@ -188,11 +228,14 @@ function FoldedSource({ control, source, tokens, highlights, caret, dark, beginS
     const range = window.getSelection()
     if (range && !range.isCollapsed && event.currentTarget.contains(range.anchorNode)
       && event.currentTarget.contains(range.focusNode)) {
-      const start = sourceOffset(range.anchorNode, range.anchorOffset)
-      const end = sourceOffset(range.focusNode, range.focusOffset)
+      const ordered = range.getRangeAt(0)
+      const start = sourceOffset(ordered.startContainer, ordered.startOffset, 'start')
+      const end = sourceOffset(ordered.endContainer, ordered.endOffset, 'end')
+      const backwards = range.anchorNode === ordered.endContainer && range.anchorOffset === ordered.endOffset
       if (start !== undefined && end !== undefined) {
         range.removeAllRanges()
-        edit(start, end)
+        if (backwards) edit(end, start)
+        else edit(start, end)
         return
       }
     }
@@ -206,8 +249,11 @@ function FoldedSource({ control, source, tokens, highlights, caret, dark, beginS
       }
       return
     }
-    const point = document.caretPositionFromPoint?.(event.clientX, event.clientY)
-    edit((point && sourceOffset(point.offsetNode, point.offset)) ?? source.length)
+    const position = linePosition(event.currentTarget, event.clientX, event.clientY)
+    if (position) {
+      setTarget(position)
+      edit(position.offset)
+    }
   }
 
   // Runs are emitted in source order. Skip ranges consumed by a badge and
@@ -236,13 +282,14 @@ function FoldedSource({ control, source, tokens, highlights, caret, dark, beginS
     if (caret === null || caret < start || caret > end) return text(start, end)
     return <>
       {text(start, caret)}
-      <span className="relative"><span className="absolute inset-y-0 start-0 border-s border-current" /></span>
+      <span ref={marker} className="relative"><span data-expression-caret className="pointer-events-none absolute
+        inset-y-0 start-0 translate-x-(--caret-x) translate-y-(--caret-y) border-s border-current" /></span>
       {text(caret, end)}
     </>
   }
 
   return (
-    <div aria-hidden className={`${editorInset} cursor-text whitespace-pre-wrap wrap-anywhere leading-(--spacing-control-sm)`}
+    <div ref={host} aria-hidden className={`${editorInset} cursor-text whitespace-pre-wrap wrap-anywhere leading-(--spacing-control-sm)`}
       onMouseDown={beginSelection} onMouseUp={select}>
       {tokens.map(({ start, end, palette, label }, index) => (
         <Fragment key={start}>
