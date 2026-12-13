@@ -29,6 +29,9 @@ func (h *Handler) executeQuery(w http.ResponseWriter, r *http.Request, p iam.Pri
 	}
 	// Only the owner's current server-side draft can supply uncommitted values.
 	if source := q.Source; source != nil && source.DraftRevision > 0 {
+		if p.KeyID != "" {
+			return Result{}, records.ErrInvalid
+		}
 		if h.Drafts == nil {
 			return Result{}, records.ErrUnavailable
 		}
@@ -157,7 +160,7 @@ func decodeQuery(m map[string]any, global bool) (records.Query, error) {
 			}
 			size, err := n.Int64()
 			q.Limit = int(size)
-			ok = err == nil && size > 0 && int64(q.Limit) == size
+			ok = err == nil && size > 0 && size <= records.MaxRequestRecords
 		}
 		if !ok {
 			return q, records.ErrInvalid

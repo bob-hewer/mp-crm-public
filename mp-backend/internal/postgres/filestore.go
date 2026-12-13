@@ -24,6 +24,10 @@ type storageTx struct {
 
 type storageDB struct{ conn pgConnection }
 
+func pinUpload(ctx context.Context, tx pgx.Tx, f storage.File) error {
+	return storagepg.PinUpload(ctx, storageTx{storageDB{tx}, tx}, f)
+}
+
 func (db storageDB) Exec(ctx context.Context, query string, args ...any) (int64, error) {
 	tag, err := db.conn.Exec(ctx, query, args...)
 	return tag.RowsAffected(), err

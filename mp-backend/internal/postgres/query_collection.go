@@ -40,7 +40,7 @@ func (c *filterCompiler) collection(n *expressions.Node) (string, bool, error) {
 		if err != nil {
 			return "", true, err
 		}
-		id, err := expressions.Literal("has", "relation", n.Value)
+		id, err := c.tx.environment().Literal("has", "relation", n.Value)
 		if err != nil {
 			return "", true, err
 		}

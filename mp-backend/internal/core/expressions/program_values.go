@@ -10,6 +10,9 @@ import (
 	"mpcrm/internal/core/records"
 )
 
+var ErrDivisionByZero = fmt.Errorf("division by zero: %w", records.ErrInvalid)
+var ErrCalculationOverflow = fmt.Errorf("calculation exceeds the result domain: %w", records.ErrInvalid)
+
 // EvaluateProgram consumes only catalog programs. The caller supplies the
 // complete authorized dependency set. Operators use the same Go evaluator
 // as query Fx, including exact numeric reductions over projected collections.
@@ -21,6 +24,12 @@ func EvaluateProgram(p *formula.Program, inputs map[string]Value) (Value, error)
 		}
 		return v, nil
 	}
+	return EvaluateProgramWithResolver(p, resolve)
+}
+
+// EvaluateProgramWithResolver reads only the inputs the program consumes.
+// The caller must still check access to all dependencies before evaluation.
+func EvaluateProgramWithResolver(p *formula.Program, resolve func(string) (Value, error)) (Value, error) {
 	scalar := func(n *formula.Instruction) (Value, error) {
 		v, err := evaluateFormula(instructionFormula(n), resolve)
 		if err != nil {
@@ -34,6 +43,9 @@ func EvaluateProgram(p *formula.Program, inputs map[string]Value) (Value, error)
 		}
 		data, ok := records.QueryScalar(v.Kind, v.Data)
 		if !ok {
+			if v.Kind == "decimal" || v.Kind == "integer" {
+				return Value{}, ErrCalculationOverflow
+			}
 			return Value{}, records.ErrInvalid
 		}
 		v.Data = data
@@ -70,6 +82,9 @@ func EvaluateProgram(p *formula.Program, inputs map[string]Value) (Value, error)
 
 func instructionFormula(n *formula.Instruction) *Formula {
 	f := &Formula{Op: n.Op, Number: n.Value, Name: n.Name, Field: n.Path}
+	if n.Op == "numerator" {
+		f.Op = "field"
+	}
 	if n.Op == "call" {
 		for _, arg := range n.Args {
 			f.Args = append(f.Args, instructionFormula(arg))

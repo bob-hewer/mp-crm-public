@@ -1,5 +1,11 @@
 package main
 
+import "mpcrm/internal/core/records"
+
+func recordBatchSize() obj {
+	return obj{"type": "integer", "minimum": 1, "maximum": records.MaxRequestRecords, "default": records.DefaultPageSize}
+}
+
 // These are the wire projections returned by the browser handlers. The
 // scheduler's internal Job and the adapter configuration contain private data.
 func jobAndStorageSchemas() map[string]obj {
@@ -10,9 +16,9 @@ func jobAndStorageSchemas() map[string]obj {
 	nullableTime := obj{"type": []string{"string", "null"}, "format": "date-time"}
 	purpose := obj{"enum": []string{"files", "backups", "logs"}}
 	adapter := obj{"enum": []string{"local", "s3", "webdav", "google_drive", "yandex_disk"}}
-	state := obj{"enum": []string{"queued", "running", "succeeded", "failed"}}
+	state := obj{"enum": []string{"queued", "running", "succeeded", "failed", "canceled"}}
 	dt := obj{"type": "string", "format": "date-time"}
-	batch := obj{"type": "integer", "minimum": 1, "maximum": 100, "default": 50}
+	batch := recordBatchSize()
 	object := func(props obj, required ...string) obj {
 		return obj{"type": "object", "properties": props, "required": required, "additionalProperties": false}
 	}
@@ -69,7 +75,7 @@ func jobAndStorageSchemas() map[string]obj {
 		"JobGroupSettings":  object(obj{"cron": stringType, "timezone": stringType, "enabled": boolean}, "cron", "enabled"),
 		"JobGroup":          object(obj{"id": stringType, "cron": stringType, "timezone": stringType, "enabled": boolean, "queues": count, "nextRun": nullableTime}, "id", "cron", "timezone", "enabled", "queues", "nextRun"),
 		"JobQueue":          object(obj{"id": uuid, "group": stringType, "jobId": uuid}, "id", "group"),
-		"JobStatistics":     object(obj{"group": stringType, "queued": count, "running": count, "succeeded": count, "failed": count, "oldestAgeSeconds": count, "oldestQueuedAt": dt}, "group", "queued", "running", "succeeded", "failed", "oldestAgeSeconds"),
+		"JobStatistics":     object(obj{"group": stringType, "queued": count, "running": count, "succeeded": count, "failed": count, "canceled": count, "oldestAgeSeconds": count, "oldestQueuedAt": dt}, "group", "queued", "running", "succeeded", "failed", "canceled", "oldestAgeSeconds"),
 		"JobRun":            summary(false),
 		"OwnedJobRun":       summary(true),
 		"ImportRowFailure": object(obj{
@@ -78,9 +84,9 @@ func jobAndStorageSchemas() map[string]obj {
 		}, "row"),
 		"JobSchedule":      object(obj{"id": uuid, "group": stringType, "kind": stringType, "subjectId": stringType, "cron": stringType, "timezone": stringType, "enabled": boolean, "nextRun": nullableTime}, "id", "group", "kind", "subjectId", "cron", "timezone", "enabled", "nextRun"),
 		"JobScheduleInput": object(obj{"group": obj{"const": "bulk"}, "kind": obj{"const": "record_export"}, "cron": stringType, "timezone": stringType, "enabled": boolean, "payload": ref("ExportInput")}, "group", "kind", "cron", "enabled", "payload"),
-		"ImportInput":      object(obj{"object": stringType, "batchSize": batch, "rows": obj{"type": "array", "minItems": 1, "maxItems": 10000, "items": object(obj{"values": obj{"type": "object"}}, "values")}}, "object", "rows"),
-		"ExportInput":      object(obj{"object": stringType, "batchSize": batch, "ids": obj{"type": "array", "minItems": 1, "maxItems": 10000, "uniqueItems": true, "items": uuid}}, "object"),
-		"JobResultPage":    object(obj{"number": obj{"type": []string{"integer", "null"}, "minimum": 1}, "rows": obj{"type": "array", "items": ref("Record")}}, "number", "rows"),
+		"ImportInput":      object(obj{"object": stringType, "batchSize": batch, "rows": obj{"type": "array", "minItems": 1, "maxItems": records.MaxRequestRecords, "items": object(obj{"values": obj{"type": "object"}}, "values")}}, "object", "rows"),
+		"ExportInput":      object(obj{"object": stringType, "batchSize": batch, "ids": obj{"type": "array", "minItems": 1, "maxItems": records.MaxRequestRecords, "uniqueItems": true, "items": uuid}}, "object"),
+		"JobResultPage":    object(obj{"number": obj{"type": []string{"integer", "null"}, "minimum": 1}, "rows": obj{"type": "array", "maxItems": records.MaxRequestRecords, "items": ref("Record")}}, "number", "rows"),
 	}
 }
 
@@ -116,7 +122,7 @@ func addJobOrStorageSuccess(r endpoint, success obj) {
 		schema = "JobSchedule"
 		list = r.method == "GET"
 	case "/jobs/imports", "/jobs/exports":
-		schema = "JobRun"
+		schema = "OwnedJobRun"
 		success["headers"] = obj{"Location": obj{"description": "Path to the owner's run summary", "schema": obj{"type": "string", "format": "uri-reference"}}}
 	case "/jobs":
 		schema = "OwnedJobRun"

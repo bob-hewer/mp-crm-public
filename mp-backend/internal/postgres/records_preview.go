@@ -96,6 +96,9 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 			plan.nodes[ref.ID] = &plannedRecord{ref: ref, create: rec.IsDraft(), data: decoded[ref]}
 		}
 		err = plan.previewRelations(g, proposed, chosen)
+		if err == nil {
+			err = plan.bindFiles(true)
+		}
 		details := records.ValidationIssues(err)
 		if err != nil && len(details) == 0 {
 			return err
@@ -171,10 +174,10 @@ func (t *recordTx) checkDraftRelations(g *records.Graph, rec *records.Record, in
 	for _, key := range sortedKeys(in.Relations) {
 		targets := in.Relations[key]
 		*total += len(targets)
-		if *total > 2048 {
-			return records.ErrInvalid
-		}
 		ep := endpoint{ref, key}
+		if *total > maxGraphReferences {
+			return fieldIssue(ep, "relation_limit")
+		}
 		if !rec.IsDraft() {
 			if err := t.checkRelationMutation(ep); err != nil {
 				return err

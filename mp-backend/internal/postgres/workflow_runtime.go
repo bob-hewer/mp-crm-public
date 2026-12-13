@@ -1,0 +1,307 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/workflows"
+	"mpcrm/internal/iam"
+)
+
+type continuation struct {
+	workflows.Run
+	actor                     access.Principal
+	d                         process
+	frame                     workflows.Frame
+	iteration, depth, attempt int
+	model                     string
+	revision                  *int64
+}
+
+func workflowActor(id, key string) access.Principal {
+	p := access.Principal{SubjectID: id, KeyID: key}
+	if key != "" {
+		p.KeyScopes = []string{iam.RecordReadScope, iam.RecordWriteScope}
+	}
+	return p
+}
+
+func (t *recordTx) loadRun(id string, lock bool) (*continuation, error) {
+	if !records.ValidID(id) {
+		return nil, records.ErrInvalid
+	}
+	sql := `SELECT key,version,actor::text,credential,status,node,iteration,coalesce(parent::text,''),cause,depth,
+ coalesce(assignee::text,''),wake_at,frame,attempt,acl_revision,model FROM ` + workflowRuns + " WHERE id=$1"
+	if lock {
+		sql += " FOR UPDATE"
+	}
+	s := &continuation{}
+	s.ID = id
+	var actor, key string
+	var raw []byte
+	err := t.QueryRow(t.ctx, sql, id).Scan(&s.Process, &s.Version, &actor, &key, &s.Status, &s.Node, &s.iteration, &s.Parent, &s.Cause, &s.depth, &s.Assignee, &s.WakeAt, &raw, &s.attempt, &s.revision, &s.model)
+	if err != nil {
+		return nil, err
+	}
+	if err = decodeWorkflow(raw, &s.frame); err != nil {
+		return nil, err
+	}
+	s.actor = workflowActor(actor, key)
+	s.d, err = t.process(s.Process, s.Version)
+	if err != nil {
+		return nil, err
+	}
+	s.Object = s.d.Object
+	s.RecordID, _ = s.frame["context.id"].Data.(string)
+	if s.Assignee != "" {
+		s.Form = s.d.Nodes[s.Node].Form
+		if s.d.Nodes[s.Node].Kind == "approval" {
+			s.Form = approvalForm()
+		}
+	}
+	return s, nil
+}
+
+func (s *continuation) remember(t *recordTx, status, child, delivery string) error {
+	_, err := t.Exec(t.ctx, "INSERT INTO "+workflowHistory+"(run_id,node,iteration,status,child,delivery) VALUES($1,$2,$3,$4,$5,$6)", s.ID, s.Node, s.iteration, status, child, delivery)
+	return err
+}
+
+func (s *continuation) save(t *recordTx) error {
+	raw, err := json.Marshal(s.frame)
+	if err != nil || len(raw) > workflows.MaxBytes {
+		return records.ErrInvalid
+	}
+	_, err = t.Exec(t.ctx, `UPDATE `+workflowRuns+` SET status=$2,node=$3,iteration=$4,frame=$5,
+ assignee=NULLIF($6,'')::uuid,wake_at=$7,attempt=$8,acl_revision=$9 WHERE id=$1`,
+		s.ID, s.Status, s.Node, s.iteration, raw, s.Assignee, s.WakeAt, s.attempt, s.revision)
+	return err
+}
+
+func (s *continuation) advance(t *recordTx, next string, iteration int) error {
+	s.Node, s.iteration, s.Status, s.Assignee, s.WakeAt, s.attempt = next, iteration, "running", "", nil, 0
+	if err := s.save(t); err != nil {
+		return err
+	}
+	return t.queueStep(s.ID, s.Node, s.iteration, time.Time{})
+}
+
+// A snapshot of read outputs may be consumed only while its permission
+// revision remains applicable. Every command also checks its own live grants.
+func (s *continuation) authorize(t *recordTx) error {
+	if s.actor.SubjectID != t.actor.SubjectID || s.actor.KeyID != t.actor.KeyID {
+		return records.ErrForbidden
+	}
+	if err := t.canStart(s.d); err != nil {
+		return err
+	}
+	if s.revision != nil {
+		rev, err := recordACLRevision(t.ctx, t.Tx)
+		if err != nil {
+			return err
+		}
+		if rev != *s.revision || s.model != t.cat.Digest() {
+			return records.ErrForbidden
+		}
+	}
+	if id, ok := s.frame["context.id"].Data.(string); ok {
+		if err := t.checkAccess(records.Ref{Object: s.d.Object, ID: id}, "read", nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// An HTTP attempt is announced durably before I/O, then acknowledged in a
+// separate fenced transaction. A lost reply leaves the same delivery ID.
+type workflowDelivery struct {
+	id, destination string
+	body            []byte
+}
+
+func (r *RecordRepository) RunWorkflow(ctx context.Context, j jobs.Job) (jobs.Step, error) {
+	var ticket stepTicket
+	if j.Group != workflows.Group || j.Kind != workflows.JobKind || !records.ValidID(j.SubjectID) || json.Unmarshal(j.Payload, &ticket) != nil || !records.ValidID(ticket.ID) {
+		return jobs.Step{}, jobs.ErrPermanent
+	}
+	p := workflowActor(j.SubjectID, ticket.KeyID)
+	var send *workflowDelivery
+	err := r.runMutation(ctx, p, "", func(t *recordTx) error {
+		send = nil
+		if err := LockJobTx(ctx, t.Tx, j); err != nil {
+			return err
+		}
+		s, err := t.loadRun(ticket.ID, true)
+		if err != nil {
+			return err
+		}
+		if s.eligible(ticket) {
+			if err := s.authorize(t); err != nil {
+				return err
+			}
+			t.workflowDepth, t.workflowCause, t.suppressWorkflows = s.depth+1, s.ID, s.d.SuppressTriggers
+			if n := s.d.Nodes[s.Node]; n.Kind == "http" {
+				values, err := n.With.Values(s.frame, nil)
+				if err != nil {
+					return err
+				}
+				raw, err := json.Marshal(values)
+				if err != nil {
+					return err
+				}
+				send = &workflowDelivery{fmt.Sprintf("%s:%s:%d", s.ID, s.Node, s.iteration), n.Destination, raw}
+				s.Status = "running"
+				if err := s.remember(t, "sending", "", send.id); err != nil {
+					return err
+				}
+				return s.save(t)
+			}
+			if err := s.execute(t); err != nil {
+				return err
+			}
+		}
+		return FinishJobTx(ctx, t.Tx, j, jobs.Step{Done: true, Processed: 1})
+	})
+	if err == nil && send == nil {
+		return jobs.Step{Committed: true, Done: true}, nil
+	}
+	if err != nil && !workflowRejection(err) {
+		return jobs.Step{}, err
+	}
+	var outcome error
+	if err == nil {
+		if r.workflowHTTP == nil {
+			outcome = jobs.ErrPermanent
+		} else {
+			outcome = r.workflowHTTP.SendWorkflow(ctx, p, send.destination, send.id, send.body)
+		}
+	} else {
+		send = nil
+		outcome = err
+	}
+	if err = jobs.BeginAtomicStep(ctx); err != nil {
+		return jobs.Step{}, err
+	}
+	err = r.runMutation(ctx, p, "", func(t *recordTx) error {
+		if err := reserveJobFinish(ctx, t.Tx, j); err != nil {
+			return err
+		}
+		s, err := t.loadRun(ticket.ID, true)
+		if err != nil {
+			return err
+		}
+		if s.eligible(ticket) {
+			if err := s.outcome(t, send, outcome); err != nil {
+				return err
+			}
+		} else if send != nil && s.Status == "cancelled" {
+			// Cancellation cannot recall a request already in flight. Preserve
+			// the result without waking the cancelled continuation.
+			status := "unknown"
+			if outcome == nil {
+				status = "delivered"
+			} else if errors.Is(outcome, jobs.ErrPermanent) {
+				status = "failed"
+			}
+			if err := s.remember(t, status, "", send.id); err != nil {
+				return err
+			}
+		}
+		return finishReservedJobTx(ctx, t.Tx, j, jobs.Step{Done: true, Processed: 1})
+	})
+	if err != nil {
+		return jobs.Step{}, err
+	}
+	return jobs.Step{Committed: true, Done: true}, nil
+}
+
+func (s *continuation) eligible(a stepTicket) bool {
+	return (s.Status == "pending" || s.Status == "running" || s.Status == "waiting" && s.WakeAt != nil) && s.Node == a.Node && s.iteration == a.Iteration
+}
+
+func workflowRejection(err error) bool {
+	return errors.Is(err, records.ErrInvalid) || errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrConflict) || errors.Is(err, records.ErrNotFound) || errors.Is(err, access.ErrInvalidCredential)
+}
+
+func (s *continuation) outcome(t *recordTx, send *workflowDelivery, err error) error {
+	status, delivery := "failed", ""
+	if send != nil {
+		delivery = send.id
+		if err == nil {
+			if err := s.remember(t, "delivered", "", delivery); err != nil {
+				return err
+			}
+			return s.advance(t, s.d.Nodes[s.Node].Next, 0)
+		}
+		if !errors.Is(err, jobs.ErrPermanent) {
+			status = "unknown"
+			s.attempt++
+			if s.attempt < 8 {
+				if err := s.remember(t, status, "", delivery); err != nil {
+					return err
+				}
+				if err := s.save(t); err != nil {
+					return err
+				}
+				return t.queueStep(s.ID, s.Node, s.iteration, t.evaluationTime.Add(time.Second<<s.attempt))
+			}
+		}
+	} else if errors.Is(err, records.ErrForbidden) || errors.Is(err, access.ErrInvalidCredential) {
+		status = "denied"
+	} else if errors.Is(err, records.ErrConflict) {
+		status = "conflict"
+	} else if errors.Is(err, records.ErrInvalid) {
+		status = "invalid"
+	} else if errors.Is(err, records.ErrNotFound) {
+		status = "unavailable"
+	}
+	s.Status = "failed"
+	if err := s.remember(t, status, "", delivery); err != nil {
+		return err
+	}
+	return s.save(t)
+}
+
+func (r *RecordRepository) RunOccurrence(ctx context.Context, j jobs.Job) (jobs.Step, error) {
+	var o occurrence
+	if j.Kind != workflows.ScheduleKind || j.Group != workflows.Group || json.Unmarshal(j.Payload, &o) != nil || o.Due.IsZero() || !workflows.ValidName(o.Key) {
+		return jobs.Step{}, jobs.ErrPermanent
+	}
+	if err := jobs.BeginAtomicStep(ctx); err != nil {
+		return jobs.Step{}, err
+	}
+	err := r.runMutation(ctx, access.Principal{SubjectID: j.SubjectID}, "", func(t *recordTx) error {
+		if err := reserveJobFinish(ctx, t.Tx, j); err != nil {
+			return err
+		}
+		d, err := t.process(o.Key, 0)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if d.Version == o.Version && d.Publisher == j.SubjectID && d.Trigger.Cron != "" {
+			f := d.InitialFrame()
+			if err := d.Parameters.Bind(f, "input", nil); err != nil {
+				return err
+			}
+			occurrenceID := fmt.Sprintf("%s:%d:%s", o.Key, o.Version, o.Due.UTC().Format(time.RFC3339))
+			if _, err := t.beginProcess(d, f, launch{Key: "\x01cron:" + occurrenceID, Cause: "schedule:" + occurrenceID}); err != nil {
+				return err
+			}
+			if err := t.schedule(d, o.Due); err != nil {
+				return err
+			}
+		}
+		return finishReservedJobTx(ctx, t.Tx, j, jobs.Step{Done: true, Processed: 1})
+	})
+	if err != nil {
+		return jobs.Step{}, err
+	}
+	return jobs.Step{Committed: true, Done: true}, nil
+}

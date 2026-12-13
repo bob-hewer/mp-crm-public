@@ -106,6 +106,11 @@ func decodeDraftPatch(m map[string]any) (records.DraftPatch, error) {
 	if err != nil {
 		return records.DraftPatch{}, err
 	}
+	for _, node := range change.Related {
+		if node.Version != 0 {
+			return records.DraftPatch{}, records.ErrInvalid
+		}
+	}
 	patch := records.DraftPatch{Values: change.Values, Related: change.Related}
 	if raw, exists := m["removeRelated"]; exists {
 		ids, ok := raw.([]any)

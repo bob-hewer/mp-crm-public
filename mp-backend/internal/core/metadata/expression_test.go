@@ -209,3 +209,66 @@ func TestExpandedProgramLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCustomCalculationKinds(t *testing.T) {
+	const doc = `{"fields":{
+	  "qty":{"type":"integer"},
+	  "parent":{"type":"relation"},
+	  "children":{"type":"relation_many"},
+	  "copy":{"type":"custom_copy","settings":{"materialized":true,"calculation":{"path":"parent.qty","mode":"copy_once"}}},
+	  "sum":{"type":"custom_total","settings":{"calculation":{"path":"children.qty","aggregate":"sum"}}}
+	},"relations":{"parent":{"targets":["Item"]},"children":{"targets":["Item"],"inverseOf":"parent"}}}`
+	load := func(text string) (*Catalog, error) {
+		return Load(resources.Factory(), sourceFiles(map[string]string{
+			"definition/field-types/custom_copy.json":  `{"component":"lookup","attributes":[{"role":"value","kind":"result","storage":"derived","suffix":""}],"settings":{"calculation":{"kind":"lookupCalculation"},"materialized":{"kind":"boolean"}}}`,
+			"definition/field-types/custom_total.json": `{"component":"rollup","attributes":[{"role":"value","kind":"result","storage":"derived","suffix":""}],"settings":{"calculation":{"kind":"rollupCalculation"}}}`,
+			"definition/objects/Item.json":             text,
+		}))
+	}
+	c, err := load(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy, ok := c.Computation("Item", "copy")
+	if !ok || copy.Mode != "copy_once" || !copy.Stored || copy.SettingKind != LookupCalculation {
+		t.Fatal(copy)
+	}
+	total, ok := c.Computation("Item", "sum")
+	if !ok || total.Program.Result != "decimal" || total.SettingKind != RollupCalculation {
+		t.Fatal(total)
+	}
+	if _, err := load(strings.Replace(doc, "children.qty", "parent.qty", 1)); err == nil {
+		t.Fatal("rollup accepted a scalar path")
+	}
+}
+
+func TestExpressionCurrencyBinding(t *testing.T) {
+	const doc = `{"fields":{
+ "cash":{"type":"currency","settings":{"currency":"USD"}},
+ "cost":{"type":"currency","settings":{"currency":"EUR"}},
+ "fee":{"type":"currency","settings":{"currency":"USD"}},
+ "adjusted":{"type":"expression","settings":{"expressionTemplate":{"source":"ROUND({cashValue} * 0.9, 2)"}}},
+ "total":{"type":"expression","settings":{"expressionTemplate":{"source":"SOURCE"}}}
+ }}`
+	load := func(expr string) error {
+		_, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Cost.json": strings.Replace(doc, "SOURCE", expr, 1)}))
+		return err
+	}
+	for _, expr := range []string{"{adjusted} + {feeValue}", "{cashValue} / {feeValue} * {costValue}", "COUNT({cashValue},{costValue})", "{cashValue} USD, {costValue} EUR", "SAME_CURRENCY({cashCurrency},{costCurrency})"} {
+		if err := load(expr); err != nil {
+			t.Errorf("%s: %v", expr, err)
+		}
+	}
+	for _, expr := range []string{"{cashValue} + {costValue}", "{adjusted} / {costValue}", "{feeValue} > {costValue}", "SUM({cashValue}, {costValue})", "IF({cashValue}>0,{adjusted},{costValue})"} {
+		err := load(expr)
+		issue, ok := ObjectChangeIssue(err)
+		if !ok || issue.Code != "invalid_expression" || issue.Field != "total" || issue.Params["reason"] != "currency_mismatch" || issue.Params["node"] != "field" {
+			t.Error(expr, issue, err)
+		}
+	}
+	err := load("💰 {{ {cashCurrency} / 2 }}")
+	issue, ok := ObjectChangeIssue(err)
+	if !ok || issue.Params["start"] != 6 || issue.Params["end"] != 20 || issue.Params["node"] != "field" || issue.Params["actual"] != "text" || issue.Params["expected"] == nil {
+		t.Error(issue, err)
+	}
+}

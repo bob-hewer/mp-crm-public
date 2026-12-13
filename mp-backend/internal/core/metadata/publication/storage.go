@@ -14,6 +14,8 @@ import (
 // Acceptance supplies the database operations that atomically verify and accept
 // a candidate, including the acting user's authority on administrative writes.
 type Acceptance struct {
+	Purge                 func(context.Context, *metadata.Catalog, string, metadata.PurgeTarget) error
+	SchemaPlans           SchemaPlans
 	PublishRoleDefinition func(context.Context, *metadata.Catalog, string, access.Principal, string) error
 	PendingRoleKeys       func(context.Context) (map[string]string, error)
 	SourceFiles           func(context.Context) (string, map[string][]byte, error)

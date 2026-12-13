@@ -10,8 +10,10 @@ import (
 // Common object settings are available before the first field exists. Other
 // factory-defined settings retain their own values and manager protections.
 var baseObjectSettings = map[string]SettingDefinition{
+	"archived":       {Kind: "boolean"},
 	"optionCatalogs": {Kind: "optionCatalogs"},
 	"indexes":        {Kind: "indexes"},
+	"pipeline":       {Kind: "pipeline"},
 	"label":          {Kind: "text"},
 	"description":    {Kind: "text"},
 	"titleField":     {Kind: "text"},

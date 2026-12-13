@@ -1,0 +1,257 @@
+package postgres
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/iam"
+)
+
+func discussionMember(t *testing.T, repo *aclFixture, admin iam.Principal, name string) iam.Principal {
+	t.Helper()
+	ctx := t.Context()
+	accounts := repo.service.Accounts()
+	invite, err := accounts.IssueInvitation(ctx, admin, name, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := iam.NewRegistration(accounts).Register(ctx, name, "fixture for forum membership", &invite); err != nil {
+		t.Fatal(err)
+	}
+	id, _, err := accounts.Credential(ctx, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return iam.Principal{SubjectID: id}
+}
+
+func TestCollaborationVisibilityAndDelivery(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"owner":{"type":"relation"}},"relations":{"owner":{"targets":["User"]}}}`)}})
+	member := discussionMember(t, repo, admin, "reviewer")
+	stranger := discussionMember(t, repo, admin, "stranger")
+	role := fCreate(t, repo, admin, "Role", map[string]any{"name": "Reviewer", "key": "note_reviewer", "users": []any{map[string]any{"id": member.SubjectID}}})
+	grants := []records.RoleGrant{
+		{RoleID: role.ID, Action: "read", Scope: "all", Fields: []string{"owner"}},
+		{RoleID: role.ID, Action: "read_feed", Scope: "all"},
+		{RoleID: role.ID, Action: "comment", Scope: "all"},
+	}
+	publish := func(n int) {
+		t.Helper()
+		if err := repo.publishACL(ctx, admin, "Note", records.ObjectACL{OwnerField: "owner", Grants: grants[:n]}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish(3)
+	newCard := func(owner string) records.Ref {
+		row := fCreate(t, repo, admin, "Note", map[string]any{"name": "confidential title", "ownerId": owner})
+		return records.Ref{Object: "Note", ID: row.ID}
+	}
+	card, other := newCard(member.SubjectID), newCard(admin.SubjectID)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	inbox := func(actor iam.Principal, cat records.NotificationCategory, n int, unread int64) []records.Notification {
+		t.Helper()
+		got, err := repo.Notifications(ctx, actor, cat, "", 50)
+		if err != nil || len(got.Items) != n || got.Unread != unread {
+			t.Fatal("inbox", cat, got, err)
+		}
+		raw, err := json.Marshal(got)
+		if err != nil || strings.Contains(string(raw), "confidential") {
+			t.Fatal("private content in inbox", string(raw), err)
+		}
+		return got.Items
+	}
+	check(repo.SetFavorite(ctx, member, card, true))
+	check(repo.SetFavorite(ctx, member, card, true))
+	check(repo.SetFavorite(ctx, member, other, true))
+	page, err := repo.Favorites(ctx, member, "", 1)
+	if err != nil || len(page.Items) != 1 || page.NextCursor == "" || page.Items[0].RecordID != other.ID {
+		t.Fatal(page, err)
+	}
+	check(repo.SetFavorite(ctx, member, other, false))
+	next, err := repo.Favorites(ctx, member, page.NextCursor, 1)
+	if err != nil || len(next.Items) != 1 || next.Items[0].RecordID != card.ID || next.NextCursor != "" {
+		t.Fatal(next, err)
+	}
+	check(repo.SetFavorite(ctx, member, other, true))
+	if adminPage, err := repo.Favorites(ctx, admin, "", 10); err != nil || len(adminPage.Items) != 0 {
+		t.Fatal(adminPage, err)
+	}
+	if err := repo.SetFavorite(ctx, stranger, card, true); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal(err)
+	}
+
+	post := func(actor iam.Principal, ref records.Ref, in records.CommentInput) records.Comment {
+		t.Helper()
+		c, err := repo.PostComment(ctx, actor, ref, in)
+		if err != nil || c.ID != in.ID || c.CreatedAt.IsZero() {
+			t.Fatal(c, err)
+		}
+		return c
+	}
+	root := post(member, card, records.CommentInput{ID: records.NewID(), Text: "confidential discussion"})
+	inbox(member, "", 0, 0)
+	if _, err := repo.PostComment(ctx, member, card, records.CommentInput{ID: records.NewID(), Text: "mention", Mentions: []string{admin.SubjectID}}); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("inaccessible mention", err)
+	}
+	reply := records.CommentInput{ID: records.NewID(), ReplyTo: root.ID, Text: "confidential reply"}
+	if _, err := repo.PostComment(ctx, admin, other, reply); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("cross-record reply", err)
+	}
+	first := post(admin, card, reply)
+	if again := post(admin, card, reply); !again.CreatedAt.Equal(first.CreatedAt) {
+		t.Fatal("retry changed creation time")
+	}
+	reply.Text = "changed"
+	if _, err := repo.PostComment(ctx, admin, card, reply); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("ID reused for different content", err)
+	}
+	notification := inbox(member, "", 1, 1)[0]
+	if notification.Category != records.Reply || notification.CommentID != reply.ID {
+		t.Fatal(notification)
+	}
+	if allowed, err := repo.CanPushNotification(ctx, member.SubjectID, notification.ID); err != nil || !allowed {
+		t.Fatal("missing wakeup", err)
+	}
+	if err := repo.AcknowledgeNotification(ctx, admin, notification.ID, true); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("recipient isolation", err)
+	}
+	check(repo.AcknowledgeNotification(ctx, member, notification.ID, false))
+	check(repo.AcknowledgeNotification(ctx, member, notification.ID, false))
+	if allowed, err := repo.CanPushNotification(ctx, member.SubjectID, notification.ID); err != nil || allowed {
+		t.Fatal("read item pushed", err)
+	}
+	mention := records.CommentInput{ID: records.NewID(), ReplyTo: root.ID, Text: "confidential mention", Mentions: []string{member.SubjectID, stranger.SubjectID, admin.SubjectID}}
+	post(admin, card, mention)
+	post(admin, card, mention)
+	inbox(admin, "", 0, 0)
+	inbox(stranger, "", 0, 0)
+	inbox(member, "", 2, 1)
+	if got := inbox(member, records.Mention, 1, 1)[0]; got.CommentID != mention.ID {
+		t.Fatal(got)
+	}
+	comments, err := repo.Comments(ctx, member, card, "", 1)
+	if err != nil || len(comments.Items) != 1 || comments.NextCursor == "" || comments.Items[0].ID != mention.ID || comments.Items[0].AuthorID != "" || len(comments.Items[0].Mentions) != 0 {
+		t.Fatal("author or mentions escaped User ACL", comments, err)
+	}
+	older, err := repo.Comments(ctx, admin, card, comments.NextCursor, 2)
+	if err != nil || len(older.Items) != 2 || older.Items[0].ReplyTo != root.ID || older.Items[1].AuthorID != member.SubjectID || older.NextCursor != "" {
+		t.Fatal(older, err)
+	}
+	token, rev, err := repo.CollaborationCursors(ctx, member, card)
+	if err != nil || token != mention.ID || rev < 1 {
+		t.Fatal(token, rev, err)
+	}
+	if row, err := repo.Get(ctx, admin, card.Object, card.ID); err != nil || row.Version != 1 {
+		t.Fatal("comments changed record version", row, err)
+	}
+	if _, err := repo.Update(ctx, admin, other.Object, other.ID, records.Change{Version: 1, Values: map[string]any{"name": "confidential update"}}); err != nil {
+		t.Fatal(err)
+	}
+	changed := inbox(member, records.FavoriteChange, 1, 1)[0]
+	if changed.RecordID != other.ID || changed.CommentID != "" {
+		t.Fatal(changed)
+	}
+	check(repo.ReadAllNotifications(ctx, member, records.Mention))
+	inbox(member, "", 3, 1)
+	firstPage, err := repo.Notifications(ctx, member, "", "", 1)
+	if err != nil || firstPage.NextCursor == "" || firstPage.Unread != 1 {
+		t.Fatal(firstPage, err)
+	}
+	check(repo.AcknowledgeNotification(ctx, member, notification.ID, true))
+	secondPage, err := repo.Notifications(ctx, member, "", firstPage.NextCursor, 2)
+	if err != nil || len(secondPage.Items) != 1 || secondPage.Items[0].Category != records.Mention {
+		t.Fatal(secondPage, err)
+	}
+	grants[0].Scope = "own"
+	publish(3)
+	inbox(member, "", 1, 0)
+	if allowed, err := repo.CanPushNotification(ctx, member.SubjectID, changed.ID); err != nil || allowed {
+		t.Fatal("revoked item pushed", err)
+	}
+	if err := repo.AcknowledgeNotification(ctx, member, changed.ID, true); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("hidden item dismissed", err)
+	}
+	check(repo.ReadAllNotifications(ctx, member, ""))
+	if got, err := repo.Favorites(ctx, member, "", 1); err != nil || len(got.Items) != 1 || got.Items[0].RecordID != card.ID || got.NextCursor != "" {
+		t.Fatal(got, err)
+	}
+	if _, err := repo.Comments(ctx, member, other, "", 5); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("inaccessible discussion", err)
+	}
+	grants[0].Scope = "all"
+	publish(1)
+	inbox(member, "", 0, 0)
+	if _, err := repo.Comments(ctx, member, card, "", 5); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("missing feed permission", err)
+	}
+	if token, _, err := repo.CollaborationCursors(ctx, member, card); err != nil || token != "" {
+		t.Fatal("inaccessible comment cursor", token, err)
+	}
+	publish(2)
+	inbox(member, "", 2, 1)
+	if _, err := repo.PostComment(ctx, member, card, records.CommentInput{ID: records.NewID(), Text: "write"}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("missing comment permission", err)
+	}
+	check(repo.ReadAllNotifications(ctx, member, ""))
+	inbox(member, "", 2, 0)
+	check(repo.Delete(ctx, admin, card.Object, card.ID, 1))
+	inbox(member, "", 1, 0)
+	check(repo.Purge(ctx, admin, card.Object, card.ID, 2))
+	if _, err := repo.Comments(ctx, admin, card, "", 1); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("purged conversation", err)
+	}
+}
+
+func TestCollaborationBoundAttachments(t *testing.T) {
+	ctx := t.Context()
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
+	other := discussionMember(t, repo, admin, "second_user")
+	first := fCreate(t, repo, admin, "Note", map[string]any{"name": "first"})
+	second := fCreate(t, repo, admin, "Note", map[string]any{"name": "second"})
+	ref := records.Ref{Object: "Note", ID: first.ID}
+	stage := func(owner, record string) string {
+		t.Helper()
+		id := records.NewID()
+		if _, err := pool.Exec(ctx, `INSERT INTO `+recordUploads+`(id,owner_id,object_key,field_key,requested_id,ready,meta) VALUES($1,$2,'Note','$comment',$3,true,'{}')`, id, owner, record); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, "INSERT INTO "+commentUploads+"(file_id,owner_id,record_id) VALUES($1,$2,$3)", id, owner, record); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	a, b := stage(admin.SubjectID, first.ID), stage(admin.SubjectID, first.ID)
+	in := records.CommentInput{ID: records.NewID()}
+	for _, id := range []string{records.NewID(), stage(other.SubjectID, first.ID), stage(admin.SubjectID, second.ID)} {
+		in.Attachments = []string{a, id}
+		if _, err := repo.PostComment(ctx, admin, ref, in); !errors.Is(err, records.ErrNotFound) {
+			t.Fatal("accepted invalid upload", id, err)
+		}
+	}
+	in.Attachments = []string{b, a}
+	for range 2 {
+		c, err := repo.PostComment(ctx, admin, ref, in)
+		if err != nil || !slices.Equal(c.Attachments, in.Attachments) {
+			t.Fatal("bind or replay", c, err)
+		}
+	}
+	in.ID = records.NewID()
+	if _, err := repo.PostComment(ctx, admin, ref, in); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("upload rebound", err)
+	}
+	if page, err := repo.Comments(ctx, admin, ref, "", 10); err != nil || len(page.Items) != 1 || !slices.Equal(page.Items[0].Attachments, in.Attachments) {
+		t.Fatal(page, err)
+	}
+}

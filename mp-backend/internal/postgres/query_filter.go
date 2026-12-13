@@ -245,7 +245,18 @@ func (c *filterCompiler) node(n *expressions.Node) (string, error) {
 		return "(" + strings.Join(parts, " "+strings.ToUpper(n.Op)+" ") + ")", nil
 	}
 	fx := n.LeftExpr != nil || n.RightExpr != nil
-	if !fx {
+	if fx {
+		object, source := c.object, ""
+		if c.plan.source != nil {
+			source = c.plan.source.Object
+		}
+		if c.inverse != nil {
+			object, source = source, object
+		}
+		if err := expressions.CheckCurrencies(c.tx.cat, n, object, source); err != nil {
+			return "", err
+		}
+	} else {
 		if stmt, handled, err := c.collection(n); handled || err != nil {
 			return stmt, err
 		}

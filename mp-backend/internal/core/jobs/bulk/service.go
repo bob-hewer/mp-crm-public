@@ -22,9 +22,9 @@ type Repository interface {
 	CreateBulkPage(context.Context, access.Principal, string, jobs.Job, []map[string]any, jobs.Step) (jobs.Step, error)
 	PublishBulkRoles(context.Context) error
 	BulkIDsAfter(context.Context, access.Principal, string, string, int) ([]string, error)
-	// GetMany returns authorized detail projections in input order, omitting
+	// ExportRows returns authorized export projections in input order, omitting
 	// rows that are missing or unreadable.
-	GetMany(context.Context, access.Principal, string, []string) ([]records.Row, error)
+	ExportRows(context.Context, access.Principal, string, []string) ([]records.Row, error)
 }
 type Service struct {
 	repo      Repository
@@ -79,7 +79,10 @@ func start(j jobs.Job, kind string) (request, cursor, access.Principal, error) {
 		}
 		payload = compact.Bytes()
 	}
-	q, err := parse(kind, payload)
+	// Only the worker reads the larger JSON arrays accepted by earlier versions.
+	// Keep the full input so saved checkpoints still address the same rows.
+	const maxQueuedRows = 10_000
+	q, err := parsePayload(kind, payload, maxQueuedRows)
 	if err != nil && kind == ImportKind {
 		if stream, ok := parseStream(payload); ok {
 			q = stream
@@ -239,7 +242,7 @@ func (s *Service) Export(ctx context.Context, j jobs.Job) (jobs.Step, error) {
 	}
 	var rows []records.Row
 	if len(ids) > 0 {
-		rows, err = s.repo.GetMany(ctx, p, q.object, ids)
+		rows, err = s.repo.ExportRows(ctx, p, q.object, ids)
 		if err != nil {
 			return jobs.Step{}, classify(err)
 		}
@@ -289,7 +292,7 @@ func (s *Service) Export(ctx context.Context, j jobs.Job) (jobs.Step, error) {
 // invalidate that page instead of disclosing stale or newly visible fields.
 func (s *Service) Result(ctx context.Context, p access.Principal, raw json.RawMessage) ([]records.Row, error) {
 	var page resultPage
-	if len(raw) > MaxBytes || json.Unmarshal(raw, &page) != nil || !metadata.ValidObjectKey(page.Object) || len(page.Rows) > 100 {
+	if len(raw) > MaxBytes || json.Unmarshal(raw, &page) != nil || !metadata.ValidObjectKey(page.Object) || len(page.Rows) > records.MaxRequestRecords {
 		return nil, jobs.ErrInvalid
 	}
 	if page.Subject != p.SubjectID {
@@ -308,7 +311,7 @@ func (s *Service) Result(ctx context.Context, p access.Principal, raw json.RawMe
 		}
 		ids[i] = ref.ID
 	}
-	rows, err := s.repo.GetMany(ctx, p, page.Object, ids)
+	rows, err := s.repo.ExportRows(ctx, p, page.Object, ids)
 	if err != nil {
 		return nil, err
 	}

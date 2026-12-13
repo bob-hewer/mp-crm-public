@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/document"
 	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
@@ -21,35 +22,40 @@ func (r *RecordRepository) RecordSchema(ctx context.Context, p access.Principal,
 		if err != nil {
 			return err
 		}
-		view = records.RecordSchema{Object: object, Revision: t.cat.Digest(), MaxHops: expressions.MaxHops, Fields: map[string]records.FieldDescription{}}
-		attrs := map[string][]metadata.Attribute{}
-		for _, a := range t.cat.Attributes(object) {
-			attrs[a.Field] = append(attrs[a.Field], a)
-		}
-		keys, _ := t.cat.RecordFields(object)
-		for _, key := range keys {
-			field, err := t.describeRecordField(object, key, attrs[key], canWrite)
-			if err != nil {
-				return err
-			}
-			if len(field.Attributes) != 0 {
-				view.Fields[key] = field
-			}
-		}
-		t.describeIndexes(&view)
-		if err := t.describeLocalRules(view); err != nil {
-			return err
-		}
-		var title string
-		if json.Unmarshal(t.defs.Objects[object].Settings["titleField"], &title) == nil {
-			if _, visible := view.Fields[title]; visible {
-				view.TitleField = title
-			}
-		}
-		return nil
+		view, err = t.recordSchema(object, canWrite)
+		return err
 	})
 	if err != nil {
 		return records.RecordSchema{}, err
+	}
+	return view, nil
+}
+
+func (t *recordTx) recordSchema(object string, canWrite bool) (records.RecordSchema, error) {
+	view := records.RecordSchema{Object: object, Revision: t.cat.Digest(), MaxHops: expressions.MaxHops, Fields: map[string]records.FieldDescription{}}
+	attrs := map[string][]metadata.Attribute{}
+	for _, a := range t.cat.Attributes(object) {
+		attrs[a.Field] = append(attrs[a.Field], a)
+	}
+	keys, _ := t.cat.RecordFields(object)
+	for _, key := range keys {
+		field, err := t.describeRecordField(object, key, attrs[key], canWrite)
+		if err != nil {
+			return records.RecordSchema{}, err
+		}
+		if len(field.Attributes) != 0 {
+			view.Fields[key] = field
+		}
+	}
+	t.describeIndexes(&view)
+	if err := t.describeLocalRules(view); err != nil {
+		return records.RecordSchema{}, err
+	}
+	var title string
+	if json.Unmarshal(t.defs.Objects[object].Settings["titleField"], &title) == nil {
+		if _, visible := view.Fields[title]; visible {
+			view.TitleField = title
+		}
 	}
 	return view, nil
 }
@@ -118,6 +124,9 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 	}
 	f, ft, _ := t.cat.RecordField(object, key)
 	out.Type, out.Component, out.Relation = f.Type, ft.Component, ft.Relation
+	if f.Type == "rich_text" {
+		out.Document = document.Describe()
+	}
 	out.Multiple = ft.Collection || ft.Relation == "many" || ft.Relation == "parents"
 	if ft.Relation != "" {
 		for _, target := range t.cat.RelationTargets(object, key) {
@@ -152,6 +161,9 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 		return ft.Relation == "" || t.checkFields(object, d, relationAction(d, key), metadata.AnyScope, []string{key}) == nil
 	}
 	out.Create, out.Update = can("create"), can("update")
+	if m := t.pipelines[object]; m != nil && key == m.Field {
+		out.Update = false
+	}
 	for _, a := range attrs {
 		use := t.cat.AttributeUse(object, a.Key)
 		if !use.Visible || !d.PermitsValue("read", metadata.AnyScope, key, a.Key) {
@@ -163,21 +175,18 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 		}
 		info := records.AttributeDescription{Key: a.Key, Role: a.Role, Kind: a.Kind}
 		if a.Kind == "result" {
-			guard, err := t.computationAccess(object, key)
-			if err != nil {
-				return out, err
-			}
-			if guard == nil || !guard(metadata.AnyScope) {
-				continue
-			}
 			calc, ok := t.cat.Computation(object, key)
 			if !ok {
 				continue
 			}
 			info.Kind = calc.Program.Result
-			if guard(metadata.ScopeAll) {
+			share, err := t.canShareProgram(object, key, nil)
+			if err != nil {
+				return out, err
+			}
+			if share {
 				out.Program = t.cat.VisibleProgram(object, key)
-				if f.Type == "lookup" && t.cat.FieldSetting(object, key, "/settings/calculation/mode").Visible {
+				if calc.SettingKind == metadata.LookupCalculation && t.cat.FieldSetting(object, key, "/settings/calculation/mode").Visible {
 					out.Settings["mode"], _ = json.Marshal(calc.Mode)
 				}
 			}

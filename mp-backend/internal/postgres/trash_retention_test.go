@@ -63,7 +63,7 @@ func TestTrashRetentionSchedule(t *testing.T) {
 	trash(blocked)
 	trash(fresh)
 	trash(restored)
-	for range records.AtomicLimit + 1 {
+	for range retentionPageSize + 1 {
 		trash(folder("old"))
 	}
 	if _, err := pool.Exec(ctx, "UPDATE "+lifecycle+" SET deleted_at=CASE WHEN id=$1 THEN now()-interval '2399 hours' ELSE now()-interval '2400 hours' END WHERE deleted_at IS NOT NULL AND id<>$2", fresh.ID, child.ID); err != nil {
@@ -94,7 +94,7 @@ func TestTrashRetentionSchedule(t *testing.T) {
 		t.Fatal(next, err)
 	}
 	final, err := repo.RunTrashRetention(ctx, next)
-	if err != nil || !final.Done || !final.Committed || final.Processed+step.Processed != records.AtomicLimit+1 {
+	if err != nil || !final.Done || !final.Committed || final.Processed+step.Processed != retentionPageSize+1 {
 		t.Fatal(final, err)
 	}
 	if _, err := q.Claim(ctx, []string{TrashRetentionKind}, time.Minute); !errors.Is(err, jobs.ErrEmpty) {

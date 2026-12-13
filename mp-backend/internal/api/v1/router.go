@@ -13,6 +13,7 @@ import (
 	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/storage/httpapi"
+	"mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
 )
 
@@ -26,9 +27,11 @@ type versionResponse struct {
 }
 
 type errorDetail struct {
-	Issues  []records.FieldError `json:"issues,omitempty"`
-	Code    string               `json:"code"`
-	Message string               `json:"message"`
+	Workflow *workflows.Issue     `json:"issue,omitempty"`
+	Action   string               `json:"action,omitempty"`
+	Issues   []records.FieldError `json:"issues,omitempty"`
+	Code     string               `json:"code"`
+	Message  string               `json:"message"`
 }
 
 type errorResponse struct {
@@ -46,8 +49,17 @@ func NewStorageRouter(keys APIKeys, repo *recordhttp.Handler, storage httpapi.Pu
 		writeJSON(w, http.StatusOK, versionResponse{Version: "v1"})
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/openapi.json" {
+			if r.Method != http.MethodGet {
+				w.Header().Set("Allow", http.MethodGet)
+				writeError(w, 405, "METHOD_NOT_ALLOWED", "Method not allowed.")
+				return
+			}
+			requireKey(keys, serveOpenAPI(repo)).ServeHTTP(w, r)
+			return
+		}
 		if method, action, ok := storage.Match(r.URL.Path, responses); ok {
-			if r.Method != method {
+			if !slices.Contains(strings.Split(method, ", "), r.Method) {
 				w.Header().Set("Allow", method)
 				writeError(w, 405, "METHOD_NOT_ALLOWED", "Method not allowed.")
 				return
@@ -69,7 +81,7 @@ func NewStorageRouter(keys APIKeys, repo *recordhttp.Handler, storage httpapi.Pu
 						return
 					}
 					problem := recordhttp.Failure(err)
-					writeJSON(w, problem.Status, errorResponse{Error: errorDetail{Code: problem.Code, Message: problem.Message, Issues: problem.Issues}})
+					writeJSON(w, problem.Status, errorResponse{Error: errorDetail{Action: route.Action(r.Method), Code: problem.Code, Message: problem.Message, Issues: problem.Issues, Workflow: problem.Workflow}})
 					return
 				}
 				if result.WriteStream(w, r) {

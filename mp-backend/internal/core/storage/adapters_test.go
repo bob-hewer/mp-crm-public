@@ -21,11 +21,11 @@ func (a *testAdapter) SameCredentialTarget(old, next Config) bool {
 	return old.Root == next.Root
 }
 func (a *testAdapter) Probe(context.Context, Config) error { a.called = "probe"; return nil }
-func (a *testAdapter) Get(context.Context, Config, string, string) (string, error) {
+func (a *testAdapter) Get(context.Context, Config, string, string, int64) (string, error) {
 	a.called = "get"
 	return "", nil
 }
-func (a *testAdapter) Put(context.Context, Config, string, string) error {
+func (a *testAdapter) Put(context.Context, Config, string, string, int64) error {
 	a.called = "put"
 	return nil
 }
@@ -50,10 +50,10 @@ func TestAdapterSelectionAndCredentialIsolation(t *testing.T) {
 	if adapters.SameCredentialTarget(c, Config{Type: "first", Root: c.Root}) {
 		t.Fatal("retargeted credentials across providers")
 	}
-	if err := adapters.Put(ctx, c, "key", "path"); err != nil || second.called != "put" {
+	if err := adapters.Put(ctx, c, "key", "path", 20); err != nil || second.called != "put" {
 		t.Fatal(err)
 	}
-	if _, err := adapters.Get(ctx, c, "key", "path"); err != nil || second.called != "get" {
+	if _, err := adapters.Get(ctx, c, "key", "path", 20); err != nil || second.called != "get" {
 		t.Fatal(err)
 	}
 	if err := adapters.Probe(ctx, c); err != nil || second.called != "probe" || first.called != "" {
@@ -66,10 +66,10 @@ func TestAdapterSelectionAndCredentialIsolation(t *testing.T) {
 	if err := adapters.Validate(unknown); !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
 	}
-	if err := adapters.Put(ctx, unknown, "key", "path"); !errors.Is(err, ErrInvalid) {
+	if err := adapters.Put(ctx, unknown, "key", "path", 20); !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
 	}
-	if _, err := adapters.Get(ctx, unknown, "key", "path"); !errors.Is(err, ErrInvalid) {
+	if _, err := adapters.Get(ctx, unknown, "key", "path", 20); !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
 	}
 	if err := adapters.Probe(ctx, unknown); !errors.Is(err, ErrInvalid) {

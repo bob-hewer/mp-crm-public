@@ -26,6 +26,7 @@ type JobRepository interface {
 	WithSettingsAccess(context.Context, access.Principal, string, func(jobs.Administration) error) error
 	Enqueue(context.Context, jobs.Request) (jobs.Job, error)
 	GetOwnedJob(context.Context, string, string) (jobs.Job, error)
+	CancelOwnedJob(context.Context, string, string) (jobs.Job, error)
 	ListOwnedBulkJobs(context.Context, string, string, int, int) ([]jobs.Job, error)
 	JobResult(context.Context, string, string, int64, int) ([]jobs.ResultPage, error)
 }
@@ -75,7 +76,9 @@ func (rt *Router) jobRoute(path string) (string, http.HandlerFunc, bool) {
 	switch {
 	case !child && (first == "imports" || first == "exports"):
 		method = "POST"
-	case identity.Valid(first) && (!child || last == "result"):
+	case identity.Valid(first) && !child:
+		method = "GET, DELETE"
+	case identity.Valid(first) && last == "result":
 		method = "GET"
 	default:
 		return "", nil, false

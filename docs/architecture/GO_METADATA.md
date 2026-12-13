@@ -40,6 +40,23 @@ An upgrade can add a required title field to a populated object. Existing rows k
 
 A relation may have a named inverse. Both objects declare their respective fields. The owner declares ordinary targets. The reverse side must have one fixed target. Its `inverseOf` names the owning field on that target. A new inverse may be added to an existing owner. Changing an already published binding requires a conversion.
 
+Render a **Cascade delete** checkbox for each declared endpoint. Bind the checkbox beside Item to `Item.relations.order.cascadeDelete`. Checking it makes the **Item** eligible for deletion when the Order goes to the trash. The location of the foreign key does not determine the direction. Each boolean defaults to false. Omit a false flag or publish it explicitly. Both ends can opt in. In these object fragments deleting a line leaves the order intact.
+
+```json
+{
+  "Order": {
+    "fields": {"items": {"type": "relation_many"}},
+    "relations": {"items": {"targets": ["Item"], "inverseOf": "order"}}
+  },
+  "Item": {
+    "fields": {"order": {"type": "relation"}},
+    "relations": {"order": {"targets": ["Order"], "cascadeDelete": true}}
+  }
+}
+```
+
+If the checked endpoint holds a collection, deletion must remove its last active peer **in that field**. Other relations are independent. Publication rejects enabling the flag on User, Role, Group, audit fields or system-managed fields. Archived and deleted fields do not propagate deletion. See [preview and restore](RECORDS.md#cascade-preview-and-restoration) before building a confirmation dialog.
+
 | Owner | Inverse | Physical storage |
 | --- | --- | --- |
 | `relation` with an individual `unique` index | `relation` | One unique foreign key, read from either side as a single reference |
@@ -176,7 +193,7 @@ Version 3 projects [object indexes](#object-indexes) onto PostgreSQL. Plain look
 
 For short and long text suggestions, a hash index covers the same server-defined lowercase and trim expression used by the matcher. This handles equality on long names without storing a full B-tree key. PostgreSQL rechecks the expression on matches. A simultaneous unique key still uses the original stored value. A single logical entry can therefore require two physical indexes. Removing a declaration retains any index required by a relation or another key.
 
-The [migrator](../../mp-backend/internal/migrations) takes a transaction-scoped advisory lock. It verifies the accepted definition, tables, columns, constraints and supporting indexes before applying a change. It can add an object or field without rewriting old values. Enabling a unique constraint checks the stored rows. Duplicates or an unindexable value reject the save. Removing or retyping a stored field requires a conversion.
+The [migrator](../../mp-backend/internal/migrations) takes a transaction-scoped advisory lock. It verifies the accepted definition, tables, columns, constraints and supporting indexes before applying a change. It can add an object or field without rewriting old values. Enabling a unique constraint checks the stored rows. Duplicates or an unindexable value reject the save. Ordinary saves require a conversion to remove or retype a stored field. See [archiving and restoring definitions](#archiving-and-restoring-definitions) for reversible changes and operator removal of an empty archive.
 
 A versioned physical model in the acceptance record permits an upgrade when the effective metadata digest is unchanged. Upgrading to version 2 backfills the marker from the record lifecycle, replaces business uniqueness constraints and verifies the partial predicates. Publication rejects missing or inconsistent markers. Stop old writers before this [upgrade](../../mp-backend/README.md#upgrading-record-keys). Upgrading the pre-index model relaxes old field-level non-null constraints and builds missing relation indexes in the publication transaction. The migrator verifies and renames the original Role and Group user-membership indexes in place. A missing or differently defined index in an already accepted versioned model stops publication.
 
@@ -213,6 +230,8 @@ The [catalog compiler](../../mp-backend/internal/core/metadata/expression.go) ru
 
 Each dependency must be eligible for calculation, including intermediate links. A field excluded from filtering can still be a calculation input. Paths obey the shared two-hop limit and collections require an aggregate. Dependencies on other computed fields use their inferred results. An ordinary field with a formula rule retains its declared column type. A cycle, unknown path or invalid call rejects the candidate with `invalid_expression` at the source property. The previous published revision remains active.
 
+When the failing node is known, the issue's `params` includes `node`, `start` and `end`. These offsets select a zero-based, half-open UTF-16 range in the authored string. Pass each offset to Monaco's `getPositionAt`. An empty range can denote a missing trailing operand. A type mismatch adds `actual` and an array of `expected` kinds. Incompatible fixed currencies add `reason: "currency_mismatch"`. Keep a field-level fallback for errors outside the parsed tree.
+
 The existing manager metadata view includes an optional read-only `program` on an open field when its formula source is visible. The following excerpt shows the computed part of the total field.
 
 ```json
@@ -234,15 +253,18 @@ Use the original source property for editing. Save only authored definitions. Ne
 | `result`, `dependencies` | Inferred scalar kind and unique direct paths in first-use order. The caption depends on total, which depends on qty and price. |
 | `field` | Read `path` from the current row or draft. Missing inputs must not be treated as accessible nulls. |
 | `number`, `text` | Read the string `value`, preserving decimal digits or literal whitespace. |
-| `+`, `-`, `*` | Apply decimal arithmetic to the two ordered `args`. |
+| `+`, `-`, `*`, `/` | Apply [decimal arithmetic](QUERY_FILTERS_GO.md#grammar-and-evaluation) to the two ordered `args`. |
+| `eq`, `ne`, `gt`, `gte`, `lt`, `lte` | Compare two numeric arguments and return a boolean. |
 | `call` | Apply the named function in `name` to `args` using [function semantics](QUERY_FILTERS_GO.md#function-behavior). |
 | `template` | Concatenate the literal and computed parts in `args` order. |
 
-The administrative manager controls configuration access. Ordinary record editors use the [authorized record schema](QUERY_API_GO.md#record-schema-for-editors) for their object and identity. They receive permitted programs with the field descriptions, without access to the manager snapshot or installation files. See [computed fields in Go](CALCULATIONS.md#computed-fields-in-go) for record reads, invalidation and storage. Ordinary [query predicates](QUERY_FILTERS_GO.md) compile directly to SQL under the querying principal.
+The administrative manager controls configuration access. Ordinary record editors use the [authorized record schema](QUERY_API_GO.md#record-schema-for-editors) for their object and identity. They receive permitted programs with the field descriptions, without access to the manager snapshot or installation files. See [computed fields in Go](CALCULATIONS.md#computed-fields-in-go) for record reads, invalidation and storage. The [result limits](CALCULATIONS.md#result-limits-and-recovery) apply during materialization. A rejected calculation returns an addressed metadata issue and leaves the previous revision active. Ordinary [query predicates](QUERY_FILTERS_GO.md) compile directly to SQL under the querying principal.
 
 ### Saving an object
 
 The web manager uses the [administrative section permissions](ACL.md#file-and-administration-permissions) for viewing and explicitly saving definitions. `GET /api/web/admin/metadata` reads the active catalog, including the publication digest, available settings and their effective protection. It never writes files. `POST` to the same route accepts a trusted origin, the session cookie and its CSRF header. The JSON body contains the digest returned by GET in `revision` and an `objects` map of object keys to complete **instance** documents. The server reduces an override of a factory object to the settings that differ. Restoring factory values removes redundant overrides. An object defined solely by the installation keeps its own definition, including an explicit empty object. Generated fields need no entries in these files. One save may include both ends of a relation. A malformed definition returns 400 and insufficient administrator rights returns 403, and a stale publication returns 409. No part of this interface is exposed on `/api/v1`.
+
+For a supported calculation rebuild or index addition, the manager can request [background preparation](GO_SCHEMA_PLANS.md) with `"background": true`. HTTP 202 returns a job to monitor. The current revision remains active during preparation.
 
 A rejected definition returns `invalid_metadata_change`. When the server can locate the problem in a submitted object, the response includes an `issues` array with the object key, an optional field key, a JSON Pointer within the object document when available, a stable reason code and any safe localization parameters. For example, `invalid_type` can include the expected value kind, `value_out_of_range` can include the declared bounds, and an existing duplicate blocking a unique constraint produces `unique_conflict` at the corresponding `/settings/indexes/fields/{i}` or `/settings/indexes/groups/{i}` entry. The response omits internal diagnostics and existing record values.
 
@@ -257,6 +279,27 @@ The filesystem and PostgreSQL have separate commit boundaries. If the process st
 The first publication creates the factory System identity with a stable UUID, self-referencing audit links and no password or login. Replays verify that identity and refuse to recreate a missing actor. The first human administrator can register while System already exists. The [web IAM contract](../ARCHITECTURE.md#browser-and-integration-api-contracts) covers sign-in, session ownership and the separate administrator grant. Generic writes cannot modify User. Integration keys are issued through the authenticated administration API.
 
 An installation marker outside PostgreSQL prevents silently initializing an empty namespace after the loss of accepted CRM tables. Preserve it together with the database. Relation OIDs and column positions identify accepted physical storage. Restoring a logical dump with new OIDs needs a deliberate verification and re-baselining procedure, which this version does not provide. Structural checks cannot restore rows, detect every direct SQL edit or distinguish a first installation after the loss of both the database and its external installation state.
+
+#### Archiving and restoring definitions
+
+Save the complete installation document through the manager or `mpcrm metadata save` with `settings.archived` set to `true` on the object or field. For example, an installation object with one archived field can have the document `{"fields":{"detail":{"type":"short_text","settings":{"archived":true}}}}`. To restore it, submit the same document with that flag cleared at the current publication revision. The usual authorization, factory protection, validation and concurrency checks apply. Use synchronous publication for these operations.
+
+The manager retains archived definitions and names. Tables, columns and stored values remain in place. The archived object leaves the record catalog. An archived field leaves the object's record input and output, queries, required-field checks and active calculation inputs. Restoring it makes its retained values available according to current permissions. Archiving metadata leaves individual record lifecycles unchanged.
+
+Keep `User`, `Role` and `Group` active. Objects must be free of authored incoming and outgoing relations and external consumers of their option catalogs. A paired or cascading relation cannot be archived on one side. Resolve dependencies such as titles, indexes, active formulas, rules, selectors and ownership fields before archiving a field. Under the publication lock the server also checks personal and shared views, including hidden columns, sort keys and filter paths. A rejection reveals no private view content.
+
+##### Permanent removal by the operator
+
+A trusted operator can retire one empty archive over the private control socket. Review the active catalog with `mpcrm metadata view` and use the exact digest from `mpcrm metadata status`. The field argument selects one column. Omitting it selects the entire object.
+
+```text
+mpcrm metadata purge <digest> <object> <field> --confirm
+mpcrm metadata purge <digest> <object> --confirm
+```
+
+The operator must explicitly confirm each request. The browser and integration APIs expose no such command. Only an archived installation object with no rows, or an independently archived simple scalar column of an installation object with only SQL nulls, can qualify. Trashed records count. Generated, credential, relation, collection, compound and protected identity fields are excluded from column removal. Historical data, active references, saved views, relevant queued work or pending schema preparation can also prevent removal.
+
+The publisher derives the exact source deletion from the accepted archive. Under the publication lock the migrator verifies the current storage, checks emptiness under an exclusive table lock and performs a restricted drop. The standard transition and storage plan still check the remaining catalog. A failure rolls back the DDL. Journal recovery finishes only a committed publication. The accepted physical model permanently reserves retired names, including against a future virtual field with the same key. **A purged definition cannot be restored through the manager.**
 
 #### Confirming a change of stored result type
 

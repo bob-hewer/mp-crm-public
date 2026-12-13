@@ -22,6 +22,44 @@ func commitDelta(ctx context.Context, s *DraftStore, owner drafts.Owner, before 
 	return next, s.CommitPatch(ctx, owner, prepared)
 }
 
+func TestDraftExpiryDoesNotKeepReservationAlive(t *testing.T) {
+	c, ns := draftredis.Client(t)
+	s := NewDraftStore(c, ns)
+	ctx := t.Context()
+	owner := drafts.ForPrincipal(access.Principal{SubjectID: records.NewID()})
+	d, err := s.Allocate(ctx, owner, "Invoice", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := records.Ref{Object: "Invoice", ID: d.ID}
+	deadline := time.Now().Add(2 * time.Minute).Truncate(time.Millisecond)
+	if err = c.PExpireAt(ctx, s.key(owner, ref), deadline).Err(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		got, err := s.DraftExpiry(ctx, owner.Scope(), ref)
+		if err != nil || !got.Equal(deadline) {
+			t.Fatal(got, deadline, err)
+		}
+	}
+	if err = c.Persist(ctx, s.key(owner, ref)).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.DraftExpiry(ctx, owner.Scope(), ref); !errors.Is(err, records.ErrUnavailable) {
+		t.Fatal(err)
+	}
+	if err = c.Del(ctx, s.key(owner, ref)).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if at, err := s.DraftExpiry(ctx, owner.Scope(), ref); err != nil || !at.IsZero() {
+		t.Fatal(at, err)
+	}
+	cancelled, stop := context.WithCancel(ctx)
+	stop()
+	if _, err = s.DraftExpiry(cancelled, owner.Scope(), ref); !errors.Is(err, records.ErrUnavailable) {
+		t.Fatal(err)
+	}
+}
 func TestRedisDraftIsolationMergeAndAtomicCAS(t *testing.T) {
 	c, namespace := draftredis.Client(t)
 	s := NewDraftStore(c, namespace)

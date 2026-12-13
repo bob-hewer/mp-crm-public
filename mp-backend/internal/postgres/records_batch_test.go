@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -40,6 +41,10 @@ func TestRecordBatchSelection(t *testing.T) {
 		}
 		if e != nil || got.Values["rank"] != want {
 			t.Fatal(got, e)
+		}
+		h, err := repo.History(ctx, p, records.Ref{Object: "Note", ID: row.ID}, records.HistoryQuery{Action: "update"})
+		if err != nil || want == 2 && len(h.Items) != 0 || want == 4 && (len(h.Items) != 1 || h.Items[0].Before["rank"] != int64(2) || h.Items[0].After["rank"] != want) {
+			t.Fatal("batch history", h, err)
 		}
 	}
 	if _, e := repo.ApplyBatch(ctx, p, "Note", cmd); e == nil {
@@ -147,11 +152,11 @@ func TestBatchPermissionsAndJob(t *testing.T) {
 	if e = q.Fail(ctx, j, 0, true, jobs.Failure{Code: jobs.FailurePermanent}); e != nil {
 		t.Fatal(e)
 	}
-	for i := range records.AtomicLimit + 1 {
+	for i := range 201 {
 		fCreate(t, repo, p, "Note", map[string]any{"name": fmt.Sprintf("bulk%d", i)})
 	}
 	sel, e = repo.SelectRecords(ctx, p, "Note", records.SelectionRequest{Query: records.Query{Search: "bulk"}})
-	if e != nil || sel.Count != 101 {
+	if e != nil || sel.Count != 201 {
 		t.Fatal(sel, e)
 	}
 	cmd.Token = sel.Token
@@ -164,25 +169,33 @@ func TestBatchPermissionsAndJob(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	for _, n := range []int64{100, 101} {
+	var checked []int
+	worker := repo.WithGraphRules(records.GraphRules{BeforeSave: func(_ context.Context, _ iam.Principal, g *records.Graph) error {
+		checked = append(checked, len(g.Records()))
+		return nil
+	}})
+	for _, n := range []int64{200, 201} {
 		j, e = q.Claim(ctx, []string{BatchJobKind}, time.Minute)
 		if e != nil || j.ID != out.JobID {
 			t.Fatal(j, e)
 		}
-		step, e := repo.RunRecordBatch(ctx, j)
-		if e != nil || !step.Committed || step.Done != (n == 101) {
+		step, e := worker.RunRecordBatch(ctx, j)
+		if e != nil || !step.Committed || step.Done != (n == 201) {
 			t.Fatal(step, e)
 		}
-		if _, e = repo.RunRecordBatch(ctx, j); !errors.Is(e, jobs.ErrLeaseLost) {
+		if _, e = worker.RunRecordBatch(ctx, j); !errors.Is(e, jobs.ErrLeaseLost) {
 			t.Fatal("duplicate lease", e)
 		}
 		report, e := repo.BatchStatus(ctx, p, "Note", out.JobID)
-		if e != nil || report.Processed != n || report.Total != 101 || n == 101 && report.State != "succeeded" {
+		if e != nil || report.Processed != n || report.Total != 201 || n == 201 && report.State != "succeeded" {
 			t.Fatal(report, e)
 		}
 	}
+	if !slices.Equal(checked, []int{200, 1}) {
+		t.Fatalf("save hooks did not see each full page: %v", checked)
+	}
 	result, e := repo.Query(ctx, p, "Note", records.Query{CountOnly: true, FilterText: "rank = 5"})
-	if e != nil || result.Total == nil || *result.Total != 101 {
+	if e != nil || result.Total == nil || *result.Total != 201 {
 		t.Fatal(result, e)
 	}
 }
@@ -195,11 +208,20 @@ func TestBatchPageConflictAndTrashSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	var items []records.VersionedID
-	for i := range records.AtomicLimit + 1 {
+	for i := range 201 {
 		row := fCreate(t, repo, p, "Note", map[string]any{"name": fmt.Sprintf("job%d", i)})
 		items = append(items, records.VersionedID{ID: row.ID, Version: row.Version})
 	}
-	run, err := repo.ApplyBatch(ctx, p, "Note", records.BatchCommand{Mode: "chunked", Action: "archive", Items: items})
+	cmd := records.BatchCommand{Mode: "chunked", Action: "archive", Items: items}
+	if _, err := repo.ApplyBatch(ctx, p, "Note", cmd); !errors.Is(err, records.ErrInvalid) {
+		t.Fatalf("new oversized command was accepted: %v", err)
+	}
+	// A job committed before the new request limit may still have 201
+	// explicit roots. Finish the first page and check the next version.
+	run := records.BatchResult{Total: int64(len(items))}
+	err = repo.runMutation(ctx, p, "Note", func(tx *recordTx) error {
+		return tx.queueBatch("Note", cmd, &run)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,10 +233,10 @@ func TestBatchPageConflictAndTrashSelection(t *testing.T) {
 		}
 		return j
 	}
-	if step, err := repo.RunRecordBatch(ctx, claim()); err != nil || step.Processed != 100 || step.Done {
+	if step, err := repo.RunRecordBatch(ctx, claim()); err != nil || step.Processed != 200 || step.Done {
 		t.Fatal(step, err)
 	}
-	if _, err := repo.ApplyBatch(ctx, p, "Note", records.BatchCommand{Mode: "atomic", Action: "update", Items: items[100:], Values: map[string]any{"rank": 7}}); err != nil {
+	if _, err := repo.ApplyBatch(ctx, p, "Note", records.BatchCommand{Mode: "atomic", Action: "update", Items: items[200:], Values: map[string]any{"rank": 7}}); err != nil {
 		t.Fatal(err)
 	}
 	j := claim()
@@ -225,7 +247,7 @@ func TestBatchPageConflictAndTrashSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	status, err := repo.BatchStatus(ctx, p, "Note", run.JobID)
-	if err != nil || status.Processed != 100 || status.Total != 101 || status.State != "failed" || status.Failure == "" {
+	if err != nil || status.Processed != 200 || status.Total != 201 || status.State != "failed" || status.Failure == "" {
 		t.Fatal(status, err)
 	}
 	for _, action := range []string{"restore", "purge"} {
@@ -234,7 +256,7 @@ func TestBatchPageConflictAndTrashSelection(t *testing.T) {
 			req.Exclude = []string{items[0].ID}
 		}
 		sel, err := repo.SelectRecords(ctx, p, "Note", req)
-		if err != nil || action == "restore" && sel.Count != 99 || action == "purge" && sel.Count != 1 {
+		if err != nil || action == "restore" && sel.Count != 199 || action == "purge" && sel.Count != 1 {
 			t.Fatal(sel, err)
 		}
 		out, err := repo.ApplyBatch(ctx, p, "Note", records.BatchCommand{Mode: "atomic", Action: action, Token: sel.Token, Confirm: action == "purge"})
@@ -245,7 +267,7 @@ func TestBatchPageConflictAndTrashSelection(t *testing.T) {
 	if _, err := repo.GetTrash(ctx, p, "Note", items[0].ID); !errors.Is(err, records.ErrNotFound) {
 		t.Fatal(err)
 	}
-	row, err := repo.Get(ctx, p, "Note", items[100].ID)
+	row, err := repo.Get(ctx, p, "Note", items[200].ID)
 	if err != nil || row.Values["rank"] != int64(7) {
 		t.Fatal(row, err)
 	}

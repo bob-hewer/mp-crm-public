@@ -45,7 +45,7 @@ func (op jobsOperator) Commands() *cobra.Command {
 				}
 			}
 			for _, g := range all {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s  queued=%d  running=%d  succeeded=%d  failed=%d  oldest=%ds\n", g.Group, g.Queued, g.Running, g.Succeeded, g.Failed, g.OldestAgeSeconds); err != nil {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s  queued=%d  running=%d  succeeded=%d  failed=%d  canceled=%d  oldest=%ds\n", g.Group, g.Queued, g.Running, g.Succeeded, g.Failed, g.Canceled, g.OldestAgeSeconds); err != nil {
 					return err
 				}
 			}

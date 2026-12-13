@@ -10,16 +10,19 @@ import (
 	"sync"
 	"time"
 
+	"mpcrm/internal/adapters/outbound"
 	storageadapter "mpcrm/internal/adapters/storage"
 	"mpcrm/internal/api"
 	"mpcrm/internal/cli/metadatacmd"
 	"mpcrm/internal/config"
 	"mpcrm/internal/core/drafts"
+	"mpcrm/internal/core/integrations"
 	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/jobs/bulk"
 	"mpcrm/internal/core/metadata/instance"
 	"mpcrm/internal/core/metadata/publication"
 	"mpcrm/internal/core/storage"
-	"mpcrm/internal/core/storage/httpapi"
+	"mpcrm/internal/core/workflows"
 	"mpcrm/internal/diagnostic"
 	"mpcrm/internal/iam"
 	"mpcrm/internal/postgres"
@@ -68,6 +71,10 @@ func openApplication(ctx context.Context) (*App, error) {
 	if err != nil {
 		return nil, errors.Join(err, cache.Close(), db.Close())
 	}
+	hookKey, err := storage.CredentialKey(filepath.Join(stateDir, "webhooks"))
+	if err != nil {
+		return nil, errors.Join(err, cache.Close(), db.Close())
+	}
 	localRoot := cfg.StorageDir
 	if localRoot == "" {
 		localRoot = filepath.Join(stateDir, "storage-data")
@@ -81,6 +88,12 @@ func openApplication(ctx context.Context) (*App, error) {
 	if err := queue.EnsureTrashRetention(migration); err != nil {
 		return nil, errors.Join(fmt.Errorf("schedule trash retention: %w", err), cache.Close(), db.Close())
 	}
+	if err = queue.EnsureRecordMaintenance(migration); err != nil {
+		return nil, errors.Join(fmt.Errorf("schedule record maintenance: %w", err), cache.Close(), db.Close())
+	}
+	if err = queue.EnsureUploadCleanup(migration); err != nil {
+		return nil, errors.Join(fmt.Errorf("schedule upload cleanup: %w", err), cache.Close(), db.Close())
+	}
 	storageRepo, err := db.OpenFileStore(migration, key, adapters)
 	if err != nil {
 		return nil, errors.Join(err, cache.Close(), db.Close())
@@ -89,23 +102,39 @@ func openApplication(ctx context.Context) (*App, error) {
 	if err := local.InitializeLocalVolume(); err != nil {
 		log.Print("file storage: local data volume unavailable or not recognized")
 	}
-	files := storage.NewService(storageRepo, adapters, nil)
+	files := storage.NewService(storageRepo, adapters, nil).WithUploadLimit(cfg.MaxUploadBytes)
 	sessions, stopSessions := openSessions(ctx, db, cache, cfg, filepath.Join(stateDir, "sessions"))
-	store := db.Records(catalog.Snapshot).WithRolePublication(catalog.PublishPendingRoles)
-	adminJobs, handlers := jobServices(queue, store, catalog.Snapshot, files.RepairJob)
+	// Controllers using the same database endpoint share drafts across restarts.
+	// No credentials or per-process session cache generation belong to this key.
+	namespace := fmt.Sprintf("%s:%d/%s", cfg.Postgres.Host, cfg.Postgres.Port, cfg.Postgres.Database)
+	draftStore := cache.NewDraftStore(namespace)
+	store := db.Records(catalog.Snapshot).WithRolePublication(catalog.PublishPendingRoles).WithDraftExpiry(draftStore.DraftExpiry)
+	hooks, err := integrations.NewOutbound(store, hookKey, outbound.NewClient().Post)
+	if err != nil {
+		stopSessions()
+		return nil, errors.Join(err, cache.Close(), db.Close())
+	}
+	store = store.WithWorkflowTransport(hooks)
+	adminJobs, handlers := jobServices(queue, store, catalog.Snapshot, store.FileRepair(files))
+	handlers.Register(integrations.OutboundGroup, integrations.OutboundKind, hooks.Run, nil)
+	handlers.Register(bulk.Group, postgres.UploadCleanupKind, store.UploadCleanup(files), nil)
+	catalog.RegisterSchemaPlans(handlers)
+	handlers.Register(bulk.Group, postgres.ReservationCleanupKind, store.RunReservationCleanup, nil)
+	handlers.Register(bulk.Group, postgres.ReplayCleanupKind, store.RunReplayCleanup, nil)
+	registerPush(handlers, store, cfg.HTTPTrustedOrigin)
+	handlers.RegisterRecovery(workflows.Group, workflows.JobKind, store.RunWorkflow)
+	handlers.RegisterRecovery(workflows.Group, workflows.ScheduleKind, store.RunOccurrence)
 	var web *api.Server
 	if cfg.HTTPEnabled {
 		accounts := db.Accounts().WithLoginLimits(cfg.LoginLimits)
-		// Controllers using the same database endpoint share drafts across restarts.
-		// No credentials or per-process session cache generation belong to this key.
-		namespace := fmt.Sprintf("%s:%d/%s", cfg.Postgres.Host, cfg.Postgres.Port, cfg.Postgres.Database)
 		accounts = accounts.WithPreferenceCache(cache.NewPreferenceCache(namespace))
-		data := recordAPI{repository: store, drafts: drafts.NewService(cache.NewDraftStore(namespace), store), keys: accounts, snapshot: catalog.Snapshot}
+		data := recordAPI{repository: store, drafts: drafts.NewService(draftStore, store), keys: accounts, snapshot: catalog.Snapshot}
 		providers := webProviders(accounts, sessions, catalog, store)
+		providers.Webhooks = hooks
 		providers.Jobs = adminJobs
 		providers.StorageFolders = adapters
 		providers.Storage = storageRepo.WithCatalog(catalog.Snapshot)
-		data.storage = httpapi.Public{Files: files, Allowed: store.CanAccessStorage}
+		data.storage = fileAPI(files, store)
 		web, err = openHTTP(cfg, sessions, providers, data)
 		if err != nil {
 			stopSessions()
@@ -153,6 +182,8 @@ func openApplication(ctx context.Context) (*App, error) {
 
 func databaseCatalogService(directory, state string, db *postgres.Service) *publication.Service {
 	return publication.New(resources.Factory(), instance.NewFiles(directory, state), publication.Acceptance{
+		SchemaPlans:              db,
+		Purge:                    db.PurgeCatalogMember,
 		Apply:                    db.PublishCatalogExpected,
 		RoleKeys:                 db.RoleKeys,
 		PendingRoleKeys:          db.PendingRoleKeys,

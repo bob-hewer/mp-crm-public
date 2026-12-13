@@ -15,6 +15,7 @@ import (
 
 	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/clientip"
+	"mpcrm/internal/core/integrations"
 	"mpcrm/internal/core/storage"
 	"mpcrm/internal/core/storage/httpapi"
 	"mpcrm/internal/iam"
@@ -40,10 +41,18 @@ type Registration interface {
 
 // Providers are independent so restored sessions work before account provisioning is available.
 type Providers struct {
+	Webhooks          *integrations.Outbound
+	Credentials       CredentialService
+	Profile           ProfileStore
+	Invitations       InvitationIssuer
+	Live              LiveRepository
+	Collaboration     Collaboration
+	Push              Push
 	Preferences       PreferenceStore
 	Jobs              JobServices
 	ClientIP          *clientip.Resolver
 	LoginRestrictions LoginRestrictions
+	Attachments       httpapi.Public
 	StorageFolders    storage.FolderBrowser
 	Storage           httpapi.AdminProvider
 	RecordAPI         *recordhttp.Handler
@@ -59,10 +68,18 @@ type Providers struct {
 }
 
 type Router struct {
+	webhooks          *integrations.Outbound
+	credentials       CredentialService
+	profiles          ProfileStore
+	invitations       InvitationIssuer
+	live              *liveHub
+	collaboration     Collaboration
+	push              Push
 	preferences       PreferenceStore
 	jobs              JobServices
 	clientIP          *clientip.Resolver
 	loginRestrictions LoginRestrictions
+	attachments       httpapi.Public
 	storage           httpapi.Admin
 	records           *recordhttp.Handler
 	ready             func() bool
@@ -82,7 +99,8 @@ type Router struct {
 func NewRouter(trustedOrigin string, p Providers) *Router {
 	// Browser cookies do not distinguish ports. Scope their names to this deployment.
 	sum := sha256.Sum256([]byte(trustedOrigin))
-	return &Router{preferences: p.Preferences, jobs: p.Jobs, clientIP: p.ClientIP, loginRestrictions: p.LoginRestrictions,
+	return &Router{profiles: p.Profile, invitations: p.Invitations, live: newLiveHub(p.Live), collaboration: p.Collaboration, push: p.Push, webhooks: p.Webhooks, preferences: p.Preferences, jobs: p.Jobs, clientIP: p.ClientIP, loginRestrictions: p.LoginRestrictions,
+		attachments: p.Attachments,
 		storage: httpapi.Admin{
 			Provider: p.Storage, Folders: p.StorageFolders, CanAccessResource: p.CanAccessResource, SettingsAction: settingsAction,
 			Decode: decodeLimitedBody, JSON: reply, Error: reject,
@@ -90,6 +108,7 @@ func NewRouter(trustedOrigin string, p Providers) *Router {
 		records: p.RecordAPI,
 		origin:  trustedOrigin, secure: !strings.HasPrefix(trustedOrigin, "http://"), cookieSuffix: "-" + hex.EncodeToString(sum[:8]),
 		ready: p.Ready, passwords: p.Login, registration: p.Registration, sessions: p.Sessions,
+		credentials:      p.Credentials,
 		metadataProvider: p.Metadata, canAccessResource: p.CanAccessResource, isAdministrator: p.IsAdministrator, recordKeys: p.RecordKeys, acl: p.RecordACL,
 	}
 }
@@ -101,6 +120,14 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var method string
 	var action http.HandlerFunc
 	switch r.URL.Path {
+	case "/live":
+		method, action = "GET", rt.liveSocket
+	case "/profile":
+		method, action = "GET, PUT", rt.sessionAction(rt.browserProfile)
+	case "/admin/iam/invitations":
+		method, action = "POST", rt.sessionAction(rt.issueInvitation)
+	case "/documents/convert":
+		method, action = "POST", rt.sessionAction(convertDocument)
 	case "/theme":
 		method, action = "GET", rt.sessionAction(rt.theme)
 	case "/admin/theme", "/theme/preferences":
@@ -121,15 +148,38 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		method, action = "GET", rt.session
 	case "/iam/logout":
 		method, action = "POST", rt.logout
+	case "/iam/password/reset":
+		method, action = "POST", rt.resetPassword
+	case "/iam/password/change", "/iam/session/rotate", "/iam/sessions/revoke":
+		method, action = "POST", rt.sessionAction(rt.ownCredentials)
 	default:
 		var matched bool
 		method, action, matched = rt.recordKeyRoute(r.URL.Path)
+		if !matched {
+			method, action, matched = rt.credentialRoute(r.URL.Path)
+		}
+		if !matched {
+			method, action, matched = rt.webhookRoute(r.URL.Path)
+		}
+		if !matched {
+			method, action, matched = rt.pushRoute(r.URL.Path)
+		}
+		if !matched {
+			method, action, matched = rt.collaborationRoute(r.URL.Path)
+		}
+		if !matched {
+			method, action, matched = rt.historyRoute(r.URL.Path)
+		}
 		if !matched {
 			method, action, matched = rt.jobRoute(r.URL.Path)
 		}
 		if !matched {
 			var operation func(http.ResponseWriter, *http.Request, iam.Principal)
-			method, operation, matched = rt.storage.Match(r.URL.Path)
+			method, operation, matched = rt.attachments.MatchAttachment(r.URL.Path, true, httpapi.PublicResponses{
+				JSON: reply, Error: func(w http.ResponseWriter, status int, code, _ string) { reject(w, status, strings.ToLower(code)) }, Unauthorized: func(w http.ResponseWriter) { reject(w, 401, "unauthorized") }})
+			if !matched {
+				method, operation, matched = rt.storage.Match(r.URL.Path)
+			}
 			if matched {
 				action = rt.sessionAction(operation)
 			}

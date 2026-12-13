@@ -1,0 +1,105 @@
+package postgres
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http/httptest"
+	"testing"
+	"testing/fstest"
+
+	"mpcrm/internal/api/recordhttp"
+	"mpcrm/internal/api/v1"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/storage"
+	"mpcrm/internal/iam"
+)
+
+func TestOpenAPIDiscoveryRechecksOwnerGrants(t *testing.T) {
+	ctx := t.Context()
+	r, _, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Invoice.json":    {Data: []byte(`{"fields":{"internalNote":{"type":"short_text"},"org":{"type":"relation"}},"relations":{"org":{"targets":["PrivateOrg"]}}}`)},
+		"definition/objects/PrivateOrg.json": {Data: []byte(`{}`)},
+	})
+	accounts := r.service.Accounts()
+	issue := func(name string, scopes ...string) iam.RecordKeyGrant {
+		t.Helper()
+		key, err := accounts.IssueRecordKey(ctx, admin, name, scopes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	reader := issue("Reader", iam.RecordReadScope, iam.RecordWriteScope)
+	editor := issue("Editor", iam.RecordReadScope, iam.RecordWriteScope)
+	manager := issue("File manager", storage.KeyScope(storage.Files, "read"), storage.KeyScope(storage.Backups, "write"))
+	role := func(name string, key iam.RecordKeyGrant) string {
+		t.Helper()
+		return fCreate(t, r, admin, "Role", map[string]any{"name": name, "key": name, "users": []any{map[string]any{"id": key.UserID}}}).ID
+	}
+	view, full := role("invoice_viewer", reader), role("invoice_editor", editor)
+	publish := func(object string, grants ...records.RoleGrant) {
+		t.Helper()
+		if err := r.publishACL(ctx, admin, object, records.ObjectACL{Grants: grants}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restricted := records.RoleGrant{RoleID: view, Action: "read", Scope: "all", Fields: []string{"name", "org"}}
+	publish("PrivateOrg", records.RoleGrant{RoleID: full, Action: "read", Scope: "all"})
+	publish("Invoice", restricted, records.RoleGrant{RoleID: full, Action: "read", Scope: "all"},
+		records.RoleGrant{RoleID: full, Action: "update", Scope: "all", Fields: []string{"internalNote"}})
+
+	h := v1.NewRecordRouter(accounts, &recordhttp.Handler{Repository: r.RecordRepository, Snapshot: r.snapshot})
+	get := func(key iam.RecordKeyGrant, status int) []byte {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, "GET", "/openapi.json", nil)
+		req.Header.Set("Authorization", "Bearer "+key.Token)
+		res := httptest.NewRecorder()
+		h.ServeHTTP(res, req)
+		if res.Code != status || res.Header().Get("Cache-Control") != "no-store" || res.Header().Get("Vary") != "Authorization" || !json.Valid(res.Body.Bytes()) {
+			t.Fatalf("discovery status %d, headers %v", res.Code, res.Header())
+		}
+		return res.Body.Bytes()
+	}
+	check := func(key iam.RecordKeyGrant, privileged bool) {
+		t.Helper()
+		body := get(key, 200)
+		if !bytes.Contains(body, []byte("RecordValues_Invoice")) {
+			t.Fatal("Invoice read schema missing")
+		}
+		for _, s := range []string{"PrivateOrg", "internalNote", "orgId", "UpdateRecordValues_Invoice", "updateRecord_Invoice"} {
+			if bytes.Contains(body, []byte(s)) != privileged {
+				t.Errorf("visibility mismatch for %s (privileged %t)", s, privileged)
+			}
+		}
+		for _, s := range []string{"invoice_viewer", "invoice_editor", view, full, key.ID, key.UserID, key.Token, "/api/v1/storage/"} {
+			if bytes.Contains(body, []byte(s)) {
+				t.Error("exposed role, key data or ungranted file route")
+			}
+		}
+	}
+	// The catalog revision and key scopes are identical across both owners.
+	check(editor, true)
+	check(reader, false)
+	check(editor, true)
+	publish("Invoice", restricted, records.RoleGrant{RoleID: full, Action: "read", Scope: "all", Fields: []string{"name"}})
+	publish("PrivateOrg", records.RoleGrant{RoleID: view, Action: "read", Scope: "all"})
+	check(editor, false)
+	get(manager, 403)
+	general, err := r.Get(ctx, admin, "Role", metadata.GeneralRoleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ChangeLink(ctx, admin, "Role", general.ID, "users", records.Ref{Object: "User", ID: manager.UserID}, true, general.Version); err != nil {
+		t.Fatal(err)
+	}
+	body := get(manager, 200)
+	if !bytes.Contains(body, []byte("/api/v1/storage/files/{id}")) {
+		t.Fatal("file read grant missing from storage-only projection")
+	}
+	for _, s := range []string{"RecordValues_Invoice", "/api/v1/records", "/api/v1/actions", "/api/v1/storage/backups", "uploadFile", "x-mpcrm-revision"} {
+		if bytes.Contains(body, []byte(s)) {
+			t.Errorf("unexpected %s in storage-only document", s)
+		}
+	}
+}

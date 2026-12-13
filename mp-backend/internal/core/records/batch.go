@@ -37,10 +37,7 @@ type CapabilityRepository interface {
 	Capabilities(context.Context, access.Principal, string, []string, bool) (Capabilities, error)
 }
 
-const (
-	AtomicLimit    = 100
-	SelectionLimit = 100000
-)
+const SelectionLimit = 100000
 
 type SelectionRequest struct {
 	Query   Query
@@ -76,6 +73,20 @@ type BatchRepository interface {
 }
 
 func (b BatchCommand) Validate() error {
+	return b.validate(MaxRequestRecords)
+}
+
+// ValidateQueued accepts the former chunked payload size for jobs already
+// committed before the request limit changed. Every execution step is still
+// bounded by MaxRequestRecords. New commands always pass through Validate.
+func (b BatchCommand) ValidateQueued() error {
+	if b.Mode != "chunked" {
+		return ErrInvalid
+	}
+	return b.validate(1000)
+}
+
+func (b BatchCommand) validate(maxItems int) error {
 	if b.Mode != "atomic" && b.Mode != "chunked" || b.Confirm != (b.Action == "purge") {
 		return ErrInvalid
 	}
@@ -97,7 +108,7 @@ func (b BatchCommand) Validate() error {
 		}
 		return nil
 	}
-	if len(b.Items) == 0 || len(b.Items) > 1000 || b.Mode == "atomic" && len(b.Items) > AtomicLimit {
+	if len(b.Items) == 0 || len(b.Items) > maxItems {
 		return ErrInvalid
 	}
 	seen := make(map[string]bool, len(b.Items))

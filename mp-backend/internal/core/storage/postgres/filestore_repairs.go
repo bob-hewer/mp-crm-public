@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/jobs"
 	"mpcrm/internal/core/records/identity"
 	"mpcrm/internal/core/storage"
@@ -33,7 +34,7 @@ func (s *FileStore) GetFile(ctx context.Context, id string) (storage.File, error
 // CommitFile takes the assignment captured before transfer. Changing an
 // assignment while an upload is in flight must not relabel an already written copy.
 func (s *FileStore) CommitFile(ctx context.Context, f storage.File) (bool, error) {
-	if !identity.Valid(f.ID) || !storage.ValidPurpose(f.Purpose) || f.Size < 0 || f.Size > storage.MaxFileSize {
+	if !identity.Valid(f.ID) || !storage.ValidPurpose(f.Purpose) || f.Size < 0 || f.Size > fieldtypes.MaxSafeInteger {
 		return false, storage.ErrInvalid
 	}
 	if f.PrimaryID == "" || f.PrimaryID == f.ReplicaID || (!f.PrimaryReady && !f.ReplicaReady) || (f.ReplicaID == "" && f.ReplicaReady) {
@@ -50,6 +51,9 @@ func (s *FileStore) CommitFile(ctx context.Context, f storage.File) (bool, error
 		_, err := tx.Exec(ctx, `INSERT INTO mpcrm_filestore.files(id,purpose,size,sha256,primary_id,replica_id,primary_ready,replica_ready) VALUES($1,$2,$3,$4,$5,nullif($6,''),$7,$8)`, f.ID, f.Purpose, f.Size, f.SHA256, f.PrimaryID, f.ReplicaID, f.PrimaryReady, f.ReplicaReady)
 		if err != nil {
 			return fileStoreError(err)
+		}
+		if _, err = tx.Exec(ctx, `DELETE FROM mpcrm_filestore.pending_uploads WHERE id=$1`, f.ID); err != nil {
+			return err
 		}
 		switch {
 		case !f.PrimaryReady:

@@ -55,8 +55,10 @@ type Field struct {
 }
 
 type Relation struct {
-	InverseOf string   `json:"inverseOf,omitempty"`
-	Targets   []string `json:"targets"`
+	// CascadeDelete applies to this endpoint when its last active peer is deleted.
+	CascadeDelete bool     `json:"cascadeDelete,omitempty"`
+	InverseOf     string   `json:"inverseOf,omitempty"`
+	Targets       []string `json:"targets"`
 }
 
 // Attribute is a generated value owned by a logical field. Storage distinguishes

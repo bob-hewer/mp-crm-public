@@ -121,6 +121,9 @@ func (d RecordAccess) AllowsObject(object, action string) bool {
 
 // RecordPermissions selects just the role grants needed to serve this actor.
 func (c *Catalog) RecordPermissions(object string, actor access.Membership) (RecordAccess, bool) {
+	if !c.HasRecordObject(object) {
+		return RecordAccess{}, false
+	}
 	roles := actor.Roles
 	if actor.Administrator {
 		roles = nil

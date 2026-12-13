@@ -44,7 +44,7 @@ func TestCompileEditorSource(t *testing.T) {
 	if err != nil || string(b) != `{"op":"template","args":[{"op":"text","value":"Итого "},{"op":"*","args":[{"op":"field","path":"qty"},{"op":"field","path":"price"}]}]}` {
 		t.Error(string(b), err)
 	}
-	for _, s := range []string{"", "   ", "{missing}", "{{{name} * 2}}", "SUM({qty}", "{qty} +", "{{ SUM({qty}) }", "{}", "{{ }}", "{{{{1}}}}", "{deals.price}", "Цена {deals.price}", "{price} + {missing}", "{price} / 2", "{{qty}}", "{x y}", "{{ 1 }} }", "FOO({qty})", strings.Repeat("{{1}}", 64), strings.Repeat("x", MaxBytes+1)} {
+	for _, s := range []string{"", "   ", "{missing}", "{{{name} * 2}}", "SUM({qty}", "{qty} +", "{{ SUM({qty}) }", "{}", "{{ }}", "{{{{1}}}}", "{deals.price}", "Цена {deals.price}", "{price} + {missing}", "{price} / / 2", "{{qty}}", "{x y}", "{{ 1 }} }", "FOO({qty})", strings.Repeat("{{1}}", 64), strings.Repeat("x", MaxBytes+1)} {
 		if p, err := Compile(s, func(path string) (string, error) {
 			if kinds[path] == "" {
 				return "", ErrInvalid

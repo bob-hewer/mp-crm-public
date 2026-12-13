@@ -27,3 +27,13 @@ type TrashRepository interface {
 	Purge(context.Context, access.Principal, string, string, int64) error
 	EmptyTrash(context.Context, access.Principal, string) (BatchResult, error)
 }
+
+var ErrCascadeLimit = fmt.Errorf("%w: too many records in cascade", ErrConflict)
+
+type LifecyclePreview struct {
+	Total  int            `json:"total"`
+	Counts map[string]int `json:"counts"`
+}
+type LifecyclePreviewer interface {
+	PreviewLifecycle(context.Context, access.Principal, string, string, string, int64) (LifecyclePreview, error)
+}

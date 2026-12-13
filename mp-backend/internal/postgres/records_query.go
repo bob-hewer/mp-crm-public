@@ -20,11 +20,16 @@ func validSearch(s string) bool {
 	return strings.TrimSpace(s) != "" && utf8.ValidString(s) && utf8.RuneCountInString(s) <= 256 && !strings.ContainsRune(s, 0)
 }
 
+func validQuery(q records.Query) bool {
+	return q.Limit >= 1 && q.Limit <= records.MaxRequestRecords && len(q.Fields) <= 1000 && len(q.Sort) <= 5 &&
+		(!q.CountOnly || q.Cursor == "") && (q.Search == "" || validSearch(q.Search))
+}
+
 func (r *RecordRepository) Query(ctx context.Context, p iam.Principal, object string, q records.Query) (records.QueryPage, error) {
 	if q.Limit == 0 {
-		q.Limit = 50
+		q.Limit = records.DefaultPageSize
 	}
-	if q.Limit < 1 || q.Limit > 1000 || len(q.Fields) > 1000 || len(q.Sort) > 5 || q.CountOnly && q.Cursor != "" || q.Search != "" && !validSearch(q.Search) {
+	if !validQuery(q) {
 		return records.QueryPage{}, records.ErrInvalid
 	}
 	var page records.QueryPage
@@ -43,7 +48,16 @@ func (r *RecordRepository) Query(ctx context.Context, p iam.Principal, object st
 }
 
 func (t *recordTx) queryPage(object string, q records.Query) (records.QueryPage, error) {
-	page := records.QueryPage{Items: []records.Row{}}
+	plan, err := t.querySelection(object, &q)
+	if err != nil {
+		return records.QueryPage{}, err
+	}
+	return t.pageFromSelection(object, q, plan)
+}
+
+// The table, board, calendar, metrics and activity share projection checks,
+// active rows, SQL permissions, the filter compiler and title search.
+func (t *recordTx) querySelection(object string, q *records.Query) (selection, error) {
 	plan := t.baseSelection(object)
 	plan.source = q.Source
 	if q.CandidateField != "" && q.Fields == nil {
@@ -57,7 +71,7 @@ func (t *recordTx) queryPage(object string, q records.Query) (records.QueryPage,
 		plan.fields = make(map[string]bool, len(q.Fields))
 		for _, key := range q.Fields {
 			if _, ok := t.defs.Objects[object].Fields[key]; !ok || plan.fields[key] || !records.ReadableField(t.cat, t.actor, object, key) || !t.decisions[object].Permits("read", metadata.AnyScope, key) {
-				return page, records.ErrInvalid
+				return plan, records.ErrInvalid
 			}
 			plan.fields[key] = true
 		}
@@ -65,19 +79,24 @@ func (t *recordTx) queryPage(object string, q records.Query) (records.QueryPage,
 	var predicate string
 	var err error
 	if q.CandidateField != "" {
-		predicate, err = t.candidateFilter(object, q, &plan)
+		predicate, err = t.candidateFilter(object, *q, &plan)
 	} else {
 		predicate, err = t.queryFilter(object, q.Filter, q.FilterText, &plan)
 	}
 	if err != nil {
-		return page, err
+		return plan, err
 	}
 	plan.from += " AND (" + predicate + ")"
 	if q.Search != "" {
 		if _, err := t.matchTitle(object, q.Search, &plan); err != nil {
-			return page, err
+			return plan, err
 		}
 	}
+	return plan, nil
+}
+
+func (t *recordTx) pageFromSelection(object string, q records.Query, plan selection) (records.QueryPage, error) {
+	page := records.QueryPage{Items: []records.Row{}}
 	countArgs := plan.args
 	order, err := t.queryOrder(object, q, &plan)
 	if err != nil {
@@ -107,51 +126,107 @@ type rowSize int
 
 func (n *rowSize) Write(p []byte) (int, error) { *n += rowSize(len(p)); return len(p), nil }
 
-// The limit bounds rows on the wire. Chunk hydration independently so a large
-// requested limit cannot force projection of a thousand wide graphs at once.
+// Avoid a second JSON pass for typical scalar tables. Assume every byte
+// in a string could produce a six-byte escape, and every integer has 20
+// digits including its sign. Any uncertainty falls back to the real encoder.
+func fitsScalarPage(rows []records.Row, remaining int) bool {
+	for _, row := range rows {
+		if len(row.Warnings) > 0 || len(row.RuleStates) > 0 {
+			return false
+		}
+		remaining -= 64 + 6*len(row.ID) // braces, fixed keys, quotes and version
+		for k, v := range row.Values {
+			remaining -= 4 + 6*len(k) // key quotes, colon and separator
+			switch v := v.(type) {
+			case nil, bool, int64:
+				remaining -= 20
+			case string:
+				remaining -= 2 + 6*len(v)
+			default:
+				return false
+			}
+		}
+		if remaining < 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// Start with a small sample for free-form documents. The component is only
+// a cost hint, never a validation or size limit. Ordinary list projections
+// keep the single-round-trip path for up to 100 rows.
+func (t *recordTx) initialQueryChunk(object string, plan selection) int {
+	for field, f := range t.defs.Objects[object].Fields {
+		if plan.fields != nil && !plan.fields[field] {
+			continue
+		}
+		switch t.defs.FieldTypes[f.Type].Component {
+		case "long_text", "rich_text", "string_array", "attachments":
+			if records.ReadableField(t.cat, t.actor, object, field) && t.decisions[object].Permits("read", metadata.AnyScope, field) {
+				return 8
+			}
+		}
+	}
+	return 100
+}
+
 func (t *recordTx) readQueryPage(object string, q records.Query, base selection, order queryOrder, pos queryPosition, page records.QueryPage) (records.QueryPage, error) {
 	remaining := queryPageBytes
+	chunk := t.initialQueryChunk(object, base)
 	var size rowSize
 	encoder := json.NewEncoder(&size)
 	for {
 		plan := base
 		plan.args = slices.Clone(base.args)
-		limit := min(100, q.Limit-len(page.Items))
-		order.apply(&plan, pos, limit+1)
+		requested := q.Limit - len(page.Items)
+		// Only the final chunk needs an extra row for the cursor. Consume
+		// every accepted row of an intermediate chunk, including its last.
+		fetch := min(chunk, requested+1)
+		if fetch == requested {
+			fetch++
+		}
+		order.apply(&plan, pos, fetch)
 		rows, err := t.loadSelection(object, &plan, false)
 		if err != nil {
 			return page, err
 		}
+		final := len(rows) < fetch || len(rows) > requested
+		fits := final && fitsScalarPage(rows[:min(len(rows), requested)], remaining)
+		before := remaining
 		for i, row := range rows {
-			if i == limit {
-				break
-			}
-			size = 0
-			if err := encoder.Encode(row); err != nil {
-				return page, err
-			}
-			bytes := int(size) - 1 // Exclude the encoder newline from the page budget.
-			if bytes > remaining {
-				if len(page.Items) == 0 {
-					return page, records.ErrQueryTooLarge
-				}
+			if i == requested {
 				page.NextCursor, err = order.encode(pos)
 				return page, err
 			}
-			remaining -= bytes
+			if !fits {
+				size = 0
+				if err := encoder.Encode(row); err != nil {
+					return page, err
+				}
+				bytes := int(size) - 1 // Exclude the encoder newline from the page budget.
+				if bytes > remaining {
+					if len(page.Items) == 0 {
+						return page, records.ErrQueryTooLarge
+					}
+					page.NextCursor, err = order.encode(pos)
+					return page, err
+				}
+				remaining -= bytes
+			}
 			page.Items = append(page.Items, row)
 			pos = queryPosition{ID: row.ID}
 			if len(plan.positions) > 0 {
 				pos.Values = plan.positions[i]
 			}
 		}
-		if len(rows) <= limit {
+		if final {
 			return page, nil
 		}
-		if len(page.Items) == q.Limit {
-			page.NextCursor, err = order.encode(pos)
-			return page, err
-		}
+		// Use the last sample to bound speculative hydration. A single
+		// oversized successor ends the page at the last accepted position.
+		mean := (before - remaining) / len(rows)
+		chunk = min(100, remaining/mean+1)
 	}
 }
 
@@ -177,9 +252,9 @@ func (t *recordTx) matchTitle(object, search string, plan *selection) (string, e
 
 func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q records.Search) (records.SearchPage, error) {
 	if q.Limit == 0 {
-		q.Limit = 20
+		q.Limit = records.DefaultPageSize
 	}
-	if q.Limit < 1 || q.Limit > 100 || !validSearch(q.Search) {
+	if q.Limit < 1 || q.Limit > records.MaxRequestRecords || !validSearch(q.Search) {
 		return records.SearchPage{}, records.ErrInvalid
 	}
 	page := records.SearchPage{Items: []records.SearchItem{}}

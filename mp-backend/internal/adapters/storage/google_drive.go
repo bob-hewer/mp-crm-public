@@ -28,12 +28,12 @@ func (p *GoogleDrive) Prepare(_ context.Context, c storage.Config) (storage.Conf
 	return prepared(c, p.Validate(c))
 }
 
-func (p *GoogleDrive) Put(ctx context.Context, c storage.Config, key, src string) error {
-	return uploadRemote(ctx, p, c, key, src)
+func (p *GoogleDrive) Put(ctx context.Context, c storage.Config, key, src string, limit int64) error {
+	return uploadRemote(ctx, p, c, key, src, limit)
 }
 
-func (p *GoogleDrive) Get(ctx context.Context, c storage.Config, key, dst string) (string, error) {
-	return downloadRemote(ctx, p, c, key, dst)
+func (p *GoogleDrive) Get(ctx context.Context, c storage.Config, key, dst string, limit int64) (string, error) {
+	return downloadRemote(ctx, p, c, key, dst, limit)
 }
 
 func (p *GoogleDrive) Probe(ctx context.Context, c storage.Config) error {

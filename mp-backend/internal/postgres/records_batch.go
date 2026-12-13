@@ -24,7 +24,7 @@ func (r *RecordRepository) ApplyBatch(ctx context.Context, p access.Principal, o
 		if err != nil {
 			return err
 		}
-		if n == 0 || b.Mode == "atomic" && n > records.AtomicLimit {
+		if n == 0 || b.Mode == "atomic" && n > records.MaxRequestRecords {
 			return records.ErrInvalid
 		}
 		result = records.BatchResult{Mode: b.Mode, Action: b.Action, Total: n}
@@ -104,13 +104,23 @@ func (t *recordTx) applyPage(object string, b records.BatchCommand, jobID string
 		// A page is a single proposed graph: each explicitly selected root
 		// may be disconnected, but each still passes the normal record checks.
 		slices.Sort(ids)
-		nodes := make([]records.Node, len(ids))
-		for i, id := range ids {
-			nodes[i] = records.Node{Object: object, ID: id, Version: versions[id], Values: b.Values}
+		if len(ids) == 0 {
+			return records.ErrInvalid
 		}
-		graph, err := records.CommandGraph(t.cat, nodes[0], nodes[1:])
+		first := records.Row{ID: ids[0], Version: versions[ids[0]]}
+		graph, err := records.NewGraphWithRoots(t.cat, object, first, len(ids))
 		if err != nil {
 			return err
+		}
+		for _, id := range ids[1:] {
+			if _, err := graph.Track(object, records.Row{ID: id, Version: versions[id]}); err != nil {
+				return err
+			}
+		}
+		for _, node := range graph.Records() {
+			if err := node.Assign(b.Values); err != nil {
+				return err
+			}
 		}
 		plan := t.newGraph(graph.Root().Ref())
 		plan.batchRoots = ids

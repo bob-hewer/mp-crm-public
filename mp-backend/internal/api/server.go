@@ -14,10 +14,11 @@ import (
 )
 
 type Server struct {
-	http *http.Server
-	addr net.Addr
-	done chan struct{}
-	err  error
+	stopSockets func(context.Context) error
+	http        *http.Server
+	addr        net.Addr
+	done        chan struct{}
+	err         error
 }
 
 // Listen binds before returning so an address conflict is a startup error.
@@ -40,6 +41,9 @@ func Listen(address string, web, public http.Handler) (*Server, error) {
 		},
 		addr: ln.Addr(),
 		done: make(chan struct{}),
+	}
+	if live, ok := web.(interface{ ShutdownSockets(context.Context) error }); ok {
+		s.stopSockets = live.ShutdownSockets
 	}
 	go func() {
 		defer close(s.done)
@@ -93,11 +97,16 @@ func (s *Server) Done() <-chan struct{} { return s.done }
 func (s *Server) Err() error { return s.err }
 
 func (s *Server) Shutdown(ctx context.Context) error {
+	// Hijacked WebSocket connections are outside http.Server.Shutdown.
+	var socketErr error
+	if s.stopSockets != nil {
+		socketErr = s.stopSockets(ctx)
+	}
 	err := s.http.Shutdown(ctx)
 	if err != nil {
 		err = errors.Join(err, s.http.Close())
 	}
 	// Shutdown may be called before the serving goroutine registers its listener.
 	<-s.done
-	return err
+	return errors.Join(socketErr, err)
 }

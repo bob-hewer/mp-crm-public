@@ -3,6 +3,7 @@ package formula
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"mpcrm/internal/core/fieldtypes"
 )
@@ -15,6 +16,7 @@ type Formula struct {
 	Field, Source, Number string
 	Name                  string
 	Args                  []*Formula
+	location              span
 }
 
 // Calls can fan out, so bound leaves separately from nodes. Each input
@@ -25,12 +27,13 @@ const (
 	maxFormulaLeaves = 16
 )
 
-var formulaToken = regexp.MustCompile(`^(?:\{` + PathToken + `\}|\[` + PathToken + `\]|` + PathToken + `(?:_[a-zA-Z]+)*|[0-9]+(?:\.[0-9]+)?|[-+()*,])`)
+var formulaToken = regexp.MustCompile(`^(?:\{` + PathToken + `\}|\[` + PathToken + `\]|` + PathToken + `(?:_[a-zA-Z]+)*|[0-9]+(?:\.[0-9]+)?|!=|<=|>=|[-+()*,/<>=])`)
 
 type formulaParser struct {
 	rest, token   string
 	editor        bool
 	count, leaves int
+	limit         int
 }
 
 // ParseFormula parses a standalone expression or a single template tag.
@@ -52,16 +55,19 @@ func ParseOperand(text string, nodes *int) (*Formula, error) {
 			return nil, ErrInvalid
 		}
 	}
-	return parseBody(text, nodes, false)
+	return parseBody(text, nodes, false, 0)
 }
 
-func parseBody(text string, nodes *int, editor bool) (*Formula, error) {
-	p := formulaParser{rest: text, editor: editor}
+func parseBody(text string, nodes *int, editor bool, offset int) (*Formula, error) {
+	p := formulaParser{rest: text, editor: editor, limit: offset + len(text)}
 	p.advance()
-	root, err := p.parse(1, 1)
+	root, err := p.parse(0, 1)
 	*nodes += p.count
-	if err != nil || p.token != "" || p.rest != "" || *nodes > MaxNodes || formulaDepth(root) > MaxDepth {
-		return nil, ErrInvalid
+	if err != nil {
+		return nil, p.location().issue("token", err)
+	}
+	if p.token != "" || p.rest != "" || *nodes > MaxNodes || formulaDepth(root) > MaxDepth {
+		return nil, p.location().issue("token", ErrInvalid)
 	}
 	return root, nil
 }
@@ -83,7 +89,21 @@ func (p *formulaParser) advance() {
 	p.rest = p.rest[len(p.token):]
 }
 
-// Addition and subtraction associate to the left. Products bind more tightly.
+func (p *formulaParser) location() span {
+	if !p.editor {
+		return span{}
+	}
+	end := p.limit - len(p.rest)
+	if p.token == "" && p.rest != "" {
+		_, width := utf8.DecodeRuneInString(p.rest)
+		return span{end, end + width}
+	}
+	return span{end - len(p.token), end}
+}
+
+var comparison = map[string]string{"=": "eq", "!=": "ne", ">": "gt", ">=": "gte", "<": "lt", "<=": "lte"}
+
+// Numeric comparisons bind less tightly than sums and products.
 // Limit grouping during parsing as well as the final shape of a long chain.
 func (p *formulaParser) parse(level, depth int) (*Formula, error) {
 	if depth > MaxDepth || p.count >= maxFormulaNodes {
@@ -94,24 +114,33 @@ func (p *formulaParser) parse(level, depth int) (*Formula, error) {
 		if err != nil {
 			return nil, err
 		}
-		for level == 1 && (p.token == "+" || p.token == "-") || level == 2 && p.token == "*" {
-			op := p.token
+		for level == 0 && comparison[p.token] != "" || level == 1 && (p.token == "+" || p.token == "-") || level == 2 && (p.token == "*" || p.token == "/") {
+			op, loc := p.token, p.location()
+			if level == 0 {
+				op = comparison[p.token]
+			}
 			p.advance()
 			p.count++
 			right, err := p.parse(level+1, depth)
 			if err != nil {
 				return nil, err
 			}
-			left = &Formula{Op: op, Left: left, Right: right}
+			left = &Formula{Op: op, Left: left, Right: right, location: loc}
+			if level == 0 {
+				break
+			}
 		}
 		return left, nil
 	}
-	token := p.token
+	token, loc := p.token, p.location()
 	p.advance()
 	switch token {
 	case "(":
-		child, err := p.parse(1, depth+1)
-		if err != nil || p.token != ")" {
+		child, err := p.parse(0, depth+1)
+		if err != nil {
+			return nil, err
+		}
+		if p.token != ")" {
 			return nil, ErrInvalid
 		}
 		p.advance()
@@ -123,14 +152,14 @@ func (p *formulaParser) parse(level, depth int) (*Formula, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &Formula{Op: "-", Left: &Formula{Op: "number", Number: "0"}, Right: right}, nil
+		return &Formula{Op: "-", location: loc, Left: &Formula{Op: "number", location: loc, Number: "0"}, Right: right}, nil
 	}
 	p.count++
 	if p.token == "(" {
-		call := &Formula{Op: "call", Name: strings.ToUpper(token)}
+		call := &Formula{Op: "call", location: loc, Name: strings.ToUpper(token)}
 		p.advance()
 		for {
-			arg, err := p.parse(1, depth+1)
+			arg, err := p.parse(0, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -145,7 +174,7 @@ func (p *formulaParser) parse(level, depth int) (*Formula, error) {
 		}
 		p.advance()
 		if err := ValidateCall(call.Name, call.Args); err != nil {
-			return nil, err
+			return nil, loc.issue("call", err)
 		}
 		return call, nil
 	}
@@ -155,20 +184,20 @@ func (p *formulaParser) parse(level, depth int) (*Formula, error) {
 	}
 	// Tags are consumed as a single token, so a tag cannot name a function.
 	if fieldtypes.ValidDecimal(token) {
-		return &Formula{Op: "number", Number: token}, nil
+		return &Formula{Op: "number", location: loc, Number: token}, nil
 	}
 	if strings.HasPrefix(token, "{") || !p.editor && strings.HasPrefix(token, "[") {
 		token = token[1 : len(token)-1]
 	} else if p.editor {
-		return nil, ErrInvalid
+		return nil, loc.issue("token", ErrInvalid)
 	}
 	if path, ok := strings.CutPrefix(token, "$source."); ok && ValidPath(path) {
-		return &Formula{Op: "source", Source: path}, nil
+		return &Formula{Op: "source", location: loc, Source: path}, nil
 	}
 	if ValidPath(token) {
-		return &Formula{Op: "field", Field: token}, nil
+		return &Formula{Op: "field", location: loc, Field: token}, nil
 	}
-	return nil, ErrInvalid
+	return nil, loc.issue("token", ErrInvalid)
 }
 
 // ResultKind checks a parsed formula using only the kinds of its referenced
@@ -178,6 +207,14 @@ func (f *Formula) ResultKind(kindOf func(path string) (string, error)) (string, 
 	if f == nil {
 		return "", ErrInvalid
 	}
+	kind, err := f.resultKind(kindOf)
+	if err != nil {
+		return "", f.location.issue(f.Op, err)
+	}
+	return kind, nil
+}
+
+func (f *Formula) resultKind(kindOf func(path string) (string, error)) (string, error) {
 	switch f.Op {
 	case "field", "source":
 		if kindOf == nil {
@@ -197,17 +234,21 @@ func (f *Formula) ResultKind(kindOf func(path string) (string, error)) (string, 
 		return kind, nil
 	case "number":
 		return "decimal", nil
-	case "+", "-", "*":
+	case "+", "-", "*", "/", "eq", "ne", "lt", "lte", "gt", "gte":
 		for _, operand := range []*Formula{f.Left, f.Right} {
 			kind, err := operand.ResultKind(kindOf)
 			if err != nil {
 				return "", err
 			}
 			if !NumericKind(kind) {
-				return "", ErrInvalid
+				return "", operand.wrongKind(kind, "integer", "decimal")
 			}
 		}
-		return "decimal", nil
+		switch f.Op {
+		case "+", "-", "*", "/":
+			return "decimal", nil
+		}
+		return "boolean", nil
 	case "call":
 		kinds := make([]string, len(f.Args))
 		for i, arg := range f.Args {
@@ -223,7 +264,21 @@ func (f *Formula) ResultKind(kindOf func(path string) (string, error)) (string, 
 		if f.Name == "ROUND" && len(kinds) == 2 {
 			kinds[1] = "integer"
 		}
-		return CallResult(f.Name, kinds)
+		fn, _ := signatureFor(f.Name, len(kinds))
+		if i := invalidArgument(fn, kinds); i >= 0 {
+			arg := f.Args[i]
+			spec := fn.Arguments[min(i, len(fn.Arguments)-1)]
+			expected := spec.Kinds
+			if fn.Name == "IF" && i == 2 || spec.Variadic && i > 0 {
+				sameAs := kinds[max(1, fn.ResultArgument)-1]
+				expected = []string{sameAs}
+				if NumericKind(sameAs) {
+					expected = []string{"integer", "decimal"}
+				}
+			}
+			return "", arg.wrongKind(kinds[i], expected...)
+		}
+		return callResult(fn, kinds), nil
 	default:
 		return "", ErrInvalid
 	}

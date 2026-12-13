@@ -14,8 +14,8 @@ import (
 )
 
 // StageBulkImport consumes a completed local spool. The queue entry and all
-// immutable pages become visible together. An active duplicate already owns
-// its input and does not copy the spool a second time.
+// immutable pages become visible together. An active duplicate owns its
+// input. A terminal duplicate already discarded it. Neither needs a copy.
 func (r *RecordRepository) StageBulkImport(ctx context.Context, p access.Principal, object string, req jobs.Request, want int, next bulk.InputPages) (jobs.Job, error) {
 	if _, ok := humanPrincipal(p); !ok || p.SubjectID != req.SubjectID {
 		return jobs.Job{}, access.ErrInvalidCredential
@@ -33,7 +33,7 @@ func (r *RecordRepository) StageBulkImport(ctx context.Context, p access.Princip
 		}
 		var err error
 		j, err = EnqueueJobTx(ctx, t.Tx, req)
-		if err != nil {
+		if err != nil || j.State != "queued" && j.State != "running" {
 			return err
 		}
 		var staged bool

@@ -16,13 +16,15 @@ import (
 
 	storageadapter "mpcrm/internal/adapters/storage"
 	"mpcrm/internal/config"
+	"mpcrm/internal/core/drafts"
 	"mpcrm/internal/core/jobs"
 	core "mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/storage"
-	"mpcrm/internal/core/storage/httpapi"
 	"mpcrm/internal/iam"
 	"mpcrm/internal/postgres"
+	"mpcrm/internal/redis"
+	"mpcrm/internal/testutil/draftredis"
 	testmetadata "mpcrm/internal/testutil/metadata"
 )
 
@@ -64,9 +66,16 @@ func TestStorageAdministratorAndScopedTransfers(t *testing.T) {
 	}
 	filesvc := storage.NewService(repo, adapters, nil)
 	recordRepo := db.Records(catalog.Snapshot).WithRolePublication(catalog.PublishPendingRoles)
+	var forms *drafts.Service
+	if os.Getenv("MPCRM_TEST_DRAFT_REDIS_URL") != "" {
+		client, namespace := draftredis.Client(t)
+		ds := redis.NewDraftStore(client, namespace)
+		recordRepo = recordRepo.WithDraftExpiry(ds.DraftExpiry)
+		forms = drafts.NewService(ds, recordRepo)
+	}
 	providers := webProviders(accounts, sessions, catalog, recordRepo)
 	providers.Storage = repo.WithCatalog(catalog.Snapshot)
-	server, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: graphOrigin}, sessions, providers, recordAPI{repository: recordRepo, keys: accounts, snapshot: catalog.Snapshot, storage: httpapi.Public{Files: filesvc, Allowed: recordRepo.CanAccessStorage}})
+	server, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: graphOrigin}, sessions, providers, recordAPI{repository: recordRepo, drafts: forms, keys: accounts, snapshot: catalog.Snapshot, storage: fileAPI(filesvc, recordRepo)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +107,7 @@ func TestStorageAdministratorAndScopedTransfers(t *testing.T) {
 	}
 	web.call("PUT", binding, map[string]string{"primaryId": targets[0], "replicaId": targets[1]}, 204, nil)
 	var key iam.RecordKeyGrant
-	web.call("POST", keys, map[string]any{"name": "Storage client", "scopes": []string{"storage:files:read", "storage:files:write", "storage:backups:read", "storage:logs:read", "storage:logs:write"}}, 201, &key)
+	web.call("POST", keys, map[string]any{"name": "Storage client", "scopes": []string{"records:read", "records:write", "storage:files:read", "storage:files:write", "storage:backups:read", "storage:logs:read", "storage:logs:write"}}, 201, &key)
 	if key.Token == "" {
 		t.Fatal("did not issue token")
 	}
@@ -147,6 +156,8 @@ func TestStorageAdministratorAndScopedTransfers(t *testing.T) {
 			t.Fatalf("%s copy differs: %v", dir, err)
 		}
 	}
+	checkBoundUploads(t, web, receipt.ID, transfer, forms != nil, pool)
+	checkKeyUpload(t, recordHTTPFixture{T: t, addr: web.addr, key: key.Token, client: client}, transfer)
 	transfer("GET", "/api/v1/storage/backups/"+receipt.ID, nil, 403)
 	transfer("GET", "/api/v1/storage/logs/"+receipt.ID, nil, 403)
 	// Publish a local backup policy. Access takes effect on the existing key,

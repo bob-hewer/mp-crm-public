@@ -33,11 +33,11 @@ func TestS3CompatibleServerRoundTrip(t *testing.T) {
 	for _, purpose := range storage.Purposes() {
 		key := purpose + "/" + identity.New()
 		expected := "S3-compatible transfer\x00" + purpose
-		if err = d.Put(t.Context(), c, key, fixtureFile(t, expected)); err != nil {
+		if err = d.Put(t.Context(), c, key, fixtureFile(t, expected), storage.DefaultUploadLimit); err != nil {
 			t.Fatal("upload", purpose, err)
 		}
 		dst := fixtureFile(t, "")
-		if _, err = d.Get(t.Context(), c, key, dst); err != nil || readData(t, dst) != expected {
+		if _, err = d.Get(t.Context(), c, key, dst, storage.DefaultUploadLimit); err != nil || readData(t, dst) != expected {
 			t.Fatal("download", purpose, err)
 		}
 	}

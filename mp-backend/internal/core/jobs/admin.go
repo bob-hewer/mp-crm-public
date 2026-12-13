@@ -30,6 +30,7 @@ type Stats struct {
 	Running          int64      `json:"running"`
 	Succeeded        int64      `json:"succeeded"`
 	Failed           int64      `json:"failed"`
+	Canceled         int64      `json:"canceled"`
 	OldestQueuedAt   *time.Time `json:"oldestQueuedAt,omitempty"`
 	OldestAgeSeconds int64      `json:"oldestAgeSeconds"`
 }

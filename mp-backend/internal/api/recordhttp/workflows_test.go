@@ -1,0 +1,155 @@
+package recordhttp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/workflows"
+	"mpcrm/internal/iam"
+)
+
+func TestWorkflowRoutes(t *testing.T) {
+	run := "/workflow-runs/" + records.NewID()
+	for _, tc := range []struct {
+		path, methods        string
+		sessionOnly, keyOnly bool
+	}{
+		{"/actions", "GET", false, false},
+		{"/actions/review/preview", "POST", false, false},
+		{"/actions/review/run", "POST", false, false},
+		{"/webhooks/review", "POST", false, true},
+		{"/workflow-inbox", "GET", true, false},
+		{run, "GET", false, false},
+		{run + "/answer", "POST", true, false},
+		{run + "/retry", "POST", false, false},
+		{run + "/cancel", "POST", false, false},
+		{"/admin/workflows/review", "GET, PUT", true, false},
+		{"/admin/workflows/review/publish", "POST", true, false},
+	} {
+		route, ok := Match(tc.path)
+		if !ok || !route.workflow || route.Methods != tc.methods || route.BrowserOnly() != tc.sessionOnly || route.IntegrationOnly() != tc.keyOnly {
+			t.Errorf("%s matched %+v", tc.path, route)
+		}
+	}
+	for _, path := range []string{"/actions/", "/actions/Review/preview", "/actions/a/run/", "/webhooks/a/", "/workflow-runs/invalid", run + "/", run + "/publish", "/admin/workflows", "/admin/workflows/a/", "/admin/workflows/a/publish/"} {
+		if _, ok := Match(path); ok {
+			t.Errorf("accepted %s", path)
+		}
+	}
+}
+
+type workflowRepository = workflows.Repository
+
+type workflowProbe struct {
+	records.Repository
+	workflowRepository
+	draft  workflows.Draft
+	input  workflows.Input
+	answer workflows.Answer
+}
+
+func (p *workflowProbe) SaveWorkflow(_ context.Context, _ iam.Principal, _ string, d workflows.Draft) (workflows.Draft, error) {
+	p.draft = d
+	return d, nil
+}
+
+func (p *workflowProbe) StartWorkflow(_ context.Context, _ iam.Principal, _, _ string, in workflows.Input, _ string) (workflows.Receipt, error) {
+	p.input = in
+	return workflows.Receipt{Version: 1}, nil
+}
+
+func (p *workflowProbe) RespondWorkflow(_ context.Context, _ iam.Principal, _, _ string, answer workflows.Answer) error {
+	p.answer = answer
+	return nil
+}
+
+func TestWorkflowCommandBodies(t *testing.T) {
+	probe := &workflowProbe{}
+	handler := &Handler{Repository: probe}
+	call := func(method, path, body string, keys ...string) error {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		for _, key := range keys {
+			req.Header.Add("Idempotency-Key", key)
+		}
+		route, ok := Match(req.URL.Path)
+		if !ok {
+			t.Fatal(path)
+		}
+		_, err := handler.Execute(httptest.NewRecorder(), req, iam.Principal{}, route)
+		return err
+	}
+	const draft = "/admin/workflows/testAction"
+	const body = `{"revision":0,"definition":{"label":"A","object":"Ticket","scope":"object","start":"done","nodes":{"done":{"kind":"end","with":{"a":{"literal":null},"b":{"literal":9007199254740993}}}}}}`
+	if err := call("PUT", draft, body); err != nil {
+		t.Fatal(err)
+	}
+	bindings := probe.draft.Definition.Nodes["done"].With
+	if string(bindings["a"].Literal) != "null" || string(bindings["b"].Literal) != "9007199254740993" {
+		t.Fatal(bindings)
+	}
+	for _, subst := range [][2]string{
+		{`"revision":0`, `"revision":null`},
+		{`"revision":0`, `"revision":1.1`},
+		{`"revision":0`, `"revision":0,"published":1`},
+		{`"label":"A",`, ""},
+		{`"label":"A"`, `"label":"A","suppressTriggers":null`},
+		{`"kind":"end"`, `"kind":null`},
+		{`"kind":"end"`, `"Kind":"end"`},
+		{`"kind":"end"`, `"kind":"end","kind":"end"`},
+		{`"literal":null`, `"unexpected":null`},
+		{`"literal":null`, `"literal":null,"ref":""`},
+		{`"literal":null`, `"expression":""`},
+		{`"kind":"end"`, `"kind":"wait","seconds":0`},
+		{`"kind":"end"`, `"kind":"foreach","limit":0`},
+		{`"kind":"end"`, `"kind":"form","assignee":{}`},
+		{`"kind":"end"`, `"kind":"condition","test":{"ref":""}`},
+		{`"kind":"end"`, `"kind":"command","commands":[{"op":"create"}]`},
+		{`"kind":"end"`, `"kind":"read","next":""`},
+	} {
+		if err := call("PUT", draft, strings.Replace(body, subst[0], subst[1], 1)); !errors.Is(err, records.ErrInvalid) {
+			t.Errorf("accepted %q, err=%v", subst[1], err)
+		}
+	}
+	const run = "/actions/testAction/run"
+	const values = `{"values":{"amount":9007199254740993}}`
+	if err := call("POST", run, values, "request"); err != nil || probe.input.Values["amount"] != json.Number("9007199254740993") {
+		t.Fatal(err, probe.input)
+	}
+	id := records.NewID()
+	answer := "/workflow-runs/" + id + "/answer"
+	if err := call("POST", answer, `{"node":"review","values":{"approved":false}}`); err != nil || probe.answer.Node != "review" || probe.answer.Values["approved"] != false {
+		t.Fatal(err, probe.answer)
+	}
+	for _, tc := range []struct {
+		path, body string
+		keys       []string
+	}{
+		{run, values, nil},
+		{run, values, []string{"a", "b"}},
+		{run + "?verbose=1", values, []string{"a"}},
+		{run, `{"values":[]}`, []string{"a"}},
+		{run, `{"values":{},"id":"` + id + `","ids":["` + id + `"]}`, []string{"a"}},
+		{run, `{"ids":[]}`, []string{"a"}},
+		{run, `{"id":null}`, []string{"a"}},
+		{run, `{"version":1}`, []string{"a"}},
+		{"/actions/testAction/preview", values, []string{"a"}},
+		{draft + "/publish", `{"revision":0,"active":true}`, nil},
+		{draft + "/publish", `{"revision":1,"active":"true"}`, nil},
+		{answer, `{"node":"review"}`, nil},
+		{answer, `{"node":"review","values":null}`, nil},
+		{"/workflow-runs/" + id + "/cancel", "{}", nil},
+	} {
+		if err := call("POST", tc.path, tc.body, tc.keys...); !errors.Is(err, records.ErrInvalid) {
+			t.Errorf("accepted %s %s, err=%v", tc.path, tc.body, err)
+		}
+	}
+}

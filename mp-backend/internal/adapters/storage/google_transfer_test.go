@@ -130,6 +130,9 @@ func TestGoogleDriveServiceAccountTransfersThroughRclone(t *testing.T) {
 			return
 		}
 		switch {
+		case r.Method == "DELETE" && r.URL.Path == "/drive/v3/files/fixture-object" && object != nil:
+			object = nil
+			w.WriteHeader(http.StatusNoContent)
 		case r.Method == "GET" && r.URL.Path == "/drive/v3/files":
 			q := r.URL.Query().Get("q")
 			files := []any{}
@@ -181,15 +184,23 @@ func TestGoogleDriveServiceAccountTransfersThroughRclone(t *testing.T) {
 		}
 	}))
 	driver := GoogleDrive{}
-	if err := driver.Put(t.Context(), c, objectKey, fixtureFile(t, content)); err != nil {
+	if err := driver.Put(t.Context(), c, objectKey, fixtureFile(t, content), storage.DefaultUploadLimit); err != nil {
 		t.Fatal("Drive upload", err)
 	}
 	dst := fixtureFile(t, "old")
-	if _, err := driver.Get(t.Context(), c, objectKey, dst); err != nil {
+	if _, err := driver.Get(t.Context(), c, objectKey, dst, storage.DefaultUploadLimit); err != nil {
 		t.Fatal("Drive download", err)
+	}
+	for range 2 {
+		if err := driver.Remove(t.Context(), c, objectKey); err != nil {
+			t.Fatal("remove Drive file", err)
+		}
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	if object != nil {
+		t.Fatal("Drive file remains")
+	}
 	if tokens == 0 || writes != 1 || reads != 1 || readData(t, dst) != content {
 		t.Fatalf("tokens=%d writes=%d reads=%d", tokens, writes, reads)
 	}

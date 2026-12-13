@@ -40,9 +40,9 @@ type streamInput struct {
 // connection for the browser. Only a completely received, valid input is queued.
 func (s *Service) SubmitStream(ctx context.Context, p access.Principal, object string, batch int, key string, input io.Reader) (jobs.Job, error) {
 	if batch == 0 {
-		batch = 50
+		batch = records.DefaultPageSize
 	}
-	if !metadata.ValidObjectKey(object) || batch < 1 || batch > 100 || input == nil || (key != "" && !records.ValidReplayKey(key)) {
+	if !metadata.ValidObjectKey(object) || batch < 1 || batch > records.MaxRequestRecords || input == nil || (key != "" && !records.ValidReplayKey(key)) {
 		return jobs.Job{}, jobs.ErrInvalid
 	}
 	if err := s.authorize(ctx, p, ImportKind, object); err != nil {
@@ -198,7 +198,7 @@ func parseStream(raw json.RawMessage) (request, bool) {
 		return q, false
 	}
 	var info streamInput
-	if json.Unmarshal(raw, &info) != nil || info.Input != "ndjson" || !metadata.ValidObjectKey(info.Object) || info.Batch < 1 || info.Batch > 100 || info.Rows < 1 || info.Rows > MaxStreamBytes || info.Pages < 1 || info.Pages > info.Rows || info.Rows > info.Pages*info.Batch || len(info.Digest) != 64 {
+	if json.Unmarshal(raw, &info) != nil || info.Input != "ndjson" || !metadata.ValidObjectKey(info.Object) || info.Batch < 1 || info.Batch > records.MaxRequestRecords || info.Rows < 1 || info.Rows > MaxStreamBytes || info.Pages < 1 || info.Pages > info.Rows || info.Rows > info.Pages*info.Batch || len(info.Digest) != 64 {
 		return q, false
 	}
 	if _, err := hex.DecodeString(info.Digest); err != nil {

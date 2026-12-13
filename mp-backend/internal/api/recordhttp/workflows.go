@@ -1,0 +1,296 @@
+package recordhttp
+
+import (
+	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
+	"errors"
+	"net/http"
+	"strings"
+
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/workflows"
+	"mpcrm/internal/iam"
+)
+
+// These routes share the record authentication, request budget and failure
+// envelopes. Only an integration key may submit an incoming webhook. A human
+// session is required for definition changes and responding to a form.
+func matchWorkflow(path string) (Route, bool) {
+	route := Route{workflow: true, Methods: "GET"}
+	switch path {
+	case "/actions":
+		route.operation = "actions"
+	case "/workflow-inbox":
+		route.operation = "workflow_inbox"
+	default:
+		path, ok := strings.CutPrefix(path, "/")
+		if !ok {
+			return Route{}, false
+		}
+		group, tail, ok := strings.Cut(path, "/")
+		if !ok {
+			return Route{}, false
+		}
+		key, suffix, extra := strings.Cut(tail, "/")
+		route.ID = key
+		switch group {
+		case "actions":
+			if !workflows.ValidName(key) || suffix != "preview" && suffix != "run" {
+				return Route{}, false
+			}
+			route.Methods, route.operation = "POST", suffix
+		case "webhooks":
+			if !workflows.ValidName(key) || extra {
+				return Route{}, false
+			}
+			route.Methods, route.operation = "POST", "webhook"
+		case "workflow-runs":
+			if !records.ValidID(key) {
+				return Route{}, false
+			}
+			if !extra {
+				route.operation = "workflow_run"
+			} else if suffix == "answer" || suffix == "cancel" || suffix == "retry" {
+				route.Methods, route.operation = "POST", suffix
+			} else {
+				return Route{}, false
+			}
+		case "admin":
+			if key != "workflows" {
+				return Route{}, false
+			}
+			key, suffix, extra = strings.Cut(suffix, "/")
+			if !workflows.ValidName(key) || extra && suffix != "publish" {
+				return Route{}, false
+			}
+			route.ID = key
+			if extra {
+				route.Methods, route.operation = "POST", "workflow_publish"
+			} else {
+				route.Methods, route.operation = "GET, PUT", "workflow_draft"
+			}
+		default:
+			return Route{}, false
+		}
+	}
+	return route, true
+}
+
+func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.Principal, path Route) (Result, error) {
+	if r.URL.RawQuery != "" {
+		return Result{}, records.ErrInvalid
+	}
+	if p.KeyID != "" && path.BrowserOnly() || p.KeyID == "" && path.IntegrationOnly() {
+		return Result{}, records.ErrNotFound
+	}
+	keys := r.Header.Values("Idempotency-Key")
+	var requestID string
+	if path.operation == "run" || path.operation == "webhook" {
+		if len(keys) != 1 || !records.ValidReplayKey(keys[0]) {
+			return Result{}, records.ErrInvalid
+		}
+		requestID = keys[0]
+	} else if len(keys) != 0 {
+		return Result{}, records.ErrInvalid
+	}
+	var body map[string]any
+	var err error
+	if r.Method == http.MethodGet || path.operation == "cancel" || path.operation == "retry" {
+		if !emptyBody(r) {
+			return Result{}, records.ErrInvalid
+		}
+	} else {
+		body, err = readCommandObject(w, r)
+		if err != nil {
+			return Result{}, err
+		}
+	}
+	repo, ok := h.Repository.(workflows.Repository)
+	if !ok {
+		return Result{}, records.ErrUnavailable
+	}
+	ctx := r.Context()
+	switch path.operation {
+	case "actions":
+		actions, err := repo.WorkflowActions(ctx, p)
+		if actions == nil {
+			actions = []workflows.Action{}
+		}
+		return Result{http.StatusOK, struct {
+			Items []workflows.Action `json:"items"`
+		}{actions}}, err
+	case "workflow_inbox":
+		inbox, err := repo.WorkflowInbox(ctx, p)
+		if inbox == nil {
+			inbox = []workflows.Run{}
+		}
+		return Result{http.StatusOK, struct {
+			Items []workflows.Run `json:"items"`
+		}{inbox}}, err
+	case "workflow_run":
+		run, err := repo.WorkflowRun(ctx, p, path.ID)
+		return Result{http.StatusOK, run}, err
+	case "workflow_draft":
+		if r.Method == http.MethodGet {
+			draft, err := repo.WorkflowDraft(ctx, p, path.ID)
+			return Result{http.StatusOK, draft}, err
+		}
+		draft, err := decodeWorkflowDraft(body)
+		if err != nil {
+			return Result{}, err
+		}
+		saved, err := repo.SaveWorkflow(ctx, p, path.ID, draft)
+		return Result{http.StatusOK, saved}, err
+	case "workflow_publish":
+		revision, ok := parseVersion(body["revision"])
+		active, isBool := body["active"].(bool)
+		if !ok || !isBool || len(body) != 2 {
+			return Result{}, records.ErrInvalid
+		}
+		draft, err := repo.PublishWorkflow(ctx, p, path.ID, revision, active)
+		return Result{http.StatusOK, draft}, err
+	case "answer", "cancel", "retry":
+		var answer workflows.Answer
+		if path.operation == "answer" {
+			answer.Node, _ = body["node"].(string)
+			answer.Values, _ = body["values"].(map[string]any)
+			if !workflows.ValidName(answer.Node) || len(body) != 2 || answer.Values == nil {
+				return Result{}, records.ErrInvalid
+			}
+		}
+		return Result{Status: http.StatusNoContent}, repo.RespondWorkflow(ctx, p, path.ID, path.operation, answer)
+	case "run", "preview", "webhook":
+		input, err := decodeWorkflowInput(body)
+		if err != nil {
+			return Result{}, err
+		}
+		receipt, err := repo.StartWorkflow(ctx, p, path.ID, path.operation, input, requestID)
+		status := http.StatusAccepted
+		if path.operation == "preview" {
+			status = http.StatusOK
+		}
+		return Result{status, receipt}, err
+	}
+	return Result{}, records.ErrInvalid
+}
+
+func decodeWorkflowInput(body map[string]any) (workflows.Input, error) {
+	var in workflows.Input
+	for key, v := range body {
+		switch key {
+		case "id":
+			in.ID, _ = v.(string)
+			if !records.ValidID(in.ID) {
+				return in, records.ErrInvalid
+			}
+		case "ids":
+			var ok bool
+			in.IDs, ok = recordIDs(v)
+			if !ok || len(in.IDs) == 0 {
+				return in, records.ErrInvalid
+			}
+		case "values":
+			in.Values, _ = v.(map[string]any)
+			if in.Values == nil {
+				return in, records.ErrInvalid
+			}
+		default:
+			return in, records.ErrInvalid
+		}
+	}
+	if in.ID != "" && in.IDs != nil {
+		return in, records.ErrInvalid
+	}
+	return in, nil
+}
+
+// readCommandObject already checked UTF-8, duplicate names and the nesting
+// limit with exact numbers. Match every nested member by its exact JSON tag.
+// Only an authored binding literal can contain an explicit null.
+var workflowMembers = jsonv2.UnmarshalFromFunc(func(d *jsontext.Decoder, dst any) error {
+	if _, literal := dst.(*json.RawMessage); !literal && d.PeekKind() == 'n' {
+		return records.ErrInvalid
+	}
+	b, binding := dst.(*workflows.Binding)
+	if !binding {
+		return errors.ErrUnsupported
+	}
+	// Distinguish a missing optional binding from an explicit empty object.
+	// The same applies to the explicit JSON literal null.
+	var fields map[string]json.RawMessage
+	if err := jsonv2.UnmarshalDecode(d, &fields); err != nil || len(fields) != 1 {
+		return records.ErrInvalid
+	}
+	switch {
+	case fields["literal"] != nil:
+		b.Literal = fields["literal"]
+	case fields["expression"] != nil:
+		if json.Unmarshal(fields["expression"], &b.Expression) != nil || b.Expression == "" {
+			return records.ErrInvalid
+		}
+	case fields["ref"] != nil:
+		if json.Unmarshal(fields["ref"], &b.Ref) != nil || b.Ref == "" {
+			return records.ErrInvalid
+		}
+	default:
+		return records.ErrInvalid
+	}
+	return nil
+})
+
+// Typed zero values are valid for omitted options. Reject explicit empty
+// identifiers and zero limits before those distinctions are lost on save.
+func checkWorkflowMembers(def map[string]any, typed workflows.Definition) error {
+	trigger, _ := def["trigger"].(map[string]any)
+	if trigger["webhookKey"] == "" || def["compensation"] == "" {
+		return records.ErrInvalid
+	}
+	nodes, _ := def["nodes"].(map[string]any)
+	for id, node := range typed.Nodes {
+		raw, _ := nodes[id].(map[string]any)
+		for _, key := range []string{"next", "else", "process", "destination"} {
+			if raw[key] == "" {
+				return &workflows.Issue{Node: id, Input: key}
+			}
+		}
+		if raw["seconds"] != nil && node.Seconds == 0 {
+			return &workflows.Issue{Node: id, Input: "seconds"}
+		}
+		if raw["limit"] != nil && node.Limit == 0 {
+			return &workflows.Issue{Node: id, Input: "limit"}
+		}
+		commands, _ := raw["commands"].([]any)
+		for _, item := range commands {
+			cmd, _ := item.(map[string]any)
+			if cmd["object"] == nil {
+				return &workflows.Issue{Node: id, Input: "commands"}
+			}
+		}
+	}
+	return nil
+}
+
+func decodeWorkflowDraft(body map[string]any) (workflows.Draft, error) {
+	var draft workflows.Draft
+	definition, ok := body["definition"].(map[string]any)
+	if len(body) != 2 || !ok {
+		return draft, records.ErrInvalid
+	}
+	if body["revision"] != json.Number("0") {
+		draft.Revision, ok = parseVersion(body["revision"])
+		if !ok {
+			return draft, records.ErrInvalid
+		}
+	}
+	for _, field := range []string{"label", "object", "scope", "start", "nodes"} {
+		if definition[field] == nil {
+			return draft, records.ErrInvalid
+		}
+	}
+	raw, err := json.Marshal(definition)
+	if err != nil || jsonv2.Unmarshal(raw, &draft.Definition, jsonv2.RejectUnknownMembers(true), jsonv2.WithUnmarshalers(workflowMembers)) != nil {
+		return draft, records.ErrInvalid
+	}
+	return draft, checkWorkflowMembers(definition, draft.Definition)
+}

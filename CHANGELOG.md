@@ -4,6 +4,10 @@
 
 ### Added
 
+- The Go browser API supports [kanban, calendars and analytics](docs/architecture/GO_PRESENTATION.md). Both APIs can preview and commit [pipeline transitions](docs/architecture/GO_PIPELINES.md) with capacity limits and stage history.
+- Administrators can publish [versioned processes](docs/architecture/GO_WORKFLOWS.md) in Go. Buttons, API calls, record changes, pipeline transitions and schedules can start work that continues across restarts, including forms and approvals.
+- Administrators can rotate integration credentials. API clients can invoke bound processes, receive [signed webhooks](docs/architecture/GO_WEBHOOKS.md) and discover [their permitted API](docs/architecture/GO_OPENAPI.md).
+
 - The Go [browser and integration APIs](docs/architecture/QUERY_API_GO.md) support selected record fields, typed and text filters, cursor pagination, sorting, optional totals, NDJSON pages and title search across accessible objects.
 
 - The Go [storage settings API](docs/architecture/GO_STORAGE.md#browse-and-create-cloud-folders) can browse and create folders on Google Drive and Yandex Disk before saving a connection.
@@ -49,6 +53,11 @@
 - Remove the separate publisher and restore services from the maintained Compose deployment. The application handles authorized configuration publication and restoration directly.
 
 ### Fixed
+
+- Go integration upserts now publish history, live changes and automation events once per committed change. Cancelling a draft save during history processing releases the draft for editing.
+- Go checks division in dependent virtual comparisons and templates before accepting a source change. Boards, calendars and analytics now include readable virtual dependencies in their live subscriptions.
+- A relation offered by the Go picker can be saved when only an intermediate display label is hidden.
+- File copy repair checks the current lifetime of a Go draft before skipping an upload whose initial deadline has passed.
 
 - The Go record graph now saves single membership edits made from the opposite side of a replaced relation. Contradictory full replacements still fail.
 - Role imports keep retrying permission publication after a temporary outage or worker restart without creating the roles again.

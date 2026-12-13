@@ -8,7 +8,10 @@ import (
 	"net/http"
 	"strings"
 
+	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/jobs/bulk"
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/metadata/publication"
 	"mpcrm/internal/iam"
 	"testing"
 )
@@ -191,5 +194,54 @@ func TestAdminMetadataRetypeEnvelope(t *testing.T) {
 	want := metadata.RetypeConfirmation{Object: "Deal", Field: "total", From: "decimal", To: "text", Irreversible: true}
 	if send(good) != 200 || svc.submits != 1 || len(svc.retypes) != 1 || svc.retypes[0] != want || string(svc.objects["Deal"]) != "{}" {
 		t.Fatal(svc)
+	}
+}
+
+type schemaQueueSpy struct {
+	metadataSpy
+	job jobs.Job
+}
+
+func (s *schemaQueueSpy) QueueAs(_ context.Context, actor iam.Principal, expected string, objects map[string]json.RawMessage) (jobs.Job, error) {
+	s.expected, s.objects = expected, objects
+	s.job = jobs.Job{ID: webJobID, SubjectID: actor.SubjectID, Group: bulk.Group, Kind: publication.SchemaPlanKind, State: "queued", Payload: json.RawMessage(`{"private":true}`)}
+	return s.job, nil
+}
+
+func TestAdminMetadataBackgroundPublication(t *testing.T) {
+	service := new(schemaQueueSpy)
+	repo := new(jobFixture)
+	h := NewRouter(origin, Providers{Sessions: new(testIAM), Metadata: service, Jobs: JobServices{Repository: repo}, CanAccessResource: func(context.Context, iam.Principal, string, string, string) (bool, error) { return true, nil }})
+	cookie := h.cookie(sessionCookie, "").Name + "=signed-in"
+	for _, tc := range []struct {
+		fragment string
+		status   int
+	}{{`"background":null`, 400}, {`"background":true,"retypes":[]`, 400}, {`"background":"yes"`, 400}, {`"background":true`, 202}} {
+		body := fmt.Sprintf(`{"revision":%q,"objects":{"Foo":{}},%s}`, previousRevision, tc.fragment)
+		w := call(h, "POST", adminPath, body, "Cookie", cookie, "Origin", origin, "X-CSRF-Token", "session-csrf", "Content-Type", "application/json")
+		if w.Code != tc.status || service.submits != 0 || strings.Contains(w.Body.String(), "private") {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		if w.Code != 202 {
+			if service.expected != "" {
+				t.Fatal("invalid request reached worker")
+			}
+			continue
+		}
+		if w.Header().Get("Location") != "/api/web/jobs/"+webJobID || service.expected != previousRevision || len(service.objects) != 1 || service.job.SubjectID != "account" || !strings.Contains(w.Body.String(), `"state":"queued"`) {
+			t.Fatal(w.Header(), w.Body.String())
+		}
+	}
+	repo.run = service.job
+	w := call(h, "GET", "/jobs/"+webJobID, "", "Cookie", cookie)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), publication.SchemaPlanKind) || strings.Contains(w.Body.String(), "private") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := call(h, "GET", "/jobs/"+webJobID+"/result", "", "Cookie", cookie); w.Code != 404 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	repo.run.SubjectID = "other"
+	if w := call(h, "GET", "/jobs/"+webJobID, "", "Cookie", cookie); w.Code != 404 {
+		t.Fatal(w.Code, w.Body.String())
 	}
 }

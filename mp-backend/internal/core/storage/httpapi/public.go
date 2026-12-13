@@ -19,6 +19,7 @@ import (
 )
 
 type FileTransfers interface {
+	UploadLimit() int64
 	Upload(context.Context, string, io.Reader) (storage.File, error)
 	Download(context.Context, string, string) (storage.File, io.ReadCloser, error)
 }
@@ -26,8 +27,9 @@ type FileTransfers interface {
 // Public serves uploads and downloads within the authenticated application user's
 // current rights. Key scopes independently cap those rights for this credential.
 type Public struct {
-	Files   FileTransfers
-	Allowed func(context.Context, access.Principal, string, string) (bool, error)
+	Attachments storage.Attachments
+	Files       FileTransfers
+	Allowed     func(context.Context, access.Principal, string, string) (bool, error)
 }
 
 // PublicResponses applies the integration API's standard error and JSON envelopes.
@@ -39,6 +41,9 @@ type PublicResponses struct {
 
 // Match returns the accepted method and an action that requires an authenticated principal.
 func (api Public) Match(path string, out PublicResponses) (string, func(http.ResponseWriter, *http.Request, access.Principal), bool) {
+	if method, handler, ok := api.MatchAttachment(path, false, out); ok {
+		return method, handler, true
+	}
 	rest, ok := strings.CutPrefix(path, "/storage/")
 	if !ok {
 		return "", nil, false
@@ -103,7 +108,7 @@ func (api Public) serve(w http.ResponseWriter, r *http.Request, p access.Princip
 			out.Error(w, 415, "UNSUPPORTED_MEDIA_TYPE", "Send an application/octet-stream body.")
 			return
 		}
-		if r.ContentLength > storage.MaxFileSize {
+		if r.ContentLength > api.Files.UploadLimit() {
 			out.fileError(w, storage.ErrTooLarge)
 			return
 		}
@@ -115,6 +120,19 @@ func (api Public) serve(w http.ResponseWriter, r *http.Request, p access.Princip
 		w.Header().Set("Location", fmt.Sprintf("/api/v1/storage/%s/%s", purpose, f.ID))
 		out.JSON(w, 201, uploadReceipt{f.ID, purpose, f.Size, f.SHA256})
 		return
+	}
+	// Managed content has a narrower owner or field ACL. It can only be
+	// downloaded through the attachment route, even with general file rights.
+	if purpose == storage.Files && api.Attachments.Claims != nil {
+		managed, err := api.Attachments.Claims.ManagedUpload(ctx, id)
+		if err != nil {
+			out.unavailable(w)
+			return
+		}
+		if managed {
+			out.fileError(w, storage.ErrNotFound)
+			return
+		}
 	}
 	file, src, err := api.Files.Download(ctx, purpose, id)
 	if err != nil {

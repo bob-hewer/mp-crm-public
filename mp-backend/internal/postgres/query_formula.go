@@ -22,7 +22,7 @@ func (c *filterCompiler) formulaOperand(f *expressions.Formula, fx bool) (operan
 		v, err = c.scalarInput(f.Field, false)
 	case "source":
 		v, err = c.scalarInput(f.Source, true)
-	case "+", "-", "*":
+	case "+", "-", "*", "/", "eq", "ne", "lt", "lte", "gt", "gte":
 		a, err := c.formulaOperand(f.Left, true)
 		if err != nil {
 			return operand{}, err
@@ -34,8 +34,8 @@ func (c *filterCompiler) formulaOperand(f *expressions.Formula, fx bool) (operan
 		if a.kind != "decimal" || b.kind != "decimal" {
 			return operand{}, records.ErrInvalid
 		}
-		sql := "(COALESCE(" + a.sql + ",0) " + f.Op + " COALESCE(" + b.sql + ",0))"
-		return operand{sql, combineGuards(a.guard, b.guard), "decimal"}, nil
+		sql, kind := binaryFormulaSQL(f.Op, a.sql, b.sql)
+		return operand{sql, combineGuards(a.guard, b.guard), kind}, nil
 	default:
 		return operand{}, records.ErrInvalid
 	}

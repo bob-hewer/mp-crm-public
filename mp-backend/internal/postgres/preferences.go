@@ -11,7 +11,6 @@ import (
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/preferences"
-	"mpcrm/internal/core/schema"
 	"mpcrm/internal/iam"
 )
 
@@ -63,12 +62,11 @@ func (r *AccountRepository) WithPreferenceCache(cache preferences.Cache) *Accoun
 
 // Each read checks the current human identity, administrator grant and both
 // revisions in one SQL snapshot. A warm read never fetches the JSON columns.
-var preferenceQuery = ` FROM ` + accountUsers + ` u
- JOIN ` + accountIdentities + ` i ON i.id=u.id AND i.object_key='User'
+var preferenceQuery = ` FROM ` + activeHuman + `
  JOIN ` + preferenceStore + ` d ON d.section=$2 AND d.user_id IS NULL
  LEFT JOIN ` + preferenceStore + ` s ON s.section=d.section AND s.user_id=u.id AND s.format_version=d.format_version
  LEFT JOIN ` + administrators + ` a ON a.user_id=u.id
- WHERE u.id=$1 AND u.` + schema.AttributeColumn("userType") + `='user'`
+ WHERE u.id=$1`
 
 func readPreferences(ctx context.Context, db rowReader, p iam.Principal, section preferences.Section, cache preferences.Cache) (preferences.Snapshot, error) {
 	var view preferences.Snapshot

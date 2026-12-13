@@ -2,9 +2,27 @@
 
 ## Go record API
 
+### Root record limit
+
+Count the records the client is listing or acting on. Both APIs accept up to **200 roots per request**. For example, 200 orders with several line items each occupy 200 slots. Fetching line items as the main object counts those items as roots. A relation picker counts candidates. References inside values, related records and cascade effects use their own graph limits. Byte limits still apply.
+
+- Use 50 as the default list, search and picker size. Send an integer `limit` from 1 to 200. An explicit 0 or 201 returns HTTP 400. A [query](QUERY_API_GO.md#query-one-object) can return fewer items when it reaches the size budget. Continue with `nextCursor`. The full matching count can exceed 200.
+- Each explicit list of roots has the same maximum, including `ids` for row capabilities, `exclude` for a selection, `items` for either bulk mode, JSON import `rows` and export `ids`. An oversized request is rejected before execution. The server never silently discards the extra inputs.
+- For larger selections use [all matching records](#selecting-and-changing-multiple-records) and `mode: "chunked"`. Use [NDJSON file import or whole-object export](GO_JOBS_API.md#bulk-imports-and-exports) for larger transfers. The server processes at most 200 roots per step. A selection token carries its own total. Separate HTTP requests have independent commit boundaries.
+
+### Shared example for the record editor
+
+[The quote fixture](../../mp-backend/internal/app/testdata/quote.json) supplies metadata, decimal prices, a leap day and expected record values for a fresh installation. [The HTTP test](../../mp-backend/internal/app/record_graph_integration_test.go) uses an administrator and a key with record access. Browser tests can replay the same steps.
+
+1. Submit `objects` with the current revision to `POST /api/web/admin/metadata`. Use an empty object namespace for the example so numbering starts at one.
+2. Create a `RateCard` through `/api/v1/records/RateCard` using `tariff` as `values`. Copy the returned UUID into `line.tariffId`.
+3. Create a `QuoteLine` through `/api/web/records/QuoteLine` using the extended `line` as `values`. Both price fields should equal the initial rate.
+4. PATCH the rate card with its latest version and `change` as `values`. Read the line on both transports. Compare the subset of `values` in `expected`. The stored offer keeps the original price until the tariff link changes. The live lookup follows the rate card immediately.
+5. Delete the line at its latest version. Its ordinary integration GET returns 404. See [file examples](GO_ATTACHMENTS.md) and [discussion examples](GO_COLLABORATION.md) for staging files and creating comments before deletion.
+
 [Computed fields](CALCULATIONS.md#computed-fields-in-go) use the ordinary read-only scalar representation in `values` for both API families. Omit these keys from writes. A missing result and an explicitly returned null have different meanings.
 
-The web and v1 adapters use the same [PostgreSQL record repository](../../mp-backend/internal/postgres/records.go). Both APIs expose the routes by default. The [object ACL](ACL.md) limits rows and values for each authenticated actor. Human sessions and integration keys remain separate credentials. Audit values and credential fields are server-owned. Generic mutations cannot modify the User object.
+The web and v1 adapters use the same [PostgreSQL record repository](../../mp-backend/internal/postgres/records.go). Both APIs expose the shared record routes by default. Creation drafts exist only on the browser API. The [object ACL](ACL.md) limits rows and values for each authenticated actor. Human sessions and integration keys remain separate credentials. Audit values and credential fields are server-owned. Generic mutations cannot modify the User object.
 
 Use the [object catalog and row actions](QUERY_API_GO.md#object-catalog-and-row-actions) to build menus and the [saved views](QUERY_API_GO.md#saved-views) to initialize tables. For a creation form combine accepted edits with [creation defaults](FIELD_VALUES_GO.md#creation-defaults) and [private draft results](CALCULATIONS.md#private-draft-results). See [multi-record commands](#selecting-and-changing-multiple-records) for checkbox and query selections.
 
@@ -12,17 +30,18 @@ Record URLs are relative to either `/api/web` or `/api/v1`. See the [integration
 
 | Operation | Behavior |
 | --- | --- |
-| `POST /records/{object}/drafts` | Opens a private server-side draft and returns its UUID and revision. No business row exists yet. |
-| `GET`, `PATCH`, `DELETE` on `/records/{object}/drafts/{id}` | Read the known draft, validate and apply an edit, or discard the draft. DELETE takes the draft revision in the query. |
-| `POST /records/{object}/drafts/{id}/save` | Validates and commits every node and relation. Takes the expected draft revision in the body. |
-| `POST /records/{object}` | Creates the record with the supplied draft `id`, or generates one. Returns the committed `{id, version, values}`. |
-| `GET /records/{object}` and `GET /records/{object}/{id}` | Read a page ordered by ID or a single active record. The default `limit` is 50, with a maximum of 100. |
+| `POST /api/web/records/{object}/drafts` | Opens a private server-side draft and returns its UUID and revision. No business row exists yet. |
+| `GET`, `PATCH`, `DELETE` on `/api/web/records/{object}/drafts/{id}` | Read the known draft, validate and apply an edit, or discard the draft. DELETE takes the draft revision in the query. |
+| `POST /api/web/records/{object}/drafts/{id}/save` | Validates and commits every node and relation. Takes the expected draft revision in the body. |
+| `POST /records/{object}` | Creates the record with the supplied UUID `id`, or generates one. Returns the committed `{id, version, values}`. |
+| `GET /records/{object}` and `GET /records/{object}/{id}` | Read a page ordered by ID or a single active record. The default `limit` is 50, with a maximum of 200. |
 | `PATCH /records/{object}/{id}` | Applies the supplied `values` against the supplied record `version`. Omitted fields keep their values. |
 | `POST /records/{object}/duplicates` | Find [visible matches](#finding-duplicates) by submitted values. |
 | `POST /records/{object}/merge` | [Preview or confirm](#merging-two-cards) a versioned pair. |
 | `POST /api/v1/records/{object}/upsert` | Integration only. [Update or create](#integration-intake) by unique keys, or receive a conflict receipt. |
 | `GET /api/web/records/{object}/conflicts` | Administrator only. List [integration conflicts](#reviewing-integration-conflicts). |
 | `POST /api/web/records/{object}/conflicts/{id}/resolve` | Administrator only. Record a decision against the chosen version. |
+| `POST /records/{object}/{id}/lifecycle-preview` | [Count affected records](#cascade-preview-and-restoration) before a move or restore. |
 | `DELETE /records/{object}/{id}?version=N` | Moves an active row to the [trash](#trash-and-restoration) with the `delete` grant. Returns 204. |
 | `POST /records/{object}/{id}/archive` | Moves an active row to the same trash with the independent `archive` grant. Send `{"version":4}`. Returns 204. |
 | `GET /records/{object}/trash` | Returns `{items, limit, offset}` for trashed rows in the reader's scope. |
@@ -35,11 +54,13 @@ Record URLs are relative to either `/api/web` or `/api/v1`. See the [integration
 
 For projected pages, filters, sorting, counts and cross-object title lookup, see [reading records over HTTP](QUERY_API_GO.md). The [query plan](QUERIES.md#go-record-queries) shares the authorization and projection path used here.
 
+The browser also supports [WebSocket updates and conflict comparison](LIVE_UPDATES.md#go-browser-protocol), [record history](GO_HISTORY.md), [comments and notifications](GO_COLLABORATION.md) and [Web Push](GO_PUSH.md).
+
 ### Trash and restoration
 
 Use the [trash repository](../../mp-backend/internal/postgres/records_trash.go) through the same URL prefix as the active record. Archiving and deleting both hide the record from active queries, details and relation membership. Each requires its own [row grant](ACL.md) and the current active version. A trashed business record retains its UUID, physical links and values. It releases its [unique keys](GO_METADATA.md#composite-uniqueness-in-go), including one-to-one claims, when the move commits. After 100 full days in the trash a record is eligible for [automatic purge](GO_JOBS.md#trash-retention). Show `deletedAt` and the retention period. Cleanup runs daily and can be delayed by required links, concurrent work or a paused queue. Restoring and then deleting a record restarts its retention period.
 
-To build a trash view, fetch `GET /records/Order/trash?limit=50&offset=0`. The server applies `read` scope before pagination and orders by deletion time descending, then UUID ascending. The default limit is 50, the range is 1–100 and the offset starts at zero. Each item and the separate trash detail response use the same shape. An authorized result can look like this.
+To build a trash view, fetch `GET /records/Order/trash?limit=50&offset=0`. The server applies `read` scope before pagination and orders by deletion time descending, then UUID ascending. The default limit is 50, the range is 1–200 and the offset starts at zero. Each item and the separate trash detail response use the same shape. An authorized result can look like this.
 
 ```json
 {
@@ -68,6 +89,20 @@ To empty an object's trash, offer the action only when the object catalog advert
 * HTTP 200 returns `{"mode":"chunked","action":"purge","state":"succeeded","total":0,"processed":0}` with no job when the trash is already empty.
 * More than 100,000 rows returns HTTP 400 without queuing a partial selection. Submit smaller filtered selections with `trash: true` or use batches of explicit trash IDs and versions. Re-read the first page after each successful removal so that offset changes cannot skip records.
 
+#### Cascade preview and restoration
+
+On either API, send `POST /records/Order/{id}/lifecycle-preview` with `{"version":4,"action":"delete"}`. Supply the active version for `delete` or `archive` and the trash version for `restore`. Do not send an idempotency key. A successful response includes the root exactly once.
+
+```json
+{"total":7,"counts":{"Order":1,"Item":3,"Project":1,"Line":2}}
+```
+
+Use these counts in the confirmation dialog, then send the normal versioned command. The preview runs the transition in a transaction and rolls it back. It reserves nothing. Reload on a conflict. The actual command recomputes membership and verifies permissions. The preview needs read access to the root and the operation itself. Each dependent requires read access and the corresponding action. A refusal aborts the transaction without returning partial counts or a list of hidden IDs.
+
+The [endpoint flag](GO_METADATA.md#default-titles-and-paired-relations) applies when archiving or deleting a record. If two orders still share a project, losing one order leaves the project active. Losing the last one moves the project and any eligible project lines to the trash. The check includes active peers outside the current view. Cycles terminate and each record changes once. An atomic transition including roots and dependents is limited to 2,048 records. HTTP 409 `cascade_limit` on web or `CASCADE_LIMIT` on v1 leaves it unapplied. Reduce the selection or process dependent records first. Ordinary unlinking, merging and permanent purge do not start a cascade.
+
+Restore follows the recorded cause of removal within the original operation, including nested dependents. Items trashed independently remain in the trash. When several roots remove the final peers together, the server records one triggering parent for each dependent. Restoring all roots together recovers the group. Restoring one root alone follows only its recorded descendants. Restoration rechecks current constraints and permissions. If a surviving record already holds a required unique value, the entire restore rolls back. The normal retention and purge rules apply to each tombstone.
+
 ### Selecting and changing multiple records
 
 Use the same paths under `/api/web` and `/api/v1`. Browser POST requests require a trusted origin, session and CSRF token. Integration reads and selections require `records:read`. Submitting a change requires both record scopes. Supply one JSON object with `Content-Type: application/json` and keep it within 1 MiB. Send `Idempotency-Key` only on the mutation. The [saved view](QUERY_API_GO.md#saved-views) stores reusable criteria. A selection freezes the matching IDs and versions for one command.
@@ -92,7 +127,7 @@ For explicit checkboxes submit `items` directly to `/bulk`. Send distinct IDs an
 }
 ```
 
-For **all matching records**, first POST to `/selections`. Carry over `filter` or `filterText` and optional `search` from the [object query](QUERY_API_GO.md#query-one-object). Omit paging, sort, projection, candidate and source options. Use `exclude` for up to 1,000 distinct unchecked IDs. An empty object selects every readable active record of that object. Set `trash` to true to select deleted rows instead.
+For **all matching records**, first POST to `/selections`. Carry over `filter` or `filterText` and optional `search` from the [object query](QUERY_API_GO.md#query-one-object). Omit paging, sort, projection, candidate and source options. Use `exclude` for up to 200 distinct unchecked IDs. An empty object selects every readable active record of that object. Set `trash` to true to select deleted rows instead.
 
 ```json
 {
@@ -103,7 +138,7 @@ For **all matching records**, first POST to `/selections`. Carry over `filter` o
 
 The server selects in UUID order and rejects the whole request when it finds a 100,001st match. Narrow the criteria after this error. Show the returned count before confirmation and disable execution for zero. Later matches cannot enter the selection. The token stores no field values and cannot be used for export. The issuing subject and key have 30 minutes to submit it against the same object and lifecycle state. A consumed, expired or foreign token returns 404. Changes to the publication or ACL revision before submission return 409. Rebuild the selection and ask the user to review its new count. Changing the UI filter also requires a fresh selection.
 
-Send exactly one of `items` (1–1,000) and `token` to `/bulk`. The following example submits a selection for background processing.
+Send exactly one of `items` (1–200) and `token` to `/bulk`. The following example submits a selection for background processing.
 
 ```json
 {
@@ -117,7 +152,7 @@ Send exactly one of `items` (1–1,000) and `token` to `/bulk`. The following ex
 * `archive` and `delete` move active records to the trash under their respective grants.
 * `restore` and `purge` require trashed rows. Only `purge` requires and accepts `"confirm": true`. Warn about permanent deletion first. The same [restrictions](#trash-and-restoration) apply as for a single record.
 
-Choose `atomic` for at most 100 records that must succeed together. The server checks every version and permission in one transaction. A failure rolls back the entire set. A successful response contains `mode`, `action`, `state: "succeeded"` and matching `processed` and `total` counts. Refresh affected rows, related rows and the list count after commit.
+Choose `atomic` for at most 200 records that must succeed together. The server checks every version and permission in one transaction. A failure rolls back the entire set. A successful response contains `mode`, `action`, `state: "succeeded"` and matching `processed` and `total` counts. Refresh affected rows, related rows and the list count after commit.
 
 Use `chunked` for independent edits when partial completion is acceptable. The initial result additionally includes `jobId`. Keep it across navigation and poll the progress URL with that ID. A lost submission response can be [retried with the same key](#retrying-a-mutation). A replay returns the original job receipt. Poll for the current state.
 
@@ -128,11 +163,11 @@ Use `chunked` for independent edits when partial completion is acceptable. The i
   "jobId": "c1b07aee-dbfb-4b89-b528-8ed6cca7e3fc",
   "state": "queued",
   "total": 231,
-  "processed": 100
+  "processed": 200
 }
 ```
 
-`queued` and `running` are intermediate states. Only `succeeded` and `failed` are terminal. `failure`, when present, is the last safe worker error code. Use `state` to decide when to stop polling. Each [job step](GO_JOBS.md#bulk-records) commits up to 100 records in input order or selection order. A conflict, rejected rule, revoked credential or changed publication can stop a later step. This includes a change to a later record caused by an earlier page. On failure report `processed` of `total`, refresh the data and review a new selection for any remaining work. Avoid resubmitting the entire command automatically.
+`queued` and `running` are intermediate states. Terminal states are `succeeded`, `failed` and `canceled`. `failure`, when present, is the last safe worker error code. Use `state` to decide when to stop polling. Each [job step](GO_JOBS.md#bulk-records) commits up to 200 records in input order or selection order. A conflict, rejected rule, revoked credential or changed publication can stop a later step. This includes a change to a later record caused by an earlier page. On failure report `processed` of `total`, refresh the data and review a new selection for any remaining work. Avoid resubmitting the entire command automatically.
 
 ### Retrying a mutation
 
@@ -144,9 +179,9 @@ A retry still authenticates and checks the required actions and current key scop
 
 ### Editing a server-side draft
 
-Each new creation form opens a separate draft. The client keeps its UUID and current revision for that form. A reload can fetch the same UUID. Opening another form starts another draft. Confirming cancellation sends DELETE. The server never picks a previous draft automatically. A draft belongs to its authenticated human subject or individual integration key. Redis holds its accepted input and extends the 24-hour expiry on access. Instances sharing the same configured database endpoint use the same draft namespace. Expiry or loss of the Redis state discards uncommitted input.
+Each new creation form opens a separate draft. The client keeps its UUID and current revision for that form. A reload can fetch the same UUID. Opening another form starts another draft. Confirming cancellation sends DELETE. The server never picks a previous draft automatically. A draft belongs to its authenticated human subject. Integration keys have no draft routes. Redis holds its accepted input and extends the 24-hour expiry on access. Instances sharing the same configured database endpoint use the same draft namespace. Expiry or loss of the Redis state discards uncommitted input.
 
-For example, after opening a Payment draft at revision 1, send `PATCH /records/Payment/drafts/{id}` with `{"revision":1,"values":{"amountValue":"100.00","amountCurrency":"RUB"}}`. On success the response contains the new revision and current graph. A later blur can send only `{"revision":2,"values":{"name":"Deposit"}}`. The client can add or edit related nodes by UUID in `related` and drop tracked nodes in `removeRelated`. When removing a node, remove any references to it in the same patch. Use a single root draft to edit its related nodes. Existing related records retain their own optimistic record versions. If a related record changes concurrently, GET still returns the authorized draft input and revision. Its optional `conflicts` array lists each affected `object`, `id`, `expectedVersion` and `currentVersion`. The client can retrieve the current record and reconcile its edits. Send the reviewed version in the corresponding related entry of a revision-checked PATCH. Use an empty `values` object for the root or the related entry when there are no additional assignments for it. Omission of the related version keeps its previous value. PATCH and Save reject stale versions, and GET rechecks current access before returning input or version details.
+For example, after opening a Payment draft at revision 1, send `PATCH /records/Payment/drafts/{id}` with `{"revision":1,"values":{"amountValue":"100.00","amountCurrency":"RUB"}}`. On success the response contains the new revision and current graph. A later blur can send only `{"revision":2,"values":{"name":"Deposit"}}`. The client can add or edit **new** nodes by UUID in `related` and drop them in `removeRelated`. Remove references to a discarded node in the same patch. Use a single root draft to edit those nodes. Refer to a saved record by ID in a link value. Submitting `related[].version` is invalid and leaves the accepted revision intact. Edit a saved card by its own versioned PATCH. A one-to-one picker excludes occupied records. Picking or changing a selection makes no reservation.
 
 A blur validates the submitted logical fields using their current definitions. Enter all attributes of a singular compound together on its first edit. Explicitly clearing a required field fails even in an incomplete draft. Unvisited required fields can remain absent. Unique fields are checked against the graph and current stored values. The service prepares one candidate from the owner’s current snapshot. After preview succeeds, Redis commits those prepared bytes only if the expected revision still matches and the draft is unfrozen. An invalid edit returns 400 with safely addressable issues and leaves the entire draft at its previous revision. A stale revision returns 409. Clients should serialize blurs within a form and fetch the known draft after a lost PATCH response. Preview reads the database without reserving keys, creating records or running save rules. Preview and Save compile relation assignments against their stored memberships using the same planning rules. Preview checks explicit changes and any inverse endpoints they clear, including the readability of removed members. A graph may still be incomplete while editing. Save also verifies connectivity and all new records in its write transaction.
 
@@ -154,9 +189,19 @@ To commit the accepted graph, POST `{"revision":3}` to its `/save` endpoint. Pos
 
 ### Saving a draft graph
 
-A create or update command may carry up to 127 related records and 2,048 submitted reference items within a 1 MiB JSON body. Declare each UUID once in `related` and refer to it in field values from any node. A related node without `version` is a new draft. Supply the current positive version to edit an existing member of the connected graph. Version conflicts roll the whole graph back. All new nodes must be reachable from the root, including through inverse links. A draft UUID does not reserve a unique business value. A UUID collision at creation or a stale version at update returns 409.
+Both APIs also accept direct POST and PATCH commands without server-side draft state. A command may carry up to 127 related records within a 1 MiB JSON body. The limit of 2,048 references includes explicit member operations, requested members and removals discovered when replacing a collection, even for `[]`. A replacement exceeding the budget returns `relation_limit` and rolls back. Split large edits into smaller membership changes. Declare each UUID once in `related` and refer to it in field values from any node. A related node without `version` is a new record. Supply the current positive version to edit an existing member of the connected graph. Version conflicts roll the whole graph back. All new nodes must be reachable from the root, including through inverse links. A draft UUID does not reserve a unique business value. A UUID collision at creation or a stale version at update returns 409.
 
-For example, given a Ticket with a single team, multiple tags and a currency field, the following body can be submitted to `POST /api/web/records/Ticket` after obtaining draft IDs. The same body is valid for v1.
+To replace a permit from a saved vehicle, submit a single `PATCH /records/Vehicle/{id}` with the current vehicle version. The final graph must allow the previous permit to be detached. The new permit and the replacement link commit together.
+
+```json
+{
+  "version":4,
+  "values":{"permitId":"16825381-3301-42b9-9b0c-e9c80f528eaf"},
+  "related":[{"object":"Permit","id":"16825381-3301-42b9-9b0c-e9c80f528eaf","values":{"name":"B"}}]
+}
+```
+
+For example, given a Ticket with a single team, multiple tags and a currency field, the following body can be submitted to `POST /api/web/records/Ticket` after generating IDs. The same body is valid for v1.
 
 ```json
 {
@@ -195,21 +240,83 @@ Use `EditMembership` to add or remove a single member. It updates earlier `SetLi
 
 The [repository](../../mp-backend/internal/postgres/graph_repository.go) authorizes the participating identities, checks versions, validates the graph and applies its SQL plan in one transaction. `Graph.Save` replaces its baselines and versions only after the commit is acknowledged, including any drafts added by a rule. On failure it retains the caller’s pending edits. An unacknowledged commit has an unknown outcome. API clients can replay the original idempotency key before attempting corrections.
 
-`GraphRules.BeforeSave` is a synchronous integration point for record saves. It receives a working copy in the transaction, with current authorized baselines for existing nodes. Changes it makes go through the same checks as user edits. A serialization retry can run this rule again. Rules must keep effects within the graph. The `Committed` callback runs only after an acknowledged commit, and replaying a stored response skips both callbacks. It is an in-process notification without durable delivery. An integration requiring delivery after a crash needs a transactional outbox.
+`GraphRules.BeforeSave` is a synchronous integration point for record saves. It receives a working copy in the transaction, with current authorized baselines for existing nodes. Changes it makes go through the same checks as user edits. A serialization retry can run this rule again. Rules must keep effects within the graph. The `Committed` callback runs only after an acknowledged commit, and replaying a stored response skips both callbacks. The callback is an in-process notification. [History](GO_HISTORY.md) records durable changes inside the transaction separately. Delivery to an external integration still requires its own acknowledged outbox.
 
-Reading a logical field through `Graph.Value` overlays its assigned attributes on its loaded attributes. Call `Current` for a detached snapshot of the complete record. Each published catalog indexes command attributes by logical field and lists the required fields for creation. Its repository model prepares codecs, write policies and value constraints once per revision. PATCH validates the submitted fields. Creation also checks omitted required scalar fields. Authorization uses the current principal and row scopes.
+Reading a logical field through `Graph.Value` overlays its assigned attributes on its loaded attributes. Call `Current` for a detached snapshot of the complete record. Each published catalog indexes command attributes by logical field and lists the required fields for creation. Its repository model prepares codecs, write policies and value constraints once per revision. PATCH validates the submitted fields and [affected rules](FIELD_VALUES_GO.md#validation-on-partial-updates). Creation also checks omitted required scalar fields. Authorization uses the current principal and row scopes.
 
 ### Errors and warnings
 
-The web response to a value error contains `error`, `message` and an `issues` array. The public API keeps its envelope and places the same array in `error.issues`. Each addressed issue has the object, record or draft ID, logical field and a stable reason code. A compound attribute, a collection path and localization parameters are included when applicable. Neither the human-readable message nor a SQL constraint name is needed to locate the field. For example, a missing title on a new payment line gets the line’s UUID and `field: "name"`, `code: "required"`. Independent problems can be returned together. Access denials and unavailable or unauthorized records carry no field diagnostics.
+For autosave, PATCH only the fields the user chose to edit. Omission preserves a stored value. Resubmitting the same value still selects its checks. An explicit null in a mandatory field is invalid even when the stored value is already null. Zero and false count as present. See [validation on partial updates](FIELD_VALUES_GO.md#validation-on-partial-updates) for the example order definition and the rules that select checks.
 
-A single-record GET returns 200 with optional `warnings` when a visible required value is missing. The list omits these checks. Partially visible fields and filtered relations do not reveal hidden values through warnings. POST and PATCH use the same definition of an empty value. Zero and false are valid values for their respective types. An explicit null in a required field is invalid even when its stored value is already null. This permits autosaving a different field while an old record is incomplete.
+| Result | Browser API | Public API |
+| --- | --- | --- |
+| Detail GET or accepted root PATCH, HTTP 200 | `warnings[]` if any | `warnings[]` if any |
+| Rejected command with an addressed `required` or `invalid_when`, HTTP 400 | `error: "validation_failed"`, `action`, `issues[]` | `error.code: "VALIDATION_FAILED"`, `error.action`, `error.issues[]` |
+| Other invalid record values, HTTP 400 | `error: "invalid_record"`, optional `issues[]` | `error.code: "INVALID_RECORD"`, optional `error.issues[]` |
+
+Use the status and reason codes for control flow. Every field diagnostic has a `severity` of `warning` or `error`. Group by `object`, `id` and logical `field`. One command can affect several records and several issues can refer to the same field. Preserve `attribute`, `path` and `params` when provided. An issue may identify the submitted edits responsible for the failure in `causedBy`. Each entry addresses a visible input and its action. Unknown or private causes can be omitted. The array does not establish chronological order. A [calculation overflow](CALCULATIONS.md#result-limits-and-recovery) can identify both the result and an edited quantity.
+
+#### Outstanding problems on a saved record
+
+Suppose an order is already in `work` when the administrator introduces two new rules. A detail GET or a successful PATCH changing only its title can include the following fragment.
+
+```json
+{
+  "warnings":[
+    {
+      "object":"ServiceOrder","id":"09aa57a3-82d0-468c-9091-95706e6c6d15",
+      "field":"folder","code":"required","severity":"warning"
+    },
+    {
+      "object":"ServiceOrder","id":"09aa57a3-82d0-468c-9091-95706e6c6d15",
+      "field":"balance","code":"invalid_when","severity":"warning",
+      "params":{"message":"Prepayment required"}
+    }
+  ]
+}
+```
+
+Keep the returned version and replace the saved card's warnings after each detail response. Missing `warnings` clears earlier warnings for that card. Highlight them inline without blocking unrelated edits. A warning does not imply the last edit caused the problem. List and query projections skip editor checks. They cannot establish that a card has no warnings. Inaccessible inputs, incomplete field projections and filtered memberships can prevent a warning from being shown.
+
+#### Correcting a rejected operation
+
+Sending `{"version":4,"values":{"stage":"review"}}` to `PATCH /api/web/records/ServiceOrder/09aa57a3-82d0-468c-9091-95706e6c6d15` checks the same two conditions from either `queue` or `work`. An example browser response follows.
+
+```json
+{
+  "error":"validation_failed",
+  "action":"update",
+  "message":"ServiceOrder 09aa57a3-82d0-468c-9091-95706e6c6d15: balance: invalid_when",
+  "issues":[
+    {
+      "object":"ServiceOrder","id":"09aa57a3-82d0-468c-9091-95706e6c6d15",
+      "field":"balance","code":"invalid_when","severity":"error",
+      "params":{"message":"Prepayment required"},
+      "causedBy":[{"object":"ServiceOrder","id":"09aa57a3-82d0-468c-9091-95706e6c6d15","field":"stage","action":"update"}]
+    },
+    {
+      "object":"ServiceOrder","id":"09aa57a3-82d0-468c-9091-95706e6c6d15",
+      "field":"folder","code":"required","severity":"error",
+      "causedBy":[{"object":"ServiceOrder","id":"09aa57a3-82d0-468c-9091-95706e6c6d15","field":"stage","action":"update"}]
+    }
+  ]
+}
+```
+
+1. Keep the saved version, saved stage and pending input separately. The rejected operation changed nothing. Canceling the edit leaves the order at its previous stage.
+2. Use the same response for every editor. A board or table can open a correction dialog with all reasons and the available editors. An open card can mark each affected field and show a summary at the triggering control. Obtain labels, types and write permissions from the authorized schema and card. A failing condition may require a separate business action. Render `params.message` as plain text and localize `required` by code. Avoid inferring edit permission from the presence of an issue.
+3. Submit the intended stage and corrections together. With an editable balance and a total of 100, a possible retry is `{"version":4,"values":{"stage":"review","folder":"Project","balance":80}}`. If a separate payment has already changed the order, refresh the version and issue the stage and folder change against the updated record. Use a fresh idempotency key for changed payloads. On HTTP 409 `record_version_conflict`, reload and reconcile pending edits.
+4. Replace the errors for that attempt with the new result. After payment alone, another failed transition will identify only the missing folder. On success, use the returned values, version and warnings.
+
+Independent affected rules are checked together on a valid proposed graph. A malformed field, a failed access check or a failure to construct the graph can prevent later checks. Access denials and unavailable or unauthorized records carry no field diagnostics. The correction flow uses ordinary atomic record commands on both APIs. It needs no server-side editing session or pipeline endpoint.
 
 A known duplicate business value or occupied unique relation returns 400, associated with the submitted field when it can be safely disclosed. A stale record version and reuse of an idempotency key for different input return separate 409 codes. An authorized replacement through the inverse endpoint releases the old FK before the new member claims it, provided the final graph satisfies requiredness and cardinality.
 
 ### Paired relations and unique sets
 
 The [metadata binding](GO_METADATA.md#default-titles-and-paired-relations) determines whether to render a single reference or a collection. In a one-to-one pairing both ends use flat IDs. For example, PATCH the vehicle with `{"version":4,"values":{"permitId":"16825381-3301-42b9-9b0c-e9c80f528eaf"}}`. On the Permit side the reciprocal attribute is `vehicleId`. Send an explicit null to clear a single reference. The same semantics apply to PUT on the relation resource under both API prefixes. Access checks cover the submitted endpoint, target visibility and the affected physical owner. A successful replacement updates versions for the affected records. Refresh the previous and current endpoints.
+
+Trash hides an endpoint from active reads but retains the physical link for restoration. An omitted field preserves that link. An explicit single reference replacement or null takes precedence, including on the inverse side of a one-to-one relation. The old tombstone can acquire a new version when detached. A collection replacement, including `[]`, edits **active** members only. For example, a trashed order line retains its order when the order's active lines are cleared. Restoring the line can make it visible again. Submit only fields actually edited by the user.
 
 A replacement can release the current member of the submitted endpoint. Claiming a member occupied by another row requires an explicit release in the same graph. A conflicting claim returns `relation_occupied` and contradictory graph assignments return `conflicting_relation`. The server rolls back the complete operation if any affected required relation would be empty. Deleting a record hides it from active relations and refreshes the surviving endpoints. If this would orphan a required relation the delete fails without exposing incident record identities. An inactive business owner releases its unique foreign key.
 
@@ -228,7 +335,7 @@ For a form, offer a link to the matching card on blur, on a `unique` or `relatio
 }
 ```
 
-Group the response by `id` and display the matching logical fields together. Fetch the current card through its ordinary detail endpoint. A match with `unique: true` covers one complete key. A group match also includes `groupId`, for example `"groupId":48231` with `"fields":["invoice","order","orderLine"]`. Resolve it by `id` in `indexes.groups` for the same object. Single-field matches omit `groupId`. A match with `unique: false` is a suggestion from one [configured duplicate field](GO_METADATA.md#independent-duplicate-fields). Check each selected field independently. There is a separate limit of 50 active suggestions per field, in UUID order. Ignore missing, null and blank inputs for suggestions. A shared mailbox or a common name can belong to several people.
+Group the response by `id` and display the matching logical fields together. Fetch the current card through its ordinary detail endpoint. A match with `unique: true` covers one complete key. A group match also includes `groupId`, for example `"groupId":48231` with `"fields":["invoice","order","orderLine"]`. Resolve it by `id` in `indexes.groups` for the same object. Single-field matches omit `groupId`. A match with `unique: false` is a suggestion from one [configured duplicate field](GO_METADATA.md#independent-duplicate-fields). Check each selected field independently. Each field supplies up to 50 active suggestions in UUID order. The response covers at most 200 distinct cards. Exact unique matches take priority, then fields take turns filling the remaining places. A selected card retains all matching reasons, so `items` can have more than 200 entries. Group by card ID before counting. Ignore missing, null and blank inputs for suggestions. A shared mailbox or a common name can belong to several people.
 
 For example, with `settings.indexes` set to `{"fields":[{"field":"name","dedup":true},{"field":"email","dedup":true}]}`, send `{"values":{"name":"Anna Smith","email":"anna@new.example"}}`. A record named `ANNA SMITH` with a different email produces `fields: ["name"]` and `unique: false`. Offer comparison or merge even if the user can save the new record. If two fields match, show both reasons on the same card. The UI can send just the changed field for a single suggestion or several together. Cancel or ignore responses for values that have since changed.
 
@@ -238,22 +345,60 @@ Only active readable rows with filterable and readable attributes can match. The
 
 ### Merging two cards
 
-Show both cards side by side. The user chooses which active card survives (`target`). Submit the final chosen scalar values and outgoing references as a normal PATCH in `values`. Omitted fields keep the target's values. To combine collection values send the complete desired list. No value is silently selected from `source`. Use `POST /records/{object}/merge` under either prefix without `Idempotency-Key`.
+Use `POST /records/{object}/merge` under either API prefix without `Idempotency-Key`. A duplicate suggestion never commits a merge. Require an explicit decision after comparing both records. **Confirmation permanently removes the duplicate.** There is no undo through the trash.
+
+#### Preview and compare
+
+Send the two IDs and their current versions with `confirm: false`. Omit `values` for the first preview. The server orders the pair by creation time, then by ascending UUID for equal timestamps. The older original stays on the left as `target`. The more recent duplicate goes on the right as `source`. Use the returned order for edits and confirmation, even when the first request named the cards in reverse.
 
 ```json
 {
   "target":{"id":"09aa57a3-82d0-468c-9091-95706e6c6d15","version":4},
   "source":{"id":"12bb8d53-a51d-46b7-95b3-575b3d2c4ffd","version":2},
-  "values":{"email":"a@example.test"},
   "confirm":false
 }
 ```
 
-1. Preview with `confirm: false`. The [transaction](../../mp-backend/internal/postgres/records_merge.go) exercises the proposed change and rolls it back. HTTP 200 returns the current `target` and `source` projections, `linked` (the number of other active records to redirect) and `applied: false`. Show the selected patch and affected count. Preview does not reserve anything.
-2. Warn that moving the source to the trash does not provide an undo for the transferred links. Resubmit with `confirm: true`. The server checks both versions again, [redirects incoming references](../../mp-backend/internal/postgres/merge_links.go), moves the active source to the trash, then applies the patch. This order lets a required order keep its customer and releases the previous email before the target claims it. All changes commit together. HTTP 200 returns `applied: true`, the saved target, the source as read before the change and the affected count. Reload lists and related cards. Reload the trash to obtain the current source version.
-3. On stale versions refresh and repeat the comparison. A conflicting key, a required link that cannot move, an inaccessible dependency or a graph above the command limits prevents the merge. The operation never truncates links. To discard a duplicate without transferring its references, use the normal versioned DELETE subject to required-link rules.
+The [merge transaction](../../mp-backend/internal/postgres/records_merge.go) checks the proposed save and rolls back. Preview reserves nothing. For example, the older card already has a name and a zero balance but has no email address. A successful response may look like this.
 
-Both cards must be readable in the same object. The caller needs target update, source delete, and the normal write and relation grants for every redirected endpoint. A source already in the trash requires restore permission and a nonempty patch. It stays there, with its retention period unchanged. Active incoming links to such a source require separate review. User, Role and Group cannot be merged. Do not submit inverse fields. The server manages incoming links and collapses duplicate memberships. Direct references from either card to the source, occupied one-to-one links and more than 127 affected owners require separate correction. Inactive owners keep their original references.
+```json
+{
+  "target":{"id":"09aa57a3-82d0-468c-9091-95706e6c6d15","version":4,"values":{"name":"Ana","balance":0,"email":null}},
+  "source":{"id":"12bb8d53-a51d-46b7-95b3-575b3d2c4ffd","version":2,"values":{"name":"Ana López","balance":25,"email":"ana@example.test"}},
+  "suggestedValues":{"email":"ana@example.test"},
+  "targetWasTrashed":false,
+  "sourceWasTrashed":false,
+  "linked":3,
+  "applied":false
+}
+```
+
+Use the record schema and the two authorized projections to render the comparison. Omission can indicate a restricted field. Never substitute an empty value for an omitted attribute. Skip rows empty on both sides. A blank string, null or an empty list is empty. Zero and false are filled. Preserve a populated target by default. `suggestedValues` supplies only the writable changes proposed to fill blanks from the source. The default proposal skips a link when the original has a hidden or trashed member or the source projection is incomplete. Pick a compound value as a unit. Omit calculated results, system fields, inverse links and display labels. For a collection supply the complete desired list with the ordinary [write representation](FIELD_VALUES_GO.md).
+
+#### Choose and confirm
+
+Start the local patch with a copy of `suggestedValues`. Delete an entry to retain the left field or replace it with a chosen right value. Send the **complete chosen patch** in `values`. An explicit `{}` keeps the target fields intact. Omitting `values` asks the server to use its current proposal. Preview the edited patch again with `confirm: false`. The returned projections still show both original cards. The suggestions remain the default proposal, independent of the patch. Display the chosen changes and `linked`, the number of distinct owners whose links will move, including owners in the trash.
+
+Explain the irreversible removal and any restoration indicated by `targetWasTrashed`. On confirmation send the same ordered pair, versions and chosen patch with `confirm: true`.
+
+```json
+{
+  "target":{"id":"09aa57a3-82d0-468c-9091-95706e6c6d15","version":4},
+  "source":{"id":"12bb8d53-a51d-46b7-95b3-575b3d2c4ffd","version":2},
+  "values":{"name":"Ana López","email":"ana@example.test"},
+  "confirm":true
+}
+```
+
+HTTP 200 returns `applied: true`, the saved `target`, the former `source` projection and the pre-merge status flags. Reload affected lists and related cards. After a lost response check the two identities before retrying. On version conflict reload and compare again. A reversed confirmation fails with HTTP 409. Addressable rule violations return HTTP 400 with [field diagnostics](#errors-and-warnings), including the affected owner and `merge` in `causedBy`. If a default proposal fails validation, retain the input cards, adjust the problematic choice, and preview an explicit patch. Inaccessible links can produce an opaque conflict. Every failure rolls back the complete operation.
+
+#### Ownership and integrity
+
+Both cards must be readable under one object. The caller needs target update, source delete and ordinary write and relation grants for transferred endpoints. User, Role and Group cannot be merged. At most one card can already be in the trash. It requires restore permission. An older trashed target is restored as part of the merge. A trashed source is permanently removed. Restore a cascade group separately before merging a member.
+
+The [link planner](../../mp-backend/internal/postgres/merge_links.go) redirects incoming references and collapses duplicate memberships. Trashed owners require restore permission and stay in the trash with their original expiry. Direct references from either card to the duplicate, occupied one-to-one links, over 127 redirected owners or an oversized graph require separate correction. The operation never truncates the graph.
+
+The write plan releases duplicate keys in the transaction and applies selected values and active transfers in one graph save. A transferred order therefore sees the customer's chosen final status. Removing the duplicate bypasses deletion cascades so redirected children survive. The [merge journal](../../mp-backend/internal/postgres/records_merge_schema.go) retains the object, both IDs and incoming versions, actor, time and redirected owner count, without copying deleted business data.
 
 ### Integration intake
 
@@ -270,7 +415,7 @@ The server queues an authorized submission for review if keys identify different
 
 Use a separate administrator view. Incoming values can describe multiple people, so access to one card cannot grant access to this [queue](../../mp-backend/internal/postgres/record_conflicts.go). Only a human administrator can list and resolve entries. Both routes use the browser session.
 
-* `GET /api/web/records/Customer/conflicts?state=open&limit=50&offset=0` returns `{items,limit,offset}`, newest first. The defaults are shown. Limit is 1–100. Each item has `id`, `createdAt`, `actorId` (the submitting API account), `reason` and the submitted `values` subject to current field visibility. Show an explanation for `multiple_matches` (different cards), `contact_mismatch` (a filled contact would change) or `key_occupied` (a collision during the write). Use `state=resolved` for history, which also includes `resolvedAt` and `targetId`.
+* `GET /api/web/records/Customer/conflicts?state=open&limit=50&offset=0` returns `{items,limit,offset}`, newest first. The defaults are shown. Limit is 1–200. Each item has `id`, `createdAt`, `actorId` (the submitting API account), `reason` and the submitted `values` subject to current field visibility. Show an explanation for `multiple_matches` (different cards), `contact_mismatch` (a filled contact would change) or `key_occupied` (a collision during the write). Use `state=resolved` for history, which also includes `resolvedAt` and `targetId`.
 * Use the submitted key attributes to search for current candidates. Keep the original data visible alongside the cards. The administrator can select a target, create a separate card or complete a merge first. Reload the destination before confirming.
 * `POST /api/web/records/Customer/conflicts/{id}/resolve` takes `{"target":{"id":"09aa57a3-82d0-468c-9091-95706e6c6d15","version":4},"values":{"name":"Alex"}}`. Supply only the reviewed patch. Explicit `"values":{}` records the decision to keep the target unchanged. HTTP 200 returns the destination record. This request does not accept `Idempotency-Key`. A stale target or an already resolved conflict returns 409. Refresh the view after a lost response.
 

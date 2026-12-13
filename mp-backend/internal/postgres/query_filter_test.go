@@ -87,6 +87,7 @@ func TestQueryFilterStoredValuesAndVisibleMembership(t *testing.T) {
 		{`not (age = 41 or name = "Root_%ЁЖИК")`, a.ID},
 		{`age = 42 and not name = "root_%ёжик"`, b.ID},
 		{`age isNull or age > 42 and name = "first"`, a.ID},
+		{`day < $context.today and createdAt <= $context.now and createdBy has $context.actor`, b.ID},
 		{`previous has "` + a.ID + `"`, b.ID},
 		{`children has "` + b.ID + `"`, a.ID},
 		{`tags has "` + a.ID + `"`, b.ID},

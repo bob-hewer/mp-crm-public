@@ -8,6 +8,7 @@ import (
 
 	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/pipelines"
 	"mpcrm/internal/core/records"
 )
 
@@ -41,6 +42,9 @@ func Publish(ctx context.Context, c *metadata.Catalog, expected string, execute 
 		return fmt.Errorf("%w: %w", metadata.ErrInvalidChange, err)
 	}
 	definitions := c.Definitions()
+	if _, err := pipelines.Compile(c, definitions); err != nil {
+		return fmt.Errorf("%w: %w", metadata.ErrInvalidChange, err)
+	}
 	model, err := project(c, definitions)
 	if err == nil {
 		err = model.Validate()

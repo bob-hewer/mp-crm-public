@@ -104,7 +104,7 @@ func HashPassword(ctx context.Context, password string) (string, error) {
 	}
 	return passwordHeader + b64.EncodeToString(salt[:]) + "$" + b64.EncodeToString(hash), nil
 }
-func verifyPassword(ctx context.Context, password, encoded string) (bool, error) {
+func VerifyPassword(ctx context.Context, password, encoded string) (bool, error) {
 	if !usablePassword(password, 1) || len(encoded) > 160 {
 		return false, nil
 	}

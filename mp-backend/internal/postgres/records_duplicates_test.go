@@ -106,3 +106,38 @@ func TestIndependentDuplicateFields(t *testing.T) {
 		t.Fatal(hits, err)
 	}
 }
+
+func TestRootRecordDuplicateLimit(t *testing.T) {
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Customer.json": {Data: []byte(`{
+	"settings":{"indexes":{"fields":[{"field":"ref","unique":true},{"field":"name","dedup":true},{"field":"city","dedup":true},{"field":"area","dedup":true},{"field":"branch","dedup":true},{"field":"site","dedup":true}]}},
+	"fields":{"ref":{"type":"integer"},"city":{"type":"short_text"},"area":{"type":"short_text"},"branch":{"type":"short_text"},"site":{"type":"short_text"}}
+	}`)}})
+	ctx := t.Context()
+	values := map[string]any{"ref": 1}
+	exact := fCreate(t, repo, p, "Customer", map[string]any{"ref": 1, "name": "Customer"})
+	fields := []string{"name", "city", "area", "branch", "site"}
+	for _, field := range fields {
+		values[field] = "test"
+		for range 41 {
+			fCreate(t, repo, p, "Customer", map[string]any{"name": "other", field: "test"})
+		}
+	}
+	hits, err := repo.Duplicates(ctx, p, "Customer", values, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := map[string]bool{}
+	counts := map[string]int{}
+	for _, hit := range hits {
+		roots[hit.ID] = true
+		counts[hit.Fields[0]]++
+	}
+	if len(roots) != 200 || !roots[exact.ID] {
+		t.Fatalf("roots=%d exact=%v", len(roots), roots[exact.ID])
+	}
+	for _, field := range fields {
+		if counts[field] < 39 || counts[field] > 40 {
+			t.Fatalf("field lost its share of suggestions: %v", counts)
+		}
+	}
+}

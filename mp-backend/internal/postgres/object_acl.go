@@ -34,7 +34,7 @@ func loadActorMembership(ctx context.Context, tx pgx.Tx, p iam.Principal) (*acce
  SELECT source_id AS id FROM ` + edgeTable("Role", "users") + ` WHERE target_id=$1
  UNION SELECT e.target_id FROM groups m JOIN ` + edgeTable("Group", "roles") + ` e ON e.source_id=m.id
  )
- SELECT $3 AND EXISTS (` + adminQuery() + ` FOR SHARE OF a,u,i),
+ SELECT $3 AND EXISTS (` + adminQuery() + ` FOR SHARE OF a,u,i,c),
  ARRAY(SELECT id::text FROM groups ORDER BY id),
  ARRAY(SELECT r.id::text FROM roles r JOIN ` + lifecycle + ` l ON l.id=r.id AND l.deleted_at IS NULL WHERE NOT EXISTS(SELECT FROM ` + pendingRoleACL + ` p WHERE p.role_id=r.id))`
 	var m access.Membership

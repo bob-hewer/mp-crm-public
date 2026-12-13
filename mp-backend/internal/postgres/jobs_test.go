@@ -755,3 +755,68 @@ func TestJobsTransactionalFinishRollsBackProgressAndImportCleanup(t *testing.T) 
 		t.Fatal("terminal commit left private input", present, err)
 	}
 }
+
+func TestOwnerCancelFencesClaimAndKeepsCommittedPages(t *testing.T) {
+	r, pool := jobFixture(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `ALTER TABLE mpcrm_jobs.jobs DROP CONSTRAINT job_lifecycle, ADD CONSTRAINT jobs_state_check CHECK(state IN ('queued','running','succeeded','failed'))`); err != nil {
+		t.Fatal(err)
+	}
+	r, err := (&Service{sessionPool: pool}).OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := jobs.Request{Group: bulk.Group, Kind: bulk.ImportKind, SubjectID: "owner", DedupKey: "manual", Payload: json.RawMessage(`{"object":"Note"}`)}
+	queued, err := r.Enqueue(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := func() jobs.Job {
+		j, err := r.Claim(ctx, []string{bulk.ImportKind}, time.Minute)
+		if err != nil || j.ID != queued.ID {
+			t.Fatal(j, err)
+		}
+		return j
+	}
+	if err := r.Finish(ctx, claim(), jobs.Step{Processed: 3, Checkpoint: json.RawMessage(`{"page":1}`)}); err != nil {
+		t.Fatal(err)
+	}
+	active := claim()
+	if _, err = r.CancelOwnedJob(ctx, active.ID, "other"); !errors.Is(err, jobs.ErrNotFound) {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		j, err := r.CancelOwnedJob(ctx, active.ID, "owner")
+		if err != nil || j.State != "canceled" || j.Processed != 3 {
+			t.Fatal(j, err)
+		}
+	}
+	if err = r.Finish(ctx, active, jobs.Step{Done: true}); !errors.Is(err, jobs.ErrLeaseLost) {
+		t.Fatal(err)
+	}
+	if j, err := r.Enqueue(ctx, req); err != nil || j.ID != queued.ID || j.State != "canceled" {
+		t.Fatal(j, err)
+	}
+	stats, err := r.Statistics(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var count int64
+	for _, s := range stats {
+		count += s.Canceled
+	}
+	if count != 1 {
+		t.Fatal(stats)
+	}
+	req.DedupKey = "other"
+	queued, err = r.Enqueue(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.Finish(ctx, claim(), jobs.Step{Done: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.CancelOwnedJob(ctx, queued.ID, "owner"); !errors.Is(err, jobs.ErrConflict) {
+		t.Fatal(err)
+	}
+}

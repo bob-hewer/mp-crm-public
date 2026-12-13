@@ -2,6 +2,9 @@ package expressions
 
 import (
 	"errors"
+	"strings"
+
+	"mpcrm/internal/core/metadata"
 
 	"mpcrm/internal/core/expressions/formula"
 	"mpcrm/internal/core/records"
@@ -64,4 +67,31 @@ func (n *Node) Operands() (left, right *Formula) {
 		}
 	}
 	return left, right
+}
+
+// CheckCurrencies applies the same fixed-denomination policy to Fx in stored
+// rules and ad hoc queries. Normal path binding still checks type and access.
+func CheckCurrencies(c *metadata.Catalog, n *Node, object, source string) error {
+	if n.LeftExpr == nil && n.RightExpr == nil {
+		return nil
+	}
+	resolve := func(path string) string {
+		obj := object
+		if key, ok := strings.CutPrefix(path, "$source."); ok {
+			obj, path = source, key
+		}
+		if obj == "" {
+			return ""
+		}
+		input, err := ResolvePath(c, obj, path)
+		if err != nil {
+			input, err = ResolveCollection(c, obj, path)
+		}
+		if err != nil {
+			return ""
+		}
+		return c.FixedCurrency(input)
+	}
+	a, b := n.Operands()
+	return recordError(formula.CheckCurrencies(a, b, resolve))
 }

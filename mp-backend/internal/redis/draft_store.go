@@ -36,7 +36,35 @@ func NewDraftStore(c goredis.UniversalClient, namespace string) *DraftStore {
 }
 func (s *DraftStore) group(o drafts.Owner) string { return s.prefix + "{" + o.Scope() + "}:" }
 func (s *DraftStore) key(o drafts.Owner, ref records.Ref) string {
-	return s.group(o) + "record:" + ref.Object + ":" + ref.ID
+	return s.recordKey(o.Scope(), ref)
+}
+func (s *DraftStore) recordKey(scope string, ref records.Ref) string {
+	return s.prefix + "{" + scope + "}:record:" + ref.Object + ":" + ref.ID
+}
+
+// DraftExpiry never refreshes the form. A background allocator must not
+// extend reservations indefinitely, or recycle them during an outage.
+func (s *DraftStore) DraftExpiry(ctx context.Context, scope string, ref records.Ref) (time.Time, error) {
+	if s == nil || s.client == nil || s.prefix == "" {
+		return time.Time{}, records.ErrUnavailable
+	}
+	if len(scope) != sha256.Size*2 || !records.ValidID(ref.ID) || !metadata.ValidObjectKey(ref.Object) {
+		return time.Time{}, records.ErrInvalid
+	}
+	if _, err := hex.DecodeString(scope); err != nil {
+		return time.Time{}, records.ErrInvalid
+	}
+	deadline, err := s.client.Do(ctx, "PEXPIRETIME", s.recordKey(scope, ref)).Int64()
+	if err != nil || deadline == -1 {
+		return time.Time{}, records.ErrUnavailable
+	}
+	if deadline == -2 {
+		return time.Time{}, nil
+	}
+	if deadline <= 0 {
+		return time.Time{}, records.ErrUnavailable
+	}
+	return time.UnixMilli(deadline).UTC(), nil
 }
 func (s *DraftStore) allocation(o drafts.Owner, mark string) string {
 	return s.group(o) + "open:" + mark

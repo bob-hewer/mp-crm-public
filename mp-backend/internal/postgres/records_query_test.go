@@ -85,7 +85,7 @@ func TestRecordQueryBoundaries(t *testing.T) {
 	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"rank":{"type":"integer"},"body":{"type":"long_text"}}}`)}})
 	ctx := t.Context()
 	for _, q := range []records.Query{
-		{Limit: 1001}, {Fields: []string{"name", "name"}}, {Fields: []string{"bad"}},
+		{Limit: 201}, {Limit: 1001}, {Fields: []string{"name", "name"}}, {Fields: []string{"bad"}},
 		{Sort: []records.QuerySort{{Field: "name"}, {Field: "name"}}}, {Cursor: "bad"}, {Search: " "},
 	} {
 		if _, err := repo.Query(ctx, p, "Note", q); !errors.Is(err, records.ErrInvalid) {
@@ -223,4 +223,59 @@ func BenchmarkQueryRowBudget(b *testing.B) {
 			}
 		}
 	})
+}
+
+func TestRootRecordLimits(t *testing.T) {
+	repo, _, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Container.json": {Data: []byte(`{}`)},
+		"definition/objects/Entry.json":     {Data: []byte(`{"fields":{"container":{"type":"relation"}},"relations":{"container":{"targets":["Container"]}}}`)},
+	})
+	ctx := t.Context()
+	parent := fCreate(t, repo, p, "Container", map[string]any{"name": "Box"})
+	var ids []string
+	for range 201 {
+		row := fCreate(t, repo, p, "Entry", map[string]any{"name": "Example entry", "containerId": parent.ID})
+		ids = append(ids, row.ID)
+	}
+	q := records.Query{IncludeTotal: true}
+	first, err := repo.Query(ctx, p, "Entry", q)
+	if err != nil || len(first.Items) != 50 || first.Total == nil || *first.Total != 201 || first.NextCursor == "" {
+		t.Fatalf("default page: %d %v", len(first.Items), err)
+	}
+	q.Limit = 200
+	full, err := repo.Query(ctx, p, "Entry", q)
+	if err != nil || len(full.Items) != 200 || full.Total == nil || *full.Total != 201 || full.NextCursor == "" {
+		t.Fatalf("full page: %d %v", len(full.Items), err)
+	}
+	q.Cursor = full.NextCursor
+	last, err := repo.Query(ctx, p, "Entry", q)
+	if err != nil || len(last.Items) != 1 || last.NextCursor != "" || last.Total == nil || *last.Total != 201 {
+		t.Fatalf("final page: %d %v", len(last.Items), err)
+	}
+	seen := map[string]bool{}
+	for _, row := range append(full.Items, last.Items...) {
+		if seen[row.ID] || row.Values["containerId"] != parent.ID || row.Values["containerName"] != "Box" {
+			t.Fatalf("invalid page or missing link: %+v", row)
+		}
+		seen[row.ID] = true
+	}
+	if page, err := repo.Search(ctx, p, records.Search{Search: "Example entry"}); err != nil || len(page.Items) != 50 {
+		t.Errorf("default search size: %d %v", len(page.Items), err)
+	}
+	for _, n := range []int{200, 201} {
+		check := func(name string, size int, err error) {
+			t.Helper()
+			if n == 200 && (size != 200 || err != nil) || n == 201 && !errors.Is(err, records.ErrInvalid) {
+				t.Errorf("%s(%d) returned %d and %v", name, n, size, err)
+			}
+		}
+		rows, err := repo.List(ctx, p, "Entry", n, 0)
+		check("list", len(rows), err)
+		rows, err = repo.GetMany(ctx, p, "Entry", ids[:n])
+		check("explicit IDs", len(rows), err)
+		hits, err := repo.Search(ctx, p, records.Search{Search: "Example entry", Limit: n})
+		check("search", len(hits.Items), err)
+		actions, err := repo.Capabilities(ctx, p, "Entry", ids[:n], false)
+		check("capabilities", len(actions.Items), err)
+	}
 }

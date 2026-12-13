@@ -61,7 +61,7 @@ func (s *Service) recoverCopy(ctx context.Context, j Repair) bool {
 		return false
 	}
 	defer src.Close()
-	return s.put(ctx, j.TargetID, blobKey(f), src.Name()) == nil
+	return s.put(ctx, j.TargetID, blobKey(f), src.Name(), f.Size) == nil
 }
 
 // Monitor incidents separately from transfers. A slow provider or a long repair

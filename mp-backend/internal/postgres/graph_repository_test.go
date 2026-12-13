@@ -251,4 +251,8 @@ CREATE CONSTRAINT TRIGGER fail_first AFTER INSERT ON `+objectTable("Note")+`
 	if err != nil || len(list) != 1 || list[0].ID != row.ID {
 		t.Fatalf("unexpected committed rows: %v, %v", list, err)
 	}
+	changes, err := repo.Changes(ctx, p, records.Ref{Object: "Note"}, 0, 10)
+	if err != nil || len(changes.Items) != 1 || changes.Items[0].ID != row.ID || changes.Items[0].EventID <= 1 {
+		t.Fatal("aborted event must leave only a sequence gap", changes, err)
+	}
 }

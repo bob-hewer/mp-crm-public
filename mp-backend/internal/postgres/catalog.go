@@ -22,15 +22,15 @@ func (s *Service) PublishCatalog(ctx context.Context, c *metadata.Catalog, allow
 // PublishCatalogExpected saves only if the database still holds the revision
 // observed by the caller. An empty expectation is reserved for startup and CLI replay.
 func (s *Service) PublishCatalogExpected(ctx context.Context, c *metadata.Catalog, allowInstall bool, expected string) error {
-	return s.publishCatalog(ctx, c, allowInstall, expected, nil)
+	return s.publishCatalog(ctx, c, allowInstall, expected, catalogOperation{}, nil)
 }
 
 func (s *Service) PublishObjectACL(ctx context.Context, c *metadata.Catalog, expected string, p iam.Principal, object string) error {
-	return s.publishCatalog(ctx, c, false, expected, func(ctx context.Context, tx pgx.Tx) error { return validateAdminPolicy(ctx, tx, c, p, object) })
+	return s.publishCatalog(ctx, c, false, expected, catalogOperation{}, func(ctx context.Context, tx pgx.Tx) error { return validateAdminPolicy(ctx, tx, c, p, object) })
 }
 
 func (s *Service) PublishRoleDefinition(ctx context.Context, c *metadata.Catalog, expected string, p iam.Principal, key string) error {
-	return s.publishCatalog(ctx, c, false, expected, func(ctx context.Context, tx pgx.Tx) error {
+	return s.publishCatalog(ctx, c, false, expected, catalogOperation{}, func(ctx context.Context, tx pgx.Tx) error {
 		if err := lockAdministrator(ctx, tx, p, records.ErrForbidden); err != nil {
 			return err
 		}
@@ -49,10 +49,14 @@ func (s *Service) PublishRoleDefinition(ctx context.Context, c *metadata.Catalog
 // PublishObjectDefinitions authorizes a browser definition save against the
 // previous publication while its lock is held, before the next digest is installed.
 func (s *Service) PublishObjectDefinitions(ctx context.Context, c *metadata.Catalog, expected string, p iam.Principal, retypes ...metadata.RetypeConfirmation) error {
+	return s.publishObjects(ctx, c, expected, p, nil, retypes...)
+}
+
+func (s *Service) publishObjects(ctx context.Context, c *metadata.Catalog, expected string, p iam.Principal, prepared *schemaActivation, retypes ...metadata.RetypeConfirmation) error {
 	if expected == "" {
 		return metadata.ErrRevisionConflict
 	}
-	return s.publishCatalog(ctx, c, false, expected, func(ctx context.Context, tx pgx.Tx) error {
+	return s.publishCatalog(ctx, c, false, expected, catalogOperation{prepared: prepared}, func(ctx context.Context, tx pgx.Tx) error {
 		// The migration executor matched expected under the exclusive
 		// publication lock. Grants introduced by c cannot authorize this save.
 		prior := s.recordModel.Load()
@@ -69,7 +73,13 @@ func (s *Service) PublishObjectDefinitions(ctx context.Context, c *metadata.Cata
 	}, retypes...)
 }
 
-func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allowInstall bool, expected string, authorize func(context.Context, pgx.Tx) error, retypes ...metadata.RetypeConfirmation) error {
+type catalogOperation struct {
+	prepared *schemaActivation
+	purge    *metadata.PurgeTarget
+}
+
+func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allowInstall bool, expected string, operation catalogOperation, authorize func(context.Context, pgx.Tx) error, retypes ...metadata.RetypeConfirmation) error {
+	prepared := operation.prepared
 	reconcile := func(ctx context.Context, tx pgx.Tx, first bool) error {
 		if first && !allowInstall {
 			return errors.New("installed CRM schema is missing; restore the database")
@@ -96,6 +106,9 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 		}
 		defs := c.Definitions()
 		roles := map[string]bool{}
+		if err := publishPipelines(ctx, tx, c, defs, roles); err != nil {
+			return err
+		}
 		for _, id := range c.ResourceRoleIDs() {
 			roles[id] = true
 		}
@@ -123,13 +136,15 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 			}
 		}
 		rebuild := first
+		var previousDigest string
 		if !first {
 			// A later edit may restore the same effective digest. A receipt must
 			// still see the intervening change of authorization.
 			var changed bool
-			if err := tx.QueryRow(ctx, `SELECT coalesce(definition->>'aclDigest','') <> $1, digest <> $2 FROM mpcrm_data.publication_state WHERE singleton`, defs.ACLDigest, c.Digest()).Scan(&changed, &rebuild); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT coalesce(definition->>'aclDigest','') <> $1, digest FROM mpcrm_data.publication_state WHERE singleton`, defs.ACLDigest).Scan(&changed, &previousDigest); err != nil {
 				return err
 			}
+			rebuild = previousDigest != c.Digest()
 			if changed {
 				if err := bumpRecordACLRevision(ctx, tx); err != nil {
 					return err
@@ -139,14 +154,39 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 		if err := completeRolePublication(ctx, tx, c, expected, priorACLRevision); err != nil {
 			return err
 		}
-		if rebuild {
-			if err := rebuildComputations(ctx, tx, c); err != nil {
+		if err := reconcileGeneratedValues(ctx, tx, c, rebuild && prepared == nil); err != nil {
+			return err
+		}
+		if rebuild && prepared == nil {
+			var old *metadata.Catalog
+			if !first {
+				var err error
+				old, err = s.previousCalculations(ctx, tx, previousDigest)
+				if err != nil {
+					return err
+				}
+				if err := verifyArchiveViews(ctx, tx, old, c, operation.purge); err != nil {
+					return err
+				}
+			}
+			if err := rebuildComputations(ctx, tx, c, old); err != nil {
 				return err
 			}
 		}
-		return storeCatalogSources(ctx, tx, c)
+		if err := storeCatalogSources(ctx, tx, c); err != nil {
+			return err
+		}
+		if prepared != nil {
+			return prepared.finish(ctx, tx)
+		}
+		return nil
 	}
-	err := schema.Publish(ctx, c, expected, migrations.Executor{Pool: s.sessionPool, Reconcile: reconcile}.Apply, retypes...)
+	executor := migrations.Executor{Pool: s.sessionPool, Reconcile: reconcile, Purge: operation.purge, BeforePurge: verifyPurgeReferences}
+	if prepared != nil {
+		executor.Prepared = prepared.stage
+		executor.BeforeActivation = prepared.check
+	}
+	err := schema.Publish(ctx, c, expected, executor.Apply, retypes...)
 	switch {
 	case !allowInstall && errors.Is(err, migrations.ErrMissingPublication):
 		return errors.New("installed CRM schema is missing; restore the database")

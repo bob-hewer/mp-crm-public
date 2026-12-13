@@ -25,7 +25,55 @@ func (r *RecordRepository) Duplicates(ctx context.Context, p access.Principal, o
 	if err != nil {
 		return nil, err
 	}
-	return hits, nil
+	return limitDuplicateRoots(hits), nil
+}
+
+// A match describes a key, not a row. Keep every explanation for a selected
+// root. Exact keys take priority, then take one suggestion per field per
+// round so a common name cannot crowd out phone or email matches. Only the
+// public suggestions are bounded here. Upsert uses the complete exact set.
+func limitDuplicateRoots(hits []records.DuplicateMatch) []records.DuplicateMatch {
+	if len(hits) <= records.MaxRequestRecords {
+		return hits
+	}
+	selected := make(map[string]bool, records.MaxRequestRecords)
+	var fields [][]string
+	var previous string
+	for _, hit := range hits {
+		if hit.Unique {
+			// The catalog bounds the number of unique fields and groups.
+			selected[hit.ID] = true
+			continue
+		}
+		// The SQL result groups suggestions by field, ordered by UUID.
+		if field := hit.Fields[0]; field != previous {
+			fields = append(fields, nil)
+			previous = field
+		}
+		i := len(fields) - 1
+		fields[i] = append(fields[i], hit.ID)
+	}
+	for len(selected) < records.MaxRequestRecords {
+		before := len(selected)
+		for i, ids := range fields {
+			for len(ids) > 0 && selected[ids[0]] {
+				ids = ids[1:]
+			}
+			if len(ids) > 0 {
+				selected[ids[0]] = true
+				fields[i] = ids[1:]
+				if len(selected) == records.MaxRequestRecords {
+					break
+				}
+			} else {
+				fields[i] = nil
+			}
+		}
+		if len(selected) == before {
+			return hits
+		}
+	}
+	return slices.DeleteFunc(hits, func(hit records.DuplicateMatch) bool { return !selected[hit.ID] })
 }
 
 type matchKey struct {
