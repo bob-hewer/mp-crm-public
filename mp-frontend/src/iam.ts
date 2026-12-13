@@ -7,15 +7,28 @@ const auth = z.discriminatedUnion('state', [
   z.object({ state: z.literal('setup_required') }),
 ])
 
+const problem = z.object({
+  error: z.enum([
+    'unauthorized', 'invalid_csrf', 'untrusted_origin', 'too_many_login_attempts',
+    'invalid_registration', 'invitation_required', 'invalid_invitation', 'iam_unavailable',
+  ]),
+})
+
 export class IAMError extends Error {
-  constructor(readonly status: number) { super('IAM request failed') }
+  constructor(readonly status: number, readonly code?: z.infer<typeof problem>['error']) {
+    super('IAM request failed')
+  }
 }
 
 async function request(action: string, init?: RequestInit) {
   const response = await fetch('/api/web/iam/' + action, {
     credentials: 'same-origin', cache: 'no-store', redirect: 'error', ...init,
   })
-  if (!response.ok) throw new IAMError(response.status)
+  if (!response.ok) {
+    // An upstream proxy may send HTML or an empty response instead of an IAM problem.
+    const parsed = problem.safeParse(await response.json().catch(() => null))
+    throw new IAMError(response.status, parsed.data?.error)
+  }
   return response
 }
 

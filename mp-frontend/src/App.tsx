@@ -47,6 +47,11 @@ export function App() {
     networkMode: 'always',
     enabled: invitation === null,
   })
+  const [loginCheckFailed, setLoginCheckFailed] = useState(false)
+  useEffect(() => {
+    if (auth.isSuccess) setLoginCheckFailed(false)
+  }, [auth.isSuccess])
+
   async function createAccount(login: string, password: string) {
     await register(login, password, invitation ?? undefined)
     // Registration creates an account without issuing a session. Re-read the
@@ -56,10 +61,16 @@ export function App() {
   }
 
   if (invitation !== null) return <AuthForm key="invite" mode="invitation" submit={createAccount} />
-  if (auth.isError) return <main className="auth-page"><section className="auth-panel">
+  // Only keep an existing public form mounted. A failed check must never show
+  // protected content or offer to resubmit an already accepted password.
+  const publicForm = (atLogin && auth.data?.state === 'login_required') ||
+    (atRegister && auth.data?.state === 'setup_required')
+  const retry = auth.isError ? <button type="button" disabled={auth.isFetching}
+    onClick={() => void auth.refetch()}>{i18n._('auth.retry')}</button> : null
+  if (auth.isError && (!publicForm || loginCheckFailed)) return <main className="auth-page"><section className="auth-panel">
     <h1>{i18n._('auth.unavailable')}</h1>
     <p>{i18n._('auth.retryHint')}</p>
-    <button type="button" disabled={auth.isFetching} onClick={() => void auth.refetch()}>{i18n._('auth.retry')}</button>
+    {retry}
   </section></main>
   if (!auth.data) return <main className="auth-page"><p role="status">{i18n._('auth.checking')}</p></main>
 
@@ -74,12 +85,16 @@ export function App() {
   }
   if (auth.data.state === 'setup_required') {
     if (!atRegister) return <Navigate to="/register" state={{ returnTo: target }} replace />
-    return <AuthForm key="setup" mode="setup" submit={createAccount} />
+    return <AuthForm key="setup" mode="setup" retry={retry} submit={createAccount} />
   }
   if (!atLogin) return <Navigate to="/login" state={{ returnTo: target }} replace />
-  return <AuthForm key="login" mode="login" submit={async (login, password) => {
+  return <AuthForm key="login" mode="login" retry={retry} submit={async (login, password) => {
     await signIn(login, password)
-    const result = await auth.refetch({ throwOnError: true })
+    const result = await auth.refetch()
+    if (result.isError) {
+      setLoginCheckFailed(true)
+      return
+    }
     if (result.data?.state !== 'authenticated') throw new IAMError(403)
   }} />
 }

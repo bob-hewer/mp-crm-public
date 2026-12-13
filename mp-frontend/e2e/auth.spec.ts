@@ -72,3 +72,41 @@ test('retry after an IAM outage leaves the destination intact', async ({ page, i
   await expect(page).toHaveURL(deepLink)
   expect(iam.requests.slice(before).some(req => new URL(req.url()).pathname === '/api/web/iam/auth')).toBe(true)
 })
+
+test('a failed background session check preserves the draft and retries only the check', async ({ page, iam }) => {
+  await page.goto(deepLink)
+  const login = page.getByLabel('Login', { exact: true })
+  const password = page.getByLabel('Password', { exact: true })
+  await login.fill(credentials.login)
+  await password.fill(credentials.password)
+  iam.state = 'unavailable'
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await expect(page.getByRole('alert')).toHaveText('Sign-in service unavailable')
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeDisabled()
+  iam.state = 'login_required'
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeEnabled()
+  await expect(login).toHaveValue(credentials.login)
+  await expect(password).toHaveValue(credentials.password)
+  expect(iam.requests.every(req => req.method() === 'GET')).toBe(true)
+})
+
+test('setup explains invalid input locally and accepts a corrected Unicode password', async ({ page, iam }) => {
+  iam.state = 'setup_required'
+  await page.goto('/register')
+  const login = page.getByLabel('Login', { exact: true })
+  const password = page.getByLabel('Password', { exact: true })
+  const create = page.getByRole('button', { name: 'Create account' })
+  await login.fill('qa@example.test')
+  await password.fill('😀'.repeat(13))
+  await create.click()
+  await expect(login).toBeFocused()
+  await expect(login).toHaveAccessibleDescription(/domain/)
+  await expect(password).toHaveAttribute('aria-invalid', 'true')
+  expect(submissions(iam.requests, 'register')).toHaveLength(0)
+  await login.fill(credentials.login)
+  await password.fill('😀'.repeat(14))
+  await create.click()
+  await expect(page).toHaveURL('/login')
+  expect(submissions(iam.requests, 'register')).toHaveLength(1)
+})

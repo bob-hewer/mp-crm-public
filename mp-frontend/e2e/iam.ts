@@ -6,7 +6,7 @@ interface BrowserIAM {
   requests: Request[]
 }
 
-export const credentials = { login: 'qa@example.test', password: 'Test-password-123!' }
+export const credentials = { login: 'qa@example.com', password: 'Test-password-123!' }
 
 // Mock only the HTTP boundary. The React router, history, forms and cookie jar
 // still run in Chromium. An unrecognized API call must fail the test.
