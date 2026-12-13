@@ -3,9 +3,9 @@ import { StrictMode, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import labels from '../resources/i18n/ru/fields.json'
 import '../src/styles.css'
-import { queryRecords } from '../src/records'
-import { relationCandidate } from '../src/relations'
-import { RelationControl, type RelationRecord } from '../src/ui/RelationControl'
+import { getRecord, queryRecords } from '../src/records'
+import { readRelationMembers, relationCandidate } from '../src/relations'
+import { RelationControl, RelationName, type RelationRecord } from '../src/ui/RelationControl'
 import { RelationSamples } from '../src/ui/RelationSamples'
 import { InputControl, ToggleControl, segmentButtonAppearance } from '../src/ui/ActionControls'
 import { ControlGroup } from '../src/ui/ControlGroup'
@@ -17,6 +17,8 @@ import { initialThemes, themeVariables } from '../src/ui/order-theme'
 import { primitiveMessages } from '../src/ui/primitive-preview'
 
 const messages = { ...primitiveMessages.ru, ...labels }
+const album = { object: 'Album', id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc' }
+const recordHref = (record: RelationRecord) => '#/records/User/' + record.id
 
 function Title(control: TileControl) {
   const [value, onValueChange] = useFieldDraft(labels.name, name => ({ name }))
@@ -28,7 +30,7 @@ function Candidates() {
   const { data } = useQuery({
     queryKey: ['candidates'],
     queryFn: () => queryRecords('User', {
-      source: { object: 'Album', id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc' },
+      source: album,
       candidateField: 'owner', includeAvatar: true, includeCover: false,
     }, 'fixture'),
   })
@@ -37,12 +39,31 @@ function Candidates() {
     <TiledField fieldType="relation" label={labels.relation} dark={false}>
       {control => <RelationControl {...control} labels={messages} value={value} onValueChange={setValue}
         records={data.items.map(row => relationCandidate(row, 'name', labels.recordLabel))}
-        recordHref={record => '#/records/User/' + record.id} />}
+        recordHref={recordHref} />}
+    </TiledField>
+  )
+}
+
+function Members() {
+  const { data } = useQuery({
+    queryKey: ['members'],
+    queryFn: ({ signal }) => getRecord(album.object, album.id, { relation: 'people' }, signal),
+  })
+  if (!data) return null
+  const members = readRelationMembers(data, 'people', 'many', labels.recordLabel)
+  return (
+    <TiledField fieldType="relation_many" label={labels.relation_many} dark={false}>
+      {control => members?.map((value, index) => (
+        <div key={value.id ?? index} data-field-view="">
+          <RelationName value={value} appearance={control.appearance} recordHref={recordHref} />
+        </div>
+      ))}
     </TiledField>
   )
 }
 
 function Samples() {
+  if (location.search === '?members') return <Members />
   if (location.search === '?thumbnails') return <Candidates />
   if (location.search === '?actions') return (
     <TiledField fieldType="short_text" label={labels.short_text} dark={false}>
@@ -58,7 +79,7 @@ function Samples() {
   const relations = <RelationSamples locale="ru" t={key => messages[key]} dark={false} disabled={false}
     showTypes={false} restricted={params.has('restricted')} />
   if (params.has('record')) return (
-    <RecordFields object="Album" id="439d64f1-2432-4453-a3ba-911d5c9ca0cc" version={4}
+    <RecordFields {...album} version={4}
       csrfToken="fixture" error={labels.saveFailed} conflict={labels.saveConflict}>
       {relations}
       <TiledField fieldType="short_text" label={labels.short_text} dark={false}>

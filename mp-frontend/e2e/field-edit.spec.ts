@@ -198,6 +198,33 @@ test('candidate avatars use the same thumbnail in the combobox, selected value a
   }, url)).toBe(true)
 })
 
+test('members sharing a PNG load it separately when only one card is readable', async ({ page }) => {
+  const requests: string[] = []
+  await page.route('**/api/web/records/**', async route => {
+    const url = new URL(route.request().url())
+    expect(route.request().method()).toBe('GET')
+    expect(url.pathname + url.search).toBe('/api/web/records/Album/' + albumId + '/relations/people')
+    await route.fulfill({ json: { id: albumId, version: 5, values: { people: [
+      { id: 'ce9100b6-47f4-4d37-b6ee-000000000001', name: 'Анна Орлова', canOpen: true, avatar: ownerAvatar },
+      { name: 'Максим Котов', canOpen: false, avatar: ownerAvatar },
+    ] } } })
+  })
+  await page.route('**/api/web/attachments/*', async route => {
+    const url = new URL(route.request().url())
+    expect(url.pathname).toBe('/api/web/attachments/' + ownerAvatar.id)
+    requests.push(url.search)
+    await route.fulfill(url.search ? { status: 403 } : thumbnailResponse)
+  })
+  await page.goto('/e2e/relations.html?members')
+  const field = page.locator('[data-field-type="relation_many"]')
+  await expect(field.getByRole('link')).toHaveText('Анна Орлова')
+  await expect(field.locator('img')).toHaveJSProperty('naturalWidth', 1)
+  await expect.poll(() => requests.sort()).toEqual(['', '?sourceObject=Album&sourceId=' + albumId + '&sourceField=people'])
+  await expect(field.getByText('МК', { exact: true })).toBeVisible()
+  await field.getByText('Максим Котов').click()
+  await expect(page).not.toHaveURL(/#/)
+})
+
 for (const status of [200, 403]) {
   test(`a saved restricted owner shows the thumbnail or initials without fetching the card (HTTP ${status})`, async ({ page }) => {
     const path = '**/api/web/attachments/*'

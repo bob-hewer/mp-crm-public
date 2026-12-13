@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { createRecordPatcher, queryRecords, RecordRequestError, searchRecords } from './records'
+import { createRecordPatcher, getRecord, queryRecords, RecordRequestError, searchRecords } from './records'
 
 const record = {
   object: 'Project', id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', version: 3, csrfToken: 'session-csrf',
@@ -27,6 +27,23 @@ it('keeps thumbnails separate from projected attributes in collection queries an
   expect(fetch).toHaveBeenNthCalledWith(2, '/api/web/search', expect.objectContaining({
     method: 'POST', body: JSON.stringify(options),
   }))
+})
+
+it('reads previews from a saved source or a single relation with explicit image options', async () => {
+  const avatar = { id: '1ab9f7fe-b1a3-4f98-8577-595e578efe31', width: 128, height: 96 }
+  const row = { id: record.id, version: 3, values: { ownerName: 'Alex' } }
+  const access = { owner: { canOpen: false, avatar } }
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ...row, avatar }))
+    .mockResolvedValueOnce(Response.json({ ...row, relationAccess: access }))
+  vi.stubGlobal('fetch', fetch)
+  expect(await getRecord(record.object, record.id)).toEqual({ ...row, object: 'Project', avatar })
+  expect(fetch).toHaveBeenNthCalledWith(1, path, expect.objectContaining({ method: 'GET', credentials: 'same-origin' }))
+  const options = { relation: 'owner', includeAvatar: true, includeCover: false }
+  expect(await getRecord(record.object, record.id, options)).toEqual({ ...row, object: 'Project', relationAccess: access })
+  expect(fetch).toHaveBeenNthCalledWith(2, path + '/relations/owner?includeAvatar=true&includeCover=false',
+    expect.objectContaining({ method: 'GET' }))
+  expect(fetch.mock.calls[1][1]).not.toHaveProperty('body')
 })
 
 it('serializes field snapshots against the last acknowledged version for this record', async () => {

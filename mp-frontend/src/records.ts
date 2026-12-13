@@ -56,11 +56,15 @@ const results = z.object({
   items: z.array(z.object({ object: record.shape.object, row: recordRow })),
 })
 
-async function request(path: string, method: 'POST' | 'PATCH', body: object, csrfToken: string, signal?: AbortSignal) {
+type RequestOptions = { method: 'GET' } | { method: 'POST' | 'PATCH'; body: object; csrfToken: string }
+
+async function request(path: string, options: RequestOptions, signal?: AbortSignal) {
+  const payload = options.method === 'GET' ? {} : {
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': options.csrfToken },
+    body: JSON.stringify(options.body),
+  }
   const response = await fetch('/api/web/' + path, {
-    method, credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
-    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-    body: JSON.stringify(body),
+    method: options.method, credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal, ...payload,
   })
   if (!response.ok) {
     const { data } = problem.safeParse(await response.json().catch(() => null))
@@ -69,17 +73,34 @@ async function request(path: string, method: 'POST' | 'PATCH', body: object, csr
   return response.json()
 }
 
+const relationKey = z.string().regex(/^[a-z][A-Za-z0-9]{0,127}$/)
+
+// A relation read returns a projection of its source, even if the target has no visible ID.
+export async function getRecord(
+  object: string, id: string, options: ImageOptions & { relation?: string } = {}, signal?: AbortSignal,
+) {
+  const sourceId = record.shape.id.parse(id)
+  let path = 'records/' + record.shape.object.parse(object) + '/' + sourceId
+  if (options.relation !== undefined) path += '/relations/' + relationKey.parse(options.relation)
+  const query = new URLSearchParams()
+  if (options.includeAvatar !== undefined) query.set('includeAvatar', String(options.includeAvatar))
+  if (options.includeCover !== undefined) query.set('includeCover', String(options.includeCover))
+  if (query.size) path += '?' + query
+  const row = recordRow.extend({ id: z.literal(sourceId) }).parse(await request(path, { method: 'GET' }, signal))
+  return { ...row, object }
+}
+
 // Preserve the source object for later thumbnail requests through a relation.
 export async function queryRecords(object: string, query: PageQuery, csrfToken: string, signal?: AbortSignal) {
   const path = 'records/' + record.shape.object.parse(object) + '/query'
-  const result = page.parse(await request(path, 'POST', query, csrfToken, signal))
+  const result = page.parse(await request(path, { method: 'POST', body: query, csrfToken }, signal))
   return { ...result, items: result.items.map(row => ({ ...row, object })) }
 }
 
 export async function searchRecords(
   query: ImageOptions & { search: string; limit?: number }, csrfToken: string, signal?: AbortSignal,
 ) {
-  const result = results.parse(await request('search', 'POST', query, csrfToken, signal))
+  const result = results.parse(await request('search', { method: 'POST', body: query, csrfToken }, signal))
   return result.items.map(({ object, row }) => ({ ...row, object }))
 }
 
@@ -98,7 +119,7 @@ export function createRecordPatcher(source: z.infer<typeof record>) {
 
     async function send() {
       const body = { version: currentVersion, values }
-      const saved = acknowledgement.parse(await request(`records/${object}/${id}`, 'PATCH', body, csrfToken))
+      const saved = acknowledgement.parse(await request(`records/${object}/${id}`, { method: 'PATCH', body, csrfToken }))
       currentVersion = saved.version
       return { ...saved, object }
     }
