@@ -2,8 +2,8 @@
 # Verify one locally built runtime image with fresh data and a cold restart.
 set -euo pipefail
 
-if [[ $# != 1 || -z ${1:-} ]]; then
-    echo 'Usage: bash scripts/ci/test-go-production.sh IMAGE' >&2
+if [[ -z ${1:-} || ($# -gt 1 && $2 != --benchmark) ]]; then
+    echo 'Usage: bash scripts/ci/test-go-production.sh IMAGE [--benchmark [options]]' >&2
     exit 2
 fi
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
@@ -157,6 +157,12 @@ server sh -ec '
     test ! -e /workspace/mp-backend
     test ! -e go.mod
 '
+# Use the same clean install, readiness checks and teardown for local load tests.
+if [[ ${2:-} == --benchmark ]]; then
+    shift 2
+    python3 -I scripts/dev/benchmark_tables.py "$@"
+    exit 0
+fi
 revision=$(server mpcrm metadata status)
 saved=$(server mpcrm metadata save "$revision" '{"ContainerSave":{"fields":{"name":{"type":"short_text"}}}}')
 "${probe[@]}" setup "$address" "$temporary" "$COMPOSE_PROJECT_NAME" "$address"

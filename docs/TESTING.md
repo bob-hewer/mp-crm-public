@@ -90,6 +90,55 @@ To compare filtering and counting on the same database, use `-run '^TestWideQuer
 
 For comparisons, keep the dataset and client count fixed and record the commit, Go and PostgreSQL versions and host conditions with the output. Repeat the run to evaluate variation before setting a latency target.
 
+## Concurrent browser table benchmark
+
+Use the [local workload](../scripts/dev/benchmark_tables.py) to compare a compiled server with the same database, user permissions and page size across revisions. It uses the [preview installation check](../scripts/ci/test-go-production.sh) with an explicit `--benchmark` option. With no option the script follows the normal installation, maintenance and restart checks. Hosted CI runs [tests of the measurement code](../scripts/dev/test_benchmark_tables.py). Machine capacity and load timings have no pass threshold in CI.
+
+### Run locally
+
+Use a Linux host with Python 3.10 or newer and a local Docker Engine whose cgroup v2 files are readable under `/sys/fs/cgroup`. A remote Docker daemon or a Docker VM that hides container processes cannot supply these metrics. Reserve a quiet machine for the run. The last stage can occupy most of its CPU. From the repository root, use a clean checkout and a unique local image tag.
+
+```bash
+revision=$(git rev-parse HEAD)
+image="mpcrm-go:tables-$revision-$$"
+docker build --target go-production --build-arg REVISION="$revision" -t "$image" .
+bash scripts/ci/test-go-production.sh "$image" --benchmark
+```
+
+Repeat with the same image to check variation. For example, on a smaller machine run `bash scripts/ci/test-go-production.sh "$image" --benchmark --clients 1,2,4,8,32 --rows 1000 --seconds 30`. When finished, remove the tag you created with `docker image rm "$image"`.
+
+The script selects a free loopback port starting at 3300 in steps of 100 and creates a fresh Compose project through `scripts/dev/test-up.sh`. Only the server port is published. The project contains the Go preview, PostgreSQL and Redis. Migration runs through the CLI. The exit handler removes the project's containers, network and volumes. The supplied image stays available for repetition. The script accepts no application URL or existing database. Keep local measurements outside the source tree.
+
+### Workload
+
+1. Measure the newly installed services. Register the first administrator, publish three synthetic objects and invite one ordinary user per concurrent client. Assign a read role and Sales group. Create offices, customers and orders using the browser API. Every tenth order lacks the group link and must be excluded. Refresh PostgreSQL planner statistics for the CRM data schema with `vacuumdb --analyze-only` before taking the next idle sample.
+2. Read `POST /api/web/records/BenchOrder/query` with session cookies, origin and CSRF tokens. Use the same 100-field orders for both projections. Select 10 or 100 logical fields with respectively 2 or 20 relations, including group membership. Both include a stored expression, a lookup, a rollup and a contact collection. Also request `buyer.phone` and `buyer.office.city`. Sort by rank, rotate among four lower bounds and read the first 200 visible rows without requesting a total.
+3. Before each series, verify the returned ranks, field set, computed and related values on all four reference pages. Compare the rows in each response with the matching reference during the run. Cursor contents can vary by session. A failed request, wrong page or empty stage makes the check fail. The output separates HTTP errors, transport failures and invalid results.
+4. Each active client continuously issues one request at a time. Start each stage with fresh TCP connections and reuse them within the stage. Stop issuing requests at the deadline, then wait for the in-flight requests to finish. Repeat the lowest concurrency after the highest, followed by up to five seconds idle. This tests immediate recovery and sampled memory retention.
+
+| Stage | Default simultaneous requests | What to compare |
+| --- | ---: | --- |
+| `low` | 1 | Baseline latency and cost of one page |
+| `normal` | 4 | Small concurrent workload |
+| `medium` | 8 | Throughput growth and tail latency |
+| `high` | 24 | Queueing and resource use near capacity |
+| `overload` | 96 | Saturation, timeouts and error rates |
+| `recovery` | 1 | Return to baseline after the previous requests finish |
+
+These are scenario names. A host may saturate earlier or later. Look for an increase in p95 with little gain in successful pages per second. Adjust `--clients` to five increasing integers from 1 to 128 to bracket that point, then keep them fixed for comparisons. The defaults are 1,000 orders and 15 seconds per active stage. `--rows` accepts 600 to 100,000, `--seconds` accepts 1 to 600. Allow extra time for one HTTP write per order and registration of every user. All 10-field stages run before the 100-field stages. PostgreSQL buffers and the Go process stay warm across the two series.
+
+### Read the results
+
+The script prints installation progress, JSON lines and a summary table with one row per active stage. The table shows CPU and peak memory for the three services together. Use the JSON lines for individual services and idle periods. The first object identifies the image version, host logical CPU count, per-container limits and workload. Each following object describes one stage. With Bash, enable `set -o pipefail` when piping output so a failing benchmark remains visible to the caller.
+
+| Metric | Interpretation |
+| --- | --- |
+| `requests`, `errors`, `ok_rps` | Attempts, failure counts by kind and successful pages divided by actual elapsed seconds including final completions. A slow response delays that client's next request. This closed workload cannot predict how far a queue would grow with a fixed external arrival rate. |
+| `p50_ms`, `p95_ms`, `p99_ms`, `p100_ms` | Nearest-rank percentiles and maximum for successful requests, measured from the HTTP call through the last body byte. The check of the returned rows is outside this timer. No successful responses yields null latencies. |
+| `mean_bytes` | Average successful JSON body without compression. The test bypasses Caddy, public networking, TLS and frontend rendering. Use the [instrumented query matrix](#wide-record-query-measurements-in-go) for SQL counts and timing within an individual request. |
+| `resources.*.cores` | Change in Linux `cpu.stat` usage divided by wall time. One core means one logical CPU kept busy throughout the interval. `driver_cores` measures the separate host process that issues requests. |
+| `resources.*.mean_mib`, `peak_mib` | Mean and highest sampled `memory.current` minus `inactive_file` in MiB. Samples are about 200 ms apart and can miss short spikes. The total peak uses contemporaneous samples. These values include active file cache and shared database pages charged to the cgroups. They are unsuitable as standalone memory limits or proof of a leak. |
+
 ## General Guidelines
 
 Testing verifies that the implementation complies with established requirements, architectural contracts, and expected system behavior, and helps prevent regressions.
