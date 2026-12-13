@@ -16,7 +16,12 @@ func profileSchemas() map[string]obj {
 	object := func(required []string, properties obj) obj {
 		return obj{"type": "object", "required": required, "properties": properties, "additionalProperties": false}
 	}
+	avatarFormat := obj{"enum": []string{"png", "jpeg", "webp"}}
 	return map[string]obj{
+		"ProfileAvatar": {"allOf": []any{
+			ref("ImageValue"),
+			obj{"properties": obj{"image": obj{"properties": obj{"format": avatarFormat}}}},
+		}},
 		"Profile":           object([]string{"subjectId", "login", "name", "version"}, obj{"subjectId": obj{"type": "string", "format": "uuid"}, "login": login, "name": obj{"type": "string"}, "version": version}),
 		"ProfileChange":     object([]string{"name", "version"}, obj{"version": version, "name": obj{"type": "string", "minLength": 1, "maxLength": iam.MaxProfileName, "description": "Display name with no control characters. Leading and trailing whitespace is removed."}}),
 		"InvitationRequest": object([]string{"login"}, obj{"login": login}),

@@ -33,7 +33,7 @@ func (rt *Router) serveRecord(w http.ResponseWriter, r *http.Request, route reco
 		// change or deletion can leave the conflict without a current card.
 		var current *records.Row
 		if errors.Is(err, records.ErrVersionConflict) && r.Method == "PATCH" && route.Action(r.Method) == "update" && route.ID != "" {
-			row, readErr := rt.records.Repository.Get(r.Context(), session.Principal, route.Object, route.ID)
+			row, readErr := rt.records.Repository.GetWithImages(r.Context(), session.Principal, route.Object, route.ID, records.ImageOptions{})
 			if readErr == nil {
 				current = &row
 			}

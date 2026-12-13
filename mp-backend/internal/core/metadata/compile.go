@@ -76,7 +76,10 @@ func Compile(input Definitions) (*Catalog, error) {
 	if err := prepareProtection(&defs); err != nil {
 		return nil, fmt.Errorf("metadata protection: %w", err)
 	}
-	catalog := &Catalog{definitions: defs, attributes: attributes, recordFields: indexRecordFields(defs), indexes: indexes, uniqueFields: uniqueFields}
+	catalog := &Catalog{definitions: defs, attributes: attributes, indexes: indexes, uniqueFields: uniqueFields}
+	if err := catalog.indexRecordFields(); err != nil {
+		return nil, err
+	}
 	bindings, err := compileRelationBindings(defs, catalog.IsUnique)
 	if err != nil {
 		return nil, err

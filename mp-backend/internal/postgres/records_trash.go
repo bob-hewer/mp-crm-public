@@ -44,18 +44,18 @@ func verifyTrashMarkers(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) err
 
 var _ records.TrashRepository = (*RecordRepository)(nil)
 
-func (r *RecordRepository) ListTrash(ctx context.Context, p access.Principal, object string, limit, offset int) ([]records.TrashedRow, error) {
-	if limit < 1 || limit > records.MaxRequestRecords || offset < 0 {
+func (r *RecordRepository) ListTrash(ctx context.Context, p access.Principal, object string, options records.ListOptions) ([]records.TrashedRow, error) {
+	if options.Limit < 1 || options.Limit > records.MaxRequestRecords || options.Offset < 0 {
 		return nil, records.ErrInvalid
 	}
-	return r.readTrash(ctx, p, object, "", limit, offset)
+	return r.readTrash(ctx, p, object, "", options)
 }
 
 func (r *RecordRepository) GetTrash(ctx context.Context, p access.Principal, object, id string) (records.TrashedRow, error) {
 	if !records.ValidID(id) {
 		return records.TrashedRow{}, records.ErrInvalid
 	}
-	rows, err := r.readTrash(ctx, p, object, id, 1, 0)
+	rows, err := r.readTrash(ctx, p, object, id, records.ListOptions{Limit: 1})
 	if err != nil {
 		return records.TrashedRow{}, err
 	}
@@ -65,7 +65,7 @@ func (r *RecordRepository) GetTrash(ctx context.Context, p access.Principal, obj
 	return rows[0], nil
 }
 
-func (r *RecordRepository) readTrash(ctx context.Context, p access.Principal, object, id string, limit, offset int) ([]records.TrashedRow, error) {
+func (r *RecordRepository) readTrash(ctx context.Context, p access.Principal, object, id string, options records.ListOptions) ([]records.TrashedRow, error) {
 	var out []records.TrashedRow
 	err := r.run(ctx, p, func(t *recordTx) error {
 		if err := t.allow(object, "read"); err != nil {
@@ -75,11 +75,13 @@ func (r *RecordRepository) readTrash(ctx context.Context, p access.Principal, ob
 			return records.ErrForbidden
 		}
 		plan := t.trashSelection(object)
+		plan.includeAvatar = options.IncludeAvatar
+		plan.includeCover = options.IncludeCover
 		if id != "" {
 			plan.from += " AND o.id=" + addArg(&plan.args, id)
 		}
-		plan.from += " ORDER BY l.deleted_at DESC,o.id LIMIT " + addArg(&plan.args, limit) + " OFFSET " + addArg(&plan.args, offset)
-		plan.deletedAt = make([]time.Time, 0, limit)
+		plan.from += " ORDER BY l.deleted_at DESC,o.id LIMIT " + addArg(&plan.args, options.Limit) + " OFFSET " + addArg(&plan.args, options.Offset)
+		plan.deletedAt = make([]time.Time, 0, options.Limit)
 		rows, err := t.loadSelection(object, &plan, false)
 		if err != nil {
 			return err

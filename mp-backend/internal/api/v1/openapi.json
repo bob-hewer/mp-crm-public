@@ -48,6 +48,12 @@
           },
           {
             "$ref": "#/components/parameters/Offset"
+          },
+          {
+            "$ref": "#/components/parameters/IncludeAvatar"
+          },
+          {
+            "$ref": "#/components/parameters/IncludeCover"
           }
         ],
         "responses": {
@@ -151,6 +157,12 @@
           },
           {
             "$ref": "#/components/parameters/RecordID"
+          },
+          {
+            "$ref": "#/components/parameters/IncludeAvatar"
+          },
+          {
+            "$ref": "#/components/parameters/IncludeCover"
           }
         ],
         "responses": {
@@ -310,6 +322,12 @@
           },
           {
             "$ref": "#/components/parameters/RelationKey"
+          },
+          {
+            "$ref": "#/components/parameters/IncludeAvatar"
+          },
+          {
+            "$ref": "#/components/parameters/IncludeCover"
           }
         ],
         "responses": {
@@ -725,6 +743,7 @@
       "get": {
         "operationId": "downloadAttachment",
         "summary": "Download bytes with current file and record access",
+        "description": "For a link with canOpen=false, download only the small avatar returned on that link. Supply sourceObject, sourceId and sourceField together, for example GET /attachments/{id}?sourceObject=Order&sourceId=843c85fd-e4f7-49ca-a033-8da8ed9c65e7&sourceField=customer. This form cannot fetch originals or cover previews. Omit all three parameters for ordinary downloads.",
         "security": [
           {
             "apiKeyBearer": []
@@ -738,6 +757,30 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sourceObject",
+            "description": "Object key of the record displaying the link.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sourceId",
+            "description": "ID of the record displaying the link.",
+            "schema": {
+              "$ref": "#/components/schemas/RecordId"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sourceField",
+            "description": "Logical key of the relation field on the source record.",
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -1662,6 +1705,12 @@
           },
           {
             "$ref": "#/components/parameters/Offset"
+          },
+          {
+            "$ref": "#/components/parameters/IncludeAvatar"
+          },
+          {
+            "$ref": "#/components/parameters/IncludeCover"
           }
         ],
         "responses": {
@@ -3582,12 +3631,12 @@
       "RecordValues": {
         "type": "object",
         "additionalProperties": true,
-        "description": "Properties are determined by the published object and the credential. A rich_text field accepts a Document value or null when optional. Singular fields use flat attribute names such as amountValue, amountCurrency, payerId and payerParentType. Multiple relations are arrays of objects. On read each item carries canOpen. A label-only item contains name and canOpen=false without id or parentType. For single links use relationAccess on the record. Names and navigation hints are outputs. Submit only the relation ID and, for polymorphic links, its parent type."
+        "description": "Properties are determined by the published object and the credential. A rich_text field accepts a Document value or null when optional. Singular fields use flat attribute names such as amountValue, amountCurrency, payerId and payerParentType. Multiple relations are arrays of objects. On read each item carries canOpen and can include avatar and cover descriptors of type ImageVariant. A label-only item has name, canOpen=false and an optional avatar, without id, parentType or cover. For single links use relationAccess on the record. Names and navigation hints are outputs. Submit only the relation ID and, for polymorphic links, its parent type."
       },
       "RelationAccess": {
         "type": "object",
         "readOnly": true,
-        "description": "Navigation hints keyed by the logical field name of each projected single link. Open a target only when canOpen is true. This does not grant permission to modify a link. Multiple links carry canOpen on each item in values.",
+        "description": "Navigation hints keyed by the logical field name of each projected single link. Open a target only when canOpen is true. This does not grant permission to modify a link. For a link with canOpen=false only a small avatar can accompany the label. Multiple links carry navigation and image hints on each item in values.",
         "additionalProperties": {
           "type": "object",
           "additionalProperties": false,
@@ -3597,6 +3646,12 @@
           "properties": {
             "canOpen": {
               "type": "boolean"
+            },
+            "avatar": {
+              "$ref": "#/components/schemas/ImageVariant"
+            },
+            "cover": {
+              "$ref": "#/components/schemas/ImageVariant"
             }
           }
         }
@@ -3618,6 +3673,14 @@
           },
           "values": {
             "$ref": "#/components/schemas/RecordValues"
+          },
+          "avatar": {
+            "$ref": "#/components/schemas/ImageVariant",
+            "description": "Small avatar thumbnail of the record."
+          },
+          "cover": {
+            "$ref": "#/components/schemas/ImageVariant",
+            "description": "Cover preview of the record."
           },
           "relationAccess": {
             "$ref": "#/components/schemas/RelationAccess"
@@ -3979,7 +4042,8 @@
             "enum": [
               "png",
               "jpeg",
-              "webp"
+              "webp",
+              "gif"
             ]
           },
           "width": {
@@ -4349,7 +4413,7 @@
             },
             "maxItems": 1000,
             "uniqueItems": true,
-            "description": "Logical field names. Omit for all readable fields, or for the accessible title only with candidateField. An empty list selects only ID and version."
+            "description": "Logical field names. Omit for all readable fields, or for the accessible title only with candidateField. An empty list requests no values. Image descriptors use the independent includeAvatar and includeCover options."
           },
           "sort": {
             "type": "array",
@@ -4389,6 +4453,16 @@
             "minLength": 1,
             "maxLength": 256,
             "description": "Case-insensitive literal substring of an accessible title. Whitespace alone is invalid."
+          },
+          "includeAvatar": {
+            "type": "boolean",
+            "default": true,
+            "description": "Include available small avatars on records and displayed links."
+          },
+          "includeCover": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include available cover previews on records and links that can open."
           },
           "limit": {
             "type": "integer",
@@ -4510,6 +4584,16 @@
             "minLength": 1,
             "maxLength": 256,
             "description": "Case-insensitive literal substring of an accessible title. Whitespace alone is invalid."
+          },
+          "includeAvatar": {
+            "type": "boolean",
+            "default": true,
+            "description": "Include available small avatars on records and displayed links."
+          },
+          "includeCover": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include available cover previews on records and links that can open."
           },
           "limit": {
             "type": "integer",
@@ -7007,6 +7091,24 @@
           "minimum": 1,
           "maximum": 200,
           "default": 50
+        }
+      },
+      "IncludeAvatar": {
+        "name": "includeAvatar",
+        "in": "query",
+        "description": "Include available small avatars on records and displayed links.",
+        "schema": {
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "IncludeCover": {
+        "name": "includeCover",
+        "in": "query",
+        "description": "Include available cover previews on records and links that can open.",
+        "schema": {
+          "type": "boolean",
+          "default": false
         }
       },
       "Offset": {

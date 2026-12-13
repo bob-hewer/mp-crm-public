@@ -29,6 +29,8 @@
 
 ### Changed
 
+- Go record lists, search results and relation pickers include [avatars and optional covers](docs/architecture/GO_IMAGES.md#record-images-in-collections). A readable label can display a small avatar on a closed link. Before upgrading, check source label grants and keep at most one active `image` field per object. Record image uploads validate JPEG, PNG, GIF and WebP content before transfer.
+
 - Go record reads expose [navigation per linked record](docs/architecture/RECORDS.md#relation-labels-and-navigation). A readable relation name now shows the target title even without target read access. Review source name grants before upgrading. Clients must handle items with a name and `canOpen: false` but no ID. Regenerate pending record exports if their projection has changed.
 
 - General and newly created roles now have [materialized permissions](docs/architecture/ACL.md#role-templates-creation-and-migration). New objects receive explicit role entries. Template upgrades preserve permissions customized on existing objects.

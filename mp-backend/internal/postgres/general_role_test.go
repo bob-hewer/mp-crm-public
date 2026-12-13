@@ -121,7 +121,7 @@ func TestGeneralMustBeAssignedAndOnlyDeletesOwnedRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.List(ctx, api, "Note", 10, 0); !errors.Is(err, records.ErrForbidden) {
+	if _, err := repo.List(ctx, api, "Note", records.ListOptions{Limit: 10}); !errors.Is(err, records.ErrForbidden) {
 		t.Fatal("unassigned API user inherited General", err)
 	}
 	foreign, err := repo.Create(ctx, p, "Note", records.Change{Values: map[string]any{"name": "administrator's"}})

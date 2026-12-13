@@ -78,6 +78,11 @@ func TestOpenAPIProjectionCoversPlatform(t *testing.T) {
 	if read["name"] == nil || write["name"] != nil || !reflect.DeepEqual(objectAt(t, write, "parentType")["enum"], []string{"Contact"}) {
 		t.Fatal("relation read and write shapes")
 	}
+	for _, image := range []string{"avatar", "cover"} {
+		if objectAt(t, read, image)["$ref"] != "#/components/schemas/ImageVariant" || write[image] != nil {
+			t.Errorf("%s descriptors belong only in the relation response", image)
+		}
+	}
 	open := objectAt(t, read, "canOpen")
 	if open["type"] != "boolean" || open["readOnly"] != true || !reflect.DeepEqual(items["required"], []string{"canOpen"}) || write["canOpen"] != nil {
 		t.Fatal("only response items carry navigation hints", read, write)

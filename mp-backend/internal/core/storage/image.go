@@ -1,16 +1,23 @@
 package storage
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"image"
+	"image/gif"
 	_ "image/jpeg"
 	"image/png"
 	"io"
+	"os"
+	"path"
+	"strings"
 
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/records/identity"
 )
 
@@ -18,6 +25,7 @@ const (
 	maxImageBytes  = 32 << 20
 	maxImageSide   = 8192
 	maxImagePixels = 16_000_000
+	maxGIFFrames   = 256
 )
 
 // Limit simultaneously decoded rasters across all storage connections.
@@ -33,11 +41,7 @@ type ImageCrop struct {
 	Height int `json:"height"`
 }
 
-type ImageVariant struct {
-	ID     string `json:"id"`
-	Width  int    `json:"width"`
-	Height int    `json:"height"`
-}
+type ImageVariant = fieldtypes.ImageVariant
 
 type ImageInfo struct {
 	Format  string       `json:"format"`
@@ -48,10 +52,25 @@ type ImageInfo struct {
 	Preview ImageVariant `json:"preview"`
 }
 
+type renderedImage struct {
+	info     ImageInfo
+	variants [2][]byte
+}
+
+func (r *renderedImage) prepare(ctx context.Context, target Target, path string) error {
+	src, err := os.Open(path)
+	if err != nil {
+		return ErrLocalStaging
+	}
+	defer src.Close()
+	r.info, r.variants, err = renderPNGs(ctx, target, src, nil)
+	return err
+}
+
 // RenderImage consumes an authorized immutable original. The caller stages
 // both PNGs and publishes their IDs with the crop in one binding transaction.
 // A failed second stage leaves the first file under normal staging expiry.
-func (s *Service) RenderImage(ctx context.Context, originalID string, crop *ImageCrop, save func(context.Context, string, io.Reader) (File, error)) (ImageInfo, error) {
+func (s *Service) RenderImage(ctx context.Context, originalID string, target Target, crop *ImageCrop, save func(context.Context, string, io.Reader) (File, error)) (ImageInfo, error) {
 	if !identity.Valid(originalID) || save == nil {
 		return ImageInfo{}, ErrInvalid
 	}
@@ -75,10 +94,16 @@ func (s *Service) RenderImage(ctx context.Context, originalID string, crop *Imag
 	defer body.Close()
 	// The download is already verified and privately staged. Rewind that
 	// file between header and raster decoding instead of buffering the input.
-	info, variants, err := renderPNGs(ctx, body, crop)
+	var rendered renderedImage
+	rendered.info, rendered.variants, err = renderPNGs(ctx, target, body, crop)
 	if err != nil {
 		return ImageInfo{}, err
 	}
+	return rendered.save(ctx, originalID, save)
+}
+
+func (r renderedImage) save(ctx context.Context, originalID string, save func(context.Context, string, io.Reader) (File, error)) (ImageInfo, error) {
+	info := r.info
 	for i, variant := range []struct {
 		name string
 		out  *ImageVariant
@@ -86,7 +111,7 @@ func (s *Service) RenderImage(ctx context.Context, originalID string, crop *Imag
 		if err := ctx.Err(); err != nil {
 			return ImageInfo{}, err
 		}
-		file, err := save(ctx, variant.name, bytes.NewReader(variants[i]))
+		file, err := save(ctx, variant.name, bytes.NewReader(r.variants[i]))
 		if err != nil {
 			return ImageInfo{}, err
 		}
@@ -98,7 +123,7 @@ func (s *Service) RenderImage(ctx context.Context, originalID string, crop *Imag
 	return info, nil
 }
 
-func renderPNGs(ctx context.Context, src io.ReadSeeker, crop *ImageCrop) (ImageInfo, [2][]byte, error) {
+func renderPNGs(ctx context.Context, target Target, src io.ReadSeeker, crop *ImageCrop) (ImageInfo, [2][]byte, error) {
 	var info ImageInfo
 	var data [2][]byte
 	select {
@@ -111,7 +136,7 @@ func renderPNGs(ctx context.Context, src io.ReadSeeker, crop *ImageCrop) (ImageI
 	if ctx.Err() != nil {
 		return info, data, ctx.Err()
 	}
-	if err != nil || format != "jpeg" && format != "png" && format != "webp" || header.Width <= 0 || header.Height <= 0 {
+	if err != nil || !imageFormatAllowed(target, format) || header.Width <= 0 || header.Height <= 0 {
 		return info, data, ErrInvalid
 	}
 	if header.Width > maxImageSide || header.Height > maxImageSide || header.Width*header.Height > maxImagePixels {
@@ -128,9 +153,18 @@ func renderPNGs(ctx context.Context, src io.ReadSeeker, crop *ImageCrop) (ImageI
 	if _, err := src.Seek(0, io.SeekStart); err != nil {
 		return info, data, ErrLocalStaging
 	}
-	decoded, kind, err := image.Decode(cancelReader{ctx, src})
+	var decoded image.Image
+	kind := format
+	if format == "gif" {
+		decoded, err = decodeGIF(ctx, src)
+	} else {
+		decoded, kind, err = image.Decode(cancelReader{ctx, src})
+	}
 	if ctx.Err() != nil {
 		return info, data, ctx.Err()
+	}
+	if err == ErrTooLarge || err == ErrLocalStaging {
+		return info, data, err
 	}
 	if err != nil || kind != format || decoded.Bounds() != image.Rect(0, 0, header.Width, header.Height) {
 		return info, data, ErrInvalid
@@ -159,4 +193,126 @@ func renderPNGs(ctx context.Context, src io.ReadSeeker, crop *ImageCrop) (ImageI
 		}
 	}
 	return info, data, nil
+}
+
+// A recognized suffix declares a format. Extensionless files still need
+// a valid raster. Profile avatars keep their existing set of formats.
+func imageFormatAllowed(target Target, format string) bool {
+	if target.Field == AvatarField {
+		return format == "jpeg" || format == "png" || format == "webp"
+	}
+	switch ext := strings.ToLower(path.Ext(target.Name)); ext {
+	case ".jpg", ".jpeg":
+		return format == "jpeg"
+	case ".png", ".webp", ".gif":
+		return format == ext[1:]
+	default:
+		return format == "jpeg" || format == "png" || format == "webp" || format == "gif"
+	}
+}
+
+func decodeGIF(ctx context.Context, src io.ReadSeeker) (image.Image, error) {
+	// DecodeAll validates every frame but keeps them all in memory. Bound
+	// the frame descriptors on this same immutable file before allocating.
+	if err := checkGIFBounds(cancelReader{ctx, src}); err != nil {
+		return nil, err
+	}
+	if _, err := src.Seek(0, io.SeekStart); err != nil {
+		return nil, ErrLocalStaging
+	}
+	animation, err := gif.DecodeAll(cancelReader{ctx, src})
+	if err != nil {
+		return nil, ErrInvalid
+	}
+	first := animation.Image[0]
+	bounds := image.Rect(0, 0, animation.Config.Width, animation.Config.Height)
+	if first.Bounds() == bounds {
+		return first, nil
+	}
+	// A frame can occupy just part of the original canvas. Preserve the
+	// offset so crop coordinates refer to the same pixels as in the editor.
+	canvas := image.NewNRGBA(bounds)
+	draw.Draw(canvas, first.Bounds(), first, first.Bounds().Min, draw.Src)
+	return canvas, nil
+}
+
+// Walk GIF descriptors and skip length-prefixed data blocks, including
+// application extensions. gif.DecodeAll owns palette and LZW validation.
+func checkGIFBounds(src io.Reader) error {
+	r := bufio.NewReader(src)
+	skipPalette := func(flags byte) bool {
+		if flags&0x80 == 0 {
+			return true
+		}
+		_, err := r.Discard(3 << (1 + (flags & 7)))
+		return err == nil
+	}
+	var header [13]byte
+	if _, err := io.ReadFull(r, header[:]); err != nil || !skipPalette(header[10]) {
+		return ErrInvalid
+	}
+	frames, remaining := 0, maxImagePixels
+	for {
+		block, err := r.ReadByte()
+		if err != nil {
+			return ErrInvalid
+		}
+		switch block {
+		case 0x3b: // trailer
+			if _, err := r.ReadByte(); err != io.EOF || frames == 0 {
+				return ErrInvalid
+			}
+			return nil
+		case 0x21: // extension
+			label, err := r.ReadByte()
+			if err != nil {
+				return ErrInvalid
+			}
+			// The standard decoder reads a fixed-size plain text header
+			// and a separate application header before their data blocks.
+			if label == 0x01 || label == 0xff {
+				n, err := r.ReadByte()
+				if err != nil || n == 0 || label == 0x01 && n != 12 {
+					return ErrInvalid
+				}
+				if _, err := r.Discard(int(n)); err != nil {
+					return ErrInvalid
+				}
+			}
+		case 0x2c: // image descriptor
+			var frame [9]byte
+			if _, err := io.ReadFull(r, frame[:]); err != nil {
+				return ErrInvalid
+			}
+			width, height := int(binary.LittleEndian.Uint16(frame[4:6])), int(binary.LittleEndian.Uint16(frame[6:8]))
+			if width == 0 || height == 0 {
+				return ErrInvalid
+			}
+			frames++
+			if frames > maxGIFFrames || width > remaining/height {
+				return ErrTooLarge
+			}
+			remaining -= width * height
+			if !skipPalette(frame[8]) {
+				return ErrInvalid
+			}
+			if _, err := r.ReadByte(); err != nil { // LZW minimum code size
+				return ErrInvalid
+			}
+		default:
+			return ErrInvalid
+		}
+		for {
+			n, err := r.ReadByte()
+			if err != nil {
+				return ErrInvalid
+			}
+			if n == 0 {
+				break
+			}
+			if _, err := r.Discard(int(n)); err != nil {
+				return ErrInvalid
+			}
+		}
+	}
 }

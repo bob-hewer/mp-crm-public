@@ -17,7 +17,7 @@ type revokedRecordReader struct {
 	called bool
 }
 
-func (s *revokedRecordReader) Get(_ context.Context, p iam.Principal, object, id string) (records.Row, error) {
+func (s *revokedRecordReader) GetWithImages(_ context.Context, p iam.Principal, object, id string, _ records.ImageOptions) (records.Row, error) {
 	s.called = p.SubjectID == "integration" && p.KeyID == "key-id" && object == "Project" && id == "ef399da7-7e06-4759-8c11-bb4821416dba"
 	return records.Row{}, fmt.Errorf("credential recheck in transaction: %w", iam.ErrInvalidCredential)
 }

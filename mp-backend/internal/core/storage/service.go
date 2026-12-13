@@ -126,10 +126,14 @@ func (s *Service) UploadPrepared(ctx context.Context, purpose string, src io.Rea
 	if reserve == nil {
 		return File{}, ErrInvalid
 	}
-	return s.upload(ctx, purpose, src, reserve)
+	return s.upload(ctx, purpose, src, func(ctx context.Context, f File, _ string) error {
+		return reserve(ctx, f)
+	})
 }
 
-func (s *Service) upload(ctx context.Context, purpose string, src io.Reader, reserve func(context.Context, File) error) (File, error) {
+// prepare may inspect the staged bytes and reserve destinations. The path
+// is private to the service and valid only for the lifetime of this call.
+func (s *Service) upload(ctx context.Context, purpose string, src io.Reader, prepare func(context.Context, File, string) error) (File, error) {
 	if !ValidPurpose(purpose) || src == nil {
 		return File{}, ErrInvalid
 	}
@@ -143,8 +147,8 @@ func (s *Service) upload(ctx context.Context, purpose string, src io.Reader, res
 	}
 	defer os.Remove(path)
 	f := File{ID: identity.New(), Purpose: purpose, SHA256: digest, Size: size, PrimaryID: a.PrimaryID, ReplicaID: a.ReplicaID}
-	if reserve != nil {
-		if err := reserve(ctx, f); err != nil {
+	if prepare != nil {
+		if err := prepare(ctx, f, path); err != nil {
 			return File{}, err
 		}
 	}

@@ -102,6 +102,8 @@ func recordProperties(o integrations.Object, action string) apiMap {
 					tuple["required"] = slices.Sorted(maps.Keys(members))
 				} else if f.Relation != "" {
 					members["canOpen"] = apiMap{"type": "boolean", "readOnly": true}
+					members["avatar"] = schemaRef("ImageVariant")
+					members["cover"] = schemaRef("ImageVariant")
 					tuple["required"] = []string{"canOpen"}
 				}
 				item = tuple

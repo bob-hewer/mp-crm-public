@@ -176,7 +176,7 @@ func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 			t.Fatalf("hidden result %+v: %v", hidden, err)
 		}
 	}
-	rows, err := repo.List(ctx, actor, "Deal", 10, 0)
+	rows, err := repo.List(ctx, actor, "Deal", records.ListOptions{Limit: 10})
 	if err != nil || len(rows) != 3 {
 		t.Fatalf("field scope narrowed all-row listing: %v %v", rows, err)
 	}

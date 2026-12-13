@@ -157,6 +157,17 @@ func TestStorageAdministratorAndScopedTransfers(t *testing.T) {
 		}
 	}
 	checkBoundUploads(t, web, receipt.ID, transfer, forms != nil, pool)
+	// Reading rows alone does not grant their file previews.
+	var reader iam.RecordKeyGrant
+	web.call("POST", keys, map[string]any{"name": "Records only", "scopes": []string{"records:read"}}, 201, &reader)
+	currentRole := web.get("Role", core.GeneralRoleID)
+	web.call("PUT", fmt.Sprintf("%s/%s/relations/users/User/%s?version=%d", web.recordsPath("Role"), currentRole.ID, reader.UserID, currentRole.Version), nil, 200, &assigned)
+	limited := recordHTTPFixture{T: t, addr: web.addr, key: reader.Token, client: client}
+	var page records.QueryPage
+	limited.call("POST", limited.recordsPath("Asset")+"/query", map[string]any{"fields": []string{"name"}, "search": "One"}, 200, &page)
+	if len(page.Items) != 1 || page.Items[0].Values["name"] != "One" || page.Items[0].Avatar != nil {
+		t.Fatal("file read scope required for avatars", page)
+	}
 	checkKeyUpload(t, recordHTTPFixture{T: t, addr: web.addr, key: key.Token, client: client}, transfer)
 	transfer("GET", "/api/v1/storage/backups/"+receipt.ID, nil, 403)
 	transfer("GET", "/api/v1/storage/logs/"+receipt.ID, nil, 403)

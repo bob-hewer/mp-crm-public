@@ -91,7 +91,7 @@ func TestBulkStreamImportReplaysWithoutRestagingPages(t *testing.T) {
 	if err = pool.QueryRow(ctx, `SELECT payload FROM mpcrm_jobs.jobs WHERE id=$1`, j.ID).Scan(&payload); err != nil || string(payload) != "{}" {
 		t.Fatal(string(payload), err)
 	}
-	rows, err := repo.List(ctx, p, "Note", 100, 0)
+	rows, err := repo.List(ctx, p, "Note", records.ListOptions{Limit: 100})
 	if err != nil || len(rows) != 2 {
 		t.Fatal(len(rows), err)
 	}
