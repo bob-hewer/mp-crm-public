@@ -3,6 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'The isolated record fixture is only served by Vite.')
 
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+const singerId = 'ce9100b6-47f4-4d37-b6ee-000000000003'
 const firstId = 'ce9100b6-47f4-4d37-b6ee-000000000001'
 const path = '/api/web/records/Album/' + id
 
@@ -90,10 +91,10 @@ for (const poly of [false, true]) {
         const request = route.request()
         const url = new URL(request.url())
         calls.push(request.method() + ' ' + url.pathname + url.search)
-        if (request.method() === 'DELETE') {
+        expect(request.headers()['idempotency-key']).toBeTruthy()
+        if (request.method() === 'POST') {
+          expect(request.postDataJSON()).toEqual({ version: 4, add: [], remove: [{ object, id: member }] })
           await delay.promise
-          await route.fulfill({ status: 204 })
-        } else if (request.method() === 'GET') {
           await route.fulfill({ json: { id, version: 9, values: { [key]: [{ name: hidden, canOpen: false }] } } })
         } else {
           expect(request.postDataJSON()).toEqual({ version: 9, values: { name: 'Весна' } })
@@ -102,7 +103,7 @@ for (const poly of [false, true]) {
       })
       await page.goto('/e2e/relations.html?record&all&restricted')
       await expect(field.getByRole('link')).toHaveCount(1)
-      const deletion = 'DELETE ' + relation + '/' + object + '/' + member + '?version=4'
+      const deletion = 'POST ' + relation + '/delta'
       try {
         const rows = presentation === 'rows'
         await clearAndDismiss(page, field, rows, rows ? 'Добавить связь' : null)
@@ -112,7 +113,7 @@ for (const poly of [false, true]) {
         delay.resolve()
       }
       await editTitle(page)
-      await expect.poll(() => calls).toEqual([deletion, 'GET ' + relation, 'PATCH ' + path])
+      await expect.poll(() => calls).toEqual([deletion, 'PATCH ' + path])
       await expect(field.locator('a')).toHaveCount(0)
       await expect(field.getByText(hidden, { exact: true })).toBeVisible()
     })
@@ -186,7 +187,7 @@ test('a rejected clear keeps an editable error and Escape can restore the saved 
   await expect(field.getByRole('link')).toHaveText('Алёна Журавлёва')
 })
 
-test('applying a polymorphic replacement changes only the two object identities with the same ID', async ({ page }) => {
+test('one polymorphic delta replaces a studio without removing a contact with the same ID', async ({ page }) => {
   const field = page.locator('[data-presentation="tags"] [data-field-type="parent_many"]')
   const calls: string[] = []
   const relation = path + '/relations/connections'
@@ -199,26 +200,22 @@ test('applying a polymorphic replacement changes only the two object identities 
     const request = route.request()
     const url = new URL(request.url())
     calls.push(request.method() + ' ' + url.pathname + url.search)
-    if (request.method() === 'PUT') members.push({ ...members[0], parentType: 'Project' })
-    if (request.method() === 'DELETE') {
-      members.shift()
-      await route.fulfill({ status: 204 })
-    } else {
-      await route.fulfill({ json: { id, version: 4 + calls.length, values: { connections: members } } })
-    }
+    expect(request.headers()['idempotency-key']).toBeTruthy()
+    expect(request.postDataJSON()).toEqual({
+      version: 4, add: [{ object: 'Contact', id: singerId }], remove: [{ object: 'Company', id: firstId }],
+    })
+    members[0] = { id: singerId, parentType: 'Contact', name: 'Соня Левина', canOpen: true }
+    await route.fulfill({ json: { id, version: 5, values: { connections: members } } })
   })
   await page.goto('/e2e/relations.html?record&all')
   await field.getByRole('button', { name: 'Поиск' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('checkbox', { name: 'Северный звук, Компания' }).click()
-  await dialog.getByRole('checkbox', { name: 'Северный звук, Проект' }).click()
+  await dialog.getByRole('checkbox', { name: 'Соня Левина, Контакт' }).click()
   expect(calls).toEqual([])
   await dialog.getByRole('button', { name: 'Применить' }).click()
-  await expect.poll(() => calls).toEqual([
-    'PUT ' + relation + '/Project/' + firstId + '?version=4',
-    'DELETE ' + relation + '/Company/' + firstId + '?version=5',
-    'GET ' + relation,
-  ])
-  await expect(field.getByRole('link', { name: 'Северный звук' })).toHaveAttribute('href', /\/Project\//)
+  await expect.poll(() => calls).toEqual(['POST ' + relation + '/delta'])
+  await expect(field.getByRole('link', { name: 'Соня Левина' })).toHaveAttribute('href', '#/records/Contact/' + singerId)
+  await expect(field.getByRole('link', { name: 'Алёна Журавлёва' })).toHaveAttribute('href', '#/records/Contact/' + firstId)
   await expect(field.getByRole('link')).toHaveCount(3)
 })

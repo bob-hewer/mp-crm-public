@@ -1,3 +1,4 @@
+import { hashKey } from '@tanstack/react-query'
 import { z } from 'zod'
 import { recordImages } from './record-images'
 
@@ -21,9 +22,16 @@ export const recordRow = recordImages.extend({
   id: record.shape.id,
   version,
   values: attributes,
+  relatedValues: attributes.optional(),
+  warnings: z.array(issue).optional(),
+  ruleStates: z.record(z.string(), z.object({
+    visible: z.boolean().optional(), required: z.boolean().optional(), editable: z.boolean().optional(),
+    optionKeys: z.array(z.string()).optional(),
+  })).optional(),
   relationAccess: z.record(z.string(), recordImages.extend({ canOpen: z.boolean() })).optional(),
 })
-export type RecordProjection = Omit<z.infer<typeof recordRow>, 'version'> & { object: string }
+export type RecordRow = z.infer<typeof recordRow>
+export type RecordProjection = Omit<RecordRow, 'version'> & { object: string }
 
 export class RecordRequestError extends Error {
   constructor(
@@ -35,16 +43,18 @@ export class RecordRequestError extends Error {
   }
 }
 
-class IncompleteMembershipChange extends Error {}
+class UnconfirmedWrite extends Error {}
 
 export function recordNeedsReload(reason: unknown) {
-  return reason instanceof IncompleteMembershipChange || (reason instanceof RecordRequestError && reason.status === 409)
+  if (reason instanceof UnconfirmedWrite) return true
+  return reason instanceof RecordRequestError && (reason.status >= 500 || [401, 403, 404, 408, 409].includes(reason.status))
 }
 
 type ImageOptions = { includeAvatar?: boolean; includeCover?: boolean }
 
 type PageQuery = ImageOptions & {
   fields?: readonly string[]
+  relatedFields?: readonly string[]
   limit?: number
   cursor?: string
   search?: string
@@ -64,17 +74,14 @@ const results = z.object({
 
 type RequestOptions =
   | { method: 'GET' }
-  | { method: 'PUT' | 'DELETE'; csrfToken: string }
-  | { method: 'POST' | 'PATCH'; body: object; csrfToken: string }
+  | { method: 'POST' | 'PATCH'; body: object; csrfToken: string; idempotencyKey?: string }
 
 async function request(path: string, options: RequestOptions, signal?: AbortSignal) {
   const payload: RequestInit = {}
   if (options.method !== 'GET') {
-    payload.headers = { 'X-CSRF-Token': options.csrfToken }
-    if ('body' in options) {
-      payload.headers['Content-Type'] = 'application/json'
-      payload.body = JSON.stringify(options.body)
-    }
+    payload.headers = { 'X-CSRF-Token': options.csrfToken, 'Content-Type': 'application/json' }
+    if (options.idempotencyKey) payload.headers['Idempotency-Key'] = options.idempotencyKey
+    payload.body = JSON.stringify(options.body)
   }
   const response = await fetch('/api/web/' + path, {
     method: options.method, credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal, ...payload,
@@ -88,14 +95,20 @@ async function request(path: string, options: RequestOptions, signal?: AbortSign
 
 const relationKey = z.string().regex(/^[a-z][A-Za-z0-9]{0,127}$/)
 
+type ReadOptions = ImageOptions & (
+  | { relation?: never; relatedFields?: readonly string[] }
+  | { relation: string; relatedFields?: never }
+)
+
 // A relation read returns a projection of its source, even if the target has no visible ID.
 export async function getRecord(
-  object: string, id: string, options: ImageOptions & { relation?: string } = {}, signal?: AbortSignal,
+  object: string, id: string, options: ReadOptions = {}, signal?: AbortSignal,
 ) {
   const sourceId = record.shape.id.parse(id)
   let path = 'records/' + record.shape.object.parse(object) + '/' + sourceId
   if (options.relation !== undefined) path += '/relations/' + relationKey.parse(options.relation)
   const query = new URLSearchParams()
+  if (options.relatedFields?.length) query.set('relatedFields', options.relatedFields.join(','))
   if (options.includeAvatar !== undefined) query.set('includeAvatar', String(options.includeAvatar))
   if (options.includeCover !== undefined) query.set('includeCover', String(options.includeCover))
   if (query.size) path += '?' + query
@@ -120,62 +133,91 @@ export async function searchRecords(
 const memberChange = z.object({ object: record.shape.object, id: record.shape.id, add: z.boolean() })
 export type MemberChange = z.infer<typeof memberChange>
 
+const membershipChanges = memberChange.array().max(2048).refine(
+  changes => new Set(changes.map(member => member.id)).size === changes.length,
+)
+
 // Share one patcher across all fields of the loaded record. Each field supplies
 // only its writable attributes, including explicit nulls for a cleared value.
-export function createRecordPatcher(source: z.infer<typeof record>) {
+export function createRecordPatcher(source: z.infer<typeof record>, signal?: AbortSignal) {
   const { object, id, csrfToken, version: initialVersion } = record.parse(source)
   const acknowledgement = recordRow.extend({ id: z.literal(id) })
+  const path = `records/${object}/${id}`
   let currentVersion = initialVersion
-  let pending: Promise<unknown> = Promise.resolve()
+  let live: RecordRow | undefined
+  let pending: Promise<(RecordRow & { object: string }) | undefined> = Promise.resolve(undefined)
+  let pendingKey: string | undefined
 
-  function enqueue(send: () => Promise<RecordProjection | undefined>) {
+  function observeVersion(next: number) {
+    if (next > currentVersion) {
+      currentVersion = version.parse(next)
+      live = undefined
+    }
+  }
+
+  function observe(row: RecordRow) {
+    if (row.id !== id || row.version < currentVersion) return
+    currentVersion = row.version
+    live = row
+  }
+
+  function enqueue(method: 'PATCH' | 'POST', url: string, changes: object, unchanged?: (row: RecordProjection) => boolean) {
+    // Only collapse adjacent pending duplicates. A → B → A is a real revert.
+    const key = hashKey([method, url, changes])
+    if (key === pendingKey) return pending
+    pendingKey = key
+
+    async function send() {
+      signal?.throwIfAborted()
+      if (live && unchanged && !unchanged({ ...live, object })) throw new RecordRequestError(409)
+      // Capture values at submission but use the version at the head of the queue.
+      const body = { version: currentVersion, ...changes }
+      const idempotencyKey = crypto.randomUUID()
+      try {
+        const response = await request(url, { method, body, csrfToken, idempotencyKey }, signal)
+        signal?.throwIfAborted()
+        const saved = acknowledgement.parse(response)
+        // Related names, visibility and thumbnails may change without bumping the
+        // root version. Keep the whole live projection, never mix the two rows.
+        if (live && live.version >= saved.version) return { ...live, object }
+        if (saved.version < currentVersion) throw new Error('Outdated record acknowledgement')
+        currentVersion = saved.version
+        live = undefined
+        return { ...saved, object }
+      } catch (error) {
+        if (error instanceof RecordRequestError || signal?.aborted) throw error
+        throw new UnconfirmedWrite('Refresh the record before continuing', { cause: error })
+      }
+    }
+
     const queued = pending.then(send, error => {
-      // A stale or unknown version requires a fresh snapshot.
       if (recordNeedsReload(error)) throw error
       return send()
+    }).finally(() => {
+      if (pending === queued) pendingKey = undefined
     })
     pending = queued
     return queued
   }
 
-  const path = `records/${object}/${id}`
-  async function patch(changes: RecordValues) {
-    // Capture the edit now, but read its version only when it reaches the queue head.
+  async function patch(changes: RecordValues, unchanged?: (row: RecordProjection) => boolean) {
     const values = attributes.parse(changes)
     if (!Object.keys(values).length) return
-    return enqueue(async () => {
-      const body = { version: currentVersion, values }
-      const saved = acknowledgement.parse(await request(path, { method: 'PATCH', body, csrfToken }))
-      currentVersion = saved.version
-      return { ...saved, object }
-    })
+    return enqueue('PATCH', path, { values }, unchanged)
   }
 
   async function changeMembers(field: string, changes: readonly MemberChange[]) {
     const relation = relationKey.parse(field)
-    const batch = memberChange.array().parse(changes)
+    const batch = membershipChanges.parse(changes)
     if (!batch.length) return
-    return enqueue(async () => {
-      let saved: RecordProjection | undefined
-      let committed = false
-      try {
-        for (const change of batch) {
-          const target = `${path}/relations/${relation}/${change.object}/${change.id}?version=${currentVersion}`
-          const result = await request(target, { method: change.add ? 'PUT' : 'DELETE', csrfToken })
-          committed = true
-          // DELETE returns 204. Repeating an achieved change may leave the version unchanged.
-          const row = change.add ? acknowledgement.parse(result) : await getRecord(object, id, { relation })
-          currentVersion = row.version
-          saved = { ...row, object }
-        }
-        return saved
-      } catch (error) {
-        // Only a definitive rejection before the first write leaves a safe baseline.
-        if (!committed && error instanceof RecordRequestError && error.status < 500) throw error
-        throw new IncompleteMembershipChange('Refresh the record before continuing', { cause: error })
-      }
-    })
+    const add: Array<{ object: string; id: string }> = []
+    const remove: typeof add = []
+    for (const member of batch) {
+      const targets = member.add ? add : remove
+      targets.push({ object: member.object, id: member.id })
+    }
+    return enqueue('POST', `${path}/relations/${relation}/delta`, { add, remove })
   }
 
-  return Object.assign(patch, { changeMembers })
+  return Object.assign(patch, { changeMembers, observe, observeVersion })
 }

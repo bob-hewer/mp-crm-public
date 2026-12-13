@@ -3,6 +3,7 @@ import { Dialog } from '@base-ui/react/dialog'
 import { Field } from '@base-ui/react/field'
 import { IconFilter, IconPlus, IconSearch, IconX } from '@tabler/icons-react'
 import { useState, type ReactNode } from 'react'
+import type { RecordValues } from '../records'
 import { ButtonControl, InputControl } from './ActionControls'
 import { ControlAvatar, type AvatarValue } from './ControlAvatar'
 import { RelationObjectTabs, type RelationObject, type RelationObjects } from './RelationObjects'
@@ -13,7 +14,7 @@ import { buttonTone } from './button-preview'
 import { defaultAppearance } from './control-appearance'
 
 type RelationLabel = { label: string; avatar?: AvatarValue; object?: string }
-export type RelationRecord = RelationLabel & { id: string; canOpen: boolean }
+export type RelationRecord = RelationLabel & { id: string; canOpen: boolean; preview?: RecordValues }
 // The server can expose the saved label without exposing a selectable identity.
 export type RelationValue = RelationRecord | (RelationLabel & { id?: never; canOpen: false })
 

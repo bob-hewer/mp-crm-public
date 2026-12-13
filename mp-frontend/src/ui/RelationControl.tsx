@@ -20,7 +20,7 @@ import { Tag, type TagProps } from './Tag'
 import type { FieldControl } from './CrmField'
 import { buttonTone } from './button-preview'
 import { controlProps, defaultAppearance, minimumHeight } from './control-appearance'
-import { useFieldDraft, useFieldSession } from './field-edit'
+import { useFieldDraft, useFieldSession, useRelationProjection } from './field-edit'
 import { useFieldContent, useFieldPresentation } from './field-presentation'
 import { textClasses } from './typography'
 
@@ -62,6 +62,7 @@ export function EditableRelation({ binding, initialValue, fallback, ...props }: 
     if (!binding.type || (next && !next.object)) throw new Error('A polymorphic relation requires the object key')
     return { [binding.id]: next?.id ?? null, [binding.type]: next?.object ?? null }
   }, row => readRelation(row, binding, fallback))
+  useRelationProjection(binding, value, props.records)
   if (value === undefined) return null
   return <RelationControl {...props} value={value} readOnly={!binding.editable} onValueChange={onValueChange} />
 }
@@ -123,12 +124,18 @@ export function EditableRelationCollection({
     return visible
   }
   const [values, onValuesChange] = useFieldDraft<RelationValue[] | undefined>(initialValues, {
+    sameMembers(left, right) {
+      if (!left || !right) return left === right
+      const a = members(left)
+      const b = members(right)
+      return a.size === b.size && [...a.keys()].every(id => b.has(id))
+    },
     write(save, previous, next) {
       if (!previous || !next) return
       const before = members(previous)
       const after = members(next)
       const changes: MemberChange[] = []
-      // Add before removing so a required relation never goes through an empty state.
+      // The server checks the final membership in one atomic delta.
       for (const [id, member] of after) if (!before.has(id)) changes.push({ ...member, add: true })
       for (const [id, member] of before) if (!after.has(id)) changes.push({ ...member, add: false })
       if (changes.length) return save.changeMembers(field, changes)

@@ -1,12 +1,22 @@
 import { expect, it } from 'vitest'
 import type { RecordProjection } from './records'
-import { readRelation, readRelationMembers, relationBinding } from './relations'
+import { previewRelatedValues, relationCandidate, readRelation, readRelationMembers, relationBinding } from './relations'
 
 const source = { object: 'Album', id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc' }
 const id = '1ab9f7fe-b1a3-4f98-8577-595e578efe31'
 const attributes = [{ role: 'id', key: 'who' }, { role: 'name', key: 'caption' }]
 const field = relationBinding('owner', { attributes, relation: 'one', update: true, targets: ['User'] })
 const fallback = 'Record'
+
+it('uses only supplied preview attributes from the selected target, including typed paths and explicit nulls', () => {
+  const saved = { 'parent:Company.name': 'Old', 'parent:Company.office.city': 'Old city', 'parent2.name': 'Other' }
+  const candidate = relationCandidate({
+    id, object: 'Project', values: { name: 'New', unrelated: 'extra' }, relatedValues: { 'office.city': null },
+  }, 'name', fallback, ['name', 'office.city', 'omitted'])
+  expect(previewRelatedValues(saved, [{ field: 'parent', object: candidate.object, values: candidate.preview }]))
+    .toEqual({ 'parent:Project.name': 'New', 'parent:Project.office.city': null, 'parent2.name': 'Other' })
+  expect(previewRelatedValues(saved, [{ field: 'parent' }])).toEqual({ 'parent2.name': 'Other' })
+})
 
 it('resolves a flat reference by role and requires a grant for its logical key', () => {
   const values = { who: id, caption: 'Alex' }

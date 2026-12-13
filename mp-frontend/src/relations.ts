@@ -1,13 +1,31 @@
 import { z } from 'zod'
 import { recordAvatar, recordImages } from './record-images'
-import type { RecordProjection } from './records'
+import type { RecordProjection, RecordValues } from './records'
 
 // A candidate query returns readable records. Saved links carry their own,
 // independent navigation decision after the edit.
-export function relationCandidate(row: RecordProjection, titleKey: string, fallback: string) {
+export function relationCandidate(row: RecordProjection, titleKey: string, fallback: string, previewKeys: readonly string[] = []) {
   const title = row.values[titleKey]
   const label = typeof title === 'string' && title ? title : fallback
-  return { id: row.id, object: row.object, label, avatar: recordAvatar(label, row.avatar), canOpen: true }
+  // Copy only the display attributes explicitly requested by the host.
+  const available = { ...row.values, ...row.relatedValues }
+  const preview = Object.fromEntries(previewKeys.filter(key => Object.hasOwn(available, key)).map(key => [key, available[key]]))
+  return { id: row.id, object: row.object, label, avatar: recordAvatar(label, row.avatar), canOpen: true,
+    preview: previewKeys.length ? preview : undefined }
+}
+
+export type RelationPreview = { field: string; object?: string; values?: RecordValues }
+
+export function previewRelatedValues(saved: RecordValues | undefined, changes: readonly RelationPreview[]) {
+  // A qualified path such as parent:Company.office.city belongs to parent
+  // even when a different object type was selected with the same UUID.
+  const fields = new Set(changes.map(item => item.field))
+  const visible = Object.entries(saved ?? {}).filter(([path]) => !fields.has(path.split(/[.:]/, 1)[0]))
+  for (const { field, object, values } of changes) {
+    const prefix = object ? field + ':' + object : field
+    for (const [key, value] of Object.entries(values ?? {})) visible.push([prefix + '.' + key, value])
+  }
+  return Object.fromEntries(visible)
 }
 
 type SingleSchema = {

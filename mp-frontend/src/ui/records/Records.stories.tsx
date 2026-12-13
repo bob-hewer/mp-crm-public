@@ -33,7 +33,7 @@ type View = keyof typeof views
 const groupOptions = ['ungrouped', 'stage', 'client', 'owner'] as const
 const imageModes = ['cover', 'avatar'] as const
 type GroupOption = typeof groupOptions[number]
-type Props = { view?: View }
+type Props = { view?: View; virtual?: boolean }
 type Stage = keyof typeof stages
 type Message = keyof typeof en
 type Translate = (key: Message) => string
@@ -126,7 +126,7 @@ function OrderDialog({ order, t, dark, onClose, apply, amount, date }: {
   )
 }
 
-function Orders({ locale, dark, view }: Props & { locale: keyof typeof messages; dark: boolean }) {
+function Orders({ locale, dark, view, virtual }: Props & { locale: keyof typeof messages; dark: boolean }) {
   const [groupBy, group] = useState<GroupOption>('ungrouped')
   const [hierarchical, setHierarchical] = useState(false)
   const [lineLayout, setLineLayout] = useState<LineLayout>('singleLine')
@@ -150,14 +150,17 @@ function Orders({ locale, dark, view }: Props & { locale: keyof typeof messages;
   }).format, [locale])
   const format = useMemo(() => new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }), [locale])
   const date = (row: Order) => <time dateTime={row.deadline}>{format.format(new Date(row.deadline))}</time>
-  const allRecords = useMemo<Order[]>(() => ordered.map(([id, title, client, owner, deadline, budget, stage]) => {
+  const count = virtual && view === 'table' ? 25000 : ordered.length
+  const allRecords = useMemo<Order[]>(() => Array.from({ length: count }, (_, index) => {
+    const [reference, title, client, owner, deadline, budget, stage] = ordered[index % ordered.length]
+    const id = count > ordered.length ? String(10000 + index) : reference
     const clientKey = changes[id]?.clientKey ?? client
     const ownerKey = changes[id]?.ownerKey ?? owner
     return {
       id, title: t(title), clientKey, client: t(clientKey), ownerKey, owner: t(ownerKey),
       avatarColor: owners[ownerKey], deadline, budget, stage: assignments[id] ?? stage,
     }
-  }), [t, ordered, assignments, changes])
+  }), [t, ordered, assignments, changes, count])
   const data = useMemo(() => {
     const term = query.trim().toLocaleLowerCase(locale)
     return allRecords.filter(row => [row.id, row.title, row.client, row.owner].some(text => text.toLocaleLowerCase(locale).includes(term)))
@@ -209,7 +212,8 @@ function Orders({ locale, dark, view }: Props & { locale: keyof typeof messages;
   }
   function content(mode: View) {
     if (mode === 'table') return (
-      <RecordTable label={t('table')} columns={columns} data={data} rowId={row => row.id} alignEnd={['budget']} emptyLabel={t('empty')} />
+      <RecordTable label={t('table')} columns={columns} data={data} rowId={row => row.id} alignEnd={['budget']} emptyLabel={t('empty')}
+        virtual={virtual ? { height: 560, criteria: query } : undefined} />
     )
     if (mode === 'list') return (
       <RecordList<Order> label={t('list')} data={data} rowId={row => row.id} emptyLabel={t('empty')}
@@ -359,6 +363,7 @@ export default meta
 type Story = StoryObj<typeof meta>
 export const Default: Story = {}
 export const Table: Story = { args: { view: 'table' } }
+export const VirtualTable: Story = { args: { view: 'table', virtual: true } }
 export const List: Story = { args: { view: 'list' } }
 export const Kanban: Story = { args: { view: 'kanban' } }
 export const Gallery: Story = { args: { view: 'gallery' } }

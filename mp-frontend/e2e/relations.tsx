@@ -4,7 +4,9 @@ import { createRoot } from 'react-dom/client'
 import labels from '../resources/i18n/ru/fields.json'
 import '../src/styles.css'
 import '../src/ui/overlay-scroll'
-import { getRecord, queryRecords } from '../src/records'
+import { LiveRecordFields } from '../src/ui/LiveRecordFields'
+import { LiveRecordTable } from '../src/ui/records/LiveRecordTable'
+import { getRecord, queryRecords, type RecordRow } from '../src/records'
 import { readRelationMembers, relationCandidate } from '../src/relations'
 import { RelationControl, RelationName, type RelationRecord } from '../src/ui/RelationControl'
 import { RelationSamples } from '../src/ui/RelationSamples'
@@ -22,7 +24,7 @@ const album = { object: 'Album', id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc' }
 const recordHref = (record: RelationRecord) => '#/records/User/' + record.id
 
 function Title(control: FieldControl) {
-  const [value, onValueChange] = useFieldDraft(labels.name, name => ({ name }))
+  const [value, onValueChange] = useFieldDraft<string>(labels.name, name => ({ name }), row => String(row.values.name))
   return <InputControl {...control} value={value} onValueChange={onValueChange} />
 }
 
@@ -63,7 +65,50 @@ function Members() {
   )
 }
 
+function Price(control: FieldControl) {
+  const [value, change] = useFieldDraft({ priceValue: '', priceCurrency: '' }, tuple => tuple, row => ({
+    priceValue: String(row.values.priceValue), priceCurrency: String(row.values.priceCurrency),
+  }))
+  return <ControlGroup {...control} growIndex={0}>
+    <InputControl {...control} value={value.priceValue} onValueChange={priceValue => change({ ...value, priceValue })} />
+    <InputControl {...control} label={labels.currency} value={value.priceCurrency}
+      onValueChange={priceCurrency => change({ ...value, priceCurrency })} />
+  </ControlGroup>
+}
+
+const columns = Array.from({ length: 60 }, (_, i) => {
+  const id = i === 0 ? 'name' : i === 1 ? 'owner.phone' : 'field' + i
+  return { id, header: id, sortAttribute: i === 30 ? 'field30Value' : id,
+    accessorFn: (row: RecordRow) => row.values[id] ?? row.relatedValues?.[id] }
+})
+
+function LiveSamples({ table }: { table: boolean }) {
+  const [search, setSearch] = useState('')
+  if (table) return <div className="w-full">
+    <input type="search" aria-label={messages.search} value={search} onChange={event => setSearch(event.target.value)} />
+    <LiveRecordTable object={album.object} csrfToken="fixture" label={labels.name} emptyLabel={messages.empty}
+      query={search ? { search } : undefined} viewport={{ height: 320, columnWidth: 160 }} columns={columns} />
+  </div>
+  return <LiveRecordFields {...album} csrfToken="fixture" error={labels.saveFailed} conflict={labels.saveConflict}
+    query={{ fields: ['name', 'owner', 'people', 'price', 'related'],
+      relatedFields: ['owner.phone', 'related:Company.name', 'related:Project.name'] }}>
+    {row => <>
+      <CrmField fieldType="short_text" label={labels.short_text} dark={false}>
+        {control => <Title {...control} />}
+      </CrmField>
+      <CrmField fieldType="currency" label={labels.currency} dark={false}>
+        {control => <Price {...control} />}
+      </CrmField>
+      <output>{String(row.relatedValues?.['owner.phone'] ?? '')}</output>
+      <span data-related="">{String(row.relatedValues?.['related:Company.name'] ?? row.relatedValues?.['related:Project.name'] ?? '')}</span>
+      <RelationSamples locale="ru" t={key => messages[key]} dark={false} disabled={false}
+        mode="basic" showTypes={false} />
+    </>}
+  </LiveRecordFields>
+}
+
 function Samples() {
+  if (location.search.startsWith('?live')) return <LiveSamples table={location.search === '?live-table'} />
   if (location.search === '?members') return <Members />
   if (location.search === '?thumbnails') return <Candidates />
   if (location.search === '?actions') return (
