@@ -1,5 +1,6 @@
 import { NumberField } from '@base-ui/react/number-field'
 import { IconMinus, IconPlus } from '@tabler/icons-react'
+import { Hint } from './Hint'
 import { controlMetrics, controlSizes, controlTokens, type ControlScale } from './control-size'
 import type { useTypePreview } from './type-preview'
 
@@ -38,22 +39,24 @@ export function ControlSizeEditor({ t, scale, change }: {
                 const { label, min, max } = metrics[metric]
                 const name = `${size} · ${t(label)}`
                 return (
-                  <td key={metric} title={controlTokens(size)[metric]} className="px-0.5 py-1">
-                    <NumberField.Root value={scale[size][metric]} min={min} max={max}
-                      onValueChange={value => {
-                        if (value !== null) change({ ...scale, [size]: { ...scale[size], [metric]: value } })
-                      }}>
-                      <NumberField.Group className="flex h-8 rounded-md border border-current/20">
-                        <NumberField.Decrement aria-label={`${t('decreaseMetric')} ${name}`} className={stepper}>
-                          <IconMinus size={13} />
-                        </NumberField.Decrement>
-                        <NumberField.Input aria-label={name} className="min-w-0 flex-1 text-center tabular-nums" />
-                        <NumberField.Increment aria-label={`${t('increaseMetric')} ${name}`} className={stepper}>
-                          <IconPlus size={13} />
-                        </NumberField.Increment>
-                      </NumberField.Group>
-                    </NumberField.Root>
-                  </td>
+                  <Hint key={metric} content={controlTokens(size)[metric]} trigger={
+                    <td className="px-0.5 py-1">
+                      <NumberField.Root value={scale[size][metric]} min={min} max={max}
+                        onValueChange={value => {
+                          if (value !== null) change({ ...scale, [size]: { ...scale[size], [metric]: value } })
+                        }}>
+                        <NumberField.Group className="flex h-8 rounded-md border border-current/20">
+                          <NumberField.Decrement aria-label={`${t('decreaseMetric')} ${name}`} className={stepper}>
+                            <IconMinus size={13} />
+                          </NumberField.Decrement>
+                          <NumberField.Input aria-label={name} className="min-w-0 flex-1 text-center tabular-nums" />
+                          <NumberField.Increment aria-label={`${t('increaseMetric')} ${name}`} className={stepper}>
+                            <IconPlus size={13} />
+                          </NumberField.Increment>
+                        </NumberField.Group>
+                      </NumberField.Root>
+                    </td>
+                  } />
                 )
               })}
             </tr>

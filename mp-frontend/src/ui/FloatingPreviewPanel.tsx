@@ -1,6 +1,7 @@
 import { IconGripVertical, IconX } from '@tabler/icons-react'
 import { motion, useDragControls, useMotionValue } from 'motion/react'
 import { useRef, type ReactNode } from 'react'
+import { Hint } from './Hint'
 import type { useTypePreview } from './type-preview'
 
 type PanelProps = {
@@ -41,18 +42,20 @@ export function FloatingPreviewPanel({ t, dark, close, toolbar, children, compac
           ? 'max-w-sm' : 'h-[50dvh] max-w-[610px] min-[1120px]:h-[600px]'} ${dark
           ? 'bg-slate-900 text-slate-100' : 'bg-white text-slate-950'}`}>
         <header className="flex shrink-0 flex-wrap items-center gap-1 border-b border-current/10 p-2 text-xs">
-          <button type="button" aria-label={t('move')} title={t('move')}
-            className="flex min-w-6 flex-1 cursor-grab touch-none items-center self-stretch rounded hover:bg-current/10 active:cursor-grabbing"
-            onPointerDown={event => drag.start(event)}
-            onKeyDown={event => {
-              if (event.key.startsWith('Arrow') || event.key === 'Home') {
-                event.preventDefault()
-                move(event.key)
-              }
-            }}>
-            <IconGripVertical size={18} />
-            <span className="hidden select-none sm:inline">{t('settingsTitle')}</span>
-          </button>
+          <Hint content={t('move')} trigger={
+            <button type="button" aria-label={t('move')}
+              className="flex min-w-6 flex-1 cursor-grab touch-none items-center self-stretch rounded hover:bg-current/10 active:cursor-grabbing"
+              onPointerDown={event => drag.start(event)}
+              onKeyDown={event => {
+                if (event.key.startsWith('Arrow') || event.key === 'Home') {
+                  event.preventDefault()
+                  move(event.key)
+                }
+              }}>
+              <IconGripVertical size={18} />
+              <span className="hidden select-none sm:inline">{t('settingsTitle')}</span>
+            </button>
+          } />
           {toolbar}
           <button aria-label={t('hidePanel')} className="cursor-pointer rounded p-1 hover:bg-current/10"
             onClick={close}><IconX size={18} /></button>

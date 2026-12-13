@@ -17,12 +17,13 @@ export function Showcase({ title, children }: {
     <ControlPortalContext.Provider value={portal}>
       <main lang={locale} style={themeVariables(initialThemes[dark ? 'dark' : 'light'], dark)}
         className={`min-h-dvh bg-page px-3 py-5 font-sans text-content sm:p-6 ${dark ? 'scheme-dark' : 'scheme-light'}`}>
+        {/* Always-mounted portals such as Toast resolve this ref on their first layout effect. */}
+        <div ref={portal} />
         <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h1 className={textClasses('h3')}>{title(locale)}</h1>
           <InterfaceSettings locale={locale} dark={dark} onLocaleChange={setLocale} onDarkChange={setDark} />
         </header>
         {children({ locale, dark })}
-        <div ref={portal} />
       </main>
     </ControlPortalContext.Provider>
   )

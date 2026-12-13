@@ -110,7 +110,7 @@ test('the gallery switches from a cover to an avatar and fits a narrow screen', 
   await expect(page.getByRole('dialog')).toBeVisible()
 })
 
-test('scrolling reveals draggable overlay thumbs with no layout change until five seconds idle', async ({ page }) => {
+test('scrolling reveals draggable overlay thumbs with no layout change until two seconds idle', async ({ page }) => {
   await page.setViewportSize({ width: 480, height: 420 })
   await page.goto('/e2e/components.html?records')
   const scroller = page.getByRole('table').locator('..')
@@ -135,7 +135,7 @@ test('scrolling reveals draggable overlay thumbs with no layout change until fiv
   await page.mouse.move(bounds.x + 40, bounds.y + 2)
   await page.mouse.up()
   await expect.poll(() => scroller.evaluate(el => el.scrollLeft)).toBeGreaterThan(72)
-  await page.waitForTimeout(4200)
+  await page.waitForTimeout(1500)
   await expect(thumb).toBeVisible()
   await expect(thumb).toHaveCount(0, { timeout: 2000 })
   await expect(vertical).toHaveCount(0)

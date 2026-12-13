@@ -51,6 +51,10 @@
   --color-accented: var(--color-slate-200);
   --color-control-border: var(--color-slate-300);
   --color-popup-border: var(--color-slate-200);
+  --color-danger: var(--color-red-700);
+  --color-danger-surface: var(--color-red-50);
+  --color-warning: var(--color-amber-700);
+  --color-warning-surface: var(--color-amber-50);
   --color-muted: var(--color-slate-600);
   --color-outline: var(--color-slate-200);
   --color-divider: var(--color-slate-200);
@@ -83,6 +87,10 @@
 /* Shared dimensions for single-line controls. */
 @theme {
   --spacing-scroll-thumb: 0.375rem;
+  --spacing-field-label: 11rem;
+  --spacing-field-empty: 12.5rem;
+  --spacing-field-date: 11.5rem;
+  --spacing-field-datetime: 16rem;
   --spacing-entry: 8ch;
   --spacing-segment: 5ch;
   --spacing-choice-limit: 100px;

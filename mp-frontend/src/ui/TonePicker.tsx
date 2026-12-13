@@ -1,4 +1,5 @@
 import { IconCheck } from '@tabler/icons-react'
+import { Hint } from './Hint'
 import { color, colorName, shades, type Tone } from './order-theme'
 
 type Props = {
@@ -29,13 +30,15 @@ export function TonePicker({ label, paletteLabel, tone, palettes, onChange }: Pr
           const selected = shade === tone.shade
           const light = shade === 'white' || Number(shade) <= 400
           return (
-            <button key={shade} type="button" aria-pressed={selected}
-              title={colorName(candidate)} aria-label={`${label} · ${colorName(candidate)}`}
-              style={{ backgroundColor: color(candidate) }}
-              className="grid h-8 flex-1 cursor-pointer place-items-center rounded-sm border border-black/10 hover:z-10 hover:ring-2 hover:ring-blue-400 aria-pressed:z-10 aria-pressed:ring-2 aria-pressed:ring-blue-500"
-              onClick={() => onChange(candidate)}>
-              {selected && <IconCheck size={14} stroke={3} className={light ? 'text-black' : 'text-white'} />}
-            </button>
+            <Hint key={shade} content={colorName(candidate)} trigger={
+              <button type="button" aria-pressed={selected}
+                aria-label={`${label} · ${colorName(candidate)}`}
+                style={{ backgroundColor: color(candidate) }}
+                className="grid h-8 flex-1 cursor-pointer place-items-center rounded-sm border border-black/10 hover:z-10 hover:ring-2 hover:ring-blue-400 aria-pressed:z-10 aria-pressed:ring-2 aria-pressed:ring-blue-500"
+                onClick={() => onChange(candidate)}>
+                {selected && <IconCheck size={14} stroke={3} className={light ? 'text-black' : 'text-white'} />}
+              </button>
+            } />
           )
         })}
       </div>

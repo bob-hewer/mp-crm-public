@@ -1,7 +1,7 @@
 // Use a single capture listener for the document, nested lists, portals and
 // native textareas. Wrapping a Base UI popup or table changes its sizing and
 // focus owner. Only recently scrolled elements need an indicator or observer.
-const idleDelay = 5000
+const idleDelay = 2000
 const canScroll = /^(auto|scroll|overlay)$/
 
 function showThumb(owner: HTMLElement, vertical: boolean) {

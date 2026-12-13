@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { IconAdjustments, IconCopy, IconMinus, IconMoon, IconPlus, IconSun, IconTruck } from '@tabler/icons-react'
 import { useState } from 'react'
+import { Hint } from './Hint'
 import { InterfaceSettings } from './InterfaceSettings'
 import { ButtonEditor, OrderButtons } from './OrderButtons'
 import { buttonDefaults, buttonSettings, type ButtonStyles, type Variant } from './button-preview'
@@ -78,18 +79,24 @@ function Matrix({ preview, dark }: { preview: Preview; dark: boolean }) {
               <th scope="col" className={`sticky left-0 w-32 ${head}`}>{t('role')}</th>
               <th scope="col" className="w-28">
                 <div className="flex items-center justify-between">
-                  <button type="button" className={stepButton} disabled={!preview.canResize(-1)}
-                    aria-label={t('decreaseAll')} title={t('decreaseAll')} onClick={() => preview.resizeAll(-1)}>
-                    <IconMinus size={15} />
-                  </button>
+                  <Hint content={t('decreaseAll')} trigger={
+                    <button type="button" className={stepButton} disabled={!preview.canResize(-1)}
+                      aria-label={t('decreaseAll')} onClick={() => preview.resizeAll(-1)}>
+                      <IconMinus size={15} />
+                    </button>
+                  } />
                   {t('size')}
-                  <button type="button" className={stepButton} disabled={!preview.canResize(1)}
-                    aria-label={t('increaseAll')} title={t('increaseAll')} onClick={() => preview.resizeAll(1)}>
-                    <IconPlus size={15} />
-                  </button>
+                  <Hint content={t('increaseAll')} trigger={
+                    <button type="button" className={stepButton} disabled={!preview.canResize(1)}
+                      aria-label={t('increaseAll')} onClick={() => preview.resizeAll(1)}>
+                      <IconPlus size={15} />
+                    </button>
+                  } />
                 </div>
               </th>
-              {columns.map(key => <th scope="col" key={key} title={t(key)}>{t(headings[key])}</th>)}
+              {columns.map(key => (
+                <Hint key={key} content={t(key)} trigger={<th scope="col">{t(headings[key])}</th>} />
+              ))}
             </tr>
           </thead>
           <tbody>
@@ -155,10 +162,12 @@ function Settings({
           {t(item)}
         </button>
       ))}
-      <button className="flex cursor-pointer items-center gap-1 rounded p-1.5 hover:bg-current/10"
-        aria-label={t(dark ? 'light' : 'dark')} title={t(dark ? 'light' : 'dark')} onClick={toggle}>
-        {dark ? <IconSun size={16} /> : <IconMoon size={16} />}
-      </button>
+      <Hint content={t(dark ? 'light' : 'dark')} trigger={
+        <button className="flex cursor-pointer items-center gap-1 rounded p-1.5 hover:bg-current/10"
+          aria-label={t(dark ? 'light' : 'dark')} onClick={toggle}>
+          {dark ? <IconSun size={16} /> : <IconMoon size={16} />}
+        </button>
+      } />
     </>
   )
 

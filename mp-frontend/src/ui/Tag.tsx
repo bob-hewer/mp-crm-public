@@ -2,6 +2,7 @@ import { Button } from '@base-ui/react/button'
 import type { ComponentPropsWithoutRef, ComponentType, ReactNode } from 'react'
 import { ControlAvatar, type AvatarValue } from './ControlAvatar'
 import { useControlDisabled } from './ControlGroup'
+import { Hint } from './Hint'
 import { colorTransition, type State, type Variant } from './button-preview'
 import { controlFrame, iconClass, type ControlAppearance } from './control-appearance'
 import { controlSizeClasses, controlSizes, type CompactSize } from './control-size'
@@ -70,12 +71,14 @@ export function Tag({
       {avatar && <ControlAvatar avatar={avatar} className="h-4/5" />}
       {leading && <span aria-hidden className={`pointer-events-none [&_svg]:size-full ${icon}`}>{leading}</span>}
       {href && !disabled ? (
-        <a href={href} data-field-view="" title={label}
-          className={`truncate cursor-pointer before:absolute before:inset-0 ${link}`}
-          onKeyDown={event => {
-            // Combobox.Chip redirects Enter to its input and traps Tab on the link.
-            if (event.key === 'Enter' || event.key === 'Tab') event.stopPropagation()
-          }}>{label}</a>
+        <Hint onlyOverflow content={label} trigger={
+          <a href={href} data-field-view=""
+            className={`truncate cursor-pointer before:absolute before:inset-0 ${link}`}
+            onKeyDown={event => {
+              // Combobox.Chip redirects Enter to its input and traps Tab on the link.
+              if (event.key === 'Enter' || event.key === 'Tab') event.stopPropagation()
+            }}>{label}</a>
+        } />
       ) : <span className={`truncate ${link}`} aria-hidden={onClick ? true : undefined}>{label}</span>}
       {trailing && <span aria-hidden className={`pointer-events-none [&_svg]:size-full ${icon}`}>{trailing}</span>}
       {trailingAction && action(trailingAction)}
