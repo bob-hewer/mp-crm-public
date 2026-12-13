@@ -25,11 +25,12 @@ function choices(config: RelationObjects, includeAll: boolean) {
   return includeAll ? [{ key: '', label: config.allLabel }, ...config.objects] : config.objects
 }
 
-export function RelationObjectSelect({ config, value, onChange, appearance, concrete = false, locked = false }: Filter & {
+type ObjectSelectProps = Omit<Filter, 'onChange'> & {
   appearance: ControlAppearance
   concrete?: boolean
-  locked?: boolean
-}) {
+} & ({ locked: true; onChange?: never } | { locked?: boolean; onChange: Filter['onChange'] })
+
+export function RelationObjectSelect({ config, value, onChange, appearance, concrete = false, locked = false }: ObjectSelectProps) {
   const options = choices(config, !concrete)
   return (
     <Field.Root className="flex min-w-0 items-stretch">
@@ -38,7 +39,7 @@ export function RelationObjectSelect({ config, value, onChange, appearance, conc
         triggerClassName={locked ? 'data-disabled:cursor-default!' : undefined}
         items={options.map(item => item.key)} itemLabels={Object.fromEntries(options.map(item => [item.key, item.label]))}
         placeholder={concrete ? config.objectLabel : config.allLabel} value={concrete && !value ? null : value}
-        onValueChange={key => onChange(key ?? '')} />
+        onValueChange={key => onChange?.(key ?? '')} />
     </Field.Root>
   )
 }

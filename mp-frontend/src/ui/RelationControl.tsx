@@ -1,69 +1,53 @@
 import { Combobox } from '@base-ui/react/combobox'
-import { Dialog } from '@base-ui/react/dialog'
 import { Field } from '@base-ui/react/field'
-import { IconFilter, IconListSearch, IconPlus, IconSearch, IconX } from '@tabler/icons-react'
+import { IconListSearch, IconPlus, IconX } from '@tabler/icons-react'
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { readRelation, type RelationBinding } from '../relations'
-import { ButtonControl, InputControl, segmentButtonAppearance } from './ActionControls'
+import { ButtonControl, segmentButtonAppearance } from './ActionControls'
 import { ComboboxEntry, ComboboxPopup, itemClasses } from './ChoiceControls'
-import { ControlAvatar, type AvatarValue } from './ControlAvatar'
+import { ControlAvatar } from './ControlAvatar'
 import { ControlGroup, useControlDisabled } from './ControlGroup'
 import { Modal } from './Modal'
-import { RelationObjectSelect, RelationObjectTabs, type RelationObject, type RelationObjects } from './RelationObjects'
-import { Tag } from './Tag'
+import { MultiChoiceEntry } from './MultiChoiceControl'
+import { RelationObjectSelect, type RelationObject } from './RelationObjects'
+import {
+  filterRecords, identityFor, RecordLabel, RelationPicker,
+  type CreateForm, type Option, type RelationRecord, type RelationValue, type Selection,
+} from './RelationPicker'
+import { Tag, type TagProps } from './Tag'
 import type { TileControl } from './TiledField'
-import { CheckboxControl } from './ValueControls'
 import { buttonTone } from './button-preview'
-import { controlProps, defaultAppearance } from './control-appearance'
+import { controlProps, defaultAppearance, minimumHeight } from './control-appearance'
 import { useFieldDraft, useFieldSession } from './field-edit'
 import { textClasses } from './typography'
 
-type RelationLabel = { label: string; avatar?: AvatarValue; object?: string }
-export type RelationRecord = RelationLabel & { id: string; canOpen: boolean }
-// The server can expose the saved label without exposing a selectable identity.
-export type RelationValue = RelationRecord | (RelationLabel & { id?: never; canOpen: false })
+export type { RelationRecord, RelationValue } from './RelationPicker'
 
-type CreateForm = (props: {
-  initialName: string
-  object?: string
-  onCreated: (record: RelationRecord) => void
-  onCancel: () => void
-}) => ReactNode
-
-type Selection = {
-  records: readonly RelationRecord[]
-  polymorphic?: RelationObjects
-  value: RelationRecord | null
-  labels: Record<'create' | 'clear' | 'search' | 'filters' | 'close' | 'apply' | 'empty', string>
-}
-
-type Options = TileControl & Omit<Selection, 'value'> & {
+type Options = TileControl & Selection & {
   recordHref: (record: RelationRecord) => string
+  palette?: RelationObject['palette']
+  readOnly?: boolean
 } & (
   | { allowCreate: boolean; renderCreate: CreateForm }
   | { allowCreate?: false; renderCreate?: never }
 )
 
-type Props = Options & {
+type Single = Options & {
+  presentation?: 'link' | 'tag'
   value: RelationValue | null
-  readOnly?: boolean
   onValueChange: (value: RelationRecord | null) => void
 }
 
-type Option = RelationRecord | { id: null; label: string }
-
-// IDs are unique within an object, not across all candidates.
-function recordKey(record: Option) {
-  if (record.id === null) return ''
-  return record.object ? record.object + '/' + record.id : record.id
-}
-
-function filterRecords(records: readonly RelationRecord[], object: string) {
-  return object ? records.filter(record => record.object === object) : records
+type Multiple = Options & {
+  presentation: 'rows' | 'tags'
+  values: readonly RelationValue[]
+  onValuesChange: (values: RelationValue[]) => void
+  removeLabel: string
 }
 
 // The record schema supplies the writable attributes. Titles and avatars stay local.
 export function EditableRelation({ binding, initialValue, fallback, ...props }: Options & {
+  presentation?: Single['presentation']
   binding: RelationBinding
   fallback: string
   initialValue: RelationValue | null
@@ -95,108 +79,78 @@ export function RelationName({ value, recordHref, appearance, disabled }: {
   )
 }
 
-function RecordLabel({ record, object, dark, size }: {
-  record: RelationRecord
-  object?: RelationObject
-  dark: boolean
-  size: '2xs' | 'xs'
-}) {
-  return (
-    <>
-      {record.avatar && <ControlAvatar avatar={record.avatar} className="size-control-xs text-accent" />}
-      <span className="truncate" title={record.label}>{record.label}</span>
-      {object && (
-        <span className="pointer-events-none ms-auto flex max-w-2/5 shrink-0" title={object.label}>
-          <Tag shape="badge" label={object.label} appearance={{
-            dark, size, variant: 'soft', tone: buttonTone(dark, object.palette), border: defaultAppearance.border,
-          }} />
-        </span>
-      )}
-    </>
-  )
+function hasTarget(value: RelationValue, polymorphic: Options['polymorphic']): value is RelationRecord {
+  return !!value.id && value.canOpen && (!polymorphic || !!value.object)
 }
 
-function RelationPicker({ records, value, labels, dark, renderCreate, onApply, polymorphic, initialObject }: Selection & {
-  initialObject: string
-  dark: boolean
-  renderCreate?: CreateForm
-  onApply: (record: RelationRecord) => void
+function ReferenceTag({ value, options, remove }: {
+  value: RelationValue
+  options: Options
+  remove?: TagProps['trailingAction']
 }) {
-  // A filtered-out choice is still the draft. Only Apply replaces the field value.
-  const [selected, select] = useState(value)
-  const [object, setObject] = useState(initialObject)
-  const [filter, setFilter] = useState<string | null>(null)
-  const [view, setView] = useState<'list' | 'create' | 'cancelled' | 'created'>('list')
-  const { contains } = Combobox.useFilter()
-  const candidates = filterRecords(records, object)
-  const matches = filter ? candidates.filter(record => contains(record.label, filter.trim())) : candidates
-  const row = { ...defaultAppearance, dark, variant: 'ghost' } as const
-  const button = { dark, border: row.border, radius: row.radius, tone: 'content', variant: 'ghost' } as const
+  const { appearance: { dark }, recordHref, disabled, polymorphic } = options
+  const palette = polymorphic ? polymorphic.objects.find(item => item.key === value.object)?.palette : options.palette
+  const tone = palette ? buttonTone(dark, palette) : 'content'
+  const href = !disabled && hasTarget(value, polymorphic) ? recordHref(value) : undefined
+  return <Tag shape="badge" label={value.label} avatar={value.avatar} href={href} disabled={disabled}
+    appearance={{ dark, variant: 'soft', tone, border: defaultAppearance.border }} trailingAction={remove} />
+}
 
-  if (view === 'create' && renderCreate) {
-    return renderCreate({
-      initialName: filter ?? '',
-      object: object || undefined,
-      onCancel: () => setView('cancelled'),
-      onCreated: record => {
-        select(record)
-        if (object) setObject(record.object ?? '')
-        setFilter(null)
-        setView('created')
-      },
-    })
-  }
+export function RelationCollection(props: Multiple) {
+  return <RelationEditor {...props} />
+}
 
-  const results = (
-    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain border-y-rule border-divider py-1.25">
-      {!matches.length && <div role="status" className="p-2 text-sm text-muted">{labels.empty}</div>}
-      {matches.map(record => {
-        const type = polymorphic?.objects.find(item => item.key === record.object)
+// Each saved row owns its clear action. The surrounding group owns a single picker.
+function RelationRows({ options, children }: { options: Multiple; children?: ReactNode }) {
+  const { values, onValuesChange, appearance, label, labels, disabled, readOnly, polymorphic, required, recordHref } = options
+  const field = useFieldSession()
+  const recordKey = identityFor(polymorphic)
+  const frame = controlProps(appearance)
+  return (
+    <ControlGroup orientation="vertical" disabled={disabled} appearance={appearance}>
+      {values.map((member, index) => {
+        const accessible = hasTarget(member, polymorphic)
+        const typeKey = polymorphic && accessible && member.object
         return (
-          <Field.Root key={recordKey(record)}>
-            <CheckboxControl appearance={row} label={type ? record.label + ', ' + type.label : record.label}
-              checked={!!selected && recordKey(selected) === recordKey(record)} onCheckedChange={() => select(record)}>
-              <RecordLabel record={record} object={type} dark={dark} size="xs" />
-            </CheckboxControl>
+          <Field.Root key={recordKey(member) || index} data-field-controls="">
+            <ControlGroup appearance={appearance} label={label + ' ' + (index + 1)} growIndex={1}
+              segmentClasses={typeKey ? ['min-w-0 max-w-1/4'] : undefined}>
+              {typeKey && <RelationObjectSelect config={polymorphic} appearance={appearance}
+                value={typeKey} locked />}
+              <div className={`${frame.className} w-full min-w-0`} style={frame.style} data-field-view="">
+                <RelationName value={member} appearance={appearance} recordHref={recordHref} disabled={disabled || !accessible} />
+              </div>
+              {accessible && !readOnly && (!required || values.length > 1) && (
+                <ButtonControl data-field-view="" label={labels.clear} iconOnly leading={<IconX />}
+                  appearance={segmentButtonAppearance(appearance)} onClick={() => {
+                    onValuesChange(values.filter((_, position) => position !== index))
+                    field?.finish(true)
+                  }} />
+              )}
+            </ControlGroup>
           </Field.Root>
         )
       })}
-    </div>
-  )
-
-  return (
-    <div className="flex h-100 w-125 min-h-0 min-w-0 max-h-full max-w-full flex-col gap-1.25">
-      <div className="flex flex-wrap items-center gap-1.25">
-        <ButtonControl label={labels.filters} leading={<IconFilter />} aria-expanded={filter !== null}
-          appearance={{ ...button, variant: filter === null ? 'subtle' : 'solid' }}
-          onClick={() => setFilter(filter === null ? '' : null)} />
-        <div className="ms-auto flex items-center gap-1.25">
-          {renderCreate && <ButtonControl label={labels.create} leading={<IconPlus />} autoFocus={view === 'cancelled'}
-            appearance={{ ...button, tone: 'accent', variant: 'subtle' }} onClick={() => setView('create')} />}
-          <Dialog.Close render={<ButtonControl label={labels.close} iconOnly leading={<IconX />} appearance={button} />} />
-        </div>
-      </div>
-      {filter !== null && (
-        <Field.Root>
-          <InputControl label={labels.search} placeholder={labels.search} leading={<IconSearch />} autoFocus
-            appearance={{ ...defaultAppearance, dark }} value={filter} onValueChange={setFilter} />
-        </Field.Root>
-      )}
-      {polymorphic ? (
-        <RelationObjectTabs config={polymorphic} value={object} onChange={setObject} dark={dark}>
-          {results}
-        </RelationObjectTabs>
-      ) : results}
-      <ButtonControl className="self-end" label={labels.apply} disabled={!selected} autoFocus={view === 'created'}
-        appearance={{ ...button, tone: 'accent', variant: 'solid' }}
-        onClick={() => { if (selected) onApply(selected) }} />
-    </div>
+      {children && <div data-field-controls="">{children}</div>}
+    </ControlGroup>
   )
 }
 
-export function RelationControl({
-  appearance, disabled: disabledProp, label, labels, required, records, polymorphic, value, recordHref, onValueChange, allowCreate, renderCreate, readOnly,
-}: Props) {
+export function RelationControl(props: Single) {
+  return <RelationEditor {...props} />
+}
+
+function RelationEditor(props: Single | Multiple) {
+  const { appearance, disabled: disabledProp, label, labels, required, records, polymorphic,
+    recordHref, allowCreate, renderCreate, readOnly } = props
+  const multiple = 'values' in props
+  const chips = props.presentation === 'tags'
+  const value = multiple ? null : props.value
+  const tag = props.presentation === 'tag' && !!value
+  const recordKey = identityFor(polymorphic)
+  const selected = multiple ? props.values : value ? [value] : []
+  const editable = selected.filter(item => hasTarget(item, polymorphic))
+  const selectedKeys = new Set(editable.map(recordKey))
   const disabled = useControlDisabled(disabledProp)
   const field = useFieldSession()
   const frame = controlProps(appearance)
@@ -214,9 +168,8 @@ export function RelationControl({
     return records.filter(record => polymorphic.objects.some(item => item.key === record.object))
       .sort((a, b) => collator.compare(a.label, b.label))
   }, [records, polymorphic])
-  const candidates = filterRecords(sorted, object)
+  const candidates = filterRecords(sorted, object).filter(record => !multiple || !selectedKeys.has(recordKey(record)))
   const items: readonly Option[] = allowCreate ? [{ id: null, label: labels.create }, ...candidates] : candidates
-  const row = itemClasses(appearance)
 
   useLayoutEffect(() => {
     if (!value && focusOnClear.current) {
@@ -230,89 +183,182 @@ export function RelationControl({
     field?.finish(false)
   }
 
-  function commit(record: RelationRecord) {
+  function accept(next: readonly RelationRecord[]) {
+    if (multiple) {
+      // Preserve inaccessible members, including anonymous entries with identical labels.
+      const keep = new Set(next.map(recordKey))
+      const retained = props.values.filter(item => !hasTarget(item, polymorphic) || keep.has(recordKey(item)))
+      props.onValuesChange([...retained, ...next.filter(item => !selectedKeys.has(recordKey(item)))])
+    } else {
+      props.onValueChange(next[0])
+    }
     setObject('')
-    onValueChange(record)
     field?.finish(true)
+    input.current?.blur()
     setQuery('')
     setOpen(false)
     setDialog(null)
   }
 
-  const missingIdentity = value && (!value.id || (polymorphic && !value.object))
+  function add(record: RelationRecord) {
+    accept(multiple ? [...editable, record] : [record])
+  }
+
+  function create() {
+    setDialog({ initialName: query.trim() })
+    setOpen(false)
+    setQuery('')
+  }
+
+  function clear() {
+    if (multiple) return
+    focusOnClear.current = true
+    setObject('')
+    setQuery('')
+    props.onValueChange(null)
+    setOpen(true)
+  }
+
+  const missingIdentity = value && !hasTarget(value, polymorphic)
+  const removable = value && !readOnly && !required && !missingIdentity
   const display = (value || readOnly) && (
-    <div className={`${frame.className} w-full min-w-0`} style={frame.style} data-field-view="">
-      {value && <RelationName value={value} appearance={appearance} recordHref={recordHref} disabled={disabled || !!missingIdentity} />}
+    <div className={`${frame.className} w-full min-w-0 ${chips ? `h-auto! ${minimumHeight[appearance.size]} flex-wrap gap-1 py-1` : ''}`}
+      style={frame.style} data-field-view="">
+      {chips && props.values.map((member, index) => (
+        <ReferenceTag key={recordKey(member) || index} options={props} value={member} />
+      ))}
+      {value && (tag
+        ? <ReferenceTag value={value} options={props}
+            remove={removable ? { label: labels.clear, icon: <IconX />, onClick: clear } : undefined} />
+        : <RelationName value={value} appearance={appearance} recordHref={recordHref} disabled={disabled || !!missingIdentity} />)}
     </div>
   )
-  // Replacing a relation also removes its old target. This requires a readable identity.
+  if (readOnly && props.presentation === 'rows') return <RelationRows options={props} />
   if (readOnly || missingIdentity) return display
+
+  const chooser = {
+    items, disabled, required: required && !selected.length, inputValue: query, open: open && !disabled && !dialog,
+    itemToStringLabel: (option: Option) => option.label, itemToStringValue: recordKey,
+    isItemEqualToValue: (a: Option, b: Option) => a === b || (!!a.id && recordKey(a) === recordKey(b)),
+    filter: (option: Option, text: string) => option.id === null || contains(option.label, text.trim()),
+    onOpenChange(next: boolean) {
+      setOpen(next)
+      if (!next) setQuery('')
+    },
+    onInputValueChange(text: string, details: Combobox.Root.ChangeEventDetails) {
+      if (details.reason === 'input-change') setQuery(text)
+    },
+  }
+  const popup = (
+    <ComboboxPopup emptyLabel={labels.empty}>
+      <Combobox.List className="max-h-64 overflow-y-auto overscroll-contain">
+        {(option: Option) => (
+          <Combobox.Item key={recordKey(option)} value={option} className={itemClasses(appearance)}>
+            {option.id === null
+              ? <><IconPlus aria-hidden />{option.label}</>
+              : option.id && <RecordLabel record={option} dark={appearance.dark} size="2xs"
+                  object={polymorphic?.objects.find(item => item.key === option.object)} />}
+          </Combobox.Item>
+        )}
+      </Combobox.List>
+    </ComboboxPopup>
+  )
+  const entry = {
+    ref: input, label, appearance, items: [], arrow: 'none', width: 'full',
+    emptyLabel: labels.empty, placeholder: chips && selected.length ? undefined : labels.search, onFocus: () => setOpen(true),
+  } as const
+  const editor = chips ? (
+    <Combobox.Root<Option, true> {...chooser} multiple autoHighlight={!allowCreate} value={selected}
+      onValueChange={(next, details) => {
+        if (next.some(item => item.id === null)) {
+          details.cancel()
+          create()
+          return
+        }
+        // ChipRemove, Backspace and Delete all arrive here. A missing ID cannot be reconstructed.
+        if (details.reason === 'escape-key' || (required && !next.length) ||
+          selected.some(item => !hasTarget(item, polymorphic) && !next.includes(item))) {
+          details.cancel()
+          return
+        }
+        props.onValuesChange(next.filter(item => item.id !== null))
+        setQuery('')
+      }}>
+      <MultiChoiceEntry {...entry}>
+        {selected.map((member, index) => {
+          const canRemove = hasTarget(member, polymorphic) && (!required || selected.length > 1)
+          return (
+            <Combobox.Chip key={recordKey(member) || index} data-field-enter=""
+              className="inline-flex min-h-lh max-w-full items-center rounded-md"
+              onKeyDown={event => {
+                if (event.key === 'Enter' && event.target === event.currentTarget) {
+                  const link = event.currentTarget.querySelector('a')
+                  if (link) {
+                    event.preventBaseUIHandler()
+                    link.click()
+                  }
+                }
+              }}>
+              <ReferenceTag value={member} options={props}
+                remove={canRemove ? { label: props.removeLabel + ' ' + member.label, icon: <IconX />, component: Combobox.ChipRemove } : undefined} />
+            </Combobox.Chip>
+          )
+        })}
+      </MultiChoiceEntry>
+      {popup}
+    </Combobox.Root>
+  ) : (
+    <Combobox.Root<Option> {...chooser} value={null} onValueChange={option => {
+      if (option?.id) add(option)
+      else if (option?.id === null && allowCreate) create()
+    }}>
+      <ComboboxEntry {...entry} />
+      {popup}
+    </Combobox.Root>
+  )
+
+  const typeSelector = polymorphic && !chips && (
+    <RelationObjectSelect config={polymorphic} appearance={appearance}
+      value={value?.object ?? object} locked={!!value} onChange={setObject} />
+  )
+  const segmentClasses = typeSelector ? ['min-w-0 max-w-1/4'] : undefined
+  const searchButton = !tag && (
+    <ButtonControl ref={search} data-field-view="" label={labels.search} iconOnly leading={<IconListSearch />}
+      aria-haspopup="dialog" appearance={segmentButtonAppearance(appearance)} onClick={() => {
+        field?.begin()
+        setOpen(false)
+        setQuery('')
+        setDialog('picker')
+      }} />
+  )
 
   return (
     <>
-      {/* Children.map counts the optional selector slot even when it is empty. */}
-      <ControlGroup appearance={appearance} label={label} disabled={disabled} growIndex={1}
-        segmentClasses={polymorphic ? ['min-w-0 max-w-1/4'] : undefined}>
-        {polymorphic && <RelationObjectSelect config={polymorphic} appearance={appearance}
-          value={value?.object ?? object} locked={!!value} onChange={setObject} />}
-        {display || (
-          <Combobox.Root<Option> items={items} disabled={disabled} required={required}
-            value={null} inputValue={query} open={open && !disabled && !dialog}
-            itemToStringLabel={option => option.label} itemToStringValue={recordKey}
-            isItemEqualToValue={(a, b) => recordKey(a) === recordKey(b)}
-            filter={(option, text) => option.id === null || contains(option.label, text.trim())}
-            onOpenChange={next => {
-              setOpen(next)
-              if (!next) setQuery('')
-            }}
-            onInputValueChange={(text, details) => { if (details.reason === 'input-change') setQuery(text) }}
-            onValueChange={option => {
-              if (!option) return
-              if (option.id !== null) commit(option)
-              else if (allowCreate) {
-                setDialog({ initialName: query.trim() })
-                setOpen(false)
-                setQuery('')
-              }
-            }}>
-            <ComboboxEntry ref={input} label={label} appearance={appearance} items={[]} arrow="none" width="full"
-              emptyLabel={labels.empty} placeholder={labels.search} onFocus={() => setOpen(true)} />
-            <ComboboxPopup emptyLabel={labels.empty}>
-              <Combobox.List className="max-h-64 overflow-y-auto overscroll-contain">
-                {(option: Option) => (
-                  <Combobox.Item key={recordKey(option)} value={option} className={row}>
-                    {option.id === null
-                      ? <><IconPlus aria-hidden />{option.label}</>
-                      : <RecordLabel record={option} dark={appearance.dark} size="2xs"
-                          object={polymorphic?.objects.find(item => item.key === option.object)} />}
-                  </Combobox.Item>
-                )}
-              </Combobox.List>
-            </ComboboxPopup>
-          </Combobox.Root>
-        )}
-        {value && !required && <ButtonControl data-field-view="" label={labels.clear}
-          appearance={segmentButtonAppearance(appearance, 'remove')} iconOnly leading={<IconX />}
-          onClick={() => {
-            focusOnClear.current = true
-            setObject('')
-            setQuery('')
-            onValueChange(null)
-            setOpen(true)
-          }} />}
-        <ButtonControl ref={search} data-field-view="" label={labels.search} iconOnly leading={<IconListSearch />}
-          aria-haspopup="dialog" appearance={segmentButtonAppearance(appearance)} onClick={() => {
-            field?.begin()
-            setOpen(false)
-            setQuery('')
-            setDialog('picker')
-          }} />
-      </ControlGroup>
+      {props.presentation === 'rows' ? (
+        <ControlGroup appearance={appearance} label={label} disabled={disabled} growIndex={0} sharePopupAnchor>
+          <RelationRows options={props}>
+            <ControlGroup appearance={appearance} growIndex={1} segmentClasses={segmentClasses}>
+              {typeSelector}
+              {editor}
+            </ControlGroup>
+          </RelationRows>
+          {searchButton}
+        </ControlGroup>
+      ) : (
+        <ControlGroup appearance={appearance} label={label} disabled={disabled} growIndex={1} segmentClasses={segmentClasses}>
+          {typeSelector}
+          {display || editor}
+          {removable && !tag && <ButtonControl data-field-view="" label={labels.clear} onClick={clear}
+            appearance={segmentButtonAppearance(appearance, 'remove')} iconOnly leading={<IconX />} />}
+          {searchButton}
+        </ControlGroup>
+      )}
       <Modal open={dialog !== null && !disabled} onClose={cancel} title={label} anchor={search}>
         {dialog === 'picker'
-          ? <RelationPicker records={sorted} polymorphic={polymorphic} initialObject={object} value={value?.id ? value : null} labels={labels} dark={appearance.dark}
-              renderCreate={allowCreate ? renderCreate : undefined} onApply={commit} />
-          : dialog && allowCreate && renderCreate({ ...dialog, object: object || undefined, onCreated: commit, onCancel: cancel })}
+          ? <RelationPicker records={sorted} polymorphic={polymorphic} initialObject={object} value={editable}
+              multiple={multiple} labels={labels} dark={appearance.dark} required={required && editable.length === selected.length}
+              renderCreate={allowCreate ? renderCreate : undefined} onApply={accept} />
+          : dialog && allowCreate && renderCreate({ ...dialog, object: object || undefined, onCreated: add, onCancel: cancel })}
       </Modal>
     </>
   )

@@ -1,7 +1,9 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { InputControl } from './ActionControls'
+import { CollectionControl } from './CollectionControl'
+import { RecordFields } from './field-edit'
 import { TiledField, TiledValue } from './TiledField'
 import { FieldSample } from './field-samples'
 
@@ -37,29 +39,115 @@ it('links the caption to its input and reserves the outline across focus changes
   expectFrame(true)
 })
 
-it('keeps focus in the collection when a row is added or removed and releases it on exit', async () => {
+it.each(['string_array', 'multi_phone', 'multi_email', 'multi_url'] as const)(
+  'keeps one input below %s rows and cancels only the current draft', async fieldType => {
+    const user = userEvent.setup()
+    render(<>
+      <TiledField fieldType={fieldType} label="List" dark>
+        {control => <FieldSample {...control} t={key => key} fieldType={fieldType} />}
+      </TiledField>
+      <button>Next</button>
+    </>)
+    const rows = () => screen.getAllByRole('textbox')
+    const initial = rows()[0]
+    const input = screen.getByRole('textbox', { name: 'List' })
+    const add = screen.getByRole('button', { name: 'add' })
+    const frame = input.closest('[data-field-type]')!.querySelector<HTMLElement>('.control-frame')!
+    expect(rows()).toEqual([initial, input])
+    expect(input).toHaveValue('')
+    expect(frame).toHaveClass('bg-transparent!')
+    for (const row of rows()) {
+      expect(row.parentElement).toHaveClass(/not-focus-within:hover:bg-action-hover-fill/)
+    }
+
+    await user.click(add)
+    expect(input).toHaveFocus()
+    expect(rows()).toHaveLength(2)
+    await user.keyboard('123{Enter}')
+    expect(rows()).toHaveLength(3)
+    expect(rows()[1]).toHaveValue('123')
+    expect(input).toHaveValue('')
+    expect(input).toHaveFocus()
+    await user.keyboard('456')
+    await user.click(add)
+    expect(rows()[2]).toHaveValue('456')
+    expect(input).toHaveFocus()
+    await user.keyboard('unfinished{Escape}')
+    expect(input).not.toHaveFocus()
+    expect(input).toHaveValue('')
+    expect(rows()).toHaveLength(4)
+    expect(rows()[1]).toHaveValue('123')
+    expect(rows()[2]).toHaveValue('456')
+    expect(frame.style.getPropertyValue('--opacity-action-normal-stroke')).toBe('0%')
+
+    await user.click(screen.getByRole('button', { name: 'remove List 2' }))
+    expect(input).toHaveFocus()
+    expect(rows()).toHaveLength(3)
+    expect(rows()[1]).toHaveValue('456')
+    expect(frame.style.getPropertyValue('--opacity-action-normal-stroke')).toBe('100%')
+    await user.keyboard('789')
+    await user.click(screen.getByText('Next'))
+    expect(rows()[2]).toHaveValue('789')
+    expect(rows()[3]).toBe(input)
+    expect(input).toHaveValue('')
+    expect(frame.style.getPropertyValue('--opacity-action-normal-stroke')).toBe('0%')
+  },
+)
+
+it('starts empty and submits just the confirmed values without row IDs or pending text', async () => {
   const user = userEvent.setup()
-  render(<>
-    <TiledField fieldType="multi_phone" label="Phones" dark>
-      {control => <FieldSample {...control} t={key => key} fieldType="multi_phone" />}
-    </TiledField>
-    <button>Next</button>
-  </>)
-  const initial = screen.getByRole('textbox', { name: 'Phones' })
-  const frame = initial.closest('[data-field-type]')!.querySelector<HTMLElement>('.control-frame')!
-  await user.click(screen.getByRole('button', { name: 'add' }))
-  expect(screen.getByRole('textbox', { name: 'Phones 2' })).toHaveFocus()
-  expect(frame).toHaveClass('bg-transparent!')
-  for (const input of screen.getAllByRole('textbox')) {
-    expect(input.parentElement).toHaveClass(/not-focus-within:hover:bg-action-hover-fill/)
+  const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ id, version: 2, values: {} }))
+  try {
+    render(<RecordFields object="Album" id={id} version={1} csrfToken="fixture" error="Error" conflict="Conflict">
+      <TiledField fieldType="string_array" label="Aliases" dark={false}>
+        {control => (
+          <CollectionControl<string> {...control} initial={[]} blank="" filled={value => !!value.trim()}
+            addLabel="Add" removeLabel="Remove" encode={aliases => ({ aliases })}>
+            {row => <InputControl {...row} appearance={control.appearance} />}
+          </CollectionControl>
+        )}
+      </TiledField>
+    </RecordFields>)
+    const input = screen.getByRole('textbox')
+    expect(screen.getByRole('button')).toHaveAccessibleName('Add')
+    await user.type(input, 'Alias{Enter}')
+    expect(screen.getByRole('textbox', { name: 'Aliases 1' })).toHaveValue('Alias')
+    expect(input).toHaveFocus()
+    await user.keyboard('discarded{Escape}')
+    expect(input).toHaveValue('')
+    expect(input).not.toHaveFocus()
+    expect(screen.getAllByRole('textbox')).toHaveLength(2)
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(fetch).toHaveBeenCalledWith('/api/web/records/Album/' + id, expect.objectContaining({
+      method: 'PATCH', body: JSON.stringify({ version: 1, values: { aliases: ['Alias'] } }),
+    }))
+  } finally {
+    fetch.mockRestore()
   }
-  await user.keyboard('+12025550155')
-  await user.click(screen.getByRole('button', { name: 'remove Phones 2' }))
-  expect(initial).toHaveFocus()
+})
+
+it('keeps the input after the final row is removed and skips whitespace on Enter', async () => {
+  const user = userEvent.setup()
+  render(<TiledField fieldType="string_array" label="Aliases" dark={false}>
+    {control => <FieldSample {...control} t={key => key} fieldType="string_array" />}
+  </TiledField>)
+  await user.click(screen.getByRole('button', { name: 'remove Aliases 1' }))
+  const input = screen.getByRole('textbox')
+  expect(input).toHaveFocus()
+  await user.keyboard('   {Enter}')
   expect(screen.getAllByRole('textbox')).toHaveLength(1)
-  expect(frame.style.getPropertyValue('--opacity-action-normal-stroke')).toBe('100%')
-  await user.click(screen.getByText('Next'))
-  expect(frame.style.getPropertyValue('--opacity-action-normal-stroke')).toBe('0%')
+  await user.keyboard('Alias{Enter}')
+  const row = screen.getByRole('textbox', { name: 'Aliases 1' })
+  expect(row).toHaveValue('Alias')
+  expect(input).toHaveFocus()
+  await user.type(row, ' draft{Escape}')
+  expect(row).toHaveValue('Alias')
+  expect(row).not.toHaveFocus()
+  await user.type(row, ' saved{Enter}')
+  expect(row).toHaveValue('Alias saved')
+  expect(row).not.toHaveFocus()
+  expect(screen.getAllByRole('textbox')).toHaveLength(2)
 })
 
 it.each(['currency', 'contact'] as const)('shows %s separators only while the tile has focus', async fieldType => {
@@ -111,8 +199,13 @@ it('skips disabled tiles and preserves edits when enabling nested controls again
   const title = screen.getByRole('textbox', { name: 'short_text' })
   await user.clear(title)
   await user.type(title, 'Edited title')
+  await user.type(screen.getByRole('textbox', { name: 'multi_contact' }), 'work@example.org')
+  await user.type(screen.getAllByRole('textbox', { name: 'note' })[1], 'Weekend')
   await user.click(screen.getByRole('button', { name: 'add' }))
-  await user.type(screen.getByRole('textbox', { name: 'multi_contact 2' }), 'work@example.org')
+  expect(screen.getByRole('textbox', { name: 'multi_contact' })).toHaveFocus()
+  expect(screen.getByRole('textbox', { name: 'multi_contact' })).toHaveValue('')
+  expect(screen.getAllByRole('textbox', { name: 'note' })[1]).toHaveValue('Weekend')
+  expect(screen.getAllByRole('textbox', { name: 'note' })[2]).toHaveValue('')
   const before = screen.getByText('Before')
   await user.click(before)
 

@@ -46,6 +46,7 @@ export function useFieldDraft<T>(
   initial: T | (() => T),
   encode?: (value: T) => RecordValues,
   readSaved?: (row: RecordProjection) => T,
+  normalize?: (draft: T) => T,
 ): [T, Dispatch<SetStateAction<T>>] {
   const session = useFieldSession()
   const [value, setDraft] = useState(initial)
@@ -58,15 +59,21 @@ export function useFieldDraft<T>(
   const submitted = useRef(0)
 
   function setValue(next: SetStateAction<T>) {
-    const draft = typeof next === 'function' ? (next as (value: T) => T)(current.current) : next
-    current.current = draft
-    setDraft(draft)
+    const input = typeof next === 'function' ? (next as (value: T) => T)(current.current) : next
+    current.current = input
+    setDraft(input)
     session?.stage({
       cancel() {
         current.current = baseline.current
         setDraft(baseline.current)
       },
       save(record) {
+        // Only a commit promotes unfinished collection input to a saved row.
+        const draft = normalize ? normalize(input) : input
+        if (!Object.is(draft, input) && Object.is(current.current, input)) {
+          current.current = draft
+          setDraft(draft)
+        }
         if (Object.is(baseline.current, draft)) return
         if (!record) {
           accepted.current = baseline.current = draft
@@ -197,7 +204,7 @@ export function EditableField({ fieldType, className, disabled, children }: Prop
           }, 0)
           return
         }
-        if (enter && target.closest('a,button:not([role="switch"]),input[type="file"]')) return
+        if (enter && target.closest('[data-field-enter],a,button:not([role="switch"]),input[type="file"]')) return
         event.preventDefault()
         finish(enter)
         target.blur()

@@ -1,9 +1,10 @@
 import { Field } from '@base-ui/react/field'
-import { IconPaperclip, IconPlus, IconX } from '@tabler/icons-react'
-import { useLayoutEffect, useRef, type ReactNode, type Ref } from 'react'
+import { IconPaperclip } from '@tabler/icons-react'
+import type { ReactNode, Ref } from 'react'
 import type en from '../../resources/i18n/en/fields.json'
-import { ButtonControl, InputControl, segmentButtonAppearance, type InputControlProps } from './ActionControls'
+import { InputControl, type InputControlProps } from './ActionControls'
 import { SelectControl } from './ChoiceControls'
+import { CollectionControl } from './CollectionControl'
 import { ControlGroup } from './ControlGroup'
 import { MultiChoiceControl } from './MultiChoiceControl'
 import { Tag } from './Tag'
@@ -17,7 +18,7 @@ export type FieldLabels = (key: keyof typeof en | Parameters<Labels>[0]) => stri
 export const sections = {
   details: ['short_text', 'integer', 'decimal', 'currency', 'date', 'datetime', 'duration', 'boolean', 'long_text'],
   contacts: ['phone', 'email', 'url', 'contact'],
-  links: ['enum', 'multi_enum', 'relation_many', 'parent_many'],
+  links: ['enum', 'multi_enum'],
   collections: ['string_array', 'multi_phone', 'multi_email', 'multi_url', 'multi_contact', 'attachments'],
 } as const
 
@@ -82,65 +83,6 @@ const lists = {
   multi_email: examples.email, multi_phone: examples.phone, multi_url: examples.url,
 }
 
-type RowControl<T> = Binding<T> & {
-  label: string
-  ref?: Ref<HTMLInputElement>
-}
-
-function Collection<T>({ label, appearance, t, disabled, initial, blank, children }: Sample & {
-  initial: T
-  blank: T
-  children: (row: RowControl<T>) => ReactNode
-}) {
-  const first = useRef<HTMLInputElement>(null)
-  const last = useRef<HTMLInputElement>(null)
-  const nextId = useRef(1)
-  const adding = useRef(false)
-  const [rows, setRows] = useFieldDraft([{ id: 0, value: initial }])
-
-  // Only an explicit addition should move focus. Esc may remount a deleted row.
-  useLayoutEffect(() => {
-    if (adding.current) last.current?.focus()
-    adding.current = false
-  }, [rows.length])
-
-  function add() {
-    adding.current = true
-    setRows([...rows, { id: nextId.current++, value: blank }])
-  }
-
-  function remove(id: number) {
-    // Removing the focused button does not dispatch blur in every browser.
-    first.current?.focus()
-    setRows(rows.filter(row => row.id !== id))
-  }
-
-  return (
-    <ControlGroup orientation="vertical" disabled={disabled} label={label} appearance={appearance}>
-      {rows.map(({ id, value }, index) => {
-        const name = index === 0 ? label : `${label} ${index + 1}`
-        const entry = (
-          <ControlGroup appearance={appearance} growIndex={0}>
-            {children({
-              ref: index === 0 ? first : index === rows.length - 1 ? last : undefined,
-              label: name, value,
-              onValueChange: next => setRows(rows.map(row => row.id === id ? { id, value: next } : row)),
-            })}
-            {index === 0
-              ? <ButtonControl label={t('add')} appearance={segmentButtonAppearance(appearance)}
-                  iconOnly leading={<IconPlus />} onClick={add} />
-              : <ButtonControl label={`${t('remove')} ${name}`} appearance={segmentButtonAppearance(appearance, 'remove')}
-                  iconOnly leading={<IconX />} onClick={() => remove(id)} />}
-          </ControlGroup>
-        )
-        return index === 0
-          ? <div key={id} data-field-controls="">{entry}</div>
-          : <Field.Root key={id} data-field-controls="">{entry}</Field.Root>
-      })}
-    </ControlGroup>
-  )
-}
-
 function Files({ appearance, label, t, disabled }: Sample) {
   const [names, setNames] = useFieldDraft<string[]>([])
   const frame = controlProps(appearance, 'input')
@@ -164,8 +106,6 @@ export function FieldSample({ fieldType, ...props }: Sample & { fieldType: Field
   const { t, label, appearance, disabled } = props
   const control = { appearance, label, disabled }
   const choice = { ...control, emptyLabel: t('empty') }
-  const people = [t('editor'), t('producer'), t('artist')]
-  const records = [t('project'), t('event'), t('session')]
   const contact: ContactValue = { kind: 'email', text: examples.email.initial, note: t('work') }
   switch (fieldType) {
     case 'short_text': return <SampleInput {...control} required={props.required} initial={t('name')} />
@@ -206,28 +146,28 @@ export function FieldSample({ fieldType, ...props }: Sample & { fieldType: Field
           renderItem={value => <Tag label={value} shape="badge" appearance={{ dark: appearance.dark, border: { line: 'solid' } }} />} />}
       </Draft>
     )
-    case 'multi_enum':
-    case 'relation_many':
-    case 'parent_many': {
-      const items = { multi_enum: [t('rock'), t('folk'), t('jazz'), t('soul')], relation_many: people, parent_many: records }[fieldType]
+    case 'multi_enum': {
+      const items = [t('rock'), t('folk'), t('jazz'), t('soul')]
       return (
-        <Draft initial={items.slice(0, fieldType === 'multi_enum' ? 2 : 1)}>
+        <Draft initial={items.slice(0, 2)}>
           {draft => <MultiChoiceControl {...choice} items={items} {...draft} removeLabel={t('remove')} />}
         </Draft>
       )
     }
     case 'multi_contact': return (
-      <Collection {...props} initial={contact} blank={emptyContact}>
+      <CollectionControl {...control} addLabel={t('add')} removeLabel={t('remove')}
+        initial={[contact]} blank={emptyContact} filled={row => !!row.text.trim()}>
         {row => <Contact {...props} {...row} />}
-      </Collection>
+      </CollectionControl>
     )
     case 'string_array':
     case 'multi_phone':
     case 'multi_email':
     case 'multi_url': return (
-      <Collection {...props} initial={lists[fieldType].initial || t('alias')} blank="">
+      <CollectionControl {...control} addLabel={t('add')} removeLabel={t('remove')}
+        initial={[lists[fieldType].initial || t('alias')]} blank="" filled={value => !!value.trim()}>
         {row => <InputControl {...row} appearance={appearance} type={lists[fieldType].type} placeholder={label} />}
-      </Collection>
+      </CollectionControl>
     )
     case 'attachments': return <Files {...props} />
   }

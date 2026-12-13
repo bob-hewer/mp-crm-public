@@ -34,11 +34,13 @@ export type TagProps = {
   trailingAction?: Action
   iconSize?: CompactSize
   disabled?: boolean
-  onClick?: () => void
-}
+} & (
+  | { onClick?: () => void; href?: never }
+  | { href?: string; onClick?: never }
+)
 
 export function Tag({
-  shape, label, appearance, avatar, leading, trailing, leadingAction, trailingAction, iconSize, onClick, disabled: disabledProp,
+  shape, label, appearance, avatar, leading, trailing, leadingAction, trailingAction, iconSize, onClick, href, disabled: disabledProp,
 }: TagProps) {
   const disabled = useControlDisabled(disabledProp)
   const { size = tagDefaults.size, fontSize = size, radius = tagDefaults.radius, variant = tagDefaults.variant } = appearance
@@ -50,7 +52,7 @@ export function Tag({
     const ActionButton = item.component ?? Button
     return (
       <ActionButton type="button" disabled={disabled} aria-label={item.label} onClick={item.onClick}
-        className={`relative z-1 inline-grid field-idle:opacity-0 cursor-pointer place-items-center rounded-full ${colorTransition} hover:bg-current/15 active:bg-current/15
+        className={`relative z-1 inline-grid cursor-pointer place-items-center rounded-full ${colorTransition} hover:bg-current/15 active:bg-current/15
           before:absolute before:-inset-0.5 [&_svg]:size-full ${icon}`}>
         {item.icon}
       </ActionButton>
@@ -67,7 +69,14 @@ export function Tag({
         className="absolute inset-0 cursor-pointer rounded-[inherit]" />}
       {avatar && <ControlAvatar avatar={avatar} className="h-4/5" />}
       {leading && <span aria-hidden className={`pointer-events-none [&_svg]:size-full ${icon}`}>{leading}</span>}
-      <span className={`truncate ${link}`} aria-hidden={onClick ? true : undefined}>{label}</span>
+      {href && !disabled ? (
+        <a href={href} data-field-view="" title={label}
+          className={`truncate cursor-pointer before:absolute before:inset-0 ${link}`}
+          onKeyDown={event => {
+            // Combobox.Chip redirects Enter to its input and traps Tab on the link.
+            if (event.key === 'Enter' || event.key === 'Tab') event.stopPropagation()
+          }}>{label}</a>
+      ) : <span className={`truncate ${link}`} aria-hidden={onClick ? true : undefined}>{label}</span>}
       {trailing && <span aria-hidden className={`pointer-events-none [&_svg]:size-full ${icon}`}>{trailing}</span>}
       {trailingAction && action(trailingAction)}
     </span>

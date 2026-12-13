@@ -4,6 +4,7 @@ import { controlProps, minimumHeight, type ControlAppearance } from './control-a
 
 type Segment = {
   anchor: RefObject<HTMLDivElement | null>
+  sharePopupAnchor: boolean
   tone: ControlAppearance['tone']
   hideDividers: boolean
   autoWidth: boolean
@@ -21,6 +22,7 @@ export function useControlDisabled(disabled = false) {
 type GroupProps = {
   appearance: ControlAppearance
   label?: string
+  sharePopupAnchor?: boolean
   children: ReactNode
   disabled?: boolean
 } & (
@@ -49,10 +51,13 @@ const horizontalSegment = `flex items-stretch [&>*]:h-auto! [&>.control-frame]:m
   [&_textarea.control-frame]:field-sizing-content [&_textarea.control-frame]:py-0!`
 
 export function ControlGroup({
-  appearance, label, children, orientation = 'horizontal', growIndex, segmentBorders, segmentClasses, disabled: disabledProp,
+  appearance, label, children, orientation = 'horizontal', growIndex, segmentBorders, segmentClasses, sharePopupAnchor, disabled: disabledProp,
 }: GroupProps) {
   const parent = useContext(GroupSegment)
-  const anchor = useRef<HTMLDivElement>(null)
+  const frameRef = useRef<HTMLDivElement>(null)
+  // A segment spanning several rows belongs to their popup width as well.
+  const anchor = parent?.sharePopupAnchor ? parent.anchor : frameRef
+  const shared = !!sharePopupAnchor || !!parent?.sharePopupAnchor
   const frame = controlProps(appearance)
   const vertical = orientation === 'vertical'
   const disabled = useControlDisabled(disabledProp)
@@ -64,7 +69,7 @@ export function ControlGroup({
   const edge = separate ? joined : vertical ? divider : `not-first:border-s ${divider}`
   const width = vertical || growIndex !== undefined ? 'w-full min-w-0' : ''
   return (
-    <div ref={anchor} role={label ? 'group' : undefined} aria-label={label} aria-disabled={disabled || undefined}
+    <div ref={frameRef} role={label ? 'group' : undefined} aria-label={label} aria-disabled={disabled || undefined}
       data-disabled={disabled ? '' : undefined} style={frame.style}
       className={`${frame.className} ${minimumHeight[appearance.size]} ${width} ${groupFrame} ${stroke} ${separate ? 'border-0! inset-ring-0!' : sharedFrame} ${vertical ? 'flex-col' : ''}`}>
       <ControlDisabledContext.Provider value={disabled}>
@@ -75,7 +80,7 @@ export function ControlGroup({
             : `${horizontalSegment} ${autoWidth ? 'shrink-0' : 'min-w-0 flex-1'}`
           return (
             <div className={`${layout} ${edge} ${colorTransition} ${segmentClasses?.[index] ?? ''}`}>
-              <GroupSegment.Provider value={{ anchor, tone, hideDividers, autoWidth }}>
+              <GroupSegment.Provider value={{ anchor, sharePopupAnchor: shared, tone, hideDividers, autoWidth }}>
                 {child}
               </GroupSegment.Provider>
             </div>

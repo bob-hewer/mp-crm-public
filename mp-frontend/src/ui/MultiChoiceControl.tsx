@@ -1,6 +1,6 @@
 import { Combobox } from '@base-ui/react/combobox'
 import { IconCheck, IconChevronDown, IconX } from '@tabler/icons-react'
-import type { Ref } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { ComboboxPopup, itemClasses } from './ChoiceControls'
 import { Tag } from './Tag'
 import { controlProps, iconClass, minimumHeight, type ControlAppearance } from './control-appearance'
@@ -16,7 +16,7 @@ type MultiChoiceProps = {
   width?: ChoiceWidth
   defaultValue?: string[]
   value?: string[]
-  onValueChange?: (value: string[]) => void
+  onValueChange?: (value: string[], details: Combobox.Root.ChangeEventDetails) => void
   emptyLabel: string
   removeLabel: string
   placeholder?: string
@@ -26,12 +26,14 @@ type MultiChoiceProps = {
   ref?: Ref<HTMLInputElement>
 }
 
-export function MultiChoiceControl({
-  appearance, label, items, width, emptyLabel, removeLabel, placeholder, arrow = appearance.size, ref, ...root
-}: MultiChoiceProps) {
+// Both enums and record references use the same wrapping and query insets.
+export function MultiChoiceEntry({
+  appearance, label, items, width, emptyLabel, placeholder, arrow = appearance.size, ref, children, onFocus,
+}: Pick<MultiChoiceProps, 'appearance' | 'label' | 'items' | 'width' | 'emptyLabel' | 'placeholder' | 'arrow' | 'ref'> & {
+  children: ReactNode
+  onFocus?: () => void
+}) {
   const { className, style } = controlProps(appearance, 'input')
-  const disabled = useControlDisabled(root.disabled)
-  const item = itemClasses(appearance)
   const row = editorRowVariables(appearance.size, appearance.border.line !== 'solid')
   const sizing = useChoiceWidth(width, true)
   const badge = { dark: appearance.dark, border: { line: 'solid' } } as const
@@ -44,32 +46,51 @@ export function MultiChoiceControl({
     )
   }
   return (
-    <Combobox.Root<string, true> multiple items={items} autoHighlight {...root} disabled={disabled}>
-      <Combobox.InputGroup style={style}
-        className={`${className} ${minimumHeight[appearance.size]} h-auto! ${sizing.className} min-w-0 cursor-text`}>
-        <ChoiceContent as="div" auto={sizing.auto} items={items} renderItem={measureTag} fallback={placeholder ?? emptyLabel}>
-          {/* Keep a query-only line as tall as a line of badges, even after wrapping. */}
-          <Combobox.Chips aria-label={label} style={row}
-            className={`flex min-w-0 flex-1 flex-wrap items-center gap-1 leading-[max(1lh,var(--spacing-control-xs))]
-              [--editor-min-inset:--spacing(0.5)] ${editorInset}`}>
-            <Combobox.Value>
-              {(selected: string[]) => selected.map(value => (
-                <Combobox.Chip key={value} className="inline-flex min-h-lh max-w-full items-center rounded-md">
-                  <Tag shape="badge" label={value} appearance={badge}
-                    trailingAction={{ label: `${removeLabel} ${value}`, icon: <IconX aria-hidden />, component: Combobox.ChipRemove }} />
-                </Combobox.Chip>
-              ))}
-            </Combobox.Value>
-            <Combobox.Input ref={ref} size={1} aria-label={label} placeholder={placeholder}
-              className="min-w-8 flex-1 bg-transparent outline-none placeholder:text-current/60" />
-          </Combobox.Chips>
-        </ChoiceContent>
-        {arrow !== 'none' && (
-          <Combobox.Trigger aria-label={label} className="shrink-0 cursor-pointer text-neutral-ink field-idle:opacity-0">
-            <IconChevronDown aria-hidden className={iconClass(arrow)} />
-          </Combobox.Trigger>
-        )}
-      </Combobox.InputGroup>
+    <Combobox.InputGroup style={style}
+      className={`${className} ${minimumHeight[appearance.size]} h-auto! ${sizing.className} min-w-0 cursor-text`}>
+      <ChoiceContent as="div" auto={sizing.auto} items={items} renderItem={measureTag} fallback={placeholder ?? emptyLabel}>
+        {/* A focused query can wrap. At rest it takes only leftover space, including
+            cancelling the flex gap after the last chip when the row is full. */}
+        <Combobox.Chips aria-label={label} style={row}
+          className={`flex min-w-0 flex-1 flex-wrap items-center gap-1 leading-[max(1lh,var(--spacing-control-xs))]
+            [--editor-min-inset:--spacing(0.5)] ${editorInset}`}>
+          {children}
+          <Combobox.Input ref={ref} onFocus={onFocus} size={1} aria-label={label} placeholder={placeholder}
+            className="min-w-0 flex-1 bg-transparent outline-none not-only:not-focus:-ms-1 focus:min-w-8 placeholder:text-current/60" />
+        </Combobox.Chips>
+      </ChoiceContent>
+      {arrow !== 'none' && (
+        <Combobox.Trigger aria-label={label} className="shrink-0 cursor-pointer text-neutral-ink field-idle:opacity-0">
+          <IconChevronDown aria-hidden className={iconClass(arrow)} />
+        </Combobox.Trigger>
+      )}
+    </Combobox.InputGroup>
+  )
+}
+
+export function MultiChoiceControl({
+  appearance, label, items, width, emptyLabel, removeLabel, placeholder, arrow = appearance.size, ref, onValueChange, ...root
+}: MultiChoiceProps) {
+  const badge = { dark: appearance.dark, border: { line: 'solid' } } as const
+  const disabled = useControlDisabled(root.disabled)
+  const item = itemClasses(appearance)
+  return (
+    <Combobox.Root<string, true> multiple items={items} autoHighlight {...root} disabled={disabled}
+      onValueChange={(next, details) => {
+        // Base UI clears a closed combobox on Escape. Leave cancellation to the field.
+        if (details.reason === 'escape-key') return details.cancel()
+        onValueChange?.(next, details)
+      }}>
+      <MultiChoiceEntry {...{ appearance, label, items, width, emptyLabel, placeholder, arrow, ref }}>
+        <Combobox.Value>
+          {(selected: string[]) => selected.map(value => (
+            <Combobox.Chip key={value} className="inline-flex min-h-lh max-w-full items-center rounded-md">
+              <Tag shape="badge" label={value} appearance={badge}
+                trailingAction={{ label: `${removeLabel} ${value}`, icon: <IconX aria-hidden />, component: Combobox.ChipRemove }} />
+            </Combobox.Chip>
+          ))}
+        </Combobox.Value>
+      </MultiChoiceEntry>
       <ComboboxPopup emptyLabel={emptyLabel}>
         <Combobox.List>
           {(value: string) => (

@@ -77,7 +77,8 @@ function Samples() {
   )
   const params = new URLSearchParams(location.search)
   const relations = <RelationSamples locale="ru" t={key => messages[key]} dark={false} disabled={false}
-    showTypes={false} restricted={params.has('restricted')} />
+    showTypes={false} restricted={params.has('restricted')}
+    mode={params.has('all') ? 'all' : params.has('record') ? 'single' : 'basic'} />
   if (params.has('record')) return (
     <RecordFields {...album} version={4}
       csrfToken="fixture" error={labels.saveFailed} conflict={labels.saveConflict}>
@@ -90,7 +91,7 @@ function Samples() {
   return (
     <>
       {relations}
-      {(['currency', 'long_text', 'multi_phone', 'multi_enum', 'relation_many'] as const).map(fieldType => (
+      {(['currency', 'long_text', 'multi_phone', 'multi_enum'] as const).map(fieldType => (
         <TiledField key={fieldType} fieldType={fieldType} label={labels[fieldType]} dark={false}>
           {control => <FieldSample {...control} fieldType={fieldType} t={key => messages[key]} />}
         </TiledField>

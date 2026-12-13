@@ -314,34 +314,43 @@ test('a collection reveals only the hovered row action in view mode', async ({ p
 
   await expect(add).toHaveCSS('opacity', '0')
   await first.hover()
-  await expect(add).toHaveCSS('opacity', '1')
-  await expect(add).toHaveCSS('--opacity-action-normal-fill', '0%')
-  await add.click()
-  await second.fill('123')
-  await expect(add).toHaveCSS('--opacity-action-normal-fill', '100%')
-  await expect(remove).toHaveCSS('--opacity-action-normal-fill', '0%')
-  await page.mouse.move(1, 1)
   await expect(add).toHaveCSS('opacity', '0')
   await expect(remove).toHaveCSS('opacity', '1')
-  await second.press('Enter')
-  await expect(phones).toHaveAttribute('data-field-mode', 'view')
-
-  await first.hover()
-  await expect(add).toHaveCSS('opacity', '1')
-  await expect(remove).toHaveCSS('opacity', '0')
+  await remove.hover()
+  await expect(remove).toHaveCSS('opacity', '1')
   const before = await second.boundingBox()
   await second.hover()
-  await expect(add).toHaveCSS('opacity', '0')
-  await expect(remove).toHaveCSS('opacity', '1')
-  expect(await second.boundingBox()).toEqual(before)
-  await remove.hover()
-  await expect(add).toHaveCSS('opacity', '0')
-  await expect(remove).toHaveCSS('opacity', '1')
-  await page.mouse.move(1, 1)
+  await expect(add).toHaveCSS('opacity', '1')
   await expect(remove).toHaveCSS('opacity', '0')
+  await expect(add).toHaveCSS('--opacity-action-normal-fill', '0%')
+  expect(await second.boundingBox()).toEqual(before)
+  await second.fill('123')
+  await expect(add).toHaveCSS('--opacity-action-normal-fill', '100%')
+  await expect(remove).toHaveCSS('--opacity-action-normal-fill', '100%')
+  await page.mouse.move(1, 1)
+  await expect(add).toHaveCSS('opacity', '1')
+  await expect(remove).toHaveCSS('opacity', '1')
+  await second.press('Enter')
+  await expect(phones).toHaveAttribute('data-field-mode', 'edit')
+  await expect(second).toHaveValue('123')
+  const input = phones.getByRole('textbox').nth(2)
+  await expect(input).toBeFocused()
+  await expect(input).toHaveValue('')
+  await expect(remove).toHaveCount(2)
+  for (const action of await remove.all()) {
+    await expect(action).toHaveCSS('opacity', '1')
+    await expect(action).toHaveCSS('--opacity-action-normal-fill', '100%')
+  }
+  await input.fill('456')
+  await input.press('Escape')
+  await expect(input).toHaveValue('')
+  await expect(input).not.toBeFocused()
+  await expect(second).toHaveValue('123')
+  await expect(phones).toHaveAttribute('data-field-mode', 'view')
+  await expect(add).toHaveCSS('opacity', '0')
 })
 
-test('a multiple choice keeps values visible and reveals its actions on hover and focus', async ({ page }) => {
+test('a multiple choice keeps tag actions visible and reveals its arrow on hover and focus', async ({ page }) => {
   await page.goto('/e2e/relations.html')
   const field = page.locator('[data-field-type="multi_enum"]')
   const input = field.getByRole('combobox')
@@ -350,7 +359,7 @@ test('a multiple choice keeps values visible and reveals its actions on hover an
   await expect(field.getByText('Рок')).toHaveCSS('opacity', '1')
   await expect(arrow).toHaveClass(/\btext-neutral-ink\b/)
   await expect(arrow).toHaveCSS('opacity', '0')
-  await expect(remove).toHaveCSS('opacity', '0')
+  await expect(remove).toHaveCSS('opacity', '1')
   await input.hover()
   await expect(arrow).toHaveCSS('opacity', '1')
   await expect(remove).toHaveCSS('opacity', '1')
@@ -361,13 +370,46 @@ test('a multiple choice keeps values visible and reveals its actions on hover an
   await expect(arrow).toHaveCSS('opacity', '0')
 })
 
-test('a multiple combobox keeps its single-line insets when tags or just the query wrap', async ({ page }) => {
+for (const type of ['multi_enum', 'relation_many']) {
+  test(`${type} reserves a query-only line during editing and drops it on save or cancel`, async ({ page }) => {
+    await page.goto('/e2e/relations.html')
+    const field = page.locator(`[data-field-type="${type}"]`)
+    const input = field.getByRole('combobox')
+    const frame = field.locator('.control-frame').first()
+    await expect(input).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+    const selected = await field.locator('.tag-frame').allTextContents()
+    // Fit the actual font and avatar widths, leaving less than one character for the query.
+    await field.evaluate(tile => {
+      const row = tile.querySelector('[role="toolbar"]')!
+      const tags = [...row.querySelectorAll('.tag-frame')]
+      const width = tags.reduce((sum, tag) => sum + tag.getBoundingClientRect().width, 0)
+      const gaps = (tags.length - 1) * parseFloat(getComputedStyle(row).columnGap)
+      tile.style.width = tile.getBoundingClientRect().width - row.getBoundingClientRect().width + width + gaps + 2 + 'px'
+    })
+    await field.hover()
+    await expect(frame).toHaveCSS('height', '32px')
+    for (const exit of ['cancel', 'save']) {
+      await input.focus()
+      await expect(frame).toHaveCSS('height', '60px')
+      if (exit === 'cancel') await input.press('Escape')
+      else await page.mouse.click(1, 1)
+      await expect(field).toHaveAttribute('data-field-mode', 'view')
+      await expect(field.locator('.tag-frame')).toHaveText(selected)
+      await expect(frame).toHaveCSS('height', '32px')
+    }
+    await page.mouse.move(1, 1)
+    await expect(field.locator('.tag-frame button').first()).toHaveCSS('opacity', '1')
+  })
+}
+
+test('a multiple combobox keeps its single-line insets when the selected tags wrap', async ({ page }) => {
   await page.goto('/e2e/relations.html')
   const field = page.locator('[data-field-type="relation_many"]')
   const input = field.getByRole('combobox')
   await expect(input).toBeVisible()
   await page.evaluate(() => document.fonts.ready)
-  const measure = () => field.locator('.control-frame').evaluate(frame => {
+  const measure = () => field.locator('.control-frame').first().evaluate(frame => {
     const box = frame.getBoundingClientRect()
     const tags = [...frame.querySelectorAll('.tag-frame')].map(tag => tag.getBoundingClientRect())
     const query = frame.querySelector('input')!.getBoundingClientRect()
@@ -385,7 +427,11 @@ test('a multiple combobox keeps its single-line insets when tags or just the que
   }
   await field.hover()
   await field.getByRole('button', { name: 'Удалить Соня Левина' }).click()
-  await field.getByRole('button', { name: 'Удалить Максим Котов' }).click()
+  // Removing the first chip focuses the query and opens suggestions again.
+  await field.locator('button[aria-label="Удалить Максим Котов"]').click()
+  await page.mouse.click(1, 1)
+  await expect(field).toHaveAttribute('data-field-mode', 'view')
+  await expect(field.locator('.tag-frame')).toHaveText('Алёна Журавлёва')
   expect(await measure()).toEqual(single)
 })
 
@@ -397,20 +443,24 @@ test.describe('fields on touchscreens', () => {
     const phones = page.locator('[data-field-type="multi_phone"]')
     const add = phones.getByRole('button', { name: 'Добавить' })
     await expect(add).toHaveCSS('opacity', '1')
+    await phones.getByRole('textbox').last().fill('123')
     await add.tap()
-    await expect(phones.getByRole('textbox')).toHaveCount(2)
+    await expect(phones.getByRole('textbox')).toHaveCount(3)
+    await expect(phones.getByRole('textbox').nth(1)).toHaveValue('123')
+    await expect(phones.getByRole('textbox').last()).toHaveValue('')
   })
 })
 
 test('Escape restores deleted rows, Shift+Enter inserts a newline, Enter accepts a highlighted choice', async ({ page }) => {
   await page.goto('/e2e/relations.html')
   const phones = page.locator('[data-field-type="multi_phone"]')
-  await phones.getByRole('button', { name: 'Добавить' }).click()
   const second = phones.getByRole('textbox').nth(1)
   await second.fill('123')
   await second.press('Enter')
-  await phones.getByRole('button', { name: /Удалить/ }).click()
+  await phones.getByRole('button', { name: 'Удалить Телефоны 2' }).click()
+  await expect(phones.getByRole('textbox')).toHaveCount(2)
   await page.keyboard.press('Escape')
+  await expect(phones.getByRole('textbox')).toHaveCount(3)
   await expect(second).toHaveValue('123')
   const description = page.getByRole('textbox', { name: 'Описание' })
   await description.fill('Строка')

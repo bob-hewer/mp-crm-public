@@ -1,3 +1,4 @@
+import { Combobox } from '@base-ui/react/combobox'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
@@ -5,6 +6,7 @@ import { InputControl } from './ActionControls'
 import { ControlGroup } from './ControlGroup'
 import { MonacoInput } from './MonacoInput'
 import { Tag, tagDefaults, type TagAppearance } from './Tag'
+import { TiledField } from './TiledField'
 import { states, variants } from './button-preview'
 import { controlProps, defaultAppearance } from './control-appearance'
 
@@ -37,6 +39,59 @@ it.each(['badge', 'pill'] as const)('keeps the %s frame when adding a keyboard a
   expect(screen.getByRole('button', { name: 'Client' })).toHaveClass('cursor-pointer')
   await user.keyboard('{Enter} ')
   expect(onClick).toHaveBeenCalledTimes(2)
+})
+
+it('keeps linked tags in view mode and allows keyboard activation inside a combobox chip', async () => {
+  const user = userEvent.setup()
+  const changed = vi.fn()
+  const { container } = render(
+    <TiledField fieldType="relation_many" label="People" dark={false}>
+      {() => (
+        <Combobox.Root multiple items={['Alex']} defaultValue={['Alex']} onValueChange={changed}>
+          <Combobox.InputGroup>
+            <Combobox.Chips aria-label="People">
+              <Combobox.Chip>
+                <Tag shape="badge" label="Alex" appearance={appearance} href="#/records/User/1" avatar={{ initials: 'AJ' }}
+                  trailingAction={{ label: 'Remove Alex', icon: <svg />, component: Combobox.ChipRemove }} />
+              </Combobox.Chip>
+              <Combobox.Input aria-label="Search" />
+            </Combobox.Chips>
+          </Combobox.InputGroup>
+        </Combobox.Root>
+      )}
+    </TiledField>,
+  )
+  const link = screen.getByRole('link', { name: 'Alex' })
+  const remove = screen.getByRole('button', { name: 'Remove Alex' })
+  expect(link).toHaveAttribute('href', '#/records/User/1')
+  expect(link).toHaveTextContent('Alex')
+  expect(link).not.toContainElement(remove)
+  const open = vi.fn((event: Event) => event.preventDefault())
+  link.addEventListener('click', open)
+  await user.tab()
+  expect(link).toHaveFocus()
+  await user.keyboard('{Enter}')
+  expect(open).toHaveBeenCalledOnce()
+  expect(container.firstElementChild).toHaveAttribute('data-field-mode', 'view')
+  await user.tab()
+  expect(screen.getByRole('combobox')).toHaveFocus()
+  await user.tab({ shift: true })
+  expect(link).toHaveFocus()
+  await user.click(link)
+  expect(open).toHaveBeenCalledTimes(2)
+  expect(changed).not.toHaveBeenCalled()
+  await user.click(remove)
+  expect(changed).toHaveBeenCalledWith([], expect.anything())
+  expect(open).toHaveBeenCalledTimes(2)
+})
+
+it('leaves the tag label without navigation when a link is withheld or its group is disabled', () => {
+  const props = { shape: 'badge', label: 'Alex', appearance } as const
+  const { rerender } = render(<Tag {...props} />)
+  expect(screen.queryByRole('link')).toBeNull()
+  rerender(<ControlGroup appearance={defaultAppearance} disabled><Tag {...props} href="#/records/User/1" /></ControlGroup>)
+  expect(screen.queryByRole('link')).toBeNull()
+  expect(screen.getByText('Alex')).toBeVisible()
 })
 
 it.each([
