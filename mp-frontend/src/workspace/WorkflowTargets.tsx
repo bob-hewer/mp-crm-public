@@ -2,14 +2,14 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { getRecord, queryRecords, type RecordProjection } from '../records'
 import { relationCandidate } from '../relations'
-import { CrmField } from '../ui/CrmField'
+import { CrmField, type FieldControl } from '../ui/CrmField'
 import { RelationCollection, RelationControl, type RelationValue } from '../ui/RelationControl'
 import { useInputLabels } from './input-labels'
 import { quiet, useLabels, useSubject, type Screen } from './runtime'
 
-export function WorkflowTargets({ dark, csrfToken, object, multiple, disabled, change, label, value }: Pick<Screen, 'dark' | 'csrfToken'> & {
+export function WorkflowTargets({ dark, csrfToken, object, multiple, disabled, change, label, value, control }: Pick<Screen, 'dark' | 'csrfToken'> & {
   object: string; multiple: boolean; disabled: boolean; change: (ids: string[]) => void
-  label?: string; value?: string
+  label?: string; value?: string; control?: FieldControl
 }) {
   const { i18n } = useLabels(dark)
   const { t } = useInputLabels()
@@ -43,17 +43,19 @@ export function WorkflowTargets({ dark, csrfToken, object, multiple, disabled, c
     select(values)
     change(values.flatMap(value => value.id ? [value.id] : []))
   }
+  function entry(control: FieldControl) {
+    const props = { ...control, records, onSearch: (text: string) => type(text.trim()),
+      recordHref: () => undefined,
+      labels: { create: t('create'), clear: t('clear'), search: t('search'), filters: t('filters'),
+        close: t('close'), apply: t('apply'), empty: t(options.isError ? 'candidateError' : 'empty') } }
+    return multiple
+      ? <RelationCollection {...props} values={selected} onValuesChange={update} presentation="tags" removeLabel={t('remove')} />
+      : <RelationControl {...props} value={current} onValueChange={value => update(value ? [value] : [])} />
+  }
+  if (control) return entry(control)
   return <CrmField standalone required widthUnits="full" dark={dark} disabled={disabled}
     fieldType="relation" label={label ?? i18n._(multiple ? 'workflows.selection' : 'workflows.record')}
     issue={selected.length > 200 ? i18n._('workflows.maxTargets') : undefined}>
-    {control => {
-      const props = { ...control, records, onSearch: (text: string) => type(text.trim()),
-        recordHref: () => undefined,
-        labels: { create: t('create'), clear: t('clear'), search: t('search'), filters: t('filters'),
-          close: t('close'), apply: t('apply'), empty: t(options.isError ? 'candidateError' : 'empty') } }
-      return multiple
-        ? <RelationCollection {...props} values={selected} onValuesChange={update} presentation="tags" removeLabel={t('remove')} />
-        : <RelationControl {...props} value={current} onValueChange={value => update(value ? [value] : [])} />
-    }}
+    {entry}
   </CrmField>
 }

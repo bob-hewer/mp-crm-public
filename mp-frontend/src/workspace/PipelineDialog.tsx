@@ -1,9 +1,10 @@
-import { IconTrash } from '@tabler/icons-react'
+import { useLingui } from '@lingui/react'
+import { IconPlus, IconTrash } from '@tabler/icons-react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { request } from '../records'
-import { ButtonControl, InputControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
 import { CrmField } from '../ui/CrmField'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
@@ -55,7 +56,7 @@ function Editor({ dark, title, apply, close, remove, detail, children }: {
       <footer className="flex flex-wrap justify-end gap-2">
         {remove && <ButtonControl className="me-auto" label={t('remove')} appearance={action} leading={<IconTrash />}
           onClick={() => ask(true)} />}
-        <ButtonControl label={t('cancel')} appearance={action} onClick={close} />
+        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
         <ButtonControl label={t('apply')} appearance={primary} disabled={!apply} onClick={apply} />
       </footer>
     </div>
@@ -211,6 +212,7 @@ function Processes({ dark, object, value = [], change }: Pick<Props, 'dark' | 'o
   value?: string[]; change: (keys?: string[]) => void
 }) {
   const { t, action } = usePipelineLabels(dark)
+  const { i18n } = useLingui()
   const subject = useSubject()
   const list = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'pipeline-processes', subject], initialPageParam: '',
@@ -226,6 +228,8 @@ function Processes({ dark, object, value = [], change }: Pick<Props, 'dark' | 'o
   const unavailable = value.filter(key => !Object.hasOwn(names, key))
   return <>
     <Multiple dark={dark} label={t('hooks')} names={names} value={value} change={change} limit={30} />
+    <ButtonControl label={i18n._('workflows.new')} leading={<IconPlus />} appearance={action} nativeButton={false}
+      render={<a href={'/crm/workflows?new=1&pipelineObject=' + encodeURIComponent(object)} target="_blank" rel="noopener" />} />
     {list.isError ? <div className="flex items-center gap-2">
       <Alert dark={dark} tone="warning" title={t('processError')} />
       <ButtonControl appearance={action} label={t('retry')} onClick={() => void list.refetch()} />

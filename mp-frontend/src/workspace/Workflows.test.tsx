@@ -50,6 +50,77 @@ function fill(name: string, value: string) {
 }
 afterEach(() => vi.unstubAllGlobals())
 
+it('binds only entered inputs of a published subprocess and keeps the parent draft open', async () => {
+  const call = { kind: 'call', next: 'end' }
+  const parent = { ...definition, start: 'call', parameters: { summary: { kind: 'text' } },
+    nodes: { call, end: definition.nodes.end } }
+  const child = { ...definition, parameters: {
+    memo: { kind: 'text', label: 'Memo', required: true }, qty: { kind: 'integer', label: 'Count' },
+    flag: { kind: 'boolean', label: 'Urgent' },
+  } }
+  const row = { key: 'child', label: 'Child', object: 'Album', revision: 2, published: 2,
+    publishedScope: 'object', publishedLabel: 'Child' }
+  const saves: unknown[] = []
+  mount(true, (path, init) => {
+    if (path === 'GET admin/workflows/review') return Response.json({ revision: 1, published: 0, definition: parent })
+    if (path === 'GET admin/workflows') return Response.json({ items: [row, { ...row, key: 'review' },
+      { ...row, key: 'other', publishedScope: 'record' }, { ...row, key: 'draft', published: 0 }] })
+    if (path === 'GET admin/workflows/child') return Response.json({ revision: 2, published: 2, definition: child })
+    expect(path).toBe('PUT admin/workflows/review')
+    const body = JSON.parse(String(init.body))
+    saves.push(body)
+    return Response.json({ revision: 2, published: 0, definition: body.definition })
+  }, '/crm/workflows/review')
+  await click('Subprocess key', 'combobox')
+  await screen.findByRole('option', { name: 'Child · child' })
+  expect(screen.getAllByRole('option')).toHaveLength(2)
+  await click('Child · child', 'option')
+  const memo = await screen.findByRole('textbox', { name: 'Memo · Required' })
+  const group = memo.closest<HTMLElement>('[data-field-type=dynamicFilter]')!
+  await userEvent.click(within(group).getByRole('button', { name: 'Insert field' }))
+  await click('input.summary', 'menuitem')
+  fill('Count', '3')
+  expect(screen.getByRole('combobox', { name: 'Urgent' })).toBeVisible()
+  expect(screen.queryByRole('textbox', { name: 'Input name' })).not.toBeInTheDocument()
+  const link = screen.getByRole('button', { name: 'Open child process' })
+  expect(link).toHaveAttribute('href', '/crm/workflows/child')
+  expect(link).toHaveAttribute('target', '_blank')
+  expect(link).toHaveAttribute('rel', 'noopener')
+  expect(saves).toHaveLength(0)
+  await click('Save draft')
+  await waitFor(() => expect(saves).toEqual([{ revision: 1, definition: { ...parent, nodes: {
+    ...parent.nodes, call: { ...call, process: 'child', with: { memo: { ref: 'input.summary' }, qty: { literal: 3 } } },
+  } } }]))
+})
+
+it.each([2, 3])('uses only matching published action inputs for a child with newer edits (action version %i)', async version => {
+  const step = { kind: 'foreach', next: 'end', process: 'child', items: { ref: 'input.batch' }, limit: 1,
+    with: { obsolete: { literal: 'keep' } } }
+  const parent = { ...definition, start: 'iterate', parameters: { batch: { kind: 'text[]' } },
+    nodes: { iterate: step, end: definition.nodes.end } }
+  const fetch = mount(true, path => {
+    if (path === 'GET admin/workflows/review') return Response.json({ revision: 1, published: 0, definition: parent })
+    if (path === 'GET admin/workflows') return Response.json({ items: [{ key: 'child', object: 'Album',
+      revision: 3, published: 2, publishedScope: 'object', label: 'New edit', publishedLabel: 'Active' }] })
+    expect(path).toBe('GET actions')
+    return Response.json({ items: [{ ...action, key: 'child', version, parameters: { memo: { kind: 'text', label: 'Memo' } } }] })
+  }, '/crm/workflows/review')
+  if (version === 2) {
+    const memo = await screen.findByRole('textbox', { name: 'Memo' })
+    expect(screen.getByText(/Some inputs are absent/)).toBeVisible()
+    const group = memo.closest<HTMLElement>('[data-field-type=dynamicFilter]')!
+    await userEvent.click(within(group).getByRole('button', { name: 'Insert field' }))
+    await click('Current item', 'menuitem')
+    expect(screen.getByRole('combobox', { name: 'Memo' })).toHaveValue('Current item')
+  } else {
+    expect(await screen.findByText(/Published inputs are unavailable/)).toBeVisible()
+    expect(screen.queryByRole('textbox', { name: 'Memo' })).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Input name' })).toBeVisible()
+  }
+  expect(screen.getByRole('textbox', { name: 'obsolete' })).toHaveValue('"keep"')
+  expect(fetch.mock.calls.map(([url]) => url)).not.toContain('/api/web/admin/workflows/child')
+})
+
 it('creates an automation, saves a connected graph and publishes only the saved revision', async () => {
   const calls: string[] = []
   mount(true, (path, init) => {
@@ -68,6 +139,7 @@ it('creates an automation, saves a connected graph and publishes only the saved 
   await click('New automation')
   fill('Process key', 'review')
   fill('Process name', action.label)
+  await click('Finish')
   fill('Step key', 'later')
   await click('Wait')
   expect(screen.getByLabelText('Seconds')).toHaveValue('60')
@@ -134,6 +206,8 @@ it('binds only eligible public integration IDs to a webhook trigger and an HTTP 
     return Response.json({ revision: 2, published: 0, definition: body.definition })
   }, '/crm/workflows/review')
   await click('Process settings', 'tab')
+  await click('Trigger type', 'combobox')
+  await click('Webhook', 'option')
   await screen.findByRole('button', { name: 'Choose incoming webhook' })
   expect(fetch).toHaveBeenCalledTimes(1)
   await click('Choose incoming webhook')
@@ -354,6 +428,43 @@ it('uses a published button and the selected record rather than a draft definiti
   expect(fetch.mock.calls.filter(([url]) => url.endsWith('/preview'))).toHaveLength(1)
 })
 
+it('saves references and native literals from the shared expression fields on an update command', async () => {
+  const command = {
+    op: 'update', object: 'Album', id: { ref: 'context.id' }, version: { literal: 1 },
+    values: { name: { literal: 'Old' }, price: { literal: 2 }, active: { literal: false }, kind: { literal: 'album' } },
+  }
+  const body = { ...definition, scope: 'record', start: 'update', nodes: { update: { kind: 'command', commands: [command] } } }
+  const field = (key: string, label: string, type: string, kind: string, options?: string[]) => ({
+    type, create: true, update: true, multiple: false, settings: { label, options },
+    attributes: [{ key, role: 'value', kind, sortable: true }],
+  })
+  const saved: object[] = []
+  mount(true, (path, init) => {
+    if (path === 'GET admin/workflows/review') return Response.json({ revision: 1, published: 0, definition: body })
+    if (path === 'GET records/Album/schema') return Response.json({ object: 'Album', revision: 'v1', maxHops: 1,
+      fields: { name: field('name', 'Album name', 'short_text', 'text'), price: field('price', 'Price', 'decimal', 'decimal'),
+        active: field('active', 'Available', 'boolean', 'boolean'), kind: field('kind', 'Format', 'enum', 'text', ['album', 'single']) } })
+    expect(path).toBe('PUT admin/workflows/review')
+    const { definition: draft } = JSON.parse(String(init.body))
+    saved.push(draft.nodes.update.commands)
+    return Response.json({ revision: 2, published: 0, definition: draft })
+  }, '/crm/workflows/review')
+  await screen.findByRole('textbox', { name: 'Album name' })
+  expect(screen.getByRole('combobox', { name: 'Record ID' })).toHaveValue('Record ID')
+  fill('Version', '3')
+  fill('Album name', '0001')
+  fill('Price', '4.5')
+  await click('Available', 'combobox')
+  await click('Yes', 'option')
+  await click('Format', 'combobox')
+  await click('single', 'option')
+  await click('Save draft')
+  await screen.findByText('Draft saved')
+  expect(saved).toEqual([[{ ...command, version: { literal: 3 }, values: {
+    name: { literal: '0001' }, price: { literal: 4.5 }, active: { literal: true }, kind: { literal: 'single' },
+  } }]])
+})
+
 it('saves action appearance and human step instructions with the selected user ID', async () => {
   let saved = false
   const body = { ...definition, start: 'decide', nodes: { end: definition.nodes.end,
@@ -383,8 +494,8 @@ it('saves action appearance and human step instructions with the selected user I
   fill('Task description', 'Review terms')
   fill('Approve label', 'Accept')
   fill('Reject label', 'Return')
-  await click('Assignment', 'combobox')
-  await click('Specific user', 'option')
+  expect(screen.getByRole('combobox', { name: 'Assigned user' })).toHaveValue('Run initiator')
+  await click('Clear')
   await userEvent.click(screen.getByRole('combobox', { name: 'Assigned user' }))
   await click('Alex', 'option')
   await click('Save draft')

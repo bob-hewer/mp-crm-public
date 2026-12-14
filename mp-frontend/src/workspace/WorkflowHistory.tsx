@@ -4,7 +4,7 @@ import { useContext, useState } from 'react'
 import { Link } from 'react-router'
 import { z } from 'zod'
 import { request } from '../records'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
 import { ConfirmWorkflowCancel, controlDenied, runSchema, WorkflowDialog } from './Actions'
@@ -86,13 +86,13 @@ export function WorkflowHistory({ process, close, ...props }: Props & { process?
         <h2 className="me-auto font-semibold">{w('history')}{process && ' · ' + process}</h2>
         <ButtonControl label={t('reload')} iconOnly leading={<IconRefresh />} appearance={action}
           disabled={busy} onClick={() => { control.reset(); refresh() }} />
-        {close && <ButtonControl label={t('close')} appearance={action} disabled={control.isPending} onClick={close} />}
+        {close && <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} disabled={control.isPending} onClick={close} />}
       </header>
       {error && <Alert dark={dark} tone="error" title={problem(error)} />}
       <div className="grid min-h-0 gap-2 overflow-auto text-sm">
         {picked ? <>
           <div className="flex flex-wrap items-center gap-2">
-            <ButtonControl label={t('back')} appearance={action} disabled={control.isPending} onClick={() => selectRun()} />
+            <ButtonControl label={t('back')} appearance={close ? dialogSecondary(dark) : action} disabled={control.isPending} onClick={() => selectRun()} />
             {run?.parent && <ButtonControl label={w('parent')} appearance={action} disabled={busy} onClick={() => selectRun(run.parent)} />}
             {run?.status === 'failed' && !controlDenied(control.error) && <ButtonControl label={i18n._('flow.retry')} appearance={action}
               disabled={busy} onClick={() => control.mutate('retry')} />}

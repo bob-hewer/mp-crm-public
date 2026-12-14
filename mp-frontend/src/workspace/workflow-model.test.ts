@@ -3,7 +3,9 @@ import { addNode, availableReferences, draftSchema, graphProblem, newDraft, remo
 
 it('inserts a branch before the end, edits one path and reconnects its successor on removal', () => {
   const draft = newDraft('Album').definition
-  const branch = addNode(draft, 'end', 'next', 'review', 'approval')
+  expect(draft).toMatchObject({ start: '', placements: ['button'], nodes: {} })
+  const terminal = addNode(draft, '', 'next', 'end', 'end')
+  const branch = addNode(terminal, 'end', 'next', 'review', 'approval')
   expect(branch.start).toBe('review')
   expect(branch.nodes.review).toMatchObject({ assignee: { ref: 'context.actor' }, next: 'end', else: 'end' })
   const wait = addNode(branch, 'review', 'else', 'later', 'wait')
@@ -12,7 +14,7 @@ it('inserts a branch before the end, edits one path and reconnects its successor
   expect(wait.nodes.later).toMatchObject({ next: 'end', seconds: 60 })
   expect(graphProblem(wait)).toBeUndefined()
   expect(removeNode(wait, 'later')).toEqual(branch)
-  expect(draft.start).toBe('end')
+  expect(draft.start).toBe('')
 })
 
 it('identifies bad edges and cycles before publication without preventing incomplete drafts', () => {
@@ -25,7 +27,8 @@ it('identifies bad edges and cycles before publication without preventing incomp
 })
 
 it('suggests only outputs shared by every path into a step', () => {
-  const graph = addNode(newDraft('Album').definition, 'end', 'next', 'load', 'read')
+  const terminal = addNode(newDraft('Album').definition, '', 'next', 'end', 'end')
+  const graph = addNode(terminal, 'end', 'next', 'load', 'read')
   graph.scope = 'record'
   graph.nodes.load.fields = ['amount']
   graph.parameters = { user: { kind: 'uuid' } }

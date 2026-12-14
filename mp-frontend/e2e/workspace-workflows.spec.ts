@@ -216,6 +216,10 @@ test('the workflow palette drops a step at the cursor after zoom and pan and sav
   await expect(panel.locator('[data-field-type]').filter({ has: title })).toHaveCSS('width', '470px')
   const approve = page.getByRole('textbox', { name: 'Текст согласования' })
   await expect(panel.locator('[data-field-type]').filter({ has: approve })).toHaveCSS('width', '320px')
+  const another = palette.getByRole('button', { name: 'Чтение записи' })
+  await expect(another).not.toHaveAttribute('draggable', 'true')
+  await another.dragTo(panel)
+  await expect(diagram.locator('[data-id="read"]')).toHaveCount(0)
   await title.fill('Проверить')
   await page.getByRole('button', { name: 'Сохранить черновик' }).click()
   await expect(page.getByText('Черновик сохранён')).toBeVisible()
@@ -241,9 +245,14 @@ test('the workflow editor keeps translated fields and keyboard insertion reachab
         settings: { label: 'Order name', translations: { ru: 'Название заказа' } } },
     },
   } }))
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [] } }))
   await page.goto('/crm/workflows?new=1')
   const diagram = page.getByRole('application', { name: 'Схема процесса' })
-  await expect(diagram.locator('[data-id="end"]')).toBeVisible()
+  const trigger = diagram.locator('.react-flow__node').filter({ hasText: 'Триггер' })
+  await expect(trigger).toBeVisible()
+  await expect(diagram.locator('.react-flow__node')).toHaveCount(1)
+  await expect(diagram.locator('[data-id="end"]')).toHaveCount(0)
+  await expect(page.getByRole('combobox', { name: 'Тип триггера' })).toContainText('Действие')
   await page.getByRole('button', { name: 'Чтение записи' }).press('Enter')
   const step = diagram.locator('[data-id="read"]')
   await expect(step).toBeInViewport()
@@ -256,4 +265,131 @@ test('the workflow editor keeps translated fields and keyboard insertion reachab
   await expect(panel).not.toContainText('workflows.')
   await page.getByRole('tab', { name: 'Настройки процесса' }).click()
   await expect(page.getByRole('textbox', { name: 'Ключ процесса' })).toBeVisible()
+})
+
+test('a process started from a pipeline saves its selected trigger without a synthetic step', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await configureOrders(page)
+  const definition = { label: 'Untitled-01', object, scope: 'record', trigger: { events: ['create'] }, start: '', nodes: {} }
+  let saved: unknown
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/admin/workflows/notify', route => {
+    if (route.request().method() === 'PUT') saved = route.request().postDataJSON()
+    return route.fulfill({ json: { definition, revision: 1, published: 0 } })
+  })
+  await page.goto('/crm/workflows?new=1&pipelineObject=Order')
+  const trigger = page.getByRole('combobox', { name: 'Trigger type' })
+  const start = page.locator('.react-flow__node')
+  await expect(trigger).toContainText('Start on a pipeline transition')
+  await expect(start).toHaveCount(1)
+  await page.getByRole('textbox', { name: 'Process key', exact: true }).fill('notify')
+  await trigger.click()
+  await page.getByRole('option', { name: 'Webhook', exact: true }).click()
+  await expect(start).toContainText('Webhook')
+  const save = page.getByRole('button', { name: 'Save draft' })
+  await expect(save).toBeDisabled()
+  await trigger.click()
+  await page.getByRole('option', { name: 'Create record', exact: true }).click()
+  await expect(start).toContainText('Create record')
+  await save.click()
+  await expect(page).toHaveURL(/workflows[/]notify$/)
+  expect(saved).toEqual({ revision: 0, definition })
+  await expect(start).toHaveCount(1)
+})
+
+test('workflow bindings keep separate literal, substitution and expression drafts and save only the active one', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.setViewportSize({ width: 1760, height: 980 })
+  await configureOrders(page)
+  const read = { kind: 'read', object, next: 'end', fields: ['name'], id: { literal: run } }
+  const definition = { label: 'Read order', object, scope: 'record', start: 'read', nodes: { read, end: { kind: 'end' } } }
+  const saved: object[] = []
+  let catalogs = 0
+  await page.route('**/api/web/expressions/functions', route => {
+    catalogs++
+    return route.fulfill({ json: { functions: [
+      { name: 'ABS', arguments: [{ required: true, kinds: ['decimal'] }], result: 'decimal', executors: ['go'] },
+    ] } })
+  })
+  await page.route('**/api/web/admin/workflows/ship', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: { definition, revision: 1, published: 0 } })
+    expect(req.method()).toBe('PUT')
+    const body = req.postDataJSON()
+    saved.push(body)
+    return route.fulfill({ json: { definition: body.definition, revision: 2, published: 0 } })
+  })
+  await page.goto('/crm/workflows/ship')
+  const field = page.getByRole('tabpanel', { name: 'Step settings' }).locator('[data-field-type=dynamicFilter]')
+  const literal = field.getByRole('textbox', { name: 'Record ID' })
+  await expect(literal).toHaveValue(run)
+  await field.getByRole('button', { name: 'Insert field' }).click()
+  await page.getByRole('menuitem', { name: 'Record ID' }).click()
+  const ref = field.getByRole('combobox', { name: 'Record ID' })
+  await expect(ref).toHaveValue('Record ID')
+  expect(catalogs).toBe(0)
+  const fx = field.getByRole('button', { name: 'Expression mode' })
+  await fx.click()
+  await expect(field.locator('textarea.inputarea')).toBeFocused()
+  await page.keyboard.insertText('{context.id}')
+  await fx.click()
+  await expect(ref).toHaveValue('Record ID')
+  await field.getByRole('button', { name: 'Clear' }).click()
+  await expect(literal).toHaveValue(run)
+  await fx.click()
+  await expect(field.locator('textarea.inputarea')).toHaveValue('{context.id}')
+  expect(catalogs).toBe(1)
+  await page.getByRole('button', { name: 'Save draft' }).click()
+  await expect.poll(() => saved).toEqual([{ revision: 1, definition: { ...definition,
+    nodes: { ...definition.nodes, read: { ...read, id: { expression: '{context.id}' } } },
+  } }])
+})
+
+test('opening a child process in a new tab keeps unsaved input bindings in the parent', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.setViewportSize({ width: 1760, height: 980 })
+  await configureOrders(page)
+  const child = { label: 'Pack order', object, scope: 'object', start: 'end', nodes: { end: { kind: 'end' } },
+    parameters: { count: { kind: 'integer', label: 'Packages' } } }
+  const call = { kind: 'call', next: 'end' }
+  const parent = { label: 'Ship order', object, scope: 'object', start: 'call', nodes: { ...child.nodes, call } }
+  const saved: object[] = []
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [
+    { key: 'pack', label: child.label, object, revision: 3, published: 3, publishedLabel: child.label, publishedScope: child.scope },
+  ] } }))
+  await page.route('**/api/web/admin/workflows/pack', route =>
+    route.fulfill({ json: { definition: child, revision: 3, published: 3 } }))
+  await page.route('**/api/web/admin/workflows/ship', route => {
+    const request = route.request()
+    if (request.method() === 'GET') return route.fulfill({ json: { definition: parent, revision: 1, published: 0 } })
+    expect(request.method()).toBe('PUT')
+    const body = request.postDataJSON()
+    saved.push(body)
+    return route.fulfill({ json: { definition: body.definition, revision: 2, published: 0 } })
+  })
+  // The IAM fixture belongs to the original page. Only the destination URL
+  // and isolation of the new browsing context are part of this test.
+  await page.context().route('**/crm/workflows/pack', route =>
+    route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }))
+  await page.goto('/crm/workflows/ship')
+  await page.getByRole('combobox', { name: 'Subprocess key' }).click()
+  await page.getByRole('option', { name: 'Pack order · pack' }).click()
+  const count = page.getByRole('textbox', { name: 'Packages' })
+  await count.fill('5')
+  const popup = page.context().waitForEvent('page')
+  await page.getByRole('button', { name: 'Open child process' }).click()
+  const tab = await popup
+  await expect(tab).toHaveURL('/crm/workflows/pack')
+  expect(await tab.evaluate(() => window.opener === null)).toBe(true)
+  await tab.close()
+  await expect(page).toHaveURL('/crm/workflows/ship')
+  await expect(count).toHaveValue('5')
+  expect(saved).toHaveLength(0)
+  await page.getByRole('button', { name: 'Save draft' }).click()
+  await expect.poll(() => saved).toEqual([{ revision: 1, definition: { ...parent, nodes: {
+    ...parent.nodes, call: { ...call, process: 'pack', with: { count: { literal: 5 } } },
+  } } }])
 })

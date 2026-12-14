@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { CrmValue } from '../ui/CrmField'
 import { Alert } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
@@ -42,7 +42,7 @@ function Directory({ dark, outgoing, title, change, close }: Props & { title: st
   return <div className="grid w-[min(32rem,92vw)] grid-cols-1 gap-3 p-3">
     <h3 className="font-semibold">{title}</h3>
     <p className="text-sm text-muted">{i18n._(outgoing ? 'workflows.destinationHelp' : 'workflows.webhookHelp')}</p>
-    {key ? <ButtonControl label={t('back')} appearance={action} onClick={() => choose(undefined)} /> :
+    {key ? <ButtonControl label={t('back')} appearance={dialogSecondary(dark)} onClick={() => choose(undefined)} /> :
       <TextEntry dark={dark} required={false} label={text('search')} value={term} change={type}
         issue={invalid ? text('invalidName') : undefined} />}
     {current.isError ? <>
@@ -56,12 +56,12 @@ function Directory({ dark, outgoing, title, change, close }: Props & { title: st
         <span className="text-xs wrap-anywhere text-muted">{item.id}</span>
       </div>)}
       {!key && (offset > 0 || result.data?.more) && <div className="flex justify-between gap-2">
-        <ButtonControl label={t('back')} appearance={action} disabled={offset === 0}
+        <ButtonControl label={t('back')} appearance={dialogSecondary(dark)} disabled={offset === 0}
           onClick={() => select({ search, offset: offset - keyPageSize })} />
-        <ButtonControl label={t('forward')} appearance={action} disabled={!result.data?.more}
+        <ButtonControl label={t('forward')} appearance={dialogSecondary(dark)} disabled={!result.data?.more}
           onClick={() => select({ search, offset: offset + keyPageSize })} />
       </div>}
     </>}
-    <ButtonControl label={t('cancel')} appearance={action} onClick={close} />
+    <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
   </div>
 }

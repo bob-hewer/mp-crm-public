@@ -34,7 +34,7 @@ function WorkflowCommand({ dark, items, command, change }: Props & { command: Co
     {schema.error && <Alert tone="error" dark={dark} title={problem(schema.error)} />}
     {command.op !== 'create' && <>
       <BindingField dark={dark} label={w('id')} value={command.id} change={id => edit({ id })} />
-      <BindingField dark={dark} label={w('version')} value={command.version} change={version => edit({ version })} />
+      <BindingField dark={dark} label={w('version')} kind="integer" value={command.version} change={version => edit({ version })} />
     </>}
     {relation ? <>
       <Choice dark={dark} label={w('relation')} items={keys.filter(key => fields[key].targets?.length)}
@@ -46,7 +46,8 @@ function WorkflowCommand({ dark, items, command, change }: Props & { command: Co
       <BindingField dark={dark} label={w('targetId')} value={command.targetId} change={targetId => edit({ targetId })} />
     </> : command.op !== 'delete' && <>
       {command.op === 'transition' && <Entry dark={dark} label={w('to')} value={command.to ?? ''} change={to => edit({ to })} />}
-      <div className="col-span-full!"><Bindings dark={dark} value={command.values ?? {}} options={options} change={values => edit({ values })} /></div>
+      <div className="col-span-full!"><Bindings dark={dark} value={command.values ?? {}} options={options} fields={fields}
+        change={values => edit({ values })} /></div>
     </>}
   </div>
 }
@@ -56,17 +57,12 @@ function Assignment({ dark, csrfToken, value, change }: {
 }) {
   const { w, action } = useWorkflowLabels(dark)
   const subject = useSubject()
-  const mode = value && 'ref' in value && value.ref === 'context.actor' ? 'actor' :
-    value && 'literal' in value ? 'user' : 'binding'
   return <>
-    <Choice dark={dark} label={w('assignment')} items={['actor', 'user', 'binding']} display={w} value={mode}
-      change={choice => change(choice === 'user' ? { literal: '' } : { ref: choice === 'actor' ? 'context.actor' : '' })} />
-    {mode === 'user' && <>
-      <WorkflowTargets dark={dark} csrfToken={csrfToken} label={w('assignee')} object="User" multiple={false}
-        disabled={false} value={value && 'literal' in value ? value.literal : undefined} change={ids => change({ literal: ids[0] ?? '' })} />
-      {subject && <ButtonControl label={w('assignSelf')} appearance={action} onClick={() => change({ literal: subject })} />}
-    </>}
-    {mode === 'binding' && <BindingField dark={dark} label={w('assignee')} value={value} change={change} />}
+    <BindingField dark={dark} label={w('assignee')} value={value} change={change}
+      literal={control => <WorkflowTargets control={control} dark={dark} csrfToken={csrfToken} object="User" multiple={false}
+        disabled={false} value={value && 'literal' in value ? value.literal : undefined} change={ids => change({ literal: ids[0] ?? '' })} />} />
+    {subject && value && 'literal' in value &&
+      <ButtonControl label={w('assignSelf')} appearance={action} onClick={() => change({ literal: subject })} />}
   </>
 }
 
@@ -91,7 +87,7 @@ export function WorkflowNode({ dark, csrfToken, items, definition, name, current
     {branching(kind) && <OptionalChoice dark={dark} label={w('no')}
       value={node.else ?? ''} change={key => edit({ else: key || undefined })} items={keys} display={display} />}
     {kind === 'condition' && <div className="col-span-full!">
-      <BindingField dark={dark} label={w('test')} value={node.test ?? { expression: '' }} change={test => edit({ test })} />
+      <BindingField dark={dark} label={w('test')} kind="boolean" value={node.test ?? { expression: '' }} change={test => edit({ test })} />
     </div>}
     {kind === 'wait' && <Entry dark={dark} label={w('seconds')} value={node.seconds?.toString() ?? ''}
       change={text => { if (/^\d*$/.test(text)) edit({ seconds: text ? Number(text) : undefined }) }} />}
@@ -125,20 +121,22 @@ export function WorkflowNode({ dark, csrfToken, items, definition, name, current
       </div>
     </>}
     {kind === 'foreach' && <>
-      <BindingField dark={dark} label={w('items')} value={node.items} change={items => edit({ items })} />
+      <BindingField dark={dark} label={w('items')} kind="json" value={node.items} change={items => edit({ items })} />
       <Entry dark={dark} label={w('limit')} value={node.limit?.toString() ?? ''}
         change={text => { if (/^\d*$/.test(text)) edit({ limit: text ? Number(text) : undefined }) }} />
     </>}
-    {(kind === 'call' || kind === 'foreach') && <ProcessChoice dark={dark} current={current} label={w('process')} value={node.process ?? ''}
-      change={process => edit({ process: process || undefined })} />}
-    {kind === 'http' && <WorkflowIntegration dark={dark} outgoing value={node.destination}
-      change={destination => edit({ destination })} />}
-    {(kind === 'call' || kind === 'foreach' || kind === 'http') &&
+    {(kind === 'call' || kind === 'foreach') &&
       <BindingSources.Provider value={kind === 'foreach' ? [...sources, 'loop.item'] : sources}>
-        <div className="col-span-full!">
-          <Bindings dark={dark} value={node.with ?? {}} change={bindings => edit({ with: bindings })} />
-        </div>
+        <ProcessChoice dark={dark} current={current} label={w('process')} value={node.process ?? ''}
+          change={process => edit({ process: process || undefined })}
+          bindings={node.with ?? {}} update={bindings => edit({ with: bindings })} />
       </BindingSources.Provider>}
+    {kind === 'http' && <>
+      <WorkflowIntegration dark={dark} outgoing value={node.destination} change={destination => edit({ destination })} />
+      <div className="col-span-full!">
+        <Bindings dark={dark} value={node.with ?? {}} change={bindings => edit({ with: bindings })} />
+      </div>
+    </>}
     {(singleCommand || kind === 'compound-command') && <>
       {commands.map((command, i) => <div key={i} className="col-span-full! border-y border-divider p-0!">
         <WorkflowCommand dark={dark} command={command} items={items.filter(item => item.object !== 'User')}

@@ -1,9 +1,9 @@
 import { Button } from '@base-ui/react/button'
 import { useInfiniteQuery, useMutation } from '@tanstack/react-query'
 import { IconClock, IconChevronDown } from '@tabler/icons-react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useContext, useLayoutEffect, useRef, useState } from 'react'
 import { RecordRequestError, request, type RecordProjection, type RecordValues } from '../records'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { ActionMenu } from '../ui/ActionMenu'
 import { buttonTone } from '../ui/button-preview'
 import { Modal } from '../ui/Modal'
@@ -14,6 +14,7 @@ import { RecordTable } from '../ui/records/RecordTable'
 import { options, label, stageWindow } from './schema'
 import { arrows, elapsed, paint, pipeline, transitionRecord, type Edge } from './pipeline'
 import { usePipelineLabels } from './pipeline-labels'
+import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useLabels } from './runtime'
 import { RecordInput } from './RecordInput'
 
@@ -23,6 +24,7 @@ export function PipelineStrip(props: Props) {
   const { row, version, dark, schema, csrfToken, paused } = props
   const { t, i18n, action, primary, problem } = useLabels(dark)
   const { t: p } = usePipelineLabels(dark)
+  const { timeZone } = useContext(PreferencesContext)
   const small = { ...action, variant: 'soft', size: 'xs', fontSize: 'xs' } as const
   const path = 'records/' + schema.object + '/' + row.id
   const [history, setHistory] = useState(false)
@@ -100,7 +102,7 @@ export function PipelineStrip(props: Props) {
   }))
   const reopen = commands(state.transitions.filter(e => e.kind === 'reopen'))
   const extra = commands(state.transitions.filter(e => e.kind === 'move' && !visible.includes(e.to)))
-  const date = new Intl.DateTimeFormat(i18n.locale, { dateStyle: 'medium', timeStyle: 'medium' })
+  const date = new Intl.DateTimeFormat(i18n.locale, { timeZone, dateStyle: 'medium', timeStyle: 'medium' })
   const issues = send.error instanceof RecordRequestError ? send.error.issues : []
   const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const code = send.error instanceof RecordRequestError ? send.error.code : undefined
@@ -160,7 +162,7 @@ export function PipelineStrip(props: Props) {
         {stages.isFetchNextPageError && <Alert dark={dark} tone="error" title={problem(stages.error)} />}
         {stages.hasNextPage && <ButtonControl label={t('more')} appearance={{ ...action, size: 'md' }} disabled={stages.isFetching}
           onClick={() => void stages.fetchNextPage()} />}
-        <ButtonControl label={t('close')} appearance={{ ...action, size: 'md' }} onClick={() => setHistory(false)} />
+        <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={() => setHistory(false)} />
       </div>
     </Modal>
     {edge && <Modal open onClose={() => { if (!send.isPending) choose(undefined) }} title={name(edge.to)}>
@@ -179,7 +181,7 @@ export function PipelineStrip(props: Props) {
         {failure}
         <ButtonControl label={t('move')} appearance={{ ...primary, size: 'md' }} disabled={locked || Object.values(invalid).some(Boolean)}
           onClick={() => send.mutate(edge)} />
-        <ButtonControl label={t('cancel')} appearance={{ ...action, size: 'md' }} disabled={send.isPending} onClick={() => choose(undefined)} />
+        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={send.isPending} onClick={() => choose(undefined)} />
       </div></FieldSet>
     </Modal>}
   </section>

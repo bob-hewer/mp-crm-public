@@ -1,4 +1,5 @@
 import { Graph as LayoutGraph, layout } from '@dagrejs/dagre'
+import { useDragDropMonitor } from '@dnd-kit/react'
 import { IconPlayerPlay, IconRoute } from '@tabler/icons-react'
 import {
   Background, Handle, MarkerType, Position, ReactFlow, type Edge, type Node,
@@ -8,14 +9,14 @@ import '@xyflow/react/dist/style.css'
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from 'react'
 import { GraphControls } from './GraphControls'
 import { useWorkflowLabels } from './WorkflowFields'
-import { branching, kinds, stepTransfer, targets, type Definition, type Kind, type Target } from './workflow-model'
+import { branching, kinds, targets, triggerId, type Definition, type Kind, type Target } from './workflow-model'
 
 type Props = {
-  dark: boolean; graph: Definition; selected: string; select: (key: string, branch?: Target) => void
+  dark: boolean; graph: Definition; triggerType: string; selected: string; select: (key: string, branch?: Target) => void
   insert?: (kind: Kind) => string | undefined
   connect: (source: string, branch: Target, target: string) => void
 }
-type StepNode = Node<{ label: string; start: boolean; end: boolean; split: boolean }, 'step'>
+type StepNode = Node<{ label: string; caption: string; start: boolean; end: boolean; split: boolean }, 'step'>
 const Selected = createContext('')
 const width = 186
 const height = 64
@@ -25,11 +26,11 @@ function Step({ data, id }: NodeProps<StepNode>) {
   const active = useContext(Selected) === id
   return <div style={{ width, height }} className={'flex items-center gap-2 rounded-xl border border-divider bg-surface px-3 text-content shadow-sm' +
     (active ? ' ring-2 ring-record-selection' : '')}>
-    <Handle type="target" position={Position.Top} className="size-3!" />
+    {!data.start && <Handle type="target" position={Position.Top} className="size-3!" />}
     <Icon aria-hidden className="size-5 shrink-0 text-accent" />
     <div className="min-w-0">
       <p className="truncate text-sm font-semibold">{data.label}</p>
-      <p className="truncate text-xs text-muted">{id}</p>
+      <p className="truncate text-xs text-muted">{data.caption}</p>
     </div>
     {!data.end && <Handle id="next" type="source" position={Position.Bottom}
       className="size-3! bg-record-selection!" style={{ left: data.split ? '25%' : '50%' }} />}
@@ -38,9 +39,11 @@ function Step({ data, id }: NodeProps<StepNode>) {
 }
 const nodeTypes = { step: Step }
 
-function diagram(graph: Definition, w: (key: string) => string, positions?: Map<string, XYPosition>) {
+function diagram(graph: Definition, triggerType: string, w: (key: string) => string, positions?: Map<string, XYPosition>) {
   const shape = new LayoutGraph().setGraph({ rankdir: 'TB', ranksep: 76, nodesep: 42 })
-  const steps = Object.entries(graph.nodes)
+  const steps: [string, { kind: Kind | 'trigger'; next?: string; else?: string }][] = [
+    [triggerId, { kind: 'trigger', next: graph.start }], ...Object.entries(graph.nodes),
+  ]
   for (const [id] of steps) shape.setNode(id, { width, height })
   const edges: Edge[] = []
   for (const [source, node] of steps) {
@@ -49,7 +52,7 @@ function diagram(graph: Definition, w: (key: string) => string, positions?: Map<
       if (!target || !Object.hasOwn(graph.nodes, target)) continue
       shape.setEdge(source, target, {})
       const ink = branch === 'else' ? 'var(--color-muted)' : 'var(--color-record-selection)'
-      const label = branching(node.kind) ? w(branch === 'next' ? 'yes' : 'no') : undefined
+      const label = node.kind !== 'trigger' && branching(node.kind) ? w(branch === 'next' ? 'yes' : 'no') : undefined
       edges.push({
         id: source + ':' + branch, source, target, sourceHandle: branch, label,
         ariaLabel: [source, label, target].filter(Boolean).join(' → '),
@@ -63,8 +66,10 @@ function diagram(graph: Definition, w: (key: string) => string, positions?: Map<
   const nodes: StepNode[] = steps.map(([id, step]) => {
     const position = positions?.get(id) ?? { x: shape.node(id).x - width / 2, y: shape.node(id).y - height / 2 }
     const label = w(step.kind)
-    return { id, type: 'step', ariaLabel: label + ' · ' + id, position,
-      data: { label, start: graph.start === id, end: step.kind === 'end', split: branching(step.kind) } }
+    const caption = step.kind === 'trigger' ? w(triggerType) : id
+    return { id, type: 'step', ariaLabel: label + ' · ' + caption, position,
+      data: { label, caption, start: step.kind === 'trigger', end: step.kind === 'end',
+        split: step.kind !== 'trigger' && branching(step.kind) } }
   })
   return { nodes, edges }
 }
@@ -80,14 +85,29 @@ function nextPosition(positions: Map<string, XYPosition>, selected: string, befo
   return point
 }
 
-function Diagram({ dark, graph, selected, select, connect, insert, reset }: Props & { reset: () => void }) {
+function Diagram({ dark, graph, triggerType, selected, select, connect, insert, reset }: Props & { reset: () => void }) {
   const id = useId()
   const { w, i18n } = useWorkflowLabels(dark)
   const [flow, ready] = useState<ReactFlowInstance<StepNode, Edge>>()
   const drop = useRef<{ id: string; position: XYPosition } | null>(null)
-  const [{ nodes, edges: initialEdges }] = useState(() => diagram(graph, w))
+  const viewport = useRef<HTMLDivElement>(null)
+  useDragDropMonitor({
+    onDragEnd({ canceled, nativeEvent, operation: { source } }) {
+      if (canceled || !insert || !flow || !viewport.current || source?.id !== 'workflow-step' || !(nativeEvent instanceof PointerEvent)) return
+      const { clientX: x, clientY: y } = nativeEvent
+      const bounds = viewport.current.getBoundingClientRect()
+      if (x < bounds.left || x >= bounds.right || y < bounds.top || y >= bounds.bottom) return
+      const type = source.element?.getAttribute('data-workflow-kind')
+      const kind = kinds.find(step => step === type)
+      if (!kind) return
+      const point = flow.screenToFlowPosition({ x, y })
+      const key = insert(kind)
+      if (key) drop.current = { id: key, position: { x: point.x - width / 2, y: point.y - height / 2 } }
+    },
+  })
+  const [{ nodes, edges: initialEdges }] = useState(() => diagram(graph, triggerType, w))
   const [edges, setEdges] = useState(initialEdges)
-  const topology = JSON.stringify([i18n.locale, graph.start,
+  const topology = JSON.stringify([i18n.locale, graph.start, triggerType,
     Object.entries(graph.nodes).map(([id, step]) => [id, step.kind, step.next, step.else])])
   const previous = useRef({ topology, selected })
 
@@ -109,13 +129,13 @@ function Diagram({ dark, graph, selected, select, connect, insert, reset }: Prop
       }
     }
     drop.current = null
-    const next = diagram(graph, w, positions)
+    const next = diagram(graph, triggerType, w, positions)
     flow.setNodes(next.nodes)
     setEdges(next.edges)
     if (fit) void flow.fitView()
   }, [flow, graph, selected, topology, w])
 
-  return <ReactFlow<StepNode, Edge> id={id} defaultNodes={nodes} edges={edges} fitView minZoom={0.1} maxZoom={2}
+  return <ReactFlow<StepNode, Edge> ref={viewport} id={id} defaultNodes={nodes} edges={edges} fitView minZoom={0.1} maxZoom={2}
     onInit={ready} aria-label={w('canvasLabel')} forceColorMode={dark ? 'dark' : 'light'}
     style={{ backgroundColor: 'var(--color-page)' }}
     ariaLabelConfig={{
@@ -123,24 +143,9 @@ function Diagram({ dark, graph, selected, select, connect, insert, reset }: Prop
       'handle.ariaLabel': w('port'),
       'node.a11yDescription.ariaLiveMessage': ({ x, y }) => w('moved') + ' ' + x + ', ' + y,
     }}
-    onDragOver={event => {
-      if (!insert || !event.dataTransfer.types.includes(stepTransfer)) return
-      event.preventDefault()
-      event.dataTransfer.dropEffect = 'copy'
-    }}
-    onDrop={event => {
-      if (!insert || !flow) return
-      const type = event.dataTransfer.getData(stepTransfer)
-      const kind = kinds.find(step => step === type)
-      if (!kind) return
-      event.preventDefault()
-      const point = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
-      const key = insert(kind)
-      if (key) drop.current = { id: key, position: { x: point.x - width / 2, y: point.y - height / 2 } }
-    }}
     nodeTypes={nodeTypes} deleteKeyCode={null} onNodeClick={(_, node) => select(node.id)}
     onEdgeClick={(_, edge) => select(edge.source, edge.sourceHandle === 'else' ? 'else' : 'next')}
-    isValidConnection={({ source, target }) => source !== target}
+    isValidConnection={({ source, target }) => source !== target && target !== triggerId}
     onConnect={({ source, target, sourceHandle }) => connect(source, sourceHandle === 'else' ? 'else' : 'next', target)}>
     <Background gap={22} size={1} bgColor="var(--color-page)" color="var(--color-divider)" />
     <GraphControls dark={dark} reset={reset} />

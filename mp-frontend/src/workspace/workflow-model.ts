@@ -22,7 +22,6 @@ export const stepGroups = {
   services: ['call', 'http'],
 } as const
 export const kinds = Object.values(stepGroups).flat()
-export const stepTransfer = 'application/x-mp-crm-workflow-step'
 export const operations = ['create', 'update', 'delete', 'transition', 'link', 'unlink'] as const
 export const scopes = ['object', 'record', 'selection'] as const
 export const valueTypes = ['text', 'integer', 'decimal', 'boolean', 'uuid', 'date', 'datetime', 'json']
@@ -92,9 +91,26 @@ export function saveDefinition(value: Definition) {
   return z.encode(definition, value)
 }
 
-export function newDraft(object: string): Draft {
+// The trigger is projected from the definition. It cannot collide with a legal step key.
+export const triggerId = '$trigger'
+
+export function triggerKind(d: Definition) {
+  const tr = d.trigger
+  const sources = [
+    ...d.placements?.length ? ['action'] : [],
+    ...tr?.events ?? [],
+    ...tr?.pipeline ? ['pipeline'] : [],
+    ...tr?.cron ? ['schedule'] : [],
+    ...tr?.dateField ? ['dateField'] : [],
+    ...tr?.webhookKey ? ['webhook'] : [],
+  ]
+  return sources.length > 1 ? 'combined' : sources[0] ?? 'subworkflow'
+}
+
+export function newDraft(object: string, pipeline = false, label = 'Untitled-01'): Draft {
   return { revision: 0, published: 0, definition: {
-    object, label: '', scope: 'object', placements: ['button'], start: 'end', nodes: { end: { kind: 'end' } },
+    object, label, start: '', nodes: {},
+    ...pipeline ? { scope: 'record', trigger: { pipeline: true } } as const : { scope: 'object' as const, placements: ['button'] },
   } }
 }
 
@@ -142,7 +158,10 @@ export function addNode(d: Definition, selected: string, edge: Target, name: str
   let start = d.start
   let nodes = { ...d.nodes }
   let next: string | undefined
-  if (!source) start = name
+  if (!source) {
+    if (kind !== 'end' && Object.hasOwn(nodes, start)) next = start
+    start = name
+  }
   else if (source.kind === 'end') {
     if (kind !== 'end') {
       nodes = redirect(nodes, selected, name)
