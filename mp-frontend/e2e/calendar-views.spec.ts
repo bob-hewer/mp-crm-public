@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'The isolated story fixtures are only served by Vite.')
 
@@ -19,6 +19,16 @@ async function selectPeriod(page: Page, name: string) {
   await expect(period).toHaveAttribute('aria-pressed', 'true')
 }
 
+async function expectBalancedTimeColumns(page: Page) {
+  const column = page.locator('[role="cell"][data-date] > [role="list"]:has(.calendar-event--timed)').first()
+  await expect(column).toBeVisible()
+  const margins = await column.evaluate(el => {
+    const style = getComputedStyle(el)
+    return [style.marginInlineStart, style.marginInlineEnd]
+  })
+  expect(margins).toEqual(['2px', '2px'])
+}
+
 test('standard calendar navigates months, returns to today and switches to the schedule', async ({ page }) => {
   await openCalendar(page, 'standard', 'Обычный календарь')
   const firstDay = page.locator('[data-date]').first()
@@ -31,11 +41,20 @@ test('standard calendar navigates months, returns to today and switches to the s
   await expect(button(page, 'По месяцам')).toHaveAttribute('aria-pressed', 'true')
   await selectPeriod(page, 'Неделя')
   await expect(button(page, 'По часам')).toHaveAttribute('aria-pressed', 'true')
+  await expectBalancedTimeColumns(page)
   await selectPeriod(page, 'По дням')
   await selectPeriod(page, 'День')
   await expect(button(page, 'По дням')).toHaveAttribute('aria-pressed', 'true')
+  await button(page, 'Сегодня').click()
+  const events = page.getByRole('listitem').locator('.calendar-event:visible')
+  const gap = () => events.evaluateAll(([first, second]) =>
+    second.getBoundingClientRect().top - first.getBoundingClientRect().bottom)
+  await expect(events.nth(1)).toBeVisible()
+  const gridGap = await gap()
+  expect(gridGap).toBeGreaterThan(0)
   await selectPeriod(page, 'Расписание')
-  await expect(page.getByRole('listitem').locator('.calendar-event').first()).toBeVisible()
+  await expect(page.locator('.calendar-event--list').nth(1)).toBeVisible()
+  await expect.poll(gap).toBe(gridGap)
 })
 
 test('resource calendar shows the studios side by side and changes the visible range', async ({ page }) => {
@@ -43,7 +62,9 @@ test('resource calendar shows the studios side by side and changes the visible r
   const first = (await studio(page, 'Студия А').boundingBox())!
   const second = (await studio(page, 'Студия Б').boundingBox())!
   expect(second.x).toBeGreaterThan(first.x)
+  await expectBalancedTimeColumns(page)
   await selectPeriod(page, 'Неделя')
+  await expectBalancedTimeColumns(page)
   await selectPeriod(page, 'Месяц')
   await expect(page.locator('.calendar-event').first()).toBeVisible()
 })
@@ -79,6 +100,31 @@ test('a vertical timeline move changes the studio and preserves the time across 
   await page.getByRole('radio', { name: 'Русский' }).click()
   await selectPeriod(page, 'День')
   await checkBooking('Студия Б')
+})
+
+test('resource timeline preserves the original time near the grab point and rejects a night booking', async ({ page }) => {
+  await openCalendar(page, 'timeline', 'Таймлайн ресурсов')
+  const vocal = page.locator('.calendar-event').filter({ hasText: 'Запись вокала' })
+  const initial = (await vocal.boundingBox())!
+  const halfHour = initial.width / 6
+  const x = initial.x + initial.width / 2
+  const y = initial.y + initial.height / 2
+  const position = () => expect.poll(async () => (await vocal.boundingBox())!.x)
+  await vocal.hover()
+  await page.mouse.down()
+  await page.mouse.move(x + halfHour, y)
+  await position().toBeCloseTo(initial.x + halfHour, 0)
+  await page.mouse.move(x + halfHour * 0.6, y)
+  await position().toBeCloseTo(initial.x, 0)
+  await page.mouse.move(x + halfHour * 0.75, y)
+  await page.mouse.up()
+  await position().toBeCloseTo(initial.x, 0)
+  await vocal.hover()
+  await page.mouse.down()
+  await page.mouse.move(x - 11 * halfHour, y, { steps: 8 })
+  await page.mouse.up()
+  await expect(page.getByRole('alert')).toContainText('смену')
+  await position().toBeCloseTo(initial.x, 0)
 })
 
 // Measure the mounted cells themselves. The toolbar date can be correct even
@@ -251,7 +297,7 @@ for (const [kind, title] of [['gantt', 'Гантт'], ['timeline', 'Таймла
     const original = (await bar.boundingBox())!
     const text = (await label.boundingBox())!
     expect(text.x - original.x).toBeCloseTo(8)
-    expect(original.height).toBe(kind === 'gantt' ? 28 : 40)
+    expect(original.height).toBe(28)
     expect(Math.abs(original.y + original.height / 2 - row.y - (row.height - 1) / 2)).toBeLessThan(0.1)
     await expect(grips).toHaveCount(2)
     await expect(grips.first()).toBeVisible()
@@ -287,6 +333,30 @@ for (const [kind, title] of [['gantt', 'Гантт'], ['timeline', 'Таймла
     expect(await lane.boundingBox()).toEqual(row)
     await bar.click()
     await expect(page.getByRole('dialog')).toContainText(kind === 'gantt' ? '10:30–12:30' : '10:30–13:30')
+  })
+
+  test(title + ' formats hourly labels only near the visible window on zoom', async ({ page }) => {
+    await openCalendar(page, kind, title)
+    await selectPeriod(page, 'Неделя')
+    // Count work, not wall time. The hourly buffer contains 21 days, although
+    // only one day and its overscan need formatted labels on this transition.
+    const counter = await page.evaluateHandle(() => {
+      const format = Intl.DateTimeFormat.prototype.formatToParts
+      let calls = 0
+      Intl.DateTimeFormat.prototype.formatToParts = function (date) {
+        calls++
+        return format.call(this, date)
+      }
+      return () => {
+        Intl.DateTimeFormat.prototype.formatToParts = format
+        return calls
+      }
+    })
+    await selectPeriod(page, 'День')
+    const hours = page.locator('.calendar-timeline-header[data-date*="T"]')
+    await expect(hours.filter({ hasText: '12:00' }).first()).toBeVisible()
+    const calls = await counter.evaluate(stop => stop())
+    expect(calls).toBeLessThan(24 * 7)
   })
 
   test(title + ' virtualizes time steps and continues beyond the original window', async ({ page }) => {
@@ -377,6 +447,48 @@ test('Gantt scrolls both panes with a single vertical thumb on the time pane', a
   expect((await thumb.boundingBox())!.x).toBeGreaterThan(grid.x + grid.width - 18)
 })
 
+test('Gantt projects new slots and tasks while the ruler is held still', async ({ page }) => {
+  await openCalendar(page, 'gantt', 'Гантт')
+  const pane = page.locator('.calendar-timeline-body:has(.calendar-timeline-slot)')
+  const stage = page.locator('.calendar-timeline-cell[data-resource-id=recording] .calendar-stage-expander')
+  const vocal = page.locator('.calendar-timeline-lane[data-resource-id=vocal] .calendar-event')
+  const initial = (await vocal.boundingBox())!.width
+  await stage.click()
+  await expect(vocal).toHaveCount(0)
+
+  const grid = (await pane.boundingBox())!
+  const x = grid.x + grid.width / 2
+  await page.mouse.move(x, grid.y - 12)
+  await page.mouse.down()
+  await page.mouse.move(x, grid.y - 32)
+  const factor = 2 ** (-20 / 80)
+  const slot = pane.locator('.calendar-timeline-slot').first()
+  await expect.poll(async () => (await slot.boundingBox())!.width).toBeCloseTo(grid.width * factor / 24, 1)
+  // Mount a child bar and refill the horizontal window without another
+  // pointer move. Neither should have to wait for the next zoom frame.
+  await stage.evaluate(el => (el as HTMLElement).click())
+  await expect(vocal).toHaveCount(1)
+  expect((await vocal.boundingBox())!.width).toBeCloseTo(initial * factor, 1)
+  const firstFrame = await pane.evaluate(async el => {
+    const slots = () => [...el.querySelectorAll('.calendar-timeline-slot')]
+    const original = new Set(slots())
+    // Scheduler uses the wheel target to choose which pane drives scroll.
+    const deltaX = el.clientWidth * 0.65
+    el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaX }))
+    el.scrollLeft += deltaX
+    for (let i = 0; i < 30; i++) {
+      await new Promise(requestAnimationFrame)
+      const fresh = slots().filter(slot => !original.has(slot))
+      if (fresh.length) return fresh.map(slot => slot.getBoundingClientRect().width)
+    }
+    return []
+  })
+  expect(firstFrame.length).toBeGreaterThan(0)
+  for (const width of firstFrame) expect(width).toBeCloseTo(grid.width * factor / 24, 1)
+  await page.mouse.up()
+  await expect(page.locator('[style*="--timeline-scale:"]')).toHaveCount(0)
+})
+
 test('Gantt keeps labels at native width and anchored to their cell or bar while zooming', async ({ page }) => {
   await openCalendar(page, 'gantt', 'Гантт')
   const samples = await page.locator('.crm-calendar').evaluate(async root => {
@@ -400,10 +512,11 @@ test('Gantt keeps labels at native width and anchored to their cell or bar while
     const result = [measure()]
     const x = pane.getBoundingClientRect().left + pane.clientWidth * 0.6
     pane.dispatchEvent(new WheelEvent('wheel', { clientX: x, ctrlKey: true, deltaY: 64, cancelable: true, bubbles: true }))
-    for (let i = 0; i < 30 && !canvas.style.getPropertyValue('--timeline-scale'); i++) await frame()
+    const projecting = () => canvas.querySelector<HTMLElement>('.calendar-timeline-slot')!.style.getPropertyValue('--timeline-scale')
+    for (let i = 0; i < 30 && !projecting(); i++) await frame()
     for (let i = 0; i < 45; i++) {
       result.push(measure())
-      if (!canvas.style.getPropertyValue('--timeline-scale')) break
+      if (!projecting()) break
       await frame()
     }
     return result
@@ -424,7 +537,8 @@ test('Gantt keeps ports and milestones at fixed size throughout animated zoom', 
     const x = el.getBoundingClientRect().left + el.clientWidth / 2
     const canvas = el.querySelector<HTMLElement>('[data-timeline-canvas=body]')!
     el.dispatchEvent(new WheelEvent('wheel', { clientX: x, bubbles: true, cancelable: true, ctrlKey: true, deltaY: 100 }))
-    for (let i = 0; i < 30 && !canvas.style.getPropertyValue('--timeline-scale'); i++) await nextFrame()
+    const projecting = () => canvas.querySelector<HTMLElement>('.calendar-timeline-slot')!.style.getPropertyValue('--timeline-scale')
+    for (let i = 0; i < 30 && !projecting(); i++) await nextFrame()
     const bounds = (selector: string) => el.querySelector(selector)!.getBoundingClientRect()
     const positions = []
     for (let i = 0; i < 45; i++) {
@@ -437,7 +551,7 @@ test('Gantt keeps ports and milestones at fixed size throughout animated zoom', 
       const tip = link.getPointAtLength(link.getTotalLength()).matrixTransform(link.getScreenCTM()!)
       positions.push([port.width, port.right - bar.left, milestone.width, handle.left - milestone.right,
         bar.width, input.left + input.width / 2 - tip.x, link.getScreenCTM()!.a])
-      if (!canvas.style.getPropertyValue('--timeline-scale')) break
+      if (!projecting()) break
       await nextFrame()
     }
     return positions
@@ -656,10 +770,14 @@ test('Gantt moves a milestone as a point and edits finish-to-start links with po
   const to = page.locator('[data-task="mixing"][data-side="start"]')
   const link = page.locator('[data-from="drums"][data-to="mixing"]')
   await expect(point).toBeVisible()
+  await expect(point).toHaveCSS('cursor', 'default')
   const matchingFill = async () => {
-    const bar = page.locator('.calendar-timeline-lane[data-resource-id=postproduction] .calendar-event')
-    const fill = await bar.evaluate(el => getComputedStyle(el).backgroundColor)
-    await expect(point.locator('rect')).toHaveCSS('fill', fill)
+    // The milestone shares a board with recording and an assignee with
+    // postproduction. Its fill follows the board, including after a move.
+    const fill = (id: string) => ganttBar(page, id).evaluate(el => getComputedStyle(el).backgroundColor)
+    const board = await fill('recording')
+    expect(await fill('postproduction')).not.toBe(board)
+    await expect(point.locator('rect')).toHaveCSS('fill', board)
   }
   await matchingFill()
   const first = page.locator('[data-from="vocal"][data-to="takesReady"]')
@@ -753,6 +871,48 @@ async function grabTask(page: Page, id: string, part: 'start' | 'end' | 'body') 
   const y = rect.y + rect.height / 2
   await page.mouse.down()
   return { unit, move: (count: number) => page.mouse.move(x + count * unit, y, { steps: 12 }) }
+}
+
+for (const id of ['release', 'arrangement', 'band']) {
+  test(`Gantt moves ${id} by one hour even when its start is outside the time buffer`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await openCalendar(page, 'gantt', 'Гантт')
+    if (id === 'arrangement') await page.getByRole('switch', { name: 'Автопланирование' }).click()
+    const row = (task: string) => page.locator(`.calendar-timeline-cell[data-resource-id="${task}"]`)
+    const finish = row(id).locator('time')
+    const original = (await finish.getAttribute('datetime'))!
+    const shifted = new Date(Date.parse(original) + 3600000).toISOString()
+    const preview = page.locator(`.mp-gantt [data-preview="${id}"]`)
+    const grid = (await page.locator('.calendar-timeline-body:has(.calendar-timeline-slot)').boundingBox())!
+    const hour = (await page.locator('.calendar-timeline-slot').first().boundingBox())!.width
+    const x = grid.x + grid.width / 2
+
+    // The task without a deadline spans only 11 days. Approach it from a later
+    // task so its start stays outside the buffer while its body is in view.
+    if (id === 'band') {
+      await row('demo').first().click()
+      await expect(ganttBar(page, 'demo')).toBeVisible()
+      await page.mouse.move(x, grid.y + 20)
+      await page.mouse.wheel(-4 * 24 * hour, 0)
+    } else await row(id).first().click()
+    const bar = ganttBar(page, id)
+    await expect(bar).toBeVisible()
+    const rect = (await bar.boundingBox())!
+    expect(rect.x).toBeLessThan(grid.x)
+    const y = rect.y + rect.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + hour, y, { steps: 8 })
+    await expect(preview).toBeVisible()
+    await expect(finish).toHaveAttribute('datetime', shifted)
+    await page.mouse.move(x, y)
+    await expect(finish).toHaveAttribute('datetime', original)
+    await page.mouse.move(x + hour, y)
+    await page.mouse.up()
+    await expect(preview).toHaveCount(0)
+    await expect(finish).toHaveAttribute('datetime', shifted)
+    await expect(page.getByRole('alert')).toHaveCount(0)
+  })
 }
 
 for (const edge of ['start', 'end'] as const) {
@@ -1025,3 +1185,704 @@ for (const [source, next, shift, latest, deadline] of [
     await checkLimit(false)
   })
 }
+
+async function openPlanning(page: Page) {
+  await page.setViewportSize({ width: 1376, height: 900 })
+  await page.goto('/e2e/components.html?calendar=planning')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Гантт и ресурсы')
+  const canvases = page.locator('[data-timeline-canvas=body]')
+  await expect(canvases).toHaveCount(2)
+  await page.evaluate(() => document.fonts.ready)
+  const bar = (task: string) => page.locator(`.calendar-event[data-task-id="${task}"]`)
+  const lane = (person: string) => page.locator(`.calendar-timeline-lane[data-resource-id="${person}"]`)
+  await expect(bar('guitars')).toBeVisible()
+  return { bar, lane, canvases }
+}
+
+test('Gantt and resources preview the same snap, reassign to the closest free slot and undo with Escape', async ({ page }) => {
+  const { lane, bar } = await openPlanning(page)
+  const task = ganttBar(page, 'guitars')
+  const assigned = bar('guitars')
+  const assignee = page.locator('.calendar-timeline-cell[data-resource-id=guitars]').filter({ hasText: 'Тимур Орлов' })
+  const viewer = page.getByRole('dialog')
+  await task.scrollIntoViewIfNeeded()
+  const original = (await assigned.boundingBox())!
+  const occupied = (await bar('vocal').boundingBox())!
+  const end = occupied.x + occupied.width
+  const proposed = page.locator('[data-preview=guitars]')
+  await assigned.hover()
+  await page.mouse.down()
+  await page.mouse.move(original.x + original.width / 2, occupied.y + occupied.height / 2, { steps: 6 })
+  await expect(lane('singer').locator('[data-task-id=guitars]')).toBeVisible()
+  await expect(proposed).toBeVisible()
+  await expect(assignee).toBeVisible()
+  expect((await proposed.boundingBox())!.x).toBeCloseTo(end, 0)
+  expect((await assigned.boundingBox())!.x).toBeCloseTo(end, 0)
+  await page.mouse.up()
+  await expect(proposed).toHaveCount(0)
+  await expect(assignee).toBeVisible()
+  await expect(lane('guitarist').locator('.calendar-event')).toHaveCount(0)
+  expect((await lane('guitarist').boundingBox())!.height).toEqual((await lane('singer').boundingBox())!.height)
+  expect((await task.boundingBox())!.x).toBeCloseTo(end, 0)
+  await assigned.click()
+  await expect(viewer).toContainText('Тимур Орлов')
+  await expect(viewer).toContainText('12:00–14:00')
+  await page.keyboard.press('Escape')
+
+  const drag = await grabTask(page, 'guitars', 'body')
+  await drag.move(2)
+  await expect(proposed).toBeVisible()
+  await expect.poll(async () => (await assigned.boundingBox())!.x).toBeCloseTo(end + 2 * drag.unit, 0)
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(proposed).toHaveCount(0)
+  await expect.poll(async () => (await assigned.boundingBox())!.x).toBeCloseTo(end, 0)
+  expect((await task.boundingBox())!.x).toBeCloseTo(end, 0)
+})
+
+test('Gantt resource lanes keep a short task on its original interval and honour hidden hours and task colours', async ({ page }) => {
+  await page.setViewportSize({ width: 1376, height: 900 })
+  const { lane, bar } = await openPlanning(page)
+  const drums = bar('drums')
+  const accent = (id: string) => bar(id).evaluate(el => getComputedStyle(el).getPropertyValue('--event-accent'))
+  const board = await accent('recording')
+  expect(board).toBeTruthy()
+  expect(await accent('drums')).toBe(board)
+  expect(await accent('guitars')).not.toBe(board)
+  await selectPeriod(page, 'Неделя')
+  const start = (await drums.boundingBox())!
+  const day = (await page.locator('.calendar-timeline-slot').last().boundingBox())!.width
+  expect(start.width).toBeLessThan(day / 4)
+  const x = start.x + start.width / 2
+  const destination = (await lane('guitarist').boundingBox())!
+  const move = async (delta: number, days: number) => {
+    await page.mouse.move(x + delta, destination.y + destination.height / 2)
+    await expect.poll(async () => (await drums.boundingBox())!.x).toBeCloseTo(start.x + day * days, 0)
+  }
+  await drums.hover()
+  await page.mouse.down()
+  // The target shift starts at 10:00. Even the partial 08:30–10:30 overlap fits.
+  await move(day / 2 + 8, 0)
+  await expect(lane('guitarist').locator('[data-task-id=drums]')).toBeVisible()
+  expect(await accent('drums')).toBe(board)
+  await move(day, 1)
+  await move(day / 2 + 4, 0)
+  await move(day / 2 + 8, 0)
+  await page.mouse.up()
+  await expect(lane('guitarist').locator('[data-task-id=drums]')).toBeVisible()
+  expect(await accent('drums')).toBe(board)
+  expect((await ganttBar(page, 'drums').boundingBox())!.x).toBeCloseTo(start.x, 0)
+  await drums.click()
+  await expect(page.getByRole('dialog')).toContainText('08:30–10:30')
+  await page.keyboard.press('Escape')
+
+  // The editor only starts at 14:00. The hourly hatching is now hidden.
+  const evening = (await lane('editor').boundingBox())!
+  await drums.hover()
+  await page.mouse.down()
+  await page.mouse.move(x, evening.y + evening.height / 2, { steps: 6 })
+  await page.mouse.up()
+  await expect(page.getByRole('alert')).toContainText('рабочих смен')
+  await expect(lane('guitarist').locator('[data-task-id=drums]')).toBeVisible()
+  expect((await drums.boundingBox())!.x).toBeCloseTo(start.x, 0)
+})
+
+test('Gantt resource lanes show locked bookings from other lists and snap to their end', async ({ page }) => {
+  const { lane, bar } = await openPlanning(page)
+  const fixed = lane('producer').locator('[data-reserved]')
+  await expect(fixed).toHaveAttribute('aria-disabled', 'true')
+  await expect(fixed.locator('.calendar-timeline-grip')).toHaveCount(0)
+  const original = (await fixed.boundingBox())!
+  const vocal = (await bar('vocal').boundingBox())!
+  await fixed.hover()
+  await page.mouse.down()
+  await page.mouse.move(original.x + original.width + 80, vocal.y + vocal.height / 2, { steps: 6 })
+  await page.mouse.up()
+  // A locator click waits for aria-disabled to clear. Send an actual pointer
+  // click so the test also covers FullCalendar's delegated click handler.
+  await page.mouse.click(original.x + original.width / 2, original.y + original.height / 2)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(await fixed.boundingBox()).toEqual(original)
+
+  // Both slots are taken at 10:00. The second becomes free exactly at 11:00.
+  const available = original.x + original.width
+  await bar('vocal').hover()
+  await page.mouse.down()
+  await page.mouse.move(vocal.x + vocal.width / 2, original.y + original.height / 2, { steps: 8 })
+  await expect(lane('producer').locator('[data-task-id=vocal]')).toBeVisible()
+  const preview = page.locator('[data-preview=vocal]')
+  await expect(preview).toBeVisible()
+  expect((await preview.boundingBox())!.x).toBeCloseTo(available, 0)
+  expect((await bar('vocal').boundingBox())!.x).toBeCloseTo(available, 0)
+  await page.mouse.up()
+  await expect(preview).toHaveCount(0)
+  expect((await ganttBar(page, 'vocal').boundingBox())!.x).toBeCloseTo(available, 0)
+  expect(await fixed.boundingBox()).toEqual(original)
+})
+
+test('Gantt resource lanes hatch closed hours and only whole days off when zoomed out', async ({ page }) => {
+  const { lane, bar } = await openPlanning(page)
+  const producer = lane('producer')
+  const hatching = producer.locator('.calendar-off-hours')
+  const checkMorning = async () => {
+    // The double lane opens every day at 08:00, exactly when recording starts.
+    const start = (await bar('recording').boundingBox())!.x
+    const row = (await producer.boundingBox())!
+    await expect.poll(() => hatching.evaluateAll((elements, { start, row }) => elements.some(element => {
+      const area = element.getBoundingClientRect()
+      const style = getComputedStyle(element)
+      return Math.abs(area.right - start) < 1 && Math.abs(area.top - row.y) < 1 && area.height >= row.height - 1
+        && style.backgroundImage.includes('repeating-linear-gradient') && style.pointerEvents === 'none'
+    }), { start, row })).toBe(true)
+  }
+  await checkMorning()
+  await selectPeriod(page, 'Неделя')
+  await expect(hatching).toHaveCount(0)
+  const weekends = lane('drummer').locator('.calendar-off-hours')
+  const day = page.locator('.calendar-timeline-slot').last()
+  await expect.poll(async () => {
+    const width = (await day.boundingBox())!.width
+    return weekends.evaluateAll((elements, width) => elements.some(el =>
+      Math.abs(el.getBoundingClientRect().width - width * 2) < 1), width)
+  }).toBe(true)
+  for (const range of ['Месяц', 'Год', '5 лет']) {
+    await selectPeriod(page, range)
+    await expect(page.locator('.calendar-off-hours')).toHaveCount(0)
+  }
+  await selectPeriod(page, 'День')
+  await checkMorning()
+})
+
+test('Gantt resource lanes reserve their concurrency limit through drops, zoom and milestone conversion', async ({ page }) => {
+  const { lane, bar } = await openPlanning(page)
+  const height = async () => (await lane('producer').boundingBox())!.height
+  const initial = await height()
+  await expect(lane('producer')).toHaveCSS('background-image', 'none')
+  const single = (await lane('drummer').boundingBox())!
+  const offset = async (id: string) => (await bar(id).boundingBox())!.y - (await lane('producer').boundingBox())!.y
+  const pitch = (await bar('mastering').boundingBox())!.y - (await bar('postproduction').boundingBox())!.y
+  expect(pitch).toBeGreaterThan(0)
+  expect(initial).toBeCloseTo(single.height + pitch, 0)
+  expect((await lane('editor').boundingBox())!.height).toEqual(initial)
+  await expect(page.getByRole('columnheader', { name: 'WIP' })).toHaveCount(0)
+  await expect(bar('takesReady')).toHaveCount(0)
+  const original = (await bar('guitars').boundingBox())!
+  const dest = (await lane('producer').boundingBox())!
+  await bar('guitars').hover()
+  await expect(bar('guitars')).toHaveCSS('cursor', 'default')
+  await page.mouse.down()
+  await page.mouse.move(original.x + original.width / 2, dest.y + dest.height / 2, { steps: 5 })
+  await expect(lane('producer').locator('[data-task-id=guitars]')).toBeVisible()
+  await expect(page.locator('[data-dragging=move]')).toHaveCSS('cursor', 'default')
+  await expect.poll(async () => (await bar('guitars').boundingBox())!.y - (await bar('recording').boundingBox())!.y)
+    .toBeCloseTo(pitch, 0)
+  expect(await height()).toEqual(initial)
+  expect((await lane('drummer').boundingBox())!.y).toEqual(single.y)
+  await page.mouse.up()
+  await expect(lane('producer').locator('[data-task-id=guitars]')).toBeVisible()
+  const edge = bar('guitars').locator('.calendar-timeline-grip').last()
+  await edge.hover()
+  await page.mouse.down()
+  const edgeBox = (await edge.boundingBox())!
+  await page.mouse.move(original.x - 6, edgeBox.y + edgeBox.height / 2, { steps: 6 })
+  await expect(bar('guitars')).toHaveCount(0)
+  await expect.poll(() => offset('recording')).toBeCloseTo((single.height - 1 - (await bar('drums').boundingBox())!.height) / 2, 0)
+  await expect.poll(height).toEqual(initial)
+  await page.mouse.up()
+  await expect(page.locator('[data-milestone=guitars]')).toHaveCount(1)
+  await expect(bar('guitars')).toHaveCount(0)
+  await selectPeriod(page, 'Месяц')
+  await expect.poll(height).toEqual(initial)
+  expect((await lane('drummer').boundingBox())!.y).toEqual(single.y)
+})
+
+const rowHeader = (page: Page, id: string) => page.locator(`.calendar-timeline-cell[role=rowheader][data-resource-id="${id}"]`)
+const resourceLane = (page: Page, id: string) => page.locator(`.calendar-timeline-lane[data-resource-id="${id}"]`)
+
+async function moveHeader(page: Page, from: string, to: string, fraction: number, column = 0) {
+  const cell = page.locator(`.calendar-timeline-cell[data-resource-id="${from}"]`).nth(column)
+  const source = (await cell.boundingBox())!
+  const target = (await rowHeader(page, to).boundingBox())!
+  const x = source.x + Math.min(source.width / 2, 95)
+  await page.mouse.move(x, source.y + source.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(x, target.y + target.height * fraction, { steps: 8 })
+  await expect(rowHeader(page, from).locator('[data-drop-slot]')).toHaveCount(1)
+}
+
+for (const [view, title, source, target] of [
+  ['timeline', 'Таймлайн ресурсов', 'studioB', 'hall'],
+  ['gantt', 'Гантт', 'guitars', 'vocal'],
+] as const) {
+  test(view + ' reorders at one third of the current row on a slow approach and reversal', async ({ page }) => {
+    await openCalendar(page, view, title)
+    const first = rowHeader(page, source)
+    const second = rowHeader(page, target)
+    const start = (await first.boundingBox())!
+    const original = (await second.boundingBox())!
+    const x = start.x + 95
+    const above = () => first.evaluate(el => el.getBoundingClientRect().top)
+    const down = original.y + original.height / 3
+    await moveHeader(page, source, target, .22)
+    expect(await above()).toBe(start.y)
+    await page.mouse.move(x, down + 3, { steps: 3 })
+    await expect.poll(above).toBeGreaterThan(start.y)
+    const displaced = (await second.boundingBox())!
+    const up = displaced.y + displaced.height * 2 / 3
+    await page.mouse.move(x, up + 3, { steps: 4 })
+    expect(await above()).toBeGreaterThan(start.y)
+    await page.mouse.move(x, up - 3)
+    await expect.poll(above).toBe(start.y)
+    await page.mouse.up()
+    await expect(first.locator('[data-drop-slot]')).toHaveCount(0)
+    expect(await above()).toBe(start.y)
+  })
+}
+
+test('releasing over the one-pixel resource divider keeps the proposed order', async ({ page }) => {
+  await openCalendar(page, 'timeline', 'Таймлайн ресурсов')
+  const a = rowHeader(page, 'studioA')
+  const b = rowHeader(page, 'studioB')
+  const after = async () => (await a.boundingBox())!.y > (await b.boundingBox())!.y
+  await moveHeader(page, 'studioA', 'studioB', .7)
+  await expect.poll(after).toBe(true)
+  const slot = (await a.boundingBox())!
+  await page.mouse.move(slot.x + 95, slot.y + slot.height)
+  await page.mouse.up()
+  await expect(a.locator('[data-drop-slot]')).toHaveCount(0)
+  expect(await after()).toBe(true)
+})
+
+test('timeline rows follow their resources without nesting or reassigning bookings', async ({ page }) => {
+  await openCalendar(page, 'timeline', 'Таймлайн ресурсов')
+  const studioA = rowHeader(page, 'studioA')
+  const top = () => studioA.evaluate(el => el.getBoundingClientRect().top)
+  const original = await top()
+  await expect(studioA).toHaveCSS('cursor', 'default')
+  await moveHeader(page, 'studioA', 'studioB', .85)
+  await expect(page.locator('body')).toHaveCSS('cursor', 'default')
+  await expect.poll(top).toBeGreaterThan(original)
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect.poll(top).toBe(original)
+  await moveHeader(page, 'studioA', 'studioB', .85)
+  await page.mouse.up()
+  await selectPeriod(page, 'Неделя')
+  await expect.poll(top).toBeGreaterThan(original)
+  await expect(resourceLane(page, 'studioA')).toContainText('Запись вокала')
+  await expect(page.locator('.calendar-stage-expander')).toHaveCount(0)
+
+  const { lane } = await openPlanning(page)
+  const before = (await rowHeader(page, 'guitarist').boundingBox())!
+  await moveHeader(page, 'guitarist', 'singer', .85)
+  await page.mouse.up()
+  await button(page, 'Ресурсы').click()
+  await button(page, 'Ресурсы').click()
+  await expect.poll(() => rowHeader(page, 'guitarist').evaluate(el => el.getBoundingClientRect().top)).toBeGreaterThan(before.y)
+  await expect(lane('guitarist').locator('[data-task-id=guitars]')).toBeVisible()
+})
+
+test('resource categories fold, filter and restore independently of sorting and capacity', async ({ page }) => {
+  await page.setViewportSize({ width: 1376, height: 1100 })
+  await openCalendar(page, 'timeline', 'Таймлайн ресурсов')
+  const groups = page.locator('.calendar-category')
+  const labels = ['Помещения', 'Люди', 'Оборудование']
+  await expect(groups).toHaveText(labels)
+  const order = () => page.locator('.calendar-timeline-cell').evaluateAll(rows => rows.map(row => row.getAttribute('data-resource-id')))
+  const initial = await order()
+  await moveHeader(page, 'studioA', 'drummer', .7)
+  await page.mouse.up()
+  await expect(page.locator('[data-drop-slot]')).toHaveCount(0)
+  await expect.poll(order).toEqual(initial)
+  await moveHeader(page, 'microphone', 'recorder', .85)
+  await page.mouse.up()
+  await expect(page.locator('[data-drop-slot]')).toHaveCount(0)
+  await expect.poll(async () => (await order()).slice(-2)).toEqual(['recorder', 'microphone'])
+
+  await button(page, 'Помещения').click()
+  await expect(resourceLane(page, 'studioA')).toHaveCount(0)
+  await expect(resourceLane(page, 'producer')).toBeVisible()
+  await button(page, 'Категории').click()
+  await page.getByRole('checkbox', { name: 'Люди' }).click()
+  await expect(groups).toHaveText(['Помещения', 'Оборудование'])
+  await page.getByRole('checkbox', { name: 'Помещения' }).click()
+  await expect(groups).toHaveText(['Оборудование'])
+  await button(page, 'Показать все').click()
+  await button(page, 'Скрыть все').click()
+  await expect(groups).toHaveCount(0)
+  await expect(page.locator('.calendar-event')).toHaveCount(0)
+  await expect(page.getByText('Все категории скрыты')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await button(page, 'Категории').click()
+  await button(page, 'Показать все').click()
+  await page.keyboard.press('Escape')
+  await expect(groups).toHaveText(labels)
+  await expect(resourceLane(page, 'studioA')).toHaveCount(0)
+  await button(page, 'Помещения').click()
+  await expect.poll(async () => (await order()).slice(-2)).toEqual(['recorder', 'microphone'])
+  await expect(resourceLane(page, 'studioA')).toContainText('Запись дуэта')
+})
+
+test('dragging a shared booking keeps its other resources and never crosses categories', async ({ page }) => {
+  await page.setViewportSize({ width: 1376, height: 1100 })
+  await openCalendar(page, 'timeline', 'Таймлайн ресурсов')
+  const duet = (id: string) => resourceLane(page, id).locator('.calendar-event').filter({ hasText: 'Запись дуэта' })
+  const bounds = async (id: string) => (await duet(id).boundingBox())!
+  const original = await bounds('studioA')
+  const drag = async (from: string, to: string, dx = 0) => {
+    const source = await bounds(from)
+    const target = (await resourceLane(page, to).boundingBox())!
+    await duet(from).hover()
+    await page.mouse.down()
+    await page.mouse.move(source.x + source.width / 2 + dx, target.y + target.height / 2, { steps: 10 })
+  }
+  await drag('studioA', 'producer', -original.width)
+  await page.mouse.up()
+  for (const id of ['studioA', 'producer', 'microphone']) {
+    await expect(duet(id)).toHaveCount(1)
+    expect((await bounds(id)).x).toBeCloseTo(original.x, 0)
+  }
+
+  // The recorder is busy at 18:00. All three lanes must snap back together to 15:30–18:00.
+  await drag('microphone', 'recorder')
+  await expect(duet('recorder')).toBeVisible()
+  await expect(duet('microphone')).toHaveCount(0)
+  const earlier = original.x - original.width / 5
+  for (const id of ['studioA', 'producer', 'recorder']) {
+    await expect.poll(async () => (await bounds(id)).x).toBeCloseTo(earlier, 0)
+  }
+  await page.mouse.up()
+  await duet('producer').click()
+  const details = page.getByRole('dialog')
+  await expect(details).toContainText('Студия А')
+  await expect(details).toContainText('Портативный рекордер')
+  await expect(details).toContainText('15:30–18:00')
+  await page.keyboard.press('Escape')
+
+  await button(page, 'Категории').click()
+  await page.getByRole('checkbox', { name: 'Оборудование' }).click()
+  await page.keyboard.press('Escape')
+  await drag('studioA', 'studioA', original.width / 5)
+  await page.mouse.up()
+  await expect.poll(async () => (await bounds('studioA')).x).toBeCloseTo(earlier, 0)
+  await drag('studioA', 'studioA', -original.width / 5)
+  await page.mouse.up()
+  await button(page, 'Категории').click()
+  await button(page, 'Показать все').click()
+  await page.keyboard.press('Escape')
+  await expect(duet('recorder')).toBeVisible()
+  for (const id of ['studioA', 'producer', 'recorder']) {
+    expect((await bounds(id)).x).toBeCloseTo(earlier - original.width / 5, 0)
+  }
+})
+
+test('the paired timeline keeps assignment, room and equipment on the same Gantt interval', async ({ page }) => {
+  await openPlanning(page)
+  await page.setViewportSize({ width: 1376, height: 1300 })
+  const task = ganttBar(page, 'review')
+  const booking = (resource: string) => resourceLane(page, resource).locator('[data-task-id=review]')
+  await button(page, 'Люди').click()
+  const original = (await booking('studioA').boundingBox())!
+  const target = (await resourceLane(page, 'studioB').boundingBox())!
+  await booking('studioA').hover()
+  await page.mouse.down()
+  await page.mouse.move(original.x - original.width / 2, target.y + target.height / 2, { steps: 8 })
+  await expect(booking('studioB')).toBeVisible()
+  await expect(booking('studioA')).toHaveCount(0)
+  await page.mouse.up()
+  await button(page, 'Люди').click()
+  const x = (await task.boundingBox())!.x
+  expect(x).toBeCloseTo(original.x - original.width, 0)
+  const resources = page.getByRole('region', { name: 'Ресурсы', exact: true })
+  for (const id of ['producer', 'studioB', 'recorder']) {
+    // The equipment lanes can be outside Scheduler's mounted row window.
+    if (id === 'recorder') await resources.locator('[data-timeline-canvas=body]').evaluate(el => {
+      const body = el.parentElement!
+      body.scrollTop = body.scrollHeight
+    })
+    await expect(booking(id)).toBeVisible()
+    await expect.poll(async () => (await booking(id).boundingBox())!.x).toBeCloseTo(x, 0)
+  }
+  await button(page, 'Категории').click()
+  await button(page, 'Скрыть все').click()
+  await page.keyboard.press('Escape')
+  await expect(task).toBeVisible()
+  await button(page, 'Ресурсы').click()
+  await button(page, 'Ресурсы').click()
+  await expect(page.getByText('Все категории скрыты')).toBeVisible()
+  await button(page, 'Категории').click()
+  await button(page, 'Показать все').click()
+  await page.keyboard.press('Escape')
+  await expect(booking('studioB')).toBeVisible()
+})
+
+test('Gantt waits for a new dwell on the displaced task and ignores the empty slot', async ({ page }) => {
+  await openCalendar(page, 'gantt', 'Гантт')
+  const source = rowHeader(page, 'guitars')
+  const target = rowHeader(page, 'vocal')
+  const start = (await source.boundingBox())!
+  const original = (await target.boundingBox())!
+  const marker = target.locator('[data-drop-placement=inside]')
+  const x = start.x + 95
+  await moveHeader(page, 'guitars', 'vocal', .15)
+  // Cross in one move, then leave the pointer still over the gap.
+  const heldY = original.y + original.height * .6
+  await page.mouse.move(x, heldY)
+  await expect.poll(async () => (await target.boundingBox())!.y).toBeCloseTo(start.y, 0)
+  const gap = (await source.boundingBox())!
+  expect(heldY).toBeGreaterThan(gap.y)
+  expect(heldY).toBeLessThan(gap.y + gap.height)
+  await page.waitForTimeout(600)
+  await expect(marker).toHaveCount(0)
+
+  const moved = (await target.boundingBox())!
+  await page.mouse.move(x, moved.y + moved.height * .9)
+  await page.waitForTimeout(250)
+  await expect(marker).toHaveCount(0)
+  await expect(marker).toHaveCount(1)
+  await page.mouse.up()
+  await target.locator('.calendar-stage-expander').click()
+  await expect(source).toHaveCount(0)
+})
+
+test('Gantt sorts siblings, nests on dwell and detaches to the root from any frozen column', async ({ page }) => {
+  const { lane } = await openPlanning(page)
+  const header = (id: string) => rowHeader(page, id)
+  const titleX = (id: string) => header(id).locator('button').evaluate(el => el.getBoundingClientRect().x)
+  const root = await titleX('recording')
+  const child = await titleX('guitars')
+  await moveHeader(page, 'guitars', 'vocal', .85, 1)
+  await page.mouse.up()
+  await expect.poll(async () => (await header('guitars').boundingBox())!.y - (await header('vocal').boundingBox())!.y).toBeGreaterThan(0)
+  expect(await titleX('guitars')).toBe(child)
+  await moveHeader(page, 'guitars', 'vocal', .95)
+  await expect(header('vocal').locator('[data-drop-placement=inside]')).toHaveCount(1)
+  await page.mouse.up()
+  await expect.poll(() => titleX('guitars')).toBeGreaterThan(child)
+  await header('vocal').locator('.calendar-stage-expander').click()
+  await expect(header('guitars')).toHaveCount(0)
+  await expect(lane('guitarist').locator('[data-task-id=guitars]')).toBeVisible()
+  await header('vocal').locator('.calendar-stage-expander').click()
+  await moveHeader(page, 'guitars', 'postproduction', .08, 2)
+  await page.mouse.up()
+  await expect.poll(() => titleX('guitars')).toBe(root)
+  await header('recording').locator('.calendar-stage-expander').click()
+  await expect(header('guitars')).toBeVisible()
+  await expect(header('vocal')).toHaveCount(0)
+})
+
+test('Gantt follows the virtual rows under a stationary pointer during edge scrolling', async ({ page }) => {
+  await openPlanning(page)
+  const body = page.locator('.calendar-timeline-body:has(.calendar-timeline-cell)').first()
+  const viewport = (await body.boundingBox())!
+  const item = rowHeader(page, 'guitars')
+  const source = (await item.boundingBox())!
+  const x = source.x + 105
+  const y = viewport.y + viewport.height - 6
+  await page.mouse.move(x, source.y + source.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(x, y, { steps: 12 })
+  await expect.poll(() => body.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2)
+  await expect(item.locator('[data-drop-slot]')).toHaveCount(1)
+  await expect.poll(async () => {
+    const gap = await item.boundingBox()
+    return !!gap && gap.y < y && gap.y + gap.height > y
+  }).toBe(true)
+  await page.mouse.up()
+  await expect(item.locator('[data-drop-slot]')).toHaveCount(0)
+  expect((await item.boundingBox())!.y).toBeGreaterThan((await rowHeader(page, 'promotion').boundingBox())!.y)
+})
+
+test('resource slots fill from the top and snap a conflicting move to the closest free interval', async ({ page }) => {
+  await openCalendar(page, 'timeline', 'Таймлайн ресурсов')
+  const vocal = page.locator('.calendar-event').filter({ hasText: 'Запись вокала' })
+  const hall = resourceLane(page, 'hall')
+  const strings = hall.locator('.calendar-event').first()
+  const original = (await vocal.boundingBox())!
+  const single = (await resourceLane(page, 'studioA').boundingBox())!
+  const double = (await hall.boundingBox())!
+  const firstSlot = original.y - single.y
+  const offset = async (item: Locator) => (await item.boundingBox())!.y - double.y
+  expect(await offset(strings)).toBe(firstSlot)
+  const move = async (to: string, hours = 0) => {
+    const target = (await resourceLane(page, to).boundingBox())!
+    await vocal.hover()
+    await page.mouse.down()
+    await page.mouse.move(original.x + original.width * (.5 + hours / 3), target.y + target.height / 2, { steps: 10 })
+    await page.mouse.up()
+    await expect(resourceLane(page, to)).toContainText('Запись вокала')
+    expect((await hall.boundingBox())!.height).toBe(double.height)
+  }
+  await move('hall')
+  await expect.poll(() => offset(vocal)).toBe(firstSlot + double.height - single.height)
+  await move('studioB', 2)
+  await expect.poll(() => offset(strings)).toBe(firstSlot)
+  // 12:00–15:00 overlaps 13:00–16:00. The earlier gap ends at 13:00.
+  await expect.poll(async () => (await vocal.boundingBox())!.x).toBeCloseTo(original.x, 0)
+  await vocal.click()
+  await expect(page.getByRole('dialog')).toContainText('10:00–13:00')
+})
+
+test('planning shows one toolbar and time scale in the first open pane and fits the Gantt to its visible tasks', async ({ page }) => {
+  const { canvases, lane } = await openPlanning(page)
+  const gantt = button(page, 'Гантт')
+  const resources = button(page, 'Ресурсы')
+  const today = button(page, 'Сегодня')
+  const resourcePane = page.getByRole('region', { name: 'Ресурсы', exact: true })
+  const checkHeader = async (heading: Locator) => {
+    await expect(today).toHaveCount(1)
+    await expect(page.locator('[data-timeline-canvas=header]:visible')).toHaveCount(1)
+    const scale = resourcePane.locator('[data-timeline-canvas=header]')
+    if (heading === resources) {
+      await expect(scale).toBeVisible()
+      await expect(resourcePane.getByText('Ресурс', { exact: true })).toBeVisible()
+    } else {
+      await expect(scale).toBeHidden()
+      await expect.poll(() => resourcePane.evaluate(pane => {
+        const bottom = pane.querySelector('button')!.getBoundingClientRect().bottom
+        const gap = (selector: string) => pane.querySelector(selector)!.getBoundingClientRect().top - bottom
+        return Math.max(gap('.calendar-category'), gap('.calendar-category-lane'))
+      })).toBeLessThan(3)
+    }
+    const center = (control: Locator) => control.evaluate(el => el.getBoundingClientRect().y + el.clientHeight / 2)
+    await expect.poll(async () => Math.abs(await center(heading) - await center(today))).toBeLessThan(1)
+  }
+
+  await page.setViewportSize({ width: 1956, height: 1294 })
+  await checkHeader(gantt)
+  await resources.click()
+  await expect(canvases).toHaveCount(1)
+  const top = () => resources.evaluate(el => el.getBoundingClientRect().top)
+  const gap = async () => await top() - await lane('promotion').evaluate(el => el.getBoundingClientRect().bottom)
+  await expect.poll(gap).toBeCloseTo(10, 0)
+  const expanded = await top()
+  await page.locator('.calendar-timeline-cell[data-resource-id=recording] .calendar-stage-expander').click()
+  await expect.poll(top).toBeLessThan(expanded - 100)
+  await expect.poll(gap).toBeCloseTo(10, 0)
+
+  await page.setViewportSize({ width: 1376, height: 640 })
+  await expect(resources).toBeInViewport()
+  await expect.poll(() => canvases.evaluate(el => el.parentElement!.scrollHeight - el.parentElement!.clientHeight)).toBeGreaterThan(100)
+  await gantt.click()
+  await expect(today).toHaveCount(0)
+  await resources.click()
+  await checkHeader(resources)
+  await gantt.click()
+  await checkHeader(gantt)
+})
+
+test('dragging either planning divider shares the column width with every timeline', async ({ page }) => {
+  const { bar } = await openPlanning(page)
+  const dividers = page.locator('.calendar-timeline-divider')
+  const x = (index = 0) => dividers.nth(index).evaluate(el => el.getBoundingClientRect().x)
+  const resize = async (index: number, distance: number) => {
+    const rect = (await dividers.nth(index).boundingBox())!
+    const target = rect.x + distance
+    const y = rect.y + rect.height / 2
+    await page.mouse.move(rect.x + rect.width / 2, y)
+    await page.mouse.down()
+    await page.mouse.move(target + rect.width / 2, y, { steps: 6 })
+    await expect.poll(() => x()).toBeCloseTo(target, 0)
+    await expect.poll(() => x(1)).toBeCloseTo(target, 0)
+    await page.mouse.up()
+    await expect.poll(async () => {
+      const task = (await ganttBar(page, 'recording').boundingBox())!
+      const assigned = (await bar('recording').boundingBox())!
+      return Math.abs(task.x - assigned.x) + Math.abs(task.width - assigned.width)
+    }).toBeLessThan(1)
+    return target
+  }
+
+  await resize(0, 94)
+  const width = await resize(1, -42)
+  await selectPeriod(page, 'Неделя')
+  await button(page, 'Гантт').click()
+  await button(page, 'Гантт').click()
+  await expect.poll(() => x()).toBeCloseTo(width, 0)
+  await expect.poll(() => x(1)).toBeCloseTo(width, 0)
+  await openCalendar(page, 'timeline', 'Таймлайн ресурсов')
+  await expect.poll(() => x()).toBeCloseTo(width, 0)
+  await openCalendar(page, 'gantt', 'Гантт')
+  await expect.poll(() => x()).toBeCloseTo(width, 0)
+  await page.reload()
+  await expect.poll(() => x()).toBeCloseTo(width, 0)
+})
+
+test('Gantt and resources share horizontal scrolling, zoom and presets across collapsed panes', async ({ page }) => {
+  const { canvases, bar } = await openPlanning(page)
+  const aligned = async () => {
+    const top = await ganttBar(page, 'recording').boundingBox()
+    const bottom = await bar('recording').boundingBox()
+    if (!top || !bottom) return false
+    return Math.abs(top.x - bottom.x) < 1 && Math.abs(top.width - bottom.width) < 1
+  }
+  const position = async () => (await bar('recording').boundingBox())!
+  const original = await position()
+  await bar('recording').hover()
+  await page.mouse.wheel(90, 0)
+  await expect.poll(async () => (await position()).x).toBeCloseTo(original.x - 90, 0)
+  await expect.poll(aligned).toBe(true)
+  await expect.poll(() => page.locator('[data-timeline-canvas]').evaluateAll(nodes =>
+    new Set(nodes.map(el => el.parentElement!.scrollLeft)).size)).toBe(1)
+  await bar('recording').hover()
+  await page.keyboard.down('Control')
+  await page.mouse.wheel(0, 170)
+  await page.keyboard.up('Control')
+  await expect.poll(async () => (await position()).width).toBeLessThan(original.width * 0.8)
+  await expect.poll(aligned).toBe(true)
+  await button(page, 'Гантт').click()
+  await expect(canvases).toHaveCount(1)
+  await selectPeriod(page, 'Неделя')
+  await button(page, 'Гантт').click()
+  await expect(canvases).toHaveCount(2)
+  await expect.poll(aligned).toBe(true)
+  await button(page, 'Ресурсы').click()
+  await expect(canvases).toHaveCount(1)
+  await selectPeriod(page, 'День')
+  await button(page, 'Ресурсы').click()
+  await expect(canvases).toHaveCount(2)
+  await expect.poll(aligned).toBe(true)
+  await page.getByRole('radio', { name: 'English' }).click()
+  await expect(button(page, 'Resources')).toHaveAttribute('aria-expanded', 'true')
+  await expect.poll(aligned).toBe(true)
+})
+
+test('Gantt and resources propagate automatic scheduling in both directions, including after folding the tree', async ({ page }) => {
+  const { bar } = await openPlanning(page)
+  const auto = page.getByRole('switch', { name: 'Автопланирование' })
+  await auto.click()
+  await expect(auto).toBeChecked()
+  const guitars = bar('guitars')
+  const original = (await guitars.boundingBox())!
+  const drums = bar('drums')
+  const start = (await drums.boundingBox())!
+  const hour = start.width / 2
+  await drums.hover()
+  await page.mouse.down()
+  await page.mouse.move(start.x + start.width / 2 + 3 * hour, start.y + start.height / 2, { steps: 8 })
+  const next = original.x + 2 * hour
+  const projected = page.locator('[data-preview=guitars]')
+  await expect(projected).toBeVisible()
+  expect((await projected.boundingBox())!.x).toBeCloseTo(next, 0)
+  expect((await guitars.boundingBox())!.x).toBeCloseTo(next, 0)
+  await expect(page.locator('.calendar-timeline-cell[data-resource-id=takesReady] time')).toContainText('15:30')
+  await page.mouse.up()
+  await expect(projected).toHaveCount(0)
+  await expect.poll(async () => (await ganttBar(page, 'guitars').boundingBox())!.x).toBeCloseTo(next, 0)
+
+  await button(page, 'Гантт').click()
+  await expect(auto).toBeChecked()
+  const again = (await drums.boundingBox())!
+  await drums.hover()
+  await page.mouse.down()
+  await page.mouse.move(again.x + again.width / 2 + hour, again.y + again.height / 2, { steps: 6 })
+  await page.mouse.up()
+  await expect.poll(async () => (await guitars.boundingBox())!.x).toBeCloseTo(next + hour, 0)
+  await button(page, 'Гантт').click()
+  await expect.poll(async () => (await ganttBar(page, 'guitars').boundingBox())!.x).toBeCloseTo(next + hour, 0)
+  const drag = await grabTask(page, 'drums', 'end')
+  await drag.move(0.5)
+  await expect.poll(async () => (await guitars.boundingBox())!.x).toBeCloseTo(next + 1.5 * hour, 0)
+  await page.mouse.up()
+  await expect.poll(async () => (await ganttBar(page, 'guitars').boundingBox())!.x).toBeCloseTo(next + 1.5 * hour, 0)
+})

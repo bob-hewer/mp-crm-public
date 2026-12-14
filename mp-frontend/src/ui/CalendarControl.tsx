@@ -11,7 +11,7 @@ import { FieldHelp } from './FieldActions'
 import { SelectControl } from './ChoiceControls'
 import { defaultAppearance, smallerSize, type ControlAppearance } from './control-appearance'
 import { ControlPortalContext, popupSurface } from './control-portal'
-import { calendarDay, dayString, masks, rangeSeparator, temporalIssue, type CalendarKind, type TemporalKind } from './calendar-values'
+import { calendarDay, calendarFormats, dayString, rangeSeparator, temporalIssue, type CalendarKind, type TemporalKind } from './calendar-values'
 
 type Labels = (key: 'calendarPick' | 'calendarPickTime' | 'calendarPrevious' | 'calendarNext' | 'calendarMonth'
   | 'calendarHours' | 'calendarMinutes' | 'calendarUnavailable' | 'calendarFrom' | 'calendarTo' | 'calendarRangeOrder' | 'time' | 'empty' | 'apply') => string
@@ -128,7 +128,7 @@ function Picker({ kind, t, locale, dark, value, apply }: PickerProps) {
   )
 }
 
-export function CalendarControl({ kind, locale, t, value, onValueChange, label, appearance, disabled, clearLabel, endContent }: {
+export function CalendarControl({ kind, locale, t, value, onValueChange, label, appearance, disabled, clearLabel, endContent, placeholder, durationFormat }: {
   kind: TemporalKind
   locale: 'ru' | 'en'
   t: Labels
@@ -139,19 +139,28 @@ export function CalendarControl({ kind, locale, t, value, onValueChange, label, 
   disabled?: boolean
   clearLabel?: string
   endContent?: ReactNode
+  placeholder?: string
+  // When days have their own input, the remaining segment uses HH:MM:SS.
+  durationFormat?: 'days' | 'clock'
 }) {
   const portal = useContext(ControlPortalContext)
   const trigger = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
-  const { ref, maskRef } = useIMask<HTMLInputElement, typeof masks[TemporalKind]>(masks[kind], {
-    onAccept: (text, _, event) => { if (event) onValueChange(text) },
+  const calendar = calendarFormats[locale]
+  const masks = calendar.masks
+  const hasDate = kind !== 'duration' && kind !== 'time'
+  const display = hasDate ? calendar.display(value) : value
+  const clockDuration = kind === 'duration' && durationFormat === 'clock'
+  const options = clockDuration ? { mask: masks.time.mask + ':00' } : masks[kind]
+  const { ref, maskRef } = useIMask<HTMLInputElement, typeof masks[TemporalKind]>(options, {
+    onAccept: (text, _, event) => { if (event) onValueChange(hasDate ? calendar.read(text) : text) },
   })
   // IMask owns the DOM while typing. Synchronize programmatic clear, picker
   // selection and Escape without staging another user edit.
   useEffect(() => {
     const mask = maskRef.current
-    if (mask && mask.value !== value) mask.value = value
-  }, [value, maskRef])
+    if (mask && mask.value !== display) mask.value = display
+  }, [display, maskRef])
   const pick = t(kind === 'time' ? 'calendarPickTime' : 'calendarPick')
   const picker = kind !== 'duration' && (
     <Popover.Root open={open && !disabled} onOpenChange={setOpen}>
@@ -171,8 +180,8 @@ export function CalendarControl({ kind, locale, t, value, onValueChange, label, 
     </Popover.Root>
   )
   return (
-    <InputControl ref={ref} label={label} appearance={appearance} disabled={disabled} defaultValue={value}
-      inputMode="numeric" className="tabular-nums" onKeyDown={event => {
+    <InputControl ref={ref} label={label} appearance={appearance} disabled={disabled} defaultValue={display} placeholder={placeholder}
+      inputMode="numeric" className={clockDuration ? 'text-center tabular-nums' : 'tabular-nums'} onKeyDown={event => {
         if (event.altKey && event.key === 'ArrowDown' && trigger.current) {
           event.preventDefault()
           trigger.current.click()

@@ -64,7 +64,7 @@ test('direct child counts, disclosure, selection and optional completion survive
 })
 
 for (const layout of ['Однострочный', 'Двухстрочный']) {
-  test(`a real row slot follows the displaced sibling in both directions — ${layout}`, async ({ page }) => {
+  test(`a branch moves one third into its sibling in either direction — ${layout}`, async ({ page }) => {
     await page.getByRole('combobox', { name: 'Макет строки' }).click()
     await page.getByRole('option', { name: layout }).click()
     const source = row(page, '2044')
@@ -74,20 +74,22 @@ for (const layout of ['Однострочный', 'Двухстрочный']) {
     const target = (await sibling.boundingBox())!
     const x = start.x + 24
     await begin(source)
-    const threshold = target.y + target.height / 2
-    await page.mouse.move(x, threshold - 5, { steps: 6 })
+    const down = target.y + target.height / 3
+    await page.mouse.move(x, down - 3, { steps: 6 })
     await expect(following(source)).toHaveAttribute('data-record', '2038')
     await expect(following(child)).toHaveAttribute('data-record', '2042')
-    await page.mouse.move(x, threshold + 5)
+    await page.mouse.move(x, down + 3)
     await expect(following(sibling)).toHaveAttribute('data-drop-slot', 'true')
     await expect(following(source)).toHaveAttribute('data-record', '2038')
     await expect.poll(async () => (await sibling.boundingBox())!.y).toBeCloseTo(start.y, 0)
     expect((await source.boundingBox())!.height).toBeCloseTo(start.height)
-    await page.mouse.move(x, start.y + target.height / 2 + 5, { steps: 8 })
+    const moved = (await sibling.boundingBox())!
+    const up = moved.y + moved.height * 2 / 3
+    await page.mouse.move(x, up + 3, { steps: 8 })
     await expect(following(sibling)).toHaveAttribute('data-drop-slot', 'true')
-    await page.mouse.move(x, start.y + target.height / 2 - 5)
+    await page.mouse.move(x, up - 3)
     await expect(following(child)).toHaveAttribute('data-record', '2042')
-    await page.mouse.move(x, threshold + 5, { steps: 8 })
+    await page.mouse.move(x, down + 3, { steps: 8 })
     await page.mouse.up()
     await expect(slot(page)).toHaveCount(0)
     await expect(following(sibling)).toHaveAttribute('data-record', '2044')
@@ -96,7 +98,7 @@ for (const layout of ['Однострочный', 'Двухстрочный']) {
   })
 }
 
-test('reversing over the gap does not recross the old midpoint of an eligible parent', async ({ page }) => {
+test('reversing over the gap does not recross the old threshold of an eligible parent', async ({ page }) => {
   await page.getByRole('button', { name: 'Свернуть все ветки' }).click()
   const source = row(page, '2048')
   const target = row(page, '2047')
@@ -112,13 +114,64 @@ test('reversing over the gap does not recross the old midpoint of an eligible pa
   await expect(branch(page, '2047')).toHaveAttribute('aria-expanded', 'false')
 })
 
+test('a displaced neighbour starts a fresh dwell only at its new position', async ({ page }) => {
+  await page.getByRole('button', { name: 'Свернуть все ветки' }).click()
+  const source = row(page, '2048')
+  const target = row(page, '2047')
+  const start = (await source.boundingBox())!
+  const { x, y, height } = (await target.boundingBox())!
+  await begin(source)
+  await aim(target, .05)
+  // Stop immediately after the swap. No further pointer event can clear a stale timer.
+  const heldY = y + height * .6
+  await page.mouse.move(x + 40, heldY)
+  await expect(following(target)).toHaveAttribute('data-drop-slot', 'true')
+  await expect.poll(async () => (await target.boundingBox())!.y).toBeCloseTo(start.y, 0)
+  const gap = (await source.boundingBox())!
+  expect(heldY).toBeGreaterThan(gap.y)
+  expect(heldY).toBeLessThan(gap.y + gap.height)
+  // Wait beyond the 500 ms dwell without moving the mouse off the empty slot.
+  await page.waitForTimeout(600)
+  await expect(marker(page)).toHaveCount(0)
+  await expect(source).toHaveAttribute('aria-level', '1')
+
+  await aim(target, .95)
+  await page.waitForTimeout(250)
+  await expect(marker(page)).toHaveCount(0)
+  await expect(target).toHaveAttribute('data-drop-placement', 'inside')
+  await expect(source).toHaveAttribute('data-parent', '2047')
+  await page.mouse.up()
+  await expect(slot(page)).toHaveCount(0)
+  await expect(source).toHaveAttribute('data-parent', '2047')
+})
+
+for (const [edge, sourceId, targetId, fraction] of [
+  ['top', '2048', '2047', .05],
+  ['bottom', '2047', '2048', .95],
+] as const) {
+  test(`dwell near the ${edge} edge of a row nests a branch without crossing the reorder threshold`, async ({ page }) => {
+    await page.getByRole('button', { name: 'Свернуть все ветки' }).click()
+    const source = row(page, sourceId)
+    const target = row(page, targetId)
+    await begin(source)
+    await aim(target, fraction)
+    await expect(source).toHaveAttribute('aria-level', '1')
+    await expect(target).toHaveAttribute('data-drop-placement', 'inside')
+    await expect(source).toHaveAttribute('data-parent', targetId)
+    await page.mouse.up()
+    await expect(slot(page)).toHaveCount(0)
+    await expect(source).toHaveAttribute('data-parent', targetId)
+    await expect(source).toHaveAttribute('aria-level', '2')
+  })
+}
+
 test('dwell nests an entire branch and opens the destination, Escape leaves the tree untouched', async ({ page }) => {
   const source = row(page, '2044')
   const target = row(page, '2047')
   await branch(page, '2047').click()
   for (const cancel of [true, false]) {
     await begin(source)
-    await aim(target)
+    await aim(target, .05)
     await expect(target).toHaveAttribute('data-drop-placement', 'inside')
     await expect(following(target)).toHaveAttribute('data-drop-slot', 'true')
     await expect(source).toHaveAttribute('data-parent', '2047')
@@ -149,9 +202,12 @@ test('a descendant cannot receive its ancestor, and leaving a nesting target ins
   await page.mouse.up()
   await expect(roots(page).first()).toHaveAttribute('data-record', '2048')
   await begin(row(page, '2046'))
-  await aim(row(page, '2048'))
+  await aim(row(page, '2048'), .8)
   await expect(row(page, '2048')).toHaveAttribute('data-drop-placement', 'inside')
   await aim(row(page, '2048'), 0.95)
+  await expect(row(page, '2048')).toHaveAttribute('data-drop-placement', 'inside')
+  await aim(row(page, '2047'), 0.1)
+  await expect(marker(page)).toHaveCount(0)
   await expect(following(slot(page))).toHaveAttribute('data-record', '2047')
   await expect(slot(page)).toHaveAttribute('aria-level', '1')
   await page.mouse.up()

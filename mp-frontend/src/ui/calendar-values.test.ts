@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { calendarDay, dayString, durationSeconds, temporalIssue } from './calendar-values'
+import { calendarDay, calendarFormats, dayString, durationSeconds, temporalIssue } from './calendar-values'
 
 it('accepts ISO calendar days without moving local midnight to another day', () => {
   for (const date of ['0001-01-01', '2024-02-29', '9999-12-31']) {
@@ -29,5 +29,25 @@ it('uses days, hours and minutes and enforces the duration limit in seconds', ()
   expect(temporalIssue('duration', '3652:12:01')).toBe('calendarDurationLimit')
   for (const text of ['00:24:00', '00:00:60', '00:00', '0012']) {
     expect(temporalIssue('duration', text)).toBe('calendarDurationFormat')
+  }
+})
+
+it('uses the same locale order for timestamps, typed dates and each end of an interval', () => {
+  const instant = new Date(2024, 1, 29, 0, 7).getTime()
+  for (const [locale, first, last] of [
+    ['ru', '29.02.2024', '01.03.2024'],
+    ['en', '02/29/2024', '03/01/2024'],
+  ] as const) {
+    const calendar = calendarFormats[locale]
+    const range = '2024-02-29 00:07 – 2024-03-01 15:00'
+    const text = first + ', 00:07 – ' + last + ', 15:00'
+    expect(calendar.format(instant)).toBe(first + ', 00:07')
+    expect(calendar.display(range)).toBe(text)
+    expect(calendar.read(text)).toBe(range)
+    expect(calendar.read('')).toBe('')
+    const draft = first + ' – ' + last.slice(0, 7)
+    expect(calendar.display(calendar.read(draft))).toBe(draft)
+    expect(temporalIssue('dateRange', calendar.read(draft))).toBe('calendarDateFormat')
+    expect(calendar.read(calendar.display('2026-02-29'))).toBe('2026-02-29')
   }
 })

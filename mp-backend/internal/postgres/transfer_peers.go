@@ -119,7 +119,11 @@ func (t *recordTx) compareImportPeers(object string, rows []records.Node, types 
 
 	patches := make([]map[string]any, len(rows))
 	for i, row := range rows {
-		input, err := t.decoder.DecodeMatchValues(t.actor, object, row.Values)
+		values, err := t.importMatchValues(row)
+		if err != nil {
+			return err
+		}
+		input, err := t.decoder.DecodeMatchValues(t.actor, object, values)
 		if err != nil {
 			return err
 		}

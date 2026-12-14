@@ -31,8 +31,34 @@ export type Placement<T> = {
   inside?: boolean
 }
 
+// Recheck after the slot moves and again at expiry. Neither a layout
+// change nor a stationary pointer is guaranteed to emit another drag event.
+export function watchRowDwell(check: (elapsed: boolean) => void) {
+  const frame = requestAnimationFrame(() => check(false))
+  const timer = setTimeout(() => check(true), 500)
+  return () => {
+    cancelAnimationFrame(frame)
+    clearTimeout(timer)
+  }
+}
+
+type RowBounds = { top: number; height: number }
+export type RowHover<T> = {
+  slot?: Placement<T>
+  candidate?: RowBounds & { node: Branch<T> }
+}
+
+// Measure from the edge facing the moving slot, even after its neighbour
+// has shifted. In a new group without a slot, use the nearest edge.
+export function insertAfter(y: number, top: number, height: number, slotTop?: number) {
+  if (slotTop === undefined) return y >= top + height / 2
+  return slotTop < top ? y >= top + height / 3 : y > top + height * 2 / 3
+}
+
 export function recordOutline<T>(
-  data: readonly T[], rowId: (record: T) => string, hierarchy: RecordHierarchy<T>, groupBy?: (record: T) => string,
+  data: readonly T[], rowId: (record: T) => string,
+  hierarchy: Pick<RecordHierarchy<T>, 'parentId' | 'allRecords' | 'maxDepth' | 'canMove' | 'canAccept'>,
+  groupBy?: (record: T) => string,
 ) {
   const nodes = new Map<string, Branch<T>>()
   const roots: Branch<T>[] = []
@@ -105,6 +131,17 @@ export function recordOutline<T>(
     const index = siblings(parent, anchor.group).filter(row => row !== source).indexOf(anchor)
     if (index >= 0) return { group: anchor.group, parent, index: index + Number(after) }
   }
+  function hoverRow(source: Branch<T>, node: Branch<T>, bounds: RowBounds, y: number,
+    slotTop: number | undefined, previous: RowHover<T>): RowHover<T> {
+    const { top, height } = bounds
+    const pending = previous.candidate
+    if (inBranch(source, node)) return { slot: previous.slot }
+    const slot = beside(source, node, insertAfter(y, top, height, slotTop))
+    if (y < top || y >= top + height || !inside(source, node)) return { slot }
+    const candidate = pending?.node === node && pending.top === top && pending.height === height
+      ? pending : { node, top, height }
+    return { slot, candidate }
+  }
   function step(source: Branch<T>, current: Placement<T> | undefined, direction: Direction): Placement<T> | undefined {
     const parent = current ? current.parent : parentOf(source)
     const group = current ? current.group : source.group
@@ -116,5 +153,5 @@ export function recordOutline<T>(
     const next = index + (direction === 'up' ? -1 : 1)
     if (next >= 0 && next <= rest.length) return { group, parent, index: next }
   }
-  return { nodes, visible, parentOf, siblings, remainingRoots, canMove, inBranch, accepts, inside, beside, step }
+  return { nodes, visible, parentOf, siblings, remainingRoots, canMove, inBranch, accepts, inside, beside, hoverRow, step }
 }

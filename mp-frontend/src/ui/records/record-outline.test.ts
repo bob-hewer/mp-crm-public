@@ -1,14 +1,35 @@
 import { expect, it } from 'vitest'
 import { recordOutline } from './record-outline'
 
+it('uses the third facing the gap and restarts nesting on a displaced row', () => {
+  const tree = recordOutline(['a', 'b'], id => id, { parentId: () => undefined })
+  const a = tree.nodes.get('a')!
+  const b = tree.nodes.get('b')!
+  const bounds = { top: 60, height: 60 }
+  const enter = tree.hoverRow(a, b, bounds, 60, 0, {})
+  expect(enter.candidate?.node).toBe(b)
+  expect(enter.slot?.index).toBe(0)
+  const crossed = tree.hoverRow(a, b, bounds, 80, 0, enter)
+  expect(crossed.slot?.index).toBe(1)
+  expect(crossed.candidate).toBe(enter.candidate)
+  const gap = tree.hoverRow(a, a, bounds, 119, 60, crossed)
+  expect(gap.slot).toBe(crossed.slot)
+  expect(gap.candidate).toBeUndefined()
+  const moved = { top: 0, height: 60 }
+  const returning = tree.hoverRow(a, b, moved, 41, 60, crossed)
+  expect(returning.slot?.index).toBe(1)
+  expect(returning.candidate?.node).toBe(b)
+  expect(returning.candidate).not.toBe(enter.candidate)
+  expect(tree.hoverRow(a, b, moved, 40, 60, crossed).slot?.index).toBe(0)
+  expect(tree.hoverRow(a, b, moved, 60, 60, crossed).candidate).toBeUndefined()
+})
+
 it('checks maximum depth against even the filtered-out descendants and rejects cycles and locked parents', () => {
   const rows = ['album', 'mix', 'master', 'podcast', 'guest', 'done', 'locked']
   const parents: Record<string, string> = { mix: 'album', master: 'mix', guest: 'podcast' }
   const tree = recordOutline(rows.filter(id => id !== 'master'), id => id, {
     allRecords: rows, parentId: id => parents[id], maxDepth: 3,
     canAccept: id => id !== 'done', canMove: id => id !== 'locked',
-    countLabel: '', toggleLabel: () => '', rootLabel: '', expandAllLabel: '', collapseAllLabel: '',
-    onParentChange: () => {},
   })
   const node = (id: string) => tree.nodes.get(id)!
   expect(tree.inside(node('album'), node('podcast'))?.parent).toBe(node('podcast'))
@@ -26,8 +47,6 @@ it('groups before nesting while cycle and depth checks still follow the original
   const parents: Record<string, string> = { mix: 'project', master: 'mix', leaf: 'master' }
   const hierarchy = {
     allRecords: rows, parentId: (id: string) => parents[id], maxDepth: 3,
-    countLabel: '', toggleLabel: () => '', rootLabel: '', expandAllLabel: '', collapseAllLabel: '',
-    onParentChange: () => {},
   }
   const grouped = recordOutline(rows, id => id, hierarchy, id => id === 'mix' ? 'closed' : 'active')
   const node = (id: string) => grouped.nodes.get(id)!

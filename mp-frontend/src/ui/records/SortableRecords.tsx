@@ -1,6 +1,7 @@
 import { DragDropProvider, DragOverlay, KeyboardSensor, PointerSensor, type DragDropEventHandlers } from '@dnd-kit/react'
 import { isSortable } from '@dnd-kit/react/sortable'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { insertAfter } from './record-outline'
 
 // A title opens the record on click and moves it on drag. Keep dnd-kit's
 // default activation rules for checkboxes, editors and other row actions.
@@ -59,20 +60,22 @@ function insertionSlot(viewport: HTMLElement, id: string, x: number, y: number):
     const column = lane.dataset.column
     if (!list || !column) continue
     const origin = list.getBoundingClientRect().top
+    // Lists reserve an empty row. Kanban cards retain their centre threshold.
+    const slotTop = list.querySelector<HTMLElement>(':scope > [data-drop-slot]')?.offsetTop
     let index = 0
     // Layout offsets reflect where the neighbours are now, even while the
     // sortable transition is animating them out of their previous positions.
     for (const item of list.querySelectorAll<HTMLElement>(':scope > [data-record]')) {
       if (item.dataset.record === id) continue
-      if (y < origin + item.offsetTop + item.offsetHeight / 2) break
+      if (!insertAfter(y - origin, item.offsetTop, item.offsetHeight, slotTop)) break
       index++
     }
     return { column, index }
   }
 }
 
-// Each group is a column. The board and lists use the same insertion
-// thresholds, pointer tracking, keyboard preview and cancellation behaviour.
+// Each group is a column. Boards and lists share pointer tracking,
+// keyboard previews and cancellation.
 export function SortableRecords<T, Column extends RecordColumn<T>>({
   columns, label, className, onMove, rowId, sensors, preview, children,
 }: SortableProps<T, Column>) {

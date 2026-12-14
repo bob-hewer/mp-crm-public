@@ -554,16 +554,48 @@ test('personal views retain distinct filters, sorting and selection per object a
   await expect(rows).toHaveCount(8)
 })
 
+async function switchViewer(page: Page, value: string) {
+  await button(header(page), 'Меню пользователя').click()
+  await choose(page, 'Пользователь в примере', value)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+}
+
+test('a recipient can sort a shared table after reordering the same view as a list', async ({ page }) => {
+  const dialog = page.getByRole('dialog')
+  const name = 'Общие сделки'
+  await button(viewTabs(page), 'Добавить представление').click()
+  await dialog.getByRole('textbox', { name: 'Название представления' }).fill(name)
+  await choose(page, 'Вид', 'Список')
+  await choose(page, 'Доступ', 'Общее')
+  await button(dialog, 'Создать').click()
+
+  await switchViewer(page, records.contact2)
+  await viewTab(page, name).click()
+  await dragDeal(page, 2, dealRecord(page, 1))
+  await expectDealOrder(page.locator('main'), 2, 1, 3, 4, 5, 6, 7, 8)
+
+  await switchViewer(page, records.contact1 + ' · Администратор')
+  await editView(page, name)
+  await choose(page, 'Вид', 'Таблица')
+  await button(dialog, 'Сохранить').click()
+  await switchViewer(page, records.contact2)
+  const amount = page.getByRole('columnheader', { name: 'Сумма' })
+  const first = page.locator('main tbody tr').first()
+  await expect(first).toContainText(records.deal2)
+  await amount.getByRole('button').click()
+  await expect(amount).toHaveAttribute('aria-sort', 'ascending')
+  await expect(first).toContainText(records.deal3)
+
+  await switchViewer(page, records.contact1 + ' · Администратор')
+  await expect(amount).not.toHaveAttribute('aria-sort')
+  await expect(first).toContainText(records.deal1)
+})
+
 test('a shared preset and a targeted personal view have different audiences', async ({ page }) => {
   const dialog = page.getByRole('dialog')
   const add = button(viewTabs(page), 'Добавить представление')
   const name = dialog.getByRole('textbox', { name: 'Название представления' })
-  async function switchTo(value: string) {
-    await button(header(page), 'Меню пользователя').click()
-    await choose(page, 'Пользователь в примере', value)
-    await page.keyboard.press('Escape')
-    await expect(dialog).toHaveCount(0)
-  }
   await add.click()
   await name.fill('Для всех')
   await choose(page, 'Вид', 'Канбан')
@@ -572,20 +604,20 @@ test('a shared preset and a targeted personal view have different audiences', as
   await expect(dialog.getByRole('checkbox')).toHaveCount(0)
   await button(dialog, 'Создать').click()
   await expect(page.locator('main [data-column]')).toHaveCount(3)
-  await switchTo(records.contact2)
+  await switchViewer(page, records.contact2)
   await expect(viewTab(page, 'Для всех')).toBeVisible()
   await add.click()
   await expect(chooser(page, 'Доступ')).toHaveCount(0)
   await name.fill('Для двоих')
   await dialog.getByRole('checkbox', { name: records.contact3 }).click()
   await button(dialog, 'Создать').click()
-  await switchTo(records.contact3)
+  await switchViewer(page, records.contact3)
   await viewTab(page, 'Для двоих').click()
   await editView(page, 'Для двоих')
   await expect(button(dialog, 'Сохранить личную копию')).toBeVisible()
   await expect(button(dialog, 'Удалить представление')).toHaveCount(0)
   await button(dialog, 'Отмена').click()
-  await switchTo(records.contact1 + ' · Администратор')
+  await switchViewer(page, records.contact1 + ' · Администратор')
   await expect(viewTab(page, 'Для двоих')).toHaveCount(0)
   await expect(viewTab(page, 'Для всех')).toHaveAttribute('aria-selected', 'true')
 })
@@ -682,6 +714,44 @@ test('calendar modes share event moves and use the same compact controls', async
   await expect(day('10')).toContainText(records.deal1)
   await viewTab(page, 'Список').click()
   await expect(dealRecord(page, 1).locator('time')).toContainText('10')
+})
+
+test('task lists start nested, support dragging into a branch and honour saved flat mode', async ({ page }) => {
+  const tasks = button(rail(page), 'Задачи')
+  const task = (id: number) => page.locator(`main [data-record="personal-${id}"]`)
+  const save = button(page.getByRole('dialog'), 'Сохранить')
+  await tasks.click()
+  await viewTab(page, 'Список').click()
+  await expect(task(8)).toHaveAttribute('aria-level', '4')
+  await expect(task(1).locator('button[aria-expanded]')).toHaveText('1/2')
+
+  const source = (await task(7).boundingBox())!
+  const target = (await task(6).boundingBox())!
+  await page.mouse.move(source.x + 5, source.y + source.height / 2)
+  await page.mouse.down()
+  const edge = source.y < target.y ? .1 : .9
+  await page.mouse.move(target.x + 40, target.y + target.height * edge, { steps: 10 })
+  await expect(task(6)).toHaveAttribute('data-drop-placement', 'inside')
+  await page.mouse.up()
+  await expect(task(7)).toHaveAttribute('data-parent', 'personal-6')
+
+  await editView(page, 'Список')
+  await choose(page, 'Группировка', 'Этап')
+  await save.click()
+  await expect(task(6)).toHaveAttribute('data-parent', 'personal-1')
+  await expect(task(7)).toHaveAttribute('aria-level', '1')
+  await editView(page, 'Список')
+  await choose(page, 'Группировка', 'Без группировки')
+  await save.click()
+  await expect(task(7)).toHaveAttribute('data-parent', 'personal-6')
+
+  await editView(page, 'Список')
+  await page.getByRole('switch', { name: 'Иерархический список' }).click()
+  await save.click()
+  await page.reload()
+  await tasks.click()
+  await expect(task(8)).toBeVisible()
+  await expect(task(8)).not.toHaveAttribute('aria-level')
 })
 
 test('hierarchical lists retain nesting across group and layout changes', async ({ page }) => {

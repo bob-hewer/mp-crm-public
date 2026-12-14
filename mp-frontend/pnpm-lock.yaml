@@ -182,7 +182,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  '@fullcalendar/react-scheduler@7.1.5': 130c5ff12978636cece1ff844ac63195c91d21ed4854580b3c83ae5cedfd0610
+  '@fullcalendar/react-scheduler@7.1.5': 835fafd59d2557f669058e4bbaef8d184d349a24667df40558ae06b1f296b20a
 
 importers:
 
@@ -211,7 +211,7 @@ importers:
         version: 7.1.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)
       '@fullcalendar/react-scheduler':
         specifier: 7.1.5
-        version: 7.1.5(patch_hash=130c5ff12978636cece1ff844ac63195c91d21ed4854580b3c83ae5cedfd0610)(@fullcalendar/react@7.1.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)
+        version: 7.1.5(patch_hash=835fafd59d2557f669058e4bbaef8d184d349a24667df40558ae06b1f296b20a)(@fullcalendar/react@7.1.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)
       '@fullcalendar/rrule':
         specifier: 7.1.5
         version: 7.1.5(rrule@2.8.1)(temporal-polyfill@1.0.9)
@@ -434,7 +434,7 @@ importers:
         version: 7.1.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)
       '@fullcalendar/react-scheduler':
         specifier: 7.1.5
-        version: 7.1.5(patch_hash=130c5ff12978636cece1ff844ac63195c91d21ed4854580b3c83ae5cedfd0610)(@fullcalendar/react@7.1.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)
+        version: 7.1.5(patch_hash=835fafd59d2557f669058e4bbaef8d184d349a24667df40558ae06b1f296b20a)(@fullcalendar/react@7.1.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)
       '@types/react':
         specifier: 19.3.3
         version: 19.3.3
@@ -3090,7 +3090,7 @@ snapshots:
       ical.js: 2.2.1
       temporal-polyfill: 1.0.9
 
-  '@fullcalendar/react-scheduler@7.1.5(patch_hash=130c5ff12978636cece1ff844ac63195c91d21ed4854580b3c83ae5cedfd0610)(@fullcalendar/react@7.1.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)':
+  '@fullcalendar/react-scheduler@7.1.5(patch_hash=835fafd59d2557f669058e4bbaef8d184d349a24667df40558ae06b1f296b20a)(@fullcalendar/react@7.1.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)':
     dependencies:
       '@full-ui/headless-calendar': 7.1.5(temporal-polyfill@1.0.9)
       '@full-ui/headless-grid': 7.1.5

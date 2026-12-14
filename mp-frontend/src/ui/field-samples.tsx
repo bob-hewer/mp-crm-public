@@ -5,7 +5,7 @@ import { parsePhoneNumber } from 'react-phone-number-input'
 import type en from '../../resources/i18n/en/fields.json'
 import { InputControl, type InputControlProps } from './ActionControls'
 import { CalendarControl } from './CalendarControl'
-import { temporalIssue } from './calendar-values'
+import { calendarFormats, temporalIssue } from './calendar-values'
 import { SelectControl } from './ChoiceControls'
 import { CollectionControl } from './CollectionControl'
 import { ControlGroup } from './ControlGroup'
@@ -33,10 +33,11 @@ export const sections = {
   collections: ['string_array', 'multi_phone', 'multi_email', 'multi_url', 'multi_contact', 'attachments'],
 } as const
 
-export function staticValues(t: FieldLabels) {
+export function staticValues(t: FieldLabels, locale: 'ru' | 'en') {
+  const { display } = calendarFormats[locale]
   return {
     auto_number: 'ALB-0042', expression: t('amount'), lookup: t('studio'), rollup: '9',
-    createdAt: t('created'), createdBy: t('editor'), updatedAt: t('updated'), updatedBy: t('producer'),
+    createdAt: display('2026-10-03 12:45'), createdBy: t('editor'), updatedAt: display('2026-10-08 15:10'), updatedBy: t('producer'),
     uuid: 'c744a3cc-4ff5-4e06-9d69-bfb3fc093bcb',
   }
 }

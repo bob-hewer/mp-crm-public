@@ -1,7 +1,7 @@
 import type { CalendarRef, SlotHeaderInfo } from '@fullcalendar/react'
 import { TimelineScale, type TimelineViewport } from '@mp-crm/fullcalendar-gantt'
 import { addDays, addHours, addMonths, addWeeks, addYears, setHours, startOfYear } from 'date-fns'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
 import { bindTimelineGestures } from './timeline-gestures'
 import { presetFor, shiftViewport, timelineScale } from './timeline-scale'
 
@@ -78,27 +78,94 @@ function slotLabel(info: SlotHeaderInfo) {
 type Frame = { scale: number; pivot: number; offset: number }
 const resting: Frame = { scale: 1, pivot: 0, offset: 0 }
 
-function createMotion(host?: RefObject<HTMLDivElement | null>) {
+// Scheduler's timelineLength() marks the elements whose own width or inset
+// follows time. Keep that small set only while a projection is active. The
+// virtual window can replace cells and bars between two animation frames.
+function projectTimeline(host: HTMLElement) {
+  const selector = '[style*="var(--timeline-scale"]'
+  const lengths = new Set<HTMLElement>()
+  const origins = new Set<HTMLElement>()
+  let scale = ''
+  let offset = ''
+
+  function register(element: HTMLElement) {
+    lengths.add(element)
+    if (element.style.insetInlineStart.includes('var(--timeline-offset')) origins.add(element)
+  }
+  host.querySelectorAll<HTMLElement>(selector).forEach(register)
+
+  // Mutation delivery precedes paint. Project newly mounted nodes even if
+  // the user holds the ruler still and there is no further animation frame.
+  const observer = new MutationObserver(records => {
+    if (records.some(record => record.removedNodes.length)) {
+      for (const element of lengths) {
+        if (host.contains(element)) continue
+        lengths.delete(element)
+        origins.delete(element)
+      }
+    }
+    function mount(element: HTMLElement) {
+      register(element)
+      element.style.setProperty('--timeline-scale', scale)
+      if (origins.has(element)) element.style.setProperty('--timeline-offset', offset)
+    }
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (!(node instanceof HTMLElement) || !host.contains(node)) continue
+        if (node.matches(selector)) mount(node)
+        if (node.childElementCount) node.querySelectorAll<HTMLElement>(selector).forEach(mount)
+      }
+    }
+  })
+  observer.observe(host, { childList: true, subtree: true })
+
+  return {
+    show(nextScale: string, nextOffset: string) {
+      if (scale !== nextScale) {
+        scale = nextScale
+        for (const element of lengths) element.style.setProperty('--timeline-scale', scale)
+      }
+      if (offset !== nextOffset) {
+        offset = nextOffset
+        for (const element of origins) element.style.setProperty('--timeline-offset', offset)
+      }
+    },
+    reset() {
+      observer.disconnect()
+      for (const element of lengths) element.style.removeProperty('--timeline-scale')
+      for (const element of origins) element.style.removeProperty('--timeline-offset')
+    },
+  }
+}
+
+function createMotion(hosts: () => Iterable<CanvasHost> = () => []) {
+  const active = new Map<HTMLElement, ReturnType<typeof projectTimeline>>()
   let value = resting
   let frame = 0
   const listeners = new Set<() => void>()
   function show(next: Frame) {
-    const element = host?.current
-    if (element && (value !== resting || next !== resting)) {
-      // Read the scroll position before React changes the SVG and its box.
-      // Reading here instead of a layout effect avoids an extra layout per tick.
-      const body = element.querySelector<HTMLElement>('[data-timeline-canvas=body]')
-      const header = element.querySelector<HTMLElement>('[data-timeline-canvas=header]')
-      if (body && header) {
+    if (next === resting) {
+      for (const projection of active.values()) projection.reset()
+      active.clear()
+    } else {
+      // Read both panes before the first CSS write to avoid a second layout.
+      const offsets = new Map<HTMLElement, number>()
+      for (const host of hosts()) {
+        const root = host.current
+        const body = root?.querySelector<HTMLElement>('[data-timeline-canvas=body]')
+        if (!root || !body) continue
         const pane = body.parentElement!
-        const width = next === resting ? 0 : pane.getBoundingClientRect().width
-        const origin = next === resting ? 0 :
-          pane.scrollLeft - (parseFloat(body.style.translate) || 0) + (next.pivot + 0.5) * width
-        const offset = (1 - next.scale) * origin + next.offset * width
-        for (const canvas of [header, body]) {
-          canvas.style.setProperty('--timeline-scale', next === resting ? '' : String(next.scale))
-          canvas.style.setProperty('--timeline-offset', next === resting ? '' : `${offset}px`)
+        const width = pane.getBoundingClientRect().width
+        const origin = pane.scrollLeft - (parseFloat(body.style.translate) || 0) + (next.pivot + 0.5) * width
+        offsets.set(root, (1 - next.scale) * origin + next.offset * width)
+      }
+      for (const [root, offset] of offsets) {
+        let projection = active.get(root)
+        if (!projection) {
+          projection = projectTimeline(root)
+          active.set(root, projection)
         }
+        projection.show(String(next.scale), `${offset}px`)
       }
     }
     const changed = value.scale !== next.scale
@@ -131,14 +198,12 @@ function createMotion(host?: RefObject<HTMLDivElement | null>) {
 
 const idleMotion = createMotion()
 
-// A horizontal pan only translates both canvases. Notify React only when
-// the planning layer needs to reproject its screen-sized link geometry.
+// Keep the provider stable. Only Gantt's planning layer consumes zoom frames.
 export function TimelineMotion({ motion = idleMotion, children }: {
   motion?: ReturnType<typeof createMotion>
   children: ReactNode
 }) {
-  const scale = useSyncExternalStore(motion.subscribe, motion.readScale)
-  return <TimelineScale value={scale}>{children}</TimelineScale>
+  return <TimelineScale value={motion}>{children}</TimelineScale>
 }
 
 function buffer(scale: ReturnType<typeof timelineScale>) {
@@ -164,20 +229,87 @@ function measureWindow(element: HTMLElement, current: Frame) {
   }
 }
 
+type Scale = ReturnType<typeof timelineScale>
+type CanvasHost = RefObject<HTMLDivElement | null>
+
+// The page owns one width preference, including when a linked pane is absent.
+export const defaultColumnsPercent = 38
+export const TimelineColumns = createContext<{
+  percent: number
+  resize: NonNullable<TimelineViewport['onColumnsResize']>
+} | null>(null)
+type ApplyView = (scale: Scale, date: Date, navigate: boolean) => void
+
+// Keep the link outside the collapsible panes. A shared frame drives both
+// projections, while native horizontal scroll never updates React options.
+export function createTimelineLink() {
+  const members = new Map<CanvasHost, ApplyView>()
+  const motion = createMotion(() => members.keys())
+  const mirrored = new Map<CanvasHost, number>()
+  let latest: { scale: Scale; date: Date } | undefined
+  function pane(host: CanvasHost) {
+    return host.current?.querySelector('[data-timeline-canvas=body]')?.parentElement
+  }
+  return {
+    motion,
+    read: () => latest,
+    attach(host: CanvasHost, apply: ApplyView) {
+      // The remounted pane starts a new date buffer at the live centre.
+      // Align existing panes once so their equal-width grids share an origin.
+      if (latest) {
+        for (const receive of members.values()) receive(latest.scale, new Date(latest.date), true)
+      }
+      members.set(host, apply)
+      return () => {
+        members.delete(host)
+        mirrored.delete(host)
+        motion.stop()
+        motion.show(resting)
+      }
+    },
+    publish(source: CanvasHost, scale: Scale, date: Date, navigate: boolean) {
+      latest = { scale, date }
+      mirrored.clear()
+      for (const [host, receive] of members) {
+        if (host !== source) receive(scale, date, navigate)
+      }
+    },
+    scroll(source: CanvasHost, scale: Scale, date: Date) {
+      const x = pane(source)?.scrollLeft
+      const expected = mirrored.get(source)
+      mirrored.delete(source)
+      if (x != null && x === expected) return
+      latest = { scale, date }
+      if (x == null) return
+      for (const host of members.keys()) {
+        if (host === source) continue
+        const target = pane(host)
+        const header = host.current?.querySelector('[data-timeline-canvas=header]')?.parentElement
+        if (!target || !header || (target.scrollLeft === x && header.scrollLeft === x)) continue
+        // Immediately after mounting, Scheduler can still treat its header
+        // as the scroll source and ignore a programmatic body-only scroll.
+        mirrored.set(host, x)
+        header.scrollLeft = x
+        target.scrollLeft = x
+      }
+    },
+  }
+}
+
 export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, today: Date, locale: string,
-  initial: string, family?: 'gantt' | 'mpTimeline') {
-  const [center] = useState(() => createCenter(setHours(today, 12)))
+  initial: string, family?: 'gantt' | 'mpTimeline', link?: ReturnType<typeof createTimelineLink>) {
+  const columns = useContext(TimelineColumns)
+  const resizeColumns = columns?.resize
+  const [center] = useState(() => createCenter(link?.read()?.date ?? setHours(today, 12)))
   const [target, setTarget] = useState(center.read)
   const host = useRef<HTMLDivElement>(null)
-  const [motion] = useState(() => createMotion(host))
-  const [scale, setScale] = useState(() => timelineScale(presetFor(initial), 0))
+  const [motion] = useState(() => link?.motion ?? createMotion(() => [host]))
+  const [scale, setScale] = useState(() => link?.read()?.scale ?? timelineScale(presetFor(initial), 0))
   const requested = useRef(scale)
   const wheelGoal = useRef(scale.span)
   const incoming = useRef<Frame | undefined>(undefined)
 
-  const commit = useCallback((next: typeof scale, date: Date, enter?: Frame) => {
-    motion.stop()
-    incoming.current = enter
+  const apply = useCallback<ApplyView>((next, date, navigate) => {
     const changed = next.step !== requested.current.step
     requested.current = next
     wheelGoal.current = next.span
@@ -185,15 +317,32 @@ export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, tod
     setTarget(date)
     setScale(next)
     if (changed && family) calendar.current?.getApi().changeView(family + next.step, date)
-  }, [calendar, center, family, motion])
+    else if (navigate) calendar.current?.getApi().gotoDate(date)
+  }, [calendar, center, family])
+
+  useLayoutEffect(() => {
+    if (link) return link.attach(host, apply)
+    return () => {
+      motion.stop()
+      motion.show(resting)
+    }
+  }, [link, apply, motion])
+
+  const commit = useCallback((next: Scale, date: Date, enter?: Frame, navigate = false) => {
+    motion.stop()
+    incoming.current = enter ?? resting
+    link?.publish(host, next, date, navigate)
+    apply(next, date, navigate)
+  }, [apply, link, motion])
 
   useLayoutEffect(() => {
     const enter = incoming.current
+    // Only the initiating pane starts or resets the shared animation.
+    if (!enter && link) return
     incoming.current = undefined
     motion.show(enter ?? resting)
-    if (enter) motion.animate({ ...enter, scale: 1 }, () => motion.show(resting))
-    return motion.stop
-  }, [motion, scale, target])
+    if (enter && enter !== resting) motion.animate({ ...enter, scale: 1 }, () => motion.show(resting))
+  }, [link, motion, scale, target])
 
   useEffect(() => {
     const element = host.current
@@ -261,36 +410,34 @@ export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, tod
     center: center.read(),
     visibleSlots: scale.count,
     overscan: buffer(scale),
+    onColumnsResize: resizeColumns,
     onScroll(date, rebase) {
-      center.set(date)
       if (rebase) {
-        setTarget(date)
-        calendar.current?.getApi().gotoDate(date)
+        commit(scale, date, undefined, true)
+      } else {
+        center.set(date)
+        link?.scroll(host, scale, date)
       }
     },
-  }), [target, scale, center, calendar, locale])
+  }), [target, scale, center, commit, link, locale, resizeColumns])
 
+  const visibleYears = scale.step === 'Year' ? scale.count : 0
   const slotHeaderContent = useCallback((info: SlotHeaderInfo) =>
     info.level && info.view.type.endsWith('Year')
-      ? <YearRange center={center} count={scale.count} />
-      : slotLabel(info), [center, scale.count])
+      ? <YearRange center={center} count={visibleYears} />
+      : slotLabel(info), [center, visibleYears])
 
   if (!family) return
   const mode = family + scale.step
   const move = { Hour: addHours, Day: addDays, Week: addWeeks, Month: addMonths, Year: addYears }[scale.step]
   function goTo(date: Date) {
     // Each navigation is a command, even when returning to the same task.
-    motion.stop()
-    wheelGoal.current = scale.span
-    const request = new Date(date)
-    center.set(request)
-    setTarget(request)
-    calendar.current?.getApi().gotoDate(request)
+    commit(scale, new Date(date), undefined, true)
   }
   return {
     host, goTo, mode,
     transition: { motion },
-    options: { mpTimeline: viewport, slotHeaderContent },
+    options: { mpTimeline: viewport, slotHeaderContent, resourceColumnsWidth: `${columns?.percent ?? defaultColumnsPercent}%` },
     heading: { center, locale, mode },
     navigate(direction: -1 | 0 | 1) {
       goTo(direction ? move(center.read(), direction) : new Date())

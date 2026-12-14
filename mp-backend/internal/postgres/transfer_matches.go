@@ -100,11 +100,16 @@ func (t *recordTx) importMatches(rows []records.Node) (map[string][]records.Dupl
 		if !t.cat.HasRecordObject(row.Object) {
 			continue
 		}
-		values := make(map[string]any)
-		for attr, value := range row.Values {
+		input := row.Values
+		row.Values = make(map[string]any, len(input))
+		for attr, value := range input {
 			if _, ok := t.cat.RecordInputField(row.Object, attr); ok {
-				values[attr] = value
+				row.Values[attr] = value
 			}
+		}
+		values, err := t.importMatchValues(row)
+		if err != nil {
+			return nil, err
 		}
 		if len(values) == 0 {
 			continue
@@ -118,4 +123,21 @@ func (t *recordTx) importMatches(rows []records.Node) (map[string][]records.Dupl
 		}
 	}
 	return matches, nil
+}
+
+// Both database and package matches need the values a create would write.
+// Use the graph writer's permission and assignment rules, including explicit
+// nulls. Keep the submitted values intact for the transaction's fresh check.
+func (t *recordTx) importMatchValues(row records.Node) (map[string]any, error) {
+	if len(t.defaults[row.Object]) == 0 {
+		return row.Values, t.defaultError
+	}
+	graph, err := importGraph(t.cat, []records.Node{row})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := t.applyDefaults(graph); err != nil {
+		return nil, err
+	}
+	return graph.Root().Assignments(), nil
 }

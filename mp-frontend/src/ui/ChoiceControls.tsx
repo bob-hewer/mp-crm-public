@@ -36,11 +36,12 @@ export function itemClasses({ size, fontSize }: ControlAppearance) {
 
 export function SelectControl({
   appearance, label, items, itemLabels, width, renderItem, arrow = appearance.size, emptyLabel, placeholder,
-  triggerClassName = '', renderValue = renderItem, finalFocus, ref, ...root
+  triggerClassName = '', renderValue = renderItem, showValueHint = true, finalFocus, ref, ...root
 }: ChoiceProps & {
   ref?: Ref<HTMLButtonElement>
   itemLabels?: Readonly<Record<string, string>>
   triggerClassName?: string
+  showValueHint?: boolean
   renderValue?: (value: string) => ReactNode
   finalFocus?: Select.Popup.Props['finalFocus']
 }) {
@@ -56,7 +57,7 @@ export function SelectControl({
   const description = renderValue !== renderItem ? valueLabel : undefined
   return (
     <Select.Root<string> {...root} items={itemLabels} disabled={disabled}>
-      <Hint content={valueLabel} onlyOverflow={!description} trigger={
+      <Hint content={showValueHint ? valueLabel : undefined} onlyOverflow={!description} trigger={
         <Select.Trigger ref={ref} aria-label={label} aria-description={description} style={style}
           className={`${className} ${sizing.className} min-w-0 cursor-pointer justify-between ${triggerClassName}`}>
           <ChoiceContent auto={sizing.auto} items={items} fallback={placeholder ?? emptyLabel} renderItem={display}>

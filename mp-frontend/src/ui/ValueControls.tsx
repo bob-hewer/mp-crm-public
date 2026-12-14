@@ -45,20 +45,21 @@ export function NumberControl({ appearance, label, decrease, increase, ...props 
   )
 }
 
-type Multiline = Control & { clear?: ClearEntry; endContent?: ReactNode } & Pick<ComponentProps<typeof Field.Control>,
+type Multiline = Control & { clear?: ClearEntry; endContent?: ReactNode; autoRows?: number } & Pick<ComponentProps<typeof Field.Control>,
   'defaultValue' | 'value' | 'onValueChange' | 'readOnly' | 'placeholder'>
 
-export function TextareaControl({ appearance, label, clear, endContent, ...props }: Multiline) {
+export function TextareaControl({ appearance, label, clear, endContent, autoRows, ...props }: Multiline) {
   const disabled = useControlDisabled(props.disabled)
   // The text and its action share a grid cell. Reserve the button's width
   // inside the textarea so its native resize handle stays at the outer edge.
+  const sizing = autoRows ? 'field-sizing-content resize-none self-center wrap-anywhere' : 'resize-y py-1'
   const reserve = clear || endContent ? 'pe-(--spacing-editor-row)' : ''
   return (
     <InputFrame appearance={appearance} disabled={disabled} grow endContent={endContent} trailingAction={clearAction(clear, props.value)}
       frameClassName="grid! grid-cols-1 *:col-start-1 *:row-start-1 [&>button]:mt-0.5 [&>button]:self-start [&>button]:justify-self-end">
-      <Field.Control {...props} disabled={disabled} aria-label={label} render={<textarea rows={2} cols={8} />}
-        style={editorRowVariables(appearance.size, false)}
-        className={`min-w-0 resize-y bg-transparent py-1 outline-none placeholder:text-current/60 ${reserve}`} />
+      <Field.Control {...props} disabled={disabled} aria-label={label} render={<textarea rows={autoRows ? 1 : 2} cols={autoRows ? 1 : 8} />}
+        style={{ ...editorRowVariables(appearance.size, false), maxHeight: autoRows && autoRows + 'lh' }}
+        className={`min-w-0 bg-transparent outline-none placeholder:text-current/60 ${sizing} ${reserve}`} />
     </InputFrame>
   )
 }

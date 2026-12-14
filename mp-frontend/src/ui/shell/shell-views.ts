@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { z } from 'zod'
 import { lineLayouts } from '../records/RecordLine'
 import type { ObjectKey } from './search-data'
+import { sectionOf } from './shell-labels'
 
 export const previewUsers = ['contact1', 'contact2', 'contact3'] as const
 export type PreviewUser = typeof previewUsers[number]
@@ -41,7 +42,7 @@ export function newView(object: ObjectKey, owner: PreviewUser, kind: ShellView['
   return {
     id, object, owner, kind, scope: 'personal', recipients: [],
     group: kind === 'kanban' ? 'stage' : 'none', sort: [], filter: '',
-    layout: 'twoLines', hierarchical: false, showDone: true,
+    layout: 'twoLines', hierarchical: kind === 'list' && sectionOf(object) === 'tasks', showDone: true,
   }
 }
 
@@ -120,15 +121,18 @@ export function useShellViews(object: ObjectKey, viewer: PreviewUser) {
     })
   }
 
+  function clearOrder() {
+    if (!order) return
+    setOrders(previous => {
+      const next = { ...previous }
+      delete next[orderKey]
+      return next
+    })
+  }
+
   function save(view: ShellView) {
     if (view.owner !== viewer || (view.scope === 'shared' && viewer !== administrator)) return
-    if (order && view.id === active.id && (view.sort.length || view.kind !== active.kind)) {
-      setOrders(previous => {
-        const next = { ...previous }
-        delete next[orderKey]
-        return next
-      })
-    }
+    if (view.id === active.id && (view.sort.length || view.kind !== active.kind)) clearOrder()
     const exists = library.views.some(item => item.object === object && item.id === view.id)
     const views = exists
       ? library.views.map(item => item.object === object && item.id === view.id ? view : item)
@@ -138,7 +142,10 @@ export function useShellViews(object: ObjectKey, viewer: PreviewUser) {
 
   function onSort(sort: ShellView['sort']) {
     if (canEdit) save({ ...active, sort })
-    else setTemporary({ key, id: active.id, sort })
+    else {
+      clearOrder()
+      setTemporary({ key, id: active.id, sort })
+    }
   }
 
   const sort = temporary?.key === key && temporary.id === active.id ? temporary.sort : order ? [] : active.sort

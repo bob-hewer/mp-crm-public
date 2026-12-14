@@ -178,6 +178,10 @@
 /* The selection boundary also covers popups portaled outside the app root. */
 @layer base {
   body { @apply cursor-default select-none; }
+  /* dnd-kit injects a document-wide grabbing cursor during a drag. */
+  :root:has([data-dnd-dragging]), :root:has([data-dnd-dragging]) * {
+    cursor: default !important;
+  }
   :is(input, textarea, [contenteditable]):read-write { @apply select-text; }
   [contenteditable]:read-write { @apply cursor-text; }
   :is(input, textarea):is(:disabled, [readonly]) { @apply cursor-default caret-transparent; }

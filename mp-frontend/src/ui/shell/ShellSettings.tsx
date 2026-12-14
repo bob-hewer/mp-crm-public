@@ -1,14 +1,14 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { setupI18n } from '@lingui/core'
-import { IconAdjustments, IconCheck, IconCopy, IconRefresh } from '@tabler/icons-react'
+import { IconAdjustments } from '@tabler/icons-react'
 import { useMemo, useState } from 'react'
 import en from '../../../resources/i18n/en/shell-settings.json'
 import ru from '../../../resources/i18n/ru/shell-settings.json'
 import { ButtonControl } from '../ActionControls'
-import { FloatingPreviewPanel } from '../FloatingPreviewPanel'
+import { FloatingPreviewPanel, PreviewActions, PreviewSizeRow } from '../FloatingPreviewPanel'
 import { Hint } from '../Hint'
 import { InterfaceSettings, type InterfaceLocale } from '../InterfaceSettings'
-import { NumberControl, SwitchControl } from '../ValueControls'
+import { SwitchControl } from '../ValueControls'
 import { defaultAppearance } from '../control-appearance'
 import { initialThemes, themeVariables } from '../order-theme'
 import { primitiveMessages } from '../primitive-preview'
@@ -79,7 +79,6 @@ type Props = {
 
 export function ShellSettings({ value, onChange, dark, setDark, locale, setLocale }: Props) {
   const [panel, setPanel] = useState<'open' | 'closed'>()
-  const [copy, setCopy] = useState<{ text: string; result: 'copied' | 'manual' }>()
   const i18n = useMemo(() => setupI18n({ locale, messages }), [locale])
   const t = (id: keyof typeof messages.en) => i18n._(id)
   const mode = dark ? 'dark' : 'light'
@@ -87,35 +86,11 @@ export function ShellSettings({ value, onChange, dark, setDark, locale, setLocal
   const action = { dark, border, radius }
   const compact = { ...defaultAppearance, dark, size: 'sm', fontSize: 'sm' } as const
   const colors = shellColors(value, mode)
-  const text = exportShell(value)
-  const result = copy?.text === text ? copy.result : undefined
-
-  async function copyAll() {
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopy({ text, result: 'copied' })
-    } catch {
-      setCopy({ text, result: 'manual' })
-    }
-  }
 
   function sizeRow(key: keyof ShellSettingsValue['sizes']) {
-    const label = t(`size.${key}`)
-    const bounds = sizeBounds(key, value.sizes)
-    function resize(next: number | null) {
-      if (next !== null) onChange({ ...value, sizes: changeSize(value.sizes, key, next) })
-    }
-    return (
-      <div key={key} className="grid grid-cols-[1fr_6rem] items-center gap-3 py-1 sm:grid-cols-[11rem_1fr_6rem]">
-        <span>{label}</span>
-        <input type="range" aria-label={label} {...bounds} value={value.sizes[key]}
-          onChange={event => resize(event.target.valueAsNumber)}
-          className="hidden min-w-0 cursor-pointer accent-blue-600 sm:block" />
-        <NumberControl appearance={compact} label={label} {...bounds} value={value.sizes[key]}
-          increase={t('increaseMetric') + ' ' + label} decrease={t('decreaseMetric') + ' ' + label}
-          onValueChange={resize} />
-      </div>
-    )
+    return <PreviewSizeRow key={key} t={t} dark={dark} label={t(`size.${key}`)}
+      bounds={sizeBounds(key, value.sizes)} value={value.sizes[key]}
+      change={next => onChange({ ...value, sizes: changeSize(value.sizes, key, next) })} />
   }
 
   function colorRow(key: keyof typeof colors) {
@@ -186,19 +161,7 @@ export function ShellSettings({ value, onChange, dark, setDark, locale, setLocal
               </Tabs.Panel>
             ))}
           </Tabs.Root>
-          {result === 'manual' && (
-            <label className="shrink-0 px-3 text-xs">{t('manual')}
-              <textarea readOnly value={text} rows={2} onFocus={event => event.target.select()}
-                className="block w-full rounded border p-1 font-mono select-text" />
-            </label>
-          )}
-          <footer className="flex shrink-0 flex-wrap justify-between gap-1 border-t border-current/10 p-2">
-            <ButtonControl label={t('reset')} leading={<IconRefresh />} appearance={{ ...action, variant: 'ghost', tone: 'content' }}
-              onClick={() => { onChange(initialShell); setCopy(undefined) }} />
-            <ButtonControl label={t(result === 'copied' ? 'copied' : 'copyAll')}
-              leading={result === 'copied' ? <IconCheck /> : <IconCopy />}
-              appearance={{ ...action, variant: 'solid', tone: 'accent' }} onClick={copyAll} />
-          </footer>
+          <PreviewActions t={t} dark={dark} text={exportShell(value)} reset={() => onChange(initialShell)} />
         </FloatingPreviewPanel>
       )}
     </div>

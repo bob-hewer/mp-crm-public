@@ -1,9 +1,9 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { movePoint, type TimeAxis } from './layout'
-import type { GanttConfig, GanttTask } from './model'
+import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { movePoint, type Row, type TimeAxis } from './layout'
+import type { GanttTask, TaskDragConfig, TaskEdit } from './model'
 import type { ScheduleEdit } from './schedule'
 
-type Part = 'move' | 'left' | 'right' | 'deadline'
+type Part = NonNullable<TaskEdit['part']>
 type Proposal = readonly GanttTask[] | null
 
 // FullCalendar rejects zero before eventAllow. Work from the fixed endpoint
@@ -17,11 +17,12 @@ function editAt(task: GanttTask, part: Part, dx: number, axis: TimeAxis, limit?:
   if (part === 'move') {
     const duration = +end - +start
     const next = movePoint(start, dx, axis)
-    if (limit && ((next && +next + duration >= +limit) || (!next && dx > 0))) {
+    if (!next) return null
+    if (limit && +next + duration >= +limit) {
       // The stop need not fall on a snap. Preserve duration at that exact instant.
       return { id, start: new Date(+limit - duration), end: limit }
     }
-    return next && { id, start: next, end: new Date(+next + duration) }
+    return { id, start: next, end: new Date(+next + duration) }
   }
   const left = part === 'left'
   const fixed = left ? end : start
@@ -30,8 +31,8 @@ function editAt(task: GanttTask, part: Part, dx: number, axis: TimeAxis, limit?:
     return { id, start: fixed, end: fixed }
   }
   const next = movePoint(left ? start : end, dx, axis)
-  if (!left && limit && (next ? next >= limit : dx > 0)) return { id, start, end: limit }
   if (!next) return null
+  if (!left && limit && next >= limit) return { id, start, end: limit }
   return left ? { id, start: next > end ? end : next, end } : { id, start, end: next < start ? start : next }
 }
 
@@ -41,18 +42,26 @@ function hit(target: EventTarget | null): { id: string; part: Part } | undefined
   if (point) return { id: point, part: 'move' }
   const deadline = target.closest<HTMLElement>('[data-deadline]')?.dataset.deadline
   if (deadline) return { id: deadline, part: 'deadline' }
-  const lane = target.closest('.calendar-event')?.closest<HTMLElement>('[data-resource-id]')
-  const id = lane?.dataset.resourceId
+  const bar = target.closest<HTMLElement>('.calendar-event')
+  if (!bar || bar.hasAttribute('data-reserved')) return
+  const id = bar.dataset.taskId ?? bar.closest<HTMLElement>('[data-resource-id]')?.dataset.resourceId
   if (!id) return
   const grip = target.closest('.calendar-timeline-grip')
   return { id, part: !grip ? 'move' : grip.classList.contains('calendar-grip-start') ? 'left' : 'right' }
 }
 
 export function useTaskDrag(
-  canvas: RefObject<HTMLElement | null>, axis: TimeAxis, config: GanttConfig, byId: (id: string) => GanttTask | undefined,
+  canvas: RefObject<HTMLElement | null>, axis: TimeAxis, config: TaskDragConfig, byId: (id: string) => GanttTask | undefined,
   reportInvalid: (invalid: boolean) => void,
+  { resourceRows, categoryByResource, externalPreview }: {
+    resourceRows?: readonly Row[]
+    categoryByResource?: ReadonlyMap<string, string>
+    externalPreview?: readonly GanttTask[]
+  } = {},
 ) {
   const [preview, show] = useState<Proposal>()
+  const lanes = useRef(resourceRows)
+  useLayoutEffect(() => { lanes.current = resourceRows }, [resourceRows])
   const projection = useRef(axis)
   useLayoutEffect(() => { projection.current = axis }, [axis])
 
@@ -78,7 +87,16 @@ export function useTaskDrag(
           if (due && (!limit || due < limit)) limit = due
         }
       }
-      const { pointerId, clientX: x } = event
+      const { pointerId, clientX: x, clientY: y } = event
+      const reassign = lanes.current && handle.part === 'move'
+      // One bar can be projected into several lanes. Only the grabbed assignment can change.
+      const sourceResourceId = reassign && event.target instanceof Element
+        ? event.target.closest<HTMLElement>('[data-resource-id]')?.dataset.resourceId : undefined
+      if (reassign && !sourceResourceId) return
+      const category = sourceResourceId && categoryByResource?.get(sourceResourceId)
+      if (reassign && categoryByResource && category === undefined) return
+      let assignee = sourceResourceId
+      let cursorY = y
       const origin = layer.getBoundingClientRect().left + projection.current.project(task.start)
       const bounds = pane.getBoundingClientRect()
       const drag = new AbortController()
@@ -86,26 +104,39 @@ export function useTaskDrag(
       let frame = 0
       let cursor = x
       let active = false
+      let heldAtStart = true
 
-      let stopAt: { direction: number; steps: number; edit: ScheduleEdit } | undefined
+      let stopAt: { direction: number; steps: number; edit: TaskEdit } | undefined
       const propose = () => {
+        if (reassign && !assignee) return null
         const axis = projection.current
         const shifted = layer.getBoundingClientRect().left + axis.project(task.start)
-        const dx = cursor - x - (shifted - origin)
+        let dx = cursor - x - (shifted - origin)
+        if (reassign) {
+          // Allow some drift when crossing lanes, even if the bar is shorter
+          // than a snap. Recapture a little closer to avoid jitter at release.
+          // Keep the first adjacent snap reachable at every zoom level.
+          const margin = Math.min(10, axis.snapWidth * 0.35)
+          heldAtStart = Math.abs(dx) <= axis.snapWidth / 2 + margin * (heldAtStart ? 1 : 0.6)
+          if (heldAtStart) dx = 0
+        }
         const direction = Math.sign(dx)
         const steps = Math.abs(Math.round(dx / axis.snapWidth))
-        const edit = editAt(task, handle.part, dx, axis, limit)
+        const at = (delta: number): TaskEdit | null => {
+          const interval = editAt(task, handle.part, delta, axis, limit)
+          return interval && { ...interval, part: handle.part, ...(reassign && { sourceResourceId, assignee }) }
+        }
+        const edit = at(dx)
         if (!edit || !config.autoSchedule) return edit
-        // Once the chain hits a limit, keep the same proposal while the
-        // pointer is beyond it. Reversing always uses the original snapshot.
-        if (stopAt?.direction === direction && steps > stopAt.steps) return stopAt.edit
+        // A later gap may fit even beyond a blocked snap on this lane.
         if (config.plan(edit)) return edit
+        if (stopAt?.direction === direction && steps > stopAt.steps) return stopAt.edit
         let low = 0
         let high = steps
-        let best = editAt(task, handle.part, 0, axis, limit)!
+        let best = at(0)!
         while (high - low > 1) {
           const mid = Math.floor((high + low) / 2)
-          const attempt = editAt(task, handle.part, direction * mid * axis.snapWidth, axis, limit)
+          const attempt = at(direction * mid * axis.snapWidth)
           if (attempt && config.plan(attempt)) {
             low = mid
             best = attempt
@@ -114,15 +145,35 @@ export function useTaskDrag(
         stopAt = { direction, steps: low, edit: best }
         return best
       }
+      // Hit-test the current lane bounds only when the pointer changes rows.
+      // Stacking a preview can itself move row boundaries under a still pointer.
+      let lastY = y
+      let lastTop = pane.scrollTop
+      function pointAt() {
+        if (!reassign || (lastY === cursorY && lastTop === pane.scrollTop)) return
+        lastY = cursorY
+        lastTop = pane.scrollTop
+        const localY = Math.max(bounds.top + 1, Math.min(cursorY, bounds.bottom - 1)) - layer.getBoundingClientRect().top
+        const row = lanes.current?.find(row => localY >= row.top && localY < row.top + row.height)
+        // A category heading or another kind of resource cancels the last valid proposal.
+        const target = row && (!categoryByResource || category === categoryByResource.get(row.id)) ? row.id : undefined
+        if (assignee !== target) {
+          assignee = target
+          surface.dataset.dragging = target ? 'move' : 'blocked'
+          stopAt = undefined
+        }
+      }
+      const pan = (delta: number) => Math.sign(delta) * Math.min(24, Math.ceil(Math.abs(delta) / 3))
       const paint = () => {
         frame = 0
+        pointAt()
         const edit = propose()
         show(edit && config.plan(edit))
         const outside = cursor - Math.min(bounds.right, Math.max(bounds.left, cursor))
-        if (outside) {
-          pane.scrollLeft += Math.sign(outside) * Math.min(24, Math.ceil(Math.abs(outside) / 3))
-          frame = requestAnimationFrame(paint)
-        }
+        const vertical = reassign ? cursorY - Math.min(bounds.bottom - 12, Math.max(bounds.top + 12, cursorY)) : 0
+        if (outside) pane.scrollLeft += pan(outside)
+        if (vertical) pane.scrollTop += pan(vertical)
+        if (outside || (vertical && pane.scrollTop !== lastTop)) frame = requestAnimationFrame(paint)
       }
       function stop() {
         cancelAnimationFrame(frame)
@@ -136,8 +187,9 @@ export function useTaskDrag(
       window.addEventListener('pointermove', move => {
         if (move.pointerId !== pointerId) return
         cursor = move.clientX
+        if (reassign) cursorY = move.clientY
         if (!active) {
-          if (Math.abs(cursor - x) < 3) return
+          if (Math.abs(cursor - x) < 3 && Math.abs(cursorY - y) < 3) return
           active = suppress = true
           surface.setPointerCapture(pointerId)
           surface.dataset.dragging = handle.part
@@ -147,9 +199,11 @@ export function useTaskDrag(
       window.addEventListener('pointerup', up => {
         if (up.pointerId !== pointerId) return
         cursor = up.clientX
+        if (reassign) cursorY = up.clientY
+        pointAt()
         const edit = active && propose()
         stop()
-        if (active) reportInvalid(!edit || !config.onEdit(edit))
+        if (active && (!reassign || assignee)) reportInvalid(!edit || !config.onEdit(edit))
       }, listener)
       window.addEventListener('pointercancel', e => { if (e.pointerId === pointerId) stop() }, listener)
       window.addEventListener('blur', stop, listener)
@@ -167,21 +221,36 @@ export function useTaskDrag(
       events.abort()
       cancel?.()
     }
-  }, [canvas, config, byId, reportInvalid])
+  }, [canvas, config, byId, reportInvalid, categoryByResource])
 
+  const changed = useMemo(() => preview && preview !== config.tasks
+    ? preview.filter((task, i) => task !== config.tasks[i]) : undefined, [preview, config.tasks])
+
+  // Scrolling can replace DOM lanes while the drag stays on the same snap.
+  // Refresh those lanes without resetting the finish cells in the fixed pane.
+  const { onPreview } = config
+  const active = !!changed
   useLayoutEffect(() => {
-    if (!preview || preview === config.tasks) return
+    if (active && onPreview) return () => onPreview([])
+  }, [active, onPreview])
+  useLayoutEffect(() => {
+    if (changed && preview) onPreview?.(changed, preview)
+  }, [changed, preview, onPreview])
+
+  const mirrors = useMemo(() => {
+    if (resourceRows) return
+    return externalPreview ? externalPreview.filter((task, i) => task !== config.tasks[i]) : changed
+  }, [resourceRows, externalPreview, config.tasks, changed])
+  useLayoutEffect(() => {
+    if (!mirrors) return
     const surface = canvas.current!.parentElement!
-    const changed = preview.filter((task, i) => task !== config.tasks[i])
-    const ids = new Set(changed.map(t => t.id))
+    const ids = new Set(mirrors.map(t => t.id))
     const lanes = Array.from(surface.querySelectorAll<HTMLElement>('[data-resource-id]'))
       .filter(el => ids.has(el.dataset.resourceId!))
     for (const lane of lanes) lane.dataset.previewing = ''
-    config.onPreview?.(changed)
     return () => {
       for (const lane of lanes) delete lane.dataset.previewing
-      config.onPreview?.([])
     }
-  }, [canvas, preview, config, axis])
-  return preview
+  }, [canvas, mirrors, axis])
+  return externalPreview ?? preview
 }

@@ -79,7 +79,7 @@ function SortableItem({ id, index, group, label, branch, children }: {
     <li ref={drag.ref} role="listitem" tabIndex={0} aria-label={label} data-record={id} data-drop-slot={slot || undefined}
       aria-level={branch && branch.depth + 1} data-parent={branch?.parentId} data-drop-placement={branch?.dropParent ? 'inside' : undefined}
       style={branch ? { '--depth': branch.depth } as CSSProperties : undefined}
-      className={`${branch?.disabled ? '' : 'cursor-grab'} ${group ? 'border-t border-record-divider' : panel}
+      className={`${group ? 'border-t border-record-divider' : panel}
         ${slot || branch?.dropParent ? 'bg-record-selection/10' : 'bg-record-row hover:bg-record-hover focus-within:bg-record-hover has-aria-checked:bg-record-selection/5'}
         ${branch ? indent : ''}
         ${branch?.dropParent ? 'inset-ring-2 inset-ring-record-selection/70' : ''}

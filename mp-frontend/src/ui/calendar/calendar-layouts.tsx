@@ -1,10 +1,11 @@
 import type { CalendarOptions } from '@fullcalendar/react'
 import multiMonthPlugin from '@fullcalendar/react/multimonth'
 import resourceTimeGridPlugin from '@fullcalendar/react-scheduler/resource-timegrid'
-import { timelinePlugin, timelineSteps } from '@mp-crm/fullcalendar-gantt'
+import { canPlaceDuring, timelineSteps, type WorkingHours } from '@mp-crm/fullcalendar-gantt'
 import { addDays, addMonths, addWeeks, addYears, startOfDay, startOfISOWeek, startOfMonth, startOfYear } from 'date-fns'
 import type en from '../../../resources/i18n/en/calendar.json'
 import type fields from '../../../resources/i18n/en/fields.json'
+import { color, type Tone } from '../order-theme'
 import type { CalendarSetup, CalendarViewGroup } from '../shell/ShellCalendar'
 import type { ShellContext } from '../shell/ShellChrome'
 import type { CalendarRange } from '../shell/shell-records'
@@ -15,9 +16,29 @@ export const studios = {
   mix: 'cyan', production: 'rose', rehearsal: 'indigo',
 } as const
 
+const boards = {
+  recording: 'indigo', postproduction: 'teal', release: 'violet', broadcasts: 'orange',
+} as const
+
+export type TaskAppearance = { board: keyof typeof boards; palette?: Tone['palette'] }
+
+export function taskColor({ board, palette }: TaskAppearance) {
+  return color({ palette: palette ?? boards[board], shade: '500' })
+}
+
+// Sample shifts follow the recording date, including weekend Storybook runs.
+export function sampleWorkdays(today: Date, daysBefore: number, count = 5) {
+  return Array.from({ length: count }, (_, i) => (today.getDay() + i + 7 - daysBefore) % 7)
+}
+
+export function workShift(daysOfWeek: number[], start: number, end: number): WorkingHours {
+  return { shifts: [{ daysOfWeek, startMinute: start * 60, endMinute: end * 60 }] }
+}
+
 export type CalendarSelection = CalendarRange & {
   name: keyof typeof en
   deadline?: Date
+  extraFields?: { key: string; label: string; value: string }[]
   milestone?: boolean
 } & ({ room: keyof typeof studios } | { assignee: keyof typeof fields })
 
@@ -72,9 +93,9 @@ export const standard: CalendarSetup = {
   ]),
 }
 
-type Studio = { id: string; title: string; eventColor: string }
+type Studio = { id: string; title: string; eventColor: string; hours: WorkingHours }
 
-function studioLabel(studio: Studio) {
+function studioLabel(studio: Pick<Studio, 'eventColor' | 'title'>) {
   return (
     <span className="calendar-resource flex min-w-0 items-center gap-2 text-sm font-medium text-record-ink">
       <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: studio.eventColor }} />
@@ -89,6 +110,8 @@ export function resourceCalendar(resources: Studio[]): CalendarSetup {
     initialView: 'resourceTimeGridDay',
     options: {
       resources, resourceOrder: 'order', dayMinWidth: 144,
+      eventAllow: ({ start, end, resource }) =>
+        canPlaceDuring(start, end, resources.find(room => room.id === resource?.id)?.hours),
       resourceDayHeaderClass: 'bg-record-header!',
       resourceDayHeaderContent: ({ resource }) => studioLabel(resource),
     },
@@ -147,21 +170,19 @@ const scales = {
 
 export const resizeGrip = 'calendar-timeline-grip absolute inset-y-0 w-1.25! max-w-1/4 motion-safe:transition-colors'
 
-export function timelineOptions(prefix: TimelineFamily): CalendarOptions {
+export function timelineOptions(prefix: TimelineFamily, reserved?: ReadonlySet<string>): CalendarOptions {
   return {
-    virtualization: true, scrollTimeReset: false, nowIndicatorSnap: false,
+    editable: false, virtualization: true, scrollTimeReset: false, nowIndicatorSnap: false,
     tableHeaderClass: 'min-h-15 bg-record-header',
     tableBodyClass: 'calendar-timeline-body',
-    resourceColumnsWidth: 168,
     resourceColumnHeaderClass: 'calendar-timeline-header',
     resourceColumnDividerClass: 'calendar-timeline-divider',
-    resourceCellClass: 'calendar-timeline-cell',
-    resourceCellContent: ({ resource }) => resource && studioLabel(resource),
-    resourceLaneClass: 'calendar-timeline-lane [&_.calendar-event]:mx-0! [&_.calendar-event]:my-[calc(var(--spacing)/8)]!',
-    // The classic theme contributes a larger bottom spacer. Keep both
-    // sides equal and leave the same total height for a resource row.
-    resourceLaneTopClass: 'h-1.75!',
-    resourceLaneBottomClass: 'h-1.75!',
+    resourceOrder: 'order',
+    eventResourceEditable: false,
+    eventInnerClass: 'calendar-event-inner calendar-gantt-bar',
+    expandRows: false,
+    displayEventTime: false,
+    nonBusinessHoursClass: 'calendar-off-hours',
     slotHeaderAlign: 'center',
     slotHeaderInnerClass: 'calendar-timeline-label mx-0! px-0! text-xs! leading-5! text-center',
     slotHeaderClass: info => '@container/slot calendar-timeline-header'
@@ -169,13 +190,12 @@ export function timelineOptions(prefix: TimelineFamily): CalendarOptions {
     slotLaneClass: info => 'calendar-timeline-slot' + (info.isToday && !info.view.type.endsWith('Hour') ? ' bg-record-selection/5!' : ''),
     // Use the time projection even below one CSS pixel on coarse scales.
     eventMinWidth: 0,
-    rowEventBeforeClass: info => (prefix === 'gantt' ? info.isStart : info.isStartResizable)
+    rowEventBeforeClass: info => !reserved?.has(info.event.id) && info.isStart
       ? resizeGrip + ' calendar-grip-start start-0! cursor-ew-resize' : '',
-    rowEventAfterClass: info => (prefix === 'gantt' ? info.isEnd : info.isEndResizable)
+    rowEventAfterClass: info => !reserved?.has(info.event.id) && info.isEnd
       ? resizeGrip + ' end-0! cursor-ew-resize' : '',
     views: Object.fromEntries(timelineSteps.map(step => [prefix + step, {
       ...scales[step], slotHeaderInterval: scales[step].slotDuration,
-      displayEventTime: prefix === 'mpTimeline' && step === 'Hour',
     }])),
   }
 }
@@ -190,12 +210,21 @@ export function timelineGroups(prefix: TimelineFamily): CalendarViewGroup[] {
   }]
 }
 
-export function resourceTimeline(resources: Studio[], heading: string): CalendarSetup {
-  return {
-    plugin: timelinePlugin,
-    initialView: 'mpTimelineHour',
-    timeline: 'mpTimeline',
-    options: { ...timelineOptions('mpTimeline'), resources, resourceOrder: 'order', resourceColumnHeaderContent: heading },
-    groups: () => timelineGroups('mpTimeline'),
-  }
+// Scheduler draws the inverse of each weekly shift across the whole lane.
+// Keep stable arrays during zoom. At day resolution a partial shift makes
+// the day open. A repeating week with any shifts has no full weeks off.
+export function timelineResources<T extends { hours?: WorkingHours }>(resources: T[]) {
+  const hourly = resources.map(resource => ({
+    ...resource,
+    businessHours: resource.hours?.shifts.map(({ daysOfWeek, startMinute, endMinute }) => ({
+      daysOfWeek, startTime: { minutes: startMinute }, endTime: { minutes: endMinute },
+    })),
+  }))
+  const daily = resources.map(resource => {
+    const daysOfWeek = [...new Set(resource.hours?.shifts.flatMap(shift => shift.daysOfWeek))]
+    const businessHours = daysOfWeek.length && daysOfWeek.length < 7
+      ? { daysOfWeek, startTime: '00:00', endTime: '24:00' } : undefined
+    return { ...resource, businessHours }
+  })
+  return (view: string) => view.endsWith('Hour') ? hourly : view.endsWith('Day') ? daily : resources
 }

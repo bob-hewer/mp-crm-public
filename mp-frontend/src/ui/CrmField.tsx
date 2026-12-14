@@ -52,9 +52,10 @@ function dateMaskWidth(fieldType: string) {
   }
 }
 
-export function CrmField({ widthUnits, controlId, outline = 'focus', standalone = false, label, fieldType,
+export function CrmField({ widthUnits, controlId, hideLabel, outline = 'focus', standalone = false, label, fieldType,
   description, issue, warning, copy, dark, required, disabled = false, children }: Props & {
   controlId?: string
+  hideLabel?: boolean
   outline?: 'focus' | 'always'
   standalone?: boolean
   dark: boolean
@@ -65,7 +66,7 @@ export function CrmField({ widthUnits, controlId, outline = 'focus', standalone 
   const control = useRef<HTMLDivElement>(null)
   const [{ filled, copyText }, publish] = useState<FieldSummary>({ filled: false })
   const copyLabels = copy ?? defaultCopy
-  const className = frame(linear, widthUnits)
+  const className = frame(linear && !hideLabel, widthUnits)
   function contents(editing: boolean, saveError?: string, localWarning?: string) {
     const problem = issue || saveError
     const outlined = admin || outline === 'always' || (editing && !disabled) || !!problem
@@ -78,14 +79,14 @@ export function CrmField({ widthUnits, controlId, outline = 'focus', standalone 
     const width = linear && !stretch ? mask?.width ?? (filled ? 'w-fit' : 'w-field-empty') : 'w-full'
     return (
       <>
-        <div className={caption(linear)}>
-          <Hint onlyOverflow content={label} trigger={
+        {(!hideLabel || description || describe || problem || localWarning || warning) && <div className={caption(linear)}>
+          {!hideLabel && <Hint onlyOverflow content={label} trigger={
             <Field.Label className="min-w-0 truncate" {...(controlId ? { htmlFor: controlId } : {})}>
               <span>{label}</span>{required && <span aria-hidden className="ms-1">*</span>}
             </Field.Label>
-          } />
+          } />}
           <FieldControlHelp beside={linear ? control : undefined} description={description ?? describe?.(fieldType)} issue={problem} warning={localWarning ?? warning} />
-        </div>
+        </div>}
         <div ref={control} data-field-controls={standalone ? undefined : ''} className={`min-w-0 max-w-full ${width} ${mask ? 'overflow-x-auto' : ''}`}>
           <div className={`flex items-start ${mask?.minimum ?? ''}`}>
             <div className="flex min-w-0 flex-auto flex-col">

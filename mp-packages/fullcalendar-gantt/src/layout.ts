@@ -24,7 +24,7 @@ export type Side = 'start' | 'finish'
 export function projectTask(task: GanttTask, row: Row, axis: TimeAxis) {
   const y = row.top + row.height / 2
   const start = axis.project(task.start)
-  const end = axis.project(task.end)
+  const end = task.milestone ? start : axis.project(task.end)
   const visible = (date: Date, x: number) =>
     date >= axis.start && date < axis.end && x >= 0 && x < axis.width
   const diamond = task.milestone && visible(task.start, start)
@@ -207,14 +207,14 @@ export function dependencyPath(from: Point, to: Point, rows: readonly Position[]
 }
 
 export function movePoint(
-  date: Date, distance: number, axis: Pick<TimeAxis, 'snapDuration' | 'snapWidth' | 'start' | 'end'>,
+  date: Date, distance: number, axis: Pick<TimeAxis, 'snapDuration' | 'snapWidth'>,
 ) {
   const steps = Math.round(distance / axis.snapWidth)
   if (!steps) return date
-  // Shift from the original point, not the start of its slot. Calendar units
-  // preserve local time across DST, while sub-day steps measure elapsed time.
+  // A visible bar may start outside the time buffer. Shift its original date
+  // by calendar units (local time across DST) or sub-day steps (elapsed time).
   const target = addSnaps(date, steps, axis.snapDuration)
-  return target >= axis.start && target < axis.end ? target : null
+  return Number.isFinite(+target) ? target : null
 }
 
 export function addSnaps(date: Date, steps: number, snap: TimeAxis['snapDuration']) {

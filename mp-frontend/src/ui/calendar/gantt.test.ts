@@ -1,4 +1,6 @@
-import { canConnect, createSchedule, dependencyRoute, movePoint, projectTask, taskRows, type GanttTask } from '@mp-crm/fullcalendar-gantt'
+import {
+  canConnect, canReparent, createSchedule, dependencyRoute, maxTaskDepth, movePoint, projectTask, taskRows, type GanttTask,
+} from '@mp-crm/fullcalendar-gantt'
 import { expect, it } from 'vitest'
 import { presetFor, shiftViewport, timelineScale } from './timeline-scale'
 
@@ -19,7 +21,15 @@ it('moves points by calendar steps from their original day and time', () => {
   expect(movePoint(point, -64, axis({ days: 7 }))).toEqual(new Date(2026, 10, 30, 14, 30))
   expect(movePoint(new Date(2026, 0, 31), 32, axis({ months: 1 }))).toEqual(new Date(2026, 1, 28))
   expect(movePoint(new Date(2024, 1, 29), 32, axis({ years: 1 }))).toEqual(new Date(2025, 1, 28))
-  expect(movePoint(point, 128, axis({ years: 1 }))).toBeNull()
+  expect(movePoint(point, 128, axis({ years: 1 }))).toEqual(new Date(2030, 11, 14, 14, 30))
+})
+
+it('moves a hidden endpoint by the same snaps regardless of the visible window', () => {
+  const clipped = { ...axis(halfHour), start: at(8), end: at(18) }
+  expect(movePoint(at(-48), 64, clipped)).toEqual(at(-47))
+  expect(movePoint(at(72), -64, clipped)).toEqual(at(71))
+  expect(movePoint(at(17), 64, clipped)).toEqual(at(18))
+  expect(movePoint(at(17), Number.MAX_VALUE, clipped)).toBeNull()
 })
 
 it('preserves local time for days and elapsed time for half-hour steps across daylight saving', () => {
@@ -60,7 +70,30 @@ it('allows date conflicts but rejects missing links, duplicates and cycles throu
   expect(canConnect(tasks, 'a', 'missing')).toBe(false)
 })
 
+it('rejects reparenting cycles through branches and predecessors independently of scheduling mode', () => {
+  const tasks = [
+    task('root', 8, 12),
+    { ...task('branch', 8, 10), parentId: 'root' },
+    { ...task('leaf', 9, 10, ['prior']), parentId: 'branch' },
+    task('prior', 8, 9),
+    task('next', 10, 11, ['branch']),
+  ]
+  expect(canReparent(tasks, 'leaf')).toBe(true)
+  expect(canReparent(tasks, 'leaf', 'branch')).toBe(true)
+  expect(canReparent(tasks, 'leaf', 'root')).toBe(true)
+  expect(canReparent(tasks, 'branch', 'next')).toBe(true)
+  expect(canConnect(tasks, 'branch', 'next')).toBe(false)
+  expect(canReparent(tasks, 'root', 'leaf')).toBe(false)
+  expect(canReparent(tasks, 'root', 'prior')).toBe(false)
+  expect(canReparent(tasks, 'next', 'leaf')).toBe(false)
+  expect(canReparent(tasks, 'leaf', 'leaf')).toBe(false)
+  expect(canReparent(tasks, 'missing')).toBe(false)
+  expect(canReparent(tasks, 'missing', 'root')).toBe(false)
+  expect(canReparent(tasks, 'leaf', 'missing')).toBe(false)
+})
+
 it('allows four levels of tasks in any source order and rejects invalid branches', () => {
+  expect(maxTaskDepth).toBe(4)
   const row = (id: string, parentId?: string) => ({ id, parentId, title: id })
   const rows = [row('d', 'c'), row('b', 'a'), row('c', 'b'), row('a')]
   expect(taskRows(rows)).toEqual(rows.map((item, order) => ({ ...item, parentId: item.parentId ?? '', order })))

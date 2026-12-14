@@ -1,21 +1,10 @@
-import { Menu } from '@base-ui/react/menu'
-import { IconChevronDown, IconPlus } from '@tabler/icons-react'
-import { useContext, type ReactNode } from 'react'
+import { IconPlus } from '@tabler/icons-react'
 import { ButtonControl } from '../ActionControls'
-import { itemClasses, popup } from '../ChoiceControls'
+import { ActionMenu, type Command } from '../ActionMenu'
 import { ControlGroup } from '../ControlGroup'
 import { Hint } from '../Hint'
-import { defaultAppearance, type ControlAppearance } from '../control-appearance'
-import { ControlPortalContext } from '../control-portal'
+import { defaultAppearance } from '../control-appearance'
 import type { ShellLabels } from './shell-labels'
-
-type Command = {
-  id: string
-  label: string
-  icon?: ReactNode
-  disabled?: boolean
-  onClick: () => void
-}
 
 type ActionGroup = {
   id: string
@@ -28,37 +17,6 @@ export type ShellActionsProps = {
   onCreate: () => void
   /** Omit to show Create, or supply the object's complete set of actions. */
   actions?: readonly (Command | ActionGroup)[]
-}
-
-function ActionMenu({ label, items, appearance, className }: {
-  label: string
-  items: readonly Command[]
-  appearance: ControlAppearance<'subtle'>
-  className?: string
-}) {
-  const portal = useContext(ControlPortalContext)
-  const row = `${itemClasses(appearance)} outline-none data-disabled:cursor-default data-disabled:opacity-50`
-  return (
-    <Menu.Root modal={false}>
-      <Hint hoverable={false} content={label} placement={{ side: 'bottom' }} trigger={
-        <Menu.Trigger render={
-          <ButtonControl label={label} iconOnly leading={<IconChevronDown />} appearance={appearance} className={className} />
-        } />
-      } />
-      <Menu.Portal container={portal}>
-        <Menu.Positioner align="end" sideOffset={4} className="z-30">
-          <Menu.Popup className={`${popup} outline-none`}>
-            {items.map(item => (
-              <Menu.Item key={item.id} className={row} disabled={item.disabled} onClick={item.onClick}>
-                {item.icon && <span aria-hidden className="shrink-0">{item.icon}</span>}
-                <span className="truncate">{item.label}</span>
-              </Menu.Item>
-            ))}
-          </Menu.Popup>
-        </Menu.Positioner>
-      </Menu.Portal>
-    </Menu.Root>
-  )
 }
 
 export function ShellActions({ context, actions, onCreate }: ShellActionsProps & {

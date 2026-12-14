@@ -7,6 +7,8 @@ export interface GanttTask {
   title: string
   parentId?: string
   color: string
+  assignee?: string
+  additionalResourceIds?: readonly string[]
   start: Date
   end: Date
   milestone?: boolean
@@ -14,7 +16,13 @@ export interface GanttTask {
   predecessors?: readonly string[]
 }
 
-const maxTaskDepth = 4
+/** The primary assignee and any other lanes share a single interval. */
+export function taskResourceIds({ assignee, additionalResourceIds }: Pick<GanttTask, 'assignee' | 'additionalResourceIds'>) {
+  const primary = assignee === undefined ? [] : [assignee]
+  return additionalResourceIds?.length ? [...new Set([...primary, ...additionalResourceIds])] : primary
+}
+
+export const maxTaskDepth = 4
 
 // Validate the flat row source once before Scheduler expands its tree. A missing
 // parent would silently hide the task. The depth bound also stops cycles.
@@ -32,14 +40,25 @@ export function taskRows(tasks: readonly Pick<GanttTask, 'id' | 'title' | 'paren
   })
 }
 
-export interface GanttConfig {
+export type TaskEdit = ScheduleEdit & {
+  /** The target lane replaces sourceResourceId, or the primary assignee if omitted. */
+  assignee?: string
+  sourceResourceId?: string
+  part?: 'move' | 'left' | 'right' | 'deadline'
+}
+
+export interface TaskDragConfig {
   tasks: readonly GanttTask[]
   autoSchedule: boolean
   onSnapChange: (duration: TimeAxis['snapDuration']) => void
+  plan: (edit: TaskEdit) => readonly GanttTask[] | null
+  onEdit: (edit: TaskEdit) => boolean
+  onPreview?: (changes: readonly GanttTask[], proposal?: readonly GanttTask[]) => void
+}
+
+export interface GanttConfig extends TaskDragConfig {
+  externalPreview?: readonly GanttTask[]
   onOpen: (id: string) => void
-  plan: (edit: ScheduleEdit) => readonly GanttTask[] | null
-  onEdit: (edit: ScheduleEdit) => boolean
-  onPreview?: (tasks: readonly GanttTask[]) => void
   onToggleDependency: (from: string, to: string) => boolean
   renderBar: (task: GanttTask) => ReactNode
   renderRemove: (label: string, remove: () => void) => ReactNode
@@ -56,11 +75,14 @@ export interface GanttConfig {
 
 // Time conflicts are handled separately by the selected planning mode.
 // A parent's finish also depends on its children, including hidden rows.
-export function canConnect(tasks: readonly GanttTask[], from: string, to: string) {
+function canAddEdge(tasks: readonly GanttTask[], from: string, to: string, kind: 'dependency' | 'parent') {
   const inputs = new Map(tasks.map(task => [task.id, [...(task.predecessors ?? [])]]))
-  if (!inputs.has(from) || !inputs.has(to) || inputs.get(to)!.includes(from)) return false
+  if (!inputs.has(from) || !inputs.has(to)) return false
+  // A child may already be an explicit predecessor of its proposed parent.
+  if (kind === 'dependency' && inputs.get(to)!.includes(from)) return false
   for (const task of tasks) {
-    if (task.parentId) inputs.get(task.parentId)?.push(task.id)
+    if (kind === 'parent' && task.id === from) continue
+    if (task.parentId !== undefined) inputs.get(task.parentId)?.push(task.id)
   }
   const pending = [from]
   const seen = new Set<string>()
@@ -72,4 +94,14 @@ export function canConnect(tasks: readonly GanttTask[], from: string, to: string
     for (const input of inputs.get(id) ?? []) pending.push(input)
   }
   return true
+}
+
+export function canConnect(tasks: readonly GanttTask[], from: string, to: string) {
+  return canAddEdge(tasks, from, to, 'dependency')
+}
+
+// The outline separately checks the depth of the entire moving branch.
+export function canReparent(tasks: readonly GanttTask[], id: string, parentId?: string) {
+  if (parentId === undefined) return tasks.some(task => task.id === id)
+  return canAddEdge(tasks, id, parentId, 'parent')
 }

@@ -130,7 +130,7 @@
   --point-size: calc(var(--bar-height) + 1px);
   width: var(--point-size);
   height: var(--point-size);
-  cursor: grab;
+  cursor: default;
 }
 
 .mp-gantt-point rect {
@@ -147,10 +147,6 @@
   fill: var(--timeline-fill, currentColor);
   transform-origin: center;
   transform: rotate(45deg);
-}
-
-.mp-gantt-point:active {
-  cursor: grabbing;
 }
 
 .mp-gantt .mp-gantt-link:focus {
@@ -191,7 +187,7 @@
 }
 
 [data-dragging=move]:has(> .mp-gantt) {
-  cursor: grabbing;
+  cursor: default;
 }
 
 :is([data-dragging=left], [data-dragging=right], [data-dragging=deadline]):has(> .mp-gantt) {

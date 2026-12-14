@@ -8,11 +8,12 @@ type ModalProps = {
   onClose: () => void
   title: string
   anchor?: RefObject<HTMLElement | null>
+  initialFocus?: 'dialog' | 'first'
   children: ReactNode
 }
 
 // Mount inside the portal so both measurements are available before the first paint.
-function ModalViewport({ anchor, title, children }: Pick<ModalProps, 'anchor' | 'title' | 'children'>) {
+function ModalViewport({ anchor, title, initialFocus, children }: Pick<ModalProps, 'anchor' | 'title' | 'initialFocus' | 'children'>) {
   const viewport = useRef<HTMLDivElement>(null)
   const popup = useRef<HTMLDivElement>(null)
 
@@ -50,7 +51,7 @@ function ModalViewport({ anchor, title, children }: Pick<ModalProps, 'anchor' | 
 
   return (
     <Dialog.Viewport ref={viewport} className="fixed inset-1 z-30 flex items-center justify-center">
-      <Dialog.Popup ref={popup} finalFocus={anchor}
+      <Dialog.Popup ref={popup} initialFocus={initialFocus === 'dialog' ? popup : undefined} finalFocus={anchor}
         className="absolute top-(--modal-top) left-(--modal-left) flex max-h-full w-max max-w-full flex-col
           overflow-auto rounded-lg bg-surface p-1.25 text-content shadow-lg ring ring-popup-border outline-none">
         <Dialog.Title className="sr-only">{title}</Dialog.Title>
@@ -64,13 +65,13 @@ function ModalViewport({ anchor, title, children }: Pick<ModalProps, 'anchor' | 
   )
 }
 
-export function Modal({ open, onClose, title, anchor, children }: ModalProps) {
+export function Modal({ open, onClose, title, anchor, initialFocus, children }: ModalProps) {
   const portal = useContext(ControlPortalContext)
   return (
     <Dialog.Root open={open} disablePointerDismissal onOpenChange={next => { if (!next) onClose() }}>
       <Dialog.Portal container={portal}>
         <Dialog.Backdrop className="fixed inset-0 z-30 bg-elevation/(--opacity-elevation)" />
-        <ModalViewport title={title} anchor={anchor}>{children}</ModalViewport>
+        <ModalViewport title={title} anchor={anchor} initialFocus={initialFocus}>{children}</ModalViewport>
       </Dialog.Portal>
     </Dialog.Root>
   )
