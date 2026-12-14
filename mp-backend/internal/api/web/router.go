@@ -37,6 +37,8 @@ type Sessions interface {
 type Registration interface {
 	Available(context.Context) (bool, error)
 	Register(ctx context.Context, login, password string, invitationKey *string) error
+	RegisterProfile(ctx context.Context, identity iam.RegistrationIdentity, password string, invitationKey *string) error
+	PreviewInvitation(ctx context.Context, key string) (iam.InvitationTarget, error)
 }
 
 // Providers are independent so restored sessions work before account provisioning is available.
@@ -145,6 +147,8 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		method, action = "GET, POST", rt.adminMetadata
 	case "/iam/register":
 		method, action = "GET, POST", rt.register
+	case "/iam/invitations/preview":
+		method, action = "POST", rt.previewInvitation
 	case "/iam/auth":
 		method, action = "GET", rt.auth
 	case "/iam/login/challenge":

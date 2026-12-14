@@ -2,9 +2,9 @@ import { IconCopy, IconUsers } from '@tabler/icons-react'
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { z } from 'zod'
-import { registrationProblems } from '../iam-registration'
+import { loginProblem } from '../iam-registration'
 import { page, RecordRequestError, request } from '../records'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, InputControl } from '../ui/ActionControls'
 import { CrmField, CrmValue } from '../ui/CrmField'
 import { Modal } from '../ui/Modal'
 import { TextareaControl } from '../ui/ValueControls'
@@ -61,8 +61,8 @@ function AccountDialog({ dark, csrfToken, close }: Props & { close: () => void }
   const [unlocked, done] = useState(false)
   const [checked, check] = useState(false)
   const login = value.trim().toLowerCase()
-  const issue = login ? registrationProblems(login, '').login : 'auth.required'
   const invite = mode === 'invitation'
+  const issue = login ? loginProblem(login, invite ? 'email' : 'either') : 'auth.required'
   const ready = invite || !!target
   const send = useMutation({
     ...quiet,
@@ -109,7 +109,8 @@ function AccountDialog({ dark, csrfToken, close }: Props & { close: () => void }
         <h2 className="font-semibold">{a('title')}</h2>
         {grant ? <>
           <Alert tone="success" dark={dark} title={a(invite ? 'created' : 'issued')} description={a('private')} />
-          <CrmValue widthUnits="full" fieldType="text" label={i18n._('auth.login')} value={grant.login ?? login} />
+          <CrmValue widthUnits="full" fieldType={invite ? 'email' : 'text'}
+            label={i18n._(invite ? 'auth.email' : 'auth.login')} value={grant.login ?? login} />
           <CrmValue widthUnits="full" fieldType="datetime" label={a('expires')}
             value={new Intl.DateTimeFormat(i18n.locale, { dateStyle: 'medium', timeStyle: 'long' }).format(new Date(grant.expiresAt))} />
           <CrmField standalone widthUnits="full" fieldType="long_text" label={a('link')} dark={dark}>
@@ -123,9 +124,13 @@ function AccountDialog({ dark, csrfToken, close }: Props & { close: () => void }
                 const next = actions.find(item => item === key)
                 if (next) { choose(next); check(false); send.reset() }
               }} />
-            <TextEntry dark={dark} label={i18n._('auth.login')} value={value} disabled={send.isPending}
+            {invite ? <CrmField standalone dark={dark} widthUnits="full" fieldType="email" label={i18n._('auth.email')}
+              description={i18n._('auth.emailHint')} issue={checked && issue ? i18n._(issue) : undefined} disabled={send.isPending}>
+              {control => <InputControl {...control} type="email" required value={value}
+                onValueChange={text => { edit(text); send.reset() }} />}
+            </CrmField> : <TextEntry dark={dark} label={i18n._('auth.login')} value={value} disabled={send.isPending}
               issue={checked && issue ? i18n._(issue) : undefined}
-              change={text => { edit(text); send.reset() }} />
+              change={text => { edit(text); send.reset() }} />}
           </> : <>
             <CrmValue widthUnits="full" fieldType="text" label={a('person')} value={target.name} />
             <CrmValue widthUnits="full" fieldType="text" label={i18n._('auth.login')} value={login} />

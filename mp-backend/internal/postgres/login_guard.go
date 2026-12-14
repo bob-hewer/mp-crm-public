@@ -131,16 +131,15 @@ func (r *AccountRepository) AttemptLogin(ctx context.Context, ip netip.Addr, log
 // Keep exclusive admission across processes without retaining an open
 // transaction or a pooled connection while Argon2id runs. Only the original
 // token can record a result. Crashed workers lose admission after one minute.
-func (r *AccountRepository) AttemptPasswordLogin(ctx context.Context, ip netip.Addr, login string, verify func(string, string) (bool, error)) (iam.VerifiedLogin, error) {
+func (r *AccountRepository) AttemptPasswordLogin(ctx context.Context, ip netip.Addr, identifier string, verify func(string, string) (bool, error)) (iam.VerifiedLogin, error) {
 	addr, ok := iam.LoginAddress(ip)
 	if !ok || verify == nil {
 		return iam.VerifiedLogin{}, errors.New("invalid login verifier or source address")
 	}
-	ipKey, key := loginLockKey("ip", addr.String()), loginLockKey("name", login)
+	ipKey := loginLockKey("ip", addr.String())
 	keys := [][]byte{ipKey[:]}
-	if login != "" {
-		keys = append(keys, key[:])
-	}
+	var login string
+	var key [32]byte
 	token := identity.New()
 	var oldIP iam.LoginIPState
 	var oldName iam.LoginNameState
@@ -158,7 +157,13 @@ func (r *AccountRepository) AttemptPasswordLogin(ctx context.Context, ip netip.A
 		if oldIP.Blocked(now) {
 			return r.loginLimits.Rejection(now, oldIP, nil)
 		}
-		if login != "" {
+		if identifier != "" {
+			login, err = canonicalLogin(ctx, tx, identifier)
+			if err != nil {
+				return err
+			}
+			key = loginLockKey("name", login)
+			keys = append(keys, key[:])
 			if err := lockLoginKey(ctx, tx, key, false); err != nil {
 				return err
 			}
@@ -219,7 +224,8 @@ func (r *AccountRepository) AttemptPasswordLogin(ctx context.Context, ip netip.A
 	if verifyErr == nil && match && c.id != "" {
 		var current bool
 		err = tx.QueryRow(finish, `SELECT EXISTS(SELECT FROM `+activeHuman+`
- WHERE u.id=$1 AND c.version=$2 AND u.`+attr("login")+`=$3 FOR SHARE OF u,i,c)`, c.id, c.version, login).Scan(&current)
+ WHERE u.id=$1 AND c.version=$2 AND u.`+attr("login")+`=$3 AND ($3=$4 OR c.email=$4)
+ FOR SHARE OF u,i,c)`, c.id, c.version, login, identifier).Scan(&current)
 		if err != nil {
 			return iam.VerifiedLogin{}, err
 		}

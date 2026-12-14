@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useId, useState } from 'react'
 import { useLingui } from '@lingui/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router'
@@ -11,7 +11,8 @@ import { defaultAppearance } from './ui/control-appearance'
 import { initialThemes, themeVariables } from './ui/order-theme'
 import { Alert } from './ui/feedback/Feedback'
 import { textClasses } from './ui/typography'
-import { IAMError, readAuth, readProfile, register, resetPassword, signIn, signOut, type BrowserSession } from './iam'
+import { IAMError, previewInvitation, readAuth, readProfile, register, resetPassword, signIn, signOut, type BrowserSession } from './iam'
+import type { RegistrationProfile } from './iam-registration'
 
 const Workspace = lazy(() => import('./workspace/Workspace'))
 const authKey = ['web', 'iam', 'auth'] as const
@@ -62,6 +63,32 @@ function SessionHome({ session, dark }: { session: BrowserSession; dark: boolean
     signingOut={logout.isPending} signOutFailed={logout.isError} />
 }
 
+type SubmitRegistration = (login: string, password: string, options: { profile: RegistrationProfile }) => Promise<void>
+
+function InvitedRegistration({ invitationKey, dark, submit }: {
+  invitationKey: string; dark: boolean; submit: SubmitRegistration
+}) {
+  const { i18n } = useLingui()
+  // Keep the private key out of the query key, and the preview local to this form.
+  const instance = useId()
+  const preview = useQuery({
+    queryKey: ['web', 'iam', 'invitation', instance],
+    queryFn: () => previewInvitation(invitationKey),
+    retry: false, gcTime: 0, staleTime: Infinity, networkMode: 'always',
+  })
+  if (preview.data) return <AuthForm mode="invitation" invitation={preview.data} dark={dark} submit={submit} />
+  if (preview.isPending) return <p role="status">{i18n._('auth.checkingInvitation')}</p>
+  const error = preview.error
+  const invalid = error instanceof IAMError && error.status === 403 && error.code === 'invalid_invitation'
+  const reason = error instanceof IAMError && error.code === 'untrusted_origin' ? 'auth.untrustedOrigin' : 'auth.unavailable'
+  return <div className="grid gap-4">
+    <Alert tone="error" dark={dark} title={i18n._(invalid ? 'auth.invalidInvitation' : reason)} />
+    {!invalid && <ButtonControl label={i18n._('auth.retry')} disabled={preview.isFetching}
+      appearance={{ ...defaultAppearance, dark, size: 'md', variant: 'subtle' }} onClick={() => void preview.refetch()} />}
+    <Link to="/login" replace className={textClasses('link')}>{i18n._('auth.backToLogin')}</Link>
+  </div>
+}
+
 export function App() {
   const { i18n } = useLingui()
   const location = useLocation()
@@ -103,8 +130,8 @@ export function App() {
     if (auth.isSuccess) setLoginCheckFailed(false)
   }, [auth.isSuccess])
 
-  async function createAccount(login: string, password: string) {
-    await register(login, password, invitation ?? undefined)
+  const createAccount: SubmitRegistration = async (login, password, { profile }) => {
+    await register(login, password, profile, invitation ?? undefined)
     // Registration creates an account without issuing a session. Re-read the
     // authoritative state before displaying the next form.
     void client.resetQueries({ queryKey: authKey })
@@ -123,7 +150,8 @@ export function App() {
     </div>
   </AuthPage>
   if (invitation !== null) return <AuthPage appearance={appearance}>
-    <AuthForm key="invite" mode="invitation" dark={dark} submit={createAccount} />
+    {linkKey !== null ? <p role="status">{i18n._('auth.checkingInvitation')}</p> :
+      <InvitedRegistration invitationKey={invitation} dark={dark} submit={createAccount} />}
   </AuthPage>
   // Only keep an existing public form mounted. A failed check must never show
   // protected content or offer to resubmit an already accepted password.

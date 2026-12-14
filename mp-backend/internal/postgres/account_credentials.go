@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -51,12 +52,61 @@ func reconcileCredentials(ctx context.Context, tx pgx.Tx) error {
 	if !valid {
 		return errors.New("credential tables missing or replaced")
 	}
+	return reconcileCredentialEmails(ctx, tx)
+}
+
+// Keep sign-in addresses out of generic User projections and history. The
+// installation marker distinguishes an earlier schema from lost email data.
+func reconcileCredentialEmails(ctx context.Context, tx pgx.Tx) error {
+	var installed bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_catalog.pg_attribute
+ WHERE attrelid=$1::regclass AND attname='credential_email_installed' AND NOT attisdropped)`, accountRegistration).Scan(&installed); err != nil {
+		return err
+	}
+	if !installed {
+		// Old normalized email logins keep both their login and account ID.
+		// Use the same unique index for them and all subsequent registrations.
+		if _, err := tx.Exec(ctx, `ALTER TABLE `+accountCredentials+` ADD COLUMN email text
+ CHECK (email=lower(email COLLATE "C") AND position('@' IN email)>1);
+ UPDATE `+accountCredentials+` c SET email=lower(u.`+attr("login")+` COLLATE "C")
+ FROM `+accountUsers+` u WHERE c.user_id=u.id AND u.`+attr("login")+` LIKE '%@%';
+ ALTER TABLE `+accountCredentials+` ADD CONSTRAINT credentials_email_key UNIQUE(email);
+ ALTER TABLE `+accountRegistration+` ADD COLUMN credential_email_installed boolean NOT NULL DEFAULT true CHECK (credential_email_installed)`); err != nil {
+			return err
+		}
+	}
+	var valid bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(
+ SELECT FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_constraint c
+ ON c.conrelid=a.attrelid AND c.conkey=ARRAY[a.attnum]
+ WHERE a.attrelid=$1::regclass AND a.attname='email' AND NOT a.attisdropped
+ AND a.atttypid='text'::regtype AND c.contype='u' AND c.conname='credentials_email_key')`, accountCredentials).Scan(&valid); err != nil {
+		return err
+	}
+	if !valid {
+		return errors.New("credential email storage or uniqueness constraint missing")
+	}
 	return nil
 }
 
 type credentialSnapshot struct {
 	id, verifier string
 	version      int64
+}
+
+// Both identifiers share one admission key and one failure counter, even
+// while the account is disabled. Unknown addresses keep their own counter.
+func canonicalLogin(ctx context.Context, db rowReader, identifier string) (string, error) {
+	if !strings.Contains(identifier, "@") {
+		return identifier, nil
+	}
+	var login string
+	err := db.QueryRow(ctx, `SELECT u.`+attr("login")+` FROM `+accountCredentials+` c
+ JOIN `+accountUsers+` u ON u.id=c.user_id WHERE c.email=$1`, identifier).Scan(&login)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return identifier, nil
+	}
+	return login, err
 }
 
 func readCredential(ctx context.Context, db rowReader, login string) (credentialSnapshot, error) {

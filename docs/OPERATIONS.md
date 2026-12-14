@@ -32,9 +32,9 @@ Confirm that `install` exited with code 0, the other five services are healthy a
 
 ### Creating the first administrator
 
-Keep the installation private until registration is complete. There is no preconfigured administrator. With the development client, open the configured browser URL (default `http://localhost:3200`). On an empty installation the [React router](../mp-frontend/src/App.tsx) opens `/register`. Enter the administrator login and password, register and then sign in at `/login`.
+Keep the installation private until registration is complete. There is no preconfigured administrator. With the development client, open the configured browser URL (default `http://localhost:3200`). On an empty installation the [React router](../mp-frontend/src/App.tsx) opens `/register`. Enter your full name, email address, username and password. Register, then sign in at `/login` using either the username or email.
 
-The [registration handler](../mp-backend/internal/api/web/register.go) also serves clients of the backend-only preview. Before registration, `GET /api/web/iam/auth` reports `setup_required` and `GET /api/web/iam/register` returns `firstAdminAvailable: true`. Send `POST /api/web/iam/register` with the configured `Origin`, `Content-Type: application/json` and a JSON object containing `login` and `password`. Omit `invitationKey` for the first administrator. HTTP 201 creates the account. The next anonymous auth check reports `login_required`. Registration does not issue a session. Further accounts require invitations. See [authentication](architecture/AUTHENTICATION.md).
+The [registration handler](../mp-backend/internal/api/web/register.go) also serves clients of the backend-only preview. Before registration, `GET /api/web/iam/auth` reports `setup_required` and `GET /api/web/iam/register` returns `firstAdminAvailable: true`. Send `POST /api/web/iam/register` with the configured `Origin`, `Content-Type: application/json` and the [registration payload](architecture/IDENTITY.md#first-administrator). Omit `invitationKey` for the first administrator. HTTP 201 creates the account. The next anonymous auth check reports `login_required`. Registration does not issue a session. Further accounts require invitations. See [authentication](architecture/AUTHENTICATION.md).
 
 ### Installation diagnostics
 

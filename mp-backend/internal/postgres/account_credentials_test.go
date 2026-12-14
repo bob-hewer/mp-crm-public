@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/metadata/publication"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 )
@@ -217,11 +218,11 @@ func TestLoginRechecksCredentialBeforeAndDuringSessionIssue(t *testing.T) {
 
 func TestAccountCredentialUpgrade(t *testing.T) {
 	ctx := t.Context()
-	_, pool, p := recordFixture(t, nil)
+	records, pool, p := recordFixture(t, nil)
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE `+accountUsers+` u SET `+attr("passwordHash")+`=c.verifier FROM `+accountCredentials+` c WHERE c.user_id=u.id;
  DROP TABLE `+accountCredentials+`,`+loginAdmissions+`;
- ALTER TABLE `+accountRegistration+` DROP COLUMN credential_stores`)
+ ALTER TABLE `+accountRegistration+` DROP COLUMN credential_stores, DROP COLUMN credential_email_installed`)
 		if err != nil {
 			return err
 		}
@@ -243,5 +244,76 @@ func TestAccountCredentialUpgrade(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	// A database from before separate email addresses can have both kinds
+	// of login. Preserve private credentials, public names and versions.
+	db := &Service{sessionPool: pool}
+	accounts := db.Accounts()
+	const email = "prior@example.org"
+	key, err := accounts.IssueInvitation(ctx, p, email, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = iam.NewRegistration(accounts).Register(ctx, email, "prior account password", &key); err != nil {
+		t.Fatal(err)
+	}
+	id, verifier, err := accounts.Credential(ctx, email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := iam.Principal{SubjectID: id}
+	before, err := records.Profile(ctx, member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err = records.UpdateProfile(ctx, member, iam.ProfileChange{Name: "Original Name", Version: before.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, `ALTER TABLE `+accountCredentials+` DROP COLUMN email;
+ ALTER TABLE `+accountRegistration+` DROP COLUMN credential_email_installed`); err != nil {
+		t.Fatal(err)
+	}
+	catalog := records.snapshot()
+	if err = db.VerifyCatalog(ctx, catalog); !errors.Is(err, publication.ErrMigrationRequired) {
+		t.Fatal("pre-email schema must require explicit migration", err)
+	}
+	for range 2 {
+		if err = db.PublishCatalog(ctx, catalog, false); err != nil {
+			t.Fatal("email migration", err)
+		}
+		if err = db.VerifyCatalog(ctx, catalog); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if after, err := records.Profile(ctx, member); err != nil || after != before || after.Email != email {
+		t.Fatal("migration changed existing profile", after, err)
+	}
+	if after, err := records.Profile(ctx, p); err != nil || after.Email != "" {
+		t.Fatal("invented email for an existing username", err)
+	}
+	if got, hash, err := accounts.Credential(ctx, email); err != nil || got != id || hash != verifier {
+		t.Fatal("migration changed account or credential", err)
+	}
+	const reserved = "fixed.account"
+	key, err = accounts.IssueInvitation(ctx, p, reserved, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := iam.RegistrationIdentity{Login: reserved, Name: "Another Name", Email: "PRIOR@example.org"}
+	err = iam.NewRegistration(accounts).RegisterProfile(ctx, identity, "another account password", &key)
+	var conflict *iam.RegistrationError
+	if !errors.Is(err, iam.ErrRegistrationConflict) || !errors.As(err, &conflict) || conflict.Field != "email" {
+		t.Fatal("legacy email login was not reserved", err)
+	}
+	if _, err = pool.Exec(ctx, `ALTER TABLE `+accountCredentials+` DROP COLUMN email`); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.VerifyCatalog(ctx, catalog); err == nil || errors.Is(err, publication.ErrMigrationRequired) {
+		t.Fatal("lost email data must block startup", err)
+	}
+	if err = db.PublishCatalog(ctx, catalog, false); err == nil {
+		t.Fatal("publication recreated a lost email column")
 	}
 }

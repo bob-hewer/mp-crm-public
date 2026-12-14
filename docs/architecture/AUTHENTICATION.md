@@ -10,7 +10,7 @@ Use the following routes under `/api/web`. The [entry handler](../../mp-backend/
 | --- | --- |
 | `GET /iam/auth` | Read `state`. For `setup_required` proceed to [registration](IDENTITY.md#first-administrator). For `login_required` begin a password login. Only `authenticated` includes `subjectId` and `csrfToken`. No redirect or cookie is issued. |
 | `POST /iam/login/challenge` | Send an empty request with the trusted origin. Store the challenge cookie and read `csrfToken` from the 200 JSON response. |
-| `POST /iam/login` | Send the challenge cookie and its token in `X-CSRF-Token`. The JSON body contains `login`, `password` and optional `rememberMe`. On 200 the server expires the challenge cookie, sets the session cookie and returns a fresh session `csrfToken`. |
+| `POST /iam/login` | Send the challenge cookie and its token in `X-CSRF-Token`. The JSON body contains `login` (username or email address), `password` and optional `rememberMe`. On 200 the server expires the challenge cookie, sets the session cookie and returns a fresh session `csrfToken`. |
 | `GET /iam/session` | A valid session returns `subjectId` and `csrfToken`. An absent, expired or revoked login returns 401. |
 | `POST /iam/logout` | Send the session cookie and session CSRF token. Success revokes the current login, expires its cookie and returns 204. |
 
@@ -23,7 +23,7 @@ When the browser has a valid session, reading `/iam/auth` or `/iam/session` reco
 The [browser router](../../mp-backend/internal/api/web/router.go) rejects any `Authorization` header on an operation, including when a valid cookie is present. Cookies are host-only, HttpOnly, SameSite=Lax and scoped to `/`. Names include a suffix derived from the exact configured origin, since browsers share cookies across ports. With HTTPS the names use the `__Host-` prefix and cookies are Secure. Send exactly one cookie of the required name. Separate untrusted deployments by hostname.
 
 - Requests other than GET and HEAD require the exact trusted `Origin`. If the header is absent, the server can use the origin of a valid `Referer`. An explicit untrusted or null origin fails. Forwarded addresses do not determine origin.
-- A session-authenticated change requires a single `X-CSRF-Token` holding the session token. This also applies to read-only POST requests such as searches. Login uses its own challenge token. Registration, challenge issuance and password reset redemption require the trusted source without a session token.
+- A session-authenticated change requires a single `X-CSRF-Token` holding the session token. This also applies to read-only POST requests such as searches. Login uses its own challenge token. Registration, invitation preview, challenge issuance and password reset redemption require the trusted source without a session token.
 - An OPTIONS preflight checks the exact origin, known route and allowed method before invoking IAM. Allowed request headers are `Content-Type`, `X-CSRF-Token` and `Idempotency-Key`, plus `If-None-Match` for GET and `Prefer` for [deleting a single relation member](RECORDS.md#atomic-membership-edits). A successful preflight grants no application privileges.
 - [WebSocket subscriptions](LIVE_UPDATES.md#go-browser-protocol) require the exact Origin, the session cookie and a CSRF token in the initial message. Keep the token out of the URL.
 
@@ -35,7 +35,7 @@ The [profile adapter](../../mp-backend/internal/api/web/profile.go) operates on 
 
 | Browser operation | Input and result |
 | --- | --- |
-| `GET /api/web/profile` | Returns `subjectId`, normalized `login`, display `name` and current User record `version`. |
+| `GET /api/web/profile` | Returns `subjectId`, normalized `login`, display `name`, `email` when present and current User record `version`. |
 | `PUT /api/web/profile` | Send `{"name":"Dana Kim","version":4}`. Success returns the same projection with the accepted name and version. |
 | `POST /api/web/admin/iam/invitations` | An administrator sends `{"login":"dana@example.com"}`. HTTP 201 returns `login`, UTC `expiresAt` and a confidential registration `url`. |
 
@@ -43,11 +43,13 @@ The [profile avatar](GO_ATTACHMENTS.md#images-and-avatars) has its own resource.
 
 Invitation issuance checks the current administrator grant again inside the database transaction. The target follows the same login normalization as registration. An invalid login returns HTTP 400, an existing account returns HTTP 409 and a non-administrator receives HTTP 403. The browser operation uses a fixed lifetime of 24 hours. Neither lifetime nor privileges are selected by the request.
 
-The response URL uses the configured browser origin and the form `/register#invitationKey=…`. Deliver it privately together with the normalized login. No email is sent. The URL is available only in the creation response. The database retains a digest and expiry. Send the fragment value as `invitationKey` in the [registration request](IDENTITY.md#first-administrator). Registration consumes a valid, unexpired key bound to the login in the transaction that creates the ordinary human account. Failed registration leaves it usable until expiry. The new user signs in separately. See [login names](IDENTITY.md#login-names) for accepted usernames and email addresses. Expired invitations cannot be redeemed and are removed on later successful issuance.
+The response URL uses the configured browser origin and the form `/register#invitationKey=…`. Deliver the link privately. No email is sent. The URL is available only in the creation response. The database retains the target, a digest and expiry.
+
+For an invitation preview, send the fragment value as `invitationKey` in a JSON POST to `/api/web/iam/invitations/preview` with the trusted origin. No sign-in is required. An active invitation returns 200 with the fixed `email` or, for a username invitation, the fixed `login`. Invalid, expired and redeemed keys return 403 `invalid_invitation`. A preview never consumes the key. Send the same key in the [registration request](IDENTITY.md#first-administrator). Registration consumes the bound key in the transaction that creates the ordinary human account. Failed registration leaves it usable until expiry. The new user signs in separately. See [login names](IDENTITY.md#login-names) for accepted usernames and email addresses. Expired invitations cannot be redeemed and are removed on later successful issuance.
 
 ## Password sign-in limits in Go
 
-The browser password endpoint counts consecutive failed credential checks independently for each normalized login across addresses and for each client IP across logins. Unknown logins follow the same rules. A credential submission with an invalid login name still counts against its IP. Requests rejected before credential verification, including attempts during a ban, do not advance a counter or extend a deadline. An existing session and an integration key remain usable.
+The browser password endpoint counts consecutive failed credential checks independently for each account across addresses and for each client IP across accounts. Username and email share a single account counter keyed by the canonical login. Unknown logins follow the same rules. A credential submission with an invalid login name still counts against its IP. Requests rejected before credential verification, including attempts during a ban, do not advance a counter or extend a deadline. An existing session and an integration key remain usable.
 
 | Optional setting | Consecutive failures by default | Effect of reaching the threshold |
 | --- | ---: | --- |

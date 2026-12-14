@@ -28,7 +28,7 @@ func (s *testProfiles) UpdateProfile(_ context.Context, p iam.Principal, c iam.P
 	return s.profile, nil
 }
 func (s *testProfiles) IssueInvitation(_ context.Context, p iam.Principal, login string, expires time.Time) (string, error) {
-	if p.SubjectID != "account" || login != "newmember" || time.Until(expires) > iam.InvitationLifetime || time.Until(expires) < iam.InvitationLifetime-time.Minute {
+	if p.SubjectID != "account" || (login != "newmember" && login != "member@example.org") || time.Until(expires) > iam.InvitationLifetime || time.Until(expires) < iam.InvitationLifetime-time.Minute {
 		return "", iam.ErrInvalidInvitation
 	}
 	s.invitations++
@@ -74,5 +74,37 @@ func TestProfileAndInvitationBoundary(t *testing.T) {
 	var response invitationResponse
 	if w.Code != 201 || w.Header().Get("Cache-Control") != "no-store" || store.invitations != 1 || json.Unmarshal(w.Body.Bytes(), &response) != nil || response.URL != origin+"/register#invitationKey="+url.QueryEscape("a+b") {
 		t.Error(w.Code, w.Body.String())
+	}
+	w = call(rt, "POST", invite, `{"login":"Member@Example.org"}`, headers...)
+	if w.Code != 201 || store.invitations != 2 || json.Unmarshal(w.Body.Bytes(), &response) != nil || response.Login != "member@example.org" {
+		t.Error(w.Code, w.Body.String())
+	}
+}
+
+func TestProfileEmailIsOptionalAndReadOnly(t *testing.T) {
+	store := &testProfiles{profile: iam.Profile{Name: "Original", SubjectID: "account", Login: "member", Version: 1}}
+	rt := NewRouter(origin, Providers{Profile: store, Sessions: new(testIAM)})
+	headers := []string{"Content-Type", "application/json", "Origin", origin, "Cookie", rt.cookie(sessionCookie, "signed-in").Name + "=signed-in", "X-CSRF-Token", "session-csrf"}
+	get := call(rt, "GET", "/profile", "", headers...)
+	var legacy map[string]any
+	if get.Code != 200 || json.Unmarshal(get.Body.Bytes(), &legacy) != nil {
+		t.Fatal(get.Code, get.Body.String())
+	}
+	if _, present := legacy["email"]; present {
+		t.Fatal("email should be omitted for an account without it")
+	}
+	store.profile.Email = "member@example.org"
+	if w := call(rt, "PUT", "/profile", `{"name":"Changed","version":1,"email":"other@example.org"}`, headers...); w.Code != 400 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	for _, tc := range []struct{ method, body, name string }{
+		{"GET", "", "Original"},
+		{"PUT", `{"name":"Changed","version":1}`, "Changed"},
+	} {
+		w := call(rt, tc.method, "/profile", tc.body, headers...)
+		var profile iam.Profile
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &profile) != nil || profile.Name != tc.name || profile.Login != "member" || profile.Email != "member@example.org" {
+			t.Error(w.Code, w.Body.String())
+		}
 	}
 }

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { RegistrationProfile } from './iam-registration'
 
 const csrf = z.object({ csrfToken: z.string().min(1) })
 const auth = z.discriminatedUnion('state', [
@@ -8,10 +9,15 @@ const auth = z.discriminatedUnion('state', [
 ])
 
 const profile = z.object({
-  subjectId: z.string().min(1), login: z.string().min(1), name: z.string(),
+  subjectId: z.string().min(1), login: z.string().min(1), name: z.string(), email: z.string().optional(),
 })
+const invitation = z.union([
+  z.strictObject({ email: z.string().min(1) }),
+  z.strictObject({ login: z.string().min(1) }),
+])
 
 export type BrowserSession = Extract<z.infer<typeof auth>, { state: 'authenticated' }>
+export type Invitation = z.infer<typeof invitation>
 
 // An absent or malformed hint must not hide a recognized IAM error.
 const loginLimits = z.object({
@@ -20,10 +26,11 @@ const loginLimits = z.object({
   requiresManualReset: z.literal(true).optional().catch(undefined),
 })
 const problem = loginLimits.extend({
+  field: z.enum(['name', 'email', 'login', 'password']).optional().catch(undefined),
   error: z.enum([
     'unauthorized', 'invalid_csrf', 'untrusted_origin', 'too_many_login_attempts',
     'invalid_password', 'invalid_reset_request',
-    'invalid_registration', 'invitation_required', 'invalid_invitation', 'iam_unavailable',
+    'invalid_registration', 'registration_conflict', 'invitation_required', 'invalid_invitation', 'iam_unavailable',
   ]),
 })
 
@@ -33,6 +40,7 @@ export class IAMError extends Error {
   constructor(
     readonly status: number, readonly code?: z.infer<typeof problem>['error'],
     readonly limits: z.infer<typeof loginLimits> = {},
+    readonly field?: z.infer<typeof problem>['field'],
   ) {
     super('IAM request failed')
     if (status === 429 && code === 'too_many_login_attempts' && limits.retryAfterSeconds && !limits.requiresManualReset) {
@@ -49,8 +57,8 @@ async function request(path: string, init?: RequestInit) {
     // An upstream proxy may send HTML or an empty response instead of an IAM problem.
     const parsed = problem.safeParse(await response.json().catch(() => null))
     if (!parsed.success) throw new IAMError(response.status)
-    const { error, ...hints } = parsed.data
-    throw new IAMError(response.status, error, hints)
+    const { error, field, ...hints } = parsed.data
+    throw new IAMError(response.status, error, hints, field)
   }
   return response
 }
@@ -82,10 +90,18 @@ export async function signIn(login: string, password: string, rememberMe = false
   })
 }
 
-export async function register(login: string, password: string, invitationKey?: string) {
+export async function previewInvitation(invitationKey: string) {
+  const response = await request('iam/invitations/preview', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ invitationKey }),
+  })
+  return invitation.parse(await response.json())
+}
+
+export async function register(login: string, password: string, { name, email }: RegistrationProfile, invitationKey?: string) {
   await request('iam/register', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ login, password, invitationKey }),
+    body: JSON.stringify({ login, password, name, email, invitationKey }),
   })
 }
 

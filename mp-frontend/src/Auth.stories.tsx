@@ -33,8 +33,7 @@ function Example({ mode, ornament, failure, restriction, retryAfterSeconds = 600
   const { dark } = appearance
   const { style } = usePreviewTheme(dark)
   const { border, radius } = defaultAppearance
-  const profile = mode === 'invitation' ? { invitedEmail: i18n._('preview.invitedEmail') }
-    : mode === 'setup' ? 'editable' : undefined
+  const form = mode === 'invitation' ? { mode, invitation: { email: i18n._('preview.invitedEmail') } } : { mode }
   return (
     <AuthPage appearance={appearance} ornament={ornament} themeStyle={style}>
       {success ? (
@@ -44,7 +43,7 @@ function Example({ mode, ornament, failure, restriction, retryAfterSeconds = 600
             onClick={() => setSuccess(false)} />
         </div>
       ) : (
-        <AuthForm mode={mode} profile={profile} dark={dark} initialError={initialError} submit={async () => {
+        <AuthForm {...form} dark={dark} initialError={initialError} submit={async () => {
           if (failure) throw new IAMError(503)
           setSuccess(true)
         }} />

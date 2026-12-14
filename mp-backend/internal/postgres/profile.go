@@ -78,12 +78,12 @@ func (t *recordTx) profile(forUpdate bool) (iam.Profile, error) {
 	if !ok {
 		return view, iam.ErrInvalidCredential
 	}
-	stmt := `SELECT u.id::text,u.` + attr("login") + `,u.` + attr("name") + `,coalesce(l.version,1)
+	stmt := `SELECT u.id::text,u.` + attr("login") + `,u.` + attr("name") + `,coalesce(c.email,''),coalesce(l.version,1)
   FROM ` + activeHuman + ` LEFT JOIN ` + lifecycle + ` l ON l.id=u.id WHERE u.id=$1 AND u.id<>$2`
 	if forUpdate {
 		stmt += " FOR NO KEY UPDATE OF u FOR SHARE OF c,i"
 	}
-	err := t.QueryRow(t.ctx, stmt, id, iam.SystemUserID).Scan(&view.SubjectID, &view.Login, &view.Name, &view.Version)
+	err := t.QueryRow(t.ctx, stmt, id, iam.SystemUserID).Scan(&view.SubjectID, &view.Login, &view.Name, &view.Email, &view.Version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return iam.Profile{}, iam.ErrInvalidCredential
 	}

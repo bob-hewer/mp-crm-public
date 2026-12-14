@@ -10,7 +10,7 @@ import { textClasses } from './ui/typography'
 
 type HomeProps = {
   dark: boolean
-  profile?: { name: string; login: string }
+  profile?: { name: string; login: string; email?: string }
   openWorkspace?: () => void
   profileFailed: boolean
   retryProfile: () => void
@@ -38,6 +38,9 @@ export function Home({ dark, profile, openWorkspace, profileFailed, retryProfile
             <div className="grid min-w-0 grid-cols-1 gap-2">
               {profile.name && profile.name !== profile.login && (
                 <CrmValue widthUnits="full" fieldType="short_text" label={i18n._('auth.name')} value={profile.name} />
+              )}
+              {profile.email && profile.email !== profile.login && (
+                <CrmValue widthUnits="full" fieldType="email" label={i18n._('auth.email')} value={profile.email} />
               )}
               <CrmValue widthUnits="full" fieldType="short_text" label={i18n._('auth.login')} value={profile.login} />
             </div>

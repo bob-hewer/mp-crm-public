@@ -1,4 +1,4 @@
-import { credentials, expect, test } from './iam'
+import { credentials, expect, registration, test } from './iam'
 
 test.use({ locale: 'ru-RU' })
 
@@ -10,8 +10,9 @@ test('opens the localized workspace in place with a valid session', async ({ pag
   })
   await page.goto('/?view=mine#today')
   await expect(page.getByRole('heading', { name: 'MP CRM' })).toBeVisible()
-  await expect(page.getByText(credentials.login)).toBeVisible()
-  await expect(page.getByText('Alex Doe')).toBeVisible()
+  await expect(page.getByText(registration.login)).toBeVisible()
+  await expect(page.getByText(registration.email)).toBeVisible()
+  await expect(page.getByText(registration.name)).toBeVisible()
   await expect(page.locator('html')).toHaveAttribute('lang', 'ru')
   await expect(page).toHaveURL('/?view=mine#today')
   expect(navigations).not.toContain('/login')

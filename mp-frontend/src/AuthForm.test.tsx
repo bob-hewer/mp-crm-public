@@ -10,9 +10,9 @@ it.each(['setup', 'invitation'] as const)('collects independent name, email and 
   const submit = vi.fn(async () => {})
   const invited = mode === 'invitation'
   const address = 'member@example.org'
-  const profile = invited ? { invitedEmail: address } : 'editable'
+  const form = mode === 'invitation' ? { mode, invitation: { email: address } } : { mode }
   render(<I18nProvider i18n={createI18n(['en'])}>
-    <AuthForm mode={mode} dark={false} profile={profile} submit={submit} />
+    <AuthForm {...form} dark={false} submit={submit} />
   </I18nProvider>)
 
   const name = screen.getByLabelText('Full Name')

@@ -185,6 +185,8 @@ Browser IAM must stop accepting cached credentials after detection of untrusted 
 
 The Go backend must distinguish human, API and system identities through the hidden `User.userType` enum. Its values are `user`, `api` and `system`. Installation must create a `system` user for actions performed by the system.
 
+Both registration forms use the full name, email address, username and password in this order. The username and email address must each be unique. Either identifies the same account at sign-in. An invitation fixes the recipient’s address and shows it as a locked value. Registration and sign-in are separate actions. See the [identity contract](architecture/IDENTITY.md#first-administrator).
+
 An installation permits one registration without an invitation while setup has never been completed, no `User` of type `user` exists and there are no CRM business records. The check for business records excludes the `User` object, whose human accounts are checked separately. In particular, creating the built-in system user must leave initial registration available. The first successful uninvited registration creates a human administrator and closes initial setup in the same transaction. Deleting users or business records later must never reopen uninvited registration. All subsequent registrations require a valid invitation. The [web IAM contract](ARCHITECTURE.md#browser-and-integration-api-contracts) describes enforcement and current implementation status.
 
 ## Initial Product Scope

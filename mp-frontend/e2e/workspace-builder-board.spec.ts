@@ -153,7 +153,7 @@ test('issues an invitation on demand and drops its link when the administrator c
   const accounts = page.getByRole('button', { name: 'Accounts', exact: true })
   await accounts.click()
   const dialog = page.getByRole('dialog', { name: 'Accounts' })
-  const input = dialog.getByRole('textbox', { name: 'Login' })
+  const input = dialog.getByRole('textbox', { name: 'Email' })
   await input.fill(login)
   expect(issued).toBe(0)
   await dialog.getByRole('button', { name: 'Create invitation' }).click()

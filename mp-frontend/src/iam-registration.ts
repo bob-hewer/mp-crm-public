@@ -5,7 +5,7 @@ const emailAtom = /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+$/
 const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 const reserved = new Set(['arpa', 'invalid', 'local', 'localhost', 'onion', 'test'])
 
-function loginProblem(raw: string, kind: 'username' | 'email' | 'either' = 'either') {
+export function loginProblem(raw: string, kind: 'username' | 'email' | 'either' = 'either') {
   const name = raw.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '')
   const ascii = /^\p{ASCII}+$/u.test(name)
   if (kind === 'email' && !name.includes('@')) return 'auth.emailRules'
@@ -49,11 +49,11 @@ function nameProblem(value: string) {
   if (Array.from(name).length > 255) return 'auth.nameLong'
 }
 
-export function registrationProblems(login: string, password: string, profile?: RegistrationProfile) {
+export function registrationProblems(login: string, password: string, profile: RegistrationProfile) {
   return {
-    name: profile && nameProblem(profile.name),
-    email: profile && (profile.email ? loginProblem(profile.email, 'email') : 'auth.required'),
-    login: loginProblem(login, profile ? 'username' : 'either'),
+    name: nameProblem(profile.name),
+    email: profile.email ? loginProblem(profile.email, 'email') : 'auth.required',
+    login: loginProblem(login, 'username'),
     password: passwordProblem(password),
   }
 }

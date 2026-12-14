@@ -1,5 +1,5 @@
 import { type Page, type Request } from '@playwright/test'
-import { credentials, expect, test } from './iam'
+import { credentials, expect, registration, test } from './iam'
 
 test.use({ locale: 'en-US' })
 
@@ -10,8 +10,14 @@ function submissions(requests: Request[], endpoint: string) {
     req.method() === 'POST' && new URL(req.url()).pathname === '/api/web/iam/' + endpoint)
 }
 
-async function submit(page: Page, action: 'Sign in' | 'Register') {
-  await page.getByLabel('Login', { exact: true }).fill(credentials.login)
+async function submit(page: Page, action: 'Sign in' | 'Register', locked?: 'email' | 'login') {
+  if (action === 'Register') {
+    await page.getByLabel('Full Name', { exact: true }).fill(registration.name)
+    if (locked !== 'email') await page.getByLabel('Email', { exact: true }).fill(registration.email)
+    if (locked !== 'login') await page.getByLabel('Login', { exact: true }).fill(registration.login)
+  } else {
+    await page.getByLabel('Login', { exact: true }).fill(credentials.login)
+  }
   await page.getByLabel('Password', { exact: true }).fill(credentials.password)
   await page.getByRole('button', { name: action, exact: true }).click()
 }
@@ -45,27 +51,36 @@ test('initial setup preserves the destination through registration and separate 
   await expect(page).toHaveURL('/register')
   await expect(page.getByRole('heading', { name: 'Registration', exact: true })).toBeVisible()
   await expect(page.getByRole('form').getByRole('checkbox')).toHaveCount(0)
+  await expect(page.getByRole('form').locator('[data-field-usage=admin][data-field-layout=tile]')).toHaveCount(4)
+  await expect(page.getByRole('button', { name: 'Register' })).toHaveCSS('width', '320px')
+  await expect(page.getByRole('button', { name: 'Register' })).toHaveCSS('height', '32px')
   await submit(page, 'Register')
   await expect(page).toHaveURL('/login')
-  expect(submissions(iam.requests, 'register').map(req => req.postDataJSON())).toEqual([credentials])
+  expect(submissions(iam.requests, 'register').map(req => req.postDataJSON())).toEqual([registration])
   expect(submissions(iam.requests, 'login')).toHaveLength(0)
   await submit(page, 'Sign in')
   await expect(page).toHaveURL(deepLink)
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible()
 })
 
-test('anonymous visitors can register directly with the key from their invitation link', async ({ page, iam }) => {
-  iam.state = 'unavailable' // Free registration must work independently of the auth probe.
+for (const locked of ['email', 'login'] as const) test(`invitation binds the ${locked} before submitting the form`, async ({ page, iam }) => {
+  iam.state = 'unavailable' // Registration must work independently of the auth probe.
+  iam.invitation = locked === 'login' ? { login: registration.login } : { email: registration.email }
   const invitationKey = 'test/a+b=c'
   await page.goto('/register#invitationKey=' + encodeURIComponent(invitationKey))
   await expect(page.getByRole('heading', { name: 'Join by invitation', exact: true })).toBeVisible()
   await expect(page.getByRole('form').getByRole('checkbox')).toHaveCount(0)
   await expect(page).toHaveURL('/register')
-  expect(iam.requests).toHaveLength(0)
-  await submit(page, 'Register')
+  const fixed = page.getByRole('form').locator('dl[data-field-usage=admin]')
+  await expect(fixed.getByText(registration[locked], { exact: true })).toBeVisible()
+  await expect(fixed.locator('input,button,[tabindex]')).toHaveCount(0)
+  await expect(fixed.locator('svg')).toHaveCount(1)
+  expect(iam.requests.every(req => new URL(req.url()).pathname === '/api/web/iam/invitations/preview')).toBe(true)
+  expect(submissions(iam.requests, 'invitations/preview').map(req => req.postDataJSON())).toEqual([{ invitationKey }])
+  await submit(page, 'Register', locked)
   await expect(page).toHaveURL('/login')
   expect(submissions(iam.requests, 'register').map(req => req.postDataJSON())).toEqual([
-    { ...credentials, invitationKey },
+    { ...registration, invitationKey },
   ])
   expect(submissions(iam.requests, 'login')).toHaveLength(0)
 })
@@ -108,14 +123,19 @@ test('setup explains invalid input locally and accepts a corrected Unicode passw
   const login = page.getByLabel('Login', { exact: true })
   const password = page.getByLabel('Password', { exact: true })
   const create = page.getByRole('button', { name: 'Register' })
-  await login.fill('qa@example.test')
+  const email = page.getByLabel('Email', { exact: true })
+  await page.getByLabel('Full Name', { exact: true }).fill(registration.name)
+  await email.fill('qa@example.test')
+  await login.fill(registration.email)
   await password.fill('😀'.repeat(13))
   await create.click()
-  await expect(login).toBeFocused()
-  await expect(login).toHaveAccessibleDescription(/domain/)
+  await expect(email).toBeFocused()
+  await expect(email).toHaveAccessibleDescription(/domain/)
+  await expect(login).toHaveAttribute('aria-invalid', 'true')
   await expect(password).toHaveAttribute('aria-invalid', 'true')
   expect(submissions(iam.requests, 'register')).toHaveLength(0)
-  await login.fill(credentials.login)
+  await email.fill(registration.email)
+  await login.fill(registration.login)
   await password.fill('😀'.repeat(14))
   await create.click()
   await expect(page).toHaveURL('/login')
@@ -147,7 +167,9 @@ test('remembers the explicit choices across registration and reload, then saves 
   await expect(shell).toHaveCSS('color-scheme', 'dark')
   await expect(page.getByRole('radio', { name: 'Тёмная тема' })).toBeChecked()
 
-  await page.getByLabel('Логин', { exact: true }).fill(credentials.login)
+  await page.getByLabel('Полное имя', { exact: true }).fill(registration.name)
+  await page.getByLabel('Почта', { exact: true }).fill(registration.email)
+  await page.getByLabel('Логин', { exact: true }).fill(registration.login)
   await page.getByLabel('Пароль', { exact: true }).fill(credentials.password)
   await page.getByRole('button', { name: 'Зарегистрироваться' }).click()
   await expect(page).toHaveURL('/login')
@@ -167,6 +189,9 @@ test('remembers the explicit choices across registration and reload, then saves 
     { ...credentials, rememberMe: true },
   ])
   await expect(page.getByRole('button', { name: 'Выйти' })).toBeVisible()
+  for (const text of [registration.name, registration.email, registration.login]) {
+    await expect(page.getByRole('main').getByText(text, { exact: true })).toBeVisible()
+  }
   await expect.poll(() => iam.preferences).toEqual({ 'extra.key': [1, null], mode: 'dark', locale: 'ru' })
   await page.reload()
   await expect(page.getByRole('button', { name: 'Выйти' })).toBeVisible()

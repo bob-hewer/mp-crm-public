@@ -38,10 +38,12 @@ func TestBrowserCredentialLifecycle(t *testing.T) {
 	const origin = "https://crm.example.com"
 	router := web.NewRouter(origin, webProviders(accounts, manager, catalog, db.Records(catalog.Snapshot)))
 	type auth struct {
-		CSRFToken string
-		SubjectID string
-		URL       string
-		cookie    *http.Cookie
+		CSRFToken          string
+		SubjectID          string
+		URL                string
+		Name, Email, Login string
+		Field              string
+		cookie             *http.Cookie
 	}
 	call := func(who auth, method, path, body string, want int) auth {
 		t.Helper()
@@ -87,21 +89,53 @@ func TestBrowserCredentialLifecycle(t *testing.T) {
 	const adminName = "initial.admin"
 	const memberName = "invited.user"
 	const pass = "account test password"
-	registration := iam.NewRegistration(accounts)
-	if err = registration.Register(ctx, adminName, pass, nil); err != nil {
-		t.Fatal(err)
+	const adminEmail = "initial@example.com"
+	const invitedEmail = "invited@example.com"
+	register := func(name, email, username, key string, want int) auth {
+		t.Helper()
+		body := map[string]string{"name": name, "email": email, "login": username, "password": pass}
+		if key != "" {
+			body["invitationKey"] = key
+		}
+		payload, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := call(auth{}, "POST", "/iam/register", string(payload), want)
+		if result.cookie != nil {
+			t.Fatal("registration created a session")
+		}
+		return result
 	}
+	register("  Initial Admin ", adminEmail, adminName, "", 201)
 	admin := login(adminName, pass, false)
 	admin.SubjectID = call(admin, "GET", "/iam/session", "", 200).SubjectID
-	invitation, err := accounts.IssueInvitation(ctx, iam.Principal{SubjectID: admin.SubjectID}, memberName, time.Now().Add(time.Hour))
-	if err != nil {
-		t.Fatal(err)
+	profile := call(admin, "GET", "/profile", "", 200)
+	if profile.Name != "Initial Admin" || profile.Email != adminEmail || profile.Login != adminName {
+		t.Fatal("incomplete administrator profile")
 	}
-	if err = registration.Register(ctx, memberName, pass, &invitation); err != nil {
-		t.Fatal(err)
+	issued := call(admin, "POST", "/admin/iam/invitations", `{"login":"Invited@Example.com"}`, 201)
+	invitation, ok := strings.CutPrefix(issued.URL, origin+"/register#invitationKey=")
+	if !ok || invitation == "" {
+		t.Fatal("missing invitation")
 	}
-	member := login(memberName, pass, true)
+	inviteBody, _ := json.Marshal(map[string]string{"invitationKey": invitation})
+	target := call(auth{}, "POST", "/iam/invitations/preview", string(inviteBody), 200)
+	if target.Email != invitedEmail || target.Login != "" {
+		t.Fatal("unexpected invitation target")
+	}
+	register("Invited User", "other@example.com", memberName, invitation, 403)
+	if conflict := register("Invited User", invitedEmail, adminName, invitation, 409); conflict.Field != "login" {
+		t.Fatal("username conflict missing")
+	}
+	register("Invited User", invitedEmail, memberName, invitation, 201)
+	call(auth{}, "POST", "/iam/invitations/preview", string(inviteBody), 403)
+	member := login(" Invited@Example.com ", pass, true)
 	id := call(member, "GET", "/iam/session", "", 200).SubjectID
+	profile = call(member, "GET", "/profile", "", 200)
+	if profile.Name != "Invited User" || profile.Email != invitedEmail || profile.Login != memberName || profile.SubjectID != id {
+		t.Fatal("incomplete invited profile")
+	}
 	path := "/admin/iam/accounts/" + id
 	call(auth{cookie: admin.cookie}, "POST", path+"/block", `{"blocked":true}`, 403)
 	call(member, "POST", "/admin/iam/accounts/"+admin.SubjectID+"/password-reset", "", 403)
@@ -128,7 +162,7 @@ func TestBrowserCredentialLifecycle(t *testing.T) {
 	call(next, "POST", "/iam/password/change", `{"currentPassword":"new user password","newPassword":"second user password"}`, 204)
 	call(next, "GET", "/iam/session", "", 401)
 	a := login(memberName, "second user password", true)
-	b := login(memberName, "second user password", false)
+	b := login(invitedEmail, "second user password", false)
 	call(a, "POST", "/iam/sessions/revoke", "", 204)
 	call(a, "GET", "/iam/session", "", 401)
 	call(b, "GET", "/iam/session", "", 401)

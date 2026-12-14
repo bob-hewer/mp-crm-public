@@ -5,9 +5,11 @@ interface BrowserIAM {
   state: AuthState
   requests: Request[]
   preferences: Record<string, unknown>
+  invitation?: { login: string } | { email: string }
 }
 
 export const credentials = { login: 'qa@example.com', password: 'Test-password-123!' }
+export const registration = { name: 'Alex Doe', email: credentials.login, login: 'alex.doe', password: credentials.password }
 
 // Mock only the HTTP boundary. The React router, history, forms and cookie jar
 // still run in Chromium. An unrecognized API call must fail the test.
@@ -30,7 +32,7 @@ export const test = base.extend<{ iam: BrowserIAM }>({
         case 'GET /api/web/profile':
           expect(iam.state).toBe('authenticated')
           await route.fulfill({ json: {
-            subjectId: session.subjectId, login: credentials.login, name: 'Alex Doe', version: 1,
+            subjectId: session.subjectId, login: registration.login, email: registration.email, name: registration.name, version: 1,
           } })
           break
         case 'GET /api/web/theme':
@@ -80,6 +82,9 @@ export const test = base.extend<{ iam: BrowserIAM }>({
         case 'POST /api/web/iam/password/reset':
           iam.state = 'login_required'
           await route.fulfill({ status: 204 })
+          break
+        case 'POST /api/web/iam/invitations/preview':
+          await route.fulfill({ json: iam.invitation ?? { email: registration.email } })
           break
         case 'POST /api/web/iam/register':
           iam.state = 'login_required'

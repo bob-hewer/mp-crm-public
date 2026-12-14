@@ -25,8 +25,8 @@ Compose mounts the source, translations, public assets, HTML entry and Vite conf
 
 | Route | Current behavior |
 | --- | --- |
-| `/register` | The first administrator supplies a login and password. A private invitation link also supplies a key in the URL fragment. Use the invited login. After registration, sign in separately. |
-| `/login` | Sign in with an optional remembered session. The form handles the remaining attempts, timed blocks and blocks requiring a manual reset. |
+| `/register` | Enter the full name, email address, username and password. A private invitation link supplies a key in the URL fragment. The address from an email invitation is locked. After registration, sign in separately. |
+| `/login` | Sign in by username or email with an optional remembered session. The form handles the remaining attempts, timed blocks and blocks requiring a manual reset. |
 | `/reset-password` | Follow the private link issued by an administrator to set a new password. |
 | `/` | Show the signed-in profile, workspace link and sign-out action. An authenticated visit to an unknown path displays a link back home. |
 | `/crm` | Open the first navigable object or the empty workspace. The sidebar provides search, favorites and notifications. |
@@ -43,7 +43,7 @@ The [entry flow](../docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) us
 
 | Storybook group | What to try |
 | --- | --- |
-| Workspace → [Auth](src/Auth.stories.tsx) | Login, Registration and Invitation. The registration examples also show separate full name, email and username inputs. An invited address is locked. Choose Login Warning, Login Locked or Login Blocked to compare restrictions. |
+| Workspace → [Auth](src/Auth.stories.tsx) | Login, Registration and Invitation. Both examples use the [application form](src/AuthForm.tsx). An invited address is locked. Choose Login Warning, Login Locked or Login Blocked to compare restrictions. |
 | Workspace → [Home](src/Home.stories.tsx) | Profile, loading, profile failure and sign-out failure. |
 | Workspace → [Shell](src/ui/shell/Shell.stories.tsx) | Switch [object views](../docs/architecture/RECORD_VIEWS.md#workspace-preview), try contextual search, add sample records and use the account menu to compare access as different users. |
 | [Календарь](src/ui/calendar/Calendar.stories.tsx) | Explore [calendar views](../docs/architecture/RECORD_VIEWS.md#calendar-previews) with local studio bookings. Fold or filter resource categories, drag a shared booking between rooms, zoom the timeline from one day to five years or [plan a recording project](http://localhost:6006/?path=/story/calendar--gantt). Compare [manual and automatic scheduling](../docs/architecture/RECORD_VIEWS.md#gantt-planning) while dragging linked tasks. Shrink a bar to a point to create a milestone. In [Gantt and resources](http://localhost:6006/?path=/story/calendar--planning), compare shifts and fixed bookings from other lists, change assignees and preview the nearest interval available across the assigned resources. |

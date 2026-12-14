@@ -121,65 +121,64 @@ func (a accountTransaction) SealRegistration(ctx context.Context) error {
 	}
 	return err
 }
-func (a accountTransaction) createHuman(ctx context.Context, login, verifier string) (string, error) {
+
+func (a accountTransaction) createHuman(ctx context.Context, identity iam.RegistrationIdentity, verifier string) (string, error) {
 	var id string
 	if err := a.tx.QueryRow(ctx, `INSERT INTO `+accountIdentities+` (id, object_key) VALUES(pg_catalog.gen_random_uuid(),'User') RETURNING id::text`).Scan(&id); err != nil {
 		return "", err
 	}
 	col := schema.AttributeColumn
-	_, err := a.tx.Exec(ctx, `INSERT INTO `+accountUsers+` (id,`+col("name")+`,`+col("userType")+`,`+col("login")+`,`+col("createdAt")+`,`+col("updatedAt")+`,`+col("createdById")+`,`+col("updatedById")+`) VALUES ($1,$2,'user',$2,now(),now(),$3,$3)`, id, login, iam.SystemUserID)
+	_, err := a.tx.Exec(ctx, `INSERT INTO `+accountUsers+` (id,`+col("name")+`,`+col("userType")+`,`+col("login")+`,`+col("createdAt")+`,`+col("updatedAt")+`,`+col("createdById")+`,`+col("updatedById")+`)
+ VALUES ($1,$2,'user',$3,now(),now(),$4,$4)`, id, identity.Name, identity.Login, iam.SystemUserID)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-		return "", iam.ErrInvalidRegistration
+		return "", &iam.RegistrationError{Field: "login", Err: iam.ErrRegistrationConflict}
 	}
-	if err == nil {
-		_, err = a.tx.Exec(ctx, "INSERT INTO "+accountCredentials+"(user_id,verifier) VALUES($1,$2)", id, verifier)
+	if err != nil {
+		return "", err
+	}
+	_, err = a.tx.Exec(ctx, `INSERT INTO `+accountCredentials+` (user_id,verifier,email)
+ VALUES($1,$2,nullif($3,''))`, id, verifier, identity.Email)
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "credentials_email_key" {
+		return "", &iam.RegistrationError{Field: "email", Err: iam.ErrRegistrationConflict}
 	}
 	return id, err
 }
-func (a accountTransaction) CreateAdministrator(ctx context.Context, login, verifier string) error {
-	name, err := iam.NormalizeLogin(login)
-	if err != nil {
-		return err
-	}
-	id, err := a.createHuman(ctx, name, verifier)
+
+func (a accountTransaction) CreateAdministrator(ctx context.Context, identity iam.RegistrationIdentity, verifier string) error {
+	id, err := a.createHuman(ctx, identity, verifier)
 	if err != nil {
 		return err
 	}
 	_, err = a.tx.Exec(ctx, `INSERT INTO `+administrators+` (user_id) VALUES($1)`, id)
 	return err
 }
-func (r *AccountRepository) CheckInvitation(ctx context.Context, login, key string) error {
-	name, err := iam.NormalizeLogin(login)
-	if err != nil {
-		return err
-	}
+
+func (r *AccountRepository) InvitationTarget(ctx context.Context, key string) (string, error) {
 	digest := sha256.Sum256([]byte(key))
-	var valid bool
-	if err = r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM `+invitations+`
-	WHERE digest=$1 AND login=$2 AND expires_at>clock_timestamp())`, digest[:], name).Scan(&valid); err != nil {
-		return err
+	var target string
+	err := r.pool.QueryRow(ctx, `SELECT login FROM `+invitations+`
+ WHERE digest=$1 AND expires_at>clock_timestamp()`, digest[:]).Scan(&target)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", iam.ErrInvalidInvitation
 	}
-	if !valid {
-		return iam.ErrInvalidInvitation
-	}
-	return nil
+	return target, err
 }
 
-func (a accountTransaction) CreateInvitedAccount(ctx context.Context, login, verifier, key string) error {
-	name, err := iam.NormalizeLogin(login)
-	if err != nil {
-		return err
-	}
+func (a accountTransaction) CreateInvitedAccount(ctx context.Context, identity iam.RegistrationIdentity, verifier, key string) error {
 	digest := sha256.Sum256([]byte(key))
-	tag, err := a.tx.Exec(ctx, `DELETE FROM `+invitations+` WHERE digest=$1 AND login=$2 AND expires_at>clock_timestamp()`, digest[:], name)
+	// Each stored target is either an email or a username. Recheck the
+	// binding and expiry here, after hashing and under the registration lock.
+	tag, err := a.tx.Exec(ctx, `DELETE FROM `+invitations+`
+ WHERE digest=$1 AND (login=$2 OR login=nullif($3,'')) AND expires_at>clock_timestamp()`,
+		digest[:], identity.Login, identity.Email)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() != 1 {
 		return iam.ErrInvalidInvitation
 	}
-	_, err = a.createHuman(ctx, name, verifier)
+	_, err = a.createHuman(ctx, identity, verifier)
 	return err
 }
 
@@ -189,7 +188,11 @@ func (r *AccountRepository) Credential(ctx context.Context, normalizedLogin stri
 }
 
 func lookupCredential(ctx context.Context, db rowReader, normalizedLogin string) (string, string, error) {
-	c, err := readCredential(ctx, db, normalizedLogin)
+	login, err := canonicalLogin(ctx, db, normalizedLogin)
+	if err != nil {
+		return "", "", err
+	}
+	c, err := readCredential(ctx, db, login)
 	return c.id, c.verifier, err
 }
 func humanPrincipal(p iam.Principal) (pgtype.UUID, bool) {
@@ -263,7 +266,8 @@ func (r *AccountRepository) IssueInvitation(ctx context.Context, issuer iam.Prin
 		}
 		tag, err := tx.Exec(ctx, `INSERT INTO `+invitations+` (digest,login,expires_at,issuer)
  SELECT $1,$2,$3,$4 WHERE $3::timestamptz>clock_timestamp() AND NOT EXISTS
- (SELECT FROM `+accountUsers+` WHERE `+schema.AttributeColumn("login")+`=$2)`, digest[:], name, expiresAt, id)
+ (SELECT FROM `+accountUsers+` WHERE `+schema.AttributeColumn("login")+`=$2)
+ AND NOT EXISTS (SELECT FROM `+accountCredentials+` WHERE email=$2)`, digest[:], name, expiresAt, id)
 		if err != nil {
 			return err
 		}

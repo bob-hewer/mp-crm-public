@@ -25,8 +25,8 @@ async function mount(handler: (path: string) => Response) {
   return { calls, client }
 }
 
-async function enterLogin() {
-  const input = await screen.findByRole('textbox', { name: 'Login' })
+async function enterLogin(name = 'Email') {
+  const input = await screen.findByRole('textbox', { name })
   expect(input.closest('[data-field-usage]')).toHaveAttribute('data-field-usage', 'admin')
   fireEvent.change(input, { target: { value: login } })
 }
@@ -45,7 +45,7 @@ it('issues a private invitation only on request, shows its expiry and discards i
   fireEvent.click(screen.getByRole('button', { name: 'Close' }))
   expect(screen.queryByDisplayValue(invitation)).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Accounts' }))
-  expect(await screen.findByRole('textbox', { name: 'Login' })).toHaveValue('')
+  expect(await screen.findByRole('textbox', { name: 'Email' })).toHaveValue('')
   expect(calls).toHaveBeenCalledTimes(1)
 })
 
@@ -60,7 +60,7 @@ it.each([
   const user = userEvent.setup()
   await user.click(await screen.findByRole('combobox', { name: 'Action' }))
   await user.click(await screen.findByRole('option', { name: mode }))
-  await enterLogin()
+  await enterLogin('Login')
   fireEvent.click(screen.getByRole('button', { name: 'Find account' }))
   await screen.findByText('Example Person')
   expect(calls).toHaveBeenCalledTimes(1)
@@ -81,4 +81,14 @@ it('rejects a link for a different flow without showing it or automatically retr
   await screen.findByRole('alert')
   expect(screen.queryByDisplayValue(reset)).toBeNull()
   expect(calls).toHaveBeenCalledTimes(1)
+})
+
+it('requires a valid email address instead of a username for new invitations', async () => {
+  const { calls } = await mount(() => new Response(null, { status: 400 }))
+  const email = await screen.findByRole('textbox', { name: 'Email' })
+  expect(email.closest('[data-field-type]')).toHaveAttribute('data-field-type', 'email')
+  fireEvent.change(email, { target: { value: 'valid.login' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Create invitation' }))
+  expect(email).toBeInvalid()
+  expect(calls).not.toHaveBeenCalled()
 })

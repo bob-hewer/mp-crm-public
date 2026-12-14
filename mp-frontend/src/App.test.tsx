@@ -1,6 +1,6 @@
 import { I18nProvider } from '@lingui/react'
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -10,7 +10,7 @@ import { createI18n } from './i18n'
 const base = '/api/web/iam/'
 const themeUrl = '/api/web/theme'
 const profileUrl = '/api/web/profile'
-const profile = { subjectId: 'user-id', login: 'first.user', name: 'First User', version: 1 }
+const profile = { subjectId: 'user-id', login: 'first.user', name: 'First User', email: 'account@example.org', version: 1 }
 const theme = {
   theme: { formatVersion: 1, revision: 3, values: { mode: 'system' } },
   personal: { revision: 1, values: { 'future.key': 42 } }, canManage: false,
@@ -121,21 +121,78 @@ it('creates the challenge only on submit, sends CSRF, then returns to the comple
   ])
 })
 
-it('accepts a direct invitation without fetching auth and removes the secret from the address', async () => {
-  const fetcher = mount('/register#invitationKey=private%2Bkey', (url, init) => {
-    if (url===base+'auth') return json({state:'login_required'})
-    expect(url).toBe(base+'register')
-    expect(JSON.parse(String(init?.body))).toEqual({login:'admin@example.com',password:'Test-password-123!',invitationKey:'private+key'})
-    return new Response(null,{status:201})
+const password = 'Test-password-123!'
+const registration = { name: profile.name, email: profile.email, login: 'First.User', password }
+function fillRegistration() {
+  for (const [label, value] of [['Full Name', registration.name], ['Email', registration.email],
+    ['Login', registration.login], ['Password', password]]) {
+    const input = screen.queryByLabelText(label)
+    if (input) fireEvent.change(input, { target: { value } })
+  }
+}
+
+it.each(['login', 'email'] as const)('previews the invited %s without an auth probe and submits all four fields', async key => {
+  const identity = registration[key]
+  const fetcher = mount('/register#invitationKey=private%2Bkey', url => {
+    if (url === base + 'auth') return json({ state: 'login_required' })
+    if (url === base + 'invitations/preview') return json({ [key]: identity })
+    return new Response(null, { status: 201 })
   })
-  await screen.findByRole('heading', {name:'Join by invitation'})
-  await waitFor(()=>expect(screen.getByLabelText('Location')).toHaveTextContent(/^\/register$/))
-  expect(fetcher).not.toHaveBeenCalled()
-  await userEvent.type(screen.getByLabelText('Login'), 'admin@example.com')
-  await userEvent.type(screen.getByLabelText('Password'), 'Test-password-123!')
-  await userEvent.click(screen.getByRole('button',{name:'Register'}))
-  await screen.findByRole('heading',{name:'Sign in'})
+  await screen.findByRole('heading', { name: 'Join by invitation' })
+  await waitFor(() => expect(screen.getByLabelText('Location')).toHaveTextContent(/^\/register$/))
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(fetcher.mock.calls[0]).toMatchObject([base + 'invitations/preview', {
+    method: 'POST', body: JSON.stringify({ invitationKey: 'private+key' }),
+  }])
+  const fixed = screen.getByText(identity).closest('dl')
+  expect(fixed).toHaveAttribute('data-field-usage', 'admin')
+  expect(fixed?.querySelector('input,button,[tabindex]')).toBeNull()
+  expect(screen.queryByLabelText(key === 'login' ? 'Login' : 'Email')).toBeNull()
+  fillRegistration()
+  await userEvent.click(screen.getByRole('button', { name: 'Register' }))
+  await screen.findByRole('heading', { name: 'Sign in' })
   expect(screen.getByLabelText('Location')).toHaveTextContent(/^\/login$/)
+  expect(fetcher.mock.calls[1][0]).toBe(base + 'register')
+  expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body))).toEqual({ ...registration, invitationKey: 'private+key' })
+})
+
+it('retries only the failed invitation preview after removing the fragment', async () => {
+  let failed = false
+  const fetcher = mount('/register#invitationKey=key', () => {
+    if (!failed) { failed = true; throw new TypeError('offline') }
+    return json({ email: registration.email })
+  })
+  await userEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText(registration.email)).toBeVisible()
+  expect(screen.getByLabelText('Location')).toHaveTextContent(/^\/register$/)
+  expect(fetcher.mock.calls.map(([url, init]) => [url, init?.body]))
+    .toEqual(Array(2).fill([base + 'invitations/preview', JSON.stringify({ invitationKey: 'key' })]))
+})
+
+it('does not open a registration form for an invalid invitation', async () => {
+  const fetcher = mount('/register#invitationKey=expired', () => json({ error: 'invalid_invitation' }, 403))
+  expect(await screen.findByRole('alert')).toHaveTextContent('This invitation is no longer valid.')
+  expect(screen.queryByRole('form')).toBeNull()
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  ['login', 'Login', 409, /in use/], ['email', 'Email', 409, /in use/],
+  ['name', 'Full Name', 400, /name/], ['email', 'Email', 400, /domain/],
+  ['password', 'Password', 400, /14.*1024/], ['login', 'Login', 400, /8.*254/],
+] as const)('marks the rejected %s for a %s response with HTTP %s', async (field, label, status, message) => {
+  mount('/register', url => url === base + 'auth' ? json({ state: 'setup_required' })
+    : json({ error: status === 409 ? 'registration_conflict' : 'invalid_registration', field }, status))
+  await screen.findByLabelText('Full Name')
+  fillRegistration()
+  await userEvent.click(screen.getByRole('button', { name: 'Register' }))
+  const input = screen.getByLabelText(label)
+  await waitFor(() => expect(input).toBeInvalid())
+  expect(input).toHaveFocus()
+  expect(input).toHaveAccessibleDescription(message)
+  expect(screen.getByLabelText('Password')).toHaveValue(password)
+  fireEvent.change(input, { target: { value: field === 'email' ? 'new@example.com' : 'alternative.name' } })
+  expect(input).toBeValid()
 })
 
 it.each(['https://outside.test','//outside.test/path','/\\outside.test','/login', '/\n/['])('rejects unsafe return targets: %s', async target => {
@@ -186,7 +243,7 @@ it('takes first setup through registration and sign-in back to the requested pag
   const fetcher = mount('/?tab=settings#profile', (url, init) => {
     if (url === base + 'auth') return json(state === 'authenticated' ? signedIn : { state })
     if (url === base + 'register') {
-      expect(JSON.parse(String(init?.body))).toEqual({ login: 'First.User', password: 'Test-password-123!' })
+      expect(JSON.parse(String(init?.body))).toEqual(registration)
       state = 'login_required'
       return new Response(null, { status: 201 })
     }
@@ -197,11 +254,16 @@ it('takes first setup through registration and sign-in back to the requested pag
   })
   for (const [heading, action] of [['Registration', 'Register'], ['Sign in', 'Sign in']]) {
     await screen.findByRole('heading', { name: heading })
-    await userEvent.type(screen.getByLabelText('Login'), 'First.User')
-    await userEvent.type(screen.getByLabelText('Password'), 'Test-password-123!')
+    if (action === 'Register') fillRegistration()
+    else {
+      await userEvent.type(screen.getByLabelText('Login'), profile.email)
+      await userEvent.type(screen.getByLabelText('Password'), password)
+    }
     await userEvent.click(screen.getByRole('button', { name: action }))
   }
   await screen.findByRole('heading', { name: 'MP CRM' })
+  expect(await screen.findByText(profile.email)).toBeVisible()
+  expect(screen.getByText(profile.login)).toBeVisible()
   expect(screen.getByLabelText('Location')).toHaveTextContent('/?tab=settings#profile')
   for (const [, init] of fetcher.mock.calls) {
     expect(init?.credentials).toBe('same-origin')
@@ -233,6 +295,9 @@ it('describes registration limits and flags both invalid entries before a reques
   const fetcher = mount('/register', () => json({ state: 'setup_required' }))
   const login = await screen.findByLabelText('Login')
   const password = screen.getByLabelText('Password')
+  expect(screen.getByLabelText('Email')).toHaveAccessibleDescription(/public domain/)
+  await userEvent.type(screen.getByLabelText('Full Name'), profile.name)
+  await userEvent.type(screen.getByLabelText('Email'), profile.email)
   expect(login).toHaveAccessibleDescription(/8.*254/)
   expect(password).toHaveAccessibleDescription(/14.*1024/)
   await userEvent.type(login, 'admin')
@@ -245,15 +310,15 @@ it('describes registration limits and flags both invalid entries before a reques
   expect(login).toHaveFocus()
 })
 
-it('rejects a reserved email domain even on direct invitation', async () => {
-  const fetcher = mount('/register#invitationKey=key', () => json({}, 400))
-  const login = await screen.findByLabelText('Login')
-  await userEvent.type(login, 'qa@example.test')
-  await userEvent.type(screen.getByLabelText('Password'), 'Test-password-123!')
+it('rejects a reserved email domain on a legacy username invitation', async () => {
+  const fetcher = mount('/register#invitationKey=key', () => json({ login: profile.login }))
+  const email = await screen.findByLabelText('Email')
+  fillRegistration()
+  fireEvent.change(email, { target: { value: 'qa@example.test' } })
   await userEvent.click(screen.getByRole('button', { name: 'Register' }))
-  expect(fetcher).not.toHaveBeenCalled()
-  expect(login).toBeInvalid()
-  expect(login).toHaveAccessibleDescription(/domain/)
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(email).toBeInvalid()
+  expect(email).toHaveAccessibleDescription(/domain/)
 })
 
 it.each(['login/challenge', 'login'])('explains throttling on %s without a countdown', async action => {
@@ -294,9 +359,9 @@ it.each([
   ['unknown', 'Could not create the account.'],
   [null, 'Could not create the account.'],
 ])('only blames the invitation for a matching IAM error, received %s', async (code, message) => {
-  mount('/register#invitationKey=key', () => code ? json({ error: code }, 403) : new Response('Error', { status: 403 }))
-  await userEvent.type(await screen.findByLabelText('Login'), 'First.User')
-  await userEvent.type(screen.getByLabelText('Password'), 'Test-password-123!')
+  mount('/register#invitationKey=key', url => url === base + 'invitations/preview' ? json({ email: profile.email }) : code ? json({ error: code }, 403) : new Response('Error', { status: 403 }))
+  await screen.findByLabelText('Login')
+  fillRegistration()
   await userEvent.click(screen.getByRole('button', { name: 'Register' }))
   expect(await screen.findByRole('alert')).toHaveTextContent(message)
 })

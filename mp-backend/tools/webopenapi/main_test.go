@@ -165,10 +165,33 @@ func TestWebContract(t *testing.T) {
 			t.Fatal(operation)
 		}
 	}
-	for _, name := range []string{"Profile", "ProfileChange", "IssuedInvitation", "InvitationRequest"} {
+	for _, name := range []string{"Profile", "ProfileChange", "IssuedInvitation", "InvitationRequest", "InvitationPreviewRequest", "InvitationTarget", "RegistrationConflict", "InvalidRegistration"} {
 		if schemas[name] == nil {
 			t.Errorf("missing profile contract %s", name)
 		}
+	}
+	reg := schemas["Registration"]
+	if dump(reg["required"]) != `["login","password"]` ||
+		dump(reg["dependentRequired"]) != `{"email":["name"],"name":["email"]}` ||
+		dump(reg["if"]) != `{"required":["email"]}` ||
+		dump(reg["then"]) != `{"properties":{"login":{"not":{"pattern":"@"}}}}` ||
+		reg["properties"].(obj)["email"] == nil || reg["properties"].(obj)["name"] == nil {
+		t.Fatal("registration must accept legacy login/password or both profile fields together with a separate username")
+	}
+	if schemas["Profile"]["properties"].(obj)["email"] == nil || schemas["ProfileChange"]["properties"].(obj)["email"] != nil {
+		t.Fatal("profile email must be read only")
+	}
+	replies := op("/iam/register", "post")["responses"].(obj)
+	if !strings.Contains(dump(replies["400"]), "InvalidRegistration") ||
+		!strings.Contains(dump(replies["409"]), "RegistrationConflict") {
+		t.Fatal("missing registration field errors")
+	}
+	preview := op("/iam/invitations/preview", "post")
+	if dump(preview["security"]) != "[]" || !strings.Contains(dump(preview["requestBody"]), "InvitationPreviewRequest") ||
+		!strings.Contains(dump(preview["responses"].(obj)["200"]), "InvitationTarget") ||
+		!strings.Contains(dump(preview["responses"].(obj)["403"]), "invalid_invitation") ||
+		!strings.Contains(dump(schemas["InvitationTarget"]), `"oneOf"`) {
+		t.Fatal(preview)
 	}
 	conversion := op("/documents/convert", "post")
 	if dump(conversion["security"]) != `[{"csrf":[],"session":[]}]` || !strings.Contains(dump(conversion["responses"]), "DocumentConversion") {

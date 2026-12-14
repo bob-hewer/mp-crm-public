@@ -221,7 +221,7 @@ func secure(op obj, method, path string) {
 	case "/iam/auth":
 		op["security"] = []obj{{}, auth}
 		return
-	case "/iam/register", "/iam/login/challenge", "/iam/password/reset":
+	case "/iam/register", "/iam/invitations/preview", "/iam/login/challenge", "/iam/password/reset":
 		op["security"] = []obj{}
 		return
 	case "/iam/login":
@@ -354,8 +354,7 @@ func browserSchemas() map[string]obj {
 		"MetadataChangeError": object([]string{"error"}, obj{
 			"error": str, "issues": obj{"type": "array", "items": ref("MetadataIssue")},
 		}),
-		"Login":        object([]string{"login", "password"}, obj{"login": str, "password": obj{"type": "string", "writeOnly": true}, "rememberMe": rememberMe()}),
-		"Registration": object([]string{"login", "password"}, obj{"login": str, "password": str, "invitationKey": str}),
+		"Login": object([]string{"login", "password"}, obj{"login": obj{"type": "string", "description": "Account login or email address."}, "password": obj{"type": "string", "writeOnly": true}, "rememberMe": rememberMe()}),
 		"Publication": object([]string{"revision", "objects"}, obj{
 			"revision": str, "objects": obj{"type": "object", "additionalProperties": obj{"type": "object"}},
 			"background": obj{"type": "boolean", "description": "Queue a supported schema plan. Cannot be combined with retypes."},
@@ -414,6 +413,7 @@ func browserOperation(r endpoint) obj {
 	}
 	responses := obj{r.status: success, "default": webError("default")}
 	addCredentialResponses(r, success, responses)
+	addRegistrationResponses(r, success, responses)
 	if r.method == "POST" && (r.path == "/admin/api-keys" || r.path == "/admin/api-keys/{id}/rotate") {
 		success["content"] = jsonContent(ref("KeyGrant"))
 	}
