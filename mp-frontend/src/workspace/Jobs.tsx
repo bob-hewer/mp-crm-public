@@ -9,11 +9,12 @@ import { downloadFile } from '../ui/AttachmentControl'
 import { FieldSet } from '../ui/field-presentation'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
+import { RecordTable } from '../ui/records/RecordTable'
 import { Choice, TextEntry } from './BuilderFields'
 import { JobEditor } from './JobEditor'
 import { ExportEditor, Queues, Schedules } from './JobSettings'
 import { groups, handler, run, states, useJobData, useRefreshJobs, type Run } from './jobs-model'
-import { Navigation, OperationDialog, OperationsTable, useOperations, type OperationsProps } from './Operations'
+import { Navigation, OperationDialog, useOperations, type OperationsProps } from './Operations'
 import { quiet } from './runtime'
 
 const tabs = { runs: IconHistory, mine: IconDatabaseExport, queues: IconListDetails, schedules: IconCalendarClock }
@@ -85,19 +86,21 @@ function Runs({ dark, csrfToken, mine }: OperationsProps & { mine: boolean }) {
       <ButtonControl label={op(mine ? 'exportNow' : 'newJob')} appearance={primary} onClick={() => create(true)} />
     </div>
     {error && <Alert dark={dark} tone="error" title={problem(error)} />}
-    {!invalid && !list.isError && (list.isPending ? <p role="status">{t('loading')}</p> : !list.data.length ?
-      <p>{op('noJobs')}</p> : <OperationsTable columns={[op('handler'), op('state'), op('attempts'), op('runAt'), op('processed'), '']}>
-        {list.data.slice(0, pageSize).map(row => <tr key={row.id} className="hover:bg-elevated">
-          <td>{handler(row.kind, op)}<div className="text-xs text-muted">{row.group}</div></td>
-          <td>{op(row.state)}</td><td>{row.attempts}</td>
-          <td>{date(row.runAt || row.createdAt)}</td><td>{row.processed}</td>
-          <td><div className="flex flex-wrap justify-end gap-1">
-            <ButtonControl label={t('details')} appearance={action} onClick={() => open(row)} />
-            {(mine || row.canCancel) && (row.state === 'running' || row.state === 'queued') && <ButtonControl label={op('stop')}
-              appearance={action} disabled={cancel.isPending} onClick={() => confirm(row.id)} />}
-          </div></td>
-        </tr>)}
-      </OperationsTable>)}
+    {!invalid && !list.isError && (list.isPending ? <p role="status">{t('loading')}</p> :
+      <RecordTable data={list.data.slice(0, pageSize)} rowId={row => row.id}
+        label={op(mine ? 'mine' : 'runs')} emptyLabel={op('noJobs')} columns={[
+          { id: 'handler', header: op('handler'), cell: ({ row }) =>
+            <>{handler(row.original.kind, op)}<div className="text-xs text-muted">{row.original.group}</div></> },
+          { id: 'state', header: op('state'), cell: ({ row }) => op(row.original.state) },
+          { id: 'attempts', header: op('attempts'), cell: ({ row }) => row.original.attempts },
+          { id: 'runAt', header: op('runAt'), cell: ({ row }) => date(row.original.runAt || row.original.createdAt) },
+          { id: 'processed', header: op('processed'), cell: ({ row }) => row.original.processed },
+          { id: 'actions', header: '', cell: ({ row: { original: job } }) => <div className="flex flex-wrap justify-end gap-1">
+            <ButtonControl label={t('details')} appearance={action} onClick={() => open(job)} />
+            {(mine || job.canCancel) && (job.state === 'running' || job.state === 'queued') && <ButtonControl label={op('stop')}
+              appearance={action} disabled={cancel.isPending} onClick={() => confirm(job.id)} />}
+          </div> },
+        ]} />)}
     <Navigation dark={dark} busy={list.isFetching || invalid}
       previous={offset ? () => go(offset - pageSize) : undefined}
       next={(list.data?.length ?? 0) > pageSize && offset < 1_000_000 ? () => go(offset + pageSize) : undefined} />

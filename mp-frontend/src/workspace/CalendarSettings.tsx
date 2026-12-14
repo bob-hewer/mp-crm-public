@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { FieldSet } from '../ui/field-presentation'
 import { Alert } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
@@ -25,7 +25,7 @@ type Props = {
 }
 
 export function CalendarSettings({ dark, sources, initial, global, close, apply }: Props) {
-  const { t, input, primary, context } = usePlanningLabels(dark)
+  const { t, primary, context } = usePlanningLabels(dark)
   const [display, setDisplay] = useState(initial.display ?? initialDisplay)
   const [objects, change] = useState(initial.objects ?? {})
   const [colorByObject, setColor] = useState(initial.colorByObject !== false)
@@ -84,7 +84,7 @@ export function CalendarSettings({ dark, sources, initial, global, close, apply 
             {fields('endField', calendarFields(source.schema, mapping.startField))}
             {fields('titleField', titleFields(source.schema))}
             {(!global || !colorByObject) && fields('colorField', enumColors(source.schema))}
-            <ButtonControl label={t('resetMapping')} appearance={input} onClick={() => {
+            <ButtonControl label={t('resetMapping')} appearance={dialogSecondary(dark)} onClick={() => {
               const next = { ...objects }
               delete next[object]
               change(next)
@@ -92,7 +92,7 @@ export function CalendarSettings({ dark, sources, initial, global, close, apply 
           </>}
         </div>
         <footer className="flex justify-end gap-2">
-          <ButtonControl label={t('cancel')} appearance={input} onClick={close} />
+          <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
           <ButtonControl label={t('apply')} appearance={primary} disabled={!valid} onClick={save} />
         </footer>
       </div>

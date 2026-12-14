@@ -3,7 +3,7 @@ import { useInfiniteQuery, useMutation, useQueries, useQuery } from '@tanstack/r
 import { useState } from 'react'
 import type { LiveQuery } from '../record-live'
 import { RecordRequestError, type RecordRow } from '../records'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { ActionMenu } from '../ui/ActionMenu'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
@@ -27,7 +27,7 @@ import { usePresentationUpdates } from './presentation'
 import { useDatasetPages } from './DashboardSubscriptions'
 import { quiet, type Screen, useLabels } from './runtime'
 import { useFieldDisplay } from './field-display'
-import { fieldVisible, label, options, type CatalogItem, type Schema } from './schema'
+import { fieldVisible, label, type CatalogItem, type Schema } from './schema'
 import type { ViewSettings } from './record-view-settings'
 import type { ColorPlan } from './record-colors'
 
@@ -91,15 +91,15 @@ export function Board(props: Props) {
             emptyLabel={t('empty')} removeLabel={t('remove')} />}
         </CrmField>}
         <h2 className="font-semibold">{t('visibleLanes')}</h2>
-        <div className="grid max-h-[35dvh] grid-cols-1 overflow-auto">
-          {groups.map((group, index) => <CheckboxControl key={index} appearance={input}
+        <div className="grid max-h-[35dvh] grid-cols-1 justify-items-start overflow-auto">
+          {groups.map((group, index) => <CheckboxControl key={index} appearance={{ ...input, variant: 'none' }}
             label={group.label} checked={!hidden.includes(index)} disabled={hidden.length + 1 === groups.length && !hidden.includes(index)}
             onCheckedChange={value => {
               const next = value ? hidden.filter(column => column !== index) : [...hidden, index]
               setDraft({ ...draft, groupBy, hidden: next.map(column => groups[column].value) })
             }} />)}
         </div>
-        <ButtonControl label={t('close')} appearance={input} onClick={close} />
+        <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={close} />
       </div>
     </Modal>}
     <Columns {...props} key={JSON.stringify([schema.object, schema.revision, groupBy, props.criteria, props.order, hidden, shown, props.decoration?.fields])}
@@ -220,7 +220,7 @@ function Columns(props: Props & { groupBy: string; hidden: number[]; extra: stri
 
 export function Analytics(props: Props) {
   const { dark, schema } = props
-  const { i18n, b, t, input } = useBoardLabels(dark)
+  const { i18n, b, t } = useBoardLabels(dark)
   const fields = dimensions(schema)
   const measures = measuresFor(schema)
   const [draft, setDraft] = useState<ViewSettings>()
@@ -244,7 +244,7 @@ export function Analytics(props: Props) {
           <Choice dark={dark} label={b('measure')} items={['$count', ...measures.map(item => item.key)]}
             display={key => measures.find(item => item.key === key)?.label ?? b('count')} value={measure}
             change={measure => setDraft({ ...draft, measure })} />
-          <ButtonControl label={t('close')} appearance={input} onClick={close} />
+          <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={close} />
         </div>
       </Modal>}
       <Chart {...props} key={JSON.stringify([schema.object, schema.revision, props.criteria, by, measure])}
@@ -266,6 +266,7 @@ export function useGroups(screen: Screen, criteria: Criteria, by: string | undef
 function Chart(props: Props & { by?: string; measure?: string }) {
   const { criteria, dark, schema, csrfToken, by, measure } = props
   const { b, t } = useBoardLabels(dark)
+  const display = useFieldDisplay()
   const [detail, show] = useState<Group>()
   const result = useGroups(props, criteria, by, [
     { op: 'count' }, ...(measure ? [{ op: 'sum', field: measure }, { op: 'avg', field: measure }] : []),
@@ -276,13 +277,12 @@ function Chart(props: Props & { by?: string; measure?: string }) {
   if (!result.data) return <ShellLoading>{t('loading')}</ShellLoading>
   const groups = result.data.groups
   const max = Math.max(1, ...groups.map(group => Number(group.values[0])))
-  const choices = by && options(schema.fields[by])
   function caption(group: Group) {
     if (!by) return b('all')
     const key = group.keys[0]
     if (key === null) return b('emptyValue')
     if (typeof key === 'boolean') return b(key ? 'yes' : 'no')
-    return choices && choices.find(choice => choice.key === key)?.label || String(key)
+    return display(schema.fields[by], { [by]: key }, by) || String(key)
   }
   return <div className="grid gap-2 rounded-lg border border-divider bg-surface p-3">
     <h2 className="font-semibold">{b('count')}</h2>
@@ -315,7 +315,7 @@ export function useDatasetRecords(screen: Screen, criteria: object, fields: stri
 export function Drilldown({ schema, open, csrfToken, dark, group, title, close }: Screen & {
   open: (id: string) => void; group: Group; title: string; close: () => void
 }) {
-  const { b, t, action } = useBoardLabels(dark)
+  const { b, t } = useBoardLabels(dark)
   const display = useFieldDisplay()
   const key = titleKey(schema)
   const result = useDatasetRecords({ schema, dark, csrfToken }, group.drilldown, key ? [key] : [])
@@ -330,9 +330,9 @@ export function Drilldown({ schema, open, csrfToken, dark, group, title, close }
             columns={[{ id: 'title', header: key ? label(key, schema.fields[key]) : t('record'),
               accessorFn: row => key && row.ruleStates?.[key]?.visible !== false && display(schema.fields[key], row.values, key) || row.id }]} />}
       <footer className="flex justify-end gap-2">
-        {!error && result.hasNextPage && <ButtonControl appearance={action} label={b('more')} disabled={result.isFetching}
+        {!error && result.hasNextPage && <ButtonControl appearance={dialogSecondary(dark)} label={b('more')} disabled={result.isFetching}
           onClick={() => void result.fetchNextPage()} />}
-        <ButtonControl appearance={action} label={t('close')} onClick={close} />
+        <ButtonControl appearance={dialogSecondary(dark)} label={t('close')} onClick={close} />
       </footer>
     </section>
   </Modal>

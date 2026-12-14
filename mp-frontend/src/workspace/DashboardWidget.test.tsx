@@ -123,7 +123,7 @@ it('isolates a refused source, follows one object once and pages activity via a 
   fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
   await screen.findByText('Created')
   expect(bodies().at(-1)).toEqual({ kind: 'activity', object: 'Deal', query: { ...criteria, limit: 50 }, before: 10 })
-  expect(sockets).toHaveLength(1)
+  await waitFor(() => expect(sockets).toHaveLength(1))
   sockets[0].onopen?.()
   expect(JSON.parse(sockets[0].send.mock.calls[0][0])).toEqual({ csrfToken: 'token', object: 'Deal', after: 9 })
   const prior = bodies().length
@@ -143,6 +143,7 @@ it('drops an open drilldown after losing access and reloads the authorized selec
   })
   fireEvent.click(await screen.findByText('42'))
   await screen.findByText('Acme')
+  await waitFor(() => expect(sockets).toHaveLength(1))
   allowed = false
   act(() => sockets[0].onmessage?.({ data: JSON.stringify({ type: 'update', cursor: 10, changes: [{ eventId: 10 }] }) }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -178,6 +179,7 @@ it('retires revoked subscriptions, drops displayed rows and resubscribes after a
   const { sockets, bodies } = mount([{ ...base, kind: 'list', fields: ['name'] }], () => allowed
     ? { records: { items: [row] } } : Response.json({ error: 'Forbidden' }, { status: 403 }))
   await screen.findByText('Acme')
+  await waitFor(() => expect(sockets).toHaveLength(1))
   const retired = sockets[0]
   allowed = false
   act(() => retired.onmessage?.({ data: JSON.stringify({ type: 'revoked' }) }))

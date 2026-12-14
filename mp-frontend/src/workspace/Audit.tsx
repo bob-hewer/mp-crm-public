@@ -5,8 +5,9 @@ import { request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { FieldSet } from '../ui/field-presentation'
 import { Alert } from '../ui/feedback/Feedback'
+import { RecordTable } from '../ui/records/RecordTable'
 import { Choice, TextEntry } from './BuilderFields'
-import { Navigation, OperationDialog, OperationsTable, useOperations, type OperationsProps } from './Operations'
+import { Navigation, OperationDialog, useOperations, type OperationsProps } from './Operations'
 import { quiet, useSubject } from './runtime'
 import { objectKey } from './schema'
 
@@ -64,15 +65,17 @@ export function Audit({ dark }: OperationsProps) {
           </div>
         </form>
         {query.isError ? <Alert dark={dark} tone="error" title={problem(query.error)} /> :
-          query.isPending ? <p role="status">{t('loading')}</p> : !query.data.items.length ? <p>{op('noEvents')}</p> :
-          <OperationsTable columns={[op('time'), op('event'), op('object'), op('recordId'), op('actor'), '']}>
-            {query.data.items.map(row => <tr key={row.eventId} className="hover:bg-elevated">
-              <td><time dateTime={row.at}>{date(row.at)}</time></td><td>{op(row.action)}</td>
-              <td>{row.object}</td><td className="font-mono text-xs">{row.id}</td>
-              <td className="font-mono text-xs">{row.actorId}</td>
-              <td><ButtonControl label={t('details')} appearance={action} onClick={() => open(row)} /></td>
-            </tr>)}
-          </OperationsTable>}
+          query.isPending ? <p role="status">{t('loading')}</p> :
+          <RecordTable label={op('audit')} emptyLabel={op('noEvents')} data={query.data.items} rowId={row => String(row.eventId)}
+            columns={[
+              { id: 'time', header: op('time'), cell: ({ row }) => <time dateTime={row.original.at}>{date(row.original.at)}</time> },
+              { id: 'event', header: op('event'), cell: ({ row }) => op(row.original.action) },
+              { id: 'object', header: op('object'), cell: ({ row }) => row.original.object },
+              { id: 'record', header: op('recordId'), cell: ({ row }) => <span className="font-mono text-xs">{row.original.id}</span> },
+              { id: 'actor', header: op('actor'), cell: ({ row }) => <span className="font-mono text-xs">{row.original.actorId}</span> },
+              { id: 'details', header: '', cell: ({ row }) =>
+                <ButtonControl label={t('details')} appearance={action} onClick={() => open(row.original)} /> },
+            ]} />}
         <Navigation dark={dark} busy={query.isFetching} previous={pages.length ? () => go(pages.slice(0, -1)) : undefined}
           next={next ? () => go([...pages, next]) : undefined} />
       </div>

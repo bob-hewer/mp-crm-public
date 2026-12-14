@@ -1,4 +1,5 @@
-import { Button } from '@base-ui/react/button'
+import { ButtonControl } from '../ActionControls'
+import { defaultAppearance } from '../control-appearance'
 import { setupI18n } from '@lingui/core'
 import { hashKey } from '@tanstack/react-query'
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -10,6 +11,7 @@ import { useFieldPresentation } from '../field-presentation'
 import { RecordTable, type EditColumns, type RecordColumns, type RowActions, type TableFooter, type TableWindow, type VirtualTable } from './RecordTable'
 
 type Props = Pick<LiveRecordsOptions, 'object' | 'csrfToken' | 'onReset'> & {
+  dark?: boolean
   label: string
   emptyLabel: string
   initialSort?: LiveQuery['sort']
@@ -41,7 +43,7 @@ function windowOffset(range: TableWindow, offset: number, limit: number) {
 
 // A virtual table owns one subscription regardless of how often the viewport
 // moves. The visible page keeps its own offset until the server confirms a move.
-export function LiveRecordTable({ object, csrfToken, onReset, label, emptyLabel, columns, viewport, query,
+export function LiveRecordTable({ dark = false, object, csrfToken, onReset, label, emptyLabel, columns, viewport, query,
   initialSort, onOrderChange, onRowOpen, onStatusChange, onTotalChange, onVisibleOrder, selectRow, lineCount, editColumns, decoration, footer, rowActions }: Props) {
   const limit = Math.min(200, Math.max(50, Math.ceil(viewport.height / (viewport.rowHeight ?? 41)) * 3 + 12))
   const criteria = hashKey([object, query?.search, query?.filter, query?.filterText])
@@ -108,7 +110,7 @@ export function LiveRecordTable({ object, csrfToken, onReset, label, emptyLabel,
 
   const pages = position.pages ?? []
   const pending = live.status !== 'ready' || live.query?.offset !== offset
-  const button = 'cursor-pointer rounded px-2 py-1 text-content hover:bg-record-hover disabled:cursor-default disabled:opacity-50'
+  const button = { ...defaultAppearance, dark, variant: 'ghost', tone: 'content', size: 'sm' } as const
   return <><RecordTable label={label} emptyLabel={live.status === 'ready' ? emptyLabel : ''}
     columns={tableColumns} data={live.rows} rowId={row => row.id} onRowOpen={onRowOpen} selectRow={selectRow} lineCount={lineCount}
     editColumns={editColumns} rowColor={fits ? decoration?.color : undefined}
@@ -128,14 +130,10 @@ export function LiveRecordTable({ object, csrfToken, onReset, label, emptyLabel,
       onOrderChange?.(order)
     }} />
     {pageOnly && live.status === 'ready' && <div className="flex items-center justify-between gap-2">
-      <Button type="button" className={button} disabled={pending || !offset} onClick={() =>
-        setPosition({ criteria, offset: pages.at(-1) ?? offset - 1, pages: pages.slice(0, -1) })}>
-        {labels._('previousPage')}
-      </Button>
-      <Button type="button" className={button} disabled={pending || !live.nextCursor || !live.rows.length} onClick={() =>
-        setPosition({ criteria, offset: offset + live.rows.length, pages: [...pages, offset] })}>
-        {labels._('nextPage')}
-      </Button>
+      <ButtonControl label={labels._('previousPage')} appearance={button} disabled={pending || !offset} onClick={() =>
+        setPosition({ criteria, offset: pages.at(-1) ?? offset - 1, pages: pages.slice(0, -1) })} />
+      <ButtonControl label={labels._('nextPage')} appearance={button} disabled={pending || !live.nextCursor || !live.rows.length} onClick={() =>
+        setPosition({ criteria, offset: offset + live.rows.length, pages: [...pages, offset] })} />
     </div>}
   </>
 }

@@ -1,13 +1,14 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, recordRow, request, type RecordRow, type RecordValues } from '../records'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Modal } from '../ui/Modal'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { FieldSet } from '../ui/field-presentation'
 import { RecordInput } from './RecordInput'
+import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useCapabilities, useLabels } from './runtime'
 import { display } from './schema'
 
@@ -109,7 +110,7 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDis
           {!!error && !issues.some(issue => issue.field && fields.includes(issue.field)) &&
             <Alert tone="error" title={problem(error)} dark={dark} />}
           <footer className="flex flex-wrap justify-end gap-2">
-            <ButtonControl label={t('cancel')} appearance={{ ...action, size: 'md' }} onClick={cancel} disabled={preview.isPending} />
+            <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={cancel} disabled={preview.isPending} />
             <ButtonControl label={i18n._('builder.preview')} appearance={{ ...primary, size: 'md' }} type="submit"
               disabled={preview.isPending || !Object.keys(values).length || Object.values(invalid).some(Boolean)} />
           </footer>
@@ -128,6 +129,7 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDis
 export function Trash(props: Screen) {
   const { schema, dark } = props
   const { t, action, problem, i18n } = useLabels(dark)
+  const { timeZone } = useContext(PreferencesContext)
   const [offset, setOffset] = useState(0)
   const page = useQuery({
     ...quiet, queryKey: ['crm', 'trash', schema.object, offset],
@@ -142,7 +144,7 @@ export function Trash(props: Screen) {
     {(page.isError || permissions.isError) && <Alert dark={dark} title={problem(page.error ?? permissions.error)} tone="error" />}
     {page.data?.items.map(row => <div key={row.id} className="flex items-center gap-2 border-b border-divider bg-surface p-2 text-sm">
       <span className="min-w-0 flex-1 truncate">{title && display(title, row.values) || row.id}</span>
-      <time dateTime={row.deletedAt}>{new Date(row.deletedAt).toLocaleString(i18n.locale)}</time>
+      <time dateTime={row.deletedAt}>{new Date(row.deletedAt).toLocaleString(i18n.locale, { timeZone })}</time>
       {permissions.data?.some(r => r.id === row.id && row.version === r.version && r.actions.includes('restore')) &&
         <Lifecycle key={row.version} {...props} row={row} operation="restore" done={() => void page.refetch()} />}
     </div>)}

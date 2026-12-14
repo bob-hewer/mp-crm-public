@@ -1,10 +1,11 @@
 import { I18nProvider } from '@lingui/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { Filter, FilterTags } from './Filter'
-import { combineFilter, filterPresets } from './filter-model'
+import { attributes, combineFilter, encode, filterPresets, parseFilterTime, restore } from './filter-model'
 
 function field(key: string, type: string, operators = ['eq', 'gte', 'oneOf', 'notOneOf', 'isNull']) {
   return { type, create: true, update: true, multiple: false,
@@ -12,6 +13,9 @@ function field(key: string, type: string, operators = ['eq', 'gte', 'oneOf', 'no
 }
 const schema = { object: 'Order', revision: 'v1', maxHops: 2, fields: {
   quantity: field('quantity', 'integer'),
+  counts: field('counts', 'integer[]', ['contains', 'notContains']),
+  scheduled: field('scheduled', 'datetime'),
+  published: field('published', 'boolean', ['eq', 'isNull']),
   amount: field('amount', 'decimal'),
   stage: { ...field('stage', 'enum'), settings: { options: [{ key: 'done', label: 'Closed' }, { key: 'open', label: 'New' }] } },
   owner: { ...field('owner', 'relation'), relation: 'one', targets: ['Person'],
@@ -19,9 +23,9 @@ const schema = { object: 'Order', revision: 'v1', maxHops: 2, fields: {
 } }
 function mount(value?: object) {
   const apply = vi.fn()
-  render(<I18nProvider i18n={createI18n(['en'])}>
+  render(<QueryClientProvider client={new QueryClient()}><I18nProvider i18n={createI18n(['en'])}>
     <Filter schema={schema} dark={false} csrfToken="test" value={value} onClose={vi.fn()} onApply={apply} />
-  </I18nProvider>)
+  </I18nProvider></QueryClientProvider>)
   return apply
 }
 const button = (name: string) => screen.getByRole('button', { name })
@@ -32,12 +36,75 @@ const choose = async (label: string, item: string, i = 0) => {
 }
 const first = { field: 'quantity', op: 'gte', value: 0 }
 
+it('round trips local references and independent formulas without rewriting incompatible saved operands', () => {
+  const fields = attributes(schema)
+  for (const condition of [
+    { ...first, value: { field: 'quantity' } },
+    { ...first, value: { expr: 'ROUND({amount},2)' } },
+    { expr: '{quantity} * {amount}', op: 'gte', value: '8000000000000000.3200' },
+    { expr: '{quantity} * 2', op: 'gte', value: { expr: 'ROUND({amount},2)' } },
+  ]) {
+    const restored = restore(condition, fields)
+    expect(restored.kind).toBe('rule')
+    expect(encode(restored)).toEqual(condition)
+  }
+  for (const condition of [
+    { ...first, value: { field: 'amount' } }, { ...first, value: { source: 'quantity' } },
+    { ...first, value: { expr: '2', field: 'quantity' } }, { ...first, op: 'oneOf', value: { expr: '2' } },
+  ]) {
+    const restored = restore(condition, fields)
+    expect(restored.kind).toBe('saved')
+    expect(encode(restored)).toEqual(condition)
+  }
+})
+
+it('substitutes a compatible field and restores the literal when the reference is cleared', async () => {
+  const apply = mount(first)
+  edit('13')
+  await userEvent.click(screen.getAllByRole('button', { name: 'Insert field' })[1])
+  expect(screen.queryByRole('menuitem', { name: 'amount' })).toBeNull()
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'quantity' }))
+  const value = await screen.findByRole('combobox', { name: 'Value' })
+  expect(value).toHaveValue('quantity')
+  await userEvent.click(button('Apply'))
+  expect(apply).toHaveBeenLastCalledWith({ ...first, value: { field: 'quantity' } })
+  await userEvent.clear(value)
+  expect(await screen.findByRole('textbox')).toHaveValue('13')
+})
+
+it('can substitute a whole collection without losing the list of literals', async () => {
+  const value = { field: 'quantity', op: 'oneOf', value: [1, 2] }
+  const apply = mount(value)
+  expect(screen.queryByRole('button', { name: 'Expression mode' })).toBeNull()
+  await userEvent.click(screen.getAllByRole('button', { name: 'Insert field' })[1])
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'counts' }))
+  expect(screen.queryByRole('button', { name: 'Add value' })).toBeNull()
+  await userEvent.click(button('Apply'))
+  expect(apply).toHaveBeenLastCalledWith({ ...value, value: { field: 'counts' } })
+  await userEvent.clear(screen.getByRole('combobox', { name: 'Value' }))
+  await userEvent.click(button('Apply'))
+  expect(apply).toHaveBeenLastCalledWith(value)
+})
+
+it('uses the localized calendar without reducing the precision of a saved timestamp', async () => {
+  const value = { field: 'scheduled', op: 'gte', value: '2026-07-14T11:01:10.456123Z' }
+  const apply = mount(value)
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Value' }).value).toMatch(/^07\/\d\d\/2026, \d\d:\d\d$/)
+  await userEvent.click(button('Apply'))
+  expect(apply).toHaveBeenCalledWith(value)
+  expect(parseFilterTime('2026-07-14 08:35', 'Europe/Moscow')).toEqual('2026-07-14T05:35:00Z')
+  expect(parseFilterTime('2026-03-08 02:35', 'America/New_York')).toEqual('2026-03-08 02:35')
+})
+
 it('reopens a single clause, rejects integer overflow and sends a typed scalar without editor keys', async () => {
   const apply = mount(first)
   const input = screen.getByRole('textbox')
   expect(input).toHaveValue('0')
   expect(input.closest('[data-field-usage]')).toHaveAttribute('data-field-usage', 'admin')
   expect(button('Apply')).toHaveClass('h-control-md')
+  expect(button('Cancel')).toHaveClass('h-control-md')
+  expect(button('Cancel').style.getPropertyValue('--color-action-normal-ink')).toBe('var(--color-neutral-ink)')
+  expect(button('Cancel').style.getPropertyValue('--opacity-action-hover-fill')).toBe('75%')
   edit('9007199254740992')
   expect(button('Apply')).toBeDisabled()
   edit('-5')
@@ -118,9 +185,9 @@ const pending = { id: 'pending', version: 4, name: 'Pending orders', filter: { f
 
 it('adds or replaces an existing predicate inside the same editor without changing its saved source', async () => {
   const apply = vi.fn()
-  render(<I18nProvider i18n={createI18n(['en'])}>
+  render(<QueryClientProvider client={new QueryClient()}><I18nProvider i18n={createI18n(['en'])}>
     <Filter schema={schema} dark={false} csrfToken="test" value={first} presets={[closed, pending]} onClose={vi.fn()} onApply={apply} />
-  </I18nProvider>)
+  </I18nProvider></QueryClientProvider>)
   await choose('Quick filter', 'Archived orders')
   await userEvent.click(button('Add filter'))
   await userEvent.click(button('Apply'))
@@ -139,9 +206,9 @@ it('never merges unsupported conditions or strips them while editing recognized 
   const presets = filterPresets(schema, [closed, { ...pending, filter: value }])
   expect(presets).toEqual([closed])
   const apply = vi.fn()
-  render(<I18nProvider i18n={createI18n(['en'])}>
+  render(<QueryClientProvider client={new QueryClient()}><I18nProvider i18n={createI18n(['en'])}>
     <Filter schema={schema} dark={false} csrfToken="test" value={value} presets={presets} onClose={vi.fn()} onApply={apply} />
-  </I18nProvider>)
+  </I18nProvider></QueryClientProvider>)
   expect(screen.queryByRole('combobox', { name: 'Quick filter' })).toBeNull()
   await userEvent.click(button('Apply'))
   expect(apply).toHaveBeenCalledWith(value)
@@ -150,10 +217,10 @@ it('never merges unsupported conditions or strips them while editing recognized 
 it('removes a whole OR without distributing its conditions or touching search and other presets', async () => {
   const change = vi.fn()
   const value = { op: 'and', args: [first, { op: 'or', args: [closed.filter, pending.filter] }] }
-  render(<I18nProvider i18n={createI18n(['en'])}>
+  render(<QueryClientProvider client={new QueryClient()}><I18nProvider i18n={createI18n(['en'])}>
     <FilterTags schema={schema} dark={false} value={value} favorites={[pending]} active={[closed]} search="North"
       change={change} edit={vi.fn()} />
-  </I18nProvider>)
+  </I18nProvider></QueryClientProvider>)
   await userEvent.click(screen.getByRole('button', { name: /Remove · Any condition/ }))
   expect(change).toHaveBeenLastCalledWith({ filter: first })
   await userEvent.click(button('Remove · Archived orders'))

@@ -1,6 +1,7 @@
 import { z } from 'zod'
-import { requestRaw } from '../records'
-import { factoryCaptions, factoryFieldCaption, objectKey } from './schema'
+import { Temporal } from 'temporal-polyfill'
+import { requestRaw, type RecordValues } from '../records'
+import { factoryCaptions, factoryFieldCaption, objectKey, type FieldInfo } from './schema'
 
 const property = z.object({
   path: z.string(), editable: z.boolean(), value: z.json().optional(),
@@ -67,6 +68,39 @@ export function withSetting(settings: Settings, key: string, value: Settings[str
   if (value === undefined || value === '') delete next[key]
   else next[key] = value
   return next
+}
+
+// Use the published component and attribute roles for both an editable default and its preview.
+export function localField(descriptor: Manager['fieldTypes'][number], name: string, settings: Settings, update: boolean): FieldInfo | undefined {
+  const { key: type, composition } = descriptor
+  if (!composition || !composition.attributes.length || composition.attributes.some(attr => !attr.role)) return
+  // The currency code can be incomplete while its setting is being typed. Intl only accepts three letters.
+  if (type === 'currency' && typeof settings.currency === 'string' && !/^[A-Za-z]{3}$/.test(settings.currency)) {
+    settings = withSetting(settings, 'currency', undefined)
+  }
+  return {
+    type, settings, component: composition.component, multiple: !!composition.collection,
+    create: false, update, relation: composition.relation,
+    attributes: composition.attributes.map(attr => ({
+      key: name + attr.suffix, kind: attr.kind, role: attr.role!, sortable: false,
+    })),
+  }
+}
+
+export function initialValues(field: FieldInfo, name: string): RecordValues {
+  const value = field.settings?.defaultValue
+  if (value == null) return {}
+  if (field.multiple) return { [name]: value }
+  if (field.type === 'datetime' && typeof value === 'string') {
+    // The form can contain an unfinished timestamp while the preview is open.
+    try { Temporal.Instant.from(value) } catch { return {} }
+  }
+  const values: RecordValues = {}
+  for (const { key, role } of field.attributes) {
+    const part = field.type === 'currency' ? objectValue(value)[role] : role === 'value' ? value : undefined
+    if (part != null) values[key] = part
+  }
+  return values
 }
 
 export function setting(item: FieldSummary | undefined, key: string) {

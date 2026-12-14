@@ -6,12 +6,13 @@ import { ButtonControl } from '../ui/ActionControls'
 import { CrmField } from '../ui/CrmField'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { NumberControl } from '../ui/ValueControls'
+import { RecordTable } from '../ui/records/RecordTable'
 import { Choice, TextEntry, Toggle } from './BuilderFields'
 import {
   groups, handler, queues, run, schedules, states, statistics, useJobData, useJobObjects, useRefreshJobs,
   type Group, type Schedule, type Timing,
 } from './jobs-model'
-import { OperationDialog, OperationsTable, useOperations, type OperationsProps } from './Operations'
+import { OperationDialog, useOperations, type OperationsProps } from './Operations'
 import { zones } from './preferences'
 import { quiet, useSubject } from './runtime'
 import { WorkflowTargets } from './WorkflowTargets'
@@ -57,31 +58,33 @@ export function Queues({ dark, csrfToken, canManage }: OperationsProps & { canMa
         disabled={busy} onClick={() => { create.reset(); void refresh() }} />
     </div>
     {error && <Alert dark={dark} tone="error" title={problem(error)} />}
-    {!stats.isError && stats.data && <OperationsTable columns={[op('group'), ...states.map(op), op('oldest')]}>
-      {stats.data.map(item => <tr key={item.group}><td>{item.group}</td>
-        {states.map(state => <td key={state}>{item[state]}</td>)}
-        <td>{item.oldestQueuedAt ? date(item.oldestQueuedAt) + ' · ' + item.oldestAgeSeconds + ' ' + op('seconds') : op('none')}</td>
-      </tr>)}
-    </OperationsTable>}
+    {!stats.isError && stats.data && <RecordTable label={op('diagnostics')} emptyLabel={t('empty')}
+      data={stats.data} rowId={row => row.group} columns={[
+        { id: 'group', header: op('group'), cell: ({ row }) => row.original.group },
+        ...states.map(state => ({ accessorKey: state, header: op(state), enableSorting: false })),
+        { id: 'oldest', header: op('oldest'), cell: ({ row: { original: item } }) =>
+          item.oldestQueuedAt ? date(item.oldestQueuedAt) + ' · ' + item.oldestAgeSeconds + ' ' + op('seconds') : op('none') },
+      ]} />}
     <p className="text-sm text-muted">{op('queuesHelp')}</p>
-    {!configured.isError && configured.data && <OperationsTable columns={[
-      op('group'), op('state'), op('cron'), op('zone'), op('nextRun'), op('queues'), '',
-    ]}>
-      {configured.data.map(item => <tr key={item.id}>
-        <td>{item.id}</td><td>{op(item.enabled ? 'enabled' : 'disabled')}</td>
-        <td>{item.cron || op('immediate')}</td><td>{item.timezone}</td>
-        <td>{item.nextRun ? date(item.nextRun) : op('none')}</td><td>{item.queues}</td>
-        <td>{canManage && <div className="flex flex-wrap justify-end gap-1">
-          <ButtonControl label={op('editGroup')} appearance={action} disabled={busy} onClick={() => select(item)} />
-          <ButtonControl label={op('newQueue')} appearance={action} disabled={busy} onClick={() => confirm(item.id)} />
-        </div>}</td>
-      </tr>)}
-    </OperationsTable>}
-    {!available.isError && available.data && <OperationsTable columns={[op('group'), op('queue'), op('id')]}>
-      {available.data.map(item => <tr key={item.id}>
-        <td>{item.group}</td><td className="font-mono text-xs">{item.id}</td><td className="font-mono text-xs">{item.jobId}</td>
-      </tr>)}
-    </OperationsTable>}
+    {!configured.isError && configured.data && <RecordTable label={op('group')} emptyLabel={t('empty')}
+      data={configured.data} rowId={row => row.id} columns={[
+        { id: 'group', header: op('group'), cell: ({ row }) => row.original.id },
+        { id: 'state', header: op('state'), cell: ({ row }) => op(row.original.enabled ? 'enabled' : 'disabled') },
+        { id: 'cron', header: op('cron'), cell: ({ row }) => row.original.cron || op('immediate') },
+        { id: 'zone', header: op('zone'), cell: ({ row }) => row.original.timezone },
+        { id: 'nextRun', header: op('nextRun'), cell: ({ row }) => row.original.nextRun ? date(row.original.nextRun) : op('none') },
+        { id: 'queues', header: op('queues'), cell: ({ row }) => row.original.queues },
+        { id: 'actions', header: '', cell: ({ row }) => canManage && <div className="flex flex-wrap justify-end gap-1">
+          <ButtonControl label={op('editGroup')} appearance={action} disabled={busy} onClick={() => select(row.original)} />
+          <ButtonControl label={op('newQueue')} appearance={action} disabled={busy} onClick={() => confirm(row.original.id)} />
+        </div> },
+      ]} />}
+    {!available.isError && available.data && <RecordTable label={op('queues')} emptyLabel={t('empty')}
+      data={available.data} rowId={row => row.id} columns={[
+        { id: 'group', header: op('group'), cell: ({ row }) => row.original.group },
+        { id: 'queue', header: op('queue'), cell: ({ row }) => <span className="font-mono text-xs">{row.original.id}</span> },
+        { id: 'job', header: op('id'), cell: ({ row }) => <span className="font-mono text-xs">{row.original.jobId}</span> },
+      ]} />}
     {busy && <p role="status">{t('loading')}</p>}
     {canManage && edit && <TimingEditor dark={dark} csrfToken={csrfToken} target={edit} close={() => select(undefined)} />}
     {canManage && add && <MessageDialog open dark={dark} size="md" tone="warning" title={op('addQueue')} description={add}
@@ -131,22 +134,24 @@ export function Schedules({ dark, csrfToken, canManage, canRead }: OperationsPro
     </div>
     {canRead && error && <Alert dark={dark} tone="error" title={problem(error)} />}
     {!canRead ? <p className="text-sm text-muted">{op('noScheduleRead')}</p> :
-      list.isPending ? <p role="status">{t('loading')}</p> : list.isSuccess && (!list.data.length ? <p>{op('noSchedules')}</p> :
-      <OperationsTable columns={[op('handler'), op('owner'), op('state'), op('cron'), op('zone'), op('nextRun'), '']}>
-        {list.data.map(row => <tr key={row.id}>
-          <td>{handler(row.kind, op)}<p className="font-mono text-xs">{row.group} · {row.id}</p></td>
-          <td className="wrap-anywhere">{row.subjectId || op('system')}</td>
-          <td>{op(row.enabled ? 'enabled' : 'disabled')}</td><td>{row.cron}</td><td>{row.timezone}</td>
-          <td>{row.nextRun ? date(row.nextRun) : op('none')}</td>
-          <td>{canManage && row.subjectId && <div className="flex flex-wrap justify-end gap-1">
-            {row.subjectId === subject && row.kind === 'record_export' && row.group === 'bulk' && <>
-              <ButtonControl label={op('editTiming')} appearance={action} disabled={remove.isPending} onClick={() => select(row)} />
-              <ButtonControl label={op('editSchedule')} appearance={action} disabled={remove.isPending} onClick={() => open(row)} />
+      list.isPending ? <p role="status">{t('loading')}</p> : list.isSuccess &&
+      <RecordTable data={list.data} rowId={row => row.id} label={op('schedules')} emptyLabel={op('noSchedules')} columns={[
+        { id: 'handler', header: op('handler'), cell: ({ row }) =>
+          <>{handler(row.original.kind, op)}<p className="font-mono text-xs">{row.original.group} · {row.original.id}</p></> },
+        { id: 'owner', header: op('owner'), cell: ({ row }) => row.original.subjectId || op('system') },
+        { id: 'state', header: op('state'), cell: ({ row }) => op(row.original.enabled ? 'enabled' : 'disabled') },
+        { id: 'cron', header: op('cron'), cell: ({ row }) => row.original.cron },
+        { id: 'zone', header: op('zone'), cell: ({ row }) => row.original.timezone },
+        { id: 'nextRun', header: op('nextRun'), cell: ({ row }) => row.original.nextRun ? date(row.original.nextRun) : op('none') },
+        { id: 'actions', header: '', cell: ({ row: { original: job } }) => canManage && job.subjectId &&
+          <div className="flex flex-wrap justify-end gap-1">
+            {job.subjectId === subject && job.kind === 'record_export' && job.group === 'bulk' && <>
+              <ButtonControl label={op('editTiming')} appearance={action} disabled={remove.isPending} onClick={() => select(job)} />
+              <ButtonControl label={op('editSchedule')} appearance={action} disabled={remove.isPending} onClick={() => open(job)} />
             </>}
-            <ButtonControl label={op('removeSchedule')} appearance={action} disabled={remove.isPending} onClick={() => confirm(row.id)} />
-          </div>}</td>
-        </tr>)}
-      </OperationsTable>)}
+            <ButtonControl label={op('removeSchedule')} appearance={action} disabled={remove.isPending} onClick={() => confirm(job.id)} />
+          </div> },
+      ]} />}
     {canManage && selected && (canRead || selected === 'new') && <ExportEditor dark={dark} csrfToken={csrfToken} close={() => open(undefined)}
       existing={selected === 'new' ? undefined : selected} />}
     {canManage && canRead && edit && <TimingEditor dark={dark} csrfToken={csrfToken} target={edit} close={() => select(undefined)} />}

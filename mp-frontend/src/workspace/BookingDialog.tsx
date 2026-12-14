@@ -1,7 +1,7 @@
 import { hashKey, useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
 import { useContext, useRef, useState } from 'react'
 import { getRecord, page, recordRow, request, RecordRequestError, type RecordRow } from '../records'
-import { ButtonControl, InputControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
 import { CalendarControl } from '../ui/CalendarControl'
 import { SelectControl } from '../ui/ChoiceControls'
 import { CrmField } from '../ui/CrmField'
@@ -57,7 +57,7 @@ export function BookingDialog(props: Props) {
 
 function Existing(props: Props & { bookingId: string }) {
   const { bookingId, dark, close } = props
-  const { t, problem, primary, input } = usePlanningLabels(dark)
+  const { t, problem, primary } = usePlanningLabels(dark)
   const write = useBookingWrite(props)
   const [edit, setEdit] = useState(false)
   const booking = useQuery({
@@ -90,13 +90,13 @@ function Existing(props: Props & { bookingId: string }) {
       <h2 className="font-semibold">{t('confirmRelease')}</h2>
       {data && <p>{String(data.row.values.name ?? data.row.id)}</p>}
       {data?.task && <p>{t('releaseTask')}</p>}
-      {canEdit && <ButtonControl label={t('changeBooking')} appearance={input} disabled={write.isPending || allocations.isFetching}
+      {canEdit && <ButtonControl label={t('changeBooking')} appearance={dialogSecondary(dark)} disabled={write.isPending || allocations.isFetching}
         onClick={() => { setEdit(true); if (allocations.isError) void allocations.refetch() }} />}
       {!!error && <Alert dark={dark} tone="error" title={problem(error)} />}
       <ButtonControl label={t('release')} appearance={primary} disabled={!data || write.isPending}
         onClick={() => data && write.mutate({ operation: 'release',
           body: { id: data.row.id, version: data.row.version, taskVersion: data.task?.version } })} />
-      <ButtonControl label={t('cancel')} appearance={input} disabled={write.isPending} onClick={close} />
+      <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={write.isPending} onClick={close} />
     </div>
   </Modal>
 }
@@ -118,7 +118,7 @@ function parsed(value: Dates, zone: string, original?: Interval): Interval | und
 
 function Editor(props: Props & { existing?: ExistingBooking }) {
   const { csrfToken, dark, resources, choices, day, close, existing } = props
-  const { t, primary, input, problem } = usePlanningLabels(dark)
+  const { t, primary, problem } = usePlanningLabels(dark)
   const labels = useInputLabels()
   const { timeZone, taskDayStart } = useContext(PreferencesContext)
   const [name, setName] = useState(String(existing?.row.values.name ?? ''))
@@ -211,7 +211,7 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
             setStatus(undefined)
           }} />}
       </CrmField>}
-      {backlog.hasNextPage && <ButtonControl label={t('loadTasks')} appearance={input} disabled={backlog.isFetching}
+      {backlog.hasNextPage && <ButtonControl label={t('loadTasks')} appearance={dialogSecondary(dark)} disabled={backlog.isFetching}
         onClick={() => void backlog.fetchNextPage()} />}
       {existing?.task && <p>{String(existing.task.values.name ?? existing.task.id)}</p>}
       <CrmField label={t('bookingName')} dark={dark} fieldType="short_text" widthUnits="full" required
@@ -236,7 +236,7 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
             {control => <InputControl {...control} inputMode="numeric" value={quantity} onValueChange={value => update(id, { quantity: value })} />}
           </CrmField>
           <CrmField label={t('customWindow')} dark={dark} fieldType="boolean" widthUnits="full" hideLabel>
-            {control => <SwitchControl {...control} checked={!!dates}
+            {control => <SwitchControl {...control} appearance={{ ...control.appearance, variant: 'none' }} checked={!!dates}
               onCheckedChange={enabled => update(id, { dates: enabled ? date : undefined })} />}
           </CrmField>
           {dates && interval(dates, dates => update(id, { dates }), !!rows[index], titles[id])}
@@ -255,20 +255,20 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
         </CrmField>
       </div>}
       {!!error && <Alert dark={dark} tone="error" title={conflict ? t('conflict') : problem(error)} />}
-      {conflict && <ButtonControl label={t('refresh')} appearance={input} onClick={refresh} />}
+      {conflict && <ButtonControl label={t('refresh')} appearance={dialogSecondary(dark)} onClick={refresh} />}
       {existing && <p className="text-sm text-muted">{t('changeCheck')}</p>}
       {checked && <Alert dark={dark} tone={free ? 'success' : 'warning'} title={t(free ? 'available' : 'noSlot')} />}
       {checked && !free && range && !!available.data.length && <div className="grid gap-2">
         <p>{t('alternatives')}</p>
         <div className="flex flex-wrap gap-2">
-          {available.data.map(offset => <ButtonControl key={offset} appearance={input}
+          {available.data.map(offset => <ButtonControl key={offset} appearance={dialogSecondary(dark)}
             label={new Intl.DateTimeFormat(labels.locale, { timeZone, dateStyle: 'medium', timeStyle: 'short' }).format(+range.start + offset)}
             onClick={() => shift(offset)} />)}
         </div>
       </div>}
       <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t border-divider bg-surface py-2">
-        <ButtonControl label={t('cancel')} appearance={input} onClick={close} />
-        {!existing && <ButtonControl label={t('check')} appearance={input} disabled={!body || available.isPending}
+        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
+        {!existing && <ButtonControl label={t('check')} appearance={dialogSecondary(dark)} disabled={!body || available.isPending}
           onClick={() => body && available.mutate(body)} />}
         <ButtonControl label={t(existing ? 'saveChanges' : 'reserve')} appearance={primary}
           disabled={!body?.name || (!existing && !free) || conflict}

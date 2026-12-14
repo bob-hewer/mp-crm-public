@@ -3,7 +3,7 @@ import { IconChecklist, IconRoute } from '@tabler/icons-react'
 import { useContext, useRef, useState } from 'react'
 import { z } from 'zod'
 import { request, RecordRequestError } from '../records'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { buttonTone } from '../ui/button-preview'
 import { ActionMenu, type Command } from '../ui/ActionMenu'
 import { FieldSet } from '../ui/field-presentation'
@@ -245,12 +245,12 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close
           started ? <>
             <Alert tone="success" dark={dark} title={text('started')} description={started} />
             {state && <p role="status">{text(state)} · {status.data?.node}</p>}
-            <ButtonControl label={text('status')} appearance={input} disabled={pending || status.isFetching}
+            <ButtonControl label={text('status')} appearance={dialogSecondary(dark)} disabled={pending || status.isFetching}
               onClick={() => { control.reset(); void status.refetch() }} />
             {state === 'failed' && !controlDenied(control.error) && <ButtonControl label={text('retry')} appearance={main} disabled={pending || status.isFetching}
               onClick={() => control.mutate('retry')} />}
             {state && !controlDenied(control.error) && !status.data?.parent && !['completed', 'cancelled'].includes(state) &&
-              <ButtonControl label={text('cancel')} appearance={input} disabled={pending || status.isFetching} onClick={() => ask(true)} />}
+              <ButtonControl label={text('cancel')} appearance={dialogSecondary(dark)} disabled={pending || status.isFetching} onClick={() => ask(true)} />}
           </> : <>
             {ids && <p className="text-sm text-muted">{i18n._('workflows.selection')} · {ids.length}</p>}
             {needsTargets && <WorkflowTargets dark={dark} csrfToken={csrfToken} object={action.object}
@@ -287,7 +287,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close
           </>}
         {error && <Alert tone="error" dark={dark} title={error instanceof RecordRequestError && error.status === 409
           ? text('changed') : problem(error)} description={approval && submit.isError ? (submit.variables ? approve : reject) : undefined} />}
-        <ButtonControl label={t('close')} appearance={input} onClick={dismiss} disabled={pending} />
+        <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={dismiss} disabled={pending} />
         {leaving && <MessageDialog open dark={dark} size="md" tone="warning" title={t('unsaved')}
           cancelLabel={t('cancel')} onClose={() => discard(false)} confirm={{ label: t('discard'), onClick: close }} />}
         {confirm && <ConfirmWorkflowCancel dark={dark} close={() => ask(false)} cancel={() => control.mutate('cancel')} />}

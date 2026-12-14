@@ -1,7 +1,7 @@
 import { IconAdjustments, IconFolderOpen, IconLink, IconPencil, IconPlus, IconTable, IconTrash } from '@tabler/icons-react'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { ButtonControl, InputControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
 import { ActionMenu } from '../ui/ActionMenu'
 import { CrmField } from '../ui/CrmField'
 import { Modal } from '../ui/Modal'
@@ -178,7 +178,7 @@ function MenuEntryForm({ dark, folders, labels, editor, hidden, apply, close }: 
   dark: boolean; folders: Folder[]; labels: Map<string, string>; editor: Edit; hidden: string[]
   apply: (next: NavigationEntry) => void; close: () => void
 }) {
-  const { b, t, text, primary, action } = useMenuLabels(dark)
+  const { b, t, text, primary } = useMenuLabels(dark)
   const { item, kind } = editor
   const [label, caption] = useState(item && item.kind !== 'object' ? item.label : '')
   const [icon, setIcon] = useState(item?.kind === 'folder' ? item.icon : 'folder')
@@ -227,7 +227,7 @@ function MenuEntryForm({ dark, folders, labels, editor, hidden, apply, close }: 
         items={['$root', ...folders.map(folder => folder.id)]} change={move}
         display={value => folders.find(folder => folder.id === value)?.label ?? text('root')} />}
       <footer className="flex justify-end gap-2">
-        <ButtonControl label={t('cancel')} appearance={action} onClick={close} />
+        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
         <ButtonControl label={t('apply')} appearance={primary} onClick={accept} disabled={disabled} />
       </footer>
     </div>

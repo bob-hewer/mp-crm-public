@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { z } from 'zod'
 import { getRecord, queryRecords, request } from '../records'
 import { readRelationMembers } from '../relations'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
@@ -41,7 +41,7 @@ export function useIntegrationCatalog() {
 
 export function Memberships(props: Props) {
   const { dark, close, owner = 'User', id } = props
-  const { text, t, i18n, input, problem } = useIntegrationLabels(dark)
+  const { text, t, i18n, problem } = useIntegrationLabels(dark)
   const title = owner === 'User' ? text('memberships') : i18n._('identity.' + owner)
   const [picked, select] = useState<string>(choices[owner][0])
   const busy = useIsMutating({ mutationKey: ['membership', id] }) > 0
@@ -73,7 +73,7 @@ export function Memberships(props: Props) {
                   editable={!!result.data.items.find(item => item.object === source)?.actions.includes('update')} />}
               </Tabs.Panel>)}
             </Tabs.Root>}
-        <ButtonControl label={t('close')} appearance={input} disabled={busy} onClick={close} />
+        <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} disabled={busy} onClick={close} />
       </div>
     </FieldSet>
   </Modal>

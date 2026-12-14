@@ -6,6 +6,7 @@ import { createI18n } from '../i18n'
 import { Analytics, Board, canBoard } from './Boards'
 import { moveCard } from './board-model'
 import { colorPlan } from './record-colors'
+import { PreferencesContext, resolvePreferences } from './preferences'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -31,7 +32,9 @@ function mount(View: typeof Board, handler: (body: object) => unknown, extra: Pa
   vi.stubGlobal('fetch', fetcher)
   const open = vi.fn()
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
-    <View {...props} open={open} {...extra} />
+    <PreferencesContext.Provider value={{ ...resolvePreferences(), timeZone: 'Asia/Colombo' }}>
+      <View {...props} open={open} {...extra} />
+    </PreferencesContext.Provider>
   </QueryClientProvider></I18nProvider>)
   return { fetcher, open }
 }
@@ -125,4 +128,16 @@ it('groups on the server and uses its exact drilldown instead of sampling loaded
   expect(JSON.parse(String(detail[1].body))).toMatchObject({ kind: 'records', query: drilldown })
   fireEvent.click(screen.getByText('Acme'))
   await waitFor(() => expect(open).toHaveBeenCalledWith(id))
+})
+
+it('formats a system timestamp in the analytics caption but keeps the original instant in drilldown', async () => {
+  const raw = '2026-12-14T22:25:59.677007Z'
+  const drilldown = { filter: { field: 'createdAt', op: 'eq', value: raw } }
+  const createdAt = { ...common, type: 'system', attributes: [{ ...attribute, key: 'createdAt', kind: 'datetime' }] }
+  const { fetcher } = mount(Analytics, body => 'kind' in body && body.kind === 'records' ?
+    { scope, records: { items: [row] } } : { scope, groups: [{ keys: [raw], values: [173], drilldown }] },
+    { options: { analyticsBy: 'createdAt' }, schema: { ...schema, fields: { ...schema.fields, createdAt } } })
+  fireEvent.click(await screen.findByRole('button', { name: /12\/15\/2026, 03:55.*173/ }))
+  await screen.findByText('Acme')
+  expect(JSON.parse(String(fetcher.mock.calls[1][1].body)).query).toMatchObject(drilldown)
 })

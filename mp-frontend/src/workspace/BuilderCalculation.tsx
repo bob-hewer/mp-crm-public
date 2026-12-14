@@ -1,22 +1,27 @@
 import { IconPlus } from '@tabler/icons-react'
 import { useState } from 'react'
 import { ButtonControl } from '../ui/ActionControls'
-import { CrmField } from '../ui/CrmField'
-import { TextareaControl } from '../ui/ValueControls'
+import { ExpressionField } from '../ui/ExpressionField'
+import { Alert } from '../ui/feedback/Feedback'
 import { aggregateChoices, calculationPaths } from './builder-calculation'
 import type { FieldParameters } from './BuilderParameters'
 import { Choice, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import { objectValue, setting, withSetting, type Settings } from './builder-model'
+import { useExpressionCatalog } from './expression-catalog'
+import { useInputLabels } from './input-labels'
 
 export function BuilderCalculation(props: FieldParameters) {
   const { dark, type, field, settings, update } = props
-  const { action, b } = useBuilderLabels(dark)
+  const { action, b, i18n, problem } = useBuilderLabels(dark)
+  const { t } = useInputLabels(i18n.locale === 'en' ? 'en' : 'ru')
   const expression = type === 'expression'
+  const editable = setting(field, expression ? 'expressionTemplate' : 'calculation')?.editable
+  const catalog = useExpressionCatalog(expression && !!editable, 'sql')
   const calculation = objectValue(settings.calculation)
   const current = String(calculation.path ?? '')
   const [picked, pick] = useState('')
   const [path, follow] = useState(() => current.split('.').slice(0, -1).join('.'))
-  const { kinds, paths, prefix, through } = calculationPaths(props, path)
+  const { fields, kinds, paths, prefix, through } = calculationPaths(props, path)
   const aggregates = aggregateChoices(kinds.get(current))
   const aggregate = String(calculation.aggregate ?? 'count')
   const template = objectValue(settings.expressionTemplate)
@@ -24,6 +29,10 @@ export function BuilderCalculation(props: FieldParameters) {
   const tags = Array.isArray(template.tags) ? template.tags : []
   const serial = tags.findIndex(tag => objectValue(tag).kind === 'number')
   const number = objectValue(tags[serial])
+  if (typeof number.id === 'string' && /^[a-z][A-Za-z0-9]{0,127}$/.test(number.id)
+    && !kinds.has(number.id) && !through.includes(number.id) && field.key !== number.id) {
+    fields.push({ kind: 'field', key: number.id, label: number.id, palette: 'sky' })
+  }
   const mode = typeof calculation.mode === 'string' ? calculation.mode : 'sync'
   const capture = type === 'lookup' && mode !== 'sync'
   const setTemplate = (value: Settings) => update({ ...settings, expressionTemplate: value })
@@ -33,17 +42,20 @@ export function BuilderCalculation(props: FieldParameters) {
   return <section className="grid gap-3">
     {setting(field, 'materialized')?.editable && !capture && <Toggle dark={dark} label={b('storeResult')}
       checked={settings.materialized === true} change={materialized => update({ ...settings, materialized })} />}
-    {setting(field, expression ? 'expressionTemplate' : 'calculation')?.editable && <>
-      {expression ? <CrmField dark={dark} standalone widthUnits="full" fieldType="long_text" label={b('expressionSource')} required>
-        {control => <TextareaControl {...control} autoRows={5} value={source} placeholder={b('expressionExample')}
-          onValueChange={source => setTemplate({ ...template, source })} />}
-      </CrmField> : <TextEntry dark={dark} label={b('path')} value={current} change={value => {
+    {editable && <>
+      {expression ? <>
+        <ExpressionField dark={dark} widthUnits="full" fieldType="formulaEditor" label={b('expressionSource')} required
+          clearLabel={t('clear')} fxLabel={t('formulaMode')} insertLabel={t('insertFormula')}
+          fields={fields} formulas={catalog.formulas(t('formula'))}
+          value={source} onValueChange={source => setTemplate({ ...template, source })} />
+        {!!catalog.error && <Alert tone="error" dark={dark} title={problem(catalog.error)} />}
+      </> : <TextEntry dark={dark} label={b('path')} value={current} change={value => {
         bind(value)
         follow(value.split('.').slice(0, -1).join('.'))
         pick('')
       }} description={b(type === 'rollup' ? 'collectionHint' : 'lookupHint')}
         issue={type === 'rollup' && !aggregates.includes(aggregate) ? b('mismatchedAggregate') : undefined} />}
-      <div className="flex flex-wrap items-end gap-2">
+      {!expression && <div className="flex flex-wrap items-end gap-2">
         {through.length > 0 && <div className="min-w-40 flex-1">
           <Choice dark={dark} label={b('through')} value={prefix.slice(0, -1) || '$here'}
             items={['$here', ...through]} display={id => id === '$here' ? b('sameObject') : id}
@@ -53,8 +65,8 @@ export function BuilderCalculation(props: FieldParameters) {
           <Choice dark={dark} label={b('availableField')} value={picked} items={paths} change={pick} />
         </div>}
         {paths.length > 0 && <ButtonControl label={b('insert')} appearance={action} leading={<IconPlus />} disabled={!picked}
-          onClick={() => expression ? setTemplate({ ...template, source: source + '{' + picked + '}' }) : bind(picked)} />}
-      </div>
+          onClick={() => bind(picked)} />}
+      </div>}
       {type === 'lookup' && <Choice dark={dark} label={b('lookupMode')} items={['sync', 'copy_once', 'copy_on_relation_change']}
         value={mode} display={b} change={mode => update({ ...settings, ...(mode !== 'sync' && { materialized: true }),
           calculation: { ...calculation, mode } })} />}

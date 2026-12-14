@@ -3,7 +3,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { searchRecords } from '../records'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
+import { Alert } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
 import { SearchCombobox } from '../ui/shell/ShellSearch'
 import { searchLabels } from '../ui/shell/search-data'
@@ -49,7 +50,7 @@ export function WorkspaceSearch({ dark, csrfToken, current, compact, items }: Pr
   const empty = !text ? t('start') : invalid ? t('limit') :
     !query || results.isPending ? t('loading') : results.isError ?
       <div className="flex items-center justify-between gap-2">
-        <span role="alert">{problem(results.error)}</span>
+        <Alert tone="error" dark={dark} title={problem(results.error)} />
         <ButtonControl label={t('retry')} leading={<IconRefresh />} appearance={{ ...action, size: 'md' }}
           disabled={results.isFetching} onClick={() => void results.refetch()} />
       </div> : undefined
@@ -68,7 +69,7 @@ export function WorkspaceSearch({ dark, csrfToken, current, compact, items }: Pr
       <div className="flex max-h-[85dvh] w-[min(36rem,94vw)] flex-col gap-2 p-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="truncate font-semibold">{selection.title}</h2>
-          <ButtonControl iconOnly label={t('close')} appearance={{ ...action, size: 'md' }} leading={<IconX />} onClick={close} />
+          <ButtonControl iconOnly label={t('close')} appearance={dialogSecondary(dark)} leading={<IconX />} onClick={close} />
         </div>
         {selection.note && <p role="status" className="text-sm text-muted">{selection.note}</p>}
         <div className="min-h-0 overflow-auto">

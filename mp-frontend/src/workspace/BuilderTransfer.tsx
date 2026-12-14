@@ -2,7 +2,7 @@ import { IconArrowsExchange } from '@tabler/icons-react'
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { RecordRequestError, request, requestRaw } from '../records'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { AttachmentControl, downloadFile } from '../ui/AttachmentControl'
 import { CrmField } from '../ui/CrmField'
 import { Modal } from '../ui/Modal'
@@ -210,7 +210,7 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, close, stan
     </CrmField>}
     {load.isPending && <p role="status">{t('loading')}</p>}
     {archive && <Backup key={generation} dark={dark} csrfToken={csrfToken}
-      embedded={{ file: archive, mutationKey: archiveKey, onReset: () => changeFiles([]), onBack: close }} />}
+      embedded={{ file: archive, dialog: !standalone, mutationKey: archiveKey, onReset: () => changeFiles([]), onBack: close }} />}
     {(!importing || pack) && <Selection {...field} label={b('transferObjects')} items={pack?.objects ?? definitions}
       labels={labels} value={objects} change={values => { invalidate(); select(values); preserve(keep.filter(key => values.includes(key))) }} />}
     {!importing && <>
@@ -239,7 +239,7 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, close, stan
     </>}
     {error && <TransferError dark={dark} error={error} />}
     {!archive && <footer className="flex flex-wrap justify-end gap-2">
-      <ButtonControl label={t('back')} appearance={action} disabled={busy} onClick={close} />
+      <ButtonControl label={t('back')} appearance={standalone ? action : dialogSecondary(dark)} disabled={busy} onClick={close} />
       {!importing ? <ButtonControl label={b('download')} appearance={primary} onClick={() => download.mutate()} disabled={blocked} /> :
         ready ? <ButtonControl label={b('applyConfig')} appearance={primary} disabled={busy}
           onClick={() => records.length ? ask(true) : apply.mutate()} /> :

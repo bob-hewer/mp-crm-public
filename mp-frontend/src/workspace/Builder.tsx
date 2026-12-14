@@ -3,6 +3,7 @@ import { IconArrowLeft, IconCheck, IconPlus } from '@tabler/icons-react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { RecordRequestError, request } from '../records'
+import { useDraftGuard } from '../unsaved'
 import { ButtonControl, InputControl } from '../ui/ActionControls'
 import { CrmField, CrmValue } from '../ui/CrmField'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
@@ -70,12 +71,7 @@ export function Builder({ admin = true, canManage = true, ...rest }: Props) {
     if (dirty) prompt(() => next)
     else next()
   }
-  useEffect(() => {
-    if (!dirty) return
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [dirty])
+  useDraftGuard(dirty)
   const reload = () => leave(() => reset(value => value + 1))
   const result = useQuery({
     ...editing, queryKey: ['crm', 'builder', subject, admin, canManage, generation],
@@ -302,7 +298,7 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, cata
   return <fieldset disabled={preview.isPending} className="grid min-w-0 gap-4">
     {item && tab === 'translations' && <BuilderLocalization dark={dark} item={item} draft={draft} update={setDraft} />}
     {item && tab === 'indexes' && <BuilderIndexes dark={dark} item={item} draft={draft} update={setDraft} />}
-    {item && tab === 'optionCatalogs' && <SharedOptions dark={dark} catalogId={catalogId} draft={draft} update={setDraft} />}
+    {item && tab === 'optionCatalogs' && <SharedOptions dark={dark} catalogId={catalogId} source={source} draft={draft} update={setDraft} />}
     {item && tab === 'pipelineTab' && <PipelineSettings dark={dark} object={key} csrfToken={csrfToken}
       allowNewField={item.addFields && allowed.has('enum')} catalogs={catalogs.values} definition={draft} onChange={setDraft} />}
     {tab === 'fields' && <>

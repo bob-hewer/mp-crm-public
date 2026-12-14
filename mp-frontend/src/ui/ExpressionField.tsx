@@ -19,18 +19,27 @@ type Props = {
   clearLabel: string
   insertLabel: string
   fxLabel: string
-  filter?: { emptyLabel: string; fx: boolean; onFxChange: (active: boolean) => void }
+  filter?: {
+    emptyLabel: string
+    fx: boolean
+    onFxChange: (active: boolean) => void
+    allowFx?: boolean
+    literal?: (control: FieldControl, inputId: string) => ReactElement
+  }
 }
 
-export function ExpressionField({ fieldType, label, dark, disabled, ...props }: Props & {
+export function ExpressionField({ fieldType, label, dark, disabled, required, widthUnits, ...props }: Props & {
   fieldType: string
   label: string
   dark: boolean
   disabled?: boolean
+  required?: boolean
+  widthUnits?: 'full'
 }) {
   const inputId = useId()
   return (
-    <CrmField standalone outline="always" controlId={inputId} fieldType={fieldType} label={label} dark={dark} disabled={disabled}>
+    <CrmField standalone outline="always" controlId={inputId} widthUnits={widthUnits} fieldType={fieldType}
+      label={label} dark={dark} disabled={disabled} required={required}>
       {control => <ExpressionControl {...control} inputId={inputId} {...props} />}
     </CrmField>
   )
@@ -45,7 +54,7 @@ function ExpressionControl({
   const combo = useRef<HTMLInputElement>(null)
   const draft = useMonacoDraft()
   const fx = filter?.fx ?? true
-  const items = [formulas, ...fields]
+  const items = formulas.kind === 'group' && !formulas.items.length ? fields : [formulas, ...fields]
   const activeTone = buttonTone(appearance.dark, 'teal')
 
   // Wait for the active input, including a lazy or Strict Mode remount.
@@ -59,8 +68,8 @@ function ExpressionControl({
     if (!focusAfterSwitch.current) return
     focusAfterSwitch.current = false
     if (fx) control?.focus()
-    else combo.current?.focus()
-  }, [fx, control, draft])
+    else (combo.current ?? document.getElementById(inputId))?.focus()
+  }, [fx, control, draft, inputId, !!filter?.literal])
 
   const projection = useExpressionView(fx ? control : null, value, items, appearance.dark)
 
@@ -80,7 +89,7 @@ function ExpressionControl({
       <ControlGroup label={label} appearance={appearance} disabled={disabled} growIndex={0} segmentBorders>
         {entry}
         {search}
-        <ToggleControl label={fxLabel} leading={<IconMathFunction />} iconOnly pressed={fx}
+        {filter?.allowFx !== false && <ToggleControl label={fxLabel} leading={<IconMathFunction />} iconOnly pressed={fx}
           appearance={{ ...appearance, variant: 'subtle', tone: hover && !disabled ? activeTone : 'content' }}
           activeTone={activeTone} activeVariant="subtle"
           onPointerEnter={event => setHover(event.pointerType !== 'touch')} onPointerLeave={() => setHover(false)}
@@ -89,12 +98,17 @@ function ExpressionControl({
               focusAfterSwitch.current = true
               filter.onFxChange(next)
             } else control?.focus()
-          }} />
+          }} />}
       </ControlGroup>
     )
   }
 
   if (filter && !fx) {
+    if (filter.literal) return group(
+      filter.literal({ appearance, disabled, label }, inputId),
+      <ExpressionMenu label={insertLabel} appearance={appearance} items={fields}
+        onPick={item => { focusAfterSwitch.current = true; onValueChange('{' + item.key + '}') }} />,
+    )
     return (
       <SubstitutionCombobox inputId={inputId} inputRef={combo} label={label} appearance={appearance} disabled={disabled}
         fields={fields} value={value} onValueChange={onValueChange} insertLabel={insertLabel}

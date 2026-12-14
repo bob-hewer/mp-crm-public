@@ -325,7 +325,7 @@ function Table(props: Props) {
     {error}
     {dialog}
     <div className="flex min-h-0 flex-1 flex-col" ref={area}>
-      {height > 0 && <LiveRecordTable key={JSON.stringify([...fields].sort())} object={schema.object} csrfToken={csrfToken} label={props.label}
+      {height > 0 && <LiveRecordTable dark={props.dark} key={JSON.stringify([...fields].sort())} object={schema.object} csrfToken={csrfToken} label={props.label}
         emptyLabel={t('empty')} query={criteria} columns={columns} initialSort={order} onOrderChange={sort} decoration={props.decoration}
         footer={footer} rowActions={rowActions}
         editColumns={{

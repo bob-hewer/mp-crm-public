@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { AttachmentControl } from '../ui/AttachmentControl'
 import { CrmField } from '../ui/CrmField'
 import { CheckboxControl } from '../ui/ValueControls'
@@ -26,6 +26,7 @@ const uuid = z.guid().lowercase().refine(value => value !== '00000000-0000-0000-
 type Replacement = { source: string; target: string }
 type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
   embedded?: {
+    dialog: boolean
     file: File
     mutationKey: readonly string[]
     onReset: () => void
@@ -51,7 +52,7 @@ function importProblem(error: unknown, applying: boolean) {
 export function Backup({ dark, csrfToken, embedded }: Props) {
   const { i18n, t, action, primary, problem } = useLabels(dark)
   const b = (key: string) => i18n._('backup.' + key)
-  const secondary = { ...action, size: 'md' } as const
+  const secondary = embedded?.dialog ? dialogSecondary(dark) : { ...action, size: 'md' } as const
   const submit = { ...primary, size: 'md' } as const
   const messages = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const client = useQueryClient()

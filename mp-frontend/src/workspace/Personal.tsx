@@ -222,12 +222,13 @@ function Favorites({ dark, close, csrfToken }: Panel) {
 
 function Inbox({ dark, csrfToken, close }: Panel) {
   const { locale, t, input, problem } = usePersonalLabels(dark)
+  const { timeZone } = useContext(PreferencesContext)
   const [category, select] = useState('')
   const { read, acknowledge } = useInbox(csrfToken, category)
   const unread = read.data?.pages[0]?.unread ?? 0
   const items = read.data?.pages.flatMap(page => page.items) ?? []
   const appearance = { ...input, variant: 'ghost', tone: 'content' } as const
-  const stamp = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })
+  const stamp = new Intl.DateTimeFormat(locale, { timeZone, dateStyle: 'medium', timeStyle: 'short' })
   return <div className="grid gap-2">
     <div className="flex flex-wrap items-end gap-2">
       <CrmField standalone dark={dark} fieldType="enum" label={t('category')}>

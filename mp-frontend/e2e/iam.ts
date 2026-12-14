@@ -131,6 +131,11 @@ export const test = base.extend<{ iam: BrowserIAM }>({
           await route.fulfill({ status: 201, body: '' })
           break
         default:
+          if (/^GET \/api\/web\/records\/[A-Za-z][A-Za-z0-9_]*\/[a-f0-9-]{36}\/comments$/.test(key)) {
+            expect(iam.state).toBe('authenticated')
+            await route.fulfill({ json: { items: [] } })
+            break
+          }
           unexpected.push(key)
           await route.fulfill({ status: 404, json: { error: 'unexpected_request' } })
       }

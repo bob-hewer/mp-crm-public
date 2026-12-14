@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { CrmValue } from '../ui/CrmField'
 import { Modal } from '../ui/Modal'
 import { RecordTable } from '../ui/records/RecordTable'
@@ -77,7 +77,7 @@ export function PublishedFields({ relations = false, ...props }: Props & { relat
 }
 
 function FieldDialog({ dark, csrfToken, item, objects, fieldTypes, drafts, draft, update, field, close }: Props & { field: FieldSummary; close: () => void }) {
-  const { action, primary, t, b } = useBuilderLabels(dark)
+  const { primary, t, b } = useBuilderLabels(dark)
   const key = field.key
   const type = typeOf(field)
   const original = draft.fields?.[key]
@@ -150,7 +150,7 @@ function FieldDialog({ dark, csrfToken, item, objects, fieldTypes, drafts, draft
           checked={settings.archived === true} change={v => changed('archived', v)} />}
       </div>
       {!editable && <PublishedProperties dark={dark} item={field} />}
-      {editable && <BuilderParameters dark={dark} type={type} field={field} settings={settings} update={configure} optionValues={optionValues}
+      {editable && <BuilderParameters dark={dark} csrfToken={csrfToken} type={type} field={field} settings={settings} update={configure} optionValues={optionValues}
         stage={Boolean(stage)} objects={objects} fieldTypes={fieldTypes} drafts={drafts} object={item.key} local={Object.keys(draft.fields ?? {})} />}
       {allows('options') && !stage && objectValue(settings.optionSource).kind !== 'catalog' && Array.isArray(settings.options) &&
         <BuilderOptions dark={dark} options={settings.options} update={options => configure({ ...settings, options })} />}
@@ -159,7 +159,7 @@ function FieldDialog({ dark, csrfToken, item, objects, fieldTypes, drafts, draft
       {editable && descriptor && <BuilderFieldPreview dark={dark} csrfToken={csrfToken} object={item.key} name={key}
         descriptor={descriptor} targets={endpoint?.targets} settings={{ ...configured(), label, ...(optionValues && { options: optionValues }) }} />}
       <footer className="flex flex-wrap justify-end gap-2">
-        <ButtonControl label={t('back')} appearance={action} onClick={close} />
+        <ButtonControl label={t('back')} appearance={dialogSecondary(dark)} onClick={close} />
         {editable && <ButtonControl label={b('applyField')} appearance={primary} onClick={save}
           disabled={!label.trim() || numbers.some(badLimit)} />}
       </footer>

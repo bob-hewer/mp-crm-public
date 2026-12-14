@@ -174,7 +174,7 @@ export function FieldEditor({ dark, csrfToken, field, types, targets, object, ob
           onClick={() => update({ moves: new Map() })} />
       </div>
     </details>}
-    {descriptor && <BuilderParameters dark={dark} type={field.type} field={summary} optionValues={optionValues}
+    {descriptor && <BuilderParameters dark={dark} csrfToken={csrfToken} type={field.type} field={summary} optionValues={optionValues}
       settings={field.settings} update={settings => update({ settings })} object={object} objects={objects}
       fieldTypes={fieldTypes} drafts={drafts} local={local} creating stage={field.pipeline} />}
     {descriptor && <BuilderFieldPreview dark={dark} csrfToken={csrfToken} object={object} name={field.key} descriptor={descriptor}

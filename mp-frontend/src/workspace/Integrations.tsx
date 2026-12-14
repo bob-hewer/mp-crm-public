@@ -1,9 +1,9 @@
 import { useMutation } from '@tanstack/react-query'
 import { IconCopy, IconPlus, IconRefresh } from '@tabler/icons-react'
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { CrmField, CrmValue } from '../ui/CrmField'
 import { buttonTone } from '../ui/button-preview'
 import { Alert } from '../ui/feedback/Feedback'
@@ -13,6 +13,7 @@ import { CheckboxControl, TextareaControl } from '../ui/ValueControls'
 import { Choice, TextEntry } from './BuilderFields'
 import { hook, hookPath, invalidName, keyInfo, keyPageSize, keyPath, useIntegrationDirectory, useSubscriptions } from './integration-directory'
 import { Memberships, useIntegrationCatalog, useIntegrationLabels } from './Memberships'
+import { PreferencesContext } from './preferences'
 import { quiet, type Screen } from './runtime'
 
 type Props = Pick<Screen, 'dark' | 'csrfToken'>
@@ -30,7 +31,8 @@ export function Integrations(props: Props & { admin?: boolean }) {
   const { text, i18n, t, action, primary, problem } = useIntegrationLabels(dark)
   const [dialog, show] = useState<Dialog>()
   const { term, type, select, search, offset, invalid, result } = useIntegrationDirectory()
-  const date = new Intl.DateTimeFormat(i18n.locale, { dateStyle: 'medium', timeStyle: 'short' })
+  const { timeZone } = useContext(PreferencesContext)
+  const date = new Intl.DateTimeFormat(i18n.locale, { timeZone, dateStyle: 'medium', timeStyle: 'short' })
   const close = () => show(undefined)
   return <FieldSet usage="admin" locale={i18n.locale}>
     <section className="min-h-0 flex-1 overflow-auto p-(--shell-gutter)" aria-label={text('title')}>
@@ -99,7 +101,7 @@ function Choices({ dark, title, labels, items, values, change, disabled }: {
 }
 
 function OneTimeValue({ dark, data, close }: { dark: boolean; data: Reveal; close: () => void }) {
-  const { text, t, primary, action } = useIntegrationLabels(dark)
+  const { text, t, primary } = useIntegrationLabels(dark)
   const [copied, update] = useState<boolean>()
   return <>
     <Alert tone="warning" dark={dark} title={text('oneTime')} />
@@ -110,7 +112,7 @@ function OneTimeValue({ dark, data, close }: { dark: boolean; data: Reveal; clos
     </CrmField>
     {copied !== undefined && <Alert tone={copied ? 'success' : 'error'} dark={dark} title={text(copied ? 'copied' : 'copyFailed')} />}
     <footer className="flex flex-wrap justify-end gap-2">
-      <ButtonControl appearance={action} label={t('close')} onClick={close} />
+      <ButtonControl appearance={dialogSecondary(dark)} label={t('close')} onClick={close} />
       <ButtonControl appearance={primary} leading={<IconCopy />} label={text('copy')} onClick={async () => {
         try { await navigator.clipboard.writeText(data.value); update(true) }
         catch { update(false) }
@@ -120,7 +122,7 @@ function OneTimeValue({ dark, data, close }: { dark: boolean; data: Reveal; clos
 }
 
 function KeyDialog({ dialog, dark, csrfToken, close, reload }: Props & { dialog: Dialog; close: () => void; reload: () => void }) {
-  const { t, text, action, primary, problem } = useIntegrationLabels(dark)
+  const { t, text, primary, problem } = useIntegrationLabels(dark)
   const [name, type] = useState('')
   const [permissions, change] = useState<string[]>([])
   const [reveal, display] = useState<Reveal>()
@@ -167,7 +169,7 @@ function KeyDialog({ dialog, dark, csrfToken, close, reload }: Props & { dialog:
         {save.isError && <Alert tone="error" dark={dark} title={save.error instanceof RecordRequestError && save.error.status === 400
           ? text('invalid') : problem(save.error)} />}
         <footer className="flex flex-wrap justify-end gap-2">
-          <ButtonControl appearance={action} label={t('cancel')} disabled={save.isPending} onClick={dismiss} />
+          <ButtonControl appearance={dialogSecondary(dark)} label={t('cancel')} disabled={save.isPending} onClick={dismiss} />
           <ButtonControl type="submit" appearance={dialog.kind === 'revoke' ? { ...primary, tone: buttonTone(dark, 'red') } : primary}
             disabled={!valid || save.isPending} label={text(dialog.kind === 'create' ? 'issue' : dialog.kind)} />
         </footer>
@@ -233,9 +235,9 @@ function Webhooks({ dark, csrfToken, item, close }: Props & { item: Key; close: 
             </div>)}
           </>}
         <footer className="flex flex-wrap justify-end gap-2">
-          <ButtonControl appearance={action} onClick={dismiss} label={t('close')} disabled={save.isPending} />
+          <ButtonControl appearance={dialogSecondary(dark)} onClick={dismiss} label={t('close')} disabled={save.isPending} />
           {adding || remove ? <>
-            <ButtonControl appearance={action} label={t('cancel')} disabled={save.isPending}
+            <ButtonControl appearance={dialogSecondary(dark)} label={t('cancel')} disabled={save.isPending}
               onClick={() => { add(false); confirm(undefined); save.reset() }} />
             <ButtonControl appearance={primary} label={text(remove ? 'unsubscribe' : 'newWebhook')}
               disabled={save.isPending || !remove && !valid} onClick={() => save.mutate()} />

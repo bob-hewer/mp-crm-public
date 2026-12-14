@@ -41,6 +41,11 @@ it('pages the audit by event, filters on object and record, and renders projecte
     expect(path).toBe('GET admin/audit?limit=50&object=Album&recordId=' + record)
     return Response.json({ items: [event] })
   })
+  const table = await screen.findByRole('table', { name: 'Audit log' })
+  expect(within(table).getByRole('cell', { name: record })).toBeVisible()
+  for (const header of within(table).getAllByRole('columnheader')) {
+    expect(within(header).queryByRole('button')).toBeNull()
+  }
   await click('Next page')
   await screen.findByText('No events.')
   fill('Object', 'Album')

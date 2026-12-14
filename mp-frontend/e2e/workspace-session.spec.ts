@@ -56,7 +56,9 @@ for (const operation of ['password/change', 'sessions/revoke']) {
     } else {
       const button = { name: 'Завершить все сеансы', exact: true }
       await page.getByRole('button', button).click()
+      await expect(page.getByRole('dialog').getByRole('button', button)).toHaveCSS('height', '32px')
       await page.getByRole('button', { name: 'Отмена', exact: true }).click()
+      await expect(page.getByRole('dialog')).toHaveCount(0)
       expect(submitted).toBe(0)
       await page.getByRole('button', button).click()
       await page.getByRole('dialog').getByRole('button', button).click()
@@ -389,6 +391,7 @@ test('preserves personal input across workspace conflicts, discards on request a
   const reset = page.getByRole('button', { name: 'Сбросить личные настройки' })
   await reset.click()
   const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('button', { name: 'Сбросить', exact: true })).toHaveCSS('height', '32px')
   await dialog.getByRole('button', { name: 'Отмена' }).click()
   expect(writes).toBe(3)
   expect(iam.preferences['sizes.menu']).toBe(340)

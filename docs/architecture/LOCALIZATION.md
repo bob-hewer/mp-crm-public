@@ -19,7 +19,9 @@ Use stable message IDs and provide text in both [English](../../mp-frontend/reso
 
 The [schema adapter](../../mp-frontend/src/workspace/schema.ts) prefers installation translations and explicit labels. When absent, it supplies localized captions for known identity, planning and task fields, audit fields on any object and supported factory options. The [object manager](../../mp-frontend/src/workspace/builder-model.ts) uses the same fallback for display and keeps the original keys and labels in the editable definition. Unknown keys remain visible.
 
-The [field formatter](../../mp-frontend/src/workspace/field-display.ts) recognizes dates and instants by the CRM component or type and by the single scalar attribute of a calculated or system field. It formats instants in the selected workspace time zone and preserves civil dates. History compares the original values before formatting them so changes within one displayed minute still appear. Timestamp-shaped strings in text fields remain text.
+The [field formatter](../../mp-frontend/src/workspace/field-display.ts) recognizes dates and instants by the CRM component or type and by the single scalar attribute of a calculated or system field. It formats instants in the selected workspace time zone and preserves civil dates. History compares the original values before formatting them so changes within one displayed minute still appear. Analytics group captions use the formatter while drilldown keeps the original query. Timestamp-shaped strings in text fields remain text.
+
+Event times in history, stage transitions, notifications and trash, invitation expiry and integration creation or revocation all follow the account's [resolved time zone](../../mp-frontend/src/workspace/preferences.ts). Local formatting preserves the precision each screen needs.
 
 ## Installation captions
 

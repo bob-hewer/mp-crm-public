@@ -2,7 +2,7 @@ import { IconSettings } from '@tabler/icons-react'
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { request } from '../records'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { CrmValue } from '../ui/CrmField'
 import { Modal } from '../ui/Modal'
 import { Alert } from '../ui/feedback/Feedback'
@@ -110,7 +110,7 @@ export function Permissions({ dark, csrfToken, item, onPublished, base, reload, 
 function GrantRules({ dark, item, role, name, policy, close, save }: {
   dark: boolean; item: ObjectSummary; role: string; name: string; policy: Policy; close: () => void; save: (grants: Grant[]) => void
 }) {
-  const { b, t, action, primary } = useBuilderLabels(dark)
+  const { b, t, primary } = useBuilderLabels(dark)
   const [grants, set] = useState(policy.grants)
   const [scope, choose] = useState(() => grants.find(g => g.roleId === role && g.action === name)?.scope ?? 'all')
   const grant = grants.find(g => g.roleId === role && g.action === name && g.scope === scope)
@@ -158,7 +158,7 @@ function GrantRules({ dark, item, role, name, policy, close, save }: {
             value={grant.attributeAccess?.[attr.key] ?? 'inherit'} change={next => changeLevel('attributeAccess', attr.key, next)} />)}
       </>}
       <footer className="flex justify-end gap-2">
-        <ButtonControl appearance={action} label={t('cancel')} onClick={close} />
+        <ButtonControl appearance={dialogSecondary(dark)} label={t('cancel')} onClick={close} />
         <ButtonControl appearance={primary} label={b('applyField')} onClick={() => save(grants)} />
       </footer>
     </section>

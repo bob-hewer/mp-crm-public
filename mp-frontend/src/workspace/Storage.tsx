@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { z } from 'zod'
 import { request } from '../records'
-import { ButtonControl, InputControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
 import { CrmField } from '../ui/CrmField'
 import { Modal } from '../ui/Modal'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
@@ -170,7 +170,7 @@ function ConnectionEditor({ dark, csrfToken, current, close, changed }: Props & 
           disabled={!options[drive ? 'service_account_credentials' : 'access_token']} onClick={() => browseFolders([])} />}
         {page && <section className="grid gap-2">
           <div className="flex items-center gap-1">
-            <ButtonControl label={t('back')} appearance={action} disabled={!stack.length} onClick={() => browseFolders(stack.slice(0, -1))} />
+            <ButtonControl label={t('back')} appearance={dialogSecondary(dark)} disabled={!stack.length} onClick={() => browseFolders(stack.slice(0, -1))} />
             <span className="truncate">{stack.map(item => item.name).join(' / ') || s(type)}</span>
             <ButtonControl label={s('select')} appearance={action} disabled={drive && !stack.length}
               onClick={() => select(stack.at(-1)?.id ?? '')} />
@@ -192,7 +192,7 @@ function ConnectionEditor({ dark, csrfToken, current, close, changed }: Props & 
       </div>
       {!!failure && <Alert tone="error" dark={dark} title={problem(failure)} />}
       <div className="flex justify-end gap-2">
-        <ButtonControl label={t('cancel')} appearance={action} disabled={busy} onClick={close} />
+        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={busy} onClick={close} />
         <ButtonControl label={s('save')} type="submit" appearance={primary} disabled={!ready || !name.trim() || busy || !!page} />
       </div>
     </form>
@@ -256,7 +256,7 @@ export function Storage(props: Props & { canManage?: boolean; canRead?: boolean 
         </div>)}
       </section>}
       {canManage && editor && <ConnectionEditor {...props} current={editor === 'new' ? undefined : editor} close={() => edit(undefined)} changed={changed} />}
-      <MessageDialog open={canManage && !!remove} dark={dark} tone="warning" title={s('delete') + ' ' + (remove?.name ?? '')}
+      <MessageDialog open={canManage && !!remove} dark={dark} size="md" tone="warning" title={s('delete') + ' ' + (remove?.name ?? '')}
         onClose={() => confirm(undefined)} cancelLabel={t('cancel')} confirm={{ label: t('remove'), onClick: () => {
           if (remove) void removeConnection(remove)
           confirm(undefined)

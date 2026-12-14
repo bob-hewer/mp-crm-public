@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { RecordRequestError, request } from '../records'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
@@ -18,7 +18,7 @@ const path = 'admin/metadata'
 export function BoardWip(props: Props) {
   const { dark, schema, field, stage, csrfToken, close, refresh } = props
   const { object, revision } = schema
-  const { t, i18n, action, problem } = useBuilderLabels(dark)
+  const { t, i18n, problem } = useBuilderLabels(dark)
   const subject = useSubject()
   const source = useQuery({
     ...quiet, staleTime: Infinity, queryKey: ['crm', 'board-limits', subject, object, field, stage, revision],
@@ -44,9 +44,9 @@ export function BoardWip(props: Props) {
       <div className="grid w-96 max-w-full gap-3 p-3">
         {source.isError ? <>
           <Alert tone="error" dark={dark} title={missing ? t('missingPipeline') : problem(source.error)} />
-          <ButtonControl label={t('reload')} appearance={action} onClick={() => { close(); refresh() }} />
+          <ButtonControl label={t('reload')} appearance={dialogSecondary(dark)} onClick={() => { close(); refresh() }} />
         </> : <p role="status">{t('loading')}</p>}
-        <ButtonControl label={t('close')} appearance={action} onClick={close} />
+        <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={close} />
       </div>
     </FieldSet>
   </Modal>
@@ -56,7 +56,7 @@ function LimitEditor({ dark, schema, csrfToken, definition, graph, stage, close,
   graph: Graph; definition: Definition
 }) {
   const { object, revision } = schema
-  const { t, b, i18n, action, primary, problem } = useBuilderLabels(dark)
+  const { t, b, i18n, primary, problem } = useBuilderLabels(dark)
   const pipe = usePipelineLabels(dark)
   const option = (key: string) => options(schema.fields[graph.field]).find(value => value.key === key)?.label ?? key
   const active = graph.stages.find(item => item.key === stage)
@@ -102,10 +102,10 @@ function LimitEditor({ dark, schema, csrfToken, definition, graph, stage, close,
         {error && <Alert dark={dark} tone="error"
           title={error instanceof RecordRequestError && error.code === 'PIPELINE_CAPACITY' ? t('capacity') : problem(error)} />}
         <footer className="flex flex-wrap justify-end gap-2">
-          <ButtonControl label={t('cancel')} appearance={action} disabled={busy} onClick={close} />
+          <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={busy} onClick={close} />
           {stale || publish.isError ? <ButtonControl label={t('reload')} appearance={primary}
             onClick={() => { close(); refresh() }} /> : preview.data ? <>
-            <ButtonControl label={t('back')} appearance={action} disabled={busy} onClick={() => preview.reset()} />
+            <ButtonControl label={t('back')} appearance={dialogSecondary(dark)} disabled={busy} onClick={() => preview.reset()} />
             <ButtonControl label={b('publish')} appearance={primary} disabled={busy}
               onClick={() => { if (preview.data) publish.mutate(preview.data) }} />
           </> : <ButtonControl label={b('preview')} appearance={primary} disabled={busy || !valid || !changed}

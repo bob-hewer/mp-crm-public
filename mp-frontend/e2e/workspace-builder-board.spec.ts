@@ -117,14 +117,21 @@ test('resumes a background publication after reload and opens the object only af
     { path: '/settings/expressionTemplate', editable: true }, { path: '/settings/materialized', editable: true },
   ] }]
   const entry = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
+    fields: [{ key: 'amount', open: true, attributes: [{ key: 'amount', role: 'value', kind: 'decimal', storage: 'column', open: true }],
+      properties: [{ path: '/type', editable: false, value: 'decimal' }, { path: '/settings/label', editable: true, value: 'Amount' }] }],
     properties: [{ path: '/settings/label', editable: true, value: 'Deals' }] }
   const job = { id, kind: 'schema_plan', group: 'bulk', state: 'queued', createdAt: '2026-03-08T12:00:00Z', attempts: 0, processed: 0 }
   let submissions = 0
   let reviewed: object | undefined
   let complete = false
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: complete ? candidate : revision, items: [object] } }))
+  const signature = { result: 'decimal', arguments: [{ kinds: ['decimal'], required: true }] }
+  await page.route('**/api/web/expressions/functions', route => route.fulfill({ json: { functions: [
+    { ...signature, name: 'ABS', executors: ['sql', 'go'] }, { ...signature, name: 'Unavailable', executors: ['go'] },
+  ] } }))
   await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
-    format: 'mpcrm.configuration', version: 1, objects: { Deal: { settings: { label: 'Deals' } } }, records: [],
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: { settings: { label: 'Deals' },
+      fields: { amount: { type: 'decimal', settings: { label: 'Amount' } } } } }, records: [],
   } }))
   await page.route('**/api/web/admin/metadata**', route => {
     const request = route.request()
@@ -147,10 +154,24 @@ test('resumes a background publication after reload and opens the object only af
   await page.getByRole('button', { name: 'Add field' }).click()
   await page.getByRole('textbox', { name: 'Field name' }).fill('Price')
   await page.getByRole('textbox', { name: 'Field key' }).fill('price')
-  await page.getByRole('textbox', { name: 'Expression or template' }).fill('2 * 3')
+  const editor = page.locator('[data-field-type=formulaEditor]')
+  await expect(editor.getByRole('button', { name: 'Expression mode' })).toHaveAttribute('aria-pressed', 'true')
+  const insert = editor.getByRole('button', { name: 'Insert field or function' })
+  await insert.click()
+  await page.getByRole('menuitem', { name: 'Formula' }).hover()
+  await expect(page.getByRole('menuitem', { name: 'ABS' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Unavailable' })).toHaveCount(0)
+  await page.getByRole('menuitem', { name: 'ABS' }).click()
+  await insert.click()
+  await page.getByRole('menuitem', { name: 'Amount' }).click()
+  await expect(editor.locator('textarea.inputarea')).toHaveValue('ABS({amount})')
+  await expect(page.getByRole('combobox', { name: 'Available field' })).toHaveCount(0)
   await page.getByRole('switch', { name: 'Store result' }).click()
   await page.getByRole('button', { name: 'Preview', exact: true }).click()
   await page.getByRole('button', { name: 'Publish in background' }).click()
+  expect(reviewed).toMatchObject({ objects: { Deal: { fields: { price: {
+    type: 'expression', settings: { materialized: true, expressionTemplate: { source: 'ABS({amount})' } },
+  } } } } })
   await expect(page.getByText('Running · Processed 256')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Open published object' })).toHaveCount(0)
   await page.reload()
@@ -491,6 +512,10 @@ test('locates the account before an administrator confirms a password reset or u
 
 test('restores a trashed record only after previewing and confirming a newly required field', async ({ page }) => {
   const row = { id, version: 5, values: { name: 'Acme', code: null, phase: 'new' } }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: { timeZone: 'UTC' } },
+    personal: { revision: 1, values: { timeZone: 'Asia/Colombo' } }, canManage: false,
+  } }))
   const code = {
     ...fields.name, settings: { label: 'Reference', required: true },
     attributes: [{ key: 'code', role: 'value', kind: 'text', sortable: true }],
@@ -534,6 +559,7 @@ test('restores a trashed record only after previewing and confirming a newly req
   })
   await page.goto('/crm/Deal/trash')
   await expect(page.getByText('Acme')).toBeVisible()
+  await expect(page.locator('time[datetime="2026-02-02T10:10:00Z"]')).toContainText('3:40:00 PM')
   await page.getByRole('button', { name: 'Restore', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Restore' })
   await dialog.getByRole('textbox', { name: 'Reference' }).fill('A01')

@@ -6,7 +6,7 @@ import { GridLayout, noCompactor, useContainerWidth } from 'react-grid-layout'
 import 'react-grid-layout/css/styles.css'
 import { z } from 'zod'
 import { useDraftGuard } from '../unsaved'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { ActionMenu, type Command } from '../ui/ActionMenu'
 import { Modal } from '../ui/Modal'
 import { MoreButton } from '../ui/MoreButton'
@@ -174,7 +174,7 @@ export function Dashboard(props: Props) {
         <div className="flex h-[92dvh] w-[94dvw] flex-col">
           <header className="flex items-center justify-between p-2">
             <h2 className="font-semibold">{dialog.widget.title}</h2>
-            <ButtonControl label={t('close')} appearance={input} onClick={close} />
+            <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={close} />
           </header>
           <Source {...props} widget={dialog.widget} />
         </div>

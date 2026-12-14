@@ -13,7 +13,7 @@ function labels(locale: 'ru' | 'en') {
 }
 const translations = { en: labels('en'), ru: labels('ru') }
 
-export function useInputLabels() {
+export function useInputLabels(language?: 'en' | 'ru') {
   const { locale } = useFieldPresentation()
-  return locale === 'en' ? translations.en : translations.ru
+  return translations[language ?? (locale === 'en' ? 'en' : 'ru')]
 }

@@ -33,7 +33,9 @@ function mount(handler: (path: string, init: RequestInit) => Response, card = fa
   })
   vi.stubGlobal('fetch', mock)
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
-    <MemoryRouter><Panel />{card && <Favorite {...props} id={id} schema={schema} />}</MemoryRouter>
+    <PreferencesContext.Provider value={{ ...resolvePreferences(), timeZone: 'Asia/Colombo' }}>
+      <MemoryRouter><Panel />{card && <Favorite {...props} id={id} schema={schema} />}</MemoryRouter>
+    </PreferencesContext.Provider>
   </QueryClientProvider></I18nProvider>)
   return mock
 }
@@ -113,6 +115,7 @@ it('indicates unread notices independently of visiting the linked card', async (
   await click('Notifications')
   expect(await screen.findByText('Unread 1')).toBeInTheDocument()
   expect(await screen.findByText('Not read')).toBeInTheDocument()
+  expect(screen.getAllByText(/5:30 PM/)).toHaveLength(2)
   expect(await screen.findByText('Read')).toBeInTheDocument()
   expect(screen.getAllByRole('link')[0]).toHaveAttribute('href', '/crm/Album/record/' + id + '?comment=' + other)
   expect(screen.getAllByRole('link')[1]).toHaveAttribute('href', '/crm/Album/record/' + id)

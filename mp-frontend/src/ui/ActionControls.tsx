@@ -4,7 +4,7 @@ import { Input } from '@base-ui/react/input'
 import { IconLoader2, IconPlus, IconX } from '@tabler/icons-react'
 import { useContext, useRef, type ComponentProps, type ReactNode } from 'react'
 import { ControlDisabledContext, GroupSegment, useControlDisabled } from './ControlGroup'
-import { controlProps, iconClass, minimumHeight, readOnlyAppearance, smallerSize, squareClass, type ControlAppearance } from './control-appearance'
+import { controlProps, defaultAppearance, iconClass, minimumHeight, readOnlyAppearance, smallerSize, squareClass, type ControlAppearance } from './control-appearance'
 import { colorTransition, type Variant } from './button-preview'
 import { textSize, type TextSize } from './typography'
 import { useFieldPresentation } from './field-presentation'
@@ -37,6 +37,10 @@ type ButtonOptions = Adornments & {
   iconOnly?: boolean
   iconSize?: TextSize
   loading?: 'left' | 'right' | 'both'
+}
+
+export function dialogSecondary(dark: boolean, size: TextSize = 'md') {
+  return { ...defaultAppearance, dark, size, fontSize: size, variant: 'subtle', tone: 'content' } as const
 }
 
 // Leave the variant to the group unless the action explicitly overrides it.

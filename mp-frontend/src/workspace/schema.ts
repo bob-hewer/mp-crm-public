@@ -122,7 +122,7 @@ export function describeLayout(schema: Schema): Layout {
   const fields = Object.keys(schema.fields).sort((a, b) => Number(b === schema.titleField) - Number(a === schema.titleField))
   const style = { title: '', style: 'linear', labelWidth: 160, width: 'full' } as const
   return [{ title: '', groups: [{ ...style, widget: 'fields', rows: fields.map(name => [name]) }] },
-    ...(['comments', 'history', 'tasks', 'files'] as const).map(widget => ({ title: '', groups: [{ ...style, widget, rows: [] }] }))]
+    ...(['files', 'tasks', 'history', 'comments'] as const).map(widget => ({ title: '', groups: [{ ...style, widget, rows: [] }] }))]
 
 }
 

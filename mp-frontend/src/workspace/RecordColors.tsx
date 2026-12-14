@@ -1,6 +1,6 @@
 import { IconArrowDown, IconArrowUp, IconTrash } from '@tabler/icons-react'
 import { useMemo, useState } from 'react'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { buttonPalettes, type Tone } from '../ui/order-theme'
@@ -38,7 +38,7 @@ function Swatch({ dark, tone, name, change }: {
 }
 
 export function RecordColors({ dark, schema, views, settings, groupBy, close, apply }: Props) {
-  const { t, i18n, input, action, primary } = useLabels(dark)
+  const { t, i18n, action, primary } = useLabels(dark)
   const b = (id: string) => i18n._('board.' + id)
   const button = { ...action, size: 'md' } as const
   const initial = groupBy ? settings.boardColors : settings.tableColors
@@ -82,7 +82,7 @@ export function RecordColors({ dark, schema, views, settings, groupBy, close, ap
                 display={key => groups[Number(key)].label} change={key => selectLane(Number(key))} />
               <Swatch dark={dark} name={item.label} tone={selected?.tone ?? defaultTone}
                 change={tone => update([...laneColors.filter(value => value.key !== item.value), { key: item.value, tone }])} />
-              <ButtonControl label={t('useStageColor')} appearance={input} disabled={!selected}
+              <ButtonControl label={t('useStageColor')} appearance={dialogSecondary(dark)} disabled={!selected}
                 onClick={() => update(laneColors.filter(value => value !== selected))} />
             </details>}
           </>}
@@ -114,12 +114,12 @@ export function RecordColors({ dark, schema, views, settings, groupBy, close, ap
                 <Swatch dark={dark} name={name} tone={rule.tone} change={tone => replace({ ...rule, tone })} />
               </div>
             })}
-            <ButtonControl label={t('addRule')} appearance={input} disabled={!first || rules.length >= 16}
+            <ButtonControl label={t('addRule')} appearance={dialogSecondary(dark)} disabled={!first || rules.length >= 16}
               onClick={() => { if (first) setRules([...rules, { view: first, tone: defaultTone }]) }} />
           </>}
         </div>
         <footer className="flex flex-wrap justify-end gap-2">
-          <ButtonControl label={t('cancel')} appearance={input} onClick={close} />
+          <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
           <ButtonControl label={t('apply')} appearance={{ ...primary, size: 'md' }} disabled={missing} onClick={save} />
         </footer>
       </div>

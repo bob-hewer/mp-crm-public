@@ -150,7 +150,7 @@ export function Settings({ appearance, preferences, general, csrfToken }: Props)
             value={values.notifications} change={notifications => edit({ notifications })} />)}
           <ButtonControl label={label('resetAll')} className="justify-self-start" appearance={action}
             onClick={() => confirm(true)} />
-          <MessageDialog open={reset} dark={dark} tone="warning" title={label('resetConfirm')} cancelLabel={t('cancel')}
+          <MessageDialog open={reset} dark={dark} size="md" tone="warning" title={label('resetConfirm')} cancelLabel={t('cancel')}
             onClose={() => confirm(false)} confirm={{ label: label('reset'), onClick: () => {
               confirm(false)
               setTime(undefined)

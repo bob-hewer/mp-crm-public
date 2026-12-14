@@ -1,16 +1,18 @@
+import { useState } from 'react'
 import { CheckboxControl } from '../ui/ValueControls'
 import { CrmField } from '../ui/CrmField'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
-import { TextareaControl } from '../ui/ValueControls'
+import { RecordInput } from './RecordInput'
+import { display } from './schema'
 import { BuilderCalculation } from './BuilderCalculation'
 import { Choice, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import { optionRecord } from './BuilderOptions'
 import {
-  computed, objectValue, setting, withSetting, type DraftField, type FieldSummary, type Manager, type ObjectSummary, type Settings,
+  computed, initialValues, localField, objectValue, setting, withSetting, type DraftField, type FieldSummary, type Manager, type ObjectSummary, type Settings,
 } from './builder-model'
 
 export type FieldParameters = {
-  dark: boolean; type: string; field: FieldSummary; settings: Settings; update: (next: Settings) => void
+  dark: boolean; csrfToken: string; type: string; field: FieldSummary; settings: Settings; update: (next: Settings) => void
   fieldTypes: Manager['fieldTypes']; drafts?: DraftField[]
   optionValues?: Settings[string][]
   object: string; objects: ObjectSummary[]; local: string[]; stage?: boolean; creating?: boolean
@@ -20,37 +22,22 @@ export function declaredMembers(field: FieldSummary, key: string) {
   return objectValue(objectValue(setting(field, key)?.declaration?.shape).properties)
 }
 
-const stringList = new Set(['multi_email', 'multi_phone', 'multi_url', 'string_array'])
-const defaultTypes = new Set(['short_text', 'long_text', 'email', 'phone', 'url', 'boolean', 'integer',
-  'decimal', 'currency', 'duration', 'date', 'datetime', 'enum', 'multi_enum', ...stringList])
+const defaultTypes = new Set(['short_text', 'long_text', 'rich_text', 'email', 'phone', 'url', 'boolean', 'integer',
+  'decimal', 'currency', 'duration', 'date', 'datetime', 'enum', 'multi_enum', 'multi_email', 'multi_phone', 'multi_url', 'string_array'])
 
 function exactInteger(value: string) {
   const num = Number(value)
   return /^-?\d+$/.test(value) && Number.isSafeInteger(num) ? num : value
 }
 
-function DefaultValue({ dark, settings, update, type, optionValues }: FieldParameters) {
+function DefaultValue({ dark, csrfToken, object, settings, update, type, optionValues, fieldTypes }: FieldParameters) {
   const { b } = useBuilderLabels(dark)
+  const [issue, setIssue] = useState<string>()
   const value = settings.defaultValue
   const change = (v?: Settings[string]) => update(withSetting(settings, 'defaultValue', v))
   const label = b('defaultValue')
   if (type === 'boolean') return <Choice dark={dark} label={label} items={['noDefault', 'enabled', 'disabled']} display={b}
     value={value == null ? 'noDefault' : value ? 'enabled' : 'disabled'} change={v => change(v === 'noDefault' ? undefined : v === 'enabled')} />
-  if (type === 'currency') {
-    const current = objectValue(value)
-    return <>
-      <TextEntry dark={dark} label={label} required={false} value={String(current.value ?? '')}
-        change={v => change(v ? { ...current, value: v, currency: current.currency ?? settings.currency ?? '' } : undefined)} />
-      <TextEntry dark={dark} label={b('defaultCurrency')} required={false} value={String(current.currency ?? settings.currency ?? '')}
-        change={currency => change({ ...current, currency })} />
-    </>
-  }
-  if (stringList.has(type)) {
-    return <CrmField dark={dark} standalone widthUnits="full" fieldType="long_text" label={label} description={b('onePerLine')}>
-      {control => <TextareaControl {...control} autoRows={4} value={Array.isArray(value) ? value.join('\n') : ''}
-        onValueChange={text => change(text ? text.split('\n') : undefined)} />}
-    </CrmField>
-  }
   if (type === 'enum' || type === 'multi_enum') {
     const items = (optionValues ?? (Array.isArray(settings.options) ? settings.options : [])).map(optionRecord).filter(item => item?.active)
     const labels = Object.fromEntries(items.map(item => [item!.key, item!.label]))
@@ -64,8 +51,20 @@ function DefaultValue({ dark, settings, update, type, optionValues }: FieldParam
     return <Choice dark={dark} label={label} items={['$none', ...keys]} value={String(value ?? '$none')}
       display={id => id === '$none' ? b('noDefault') : labels[id] ?? id} change={next => change(next === '$none' ? undefined : next)} />
   }
-  return <TextEntry dark={dark} label={label} required={false} value={String(value ?? '')}
-    change={v => change(type === 'integer' || type === 'duration' ? exactInteger(v) : v)} />
+  const descriptor = fieldTypes.find(item => item.key === type)
+  const name = 'defaultValue'
+  const field = descriptor && localField(descriptor, name, { ...settings, label, required: false }, true)
+  if (!field || field.relation) return null
+  const valueKey = field.multiple ? name : field.attributes.find(attr => attr.role === 'value')?.key
+  const unitKey = field.attributes.find(attr => attr.role === 'currency')?.key
+  if (!valueKey || (type === 'currency' && !unitKey)) return null
+  return <RecordInput dark={dark} mode="admin" csrfToken={csrfToken} name={name} field={field}
+    row={{ object, id: '', values: initialValues(field, name) }} issue={issue} onInvalid={(_, next) => setIssue(next)}
+    onChange={values => {
+      const next = values[valueKey]
+      if (next == null || Array.isArray(next) && !next.length || type === 'rich_text' && !display(field, values).trim()) change()
+      else change(unitKey ? { value: next, currency: values[unitKey] } : next)
+    }} />
 }
 
 export function BuilderParameters(props: FieldParameters) {
@@ -113,7 +112,7 @@ export function BuilderParameters(props: FieldParameters) {
       {can('workflowService') && Object.hasOwn(declaredMembers(field, 'workflowService'), 'publishExternal') &&
         <Toggle dark={dark} label={b('workflowService.publishExternal')} checked={service.publishExternal === true}
           change={publishExternal => write('workflowService', { ...service, publishExternal })} />}
-      {!stage && can('defaultValue') && defaultTypes.has(type) && <DefaultValue {...props} />}
+      {!stage && can('defaultValue') && defaultTypes.has(type) && <DefaultValue key={type} {...props} />}
     </div>
   </>
 }

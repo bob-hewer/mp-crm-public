@@ -171,7 +171,7 @@ export function Profile({ dark, account, session }: Props) {
         <ButtonControl label={label('revoke')} appearance={button} disabled={busy} onClick={() => setConfirm(true)} />
       </div>}
       {failure && <Alert dark={dark} tone="error" title={failure} />}
-      <MessageDialog open={confirm} dark={dark} tone="warning" title={label('revokeCheck')}
+      <MessageDialog open={confirm} dark={dark} size="md" tone="warning" title={label('revokeCheck')}
         onClose={() => setConfirm(false)} cancelLabel={t('cancel')}
         confirm={{ label: label('revoke'), onClick: () => { setConfirm(false); void endSessions() } }} />
     </div>

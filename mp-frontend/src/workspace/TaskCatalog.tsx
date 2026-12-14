@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { getRecord, queryRecords, RecordRequestError, request, type RecordRow } from '../records'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { Alert } from '../ui/feedback/Feedback'
@@ -21,7 +21,7 @@ export function contextTargets(catalog: CatalogItem[]) {
 function Picker({ object, dark, csrfToken, disabled, select }: Omit<Props, 'close'> & {
   object: string; disabled: boolean; select: (row: RecordRow) => void
 }) {
-  const { t, i18n, input, problem } = useLabels(dark)
+  const { t, i18n, problem } = useLabels(dark)
   const [query, change] = useState('')
   const [search, find] = useState('')
   const subject = useSubject()
@@ -36,26 +36,26 @@ function Picker({ object, dark, csrfToken, disabled, select }: Omit<Props, 'clos
   return <>
     <form className="flex items-end gap-2" onSubmit={event => { event.preventDefault(); find(query.trim()) }}>
       <div className="min-w-0 flex-1"><TextEntry dark={dark} label={title} value={query} change={change} required={false} /></div>
-      <ButtonControl label={title} appearance={input} type="submit" disabled={records.isFetching} />
+      <ButtonControl label={title} appearance={dialogSecondary(dark)} type="submit" disabled={records.isFetching} />
     </form>
     {records.isError ? <>
       <Alert dark={dark} tone="error" title={problem(records.error)} />
-      <ButtonControl label={t('retry')} appearance={input} onClick={() => void records.refetch()} />
+      <ButtonControl label={t('retry')} appearance={dialogSecondary(dark)} onClick={() => void records.refetch()} />
     </> : !records.data ? <p role="status">{t('loading')}</p> : <div className="grid gap-1">
       {records.data.pages.flatMap(page => page.items.map(row => {
         const name = Object.values(row.values).find(value => typeof value === 'string' && value.trim())
-        return <ButtonControl key={row.id} label={typeof name === 'string' ? name : row.id} appearance={input}
+        return <ButtonControl key={row.id} label={typeof name === 'string' ? name : row.id} appearance={dialogSecondary(dark)}
           disabled={disabled} onClick={() => select(row)} />
       }))}
       {!records.data.pages[0].items.length && <p className="text-sm text-muted">{t('empty')}</p>}
-      {records.hasNextPage && <ButtonControl label={t('more')} appearance={input}
+      {records.hasNextPage && <ButtonControl label={t('more')} appearance={dialogSecondary(dark)}
         disabled={records.isFetching} onClick={() => void records.fetchNextPage()} />}
     </div>}
   </>
 }
 
 export function TaskCatalog({ dark, csrfToken, close, item }: Props & { item: CatalogItem & { object: Exclude<TaskObject, 'Task'> } }) {
-  const { t, i18n, input, primary, problem } = useLabels(dark)
+  const { t, i18n, primary, problem } = useLabels(dark)
   const editor = useTaskEditor({ dark, csrfToken })
   const title = i18n._('tasks.' + item.object)
   const selected = useMutation({
@@ -77,7 +77,7 @@ export function TaskCatalog({ dark, csrfToken, close, item }: Props & { item: Ca
           onClick={() => editor.create({ object: item.object })} disabled={busy} />}
         {item.actions.includes('update') && <Picker dark={dark} csrfToken={csrfToken} object={item.object}
           disabled={busy} select={row => selected.mutate(row)} />}
-        <ButtonControl appearance={input} label={t('close')} disabled={busy} onClick={close} />
+        <ButtonControl appearance={dialogSecondary(dark)} label={t('close')} disabled={busy} onClick={close} />
         {editor.content}
       </div>
     </Modal>
@@ -85,7 +85,7 @@ export function TaskCatalog({ dark, csrfToken, close, item }: Props & { item: Ca
 }
 
 export function TaskContext({ dark, csrfToken, close, row, targets }: Props & { row: RecordRow; targets: CatalogItem[] }) {
-  const { t, i18n, input, primary, problem } = useLabels(dark)
+  const { t, i18n, primary, problem } = useLabels(dark)
   const text = (key: string) => i18n._('tasks.' + key)
   const [object, choose] = useState(targets[0].object)
   const [target, select] = useState<RecordRow>()
@@ -113,13 +113,13 @@ export function TaskContext({ dark, csrfToken, close, row, targets }: Props & { 
         {target ? <>
           <p>{String(Object.values(target.values)[0] || target.id)}</p>
           <div className="flex flex-wrap gap-2">
-            <ButtonControl label={text('revise')} appearance={input} onClick={() => select(undefined)} />
-            <ButtonControl label={text('unlink')} appearance={input} onClick={() => save.mutate(true)} />
+            <ButtonControl label={text('revise')} appearance={dialogSecondary(dark)} onClick={() => select(undefined)} />
+            <ButtonControl label={text('unlink')} appearance={dialogSecondary(dark)} onClick={() => save.mutate(true)} />
             <ButtonControl label={text('link')} appearance={{ ...primary, size: 'md' }} onClick={() => save.mutate(false)} />
           </div>
         </> : <Picker key={object} object={object} dark={dark} csrfToken={csrfToken} disabled={false} select={select} />}
         {save.isError && <Alert dark={dark} tone="error" title={problem(save.error)} />}
-        <ButtonControl label={t('cancel')} appearance={input} onClick={close} />
+        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
       </div>
     </Modal>
   </FieldSet>

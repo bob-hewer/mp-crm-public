@@ -2,7 +2,7 @@ import { useMutation } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { z } from 'zod'
 import { request, type RecordValues } from '../records'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { FieldSet } from '../ui/field-presentation'
 import { Choice } from './BuilderFields'
 import { Alert } from '../ui/feedback/Feedback'
@@ -14,7 +14,7 @@ import { useLabels, type Screen } from './runtime'
 export function useBulk({ schema, dark, item, csrfToken, criteria, refresh, selected, onDone }: Screen & {
   item: CatalogItem; criteria: object; refresh: () => void; selected?: Map<string, number>; onDone: () => void
 }) {
-  const { t, input, problem, primary } = useLabels(dark)
+  const { t, problem, primary } = useLabels(dark)
   const [field, pick] = useState<string>()
   const [values, edit] = useState<RecordValues>({})
   const [invalid, setInvalid] = useState(false)
@@ -62,7 +62,7 @@ export function useBulk({ schema, dark, item, csrfToken, criteria, refresh, sele
               disabled={!field || !editable.includes(field) || !select.data.count || invalid || !Object.keys(values).length || apply.isPending} onClick={() => apply.mutate()} /></>}
         </>}
         {(select.isError || apply.isError) && <Alert tone="error" dark={dark} title={problem(select.error ?? apply.error)} />}
-        <ButtonControl label={t('cancel')} appearance={input} disabled={apply.isPending} onClick={() => select.reset()} />
+        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={apply.isPending} onClick={() => select.reset()} />
       </div>
     </FieldSet>
   </Modal>

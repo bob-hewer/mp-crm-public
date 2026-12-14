@@ -3,7 +3,7 @@ import { Popover } from '@base-ui/react/popover'
 import { Toast } from '@base-ui/react/toast'
 import { IconAlertCircle, IconAlertTriangle, IconCircleCheck, IconInfoCircle, IconX } from '@tabler/icons-react'
 import { useContext, type ReactElement, type ReactNode } from 'react'
-import { ButtonControl } from '../ActionControls'
+import { ButtonControl, dialogSecondary } from '../ActionControls'
 import { Modal } from '../Modal'
 import { buttonTone } from '../button-preview'
 import { defaultAppearance } from '../control-appearance'
@@ -100,7 +100,7 @@ export function NotificationProvider({ children, ...props }: Notifications & { c
   )
 }
 
-export function MessageDialog({ open, onClose, dark, size, title, description, tone, confirm, discard, cancelLabel }: ToneProps & Message & {
+export function MessageDialog({ open, onClose, dark, size = 'md', title, description, tone, confirm, discard, cancelLabel }: ToneProps & Message & {
   open: boolean
   size?: TextSize
   onClose: () => void
@@ -109,7 +109,7 @@ export function MessageDialog({ open, onClose, dark, size, title, description, t
   cancelLabel?: string
 }) {
   const cancel = cancelLabel && <Dialog.Close render={<ButtonControl label={cancelLabel}
-    appearance={{ dark, size, border, radius, variant: 'ghost', tone: 'content' }} />} />
+    appearance={dialogSecondary(dark, size)} />} />
   return (
     <Modal open={open} title={title} onClose={onClose}>
       <div className="grid w-96 max-w-full gap-3 p-3">
@@ -124,7 +124,7 @@ export function MessageDialog({ open, onClose, dark, size, title, description, t
           {!discard && cancel}
           <ButtonControl {...confirm}
             appearance={{ dark, size, border, radius, variant: 'solid', tone: tone === 'error' ? buttonTone(dark, 'red') : 'accent' }} />
-          {discard && <ButtonControl {...discard} appearance={{ dark, size, border, radius, variant: 'outline', tone: 'content' }} />}
+          {discard && <ButtonControl {...discard} appearance={dialogSecondary(dark, size)} />}
           {discard && cancel}
         </div>
       </div>

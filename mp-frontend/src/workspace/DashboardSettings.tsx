@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { z } from 'zod'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { CrmField } from '../ui/CrmField'
 import { Modal } from '../ui/Modal'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
@@ -25,7 +25,7 @@ export function useDashboardLabels(dark: boolean) {
 export function TabSettings({ dark, title = '', close, accept }: {
   dark: boolean; title?: string; close: () => void; accept: (name: string) => void
 }) {
-  const { d, t, input, primary } = useDashboardLabels(dark)
+  const { d, t, primary } = useDashboardLabels(dark)
   const [name, rename] = useState(title)
   return <Modal title={d(title ? 'rename' : 'addTab')} open onClose={close}>
     <form className="grid w-96 max-w-full gap-3 p-3" onSubmit={event => {
@@ -34,7 +34,7 @@ export function TabSettings({ dark, title = '', close, accept }: {
     }}>
       <TextEntry dark={dark} label={d('tabTitle')} value={name} change={rename} />
       <footer className="flex justify-end gap-2">
-        <ButtonControl label={t('cancel')} appearance={input} onClick={close} />
+        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
         <ButtonControl label={t('apply')} appearance={primary} type="submit" disabled={!name.trim() || name.length > 200} />
       </footer>
     </form>
@@ -107,7 +107,7 @@ export function WidgetSettings({ dark, csrfToken, items, widget, close, accept }
           }} />}
       </>}
       <footer className="flex justify-end gap-2">
-        <ButtonControl label={t('cancel')} appearance={input} onClick={close} />
+        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
         <ButtonControl label={t('apply')} appearance={primary} disabled={!valid} onClick={() => accept({
           ...draft, title: draft.title.trim(), group: chart ? group : undefined, op: numeric ? op : 'count',
           field: numeric && op !== 'count' ? field : undefined, fields: records ? fields : undefined,

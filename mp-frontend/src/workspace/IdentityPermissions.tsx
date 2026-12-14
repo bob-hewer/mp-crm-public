@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Modal } from '../ui/Modal'
 import { CheckboxControl } from '../ui/ValueControls'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
@@ -33,7 +33,7 @@ type Editor = Props & {
 
 export function RolePermissions(props: Props) {
   const { dark, close, title } = props
-  const { i18n, b, t, action } = useBuilderLabels(dark)
+  const { i18n, b, t } = useBuilderLabels(dark)
   const text = (key: string) => i18n._('identity.' + key)
   const client = useQueryClient()
   const [section, select] = useState('defaults')
@@ -79,7 +79,7 @@ export function RolePermissions(props: Props) {
           </Tabs.Panel>
         </Tabs.Root>
         <footer className="flex justify-end">
-          <ButtonControl label={t('close')} disabled={saving} appearance={action} onClick={() => leave(close)} />
+          <ButtonControl label={t('close')} disabled={saving} appearance={dialogSecondary(dark)} onClick={() => leave(close)} />
         </footer>
         {pending && <MessageDialog open dark={dark} tone="warning" size="md" title={b('discardTitle')}
           cancelLabel={t('cancel')} onClose={() => prompt(undefined)}

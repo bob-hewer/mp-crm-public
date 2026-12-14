@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { getRecord, RecordRequestError, recordRow, request, type RecordRow, type RecordValues } from '../records'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
@@ -48,7 +48,7 @@ export function useTaskEditor({ dark, csrfToken }: Base) {
 }
 
 function TaskEditor({ edit, dark, csrfToken, close }: Props) {
-  const { t, i18n, input, problem } = useLabels(dark)
+  const { t, i18n, problem } = useLabels(dark)
   const subject = useSubject()
   const schema = useQuery({ ...schemaQuery(subject, edit.object, i18n.locale), refetchOnWindowFocus: false })
   const discard = useMutation({
@@ -64,9 +64,9 @@ function TaskEditor({ edit, dark, csrfToken, close }: Props) {
   if (schema.isError || !schema.data) return <Modal title={title} open onClose={cancel}>
     <div className="grid gap-2 p-3">
       {schema.isError ? <><Alert dark={dark} tone="error" title={problem(schema.error)} />
-        <ButtonControl label={t('retry')} appearance={input} onClick={() => void schema.refetch()} /></> : <p role="status">{t('loading')}</p>}
+        <ButtonControl label={t('retry')} appearance={dialogSecondary(dark)} onClick={() => void schema.refetch()} /></> : <p role="status">{t('loading')}</p>}
       {discard.isError && <Alert dark={dark} tone="error" title={problem(discard.error)} />}
-      <ButtonControl label={t('cancel')} appearance={input} onClick={cancel} disabled={discard.isPending} />
+      <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={cancel} disabled={discard.isPending} />
     </div>
   </Modal>
   return <EditorForm edit={edit} dark={dark} csrfToken={csrfToken} close={close} schema={schema.data} />
@@ -74,7 +74,7 @@ function TaskEditor({ edit, dark, csrfToken, close }: Props) {
 
 function EditorForm(props: Props & Screen) {
   const { dark, csrfToken, schema, close, edit } = props
-  const { t, i18n, input, primary, problem } = useLabels(dark)
+  const { t, i18n, primary, problem } = useLabels(dark)
   const text = (name: string) => i18n._('tasks.' + name)
   const title = text(edit.mode)
   const client = useQueryClient()
@@ -221,11 +221,11 @@ function EditorForm(props: Props & Screen) {
           title={error instanceof TaskBranchLimit ? text('tooMany') : problem(error)} description={issueText} />}
         {confirm ? <div className="flex flex-wrap items-center gap-2">
           <span className="me-auto">{t('unsaved')}</span>
-          <ButtonControl appearance={input} label={text('keep')} onClick={() => ask(false)} />
-          <ButtonControl appearance={input} label={t('discard')} onClick={() => save.mutate('discard')} />
+          <ButtonControl appearance={dialogSecondary(dark)} label={text('keep')} onClick={() => ask(false)} />
+          <ButtonControl appearance={dialogSecondary(dark)} label={t('discard')} onClick={() => save.mutate('discard')} />
         </div> : <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t border-divider bg-surface py-2">
-          <ButtonControl appearance={input} label={t('cancel')} onClick={cancel} />
-          {preview && <ButtonControl appearance={input} label={text('revise')} onClick={() => { save.reset(); review(undefined) }} />}
+          <ButtonControl appearance={dialogSecondary(dark)} label={t('cancel')} onClick={cancel} />
+          {preview && <ButtonControl appearance={dialogSecondary(dark)} label={text('revise')} onClick={() => { save.reset(); review(undefined) }} />}
           <ButtonControl appearance={{ ...primary, size: 'md' }} disabled={disabled}
             label={draft ? text('create') : edit.object !== 'Task' ? text('save') : preview ? text('confirm') : text('preview')}
             onClick={() => save.mutate(preview ? 'apply' : 'submit')} />

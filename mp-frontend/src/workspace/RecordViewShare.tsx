@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { queryRecords, RecordRequestError, request } from '../records'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
@@ -16,7 +16,7 @@ export function RecordViewShare({ dark, csrfToken, path, source, close, reload }
   close: () => void
   reload: () => Promise<unknown>
 }) {
-  const { t, input, primary, problem } = useLabels(dark)
+  const { t, primary, problem } = useLabels(dark)
   const subject = useSubject()
   const [query, search] = useState('')
   const [recipientId, select] = useState('')
@@ -52,18 +52,18 @@ export function RecordViewShare({ dark, csrfToken, path, source, close, reload }
               change={text => { search(text); select('') }} />
             {result.isError ? <>
               <Alert tone="error" dark={dark} title={problem(result.error)} />
-              <ButtonControl label={t('retry')} appearance={input} onClick={() => void result.refetch()} />
+              <ButtonControl label={t('retry')} appearance={dialogSecondary(dark)} onClick={() => void result.refetch()} />
             </> : !result.data ? <p role="status">{t('loading')}</p> : <>
               {recipients.size ? <Choice dark={dark} label={t('recipient')} items={[...recipients.keys()]}
                 value={recipientId} display={key => recipients.get(key)!} change={select} disabled={send.isPending} />
                 : <p>{t('empty')}</p>}
-              {result.hasNextPage && <ButtonControl label={t('more')} appearance={input}
+              {result.hasNextPage && <ButtonControl label={t('more')} appearance={dialogSecondary(dark)}
                 onClick={() => void result.fetchNextPage()} disabled={send.isPending || result.isFetching} />}
             </>}
             <ButtonControl label={title} appearance={{ ...primary, size: 'md' }} onClick={() => send.mutate()}
               disabled={send.isPending || result.isError || result.isFetching || !recipients.has(recipientId)} />
           </>}
-        <ButtonControl label={t('close')} appearance={input} onClick={close} disabled={send.isPending} />
+        <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={close} disabled={send.isPending} />
       </div>
     </FieldSet>
   </Modal>

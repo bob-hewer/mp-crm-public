@@ -1,6 +1,6 @@
 import { IconCheck, IconPlus, IconTrash } from '@tabler/icons-react'
 import { useState, type ReactNode } from 'react'
-import { ButtonControl, InputControl } from '../ActionControls'
+import { ButtonControl, dialogSecondary, InputControl } from '../ActionControls'
 import { SelectControl } from '../ChoiceControls'
 import { CrmField } from '../CrmField'
 import { Modal } from '../Modal'
@@ -48,7 +48,7 @@ function ShellForm({ context: { t, dark, locale }, title, submit, onSubmit, onCl
                   onClick={() => confirm ? onRemove() : setConfirm(true)} />
               } />
             )}
-            <ButtonControl label={t('cancel')} appearance={{ ...action, variant: 'ghost', tone: 'content' }}
+            <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)}
               onClick={() => confirm ? setConfirm(false) : onClose()} />
             {!confirm && <ButtonControl type="submit" label={t(submit)} leading={submit === 'create' ? <IconPlus /> : <IconCheck />}
               appearance={{ ...action, variant: 'solid', tone: 'accent' }} />}

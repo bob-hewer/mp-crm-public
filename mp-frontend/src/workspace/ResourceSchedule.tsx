@@ -2,7 +2,7 @@ import { IconCalendarTime, IconChevronLeft, IconChevronRight } from '@tabler/ico
 import { hashKey, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useRef, useState } from 'react'
 import { RecordRequestError, recordRow, request, type RecordRow } from '../records'
-import { ButtonControl, InputControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
 import { CalendarControl } from '../ui/CalendarControl'
 import { CrmField } from '../ui/CrmField'
 import { Modal } from '../ui/Modal'
@@ -43,7 +43,7 @@ export function ResourceSchedule(props: Props) {
 
 function Schedule({ hours, capacity, close, ...props }: Props & { hours?: CatalogItem; capacity: boolean; close: () => void }) {
   const { dark, row } = props
-  const { t, input, primary } = usePlanningLabels(dark)
+  const { t, primary } = usePlanningLabels(dark)
   const [busy, setBusy] = useState(false)
   const [booking, reserve] = useState(false)
   const [offset, setOffset] = useState(0)
@@ -72,7 +72,7 @@ function Schedule({ hours, capacity, close, ...props }: Props & { hours?: Catalo
           {hours && <Hours {...props} setBusy={setBusy} actions={hours.actions} />}
         </>}
         <div className="sticky bottom-0 flex justify-end gap-2 border-t border-divider bg-surface py-2">
-          <ButtonControl label={t('close')} appearance={input} disabled={busy} onClick={close} />
+          <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} disabled={busy} onClick={close} />
           {week && capacity && <ButtonControl label={t('booking')} appearance={primary} disabled={busy} onClick={() => reserve(true)} />}
         </div>
       </div>
@@ -110,7 +110,7 @@ function Workload({ row, dark, csrfToken, week: { days, zone }, move }: Props & 
     <p className="text-sm text-muted">{t('visibleLoad')}</p>
     {slots.isError ? <>
       <Alert dark={dark} tone="error" title={problem(slots.error)} />
-      <ButtonControl label={t('retry')} appearance={input} onClick={() => void slots.refetch()} />
+      <ButtonControl label={t('retry')} appearance={dialogSecondary(dark)} onClick={() => void slots.refetch()} />
     </> : slots.isPending ? <p role="status">{t('loading')}</p> : <>
       {load.map(({ date, hours, fraction }) => <div key={+date} className="flex items-center gap-2 text-sm tabular-nums">
         <span className="w-28">{label.format(date)}</span>
@@ -123,7 +123,7 @@ function Workload({ row, dark, csrfToken, week: { days, zone }, move }: Props & 
         <span className="min-w-20 text-end">{count.format(hours)} {t('hours')}</span>
       </div>)}
       {items.some(row => !loadInterval(row)) && <Alert dark={dark} tone="warning" title={t('unseen')} />}
-      {slots.hasNextPage && <ButtonControl label={t('moreLoad')} appearance={input} disabled={slots.isFetching}
+      {slots.hasNextPage && <ButtonControl label={t('moreLoad')} appearance={dialogSecondary(dark)} disabled={slots.isFetching}
         onClick={() => void slots.fetchNextPage()} />}
     </>}
   </section>
@@ -133,7 +133,7 @@ type HoursProps = Props & { setBusy: (busy: boolean) => void; actions: string[] 
 
 function Hours(props: HoursProps) {
   const { csrfToken, row, dark, actions } = props
-  const { t, context, input, problem } = usePlanningLabels(dark)
+  const { t, context, problem } = usePlanningLabels(dark)
   const subject = useSubject()
   const schema = useQuery(schemaQuery(subject, hoursObject, context.locale))
   const result = useQuery({
@@ -158,7 +158,7 @@ function Hours(props: HoursProps) {
   const error = result.error ?? schema.error
   if (error) return <>
     <Alert dark={dark} tone="error" title={problem(error)} />
-    <ButtonControl label={t('retry')} appearance={input}
+    <ButtonControl label={t('retry')} appearance={dialogSecondary(dark)}
       onClick={() => { if (schema.isError) void schema.refetch(); else void result.refetch() }} />
   </>
   if (!schema.data || !result.data) return <p role="status">{t('loading')}</p>
@@ -171,7 +171,7 @@ const editable = ['name', 'weekday', 'startMinute', 'endMinute']
 function WeekEditor({ row, dark, csrfToken, actions, setBusy, shifts, grants, schema, refresh }: HoursProps & {
   shifts: RecordRow[]; grants: Map<string, string[]>; schema: Schema; refresh: () => void
 }) {
-  const { t, input, primary, problem } = usePlanningLabels(dark)
+  const { t, primary, problem } = usePlanningLabels(dark)
   const labels = useInputLabels()
   const [draft, setDraft] = useState<Draft>()
   const keys = useRef(new Map<string, string>())
@@ -224,7 +224,7 @@ function WeekEditor({ row, dark, csrfToken, actions, setBusy, shifts, grants, sc
             const ops = grants.get(item.id)
             return <div key={item.id} className="flex flex-wrap items-center gap-1">
               <span className="me-auto">{title} · {start}–{end === '00:00' ? '24:00' : end}</span>
-              {!draft && canEdit(item) && <ButtonControl label={t('edit')} appearance={input}
+              {!draft && canEdit(item) && <ButtonControl label={t('edit')} appearance={dialogSecondary(dark)}
                 onClick={() => setDraft({ source: item, days: [String(index + 1)], name: title, start, end })} />}
               {!draft && (ops?.includes('delete') || ops?.includes('archive')) &&
                 <Lifecycle schema={schema} dark={dark} csrfToken={csrfToken} row={item}
@@ -232,7 +232,7 @@ function WeekEditor({ row, dark, csrfToken, actions, setBusy, shifts, grants, sc
             </div>
           })}
         </div>
-        {!draft && create && <ButtonControl label={t('addShift')} appearance={input}
+        {!draft && create && <ButtonControl label={t('addShift')} appearance={dialogSecondary(dark)}
           onClick={() => setDraft({ days: [String(index + 1)], name: t('shift'), start: '09:00', end: '18:00' })} />}
       </div>
     })}
@@ -246,7 +246,7 @@ function WeekEditor({ row, dark, csrfToken, actions, setBusy, shifts, grants, sc
             itemLabels={Object.fromEntries(names.map((name, i) => [i + 1, t(name)]))}
             removeLabel={t('remove')} emptyLabel={t('days')} onValueChange={days => setDraft({ ...draft, days })} />}
         </CrmField>
-        <ButtonControl label={t('everyDay')} appearance={input} onClick={() => setDraft({ ...draft, days: weekdays })} />
+        <ButtonControl label={t('everyDay')} appearance={dialogSecondary(dark)} onClick={() => setDraft({ ...draft, days: weekdays })} />
         {draft.days.length > 1 && <span className="text-sm text-muted">{t('separate')}</span>}
       </div>}
       <div className="grid grid-cols-2 gap-2">
@@ -262,7 +262,7 @@ function WeekEditor({ row, dark, csrfToken, actions, setBusy, shifts, grants, sc
       {commit.error && <Alert dark={dark} tone="error" title={problem(commit.error)}
         description={saved ? t('savedShifts') + ' · ' + saved : undefined} />}
       <div className="flex justify-end gap-2">
-        <ButtonControl label={t('cancel')} appearance={input} onClick={() => { commit.reset(); setDraft(undefined); keys.current.clear() }} />
+        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={() => { commit.reset(); setDraft(undefined); keys.current.clear() }} />
         <ButtonControl label={t('saveChanges')} appearance={primary} disabled={!range || stale || !draft.name.trim() || !draft.days.length}
           onClick={() => commit.mutate()} />
       </div>

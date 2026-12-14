@@ -1,7 +1,7 @@
 import { IconArrowDown, IconArrowUp, IconSettings, IconTrash } from '@tabler/icons-react'
 import { useState } from 'react'
 import type { LiveQuery } from '../record-live'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
@@ -16,14 +16,14 @@ import { label } from './schema'
 type Props = { dark: boolean; close: () => void }
 
 export function SearchDialog({ dark, value, close, apply }: Props & { value?: string; apply: (search?: string) => void }) {
-  const { t, input, primary } = useLabels(dark)
+  const { t, primary } = useLabels(dark)
   const [term, change] = useState(value ?? '')
   return <Modal open onClose={close} title={t('search')}>
     <FieldSet usage="admin">
       <form className="grid w-96 max-w-full gap-3 p-3" onSubmit={event => { event.preventDefault(); apply(term.trim() || undefined) }}>
         <TextEntry dark={dark} label={t('search')} required={false} value={term} change={change} />
         <ButtonControl label={t('apply')} appearance={{ ...primary, size: 'md' }} type="submit" />
-        <ButtonControl label={t('cancel')} appearance={input} onClick={close} />
+        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
       </form>
     </FieldSet>
   </Modal>
@@ -40,7 +40,7 @@ export function ViewDialog({ dark, active, save, close, personal, shared, pendin
   preset: boolean
   save: (name: string, scope: string, filterOnly: boolean) => void
 }) {
-  const { t, input, primary, problem } = useLabels(dark)
+  const { t, primary, problem } = useLabels(dark)
   const [name, setName] = useState(active?.name ?? '')
   const [scope, setScope] = useState(active?.scope ?? (personal ? 'personal' : 'shared'))
   const [filterOnly, setFilterOnly] = useState(hasFilter && preset)
@@ -58,7 +58,7 @@ export function ViewDialog({ dark, active, save, close, personal, shared, pendin
         <ButtonControl label={title} appearance={{ ...primary, size: 'md' }}
           disabled={disabled || pending || !allowed || !name.trim() || Array.from(name.trim()).length > 128}
           onClick={() => save(name.trim(), scope, filterOnly)} />
-        <ButtonControl label={t('cancel')} appearance={input} onClick={close} disabled={pending} />
+        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} disabled={pending} />
       </div>
     </FieldSet>
   </Modal>
@@ -69,7 +69,7 @@ export function SortDialog({ dark, schema, order, available, apply, close }: Pro
   available: string[]
   apply: (next: LiveQuery['sort']) => void
 }) {
-  const { t, input, primary, action } = useLabels(dark)
+  const { t, primary, action } = useLabels(dark)
   const [sort, change] = useState([...(order ?? [])])
   const attrs = new Map(available.flatMap(name => {
     const field = schema.fields[name]
@@ -106,11 +106,11 @@ export function SortDialog({ dark, schema, order, available, apply, close }: Pro
               onClick={() => change(sort.filter((_, i) => i !== index))} />
           </div>
         })}
-        <ButtonControl label={t('addField')} appearance={input} disabled={!unused.length || sort.length >= 5}
+        <ButtonControl label={t('addField')} appearance={dialogSecondary(dark)} disabled={!unused.length || sort.length >= 5}
           onClick={() => change([...sort, { field: unused[0] }])} />
         <ButtonControl label={t('apply')} appearance={{ ...primary, size: 'md' }}
           onClick={() => apply(sort.length ? sort : undefined)} />
-        <ButtonControl label={t('cancel')} appearance={input} onClick={close} />
+        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
       </div>
     </FieldSet>
   </Modal>
@@ -182,14 +182,14 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
           {source && <Choice dark={dark} label={t('columnTotal')}
             value={selectedTotal && source.operations.includes(selectedTotal) ? selectedTotal : 'none'}
             items={['none', ...source.operations]} display={op => t('total.' + op)} change={setTotal} />}
-          <ButtonControl appearance={input} label={t('resetColumn')} disabled={locked}
+          <ButtonControl appearance={dialogSecondary(dark)} label={t('resetColumn')} disabled={locked}
             onClick={() => { style({ ...layout, [selected]: {} }); setWidth(''); if (selectedTotal) setTotal('none') }} />
         </div>}
         {overLimit && <Alert dark={dark} tone="warning" title={t('totalLimit')} />}
         <TextEntry dark={dark} label={t('findField')} required={false} value={query} change={search} />
         <div className="flex gap-2">
-          <ButtonControl label={t('selectAll')} appearance={input} onClick={() => choose([...new Set([...draft, ...matches])])} />
-          <ButtonControl label={t('clear')} appearance={input} onClick={() => choose(draft.filter(key => !matches.includes(key)))} />
+          <ButtonControl label={t('selectAll')} appearance={dialogSecondary(dark)} onClick={() => choose([...new Set([...draft, ...matches])])} />
+          <ButtonControl label={t('clear')} appearance={dialogSecondary(dark)} onClick={() => choose(draft.filter(key => !matches.includes(key)))} />
         </div>
         <div className="grid max-h-[40dvh] grid-cols-1 gap-1 overflow-auto">
           {matches.map(key => {
@@ -197,7 +197,7 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
             const index = draft.indexOf(key)
             return <div key={key} className="flex min-w-0 items-center gap-1">
               <div className="min-w-0 flex-1 truncate">
-                <CheckboxControl appearance={input} label={name} checked={visible.has(key)}
+                <CheckboxControl appearance={{ ...input, variant: 'none' }} label={name} checked={visible.has(key)}
                   onCheckedChange={value => choose(value ? [...draft, key] : draft.filter(field => key !== field))} />
               </div>
               {height && <ButtonControl iconOnly label={t('columnSettings') + ' · ' + name} appearance={{ ...action, size: 'md' }}
@@ -221,7 +221,7 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
             ...(height && locked !== !!settings.locked && { locked }),
             ...(parents.length && (parent !== '$none' || settings.parentField) && { parentField: parent === '$none' ? null : parent }),
           })} />
-        <ButtonControl label={t('cancel')} appearance={input} onClick={close} />
+        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
       </div>
     </FieldSet>
   </Modal>

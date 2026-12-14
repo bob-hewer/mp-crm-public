@@ -1,16 +1,17 @@
 import { IconCopy, IconUsers } from '@tabler/icons-react'
 import { useMutation } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { z } from 'zod'
 import { loginProblem } from '../iam-registration'
 import { page, RecordRequestError, request } from '../records'
-import { ButtonControl, InputControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
 import { CrmField, CrmValue } from '../ui/CrmField'
 import { Modal } from '../ui/Modal'
 import { TextareaControl } from '../ui/ValueControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { Choice, TextEntry } from './BuilderFields'
+import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useLabels } from './runtime'
 
 type Props = Pick<Screen, 'dark' | 'csrfToken'>
@@ -55,7 +56,8 @@ export function AccountDialog({ dark, csrfToken, close, selectedAccount }: Props
   close: () => void
   selectedAccount?: { id: string; name: string; login: string }
 }) {
-  const { t, i18n, a, primary, action, problem } = useAccountLabels(dark)
+  const { t, i18n, a, primary, problem } = useAccountLabels(dark)
+  const { timeZone } = useContext(PreferencesContext)
   const [mode, choose] = useState<typeof actions[number]>(selectedAccount ? 'reset' : 'invitation')
   const [value, edit] = useState(selectedAccount?.login ?? '')
   const [target, select] = useState<{ id: string; name: string } | undefined>(selectedAccount)
@@ -115,7 +117,7 @@ export function AccountDialog({ dark, csrfToken, close, selectedAccount }: Props
           <CrmValue widthUnits="full" fieldType={invite ? 'email' : 'text'}
             label={i18n._(invite ? 'auth.email' : 'auth.login')} value={grant.login ?? login} />
           <CrmValue widthUnits="full" fieldType="datetime" label={a('expires')}
-            value={new Intl.DateTimeFormat(i18n.locale, { dateStyle: 'medium', timeStyle: 'long' }).format(new Date(grant.expiresAt))} />
+            value={new Intl.DateTimeFormat(i18n.locale, { timeZone, dateStyle: 'medium', timeStyle: 'long' }).format(new Date(grant.expiresAt))} />
           <CrmField standalone widthUnits="full" fieldType="long_text" label={a('link')} dark={dark}>
             {control => <TextareaControl {...control} readOnly value={grant.url} autoRows={5} />}
           </CrmField>
@@ -144,9 +146,9 @@ export function AccountDialog({ dark, csrfToken, close, selectedAccount }: Props
           {send.isError && <Alert tone="error" dark={dark} title={message} />}
         </>}
         <footer className="flex flex-wrap justify-end gap-2">
-          {target && !selectedAccount && !grant && !completed && <ButtonControl appearance={action} label={t('back')}
+          {target && !selectedAccount && !grant && !completed && <ButtonControl appearance={dialogSecondary(dark)} label={t('back')}
             disabled={send.isPending} onClick={() => { select(undefined); send.reset() }} />}
-          <ButtonControl appearance={action} label={t('close')} disabled={send.isPending} onClick={dismiss} />
+          <ButtonControl appearance={dialogSecondary(dark)} label={t('close')} disabled={send.isPending} onClick={dismiss} />
           {grant ? <ButtonControl appearance={primary} leading={<IconCopy />} label={a('copy')} onClick={async () => {
             try { await navigator.clipboard.writeText(grant.url); copied('copied') }
             catch { copied('copyFailed') }

@@ -3,7 +3,7 @@ import { IconArrowDown, IconArrowsExchange, IconArrowUp } from '@tabler/icons-re
 import { useEffect, useRef, useState } from 'react'
 import { z } from 'zod'
 import { issue, RecordRequestError, request } from '../records'
-import { ButtonControl, InputControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
 import { AttachmentControl, downloadFile } from '../ui/AttachmentControl'
 import { SelectControl } from '../ui/ChoiceControls'
 import { CrmField } from '../ui/CrmField'
@@ -13,6 +13,7 @@ import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { Modal } from '../ui/Modal'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { CheckboxControl } from '../ui/ValueControls'
+import { RecordTable } from '../ui/records/RecordTable'
 import { Choice, TextEntry } from './BuilderFields'
 import { label } from './schema'
 import { quiet, type Screen, useLabels } from './runtime'
@@ -39,7 +40,7 @@ function running(job?: Job) {
 }
 
 export function useExchange({ schema, csrfToken, dark, criteria, fields, canImport, admin, selected }: Props) {
-  const { i18n, input, action, primary, t, problem } = useLabels(dark)
+  const { i18n, action, primary, t, problem } = useLabels(dark)
   const text = (name: string, values?: Record<string, number>) => i18n._('exchange.' + name, values)
   const messages = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const client = useQueryClient()
@@ -205,13 +206,13 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
               dark={dark} title={text(current.state)} description={text('processed', { count: current.processed })} />
             {diagnostics && <Alert tone="error" dark={dark} title={text('row', { row: diagnostics.row + 1 })}
               description={diagnostics.issues?.map(item => describeIssue(item, messages)).join(' ')} />}
-            {running(current) ? <ButtonControl label={text('cancel')} appearance={input} disabled={busy}
+            {running(current) ? <ButtonControl label={text('cancel')} appearance={dialogSecondary(dark)} disabled={busy}
               onClick={() => operation.mutate('cancel')} /> : <>
               {!importing && current.state === 'succeeded' && <ButtonControl label={text('download')} appearance={main}
                 disabled={busy} onClick={() => operation.mutate('download')} />}
-              <ButtonControl label={text('again')} appearance={input} disabled={busy} onClick={reset} />
+              <ButtonControl label={text('again')} appearance={dialogSecondary(dark)} disabled={busy} onClick={reset} />
             </>}
-            {status.isError && <ButtonControl label={t('retry')} appearance={input} onClick={() => void status.refetch()} />}
+            {status.isError && <ButtonControl label={t('retry')} appearance={dialogSecondary(dark)} onClick={() => void status.refetch()} />}
           </> : <>
             {allowImport && <div className="flex gap-2">
               {[false, true].map(mode => <ButtonControl key={String(mode)} label={text(mode ? 'import' : 'export')}
@@ -241,13 +242,12 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
                   {control => <InputControl {...control} value={zone} onValueChange={value => { change(); setZone(value) }} />}
                 </CrmField>
                 {report && <>
-                  <div className="overflow-auto">
-                    <table className="w-full text-start text-sm">
-                      <thead><tr>{report.headers.map((value, index) => <th className="px-2 text-start" key={index}>{value}</th>)}</tr></thead>
-                      <tbody>{report.sample.map((row, index) => <tr key={index}>{row.map((value, index) =>
-                        <td key={index} className="max-w-60 truncate px-2">{value}</td>)}</tr>)}</tbody>
-                    </table>
-                  </div>
+                  <RecordTable<{ values: string[]; index: number }> label={text('file')} emptyLabel={t('empty')}
+                    data={report.sample.map((values, index) => ({ values, index }))} rowId={row => String(row.index)}
+                    columns={report.headers.map((header, index) => ({
+                      id: String(index), header, enableSorting: false,
+                      cell: ({ row }) => <div className="max-w-60 truncate">{row.original.values[index]}</div>,
+                    }))} />
                   {report.headers.map((header, column) => {
                     const item = mapping.find(entry => entry.column === column)
                     const targets = item && !item.newField && schema.fields[item.field]?.targets
@@ -313,7 +313,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
                   value={columns} onValueChange={value => { change(); setColumns(value) }}
                   emptyLabel={t('empty')} removeLabel={text('remove')} />}
               </CrmField>
-              <ButtonControl appearance={input} label={t('exportHeaders')} disabled={busy || !columns.length} aria-expanded={ordering}
+              <ButtonControl appearance={dialogSecondary(dark)} label={t('exportHeaders')} disabled={busy || !columns.length} aria-expanded={ordering}
                 onClick={() => setOrdering(!ordering)} />
               {ordering && <div className="grid max-h-[35dvh] grid-cols-1 gap-2 overflow-auto">
                 {columns.map((key, index) => <div key={key} className="flex items-end gap-1">
@@ -332,7 +332,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
             </>}
           </>}
           {error && <Alert tone="error" dark={dark} title={describe(error)} />}
-          <ButtonControl label={t('close')} appearance={input} disabled={busy} onClick={() => show(false)} />
+          <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} disabled={busy} onClick={() => show(false)} />
         </div>
       </FieldSet>
     </Modal>

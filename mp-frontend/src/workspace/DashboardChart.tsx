@@ -1,5 +1,5 @@
-import { Button } from '@base-ui/react/button'
 import { Bar, BarChart, CartesianGrid, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { ButtonControl } from '../ui/ActionControls'
 import { color } from '../ui/order-theme'
 import { useBoardLabels } from './Boards'
 import { quantity, type Group } from './board-model'
@@ -15,7 +15,7 @@ export function DashboardChart({ widget, field, groups, dark, measure, select }:
   widget: Widget; field: FieldInfo; groups: Group[]; dark: boolean; measure: string
   select: (group: Group, title: string) => void
 }) {
-  const { i18n, b } = useBoardLabels(dark)
+  const { i18n, b, action } = useBoardLabels(dark)
   const display = useFieldDisplay()
   const choices = options(field)
   const { kind, unit } = widget
@@ -77,12 +77,10 @@ export function DashboardChart({ widget, field, groups, dark, measure, select }:
         </ResponsiveContainer>
       </div>}
     <div role="group" aria-label={b('legend')} className="flex max-h-1/3 shrink-0 flex-wrap gap-1 overflow-y-auto">
-      {data.map((item, index) => <Button key={JSON.stringify(groups[index].keys)} type="button" onClick={() => open(index)}
-        className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded px-1.5 py-1 text-start text-xs hover:bg-elevated focus-visible:outline-accent">
-        <span aria-hidden className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: item.fill }} />
-        <span className="wrap-anywhere">{item.label}</span>
-        <strong className="wrap-anywhere tabular-nums">{item.text}</strong>
-      </Button>)}
+      {data.map((item, index) => <ButtonControl key={JSON.stringify(groups[index].keys)} onClick={() => open(index)}
+        appearance={{ ...action, size: 'xs', fontSize: 'xs' }} label={`${item.label} ${item.text}`}
+        leading={<span className="size-2.5 rounded-full" style={{ backgroundColor: item.fill }} />}
+        className="h-auto! min-h-control-xs max-w-full text-start whitespace-normal! wrap-anywhere tabular-nums" />)}
     </div>
   </div>
 }
