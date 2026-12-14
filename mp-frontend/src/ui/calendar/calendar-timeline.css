@@ -40,6 +40,10 @@
   border-color: var(--color-record-divider);
 }
 
+.crm-calendar [data-dragging=blocked] {
+  cursor: not-allowed;
+}
+
 .crm-calendar .calendar-capacity-lane {
   justify-content: flex-start;
   /* Each available slot starts at the same pitch as the event stack.

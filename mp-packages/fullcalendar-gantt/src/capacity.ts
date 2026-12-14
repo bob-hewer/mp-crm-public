@@ -1,13 +1,14 @@
 import { addSnaps, type TimeAxis } from './layout'
-import type { GanttTask, TaskEdit } from './model'
+import { taskResourceIds, type GanttTask, type TaskEdit } from './model'
 import { createSchedule } from './schedule'
-import { canPlaceDuring, saturatedRanges, workload, type Reservation, type WorkingHours } from './workload'
+import { canPlaceDuring, saturatedResourceRanges, workload, type Reservation, type WorkingHours } from './workload'
 
 type Snap = TimeAxis['snapDuration']
 type Interval = { start: number; end: number }
 
 function sameEdit(a: TaskEdit | null, b: TaskEdit | null) {
   return a === b || !!(a && b && a.id === b.id && a.assignee === b.assignee && a.part === b.part
+    && a.sourceResourceId === b.sourceResourceId
     && +a.start === +b.start && +a.end === +b.end && a.deadline?.getTime() === b.deadline?.getTime())
 }
 
@@ -48,6 +49,25 @@ function placements(
   return candidates
 }
 
+// A drag on an additional lane must not replace the primary assignee.
+function reassign<T extends GanttTask>(task: T, edit: TaskEdit): T | null {
+  const source = edit.sourceResourceId ?? task.assignee
+  const target = edit.assignee
+  if (source === task.assignee && (target === undefined || source === target)) return task
+  const ids = taskResourceIds(task)
+  if (source !== undefined && !ids.includes(source)) return null
+  if (target === undefined || source === target) return task
+  if (ids.includes(target)) return null
+  if (!task.additionalResourceIds?.length) return { ...task, assignee: target }
+
+  const additional = ids.filter(id => id !== task.assignee)
+  return {
+    ...task,
+    assignee: source === task.assignee ? target : task.assignee,
+    additionalResourceIds: additional.map(id => id === source ? target : id),
+  }
+}
+
 /** Apply capacity to a complete schedule, including descendants and tasks
  * shifted by dependencies. Each trial starts from the same immutable plan. */
 export function createCapacitySchedule<T extends GanttTask>(
@@ -60,12 +80,13 @@ export function createCapacitySchedule<T extends GanttTask>(
   function fitsShifts(rows: readonly T[]) {
     if (!hours?.size) return true
     return rows.every((task, i) => {
-      if (!task.assignee || task.milestone || +task.start === +task.end) return true
+      if (task.milestone || +task.start === +task.end) return true
       // An existing booking may predate a shift change. Validate only the
       // placements affected by this edit, including indirect rescheduling.
       const prior = tasks[i]
-      if (task === prior || (task.assignee === prior.assignee && +task.start === +prior.start && +task.end === +prior.end)) return true
-      return canPlaceDuring(task.start, task.end, hours.get(task.assignee))
+      if (task === prior || (task.assignee === prior.assignee && task.additionalResourceIds === prior.additionalResourceIds
+        && +task.start === +prior.start && +task.end === +prior.end)) return true
+      return taskResourceIds(task).every(id => canPlaceDuring(task.start, task.end, hours.get(id)))
     })
   }
 
@@ -73,9 +94,12 @@ export function createCapacitySchedule<T extends GanttTask>(
     const index = edit ? byId.get(edit.id) : undefined
     function propose(input: TaskEdit | null) {
       const rows = schedule(input, auto ? snap : false)
-      if (!rows || index === undefined || input?.assignee === undefined || input.assignee === rows[index].assignee) return rows
+      if (!rows || index === undefined || !input) return rows
+      const updated = reassign(rows[index], input)
+      if (!updated) return null
+      if (updated === rows[index]) return rows
       const assigned = rows.slice()
-      assigned[index] = { ...assigned[index], assignee: input.assignee }
+      assigned[index] = updated
       return assigned
     }
 
@@ -100,11 +124,19 @@ export function createCapacitySchedule<T extends GanttTask>(
     const start = +edit.start
     const end = +edit.end
     for (const [i, task] of rows.entries()) {
-      if (task.assignee === undefined || task.milestone || (i !== index && task === tasks[i])) continue
-      const resource = load.get(task.assignee)
-      if (!resource?.conflict) continue
-      if (!Number.isInteger(resource.limit) || resource.limit < 1) return null
-      const busy = saturatedRanges(rows, task.assignee, resource.limit, task.id, reservations)
+      if (task.milestone || (i !== index && task === tasks[i])) continue
+      const ids = taskResourceIds(task)
+      if (!ids.some(id => load.get(id)?.conflict)) continue
+      // An alternative slot can hit a different resource, even one that
+      // wasn't over capacity at the proposed time. Search their joint gaps.
+      const constraints = new Map<string, number>()
+      for (const id of ids) {
+        const resource = load.get(id)
+        if (!resource) continue
+        if (!Number.isInteger(resource.limit) || resource.limit < 1) return null
+        if (resource.peak >= resource.limit) constraints.set(id, resource.limit)
+      }
+      const busy = saturatedResourceRanges(rows, constraints, task.id, reservations)
       if (i === index) {
         candidates.push(...placements(edit, busy, earliest, latest, snap))
       } else {

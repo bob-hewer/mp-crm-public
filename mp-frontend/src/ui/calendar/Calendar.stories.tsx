@@ -16,18 +16,18 @@ import { InterfaceSettings, type InterfaceLocale } from '../InterfaceSettings'
 import { Modal } from '../Modal'
 import { defaultAppearance } from '../control-appearance'
 import { ControlPortalContext } from '../control-portal'
-import { color } from '../order-theme'
 import { usePreviewTheme } from '../preview-theme'
 import { RecordDetails } from '../records/RecordCard'
 import { ShellCalendar } from '../shell/ShellCalendar'
 import { useShellLabels } from '../shell/shell-labels'
 import type { CalendarRange } from '../shell/shell-records'
 import { administrator, previewUsers, type PreviewUser } from '../shell/shell-views'
-import { ResourceTimeline } from './AssignmentTimeline'
+import { ResourceTimeline, useResourceView } from './AssignmentTimeline'
+import { bookingRooms, previewResources, studioIds } from './sample-resources'
 import { GanttPreview } from './GanttPreview'
 import { defaultColumnsPercent, TimelineColumns } from './useTimelineViewport'
 import {
-  resourceCalendar, sampleWorkdays, standard, studios, taskColor, workShift,
+  resourceCalendar, standard, studios, taskColor,
   type CalendarPreviewProps, type CalendarSelection, type TaskAppearance,
 } from './calendar-layouts'
 
@@ -39,7 +39,6 @@ const messages = {
 
 type Kind = 'standard' | 'resources' | 'timeline' | 'gantt' | 'planning'
 type Studio = keyof typeof studios
-const studioIds = Object.keys(studios) as Studio[]
 type Booking = CalendarRange & { name: keyof typeof en; room: Studio }
 
 function bookingStyle(name: Booking['name']): TaskAppearance {
@@ -125,32 +124,21 @@ function CalendarPreview({ kind, viewer = administrator }: { kind: Kind; viewer?
   return <PreviewColumns key={viewer} viewer={viewer}>{page}</PreviewColumns>
 }
 
-function bookingRooms(text: CalendarPreviewProps['text'], today: Date) {
-  const daily = workShift([0, 1, 2, 3, 4, 5, 6], 8, 20)
-  const weekdays = workShift(sampleWorkdays(today, 2), 8, 20)
-  const hall = workShift(sampleWorkdays(today, 1, 6), 10, 23)
-  return studioIds.map((id, order) => ({
-    id, order, title: text(id), eventColor: color({ palette: studios[id], shade: '500' }),
-    hours: id === 'hall' ? hall : id === 'studioA' || id === 'studioB' ? daily : weekdays,
-  }))
-}
-
-const limits = new Map<string, number>(studioIds.map(id =>
-  [id, id === 'studioA' || id === 'studioB' || id === 'rehearsal' ? 1 : 2]))
-
 type StudioBooking = Omit<GanttTask, 'title'> & { name: Booking['name']; allDay: boolean; assignee: Studio }
 
 function StudioTimeline({ context, text, today, open }: CalendarPreviewProps) {
   const [items, setItems] = useState<readonly StudioBooking[]>(() => bookings(today).map(({ date, room, ...booking }) => ({
     ...booking, start: date, assignee: room,
+    ...(booking.name === 'duet' && { additionalResourceIds: ['producer', 'microphone'] }),
+    ...(booking.name === 'piano' && { additionalResourceIds: ['drummer', 'recorder'] }),
   })))
   const [draft, setDraft] = useState<readonly GanttTask[]>()
   const [invalid, setInvalid] = useState(false)
   const snap = useRef<TimeAxis['snapDuration'] | null>(null)
-  const rooms = useMemo(() => bookingRooms(text, today), [text, today])
+  const view = useResourceView()
+  const { rows, limits, hours, extraFields } = useMemo(() => previewResources(text, today, 'rooms'), [text, today])
   const tasks = useMemo(() => items.map(item => ({ ...item, title: text(item.name) })), [items, text])
   const drag = useMemo<ResourceDragConfig & { onOpen: (id: string) => void }>(() => {
-    const hours = new Map(rooms.map(room => [room.id, room.hours]))
     const schedule = createCapacitySchedule(tasks, limits, [], hours)
     function plan(edit: TaskEdit) {
       const index = tasks.findIndex(task => task.id === edit.id)
@@ -184,7 +172,7 @@ function StudioTimeline({ context, text, today, open }: CalendarPreviewProps) {
       tasks, autoSchedule: false, onSnapChange(duration) { snap.current = duration }, plan, reportInvalid: setInvalid,
       onOpen(id) {
         const task = tasks.find(item => item.id === id)
-        if (task) open({ ...task, date: task.start, room: task.assignee })
+        if (task) open({ ...task, date: task.start, room: task.assignee, extraFields: extraFields(task) })
       },
       onPreview: (_, proposal) => setDraft(proposal),
       onEdit(edit) {
@@ -194,14 +182,14 @@ function StudioTimeline({ context, text, today, open }: CalendarPreviewProps) {
         return true
       },
     }
-  }, [tasks, rooms, open])
+  }, [tasks, limits, hours, extraFields, open])
   return (
     <>
       {invalid && <span role="alert" className="absolute top-12 z-10 self-center rounded-md border border-danger bg-danger-surface p-2 text-sm text-danger">
         {text('outsideShift')}
       </span>}
-      <ResourceTimeline context={context} today={today} text={text} heading={text('rooms')}
-        resources={rooms} limits={limits} tasks={draft ?? tasks} drag={drag} />
+      <ResourceTimeline context={context} today={today} text={text} view={view}
+        resources={rows} limits={limits} tasks={draft ?? tasks} drag={drag} />
     </>
   )
 }
@@ -264,6 +252,7 @@ function CalendarPage({ kind }: { kind: Kind }) {
                 'room' in selected
                   ? { key: 'room', label: text('room'), value: text(selected.room) }
                   : { key: 'assignee', label: text('assignee'), value: text(selected.assignee) },
+                ...(selected.extraFields ?? []),
                 { key: 'period', label: text(selected.milestone ? 'milestone' : 'period'), value: selected.milestone
                   ? date.format(selected.date)
                   : date.formatRange(selected.date, selected.allDay ? addDays(selected.end, -1) : selected.end) },

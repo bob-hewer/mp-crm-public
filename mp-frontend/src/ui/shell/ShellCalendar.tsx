@@ -112,7 +112,7 @@ const appearance = {
   popoverCloseContent: <IconX aria-hidden className="size-5" />,
 } satisfies CalendarOptions
 
-type CalendarEntry = CalendarRange & { id: string; title: string; resourceId?: string; color?: string }
+type CalendarEntry = CalendarRange & { id: string; title: string; resourceId?: string; resourceIds?: string[]; color?: string }
 
 // FullCalendar refreshes render hooks on scale changes. Keep overflow tooltips
 // mounted when the event itself and its displayed time did not change.
@@ -166,7 +166,7 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
   // Keep the view's order within each day, including records that share a date.
   const events = useMemo(() => records.map((record, position) => ({
     id: record.id, title: record.title, start: record.date, end: record.end, allDay: record.allDay,
-    ...(record.resourceId && { resourceId: record.resourceId }),
+    ...(record.resourceIds ? { resourceIds: record.resourceIds } : record.resourceId && { resourceId: record.resourceId }),
     ...(record.color && { color: record.color }),
     extendedProps: { position, source: sourceLabel?.(record) },
   })), [records, sourceLabel])

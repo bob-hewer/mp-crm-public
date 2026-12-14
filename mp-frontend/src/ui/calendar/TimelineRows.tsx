@@ -18,6 +18,7 @@ type Props<T extends Row> = {
   rows: readonly T[]
   order?: ReturnType<typeof useTimelineOrder>
   hierarchy?: Hierarchy
+  groupBy?: (row: T) => string
   children: (rows: T[]) => ReactNode
 }
 
@@ -47,7 +48,7 @@ type Gesture<T> = {
   timer?: ReturnType<typeof setTimeout>
 }
 
-export function TimelineRows<T extends Row>({ rows, order, hierarchy, children }: Props<T>) {
+export function TimelineRows<T extends Row>({ rows, order, hierarchy, groupBy, children }: Props<T>) {
   const local = useTimelineOrder()
   const [ids, save] = order ?? local
   const sorted = useMemo(() => {
@@ -56,7 +57,7 @@ export function TimelineRows<T extends Row>({ rows, order, hierarchy, children }
   }, [ids, rows])
   const tree = useMemo(() => recordOutline(sorted, rowId, {
     parentId: row => row.parentId, maxDepth: hierarchy?.maxDepth ?? 0,
-  }), [sorted, hierarchy?.maxDepth])
+  }, groupBy), [sorted, hierarchy?.maxDepth, groupBy])
   const drag = useRef<Gesture<T> | undefined>(undefined)
   const [preview, show] = useState<{ source: string; parent?: string; rows: readonly T[]; cells: Gesture<T>['cells'] }>()
   const visible = preview?.rows ?? sorted
@@ -66,7 +67,7 @@ export function TimelineRows<T extends Row>({ rows, order, hierarchy, children }
     const { source, slot: last } = gesture
     if (slot?.parent === last?.parent && slot?.index === last?.index && slot?.inside === last?.inside) return
     gesture.slot = slot
-    const peers = slot && tree.siblings(slot.parent)
+    const peers = slot && tree.siblings(slot.parent, source.group)
     const next = slot && peers ? moveVisibleRecord(sorted, source.id, peers.map(rowId), slot.index, rowId) : sorted
     const parentId = slot?.parent?.id
     const changed = slot && parentId !== source.parent?.id
@@ -103,6 +104,8 @@ export function TimelineRows<T extends Row>({ rows, order, hierarchy, children }
     clearTimeout(gesture.timer)
     gesture.candidate = undefined
     if (!within) return place(gesture)
+    // Group headings and the space below the last category are not drop slots.
+    if (groupBy && (!anchor || anchor.group !== source.group)) return place(gesture)
     if (!anchor) {
       // Beyond the last visible label the remaining space is a root drop target.
       if (y >= lastBottom && body.scrollTop + body.clientHeight >= body.scrollHeight - 1) {
@@ -175,9 +178,9 @@ export function TimelineRows<T extends Row>({ rows, order, hierarchy, children }
         drag.current = undefined
         show(undefined)
         const { slot, source, body } = gesture
-        if (canceled || !slot) return
+        if (canceled || !slot || slot.group !== source.group) return
         if (slot.parent !== source.parent && !hierarchy?.reparent(source.id, slot.parent?.id)) return
-        save(moveVisibleRecord(sorted, source.id, tree.siblings(slot.parent).map(rowId), slot.index, rowId).map(rowId))
+        save(moveVisibleRecord(sorted, source.id, tree.siblings(slot.parent, source.group).map(rowId), slot.index, rowId).map(rowId))
         if (slot.parent) {
           const id = CSS.escape(slot.parent.id)
           body.querySelector<HTMLElement>(`[data-resource-id="${id}"] .calendar-stage-expander:has([data-expanded=false])`)?.click()

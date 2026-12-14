@@ -8,11 +8,18 @@ export interface GanttTask {
   parentId?: string
   color: string
   assignee?: string
+  additionalResourceIds?: readonly string[]
   start: Date
   end: Date
   milestone?: boolean
   deadline?: Date
   predecessors?: readonly string[]
+}
+
+/** The primary assignee and any other lanes share a single interval. */
+export function taskResourceIds({ assignee, additionalResourceIds }: Pick<GanttTask, 'assignee' | 'additionalResourceIds'>) {
+  const primary = assignee === undefined ? [] : [assignee]
+  return additionalResourceIds?.length ? [...new Set([...primary, ...additionalResourceIds])] : primary
 }
 
 export const maxTaskDepth = 4
@@ -33,7 +40,12 @@ export function taskRows(tasks: readonly Pick<GanttTask, 'id' | 'title' | 'paren
   })
 }
 
-export type TaskEdit = ScheduleEdit & { assignee?: string; part?: 'move' | 'left' | 'right' | 'deadline' }
+export type TaskEdit = ScheduleEdit & {
+  /** The target lane replaces sourceResourceId, or the primary assignee if omitted. */
+  assignee?: string
+  sourceResourceId?: string
+  part?: 'move' | 'left' | 'right' | 'deadline'
+}
 
 export interface TaskDragConfig {
   tasks: readonly GanttTask[]

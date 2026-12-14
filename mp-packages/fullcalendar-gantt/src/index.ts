@@ -10,7 +10,7 @@ export { type TimeAxis, dependencyRoute, movePoint, projectTask } from './layout
 export { createSchedule, type ScheduleEdit } from './schedule'
 export { createCapacitySchedule } from './capacity'
 export { workload, saturatedRanges, canPlaceDuring, type Reservation, type WorkingHours } from './workload'
-export { canConnect, canReparent, maxTaskDepth, taskRows, type GanttConfig, type GanttTask, type TaskEdit, type TaskDragConfig } from './model'
+export { canConnect, canReparent, maxTaskDepth, taskResourceIds, taskRows, type GanttConfig, type GanttTask, type TaskEdit, type TaskDragConfig } from './model'
 
 export function ganttOptions(config: GanttConfig) {
   return { mpGantt: { component: PlanningLayer, config } }

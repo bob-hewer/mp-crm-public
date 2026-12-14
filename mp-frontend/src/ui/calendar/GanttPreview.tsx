@@ -12,43 +12,16 @@ import { ButtonControl } from '../ActionControls'
 import { SwitchControl } from '../ValueControls'
 import { Hint } from '../Hint'
 import { defaultAppearance } from '../control-appearance'
-import { color } from '../order-theme'
 import { ShellCalendar, type CalendarSetup } from '../shell/ShellCalendar'
 import { textClasses } from '../typography'
 import { TimelineHandle, TimelineRows, useTimelineOrder } from './TimelineRows'
-import { ResourceTimeline, PlanningPane, type SharedBooking } from './AssignmentTimeline'
+import { ResourceTimeline, PlanningPane, useResourceView, type SharedBooking } from './AssignmentTimeline'
+import { isAssignee, previewResources, type team } from './sample-resources'
 import { createTimelineLink } from './useTimelineViewport'
 import {
-  resizeGrip, sampleWorkdays, taskColor, timelineOptions, timelineGroups, workShift,
+  resizeGrip, taskColor, timelineOptions, timelineGroups,
   type CalendarPreviewProps, type CalendarSelection, type TaskAppearance,
 } from './calendar-layouts'
-
-function shifts(today: Date) {
-  return {
-    daily: workShift([0, 1, 2, 3, 4, 5, 6], 8, 20),
-    daytime: workShift(sampleWorkdays(today, 2), 8, 20),
-    late: workShift(sampleWorkdays(today, 1), 10, 22),
-    evening: workShift(sampleWorkdays(today, 1), 14, 24),
-  }
-}
-
-// The same assignee keys drive colours, workload limits and lane order.
-const team = {
-  producer: { palette: 'violet', limit: 2, shift: 'daily' },
-  drummer: { palette: 'teal', limit: 1, shift: 'daytime' },
-  guitarist: { palette: 'indigo', limit: 1, shift: 'late' },
-  singer: { palette: 'blue', limit: 1, shift: 'late' },
-  editor: { palette: 'rose', limit: 2, shift: 'evening' },
-  soundEngineer: { palette: 'cyan', limit: 1, shift: 'daytime' },
-  conductor: { palette: 'violet', limit: 2, shift: 'daytime' },
-  arranger: { palette: 'cyan', limit: 1, shift: 'daytime' },
-  artist: { palette: 'orange', limit: 1, shift: 'daytime' },
-} as const
-const limits = new Map(Object.entries(team).map(([id, person]) => [id, person.limit]))
-
-function isAssignee(id?: string): id is keyof typeof team {
-  return !!id && Object.hasOwn(team, id)
-}
 
 type Step = Omit<GanttTask, 'id' | 'title' | 'color'> & TaskAppearance & {
   id: CalendarSelection['name']
@@ -74,7 +47,8 @@ function project(today: Date): Step[] {
     { id: 'postproduction', board: 'postproduction', assignee: 'editor', start: at(15), end: at(23, 30) },
     { id: 'mixing', board: 'postproduction', parentId: 'postproduction', assignee: 'soundEngineer', start: at(15), end: at(17, 30), deadline: at(19),
       predecessors: ['takesReady'] },
-    { id: 'review', board: 'postproduction', parentId: 'postproduction', assignee: 'producer', start: at(18, 30), end: at(19, 30), predecessors: ['mixing'] },
+    { id: 'review', board: 'postproduction', parentId: 'postproduction', assignee: 'producer', additionalResourceIds: ['studioA', 'recorder'],
+      start: at(18, 30), end: at(19, 30), predecessors: ['mixing'] },
     { id: 'mastering', board: 'postproduction', parentId: 'postproduction', assignee: 'editor', start: at(20), end: at(22), deadline: at(23),
       predecessors: ['review'] },
     { id: 'masterReady', board: 'postproduction', parentId: 'postproduction', assignee: 'soundEngineer', start: at(23, 30), end: at(23, 30), milestone: true,
@@ -193,20 +167,14 @@ function taskTable(
 
 export function GanttPreview({ context, text, today, open, combined = false }: CalendarPreviewProps & { combined?: boolean }) {
   const taskOrder = useTimelineOrder()
-  const resourceOrder = useTimelineOrder()
+  const resourceView = useResourceView()
   const [timelineLink] = useState(createTimelineLink)
   const firstView = useRef(true)
   const [treeOpen, setTreeOpen] = useState(true)
-  const [peopleOpen, setPeopleOpen] = useState(true)
-  const [draft, setDraft] = useState<{ tasks: readonly GanttTask[]; fromPeople: boolean }>()
-  const people = useMemo(() => {
-    const hours = shifts(today)
-    return Array.from(limits.keys()).filter(isAssignee).map((id, order) => ({
-      id, order, title: text(id), eventColor: color({ palette: team[id].palette, shade: '500' }),
-      hours: hours[team[id].shift],
-    }))
-  }, [text, today])
-  const hours = useMemo(() => combined ? new Map(people.map(person => [person.id, person.hours])) : undefined, [combined, people])
+  const [resourcesOpen, setResourcesOpen] = useState(true)
+  const [draft, setDraft] = useState<{ tasks: readonly GanttTask[]; fromResources: boolean }>()
+  const catalog = useMemo(() => combined ? previewResources(text, today, 'people') : undefined, [combined, text, today])
+  const hours = catalog?.hours
   const initial = useMemo(() => project(today), [today])
   const reservations = useMemo<SharedBooking[]>(() => {
     if (!combined) return []
@@ -231,17 +199,17 @@ export function GanttPreview({ context, text, today, open, combined = false }: C
     ...task, date: task.start, resourceId: task.id, allDay: false,
   })), [tasks])
 
-  const capacity = useMemo(() => combined ? limits : new Map<string, number>(), [combined])
+  const capacity = useMemo(() => catalog?.limits ?? new Map<string, number>(), [catalog])
   const plan = useMemo(() => createCapacitySchedule(tasks, capacity, reservations, hours), [tasks, capacity, reservations, hours])
   const { config, date, resourceDrag } = useMemo(() => {
     const date = new Intl.DateTimeFormat(context.locale, { dateStyle: 'medium', timeStyle: 'short', hour12: false })
     const propose = (edit: TaskEdit) => snap.current && plan(edit, auto, snap.current)
-    function projectChanges(fromPeople: boolean) {
+    function projectChanges(fromResources: boolean) {
       return (changes: readonly GanttTask[], proposal?: readonly GanttTask[]) => {
         preview.show(changes)
         if (!combined) return
         if (!proposal) return setDraft(undefined)
-        setDraft({ tasks: proposal, fromPeople })
+        setDraft({ tasks: proposal, fromResources })
       }
     }
     const config: GanttConfig = {
@@ -249,7 +217,7 @@ export function GanttPreview({ context, text, today, open, combined = false }: C
       onSnapChange(duration) { snap.current = duration },
       onOpen(id) {
         const task = tasks.find(item => item.id === id)
-        if (task) open({ ...task, name: task.id, date: task.start, allDay: false })
+        if (task) open({ ...task, name: task.id, date: task.start, allDay: false, extraFields: catalog?.extraFields(task) })
       },
       plan: propose,
       onPreview: projectChanges(false),
@@ -303,7 +271,7 @@ export function GanttPreview({ context, text, today, open, combined = false }: C
       onOpen: config.onOpen, onEdit: config.onEdit, onPreview: projectChanges(true), reportInvalid: setFailed,
     }
     return { config, date, resourceDrag }
-  }, [auto, capacity, combined, context.dark, context.locale, hours, open, plan, preview, reservations, tasks, text])
+  }, [auto, capacity, catalog, combined, context.dark, context.locale, hours, open, plan, preview, reservations, tasks, text])
 
   const toolbar = (
     <div className="relative">
@@ -321,7 +289,7 @@ export function GanttPreview({ context, text, today, open, combined = false }: C
       </span>}
     </div>
   )
-  const externalPreview = draft?.fromPeople ? draft.tasks : undefined
+  const externalPreview = draft?.fromResources ? draft.tasks : undefined
   const tree = useMemo<CalendarSetup>(() => ({
     plugin: ganttPlugin,
     initialView: 'ganttHour',
@@ -370,16 +338,16 @@ export function GanttPreview({ context, text, today, open, combined = false }: C
         setup={{ ...tree, options: { ...options, resources: rows }, toolbar, heading, timelineLink: combined ? timelineLink : undefined }} />}
     </TimelineRows>
   )
-  if (!combined) return gantt()
+  if (!catalog) return gantt()
 
   return (
     <div className="flex min-h-64 flex-1 flex-col gap-2">
-      <PlanningPane label={text('gantt')} fitRows={!peopleOpen} expanded={treeOpen} toggle={() => setTreeOpen(value => !value)}>
+      <PlanningPane label={text('gantt')} fitRows={!resourcesOpen} expanded={treeOpen} toggle={() => setTreeOpen(value => !value)}>
         {gantt}
       </PlanningPane>
-      <PlanningPane label={text('assignments')} expanded={peopleOpen} toggle={() => setPeopleOpen(value => !value)}>
-        {heading => <ResourceTimeline context={context} today={today} text={text} limits={limits} resources={people}
-          heading={text('resource')} order={resourceOrder}
+      <PlanningPane label={text('assignments')} expanded={resourcesOpen} toggle={() => setResourcesOpen(value => !value)}>
+        {heading => <ResourceTimeline context={context} today={today} text={text} limits={capacity} resources={catalog.rows}
+          view={resourceView}
           drag={resourceDrag} reservations={reservations} tasks={draft?.tasks ?? tasks} setup={{ toolbar, timelineLink, heading, hideTimelineHeader: treeOpen }} />}
       </PlanningPane>
     </div>

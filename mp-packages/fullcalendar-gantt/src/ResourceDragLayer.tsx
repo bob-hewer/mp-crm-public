@@ -4,6 +4,7 @@ import type { TaskDragConfig } from './model'
 import { useTaskDrag } from './useTaskDrag'
 
 export interface ResourceDragConfig extends TaskDragConfig {
+  categoryByResource?: ReadonlyMap<string, string>
   reportInvalid: (invalid: boolean) => void
 }
 
@@ -20,6 +21,6 @@ export function ResourceDragLayer({ config, rows, axis }: {
     return (id: string) => index.get(id)
   }, [config.tasks])
   useLayoutEffect(() => config.onSnapChange(axis.snapDuration), [config, axis.snapDuration])
-  useTaskDrag(origin, axis, config, byId, config.reportInvalid, { resourceRows: rows })
+  useTaskDrag(origin, axis, config, byId, config.reportInvalid, { resourceRows: rows, categoryByResource: config.categoryByResource })
   return <div ref={origin} aria-hidden style={{ position: 'absolute', top: 0, left: 0 }} />
 }

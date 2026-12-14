@@ -1,6 +1,6 @@
-import type { GanttTask } from './model'
+import { taskResourceIds, type GanttTask } from './model'
 
-type Interval = Pick<GanttTask, 'start' | 'end' | 'milestone' | 'assignee'>
+type Interval = Pick<GanttTask, 'start' | 'end' | 'milestone' | 'assignee' | 'additionalResourceIds'>
 type Assignment = Interval & { id: string }
 export type Reservation = Interval & { assignee: string }
 /** Weekly windows in the calendar's local time. Sunday is day zero in Scheduler. */
@@ -36,12 +36,20 @@ const chronological = (a: number, b: number) => a - b
 
 function collect(tasks: readonly Assignment[], reservations: readonly Reservation[],
   buckets: ReadonlyMap<string, Endpoints>, excludeId?: string) {
-  function add(task: Interval) {
-    if (task.assignee === undefined || task.milestone || !(task.start < task.end)) return
-    const bucket = buckets.get(task.assignee)
+  function occupy(id: string, task: Interval) {
+    const bucket = buckets.get(id)
     if (!bucket) return
     bucket.starts.push(+task.start)
     bucket.ends.push(+task.end)
+  }
+  function add(task: Interval) {
+    if (task.milestone || !(task.start < task.end)) return
+    // Keep the common case allocation-free in the full-snapshot sweep.
+    if (!task.additionalResourceIds?.length) {
+      if (task.assignee !== undefined) occupy(task.assignee, task)
+      return
+    }
+    for (const id of taskResourceIds(task)) occupy(id, task)
   }
   for (const task of tasks) if (task.id !== excludeId) add(task)
   // IDs in other lists need not be unique within the editable list.
@@ -77,21 +85,42 @@ export function workload(tasks: readonly Assignment[], limits: ReadonlyMap<strin
 /** Busy intervals in epoch milliseconds, excluding the task being dragged. */
 export function saturatedRanges(tasks: readonly Assignment[], assignee: string, limit: number, excludeId: string,
   reservations: readonly Reservation[] = []) {
-  if (!Number.isInteger(limit) || limit < 1) throw new RangeError('Concurrency limit must be a positive integer')
-  const ranges: { start: number; end: number }[] = []
-  const starts: number[] = []
-  const ends: number[] = []
-  collect(tasks, reservations, new Map([[assignee, { starts, ends }]]), excludeId)
+  return saturatedResourceRanges(tasks, new Map([[assignee, limit]]), excludeId, reservations)
+}
 
-  // After i finishes, saturation requires i + limit starts. That span
-  // lasts at least until the next finish. Merge touching spans as we go.
-  for (let i = 0; i + limit <= starts.length; i++) {
-    const start = starts[i + limit - 1]
-    const end = ends[i]
-    if (start >= end) continue
-    const previous = ranges.at(-1)
-    if (previous && start <= previous.end) previous.end = end
-    else ranges.push({ start, end })
+/** A slot is blocked if any of the task's resources has reached capacity. */
+export function saturatedResourceRanges(tasks: readonly Assignment[], limits: ReadonlyMap<string, number>, excludeId: string,
+  reservations: readonly Reservation[]) {
+  const buckets = new Map<string, Endpoints>()
+  for (const [id, limit] of limits) {
+    if (!Number.isInteger(limit) || limit < 1) throw new RangeError('Concurrency limit must be a positive integer')
+    buckets.set(id, { starts: [], ends: [] })
   }
-  return ranges
+  collect(tasks, reservations, buckets, excludeId)
+  const ranges: { start: number; end: number }[] = []
+  for (const [id, limit] of limits) {
+    const { starts, ends } = buckets.get(id)!
+    // After i finishes, saturation requires i + limit starts. Merge the
+    // sorted spans on this lane before combining them with other lanes.
+    let previous: (typeof ranges)[number] | undefined
+    for (let i = 0; i + limit <= starts.length; i++) {
+      const start = starts[i + limit - 1]
+      const end = ends[i]
+      if (start >= end) continue
+      if (previous && start <= previous.end) previous.end = end
+      else {
+        previous = { start, end }
+        ranges.push(previous)
+      }
+    }
+  }
+  if (limits.size <= 1) return ranges
+  ranges.sort((a, b) => a.start - b.start)
+  const merged: typeof ranges = []
+  for (const range of ranges) {
+    const previous = merged.at(-1)
+    if (previous && range.start <= previous.end) previous.end = Math.max(previous.end, range.end)
+    else merged.push(range)
+  }
+  return merged
 }

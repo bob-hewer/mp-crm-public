@@ -53,7 +53,11 @@ function hit(target: EventTarget | null): { id: string; part: Part } | undefined
 export function useTaskDrag(
   canvas: RefObject<HTMLElement | null>, axis: TimeAxis, config: TaskDragConfig, byId: (id: string) => GanttTask | undefined,
   reportInvalid: (invalid: boolean) => void,
-  { resourceRows, externalPreview }: { resourceRows?: readonly Row[]; externalPreview?: readonly GanttTask[] } = {},
+  { resourceRows, categoryByResource, externalPreview }: {
+    resourceRows?: readonly Row[]
+    categoryByResource?: ReadonlyMap<string, string>
+    externalPreview?: readonly GanttTask[]
+  } = {},
 ) {
   const [preview, show] = useState<Proposal>()
   const lanes = useRef(resourceRows)
@@ -85,7 +89,13 @@ export function useTaskDrag(
       }
       const { pointerId, clientX: x, clientY: y } = event
       const reassign = lanes.current && handle.part === 'move'
-      let assignee = task.assignee
+      // One bar can be projected into several lanes. Only the grabbed assignment can change.
+      const sourceResourceId = reassign && event.target instanceof Element
+        ? event.target.closest<HTMLElement>('[data-resource-id]')?.dataset.resourceId : undefined
+      if (reassign && !sourceResourceId) return
+      const category = sourceResourceId && categoryByResource?.get(sourceResourceId)
+      if (reassign && categoryByResource && category === undefined) return
+      let assignee = sourceResourceId
       let cursorY = y
       const origin = layer.getBoundingClientRect().left + projection.current.project(task.start)
       const bounds = pane.getBoundingClientRect()
@@ -98,6 +108,7 @@ export function useTaskDrag(
 
       let stopAt: { direction: number; steps: number; edit: TaskEdit } | undefined
       const propose = () => {
+        if (reassign && !assignee) return null
         const axis = projection.current
         const shifted = layer.getBoundingClientRect().left + axis.project(task.start)
         let dx = cursor - x - (shifted - origin)
@@ -113,7 +124,7 @@ export function useTaskDrag(
         const steps = Math.abs(Math.round(dx / axis.snapWidth))
         const at = (delta: number): TaskEdit | null => {
           const interval = editAt(task, handle.part, delta, axis, limit)
-          return interval && { ...interval, part: handle.part, ...(reassign && { assignee }) }
+          return interval && { ...interval, part: handle.part, ...(reassign && { sourceResourceId, assignee }) }
         }
         const edit = at(dx)
         if (!edit || !config.autoSchedule) return edit
@@ -144,8 +155,11 @@ export function useTaskDrag(
         lastTop = pane.scrollTop
         const localY = Math.max(bounds.top + 1, Math.min(cursorY, bounds.bottom - 1)) - layer.getBoundingClientRect().top
         const row = lanes.current?.find(row => localY >= row.top && localY < row.top + row.height)
-        if (row && assignee !== row.id) {
-          assignee = row.id
+        // A category heading or another kind of resource cancels the last valid proposal.
+        const target = row && (!categoryByResource || category === categoryByResource.get(row.id)) ? row.id : undefined
+        if (assignee !== target) {
+          assignee = target
+          surface.dataset.dragging = target ? 'move' : 'blocked'
           stopAt = undefined
         }
       }
@@ -189,7 +203,7 @@ export function useTaskDrag(
         pointAt()
         const edit = active && propose()
         stop()
-        if (active) reportInvalid(!edit || !config.onEdit(edit))
+        if (active && (!reassign || assignee)) reportInvalid(!edit || !config.onEdit(edit))
       }, listener)
       window.addEventListener('pointercancel', e => { if (e.pointerId === pointerId) stop() }, listener)
       window.addEventListener('blur', stop, listener)
@@ -207,7 +221,7 @@ export function useTaskDrag(
       events.abort()
       cancel?.()
     }
-  }, [canvas, config, byId, reportInvalid])
+  }, [canvas, config, byId, reportInvalid, categoryByResource])
 
   const changed = useMemo(() => preview && preview !== config.tasks
     ? preview.filter((task, i) => task !== config.tasks[i]) : undefined, [preview, config.tasks])

@@ -38,6 +38,7 @@ export function workShift(daysOfWeek: number[], start: number, end: number): Wor
 export type CalendarSelection = CalendarRange & {
   name: keyof typeof en
   deadline?: Date
+  extraFields?: { key: string; label: string; value: string }[]
   milestone?: boolean
 } & ({ room: keyof typeof studios } | { assignee: keyof typeof fields })
 

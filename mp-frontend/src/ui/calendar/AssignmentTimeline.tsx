@@ -1,9 +1,14 @@
 import { Button } from '@base-ui/react/button'
-import { assignmentOptions, ganttPlugin, type GanttTask, type Reservation, type ResourceDragConfig, type WorkingHours } from '@mp-crm/fullcalendar-gantt'
-import { IconChevronDown } from '@tabler/icons-react'
-import { useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react'
+import { Popover } from '@base-ui/react/popover'
+import { assignmentOptions, ganttPlugin, taskResourceIds, type GanttTask, type Reservation, type ResourceDragConfig, type WorkingHours } from '@mp-crm/fullcalendar-gantt'
+import { IconChevronDown, IconFilter } from '@tabler/icons-react'
+import { useContext, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { ButtonControl } from '../ActionControls'
+import { CheckboxControl } from '../ValueControls'
+import { defaultAppearance } from '../control-appearance'
+import { ControlPortalContext, popupSurface } from '../control-portal'
 import { ShellCalendar, type CalendarSetup } from '../shell/ShellCalendar'
-import { TimelineHandle, TimelineRows, type useTimelineOrder } from './TimelineRows'
+import { TimelineHandle, TimelineRows, useTimelineOrder } from './TimelineRows'
 import { timelineOptions, timelineGroups, timelineResources, type CalendarPreviewProps } from './calendar-layouts'
 
 export function PlanningPane({ label, expanded, toggle, children, fitRows }: {
@@ -51,12 +56,27 @@ export function PlanningPane({ label, expanded, toggle, children, fitRows }: {
 
 export type SharedBooking = Reservation & { id: string; title: string; color: string }
 
+type Resource = {
+  id: string
+  title: string
+  category: { id: string; title: string }
+  eventColor: string
+  hours: WorkingHours
+}
+
+const groupBy = (row: Resource) => row.category.id
+
+export function useResourceView() {
+  const order = useTimelineOrder()
+  const [hidden, setHidden] = useState<readonly string[]>([])
+  return { order, hidden, setHidden }
+}
+
 type Props = Pick<CalendarPreviewProps, 'context' | 'today' | 'text'> & {
-  heading: string
-  order?: ReturnType<typeof useTimelineOrder>
+  view: ReturnType<typeof useResourceView>
   setup?: Pick<CalendarSetup, 'timelineLink' | 'toolbar' | 'hideTimelineHeader' | 'heading'>
   drag: ResourceDragConfig & { onOpen: (id: string) => void }
-  resources: { id: string; title: string; eventColor: string; order: number; hours: WorkingHours }[]
+  resources: Resource[]
   limits: ReadonlyMap<string, number>
   reservations?: readonly SharedBooking[]
   tasks: readonly (GanttTask & { allDay?: boolean })[]
@@ -64,28 +84,72 @@ type Props = Pick<CalendarPreviewProps, 'context' | 'today' | 'text'> & {
 
 const emptyBookings: SharedBooking[] = []
 
-export function ResourceTimeline(props: Props) {
+type CategoryProps = Pick<Props, 'view' | 'context' | 'text'> & { categories: ReadonlyMap<string, string> }
+
+function CategoryFilter({ view: { hidden, setHidden }, categories, context, text }: CategoryProps) {
+  const portal = useContext(ControlPortalContext)
+  const appearance = { ...defaultAppearance, dark: context.dark, size: 'sm', fontSize: 'sm', tone: 'content', variant: 'ghost' } as const
+  const entries = Array.from(categories)
+  const filtered = entries.some(([id]) => hidden.includes(id))
   return (
-    <TimelineRows rows={props.resources} order={props.order}>
-      {resources => <ResourceTable {...props} resources={resources} />}
+    <Popover.Root>
+      <Popover.Trigger render={<ButtonControl label={text('categories')} leading={<IconFilter />}
+        appearance={filtered ? { ...appearance, tone: 'accent', variant: 'soft' } : appearance} />} />
+      <Popover.Portal container={portal}>
+        <Popover.Positioner align="start" sideOffset={4} className="z-20">
+          <Popover.Popup aria-label={text('categories')}
+            className={`grid min-w-44 max-h-(--available-height) max-w-(--available-width) gap-0.5 overflow-auto rounded-lg p-1 outline-none ${popupSurface}`}>
+            {entries.map(([id, title]) => (
+              <CheckboxControl key={id} appearance={{ ...appearance, tone: 'accent', variant: 'none' }} checked={!hidden.includes(id)} label={title}
+                onCheckedChange={checked => setHidden(checked ? hidden.filter(key => key !== id) : [...hidden, id])} />
+            ))}
+            <div className="flex gap-1 border-t border-record-divider pt-1">
+              <ButtonControl label={text('showCategories')} appearance={appearance} disabled={!filtered} onClick={() => setHidden([])} />
+              <ButtonControl label={text('hideCategories')} appearance={appearance} disabled={entries.every(([id]) => hidden.includes(id))}
+                onClick={() => setHidden(entries.map(([id]) => id))} />
+            </div>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  )
+}
+
+export function ResourceTimeline(props: Props) {
+  const { resources, view, text, context, setup, drag } = props
+  const categories = useMemo(() => new Map(resources.map(({ category }) => [category.id, category.title])), [resources])
+  const groupedDrag = useMemo(() => ({
+    ...drag, categoryByResource: new Map(resources.map(row => [row.id, groupBy(row)])),
+  }), [drag, resources])
+  const heading = <>
+    {setup?.heading}
+    <CategoryFilter categories={categories} view={view} text={text} context={context} />
+    {categories.size > 0 && [...categories.keys()].every(id => view.hidden.includes(id)) &&
+      <span role="status" className="px-2 text-sm text-muted">{text('hiddenCategories')}</span>}
+  </>
+  return (
+    <TimelineRows rows={resources} order={view.order} groupBy={groupBy}>
+      {rows => <ResourceTable {...props} resources={rows} categories={categories} drag={groupedDrag} setup={{ ...setup, heading }} />}
     </TimelineRows>
   )
 }
 
-function ResourceTable({ context, today, text, setup, heading, drag, tasks, limits, resources, reservations = emptyBookings }: Props) {
+function ResourceTable({ context, today, text, setup, view, categories, drag, tasks, limits, resources, reservations = emptyBookings }: Props & CategoryProps) {
   const fixed = useMemo(() => reservations.flatMap(entry =>
     !entry.milestone && entry.start < entry.end
-      ? [{ ...entry, id: 'reserved:' + entry.id, date: entry.start, resourceId: entry.assignee, allDay: false }]
+      ? [{ ...entry, id: 'reserved:' + entry.id, date: entry.start, resourceIds: taskResourceIds(entry), allDay: false }]
       : []), [reservations])
   const reserved = useMemo(() => new Set(fixed.map(entry => entry.id)), [fixed])
   const records = useMemo(() => [
-    ...tasks.flatMap(task => task.assignee && !task.milestone && task.start < task.end
-      ? [{ ...task, date: task.start, resourceId: task.assignee, allDay: task.allDay ?? false }]
+    ...tasks.flatMap(task => !task.milestone && task.start < task.end
+      ? [{ ...task, date: task.start, resourceIds: taskResourceIds(task), allDay: task.allDay ?? false }]
       : []),
     ...fixed,
   ], [tasks, fixed])
   // Preserve Scheduler's row measurements when only event dates change.
-  const resourcesForView = useMemo(() => timelineResources(resources), [resources])
+  // Filter the projection only. Keep the full order, shift and capacity data for hidden resources.
+  const resourcesForView = useMemo(() => timelineResources(resources.flatMap((row, order) =>
+    view.hidden.includes(row.category.id) ? [] : [{ ...row, order, categoryId: row.category.id }])), [resources, view.hidden])
   const options = useMemo<CalendarSetup['options']>(() => ({
     ...timelineOptions('mpTimeline', reserved), ...assignmentOptions(drag),
     eventOrder: 'start,position', eventOrderStrict: false,
@@ -98,7 +162,22 @@ function ResourceTable({ context, today, text, setup, heading, drag, tasks, limi
     resourceLaneClass: 'calendar-timeline-lane calendar-capacity-lane [&_.calendar-event]:mx-0! [&_.calendar-event]:my-0.5! [&_.calendar-event]:touch-none',
     resourceLaneTopClass: 'h-1! w-px!',
     resourceLaneBottomClass: 'h-1! w-px!',
-    resourceColumns: [{ field: 'title', headerContent: heading }],
+    resourceColumns: [{ field: 'title', headerContent: text('resource') }],
+    resourceGroupField: 'categoryId',
+    resourceGroupHeaderClass: 'calendar-category bg-record-header! text-record-header-ink!',
+    resourceGroupLaneClass: 'calendar-category-lane bg-record-header!',
+    resourceGroupHeaderInnerClass: 'm-0! text-sm! font-semibold!',
+    resourceIndentClass: 'ms-1! me-1! min-w-icon-md justify-center',
+    resourceExpanderClass: 'calendar-category-expander h-control-sm w-icon-md items-center justify-center',
+    resourceExpanderContent: ({ isExpanded }) => (
+      <IconChevronDown aria-hidden className={`size-icon-sm motion-safe:transition-transform ${isExpanded ? '' : '-rotate-90'}`} />
+    ),
+    resourceGroupHeaderContent: ({ fieldValue }) => (
+      <Button type="button" className="h-control-sm cursor-pointer truncate text-start focus-visible:outline-record-selection"
+        onClick={event => event.currentTarget.closest('.calendar-category')?.querySelector<HTMLElement>('.calendar-category-expander')?.click()}>
+        {categories.get(fieldValue)}
+      </Button>
+    ),
     resourceColumnHeaderInnerClass: 'font-semibold! truncate',
     resourceCellClass: 'calendar-timeline-cell border-s-0! *:w-full',
     resourceCellInnerClass: 'm-0! flex min-w-0 items-center px-2 text-sm text-record-ink',
@@ -115,7 +194,7 @@ function ResourceTable({ context, today, text, setup, heading, drag, tasks, limi
         </span>
       )
     },
-  }), [drag, text, heading, limits, reserved])
+  }), [drag, text, categories, limits, reserved])
   return (
     <ShellCalendar context={context} today={today} records={records} open={record => {
       if (!reserved.has(record.id)) drag.onOpen(record.id)

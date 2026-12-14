@@ -24,6 +24,69 @@ it('snaps a reassigned bar to the closer free edge and reuses the preview for a 
   expect(tasks[0]).toMatchObject(edit(4, 6, 'mix'))
 })
 
+it('replaces only the grabbed resource and keeps source lanes distinct in the snap cache', () => {
+  const take = task('take', 4, 6, { assignee: 'singer', additionalResourceIds: ['studio', 'mic'] })
+  const tasks = [take]
+  const plan = createCapacitySchedule(tasks, studio)
+  const swap = (sourceResourceId: string, target: string) => ({ ...edit(4, 6, target), sourceResourceId })
+  const room = plan(swap('studio', 'hall'), false, hour)!
+  expect(room[0]).toMatchObject({ assignee: 'singer', additionalResourceIds: ['hall', 'mic'] })
+  expect(plan(swap('studio', 'hall'), false, hour)).toBe(room)
+  expect(plan(swap('absent', 'hall'), false, hour)).toBeNull()
+  expect(plan(swap('studio', 'singer'), false, hour)).toBeNull()
+  expect(plan(swap('studio', 'mic'), false, hour)).toBeNull()
+  expect(plan(edit(4, 6, 'mic'), false, hour)).toBeNull()
+  expect(plan(swap('mic', 'mic'), false, hour)).toBe(tasks)
+  expect(plan(swap('singer', 'producer'), false, hour)?.[0])
+    .toMatchObject({ assignee: 'producer', additionalResourceIds: ['studio', 'mic'] })
+  expect(plan(edit(4, 6, 'producer'), false, hour)?.[0])
+    .toMatchObject({ assignee: 'producer', additionalResourceIds: ['studio', 'mic'] })
+  expect(take).toMatchObject({ assignee: 'singer', additionalResourceIds: ['studio', 'mic'] })
+})
+
+it('finds a common opening even when the nearest individual openings are occupied on other lanes', () => {
+  const rows = [
+    task('take', 0, 2, { assignee: 'singer', additionalResourceIds: ['studio', 'mic'] }),
+    task('session', 4, 8), task('practice', 2, 4, { assignee: 'singer' }),
+  ]
+  const limits = new Map([['singer', 1], ['studio', 1], ['mic', 1]])
+  const fixed = [edit(8, 10, 'mic')]
+  const plan = createCapacitySchedule(rows, limits, fixed)
+  // The proposed time conflicts only with the studio. The singer and mic
+  // block both edges of that interval, leaving 00–02 and 10–12 available.
+  expect(plan(edit(5, 7, 'singer'), false, hour)?.[0]).toMatchObject(edit(0, 2, 'singer'))
+  expect(plan(edit(6, 8, 'singer'), false, hour)?.[0]).toMatchObject(edit(10, 12, 'singer'))
+  expect(plan({ ...edit(0, 8, 'singer'), part: 'right' }, false, hour)?.[0]).toMatchObject(edit(0, 2, 'singer'))
+  expect(plan({ ...edit(5, 5, 'singer'), part: 'right' }, false, hour)?.[0].milestone).toBe(true)
+})
+
+it('rechecks hidden equipment for a successor shifted by automatic planning', () => {
+  const rows = [
+    task('take', 1, 3),
+    task('master', 3, 5, { assignee: 'mix', additionalResourceIds: ['mic'], predecessors: ['take'] }),
+  ]
+  const plan = createCapacitySchedule(rows, new Map([['mic', 1]]), [edit(7, 10, 'mic')])
+  expect(plan(edit(4, 6), true, hour)?.[1]).toMatchObject({ start: at(5), end: at(7) })
+  expect(plan(edit(4, 6), false, hour)?.[1]).toBe(rows[1])
+})
+
+it('checks every resource shift when moving, replacing equipment or shifting a successor', () => {
+  const time = (hour: number) => new Date(2026, 11, 14, hour)
+  const window = (start: number, end: number) => ({ start: time(start), end: time(end) })
+  const shifts = new Map([['mic', { shifts: [{ daysOfWeek: [1], startMinute: 540, endMinute: 1080 }] }]])
+  const tasks = [
+    { ...task('take', 0, 1, { additionalResourceIds: ['camera'] }), ...window(18, 19) },
+    { ...task('master', 1, 2, { predecessors: ['take'], additionalResourceIds: ['mic'] }), ...window(16, 18) },
+  ]
+  const plan = createCapacitySchedule(tasks, new Map(), [], shifts)
+  const swap = { id: 'take', sourceResourceId: 'camera', assignee: 'mic' }
+  expect(plan({ ...swap, ...window(18, 19) }, false, hour)).toBeNull()
+  expect(plan({ ...swap, ...window(17, 19) }, false, hour)?.[0].additionalResourceIds).toEqual(['mic'])
+  expect(plan({ id: 'master', ...window(18, 20) }, false, hour)).toBeNull()
+  expect(plan({ id: 'take', ...window(16, 18) }, true, hour)).toBeNull()
+  expect(plan({ id: 'take', ...window(15, 17) }, true, hour)?.[1]).toMatchObject(window(17, 19))
+})
+
 it('counts only full load, excludes the moving task and ignores milestones', () => {
   const plan = createCapacitySchedule([
     task('take', 0, 3), task('a', 1, 5), task('b', 4, 8), task('point', 2, 2),

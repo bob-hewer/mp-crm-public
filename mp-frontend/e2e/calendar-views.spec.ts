@@ -1433,6 +1433,140 @@ test('timeline rows follow their resources without nesting or reassigning bookin
   await expect(lane('guitarist').locator('[data-task-id=guitars]')).toBeVisible()
 })
 
+test('resource categories fold, filter and restore independently of sorting and capacity', async ({ page }) => {
+  await page.setViewportSize({ width: 1376, height: 1100 })
+  await openCalendar(page, 'timeline', 'Таймлайн ресурсов')
+  const groups = page.locator('.calendar-category')
+  const labels = ['Помещения', 'Люди', 'Оборудование']
+  await expect(groups).toHaveText(labels)
+  const order = () => page.locator('.calendar-timeline-cell').evaluateAll(rows => rows.map(row => row.getAttribute('data-resource-id')))
+  const initial = await order()
+  await moveHeader(page, 'studioA', 'drummer', .7)
+  await page.mouse.up()
+  await expect(page.locator('[data-drop-slot]')).toHaveCount(0)
+  await expect.poll(order).toEqual(initial)
+  await moveHeader(page, 'microphone', 'recorder', .85)
+  await page.mouse.up()
+  await expect(page.locator('[data-drop-slot]')).toHaveCount(0)
+  await expect.poll(async () => (await order()).slice(-2)).toEqual(['recorder', 'microphone'])
+
+  await button(page, 'Помещения').click()
+  await expect(resourceLane(page, 'studioA')).toHaveCount(0)
+  await expect(resourceLane(page, 'producer')).toBeVisible()
+  await button(page, 'Категории').click()
+  await page.getByRole('checkbox', { name: 'Люди' }).click()
+  await expect(groups).toHaveText(['Помещения', 'Оборудование'])
+  await page.getByRole('checkbox', { name: 'Помещения' }).click()
+  await expect(groups).toHaveText(['Оборудование'])
+  await button(page, 'Показать все').click()
+  await button(page, 'Скрыть все').click()
+  await expect(groups).toHaveCount(0)
+  await expect(page.locator('.calendar-event')).toHaveCount(0)
+  await expect(page.getByText('Все категории скрыты')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await button(page, 'Категории').click()
+  await button(page, 'Показать все').click()
+  await page.keyboard.press('Escape')
+  await expect(groups).toHaveText(labels)
+  await expect(resourceLane(page, 'studioA')).toHaveCount(0)
+  await button(page, 'Помещения').click()
+  await expect.poll(async () => (await order()).slice(-2)).toEqual(['recorder', 'microphone'])
+  await expect(resourceLane(page, 'studioA')).toContainText('Запись дуэта')
+})
+
+test('dragging a shared booking keeps its other resources and never crosses categories', async ({ page }) => {
+  await page.setViewportSize({ width: 1376, height: 1100 })
+  await openCalendar(page, 'timeline', 'Таймлайн ресурсов')
+  const duet = (id: string) => resourceLane(page, id).locator('.calendar-event').filter({ hasText: 'Запись дуэта' })
+  const bounds = async (id: string) => (await duet(id).boundingBox())!
+  const original = await bounds('studioA')
+  const drag = async (from: string, to: string, dx = 0) => {
+    const source = await bounds(from)
+    const target = (await resourceLane(page, to).boundingBox())!
+    await duet(from).hover()
+    await page.mouse.down()
+    await page.mouse.move(source.x + source.width / 2 + dx, target.y + target.height / 2, { steps: 10 })
+  }
+  await drag('studioA', 'producer', -original.width)
+  await page.mouse.up()
+  for (const id of ['studioA', 'producer', 'microphone']) {
+    await expect(duet(id)).toHaveCount(1)
+    expect((await bounds(id)).x).toBeCloseTo(original.x, 0)
+  }
+
+  // The recorder is busy at 18:00. All three lanes must snap back together to 15:30–18:00.
+  await drag('microphone', 'recorder')
+  await expect(duet('recorder')).toBeVisible()
+  await expect(duet('microphone')).toHaveCount(0)
+  const earlier = original.x - original.width / 5
+  for (const id of ['studioA', 'producer', 'recorder']) {
+    await expect.poll(async () => (await bounds(id)).x).toBeCloseTo(earlier, 0)
+  }
+  await page.mouse.up()
+  await duet('producer').click()
+  const details = page.getByRole('dialog')
+  await expect(details).toContainText('Студия А')
+  await expect(details).toContainText('Портативный рекордер')
+  await expect(details).toContainText('15:30–18:00')
+  await page.keyboard.press('Escape')
+
+  await button(page, 'Категории').click()
+  await page.getByRole('checkbox', { name: 'Оборудование' }).click()
+  await page.keyboard.press('Escape')
+  await drag('studioA', 'studioA', original.width / 5)
+  await page.mouse.up()
+  await expect.poll(async () => (await bounds('studioA')).x).toBeCloseTo(earlier, 0)
+  await drag('studioA', 'studioA', -original.width / 5)
+  await page.mouse.up()
+  await button(page, 'Категории').click()
+  await button(page, 'Показать все').click()
+  await page.keyboard.press('Escape')
+  await expect(duet('recorder')).toBeVisible()
+  for (const id of ['studioA', 'producer', 'recorder']) {
+    expect((await bounds(id)).x).toBeCloseTo(earlier - original.width / 5, 0)
+  }
+})
+
+test('the paired timeline keeps assignment, room and equipment on the same Gantt interval', async ({ page }) => {
+  await openPlanning(page)
+  await page.setViewportSize({ width: 1376, height: 1300 })
+  const task = ganttBar(page, 'review')
+  const booking = (resource: string) => resourceLane(page, resource).locator('[data-task-id=review]')
+  await button(page, 'Люди').click()
+  const original = (await booking('studioA').boundingBox())!
+  const target = (await resourceLane(page, 'studioB').boundingBox())!
+  await booking('studioA').hover()
+  await page.mouse.down()
+  await page.mouse.move(original.x - original.width / 2, target.y + target.height / 2, { steps: 8 })
+  await expect(booking('studioB')).toBeVisible()
+  await expect(booking('studioA')).toHaveCount(0)
+  await page.mouse.up()
+  await button(page, 'Люди').click()
+  const x = (await task.boundingBox())!.x
+  expect(x).toBeCloseTo(original.x - original.width, 0)
+  const resources = page.getByRole('region', { name: 'Ресурсы', exact: true })
+  for (const id of ['producer', 'studioB', 'recorder']) {
+    // The equipment lanes can be outside Scheduler's mounted row window.
+    if (id === 'recorder') await resources.locator('[data-timeline-canvas=body]').evaluate(el => {
+      const body = el.parentElement!
+      body.scrollTop = body.scrollHeight
+    })
+    await expect(booking(id)).toBeVisible()
+    await expect.poll(async () => (await booking(id).boundingBox())!.x).toBeCloseTo(x, 0)
+  }
+  await button(page, 'Категории').click()
+  await button(page, 'Скрыть все').click()
+  await page.keyboard.press('Escape')
+  await expect(task).toBeVisible()
+  await button(page, 'Ресурсы').click()
+  await button(page, 'Ресурсы').click()
+  await expect(page.getByText('Все категории скрыты')).toBeVisible()
+  await button(page, 'Категории').click()
+  await button(page, 'Показать все').click()
+  await page.keyboard.press('Escape')
+  await expect(booking('studioB')).toBeVisible()
+})
+
 test('Gantt sorts siblings, nests on dwell and detaches to the root from any frozen column', async ({ page }) => {
   const { lane } = await openPlanning(page)
   const header = (id: string) => rowHeader(page, id)
@@ -1529,7 +1663,7 @@ test('planning shows one toolbar and time scale in the first open pane and fits 
       await expect.poll(() => resourcePane.evaluate(pane => {
         const bottom = pane.querySelector('button')!.getBoundingClientRect().bottom
         const gap = (selector: string) => pane.querySelector(selector)!.getBoundingClientRect().top - bottom
-        return Math.max(gap('.calendar-timeline-cell'), gap('.calendar-timeline-lane'))
+        return Math.max(gap('.calendar-category'), gap('.calendar-category-lane'))
       })).toBeLessThan(3)
     }
     const center = (control: Locator) => control.evaluate(el => el.getBoundingClientRect().y + el.clientHeight / 2)

@@ -1,4 +1,4 @@
-import { canPlaceDuring, saturatedRanges, workload } from '@mp-crm/fullcalendar-gantt'
+import { canPlaceDuring, saturatedRanges, taskResourceIds, workload } from '@mp-crm/fullcalendar-gantt'
 import { expect, it } from 'vitest'
 
 const task = (id: string, start: number, end: number, assignee?: string) =>
@@ -16,6 +16,20 @@ it('reports the full peak for each configured assignee, including idle people', 
     ['studio', { peak: 2, limit: 2, conflict: false }],
     ['idle', { peak: 0, limit: 1, conflict: false }],
   ]))
+})
+
+it('counts one slot per resource per task and excludes all its allocations during a move', () => {
+  const take = { ...task('take', 1, 3, 'singer'), additionalResourceIds: ['studio', 'mic', 'singer', 'mic'] }
+  const guest = { ...task('guest', 2, 4), additionalResourceIds: ['mic'] }
+  const rows = [take, guest]
+  expect(taskResourceIds(take)).toEqual(['singer', 'studio', 'mic'])
+  expect(taskResourceIds(guest)).toEqual(['mic'])
+  const load = workload(rows, new Map([['mic', 1], ['studio', 1], ['singer', 1]]))
+  expect(load.get('mic')).toEqual({ peak: 2, limit: 1, conflict: true })
+  expect(load.get('studio')?.peak).toBe(1)
+  expect(load.get('singer')?.peak).toBe(1)
+  expect(saturatedRanges(rows, 'mic', 1, 'take')).toEqual([{ start: 2, end: 4 }])
+  expect(saturatedRanges(rows, 'studio', 1, 'take')).toEqual([])
 })
 
 it('releases simultaneous finishes before counting adjacent starts and skips milestones and empty intervals', () => {
