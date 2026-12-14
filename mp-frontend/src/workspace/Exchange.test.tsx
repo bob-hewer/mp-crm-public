@@ -77,6 +77,32 @@ it('uses a suggested type only after an administrator chooses to add a new field
   expect(body.mapping).toEqual([{ column: 0, field: 'score', newField: { type: 'integer', label: 'score' } }])
 })
 
+it('limits Windows-1251 to legacy CSV and discards the preview when switching back to UTF-8', async () => {
+  const options: object[] = []
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    options.push(JSON.parse(String((init.body as FormData).get('options'))))
+    return Response.json(preview)
+  }))
+  await open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Import' }))
+  await userEvent.upload(screen.getByLabelText('Worksheet'), new File(['Title\nFirst'], 'albums.csv'))
+  const legacy = screen.getByRole('checkbox', { name: /Legacy worksheet/ })
+  expect(screen.queryByRole('combobox', { name: 'Encoding' })).toBeNull()
+  await userEvent.click(legacy)
+  await userEvent.click(screen.getByRole('combobox', { name: 'Encoding' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'windows-1251' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Read columns' }))
+  expect(await screen.findByText('First')).toBeVisible()
+  expect(options[0]).toMatchObject({ format: 'csv', legacy: true, encoding: 'windows-1251' })
+  await userEvent.click(legacy)
+  expect(screen.queryByText('First')).toBeNull()
+  expect(screen.queryByRole('combobox', { name: 'Encoding' })).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Read columns' }))
+  expect(await screen.findByText('First')).toBeVisible()
+  expect(options[1]).not.toHaveProperty('legacy')
+  expect(options[1]).not.toHaveProperty('encoding')
+})
+
 it('validates a mapped CSV, applies its exact digest and reuses the write key after a lost response', async () => {
   const bodies: FormData[] = []
   const keys: (string | null)[] = []

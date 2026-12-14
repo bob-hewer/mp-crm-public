@@ -69,6 +69,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
   const heading = (field: string) => aliases[field]?.trim() || headers[field]
   const file = files[0]
   const extension = file?.name.split('.').pop()?.toLowerCase()
+  const legacyCSV = extension === 'csv' && legacy
   const invalidFile = files.length > 1 || (file && (file.size > 100 * 1024 * 1024 || !['xlsx', 'csv'].includes(extension!)))
   const status = useQuery({
     ...quiet, queryKey: ['crm', 'jobs', job?.id], enabled: running(job),
@@ -118,7 +119,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
       body.append('options', JSON.stringify({
         object: schema.object, format: extension, legacy: legacy || undefined, timeZone: zone || undefined,
         delimiter: extension === 'csv' ? delimiter : undefined,
-        encoding: extension === 'csv' && encoding !== 'auto' ? encoding : undefined,
+        encoding: legacyCSV && encoding !== 'auto' ? encoding : undefined,
         skipAutomations: admin && skip || undefined,
         mapping: step === 'read' ? undefined : mapping, digest: apply ? report?.digest : undefined,
       }))
@@ -231,7 +232,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
                 </CrmField>}
                 <CheckboxControl appearance={controls} label={text('legacy')} checked={legacy} disabled={busy}
                   onCheckedChange={value => { change(true); setLegacy(value) }} />
-                {extension === 'csv' && <Choice dark={dark} label={t('encoding')} disabled={busy}
+                {legacyCSV && <Choice dark={dark} label={t('encoding')} disabled={busy}
                   items={['auto', 'utf-8', 'windows-1251']} value={encoding} display={key => key === 'auto' ? t('auto') : key}
                   change={value => { change(true); setEncoding(value) }} />}
                 {admin && <CheckboxControl appearance={controls} label={t('skipAutomations')} checked={skip} disabled={busy}

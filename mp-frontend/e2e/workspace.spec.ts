@@ -529,6 +529,57 @@ test('one live row can be selected in a table and opened from the line or galler
   await expect(page).toHaveURL('/crm/Order/record/' + id)
 })
 
+test('CSV import offers Windows-1251 only in legacy mode and reviews the new format before applying', async ({ page }) => {
+  const digest = '3'.repeat(64)
+  const requests: string[] = []
+  await page.route('**/api/web/jobs/imports/*', async route => {
+    const request = route.request()
+    const body = await new Response(new Uint8Array(request.postDataBuffer()!), {
+      headers: { 'Content-Type': request.headers()['content-type'] },
+    }).formData()
+    const options = JSON.parse(String(body.get('options')))
+    expect(options).toMatchObject({ object: 'Order', format: 'csv' })
+    if (!requests.length) expect(options).toMatchObject({ legacy: true, encoding: 'windows-1251' })
+    else {
+      expect(options).not.toHaveProperty('legacy')
+      expect(options).not.toHaveProperty('encoding')
+    }
+    if (options.mapping) expect(options.mapping).toEqual([{ column: 0, field: 'name' }])
+    if (request.url().endsWith('/apply')) {
+      requests.push('apply')
+      expect(options.digest).toBe(digest)
+      return route.fulfill({ status: 202, json: { id, state: 'succeeded', processed: 1 } })
+    }
+    requests.push(options.mapping ? 'validate' : 'read')
+    return route.fulfill({ json: { headers: ['Subject'], sample: [['Trial']], rows: 1, invalidRows: 0, errors: [],
+      matches: { matched: 0, missing: 0, ambiguous: 0 }, columns: [{ column: 0, suggestedType: 'short_text' }],
+      digest: options.mapping ? digest : undefined } })
+  })
+  await page.goto('/crm/Order')
+  await page.getByRole('tab', { name: 'Table' }).hover()
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Import and export' }).click()
+  const modal = page.getByRole('dialog')
+  await modal.getByRole('button', { name: 'Import', exact: true }).click()
+  await modal.getByLabel('Worksheet').setInputFiles({ name: 'test.csv', mimeType: 'text/csv', buffer: Buffer.from('Subject\nTrial') })
+  const legacy = modal.getByRole('checkbox', { name: /Legacy worksheet/ })
+  const encoding = modal.getByRole('combobox', { name: 'Encoding' })
+  await expect(encoding).toHaveCount(0)
+  await legacy.click()
+  await encoding.click()
+  await page.getByRole('option', { name: 'windows-1251' }).click()
+  await modal.getByRole('button', { name: 'Read columns' }).click()
+  await expect(modal.getByText('Trial')).toBeVisible()
+  await legacy.click()
+  await expect(encoding).toHaveCount(0)
+  await expect(modal.getByText('Trial')).toHaveCount(0)
+  await modal.getByRole('button', { name: 'Read columns' }).click()
+  await modal.getByRole('button', { name: 'Validate rows' }).click()
+  await modal.getByRole('button', { name: 'Start import' }).click()
+  await expect(modal.getByText('Processed rows: 1')).toBeVisible()
+  expect(requests).toEqual(['read', 'read', 'validate', 'apply'])
+})
+
 test('quick filters combine saved conditions without changing columns and save only the reviewed filter', async ({ page }) => {
   const first = { field: 'name', op: 'eq', value: 'First' }
   const second = { field: 'stage', op: 'eq', value: 'new' }
