@@ -1,0 +1,125 @@
+/* FullCalendar classic ships unlayered rules. Scope overrides to its public hooks. */
+.crm-calendar {
+  --fc-classic-background: var(--color-record-row);
+  --fc-classic-foreground: var(--color-record-ink);
+  --fc-classic-faint: var(--color-record-row);
+  --fc-classic-muted: var(--color-elevated);
+  --fc-classic-strong: var(--color-control-border);
+  --fc-classic-faint-foreground: var(--color-muted);
+  --fc-classic-muted-foreground: var(--color-neutral-ink);
+  --fc-classic-border: color-mix(in srgb, var(--color-record-divider) 45%, transparent);
+  --fc-classic-strong-border: var(--color-record-divider);
+  --fc-classic-primary: var(--color-record-selection);
+  --fc-classic-event: var(--fc-classic-primary);
+  --fc-classic-event-contrast: var(--color-record-ink);
+  --fc-classic-highlight: color-mix(in srgb, var(--fc-classic-primary) 8%, transparent);
+  --fc-classic-today: color-mix(in srgb, var(--fc-classic-primary) 1%, transparent);
+}
+
+.crm-calendar .calendar-event {
+  border: 0;
+  border-inline-start: 2px solid var(--fc-event-color, var(--fc-classic-primary));
+  border-radius: 3px;
+  color: var(--color-record-ink);
+  background: color-mix(in srgb, var(--fc-event-color, var(--fc-classic-primary)) 22%, var(--color-record-row));
+  box-shadow: none;
+  overflow: hidden;
+}
+
+.crm-calendar :is(.calendar-event, .calendar-all-day-divider):focus-visible {
+  outline: 2px solid var(--fc-classic-primary);
+  outline-offset: -2px;
+}
+
+.crm-calendar .calendar-event-inner {
+  color: var(--color-record-ink);
+  padding: 0;
+}
+
+.crm-calendar .calendar-event-content {
+  padding: 3px 6px;
+}
+
+.crm-calendar .calendar-event--all-day .calendar-event-content {
+  padding: 1px 5px;
+}
+
+.crm-calendar .calendar-event--list .calendar-event-content {
+  display: flex;
+  gap: calc(var(--spacing) * 3);
+  align-items: center;
+}
+
+.crm-calendar .calendar-event--timed {
+  container: timed-event / size;
+}
+
+@container timed-event (height < 36px) {
+  .crm-calendar .calendar-event-content > :not(.calendar-event-title) {
+    display: none;
+  }
+}
+
+@container timed-event (height < 16px) {
+  .crm-calendar .calendar-event-content {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    padding-block: 0;
+  }
+
+  .crm-calendar .calendar-event-title {
+    min-width: 0;
+  }
+}
+
+.crm-calendar .calendar-hour-lane {
+  border-color: color-mix(in srgb, var(--color-record-divider) 30%, transparent);
+}
+
+.crm-calendar .calendar-hour-label {
+  color: var(--color-muted);
+  font-size: 10px;
+  border-color: transparent;
+}
+
+.crm-calendar .calendar-day-header {
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-normal);
+}
+
+.crm-calendar .calendar-today {
+  background: var(--fc-classic-today);
+}
+
+.crm-calendar .calendar-all-day-divider {
+  cursor: row-resize;
+  touch-action: none;
+  height: 5px;
+  background: var(--color-elevated);
+  border-color: var(--color-record-divider);
+}
+
+.crm-calendar .calendar-all-day-row {
+  min-height: 24px;
+}
+
+.crm-calendar[data-manual-all-day='true'] .calendar-all-day-row {
+  flex: 0 0 var(--calendar-all-day-height);
+}
+
+.crm-calendar[data-manual-all-day='true'] :is(.calendar-all-day-row, .calendar-all-day-row [data-date]) {
+  height: var(--calendar-all-day-height);
+  max-height: var(--calendar-all-day-height);
+  overflow: hidden;
+}
+
+.crm-calendar .calendar-occupied {
+  background: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--color-muted) 24%, transparent) 0 3px,
+    color-mix(in srgb, var(--color-muted) 12%, transparent) 3px 8px
+  );
+  pointer-events: none;
+}

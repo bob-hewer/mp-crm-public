@@ -28,6 +28,7 @@ export type ShellView = z.infer<typeof definition>
 const saved = z.object({
   views: z.array(definition),
   selected: z.record(z.string(), z.string()),
+  tabOrders: z.record(z.string(), z.array(z.string())).optional(),
 })
 type Library = z.infer<typeof saved>
 const storageKey = 'mp-crm.storybook.views.v1'
@@ -55,6 +56,13 @@ export function availableViews(library: Library, object: ObjectKey, viewer: Prev
   const tabs = [...defaults, ...local.filter(view => !defaults.includes(view)
     && (view.owner === viewer || view.scope === 'shared' || view.recipients.includes(viewer)))]
   const key = object + '/' + viewer
+  const savedOrder = library.tabOrders?.[key]
+  if (savedOrder) {
+    // Rank only accessible tabs. Stable sorting appends new tabs in their original order.
+    const positions = new Map(savedOrder.map((id, index) => [id, index]))
+    const rank = (tab: ShellView) => positions.get(tab.id) ?? savedOrder.length
+    tabs.sort((a, b) => rank(a) - rank(b))
+  }
   const active = tabs.find(view => view.id === library.selected[key]) ?? tabs[0]
   return { tabs, active, key }
 }
@@ -82,15 +90,31 @@ export function useShellViews(object: ObjectKey, viewer: PreviewUser) {
     setOrders(previous => ({ ...previous, [orderKey]: ids }))
   }
   const canEdit = active.owner === viewer
-  function select(id: string, views = library.views) {
-    const next = { views, selected: { ...library.selected, [key]: id } }
+  function persist(next: Library) {
     setLibrary(next)
-    setTemporary(undefined)
     try {
       localStorage.setItem(storageKey, JSON.stringify(next))
     } catch {
       // Retain the selection and all changes for the mounted story.
     }
+  }
+
+  function select(id: string, views = library.views) {
+    setTemporary(undefined)
+    persist({ ...library, views, selected: { ...library.selected, [key]: id } })
+  }
+
+  function moveTab(id: string, index: number) {
+    const from = tabs.findIndex(tab => tab.id === id)
+    if (from < 0 || from === index || !Number.isInteger(index) || index < 0 || index >= tabs.length) return
+    const ids = tabs.map(tab => tab.id)
+    ids.splice(from, 1)
+    ids.splice(index, 0, id)
+    persist({
+      ...library,
+      selected: { ...library.selected, [key]: active.id },
+      tabOrders: { ...library.tabOrders, [key]: ids },
+    })
   }
 
   function save(view: ShellView) {
@@ -117,7 +141,8 @@ export function useShellViews(object: ObjectKey, viewer: PreviewUser) {
   const sort = temporary?.key === key && temporary.id === active.id ? temporary.sort : order ? [] : active.sort
   const view = sort === active.sort ? active : { ...active, sort }
   const remove = canEdit && !viewKinds.some(kind => active.id === viewer + '-' + kind)
-    ? () => select(tabs[0].id, library.views.filter(item => item.id !== active.id || item.object !== object))
+    ? () => select(tabs[0].id === active.id ? tabs[1].id : tabs[0].id,
+      library.views.filter(item => item.id !== active.id || item.object !== object))
     : undefined
-  return { tabs, view, select, save, remove, onSort, canEdit, order, onReorder }
+  return { tabs, view, select, moveTab, save, remove, onSort, canEdit, order, onReorder }
 }

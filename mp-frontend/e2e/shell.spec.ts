@@ -377,7 +377,16 @@ test('small windows keep a readable title and all header controls with the large
 test('calendar sources filter records and keep the same checks in the compact menu', async ({ page }) => {
   await button(rail(page), 'Календарь').click()
   const source = menu(page).getByRole('checkbox', { name: 'Мои задачи', exact: true })
-  const event = page.getByRole('table').getByRole('button', { name: records.event1 })
+  const month = page.getByRole('region', { name: 'Календарь' })
+  await expect(month.locator('[data-date][aria-current=date]')).toHaveCount(1)
+  const event = month.getByRole('button', { name: records.event1 })
+  await expect(event).toContainText('Мои задачи')
+  await expect(event).toHaveCSS('border-left-width', '2px')
+  await expect(month.locator('.calendar-day-header')).toHaveCount(7)
+  await expect(month.locator('[data-date]')).toHaveCount(42)
+  await button(month, 'Следующий месяц').click()
+  await expect(event).toHaveCount(0)
+  await button(month, 'Сегодня').click()
   await expect(event).toBeVisible()
   await source.click()
   await expect(event).toHaveCount(0)
@@ -468,6 +477,29 @@ test('view tabs reveal a single settings action and switch the same records with
   await expect(viewTab(page, 'Календарь')).toHaveAttribute('aria-selected', 'true')
   await viewTab(page, 'Список').click()
   await expect(page.locator('main [data-group]')).toHaveCount(3)
+})
+
+test('reorder view tabs without switching records and keep the order for this object', async ({ page }) => {
+  const tabs = viewTabs(page).getByRole('tab')
+  const calendar = viewTab(page, 'Календарь')
+  const table = viewTab(page, 'Таблица')
+  const list = viewTab(page, 'Список')
+  await calendar.dragTo(table, { targetPosition: { x: 10, y: 15 }, steps: 20 })
+  await expect(tabs).toHaveText(['Календарь', 'Таблица', 'Список', 'Канбан'])
+  await expect(table).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('table')).toBeVisible()
+
+  await list.click()
+  await page.keyboard.press('Shift+ArrowLeft')
+  const order = ['Календарь', 'Список', 'Таблица', 'Канбан']
+  await expect(tabs).toHaveText(order)
+  await expect(list).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await expect(table).toHaveAttribute('aria-selected', 'true')
+  await page.reload()
+  await expect(tabs).toHaveText(order)
+  await button(menu(page), 'Контакты').click()
+  await expect(tabs).toHaveText(['Таблица', 'Список', 'Канбан', 'Календарь'])
 })
 
 test('the active tab keeps its settings on screen after resizing and renaming', async ({ page }) => {

@@ -22,6 +22,8 @@ export type Results = { scope: 'current' | 'others'; query: string }
 
 const stageKeys = Object.keys(stages) as Stage[]
 const rowId = (row: Row) => row.id
+// Locally added calendar entries belong to the personal source.
+const source = (record: SearchRecord) => sources[record.index] ?? 'personal'
 
 function person(name: string) {
   return (
@@ -51,8 +53,6 @@ export function ShellContent({ context, current, samples, enabled, selected, res
   const active = selected || results || calendar ? undefined : views.view
   const order = active && views.order
   const { data, columns, badge, amount, rows } = useMemo(() => {
-    // Locally added calendar entries belong to the personal source.
-    const source = (record: SearchRecord) => sources[record.index] ?? 'personal'
     const amount = new Intl.NumberFormat(locale, { style: 'currency', currency: 'RUB', maximumFractionDigits: 0 }).format
     const badge = (stage: Stage) => <Tag label={t(stage)} shape="badge" appearance={{
       dark, border: defaultAppearance.border, variant: 'soft', tone: buttonTone(dark, stages[stage]),
@@ -85,8 +85,6 @@ export function ShellContent({ context, current, samples, enabled, selected, res
     ]
     if (others) {
       columns.push({ id: 'object', header: t('object'), accessorFn: row => t(row.object) })
-    } else if (calendar) {
-      columns.push({ id: 'source', header: t('source'), accessorFn: row => t(source(row)) })
     } else if (current === 'deals') {
       columns.push(
         { id: 'stage', header: t('status'), accessorFn: row => t(row.stage), cell: ({ row }) => badge(row.original.stage) },
@@ -98,7 +96,7 @@ export function ShellContent({ context, current, samples, enabled, selected, res
   }, [active, calendar, current, dark, enabled, locale, open, order, others, records, results, t])
 
   const label = results ? t('searchResults') : t(current)
-  const emptyLabel = t(calendar ? 'emptyCalendar' : 'noResults')
+  const emptyLabel = t('noResults')
   const moveLabel = (row: Row) => t('move') + ' ' + row.title
   function reorder(row: Row, visible: readonly Row[], index: number) {
     const next = moveVisibleRecord(rows, row.id, visible.map(rowId), index, rowId)
@@ -114,13 +112,19 @@ export function ShellContent({ context, current, samples, enabled, selected, res
         ]} />
       </div>
     )
+    if (calendar || active?.kind === 'calendar') return (
+      <div className="flex h-full flex-col">
+        {calendar && !enabled.length && <p role="status" className="p-2 text-sm text-muted">{t('emptyCalendar')}</p>}
+        <ShellCalendar context={context} today={today} records={data} open={open}
+          sourceLabel={calendar ? row => t(source(row)) : undefined} />
+      </div>
+    )
     if (!active || active.kind === 'table') return (
       <RecordTable label={label} emptyLabel={emptyLabel}
         data={data} columns={columns} rowId={rowId} alignEnd={['amount']}
         sort={active?.sort} onSortChange={active ? next => views.onSort(viewSort.parse(next)) : undefined} />
     )
     if (!data.length) return <p role="status" className="py-6 text-center text-muted">{emptyLabel}</p>
-    if (active.kind === 'calendar') return <ShellCalendar context={context} today={today} records={data} open={open} />
 
     const byOwner = active.group === 'owner'
     const key = (row: Row) => byOwner ? row.ownerKey : row.stage
