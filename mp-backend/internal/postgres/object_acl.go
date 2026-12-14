@@ -45,28 +45,38 @@ func bumpRecordACLRevision(ctx context.Context, tx pgx.Tx) error {
 	return err
 }
 
-// Membership is transactional CRM data. Only the authenticated user's active
-// groups and roles cross this boundary. Policy comes from the pinned catalog.
-func loadActorMembership(ctx context.Context, tx pgx.Tx, p iam.Principal) (*access.Membership, error) {
-	_, human := humanPrincipal(p)
-	query := `WITH groups AS (
+// The workspace projects delegated actions in its existing SQL snapshot.
+// Both readers must include group grants and exclude roles awaiting publication.
+var membershipCTE = `WITH groups AS (
  SELECT e.source_id AS id FROM ` + edgeTable("Group", "users") + ` e JOIN ` + lifecycle + ` l ON l.id=e.source_id AND l.deleted_at IS NULL WHERE e.target_id=$1
  ), roles AS (
  SELECT source_id AS id FROM ` + edgeTable("Role", "users") + ` WHERE target_id=$1
  UNION SELECT e.target_id FROM groups m JOIN ` + edgeTable("Group", "roles") + ` e ON e.source_id=m.id
- )
+ )`
+
+var membershipRoles = `ARRAY(SELECT r.id::text FROM roles r JOIN ` + lifecycle + ` l ON l.id=r.id AND l.deleted_at IS NULL WHERE NOT EXISTS(SELECT FROM ` + pendingRoleACL + ` p WHERE p.role_id=r.id))`
+
+func assignedRoles(ids []string) map[string]bool {
+	roles := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		roles[id] = true
+	}
+	return roles
+}
+
+// Membership is transactional CRM data. Only the authenticated user's active
+// groups and roles cross this boundary. Policy comes from the pinned catalog.
+func loadActorMembership(ctx context.Context, tx pgx.Tx, p iam.Principal) (*access.Membership, error) {
+	_, human := humanPrincipal(p)
+	query := membershipCTE + `
  SELECT $3 AND EXISTS (` + adminQuery() + ` FOR SHARE OF a,u,i,c),
- ARRAY(SELECT id::text FROM groups ORDER BY id),
- ARRAY(SELECT r.id::text FROM roles r JOIN ` + lifecycle + ` l ON l.id=r.id AND l.deleted_at IS NULL WHERE NOT EXISTS(SELECT FROM ` + pendingRoleACL + ` p WHERE p.role_id=r.id))`
+ ARRAY(SELECT id::text FROM groups ORDER BY id),` + membershipRoles
 	var m access.Membership
 	var roleIDs []string
 	if err := tx.QueryRow(ctx, query, p.SubjectID, iam.SystemUserID, human).Scan(&m.Administrator, &m.Groups, &roleIDs); err != nil {
 		return nil, err
 	}
-	m.Roles = make(map[string]bool, len(roleIDs))
-	for _, id := range roleIDs {
-		m.Roles[id] = true
-	}
+	m.Roles = assignedRoles(roleIDs)
 	return &m, nil
 }
 

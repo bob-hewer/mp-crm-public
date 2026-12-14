@@ -29,6 +29,25 @@ func ValidName(key string) bool { return name.MatchString(key) }
 type Parameter struct {
 	Kind     string `json:"kind"`
 	Required bool   `json:"required,omitempty"`
+	Label    string `json:"label,omitempty"`
+}
+
+// Presentation is frozen with the definition. It does not participate in
+// binding, placement checks or choosing the branch of an approval.
+type Button struct {
+	Label    string `json:"label,omitempty"`
+	Icon     string `json:"icon,omitempty"`
+	Color    string `json:"color,omitempty"`
+	Variant  string `json:"variant,omitempty"`
+	IconOnly bool   `json:"iconOnly,omitempty"`
+	Position int    `json:"position,omitempty"`
+}
+
+type Task struct {
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+	Approve     string `json:"approve,omitempty"`
+	Reject      string `json:"reject,omitempty"`
 }
 
 type Parameters map[string]Parameter
@@ -68,6 +87,7 @@ type Node struct {
 	Seconds     int        `json:"seconds,omitempty"`
 	Assignee    Binding    `json:"assignee,omitzero"`
 	Form        Parameters `json:"form,omitempty"`
+	Task        Task       `json:"task,omitzero"`
 }
 
 type Trigger struct {
@@ -85,6 +105,7 @@ type Definition struct {
 	Object           string          `json:"object"`
 	Scope            string          `json:"scope"`
 	Placements       []string        `json:"placements,omitempty"`
+	Button           Button          `json:"button,omitzero"`
 	Parameters       Parameters      `json:"parameters,omitempty"`
 	Trigger          Trigger         `json:"trigger,omitzero"`
 	Start            string          `json:"start"`
@@ -99,6 +120,35 @@ type Draft struct {
 	Definition Definition `json:"definition"`
 }
 
+type Page[T any] struct {
+	Items      []T    `json:"items"`
+	NextCursor string `json:"nextCursor,omitempty"`
+}
+
+type DraftSummary struct {
+	Key             string   `json:"key"`
+	Label           string   `json:"label"`
+	Object          string   `json:"object"`
+	Revision        int64    `json:"revision"`
+	Published       int64    `json:"published"`
+	PublishedLabel  string   `json:"publishedLabel,omitempty"`
+	PublishedObject string   `json:"publishedObject,omitempty"`
+	Pipeline        bool     `json:"pipeline,omitempty"`
+	Scope           string   `json:"scope,omitempty"`
+	Placements      []string `json:"placements,omitempty"`
+	Button          Button   `json:"button,omitzero"`
+	PublishedScope  string   `json:"publishedScope,omitempty"`
+}
+
+type RunSummary struct {
+	ID        string    `json:"id"`
+	Process   string    `json:"process"`
+	Version   int64     `json:"version"`
+	Status    string    `json:"status"`
+	Node      string    `json:"node"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
 type Action struct {
 	Key        string     `json:"key"`
 	Label      string     `json:"label"`
@@ -107,6 +157,7 @@ type Action struct {
 	Scope      string     `json:"scope"`
 	Parameters Parameters `json:"parameters,omitempty"`
 	Placements []string   `json:"placements,omitempty"`
+	Button     Button     `json:"button,omitzero"`
 }
 
 type Input struct {
@@ -141,6 +192,8 @@ type Run struct {
 	Cause    string     `json:"cause,omitempty"`
 	Assignee string     `json:"assignee,omitempty"`
 	Form     Parameters `json:"form,omitempty"`
+	Approval bool       `json:"approval,omitempty"`
+	Task     Task       `json:"task,omitzero"`
 	WakeAt   *time.Time `json:"wakeAt,omitempty"`
 	History  []Entry    `json:"history"`
 }
@@ -159,6 +212,8 @@ func (i *Issue) Error() string { return fmt.Sprintf("invalid workflow input %s.%
 func (i *Issue) Unwrap() error { return records.ErrInvalid }
 
 type Repository interface {
+	WorkflowDrafts(context.Context, access.Principal, string, int) (Page[DraftSummary], error)
+	WorkflowRuns(context.Context, access.Principal, string, string, int) (Page[RunSummary], error)
 	WorkflowDraft(context.Context, access.Principal, string) (Draft, error)
 	SaveWorkflow(context.Context, access.Principal, string, Draft) (Draft, error)
 	PublishWorkflow(context.Context, access.Principal, string, int64, bool) (Draft, error)

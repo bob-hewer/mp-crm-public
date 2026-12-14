@@ -142,6 +142,16 @@ func TestRecordKeyStorageAndTransactionalAuthorization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	keys, err := accounts.ListRecordKeys(ctx, admin, "", 1, 0)
+	if err != nil || len(keys.Items) != 1 || keys.Items[0].ID != empty.ID || keys.Items[0].RevokedAt != nil ||
+		keys.Items[0].Scopes == nil || !keys.More {
+		t.Fatal("first page of active and revoked integrations", keys, err)
+	}
+	keys, err = accounts.ListRecordKeys(ctx, admin, "eST", 10, 0)
+	if err != nil || len(keys.Items) != 1 || keys.Items[0].ID != issued.ID || keys.Items[0].UserID != issued.UserID ||
+		keys.Items[0].Name != "Testing" || keys.Items[0].RevokedAt == nil || keys.More {
+		t.Fatal("revoked integration missing from search", keys, err)
+	}
 	p, err = accounts.AuthenticateKey(ctx, empty.Token)
 	if err != nil {
 		t.Fatal(err)
@@ -166,6 +176,9 @@ func TestRecordKeyStorageAndTransactionalAuthorization(t *testing.T) {
 	ordinary := iam.Principal{SubjectID: ordinaryID}
 	if _, err := accounts.IssueRecordKey(ctx, ordinary, "Client", []string{}); !errors.Is(err, iam.ErrKeyForbidden) {
 		t.Fatal("ordinary account issued a key", err)
+	}
+	if _, err := accounts.ListRecordKeys(ctx, ordinary, "", 10, 0); !errors.Is(err, iam.ErrKeyForbidden) {
+		t.Fatal("ordinary account listed integrations", err)
 	}
 	if err := accounts.RevokeRecordKey(ctx, ordinary, p.KeyID); !errors.Is(err, iam.ErrKeyForbidden) {
 		t.Fatal("ordinary account revoked a key", err)

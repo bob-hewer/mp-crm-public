@@ -95,6 +95,7 @@ func generate(origin string, raw []byte) (obj, error) {
 	for name, schema := range jobAndStorageSchemas() {
 		components["schemas"][name] = schema
 	}
+	shared.Components["schemas"]["BrowserBatchCommand"] = browserBatch()
 	for name, schema := range themeSchemas() {
 		components["schemas"][name] = schema
 	}
@@ -104,7 +105,7 @@ func generate(origin string, raw []byte) (obj, error) {
 			components["schemas"][name] = schema
 		}
 	}
-	for name, schema := range workflowSchemas() {
+	for name, schema := range workflowSchemas(shared.Components["schemas"]) {
 		shared.Components["schemas"][name] = schema
 	}
 	for name, schema := range taskSchemas() {
@@ -167,6 +168,9 @@ func generate(origin string, raw []byte) (obj, error) {
 			}
 			if body, ok := op["requestBody"]; ok {
 				out["requestBody"] = body
+			}
+			if path == "/api/v1/records/{object}/bulk" && method == "post" {
+				out["requestBody"] = obj{"required": true, "content": jsonContent(ref("BrowserBatchCommand"))}
 			}
 			responses := obj{}
 			from, ok := op["responses"].(obj)
@@ -373,18 +377,35 @@ func browserSchemas() map[string]obj {
 		"ObjectPolicy": object([]string{"revision", "grants"}, obj{"revision": str, "grants": obj{"type": "array", "items": grant}, "defaultRoleId": str, "ownerField": str, "groupField": str, "availableScopes": stringsArray}),
 		"KeyGrant":     object([]string{"id", "userId", "token", "scopes"}, obj{"id": ref("RecordId"), "userId": ref("RecordId"), "token": obj{"type": "string", "description": "Returned only in this response."}, "scopes": stringsArray}),
 		"KeyRequest":   object([]string{"name", "scopes"}, obj{"name": str, "scopes": stringsArray}),
-		"IPReset":      object([]string{"ip"}, obj{"ip": str}),
+		"KeyInfo": object([]string{"id", "userId", "name", "scopes", "createdAt"}, obj{
+			"id": ref("RecordId"), "userId": ref("RecordId"), "name": str, "scopes": stringsArray,
+			"createdAt": obj{"type": "string", "format": "date-time"}, "revokedAt": obj{"type": "string", "format": "date-time"},
+		}),
+		"KeyPage": object([]string{"items", "more"}, obj{
+			"items": obj{"type": "array", "items": ref("KeyInfo"), "maxItems": 100}, "more": obj{"type": "boolean"},
+		}),
+		"IPReset": object([]string{"ip"}, obj{"ip": str}),
 	}
 }
 
 func themeSchemas() map[string]obj {
+	actions := func(names ...string) obj {
+		return obj{"type": "array", "minItems": 1, "uniqueItems": true, "items": obj{"enum": names}}
+	}
+	delegated := obj{"type": "object", "additionalProperties": false, "minProperties": 1, "properties": obj{
+		"jobs": actions("read", "update"), "storage": actions("read", "update"),
+		"metadata": actions("read", "update"), "apiKeys": actions("update"),
+	}}
 	revision := obj{"type": "integer", "minimum": 0, "maximum": preferences.MaxRevision}
 	values := obj{"type": "object", "maxProperties": preferences.MaxKeys, "propertyNames": obj{"type": "string", "maxLength": preferences.MaxKeyLength, "pattern": preferences.KeyPattern}, "additionalProperties": true, "description": "Flat map of atomic setting keys to opaque JSON values. An empty map clears this layer."}
 	personal := obj{"type": "object", "additionalProperties": false, "required": []string{"revision", "values"}, "properties": obj{"revision": revision, "values": values}}
 	return map[string]obj{
-		"ThemeDefaults": {"type": "object", "additionalProperties": false, "required": []string{"formatVersion", "revision", "values"}, "properties": obj{"revision": revision, "values": values, "formatVersion": obj{"type": "integer", "minimum": 1, "maximum": preferences.MaxRevision}}},
-		"ThemeChange":   {"type": "object", "additionalProperties": false, "required": []string{"themeRevision", "revision", "values"}, "properties": obj{"revision": revision, "values": values, "themeRevision": revision}},
-		"ThemeState":    {"type": "object", "additionalProperties": false, "required": []string{"theme", "personal", "canManage"}, "properties": obj{"theme": ref("ThemeDefaults"), "personal": personal, "canManage": obj{"type": "boolean"}}},
+		"ThemeDefaults":     {"type": "object", "additionalProperties": false, "required": []string{"formatVersion", "revision", "values"}, "properties": obj{"revision": revision, "values": values, "formatVersion": obj{"type": "integer", "minimum": 1, "maximum": preferences.MaxRevision}}},
+		"ThemeChange":       {"type": "object", "additionalProperties": false, "required": []string{"themeRevision", "revision", "values"}, "properties": obj{"revision": revision, "values": values, "themeRevision": revision}},
+		"ThemeState":        {"type": "object", "additionalProperties": false, "required": []string{"theme", "personal", "canManage"}, "properties": obj{"theme": ref("ThemeDefaults"), "personal": personal, "canManage": obj{"type": "boolean"}}},
+		"WorkspaceDefaults": {"type": "object", "additionalProperties": false, "required": []string{"formatVersion", "revision", "values"}, "properties": obj{"revision": revision, "values": values, "formatVersion": obj{"type": "integer", "minimum": 1, "maximum": preferences.MaxRevision}}},
+		"WorkspaceChange":   {"type": "object", "additionalProperties": false, "required": []string{"workspaceRevision", "revision", "values"}, "properties": obj{"revision": revision, "values": values, "workspaceRevision": revision}},
+		"WorkspaceState":    {"type": "object", "additionalProperties": false, "required": []string{"workspace", "personal", "canManage"}, "properties": obj{"workspace": ref("WorkspaceDefaults"), "personal": personal, "canManage": obj{"type": "boolean"}, "adminActions": delegated}},
 	}
 }
 
@@ -449,6 +470,20 @@ func browserOperation(r endpoint) obj {
 		return obj{"name": name, "in": location, "description": desc, "schema": obj{"type": kind}}
 	}
 	switch r.path {
+	case "/admin/api-keys":
+		if r.method == http.MethodGet {
+			success["content"] = jsonContent(ref("KeyPage"))
+			params = append(params,
+				obj{"name": "search", "in": "query", "schema": obj{"type": "string", "minLength": 1, "maxLength": 160}},
+				obj{"name": "limit", "in": "query", "schema": obj{"type": "integer", "minimum": 1, "maximum": 100, "default": 50}},
+				obj{"name": "offset", "in": "query", "schema": obj{"type": "integer", "minimum": 0, "maximum": 1000000, "default": 0}},
+			)
+			for _, code := range []string{"400", "401", "403", "503"} {
+				responses[code] = webError(code)
+			}
+		}
+	case "/workspace", "/admin/workspace", "/workspace/preferences":
+		success["content"] = jsonContent(ref("WorkspaceState"))
 	case "/theme", "/admin/theme", "/theme/preferences":
 		success["content"] = jsonContent(ref("ThemeState"))
 		for _, code := range []string{"400", "401", "403", "503"} {

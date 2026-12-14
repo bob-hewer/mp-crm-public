@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/jobs"
@@ -17,7 +18,7 @@ func validParams(p Parameters) bool {
 		return false
 	}
 	for k, v := range p {
-		if !ValidName(k) || !validKind(v.Kind) {
+		if !ValidName(k) || !validKind(v.Kind) || utf8.RuneCountInString(v.Label) > 120 {
 			return false
 		}
 	}

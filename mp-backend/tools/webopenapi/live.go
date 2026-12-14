@@ -5,7 +5,11 @@ import "maps"
 const historyEndpoint = "/records/{object}/{id}/history"
 
 func liveEndpoints() []endpoint {
-	return []endpoint{{"GET", "/live", "Follow a card, table window or change notifications over WebSocket", "101", ""}, {"GET", historyEndpoint, "Read authorized record history, newest first", "200", ""}}
+	return []endpoint{
+		{"GET", "/live", "Follow a card, table window or change notifications over WebSocket", "101", ""},
+		{"GET", historyEndpoint, "Read authorized record history, newest first", "200", ""},
+		{"GET", "/admin/audit", "List authorized record history across objects for a human administrator", "200", ""},
+	}
 }
 
 func liveSchemas(recordQuery obj) map[string]obj {
@@ -106,10 +110,20 @@ func liveParameters(r endpoint, params []any, success, op obj) []any {
 			"input":     obj{"oneOf": []any{ref("LiveFocus"), ref("LiveReselect")}},
 			"output":    ref("LiveFrame"),
 		}
-	case historyEndpoint:
+	case historyEndpoint, "/admin/audit":
 		success["content"] = jsonContent(ref("HistoryPage"))
-		for _, k := range []string{"before", "limit", "action", "field", "actorId"} {
+		keys := []string{"before", "limit", "action", "field", "actorId"}
+		if r.path == "/admin/audit" {
+			keys = []string{"before", "limit", "action", "object", "recordId", "actorId"}
+		}
+		for _, k := range keys {
 			schema := obj{"type": "string"}
+			if k == "recordId" || k == "actorId" {
+				schema = ref("RecordId")
+			}
+			if k == "action" && r.path == "/admin/audit" {
+				schema["enum"] = []string{"create", "update", "delete", "restore"}
+			}
 			if k == "before" || k == "limit" {
 				schema = obj{"type": "integer", "minimum": 1, "maximum": 9007199254740991}
 			}

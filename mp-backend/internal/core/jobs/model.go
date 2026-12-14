@@ -61,6 +61,8 @@ type Job struct {
 	Payload       json.RawMessage `json:"-"`
 	Checkpoint    json.RawMessage `json:"-"`
 	CreatedAt     time.Time       `json:"createdAt"`
+	RunAt         *time.Time      `json:"-"`
+	CanCancel     bool            `json:"-"`
 	LastError     string          `json:"lastError,omitempty"`
 	LastFailureAt *time.Time      `json:"lastFailureAt,omitempty"`
 	RowFailure    *RowFailure     `json:"-"`

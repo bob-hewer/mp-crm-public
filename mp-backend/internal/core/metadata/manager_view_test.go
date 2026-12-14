@@ -8,6 +8,23 @@ import (
 	"mpcrm/resources"
 )
 
+func TestManagerObjectOriginIncludesArchivedDefinitions(t *testing.T) {
+	catalog, err := Load(resources.Factory(), sourceFiles(map[string]string{
+		"definition/objects/Payment.json": `{"settings":{"archived":true}}`,
+		"definition/objects/Invoice.json": `{}`,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, object := range catalog.ManagerView().Objects {
+		found[object.Key] = object.Instance
+	}
+	if instance, ok := found["User"]; !ok || instance || !found["Payment"] || !found["Invoice"] {
+		t.Fatalf("unexpected object origins: %v", found)
+	}
+}
+
 func TestManagerViewRespectsClosedNodesAndHiddenDescendants(t *testing.T) {
 	c, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Payment.json": `{"fields":{"stage":{"type":"enum","settings":{"label":"Public label","rules":{"validation":{"invalidWhen":[{"field":"stage","op":"is_null"}],"message":"PRIVATE-REASON"}}}},"amount":{"type":"currency"},"secretName":{"type":"short_text"}}}`}))
 	if err != nil {
@@ -104,4 +121,29 @@ func TestManagerViewIsCallerOwnedAndDeterministic(t *testing.T) {
 	if err != nil || string(before) != string(after) {
 		t.Fatalf("changed manager view: %v", err)
 	}
+}
+
+func TestManagerScopeTargetsFollowPublishedEligibility(t *testing.T) {
+	c, err := Load(resources.Factory(), sourceFiles(map[string]string{
+		"definition/objects/Proposal.json": `{"fields":{"assignee":{"type":"relation"},"editors":{"type":"relation_many"},"teams":{"type":"relation_many"}},"relations":{"assignee":{"targets":["User"]},"editors":{"targets":["User"]},"teams":{"targets":["Group"]}}}`,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, object := range c.ManagerView().Objects {
+		if object.Key != "Proposal" {
+			continue
+		}
+		actual := map[string]string{}
+		for _, field := range object.Fields {
+			if field.ScopeTarget != "" {
+				actual[field.Key] = field.ScopeTarget
+			}
+		}
+		if len(actual) != 2 || actual["assignee"] != "User" || actual["teams"] != "Group" {
+			t.Fatalf("unexpected scope candidates %v", actual)
+		}
+		return
+	}
+	t.Fatal("object missing from manager")
 }

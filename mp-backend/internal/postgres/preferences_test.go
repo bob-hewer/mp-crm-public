@@ -76,7 +76,7 @@ func TestPreferenceConcurrencyAndFormat(t *testing.T) {
 
 func TestPreferenceCacheUsesLiveRevisionsAndGrants(t *testing.T) {
 	ctx := t.Context()
-	_, pool, p := recordFixture(t, nil)
+	repo, pool, p := recordFixture(t, nil)
 	client, namespace := draftredis.Client(t)
 	t.Cleanup(func() {
 		keys, err := client.Keys(context.Background(), "mpcrm:preferences:v1:{"+namespace+"}:*").Result()
@@ -138,6 +138,13 @@ func TestPreferenceCacheUsesLiveRevisionsAndGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(1, 1, 1, false)
+	workspace := reader.WithCatalog(repo.snapshot)
+	for _, want := range []int64{2, 1} {
+		counter.n.Store(0)
+		if view, err := workspace.ReadPreferences(ctx, p, preferences.Workspace); err != nil || view.CanManage || counter.n.Load() != want {
+			t.Fatal("workspace needs extra grant queries", view, err, counter.n.Load())
+		}
+	}
 	defaults.Revision = 1
 	if _, err := reader.SaveDefaults(ctx, p, section, defaults); !errors.Is(err, access.ErrForbidden) {
 		t.Fatal(err)

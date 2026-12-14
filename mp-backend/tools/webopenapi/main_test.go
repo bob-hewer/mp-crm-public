@@ -44,6 +44,10 @@ func TestWebContract(t *testing.T) {
 	if dump(op("/iam/password/reset", "post")["security"]) != "[]" {
 		t.Fatal("reset key redemption requires a session")
 	}
+	if list := dump(op("/admin/api-keys", "get")); !strings.Contains(list, "#/components/schemas/KeyPage") ||
+		strings.Contains(list, "#/components/schemas/KeyGrant") || !strings.Contains(list, "search") {
+		t.Fatal("missing integration list definition")
+	}
 	for _, path := range []string{"/iam/session/rotate", "/iam/password/change", "/iam/sessions/revoke", "/admin/iam/accounts/{id}/block", "/admin/iam/accounts/{id}/password-reset"} {
 		auth := dump(op(path, "post")["security"])
 		if !strings.Contains(auth, "session") || !strings.Contains(auth, "csrf") {
@@ -63,6 +67,26 @@ func TestWebContract(t *testing.T) {
 		}
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	t.Run("delegated workspace actions", func(t *testing.T) {
+		if !strings.Contains(dump(schemas["WorkspaceState"]), "adminActions") || strings.Contains(dump(schemas["ThemeState"]), "adminActions") {
+			t.Fatal("missing or misplaced delegation hints")
+		}
+	})
+	t.Run("deferred browser update", func(t *testing.T) {
+		batch := op("/records/{object}/bulk", "post")
+		if !strings.Contains(dump(batch["requestBody"]), "BrowserBatchCommand") || !strings.Contains(dump(schemas["BrowserBatchCommand"]), "runAt") ||
+			strings.Contains(dump(schemas["BatchCommand"]), "runAt") || !strings.Contains(dump(schemas["JobRun"]), "runAt") ||
+			!strings.Contains(dump(schemas["JobRun"]), "canCancel") {
+			t.Fatal("missing or misplaced browser start time")
+		}
+	})
+	t.Run("administrator audit", func(t *testing.T) {
+		audit := op("/admin/audit", "get")
+		if dump(audit["security"]) != `[{"session":[]}]` || !strings.Contains(dump(audit["responses"]), "HistoryPage") ||
+			!strings.Contains(dump(audit["parameters"]), "recordId") || strings.Contains(string(raw), "/admin/audit") {
+			t.Fatal("expected browser-only authorized history projection")
+		}
+	})
 	t.Run("share a personal view", func(t *testing.T) {
 		const path = "/records/{object}/views/{id}/share"
 		if paths["/api/web"+path] == nil || paths["/api/v1"+path] != nil {
@@ -208,7 +232,7 @@ func TestWebContract(t *testing.T) {
 	if err := json.Unmarshal(raw, &public); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/actions", "/actions/{key}/preview", "/actions/{key}/run", "/workflow-runs/{id}", "/workflow-runs/{id}/cancel", "/workflow-runs/{id}/retry", "/workflow-runs/{id}/answer", "/workflow-inbox", "/admin/workflows/{key}", "/admin/workflows/{key}/publish"} {
+	for _, path := range []string{"/actions", "/actions/{key}/preview", "/actions/{key}/run", "/workflow-runs", "/workflow-runs/{id}", "/workflow-runs/{id}/cancel", "/workflow-runs/{id}/retry", "/workflow-runs/{id}/answer", "/workflow-inbox", "/admin/workflows", "/admin/workflows/{key}", "/admin/workflows/{key}/publish"} {
 		group, ok := paths["/api/web"+path].(obj)
 		if !ok {
 			t.Fatalf("missing workflow path %s", path)
@@ -223,12 +247,32 @@ func TestWebContract(t *testing.T) {
 	if paths["/api/web/webhooks/{key}"] != nil || !strings.Contains(dump(schemas["WebError"]), "WorkflowIssue") {
 		t.Fatal("incorrect workflow transport")
 	}
-	for _, name := range []string{"WorkflowIssue", "WorkflowInput", "WorkflowRun", "WorkflowActions", "WorkflowReceipt", "WorkflowPreview"} {
+	// Browser workflow projections add only the published UI instructions.
+	for name, extra := range map[string]obj{
+		"WorkflowRun": {"task": ref("WorkflowTask"), "approval": obj{"type": "boolean"}}, "WorkflowAction": {"button": ref("WorkflowButton")},
+		"WorkflowParameter": {"label": obj{"type": "string", "maxLength": 120}},
+	} {
+		var expected obj
+		if err := json.Unmarshal([]byte(dump(public.Components.Schemas[name])), &expected); err != nil {
+			t.Fatal(err)
+		}
+		props := expected["properties"].(obj)
+		for key, field := range extra {
+			if props[key] != nil {
+				t.Fatalf("unexpected integration property %s.%s", name, key)
+			}
+			props[key] = field
+		}
+		if dump(schemas[name]) != dump(expected) {
+			t.Errorf("inconsistent workflow projection %s", name)
+		}
+	}
+	for _, name := range []string{"WorkflowIssue", "WorkflowInput", "WorkflowActions", "WorkflowReceipt", "WorkflowPreview"} {
 		if schemas[name] == nil || dump(schemas[name]) != dump(public.Components.Schemas[name]) {
 			t.Errorf("inconsistent workflow schema %s", name)
 		}
 	}
-	for _, name := range []string{"WorkflowDefinition", "WorkflowNode", "WorkflowCommand", "WorkflowBinding", "WorkflowDraft", "WorkflowInbox", "WorkflowAnswer", "SaveWorkflow", "PublishWorkflow"} {
+	for _, name := range []string{"WorkflowDefinition", "WorkflowNode", "WorkflowButton", "WorkflowTask", "WorkflowCommand", "WorkflowBinding", "WorkflowDraft", "WorkflowDraftPage", "WorkflowRunPage", "WorkflowInbox", "WorkflowAnswer", "SaveWorkflow", "PublishWorkflow"} {
 		if schemas[name] == nil || public.Components.Schemas[name] != nil {
 			t.Errorf("%s must be browser-only", name)
 		}
@@ -402,6 +446,7 @@ func TestStorageAndJobDocumentsExposePublicWireTypes(t *testing.T) {
 		{"/admin/storage/connections", "post", "requestBody", "StorageConnectionInput"}, {"/admin/storage/connections", "get", "responses", "StorageConnection"},
 		{"/admin/storage/folders/list", "post", "responses", "StorageFolderPage"}, {"/admin/storage/folders/create", "post", "requestBody", "StorageFolderCreate"},
 		{"/admin/storage/assignments/{purpose}", "put", "requestBody", "StorageSelection"}, {"/admin/jobs/schedules", "post", "requestBody", "JobScheduleInput"},
+		{"/admin/jobs/schedules/{id}", "patch", "requestBody", "JobScheduleTiming"}, {"/admin/jobs/schedules/{id}", "patch", "responses", "JobSchedule"},
 	} {
 		if got := dump(op(test.path, test.method)[test.field]); !strings.Contains(got, test.want) {
 			t.Errorf("%s %s: %s", test.method, test.path, got)
@@ -413,6 +458,12 @@ func TestStorageAndJobDocumentsExposePublicWireTypes(t *testing.T) {
 	}
 	if got := dump(schemas["Draft"]); strings.Contains(got, "DraftVersionConflict") || !strings.Contains(got, "NewRelatedRecord") {
 		t.Fatalf("draft must allow only new nodes: %s", got)
+	}
+	if !strings.Contains(dump(op("/admin/metadata", "get")["responses"]), "MetadataManager") ||
+		!strings.Contains(dump(schemas["MetadataManager"]), "ManagerObject") ||
+		!strings.Contains(dump(schemas["MetadataPreview"]), "ManagerObject") ||
+		!strings.Contains(dump(schemas["ManagerObject"]), `"instance"`) {
+		t.Fatal("metadata manager and preview must describe the same installation and factory objects")
 	}
 	if got := dump(schemas["MetadataChangeError"]); !strings.Contains(got, "MetadataIssue") {
 		t.Fatalf("metadata change error lacks its issue schema: %s", got)

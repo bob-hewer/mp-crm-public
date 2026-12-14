@@ -49,6 +49,7 @@ type jobFixture struct {
 	request                                          jobs.Request
 	run                                              jobs.Job
 	schedule                                         jobs.Schedule
+	onScheduleValidation                             func()
 	group                                            jobs.GroupSettings
 	filter                                           jobs.Filter
 	after                                            int64
@@ -160,6 +161,12 @@ func (f *jobFixture) ListJobs(_ context.Context, q jobs.Filter) ([]jobs.Job, err
 func (f *jobFixture) Schedules(context.Context) ([]jobs.Schedule, error) {
 	return []jobs.Schedule{f.schedule}, nil
 }
+func (f *jobFixture) LockOwnedExportSchedule(_ context.Context, id string) (jobs.Schedule, error) {
+	if f.schedule.ID != id || f.schedule.SubjectID != "account" || f.schedule.Group != bulk.Group || f.schedule.Kind != bulk.ExportKind {
+		return jobs.Schedule{}, jobs.ErrNotFound
+	}
+	return f.schedule, nil
+}
 func (f *jobFixture) SaveSchedule(_ context.Context, s jobs.Schedule) (jobs.Schedule, error) {
 	s.ID = scheduleID
 	f.schedule = s
@@ -188,6 +195,12 @@ func jobsBrowser(t *testing.T) (*jobFixture, func(string, string, string, ...str
 		}
 		return false, jobs.ErrInvalid
 	}, Jobs: JobServices{Repository: f, Bulk: f, ValidateSchedule: func(_ context.Context, subject, group, kind string, payload json.RawMessage) error {
+		if subject == "account" && group == bulk.Group && kind == bulk.ExportKind {
+			if f.onScheduleValidation != nil {
+				f.onScheduleValidation()
+			}
+			return f.Authorize(context.Background(), access.Principal{SubjectID: subject}, kind, payload)
+		}
 		if subject != "account" || group != "test" || kind != "report" {
 			return jobs.ErrInvalid
 		}
@@ -207,8 +220,12 @@ func TestJobAdministrationUsesCurrentGrantAndHidesInternalData(t *testing.T) {
 		}
 	}
 	w := send("GET", "/admin/jobs/runs?group=bulk&state=running&limit=3&offset=2", "")
-	if w.Code != 200 || f.filter != (jobs.Filter{Group: "bulk", State: "running", Limit: 3, Offset: 2}) {
+	if w.Code != 200 || f.filter != (jobs.Filter{Group: "bulk", State: "running", Limit: 3, Offset: 2}) || strings.Contains(w.Body.String(), "canCancel") {
 		t.Fatal(w.Code, f.filter)
+	}
+	f.run.State, f.run.CanCancel = "running", true
+	if w := send("GET", "/admin/jobs/runs", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"canCancel":true`) || strings.Contains(w.Body.String(), "subjectId") {
+		t.Fatal("cancellation projection", w.Code, w.Body.String())
 	}
 	for _, query := range []string{"?limit=101", "?group=bulk&group=storage", "?payload=true", "?state=unknown"} {
 		if got := send("GET", "/admin/jobs/runs"+query, "").Code; got != 400 {
@@ -278,6 +295,37 @@ func TestJobSchedulesBindOwnerAndAcceptOnlyRegisteredConsumer(t *testing.T) {
 	}
 	if w := send("DELETE", path+"/"+scheduleID, ""); w.Code != 204 || f.schedule.ID != "" {
 		t.Fatal(w.Code)
+	}
+}
+func TestChangeOwnScheduleTimePreservesPrivateSelection(t *testing.T) {
+	f, send := jobsBrowser(t)
+	const path = "/admin/jobs/schedules/" + scheduleID
+	const timing = `{"cron":"0 9 * * *","enabled":false}`
+	const input = `{"object":"Album","batchSize":17,"ids":["` + webJobID + `"]}`
+	f.schedule = jobs.Schedule{ID: scheduleID, SubjectID: "account", Kind: bulk.ExportKind, Group: bulk.Group,
+		Cron: "0 2 * * *", Timezone: "Europe/Moscow", Enabled: true, Payload: json.RawMessage(input)}
+	for _, invalid := range []string{`{"cron":"0 9 * * *"}`, `{"cron":"0 9 * * *","enabled":true,"payload":{}}`} {
+		if w := send("PATCH", path, invalid); w.Code != 400 {
+			t.Fatal("invalid schedule update", w.Code)
+		}
+	}
+	f.authorized = false
+	if w := send("PATCH", path, timing); w.Code != 403 || !f.schedule.Enabled {
+		t.Fatal("missing record grant", w.Code)
+	}
+	f.authorized = true
+	f.onScheduleValidation = func() { f.schedule.Cron = "0 3 * * *" }
+	if w := send("PATCH", path, timing); w.Code != 409 || f.schedule.Cron != "0 3 * * *" {
+		t.Fatal("concurrent change lost", w.Code)
+	}
+	f.onScheduleValidation = nil
+	if w := send("PATCH", path, timing); w.Code != 200 || strings.Contains(w.Body.String(), "Album") || strings.Contains(w.Body.String(), "payload") ||
+		string(f.schedule.Payload) != input || f.schedule.Timezone != "Europe/Moscow" || f.schedule.Enabled || f.schedule.Cron != "0 9 * * *" {
+		t.Fatal("partial schedule update", w.Code, w.Body.String())
+	}
+	f.schedule.SubjectID = "other"
+	if w := send("PATCH", path, timing); w.Code != 404 {
+		t.Fatal("foreign schedule", w.Code)
 	}
 }
 func TestBulkRoutesBindActorAndReauthorizeResults(t *testing.T) {

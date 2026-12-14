@@ -7,6 +7,8 @@ import (
 
 func workflowEndpoints() []endpoint {
 	return []endpoint{
+		{"GET", "/admin/workflows", "List draft summaries in key order for a human administrator", "200", ""},
+		{"GET", "/workflow-runs", "List this account's runs, optionally for one process, newest first", "200", ""},
 		{"GET", "/admin/workflows/{key}", "Read a workflow draft and active revision", "200", ""},
 		{"PUT", "/admin/workflows/{key}", "Save a draft at its current revision or create it at revision zero", "200", "SaveWorkflow"},
 		{"POST", "/admin/workflows/{key}/publish", "Validate and activate a workflow revision or deactivate future launches", "200", "PublishWorkflow"},
@@ -17,6 +19,15 @@ func workflowEndpoints() []endpoint {
 
 func workflowParameters(r endpoint, params []any, success, responses obj) []any {
 	switch r.path {
+	case "/admin/workflows", "/workflow-runs":
+		page, cursor := "WorkflowDraftPage", ref("WorkflowKey")
+		if r.path == "/workflow-runs" {
+			page, cursor = "WorkflowRunPage", ref("RecordId")
+			params = append(params, obj{"in": "query", "name": "process", "schema": ref("WorkflowKey")})
+		}
+		params = append(params, obj{"in": "query", "name": "cursor", "schema": cursor},
+			obj{"in": "query", "name": "limit", "schema": obj{"type": "integer", "minimum": 1, "maximum": records.MaxRequestRecords, "default": 50}})
+		success["content"] = jsonContent(ref(page))
 	case "/admin/workflows/{key}", "/admin/workflows/{key}/publish":
 		params = []any{obj{"$ref": "#/components/parameters/WorkflowKey"}}
 		success["content"] = jsonContent(ref("WorkflowDraft"))
@@ -37,7 +48,7 @@ func workflowParameters(r endpoint, params []any, success, responses obj) []any 
 	return params
 }
 
-func workflowSchemas() map[string]obj {
+func workflowSchemas(shared map[string]obj) map[string]obj {
 	object := func(props obj, required ...string) obj {
 		s := obj{"type": "object", "properties": props, "additionalProperties": false}
 		if len(required) > 0 {
@@ -53,6 +64,22 @@ func workflowSchemas() map[string]obj {
 	key := ref("WorkflowKey")
 	binding := ref("WorkflowBinding")
 	bindings := obj{"type": "object", "additionalProperties": binding}
+	caption := obj{"type": "string", "maxLength": 120}
+	button := object(obj{
+		"label": caption, "icon": enum("bolt", "play", "check", "send", "edit", "copy", "clock", "mail", "file", "user", "star", "flag"),
+		"color":   enum("blue", "green", "teal", "orange", "red", "purple", "pink", "slate"),
+		"variant": enum("outline", "solid", "soft", "ghost", "link"), "iconOnly": flag,
+		"position": obj{"type": "integer", "minimum": -100, "maximum": 100, "default": 0},
+	})
+	task := object(obj{
+		"title": obj{"type": "string", "maxLength": 256}, "description": obj{"type": "string", "maxLength": 4096},
+		"approve": caption, "reject": caption,
+	})
+	task["description"] = "Static instructions on a pending human step. Only an approval can rename the two boolean outcomes."
+	shared["WorkflowAction"]["properties"].(obj)["button"] = ref("WorkflowButton")
+	shared["WorkflowRun"]["properties"].(obj)["task"] = ref("WorkflowTask")
+	shared["WorkflowRun"]["properties"].(obj)["approval"] = flag
+	shared["WorkflowParameter"]["properties"].(obj)["label"] = caption
 	command := object(obj{
 		"op":     enum("create", "update", "delete", "transition", "link", "unlink"),
 		"object": text, "id": binding, "version": binding, "values": bindings, "to": text,
@@ -67,7 +94,7 @@ func workflowSchemas() map[string]obj {
 		"limit": obj{"type": "integer", "minimum": 1, "maximum": workflows.MaxIterations},
 		"with":  bindings, "destination": ref("RecordId"),
 		"seconds":  obj{"type": "integer", "minimum": 1, "maximum": 31536000},
-		"assignee": binding, "form": ref("WorkflowParameters"),
+		"assignee": binding, "form": ref("WorkflowParameters"), "task": ref("WorkflowTask"),
 	}, "kind")
 	node["description"] = "A single command can stand alone. In a larger process every non-end node needs next. Conditions and approvals also need else. Use one command for command and up to 32 database commands for compound-command. A foreach invokes process with a bounded collection. HTTP uses an existing destination ID."
 	trigger := object(obj{
@@ -78,7 +105,7 @@ func workflowSchemas() map[string]obj {
 	definition := object(obj{
 		"label": text, "object": text, "scope": enum("", "object", "record", "selection"),
 		"placements": obj{"type": "array", "items": enum("button", "api"), "uniqueItems": true},
-		"parameters": ref("WorkflowParameters"), "trigger": trigger, "start": text,
+		"parameters": ref("WorkflowParameters"), "trigger": trigger, "start": text, "button": ref("WorkflowButton"),
 		"nodes":            obj{"type": "object", "propertyNames": key, "maxProperties": workflows.MaxNodes, "additionalProperties": ref("WorkflowNode")},
 		"suppressTriggers": flag, "compensation": key,
 	}, "label", "object", "scope", "start", "nodes")
@@ -86,7 +113,21 @@ func workflowSchemas() map[string]obj {
 	answer := object(obj{"node": key, "values": obj{"type": "object", "propertyNames": key}}, "node", "values")
 	answer["description"] = "Submit the pending node and values declared by its form. Approval requires the boolean approved."
 	answer["examples"] = []any{obj{"node": "review", "values": obj{"approved": true}}}
+	page := func(item, cursor obj) obj {
+		return object(obj{"items": obj{"type": "array", "maxItems": records.MaxRequestRecords, "items": item}, "nextCursor": cursor}, "items")
+	}
+	draftSummary := object(obj{"key": key, "label": text, "object": text, "revision": ref("RecordVersion"), "published": revision,
+		"publishedLabel": text, "publishedObject": text, "pipeline": flag, "scope": enum("object", "record", "selection"),
+		"publishedScope": enum("object", "record", "selection"), "button": ref("WorkflowButton"),
+		"placements": obj{"type": "array", "items": enum("button", "api"), "uniqueItems": true}},
+		"key", "label", "object", "revision", "published")
+	runSummary := object(obj{"id": ref("RecordId"), "process": key, "version": ref("RecordVersion"), "status": enum("pending", "running", "waiting", "completed", "failed", "cancelled"),
+		"node": key, "createdAt": obj{"type": "string", "format": "date-time"}}, "id", "process", "version", "status", "node", "createdAt")
 	return map[string]obj{
+		"WorkflowButton":    button,
+		"WorkflowTask":      task,
+		"WorkflowDraftPage": page(draftSummary, key),
+		"WorkflowRunPage":   page(runSummary, ref("RecordId")),
 		"WorkflowBinding": {"oneOf": []any{
 			object(obj{"ref": text}, "ref"), object(obj{"literal": obj{}}, "literal"), object(obj{"expression": text}, "expression"),
 		}, "description": "A frame reference, typed JSON literal or expression. Only outputs available along every incoming path are in scope."},

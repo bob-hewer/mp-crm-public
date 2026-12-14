@@ -16,6 +16,9 @@ func (r *RecordRepository) ApplyBatch(ctx context.Context, p access.Principal, o
 	if err := b.Validate(); err != nil {
 		return result, err
 	}
+	if !b.RunAt.IsZero() && p.KeyID != "" {
+		return result, records.ErrInvalid
+	}
 	err := r.runMutation(ctx, p, object, func(t *recordTx) error {
 		if err := t.authorizeBatch(object, b); err != nil {
 			return err

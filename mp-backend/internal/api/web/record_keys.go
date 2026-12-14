@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"mpcrm/internal/iam"
 	"mpcrm/internal/utils/jsonutil"
@@ -13,6 +15,7 @@ import (
 // The implementation verifies the issuer's current administrative grant in the
 // same transaction as issue, rotation or revocation. A browser session alone cannot issue a key.
 type RecordKeys interface {
+	ListRecordKeys(context.Context, iam.Principal, string, int, int) (iam.RecordKeyPage, error)
 	IssueRecordKey(context.Context, iam.Principal, string, []string) (iam.RecordKeyGrant, error)
 	RotateRecordKey(context.Context, iam.Principal, string) (iam.RecordKeyGrant, error)
 	RevokeRecordKey(context.Context, iam.Principal, string) error
@@ -22,7 +25,7 @@ const recordKeyPath = "/admin/api-keys"
 
 func (rt *Router) recordKeyRoute(path string) (string, http.HandlerFunc, bool) {
 	if path == recordKeyPath {
-		return "POST", rt.recordKey, true
+		return "GET, POST", rt.recordKey, true
 	}
 	id, ok := strings.CutPrefix(path, recordKeyPath+"/")
 	if key, rotate := strings.CutSuffix(id, "/rotate"); ok && rotate && key != "" && !strings.Contains(key, "/") {
@@ -70,12 +73,29 @@ func (rt *Router) recordKey(w http.ResponseWriter, r *http.Request) {
 		iamError(w, err)
 		return
 	}
-	if !csrfOK(r, session.CSRFToken) {
+	if r.Method != http.MethodGet && !csrfOK(r, session.CSRFToken) {
 		reject(w, 403, "invalid_csrf")
 		return
 	}
 	if rt.recordKeys == nil {
 		reject(w, 503, "api_keys_unavailable")
+		return
+	}
+	if r.Method == http.MethodGet {
+		query, err := jobQuery(r, "limit", "offset", "search")
+		limit, offset, paginationErr := jobPagination(query)
+		search := query.Get("search")
+		if err != nil || paginationErr != nil || r.ContentLength != 0 || len(r.Header.Values("Idempotency-Key")) != 0 ||
+			!utf8.ValidString(search) || utf8.RuneCountInString(search) > 160 || strings.IndexFunc(search, unicode.IsControl) >= 0 {
+			reject(w, 400, "invalid_key_request")
+			return
+		}
+		page, err := rt.recordKeys.ListRecordKeys(r.Context(), session.Principal, strings.TrimSpace(search), limit, offset)
+		if err != nil {
+			recordKeyError(w, err)
+			return
+		}
+		reply(w, http.StatusOK, page)
 		return
 	}
 	id := strings.TrimPrefix(r.URL.Path, recordKeyPath+"/")

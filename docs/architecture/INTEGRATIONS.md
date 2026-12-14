@@ -8,9 +8,14 @@ A human administrator or a human with the [`admin/apiKeys` update grant](ACL.md#
 
 | Browser request | Input | Result |
 | --- | --- | --- |
+| `GET /api/web/admin/api-keys` | Optional `search`, `limit` and `offset` | 200 with `items` and `more`. Active and revoked keys are included. |
 | `POST /api/web/admin/api-keys` | A JSON object with `name` and `scopes`. | 201 with `id`, `userId`, `token` and `scopes`. |
 | `POST /api/web/admin/api-keys/{id}/rotate` | Empty body, no query parameters or `Idempotency-Key`. | 200 with the same IDs and scopes and a fresh `token`. |
 | `DELETE /api/web/admin/api-keys/{id}` | The key ID from creation. | 204. Revocation keeps the API User for audit references. |
+
+The [integration list](../../mp-frontend/src/workspace/Integrations.tsx) reads administration metadata through the same grant as issuance. Each item contains `id`, `userId`, `name`, `scopes`, `createdAt` and, after revocation, `revokedAt`. Creation time belongs to the original API User and survives rotation. Items are newest first with key ID as a tie breaker. Use a case-insensitive name fragment of up to 160 characters. Pagination starts at offset 0 with 50 items. Limits range from 1 to 100 and offsets from 0 to 1,000,000. Refresh after a change because concurrent creation can move page boundaries.
+
+The React dialog owns the one-time value until it closes. It never writes the value into the key list or the mutation result cache. The [membership dialog](../../mp-frontend/src/workspace/Memberships.tsx) manages both human and API Users through [versioned membership changes](RECORDS.md#atomic-membership-edits) on Role and Group. Membership changes require their own administrative access and always use a reviewed source version. A human account block cannot suspend an API User. Key revocation is irreversible.
 
 For a read-only record client, a creation request can use the following body.
 

@@ -175,27 +175,28 @@ func (r *RecordRepository) ReadAllNotifications(ctx context.Context, p iam.Princ
 
 // Neither a guessed ID nor a previous delivery proves current permission.
 // Denied, dismissed and other accounts' entries look the same as absent ones.
-func (t *recordTx) visibleNotification(id string) (bool, error) {
+func (t *recordTx) visibleNotification(id string) (bool, records.NotificationCategory, error) {
 	if !records.ValidID(id) {
-		return false, records.ErrInvalid
+		return false, "", records.ErrInvalid
 	}
 	if err := authorizePrincipal(t.ctx, t.Tx, t.actor, ""); err != nil {
-		return false, err
+		return false, "", err
 	}
 	var ref records.Ref
 	var unread bool
-	err := t.QueryRow(t.ctx, `SELECT i.object_key,x.record_id::text,x.read_at IS NULL FROM `+recordInbox+` x
- JOIN `+accountIdentities+` i ON i.id=x.record_id WHERE x.id=$1 AND x.recipient_id=$2 AND x.dismissed_at IS NULL`, id, t.actor.SubjectID).Scan(&ref.Object, &ref.ID, &unread)
+	var category records.NotificationCategory
+	err := t.QueryRow(t.ctx, `SELECT i.object_key,x.record_id::text,x.read_at IS NULL,x.category FROM `+recordInbox+` x
+ JOIN `+accountIdentities+` i ON i.id=x.record_id WHERE x.id=$1 AND x.recipient_id=$2 AND x.dismissed_at IS NULL`, id, t.actor.SubjectID).Scan(&ref.Object, &ref.ID, &unread, &category)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	if err := t.discussionAccess(ref); err != nil {
 		if hiddenCollaborationTarget(err) {
-			return false, records.ErrNotFound
+			return false, "", records.ErrNotFound
 		}
-		return false, err
+		return false, "", err
 	}
-	return unread, nil
+	return unread, category, nil
 }
 
 func (r *RecordRepository) AcknowledgeNotification(ctx context.Context, p iam.Principal, id string, dismiss bool) error {
@@ -203,7 +204,7 @@ func (r *RecordRepository) AcknowledgeNotification(ctx context.Context, p iam.Pr
 		return err
 	}
 	return r.runMutation(ctx, p, "", func(t *recordTx) error {
-		unread, err := t.visibleNotification(id)
+		unread, _, err := t.visibleNotification(id)
 		if err != nil || (!unread && !dismiss) {
 			return err
 		}
@@ -221,8 +222,11 @@ func (r *RecordRepository) AcknowledgeNotification(ctx context.Context, p iam.Pr
 func (r *RecordRepository) CanPushNotification(ctx context.Context, recipientID, notificationID string) (bool, error) {
 	var unread bool
 	err := r.run(ctx, iam.Principal{SubjectID: recipientID}, func(t *recordTx) error {
-		var err error
-		unread, err = t.visibleNotification(notificationID)
+		visible, category, err := t.visibleNotification(notificationID)
+		if err != nil || !visible {
+			return err
+		}
+		unread, err = pushCategoryEnabled(ctx, t.Tx, recipientID, category)
 		return err
 	})
 	if hiddenCollaborationTarget(err) || errors.Is(err, iam.ErrInvalidCredential) {
@@ -250,7 +254,7 @@ func (t *recordTx) deliverNotification(ref records.Ref, recipient, commentID str
  VALUES($1,$2,nullif($3,'')::uuid,$4) RETURNING id::text`, recipient, ref.ID, commentID, category).Scan(&id); err != nil {
 		return err
 	}
-	if err := enqueueInboxPush(t.ctx, t.Tx, recipient, id); err != nil {
+	if err := enqueueInboxPush(t.ctx, t.Tx, recipient, id, category); err != nil {
 		return err
 	}
 	return t.advancePersonal(recipient)

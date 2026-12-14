@@ -12,6 +12,7 @@ type Section string
 
 const (
 	Theme        Section = "theme"
+	Workspace    Section = "workspace"
 	MaxKeys              = 4096
 	MaxKeyLength         = 160
 	MaxRevision          = 1<<53 - 1
@@ -38,12 +39,13 @@ type Personal struct {
 }
 
 type Snapshot struct {
-	Defaults  Defaults
-	Personal  Personal
-	CanManage bool
+	Defaults     Defaults
+	Personal     Personal
+	CanManage    bool
+	AdminActions map[string][]string
 }
 
-func (section Section) Valid() bool { return section == Theme }
+func (section Section) Valid() bool { return section == Theme || section == Workspace }
 
 func (v Values) Validate() error {
 	if v == nil || len(v) > MaxKeys {

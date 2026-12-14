@@ -3,11 +3,13 @@ package postgres
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 	"testing/fstest"
 	"time"
 
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/preferences"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 	"mpcrm/resources"
@@ -72,6 +74,11 @@ func TestResourceGrantsUseLiveHumanAndPublishedMemberships(t *testing.T) {
 		for name, op := range map[string]string{"files": "delete", "logs": "read"} {
 			files["acl/files/"+name+".json"] = &fstest.MapFile{Data: []byte(fmt.Sprintf(`{%q:{%q:{}}}`, roleKey, op))}
 		}
+		for name, grants := range map[string]string{
+			"jobs": `"read":{}`, "metadata": `"update":{}`, "storage": `"read":{},"update":{}`, "apiKeys": `"update":{}`,
+		} {
+			files["acl/admin/"+name+".json"] = &fstest.MapFile{Data: []byte(fmt.Sprintf(`{%q:{%s}}`, roleKey, grants))}
+		}
 		c, err := metadata.LoadWithRoleKeys(resources.Factory(), files, keys)
 		if err != nil {
 			t.Fatal(err)
@@ -91,8 +98,36 @@ func TestResourceGrantsUseLiveHumanAndPublishedMemberships(t *testing.T) {
 	}
 	// The old in-memory policy cannot authorize even an administrator after SQL publication.
 	check(admin, "files", "read", false, records.ErrUnavailable)
+	reader := accounts.WithCatalog(func() *metadata.Catalog { return repo.catalog })
+	if snapshot, err := reader.ReadPreferences(ctx, human, preferences.Workspace); err != nil || len(snapshot.AdminActions) != 0 {
+		t.Fatal("stale workspace publication", snapshot, err)
+	}
 	repo.catalog = c
 	repo.service.PrepareRecordModel(c)
+	if snapshot, err := reader.ReadPreferences(ctx, admin, preferences.Workspace); err != nil || !snapshot.CanManage || len(snapshot.AdminActions) != 0 {
+		t.Fatal("administrator should use canManage", snapshot, err)
+	}
+	expected := map[string][]string{}
+	for _, resource := range []string{"jobs", "metadata", "storage", "apiKeys"} {
+		for _, action := range []string{"read", "update"} {
+			allowed, err := repo.CanAccessResource(ctx, human, "admin", resource, action)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if allowed {
+				expected[resource] = append(expected[resource], action)
+			}
+		}
+	}
+	if snapshot, err := reader.ReadPreferences(ctx, human, preferences.Workspace); err != nil || snapshot.CanManage || len(expected) != 4 || !reflect.DeepEqual(expected, snapshot.AdminActions) {
+		t.Fatal("workspace delegation differs from resource grants", expected, snapshot, err)
+	}
+	if snapshot, err := reader.SavePersonal(ctx, human, preferences.Workspace, 0, preferences.Personal{Values: preferences.Values{}}); err != nil || !reflect.DeepEqual(expected, snapshot.AdminActions) {
+		t.Fatal("lost grants after personal change", snapshot, err)
+	}
+	if snapshot, err := reader.ReadPreferences(ctx, human, preferences.Theme); err != nil || len(snapshot.AdminActions) != 0 {
+		t.Fatal("theme included workspace grants", snapshot, err)
+	}
 	check(human, "files", "create", true, nil)
 	check(human, "files", "delete", true, nil)
 	check(human, "logs", "read", true, nil)
@@ -103,6 +138,9 @@ func TestResourceGrantsUseLiveHumanAndPublishedMemberships(t *testing.T) {
 	check(human, "files", "delete", false, nil)
 	check(human, "logs", "read", false, nil)
 	check(human, "files", "read", true, nil)
+	if snapshot, err := reader.ReadPreferences(ctx, human, preferences.Workspace); err != nil || len(snapshot.AdminActions) != 0 {
+		t.Fatal("deleted group still contributes workspace rights", snapshot, err)
+	}
 	if _, err := pool.Exec(ctx, "UPDATE "+accountUsers+" SET "+attr("userType")+"='api' WHERE id=$1", id); err != nil {
 		t.Fatal(err)
 	}

@@ -14,6 +14,10 @@ An external reference may already resolve by UUID. To choose another installed t
 
 A malformed file, incompatible definition, invalid input or unresolved dependency returns 400. A permission failure returns 403. A stale digest or a collision with an installed UUID returns 409. Oversized request bodies return 413. Preview checks field codecs, definitions, identifiers and external targets. Database uniqueness, final graph constraints and concurrent changes can still reject the complete operation.
 
+The [archive import page](../../mp-frontend/src/workspace/Backup.tsx) at `/crm/backup` keeps the file in the current screen. It starts with no sections selected if the archive contains unsupported sections. Preview requires at least one selection. Changing the file, selected sections or reference mappings discards the previous confirmation. Apply uses the exact query reviewed by the administrator and adds its digest. A failed or unconfirmed write requires another preview. Check the destination before retrying an interrupted write.
+
+The page displays the accepted revision and compares it with a fresh read of `GET /api/web/admin/metadata`. Retrying that check only reads the catalog. A newer revision can already be visible after a concurrent publication. The check confirms the catalog revision, not the contents of individual records. Use `/crm/settings/transfer` for JSON object definitions and [backup and recovery](../OPERATIONS.md#backup-and-recovery) for installation snapshots.
+
 ## Conversion rules
 
 * The archive must contain `manifest.json` with format `MP_CRM` and version 1. Its ordered entries map logical section keys to `sections/0`, `sections/1` and so on. The reader checks member counts, exact paths, duplicate names and keys, expanded sizes and SHA-256 digests. It never extracts files to a directory. The input limits are 128 MiB compressed, 512 MiB expanded and 10,000 members including the manifest. Digest verification detects corruption. The administrator must still trust the source.

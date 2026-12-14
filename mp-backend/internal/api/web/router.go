@@ -55,6 +55,7 @@ type Providers struct {
 	ClientIP          *clientip.Resolver
 	LoginRestrictions LoginRestrictions
 	Attachments       httpapi.Public
+	StorageStatus     func(context.Context, string) ([]storage.PurposeStatus, error)
 	StorageFolders    storage.FolderBrowser
 	Storage           httpapi.AdminProvider
 	RecordAPI         *recordhttp.Handler
@@ -104,7 +105,7 @@ func NewRouter(trustedOrigin string, p Providers) *Router {
 	return &Router{profiles: p.Profile, invitations: p.Invitations, live: newLiveHub(p.Live), collaboration: p.Collaboration, push: p.Push, webhooks: p.Webhooks, preferences: p.Preferences, jobs: p.Jobs, clientIP: p.ClientIP, loginRestrictions: p.LoginRestrictions,
 		attachments: p.Attachments,
 		storage: httpapi.Admin{
-			Provider: p.Storage, Folders: p.StorageFolders, CanAccessResource: p.CanAccessResource, SettingsAction: settingsAction,
+			Provider: p.Storage, Status: p.StorageStatus, Folders: p.StorageFolders, CanAccessResource: p.CanAccessResource, SettingsAction: settingsAction,
 			Decode: decodeLimitedBody, JSON: reply, Error: reject,
 		},
 		records: p.RecordAPI,
@@ -131,10 +132,10 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		method, action = "POST", rt.sessionAction(rt.issueInvitation)
 	case "/documents/convert":
 		method, action = "POST", rt.sessionAction(convertDocument)
-	case "/theme":
-		method, action = "GET", rt.sessionAction(rt.theme)
-	case "/admin/theme", "/theme/preferences":
-		method, action = "PUT", rt.sessionAction(rt.theme)
+	case "/theme", "/workspace":
+		method, action = "GET", rt.sessionAction(rt.browserPreferences)
+	case "/admin/theme", "/theme/preferences", "/admin/workspace", "/workspace/preferences":
+		method, action = "PUT", rt.sessionAction(rt.browserPreferences)
 	case "/admin/iam/login-ip/reset":
 		method, action = "POST", rt.resetLoginIP
 	case "/admin/imports/legacy/sections", "/admin/imports/legacy/preview", "/admin/imports/legacy/apply":

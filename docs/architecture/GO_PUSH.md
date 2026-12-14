@@ -17,11 +17,27 @@ Use the public key for the browser's application server key. The subscription ne
 
 An endpoint has one recipient at a time. A browser may switch accounts by supplying the same endpoint and both matching keys. Changing a registration replaces its internal UUID so a delayed rejection or expiration cannot remove its replacement. An identical PUT preserves the UUID. Attempting to take over another account's endpoint with different keys or exceeding 16 active subscriptions per account returns `409 push_conflict`. This limit bounds the number of delivery jobs per inbox entry. A registration belongs to the account beyond the session that created it. Use DELETE when disabling notifications for a browser.
 
+## Browser preferences and connection
+
+[Notification settings](../../mp-frontend/src/workspace/NotificationSettings.tsx) use the signed-in user's workspace preferences. Read them in `GET /api/web/workspace` and write the personal layer through `PUT /api/web/workspace/preferences` against the loaded personal and workspace revisions. The `notifications` key is one value. A personal value takes precedence over the shared one.
+
+| Setting | Type and default | Effect |
+| --- | --- | --- |
+| `notifications.badge` | Boolean, true | Show the server unread count on the installed application icon when the browser supports badges. This does not change the unread count in the CRM. |
+| `notifications.categories.<category>.popup` | Boolean, true | Show new unread entries of this category as brief in-app notifications while the workspace is visible. |
+| `notifications.categories.<category>.push` | Boolean, true | Allow wake-ups for this category on registered devices. An account with no registered devices receives no pushes. Existing devices retain delivery until explicitly muted. |
+
+The category names are `mention` (mentions), `reply` (replies), `favorite` (favorite updates), `task_assignment` (task assignments), `task_reminder` (reminders) and `task_digest` (task summaries). They match the [inbox filters](GO_COLLABORATION.md). Turning off a channel leaves the entry in the inbox and preserves its read status.
+
+Opening settings checks the status of an existing browser subscription. Only an explicit connection requests permission and registers the [service worker](../../mp-frontend/public/notification-sw.js). This requires a secure context with service workers, notifications and Web Push support. Disconnecting checks ownership, removes the server registration and unsubscribes the browser. Account settings and device registration are independent. Changing a category or resetting a preference cannot subscribe a browser.
+
+A wake-up shows a generic MP CRM notification, tells open workspace tabs to refresh their authenticated inbox and refreshes the installed application badge where supported. The worker clears the badge on an expired session or when disabled. Selecting a system notification focuses an open workspace or opens `/crm`. No record identifier is stored in the notification. Missed wake-ups are recovered by ordinary inbox reads.
+
 ## Delivery and recovery
 
 The [PostgreSQL adapter](../../mp-backend/internal/postgres/push.go) creates the installation VAPID pair once in the private record schema. Catalog publication checks both table identities and the key pair. A partial restore that loses a table or key stops publication. The database and its backups contain sensitive endpoints, authentication secrets and the signing key. Keep them private and restore them together with the inbox and queue.
 
-Creating an inbox entry [enqueues one job per active device](../../mp-backend/internal/postgres/push_jobs.go) in the same PostgreSQL transaction. Job input contains only the subscription and notification IDs, with the recipient as owner. No network request runs inside a transaction. The [worker](../../mp-backend/internal/core/push/worker.go) rechecks current inbox eligibility, including record and feed access, unread state and dismissal, then the live lease, matching recipient, subscription UUID and expiry before every attempt. A later change may race a request already in flight. The empty payload and authenticated refresh limit what that request can reveal.
+Creating an inbox entry [enqueues one job per active device for enabled categories](../../mp-backend/internal/postgres/push_jobs.go) in the same PostgreSQL transaction. Job input contains only the subscription and notification IDs, with the recipient as owner. No network request runs inside a transaction. The [worker](../../mp-backend/internal/core/push/worker.go) rechecks current inbox eligibility, including record and feed access, the current category preference, unread state and dismissal, then the live lease, matching recipient, subscription UUID and expiry before every attempt. A later change may race a request already in flight. The empty payload and authenticated refresh limit what that request can reveal.
 
 The destination must be an HTTPS browser push endpoint of at most 2,048 printable ASCII bytes on FCM, Mozilla, Apple or Windows push services. The [allowlist](../../mp-backend/internal/core/push/subscription.go) applies at registration and delivery. Connections go directly to port 443, reject private, shared and non-global-unicast addresses at dial time, and never follow redirects. The VAPID contact uses the trusted HTTPS application origin, with `mailto:postmaster@localhost` as a fallback. The request timeout is eight seconds. Providers receive a ten-minute TTL and an `inbox` topic so pending wake-ups may coalesce.
 

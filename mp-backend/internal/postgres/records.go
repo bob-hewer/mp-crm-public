@@ -90,7 +90,7 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if err := reconcileSelections(ctx, tx); err != nil {
 		return err
 	}
-	if err := reconcileWorkflows(ctx, tx); err != nil {
+	if err := checkWorkflows(ctx, tx, migrate); err != nil {
 		return err
 	}
 	if err := reconcilePipelineStore(ctx, tx); err != nil {

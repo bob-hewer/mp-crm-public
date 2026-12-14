@@ -2,6 +2,20 @@ package main
 
 import "mpcrm/internal/core/records"
 
+func browserBatch() obj {
+	scheduled := obj{
+		"type": "object", "additionalProperties": false,
+		"required": []string{"mode", "action", "items", "values", "runAt"},
+		"properties": obj{
+			"mode": obj{"const": "chunked"}, "action": obj{"const": "update"},
+			"items":  obj{"type": "array", "items": ref("VersionedID"), "minItems": 1, "maxItems": 1},
+			"values": obj{"$ref": "#/components/schemas/RecordValues", "minProperties": 1},
+			"runAt":  obj{"type": "string", "format": "date-time", "description": "First eligible dispatch time for one versioned background update."},
+		},
+	}
+	return obj{"oneOf": []any{ref("BatchCommand"), scheduled}}
+}
+
 func recordBatchSize() obj {
 	return obj{"type": "integer", "minimum": 1, "maximum": records.MaxRequestRecords, "default": records.DefaultPageSize}
 }
@@ -63,10 +77,15 @@ func jobAndStorageSchemas() map[string]obj {
 			"state": state, "attempts": count, "processed": count, "createdAt": dt, "lastError": stringType, "lastFailureAt": dt}
 		if owner {
 			props["rowFailure"] = ref("ImportRowFailure")
+		} else {
+			props["runAt"] = dt
+			props["canCancel"] = obj{"const": true, "description": "Owned active job eligible for cancellation by the current browser session."}
 		}
 		return object(props, "id", "group", "kind", "state", "attempts", "processed", "createdAt")
 	}
 	return map[string]obj{
+		"StorageHealth":     object(obj{"id": stringType, "type": adapter, "health": obj{"enum": []string{"healthy", "degraded", "unavailable"}}, "reachable": boolean, "pendingCopies": count}, "id", "type", "health", "reachable", "pendingCopies"),
+		"StorageStatus":     object(obj{"purpose": purpose, "primary": ref("StorageHealth"), "replica": obj{"oneOf": []obj{ref("StorageHealth"), {"type": "null"}}}}, "purpose", "primary", "replica"),
 		"StorageFolderList": folderInput(false), "StorageFolderCreate": folderInput(true),
 		"StorageFolder":          object(obj{"id": stringType, "name": stringType}, "id", "name"),
 		"StorageFolderPage":      object(obj{"folders": obj{"type": "array", "items": ref("StorageFolder")}, "nextCursor": stringType}, "folders"),
@@ -82,11 +101,12 @@ func jobAndStorageSchemas() map[string]obj {
 			"row":    obj{"type": "integer", "minimum": 1, "description": "One-based row number across all import pages."},
 			"issues": obj{"type": "array", "maxItems": 16, "items": ref("FieldIssue")},
 		}, "row"),
-		"JobSchedule":      object(obj{"id": uuid, "group": stringType, "kind": stringType, "subjectId": stringType, "cron": stringType, "timezone": stringType, "enabled": boolean, "nextRun": nullableTime}, "id", "group", "kind", "subjectId", "cron", "timezone", "enabled", "nextRun"),
-		"JobScheduleInput": object(obj{"group": obj{"const": "bulk"}, "kind": obj{"const": "record_export"}, "cron": stringType, "timezone": stringType, "enabled": boolean, "payload": ref("ExportInput")}, "group", "kind", "cron", "enabled", "payload"),
-		"ImportInput":      object(obj{"object": stringType, "batchSize": batch, "rows": obj{"type": "array", "minItems": 1, "maxItems": records.MaxRequestRecords, "items": object(obj{"values": obj{"type": "object"}}, "values")}}, "object", "rows"),
-		"ExportInput":      object(obj{"object": stringType, "batchSize": batch, "ids": obj{"type": "array", "minItems": 1, "maxItems": records.MaxRequestRecords, "uniqueItems": true, "items": uuid}}, "object"),
-		"JobResultPage":    object(obj{"number": obj{"type": []string{"integer", "null"}, "minimum": 1}, "rows": obj{"type": "array", "maxItems": records.MaxRequestRecords, "items": ref("Record")}}, "number", "rows"),
+		"JobSchedule":       object(obj{"id": uuid, "group": stringType, "kind": stringType, "subjectId": stringType, "cron": stringType, "timezone": stringType, "enabled": boolean, "nextRun": nullableTime}, "id", "group", "kind", "subjectId", "cron", "timezone", "enabled", "nextRun"),
+		"JobScheduleInput":  object(obj{"group": obj{"const": "bulk"}, "kind": obj{"const": "record_export"}, "cron": stringType, "timezone": stringType, "enabled": boolean, "payload": ref("ExportInput")}, "group", "kind", "cron", "enabled", "payload"),
+		"JobScheduleTiming": object(obj{"cron": obj{"type": "string", "minLength": 1}, "timezone": stringType, "enabled": boolean}, "cron", "enabled"),
+		"ImportInput":       object(obj{"object": stringType, "batchSize": batch, "rows": obj{"type": "array", "minItems": 1, "maxItems": records.MaxRequestRecords, "items": object(obj{"values": obj{"type": "object"}}, "values")}}, "object", "rows"),
+		"ExportInput":       object(obj{"object": stringType, "batchSize": batch, "ids": obj{"type": "array", "minItems": 1, "maxItems": records.MaxRequestRecords, "uniqueItems": true, "items": uuid}}, "object"),
+		"JobResultPage":     object(obj{"number": obj{"type": []string{"integer", "null"}, "minimum": 1}, "rows": obj{"type": "array", "maxItems": records.MaxRequestRecords, "items": ref("Record")}}, "number", "rows"),
 	}
 }
 
@@ -98,6 +118,9 @@ func addJobOrStorageSuccess(r endpoint, success obj) {
 		schema = "StorageFolderPage"
 	case "/admin/storage/folders/create":
 		schema = "StorageFolder"
+	case "/admin/storage/status":
+		schema = "StorageStatus"
+		list = true
 	case "/admin/storage/connections":
 		schema = "StorageConnection"
 		list = r.method == "GET"

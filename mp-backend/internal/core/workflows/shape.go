@@ -2,6 +2,7 @@ package workflows
 
 import (
 	"slices"
+	"unicode/utf8"
 
 	"mpcrm/internal/core/records"
 )
@@ -19,6 +20,21 @@ func (d Definition) ValidateDraft() error {
 	}
 	if !validParams(d.Parameters) {
 		return bad("parameters")
+	}
+	if utf8.RuneCountInString(d.Button.Label) > 120 {
+		return bad("button.label")
+	}
+	if d.Button.Position < -100 || d.Button.Position > 100 {
+		return bad("button.position")
+	}
+	if !slices.Contains([]string{"", "bolt", "play", "check", "send", "edit", "copy", "clock", "mail", "file", "user", "star", "flag"}, d.Button.Icon) {
+		return bad("button.icon")
+	}
+	if !slices.Contains([]string{"", "blue", "green", "teal", "orange", "red", "purple", "pink", "slate"}, d.Button.Color) {
+		return bad("button.color")
+	}
+	if !slices.Contains([]string{"", "outline", "solid", "soft", "ghost", "link"}, d.Button.Variant) {
+		return bad("button.variant")
 	}
 	for i, v := range d.Placements {
 		if !slices.Contains([]string{"button", "api"}, v) || slices.Contains(d.Placements[:i], v) {
@@ -73,6 +89,16 @@ func (n Node) draftIssue() string {
 	}
 	if !validParams(n.Form) {
 		return "form"
+	}
+	if n.Kind != "form" && n.Kind != "approval" && n.Task != (Task{}) {
+		return "task"
+	}
+	if utf8.RuneCountInString(n.Task.Title) > 256 || utf8.RuneCountInString(n.Task.Description) > 4096 {
+		return "task"
+	}
+	if n.Kind != "approval" && (n.Task.Approve != "" || n.Task.Reject != "") ||
+		utf8.RuneCountInString(n.Task.Approve) > 120 || utf8.RuneCountInString(n.Task.Reject) > 120 {
+		return "task"
 	}
 	if !n.ID.validOptional() {
 		return "id"

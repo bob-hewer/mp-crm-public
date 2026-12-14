@@ -58,9 +58,12 @@ var structuredSettings = func() map[string]SettingShape {
 	lookupMode := choiceShape("copy_once", "copy_on_relation_change", "sync")
 	tag := objectShape(members{"id": nonempty, "kind": choiceShape("text", "number", "date", "field", "formula"), "text": text, "digits": integer,
 		"date": choiceShape("year", "month", "day", "time", "date", "datetime"), "path": text, "mode": lookupMode, "expression": text}, "id", "kind")
+	caption := SettingShape{Kind: "text", MinLength: 1, MaxLength: 512}
+	translation := objectShape(members{"label": caption, "pluralLabel": caption, "fields": {Kind: "map", Values: &caption}})
 	minID, maxID := int64(1), MaxIndexGroupID
 	return map[string]SettingShape{
-		"pipeline": pipelineShape(),
+		"pipeline":     pipelineShape(),
+		"translations": objectShape(members{"ru": translation, "en": translation}),
 		"indexes": objectShape(members{
 			"fields": keyedArrayShape(objectShape(members{"field": nonempty, "unique": boolean, "dedup": boolean}, "field"), 0, 0, "field"),
 			"groups": keyedArrayShape(objectShape(members{"id": {Kind: "integer", Minimum: &minID, Maximum: &maxID}, "fields": arrayShape(nonempty, 2, MaxUniqueFields), "unique": fixedBool(true), "dedup": fixedBool(false)}, "fields", "unique"), 0, MaxUniqueSets, "id"),

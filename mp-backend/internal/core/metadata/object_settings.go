@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 )
 
@@ -15,8 +16,34 @@ var baseObjectSettings = map[string]SettingDefinition{
 	"indexes":        {Kind: "indexes"},
 	"pipeline":       {Kind: "pipeline"},
 	"label":          {Kind: "text"},
+	"pluralLabel":    {Kind: "text"},
+	"translations":   {Kind: "translations"},
+	"icon":           {Kind: "text"},
+	"color":          {Kind: "text"},
+	"showNavigation": {Kind: "boolean"},
 	"description":    {Kind: "text"},
 	"titleField":     {Kind: "text"},
+}
+
+var objectIcon = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+var objectColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+func validateObjectSetting(key string, value any) error {
+	if err := validateSetting(baseObjectSettings, key, value); err != nil {
+		return err
+	}
+	text, _ := value.(string)
+	switch key {
+	case "icon":
+		if !objectIcon.MatchString(text) {
+			return InvalidSetting("invalid_icon", nil, fmt.Errorf("expected a lowercase icon key"))
+		}
+	case "color":
+		if !objectColor.MatchString(text) {
+			return InvalidSetting("invalid_color", nil, fmt.Errorf("expected a six-digit RGB color"))
+		}
+	}
+	return nil
 }
 
 // An object title uses a live scalar text field from that same object. The
@@ -68,7 +95,55 @@ func installTitle(o *Object, types map[string]FieldType) {
 	o.Settings["titleField"] = json.RawMessage(`"name"`)
 }
 
+type Translation struct {
+	Label       string            `json:"label,omitempty"`
+	PluralLabel string            `json:"pluralLabel,omitempty"`
+	Fields      map[string]string `json:"fields,omitempty"`
+}
+
+// Only the schema handler may forward field captions, after checking the
+// projection of the current principal. Catalog responses use object text alone.
+func (c *Catalog) Translations(object string) map[string]Translation {
+	raw := c.definitions.Objects[object].Settings["translations"]
+	var messages map[string]Translation
+	if len(raw) == 0 || !c.ObjectSetting(object, "/settings/translations").Visible || json.Unmarshal(raw, &messages) != nil {
+		return nil
+	}
+	for locale, text := range messages {
+		if !c.ObjectSetting(object, "/settings/label").Visible {
+			text.Label = ""
+		}
+		if !c.ObjectSetting(object, "/settings/pluralLabel").Visible {
+			text.PluralLabel = ""
+		}
+		for field := range text.Fields {
+			if !c.translatable(object, field) {
+				delete(text.Fields, field)
+			}
+		}
+		messages[locale] = text
+	}
+	return messages
+}
+
+func (c *Catalog) translatable(object, field string) bool {
+	return c.FieldSetting(object, field, "/key").Visible && c.FieldSetting(object, field, "/settings/label").Visible
+}
+
 func validateObjectTitle(o Object, types map[string]FieldType) error {
+	if translations := o.Settings["translations"]; len(translations) > 0 {
+		var messages map[string]Translation
+		if err := json.Unmarshal(translations, &messages); err != nil {
+			return err
+		}
+		for locale, text := range messages {
+			for field := range text.Fields {
+				if _, ok := o.Fields[field]; !ok {
+					return AtSourcePath("/settings/translations/"+locale+"/fields/"+escapePointer(field), InvalidSetting("invalid_field", nil, fmt.Errorf("%w: translated field %q is undefined", ambiguousSource, field)))
+				}
+			}
+		}
+	}
 	raw, ok := o.Settings["titleField"]
 	if !ok {
 		return nil

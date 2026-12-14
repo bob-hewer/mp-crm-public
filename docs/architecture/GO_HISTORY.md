@@ -32,6 +32,12 @@ The response contains `items` in descending `eventId` order and an optional `nex
 
 Filters combine by intersection. Pagination and field matching run on the projected differences. A hidden-only edit cannot produce a match or a continuation cursor. The reader scans bounded chunks to find the next visible item, so restrictive grants can require additional reads.
 
+## Administrative audit
+
+The [audit screen](../../mp-frontend/src/workspace/Audit.tsx) at `/crm/audit` queries `GET /api/web/admin/audit`. A human administrator can browse changes across objects or narrow the list by object key (`object`), record UUID (`recordId`), visible author UUID (`actorId`) and lifecycle action (`action`). Each filter is optional. They combine by intersection. The response, `limit`, `before` and available actions follow [browser history](#browser-history). Field filters belong to an individual record's history because field definitions vary across objects.
+
+The [audit reader](../../mp-backend/internal/postgres/history_audit.go) checks the administrator role inside the same transaction as the journal read. There is no separate delegated audit grant. It groups each chunk by object and current row scopes, then applies the same `read` and `read_feed` projection as the card, including linked identities and historical values. The continuation cursor covers visible events only. A purged record cannot be reconstructed through this route. The screen shows committed record changes, so it excludes login activity, settings operations and failed requests.
+
 ## Live cursors
 
 [PostgreSQL](../../mp-backend/internal/postgres/history_events.go) keeps a durable event ID in the browser-safe integer range. Sequence allocation alone can leave a late commit behind a cursor already sent to a client. Writers acquire a transaction-scoped advisory lock immediately before the final append and use an identity sequence with a cache of one. This serializes the append and commit across writers, including independent objects. Regular graph planning, field validation and collection reads run before the lock. Aborts can leave gaps. Readers compare IDs by order and never assume consecutive numbers.

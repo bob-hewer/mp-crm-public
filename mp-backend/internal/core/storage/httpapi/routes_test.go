@@ -11,7 +11,7 @@ func TestStorageRouteBoundaries(t *testing.T) {
 	for _, tt := range []struct{ path, versioned, browser string }{
 		{"/storage/files", "POST", ""}, {"/storage/logs/" + id, "GET", ""}, {"/storage/files/", "", ""}, {"/storage/unknown", "", ""}, {"/storage/files/bad-id", "", ""}, {"/storage/files/" + id + "/other", "", ""},
 		{"/admin/storage/folders/list", "", "POST"}, {"/admin/storage/folders/create", "", "POST"}, {"/admin/storage/folders/list/", "", ""}, {"/admin/storage/folders/other", "", ""}, {"/storage/folders/list", "", ""},
-		{"/admin/storage/connections", "", "GET, POST"}, {"/admin/storage/connections/local", "", "DELETE"}, {"/admin/storage/connections/" + id + "/credentials", "", "PUT"}, {"/admin/storage/connections/local/credentials", "", ""}, {"/admin/storage/assignments", "", "GET"}, {"/admin/storage/assignments/backups", "", "PUT"}, {"/admin/storage/assignments/unknown", "", ""},
+		{"/admin/storage/status", "", "GET"}, {"/admin/storage/connections", "", "GET, POST"}, {"/admin/storage/connections/local", "", "DELETE"}, {"/admin/storage/connections/" + id + "/credentials", "", "PUT"}, {"/admin/storage/connections/local/credentials", "", ""}, {"/admin/storage/assignments", "", "GET"}, {"/admin/storage/assignments/backups", "", "PUT"}, {"/admin/storage/assignments/unknown", "", ""},
 	} {
 		t.Run(tt.path, func(t *testing.T) {
 			method, action, ok := public.Match(tt.path, PublicResponses{})

@@ -33,6 +33,11 @@ func editorParameters(r endpoint, params []any, success, responses obj) []any {
 	switch r.path {
 	case shareViewPath:
 		params = []any{obj{"$ref": "#/components/parameters/ObjectKey"}, obj{"$ref": "#/components/parameters/RecordID"}}
+	case "/admin/metadata":
+		if r.method == "GET" {
+			success["content"] = jsonContent(ref("MetadataManager"))
+		}
+		return params
 	case "/admin/metadata/preview":
 		success["content"] = jsonContent(ref("MetadataPreview"))
 	case layoutPath:
@@ -68,7 +73,28 @@ func extendEditorSchemas(s map[string]obj) {
 	s["ShareView"] = object(obj{"version": ref("RecordVersion"), "recipientId": ref("RecordId")}, "version", "recipientId")
 	text := obj{"type": "string"}
 	s["PreviewDefinitions"] = object(obj{"revision": text, "objects": obj{"type": "object", "additionalProperties": obj{"type": "object"}}}, "revision", "objects")
-	s["MetadataPreview"] = object(obj{"revision": text, "candidate": text, "objects": obj{"type": "array", "items": obj{"type": "object", "required": []string{"key"}, "properties": obj{"key": text, "fields": obj{"type": "array", "items": obj{"type": "object"}}}}}}, "revision", "candidate", "objects")
+	boolean := obj{"type": "boolean"}
+	array := func(items obj) obj { return obj{"type": "array", "items": items} }
+	properties := array(object(obj{
+		"path": text, "kind": text, "editable": boolean, "value": obj{}, "declaration": obj{"type": "object"},
+	}, "path", "kind", "editable"))
+	fields := array(object(obj{
+		"key": text, "open": boolean, "properties": properties, "program": obj{"type": "object"},
+		"scopeTarget": obj{"type": "string", "enum": []string{"User", "Group"}},
+		"attributes":  array(object(obj{"key": text, "role": text, "open": boolean, "kind": text, "storage": text}, "key", "role", "open")),
+	}, "key", "open"))
+	s["ManagerObject"] = object(obj{
+		"key": text, "open": boolean, "addFields": boolean, "addRelations": boolean, "fields": fields, "properties": properties,
+		"instance": obj{"type": "boolean", "description": "True for an installation-defined object. Factory objects retain their origin even with local overrides."},
+	}, "key", "instance", "open", "addFields", "addRelations")
+	objects := array(ref("ManagerObject"))
+	s["MetadataManager"] = object(obj{
+		"revision": text, "objects": objects, "relationTargets": array(text),
+		"fieldTypes": array(object(obj{
+			"key": text, "instanceVisible": boolean, "instanceOpen": boolean, "properties": properties, "composition": obj{"type": "object"},
+		}, "key", "instanceVisible", "instanceOpen")),
+	}, "revision", "objects", "relationTargets", "fieldTypes")
+	s["MetadataPreview"] = object(obj{"revision": text, "candidate": text, "objects": objects}, "revision", "candidate", "objects")
 	bounds := object(obj{"min": integer, "max": integer}, "min", "max")
 	limits := object(obj{"integer": bounds, "duration": bounds, "decimal": object(obj{"maxLength": integer}, "maxLength"), "collection": object(obj{"maxItems": integer}, "maxItems")}, "integer", "duration", "decimal", "collection")
 	s["RecordSchema"]["properties"].(obj)["validation"] = object(obj{"version": obj{"const": 1}, "limits": limits}, "version", "limits")

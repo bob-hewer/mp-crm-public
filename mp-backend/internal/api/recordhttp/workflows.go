@@ -6,6 +6,8 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"mpcrm/internal/core/records"
@@ -19,6 +21,10 @@ import (
 func matchWorkflow(path string) (Route, bool) {
 	route := Route{workflow: true, Methods: "GET"}
 	switch path {
+	case "/admin/workflows":
+		route.operation = "workflow_drafts"
+	case "/workflow-runs":
+		route.operation = "workflow_runs"
 	case "/actions":
 		route.operation = "actions"
 	case "/workflow-inbox":
@@ -77,8 +83,9 @@ func matchWorkflow(path string) (Route, bool) {
 	return route, true
 }
 
-func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.Principal, path Route) (Result, error) {
-	if r.URL.RawQuery != "" {
+func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.Principal, path Route, q url.Values) (Result, error) {
+	list := path.operation == "workflow_drafts" || path.operation == "workflow_runs"
+	if !list && r.URL.RawQuery != "" {
 		return Result{}, records.ErrInvalid
 	}
 	if p.KeyID != "" && path.BrowserOnly() || p.KeyID == "" && path.IntegrationOnly() {
@@ -112,6 +119,32 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 	}
 	ctx := r.Context()
 	switch path.operation {
+	case "workflow_drafts", "workflow_runs":
+		for key, values := range q {
+			if len(values) != 1 || values[0] == "" || key != "limit" && key != "cursor" && key != "process" {
+				return Result{}, records.ErrInvalid
+			}
+		}
+		limit := 50
+		if q.Has("limit") {
+			limit, err = strconv.Atoi(q.Get("limit"))
+			if err != nil || limit < 1 || limit > records.MaxRequestRecords {
+				return Result{}, records.ErrInvalid
+			}
+		}
+		cursor, process := q.Get("cursor"), q.Get("process")
+		if path.operation == "workflow_drafts" {
+			if process != "" || cursor != "" && !workflows.ValidName(cursor) {
+				return Result{}, records.ErrInvalid
+			}
+			page, err := repo.WorkflowDrafts(ctx, p, cursor, limit)
+			return Result{http.StatusOK, page}, err
+		}
+		if process != "" && !workflows.ValidName(process) || cursor != "" && !records.ValidID(cursor) {
+			return Result{}, records.ErrInvalid
+		}
+		page, err := repo.WorkflowRuns(ctx, p, process, cursor, limit)
+		return Result{http.StatusOK, page}, err
 	case "actions":
 		actions, err := repo.WorkflowActions(ctx, p)
 		if actions == nil {

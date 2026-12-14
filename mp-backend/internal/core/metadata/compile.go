@@ -291,7 +291,7 @@ func compileObject(d Definitions, o Object) ([]Attribute, error) {
 			return AtSourcePath("/settings/"+key, InvalidSetting("unknown_member", nil, fmt.Errorf("use object indexes")))
 		}
 		if _, known := baseObjectSettings[key]; known {
-			if err := validateSetting(baseObjectSettings, key, value); err != nil {
+			if err := validateObjectSetting(key, value); err != nil {
 				return prefixSourcePath("/settings/"+escapePointer(key), err)
 			}
 		}

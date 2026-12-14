@@ -5,6 +5,9 @@ package main
 type endpoint struct{ method, path, summary, status, body string }
 
 var browserOperations = []endpoint{
+	{"GET", "/workspace", "Read workspace defaults and personal preferences", "200", ""},
+	{"PUT", "/admin/workspace", "Replace instance workspace defaults as administrator", "200", "WorkspaceDefaults"},
+	{"PUT", "/workspace/preferences", "Replace personal workspace preferences at observed revisions", "200", "WorkspaceChange"},
 	{"GET", "/theme", "Read instance theme and current account overrides", "200", ""},
 	{"PUT", "/admin/theme", "Replace instance theme as administrator", "200", "ThemeDefaults"},
 	{"PUT", "/theme/preferences", "Replace current account overrides at observed revisions", "200", "ThemeChange"},
@@ -23,6 +26,7 @@ var browserOperations = []endpoint{
 	{"PUT", "/admin/acl/roles/{key}", "Save a role definition at the observed revision", "204", "RoleDefinition"},
 	{"GET", "/admin/acl/{object}", "Read object policy and revision", "200", ""},
 	{"PUT", "/admin/acl/{object}", "Replace the object policy at the observed revision", "204", "ObjectPolicy"},
+	{"GET", "/admin/api-keys", "List active and revoked API keys without credentials", "200", ""},
 	{"POST", "/admin/api-keys", "Issue an API key", "201", "KeyRequest"},
 	{"POST", "/admin/api-keys/{id}/rotate", "Replace the secret of an active API key", "200", ""},
 	{"DELETE", "/admin/api-keys/{id}", "Revoke an API key", "204", ""},
@@ -32,6 +36,7 @@ var browserOperations = []endpoint{
 	{"POST", "/admin/storage/connections", "Create a storage connection", "201", "StorageConnectionInput"},
 	{"DELETE", "/admin/storage/connections/{id}", "Remove an unused storage connection", "204", ""},
 	{"PUT", "/admin/storage/connections/{id}/credentials", "Replace storage credentials", "204", "StorageCredentials"},
+	{"GET", "/admin/storage/status", "Check assigned primary and replica connections", "200", ""},
 	{"GET", "/admin/storage/assignments", "List storage assignments", "200", ""},
 	{"PUT", "/admin/storage/assignments/{purpose}", "Assign storage for a purpose", "204", "StorageSelection"},
 	{"GET", "/admin/jobs/groups", "List job groups", "200", ""},
@@ -43,6 +48,7 @@ var browserOperations = []endpoint{
 	{"GET", "/admin/jobs/schedules", "List job schedules", "200", ""},
 	{"POST", "/admin/jobs/schedules", "Create a job schedule", "201", "JobScheduleInput"},
 	{"PUT", "/admin/jobs/schedules/{id}", "Replace a job schedule", "200", "JobScheduleInput"},
+	{"PATCH", "/admin/jobs/schedules/{id}", "Change the timing of an owned export", "200", "JobScheduleTiming"},
 	{"DELETE", "/admin/jobs/schedules/{id}", "Delete a job schedule", "204", ""},
 	{"POST", attachmentTreePath, "Browse one level of a record's attachment tree", "200", "AttachmentTreeQuery"},
 	{"GET", "/records/{object}/conflicts", "List ambiguous integration submissions as administrator", "200", ""},

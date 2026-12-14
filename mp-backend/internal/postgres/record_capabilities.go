@@ -103,8 +103,20 @@ func (t *recordTx) objectCatalog(write bool) (records.ObjectCatalog, error) {
 			continue
 		}
 		item := records.ObjectActions{Object: object, Navigation: use.Navigation, Actions: actions(d, records.Ref{Object: object}, metadata.AnyScope, write, false)}
-		if raw := t.defs.Objects[object].Settings["label"]; raw != nil && t.cat.ObjectSetting(object, "/settings/label").Visible {
-			_ = json.Unmarshal(raw, &item.Label)
+		settings := t.defs.Objects[object].Settings
+		for key, dst := range map[string]*string{"label": &item.Label, "pluralLabel": &item.PluralLabel, "icon": &item.Icon, "color": &item.Color} {
+			if raw := settings[key]; raw != nil && t.cat.ObjectSetting(object, "/settings/"+key).Visible {
+				_ = json.Unmarshal(raw, dst)
+			}
+		}
+		for locale, text := range t.cat.Translations(object) {
+			if text.Label == "" && text.PluralLabel == "" {
+				continue
+			}
+			if item.Translations == nil {
+				item.Translations = map[string]records.ObjectCaption{}
+			}
+			item.Translations[locale] = records.ObjectCaption{Label: text.Label, PluralLabel: text.PluralLabel}
 		}
 		out.Items = append(out.Items, item)
 	}

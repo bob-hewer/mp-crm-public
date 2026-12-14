@@ -62,7 +62,9 @@ func (t *recordTx) loadRun(id string, lock bool) (*continuation, error) {
 	s.RecordID, _ = s.frame["context.id"].Data.(string)
 	if s.Assignee != "" {
 		s.Form = s.d.Nodes[s.Node].Form
+		s.Task = s.d.Nodes[s.Node].Task
 		if s.d.Nodes[s.Node].Kind == "approval" {
+			s.Approval = true
 			s.Form = approvalForm()
 		}
 	}

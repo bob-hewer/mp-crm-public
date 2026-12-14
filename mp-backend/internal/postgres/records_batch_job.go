@@ -31,7 +31,9 @@ func (t *recordTx) queueBatch(object string, b records.BatchCommand, result *rec
 	if err != nil || len(raw) > maxJobJSON {
 		return records.ErrInvalid
 	}
-	job, err := EnqueueJobTx(t.ctx, t.Tx, jobs.Request{Group: bulk.Group, Kind: BatchJobKind, SubjectID: t.actor.SubjectID, Payload: raw})
+	job, err := EnqueueJobTx(t.ctx, t.Tx, jobs.Request{
+		Group: bulk.Group, Kind: BatchJobKind, SubjectID: t.actor.SubjectID, Payload: raw, NotBefore: b.RunAt,
+	})
 	if err != nil {
 		return err
 	}

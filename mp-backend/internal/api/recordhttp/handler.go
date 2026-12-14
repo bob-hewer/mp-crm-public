@@ -56,7 +56,7 @@ func (r Route) BrowserOnly() bool {
 	}
 	if r.workflow {
 		switch r.operation {
-		case "workflow_draft", "workflow_publish", "workflow_inbox", "answer":
+		case "workflow_draft", "workflow_drafts", "workflow_runs", "workflow_publish", "workflow_inbox", "answer":
 			return true
 		}
 	}
@@ -251,7 +251,7 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 		return h.executeTask(w, r, p, route.operation)
 	}
 	if route.workflow {
-		return h.executeWorkflow(w, r, p, route)
+		return h.executeWorkflow(w, r, p, route, q)
 	}
 	if route.presentation {
 		return h.executePresentation(w, r, p, route.operation)

@@ -22,6 +22,37 @@ type liveProbe struct {
 }
 
 func (p *liveProbe) WatchChanges(ctx context.Context, _ func()) error { <-ctx.Done(); return ctx.Err() }
+
+func (p *liveProbe) Audit(_ context.Context, _ iam.Principal, ref records.Ref, q records.HistoryQuery) (records.HistoryPage, error) {
+	p.reads.Add(1)
+	return records.HistoryPage{NextBefore: q.Before - 1, Items: []records.HistoryItem{{RecordChange: records.RecordChange{Object: ref.Object, ID: ref.ID}}}}, nil
+}
+
+func TestAuditFilters(t *testing.T) {
+	probe := new(liveProbe)
+	router := NewRouter(origin, Providers{Live: probe, Sessions: new(testIAM)})
+	const id = "32fa9069-fa38-4c54-8813-107b6a7148da"
+	for _, tc := range []struct {
+		query  string
+		status int
+	}{
+		{"?object=Note&recordId=" + id + "&before=123&limit=1", 200},
+		{"?object=unknown", 400}, {"?recordId=x", 400}, {"?recordId=", 400},
+		{"?object=Note&object=Task", 400}, {"?limit=101", 400}, {"?before=0", 400}, {"?offset=1", 400},
+	} {
+		r := httptest.NewRequest("GET", "/admin/audit"+tc.query, nil)
+		r.AddCookie(router.cookie(sessionCookie, "signed-in"))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		if w.Code != tc.status || w.Code == 200 && (!strings.Contains(w.Body.String(), id) ||
+			!strings.Contains(w.Body.String(), `"object":"Note"`) || !strings.Contains(w.Body.String(), `"nextBefore":122`)) {
+			t.Fatal(tc, w.Code, w.Body)
+		}
+	}
+	if probe.reads.Load() != 1 {
+		t.Fatal("malformed audit request reached repository")
+	}
+}
 func (p *liveProbe) LiveState(_ context.Context, _ iam.Principal, s records.Subscription, _ string, _ []records.Presence) (records.LiveState, error) {
 	p.reads.Add(1)
 	return records.LiveState{Cursor: 7}, nil

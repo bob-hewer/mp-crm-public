@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"mpcrm/internal/iam"
@@ -16,6 +17,42 @@ type keyStoreProbe struct {
 	scopes                   []string
 	id                       string
 	err                      error
+	listed, limit, offset    int
+	search                   string
+}
+
+func (s *keyStoreProbe) ListRecordKeys(_ context.Context, p iam.Principal, search string, limit, offset int) (iam.RecordKeyPage, error) {
+	s.listed++
+	s.principal, s.search, s.limit, s.offset = p, search, limit, offset
+	return iam.RecordKeyPage{Items: []iam.RecordKeyInfo{{Name: "Accounting", Scopes: []string{"records:read"}}}, More: true}, s.err
+}
+
+func TestBrowserAdminKeyList(t *testing.T) {
+	probe := new(keyStoreProbe)
+	h := NewRouter(origin, Providers{Sessions: new(testIAM), RecordKeys: probe})
+	headers := []string{"Cookie", h.cookie(sessionCookie, "signed-in").String()}
+	if w := call(h, "GET", recordKeyPath, ""); w.Code != 401 {
+		t.Fatal(w.Code)
+	}
+	for _, invalid := range []string{"?limit=101", "?offset=-1", "?search=a&search=b", "?invalid=1", "?search=%00", "?search=" + strings.Repeat("x", 161)} {
+		if w := call(h, "GET", recordKeyPath+invalid, "", headers...); w.Code != 400 {
+			t.Fatalf("%s: %d", invalid, w.Code)
+		}
+	}
+	if probe.listed != 0 {
+		t.Fatal("invalid list request reached repository")
+	}
+	w := call(h, "GET", recordKeyPath+"?search=Account&limit=5&offset=2", "", headers...)
+	var page iam.RecordKeyPage
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(w.Body.Bytes(), &page) != nil ||
+		len(page.Items) != 1 || page.Items[0].Name != "Accounting" || !page.More || strings.Contains(w.Body.String(), "token") ||
+		probe.principal.SubjectID != "account" || probe.search != "Account" || probe.limit != 5 || probe.offset != 2 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	probe.err = iam.ErrKeyForbidden
+	if w = call(h, "GET", recordKeyPath, "", headers...); w.Code != 403 || probe.limit != 50 || probe.offset != 0 {
+		t.Fatal(w.Code)
+	}
 }
 
 func (s *keyStoreProbe) IssueRecordKey(_ context.Context, p iam.Principal, name string, scopes []string) (iam.RecordKeyGrant, error) {

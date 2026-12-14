@@ -40,9 +40,23 @@ The target stage and the chosen edge can each require fields. The writer checks 
 
 Effects target distinct writable fields. A `set` effect supplies a non-null `value` in the [field format](FIELD_VALUES_GO.md), using a map of attribute roles for compound fields. A `clear` resets the field. A `now` writes the transaction's UTC evaluation time into a datetime. An `actor` assigns the caller's subject to a single User relation. Only `set` accepts a value. The graph owns the stage assignment.
 
+## Edit a published object's pipeline
+
+The [object builder](../../mp-frontend/src/workspace/Builder.tsx) opens the Pipeline tab when the authored object permits changes to `settings.pipeline`. The [editor](../../mp-frontend/src/workspace/PipelineSettings.tsx) uses the builder's complete draft. Applying a dialog changes this draft only. Review and publish the object through the [metadata manager](GO_METADATA.md) to commit the graph and its enum together against the reviewed revision.
+
+On an empty object, create the field and the graph together or select a fixed enum. For an object with existing data, every card must already have an option in the graph, including cards in the trash. If no suitable field exists, add just the field, publish it, populate the records and then enable the pipeline. [Activation](../../mp-backend/internal/postgres/pipeline_store.go) rejects unmapped values and excess capacity. It never silently advances cards.
+
+The canvas, stage list and transition list edit the same graph. Select a node or arrow to edit it, or use the corresponding list with the keyboard. Connect the right handle of the source to the left handle of the target to draft a transition. A dashed arrow represents reopening. The browser arranges nodes with Dagre and keeps manual positions local to the diagram. Zoom, node positions and viewport changes do not affect the published definition.
+
+Stage names and colors come from enum options. A shared catalog keeps ownership of its option metadata. Stage keys remain stable when labels change. Changing the start also updates an existing enum default. Removing a normal stage drops its incident transitions and retains its enum option. Move any cards still using that stage before publishing the removal. The editor warns about unreachable stages, duplicate edges and missing assignees. The server validates the complete graph, fields and current data.
+
+The [transition dialog](../../mp-frontend/src/workspace/PipelineDialog.tsx) loads the workflow catalog in pages. The picker offers published pipeline workflows whose published object matches the current object. A newer unpublished draft cannot replace the active workflow's identity or target. Stored keys remain visible when the catalog is unavailable. Turning off a pipeline requires confirmation. It drops the graph from the object draft and retains the enum, its keys and the record values.
+
 ## Read and transition a card
 
 The [card strip](../../mp-frontend/src/workspace/PipelineStrip.tsx) shows past visits in their most recent positions, the current stage and permitted moves. Branches leaving the current stage share one position. A previously visited destination is actionable only if the server still offers the edge. Additional moves appear in an overflow menu. The clock opens a paginated log of entry times, exit times and elapsed durations, including repeated visits. Success and failure actions have separate buttons. A terminal card shows its status and any permitted reopening choices. Required inputs open in a form before preview. The [board](../../mp-frontend/src/workspace/board-model.ts) and the strip preview the same command they submit.
+
+The strip checks the record version and schema revision before using the offered moves. A conflict requires a reload. Capacity, entry, exit and field errors remain visible in the command dialog so that the user can correct the input.
 
 Append these routes to `/api/web/records/{object}/{id}` for a browser session or `/api/v1/records/{object}/{id}` for a scoped API key.
 
@@ -63,6 +77,8 @@ New cards enter the start stage and pass its entry checks. The record writer rej
 ## Capacity, history and workflow requests
 
 A pipeline-wide `wip` counts all live cards in start and normal stages. A stage's own `wip` counts live cards in that stage. Either level can also set `perAssignee` against the configured single User relation. Unassigned cards count toward totals only. Omit a limit to leave that dimension unrestricted.
+
+Kanban offers [board and column limits](../../mp-frontend/src/workspace/BoardWip.tsx) when grouping by a read-only enum and the user can read and publish metadata. Opening the command verifies the current model revision, the configuration manager’s grant to edit the instance pipeline, and the precise grouping field and stage in the exported object. Changes go through the [metadata publication flow](GO_METADATA.md). Preview uses the complete authored definition with only the selected limits changed. An explicit confirmation submits that same document and checks the resulting revision. A stale revision requires reloading the object. Filtered lane totals never determine admission.
 
 [PostgreSQL](../../mp-backend/internal/postgres/pipeline_store.go) checks the final counts in the serializable write transaction, including cards outside the caller's read scope. Concurrent admissions to the last slot cause a serialization retry. The losing command receives a capacity conflict without any private counts. Checks cover creation, transition, reassignment from either side of a relation and restoration. Publication rejects a graph whose limits are already exceeded or whose existing cards, including archived ones, lack a valid stage.
 

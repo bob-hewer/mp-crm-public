@@ -28,7 +28,7 @@ func TestEmptyObjectDiscoversTypedSettingsWithProtectedFieldChoices(t *testing.T
 		}
 		switch o.Key {
 		case "Empty":
-			for _, key := range []string{"label", "description", "titleField"} {
+			for _, key := range []string{"label", "pluralLabel", "icon", "color", "description", "titleField"} {
 				p := properties["/settings/"+key]
 				want := ""
 				if key == "titleField" {
@@ -92,6 +92,14 @@ func TestObjectSettingValidationKeepsExtensionSettings(t *testing.T) {
 		valid                 bool
 	}{
 		{"basic", `{"label":"Caption","description":"Description","titleField":"caption"}`, `{"type":"short_text"}`, true},
+		{"translations", `{"translations":{"ru":{"label":"Заказ","pluralLabel":"Заказы","fields":{"caption":"Описание"}}}}`, `{"type":"short_text"}`, true},
+		{"unknown translated field", `{"translations":{"ru":{"fields":{"absent":"Описание"}}}}`, `{"type":"short_text"}`, false},
+		{"non-text translation", `{"translations":{"en":{"label":123}}}`, `{"type":"short_text"}`, false},
+		{"menu appearance", `{"pluralLabel":"Orders","icon":"shopping-cart","color":"#12Ab4C"}`, `{"type":"short_text"}`, true},
+		{"invalid menu color", `{"color":"blue"}`, `{"type":"short_text"}`, false},
+		{"invalid icon", `{"icon":"IconUser"}`, `{"type":"short_text"}`, false},
+		{"icon path", `{"icon":"folder/document"}`, `{"type":"short_text"}`, false},
+		{"non-text plural", `{"pluralLabel":123}`, `{"type":"short_text"}`, false},
 		{"new object without title", `{}`, `{"type":"short_text"}`, true},
 		{"factory extension retained", `{"display":{"number":10000000000000000001}}`, `{"type":"integer"}`, true},
 		{"obsolete groups", `{"uniqueSets":[["name","caption"]]}`, `{"type":"short_text"}`, false},
@@ -119,6 +127,24 @@ func TestObjectSettingValidationKeepsExtensionSettings(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestObjectNavigationOnlyNarrowsPublishedVisibility(t *testing.T) {
+	c, err := Load(resources.Factory(), sourceFiles(map[string]string{
+		"definition/objects/Proposal.json": `{"settings":{"showNavigation":false}}`,
+		"definition/objects/Offer.json":    `{"settings":{"showNavigation":true}}`,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if use := c.ObjectUse("Proposal"); use.Navigation || !use.Visible || !use.Relatable {
+		t.Fatalf("hiding the menu item affected other consumers: %+v", use)
+	}
+	d := c.Definitions()
+	d.Protection["objects/Offer"].ObjectUse.Navigation = false
+	if mustCompile(t, d).ObjectUse("Offer").Navigation {
+		t.Fatal("instance preference enabled navigation denied by factory policy")
 	}
 }
 
@@ -156,6 +182,32 @@ func TestRecordImageIndex(t *testing.T) {
 	} {
 		if field, mode := c.RecordImage(object); field != want[0] || mode != want[1] {
 			t.Errorf("%s image = (%q, %q), want %v", object, field, mode, want)
+		}
+	}
+}
+
+func TestObjectCaptionsHonorFieldVisibility(t *testing.T) {
+	c, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Contact.json": `{"fields":{"caption":{"type":"short_text"},"hidden":{"type":"short_text"}},"settings":{"translations":{"ru":{"label":"Контакт","pluralLabel":"Контакты","fields":{"caption":"Описание","hidden":"Скрыто"}}}}}`}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := c.Definitions()
+	p := d.Protection["objects/Contact"]
+	p.Fields["hidden"].Settings["/key"] = SettingAccess{}
+	d.Protection["objects/Contact"] = p
+	c = mustCompile(t, d)
+	captions := c.Translations("Contact")["ru"]
+	if captions.Label != "Контакт" || captions.PluralLabel != "Контакты" || len(captions.Fields) != 1 || captions.Fields["caption"] != "Описание" {
+		t.Fatalf("incorrect captions: %+v", captions)
+	}
+	for _, obj := range c.ManagerView().Objects {
+		if obj.Key != "Contact" {
+			continue
+		}
+		for _, property := range obj.Properties {
+			if property.Path == "/settings/translations" && len(property.Value) > 0 {
+				t.Fatal("manager disclosed a hidden field caption")
+			}
 		}
 	}
 }

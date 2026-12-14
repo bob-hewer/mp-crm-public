@@ -290,3 +290,48 @@ func TestRootRecordCommands(t *testing.T) {
 		}
 	}
 }
+
+type deferredBatchProbe struct {
+	records.Repository
+	fingerprints [][32]byte
+}
+
+func (s *deferredBatchProbe) Replay(_ context.Context, _ iam.Principal, c records.ReplayCommand, _ records.Mutation) (records.MutationResponse, error) {
+	s.fingerprints = append(s.fingerprints, c.Fingerprint)
+	return records.MutationResponse{Status: 201}, nil
+}
+
+func TestDeferredRecordUpdate(t *testing.T) {
+	row := map[string]any{"id": records.NewID(), "version": json.Number("1")}
+	m := map[string]any{"mode": "chunked", "action": "update", "items": []any{row}, "values": map[string]any{"name": "new"}}
+	probe := new(deferredBatchProbe)
+	h := Handler{Repository: probe}
+	run := func(p iam.Principal) error {
+		_, err := h.applyOperation(httptest.NewRequest("POST", "/records/Note/bulk", nil), p, Route{operation: "bulk", Object: "Note"}, []string{"same"}, m)
+		return err
+	}
+	for _, instant := range []any{nil, "", "2026-04-04T12:15:00", "0001-01-01T00:00:00Z"} {
+		m["runAt"] = instant
+		if !errors.Is(run(iam.Principal{}), records.ErrInvalid) {
+			t.Fatal("invalid scheduled time", instant)
+		}
+	}
+	m["runAt"] = "2026-04-04T12:15:00Z"
+	if !errors.Is(run(iam.Principal{KeyID: records.NewID()}), records.ErrInvalid) {
+		t.Fatal("browser-only option accepted by an integration")
+	}
+	m["mode"] = "atomic"
+	if !errors.Is(run(iam.Principal{}), records.ErrInvalid) {
+		t.Fatal("deferred atomic mutation")
+	}
+	m["mode"] = "chunked"
+	for _, instant := range []string{"2026-04-04T12:15:00Z", "2026-04-04T12:15:00Z", "2026-04-04T12:15:01Z"} {
+		m["runAt"] = instant
+		if err := run(iam.Principal{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := probe.fingerprints; len(got) != 3 || got[0] != got[1] || got[1] == got[2] {
+		t.Fatal("runAt missing from replay fingerprint")
+	}
+}

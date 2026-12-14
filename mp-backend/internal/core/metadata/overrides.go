@@ -186,7 +186,7 @@ func validateObjectInput(d Definitions, object string, patch document) error {
 			if err != nil {
 				return err
 			}
-			if err := validateSetting(baseObjectSettings, k, v); err != nil {
+			if err := validateObjectSetting(k, v); err != nil {
 				return prefixSourcePath("/settings/"+escapePointer(k), err)
 			}
 		}

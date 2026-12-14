@@ -51,6 +51,27 @@ func reconcilePreferences(ctx context.Context, tx pgx.Tx) error {
 	if !valid {
 		return errors.New("missing or replaced preferences store")
 	}
+	// Existing installations may predate the workspace section. Record the
+	// migration once so that losing its defaults later fails publication.
+	var workspaceInstalled bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_catalog.pg_attribute
+ WHERE attrelid=$1::regclass AND attname='workspace_preferences_installed' AND NOT attisdropped)`, accountRegistration).Scan(&workspaceInstalled); err != nil {
+		return err
+	}
+	if !workspaceInstalled {
+		if _, err := tx.Exec(ctx, `INSERT INTO `+preferenceStore+`(section,format_version,revision,settings,digest) VALUES($1,1,0,'{}',sha256('{}'::bytea))`, preferences.Workspace); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `ALTER TABLE `+accountRegistration+`
+ ADD COLUMN workspace_preferences_installed boolean NOT NULL DEFAULT true CHECK (workspace_preferences_installed)`)
+		return err
+	}
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM `+preferenceStore+` WHERE section=$1 AND user_id IS NULL)`, preferences.Workspace).Scan(&valid); err != nil {
+		return err
+	}
+	if !valid {
+		return errors.New("missing workspace defaults")
+	}
 	return nil
 }
 
@@ -68,7 +89,7 @@ var preferenceQuery = ` FROM ` + activeHuman + `
  LEFT JOIN ` + administrators + ` a ON a.user_id=u.id
  WHERE u.id=$1`
 
-func readPreferences(ctx context.Context, db rowReader, p iam.Principal, section preferences.Section, cache preferences.Cache) (preferences.Snapshot, error) {
+func (r *AccountRepository) readPreferences(ctx context.Context, db rowReader, p iam.Principal, section preferences.Section, cache preferences.Cache) (preferences.Snapshot, error) {
 	var view preferences.Snapshot
 	id, ok := humanPrincipal(p)
 	if !ok {
@@ -79,11 +100,25 @@ func readPreferences(ctx context.Context, db rowReader, p iam.Principal, section
 	}
 	selectSQL := `SELECT d.format_version,d.revision,COALESCE(s.revision,0),a.user_id IS NOT NULL,`
 	var shared, own []byte
+	var digest string
+	var roles []string
+	dest := []any{&view.Defaults.FormatVersion, &view.Defaults.Revision, &view.Personal.Revision, &view.CanManage, &shared, &own}
+	extra := ""
+	if section == preferences.Workspace && r.catalog != nil {
+		extra = `,(SELECT digest FROM mpcrm_data.publication_state WHERE singleton),
+ CASE WHEN a.user_id IS NULL THEN (` + membershipCTE + ` SELECT ` + membershipRoles + `) END`
+		dest = append(dest, &digest, &roles)
+	}
 	scan := func(cols string) error {
-		err := db.QueryRow(ctx, selectSQL+cols+preferenceQuery, id, section).Scan(&view.Defaults.FormatVersion, &view.Defaults.Revision,
-			&view.Personal.Revision, &view.CanManage, &shared, &own)
+		err := db.QueryRow(ctx, selectSQL+cols+extra+preferenceQuery, id, section).Scan(dest...)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return iam.ErrInvalidCredential
+		}
+		// Redis holds documents only. Recompute menu hints on a cache hit
+		// and replace them if a cache miss reads a more recent SQL snapshot.
+		view.AdminActions = nil
+		if err == nil && !view.CanManage && len(roles) > 0 {
+			view.AdminActions = r.workspaceActions(digest, roles)
 		}
 		return err
 	}
@@ -114,6 +149,23 @@ func readPreferences(ctx context.Context, db rowReader, p iam.Principal, section
 		_ = cache.Store(bounded, keys, [][]byte{shared, own}[:len(keys)])
 	}
 	return decodePreferences(view, shared, own)
+}
+
+func (r *AccountRepository) workspaceActions(digest string, roles []string) map[string][]string {
+	catalog := r.catalog()
+	if catalog == nil || catalog.Digest() != digest {
+		return nil
+	}
+	actor := access.Membership{Roles: assignedRoles(roles)}
+	result := map[string][]string{}
+	for _, resource := range []string{"jobs", "storage", "metadata", "apiKeys"} {
+		for _, action := range []string{"read", "update"} {
+			if catalog.AllowsResource("admin", resource, action, actor) {
+				result[resource] = append(result[resource], action)
+			}
+		}
+	}
+	return result
 }
 
 func preferenceKeys(section preferences.Section, p iam.Principal, view preferences.Snapshot, shared, own []byte) []preferences.CacheKey {
@@ -153,7 +205,7 @@ func decodePreferences(view preferences.Snapshot, shared, own []byte) (preferenc
 }
 
 func (r *AccountRepository) ReadPreferences(ctx context.Context, p iam.Principal, section preferences.Section) (preferences.Snapshot, error) {
-	return readPreferences(ctx, r.pool, p, section, r.preferences)
+	return r.readPreferences(ctx, r.pool, p, section, r.preferences)
 }
 
 func (r *AccountRepository) SaveDefaults(ctx context.Context, p iam.Principal, section preferences.Section, d preferences.Defaults) (preferences.Snapshot, error) {
@@ -177,7 +229,7 @@ func (r *AccountRepository) SaveDefaults(ctx context.Context, p iam.Principal, s
 		if tag.RowsAffected() != 1 {
 			return preferences.ErrConflict
 		}
-		view, err = readPreferences(ctx, tx, p, section, nil)
+		view, err = r.readPreferences(ctx, tx, p, section, nil)
 		return err
 	})
 	return view, err
@@ -226,7 +278,7 @@ func (r *AccountRepository) SavePersonal(ctx context.Context, p iam.Principal, s
 		if tag.RowsAffected() != 1 {
 			return preferences.ErrConflict
 		}
-		view, err = readPreferences(ctx, tx, p, section, nil)
+		view, err = r.readPreferences(ctx, tx, p, section, nil)
 		return err
 	})
 	return view, err

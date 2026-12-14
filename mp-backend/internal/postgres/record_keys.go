@@ -93,6 +93,45 @@ func (r *AccountRepository) requireKeyManager(ctx context.Context, tx pgx.Tx, p 
 	return requireSettings(ctx, tx, r.catalog, p, "apiKeys", "update", iam.ErrKeyForbidden)
 }
 
+func (r *AccountRepository) ListRecordKeys(ctx context.Context, actor iam.Principal, search string, limit, offset int) (iam.RecordKeyPage, error) {
+	if limit < 1 || limit > 100 || offset < 0 || offset > 1_000_000 {
+		return iam.RecordKeyPage{}, iam.ErrInvalidKeyRequest
+	}
+	page := iam.RecordKeyPage{Items: []iam.RecordKeyInfo{}}
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := r.requireKeyManager(ctx, tx, actor); err != nil {
+			return err
+		}
+		// One API user is created with each key. Rotation keeps both identities
+		// and the original creation date. Include revoked entries for review.
+		col := schema.AttributeColumn
+		rows, err := tx.Query(ctx, `SELECT k.id::text, k.user_id::text, u.`+col("name")+`, k.scopes, u.`+col("createdAt")+`, k.revoked_at
+ FROM `+recordKeys+` k JOIN `+accountUsers+` u ON u.id=k.user_id
+ WHERE u.`+col("userType")+`='api' AND ($1='' OR strpos(lower(u.`+col("name")+`), lower($1))>0)
+ ORDER BY u.`+col("createdAt")+` DESC, k.id LIMIT $2 OFFSET $3`, search, limit+1, offset)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			if len(page.Items) == limit {
+				page.More = true
+				break
+			}
+			var item iam.RecordKeyInfo
+			if err := rows.Scan(&item.ID, &item.UserID, &item.Name, &item.Scopes, &item.CreatedAt, &item.RevokedAt); err != nil {
+				return err
+			}
+			page.Items = append(page.Items, item)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return iam.RecordKeyPage{}, err
+	}
+	return page, nil
+}
+
 func (r *AccountRepository) IssueRecordKey(ctx context.Context, issuer iam.Principal, name string, scopes []string) (iam.RecordKeyGrant, error) {
 	name, scopes, err := iam.NormalizeKeySettings(name, scopes)
 	if err != nil {

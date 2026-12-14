@@ -235,6 +235,15 @@ func (r *JobRepository) Fail(ctx context.Context, j jobs.Job, delay time.Duratio
 	})
 }
 
+// The run list and the locking command must agree on which work belongs to
+// this browser session. An integration key has a distinct execution identity.
+const browserCancelTarget = `subject_id=$1 AND subject_id<>'' AND group_id=$2
+ AND (kind IN ($3,$4,$5) OR (kind=$6 AND payload->>'keyId'=''))`
+
+func browserCancelArgs(owner string) []any {
+	return []any{owner, bulk.Group, bulk.ImportKind, bulk.ExportKind, publication.SchemaPlanKind, BatchJobKind}
+}
+
 // CancelOwnedJob uses the same row lock as a page commit. A running database
 // step either commits its effects and count first, or loses the lease before
 // it can write. No system work, other subject or credential is selectable.
@@ -245,9 +254,8 @@ func (r *JobRepository) CancelOwnedJob(ctx context.Context, id, owner string) (j
 	var j jobs.Job
 	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
 		var err error
-		err = tx.QueryRow(ctx, `SELECT `+jobBaseFields+`,checkpoint FROM mpcrm_jobs.jobs
- WHERE id=$1 AND subject_id=$2 AND group_id=$3 AND (kind IN ($4,$5,$6) OR (kind=$7 AND payload->>'keyId'='')) FOR UPDATE`,
-			id, owner, bulk.Group, bulk.ImportKind, bulk.ExportKind, publication.SchemaPlanKind, BatchJobKind).Scan(append(jobFields(&j), &j.Checkpoint)...)
+		err = tx.QueryRow(ctx, `SELECT `+jobBaseFields+`,checkpoint FROM mpcrm_jobs.jobs WHERE id=$7 AND `+browserCancelTarget+` FOR UPDATE`,
+			append(browserCancelArgs(owner), id)...).Scan(append(jobFields(&j), &j.Checkpoint)...)
 		if err != nil {
 			return jobError(err)
 		}

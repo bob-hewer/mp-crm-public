@@ -24,7 +24,7 @@ const workflowHistory = recordNamespace + ".workflow_steps"
 
 // Keep drafts separate from immutable published definitions. The run row
 // holds the continuation including the current wait. Step history is append-only.
-func reconcileWorkflows(ctx context.Context, tx pgx.Tx) error {
+func checkWorkflows(ctx context.Context, tx pgx.Tx, migrate bool) error {
 	var installed bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_attribute WHERE attrelid=$1::regclass AND attname='workflow_store' AND NOT attisdropped)`, accountRegistration).Scan(&installed); err != nil {
 		return err
@@ -67,6 +67,11 @@ func reconcileWorkflows(ctx context.Context, tx pgx.Tx) error {
 	if !valid {
 		return errors.New("workflow storage was lost or replaced")
 	}
+	if migrate {
+		if _, err := tx.Exec(ctx, `CREATE INDEX IF NOT EXISTS workflow_actor_history ON `+workflowRuns+` (actor,created_at DESC,id DESC) INCLUDE (key,version) WHERE credential=''`); err != nil {
+			return err
+		}
+	}
 	_, err := tx.Exec(ctx, `SELECT d.active,v.bindings,r.frame,s.delivery FROM `+workflowDrafts+` d,`+workflowVersions+` v,`+workflowRuns+` r,`+workflowHistory+` s LIMIT 0`)
 	return err
 }
@@ -75,6 +80,36 @@ func (r *RecordRepository) WithWorkflowTransport(http workflows.Transport) *Reco
 	copy := *r
 	copy.workflowHTTP = http
 	return &copy
+}
+
+func (r *RecordRepository) WorkflowDrafts(ctx context.Context, p access.Principal, cursor string, limit int) (out workflows.Page[workflows.DraftSummary], err error) {
+	if limit < 1 || limit > records.MaxRequestRecords || cursor != "" && !workflows.ValidName(cursor) {
+		return out, records.ErrInvalid
+	}
+	err = r.run(ctx, p, func(t *recordTx) error {
+		if err := lockAdministrator(ctx, t.Tx, p, records.ErrForbidden); err != nil {
+			return err
+		}
+		// Pipeline editors bind the active version even after the draft
+		// changes its object, label or trigger.
+		rows, err := t.Query(ctx, `SELECT d.key,d.draft->>'label',d.draft->>'object',d.revision,d.active,
+			coalesce(v.definition->>'label',''),coalesce(v.definition->>'object',''),
+			coalesce((v.definition->'trigger'->>'pipeline')::boolean,false),
+			d.draft->>'scope',coalesce(d.draft->'placements','[]'::jsonb),coalesce(d.draft->'button','{}'::jsonb),
+			coalesce(v.definition->>'scope','')
+			FROM `+workflowDrafts+` d LEFT JOIN `+workflowVersions+` v ON d.key=v.key AND d.active=v.version
+			WHERE d.key>$1 ORDER BY d.key LIMIT $2`, cursor, limit+1)
+		if err != nil {
+			return err
+		}
+		out.Items, err = pgx.CollectRows(rows, pgx.RowToStructByPos[workflows.DraftSummary])
+		if len(out.Items) > limit {
+			out.Items = out.Items[:limit]
+			out.NextCursor = out.Items[limit-1].Key
+		}
+		return err
+	})
+	return
 }
 
 func (r *RecordRepository) WorkflowDraft(ctx context.Context, p access.Principal, key string) (workflows.Draft, error) {
@@ -341,9 +376,26 @@ func (t *recordTx) workflowActions() ([]workflows.Action, error) {
 	}
 	out := []workflows.Action{}
 	for _, d := range defs {
-		out = append(out, workflows.Action{Key: d.Key, Object: d.Object, Version: d.Version, Label: d.Label, Scope: d.Scope, Parameters: d.Parameters, Placements: d.Placements})
+		action := workflows.Action{Key: d.Key, Object: d.Object, Version: d.Version, Label: d.Label, Scope: d.Scope, Parameters: d.Parameters, Placements: d.Placements}
+		if t.actor.KeyID == "" {
+			action.Button = d.Button
+		} else {
+			action.Parameters = integrationParameters(action.Parameters)
+		}
+		out = append(out, action)
 	}
+	slices.SortStableFunc(out, func(a, b workflows.Action) int { return a.Button.Position - b.Button.Position })
 	return out, nil
+}
+
+// A human-facing field caption may describe internal working practices.
+// Integrations receive the original machine-readable parameter contract.
+func integrationParameters(in workflows.Parameters) workflows.Parameters {
+	out := make(workflows.Parameters, len(in))
+	for key, parameter := range in {
+		out[key] = workflows.Parameter{Kind: parameter.Kind, Required: parameter.Required}
+	}
+	return out
 }
 
 func (t *recordTx) workflowHooks() ([]string, error) {

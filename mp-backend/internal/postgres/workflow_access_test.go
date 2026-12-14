@@ -12,6 +12,82 @@ import (
 	"mpcrm/internal/iam"
 )
 
+func TestWorkflowHistoryFollowsCurrentReadAccess(t *testing.T) {
+	ctx := t.Context()
+	r, pool, p := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
+	q, err := r.service.OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := workflowFixture{t, r.RecordRepository, pool, p, q}
+	actor := discussionMember(t, r, p, "reviewer@example.com")
+	role := fCreate(t, r, p, "Role", map[string]any{"name": "Reviewer", "key": "reviewer", "users": []any{map[string]any{"id": actor.SubjectID}}})
+	row := fCreate(t, r, p, "Note", map[string]any{"name": "Review"})
+	draft := f.publish("review", `{"label":"Review","object":"Note","scope":"record","placements":["button"],"button":{"label":"Check","icon":"check","variant":"solid","position":-2},"trigger":{"pipeline":true},"start":"confirm","nodes":{
+	"confirm":{"kind":"approval","assignee":{"ref":"context.actor"},"task":{"title":"Sign","description":"Review the note","approve":"Accept","reject":"Return"},"next":"done","else":"done"},
+	"done":{"kind":"end"}}}`)
+	draft.Definition.Button.Label = "Draft only"
+	draft.Definition.Label = "Draft"
+	draft.Definition.Object = "Task"
+	draft.Definition.Trigger.Pipeline = false
+	if _, err := f.SaveWorkflow(ctx, p, "review", draft); err != nil {
+		t.Fatal(err)
+	}
+	drafts, err := f.WorkflowDrafts(ctx, p, "", 10)
+	if err != nil || len(drafts.Items) != 1 {
+		t.Fatal(drafts, err)
+	}
+	if d := drafts.Items[0]; !d.Pipeline || d.PublishedLabel != "Review" || d.PublishedObject != "Note" || d.Label != "Draft" || d.Object != "Task" ||
+		d.Scope != "record" || d.PublishedScope != "record" || len(d.Placements) != 1 || d.Placements[0] != "button" || d.Button.Label != "Draft only" {
+		t.Fatal("draft changes leaked into active pipeline selection", d)
+	}
+	if _, err := f.WorkflowDrafts(ctx, actor, "", 10); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("ordinary account listed drafts", err)
+	}
+	grant := records.RoleGrant{RoleID: role.ID, Action: "read", Scope: "all"}
+	if err := r.publishACL(ctx, p, "Note", records.ObjectACL{Grants: []records.RoleGrant{grant}}); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := f.StartWorkflow(ctx, actor, "review", "run", wf.Input{ID: row.ID}, "review")
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions, err := f.WorkflowActions(ctx, actor)
+	if err != nil || len(actions) != 1 || actions[0].Button.Label != "Check" || actions[0].Button.Position != -2 || actions[0].Button.Icon != "check" {
+		t.Fatal(actions, err)
+	}
+	f.drain()
+	inbox, err := f.WorkflowInbox(ctx, actor)
+	if err != nil || len(inbox) != 1 || !inbox[0].Approval || inbox[0].Task.Title != "Sign" || inbox[0].Task.Approve != "Accept" || inbox[0].Task.Reject != "Return" {
+		t.Fatal(inbox, err)
+	}
+	if run, err := f.WorkflowRun(ctx, actor, receipt.ID); err != nil || !run.Approval || run.Task != inbox[0].Task || run.Task.Description != "Review the note" {
+		t.Fatal(run, err)
+	}
+	if page, err := f.WorkflowRuns(ctx, p, "review", "", 10); err != nil || len(page.Items) != 0 {
+		t.Fatal("another account's run was listed", page, err)
+	}
+	if page, err := f.WorkflowRuns(ctx, actor, "review", "", 10); err != nil || len(page.Items) != 1 || page.Items[0].ID != receipt.ID {
+		t.Fatal(page, err)
+	}
+	next, err := f.StartWorkflow(ctx, actor, "review", "run", wf.Input{ID: row.ID}, "followup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page, err := f.WorkflowRuns(ctx, actor, "", "", 1); err != nil || len(page.Items) != 1 || page.Items[0].Process != "review" || page.NextCursor != next.ID {
+		t.Fatal(page, err)
+	}
+	if page, err := f.WorkflowRuns(ctx, actor, "", next.ID, 1); err != nil || len(page.Items) != 1 || page.Items[0].ID != receipt.ID || page.NextCursor != "" {
+		t.Fatal(page, err)
+	}
+	if err := r.publishACL(ctx, p, "Note", records.ObjectACL{Grants: []records.RoleGrant{}}); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := f.WorkflowRuns(ctx, actor, "review", "", 10); err != nil || len(page.Items) != 0 {
+		t.Fatal("revoked object still visible", page, err)
+	}
+}
+
 func TestWorkflowWebhookApprovalChecksOriginalIntegration(t *testing.T) {
 	ctx := t.Context()
 	r, pool, p := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"qty":{"type":"integer"}}}`)}})
@@ -58,14 +134,20 @@ func TestWorkflowWebhookApprovalChecksOriginalIntegration(t *testing.T) {
 	}
 	f.drain()
 	inbox, err := f.WorkflowInbox(ctx, p)
-	if err != nil || len(inbox) != 1 || inbox[0].ID != receipt.ID || inbox[0].Object != "Note" || inbox[0].RecordID != row.ID || !inbox[0].Form["approved"].Required {
+	if err != nil || len(inbox) != 1 || !inbox[0].Approval || inbox[0].ID != receipt.ID || inbox[0].Object != "Note" || inbox[0].RecordID != row.ID || !inbox[0].Form["approved"].Required {
 		t.Fatal(inbox, err)
+	}
+	if err := r.RespondWorkflow(ctx, p, receipt.ID, "cancel", wf.Answer{}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("an assigned approver cannot cancel another principal's run", err)
 	}
 	answer := wf.Answer{Node: "confirm", Values: map[string]any{"approved": true}}
 	publish(grants[:1])
 	live, err := accounts.AuthenticateKey(ctx, rotated.Token)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if run, err := f.WorkflowRun(ctx, live, receipt.ID); err != nil || run.Approval || !run.Form["approved"].Required {
+		t.Fatal("unexpected integration approval projection", run, err)
 	}
 	if _, err := f.StartWorkflow(ctx, live, "order", "webhook", input, "hook"); !errors.Is(err, records.ErrForbidden) {
 		t.Fatal("receipt after loss of write permission", err)

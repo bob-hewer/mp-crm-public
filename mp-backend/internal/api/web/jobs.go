@@ -58,7 +58,7 @@ func (rt *Router) jobRoute(path string) (string, http.HandlerFunc, bool) {
 		case len(parts) == 3 && parts[0] == "groups" && parts[1] != "" && parts[2] == "queues":
 			method = "POST"
 		case len(parts) == 2 && parts[0] == "schedules" && identity.Valid(parts[1]):
-			method = "PUT, DELETE"
+			method = "PUT, PATCH, DELETE"
 		}
 		if method != "" {
 			return method, rt.sessionAction(func(w http.ResponseWriter, r *http.Request, p iam.Principal) { rt.jobSettings(w, r, p, parts) }), true
@@ -108,12 +108,15 @@ type jobSummary struct {
 	Attempts      int        `json:"attempts"`
 	Processed     int64      `json:"processed"`
 	CreatedAt     time.Time  `json:"createdAt"`
+	RunAt         *time.Time `json:"runAt,omitempty"`
+	CanCancel     bool       `json:"canCancel,omitempty"`
 	LastError     string     `json:"lastError,omitempty"`
 	LastFailureAt *time.Time `json:"lastFailureAt,omitempty"`
 }
 
 func summarizeJob(j jobs.Job) jobSummary {
-	out := jobSummary{ID: j.ID, Group: j.Group, Kind: j.Kind, ScheduleID: j.ScheduleID, QueueID: j.QueueID, State: j.State, Attempts: j.Attempts, Processed: j.Processed, CreatedAt: j.CreatedAt}
+	out := jobSummary{ID: j.ID, Group: j.Group, Kind: j.Kind, ScheduleID: j.ScheduleID, QueueID: j.QueueID, State: j.State, Attempts: j.Attempts, Processed: j.Processed, CreatedAt: j.CreatedAt, RunAt: j.RunAt}
+	out.CanCancel = j.CanCancel
 	if jobs.ValidFailureCode(j.LastError) {
 		out.LastError = j.LastError
 		out.LastFailureAt = j.LastFailureAt

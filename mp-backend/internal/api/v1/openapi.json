@@ -5568,6 +5568,29 @@
                   "type": "string",
                   "minLength": 1
                 },
+                "translations": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "label": { "type": "string" },
+                      "pluralLabel": { "type": "string" }
+                    }
+                  }
+                },
+                "pluralLabel": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "icon": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+                },
+                "color": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}$"
+                },
                 "navigation": {
                   "type": "boolean"
                 },

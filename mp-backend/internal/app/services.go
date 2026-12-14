@@ -129,6 +129,7 @@ func (i installation) launch(ctx context.Context) (*services, error) {
 		providers := webProviders(accounts, sessions, catalog, store)
 		providers.Webhooks = hooks
 		providers.Jobs = adminJobs
+		providers.StorageStatus = files.Status
 		providers.StorageFolders = adapters
 		providers.Storage = storageRepo.WithCatalog(catalog.Snapshot)
 		data.storage = fileAPI(files, store)

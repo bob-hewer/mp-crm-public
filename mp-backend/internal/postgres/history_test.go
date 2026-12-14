@@ -224,6 +224,31 @@ func TestRecordHistoryRechecksCurrentPermissions(t *testing.T) {
 		}
 	}
 	publish(grant, feed)
+	if _, err := r.Audit(ctx, reader, ref, records.HistoryQuery{}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("a card feed grant does not grant administrative audit access", err)
+	}
+	audit, err := r.Audit(ctx, admin, records.Ref{}, records.HistoryQuery{Limit: 1})
+	if err != nil || len(audit.Items) != 1 || audit.Items[0].ID != card.ID || audit.Items[0].Object != "Deal" ||
+		audit.Items[0].After["memo"] != "new secret" || audit.NextBefore != audit.Items[0].EventID {
+		t.Fatal(audit, err)
+	}
+	previous, err := r.Audit(ctx, admin, records.Ref{Object: "Deal"}, records.HistoryQuery{Before: audit.NextBefore})
+	if err != nil || len(previous.Items) != 3 || previous.Items[0].After["name"] != "revised" || previous.Items[2].ID != hidden.ID {
+		t.Fatal(previous, err)
+	}
+	events, err := r.Audit(ctx, admin, records.Ref{ID: card.ID}, records.HistoryQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cardHistory, err := r.History(ctx, admin, ref, records.HistoryQuery{})
+	left, _ := json.Marshal(events)
+	right, _ := json.Marshal(cardHistory)
+	if err != nil || string(left) != string(right) {
+		t.Fatal("audit differs from the authorized card history", events, cardHistory, err)
+	}
+	if other, err := r.Audit(ctx, admin, records.Ref{Object: "Role", ID: card.ID}, records.HistoryQuery{}); err != nil || len(other.Items) != 0 {
+		t.Fatal(other, err)
+	}
 	h, err := r.History(ctx, reader, ref, records.HistoryQuery{Limit: 1})
 	if err != nil || len(h.Items) != 1 || h.Items[0].After["name"] != "revised" || h.Items[0].Before["name"] != "allowed" || len(h.Items[0].Before) != 1 || len(h.Items[0].After) != 1 || h.NextBefore == 0 {
 		t.Fatal(h, err)

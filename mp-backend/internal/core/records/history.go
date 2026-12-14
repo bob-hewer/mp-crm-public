@@ -52,6 +52,16 @@ type HistoryPage struct {
 	NextBefore int64         `json:"nextBefore,omitempty"`
 }
 
+// An audit spans objects with different field definitions. Only the
+// single-record history route can resolve a field filter unambiguously.
+func ValidateAudit(ref Ref, q HistoryQuery) error {
+	if ref.Object != "" && !metadata.ValidObjectKey(ref.Object) || ref.ID != "" && !ValidID(ref.ID) ||
+		q.Field != "" || q.Action == "purge" {
+		return ErrInvalid
+	}
+	return q.Validate()
+}
+
 // Cursor advances over inaccessible events too. Only Items cross the wire.
 type ChangePage struct {
 	Items  []RecordChange
@@ -61,6 +71,7 @@ type ChangePage struct {
 
 type HistoryRepository interface {
 	History(context.Context, access.Principal, Ref, HistoryQuery) (HistoryPage, error)
+	Audit(context.Context, access.Principal, Ref, HistoryQuery) (HistoryPage, error)
 	ChangeHead(context.Context) (int64, error)
 	// Changes follows the object's stream when Ref.ID is empty.
 	Changes(ctx context.Context, actor access.Principal, ref Ref, after int64, limit int) (ChangePage, error)

@@ -2,7 +2,7 @@
 
 ## Browser theme in Go
 
-The [Go theme API](../../mp-backend/internal/api/web/theme.go) exposes two independent layers of the `theme` settings section. The instance supplies the defaults for all accounts. Each person can store overrides on their own account. The same document can contain the light and dark modes. A client chooses the active mode and applies a personal value in preference to the instance value for the same key. If neither layer has a key, use the built-in frontend default. The [React entry flow](CLIENT_RUNTIME.md#theme-documents) reads both layers after authentication and syncs explicit `mode` and `locale` choices at sign-in. [Storybook palettes](CLIENT_RUNTIME.md#workspace-and-preview-colors) stay in the browser and do not update either layer.
+The [Go theme API](../../mp-backend/internal/api/web/theme.go) exposes two independent layers of the `theme` settings section. The instance supplies the defaults for all accounts. Each person can store overrides on their own account. The same document can contain the light and dark modes. A client chooses the active mode and applies a personal value in preference to the instance value for the same key. If neither layer has a key, use the built-in frontend default. The [React entry flow](CLIENT_RUNTIME.md#theme-documents) reads both layers after authentication and syncs explicit `mode` and `locale` choices at sign-in. The [appearance editor](CLIENT_RUNTIME.md#theme-documents) stores the workspace dimensions and independent light and dark palettes in these layers. [Storybook drafts](CLIENT_RUNTIME.md#workspace-and-preview-colors) remain separate.
 
 Every operation uses [browser authentication](../ARCHITECTURE.md#browser-and-integration-api-contracts) and returns the same state on success. Use a session cookie and send `X-CSRF-Token` and the trusted origin for writes. These routes have no public v1 equivalent. GET and PUT responses use `Cache-Control: no-store`.
 
@@ -50,6 +50,8 @@ The first successful write advances `theme.revision` to 1. A user reading that v
 
 The result contains the common values and `personal.revision` 1. Use the returned documents as the next editing baseline. Serialize saves for each layer. To reset this user's overrides, send `{"themeRevision":1,"revision":1,"values":{}}`. To clear a single override, omit that key while sending the other personal entries. Do not copy the resolved theme into the personal document. That would freeze inherited defaults at their current values.
 
+The browser uses the shared layer for **General settings** and the personal layer for **Preferences**. Resetting sizes and colors removes only the keys recognized by the shell. Mode and language can be reset independently. The personal preferences reset also removes the recognized shell overrides. Unknown entries survive these actions. On conflict, **Reload from server** discards the pending change. **Apply to latest version** reads both documents again and overlays only the pending keys on the new revision. A cancelled preview makes no request.
+
 ### Format and conflicts
 
 * `values` is a flat object of up to 4,096 atomic keys. A key contains 1–160 ASCII characters in nonempty dot-separated segments made of letters, digits, underscores and hyphens. Dots do not imply traversal. An object or array value replaces the entire value at its key. JSON null is a value. Removing a key restores inheritance.
@@ -59,7 +61,25 @@ The result contains the common values and `personal.revision` 1. Use the returne
 * Send `application/json` without query parameters or an idempotency key. A write accepts at most 1 MiB and 32 nested containers including the envelope. Duplicate properties, unknown envelope members, invalid keys and absent required values return `400 invalid_theme`. The server returns `413 request_too_large` for oversized bodies and `415 unsupported_media_type` for unsupported media types. The caller cannot select an owner.
 * Errors use `{"error":"code"}`. A missing session returns `401 unauthorized`. An unauthorized instance save returns `403 theme_forbidden`. Origin and CSRF failures use the standard browser errors. A storage failure can return `503 theme_unavailable`.
 
-### Persistence and server cache
+## Workspace settings
+
+The `workspace` section uses the same [format and conflict rules](#format-and-conflicts) as the theme, with independent revisions. Its response contains `workspace` (defaults with `formatVersion`), `personal` and `canManage`. The current client supports format 1. Errors use the section name, including `invalid_workspace` and `workspace_conflict`.
+
+| Browser operation | Document |
+| --- | --- |
+| `GET /api/web/workspace` | Read both layers for the signed-in person. |
+| `PUT /api/web/admin/workspace` | An administrator replaces defaults with `formatVersion`, `revision` and `values`. All signed-in users can read this document. |
+| `PUT /api/web/workspace/preferences` | A person replaces their own overrides with `workspaceRevision`, personal `revision` and `values`. |
+
+[General and personal settings](../../mp-frontend/src/workspace/Settings.tsx) use the [workspace adapter](../../mp-frontend/src/workspace/preferences.ts). Instance phone settings supply `defaultCountry` and `displayFormat`. The client ignores personal overrides of these two keys. The interface mode, accent, Kanban width, task day start, time zone and [notification channels](GO_PUSH.md#browser-preferences-and-connection) accept personal overrides. The time zone falls back to the device zone. The calendar uses it for timed events and keeps date-only values on their civil dates. The [navigation editor](NAVIGATION.md) stores the common menu under `navigation` and personal folder expansion under `sidebarFolders`.
+
+[Record view settings](../../mp-frontend/src/workspace/record-view-settings.ts) use one atomic `recordViews.<object>` key per object in each workspace layer. Saved views and their permissions remain separate from these [display preferences](RECORD_VIEWS.md). The global calendar uses the `calendar` key in the personal layer. Updating one key preserves unrelated views, calendar settings and personal choices.
+
+Resetting a personal field removes its override and shows the shared value during the request. Confirming the full reset in personal settings removes the personal interface mode, accent, Kanban width, task day start, time zone and notification preferences. It separately removes the theme mode, language and [appearance customizations](CLIENT_RUNTIME.md). The reset preserves other keys, including navigation state, calendar and record views. Each section saves independently, so one can succeed while the other still needs attention.
+
+On a workspace conflict the editor keeps the proposed value or deletion visible. Loading the server version discards the proposal. Reapplying first reads both current revisions and then writes the proposed keys over the fresh layer. Other keys from the fresh document survive. Conflicts are resolved per atomic key, including structured keys such as notification preferences. A second conflict still requires an explicit choice.
+
+## Persistence and server cache
 
 The [account repository](../../mp-backend/internal/postgres/preferences.go) stores one PostgreSQL document per section and owner. A null owner denotes the instance. The unique constraint covers null owners too. Deleting an account removes its personal documents. The registration seal records the store identity so publication detects a lost or replaced table. Keep these records with the database backup.
 
@@ -69,4 +89,10 @@ The [Redis cache](../../mp-backend/internal/redis/preferences.go) stores the two
 
 An operator can clear this installation’s reconstructible theme entries during maintenance with [`mpcrm cache clear`](GO_CLI.md#cache-clear). A subsequent read repopulates them from PostgreSQL.
 
-To introduce another preferences section, register its key and initial defaults, define its format, write policy and request validation, and use the same section-scoped repository and cache. The web API currently exposes only the theme section.
+To introduce another preferences section, register its key and initial defaults, define its format, write policy and request validation, and use the same section-scoped repository and cache.
+
+## Delegated workspace actions
+
+`GET /api/web/workspace`, `PUT /api/web/workspace/preferences` and `PUT /api/web/admin/workspace` return the same workspace snapshot. Administrators receive `canManage: true`. For a delegated human account, the optional `adminActions` map contains only resources with current grants. For example, `{"jobs":["read"],"storage":["read","update"]}` offers queue monitoring and storage settings. The published `jobs`, `storage` and `metadata` resources have independent `read` and `update` actions. The `apiKeys` resource has `update` only. The theme response omits this map.
+
+The [reader](../../mp-backend/internal/postgres/preferences.go) projects these navigation hints from the active publication and the same [role membership](../../mp-backend/internal/postgres/object_acl.go) as the [resource checks](ACL.md#file-and-administration-permissions). The workspace query reads the publication digest and membership with the two preference revisions. A mismatch with the in-memory catalog suppresses delegated hints until the catalog catches up. The cache stores only the preference documents. Each protected operation checks live permissions independently, including any consumer or record permissions required by that operation.

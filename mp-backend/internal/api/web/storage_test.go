@@ -16,6 +16,7 @@ type storageAdminSpy struct {
 	prepareErr        error
 	settings          []string
 	denyInTransaction bool
+	inTransaction     bool
 }
 
 func (s *storageAdminSpy) Prepare(_ context.Context, c storage.Config) (storage.Config, error) {
@@ -26,6 +27,8 @@ func (s *storageAdminSpy) WithSettingsAccess(ctx context.Context, p iam.Principa
 	if p.SubjectID != "account" || s.denyInTransaction {
 		return access.ErrForbidden
 	}
+	s.inTransaction = true
+	defer func() { s.inTransaction = false }()
 	return fn(s)
 }
 func (s *storageAdminSpy) CreateConnection(_ context.Context, name string, c storage.Config) (storage.Connection, error) {
@@ -108,5 +111,33 @@ func TestStorageSettingsReadAndUpdateAreAuthorizedInTransaction(t *testing.T) {
 		if w.Code != 403 || len(spy.settings) != 1 || spy.settings[0] != tt.grant {
 			t.Fatal("failed to apply current settings ACL", tt.method, w.Code, spy.settings)
 		}
+	}
+}
+
+func TestStorageStatusKeepsNetworkCallsOutsideSettingsTransaction(t *testing.T) {
+	spy := new(storageAdminSpy)
+	calls := 0
+	h := NewRouter(origin, Providers{
+		Sessions: new(testIAM), Storage: spy,
+		CanAccessResource: func(_ context.Context, _ iam.Principal, domain, resource, action string) (bool, error) {
+			return domain == "admin" && resource == "storage" && action == "read", nil
+		},
+		StorageStatus: func(_ context.Context, purpose string) ([]storage.PurposeStatus, error) {
+			calls++
+			if purpose != "" || spy.inTransaction {
+				t.Fatal("wrong probe scope")
+			}
+			return []storage.PurposeStatus{{Purpose: "files", Primary: &storage.ConnectionStatus{ID: "local", Type: "local", Health: "healthy", Reachable: true}}}, nil
+		},
+	})
+	const path = "/admin/storage/status"
+	cookie := h.cookie(sessionCookie, "signed-in").String()
+	spy.denyInTransaction = true
+	if w := call(h, "GET", path, "", "Cookie", cookie); w.Code != 403 || calls != 0 {
+		t.Fatal(w.Code, calls)
+	}
+	spy.denyInTransaction = false
+	if w := call(h, "GET", path, "", "Cookie", cookie); w.Code != 200 || calls != 1 || !strings.Contains(w.Body.String(), `"reachable":true`) {
+		t.Fatal(w.Code, w.Body.String())
 	}
 }

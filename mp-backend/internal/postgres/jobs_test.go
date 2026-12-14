@@ -334,11 +334,33 @@ func TestJobsProtectedSettingsAndScheduleOwnership(t *testing.T) {
 	var owned jobs.Schedule
 	err = r.WithSettingsAccess(ctx, admin, "update", func(a jobs.Administration) error {
 		var err error
-		owned, err = a.SaveSchedule(ctx, jobs.Schedule{Kind: "export", Group: "bulk", Cron: "0 * * * *", Enabled: true})
+		owned, err = a.SaveSchedule(ctx, jobs.Schedule{Kind: bulk.ExportKind, Group: bulk.Group, Cron: "0 * * * *", Enabled: true, Payload: json.RawMessage(`{"object":"Album"}`)})
 		return err
 	})
 	if err != nil || owned.SubjectID != admin.SubjectID {
 		t.Fatal(owned, err)
+	}
+	err = r.WithSettingsAccess(ctx, admin, "read", func(a jobs.Administration) error {
+		_, err := a.LockOwnedExportSchedule(ctx, owned.ID)
+		return err
+	})
+	if !errors.Is(err, access.ErrForbidden) {
+		t.Fatal("read grant exposed the stored selection", err)
+	}
+	err = r.WithSettingsAccess(ctx, admin, "update", func(a jobs.Administration) error {
+		s, err := a.LockOwnedExportSchedule(ctx, owned.ID)
+		if err != nil || string(s.Payload) != string(owned.Payload) {
+			t.Fatal("load own export for timing change", s, err)
+		}
+		s.Enabled = false
+		changed, err := a.SaveSchedule(ctx, s)
+		if err != nil || changed.Enabled || changed.NextRun != nil || string(changed.Payload) != string(owned.Payload) {
+			t.Fatal("schedule changed selection", changed, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	for _, update := range []bool{false, true} {
 		err = r.WithSettingsAccess(ctx, admin, "update", func(a jobs.Administration) error {
@@ -356,11 +378,14 @@ func TestJobsProtectedSettingsAndScheduleOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	formerUser, err := r.SaveSchedule(ctx, jobs.Schedule{SubjectID: identity.New(), Group: "bulk", Kind: "export", Cron: "0 * * * *", Enabled: true})
+	formerUser, err := r.SaveSchedule(ctx, jobs.Schedule{SubjectID: identity.New(), Group: bulk.Group, Kind: bulk.ExportKind, Cron: "0 * * * *", Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	err = r.WithSettingsAccess(ctx, admin, "update", func(a jobs.Administration) error {
+		if _, e := a.LockOwnedExportSchedule(ctx, formerUser.ID); !errors.Is(e, jobs.ErrNotFound) {
+			t.Fatal("foreign export selection", e)
+		}
 		_, err := a.SaveSchedule(ctx, jobs.Schedule{ID: formerUser.ID, Kind: "export", Group: "bulk", Cron: "0 1 * * *", Enabled: true})
 		return err
 	})
@@ -782,6 +807,11 @@ func TestOwnerCancelFencesClaimAndKeepsCommittedPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	active := claim()
+	list := *r
+	list.adminSubject = "owner"
+	if rows, err := list.ListJobs(ctx, jobs.Filter{Group: bulk.Group}); err != nil || len(rows) != 1 || !rows[0].CanCancel {
+		t.Fatal("running owned import", rows, err)
+	}
 	if _, err = r.CancelOwnedJob(ctx, active.ID, "other"); !errors.Is(err, jobs.ErrNotFound) {
 		t.Fatal(err)
 	}
@@ -793,6 +823,9 @@ func TestOwnerCancelFencesClaimAndKeepsCommittedPages(t *testing.T) {
 	}
 	if err = r.Finish(ctx, active, jobs.Step{Done: true}); !errors.Is(err, jobs.ErrLeaseLost) {
 		t.Fatal(err)
+	}
+	if rows, err := list.ListJobs(ctx, jobs.Filter{Group: bulk.Group}); err != nil || len(rows) != 1 || rows[0].CanCancel {
+		t.Fatal("canceled import advertised cancellation", rows, err)
 	}
 	if j, err := r.Enqueue(ctx, req); err != nil || j.ID != queued.ID || j.State != "canceled" {
 		t.Fatal(j, err)

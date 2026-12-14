@@ -82,4 +82,22 @@ func testBrowserThemes(t *testing.T, admin, member browserIAMClient) {
 	if reset.Personal.Revision != 2 || len(reset.Personal.Values) != 0 {
 		t.Fatal(reset)
 	}
+
+	// Workspace defaults are independent of theme and belong to the instance.
+	const workspace = "/api/web/workspace"
+	const settings = "/api/web/admin/workspace"
+	phone := []byte(`{"formatVersion":1,"revision":0,"values":{"defaultCountry":"RU"}}`)
+	member.call("PUT", settings, b.CSRFToken, phone, 403, nil)
+	admin.call("PUT", settings, a.CSRFToken, phone, 200, nil)
+	change := []byte(`{"workspaceRevision":1,"revision":0,"values":{"kanbanColumnWidth":320}}`)
+	member.call("PUT", workspace+"/preferences", b.CSRFToken, change, 200, nil)
+	member.call("PUT", workspace+"/preferences", b.CSRFToken, change, 409, nil)
+	var prefs struct {
+		Workspace struct{ Values map[string]string }
+		Personal  struct{ Values map[string]int }
+	}
+	member.call("GET", workspace, "", nil, 200, &prefs)
+	if prefs.Workspace.Values["defaultCountry"] != "RU" || prefs.Personal.Values["kanbanColumnWidth"] != 320 {
+		t.Fatal(prefs)
+	}
 }

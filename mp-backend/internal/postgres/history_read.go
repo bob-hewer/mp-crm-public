@@ -44,11 +44,16 @@ func (t *recordTx) historyView(ref records.Ref) (*historyView, error) {
 		return nil, err
 	}
 	d := t.decisions[ref.Object]
-	v := &historyView{t: t, ref: ref, decision: d, attrs: map[string][]metadata.Attribute{}, columns: map[string]metadata.Attribute{}}
+	var scopes metadata.RowScopes
 	mask := t.scopeExpr(ref.Object, d, d.RequiredScopes("read")|d.RequiredScopes("read_feed"), &plan.args)
-	if err := t.QueryRow(t.ctx, "SELECT "+mask+plan.tables+plan.from, plan.args...).Scan(&v.mask); err != nil {
+	if err := t.QueryRow(t.ctx, "SELECT "+mask+plan.tables+plan.from, plan.args...).Scan(&scopes); err != nil {
 		return nil, err
 	}
+	return t.historyProjection(ref, d, scopes)
+}
+
+func (t *recordTx) historyProjection(ref records.Ref, d metadata.RecordAccess, scopes metadata.RowScopes) (*historyView, error) {
+	v := &historyView{t: t, ref: ref, decision: d, mask: scopes, attrs: map[string][]metadata.Attribute{}, columns: map[string]metadata.Attribute{}}
 	if !v.allowed("", "") {
 		return nil, records.ErrNotFound
 	}
@@ -271,18 +276,18 @@ func (v *historyView) item(row historyRow, targets historyTargets, q records.His
 	return item, match && (item.Action != "update" || len(item.After) > 0), nil
 }
 
-func (v *historyView) page(q records.HistoryQuery) (records.HistoryPage, error) {
+func (t *recordTx) historyPage(ref records.Ref, q records.HistoryQuery, single *historyView) (records.HistoryPage, error) {
 	page := records.HistoryPage{Items: []records.HistoryItem{}}
 	// Narrow the stored candidates without treating this coarse filter as
 	// proof that a changed role or collection member can be shown.
 	columns := []string{}
-	if q.Field != "" {
-		for key, a := range v.columns {
+	if q.Field != "" && single != nil {
+		for key, a := range single.columns {
 			if a.Field == q.Field || key == q.Field {
 				columns = append(columns, key)
 			}
 		}
-		if len(columns) == 0 && !v.canIdentify(q.Field) {
+		if len(columns) == 0 && !single.canIdentify(q.Field) {
 			return page, nil
 		}
 	}
@@ -295,8 +300,14 @@ func (v *historyView) page(q records.HistoryQuery) (records.HistoryPage, error) 
 	// Fetch bounded chunks until one extra *visible* item establishes a cursor.
 	const chunk = 16
 	for {
-		args := []any{v.ref.Object, v.ref.ID}
-		sql := "SELECT event_id,version,action,changed_at,actor_id::text,values_before,values_after FROM " + recordChanges + " WHERE object_key=$1 AND record_id=$2 AND action<>'purge'"
+		args := []any{}
+		sql := "SELECT object_key,record_id::text,event_id,version,action,changed_at,actor_id::text,values_before,values_after FROM " + recordChanges + " WHERE action<>'purge'"
+		if ref.Object != "" {
+			sql += " AND object_key=" + addArg(&args, ref.Object)
+		}
+		if ref.ID != "" {
+			sql += " AND record_id=" + addArg(&args, ref.ID)
+		}
 		if q.Before != 0 {
 			sql += " AND event_id<" + addArg(&args, q.Before)
 		}
@@ -309,26 +320,45 @@ func (v *historyView) page(q records.HistoryQuery) (records.HistoryPage, error) 
 		if q.Field != "" {
 			sql += " AND (values_after->'columns' ?| " + addArg(&args, columns) + " OR values_after->'links' ? " + addArg(&args, q.Field) + ")"
 		}
-		cursor, err := v.t.Query(v.t.ctx, sql+" ORDER BY event_id DESC LIMIT "+addArg(&args, chunk), args...)
+		cursor, err := t.Query(t.ctx, sql+" ORDER BY event_id DESC LIMIT "+addArg(&args, chunk), args...)
 		if err != nil {
 			return page, err
 		}
 		rows, err := pgx.CollectRows(cursor, func(row pgx.CollectableRow) (historyRow, error) {
 			var h historyRow
-			h.Object, h.ID = v.ref.Object, v.ref.ID
-			err := row.Scan(&h.EventID, &h.Version, &h.Action, &h.At, &h.ActorID, &h.before, &h.after)
+			err := row.Scan(&h.Object, &h.ID, &h.EventID, &h.Version, &h.Action, &h.At, &h.ActorID, &h.before, &h.after)
 			return h, err
 		})
 		if err != nil {
 			return page, err
 		}
-		visible, err := v.visibleTargets(rows)
-		if err != nil {
-			return page, err
+		views := map[records.Ref]*historyView{ref: single}
+		if single == nil {
+			views, err = t.auditViews(rows)
+			if err != nil {
+				return page, err
+			}
+		}
+		byProjection := map[*historyView][]historyRow{}
+		for _, row := range rows {
+			if v := views[records.Ref{Object: row.Object, ID: row.ID}]; v != nil {
+				byProjection[v] = append(byProjection[v], row)
+			}
+		}
+		visible := map[*historyView]historyTargets{}
+		for v, group := range byProjection {
+			visible[v], err = v.visibleTargets(group)
+			if err != nil {
+				return page, err
+			}
 		}
 		for _, row := range rows {
 			q.Before = row.EventID
-			item, keep, err := v.item(row, visible, q)
+			v := views[records.Ref{Object: row.Object, ID: row.ID}]
+			if v == nil {
+				continue
+			}
+			item, keep, err := v.item(row, visible[v], q)
 			if err != nil {
 				return page, err
 			}
@@ -365,7 +395,7 @@ func (r *RecordRepository) History(ctx context.Context, p access.Principal, ref 
 		if err != nil {
 			return err
 		}
-		page, err = view.page(q)
+		page, err = t.historyPage(ref, q, view)
 		return err
 	})
 	if err != nil {

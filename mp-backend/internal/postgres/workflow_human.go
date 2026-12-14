@@ -30,6 +30,11 @@ func (r *RecordRepository) WorkflowRun(ctx context.Context, p access.Principal, 
 			return err
 		}
 		out = s.Run
+		if p.KeyID != "" {
+			out.Approval = false
+			out.Task = workflows.Task{}
+			out.Form = integrationParameters(out.Form)
+		}
 		out.History = []workflows.Entry{}
 		var e workflows.Entry
 		_, err = pgx.ForEachRow(rows, []any{&e.Node, &e.Iteration, &e.Status, &e.Child, &e.Delivery, &e.At}, func() error { out.History = append(out.History, e); return nil })
@@ -51,6 +56,76 @@ func (s *continuation) visible(t *recordTx) error {
 	return nil
 }
 
+// Both lists must apply the current object and row scopes before the page
+// boundary. The object can differ between versions of the same process.
+func (t *recordTx) workflowVisibility(objects []string, args *[]any) (string, error) {
+	var filters []string
+	for _, obj := range objects {
+		err := t.allow(obj, "read")
+		if errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		objectParam := addArg(args, obj)
+		scope := t.scopeFilter(obj, t.decisions[obj], "read", args)
+		filters = append(filters, `(v.definition->>'object'=`+objectParam+` AND
+      (NOT (r.frame ? 'context.id') OR EXISTS(SELECT FROM `+objectTable(obj)+` o
+       WHERE o.id=(r.frame->'context.id'->>'Data')::uuid AND `+scope+`)))`)
+	}
+	return strings.Join(filters, " OR "), nil
+}
+
+func (r *RecordRepository) WorkflowRuns(ctx context.Context, p access.Principal, key, cursor string, limit int) (out workflows.Page[workflows.RunSummary], err error) {
+	if p.KeyID != "" {
+		return out, records.ErrForbidden
+	}
+	if key != "" && !workflows.ValidName(key) || limit < 1 || limit > records.MaxRequestRecords || cursor != "" && !records.ValidID(cursor) {
+		return out, records.ErrInvalid
+	}
+	out.Items = []workflows.RunSummary{}
+	err = r.run(ctx, p, func(t *recordTx) error {
+		if err := authorizePrincipal(ctx, t.Tx, p, ""); err != nil {
+			return err
+		}
+		rows, err := t.Query(ctx, `SELECT DISTINCT v.definition->>'object' FROM `+workflowVersions+` v
+			WHERE ($2='' OR v.key=$2) AND EXISTS (SELECT FROM `+workflowRuns+` r
+				WHERE r.actor=$1 AND r.credential='' AND r.key=v.key AND r.version=v.version)`, p.SubjectID, key)
+		if err != nil {
+			return err
+		}
+		objects, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		args := []any{p.SubjectID, key}
+		visible, err := t.workflowVisibility(objects, &args)
+		if err != nil || visible == "" {
+			return err
+		}
+		stmt := `SELECT r.id::text,r.key,r.version,r.status,r.node,r.created_at FROM ` + workflowRuns + ` r
+			JOIN ` + workflowVersions + ` v USING(key,version)
+			WHERE r.actor=$1 AND r.credential='' AND ($2='' OR r.key=$2) AND (` + visible + `)`
+		if cursor != "" {
+			stmt += ` AND (r.created_at, r.id) < (SELECT created_at, id FROM ` + workflowRuns + `
+				WHERE actor=$1 AND credential='' AND ($2='' OR key=$2) AND id=` + addArg(&args, cursor) + `)`
+		}
+		stmt += " ORDER BY r.created_at DESC,r.id DESC LIMIT " + addArg(&args, limit+1)
+		rows, err = t.Query(ctx, stmt, args...)
+		if err != nil {
+			return err
+		}
+		out.Items, err = pgx.CollectRows(rows, pgx.RowToStructByPos[workflows.RunSummary])
+		if len(out.Items) > limit {
+			out.Items = out.Items[:limit]
+			out.NextCursor = out.Items[limit-1].ID
+		}
+		return err
+	})
+	return
+}
+
 func (r *RecordRepository) WorkflowInbox(ctx context.Context, p access.Principal) (out []workflows.Run, err error) {
 	out = []workflows.Run{}
 	if p.KeyID != "" {
@@ -60,7 +135,7 @@ func (r *RecordRepository) WorkflowInbox(ctx context.Context, p access.Principal
 		if err := authorizePrincipal(ctx, t.Tx, p, ""); err != nil {
 			return err
 		}
-		// Use only the routed object, record ID and form schema. The caller never
+		// Use only the routed object, record ID, task copy and form schema. The caller never
 		// needs the execution inputs or other nodes to render a pending task.
 		const source = ` FROM ` + workflowRuns + ` r JOIN ` + workflowVersions + ` v USING(key,version)
      WHERE r.status='waiting' AND r.assignee=$1`
@@ -73,28 +148,15 @@ func (r *RecordRepository) WorkflowInbox(ctx context.Context, p access.Principal
 			return err
 		}
 		args := []any{p.SubjectID}
-		var filters []string
-		for _, obj := range objects {
-			err := t.allow(obj, "read")
-			if errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			objectParam := addArg(&args, obj)
-			scope := t.scopeFilter(obj, t.decisions[obj], "read", &args)
-			filters = append(filters, `(v.definition->>'object'=`+objectParam+` AND
-      (NOT (r.frame ? 'context.id') OR EXISTS(SELECT FROM `+objectTable(obj)+` o
-       WHERE o.id=(r.frame->'context.id'->>'Data')::uuid AND `+scope+`)))`)
-		}
-		if len(filters) == 0 {
-			return nil
+		visible, err := t.workflowVisibility(objects, &args)
+		if err != nil || visible == "" {
+			return err
 		}
 		stmt := `SELECT r.id::text,r.key,r.version,r.node,r.cause,coalesce(r.parent::text,''),
     v.definition->>'object',coalesce(r.frame->'context.id'->>'Data',''),
-    v.definition->'nodes'->r.node->>'kind',v.definition->'nodes'->r.node->'form'` +
-			source + " AND (" + strings.Join(filters, " OR ") + ") ORDER BY r.created_at,r.id LIMIT " + addArg(&args, records.MaxRequestRecords)
+    v.definition->'nodes'->r.node->>'kind',v.definition->'nodes'->r.node->'form',
+    coalesce(v.definition->'nodes'->r.node->'task','{}'::jsonb)` +
+			source + " AND (" + visible + ") ORDER BY r.created_at,r.id LIMIT " + addArg(&args, records.MaxRequestRecords)
 		rows, err = t.Query(ctx, stmt, args...)
 		if err != nil {
 			return err
@@ -102,8 +164,9 @@ func (r *RecordRepository) WorkflowInbox(ctx context.Context, p access.Principal
 		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (workflows.Run, error) {
 			var kind string
 			s := workflows.Run{Status: "waiting", Assignee: p.SubjectID, History: []workflows.Entry{}}
-			err := row.Scan(&s.ID, &s.Process, &s.Version, &s.Node, &s.Cause, &s.Parent, &s.Object, &s.RecordID, &kind, &s.Form)
+			err := row.Scan(&s.ID, &s.Process, &s.Version, &s.Node, &s.Cause, &s.Parent, &s.Object, &s.RecordID, &kind, &s.Form, &s.Task)
 			if kind == "approval" {
+				s.Approval = true
 				s.Form = approvalForm()
 			}
 			return s, err

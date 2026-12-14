@@ -48,6 +48,7 @@ Paths below are relative to the prefix in each heading, except where the full `/
 | Relative paths | Use and access |
 | --- | --- |
 | `/iam`, `/profile`, `/profile/avatar` | [Setup and login](AUTHENTICATION.md), session and password changes, the caller's profile and [avatars](GO_ATTACHMENTS.md#images-and-avatars). |
+| `/workspace`, `/workspace/preferences` | Read instance and personal [workspace settings](PREFERENCES.md#workspace-settings) and replace the caller’s overrides. |
 | `/theme`, `/theme/preferences` | Read the effective [theme](PREFERENCES.md#browser-theme-in-go) and save personal settings. |
 | Object `/drafts`, `/layouts/{key}` and `/conflicts` | Maintain [private drafts](RECORDS.md#editing-a-server-side-draft), fetch or change authorized [layouts](GO_METADATA.md#editor-layouts) and review [integration conflicts](RECORDS.md#reviewing-integration-conflicts). |
 | Record `/validate`, draft `/validate`, relation `/validate` and `/delta` | Check proposed changes before saving and apply [atomic membership edits](RECORDS.md#atomic-membership-edits). |
@@ -55,7 +56,7 @@ Paths below are relative to the prefix in each heading, except where the full `/
 | `/favorites`, `/notifications`, `/notifications/push` | Read personal lists and inbox items and register [push delivery](GO_PUSH.md). |
 | `/live` | Subscribe over WebSocket to a [table window or saved card](LIVE_UPDATES.md#live-pages) with current values, or follow [change notifications](LIVE_UPDATES.md#change-notifications). |
 | `/presentation`, `/tasks`, `/planning` | [Boards, calendars and analytics](GO_PRESENTATION.md), [task operations](GO_TASKS.md), [availability and resource reservations](GO_RESOURCES.md). Each service checks access to the underlying data. |
-| `/workflow-inbox`, `/workflow-runs/{id}/answer` | Read assigned work and answer [human workflow steps](GO_WORKFLOWS.md#triggers-and-human-work). |
+| `/workflow-inbox`, `/workflow-runs`, `/workflow-runs/{id}/answer` | Read assigned work and answer [human workflow steps](GO_WORKFLOWS.md#triggers-and-human-work). Page through [personal runs](GO_WORKFLOWS.md#execution-and-recovery). |
 | `/jobs`, `/jobs/imports`, `/jobs/exports`, `/jobs/{id}` | Start [imports and exports](GO_JOBS_API.md#bulk-imports-and-exports), inspect the caller's jobs, cancel a run or retrieve results. |
 | `/documents/convert` | Convert [document content](FIELD_VALUES_GO.md#editor-conversion) for editing. |
 
@@ -65,13 +66,15 @@ The server checks each settings grant and any additional conditions on the targe
 
 | Relative paths | Use and access |
 | --- | --- |
+| `/workspace` | Administrators can replace the instance [workspace settings](PREFERENCES.md#workspace-settings). |
 | `/iam`, `/acl`, `/theme` | Administrator operations for [accounts and invitations](AUTHENTICATION.md#browser-profile-and-invitations-in-go), [object and role policies](ACL.md) and the installation theme. |
 | `/metadata` and `/metadata/preview` | Read, preview or publish [object definitions](GO_METADATA.md#saving-an-object) under metadata permissions and factory protection. |
 | `/configuration/export`, `/configuration/preview`, `/configuration/apply` | POST operations for [portable JSON packages](RECORD_EXCHANGE.md#portable-configuration) under human administrator and metadata update checks. |
 | `/imports/legacy` | Inspect, preview and apply [ZIP configuration imports](GO_LEGACY_IMPORT.md#browser-requests). Requires a human administrator with metadata update access. |
 | `/api-keys` and `/webhooks` | [Issue, rotate and revoke keys](INTEGRATIONS.md#api-key-lifecycle) and manage [outgoing subscriptions](GO_WEBHOOKS.md). |
 | `/jobs` and `/storage` | Inspect and administer [queues and schedules](GO_JOBS_API.md#operating-the-queues) or [connections, folders and assignments](GO_STORAGE.md#administrator-web-api). |
-| `/workflows/{key}` | A human administrator can edit and [publish workflows](GO_WORKFLOWS.md#publish-a-process). |
+| `/audit` | Human administrators can browse and filter [visible record changes](GO_HISTORY.md#administrative-audit) across objects. |
+| `/workflows`, `/workflows/{key}` | A human administrator can list drafts, edit and [publish workflows](GO_WORKFLOWS.md#publish-a-process). |
 
 ### Integration families under /api/v1
 

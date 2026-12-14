@@ -48,6 +48,7 @@ func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (r
 	if !partial {
 		keys, _ = t.cat.RecordFields(object)
 	}
+	translations := t.cat.Translations(object)
 	pending := slices.Clone(keys)
 	seen := map[string]bool{}
 	for len(pending) > 0 {
@@ -67,6 +68,18 @@ func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (r
 		}
 		if len(field.Attributes) == 0 {
 			continue
+		}
+		captions := map[string]string{}
+		for locale, text := range translations {
+			if label := text.Fields[key]; label != "" {
+				captions[locale] = label
+			}
+		}
+		if len(captions) > 0 {
+			if field.Settings == nil {
+				field.Settings = map[string]json.RawMessage{}
+			}
+			field.Settings["translations"], _ = json.Marshal(captions)
 		}
 		view.Fields[key] = field
 		if partial {
@@ -193,7 +206,12 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 	// Never send raw object definitions, candidate policies, validation
 	// predicates, hidden program inputs, defaults, ACLs or workflow settings.
 	out.Settings = map[string]json.RawMessage{}
-	settings := []string{"label", "description", "presentation", "required", "editability", "nullable", "min", "max", "minLength", "maxLength", "minItems", "maxItems", "preserveEmpty", "precision", "currency", "allowCustomOptions", "options", "materialized", "allowCreate"}
+	settings := []string{
+		"label", "description", "presentation", "required", "editability", "nullable", "min", "max",
+		"minLength", "maxLength", "minItems", "maxItems", "preserveEmpty", "precision", "currency",
+		"allowCustomOptions", "options", "materialized", "allowCreate", "displayMode", "displayFormat",
+		"relativeDisplay", "format", "defaultCountry",
+	}
 	if labelsOnly {
 		settings = []string{"label", "description"}
 	} else if f.Type == "image" {

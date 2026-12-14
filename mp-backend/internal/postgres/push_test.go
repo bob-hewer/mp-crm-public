@@ -5,6 +5,7 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/preferences"
 	"mpcrm/internal/core/push"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
@@ -62,7 +64,7 @@ func TestPushSubscriptionExpiryAndAtomicEnqueue(t *testing.T) {
 	notice := records.NewID()
 	rollback := errors.New("notification rolled back")
 	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		if err := enqueueInboxPush(ctx, tx, p.SubjectID, notice); err != nil {
+		if err := enqueueInboxPush(ctx, tx, p.SubjectID, notice, records.Mention); err != nil {
 			return err
 		}
 		return rollback
@@ -213,6 +215,36 @@ func TestPushRechecksAccessAfterRetryAndFencesRevocation(t *testing.T) {
 		}
 	}
 	worker.Send = func(context.Context, push.Target) (int, error) { t.Fatal("sent a stale wake-up"); return 0, nil }
+
+	// An existing device remains enabled until its owner opts out. A change
+	// suppresses pending jobs and new jobs, without losing the durable inbox.
+	mention()
+	pending := claim()
+	muted, err := accounts.SavePersonal(ctx, member, preferences.Workspace, 0, preferences.Personal{
+		Values: preferences.Values{"notifications": json.RawMessage(`{"categories":{"mention":{"popup":true,"push":false}}}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	skipped, err := worker.Run(ctx, pending)
+	if err != nil || !skipped.Done || skipped.Processed != 0 {
+		t.Fatal("sent a muted category", skipped, err)
+	}
+	if err := queue.Finish(ctx, pending, skipped); err != nil {
+		t.Fatal(err)
+	}
+	mention()
+	if _, err := queue.Claim(ctx, []string{push.WakeKind}, time.Minute); !errors.Is(err, jobs.ErrEmpty) {
+		t.Fatal("enqueued a muted category", err)
+	}
+	if inbox, err := repo.Notifications(ctx, member, records.Mention, "", 2); err != nil || len(inbox.Items) != 2 || inbox.Unread < 2 {
+		t.Fatal("muting push changed the inbox", err)
+	}
+	if _, err := accounts.SavePersonal(ctx, member, preferences.Workspace, muted.Defaults.Revision, preferences.Personal{
+		Revision: muted.Personal.Revision, Values: preferences.Values{},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	for _, action := range []string{"read", "dismiss", "unsubscribe"} {
 		mention()
 		job := claim()

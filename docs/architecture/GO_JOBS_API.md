@@ -4,9 +4,13 @@ These routes live under `/api/web` on the Go daemon. The browser sends its CRM s
 
 For a batch update, archive, deletion, restoration or purge use the [record batch routes](RECORDS.md#selecting-and-changing-multiple-records) on either API. Keep the returned `jobId`. The owner list for imports and exports excludes these changes.
 
+The [jobs screen](../../mp-frontend/src/workspace/Jobs.tsx) at `/crm/jobs` separates global runs, personal imports and exports, queue diagnostics and recurring schedules. The [job editor](../../mp-frontend/src/workspace/JobEditor.tsx) loads the selected record and its schema before queuing a versioned update. The optional time uses the operator's display zone and is sent as an instant. File uploads stay in the record editor. Editing a schedule keeps its export settings. Choose replacement to supply a new selection.
+
 ## Operating the queues
 
 The published `admin/jobs` resource has `read` and `update` actions. GET requests require `read`. Creating, updating and deleting settings require `update`. The two grants are independent. The factory grants neither to the General role. A human with the administrative bypass or the corresponding delegated grant can use the settings endpoints. The server checks the current grant again inside the database transaction that performs the operation.
+
+The browser uses the [delegated workspace actions](PREFERENCES.md#delegated-workspace-actions) to show Background jobs in Settings. A delegated reader can review queues, runs and schedules. Changing queue settings or editing a listed schedule also requires `update`. A delegate with only `update` can schedule a new export without loading the protected lists. Personal imports, exports, cancellation of an owned run and record updates use their own permissions.
 
 | Method and path relative to `/api/web` | Request | Success |
 | --- | --- | --- |
@@ -25,6 +29,8 @@ Each **statistics** object reports `group`, `queued`, `running`, `succeeded`, `f
 
 A **run summary** contains `id`, `group`, `kind`, `state`, `attempts`, `processed`, `createdAt` and optional `queueId`. Jobs created by a recurring schedule also have `scheduleId`, which remains part of the run after the schedule is deleted. When a previous attempt failed, `lastError` and `lastFailureAt` report the failure class and timestamp. The supported classes are `handler_failed`, `permanent_failure`, `retry_exhausted`, `repair_pending` and `lease_expired`. Exception text and provider output stay private. `processed` counts completed items reported by the handler. `attempts` applies to the current step. `state` is one of `queued`, `running`, `succeeded`, `failed` or `canceled`. The list accepts any one of these states. Its default page size is 50, its supported range is 1–100, and `offset` defaults to 0 and supports values through 1,000,000. Run summaries exclude input data, intermediate progress data, lease tokens and result contents, even for an administrator.
 
+Administrative run summaries can include `runAt`, the initial requested eligibility time. The actual start depends on dispatch settings and queue availability. A retry leaves this time unchanged. The optional `canCancel: true` identifies an active job that the current account can [cancel](#cancel-my-run) from the browser. The repository applies the same owner, credential and consumer restrictions to the list and the locking cancellation command. Refresh after a conflict because a worker may have finished the job. The summary contains the current attempt count and the last public failure class. There is no per-attempt log or command to retry arbitrary handlers.
+
 ## Scheduling a consumer
 
 A per-task schedule submits a new job at matching times. The group’s dispatch settings then govern when that job can run. Both settings persist in PostgreSQL.
@@ -34,11 +40,14 @@ A per-task schedule submits a new job at matching times. The group’s dispatch 
 | `GET /admin/jobs/schedules` | No body | `200` with an array of schedule summaries |
 | `POST /admin/jobs/schedules` | Schedule definition | `201` with the created summary |
 | `PUT /admin/jobs/schedules/{id}` | Complete replacement definition | `200` with the updated summary |
+| `PATCH /admin/jobs/schedules/{id}` | Owner's export timing with required `cron`, `enabled` and optional `timezone` | `200` with the updated summary |
 | `DELETE /admin/jobs/schedules/{id}` | No body | `204` |
 
 The definition requires `group`, `kind`, `cron`, `enabled` and `payload`. `timezone` is optional and defaults to UTC. A schedule needs a nonempty cron expression. Unknown, duplicated and incorrectly cased properties are rejected. Use `enabled: false` to retain the schedule without new occurrences. The maximum request body is 1 MiB. A summary contains `id`, `group`, `kind`, `subjectId`, `cron`, `timezone`, `enabled` and nullable `nextRun`. It omits `payload`.
 
 A user-created schedule requires an explicitly registered scheduling validator. The `bulk` group accepts `record_export`, with the same input and current record read permission as a manual export. The session determines the owner, and each scheduled job executes under that account. A settings administrator can view schedule summaries. An update to another account’s schedule returns `404`. An administrator with `admin/jobs:update` can delete any user-created schedule, including one whose owner can no longer sign in. System schedules cannot be edited or deleted through the web API. The manual import, internal storage repair and trash retention handlers cannot be scheduled through this endpoint.
+
+For timing changes send a PATCH of up to 16 KiB. Leaving the time zone out retains the saved zone. The server loads the owner's private export definition under the settings update grant. It releases that connection before invoking the record permission validator, then rechecks ownership, the grant and the definition under a row lock before saving. A conflicting replacement during validation returns `409`. The selection, object and batch size stay on the server. No existing occurrence is rescheduled.
 
 The protected [trash retention schedule](GO_JOBS.md#trash-retention) appears as `kind: "trash_retention"` with an empty `subjectId`. Show it as read-only. Inspect its executions in `GET /api/web/admin/jobs/runs?group=bulk` by matching `scheduleId`. To [empty the trash manually](RECORDS.md#trash-and-restoration), use the record API with an explicit confirmation.
 

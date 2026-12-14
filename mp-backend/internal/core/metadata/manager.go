@@ -297,7 +297,11 @@ func (c *Catalog) ObjectUse(key string) ObjectUseAccess {
 	if c.definitions.Objects[key].Archived() {
 		return ObjectUseAccess{}
 	}
-	return c.objectPolicy(key)
+	use := c.objectPolicy(key)
+	if string(c.definitions.Objects[key].Settings["showNavigation"]) == "false" {
+		use.Navigation = false
+	}
+	return use
 }
 
 func (c *Catalog) objectPolicy(key string) ObjectUseAccess {

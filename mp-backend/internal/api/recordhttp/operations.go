@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"time"
 
 	"mpcrm/internal/core/pipelines"
 	"mpcrm/internal/core/records"
@@ -248,6 +249,11 @@ func decodeBatch(m map[string]any) (records.BatchCommand, error) {
 			ok = ok && records.ValidID(b.Token)
 		case "values":
 			b.Values, ok = v.(map[string]any)
+		case "runAt":
+			instant, _ := v.(string)
+			var err error
+			b.RunAt, err = time.Parse(time.RFC3339, instant)
+			ok = err == nil && !b.RunAt.IsZero()
 		case "confirm":
 			b.Confirm, ok = v.(bool)
 			ok = ok && b.Confirm
@@ -338,6 +344,9 @@ func (h *Handler) applyOperation(r *http.Request, p iam.Principal, path Route, k
 			return Result{http.StatusOK, report}, err
 		}
 	case "bulk":
+		if _, scheduled := m["runAt"]; scheduled && p.KeyID != "" {
+			return Result{}, records.ErrInvalid
+		}
 		command, err := decodeBatch(m)
 		if err != nil {
 			return Result{}, err

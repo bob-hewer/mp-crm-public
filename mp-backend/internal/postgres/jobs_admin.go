@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/jobs/bulk"
 	"mpcrm/internal/core/records/identity"
 )
 
@@ -103,11 +104,18 @@ func (r *JobRepository) ListJobs(ctx context.Context, f jobs.Filter) ([]jobs.Job
 	default:
 		return nil, jobs.ErrInvalid
 	}
-	rows, err := r.db.Query(ctx, `SELECT `+jobBaseFields+` FROM mpcrm_jobs.jobs WHERE ($1='' OR group_id=$1) AND ($2='' OR `+visibleJobState+`=$2) ORDER BY created_at DESC,id DESC LIMIT $3 OFFSET $4`, f.Group, f.State, f.Limit, f.Offset)
+	rows, err := r.db.Query(ctx, `SELECT `+jobBaseFields+`,requested_start,
+ (state IN ('queued','running') AND `+browserCancelTarget+`) IS TRUE FROM mpcrm_jobs.jobs
+ WHERE ($7='' OR group_id=$7) AND ($8='' OR `+visibleJobState+`=$8) ORDER BY created_at DESC,id DESC LIMIT $9 OFFSET $10`,
+		append(browserCancelArgs(r.adminSubject), f.Group, f.State, f.Limit, f.Offset)...)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (jobs.Job, error) { return readJob(row) })
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (jobs.Job, error) {
+		var j jobs.Job
+		err := row.Scan(append(jobFields(&j), &j.RunAt, &j.CanCancel)...)
+		return j, jobError(err)
+	})
 }
 
 const scheduleFields = `id::text,group_id,kind,subject_id,cron,timezone,enabled,payload,next_run`
@@ -124,6 +132,20 @@ func (r *JobRepository) Schedules(ctx context.Context) ([]jobs.Schedule, error) 
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (jobs.Schedule, error) { return scanSchedule(row) })
 }
+
+// Only an authenticated settings writer can reuse their existing export
+// definition. Keep the private selection on the server for time-only edits.
+func (r *JobRepository) LockOwnedExportSchedule(ctx context.Context, id string) (jobs.Schedule, error) {
+	if r.readOnly || r.adminSubject == "" {
+		return jobs.Schedule{}, access.ErrForbidden
+	}
+	if !identity.Valid(id) {
+		return jobs.Schedule{}, jobs.ErrNotFound
+	}
+	return scanSchedule(r.db.QueryRow(ctx, `SELECT `+scheduleFields+` FROM mpcrm_jobs.schedules
+ WHERE id=$1 AND subject_id=$2 AND group_id=$3 AND kind=$4 FOR UPDATE`, id, r.adminSubject, bulk.Group, bulk.ExportKind))
+}
+
 func (r *JobRepository) SaveSchedule(ctx context.Context, s jobs.Schedule) (jobs.Schedule, error) {
 	if r.readOnly {
 		return jobs.Schedule{}, access.ErrForbidden

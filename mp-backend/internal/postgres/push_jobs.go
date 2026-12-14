@@ -9,10 +9,25 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/preferences"
 	"mpcrm/internal/core/push"
+	"mpcrm/internal/core/records"
 )
 
-func enqueueInboxPush(ctx context.Context, tx pgx.Tx, recipientID, notificationID string) error {
+// Read the same effective workspace document as the browser. The key is
+// atomic. Only an explicit false mutes this category for existing devices.
+func pushCategoryEnabled(ctx context.Context, tx pgx.Tx, recipientID string, category records.NotificationCategory) (bool, error) {
+	const selectChannel = `SELECT COALESCE(
+ (COALESCE(s.settings->'notifications',d.settings->'notifications')->'categories'->($3::text)->'push')::text <> 'false',true)`
+	var enabled bool
+	err := tx.QueryRow(ctx, selectChannel+preferenceQuery, recipientID, preferences.Workspace, category).Scan(&enabled)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return enabled, err
+}
+
+func enqueueInboxPush(ctx context.Context, tx pgx.Tx, recipientID, notificationID string, category records.NotificationCategory) error {
 	rows, err := tx.Query(ctx, `SELECT id::text FROM `+pushSubscriptions+` WHERE recipient_id=$1
  AND (expires_at IS NULL OR expires_at>statement_timestamp()) ORDER BY id`, recipientID)
 	if err != nil {
@@ -20,6 +35,13 @@ func enqueueInboxPush(ctx context.Context, tx pgx.Tx, recipientID, notificationI
 	}
 	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	enabled, err := pushCategoryEnabled(ctx, tx, recipientID, category)
+	if err != nil || !enabled {
 		return err
 	}
 	for _, id := range ids {

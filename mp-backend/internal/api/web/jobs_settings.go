@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -55,9 +56,10 @@ func (rt *Router) jobSettings(w http.ResponseWriter, r *http.Request, p iam.Prin
 	}
 	var change jobs.GroupSettings
 	var scheduled jobs.Schedule
+	var source jobs.Schedule
 	var filter jobs.Filter
 	switch {
-	case parts[0] == "groups" && r.Method == "PUT":
+	case parts[0] == "groups" && r.Method == "PUT", parts[0] == "schedules" && r.Method == "PATCH":
 		var body struct {
 			Cron     string `json:"cron"`
 			Timezone string `json:"timezone"`
@@ -66,18 +68,30 @@ func (rt *Router) jobSettings(w http.ResponseWriter, r *http.Request, p iam.Prin
 		if !jobObject(w, r, &body, 16<<10, []string{"cron", "enabled"}, []string{"cron", "timezone", "enabled"}) {
 			return
 		}
-		change = jobs.GroupSettings{ID: parts[1], Cron: body.Cron, Timezone: body.Timezone, Enabled: body.Enabled}
+		if parts[0] == "groups" {
+			change = jobs.GroupSettings{ID: parts[1], Cron: body.Cron, Timezone: body.Timezone, Enabled: body.Enabled}
+			break
+		}
+		// The registered consumer validator may open a record transaction.
+		// Release the settings connection first, then compare the definition
+		// under the write lock so a concurrent replacement cannot be lost.
+		err = rt.jobs.Repository.WithSettingsAccess(ctx, p, action, func(a jobs.Administration) error {
+			var e error
+			source, e = a.LockOwnedExportSchedule(ctx, parts[1])
+			return e
+		})
+		if err != nil {
+			jobError(w, err)
+			return
+		}
+		scheduled = source
+		scheduled.Cron, scheduled.Enabled = body.Cron, body.Enabled
+		if body.Timezone != "" {
+			scheduled.Timezone = body.Timezone
+		}
 	case parts[0] == "schedules" && (r.Method == "POST" || r.Method == "PUT"):
 		var body scheduledJobInput
 		if !jobObject(w, r, &body, 1<<20, []string{"group", "kind", "cron", "enabled", "payload"}, []string{"group", "kind", "cron", "timezone", "enabled", "payload"}) {
-			return
-		}
-		if rt.jobs.ValidateSchedule == nil {
-			reject(w, 503, "jobs_unavailable")
-			return
-		}
-		if err = rt.jobs.ValidateSchedule(ctx, p.SubjectID, body.Group, body.Kind, body.Payload); err != nil {
-			jobError(w, err)
 			return
 		}
 		scheduled = jobs.Schedule{Group: body.Group, Kind: body.Kind, SubjectID: p.SubjectID, Cron: body.Cron, Timezone: body.Timezone, Enabled: body.Enabled, Payload: body.Payload}
@@ -102,7 +116,17 @@ func (rt *Router) jobSettings(w http.ResponseWriter, r *http.Request, p iam.Prin
 			return
 		}
 	}
-	// Changes and reads share the same transaction as the second access check.
+	if parts[0] == "schedules" && r.Method != "GET" && r.Method != "DELETE" {
+		if rt.jobs.ValidateSchedule == nil {
+			reject(w, 503, "jobs_unavailable")
+			return
+		}
+		if err = rt.jobs.ValidateSchedule(ctx, p.SubjectID, scheduled.Group, scheduled.Kind, scheduled.Payload); err != nil {
+			jobError(w, err)
+			return
+		}
+	}
+	// Changes and reads share the same transaction as the final access check.
 	// Do not write a success response until that transaction has committed.
 	code := 200
 	var response any
@@ -159,6 +183,15 @@ func (rt *Router) jobSettings(w http.ResponseWriter, r *http.Request, p iam.Prin
 				code = 204
 				return a.DeleteSchedule(ctx, parts[1])
 			default:
+				if r.Method == "PATCH" {
+					current, e := a.LockOwnedExportSchedule(ctx, parts[1])
+					if e != nil {
+						return e
+					}
+					if current.Cron != source.Cron || current.Timezone != source.Timezone || current.Enabled != source.Enabled || !bytes.Equal(current.Payload, source.Payload) {
+						return jobs.ErrConflict
+					}
+				}
 				v, e := a.SaveSchedule(ctx, scheduled)
 				response = summarizeSchedule(v)
 				if r.Method == "POST" {

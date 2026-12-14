@@ -7,13 +7,22 @@ import (
 	"mpcrm/internal/core/access"
 )
 
+type ObjectCaption struct {
+	Label       string `json:"label,omitempty"`
+	PluralLabel string `json:"pluralLabel,omitempty"`
+}
+
 // Object actions describe the largest set an actor can exercise. A row
 // response narrows it to the record's current owner, group and lifecycle.
 type ObjectActions struct {
-	Object     string   `json:"object"`
-	Label      string   `json:"label,omitempty"`
-	Navigation bool     `json:"navigation"`
-	Actions    []string `json:"actions"`
+	Translations map[string]ObjectCaption `json:"translations,omitempty"`
+	Object       string                   `json:"object"`
+	Label        string                   `json:"label,omitempty"`
+	PluralLabel  string                   `json:"pluralLabel,omitempty"`
+	Icon         string                   `json:"icon,omitempty"`
+	Color        string                   `json:"color,omitempty"`
+	Navigation   bool                     `json:"navigation"`
+	Actions      []string                 `json:"actions"`
 }
 type ObjectCatalog struct {
 	Revision string          `json:"revision"`
@@ -56,6 +65,7 @@ type BatchCommand struct {
 	Items   []VersionedID  `json:"items,omitempty"`
 	Values  map[string]any `json:"values,omitempty"`
 	Confirm bool           `json:"confirm,omitempty"`
+	RunAt   time.Time      `json:"runAt,omitzero"`
 }
 type BatchResult struct {
 	Mode      string `json:"mode"`
@@ -87,6 +97,9 @@ func (b BatchCommand) ValidateQueued() error {
 }
 
 func (b BatchCommand) validate(maxItems int) error {
+	if !b.RunAt.IsZero() && (b.Mode != "chunked" || b.Action != "update" || len(b.Items) != 1) {
+		return ErrInvalid
+	}
 	if b.Mode != "atomic" && b.Mode != "chunked" || b.Confirm != (b.Action == "purge") {
 		return ErrInvalid
 	}

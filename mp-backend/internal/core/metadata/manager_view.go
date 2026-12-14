@@ -20,6 +20,7 @@ type ManagerView struct {
 }
 type ManagerObjectView struct {
 	Key          string             `json:"key"`
+	Instance     bool               `json:"instance"`
 	Open         bool               `json:"open"`
 	AddFields    bool               `json:"addFields"`
 	AddRelations bool               `json:"addRelations"`
@@ -27,11 +28,12 @@ type ManagerObjectView struct {
 	Fields       []ManagerFieldView `json:"fields,omitempty"`
 }
 type ManagerFieldView struct {
-	Program    *formula.Program       `json:"program,omitempty"`
-	Key        string                 `json:"key"`
-	Open       bool                   `json:"open"`
-	Properties []ManagerProperty      `json:"properties,omitempty"`
-	Attributes []ManagerAttributeView `json:"attributes,omitempty"`
+	ScopeTarget string                 `json:"scopeTarget,omitempty"`
+	Program     *formula.Program       `json:"program,omitempty"`
+	Key         string                 `json:"key"`
+	Open        bool                   `json:"open"`
+	Properties  []ManagerProperty      `json:"properties,omitempty"`
+	Attributes  []ManagerAttributeView `json:"attributes,omitempty"`
 }
 type ManagerAttributeView struct {
 	Key     string `json:"key"`
@@ -77,7 +79,10 @@ func (c *Catalog) ManagerView() ManagerView {
 		}
 		obj := c.definitions.Objects[key]
 		policy := c.definitions.Protection["objects/"+key]
-		summary := ManagerObjectView{Key: key, Open: access.Open, AddFields: access.Open && policy.AddFields, AddRelations: access.Open && policy.AddRelations}
+		summary := ManagerObjectView{
+			Key: key, Instance: c.InstanceObject(key), Open: access.Open,
+			AddFields: access.Open && policy.AddFields, AddRelations: access.Open && policy.AddRelations,
+		}
 		if access.Open {
 			summary.Properties = c.objectProperties(key, obj, policy)
 		}
@@ -104,6 +109,16 @@ func (c *Catalog) ManagerView() ManagerView {
 			if a.Open {
 				entry.Program = c.VisibleProgram(key, field)
 				entry.Properties = c.fieldProperties(f.Type, func(path string) SettingAccess { return c.FieldSetting(key, field, path) }, field, &f, obj.Relations[field])
+				// Ownership selectors use the same published binding as ACL
+				// validation, including the direction of many-to-many links.
+				if access.Open && field != "createdBy" && c.FieldSetting(key, field, "/relation").Visible {
+					for _, target := range []string{"User", "Group"} {
+						if c.ValidScopeField(key, field, target) {
+							entry.ScopeTarget = target
+							break
+						}
+					}
+				}
 			}
 			summary.Fields = append(summary.Fields, entry)
 		}
@@ -151,6 +166,19 @@ func (c *Catalog) objectProperties(object string, o Object, p ManagerProtection)
 				raw = nil
 			} else if raw == nil && len(indexes.Fields) > 0 {
 				raw, _ = json.Marshal(indexes)
+			}
+		}
+		if key == "translations" && raw != nil {
+			var messages map[string]Translation
+			if json.Unmarshal(raw, &messages) != nil || !c.ObjectSetting(object, "/settings/label").Visible || !c.ObjectSetting(object, "/settings/pluralLabel").Visible {
+				raw = nil
+			}
+			for _, text := range messages {
+				for field := range text.Fields {
+					if !c.translatable(object, field) {
+						raw = nil
+					}
+				}
 			}
 		}
 		if key == "titleField" && raw != nil {

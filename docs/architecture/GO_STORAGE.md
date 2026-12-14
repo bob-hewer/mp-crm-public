@@ -111,6 +111,7 @@ All operations require a human browser session. Administrators have access, and 
 | `POST /api/web/admin/storage/connections` | JSON with `name`, `type`, optional relative `root` and adapter-specific `options`. Returns `201` with the public connection object. Creation does not change any assignment. |
 | `PUT /api/web/admin/storage/connections/{id}/credentials` | Send the complete adapter configuration (`type`, `root`, `options`) with replacement credentials for the same destination. Returns `204`. To switch destination, create a new connection. |
 | `DELETE /api/web/admin/storage/connections/{id}` | Removes an unused connection and its saved credentials. Returns `204`. A current assignment, stored file or repair referencing a connection prevents removal. The built-in connection is permanent. |
+| `GET /api/web/admin/storage/status` | With read access, probe assigned destinations and return one entry per purpose. Each primary and optional replica reports `id`, `type`, `health`, `reachable` and `pendingCopies`. The authorization transaction ends before contacting providers. A shared connection is probed once per request. |
 | `GET /api/web/admin/storage/assignments` | Returns `200` with one `{purpose,primaryId,replicaId}` object per purpose. A missing replica appears as JSON `null`. |
 | `PUT /api/web/admin/storage/assignments/{purpose}` | Replaces that purpose's selection. Supply `primaryId` and a different `replicaId`, or `null` for primary-only storage. Returns `204`. Other purposes keep their selections. |
 
@@ -143,7 +144,7 @@ Malformed request bodies or query parameters return `400 invalid_folder`. An uns
 ### Verify a new connection
 
 1. Create the connection with the [provider settings](STORAGE_ADAPTERS.md) and retain the returned connection ID. Creating a connection checks its configuration. The Yandex adapter also verifies which Disk owns the token.
-2. On a test installation, select that connection as the sole primary for a test purpose. Use `mpcrm storage status <purpose>` to check the selected ID, type and connectivity. A successful transfer with a replica configured can mask a failed primary.
+2. On a test installation, select that connection as the sole primary for a test purpose. Run the connection check in the Storage settings or use `mpcrm storage status <purpose>` to check the selected ID, type and connectivity. A successful transfer with a replica configured can mask a failed primary.
 3. Using a key and role with both transfer permissions for that purpose, upload a small file, download the receipt's `Location` and compare the bytes. This exercises the actual provider's write and read permissions. The status command alone only probes reachability. Retain the file ID if the artifact will be needed again.
 4. Configure the intended primary and optional replica. If one destination becomes unavailable, inspect the purpose status and `mpcrm jobs status storage`. An hour-old incident identifies the affected purpose and connection in the daemon log. After restoring access, check that `pendingCopies` returns to zero.
 

@@ -61,6 +61,7 @@ type Administration interface {
 	Statistics(context.Context) ([]Stats, error)
 	ListJobs(context.Context, Filter) ([]Job, error)
 	Schedules(context.Context) ([]Schedule, error)
+	LockOwnedExportSchedule(context.Context, string) (Schedule, error)
 	SaveSchedule(context.Context, Schedule) (Schedule, error)
 	DeleteSchedule(context.Context, string) error
 }

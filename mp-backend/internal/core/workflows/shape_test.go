@@ -13,6 +13,8 @@ func TestWorkflowDraftShape(t *testing.T) {
 		`{"nodes":{"stage":{"kind":"command","next":"missing"}}}`,
 		`{"scope":"selection","nodes":{"stage":{"kind":"condition","test":{"ref":"missing.value"}}}}`,
 		`{"nodes":{"stage":{"kind":"command","commands":[{"op":"create","object":"Pending","values":{"title":{"literal":null}}}]}}}`,
+		`{"button":{"label":"Review","icon":"bolt","color":"green","variant":"solid","iconOnly":true,"position":-100},"nodes":{"stage":{"kind":"approval","task":{"title":"Sign","description":"Check the invoice","approve":"Accept","reject":"Return"}}}}`,
+		`{"nodes":{"stage":{"kind":"form","task":{"title":"Report"},"form":{"total":{"kind":"integer","label":"Line count"}}}}}`,
 	} {
 		var d Definition
 		if err := json.Unmarshal([]byte(raw), &d); err != nil {
@@ -24,6 +26,12 @@ func TestWorkflowDraftShape(t *testing.T) {
 	}
 	for _, raw := range []string{
 		`{"nodes":{},"scope":"all"}`,
+		`{"nodes":{},"button":{"position":101}}`,
+		`{"nodes":{},"button":{"variant":"absent"}}`,
+		`{"nodes":{},"button":{"icon":"unknown"}}`,
+		`{"nodes":{},"button":{"color":"unknown"}}`,
+		`{"nodes":{"stage":{"kind":"form","task":{"reject":"Dismiss"}}}}`,
+		`{"nodes":{"stage":{"kind":"end","task":{"title":"Task"}}}}`,
 		`{"nodes":{},"placements":["api","api"]}`,
 		`{"nodes":{},"parameters":{"a":{"kind":"decimal[][]"}}}`,
 		`{"nodes":{},"trigger":{"events":["bad"]}}`,

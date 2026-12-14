@@ -99,6 +99,42 @@ func TestBatchPermissionsAndJob(t *testing.T) {
 	}
 	own := fCreate(t, repo, actor, "Note", map[string]any{"name": "own"})
 	other := fCreate(t, repo, p, "Note", map[string]any{"name": "other"})
+	start := time.Now().UTC().Truncate(time.Microsecond).Add(time.Hour)
+	timed := records.BatchCommand{Mode: "chunked", Action: "update", Items: []records.VersionedID{{ID: other.ID, Version: other.Version}},
+		Values: map[string]any{"rank": 6}, RunAt: start}
+	queued, e := repo.ApplyBatch(ctx, p, "Note", timed)
+	if e != nil {
+		t.Fatal(e)
+	}
+	list := *q
+	list.adminSubject = p.SubjectID
+	runs, e := list.ListJobs(ctx, jobs.Filter{Group: "bulk"})
+	if e != nil || len(runs) != 1 || runs[0].ID != queued.JobID || runs[0].RunAt == nil || !start.Equal(*runs[0].RunAt) || !runs[0].CanCancel {
+		t.Fatal(runs, e)
+	}
+	list.adminSubject = actor.SubjectID
+	if runs, e := list.ListJobs(ctx, jobs.Filter{Group: "bulk"}); e != nil || len(runs) != 1 || runs[0].CanCancel {
+		t.Fatal("foreign run advertised cancellation", runs, e)
+	}
+	if _, e := q.Claim(ctx, []string{BatchJobKind}, time.Minute); !errors.Is(e, jobs.ErrEmpty) {
+		t.Fatal("deferred update was already eligible", e)
+	}
+	if _, e := repo.Update(ctx, p, "Note", other.ID, records.Change{Version: other.Version, Values: map[string]any{"rank": 1}}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := pool.Exec(ctx, "UPDATE mpcrm_jobs.jobs SET due=now() WHERE id=$1", queued.JobID); e != nil {
+		t.Fatal(e)
+	}
+	ticket, e := q.Claim(ctx, []string{BatchJobKind}, time.Minute)
+	if e != nil || ticket.ID != queued.JobID {
+		t.Fatal(ticket, e)
+	}
+	if _, e := repo.RunRecordBatch(ctx, ticket); !errors.Is(e, records.ErrVersionConflict) {
+		t.Fatal("deferred update overwrote a newer version", e)
+	}
+	if e := q.Fail(ctx, ticket, 0, true, jobs.Failure{Code: jobs.FailurePermanent}); e != nil {
+		t.Fatal(e)
+	}
 	caps, err := repo.Capabilities(ctx, actor, "Note", []string{own.ID, other.ID}, false)
 	if err != nil || len(caps.Items) != 2 {
 		t.Fatal(caps, err)
@@ -138,6 +174,12 @@ func TestBatchPermissionsAndJob(t *testing.T) {
 	}
 	if _, e = repo.BatchStatus(ctx, p, "Note", out.JobID); !errors.Is(e, records.ErrNotFound) {
 		t.Fatal("job privacy", e)
+	}
+	if runs, e := list.ListJobs(ctx, jobs.Filter{Group: "bulk", State: "queued"}); e != nil || len(runs) != 1 || runs[0].ID != out.JobID || runs[0].CanCancel {
+		t.Fatal("integration batch advertised browser cancellation", runs, e)
+	}
+	if _, e := q.CancelOwnedJob(ctx, out.JobID, actor.SubjectID); !errors.Is(e, jobs.ErrNotFound) {
+		t.Fatal("browser canceled integration batch", e)
 	}
 	if e = db.Accounts().RevokeRecordKey(ctx, p, actor.KeyID); e != nil {
 		t.Fatal(e)

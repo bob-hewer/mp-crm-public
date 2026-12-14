@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -27,6 +28,22 @@ type RecordKeyGrant struct {
 	UserID string   `json:"userId"`
 	Token  string   `json:"token"`
 	Scopes []string `json:"scopes"`
+}
+
+// RecordKeyInfo contains only the durable administration metadata. Neither
+// the digest nor a live token belongs to a retrievable representation.
+type RecordKeyInfo struct {
+	ID        string     `json:"id"`
+	UserID    string     `json:"userId"`
+	Name      string     `json:"name"`
+	Scopes    []string   `json:"scopes"`
+	CreatedAt time.Time  `json:"createdAt"`
+	RevokedAt *time.Time `json:"revokedAt,omitempty"`
+}
+
+type RecordKeyPage struct {
+	Items []RecordKeyInfo `json:"items"`
+	More  bool            `json:"more"`
 }
 
 // NormalizeKeySettings accepts an explicit empty scope set for clients that
