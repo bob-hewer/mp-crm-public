@@ -44,7 +44,7 @@ export type CalendarSetup = {
   heading?: ReactNode
   timelineLink?: ReturnType<typeof createTimelineLink>
   resourcesForView?: (mode: string) => CalendarOptions['resources']
-  hideToolbar?: boolean
+  hideTimelineHeader?: boolean
   rowDates?: ReadonlyMap<string, Date>
   initialView: string
   plugin: PluginInput
@@ -95,11 +95,14 @@ const appearance = {
   dayHeaderClass: info => `calendar-day-header${info.isToday ? ' text-record-selection!' : ''}`,
   dayCellClass: info => info.isToday ? 'calendar-today' : '',
   dayLaneClass: info => info.isToday ? 'calendar-today' : '',
+  // Classic reserves 2.5% at the end of regular time columns. Match the fixed inset on both sides.
+  dayLaneInnerClass: info => info.isStack || info.isNarrow ? '' : 'mx-0.5!',
   nowIndicator: true,
   allDayDividerClass: 'calendar-all-day-divider',
   displayEventEnd: true,
   eventTimeFormat: clock,
   eventInnerClass: 'calendar-event-inner',
+  listDayBodyClass: 'gap-y-px',
   eventClass: ({ view, event }) => {
     const mode = view.type.startsWith('list') ? 'calendar-event--list'
       : event.allDay ? 'calendar-event--all-day'
@@ -172,7 +175,7 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
     <section aria-label={t('calendar')} className={`@container flex flex-1 flex-col text-record-ink ${setup?.timelineLink ? 'min-h-0' : 'min-h-96'}`}>
       <div className="flex shrink-0 items-center">
         {setup?.heading}
-        <div hidden={setup?.hideToolbar} className="flex min-w-0 flex-1 flex-wrap items-center justify-center gap-2 px-2 py-1.5">
+        <div hidden={setup?.hideTimelineHeader} className="flex min-w-0 flex-1 flex-wrap items-center justify-center gap-2 px-2 py-1.5">
           <h2 className="grow text-center font-semibold first-letter:uppercase" aria-live="polite">
             {timeline ? <TimelineTitle {...timeline.heading} /> : title}
           </h2>
@@ -241,6 +244,8 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
               Recreate that timer with the same view and date. Bookings live outside the grid. */}
           <FullCalendar key={locale} ref={calendar} plugins={activePlugins} schedulerLicenseKey="AGPL-My-Frontend-And-Backend-Are-Open-Source"
             {...appearance} {...setup?.options} views={views} {...(resources && { resources })}
+            // The linked scrollers need a measurable header width even when the upper pane owns the scale.
+            {...(setup?.hideTimelineHeader && { tableHeaderClass: 'invisible h-0 overflow-hidden' })}
             {...timeline?.options} initialView={mode} initialDate={timeline?.options.mpTimeline.center ?? anchor} locale={locale === 'ru' ? ru : 'en'}
             headerToolbar={false} height="100%" eventsHint={t('events')} noEventsContent={t('noEvents')} allDayText={t('allDay')}
             datesSet={({ view }) => {

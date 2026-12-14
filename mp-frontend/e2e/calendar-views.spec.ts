@@ -19,6 +19,16 @@ async function selectPeriod(page: Page, name: string) {
   await expect(period).toHaveAttribute('aria-pressed', 'true')
 }
 
+async function expectBalancedTimeColumns(page: Page) {
+  const column = page.locator('[role="cell"][data-date] > [role="list"]:has(.calendar-event--timed)').first()
+  await expect(column).toBeVisible()
+  const margins = await column.evaluate(el => {
+    const style = getComputedStyle(el)
+    return [style.marginInlineStart, style.marginInlineEnd]
+  })
+  expect(margins).toEqual(['2px', '2px'])
+}
+
 test('standard calendar navigates months, returns to today and switches to the schedule', async ({ page }) => {
   await openCalendar(page, 'standard', 'Обычный календарь')
   const firstDay = page.locator('[data-date]').first()
@@ -31,11 +41,20 @@ test('standard calendar navigates months, returns to today and switches to the s
   await expect(button(page, 'По месяцам')).toHaveAttribute('aria-pressed', 'true')
   await selectPeriod(page, 'Неделя')
   await expect(button(page, 'По часам')).toHaveAttribute('aria-pressed', 'true')
+  await expectBalancedTimeColumns(page)
   await selectPeriod(page, 'По дням')
   await selectPeriod(page, 'День')
   await expect(button(page, 'По дням')).toHaveAttribute('aria-pressed', 'true')
+  await button(page, 'Сегодня').click()
+  const events = page.getByRole('listitem').locator('.calendar-event:visible')
+  const gap = () => events.evaluateAll(([first, second]) =>
+    second.getBoundingClientRect().top - first.getBoundingClientRect().bottom)
+  await expect(events.nth(1)).toBeVisible()
+  const gridGap = await gap()
+  expect(gridGap).toBeGreaterThan(0)
   await selectPeriod(page, 'Расписание')
-  await expect(page.getByRole('listitem').locator('.calendar-event').first()).toBeVisible()
+  await expect(page.locator('.calendar-event--list').nth(1)).toBeVisible()
+  await expect.poll(gap).toBe(gridGap)
 })
 
 test('resource calendar shows the studios side by side and changes the visible range', async ({ page }) => {
@@ -43,7 +62,9 @@ test('resource calendar shows the studios side by side and changes the visible r
   const first = (await studio(page, 'Студия А').boundingBox())!
   const second = (await studio(page, 'Студия Б').boundingBox())!
   expect(second.x).toBeGreaterThan(first.x)
+  await expectBalancedTimeColumns(page)
   await selectPeriod(page, 'Неделя')
+  await expectBalancedTimeColumns(page)
   await selectPeriod(page, 'Месяц')
   await expect(page.locator('.calendar-event').first()).toBeVisible()
 })
@@ -1490,19 +1511,33 @@ test('resource slots fill from the top and snap a conflicting move to the closes
   await expect(page.getByRole('dialog')).toContainText('10:00–13:00')
 })
 
-test('planning puts the toolbar in the first open heading and fits the Gantt to its visible tasks', async ({ page }) => {
+test('planning shows one toolbar and time scale in the first open pane and fits the Gantt to its visible tasks', async ({ page }) => {
   const { canvases, lane } = await openPlanning(page)
   const gantt = button(page, 'Гантт')
   const resources = button(page, 'Ресурсы')
   const today = button(page, 'Сегодня')
-  const checkToolbar = async (heading: Locator) => {
+  const resourcePane = page.getByRole('region', { name: 'Ресурсы', exact: true })
+  const checkHeader = async (heading: Locator) => {
     await expect(today).toHaveCount(1)
+    await expect(page.locator('[data-timeline-canvas=header]:visible')).toHaveCount(1)
+    const scale = resourcePane.locator('[data-timeline-canvas=header]')
+    if (heading === resources) {
+      await expect(scale).toBeVisible()
+      await expect(resourcePane.getByText('Ресурс', { exact: true })).toBeVisible()
+    } else {
+      await expect(scale).toBeHidden()
+      await expect.poll(() => resourcePane.evaluate(pane => {
+        const bottom = pane.querySelector('button')!.getBoundingClientRect().bottom
+        const gap = (selector: string) => pane.querySelector(selector)!.getBoundingClientRect().top - bottom
+        return Math.max(gap('.calendar-timeline-cell'), gap('.calendar-timeline-lane'))
+      })).toBeLessThan(3)
+    }
     const center = (control: Locator) => control.evaluate(el => el.getBoundingClientRect().y + el.clientHeight / 2)
     await expect.poll(async () => Math.abs(await center(heading) - await center(today))).toBeLessThan(1)
   }
 
   await page.setViewportSize({ width: 1956, height: 1294 })
-  await checkToolbar(gantt)
+  await checkHeader(gantt)
   await resources.click()
   await expect(canvases).toHaveCount(1)
   const top = () => resources.evaluate(el => el.getBoundingClientRect().top)
@@ -1519,9 +1554,9 @@ test('planning puts the toolbar in the first open heading and fits the Gantt to 
   await gantt.click()
   await expect(today).toHaveCount(0)
   await resources.click()
-  await checkToolbar(resources)
+  await checkHeader(resources)
   await gantt.click()
-  await checkToolbar(gantt)
+  await checkHeader(gantt)
 })
 
 test('dragging either planning divider shares the column width with every timeline', async ({ page }) => {

@@ -16,7 +16,7 @@ These examples simulate visibility within one browser. The [saved view API](QUER
 
 ## Calendar previews
 
-The [calendar stories](../../mp-frontend/src/ui/calendar/Calendar.stories.tsx) use the workspace calendar with a separate period selector. When several layouts fit the period, a second group switches between them. The standard calendar offers a day grid and a schedule for day, week, month and year, an hourly grid for day and week, and a year arranged by month.
+The [calendar stories](../../mp-frontend/src/ui/calendar/Calendar.stories.tsx) use the workspace calendar with a separate period selector. When several layouts fit the period, a second group switches between them. The standard calendar offers a day grid and a schedule for day, week, month and year, an hourly grid for day and week, and a year arranged by month. Adjacent events within each schedule day have the same vertical gap as stacked events in the day grid. Timed event columns use equal side insets in both the standard and resource calendars.
 
 The resource calendar places rooms in columns and supports both grids for day and week plus a monthly grid. The resource timeline places rooms in rows. Both the resource timeline and Gantt use hour, day, week, month and year as grid steps. Horizontal scrolling moves through a virtual window that shifts near either edge. All five steps use a two-row time header. At year scale, the upper row shows the range of year labels whose centres lie in the viewport. It follows horizontal scrolling one year at a time. Today centres the current time. The arrows move one step.
 
@@ -60,7 +60,7 @@ Bars, milestones, links and finish times preview the proposed schedule during th
 
 ### Gantt and resources
 
-The [paired Storybook view](http://localhost:6006/?path=/story/calendar--planning) shows one local project twice. The upper pane uses the task hierarchy. The lower pane groups the same intervals by `assignee`. A separate person or resource record is unnecessary for this preview. The first expanded pane hosts the shared toolbar in its heading. With resources collapsed, Gantt ends at the last visible task or scrolls internally if the available height is smaller. Date navigation, zoom and horizontal scrolling stay aligned. Each pane scrolls vertically on its own.
+The [paired Storybook view](http://localhost:6006/?path=/story/calendar--planning) shows one local project twice. The upper pane uses the task hierarchy. The lower pane groups the same intervals by `assignee`. A separate person or resource record is unnecessary for this preview. Only the first expanded pane shows the shared toolbar, column headings and time scale. When both panes are open, resource rows start directly below their collapse button. With resources collapsed, Gantt ends at the last visible task or scrolls internally if the available height is smaller. Date navigation, zoom and horizontal scrolling stay aligned. Each pane scrolls vertically on its own.
 
 Moving or resizing a task in either pane previews the entire proposed schedule in both. Drag a bar across resource rows to change its assignee. Releasing the pointer applies time and assignment together. Escape cancels the gesture. Milestones still participate in dependencies but have no resource bar or workload. Scheduler stacks overlapping intervals within each lane.
 

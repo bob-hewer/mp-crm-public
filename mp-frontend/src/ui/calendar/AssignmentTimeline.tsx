@@ -54,7 +54,7 @@ export type SharedBooking = Reservation & { id: string; title: string; color: st
 type Props = Pick<CalendarPreviewProps, 'context' | 'today' | 'text'> & {
   heading: string
   order?: ReturnType<typeof useTimelineOrder>
-  setup?: Pick<CalendarSetup, 'timelineLink' | 'toolbar' | 'hideToolbar' | 'heading'>
+  setup?: Pick<CalendarSetup, 'timelineLink' | 'toolbar' | 'hideTimelineHeader' | 'heading'>
   drag: ResourceDragConfig & { onOpen: (id: string) => void }
   resources: { id: string; title: string; eventColor: string; order: number; hours: WorkingHours }[]
   limits: ReadonlyMap<string, number>

@@ -11,6 +11,7 @@
   "outsideShift": "Choose a time that overlaps a working shift.",
   "tasks": "Tasks",
   "assignee": "Assignee",
+  "resource": "Resource",
   "due": "Due",
   "preparation": "Pre-production",
   "recording": "Recording",

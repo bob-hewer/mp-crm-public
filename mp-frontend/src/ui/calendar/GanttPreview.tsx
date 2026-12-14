@@ -379,8 +379,8 @@ export function GanttPreview({ context, text, today, open, combined = false }: C
       </PlanningPane>
       <PlanningPane label={text('assignments')} expanded={peopleOpen} toggle={() => setPeopleOpen(value => !value)}>
         {heading => <ResourceTimeline context={context} today={today} text={text} limits={limits} resources={people}
-          heading={text('assignee')} order={resourceOrder}
-          drag={resourceDrag} reservations={reservations} tasks={draft?.tasks ?? tasks} setup={{ toolbar, timelineLink, heading, hideToolbar: treeOpen }} />}
+          heading={text('resource')} order={resourceOrder}
+          drag={resourceDrag} reservations={reservations} tasks={draft?.tasks ?? tasks} setup={{ toolbar, timelineLink, heading, hideTimelineHeader: treeOpen }} />}
       </PlanningPane>
     </div>
   )
