@@ -196,15 +196,19 @@ export function calendarEntry(source: Source, { row, allDay }: z.infer<typeof ev
 
 type Entry = NonNullable<ReturnType<typeof calendarEntry>>
 
-type WorkspacePage = Awaited<ReturnType<typeof loadCalendarStreams>>
-export function workspaceEntries(sources: Source[], pages: WorkspacePage[], zone = systemZone) {
-  const entries = new Map<string, Entry & { object: string; recordId: string; sourceLabel: string }>()
+export type EventPage = Pick<Awaited<ReturnType<typeof loadCalendarStreams>>, 'items' | 'scope'>
+export function workspaceEntries(sources: Source[], pages: EventPage[], zone = systemZone) {
+  const entries = new Map<string, Entry & { object: string; recordId: string; sourceLabel: string; fieldsEditable: boolean }>()
   for (const page of pages) for (const item of page.items) {
     const source = sources[item.source]
     const entry = calendarEntry(source, item, zone)
     if (!entry) continue
     const id = item.source + ':' + source.object + ':' + entry.id
-    entries.set(id, { ...entry, id, object: source.object, recordId: entry.id, sourceLabel: source.label || source.object })
+    const states = item.row.ruleStates
+    const end = source.endField
+    const fieldsEditable = states?.[source.startField]?.editable !== false &&
+      (!end || states?.[end]?.visible !== false && states?.[end]?.editable !== false)
+    entries.set(id, { ...entry, id, object: source.object, recordId: entry.id, sourceLabel: source.label || source.object, fieldsEditable })
   }
   return Array.from(entries.values()).sort((a, b) => +a.date - +b.date)
 }

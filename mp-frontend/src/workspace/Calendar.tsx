@@ -9,10 +9,11 @@ import { standard } from '../ui/calendar/calendar-layouts'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { ShellCalendar, timeSlots } from '../ui/shell/ShellCalendar'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { CalendarRange } from '../ui/shell/shell-records'
 import {
-  calendarEntry, calendarMove, calendarStreams, configuredSource, defaultMapping, initialDisplay, loadCalendar,
-  loadCalendarStreams, planningObjects, workspaceEntries, type Source, type CalendarSource, type GlobalCalendar,
+  calendarMove, calendarStreams, configuredSource, defaultMapping, initialDisplay, loadCalendar,
+  loadCalendarStreams, planningObjects, workspaceEntries, type Source, type EventPage, type CalendarSource, type GlobalCalendar,
 } from './calendar-model'
 import { CalendarSettings } from './CalendarSettings'
 import { Planning } from './Planning'
@@ -45,6 +46,64 @@ function calendarSetup(rangeOptions: CalendarOptions, display = initialDisplay) 
 type StreamPage = Awaited<ReturnType<typeof loadCalendarStreams>>
 type PageRequest = { streams: StreamPage['next']; previous?: StreamPage['scope'] }
 
+// A global event's UI key includes its source. Permissions and commands
+// must use the original object, UUID and version from that source.
+function useCalendarMoves(sources: Source[], schemas: Screen['schema'][], pages: EventPage[], timeZone: string,
+  csrfToken: string, refresh: () => Promise<unknown>) {
+  const sourcesByObject = new Map(sources.map(source => [source.object, source]))
+  const writable = new Set(schemas.flatMap(schema => {
+    const source = sourcesByObject.get(schema.object)
+    if (!source || !schema.fields[source.startField].update || source.endField && !schema.fields[source.endField].update) return []
+    return [schema.object]
+  }))
+  const batches = pages.flatMap(({ items, scope }) => {
+    const groups = new Map<string, [string, number][]>()
+    for (const { source, row } of items) {
+      const { object } = sources[source]
+      if (!writable.has(object)) continue
+      const group = groups.get(object) ?? []
+      group.push([row.id, row.version])
+      groups.set(object, group)
+    }
+    return Array.from(groups, ([object, versions]) => ({ object, versions, scope }))
+  })
+  const rights = useQueries({ queries: batches.map(({ object, versions, scope }) => ({
+    ...quiet, queryKey: ['crm', 'calendar-actions', object, scope.revision, versions, scope.acl],
+    queryFn: async ({ signal }: { signal: AbortSignal }) => {
+      const ids = versions.map(([id]) => id)
+      const grants = capabilities.parse(await request('records/' + object + '/capabilities',
+        { method: 'POST', csrfToken, body: { ids } }, signal))
+      if (grants.revision !== scope.revision) throw new RecordRequestError(409)
+      return grants.items.filter(item => item.actions.includes('update')).map(item => [object + ':' + item.id, item.version] as const)
+    },
+  })) })
+  const allowed = new Map(rights.flatMap(page => page.isError ? [] : page.data ?? []))
+  const move = useMutation({
+    ...quiet,
+    mutationFn: async ({ body, idempotencyKey }: { body: object; idempotencyKey: string; revert?: () => void }) =>
+      recordRow.parse(await request('presentation/calendar/move', { method: 'POST', body, csrfToken, idempotencyKey })),
+    onError: (_, { revert }) => revert?.(),
+    onSettled: async () => { await refresh() },
+  })
+  const records = workspaceEntries(sources, pages, timeZone).map(entry => {
+    const editable = !move.isPending && entry.fieldsEditable && allowed.get(entry.object + ':' + entry.recordId) === entry.version
+    return { ...entry, editable, durationEditable: editable && !entry.point }
+  })
+  function reschedule(id: string, range: CalendarRange, _resource?: string, revert?: () => void) {
+    const previous = records.find(item => item.id === id)
+    if (!previous?.editable || range.end <= range.date || range.allDay !== previous.allDay) return revert?.()
+    const source = sourcesByObject.get(previous.object)!
+    const body = calendarMove(source, { ...previous, id: previous.recordId }, range, timeZone)
+    move.mutate({ body, idempotencyKey: crypto.randomUUID(), revert })
+  }
+  function retry() {
+    move.reset()
+    void refresh()
+    for (const grant of rights) if (grant.isError) void grant.refetch()
+  }
+  return { records, reschedule, retry, error: rights.find(item => item.error)?.error ?? move.error }
+}
+
 export function WorkspaceCalendar({ dark, csrfToken, available, open, settings, update, failure, reload }: {
   dark: boolean; csrfToken: string; available: CalendarSource[]; open: (object: string, id: string) => void
   settings: GlobalCalendar; update: (next: GlobalCalendar) => void; failure: unknown; reload: () => void
@@ -69,7 +128,8 @@ export function WorkspaceCalendar({ dark, csrfToken, available, open, settings, 
   })
   const pages = result.isError ? [] : result.data?.pages ?? []
   usePresentationUpdates(pages.at(-1)?.scope, csrfToken, () => { void result.refetch() })
-  const records = workspaceEntries(sources, pages, timeZone)
+  const moves = useCalendarMoves(sources, active.map(item => item.schema), pages, timeZone, csrfToken, result.refetch)
+  const error = result.error ?? moves.error
   return <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-auto bg-surface p-3">
     {dialog && <CalendarSettings dark={dark} global sources={available} initial={settings} close={() => show(false)} apply={update} />}
     {!!failure && <div className="flex flex-wrap items-center gap-2">
@@ -77,14 +137,14 @@ export function WorkspaceCalendar({ dark, csrfToken, available, open, settings, 
       <ButtonControl label={t('refresh')} appearance={input} onClick={reload} />
     </div>}
     {sources.length < active.length && <Alert dark={dark} tone="warning" title={t('missingField')} />}
-    {result.isError && <div className="flex flex-wrap items-center gap-2">
-      <Alert dark={dark} tone="error" title={problem(result.error)} />
-      <ButtonControl label={t('refresh')} appearance={input} onClick={() => void result.refetch()} />
+    {!!error && <div className="flex flex-wrap items-center gap-2">
+      <Alert dark={dark} tone="error" title={problem(error)} />
+      <ButtonControl label={t('refresh')} appearance={input} onClick={moves.retry} />
     </div>}
-    {result.isFetching && <span role="status">{t('loading')}</span>}
+    {result.isFetching && <ShellLoading overlay>{t('loading')}</ShellLoading>}
     {result.hasNextPage && !result.isError && <ButtonControl label={t('loadEvents')} appearance={input}
       className="self-start" disabled={result.isFetching} onClick={() => void result.fetchNextPage()} />}
-    <ShellCalendar key={settings.display?.period ?? initialDisplay.period} today={today} context={context} records={records}
+    <ShellCalendar key={settings.display?.period ?? initialDisplay.period} today={today} context={context} records={moves.records} onReschedule={moves.reschedule}
       sourceLabel={item => item.sourceLabel} open={item => open(item.object, item.recordId)}
       setup={{ ...calendarSetup({ ...rangeOptions, timeZone, scrollTime: taskDayStart + ':00' }, settings.display),
         toolbar: <ButtonControl label={t('calendarSettings')} appearance={{ ...input, size: 'sm' }} iconOnly
@@ -124,7 +184,6 @@ function ObjectCalendar({ dark, schema, csrfToken, open, source, options }: Prop
   const { input, t, context, problem } = usePlanningLabels(dark)
   const { range, rangeOptions, today } = useCalendarDates()
   const { timeZone, taskDayStart } = useContext(PreferencesContext)
-  const { startField, endField: end } = source
   const result = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'calendar', schema.revision, source, range, timeZone], enabled: !!range,
     initialPageParam: undefined as string | undefined,
@@ -136,60 +195,19 @@ function ObjectCalendar({ dark, schema, csrfToken, open, source, options }: Prop
     getNextPageParam: page => page.nextCursor || undefined,
   })
   usePresentationUpdates(result.data?.pages[0]?.scope, csrfToken, () => { void result.refetch() })
-  const writable = schema.fields[startField].update && (!end || schema.fields[end].update)
-  // Verify actions against each page's IDs and versions. Never substitute
-  // a newer capability version into a move of an older calendar event.
-  const pages = result.isError ? [] : result.data?.pages ?? []
-  const rights = useQueries({ queries: writable ? pages.filter(page => page.items.length).map(page => ({
-    ...quiet, queryKey: ['crm', 'calendar-actions', schema.object, schema.revision,
-      page.items.map(({ row }) => [row.id, row.version]), page.scope.acl],
-    queryFn: async ({ signal }: { signal: AbortSignal }) => {
-      const ids = page.items.map(item => item.row.id)
-      const grants = capabilities.parse(await request('records/' + schema.object + '/capabilities',
-        { method: 'POST', csrfToken, body: { ids } }, signal))
-      if (grants.revision !== schema.revision) throw new RecordRequestError(409)
-      return grants.items
-    },
-  })) : [] })
-  const allowed = new Map(rights.flatMap(page => page.isError ? [] :
-    page.data?.filter(item => item.actions.includes('update')).map(item => [item.id, item.version] as const) ?? []))
-  const move = useMutation({
-    ...quiet,
-    mutationFn: async ({ body, idempotencyKey }: { body: object; idempotencyKey: string; revert?: () => void }) =>
-      recordRow.parse(await request('presentation/calendar/move', { method: 'POST', body, csrfToken, idempotencyKey })),
-    onError: (_, { revert }) => revert?.(),
-    onSettled: async () => { await result.refetch() },
-  })
-  const entries = pages.flatMap(page => page.items.flatMap(item => {
-    const entry = calendarEntry(source, item, timeZone)
-    if (!entry) return []
-    const states = item.row.ruleStates
-    const editable = !move.isPending && allowed.get(entry.id) === entry.version && states?.[startField]?.editable !== false &&
-      (!end || states?.[end]?.visible !== false && states?.[end]?.editable !== false)
-    return [{ ...entry, editable, durationEditable: editable && !entry.point }]
-  }))
-  const records = Array.from(new Map(entries.map(item => [item.id, item])).values())
-  const permissions = new Map(records.map(row => [row.id, row]))
-  function reschedule(id: string, range: CalendarRange, _resource?: string, revert?: () => void) {
-    const previous = permissions.get(id)
-    if (!previous?.editable || range.end <= range.date || range.allDay !== previous.allDay) return revert?.()
-    move.mutate({ body: calendarMove(source, previous, range, timeZone), idempotencyKey: crypto.randomUUID(), revert })
-  }
-  const error = result.error ?? rights.find(item => item.error)?.error ?? move.error
+  const moves = useCalendarMoves([source], [schema], result.isError ? [] : result.data?.pages ?? [], timeZone,
+    csrfToken, result.refetch)
+  const error = result.error ?? moves.error
   return <>
     {result.hasNextPage && <ButtonControl label={t('loadEvents')} appearance={input} disabled={result.isFetching}
       className="self-start" onClick={() => void result.fetchNextPage()} />}
-    {result.isFetching && <span role="status">{t('loading')}</span>}
+    {result.isFetching && <ShellLoading overlay>{t('loading')}</ShellLoading>}
     {!!error && <div className="flex items-center gap-2">
       <Alert dark={dark} tone="error" title={problem(error)} />
-      <ButtonControl label={t('refresh')} appearance={input} onClick={() => {
-        move.reset()
-        void result.refetch()
-        for (const grant of rights) void grant.refetch()
-      }} />
+      <ButtonControl label={t('refresh')} appearance={input} onClick={moves.retry} />
     </div>}
-    <ShellCalendar key={options?.display?.period ?? initialDisplay.period} today={today} context={context} records={records}
-      open={item => open(item.id)} onReschedule={reschedule}
+    <ShellCalendar key={options?.display?.period ?? initialDisplay.period} today={today} context={context} records={moves.records} onReschedule={moves.reschedule}
+      open={item => open(item.recordId)}
       setup={calendarSetup({ ...rangeOptions, timeZone, scrollTime: taskDayStart + ':00' }, options?.display)} />
   </>
 }

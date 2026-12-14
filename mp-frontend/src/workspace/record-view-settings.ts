@@ -40,10 +40,11 @@ const tab = z.strictObject({
 })
 const settings = z.strictObject({
   order: key.array().optional(),
+  rowOrder: z.record(key, z.guid().array()).optional(),
   tabs: z.record(key, tab).optional(),
   resources: z.record(key, z.guid().array().max(100)).optional(),
 })
-const defaults = settings.omit({ order: true, resources: true })
+const defaults = settings.omit({ order: true, resources: true, rowOrder: true })
 export type ViewSettings = z.infer<typeof tab>
 export type WorkspacePreferences = ReturnType<typeof useWorkspacePreferences>
 type Settings = z.infer<typeof settings>
@@ -57,6 +58,15 @@ export function tabOrder(available: string[], favorites: string[], order: string
   const sequence = [...new Set([...order.filter(id => allowed.has(id)), ...allowed])]
   let slot = 0
   return sequence.map(id => seen.has(id) ? stars[slot++] : id)
+}
+
+// A drag may occur on a filtered or paginated list. Replace only the
+// visible slots, leaving the relative order of other rows intact.
+export function mergeVisibleOrder(previous: string[], rows: string[]) {
+  const visible = new Set(rows)
+  let index = 0
+  const next = Array.from(new Set(previous), id => visible.has(id) ? rows[index++] : id)
+  return next.concat(rows.slice(index))
 }
 
 export function parentFields(schema: Schema) {
@@ -119,12 +129,22 @@ export function usePersonalDocument<T extends object>(key: `recordViews.${string
   const [draft, setDraft] = useState<T>()
   const [failure, setFailure] = useState<unknown>()
   const writing = useRef(false)
-  const [written, setWritten] = useState(-1)
+  const [written, setWritten] = useState<{ revision: number; submitted: T }>()
   const save = preferences?.save
   // Multiple quick changes share the latest draft. A subsequent write starts
   // only once the previous response has updated both document revisions.
   useEffect(() => {
-    if (!draft || failure || !save || save.isPending || writing.current || !snapshot || snapshot.personal.revision < written) return
+    if (!draft || failure || !save || save.isPending || writing.current || !snapshot) return
+    // A mutation can finish before the query observer receives the new
+    // snapshot. Keep the submitted values visible across that gap.
+    if (written) {
+      if (snapshot.personal.revision < written.revision) return
+      setWritten(undefined)
+      if (draft === written.submitted) {
+        setDraft(undefined)
+        return
+      }
+    }
     if (!parsed.success) {
       setFailure(new RecordRequestError(409))
       return
@@ -133,8 +153,7 @@ export function usePersonalDocument<T extends object>(key: `recordViews.${string
     const value = z.json().parse(draft)
     void save.mutateAsync({ base: snapshot, layer: 'personal', patch: { [key]: value } })
       .then(result => {
-        setWritten(result.personal.revision)
-        setDraft(latest => latest === draft ? undefined : latest)
+        setWritten({ revision: result.personal.revision, submitted: draft })
       })
       .catch(error => setFailure(error))
       .finally(() => { writing.current = false })
@@ -144,6 +163,7 @@ export function usePersonalDocument<T extends object>(key: `recordViews.${string
     const result = await preferences?.read.refetch()
     if (result?.isError) return setFailure(result.error)
     setDraft(undefined)
+    setWritten(undefined)
     setFailure(undefined)
     save?.reset()
   }
@@ -175,12 +195,16 @@ export function useViewSettings(object: string, preferences?: WorkspacePreferenc
     setDraft({ ...current, tabs: { ...current.tabs, [id]: tab.parse(next) } })
   }
   function remove(id: string, keepPosition = false) {
-    if (!current.order?.includes(id) && !current.tabs?.[id] && !current.resources?.[id]) return
+    if (!current.order?.includes(id) && !current.tabs?.[id] && !current.resources?.[id] && !current.rowOrder?.[id]) return
     const next = { ...current }
     if (next.order && !keepPosition) next.order = next.order.filter(key => key !== id)
     if (next.tabs) {
       next.tabs = { ...next.tabs }
       delete next.tabs[id]
+    }
+    if (next.rowOrder) {
+      next.rowOrder = { ...next.rowOrder }
+      delete next.rowOrder[id]
     }
     if (next.resources) {
       next.resources = { ...next.resources }
@@ -205,6 +229,14 @@ export function useViewSettings(object: string, preferences?: WorkspacePreferenc
     }
   }
   return { order: current.order, tabs, own: current.tabs, defaults: baseline.data?.tabs, busy, publish,
+    rowOrder: current.rowOrder,
+    reorderRows(id: string, rows: string[]) {
+      setDraft(draft => {
+        const base = draft ?? current
+        const order = mergeVisibleOrder(base.rowOrder?.[id] ?? [], rows)
+        return { ...base, rowOrder: { ...base.rowOrder, [id]: order } }
+      })
+    },
     resources: current.resources, pickResources: (id: string, resources: string[]) =>
       setDraft({ ...current, resources: { ...current.resources, [id]: resources } }),
     update, remove, reset: (id: string) => remove(id, true), failure, reload,

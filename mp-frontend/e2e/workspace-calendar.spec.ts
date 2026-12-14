@@ -170,7 +170,7 @@ test('global source visibility and field choices survive a reload', async ({ pag
   await page.getByRole('button', { name: 'Calendar settings' }).click()
   const form = page.getByRole('dialog', { name: 'Calendar settings' })
   await form.getByRole('combobox', { name: 'Start field' }).click()
-  await page.getByRole('option', { name: 'end', exact: true }).click()
+  await page.getByRole('option', { name: 'End', exact: true }).click()
   const applied = page.waitForResponse('**/api/web/workspace/preferences')
   await form.getByRole('button', { name: 'Apply' }).click()
   await applied
@@ -211,6 +211,11 @@ test('restores a reviewed selection of two resources using fresh resource rows',
   const body = (await saved).request().postDataJSON()
   expect(body.values['recordViews.Task'].resources.calendar).toEqual(ids)
   await expect.poll(() => queries.at(-1)).toEqual(ids)
+  // Verify the confirmed preference never briefly switches back to the
+  // default resource between the mutation and the query cache notification.
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('columnheader', { name: 'Room 2' })).toBeVisible()
+  expect(queries.slice(queries.findIndex(selection => selection.length === 2)).every(selection => selection.length === 2)).toBe(true)
   queries.length = 0
   await page.reload()
   await calendar.click()
@@ -241,4 +246,40 @@ test('a rejected calendar drag reverts the event and submits only one move', asy
   await expect.poll(() => event.evaluate(node => node.getBoundingClientRect().x)).toBeCloseTo(x, 0)
   expect(moves).toHaveLength(1)
   expect(moves[0]).toMatchObject({ id, object: 'Task', version: 3, startField: 'start', endField: 'end' })
+})
+
+test('moves a point in the global calendar by record ID and re-reads the accepted date', async ({ page }) => {
+  let start: string | undefined
+  const moves: object[] = []
+  await page.route('**/api/web/presentation/calendar', route => {
+    const { from } = route.request().postDataJSON()
+    const day = new Date(from + 'T09:00:00Z')
+    day.setUTCDate(day.getUTCDate() + 10)
+    start ??= day.toISOString()
+    return route.fulfill({ json: { scope, items: [{ source: 0, allDay: false, row: {
+      id, version: 3 + moves.length, values: { name: 'Global meeting', start },
+    } }], sources: [{}] } })
+  })
+  await page.route('**/api/web/presentation/calendar/move', route => {
+    const req = route.request()
+    const body = req.postDataJSON()
+    expect(req.headers()['idempotency-key']).toBeTruthy()
+    moves.push(body)
+    start = body.start
+    return route.fulfill({ json: { id, version: 4, values: { name: 'Global meeting', start } } })
+  })
+  const grants = page.waitForResponse('**/api/web/records/Task/capabilities')
+  await page.goto('/crm/calendar')
+  const event = page.locator('.calendar-event').filter({ hasText: 'Global meeting' })
+  await expect(event).toBeVisible()
+  await grants
+  const before = start
+  await event.dragTo(page.locator('.crm-calendar [data-date]').nth(12), { steps: 14 })
+  await expect.poll(() => moves).toHaveLength(1)
+  expect(start).not.toEqual(before)
+  expect(moves[0]).toEqual({ object: 'Task', id, version: 3, startField: 'start', start })
+  await expect(event).toBeVisible()
+  // The refreshed event is version 4, while the stale grant is for version 3.
+  await event.dragTo(page.locator('.crm-calendar [data-date]').nth(15), { steps: 14 })
+  expect(moves).toHaveLength(1)
 })
