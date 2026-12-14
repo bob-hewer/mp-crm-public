@@ -1,6 +1,6 @@
 # MP CRM React client
 
-The [application](src/App.tsx) connects to Go for account setup, invitation registration, sign-in, profile display, sign-out and language and theme preferences. The [Storybook catalog](#component-previews) runs independently with local examples. Choose **Open CRM** on the account page to enter the [workspace](src/workspace/Workspace.tsx). Object tables and saved cards bind the [live record components](../docs/architecture/CLIENT_RUNTIME.md#live-records-in-react) to the current session. A new installation can have an empty object menu until the administrator publishes an object.
+The [application](src/App.tsx) connects to Go for account setup, invitation registration, sign-in, profile display, sign-out and language and theme preferences. Sign-in opens the [workspace](src/workspace/Workspace.tsx) directly. Object tables and saved cards bind the [live record components](../docs/architecture/CLIENT_RUNTIME.md#live-records-in-react) to the current session. A new installation can have an empty object menu until the administrator publishes an object. The [Storybook catalog](#component-previews) runs independently with local examples.
 
 ## Local development
 
@@ -25,17 +25,27 @@ Compose mounts the source, translations, public assets, HTML entry and Vite conf
 
 | Route | Current behavior |
 | --- | --- |
-| `/register` | Enter the full name, email address, username and password. A private invitation link supplies a key in the URL fragment. The address from an email invitation is locked. After registration, sign in separately. |
+| `/register` | Enter the full name, email address, username and password. A private invitation link fixes the email address or, for older invitations, the username. The client signs you in automatically after registration. |
 | `/login` | Sign in by username or email with an optional remembered session. The form handles the remaining attempts, timed blocks and blocks requiring a manual reset. |
-| `/reset-password` | Follow the private link issued by an administrator to set a new password. |
-| `/` | Show the signed-in profile, workspace link and sign-out action. An authenticated visit to an unknown path displays a link back home. |
-| `/crm` | Open the first navigable object or the empty workspace. The sidebar provides search, favorites and notifications. |
-| `/crm/:object` | Load permitted views, fields and records. Choose New record to allocate a private draft. |
+| `/reset-password` | Follow the private link issued by an administrator to set a new password, then sign in. |
+| `/` | Go directly to `/crm` with a valid session. An unknown authenticated path offers a link to the workspace. |
+| `/crm` | Open the first navigable object or the empty workspace. The [workspace controls](../docs/architecture/NAVIGATION.md#entry-and-route-ownership) provide navigation, search, favorites and notifications. Open the upper-right three-dot menu for your account and **Sign out**. |
+| `/crm/tasks/:scope?` | Open Inbox by default. Choose `all`, `digest` or a list UUID for another [task scope](../docs/architecture/GO_TASKS.md#browser-workspace). Use the List tab’s menu to switch between flat rows and collapsible subtasks. |
+| `/crm/calendar` | Open the calendar section. |
+| `/crm/workflows` | Launch an available [automation](../docs/architecture/GO_WORKFLOWS.md#editing-and-running-in-the-browser), answer an assigned task or inspect a personal run. Administrators can also manage drafts. |
+| `/crm/workflows/:key`, `/crm/workflow-actions` | Administrators can edit a process graph and configure its manual actions. |
+| `/crm/jobs` | Open [background jobs](../docs/architecture/GO_JOBS_API.md#operating-the-queues) with administrator or delegated permissions. |
+| `/crm/audit` | Administrators can browse record history by event, object and record ID. |
+| `/crm/:object` | Load permitted [view tabs](../docs/architecture/RECORD_VIEWS.md#connected-workspace), fields and records. This also applies to `/crm/Task`. Choose New record to allocate a private draft. |
 | `/crm/:object/record/:id`, `/crm/:object/draft/:id` | Open a saved card or resume a draft in the object workspace. Expand the card to fill the work area. |
 | `/crm/:object/trash` | Review archived records and available lifecycle actions. |
-| `/crm/settings`, `/crm/settings/:object` | Administrators can create an object or extend an existing one. |
+| `/crm/settings`, `/crm/settings/new`, `/crm/settings/:object` | Open the [object manager](../docs/architecture/GO_METADATA.md#browser-object-builder), create an object, edit its definition or change supported permissions for General. Use the manager to [transfer definitions](../docs/architecture/RECORD_EXCHANGE.md#portable-configuration) between installations. |
 
-The [entry flow](../docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) uses React Router, TanStack Query, Lingui and the [IAM adapter](src/iam.ts). The page follows the system theme by default and supports English and Russian. [Entry preferences](src/entry-preferences.ts) remember local choices and sync explicit changes from the current tab at sign-in. Opening an existing session reads the account settings.
+Drag the right edge of the main menu to resize it. On narrow screens the expanded menu overlays the workspace. [Search](../docs/architecture/CLIENT_RUNTIME.md#search-favorites-and-notifications) groups matches for the current object and other objects. **All results** shows all matches in that group from the first 200 results. The notifications dialog has separate tabs for the inbox and favorites.
+
+The [entry flow](../docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) preserves the requested internal destination through sign-in and first administrator setup. Sign-in and both registration forms offer **Remember me** unchecked by default. If automatic sign-in fails after account creation, use `/login` with the new credentials. Registration is already complete.
+
+The page follows the system theme by default and supports English and Russian. [Entry preferences](src/entry-preferences.ts) remember local choices and sync explicit changes from the current tab at sign-in. Opening an existing session reads the account settings.
 
 ## Component previews
 
@@ -43,8 +53,7 @@ The [entry flow](../docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) us
 
 | Storybook group | What to try |
 | --- | --- |
-| Workspace → [Auth](src/Auth.stories.tsx) | Login, Registration and Invitation. Both examples use the [application form](src/AuthForm.tsx). An invited address is locked. Choose Login Warning, Login Locked or Login Blocked to compare restrictions. |
-| Workspace → [Home](src/Home.stories.tsx) | Profile, loading, profile failure and sign-out failure. |
+| Workspace → [Auth](src/Auth.stories.tsx) | Login, Registration and Invitation use the [application form](src/AuthForm.tsx). An invited address is locked. Choose Login Warning, Login Locked or Login Blocked to compare restrictions. |
 | Workspace → [Shell](src/ui/shell/Shell.stories.tsx) | Switch [object views](../docs/architecture/RECORD_VIEWS.md#workspace-preview), try contextual search, add sample records and use the account menu to compare access as different users. |
 | [Календарь](src/ui/calendar/Calendar.stories.tsx) | Explore [calendar views](../docs/architecture/RECORD_VIEWS.md#calendar-previews) with local studio bookings. Fold or filter resource categories, drag a shared booking between rooms, zoom the timeline from one day to five years or [plan a recording project](http://localhost:6006/?path=/story/calendar--gantt). Compare [manual and automatic scheduling](../docs/architecture/RECORD_VIEWS.md#gantt-planning) while dragging linked tasks. Shrink a bar to a point to create a milestone. In [Gantt and resources](http://localhost:6006/?path=/story/calendar--planning), compare shifts and fixed bookings from other lists, change assignees and preview the nearest interval available across the assigned resources. |
 | Foundations → [Typography](src/ui/Typography.stories.tsx), [Type Scale](src/ui/TypeScale.stories.tsx) and [Order Preview](src/ui/OrderPreview.stories.tsx) | Compare twelve font families, adjust text roles, and preview spacing, surfaces and buttons on a sample order. |
@@ -91,7 +100,10 @@ To verify a static build of the catalog, run `pnpm exec storybook build` in this
 
 | Area | Browser coverage |
 | --- | --- |
-| Entry and workspace | [Registration and login](e2e/auth.spec.ts), [account page](e2e/home.spec.ts) with intercepted IAM responses, [workspace shell](e2e/shell.spec.ts) and [calendar views](e2e/calendar-views.spec.ts) with local data |
+| Entry and workspace | [Registration and login](e2e/auth.spec.ts), [keyboard order](e2e/auth-focus.spec.ts) and [workspace session](e2e/workspace-session.spec.ts) with intercepted IAM responses, [workspace shell](e2e/shell.spec.ts) and [calendar views](e2e/calendar-views.spec.ts) with local data |
+| CRM routes with controlled responses | [Record lists and cards](e2e/workspace.spec.ts), [task lists and planning](e2e/workspace-tasks.spec.ts), [sidebar search](e2e/workspace-search.spec.ts), [shared navigation](e2e/workspace-navigation.spec.ts), [calendar and booking](e2e/workspace-calendar.spec.ts) |
+| Settings with controlled responses | [Object publication, pipeline board, analytics, accounts and restore](e2e/workspace-builder-board.spec.ts), [role membership](e2e/workspace-identity.spec.ts), [integrations](e2e/workspace-integrations.spec.ts), [storage assignments](e2e/workspace-storage.spec.ts), [configuration transfer](e2e/workspace-backup.spec.ts) |
+| [Automations and jobs](e2e/workspace-workflows.spec.ts) | Delegated job monitoring, approval decisions, object actions and a checked selection with repeated preview after input edits, using controlled API responses |
 | Fields | [Layouts and usage](e2e/field-layout.spec.ts), [editing](e2e/field-edit.spec.ts), [clear and copy](e2e/field-clear.spec.ts), [validation](e2e/field-validation.spec.ts), [dates and duration](e2e/calendar.spec.ts), [international phone numbers](e2e/phone.spec.ts) |
 | Relations | [Pickers](e2e/relations.spec.ts), [tags](e2e/relation-tags.spec.ts), [collections](e2e/relation-collections.spec.ts), [polymorphic links](e2e/polymorphic.spec.ts), [linear layouts](e2e/linear-relations.spec.ts), [clearing and atomic membership edits](e2e/relation-clear.spec.ts) |
 | Editors and feedback | [Monaco expressions](e2e/expressions.spec.ts), [Tiptap blocks](e2e/rich-text.spec.ts), [covers](e2e/cover.spec.ts), [components, local files and messages](e2e/components.spec.ts) |

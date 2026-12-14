@@ -2,7 +2,7 @@ import { Button } from '@base-ui/react/button'
 import { Toggle } from '@base-ui/react/toggle'
 import { Input } from '@base-ui/react/input'
 import { IconLoader2, IconPlus, IconX } from '@tabler/icons-react'
-import { useContext, type ComponentProps, type ReactNode } from 'react'
+import { useContext, useRef, type ComponentProps, type ReactNode } from 'react'
 import { ControlDisabledContext, GroupSegment, useControlDisabled } from './ControlGroup'
 import { controlProps, iconClass, minimumHeight, readOnlyAppearance, smallerSize, squareClass, type ControlAppearance } from './control-appearance'
 import { colorTransition, type Variant } from './button-preview'
@@ -156,6 +156,8 @@ export function InputFrame({
 }: Omit<InputFrameProps, 'label'> & { children: ReactNode; focus?: () => void; grow?: boolean; frameClassName?: string }) {
   const disabled = useControlDisabled(disabledProp)
   const frame = controlProps(readOnly ? readOnlyAppearance(appearance) : appearance, 'input')
+  const { placeAction } = useFieldPresentation()
+  const container = useRef<HTMLDivElement>(null)
   const height = grow ? `h-auto! ${minimumHeight[appearance.size]}` : ''
   const actionSize = smallerSize(appearance.size)
 
@@ -165,9 +167,9 @@ export function InputFrame({
   }
 
   function actionButton(action: InputAction) {
-    return (
-      <Button type="button" disabled={disabled || action.disabled} aria-label={action.label} onClick={event => {
-        if (action.focusInput) focusEntry(event.currentTarget.parentElement!)
+    const button = (
+      <Button type="button" disabled={disabled || action.disabled} aria-label={action.label} onClick={() => {
+        if (action.focusInput && container.current) focusEntry(container.current)
         action.onClick()
       }}
         className={`inline-flex shrink-0 cursor-pointer items-center justify-center text-neutral-ink field-idle:opacity-0
@@ -175,10 +177,11 @@ export function InputFrame({
         <IconSlot size={actionSize}>{action.icon}</IconSlot>
       </Button>
     )
+    return placeAction ? placeAction('input', squareClass(actionSize), button) : button
   }
 
   return (
-    <div style={frame.style} data-disabled={disabled ? '' : undefined}
+    <div ref={container} style={frame.style} data-disabled={disabled ? '' : undefined}
       className={`${frame.className} ${height} ${frameClassName ?? ''} w-full min-w-0 ${readOnly ? 'cursor-default' : 'cursor-text'} data-disabled:[&_.control-frame]:opacity-100`}
       onClick={event => {
         if (event.target !== event.currentTarget || disabled) return

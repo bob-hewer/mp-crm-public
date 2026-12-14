@@ -51,6 +51,7 @@ it('issues a private invitation only on request, shows its expiry and discards i
 
 it.each([
   ['Password reset', 'Create reset link', 'password-reset'],
+  ['Block account', 'Confirm block', 'block'],
   ['Unlock account', 'Confirm unlock', 'block'],
 ])('resolves a unique login before confirming %s', async (mode, action, endpoint) => {
   const { calls } = await mount(path => {
@@ -69,8 +70,8 @@ it.each([
   await waitFor(() => expect(calls).toHaveBeenCalledTimes(2))
   const [path, init] = calls.mock.calls[1]
   expect(path).toBe('/api/web/admin/iam/accounts/' + id + '/' + endpoint)
-  expect(init.body).toBe(endpoint === 'block' ? '{"blocked":false}' : undefined)
-  if (endpoint === 'block') await screen.findByText('Account unlocked')
+  expect(init.body).toBe(endpoint === 'block' ? JSON.stringify({ blocked: mode === 'Block account' }) : undefined)
+  if (endpoint === 'block') await screen.findByText(mode === 'Block account' ? 'Account blocked' : 'Account unlocked')
   else expect(await screen.findByRole('textbox', { name: 'One-time link' })).toHaveValue(reset)
 })
 

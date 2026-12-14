@@ -1,7 +1,7 @@
 import { Button } from '@base-ui/react/button'
 import { Tabs } from '@base-ui/react/tabs'
 import { IconPlus, type Icon } from '@tabler/icons-react'
-import { createContext, useContext, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
+import { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
 import { Hint } from './Hint'
 import { colorTransition } from './button-preview'
 import { controlFrame, defaultAppearance } from './control-appearance'
@@ -12,6 +12,12 @@ const TabVariant = createContext<Variant>('underline')
 const underline = 'after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-(--shell-tab-line) motion-safe:after:transition-colors'
 const hover = 'hover:text-content hover:after:bg-(--shell-tab-hover)'
 export const viewTabIcon = 'size-(--shell-tab-icon) shrink-0'
+export const viewTabButton = {
+  iconClassName: `${viewTabIcon} absolute end-0 translate-x-[calc(50%_-_--spacing(0.75))]`,
+  className: `absolute end-0 h-full max-w-(--shell-tab-padding) opacity-0 pointer-events-none
+    group-hover/tab:pointer-events-auto group-hover/tab:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100
+    data-popup-open:opacity-100 motion-safe:transition-opacity pointer-coarse:pointer-events-auto pointer-coarse:opacity-100`,
+}
 
 type ViewTabProps = {
   ref?: Ref<HTMLDivElement>
@@ -54,23 +60,40 @@ export function ViewTab({ ref, value, name, active, icon: Leading, badge, descri
   )
 }
 
-export function ViewTabList({ ref, label, add, children, variant = 'underline', tone = 'primary', dark = false, ...attributes }: {
+export function ViewTabList({ ref, label, add, reveal, children, variant = 'underline', tone = 'primary', dark = false, ...attributes }: {
   ref?: Ref<HTMLDivElement>
   label: string
   variant?: Variant
   tone?: 'primary' | 'neutral'
   dark?: boolean
-  add?: { label: string; onClick: () => void }
+  add?: { label: string; onClick: () => void; disabled?: boolean }
+  reveal?: string
   children: ReactNode
 }) {
   const pill = variant === 'pill'
+  const strip = useRef<HTMLDivElement>(null)
+  useImperativeHandle(ref, () => strip.current!, [])
+  useLayoutEffect(() => {
+    const list = strip.current
+    const tab = list?.querySelector<HTMLElement>('[role=tab][aria-selected=true]')?.parentElement
+    if (!reveal || !tab || !list) return
+    // Include the active menu in the visible area, even on a narrow screen.
+    const scroll = () => tab.scrollIntoView({
+      block: 'nearest', inline: tab.offsetWidth > list.clientWidth ? 'end' : 'nearest',
+    })
+    scroll()
+    const observer = new ResizeObserver(scroll)
+    observer.observe(tab)
+    observer.observe(list)
+    return () => observer.disconnect()
+  }, [reveal, label])
   const colors = pill && controlFrame({
     ...defaultAppearance, variant: 'solid', dark, tone: tone === 'primary' ? 'accent' : 'content',
   }, 'button')
   return (
     <div {...attributes} className={`flex shrink-0 items-center gap-(--shell-tab-gap) text-sm text-(color:--shell-tab-text)
       ${pill ? 'h-control-lg bg-page' : 'h-(--shell-tab-height) border-b border-divider bg-(--shell-tab-bg) px-[min(var(--shell-tab-gutter),6cqw)]'}`}>
-      <Tabs.List ref={ref} activateOnFocus aria-label={label} style={colors ? colors.style : undefined}
+      <Tabs.List ref={strip} activateOnFocus aria-label={label} style={colors ? colors.style : undefined}
         className={`flex h-full min-w-0 items-center overflow-x-auto ${pill
           ? `relative isolate gap-1 rounded-lg p-1 ${dark ? 'bg-white/10' : 'bg-black/6'}`
           : 'gap-(--shell-tab-gap)'}`}>
@@ -80,8 +103,8 @@ export function ViewTabList({ ref, label, add, children, variant = 'underline', 
         <TabVariant value={variant}>{children}</TabVariant>
       </Tabs.List>
       {add && <Hint hoverable={false} placement={{ side: 'bottom' }} content={add.label} trigger={
-        <Button aria-label={add.label} onClick={add.onClick}
-          className={`relative grid h-full shrink-0 cursor-pointer place-items-center ${pill ? 'hover:text-content' : underline + ' ' + hover} ${colorTransition} w-[min(calc(var(--shell-tab-height)-0.5rem),2.5rem)]`}>
+        <Button aria-label={add.label} onClick={add.onClick} disabled={add.disabled}
+          className={`relative grid h-full shrink-0 cursor-pointer place-items-center disabled:cursor-default disabled:opacity-50 ${pill ? 'hover:text-content' : underline + ' ' + hover} ${colorTransition} w-[min(calc(var(--shell-tab-height)-0.5rem),2.5rem)]`}>
           <IconPlus aria-hidden className={viewTabIcon} />
         </Button>
       } />}

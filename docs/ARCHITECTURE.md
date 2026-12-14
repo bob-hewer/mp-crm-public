@@ -227,7 +227,7 @@ Start with the [metadata model](architecture/METADATA.md). A publication produce
 
 ## Client Architecture and User Interface
 
-The [React Router entry flow](architecture/CLIENT_RUNTIME.md#entry-and-navigation) handles registration, sign-in and the account page. The [workspace preview](architecture/NAVIGATION.md#storybook-workspace) demonstrates navigation and search with local data. The [live record components](architecture/CLIENT_RUNTIME.md#live-records-in-react) can bind a saved card or a virtual table to Go when mounted by a feature screen.
+The [React Router entry flow](architecture/CLIENT_RUNTIME.md#entry-and-navigation) handles registration and sign-in, then opens the requested [workspace route](architecture/NAVIGATION.md#entry-and-route-ownership). The [workspace preview](architecture/NAVIGATION.md#storybook-workspace) demonstrates navigation and search with local data. The [live record components](architecture/CLIENT_RUNTIME.md#live-records-in-react) can bind a saved card or a virtual table to Go when mounted by a feature screen.
 
 | Building a feature | Contracts and examples |
 | --- | --- |

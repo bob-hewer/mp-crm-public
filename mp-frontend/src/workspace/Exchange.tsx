@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { IconArrowsExchange } from '@tabler/icons-react'
+import { IconArrowDown, IconArrowsExchange, IconArrowUp } from '@tabler/icons-react'
 import { useEffect, useRef, useState } from 'react'
 import { z } from 'zod'
 import { issue, RecordRequestError, request } from '../records'
@@ -13,11 +13,13 @@ import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { Modal } from '../ui/Modal'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { CheckboxControl } from '../ui/ValueControls'
+import { Choice, TextEntry } from './BuilderFields'
 import { label } from './schema'
 import { quiet, type Screen, useLabels } from './runtime'
 
 const preview = z.object({
   headers: z.string().array(), sample: z.string().array().array(), rows: z.int(), invalidRows: z.int(),
+  columns: z.array(z.object({ column: z.int(), suggestedType: z.string() })),
   errors: issue.extend({ row: z.int() }).array(), digest: z.string().min(1).optional(),
   matches: z.object({ matched: z.int(), missing: z.int(), ambiguous: z.int() }),
 })
@@ -27,26 +29,32 @@ const run = z.object({
 })
 type Job = z.infer<typeof run>
 type Preview = z.infer<typeof preview>
-type Column = { column: number; field: string; target?: string }
+type Column = { column: number; field: string; target?: string; newField?: { type: string; label: string } }
+const newTypes = ['short_text', 'long_text', 'integer', 'duration', 'decimal', 'boolean', 'date', 'datetime', 'url', 'phone', 'email', 'string_array']
 type Criteria = { filter?: object; search?: string }
-type Props = Screen & { criteria?: Criteria; fields?: string[] }
+type Props = Screen & { criteria?: Criteria; fields?: string[]; canImport: boolean; admin?: boolean; selected?: Map<string, number> }
 
 function running(job?: Job) {
   return job?.state === 'queued' || job?.state === 'running'
 }
 
-export function Exchange({ schema, csrfToken, dark, criteria, fields }: Props) {
+export function useExchange({ schema, csrfToken, dark, criteria, fields, canImport, admin, selected }: Props) {
   const { i18n, input, action, primary, t, problem } = useLabels(dark)
   const text = (name: string, values?: Record<string, number>) => i18n._('exchange.' + name, values)
   const messages = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const client = useQueryClient()
   const [open, show] = useState(false)
-  const [importing, setImporting] = useState(false)
+  const [importSelected, setImporting] = useState(false)
   const [format, setFormat] = useState('xlsx')
   const [columns, setColumns] = useState<string[]>([])
+  const [scope, setScope] = useState('currentSelection')
+  const [ordering, setOrdering] = useState(false)
+  const [aliases, setAliases] = useState<Record<string, string>>({})
   const [files, setFiles] = useState<File[]>([])
   const [delimiter, setDelimiter] = useState(';')
   const [legacy, setLegacy] = useState(false)
+  const [encoding, setEncoding] = useState('auto')
+  const [skip, setSkip] = useState(false)
   const [zone, setZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone)
   const [report, setReport] = useState<Preview>()
   const [mapping, setMapping] = useState<Column[]>([])
@@ -54,8 +62,11 @@ export function Exchange({ schema, csrfToken, dark, criteria, fields }: Props) {
   const key = useRef<string | undefined>(undefined)
   const available = Object.keys(schema.fields)
   const writable = available.filter(name => schema.fields[name].create)
+  const allowImport = canImport && (writable.length > 0 || !!admin)
+  const importing = importSelected && (allowImport || !!job)
   const labels = Object.fromEntries(available.map(name => [name, label(name, schema.fields[name])]))
   const headers: Record<string, string> = { ...labels, id: 'ID' }
+  const heading = (field: string) => aliases[field]?.trim() || headers[field]
   const file = files[0]
   const extension = file?.name.split('.').pop()?.toLowerCase()
   const invalidFile = files.length > 1 || (file && (file.size > 100 * 1024 * 1024 || !['xlsx', 'csv'].includes(extension!)))
@@ -94,8 +105,10 @@ export function Exchange({ schema, csrfToken, dark, criteria, fields }: Props) {
       }
       if (step === 'export') {
         const result = await submit('exports/file', {
-          object: schema.object, format, query: criteria,
-          columns: columns.map(field => ({ field, header: headers[field] })),
+          object: schema.object, format,
+          query: scope === 'currentSelection' ? criteria : undefined,
+          ids: scope === 'selected' && selected ? [...selected.keys()] : undefined,
+          columns: columns.map(field => ({ field, header: heading(field) })),
         }, true)
         setJob(run.parse(result))
         return
@@ -105,6 +118,8 @@ export function Exchange({ schema, csrfToken, dark, criteria, fields }: Props) {
       body.append('options', JSON.stringify({
         object: schema.object, format: extension, legacy: legacy || undefined, timeZone: zone || undefined,
         delimiter: extension === 'csv' ? delimiter : undefined,
+        encoding: extension === 'csv' && encoding !== 'auto' ? encoding : undefined,
+        skipAutomations: admin && skip || undefined,
         mapping: step === 'read' ? undefined : mapping, digest: apply ? report?.digest : undefined,
       }))
       body.append('file', file)
@@ -143,6 +158,10 @@ export function Exchange({ schema, csrfToken, dark, criteria, fields }: Props) {
     change(true)
     setFiles([])
     setJob(undefined)
+    setScope(selected?.size ? 'selected' : 'currentSelection')
+    setOrdering(false)
+    setAliases({})
+    setSkip(false)
     setColumns((fields ?? available).filter(field => Object.hasOwn(headers, field)))
   }
   function describe(error: unknown) {
@@ -153,20 +172,33 @@ export function Exchange({ schema, csrfToken, dark, criteria, fields }: Props) {
     }
     return problem(error)
   }
-  if (schema.object === 'User') return null
+  if (schema.object === 'User') return
   const busy = operation.isPending
   const field = { dark, standalone: true, widthUnits: 'full', disabled: busy } as const
   const main = { ...primary, size: 'md' } as const
   const controls = { ...action, size: 'md' } as const
   const diagnostics = current?.rowFailure
   const error = operation.error ?? status.error
-  return <>
-    <ButtonControl label={text('title')} appearance={action} leading={<IconArrowsExchange />}
-      onClick={() => { if (!job && !report && !operation.isError) reset(); show(true) }} />
-    <Modal open={open} title={text('title')} onClose={() => { if (!busy) show(false) }}>
+  const invalidMapping = mapping.some(item => item.newField
+    ? !admin || !/^[a-z][A-Za-z0-9]{0,127}$/.test(item.field) || Object.hasOwn(schema.fields, item.field) ||
+      !item.newField.label.trim() || Array.from(item.newField.label).length > 255 || mapping.some(other => other !== item && other.field === item.field)
+    : !writable.includes(item.field) || (schema.fields[item.field].targets?.length ?? 0) > 1 && !item.target)
+  const invalidScope = scope === 'selected' && (!selected?.size || selected.size > 200)
+  const invalidColumns = !columns.length || columns.length > 512 || columns.some(key => Array.from(heading(key)).length > 255)
+  function move(index: number, step: number) {
+    change()
+    const next = [...columns]
+    next.splice(index + step, 0, ...next.splice(index, 1))
+    setColumns(next)
+  }
+  const command = {
+    id: 'exchange', label: text(allowImport ? 'title' : 'export'), icon: <IconArrowsExchange />,
+    onClick: () => { if (!job && !report && !operation.isError) reset(); show(true) },
+  }
+  const dialog = <Modal open={open} title={command.label} onClose={() => { if (!busy) show(false) }}>
       <FieldSet usage="admin">
         <div className="grid w-[34rem] max-w-full min-w-0 grid-cols-1 gap-4 p-4">
-          <h2 className="font-semibold">{text('title')} · {schema.object}</h2>
+          <h2 className="font-semibold">{command.label} · {schema.object}</h2>
           {current ? <>
             <Alert tone={current.state === 'failed' ? 'error' : current.state === 'succeeded' ? 'success' : 'info'}
               dark={dark} title={text(current.state)} description={text('processed', { count: current.processed })} />
@@ -180,11 +212,11 @@ export function Exchange({ schema, csrfToken, dark, criteria, fields }: Props) {
             </>}
             {status.isError && <ButtonControl label={t('retry')} appearance={input} onClick={() => void status.refetch()} />}
           </> : <>
-            <div className="flex gap-2">
+            {allowImport && <div className="flex gap-2">
               {[false, true].map(mode => <ButtonControl key={String(mode)} label={text(mode ? 'import' : 'export')}
                 disabled={busy} appearance={mode === importing ? main : controls}
                 onClick={() => { if (mode !== importing) { reset(); setImporting(mode) } }} />)}
-            </div>
+            </div>}
             {importing ? <>
               <p className="text-sm text-muted">{text('hint')}</p>
               <CrmField {...field} fieldType="files" label={text('file')} issue={invalidFile ? text('wrongFile') : undefined}>
@@ -199,6 +231,11 @@ export function Exchange({ schema, csrfToken, dark, criteria, fields }: Props) {
                 </CrmField>}
                 <CheckboxControl appearance={controls} label={text('legacy')} checked={legacy} disabled={busy}
                   onCheckedChange={value => { change(true); setLegacy(value) }} />
+                {extension === 'csv' && <Choice dark={dark} label={t('encoding')} disabled={busy}
+                  items={['auto', 'utf-8', 'windows-1251']} value={encoding} display={key => key === 'auto' ? t('auto') : key}
+                  change={value => { change(true); setEncoding(value) }} />}
+                {admin && <CheckboxControl appearance={controls} label={t('skipAutomations')} checked={skip} disabled={busy}
+                  onCheckedChange={value => { change(); setSkip(value) }} />}
                 <CrmField {...field} fieldType="short_text" label={text('zone')}>
                   {control => <InputControl {...control} value={zone} onValueChange={value => { change(); setZone(value) }} />}
                 </CrmField>
@@ -212,18 +249,36 @@ export function Exchange({ schema, csrfToken, dark, criteria, fields }: Props) {
                   </div>
                   {report.headers.map((header, column) => {
                     const item = mapping.find(entry => entry.column === column)
-                    const targets = item && schema.fields[item.field]?.targets
-                    function update(field: string, target?: string) {
+                    const targets = item && !item.newField && schema.fields[item.field]?.targets
+                    const added = admin && item?.newField
+                    function update(field: string, target?: string, newField?: Column['newField']) {
                       change()
                       const others = mapping.filter(entry => entry.column !== column)
-                      setMapping(field ? [...others, { column, field, target }] : others)
+                      setMapping(field || newField ? [...others, { column, field, target, newField }] : others)
+                    }
+                    function choose(value: string) {
+                      if (value !== '$new') return update(value)
+                      const type = report?.columns.find(item => item.column === column)?.suggestedType
+                      update(/^[a-z][A-Za-z0-9]{0,127}$/.test(header) ? header : '', undefined,
+                        { type: type && newTypes.includes(type) ? type : 'short_text', label: header })
                     }
                     return <div key={column} className="flex flex-wrap gap-2">
                       <CrmField {...field} fieldType="enum" label={header}>
-                        {control => <SelectControl {...control} value={item?.field ?? ''} emptyLabel={t('empty')}
-                          items={['', ...writable.filter(key => key === item?.field || !mapping.some(entry => entry.field === key))]}
-                          itemLabels={{ ...labels, '': text('skip') }} onValueChange={value => update(value ?? '')} />}
+                        {control => <SelectControl {...control} value={added ? '$new' : item?.field ?? ''} emptyLabel={t('empty')}
+                          items={['', ...admin ? ['$new'] : [], ...writable.filter(key => key === item?.field || !mapping.some(entry => entry.field === key))]}
+                          itemLabels={{ ...labels, '': text('skip'), $new: t('newField') }} onValueChange={value => choose(value ?? '')} />}
                       </CrmField>
+                      {item && added && <>
+                        <TextEntry dark={dark} disabled={busy} label={i18n._('builder.fieldKey')} value={item.field}
+                          issue={!/^[a-z][A-Za-z0-9]{0,127}$/.test(item.field) ? i18n._('builder.invalidField') :
+                            Object.hasOwn(schema.fields, item.field) || mapping.some(other => other !== item && other.field === item.field)
+                              ? i18n._('builder.duplicate') : undefined}
+                          change={value => update(value, undefined, added)} />
+                        <TextEntry dark={dark} disabled={busy} label={i18n._('builder.fieldName')} value={added.label}
+                          change={label => update(item.field, undefined, { ...added, label })} />
+                        <Choice dark={dark} disabled={busy} label={i18n._('builder.type')} items={newTypes} value={added.type}
+                          display={key => i18n._('builder.' + key)} change={type => update(item.field, undefined, { ...added, type })} />
+                      </>}
                       {item && targets && targets.length > 1 && <CrmField {...field} fieldType="enum" label={text('target')}>
                         {control => <SelectControl {...control} items={targets} value={item.target ?? null} emptyLabel={t('empty')}
                           onValueChange={value => update(item.field, value ?? undefined)} />}
@@ -231,17 +286,22 @@ export function Exchange({ schema, csrfToken, dark, criteria, fields }: Props) {
                     </div>
                   })}
                   <p>{text('count', { rows: report.rows, invalid: report.invalidRows })}</p>
+                  {mapping.some(item => item.newField) && <Alert tone="warning" dark={dark} title={t('confirmFields')}
+                    description={mapping.flatMap(item => item.newField ? [item.newField.label] : []).join(', ')} />}
                   {Object.values(report.matches).some(Boolean) && <p>{text('matches', report.matches)}</p>}
                   {report.errors.map((item, index) => <Alert key={index} tone="error" dark={dark}
                     title={[text('row', { row: item.row }), item.field].filter(Boolean).join(' · ')}
                     description={describeIssue(item, messages)} />)}
                 </>}
-                <ButtonControl appearance={main} disabled={busy || !!report && !mapping.length}
+                <ButtonControl appearance={main} disabled={busy || !!report && (!mapping.length || invalidMapping)}
                   label={text(!report ? 'read' : report.digest ? 'startImport' : 'validate')}
                   onClick={() => operation.mutate(!report ? 'read' : report.digest ? 'apply' : 'validate')} />
               </>}
             </> : <>
-              <p className="text-sm text-muted">{text(criteria?.filter || criteria?.search ? 'filtered' : 'all')}</p>
+              <Choice dark={dark} label={t('exportArea')} items={['all', 'currentSelection', ...selected?.size ? ['selected'] : []]}
+                value={scope} display={key => key === 'selected' ? t(key) + ' · ' + selected?.size : t(key)} disabled={busy}
+                change={value => { change(); setScope(value) }} />
+              {invalidScope && <Alert tone="warning" dark={dark} title={t('selectionLimit')} />}
               <CrmField {...field} fieldType="enum" label={text('format')}>
                 {control => <SelectControl {...control} items={['xlsx', 'csv']} value={format} emptyLabel={t('empty')}
                   itemLabels={{ xlsx: 'XLSX', csv: 'CSV' }} onValueChange={value => { change(); setFormat(value ?? 'xlsx') }} />}
@@ -252,7 +312,21 @@ export function Exchange({ schema, csrfToken, dark, criteria, fields }: Props) {
                   value={columns} onValueChange={value => { change(); setColumns(value) }}
                   emptyLabel={t('empty')} removeLabel={text('remove')} />}
               </CrmField>
-              <ButtonControl appearance={main} label={text('startExport')} disabled={busy || !columns.length || columns.length > 512}
+              <ButtonControl appearance={input} label={t('exportHeaders')} disabled={busy || !columns.length} aria-expanded={ordering}
+                onClick={() => setOrdering(!ordering)} />
+              {ordering && <div className="grid max-h-[35dvh] grid-cols-1 gap-2 overflow-auto">
+                {columns.map((key, index) => <div key={key} className="flex items-end gap-1">
+                  <div className="min-w-0 flex-1">
+                    <TextEntry dark={dark} disabled={busy} label={headers[key]} value={aliases[key] ?? headers[key]} required={false}
+                      change={value => { change(); setAliases({ ...aliases, [key]: value }) }} />
+                  </div>
+                  <ButtonControl iconOnly appearance={controls} label={t('up') + ' · ' + headers[key]} leading={<IconArrowUp />}
+                    disabled={busy || !index} onClick={() => move(index, -1)} />
+                  <ButtonControl iconOnly appearance={controls} label={t('down') + ' · ' + headers[key]} leading={<IconArrowDown />}
+                    disabled={busy || index === columns.length - 1} onClick={() => move(index, 1)} />
+                </div>)}
+              </div>}
+              <ButtonControl appearance={main} label={text('startExport')} disabled={busy || invalidScope || invalidColumns}
                 onClick={() => operation.mutate('export')} />
             </>}
           </>}
@@ -261,5 +335,5 @@ export function Exchange({ schema, csrfToken, dark, criteria, fields }: Props) {
         </div>
       </FieldSet>
     </Modal>
-  </>
+  return { command, dialog }
 }

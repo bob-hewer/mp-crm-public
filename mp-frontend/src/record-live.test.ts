@@ -76,6 +76,34 @@ it('shares a same-session subscription and its initial page, closing it only aft
   expect(socket.close).toHaveBeenCalledTimes(1)
 })
 
+it('keeps the card while peers and inbox change, discards stale signals and binds focus to the current connection', () => {
+  const { result } = watch({ ...subscription, id: order })
+  const [socket] = sockets
+  socket.ready()
+  const rows = result.current.rows
+  const report = result.current.discussion!.report
+  report('name')
+  report('unknown')
+  report('')
+  expect(socket.sent.slice(1)).toEqual([{ field: 'name' }, { field: '' }])
+  const update = { type: 'update', selection: 1, cursor: 9, presence: [{ userId: other, field: 'name' }] }
+  socket.receive({ ...update, comments: true, personal: true })
+  expect(result.current.rows).toBe(rows)
+  expect(result.current.discussion).toMatchObject({ peers: update.presence, comments: 1, personal: 1 })
+  socket.receive({ ...update, presence: [] })
+  expect(result.current.discussion).toMatchObject({ peers: [], comments: 1, personal: 1 })
+  act(() => socket.onclose?.({ code: 1006 }))
+  expect(result.current.discussion).toBeUndefined()
+  act(() => vi.advanceTimersByTime(501))
+  sockets[1].ready()
+  socket.receive(update)
+  report('name')
+  expect(sockets[1].sent).toHaveLength(1)
+  expect(result.current.discussion).toMatchObject({ peers: [], comments: 0, personal: 0 })
+  result.current.discussion!.report('name')
+  expect(sockets[1].sent.at(-1)).toEqual({ field: 'name' })
+})
+
 it('replaces equal-version links, rules and related data atomically without disturbing untouched rows', () => {
   const { result } = watch()
   const socket = sockets[0]

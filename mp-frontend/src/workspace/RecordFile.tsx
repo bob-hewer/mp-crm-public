@@ -14,7 +14,7 @@ import { quiet, useLabels } from './runtime'
 
 const info = z.object({ id: z.guid(), name: z.string() })
 const receipt = info.extend({ value: z.record(z.string(), z.json()).optional() })
-function Download({ id, name }: { id: string; name?: string }) {
+export function Download({ id, name }: { id: string; name?: string }) {
   const path = 'attachments/' + id
   const result = useQuery({ ...quiet, queryKey: ['crm', 'file', id], enabled: !name,
     queryFn: async ({ signal }) => info.parse(await request(path + '/info', { method: 'GET' }, signal)) })

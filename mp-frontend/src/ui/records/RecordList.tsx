@@ -2,11 +2,11 @@ import { Button } from '@base-ui/react/button'
 import { KeyboardSensor, useDroppable } from '@dnd-kit/react'
 import { useSortable } from '@dnd-kit/react/sortable'
 import { IconChevronDown, IconChevronsDown, IconChevronsUp } from '@tabler/icons-react'
-import { useId, useState, type CSSProperties, type ReactNode } from 'react'
+import { useId, useState, type CSSProperties, type ReactNode, type Ref } from 'react'
 import { colorTransition } from '../button-preview'
 import { textClasses } from '../typography'
-import type { RecordHierarchy } from './record-outline'
-import { SortableOutline, type BranchDisplay } from './SortableOutline'
+import { recordOutline, type RecordHierarchy } from './record-outline'
+import { branchIndicator, SortableOutline, visibleBranches, type BranchDisplay } from './SortableOutline'
 import { recordPointer, SortableRecords, type RecordColumn } from './SortableRecords'
 
 export type RecordGrouping<T> = {
@@ -24,12 +24,20 @@ type ListProps<T> = {
   emptyLabel: string
   data: readonly T[]
   rowId: (record: T) => string
+  children: (record: T, branch?: ReactNode) => ReactNode
+} & ({
+  readOnly: true
+  moveLabel?: never
+  onReorder?: never
+  grouping?: never
+  hierarchy?: Pick<RecordHierarchy<T>, 'parentId' | 'completed' | 'countLabel' | 'toggleLabel' | 'expandAllLabel' | 'collapseAllLabel'>
+} | {
+  readOnly?: false
   moveLabel: (record: T) => string
   onReorder: (record: T, visible: readonly T[], index: number) => void
-  children: (record: T, branch?: ReactNode) => ReactNode
   grouping?: RecordGrouping<T>
   hierarchy?: RecordHierarchy<T>
-}
+})
 
 // Up/down keeps the group jump. Shift steps by row inside a group.
 // Use the current DOM neighbours after every move, including a reversal.
@@ -69,14 +77,29 @@ function SortableItem({ id, index, group, label, branch, children }: {
     disabled: branch?.disabled, data: { step: branch?.step },
   })
   const slot = drag.isDragSource
-  const indent = group
-    ? 'ps-[calc(var(--depth)*--spacing(4))] sm:ps-[calc(var(--depth)*--spacing(7))]'
-    : 'ms-[calc(var(--depth)*--spacing(4))] sm:ms-[calc(var(--depth)*--spacing(7))]'
   // Preserve the measured row height. For keyboard moves the row itself
   // remains visible and focused because there is no floating copy.
   const hideContent = slot && !(drag.sortable.manager?.dragOperation.activatorEvent instanceof KeyboardEvent)
+  return <ListItem ref={drag.ref} id={id} group={group} branch={branch} label={label} slot={slot} hideContent={hideContent}>
+    {children}
+  </ListItem>
+}
+
+function ListItem({ ref, id, group, branch, label, slot, hideContent, children }: {
+  ref?: Ref<HTMLLIElement>
+  id: string
+  group?: string
+  branch?: Pick<BranchDisplay, 'depth' | 'parentId' | 'dropParent'>
+  label?: string
+  slot?: boolean
+  hideContent?: boolean
+  children: ReactNode
+}) {
+  const indent = group
+    ? 'ps-[calc(var(--depth)*--spacing(4))] sm:ps-[calc(var(--depth)*--spacing(7))]'
+    : 'ms-[calc(var(--depth)*--spacing(4))] sm:ms-[calc(var(--depth)*--spacing(7))]'
   return (
-    <li ref={drag.ref} role="listitem" tabIndex={0} aria-label={label} data-record={id} data-drop-slot={slot || undefined}
+    <li ref={ref} role="listitem" tabIndex={label === undefined ? undefined : 0} aria-label={label} data-record={id} data-drop-slot={slot || undefined}
       aria-level={branch && branch.depth + 1} data-parent={branch?.parentId} data-drop-placement={branch?.dropParent ? 'inside' : undefined}
       style={branch ? { '--depth': branch.depth } as CSSProperties : undefined}
       className={`${group ? 'border-t border-record-divider' : panel}
@@ -159,7 +182,7 @@ function useDisclosure(labels?: { expandAllLabel: string; collapseAllLabel: stri
   return { collapsed, toggle, controls }
 }
 
-export function RecordList<T extends object>({ label, emptyLabel, data, rowId, moveLabel, grouping, hierarchy, onReorder, children }: ListProps<T>) {
+export function RecordList<T extends object>({ label, emptyLabel, data, rowId, moveLabel, grouping, hierarchy, onReorder, children, readOnly }: ListProps<T>) {
   const groups = useDisclosure(grouping)
   const branches = useDisclosure(hierarchy)
   if (!data.length) return <p role="status" className="py-6 text-center text-muted">{emptyLabel}</p>
@@ -182,6 +205,22 @@ export function RecordList<T extends object>({ label, emptyLabel, data, rowId, m
     )
   }
   const className = `w-full min-w-0 overflow-auto ${rowText}`
+  // Keep the same outline and disclosure controls for server-ordered lists.
+  // No drag sensors or focusable move targets are mounted in this mode.
+  if (readOnly) {
+    const tree = hierarchy && recordOutline(data, rowId, hierarchy)
+    const rows = tree && hierarchy
+      ? visibleBranches(tree.siblings(), undefined, branches.collapsed).map(({ node, depth, parentId }) => (
+        <ListItem key={node.id} id={node.id} branch={{ depth, parentId, dropParent: false }}>
+          {children(node.record, branchIndicator(node, hierarchy, branches.collapsed, branches.toggle))}
+        </ListItem>
+      ))
+      : data.map(row => <ListItem key={rowId(row)} id={rowId(row)}>{children(row)}</ListItem>)
+    return <>
+      {tree && branches.controls([...tree.visible].filter(node => node.children.length).map(node => node.id))}
+      <section aria-label={label} className={className}>{renderColumn(columns[0], rows, false)}</section>
+    </>
+  }
   const preview = (row: T, branch?: ReactNode) => (
     <div data-row-preview="" className={`${rowText} ${panel} bg-record-row shadow-md`}>
       <div className={rowContent}>{children(row, branch)}</div>

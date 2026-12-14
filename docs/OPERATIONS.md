@@ -32,7 +32,9 @@ Confirm that `install` exited with code 0, the other five services are healthy a
 
 ### Creating the first administrator
 
-Keep the installation private until registration is complete. There is no preconfigured administrator. With the development client, open the configured browser URL (default `http://localhost:3200`). On an empty installation the [React router](../mp-frontend/src/App.tsx) opens `/register`. Enter your full name, email address, username and password. Register, then sign in at `/login` using either the username or email.
+Keep the installation private until registration is complete. There is no preconfigured administrator. Open the configured browser URL (default `http://localhost:3200` for development). On an empty installation the [React client](architecture/CLIENT_RUNTIME.md#entry-and-navigation) opens `/register`. Enter your full name, email address, username and password. Select **Remember me** if you want to keep the session across browser restarts. Submit once. The client signs you in and opens the workspace.
+
+If the account was created but automatic sign-in failed, go to `/login` and use the username or email address and the password you just chose. Do not register again. If the client asks you to retry the session check, that action only checks the current session.
 
 The [registration handler](../mp-backend/internal/api/web/register.go) also serves clients of the backend-only preview. Before registration, `GET /api/web/iam/auth` reports `setup_required` and `GET /api/web/iam/register` returns `firstAdminAvailable: true`. Send `POST /api/web/iam/register` with the configured `Origin`, `Content-Type: application/json` and the [registration payload](architecture/IDENTITY.md#first-administrator). Omit `invitationKey` for the first administrator. HTTP 201 creates the account. The next anonymous auth check reports `login_required`. Registration does not issue a session. Further accounts require invitations. See [authentication](architecture/AUTHENTICATION.md).
 

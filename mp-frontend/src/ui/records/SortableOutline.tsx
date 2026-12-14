@@ -45,7 +45,7 @@ type Props<T> = {
 // Project the move without changing the tree used for policy checks and commit.
 // The same keyed row reserves the slot as in a flat list. Expanded descendants
 // follow it, including their indentation, until the drop or cancellation.
-function visibleBranches<T>(
+export function visibleBranches<T>(
   roots: Branch<T>[], group: string | undefined, collapsed: Set<string>, source?: Branch<T>, destination?: Placement<T>,
 ) {
   const crossesGroup = source && destination && source.group !== destination.group
@@ -65,6 +65,26 @@ function visibleBranches<T>(
   }
   visit(roots, 0)
   return items
+}
+
+export function branchIndicator<T>(
+  node: Branch<T>, hierarchy: Pick<RecordHierarchy<T>, 'completed' | 'countLabel' | 'toggleLabel'>,
+  collapsed: Set<string>, toggle: Props<T>['toggle'],
+) {
+  if (!node.children.length) return null
+  const expanded = !collapsed.has(node.id)
+  const { completed: isDone } = hierarchy
+  const completed = isDone && node.children.filter(child => isDone(child.record)).length
+  const count = completed === undefined ? node.children.length : `${completed}/${node.children.length}`
+  return (
+    <Hint content={hierarchy.countLabel} trigger={
+      <Button type="button" aria-expanded={expanded} aria-label={`${hierarchy.toggleLabel(node.record, expanded)} · ${count}`}
+        onClick={() => toggle([node.id], expanded)} className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md pe-1 text-xs text-muted tabular-nums hover:bg-record-link/10 hover:text-record-link">
+        <IconChevronDown aria-hidden className={`size-icon-2xs motion-safe:transition-transform ${expanded ? '' : '-rotate-90'}`} />
+        <IconSubtask aria-hidden className="size-icon-sm" />{count}
+      </Button>
+    } />
+  )
 }
 
 export function SortableOutline<T>({
@@ -151,22 +171,7 @@ export function SortableOutline<T>({
     if (!source) keyboardId.current = undefined
   }, [source, destination])
 
-  function indicator(node: Branch<T>) {
-    if (!node.children.length) return null
-    const expanded = !collapsed.has(node.id)
-    const { completed: isDone } = hierarchy
-    const completed = isDone && node.children.filter(child => isDone(child.record)).length
-    const count = completed === undefined ? node.children.length : `${completed}/${node.children.length}`
-    return (
-      <Hint content={hierarchy.countLabel} trigger={
-        <Button type="button" aria-expanded={expanded} aria-label={`${hierarchy.toggleLabel(node.record, expanded)} · ${count}`}
-          onClick={() => toggle([node.id], expanded)} className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md pe-1 text-xs text-muted tabular-nums hover:bg-record-link/10 hover:text-record-link">
-          <IconChevronDown aria-hidden className={`size-icon-2xs motion-safe:transition-transform ${expanded ? '' : '-rotate-90'}`} />
-          <IconSubtask aria-hidden className="size-icon-sm" />{count}
-        </Button>
-      } />
-    )
-  }
+  const indicator = (node: Branch<T>) => branchIndicator(node, hierarchy, collapsed, toggle)
   return (
     <>
       {controls([...tree.visible].filter(node => node.children.length).map(node => node.id))}

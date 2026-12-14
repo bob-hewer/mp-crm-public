@@ -46,9 +46,9 @@ const limits: Record<Size, Limit> = {
   border: { min: 0, max: 4 },
 }
 
-export function sizeBounds(key: Size, current: Sizes) {
+export function sizeBounds(key: Size, current?: Sizes) {
   const { min, max, fit } = limits[key]
-  return { min, max: fit ? Math.min(max, fit(current)) : max }
+  return { min, max: fit && current ? Math.min(max, fit(current)) : max }
 }
 
 export function changeSize(current: Sizes, key: Size, value: number): Sizes {
@@ -196,4 +196,51 @@ export function shellVariables(settings: ShellSettingsValue, colorScheme: Mode) 
   }
   const shared = themeVariables(theme, dark, settings.roles[colorScheme].neutral)
   return { mode: colorScheme, colors, theme, accent: colors.controlAccent, style: { colorScheme, ...shared, ...tokens } }
+}
+
+const groups = [
+  {
+    label: 'sections',
+    sizes: ['rail', 'railButton', 'railIcon', 'railGap'],
+    colors: ['railBg', 'railText', 'railHover', 'railActive', 'railSelected', 'updateDot'],
+  },
+  {
+    label: 'sidebar',
+    sizes: ['menu', 'compact', 'menuButton', 'menuIcon', 'menuGap', 'searchHeight', 'logo'],
+    colors: ['menuBg', 'menuText', 'menuHover', 'menuActive', 'menuSelected', 'logo', 'search', 'searchText', 'searchHighlight', 'searchAll'],
+  },
+  {
+    label: 'topbar',
+    sizes: ['header', 'headerButton', 'headerIcon', 'headerGutter', 'border'],
+    colors: ['headerBg', 'headerText', 'headerHover', 'crumb'],
+  },
+  {
+    label: 'tabs',
+    sizes: ['tabHeight', 'tabGutter', 'tabPadding', 'tabGap', 'tabIcon', 'tabLine'],
+    colors: ['tabBg', 'tabText', 'tabHover', 'tabActive', 'tabSelected'],
+  },
+  {
+    label: 'popups',
+    sizes: ['searchWidth', 'searchMaxHeight', 'popupWidth'],
+    colors: [],
+  },
+  {
+    label: 'workspace',
+    sizes: ['gutter'],
+    colors: ['page', 'surface', 'text', 'muted', 'divider', 'accent', 'avatar'],
+  },
+  {
+    label: 'controls',
+    sizes: [],
+    colors: ['controlAccent', 'controlBg', 'controlInk', 'neutralInk', 'controlHover', 'controlRaised', 'controlBorder', 'popupBorder', 'elevated'],
+  },
+  {
+    label: 'records',
+    sizes: [],
+    colors: ['recordHeader', 'recordHeaderInk', 'recordRow', 'recordInk', 'recordHover', 'recordDivider', 'recordSelection', 'recordSort', 'recordLink'],
+  },
+] as const
+export const groupsByTab = {
+  sizes: groups.filter(group => group.sizes.length),
+  colors: groups.filter(group => group.colors.length),
 }

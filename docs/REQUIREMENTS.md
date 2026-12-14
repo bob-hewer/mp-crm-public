@@ -173,7 +173,9 @@ Configuration flexibility must not compromise data integrity, access restriction
 
 ### Browser sign-in
 
-When a browser opens a CRM page, a valid session keeps the original address. When sign-in is required, successful sign-in returns the user to the intended page within this CRM. A fresh installation directs the visitor to first administrator registration. An identity service failure leaves the address unchanged and allows the user to retry. The server independently checks access to each protected resource.
+Opening `/` with a valid session takes the user directly to the workspace at `/crm`. A link to a specific CRM page keeps its internal destination through sign-in or first administrator setup, including the query and fragment. Users can sign out from the workspace. A fresh installation directs the visitor to first administrator registration. If the session check is unavailable, the user can retry it at the current address. The server independently checks access to each protected resource.
+
+Sign-in, first administrator setup and invitation registration each offer “Remember me”, initially unchecked. Within each form, Tab visits editable fields in display order, then “Remember me”, the submit button and any field hints. Fixed invitation values are skipped.
 
 Password sign-in must limit consecutive failures per login and per client IP, including unknown logins. Operators can configure the thresholds and reset an IP. The browser must receive the remaining count for the last five attempts and the time left on a temporary restriction. Indefinite restrictions must indicate that manual intervention is required. The [password sign-in policy](architecture/AUTHENTICATION.md#password-sign-in-limits-in-go) specifies the default thresholds, escalation and recovery.
 
@@ -185,7 +187,9 @@ Browser IAM must stop accepting cached credentials after detection of untrusted 
 
 The Go backend must distinguish human, API and system identities through the hidden `User.userType` enum. Its values are `user`, `api` and `system`. Installation must create a `system` user for actions performed by the system.
 
-Both registration forms use the full name, email address, username and password in this order. The username and email address must each be unique. Either identifies the same account at sign-in. An invitation fixes the recipient’s address and shows it as a locked value. Registration and sign-in are separate actions. See the [identity contract](architecture/IDENTITY.md#first-administrator).
+Both registration forms use the full name, email address, username and password in this order. The username and email address must each be unique. Either identifies the same account at sign-in. An email invitation locks the recipient’s address. Older invitations issued to a username lock that username. See the [identity contract](architecture/IDENTITY.md#first-administrator).
+
+Submitting either registration form must create the account and automatically attempt sign-in with the submitted username and password. If that sign-in fails, the user must be able to sign in normally without repeating registration or redeeming the invitation again. Only a confirmed session can open protected content. See the [browser entry flow](architecture/CLIENT_RUNTIME.md#entry-and-navigation).
 
 An installation permits one registration without an invitation while setup has never been completed, no `User` of type `user` exists and there are no CRM business records. The check for business records excludes the `User` object, whose human accounts are checked separately. In particular, creating the built-in system user must leave initial registration available. The first successful uninvited registration creates a human administrator and closes initial setup in the same transaction. Deleting users or business records later must never reopen uninvited registration. All subsequent registrations require a valid invitation. The [web IAM contract](ARCHITECTURE.md#browser-and-integration-api-contracts) describes enforcement and current implementation status.
 

@@ -1,36 +1,39 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { setupI18n } from '@lingui/core'
-import { IconBell, IconCheck, IconRefresh, IconSearch, IconStar, IconStarFilled, IconX } from '@tabler/icons-react'
-import { useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { IconBell, IconCheck, IconRefresh, IconStar, IconStarFilled, IconX } from '@tabler/icons-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { z } from 'zod'
 import en from '../../resources/i18n/en/personal.json'
 import ru from '../../resources/i18n/ru/personal.json'
-import { getRecord, request, searchRecords } from '../records'
-import { ButtonControl, InputControl, ToggleControl } from '../ui/ActionControls'
+import { getRecord, request } from '../records'
+import { ButtonControl, ToggleControl } from '../ui/ActionControls'
 import { SelectControl } from '../ui/ChoiceControls'
 import { CrmField } from '../ui/CrmField'
-import { Alert } from '../ui/feedback/Feedback'
+import { Alert, NotificationProvider, useNotification } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
+import { ShellAction } from '../ui/shell/ShellChrome'
+import type { ShellLabels } from '../ui/shell/shell-labels'
+import { Tag } from '../ui/Tag'
 import { Hint } from '../ui/Hint'
-import { Modal } from '../ui/Modal'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
-import { categories, useFavorites, useInbox, useStar, type Reference } from './personal-data'
+import { PreferencesContext } from './preferences'
+import { categories, useFavorites, useInbox, useInboxHead, useStar, type Reference } from './personal-data'
 import { quiet, useLabels, useSubject, type Screen } from './runtime'
 import { recordSchema } from './schema'
 
 type Props = Pick<Screen, 'dark' | 'csrfToken'>
 type Panel = Props & { close: () => void }
-const tabs = { search: IconSearch, favorites: IconStar, notifications: IconBell }
+const tabs = { favorites: IconStar, notifications: IconBell }
 const entry = 'block min-w-0 flex-1 truncate rounded p-2 text-sm hover:bg-elevated hover:underline'
 const path = (object: string, id: string) => '/crm/' + object + '/record/' + id
 
-function usePersonalLabels(dark: boolean) {
+export function usePersonalLabels(dark: boolean) {
   const { i18n, action, input, problem } = useLabels(dark)
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
   const labels = useMemo(() => setupI18n({ locale, messages: { en, ru: ru satisfies typeof en } }), [locale])
-  return { t: (key: keyof typeof en) => labels._(key), action, input, locale, problem }
+  return { t: (key: keyof typeof en) => labels._(key), action, input, locale, problem } as const
 }
 
 export function Favorite({ dark, csrfToken, schema, id }: Screen & { id: string }) {
@@ -57,34 +60,99 @@ export function Favorite({ dark, csrfToken, schema, id }: Screen & { id: string 
   } />
 }
 
-export function Personal(props: Props) {
+export function NotificationBell({ labels, ready, ...props }: Props & { labels: ShellLabels; ready: boolean }) {
+  const { t, input } = usePersonalLabels(props.dark)
+  const unread = useNotificationCount(props.csrfToken)
+  const [mounted, setMounted] = useState(false)
+  // The shell's portal target is attached on its first commit. A later mount
+  // lets the toast stack inherit the live theme without remounting the trigger.
+  useEffect(() => setMounted(true), [])
+  const badge = unread > 0 ? {
+    label: t('unread') + ' ' + unread,
+    content: <Tag label={unread > 99 ? '99+' : String(unread)} shape="pill"
+      appearance={{ ...input, size: '2xs', fontSize: '2xs', tone: 'accent', variant: 'solid' }} />,
+  } : undefined
+  return <>
+    <ShellAction action="notifications" t={labels} badge={badge}>
+      {close => <Personal {...props} close={close} />}
+    </ShellAction>
+    {ready && mounted && <NotificationProvider label={t('notifications')} closeLabel={t('close')} dark={props.dark}>
+      <NotificationListener {...props} />
+    </NotificationProvider>}
+  </>
+}
+
+export function useNotificationCount(csrfToken: string) {
+  const head = useInboxHead(Boolean(csrfToken))
+  return head.isError ? 0 : head.data?.unread ?? 0
+}
+
+export function NotificationListener({ dark, csrfToken }: Props) {
+  const { t } = usePersonalLabels(dark)
+  const { notifications } = useContext(PreferencesContext)
+  const subject = useSubject()
+  const client = useQueryClient()
+  const notify = useNotification()
+  // The rail counter already polls this query. Subscribe to its cache
+  // updates without starting another timer for the same mailbox.
+  const head = useInboxHead(false)
+  const first = csrfToken && !head.isError ? head.data : undefined
+  const seen = useRef<{ time: number; ids: Set<string> } | undefined>(undefined)
+  useEffect(() => {
+    if (!first) return
+    const previous = seen.current
+    const time = Math.max(previous?.time ?? 0, ...first.items.map(row => Date.parse(row.createdAt)))
+    const ids = previous?.time === time ? new Set(previous.ids) : new Set<string>()
+    // Loading an existing mailbox is silent. Newer items alone can produce
+    // popups, even if an old page reappears after a dismissal or refresh.
+    for (const item of first.items) {
+      const current = Date.parse(item.createdAt)
+      if (current === time) ids.add(item.id)
+      if (!previous || item.readAt || current < previous.time || previous.ids.has(item.id)) continue
+      if (notifications.categories[item.category].popup && document.visibilityState === 'visible') {
+        notify({ tone: 'info', title: t(item.category), description: t('newNotice') })
+      }
+    }
+    seen.current = { time, ids }
+  }, [first, notifications, notify, t])
+
+  useEffect(() => {
+    if (typeof navigator.clearAppBadge !== 'function' || typeof navigator.setAppBadge !== 'function') return
+    if (first?.unread && notifications.badge) void navigator.setAppBadge(first.unread).catch(() => {})
+    else void navigator.clearAppBadge().catch(() => {})
+  }, [first?.unread, notifications.badge])
+  useEffect(() => {
+    const refresh = (event: MessageEvent) => {
+      if (event.data?.type === 'mpcrm:inbox') void client.invalidateQueries({ queryKey: ['crm', 'notifications', subject] })
+    }
+    navigator.serviceWorker?.addEventListener('message', refresh)
+    return () => {
+      navigator.serviceWorker?.removeEventListener('message', refresh)
+      if (typeof navigator.clearAppBadge === 'function') void navigator.clearAppBadge().catch(() => {})
+    }
+  }, [client, subject])
+  return null
+}
+
+export function Personal({ close, ...props }: Panel) {
   const { dark } = props
   const { t, action, locale } = usePersonalLabels(dark)
-  const [open, show] = useState(false)
-  const [tab, select] = useState('search')
-  const close = () => show(false)
-  return <>
-    <ButtonControl label={t('title')} appearance={{ ...action, variant: 'subtle', size: 'md', fontSize: 'sm' }}
-      leading={<IconSearch />} aria-haspopup="dialog" className="w-full" onClick={() => show(true)} />
-    {open && <Modal open onClose={close} title={t('title')}>
-      <FieldSet usage="admin" locale={locale}>
-        <Tabs.Root value={tab} onValueChange={select}
-          className="@container flex h-[min(34rem,90dvh)] w-[min(36rem,94vw)] flex-col gap-3 p-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-semibold">{t('title')}</h2>
-            <ButtonControl iconOnly label={t('close')} appearance={{ ...action, size: 'md' }} leading={<IconX />} onClick={close} />
-          </div>
-          <ViewTabList label={t('title')} variant="pill" dark={dark}>
-            {(['search', 'favorites', 'notifications'] as const).map(key =>
-              <ViewTab key={key} value={key} icon={tabs[key]} active={tab === key} name={t(key)} />)}
-          </ViewTabList>
-          <Tabs.Panel value="search" className="min-h-0 overflow-auto"><Search {...props} close={close} /></Tabs.Panel>
-          <Tabs.Panel value="favorites" className="min-h-0 overflow-auto"><Favorites {...props} close={close} /></Tabs.Panel>
-          <Tabs.Panel value="notifications" className="min-h-0 overflow-auto"><Inbox {...props} close={close} /></Tabs.Panel>
-        </Tabs.Root>
-      </FieldSet>
-    </Modal>}
-  </>
+  const [tab, select] = useState('notifications')
+  return <FieldSet usage="admin" locale={locale}>
+    <Tabs.Root value={tab} onValueChange={select}
+      className="@container flex h-[min(30rem,calc(var(--available-height)-2rem))] min-w-0 flex-col gap-3">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="font-semibold">{t('title')}</h2>
+        <ButtonControl iconOnly label={t('close')} appearance={{ ...action, size: 'md' }} leading={<IconX />} onClick={close} />
+      </div>
+      <ViewTabList label={t('title')} variant="pill" dark={dark}>
+        {(['notifications', 'favorites'] as const).map(key =>
+          <ViewTab key={key} value={key} icon={tabs[key]} active={tab === key} name={t(key)} />)}
+      </ViewTabList>
+      <Tabs.Panel value="notifications" className="min-h-0 overflow-auto"><Inbox {...props} close={close} /></Tabs.Panel>
+      <Tabs.Panel value="favorites" className="min-h-0 overflow-auto"><Favorites {...props} close={close} /></Tabs.Panel>
+    </Tabs.Root>
+  </FieldSet>
 }
 
 function Failure({ dark, error, retry }: { dark: boolean; error: unknown; retry: () => void }) {
@@ -95,47 +163,9 @@ function Failure({ dark, error, retry }: { dark: boolean; error: unknown; retry:
   </div>
 }
 
-function Search({ dark, csrfToken, close }: Panel) {
-  const { t } = usePersonalLabels(dark)
-  const subject = useSubject()
-  const [typed, type] = useState('')
-  const [query, search] = useState('')
-  const text = typed.trim()
-  const invalid = Array.from(text).length > 256 || text.includes('\0')
-  useEffect(() => {
-    const timer = setTimeout(() => search(text), 220)
-    return () => clearTimeout(timer)
-  }, [text])
-  const ready = !!text && !invalid && text === query
-  const results = useQuery({
-    ...quiet, queryKey: ['crm', 'search', subject, query], enabled: ready,
-    queryFn: ({ signal }) => searchRecords({ search: query, limit: 200, includeAvatar: false, includeCover: false }, csrfToken, signal),
-  })
-  const items = results.data ?? []
-  return <div className="grid gap-2">
-    <CrmField standalone dark={dark} fieldType="short_text" widthUnits="full" label={t('query')} issue={invalid ? t('limit') : undefined}>
-      {control => <InputControl {...control} autoFocus value={typed} onValueChange={type} leading={<IconSearch />}
-        clear={{ label: t('clear'), onClear: () => type('') }} />}
-    </CrmField>
-    {!text ? <p className="text-sm text-muted">{t('start')}</p> : invalid ? null :
-      !ready || results.isPending ? <p role="status">{t('loading')}</p> :
-      results.isError ? <Failure error={results.error} dark={dark} retry={() => void results.refetch()} /> :
-      !items.length ? <p role="status">{t('noResults')}</p> : <>
-        {items.map(({ object, id, values }, index) => {
-          const title = Object.values(values)[0]
-          return <div key={object + id} className="min-w-0">
-            {items[index - 1]?.object !== object && <h3 className="px-2 pt-2 text-sm font-semibold text-muted">{object}</h3>}
-            <Link to={path(object, id)} className={entry} onClick={close}>{typeof title === 'string' && title || id}</Link>
-          </div>
-        })}
-        {items.length === 200 && <p role="status">{t('narrow')}</p>}
-      </>}
-  </div>
-}
-
 // Personal lists contain references only. Resolve titles for visible rows,
 // sharing one schema per object and one authorized read per referenced card.
-function ReferenceLink({ item, close }: { item: Reference; close: () => void }) {
+function ReferenceLink({ item, close }: { item: Reference & { commentId?: string }; close: () => void }) {
   const { object, recordId } = item
   const subject = useSubject()
   const link = useRef<HTMLAnchorElement>(null)
@@ -161,20 +191,30 @@ function ReferenceLink({ item, close }: { item: Reference; close: () => void }) 
       return typeof value === 'string' ? value : null
     },
   })
-  return <Link ref={link} to={path(object, recordId)} className={entry} onClick={close}>
+  const target = path(object, recordId) + (item.commentId ? '?comment=' + item.commentId : '')
+  return <Link ref={link} to={target} className={entry} onClick={close}>
     <span className="me-2 text-muted">{object}</span>
     {!name.isError && !schema.isError && name.data || recordId}
   </Link>
 }
 
-function Favorites({ dark, close }: Panel) {
-  const { t, input } = usePersonalLabels(dark)
+function Favorites({ dark, close, csrfToken }: Panel) {
+  const { t, input, problem } = usePersonalLabels(dark)
+  const write = useStar(csrfToken)
   const list = useFavorites()
   const items = list.data?.pages.flatMap(page => page.items) ?? []
   if (list.isError) return <Failure dark={dark} error={list.error} retry={() => void list.refetch()} />
   if (list.isPending || !items.length) return <p role="status">{t(list.isPending ? 'loading' : 'noFavorites')}</p>
   return <div className="divide-y divide-divider">
-    {items.map(item => <ReferenceLink key={item.recordId} item={item} close={close} />)}
+    {write.isError && <Alert dark={dark} tone="error" title={problem(write.error)} />}
+    {items.map(item => <div key={item.object + '/' + item.recordId} className="flex items-center gap-1">
+      <ReferenceLink item={item} close={close} />
+      <Hint content={t('unstar')} trigger={
+        <ButtonControl label={t('unstar')} iconOnly appearance={{ ...input, variant: 'ghost', tone: 'accent' }}
+          leading={<IconStarFilled />} disabled={write.isPending}
+          onClick={() => write.mutate({ object: item.object, id: item.recordId, selected: false })} />
+      } />
+    </div>)}
     {list.hasNextPage && <ButtonControl label={t('more')} appearance={input} disabled={list.isFetching}
       onClick={() => void list.fetchNextPage()} />}
   </div>
@@ -205,7 +245,9 @@ function Inbox({ dark, csrfToken, close }: Panel) {
         {items.map(item => <div key={item.id} className="flex items-center gap-1 border-b border-divider py-1">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap gap-2 px-2 text-xs">
-              <strong>{t(item.category)}</strong><time className="text-muted" dateTime={item.createdAt}>{stamp.format(new Date(item.createdAt))}</time>
+              <strong>{t(item.category)}</strong>
+              <span className={item.readAt ? 'text-muted' : 'font-semibold text-content'}>{t(item.readAt ? 'readStatus' : 'newStatus')}</span>
+              <time className="text-muted" dateTime={item.createdAt}>{stamp.format(new Date(item.createdAt))}</time>
             </div>
             <ReferenceLink item={item} close={close} />
           </div>

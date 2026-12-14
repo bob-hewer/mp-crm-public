@@ -128,7 +128,7 @@ function Picker({ kind, t, locale, dark, value, apply }: PickerProps) {
   )
 }
 
-export function CalendarControl({ kind, locale, t, value, onValueChange, label, appearance, disabled, clearLabel, endContent, durationPrecision }: {
+export function CalendarControl({ displayText, kind, locale, t, value, onValueChange, label, appearance, disabled, clearLabel, endContent, durationPrecision }: {
   kind: TemporalKind
   locale: 'ru' | 'en'
   t: Labels
@@ -139,6 +139,7 @@ export function CalendarControl({ kind, locale, t, value, onValueChange, label, 
   disabled?: boolean
   clearLabel?: string
   endContent?: ReactNode
+  displayText?: string
   durationPrecision?: 'minutes' | 'seconds'
 }) {
   const portal = useContext(ControlPortalContext)
@@ -177,8 +178,9 @@ export function CalendarControl({ kind, locale, t, value, onValueChange, label, 
     </Popover.Root>
   )
   return (
+    <div className="relative min-w-0">
     <InputControl ref={ref} label={label} appearance={appearance} disabled={disabled} defaultValue={display}
-      inputMode="numeric" className="tabular-nums" onKeyDown={event => {
+      inputMode="numeric" className={displayText ? 'tabular-nums text-transparent' : 'tabular-nums'} onKeyDown={event => {
         if (event.altKey && event.key === 'ArrowDown' && trigger.current) {
           event.preventDefault()
           trigger.current.click()
@@ -186,5 +188,7 @@ export function CalendarControl({ kind, locale, t, value, onValueChange, label, 
       }}
       endContent={<>{picker}{endContent}</>}
       trailingAction={clearAction(clearLabel ? { label: clearLabel, onClear: () => onValueChange('') } : undefined, value)} />
+    {displayText && <span aria-hidden className="pointer-events-none absolute inset-x-1.25 top-1/2 -translate-y-1/2 truncate">{displayText}</span>}
+    </div>
   )
 }

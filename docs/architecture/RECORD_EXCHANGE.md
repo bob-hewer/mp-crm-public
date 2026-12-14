@@ -25,6 +25,8 @@ The [configuration adapter](../../mp-backend/internal/core/transfer) translates 
 
 A signed-in human administrator with `metadata.update` can move selected installation-defined objects and active business records as JSON. Use the same session, Origin and CSRF header as other browser writes. The [browser contract](../../mp-backend/tools/webopenapi/transfer.go) exposes three POST operations under `/api/web/admin/configuration`. Requests use `application/json` without query parameters or an idempotency key.
 
+The [object manager](GO_METADATA.md#browser-object-builder) offers a definition-only subset under **Transfer configuration**. Export selected installation objects or choose a JSON package without records. The browser keeps the original numeric tokens, previews the selected definitions, shows dependencies and conflicts and allows retaining existing settings for selected objects. Changing the selection or retention policy invalidates the preview. Only a conflict-free preview with a digest and changed objects can be confirmed. Packages that include business records require the API described below.
+
 The [native package](../../mp-backend/internal/core/transfer/native.go) contains logical definitions, source record UUIDs and writable values. The supported scope excludes factory objects and their overrides, accounts, ACLs, field type definitions, processes, saved views, page layouts, history, file contents and file fields. Generated and calculated outputs are recomputed by the destination. All field types and other platform facilities used by a definition must already exist there. New objects follow the destination's ordinary [role initialization](ACL.md#role-templates-creation-and-migration).
 
 ### Export a selection

@@ -1,20 +1,47 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { setPreviewColors, usePreviewColors } from '../preview-theme'
-import { ControlPortalContext } from '../control-portal'
-import type { InterfaceLocale } from '../InterfaceSettings'
-import { SectionRail, ShellHeader, type Crumb } from './ShellChrome'
+import {
+  IconBriefcase2, IconBuilding, IconCalendarEvent, IconFolderOpen, IconHeadphones, IconUser, IconUsers, IconUsersGroup,
+} from '@tabler/icons-react'
+import { ShellSearch } from './ShellSearch'
+import { InterfaceSettings, type InterfaceLocale } from '../InterfaceSettings'
+import { SectionRail, ShellAction, ShellHeader, type Crumb, type ShellActionKey, type ShellContext } from './ShellChrome'
 import { ShellContent, type Results } from './ShellContent'
-import { CreateRecord } from './ShellForms'
+import { CreateRecord, PreviewUserChoice } from './ShellForms'
 import { ShellViews } from './ShellViews'
 import { administrator, useShellViews, type PreviewUser } from './shell-views'
 import { ShellSettings } from './ShellSettings'
-import { ShellSidebar } from './ShellSidebar'
+import { ShellLayout, useShellMenu, type ShellMenuGroup } from './ShellSidebar'
 import type { ObjectKey, SearchRecord } from './search-data'
 import { useShellRecords } from './shell-records'
-import { firstObject, sectionOf, sources, useShellLabels, type CalendarSource } from './shell-labels'
-import { changeSize, initialShell, shellVariables } from './shell-theme'
+import { lists, objects, firstObject, sectionOf, sources, useShellLabels, type CalendarSource } from './shell-labels'
+import { changeSize, initialShell } from './shell-theme'
 
-const narrow = '(width < 48rem)'
+const icons = {
+  deals: IconBriefcase2, contacts: IconUsers, companies: IconBuilding, projects: IconFolderOpen,
+  personal: IconUser, team: IconUsersGroup, production: IconHeadphones, externalCalendar: IconCalendarEvent,
+}
+const sourceGroups = [
+  { title: 'lists', items: lists }, { title: 'objects', items: objects },
+  { title: 'external', items: ['externalCalendar'] },
+] as const
+
+function ActionContent({ action, context }: { action: ShellActionKey; context: ShellContext }) {
+  const { t, viewer, setViewer, locale, dark, setLocale, setDark } = context
+  switch (action) {
+    case 'account':
+    case 'settings':
+      return <>
+        {action === 'account' && <PreviewUserChoice context={context} value={viewer} change={setViewer} />}
+        <InterfaceSettings locale={locale} dark={dark} onLocaleChange={setLocale} onDarkChange={setDark} />
+      </>
+    case 'help': return t('customize')
+    case 'trash': return t('emptyTrash')
+    case 'messages': return t('emptyMessages')
+    case 'notifications': return t('emptyInbox')
+    case 'updates': return <div><p className="mb-1 font-semibold text-content">{t('newSearch')}</p>{t('newSearchDetail')}</div>
+  }
+}
 
 type Destination = { current: ObjectKey; record?: string; results?: Results }
 
@@ -24,12 +51,11 @@ export function ShellPreview({ initialLocale = 'ru' }: { initialLocale?: Interfa
   const [sizes, setSizes] = useState(initialShell.sizes)
   const [updates, setUpdates] = useState(initialShell.updates)
   const settings = { sizes, updates, ...usePreviewColors() }
-  const [collapsed, setCollapsed] = useState(() => matchMedia(narrow).matches)
+  const menu = useShellMenu()
+  const { closeOverlay, setCollapsed } = menu
   const [enabled, setEnabled] = useState<readonly CalendarSource[]>(sources)
   const [{ current, record, results }, navigate] = useState<Destination>({ current: 'deals' })
-  const portal = useRef<HTMLDivElement>(null)
   const t = useShellLabels(locale)
-  const { style } = shellVariables(settings, dark ? 'dark' : 'light')
   const section = sectionOf(current)
   const [viewer, setViewer] = useState<PreviewUser>(administrator)
   const [creating, setCreating] = useState(false)
@@ -40,17 +66,10 @@ export function ShellPreview({ initialLocale = 'ru' }: { initialLocale?: Interfa
   const selected = records.find(item => item.id === record)
   const context = { t, dark, locale, setDark, setLocale, viewer, setViewer }
 
-  useEffect(() => {
-    const media = matchMedia(narrow)
-    const adapt = () => setCollapsed(media.matches)
-    media.addEventListener('change', adapt)
-    return () => media.removeEventListener('change', adapt)
-  }, [])
-
   const show = useCallback((next: Destination) => {
     navigate(next)
-    if (matchMedia(narrow).matches) setCollapsed(true)
-  }, [])
+    closeOverlay()
+  }, [closeOverlay])
   const open = useCallback((row: SearchRecord) => show({ current: row.object, record: row.id }), [show])
   const showObject = (key: ObjectKey) => show({ current: key })
 
@@ -73,35 +92,33 @@ export function ShellPreview({ initialLocale = 'ru' }: { initialLocale?: Interfa
     trail.push({ id: 'results', label: [scope, results.query].filter(Boolean).join(' · ') })
   }
 
+  const groups: ShellMenuGroup[] = section === 'calendar'
+    ? sourceGroups.map(group => ({
+      label: t(group.title), items: group.items.map(key => ({
+        id: key, label: t(key), icon: icons[key], checked: enabled.includes(key),
+        select: () => setEnabled(active => active.includes(key) ? active.filter(item => item !== key) : [...active, key]),
+      })),
+    }))
+    : [{
+      label: t(section === 'crm' ? 'objects' : 'lists'),
+      items: (section === 'crm' ? objects : lists).map(key => ({
+        id: key, label: t(key), icon: icons[key], select: () => showObject(key),
+      })),
+    }]
+  const tools = (['updates', 'messages', 'notifications', 'help', 'trash', 'settings'] as const)
+    .filter(action => action !== 'updates' || settings.updates)
   return (
-    <ControlPortalContext.Provider value={portal}>
-      <div lang={locale} style={style}
-        className="relative isolate flex h-dvh overflow-hidden bg-page font-sans text-content"
-        onKeyDown={event => {
-          if (event.key === 'Escape' && !event.defaultPrevented && matchMedia(narrow).matches) setCollapsed(true)
-        }}>
-        <SectionRail context={context} section={section} updates={settings.updates}
-          onSection={key => showObject(firstObject[key])} />
-        <div className="relative z-10 h-full shrink-0 max-md:w-(--shell-compact)">
-          {!collapsed && <div aria-hidden className="fixed inset-y-0 start-(--shell-rail) end-0 bg-neutral-ink/15 md:hidden"
-            onClick={() => setCollapsed(true)} />}
-          <ShellSidebar t={t} locale={locale} dark={dark} sizes={settings.sizes}
-            setWidth={width => setSizes(previous => changeSize(previous, 'menu', width))}
-            collapsed={collapsed} setCollapsed={setCollapsed}
-            current={current} showObject={showObject} enabled={enabled}
-            toggleSource={source => setEnabled(active => active.includes(source)
-              ? active.filter(item => item !== source) : [...active, source])}
-            records={records} onSelect={open} onAll={(scope, query) => show({ current, results: { scope, query } })} />
-        </div>
-        {/* The flush table shares its top border with the bar above it. */}
-        <div className="@container flex min-w-0 flex-1 flex-col data-flush:[&_table]:border-t-0"
-          data-flush={settings.sizes.gutter === 0 || undefined}>
-          <ShellHeader context={context} trail={trail} onCreate={() => setCreating(true)} />
-          {collection ? (
-            <ShellViews key={current} context={context} object={current} views={views}>{content}</ShellViews>
-          ) : content}
-          {creating && <CreateRecord context={context} object={current} onCreate={create} onClose={() => setCreating(false)} />}
-        </div>
+    <ShellLayout locale={locale} settings={settings} dark={dark} menu={menu}
+      rail={<SectionRail t={t} section={section} onSection={key => showObject(firstObject[key])}>
+        {tools.map(action => <ShellAction key={action} action={action} t={t}>
+          <ActionContent action={action} context={context} />
+        </ShellAction>)}
+      </SectionRail>}
+      sidebar={{ t, current, groups, setWidth: width => setSizes(previous => changeSize(previous, 'menu', width)),
+        search: compact => <ShellSearch locale={locale} dark={dark} records={records} current={current}
+          compact={compact} objectLabel={t} onSelect={open}
+          onAll={(scope, query) => show({ current, results: { scope, query } })} /> }}
+      tools={
         <ShellSettings locale={locale} setLocale={setLocale} dark={dark} setDark={setDark}
           value={settings} onChange={next => {
             if (next.sizes.menu !== settings.sizes.menu) setCollapsed(false)
@@ -109,8 +126,13 @@ export function ShellPreview({ initialLocale = 'ru' }: { initialLocale?: Interfa
             setUpdates(next.updates)
             if (next.colors !== settings.colors || next.roles !== settings.roles) setPreviewColors(next)
           }} />
-        <div className="absolute inset-x-0 top-0" ref={portal} />
-      </div>
-    </ControlPortalContext.Provider>
+      }>
+      <ShellHeader context={context} trail={trail} onCreate={() => setCreating(true)}
+        account={<ActionContent context={context} action="account" />} />
+      {collection ? (
+        <ShellViews key={current} context={context} object={current} views={views}>{content}</ShellViews>
+      ) : content}
+      {creating && <CreateRecord context={context} object={current} onCreate={create} onClose={() => setCreating(false)} />}
+    </ShellLayout>
   )
 }

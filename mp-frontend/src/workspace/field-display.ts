@@ -1,0 +1,65 @@
+import { useInputLabels } from './input-labels'
+import { format } from 'date-fns'
+import { enUS, ru } from 'date-fns/locale'
+import { parsePhoneNumberFromString, isSupportedCountry } from 'libphonenumber-js'
+import { useContext } from 'react'
+import { Temporal } from 'temporal-polyfill'
+import { calendarFormats } from '../ui/calendar-values'
+import { PreferencesContext, phoneFormats, type PhoneDefaults } from './preferences'
+import { display, type FieldInfo } from './schema'
+
+export function phoneText(raw: string, style: PhoneDefaults['displayFormat']) {
+  const number = parsePhoneNumberFromString(raw, { extract: false })
+  if (!number?.isValid()) return raw
+  if (style === 'compact') return number.number
+  const prefix = '+' + number.countryCallingCode
+  const groups = number.formatInternational().slice(prefix.length).split(/\D+/).filter(Boolean)
+  const national = style === 'national' ? number.formatNational({ nationalPrefix: false }) :
+    style === 'parentheses' && groups.length > 1 ? '(' + groups[0] + ') ' + groups.slice(1).join('-') : groups.join(' ')
+  return prefix + ' ' + national
+}
+
+export function localDateTime(value: string, zone: string) {
+  return Temporal.Instant.from(value).toZonedDateTimeISO(zone).toPlainDateTime().toString({ smallestUnit: 'minute' }).replace('T', ' ')
+}
+
+export function dateText(raw: string, field: FieldInfo, locale: 'ru' | 'en', zone: string) {
+  try {
+    const local = field.type === 'datetime' ? localDateTime(raw, zone) : Temporal.PlainDate.from(raw).toString()
+    if (field.settings?.relativeDisplay) {
+      const day = Temporal.PlainDate.from(local.slice(0, 10))
+      const delta = Temporal.Now.plainDateISO(zone).until(day).days
+      if (Math.abs(delta) <= 1) return new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(delta, 'day') + local.slice(10)
+    }
+    const pattern = field.settings?.displayFormat
+    if (typeof pattern === 'string' && pattern.length && pattern.length <= 80) {
+      try { return format(new Date(local.replace(' ', 'T') + (local.length === 10 ? 'T00:00' : '')), pattern, { locale: locale === 'ru' ? ru : enUS }) }
+      catch { /* Invalid formats fall back to the localized date. */ }
+    }
+    return calendarFormats[locale].display(local)
+  } catch { return raw }
+}
+
+export function useFieldDisplay(): typeof display {
+  const { t, locale } = useInputLabels()
+  const preferences = useContext(PreferencesContext)
+  return (field, values, name) => {
+    const raw = display(field, values, name)
+    if (!raw) return raw
+    if (field.type === 'boolean' && (raw === 'false' || raw === 'true')) return t(raw === 'true' ? 'yes' : 'no')
+    if (field.type === 'phone' || field.type === 'multi_phone') {
+      const style = phoneFormats.find(value => value === field.settings?.displayFormat) ?? preferences.displayFormat
+      return raw.split(', ').map(value => phoneText(value, style)).join(', ')
+    }
+    if (field.type === 'date' || field.type === 'datetime') {
+      return dateText(raw, field, locale, preferences.timeZone)
+    }
+    return raw
+  }
+}
+
+export function usePhoneCountry(field: FieldInfo) {
+  const { defaultCountry } = useContext(PreferencesContext)
+  const code = field.settings?.defaultCountry
+  return typeof code === 'string' && isSupportedCountry(code) ? code : defaultCountry
+}

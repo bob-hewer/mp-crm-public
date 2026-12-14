@@ -56,12 +56,12 @@ export function PlanningPane({ label, expanded, toggle, children, fitRows }: {
 
 export type SharedBooking = Reservation & { id: string; title: string; color: string }
 
-type Resource = {
+export type Resource = {
   id: string
   title: string
   category: { id: string; title: string }
   eventColor: string
-  hours: WorkingHours
+  hours?: WorkingHours
 }
 
 const groupBy = (row: Resource) => row.category.id
@@ -79,6 +79,7 @@ type Props = Pick<CalendarPreviewProps, 'context' | 'today' | 'text'> & {
   resources: Resource[]
   limits: ReadonlyMap<string, number>
   reservations?: readonly SharedBooking[]
+  datesSet?: CalendarSetup['options']['datesSet']
   tasks: readonly (GanttTask & { allDay?: boolean })[]
 }
 
@@ -134,7 +135,7 @@ export function ResourceTimeline(props: Props) {
   )
 }
 
-function ResourceTable({ context, today, text, setup, view, categories, drag, tasks, limits, resources, reservations = emptyBookings }: Props & CategoryProps) {
+function ResourceTable({ context, today, text, setup, view, categories, drag, tasks, limits, resources, reservations = emptyBookings, datesSet }: Props & CategoryProps) {
   const fixed = useMemo(() => reservations.flatMap(entry =>
     !entry.milestone && entry.start < entry.end
       ? [{ ...entry, id: 'reserved:' + entry.id, date: entry.start, resourceIds: taskResourceIds(entry), allDay: false }]
@@ -151,7 +152,7 @@ function ResourceTable({ context, today, text, setup, view, categories, drag, ta
   const resourcesForView = useMemo(() => timelineResources(resources.flatMap((row, order) =>
     view.hidden.includes(row.category.id) ? [] : [{ ...row, order, categoryId: row.category.id }])), [resources, view.hidden])
   const options = useMemo<CalendarSetup['options']>(() => ({
-    ...timelineOptions('mpTimeline', reserved), ...assignmentOptions(drag),
+    ...timelineOptions('mpTimeline', reserved), ...assignmentOptions(drag), datesSet,
     eventOrder: 'start,position', eventOrderStrict: false,
     eventDidMount: ({ el, event }) => {
       if (reserved.has(event.id)) {
@@ -183,18 +184,18 @@ function ResourceTable({ context, today, text, setup, view, categories, drag, ta
     resourceCellInnerClass: 'm-0! flex min-w-0 items-center px-2 text-sm text-record-ink',
     resourceCellContent: ({ resource }) => {
       if (!resource) return null
-      const limit = limits.get(resource.id) ?? 1
+      const limit = limits.get(resource.id)
       return (
         <span className="calendar-assignee calendar-resource flex min-w-0 items-center gap-2"
           style={{ '--parallel-limit': limit } as CSSProperties}>
           <TimelineHandle id={resource.id} />
           <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: resource.eventColor }} />
           <span className="truncate">{resource.title}</span>
-          <span className="sr-only">{text('parallelLimit', { limit: String(limit) })}</span>
+          {limit !== undefined && <span className="sr-only">{text('parallelLimit', { limit: String(limit) })}</span>}
         </span>
       )
     },
-  }), [drag, text, categories, limits, reserved])
+  }), [drag, text, categories, datesSet, limits, reserved])
   return (
     <ShellCalendar context={context} today={today} records={records} open={record => {
       if (!reserved.has(record.id)) drag.onOpen(record.id)

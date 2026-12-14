@@ -3,7 +3,7 @@ import { Field } from '@base-ui/react/field'
 import { IconAlertTriangle, IconCheck, IconCopy, IconExclamationCircle, IconInfoCircle } from '@tabler/icons-react'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Hint } from './Hint'
-import type { FieldCopyLabels } from './field-presentation'
+import { useFieldPresentation, type FieldCopyLabels } from './field-presentation'
 
 type HelpProps = {
   description?: string
@@ -17,6 +17,7 @@ export function FieldHelp({ description, issue, warning, beside, side = 'inline-
   pinMessage?: boolean
 }) {
   const gap = useRef<HTMLSpanElement>(null)
+  const { placeAction } = useFieldPresentation()
   const content = issue || warning || description
   if (!content) return null
   const tone = issue ? 'danger' : warning ? 'warning' : 'neutral'
@@ -25,21 +26,24 @@ export function FieldHelp({ description, issue, warning, beside, side = 'inline-
   const pinned = pinMessage && tone !== 'neutral'
   // Fit short errors between the caption and its icon. In linear rows
   // anchor them after the control, away from the value being corrected.
+  const help = (
+    <Hint content={content} tone={tone} pinned={pinned}
+      placement={!pinned ? undefined : beside ? {
+        anchor: beside, side, collisionAvoidance: { fallbackAxisSide: 'none' },
+      } : {
+        anchor: gap, align: 'end', sideOffset: ({ anchor }) => 2 - anchor.height,
+      }}
+      trigger={
+        <Button type="button" data-field-view="" data-field-help={issue ? 'issue' : warning ? 'warning' : 'info'} aria-label={content}
+          className={`inline-grid size-icon-sm shrink-0 cursor-default place-items-center rounded-full ${color}`}>
+          <Icon aria-hidden className="size-icon-xs" />
+        </Button>
+      } />
+  )
   return (
     <>
       {pinned && !beside && <span aria-hidden ref={gap} className="min-w-0 flex-1 self-stretch" />}
-      <Hint content={content} tone={tone} pinned={pinned}
-        placement={!pinned ? undefined : beside ? {
-          anchor: beside, side, collisionAvoidance: { fallbackAxisSide: 'none' },
-        } : {
-          anchor: gap, align: 'end', sideOffset: ({ anchor }) => 2 - anchor.height,
-        }}
-        trigger={
-          <Button type="button" data-field-view="" data-field-help={issue ? 'issue' : warning ? 'warning' : 'info'} aria-label={content}
-            className={`inline-grid size-icon-sm shrink-0 cursor-default place-items-center rounded-full ${color}`}>
-            <Icon aria-hidden className="size-icon-xs" />
-          </Button>
-        } />
+      {placeAction ? placeAction('help', 'size-icon-sm', help) : help}
     </>
   )
 }

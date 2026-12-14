@@ -17,6 +17,8 @@ const snapshot = z.object({
 
 export type ThemeSnapshot = z.infer<typeof snapshot>
 export type ThemeValues = z.infer<typeof values>
+export type ThemePatch = Record<string, ThemeValues[string] | undefined>
+export type ThemeEdit = { layer: 'shared' | 'personal'; patch: ThemePatch; base?: ThemeSnapshot }
 
 export class ThemeRequestError extends Error {
   constructor(readonly status: number) { super('Theme request failed') }
@@ -35,7 +37,7 @@ export function readTheme() {
 }
 
 // PUT replaces a whole layer. Keep unedited keys, including ones from newer clients.
-export function editThemeValues(current: ThemeValues, changes: Record<string, ThemeValues[string] | undefined>) {
+export function editThemeValues(current: ThemeValues, changes: ThemePatch) {
   const result = new Map(Object.entries(current))
   for (const [key, value] of Object.entries(changes)) {
     if (value === undefined) result.delete(key)

@@ -1,9 +1,8 @@
-import { Collapsible } from '@base-ui/react/collapsible'
 import { Tabs } from '@base-ui/react/tabs'
-import { IconChevronRight } from '@tabler/icons-react'
 import { Fragment, useState, type CSSProperties, type ReactNode } from 'react'
 import { avatarInitials } from '../../record-images'
 import { ButtonControl } from '../ActionControls'
+import { defaultAppearance } from '../control-appearance'
 import { AttachmentControl } from '../AttachmentControl'
 import { CrmField, CrmValue, type FieldControl } from '../CrmField'
 import { CopyFieldValue } from '../FieldActions'
@@ -11,10 +10,8 @@ import type { InterfaceLocale } from '../InterfaceSettings'
 import { Modal } from '../Modal'
 import { RelationControl, RelationName, type RelationRecord } from '../RelationControl'
 import { RecordLabel } from '../RelationPicker'
-import { textClasses, textStyles } from '../typography'
 import { ViewTab, ViewTabList } from '../ViewTabs'
 import { calendarFormats } from '../calendar-values'
-import { defaultAppearance } from '../control-appearance'
 import { FieldLayoutGroup, FieldSet, useFieldPresentation } from '../field-presentation'
 import { CardComments, type Discussion } from './CardComments'
 import { CardFiles } from './CardFiles'
@@ -23,7 +20,8 @@ import type { fileTree } from './card-files'
 import { useCardEdit } from './CardFields'
 import { useCardChoiceLabels } from './card-choice-messages'
 import { useCardLabels, type CardLabels } from './card-labels'
-import { sectionHeading, type CardLayout } from './card-layout'
+import type { CardLayout } from './card-layout'
+import { CardSection as Section } from './CardSection'
 
 type Layout = Pick<CardLayout, 'padding' | 'gap' | 'labelWidth' | 'sectionHeight' | 'rowHeight' | 'fieldColumns' | 'commentsBottom' | 'tabTone' | 'historyTab' | 'tagsFirst' | 'tagHeight'>
 
@@ -55,29 +53,6 @@ type Props = {
   tasks: RelatedTask[]
   value: CardBodyValue
   onChange: (value: CardBodyValue) => void
-}
-
-function Section({ title, children, height, dark, expanded, thread }: {
-  title: string; children: ReactNode; height?: number; dark: boolean; expanded?: boolean; thread?: boolean
-}) {
-  const appearance = { ...defaultAppearance, dark, size: 'sm', fontSize: textStyles[sectionHeading].size,
-    variant: 'link', tone: 'content' } as const
-  return (
-    <Collapsible.Root render={<section />} defaultOpen={expanded}
-      className={thread ? 'flex max-h-full min-h-0 flex-col' : undefined}>
-      <h3 className="shrink-0">
-        <Collapsible.Trigger render={
-          <ButtonControl label={title} appearance={appearance} iconSize="xs"
-            onMouseDown={thread ? event => event.preventDefault() : undefined}
-            className={`group/section h-auto! w-full justify-start! text-start whitespace-normal! no-underline!
-              ${textClasses(sectionHeading)} font-bold! leading-normal! text-content! ${dark ? 'hover:text-white!' : 'hover:text-content/85!'}`}
-            style={{ minHeight: height ?? 'var(--spacing-control-sm)' }}
-            leading={<IconChevronRight stroke={2.5} className="text-content group-aria-expanded/section:rotate-90" />} />
-        } />
-      </h3>
-      <Collapsible.Panel keepMounted className={thread ? 'flex min-h-0 flex-col' : undefined}>{children}</Collapsible.Panel>
-    </Collapsible.Root>
-  )
 }
 
 function Activity({ author, dark, date, at, text }: {

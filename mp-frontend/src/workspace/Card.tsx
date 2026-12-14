@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { IconArrowsMaximize, IconArrowsMinimize, IconX } from '@tabler/icons-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { z } from 'zod'
 import { useLiveRecords } from '../record-live'
 import { issue, recordRow, recordNeedsReload, RecordRequestError, request, type RecordRow, type RecordValues } from '../records'
@@ -11,7 +11,9 @@ import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { FieldSet } from '../ui/field-presentation'
 import { initialCardLayout } from '../ui/card/card-layout'
+import { IdentityActions } from './Identity'
 import { Favorite } from './Personal'
+import { Presence } from './Presence'
 import { Actions } from './Actions'
 import { Lifecycle } from './Trash'
 import { PipelineStrip } from './PipelineStrip'
@@ -31,6 +33,8 @@ export function Card(props: Props) {
   const { object } = schema
   const client = useQueryClient()
   const navigate = useNavigate()
+  const { search } = useLocation()
+  const focusComments = z.guid().safeParse(new URLSearchParams(search).get('comment')).data
   const [expanded, expand] = useState(false)
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<unknown>()
@@ -38,6 +42,7 @@ export function Card(props: Props) {
   const [edits, setEdits] = useState<RecordValues>({})
   const [invalid, setInvalid] = useState<Record<string, string | undefined>>({})
   const [editing, configure] = useState(false)
+  const [publishing, setPublishing] = useState(false)
   const [last, remember] = useState<RecordRow>()
   const [retry, remount] = useState(false)
   const panel = useRef<HTMLElement>(null)
@@ -86,7 +91,7 @@ export function Card(props: Props) {
       if (row) void navigate('/crm/' + object + '/record/' + row.id, { replace: true })
     },
   })
-  const blocked = pending || save.isPending
+  const blocked = pending || save.isPending || publishing
   const leaving = () => !blocked && (!(dirty || editing || failure) || window.confirm(t('unsaved')))
   useEffect(() => {
     if (!dirty && !editing && !blocked && !failure) return
@@ -110,17 +115,24 @@ export function Card(props: Props) {
   const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const invalidInput = Object.values(invalid).some(Boolean)
   const disabled = save.isPending || invalidInput || editing
-  const content = (projected: NonNullable<typeof row>) => <CardLayout {...props} expanded={expanded} editing={editing} configure={configure}
+  const content = (projected: NonNullable<typeof row>) => <CardLayout key={expanded ? 'detail' : 'compact'} {...props}
+    expanded={expanded} editing={editing} configure={configure} disabled={paused || blocked} publishing={setPublishing}
+    focusComments={focusComments}
     row={{ ...projected, object }} version={snapshot?.version} revision={current?.revision}
     writable={rights.isFetching ? canEdit : grants.includes('update')} issues={inputIssues}
     onOpen={(target, key) => { if (leaving()) void navigate('/crm/' + target + '/record/' + key) }}
     onChange={values => { save.reset(); setEdits(prev => ({ ...prev, ...values })) }}
     onInvalid={(key, message) => setInvalid(prev => ({ ...prev, [key]: message }))} />
   return <section ref={panel} aria-label={t('record')} style={{ width: expanded ? '100%' : initialCardLayout.width }}
-    className="absolute inset-y-0 end-0 z-20 flex max-w-full flex-col border-s border-divider bg-page shadow-lg">
+    className={'absolute inset-y-0 end-0 z-20 flex max-w-full flex-col bg-page ' + (expanded ? '' : 'border-s border-divider shadow-lg')}>
     <header className="flex min-h-12 items-center gap-1 border-b border-divider bg-surface px-2">
       <h2 className="min-w-0 flex-1 truncate px-1 font-semibold">{title || (draft ? t('new') : object)}</h2>
-      {!draft && snapshot && !paused && !editing && <><Favorite {...props} /><Actions {...props} /></>}
+      {props.admin && !draft && snapshot && !paused && !editing &&
+        <IdentityActions {...props} row={snapshot} disabled={blocked} />}
+      {!draft && snapshot && !paused && !editing && <>
+        <Presence {...props} panel={panel} discussion={live.discussion} writable={grants.includes('update')} />
+        <Favorite {...props} /><Actions {...props} />
+      </>}
       {!draft && snapshot && !paused && !editing && (grants.includes('delete') || grants.includes('archive')) &&
         <Lifecycle {...props} row={snapshot} operation={grants.includes('delete') ? 'delete' : 'archive'} done={onClose} />}
       <ButtonControl label={expanded ? t('collapse') : t('expand')} iconOnly appearance={action}

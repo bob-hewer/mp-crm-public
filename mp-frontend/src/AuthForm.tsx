@@ -1,4 +1,5 @@
-import { useEffect, useEffectEvent, useId, useState, type FormEvent, type ReactElement } from 'react'
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactElement } from 'react'
+import { createPortal } from 'react-dom'
 import { Trans, useLingui } from '@lingui/react'
 import { IconEye, IconEyeOff, IconLock } from '@tabler/icons-react'
 import { IAMError, type Invitation } from './iam'
@@ -20,7 +21,7 @@ const buttonPositions = {
 const { border, radius } = defaultAppearance
 
 type Registration = ({ mode: 'setup' } | { mode: 'invitation'; invitation: Invitation }) & {
-  submit(login: string, password: string, options: { profile: RegistrationProfile }): Promise<void>
+  submit(login: string, password: string, options: { profile: RegistrationProfile; rememberMe: boolean }): Promise<void>
 }
 
 type Props = (Registration | {
@@ -120,6 +121,41 @@ function LoginCountdown({ until, onExpire }: { until: number; onExpire: () => vo
   )
 }
 
+// Keep the buttons in native Tab order after submit. The anchor reserves the
+// original space in the caption or input, including when a hint becomes an error.
+function FormAction({ target, size, children }: {
+  target: HTMLDivElement | null; size: string; children: ReactElement
+}) {
+  const { i18n } = useLingui()
+  const name = '--entry-' + useId()
+  const anchor = useRef<HTMLSpanElement>(null)
+  const action = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    if (!target || CSS.supports('top', 'anchor(top)')) return
+    const form = target.closest('form')
+    const slot = anchor.current
+    const button = action.current
+    if (!form || !slot || !button) return
+    const place = () => {
+      const bounds = form.getBoundingClientRect()
+      const point = slot.getBoundingClientRect()
+      button.style.left = point.left - bounds.left + 'px'
+      button.style.top = point.top - bounds.top + 'px'
+    }
+    place()
+    const observer = new ResizeObserver(place)
+    observer.observe(form)
+    observer.observe(slot)
+    return () => observer.disconnect()
+  }, [target, i18n.locale])
+  if (!target) return null
+  return <>
+    <span ref={anchor} aria-hidden className={`shrink-0 ${size}`} style={{ anchorName: name }} />
+    {createPortal(<span ref={action} className="absolute inline-flex"
+      style={{ positionAnchor: name, left: 'anchor(left)', top: 'anchor(top)' }}>{children}</span>, target)}
+  </>
+}
+
 export function AuthForm(props: Props) {
   const { mode, retry, initialError, dark, buttonPosition = 'full' } = props
   const invitation = props.mode === 'invitation' ? props.invitation : undefined
@@ -134,6 +170,8 @@ export function AuthForm(props: Props) {
   const [problems, setProblems] = useState<Problems>({})
   const [showPassword, setShowPassword] = useState(false)
   const [rememberMe, setRememberMe] = useState(false)
+  const [help, setHelp] = useState<HTMLDivElement | null>(null)
+  const [actions, setActions] = useState<HTMLDivElement | null>(null)
   const signingIn = mode === 'login'
   const resetting = mode === 'reset'
   const title = i18n._(resetting ? 'auth.resetTitle' : signingIn ? 'auth.loginTitle' : mode === 'setup' ? 'auth.setupTitle' : 'auth.invitationTitle')
@@ -160,7 +198,7 @@ export function AuthForm(props: Props) {
     setBusy(true)
     try {
       if (props.mode === 'setup' || props.mode === 'invitation') {
-        await props.submit(login, password, { profile: details })
+        await props.submit(login, password, { profile: details, rememberMe })
       } else {
         await props.submit(login, password, signingIn ? { rememberMe } : {})
       }
@@ -177,9 +215,10 @@ export function AuthForm(props: Props) {
   }
 
   return (
-    <FieldSet usage="admin" locale={i18n.locale}>
+    <FieldSet usage="admin" locale={i18n.locale} placeAction={(kind, size, button) =>
+      <FormAction target={kind === 'help' ? help : actions} size={size}>{button}</FormAction>}>
       <form method="post" noValidate onSubmit={onSubmit} aria-busy={busy} aria-labelledby={titleId}
-        className="@container grid w-full min-w-0 grid-cols-1 gap-6">
+        className="@container relative grid w-full min-w-0 grid-cols-1 gap-6">
         {/* Leave room for pinned field messages as the available caption width shrinks. */}
         <div className="grid min-w-0 grid-cols-1 gap-6 @max-[15rem]:gap-10 @max-[12rem]:gap-14">
           <h1 id={titleId} className={`text-center ${textClasses('h4')}`}>{title}</h1>
@@ -229,7 +268,7 @@ export function AuthForm(props: Props) {
                 focusInput: true,
               }} />}
           </CrmField>
-          {signingIn && (
+          {!resetting && (
             <CheckboxControl appearance={{ ...defaultAppearance, variant: 'none', size: 'sm', fontSize: 'sm', dark }}
               label={i18n._('auth.rememberMe')} checked={rememberMe} onCheckedChange={setRememberMe} disabled={busy} />
           )}
@@ -245,6 +284,8 @@ export function AuthForm(props: Props) {
         <ButtonControl type="submit" label={i18n._(resetting ? 'auth.savePassword' : signingIn ? 'auth.signIn' : 'auth.create')} loading={busy ? 'left' : undefined} disabled={!!retry || blocked}
           appearance={{ dark, border, radius, size: 'md', variant: 'solid' }}
           className={`mt-2 h-auto! min-h-control-md max-w-full whitespace-normal! ${buttonPositions[buttonPosition]}`} />
+        <div className="contents" ref={setHelp} />
+        <div className="contents" ref={setActions} />
       </form>
     </FieldSet>
   )

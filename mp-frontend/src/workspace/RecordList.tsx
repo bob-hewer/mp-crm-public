@@ -1,31 +1,42 @@
+import { Tabs } from '@base-ui/react/tabs'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { IconColumns, IconFilter, IconSearch } from '@tabler/icons-react'
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  IconCalendarMonth, IconChartBar, IconColumns, IconFilter, IconLayoutKanban, IconList, IconPhoto,
+  IconSearch, IconStarFilled, IconTable, IconUsers,
+} from '@tabler/icons-react'
+import { lazy, Suspense, useMemo, useState } from 'react'
 import { z } from 'zod'
 import type { LiveQuery, LiveRecords } from '../record-live'
-import { request, type RecordRow } from '../records'
-import { ButtonControl, InputControl } from '../ui/ActionControls'
-import { SelectControl } from '../ui/ChoiceControls'
-import { CheckboxControl } from '../ui/ValueControls'
-import { ActionMenu } from '../ui/ActionMenu'
+import { RecordRequestError, request } from '../records'
+import { ButtonControl } from '../ui/ActionControls'
+import { MoreButton } from '../ui/MoreButton'
+import { ViewTab, ViewTabList, viewTabButton } from '../ui/ViewTabs'
+import { SortableViewTab, SortableViewTabs } from '../ui/SortableViewTab'
+import type { ColumnLayout } from '../ui/records/table-window'
+import { ActionMenu, type Command } from '../ui/ActionMenu'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
-import { LiveRecordTable } from '../ui/records/LiveRecordTable'
-import { Modal } from '../ui/Modal'
-import { describeLayout, display, label, layoutFields, type CatalogItem } from './schema'
+import { describeLayout, fieldVisible, layoutFields, type CatalogItem } from './schema'
 import { quiet, type Screen, useLabels } from './runtime'
-import { Choice, TextEntry } from './BuilderFields'
 import { Filter } from './Filter'
-import { Bulk } from './Bulk'
+import { useBulk } from './Bulk'
+import { useListActions } from './Actions'
 import { Board, canBoard, Analytics } from './Boards'
-import { dimensions } from './board-model'
-import { canCalendar } from './calendar-model'
-import { Exchange } from './Exchange'
+import { boardFields, dimensions } from './board-model'
+import { calendarFields, canCalendar } from './calendar-model'
+import { useExchange } from './Exchange'
+import { initialAppearance, RecordListRows, type RowMode } from './RecordListRows'
+import { ColumnSettings, SearchDialog, SortDialog, ViewDialog } from './RecordListDialogs'
+import { RecordViewShare } from './RecordViewShare'
+import { RecordColors } from './RecordColors'
+import { colorPlan } from './record-colors'
+import { parentFields, shareableSettings, tabOrder, useViewSettings, type ViewSettings, type WorkspacePreferences } from './record-view-settings'
 
 const Calendar = lazy(async () => ({ default: (await import('./Calendar')).Calendar }))
-
+const BoardWip = lazy(async () => ({ default: (await import('./BoardWip')).BoardWip }))
 const view = z.object({
   id: z.guid(), name: z.string(), version: z.int(), editable: z.boolean(), scope: z.enum(['personal', 'shared']),
-  columns: z.array(z.object({ field: z.string(), hidden: z.boolean().optional() })).optional(),
+  columns: z.array(z.object({ field: z.string(), hidden: z.boolean().optional(), width: z.int().min(40).max(4096).optional(),
+    pinned: z.enum(['left', 'right']).optional() })).optional(),
   sort: z.array(z.object({ field: z.string(), desc: z.boolean().optional() })).optional(),
   filter: z.record(z.string(), z.json()).optional(),
 })
@@ -33,175 +44,384 @@ const views = z.object({
   items: view.array(), canCreatePersonal: z.boolean(), canCreateShared: z.boolean(),
   preferences: z.object({ version: z.int(), favorites: z.guid().array(), defaultId: z.guid().optional() }),
 })
-type Mode = 'table' | 'calendar' | 'board' | 'analytics'
-type Props = Screen & { item: CatalogItem; open: (id: string) => void; refresh: () => void }
+type Saved = z.infer<typeof view>
+type Views = z.infer<typeof views>
+const icons = { table: IconTable, list: IconList, gallery: IconPhoto, board: IconLayoutKanban, calendar: IconCalendarMonth, analytics: IconChartBar }
+const rowModes: RowMode[] = ['table', 'list', 'gallery']
+const identityOrder = new Map([
+  ['User', ['name', 'login', 'email', 'roles', 'groups', 'createdAt']],
+  ['Group', ['name', 'users', 'roles']],
+  ['Role', ['name', 'key', 'users', 'groups']],
+])
+type Mode = keyof typeof icons
+type Dialog = 'search' | 'columns' | 'filter' | 'save' | 'update' | 'settings' | 'share' | 'sort' | 'colors' | 'publish' | 'clearDefaults'
+type Props = Screen & {
+  item: CatalogItem
+  open: (id: string) => void
+  refresh: () => void
+  admin?: boolean
+  onConfigure?: () => void
+  kanbanWidth?: number
+  preferences?: WorkspacePreferences
+}
+type Selection = {
+  key: string
+  search?: string
+  filter?: object
+  order?: LiveQuery['sort']
+  fields: string[]
+  styles: ColumnLayout
+  checked?: Map<string, number>
+}
 
 export function RecordList(props: Props) {
   const { item, dark } = props
-  const { t, input, action, problem } = useLabels(dark)
-  const [mode, setMode] = useState<Mode>('table')
-  const modes: Mode[] = ['table']
-  if (canBoard(props.schema)) modes.push('board')
-  if (canCalendar(props.schema)) modes.push('calendar')
-  if (dimensions(props.schema).length) modes.push('analytics')
-  const [picked, setPicked] = useState<string>()
+  const { t, action, problem } = useLabels(dark)
   const result = useQuery({
     ...quiet, queryKey: ['crm', 'views', item.object],
     queryFn: async ({ signal }) => views.parse(await request('records/' + item.object + '/views', { method: 'GET' }, signal)),
   })
-  const [remove, confirmRemove] = useState<z.infer<typeof view>>()
+  if (result.isError) return <><Alert tone="error" dark={dark} title={problem(result.error)} />
+    <ButtonControl label={t('retry')} appearance={action} onClick={() => void result.refetch()} /></>
+  if (!result.data) return <p role="status">{t('loading')}</p>
+  return <RecordViews key={item.object} {...props} list={result.data} loading={result.isFetching} reload={() => result.refetch()} />
+}
+
+// Hidden columns remain part of a preset. Changing visibility or moving a
+// field must not discard widths or pinning set by another client.
+function savedColumns(selected: Saved | undefined, fields: string[], available: string[], styles: ColumnLayout, update: boolean) {
+  const original = selected?.columns ?? []
+  if (!original.length && update && fields.length === available.length && fields.every((key, index) => available[index] === key)
+    && !Object.values(styles).some(item => item.width || item.pinned)) return
+  const byKey = new Map(original.map(column => [column.field, column]))
+  const visible = fields.map(field => {
+    const column = byKey.get(field)
+    return { field, ...styles[field], hidden: column?.hidden ? false : column?.hidden }
+  })
+  const chosen = new Set(fields)
+  const next: NonNullable<Saved['columns']> = [...visible]
+  const offered = new Set(available)
+  original.forEach((column, index) => {
+    if (!chosen.has(column.field)) next.splice(index, 0, offered.has(column.field)
+      ? { field: column.field, ...styles[column.field], hidden: true } : column)
+  })
+  for (const [field, style] of Object.entries(styles)) {
+    if (!chosen.has(field) && !byKey.has(field) && (style.pinned || style.width)) next.push({ field, ...style, hidden: true })
+  }
+  return next
+}
+
+function RecordViews(props: Props & { list: Views; loading: boolean; reload: () => Promise<unknown> }) {
+  const { item, schema, csrfToken, dark, list, loading, reload } = props
+  const { t, action, problem } = useLabels(dark)
+  const { preferences, canCreatePersonal, canCreateShared } = list
+  const { favorites, defaultId } = preferences
+  const [picked, setPicked] = useState(defaultId ?? '')
+  const [mode, setMode] = useState<Mode>('table')
+  const personal = useViewSettings(item.object, props.preferences)
+  const [dialog, show] = useState<Dialog>()
+  const [remove, confirmRemove] = useState<Saved>()
+  const [limit, setLimit] = useState<{ field: string; stage?: string }>()
+  const [status, setStatus] = useState<LiveRecords['status']>('connecting')
+  const [total, setTotal] = useState<number>()
+  const [generation, restart] = useState(0)
+  const available = useMemo(() => {
+    const fields = layoutFields(describeLayout(schema)).filter(name => fieldVisible(schema.fields[name], 'list'))
+    const first = identityOrder.get(schema.object)
+    if (!first) return fields
+    return [...first.filter(key => fields.includes(key)), ...fields.filter(key => !first.includes(key))]
+  }, [schema])
+  const saved = new Map(list.items.map(view => [view.id, view]))
+  const ordered = [...favorites.filter(key => saved.has(key)), ...Array.from(saved.keys()).filter(key => !favorites.includes(key))]
+  const selected = saved.get(picked)
+  const unavailable = !!picked && !selected
+  const active = unavailable || mode === 'table' && picked ? picked : mode
+  const modes: Mode[] = [...rowModes]
+  if (canBoard(schema)) modes.push('board')
+  if (canCalendar(schema)) modes.push('calendar')
+  if (dimensions(schema).length) modes.push('analytics')
+  function savedMode(id: string) {
+    const preferred = personal.tabs?.[id]?.mode
+    return preferred && modes.includes(preferred) ? preferred : 'table'
+  }
+  const presentation = selected && active === picked ? savedMode(picked) : mode
+  const options = personal.tabs?.[active] ?? {}
+  const colors = presentation === 'board' ? options.boardColors : presentation === 'table' ? options.tableColors : undefined
+  const decoration = useMemo(() => colorPlan(schema, list.items, colors), [schema, list.items, colors])
+  const boardGroups = presentation === 'board' ? boardFields(schema) : []
+  const group = options.groupBy && boardGroups.includes(options.groupBy) ? options.groupBy : boardGroups[0]
+  const workspace = props.preferences?.read.data
+  // A read-only enum can be a pipeline. The editor must still verify the
+  // published graph and metadata grants before enabling a change.
+  const editModel = props.admin || workspace?.adminActions?.metadata?.includes('read') && workspace.adminActions.metadata.includes('update')
+  const openLimit = editModel && group && schema.fields[group].type === 'enum' && !schema.fields[group].update
+    ? (stage?: string) => setLimit({ field: group, stage }) : undefined
+  const appearance = { ...initialAppearance, ...options }
+  const parent = options.parentField && parentFields(schema).includes(options.parentField) ? options.parentField : undefined
+  const updateSettings = (patch: ViewSettings) => personal.update(active, patch)
+  const rows = rowModes.find(key => key === presentation)
+  const key = picked + ':' + selected?.version
+  const [draft, setDraft] = useState<Selection>()
+  const initial = useMemo(() => ({
+    key, order: selected?.sort, filter: selected?.filter,
+    styles: Object.fromEntries(selected?.columns?.map(({ field, width, pinned }) => [field, { width, pinned }]) ?? []),
+    fields: selected?.columns?.filter(column => !column.hidden && available.includes(column.field)).map(column => column.field) ?? available,
+  }), [available, selected, key])
+  const current: Selection = draft?.key === key ? draft : initial
+  const { search, filter, order, fields, styles, checked } = current
+  const criteria = { search, filter }
+  const editable = selected?.editable && (selected.scope === 'personal' ? canCreatePersonal : canCreateShared)
+  const canPublish = props.admin && workspace?.canManage && (modes.some(key => key === active)
+    || active === picked && selected?.scope === 'shared' && editable)
+  const publishable = dialog === 'publish' && canPublish && shareableSettings(schema, list.items, options)
+  const input = { ...props, criteria }
+  const exchange = useExchange({ ...input, fields, selected: checked, canImport: item.actions.includes('create') })
+  const bulk = useBulk({ ...input, selected: checked, onDone: () => change({ checked: undefined }) })
+  const workflows = useListActions({ ...input, checked: rows ? checked : undefined, ready: status === 'ready' })
+  const path = 'records/' + item.object + '/views'
   const adjust = useMutation({
-    mutationFn: async (change: { remove: z.infer<typeof view> } | { preferences: z.infer<typeof views>['preferences'] }) => {
-      const path = 'records/' + item.object + '/views/'
+    mutationFn: async (change: { remove: Saved } | { preferences: Views['preferences'] }) => {
       if ('remove' in change) {
         const { id, version } = change.remove
-        await request(path + id + '?version=' + version, { method: 'DELETE', csrfToken: props.csrfToken })
+        await request(path + '/' + id + '?version=' + version, { method: 'DELETE', csrfToken })
       } else {
-        await request(path + 'preferences', { method: 'PUT', csrfToken: props.csrfToken, body: change.preferences })
+        await request(path + '/preferences', { method: 'PUT', csrfToken, body: change.preferences })
       }
     },
     onSettled: async (_, error, change) => {
       confirmRemove(undefined)
-      if (!error && 'remove' in change) setPicked('')
-      await result.refetch()
+      if (!error && 'remove' in change) {
+        personal.remove(change.remove.id)
+        select('table')
+      }
+      await reload()
     },
   })
-  const list = result.data
-  if (result.isError) return <><Alert tone="error" dark={dark} title={problem(result.error)} />
-    <ButtonControl label={t('retry')} appearance={action} onClick={() => void result.refetch()} /></>
-  if (!list) return <p role="status">{t('loading')}</p>
-  const id = picked ?? list.preferences.defaultId ?? ''
-  const selected = list.items.find(item => item.id === id)
-  const { preferences } = list
-  const { favorites, defaultId } = preferences
-  const starred = favorites.includes(id)
-  const busy = adjust.isPending || result.isFetching
-  const ids = list.items.map(item => item.id)
-  const ordered = [...favorites.filter(key => ids.includes(key)), ...ids.filter(key => !favorites.includes(key))]
-  const picker = list.items.length || id ? <>
-    <SelectControl label={t('view')} appearance={input} emptyLabel={t('all')} width="auto"
-      items={['', ...ordered]} value={id} onValueChange={value => setPicked(value ?? '')}
-      itemLabels={Object.fromEntries([['', t('all')], ...list.items.map(item =>
-        [item.id, (favorites.includes(item.id) ? '★ ' : '') + item.name])])} />
-    {selected && <ActionMenu label={t('viewOptions')} appearance={action} items={[
+  const save = useMutation({
+    mutationFn: async ({ name, scope }: { name: string; scope: string }) => {
+      const update = dialog === 'update' && selected
+      const columns = savedColumns(selected, fields, available, styles, !!update)
+      const body = { name, scope, sort: order, filter, columns }
+      return view.parse(await (update
+        ? request(path + '/' + update.id, { method: 'PUT', csrfToken, body: { ...body, version: update.version } })
+        : request(path, { method: 'POST', csrfToken, body })))
+    },
+    onSuccess: async result => {
+      await reload()
+      if (result.id !== active) {
+        personal.update(result.id, { ...options, mode: presentation === 'table' ? undefined : presentation })
+      }
+      select(result.id)
+    },
+    onError: async error => {
+      if (error instanceof RecordRequestError && error.status === 409) {
+        show(undefined)
+        await reload()
+      }
+    },
+  })
+  const hasDates = calendarFields(schema).length > 0
+  const canCreate = (canCreatePersonal || canCreateShared) && (presentation !== 'calendar' || hasDates)
+  const busy = adjust.isPending || loading || save.isPending
+  const saveDisabled = busy || !!search || unavailable || !fields.length
+  const starred = favorites.includes(picked)
+  const commands: Command[] = []
+  const pendingStars = adjust.isPending && 'preferences' in adjust.variables ? adjust.variables.preferences.favorites : favorites
+  const tabKeys = tabOrder([...modes, ...ordered], pendingStars, personal.order)
+  function moveTab(id: string, index: number) {
+    const start = tabKeys.indexOf(id)
+    if (busy || start === index || start < 0 || index < 0 || index >= tabKeys.length) return
+    const next = [...tabKeys]
+    next.splice(index, 0, ...next.splice(start, 1))
+    const stars = next.filter(key => favorites.includes(key))
+    if (stars.some((key, i) => key !== favorites[i])) {
+      if (!canCreatePersonal) return
+      adjust.mutate({ preferences: { ...preferences, favorites: stars } })
+    }
+    // Swapping two favorite tabs alone only changes the canonical favorites.
+    if (next.some((key, i) => key !== tabKeys[i] && (!favorites.includes(key) || !favorites.includes(tabKeys[i])))) {
+      personal.reorder(next)
+    }
+  }
+  function change(patch: Partial<Selection>) {
+    setDraft({ ...current, ...patch })
+    show(undefined)
+  }
+  function select(key: string) {
+    const next = modes.find(mode => mode === key)
+    setMode(next ?? 'table')
+    setStatus('connecting')
+    setTotal(undefined)
+    show(undefined)
+    // Other presentations can reuse a saved selection. Explicit Table
+    // returns to the object's base definition.
+    if (!next || next === 'table' || unavailable) {
+      const target = next ? '' : key
+      if (target !== picked) setDraft(undefined)
+      setPicked(target)
+    }
+  }
+  function close() { show(undefined) }
+  function editor(update = false) { save.reset(); show(update ? 'update' : 'save') }
+  if (!unavailable && (presentation !== 'calendar' || hasDates)) {
+    commands.push({ id: 'search', label: t('search'), icon: <IconSearch />, onClick: () => show('search') })
+    if (search) commands.push({ id: 'clear', label: t('clearSearch'), onClick: () => change({ search: undefined, checked: undefined }) })
+    commands.push({ id: 'filter', label: t(filter ? 'filterActive' : 'filter'), icon: <IconFilter />, onClick: () => show('filter') })
+    if ((rows || presentation === 'board') && (order?.length || available.some(key => schema.fields[key].attributes.some(attr => attr.sortable)))) {
+      commands.push({ id: 'sort', label: t('sortOrder'), onClick: () => show('sort') })
+    }
+    if (selected && active === picked) {
+      for (const next of modes) if (next !== presentation && (next !== 'calendar' || hasDates)) commands.push({
+        id: next, label: t(next) + ' · ' + t('localMode'), onClick: () => {
+          setStatus('connecting')
+          setTotal(undefined)
+          updateSettings({ mode: next })
+        },
+      })
+    }
+    if (rows) {
+      commands.push({ id: 'columns', label: t('columns'), icon: <IconColumns />, onClick: () => show('columns') })
+      if (rows === 'list') {
+        const layout = appearance.layout === 'twoLines' ? 'singleLine' : 'twoLines'
+        commands.push({ id: 'layout', label: t(layout), onClick: () => updateSettings({ layout }) })
+      }
+      if (rows === 'gallery') {
+        const image = appearance.image === 'avatar' ? 'cover' : 'avatar'
+        commands.push({ id: 'image', label: t(image), onClick: () => updateSettings({ image }) })
+        if (appearance.image === 'cover') {
+          const format = appearance.format === 'portrait' ? 'square' : 'portrait'
+          commands.push({ id: 'format', label: t(format), onClick: () => updateSettings({ format }) })
+        }
+      }
+      if (exchange || bulk || workflows.canSelect || checked) commands.push({ id: 'selection', label: t(checked ? 'stopSelecting' : 'selectRows'),
+        onClick: () => change({ checked: checked ? undefined : new Map() }) })
+      if (exchange) commands.push(exchange.command)
+      if (bulk) commands.push({ ...bulk.command, disabled: bulk.command.disabled || status !== 'ready' || !fields.length })
+    } else {
+      commands.push({ id: 'settings', label: t('viewSettings'), onClick: () => show('settings') })
+      if (openLimit) commands.push({ id: 'wip', label: t('boardLimit'), onClick: () => openLimit() })
+    }
+    if (group || presentation === 'table') commands.push({
+      id: 'colors', label: t(group ? 'boardColors' : 'tableColors'), onClick: () => show('colors'),
+    })
+    if (personal.own?.[active] || personal.resources?.[active]) {
+      commands.push({ id: 'reset', label: t('myDisplayReset'), onClick: () => personal.reset(active) })
+      if (canPublish && personal.own?.[active]) commands.push({ id: 'publish', label: t('publishDisplay'), disabled: busy || personal.busy || !!personal.failure,
+        onClick: () => show('publish') })
+    }
+    if (canPublish && personal.defaults?.[active]) commands.push({ id: 'clearDefaults', label: t('clearDisplay'),
+      disabled: busy || personal.busy || !!personal.failure, onClick: () => show('clearDefaults') })
+  }
+  if (canCreate) commands.push({ id: 'save', label: t('saveView'), disabled: saveDisabled, onClick: () => editor() })
+  if (selected && active === picked) {
+    if (editable) commands.push({ id: 'update', label: t('updateView'), disabled: saveDisabled, onClick: () => editor(true) })
+    if (editable && selected.scope === 'personal') commands.push({
+      id: 'share', label: t('sendCopy'), disabled: busy, onClick: () => show('share'),
+    })
+    if (canCreatePersonal) commands.push(
       { id: 'star', label: t(starred ? 'unstarView' : 'starView'), disabled: busy, onClick: () =>
-        adjust.mutate({ preferences: { ...preferences, favorites: starred ? favorites.filter(key => key !== id) : [...favorites, id] } }) },
-      { id: 'default', label: t(defaultId === id ? 'unsetDefault' : 'makeDefault'), disabled: busy, onClick: () =>
-        adjust.mutate({ preferences: { ...preferences, defaultId: defaultId === id ? undefined : id } }) },
-      ...selected.editable ? [{ id: 'delete', label: t('deleteView'), disabled: busy, onClick: () => confirmRemove(selected) }] : [],
-    ]} />}
-  </> : null
-  return <>
-    {modes.length > 1 && <div className="flex items-center gap-1 border-b border-divider bg-surface px-2 py-1">
-      {modes.map(key => <ButtonControl key={key} label={t(key)} aria-pressed={mode === key}
-        appearance={mode === key ? { ...action, variant: 'soft', tone: 'accent' } : action} onClick={() => setMode(key)} />)}
-    </div>}
-    {remove && <MessageDialog open dark={dark} tone="warning" size="md" title={t('deleteView')} description={remove.name}
+        adjust.mutate({ preferences: { ...preferences, favorites: starred ? favorites.filter(key => key !== picked) : [...favorites, picked] } }) },
+      { id: 'default', label: t(defaultId === picked ? 'unsetDefault' : 'makeDefault'), disabled: busy, onClick: () =>
+        adjust.mutate({ preferences: { ...preferences, defaultId: defaultId === picked ? undefined : picked } }) },
+    )
+    if (editable) commands.push({ id: 'delete', label: t('deleteView'), disabled: busy, onClick: () => confirmRemove(selected) })
+  }
+  if (props.admin && props.onConfigure) commands.push({ id: 'configure', label: t('builder'), onClick: props.onConfigure })
+  const menu = !!commands.length && <ActionMenu label={t('viewOptions')} appearance={action} items={commands}
+    trigger={<MoreButton {...viewTabButton} aria-label={t('viewOptions')} />} />
+  const badge = <>
+    {search && <IconSearch aria-hidden className="size-icon-xs" />}
+    {filter && <IconFilter aria-hidden className="size-icon-xs" />}
+    {rows && status === 'ready' && total !== undefined && <span className="text-xs tabular-nums">
+      {checked && checked.size + ' / '}{total}
+    </span>}
+  </>
+  const failed = ['revoked', 'invalid', 'resync'].includes(status)
+  const settings = { settingsOpen: dialog === 'settings', onCloseSettings: close, options, updateSettings }
+  const content = unavailable ? <Alert tone="warning" dark={dark} title={t('missingView')} /> :
+    presentation === 'calendar' ? <Suspense fallback={<p role="status">{t('loading')}</p>}>
+      <Calendar key={active} {...input} {...settings} resources={personal.resources?.[active]}
+        pickResources={ids => personal.pickResources(active, ids)} />
+    </Suspense> :
+    presentation === 'board' ? <Board {...input} {...settings} order={order} openLimit={openLimit} decoration={decoration} /> :
+    presentation === 'analytics' ? <Analytics {...input} {...settings} /> : <>
+      {failed && <div className="flex items-center gap-2"><Alert tone="warning" dark={dark} title={status === 'revoked' ? t('denied') : t('error')} />
+        <ButtonControl label={t('reload')} appearance={action} onClick={() => { props.refresh(); restart(n => n + 1) }} /></div>}
+      {status === 'reconnecting' && <Alert tone="warning" dark={dark} title={t('reconnect')} />}
+      {!fields.length || fields.some(name => !Object.hasOwn(schema.fields, name))
+        ? <p className="m-auto">{t('noFields')}</p> : rows && <RecordListRows key={key + ':' + generation}
+          {...input} {...appearance} fields={fields} columnLayout={styles} parentField={parent} decoration={decoration}
+          applyColumns={(fields, styles) => change({ fields, styles })}
+          order={order} sort={order => change({ order })} mode={rows}
+          label={item.label || item.object} status={setStatus} total={setTotal} checked={checked} check={checked => change({ checked })} />}
+    </>
+  return <Tabs.Root value={active} onValueChange={select} className="@container flex min-h-0 min-w-0 flex-1 flex-col">
+    <SortableViewTabs moveTab={moveTab}>
+      <ViewTabList data-shell="views" label={t('views')} reveal={active}
+        add={canCreate ? { label: t('addView'), disabled: saveDisabled, onClick: () => editor() } : undefined}>
+        {tabKeys.map((key, index) => {
+          const tab = saved.get(key)
+          const shared = tab?.scope === 'shared'
+          const kind = modes.find(item => item === key) ?? savedMode(key)
+          return <SortableViewTab key={key} index={index} moveTab={moveTab} value={key}
+            name={tab?.name ?? t(key)} icon={icons[kind]} active={active === key}
+            description={tab ? t(shared ? 'sharedView' : 'personalView') : undefined} actions={menu}
+            badge={<>
+              {favorites.includes(key) && <IconStarFilled aria-hidden className="size-icon-xs" />}
+              {shared && <IconUsers aria-hidden className="size-icon-xs" />}
+              {active === key && badge}
+            </>} />
+        })}
+        {unavailable && <ViewTab value={picked} active name={t('missingView')} />}
+      </ViewTabList>
+    </SortableViewTabs>
+    {!unavailable && workflows.controls}
+    {!unavailable && decoration.invalid && <Alert dark={dark} tone="warning" title={t('invalidColor')} />}
+    {remove && editable && selected?.id === remove.id && remove.version === selected.version && <MessageDialog open dark={dark}
+      tone="warning" size="md" title={t('deleteView')} description={remove.name}
       onClose={() => { if (!adjust.isPending) confirmRemove(undefined) }} cancelLabel={t('cancel')}
       confirm={{ label: t('deleteView'), onClick: () => { if (!adjust.isPending) adjust.mutate({ remove }) } }} />}
     {adjust.isError && <Alert dark={dark} tone="error" title={problem(adjust.error)} />}
-    {mode === 'calendar' ? <Suspense fallback={<p role="status">{t('loading')}</p>}>
-      <Calendar {...props} />
-    </Suspense> : id && !selected ? <>{picker}<Alert tone="warning" dark={dark} title={t('missingView')} /></> :
-    <Selection {...props} mode={mode} key={id + ':' + selected?.version} selected={selected} picker={picker}
-      shared={list.canCreateShared} save={list.canCreatePersonal ? async id => { await result.refetch(); setPicked(id) } : undefined} />}
-  </>
-}
-
-function Selection(props: Props & {
-  mode: Mode; shared: boolean; selected?: z.infer<typeof view>; picker: React.ReactNode; save?: (id: string) => Promise<void>
-}) {
-  const { csrfToken, schema, item, dark, selected, picker, open, refresh, save } = props
-  const { t, input, action, primary, problem } = useLabels(dark)
-  const [status, setStatus] = useState<LiveRecords['status']>('connecting')
-  const [total, setTotal] = useState<number>()
-  const [order, setOrder] = useState<LiveQuery['sort']>(selected?.sort)
-  const [search, setSearch] = useState('')
-  const [term, setTerm] = useState('')
-  const [filter, setFilter] = useState<object | undefined>(selected?.filter)
-  const [dialog, show] = useState<'columns' | 'filter' | 'save'>()
-  const [name, setName] = useState('')
-  const [scope, setScope] = useState('personal')
-  const [generation, reload] = useState(0)
-  const available = useMemo(() => layoutFields(describeLayout(schema)), [schema])
-  const [fields, choose] = useState(() => selected?.columns?.filter(c => !c.hidden).map(c => c.field) ?? available)
-  const [pending, setPending] = useState(fields)
-  const [height, resize] = useState(0)
-  const area = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const observer = new ResizeObserver(([entry]) => resize(Math.floor(entry.contentRect.height)))
-    if (area.current) observer.observe(area.current)
-    return () => observer.disconnect()
-  }, [props.mode])
-  useEffect(() => {
-    const timer = setTimeout(() => setTerm(search.trim()), 280)
-    return () => clearTimeout(timer)
-  }, [search])
-  const columns = useMemo(() => fields.filter(key => Object.hasOwn(schema.fields, key)).map(id => {
-    const field = schema.fields[id]
-    return { id, header: label(id, field), accessorFn: (row: RecordRow) => display(field, row.values, id),
-      sortAttribute: field.attributes.find(attr => attr.sortable)?.key }
-  }), [fields, schema])
-  const saveView = useMutation({
-    mutationFn: async () => view.parse(await request('records/' + item.object + '/views', {
-      method: 'POST', csrfToken, body: { name: name.trim(), scope, sort: order, filter,
-        columns: fields.map(field => ({ field })) },
-    })),
-    onSuccess: async result => { await save?.(result.id); show(undefined) },
-  })
-  const criteria = { search: term || undefined, filter }
-  const failed = ['revoked', 'invalid', 'resync'].includes(status)
-  return <>
-    <div className="flex flex-wrap items-center gap-2 bg-surface px-3 py-2">
-      {picker}
-      <div className="min-w-32 flex-1">
-        <InputControl label={t('search')} placeholder={t('search')} leading={<IconSearch />} appearance={input}
-          value={search} onValueChange={setSearch} clear={{ label: t('clear'), onClear: () => setSearch('') }} />
-      </div>
-      {props.mode === 'table' && status === 'ready' && <span className="text-sm text-muted">{total}</span>}
-      <ButtonControl label={filter ? t('filterActive') : t('filter')} leading={<IconFilter />}
-        appearance={filter ? primary : action} onClick={() => show('filter')} />
-      {props.mode === 'table' && <ButtonControl iconOnly label={t('columns')} leading={<IconColumns />} appearance={action}
-        onClick={() => { setPending(fields); show('columns') }} />}
-      {props.mode === 'table' && save && <ButtonControl label={t('saveView')} appearance={action} disabled={!!search || !columns.length}
-        onClick={() => { saveView.reset(); setScope('personal'); show('save') }} />}
-      {props.mode === 'table' && <Exchange {...props} criteria={criteria} fields={fields} />}
-      {props.mode === 'table' && status === 'ready' && term === search.trim() && <Bulk {...props} criteria={criteria} />}
-    </div>
-    {dialog === 'filter' && <Filter {...props} value={filter} onApply={value => { setFilter(value); show(undefined) }} onClose={() => show(undefined)} />}
-    {dialog === 'columns' && <Modal open onClose={() => show(undefined)} title={t('columns')}>
-      <div className="grid w-96 max-w-full gap-2 p-3">
-        <h2 className="font-semibold">{t('columns')}</h2>
-        {available.map(key => <CheckboxControl key={key} appearance={{ ...input, variant: 'ghost' }} label={label(key, schema.fields[key])}
-          checked={pending.includes(key)} onCheckedChange={value => setPending(value ? [...pending, key] : pending.filter(k => key !== k))} />)}
-        <ButtonControl label={t('apply')} appearance={{ ...primary, size: 'md' }} disabled={!pending.length}
-          onClick={() => { choose(pending); show(undefined) }} />
-        <ButtonControl label={t('cancel')} appearance={input} onClick={() => show(undefined)} />
-      </div>
-    </Modal>}
-    {dialog === 'save' && <Modal open onClose={() => show(undefined)} title={t('saveView')}>
-      <div className="grid w-96 max-w-full gap-3 p-3">
-        <TextEntry dark={dark} label={t('viewName')} value={name} change={setName} />
-        {props.shared && <Choice dark={dark} label={t('visibility')} items={['personal', 'shared']}
-          value={scope} display={key => t(key + 'View')} change={setScope} />}
-        {saveView.isError && <Alert tone="error" dark={dark} title={problem(saveView.error)} />}
-        <ButtonControl label={t('saveView')} disabled={!name.trim() || saveView.isPending} appearance={{ ...primary, size: 'md' }}
-          onClick={() => saveView.mutate()} />
-        <ButtonControl label={t('cancel')} appearance={input} onClick={() => show(undefined)} />
-      </div>
-    </Modal>}
-    {props.mode === 'board' ? <Board {...props} criteria={criteria} /> :
-      props.mode === 'analytics' ? <Analytics {...props} criteria={criteria} /> : <>
-    {failed && <div className="flex items-center gap-2"><Alert tone="warning" dark={dark} title={status === 'revoked' ? t('denied') : t('error')} />
-      <ButtonControl label={t('reload')} appearance={action} onClick={() => { refresh(); reload(n => n + 1) }} /></div>}
-    {status === 'reconnecting' && <Alert tone="warning" dark={dark} title={t('reconnect')} />}
-    <div className="flex min-h-0 flex-1 flex-col" ref={area}>
-      {!columns.length ? <p className="m-auto">{t('noFields')}</p> : height > 0 && <LiveRecordTable
-        key={JSON.stringify([fields, generation])} object={schema.object} csrfToken={csrfToken} label={item.label || item.object}
-        emptyLabel={t('empty')} query={criteria} columns={columns} initialSort={order} onOrderChange={setOrder}
-        viewport={{ height, columnWidth: 216 }} onRowOpen={row => open(row.id)} onStatusChange={setStatus}
-        onTotalChange={setTotal} onReset={reason => { if (reason === 'revoked' || reason === 'resync') refresh() }} />}
-    </div>
+    {!!personal.failure && <div className="flex items-center gap-2">
+      <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(personal.failure)} />
+      <ButtonControl label={t('reload')} appearance={action} onClick={() => void personal.reload()} />
+    </div>}
+    {!dialog && save.isError && <Alert dark={dark} tone="error" title={problem(save.error)} />}
+    {[...tabKeys, ...(unavailable ? [picked] : [])].map(tab =>
+      <Tabs.Panel key={tab} value={tab} className="flex min-h-0 min-w-0 flex-1 flex-col outline-none">
+        {active === tab && content}
+      </Tabs.Panel>)}
+    {!unavailable && <>
+      {dialog === 'colors' && (group || presentation === 'table') && <RecordColors {...props} views={list.items}
+        settings={options} groupBy={group} close={close} apply={updateSettings} />}
+      {canPublish && (dialog === 'publish' || dialog === 'clearDefaults') && <MessageDialog open dark={dark}
+        size="md" tone="warning" onClose={close} title={t(dialog === 'publish' ? 'publishDisplay' : 'clearDisplay')}
+        description={t(dialog === 'clearDefaults' ? 'clearDisplayHint' : publishable ? 'publishDisplayHint' : 'privateDisplay')}
+        cancelLabel={publishable || dialog === 'clearDefaults' ? t('cancel') : undefined}
+        confirm={dialog === 'publish' && !publishable ? { label: t('close'), onClick: close } :
+          { label: t(dialog === 'publish' ? 'publishDisplay' : 'clearDisplay'), onClick: () => {
+            if (busy || personal.busy) return
+            close()
+            void personal.publish(active, publishable ? options : undefined)
+          } }} />}
+      {limit && openLimit && limit.field === group && <Suspense fallback={<p role="status">{t('loading')}</p>}>
+        <BoardWip {...props} {...limit} close={() => setLimit(undefined)} />
+      </Suspense>}
+      {rows && exchange?.dialog}
+      {rows && bulk?.dialog}
+      {dialog === 'filter' && <Filter {...props} value={filter} onApply={filter => change({ filter, checked: undefined })} onClose={close} />}
+      {dialog === 'sort' && <SortDialog {...props} available={available} order={order} close={close}
+        apply={order => { change({ order }); restart(n => n + 1) }} />}
+      {dialog === 'share' && editable && selected?.scope === 'personal' &&
+        <RecordViewShare dark={dark} csrfToken={csrfToken} path={path} source={selected} close={close} reload={reload} />}
+      {dialog === 'search' && <SearchDialog dark={dark} value={search} close={close} apply={search => change({ search, checked: undefined })} />}
+      {dialog === 'columns' && <ColumnSettings {...props} available={available} fields={fields} close={close}
+        lines={rows === 'table' ? appearance.lines : undefined} list={rows === 'list'} styles={styles} settings={options}
+        apply={(fields, styles, patch) => { updateSettings(patch); change({ fields, styles }) }} />}
+      {(dialog === 'save' && canCreate || dialog === 'update' && editable) && <ViewDialog dark={dark} personal={canCreatePersonal}
+        shared={canCreateShared} close={() => { if (!save.isPending) { save.reset(); close() } }} pending={save.isPending}
+        error={save.error} active={dialog === 'update' ? selected : undefined} disabled={saveDisabled}
+        save={(name, scope) => save.mutate({ name, scope })} />}
     </>}
-  </>
+  </Tabs.Root>
 }

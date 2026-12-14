@@ -3,7 +3,8 @@ import { RecordRequestError, page, recordRow, request, type RecordRow } from '..
 import { pipeline, transitionRecord } from './pipeline'
 import { scope } from './presentation'
 import type { Screen } from './runtime'
-import { options, type FieldInfo, type Schema } from './schema'
+import { fieldVisible, options, type FieldInfo, type Schema } from './schema'
+import type { LiveQuery } from '../record-live'
 
 export type Criteria = { search?: string; filter?: object }
 type Value = string | boolean | null
@@ -13,7 +14,7 @@ export function dimensions(schema: Schema) {
   return Object.keys(schema.fields).filter(key => {
     const field = schema.fields[key]
     const [attr] = field.attributes
-    return !field.multiple && field.attributes.length === 1 && attr.key === key &&
+    return fieldVisible(field, 'list') && !field.multiple && field.attributes.length === 1 && attr.key === key &&
       attr.operators?.includes('eq') && attr.operators.includes('isNull') &&
       ['boolean', 'text', 'integer', 'decimal', 'date', 'datetime'].includes(attr.kind)
   })
@@ -38,7 +39,7 @@ export function lanes(field: FieldInfo, t: (key: string) => string): Lane[] {
 
 export function titleKey(schema: Schema) {
   const key = schema.titleField ?? 'name'
-  return Object.hasOwn(schema.fields, key) ? key : undefined
+  return Object.hasOwn(schema.fields, key) && fieldVisible(schema.fields[key], 'list') ? key : undefined
 }
 
 const boardPage = z.object({ scope, columns: page.extend({ total: z.int().nonnegative() }).array() })
@@ -46,7 +47,7 @@ export type BoardPage = z.infer<typeof boardPage>
 export type BoardRequest = {
   object: string
   groupBy: string
-  query: Criteria & { fields: string[]; limit: number; includeAvatar: false }
+  query: Criteria & { fields: string[]; limit: number; includeAvatar: false; sort?: LiveQuery['sort'] }
 }
 
 export async function readBoard(screen: Screen, base: BoardRequest, columns: { value: Value; cursor?: string }[], signal?: AbortSignal) {

@@ -1,0 +1,215 @@
+import { hashKey } from '@tanstack/react-query'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { avatarInitials } from '../record-images'
+import { useLiveRecords, type LiveQuery, type LiveRecords } from '../record-live'
+import type { RecordRow } from '../records'
+import { ButtonControl } from '../ui/ActionControls'
+import { ControlAvatar } from '../ui/ControlAvatar'
+import { Tag } from '../ui/Tag'
+import { defaultAppearance } from '../ui/control-appearance'
+import { CheckboxControl } from '../ui/ValueControls'
+import { GalleryCard, RecordGrid } from '../ui/records/RecordCard'
+import { RecordLine, type LineLayout } from '../ui/records/RecordLine'
+import { RecordList as List } from '../ui/records/RecordList'
+import { LiveRecordTable } from '../ui/records/LiveRecordTable'
+import type { ColumnLayout } from '../ui/records/table-window'
+import { type Criteria, titleKey } from './board-model'
+import { useLabels, type Screen } from './runtime'
+import { useFieldDisplay } from './field-display'
+import { label } from './schema'
+import type { ColorPlan } from './record-colors'
+
+export type RowMode = 'table' | 'list' | 'gallery'
+export type Appearance = {
+  layout: LineLayout
+  image: 'avatar' | 'cover'
+  format: 'portrait' | 'square'
+  lines: 'oneLine' | 'twoLines' | 'fourLines'
+}
+export const initialAppearance: Appearance = { layout: 'twoLines', image: 'avatar', format: 'portrait', lines: 'oneLine' }
+
+type Source = Screen & Appearance & {
+  mode: RowMode
+  fields: string[]
+  columnLayout: ColumnLayout
+  decoration?: ColorPlan
+  locked?: boolean
+  applyColumns: (fields: string[], styles: ColumnLayout) => void
+  parentField?: string
+  label: string
+  criteria: Criteria
+  order: LiveQuery['sort']
+  sort: (order: LiveQuery['sort']) => void
+  open: (id: string) => void
+  checked?: Map<string, number>
+  check: (next: Map<string, number>) => void
+  status: (value: LiveRecords['status']) => void
+  total: (value?: number) => void
+  refresh: () => void
+}
+
+type Props = Source & { display: ReturnType<typeof useFieldDisplay> }
+
+function value({ schema, display }: Props, row: RecordRow, field: string) {
+  return row.ruleStates?.[field]?.visible === false ? '' : display(schema.fields[field], row.values, field)
+}
+
+function headline(props: Props, row: RecordRow) {
+  const { schema, fields } = props
+  const title = titleKey(schema)
+  const key = title && fields.includes(title) ? title : fields[0]
+  return { key, title: value(props, row, key) || row.id }
+}
+
+function selection(props: Props, row: RecordRow, title: string) {
+  const { checked, check, dark } = props
+  if (!checked) return
+  return {
+    dark, label: title, checked: checked.has(row.id),
+    onChange: (enabled: boolean) => {
+      const next = new Map(checked)
+      if (enabled) next.set(row.id, row.version)
+      else next.delete(row.id)
+      check(next)
+    },
+  }
+}
+
+function checkbox(props: Props, row: RecordRow, title: string) {
+  const pick = selection(props, row, title)
+  if (!pick) return
+  return <div className="relative z-1 w-control-md shrink-0">
+    <CheckboxControl appearance={{ ...defaultAppearance, variant: 'none', dark: props.dark }} label={title} checked={pick.checked}
+      onCheckedChange={pick.onChange}>{false}</CheckboxControl>
+  </div>
+}
+
+function Line({ row, source, branch }: { row: RecordRow; source: Props; branch?: ReactNode }) {
+  const { schema, fields, layout, open, dark } = source
+  const { key, title } = headline(source, row)
+  const other = fields.filter(name => name !== key && row.ruleStates?.[name]?.visible !== false)
+  const take = (matches: (name: string) => boolean) => {
+    const index = other.findIndex(matches)
+    return index === -1 ? '' : value(source, row, other.splice(index, 1)[0])
+  }
+  const status = take(key => schema.fields[key].type === 'enum')
+  const person = take(key => !!schema.fields[key].relation)
+  const amount = take(key => ['currency', 'integer', 'decimal'].includes(schema.fields[key].type))
+  const date = take(key => ['date', 'datetime'].includes(schema.fields[key].type))
+  const detail = other.map(key => value(source, row, key)).filter(Boolean).join(' · ')
+  return <RecordLine title={title} reference={row.id.slice(0, 8)} layout={layout} selection={selection(source, row, title)} branch={branch}
+    onOpen={() => open(row.id)} detail={detail} person={person && <span className="truncate">{person}</span>}
+    status={status && <Tag shape="badge" label={status} appearance={{ dark, variant: 'soft', tone: 'accent', border: defaultAppearance.border }} />}
+    amount={amount} date={date} />
+}
+
+function Page(props: Props) {
+  const { mode, csrfToken, schema, fields, image, format, criteria, order, open, total, status, refresh } = props
+  const { action, t } = useLabels(props.dark)
+  const parent = mode === 'list' && props.parentField || undefined
+  const query = { ...criteria, fields: parent && !fields.includes(parent) ? [...fields, parent] : fields,
+    sort: order, includeTotal: true, limit: 50,
+    includeAvatar: mode === 'gallery' && image === 'avatar', includeCover: mode === 'gallery' && image === 'cover' }
+  const key = hashKey([query])
+  const [history, setHistory] = useState({ key, offsets: [0] })
+  const offsets = history.key === key ? history.offsets : [0]
+  if (history.key !== key) setHistory({ key, offsets })
+  const offset = offsets.at(-1)!
+  const request = { ...query, offset }
+  const live = useLiveRecords({ object: schema.object, csrfToken, query: request,
+    onReset: reason => { if (reason !== 'invalid') refresh() } })
+  // A new query can leave the old live snapshot available until its replacement arrives.
+  const current = live.status === 'ready' && hashKey([live.query]) !== hashKey([request]) ? 'connecting' : live.status
+  useEffect(() => { status(current) }, [current, status])
+  useEffect(() => { total(current === 'ready' ? live.total : undefined) }, [current, live.total, total])
+  if (current !== 'ready') return current === 'connecting' ? <p role="status">{t('loading')}</p> : null
+  return <>
+    <div key={offset} className="min-h-0 flex-1 overflow-auto p-(--shell-gutter)">
+      {!live.rows.length ? <p role="status" className="py-6 text-center text-muted">{t('empty')}</p> :
+        mode === 'list' ? <List readOnly label={props.label} emptyLabel={t('empty')} data={live.rows} rowId={row => row.id}
+          hierarchy={parent ? {
+            parentId: row => {
+              if (!row.relationAccess?.[parent]?.canOpen || row.ruleStates?.[parent]?.visible === false) return
+              const field = schema.fields[parent]
+              const type = field.attributes.find(attr => attr.role === 'type')
+              if (field.relation === 'parent' && (!type || row.values[type.key] !== schema.object)) return
+              const id = field.attributes.find(attr => attr.role === 'id')
+              const value = id && row.values[id.key]
+              return typeof value === 'string' ? value : undefined
+            },
+            countLabel: t('children'), expandAllLabel: t('expandAll'), collapseAllLabel: t('collapseAll'),
+            toggleLabel: (row, expanded) => t(expanded ? 'collapseBranch' : 'expandBranch') + ' ' + headline(props, row).title,
+          } : undefined}>
+          {(row, branch) => <Line row={row} source={props} branch={branch} />}
+        </List> : <RecordGrid label={props.label}>
+          {live.rows.map(row => {
+            const { key, title } = headline(props, row)
+            return <GalleryCard key={row.id} title={title} mode={image} coverFormat={format} reference={row.id.slice(0, 8)}
+              onOpen={() => open(row.id)} action={checkbox(props, row, title)}
+              image={<ControlAvatar className="size-full aspect-auto! rounded-none! text-(color:--shell-avatar)"
+                avatar={{ src: row[image], initials: avatarInitials(title) }} />}
+              fields={fields.filter(name => name !== key && row.ruleStates?.[name]?.visible !== false).map(name => ({
+                key: name, label: label(name, schema.fields[name]), value: value(props, row, name),
+              }))} />
+          })}
+        </RecordGrid>}
+    </div>
+    {(offset > 0 || live.nextCursor) && <div className="flex items-center justify-between gap-2">
+      <ButtonControl label={t('back')} appearance={action} disabled={!offset}
+        onClick={() => setHistory({ key, offsets: offsets.slice(0, -1) })} />
+      <ButtonControl label={t('forward')} appearance={action} disabled={!live.nextCursor || !live.rows.length}
+        onClick={() => setHistory({ key, offsets: [...offsets, offset + live.rows.length] })} />
+    </div>}
+  </>
+}
+
+function Table(props: Props) {
+  const { fields, columnLayout, csrfToken, schema, criteria, order, lines, status, total, refresh, open, sort } = props
+  const { t } = useLabels(props.dark)
+  const [height, resize] = useState(0)
+  const area = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(([entry]) => resize(Math.floor(entry.contentRect.height)))
+    observer.observe(area.current!)
+    return () => observer.disconnect()
+  }, [])
+  const columns = useMemo(() => fields.map(id => {
+    const field = schema.fields[id]
+    return { id, header: label(id, field), accessorFn: (row: RecordRow) => value(props, row, id),
+      sortAttribute: field.attributes.find(attr => attr.sortable)?.key }
+  }).sort((a, b) => pinOrder(columnLayout, a.id) - pinOrder(columnLayout, b.id)), [fields, schema, props.display, columnLayout])
+  return <div className="flex min-h-0 flex-1 flex-col p-(--shell-gutter)">
+    <div className="flex min-h-0 flex-1 flex-col" ref={area}>
+      {height > 0 && <LiveRecordTable key={JSON.stringify([...fields].sort())} object={schema.object} csrfToken={csrfToken} label={props.label}
+        emptyLabel={t('empty')} query={criteria} columns={columns} initialSort={order} onOrderChange={sort} decoration={props.decoration}
+        editColumns={{
+          resizeLabel: id => t('columnWidth') + ' · ' + label(id, schema.fields[id]),
+          resize: props.locked ? undefined : (id, width) => props.applyColumns(fields, {
+            ...columnLayout, [id]: { ...columnLayout[id], width },
+          }),
+          move: (id, target, after) => {
+            if (id === target || !fields.includes(id) || !fields.includes(target) ||
+              pinOrder(columnLayout, id) !== pinOrder(columnLayout, target)) return
+            const next = fields.filter(key => key !== id)
+            next.splice(next.indexOf(target) + Number(after), 0, id)
+            props.applyColumns(next, columnLayout)
+          },
+        }}
+        lineCount={({ oneLine: 1, twoLines: 2, fourLines: 4 } as const)[lines]}
+        viewport={{ height, columnWidth: 216, columnLayout, rowHeight: { oneLine: 41, twoLines: 61, fourLines: 101 }[lines] }}
+        onRowOpen={row => open(row.id)} onStatusChange={status} onTotalChange={total}
+        selectRow={props.checked ? row => checkbox(props, row, headline(props, row).title) : undefined}
+        onReset={reason => { if (reason !== 'invalid') refresh() }} />}
+    </div>
+  </div>
+}
+
+function pinOrder(layout: ColumnLayout, id: string) {
+  const side = layout[id]?.pinned
+  return side === 'left' ? -1 : side === 'right' ? 1 : 0
+}
+
+export function RecordListRows(source: Source) {
+  const props = { ...source, display: useFieldDisplay() }
+  return props.mode === 'table' ? <Table {...props} /> : <Page {...props} />
+}

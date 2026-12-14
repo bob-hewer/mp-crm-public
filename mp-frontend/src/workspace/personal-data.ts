@@ -1,4 +1,5 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef } from 'react'
 import { z } from 'zod'
 import { request } from '../records'
 import { quiet, useSubject } from './runtime'
@@ -9,6 +10,7 @@ const reference = z.object({ object: objectKey, recordId: z.guid(), createdAt: z
 export type Reference = z.infer<typeof reference>
 const favorites = z.object({ items: reference.array(), nextCursor: z.string().optional() })
 const notice = reference.extend({
+  commentId: z.guid().optional(),
   category: z.enum(categories), id: z.guid(), readAt: z.iso.datetime({ offset: true }).optional(),
 })
 const inbox = favorites.extend({ items: notice.array(), unread: z.int().nonnegative() })
@@ -40,18 +42,39 @@ export function useStar(csrfToken: string) {
   })
 }
 
+// Only the latest page is retained by the shell. Closing the popover can
+// release all the pages the user loaded while browsing their history.
+export function useInboxHead(enabled: boolean) {
+  const subject = useSubject()
+  return useQuery({
+    ...quiet, enabled, queryKey: ['crm', 'notifications', subject, 'summary'],
+    refetchInterval: enabled ? 15000 : false,
+    queryFn: async ({ signal }) => inbox.parse(await request('notifications?limit=20', { method: 'GET' }, signal)),
+  })
+}
+
 export function useInbox(csrfToken: string, category: string) {
   const subject = useSubject()
   const client = useQueryClient()
   const query = category ? '?category=' + category : ''
   const key = ['crm', 'notifications', subject]
+  const summary = useInboxHead(false)
   const read = useInfiniteQuery({
-    ...pages, queryKey: [...key, category], refetchInterval: 15000,
+    ...pages, queryKey: [...key, category],
     queryFn: async ({ signal, pageParam }) => {
       const cursor = pageParam ? (query ? '&' : '?') + 'before=' + encodeURIComponent(pageParam) : ''
       return inbox.parse(await request('notifications' + query + cursor, { method: 'GET' }, signal))
     },
   })
+  // One shell timer drives both the summary and any visible history. Reuse
+  // the popover's own cursor chain only while it is actually open.
+  const { dataUpdatedAt, isFetching, refetch } = read
+  const refreshed = useRef(summary.dataUpdatedAt)
+  useEffect(() => {
+    if (refreshed.current === summary.dataUpdatedAt) return
+    refreshed.current = summary.dataUpdatedAt
+    if (!isFetching && summary.dataUpdatedAt > dataUpdatedAt) void refetch()
+  }, [summary.dataUpdatedAt, dataUpdatedAt, isFetching, refetch])
   const acknowledge = useMutation({
     ...quiet,
     mutationFn: (command: { id: string; operation: 'read' | 'dismiss' } | { operation: 'read-all' }) => {

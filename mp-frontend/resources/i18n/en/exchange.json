@@ -54,7 +54,7 @@
   "flow.invalid": "Check this value.",
   "flow.changed": "The process changed. Reopen the menu and review the current inputs.",
   "flow.json": "Enter JSON.",
-  "flow.array": "Enter a JSON array with up to 200 values.",
+  "flow.array": "Enter up to 200 values. Use the plus button to add another row.",
   "flow.status": "Check status",
   "flow.cancel": "Cancel process",
   "flow.retry": "Retry failed step",

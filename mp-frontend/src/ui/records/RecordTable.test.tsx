@@ -5,6 +5,46 @@ import { bufferedRange } from './table-window'
 
 afterEach(() => vi.restoreAllMocks())
 
+it('keeps keyboard column moves and resize separate from sorting', () => {
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(480)
+  const move = vi.fn()
+  const resize = vi.fn()
+  const sort = vi.fn()
+  render(<RecordTable data={[{ id: 'A', title: 'Order' }]} rowId={row => row.id}
+    label="Orders" emptyLabel="Empty" virtual={{ height: 200, columnWidth: 250 }}
+    columns={[{ accessorKey: 'id', header: 'ID' }, { accessorKey: 'title', header: 'Title' }]}
+    onSortChange={sort} editColumns={{ move, resize, resizeLabel: key => 'Resize ' + key }} />)
+  fireEvent.keyDown(screen.getByRole('button', { name: 'ID' }), { key: 'ArrowRight', altKey: true })
+  expect(move).toHaveBeenCalledWith('id', 'title', true)
+  fireEvent.keyDown(screen.getByRole('separator', { name: 'Resize title' }), { key: 'ArrowLeft' })
+  expect(resize).toHaveBeenCalledWith('title', 240)
+  expect(sort).not.toHaveBeenCalled()
+})
+
+it('projects both pinned edges and variable-width columns while moving the horizontal window', () => {
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(480)
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(40)
+  const onWindowChange = vi.fn<(range: TableWindow) => void>()
+  const columns = Array.from({ length: 60 }, (_, i) => ({
+    id: 'c' + i, accessorFn: () => 'Value ' + i, header: 'Column ' + i,
+  }))
+  const columnLayout = { c0: { width: 90, pinned: 'left' }, c1: { width: 80, pinned: 'left' },
+    c2: { width: 430 }, c59: { width: 70, pinned: 'right' } } as const
+  render(<RecordTable data={[{ id: 'A' }]} columns={columns} rowId={row => row.id}
+    label="Orders" emptyLabel="Empty" virtual={{ height: 200, columnWidth: 100, columnLayout, onWindowChange }} />)
+  const grid = screen.getByRole('table')
+  expect(grid).toHaveStyle({ width: '6270px' })
+  expect(screen.getByText('Value 2')).toHaveStyle({ width: '430px' })
+  fireEvent.scroll(grid.parentElement!, { target: { scrollLeft: 3200 } })
+  expect(screen.queryByText('Value 2')).toBeNull()
+  expect(screen.getByText('Value 0')).toHaveStyle({ position: 'sticky', left: '0px' })
+  expect(screen.getByText('Value 1')).toHaveStyle({ position: 'sticky', left: '90px' })
+  expect(screen.getByText('Value 59')).toHaveStyle({ position: 'sticky', right: '0px' })
+  expect(onWindowChange.mock.calls.at(-1)![0].columnIds).toEqual(expect.arrayContaining(['c0', 'c1', 'c29', 'c59']))
+})
+
 it('requests more rows in the scroll direction and clamps the range to the active selection', () => {
   const range = { count: 100, overscan: 3, startIndex: 40, endIndex: 50 }
   expect(bufferedRange(range, 'forward')).toEqual({ start: 37, end: 57 })
@@ -66,4 +106,20 @@ it('keeps the absolute row and column coordinates while waiting for a distant pa
   expect(screen.getByText('r100-16')).toHaveAttribute('aria-colindex', '17')
   expect(onWindowChange).toHaveBeenCalledTimes(1)
   expect(onWindowChange.mock.calls[0][0].columnIds).toContain('c16')
+})
+
+it('keeps selection separate from opening and wraps only when the caller requests a taller row', () => {
+  const onRowOpen = vi.fn()
+  const check = vi.fn()
+  const data = [{ id: 'B' }]
+  render(<RecordTable data={data} columns={[{ accessorKey: 'id', header: 'ID' }, { id: 'caption', accessorFn: () => 'Text', header: 'Caption' }]}
+    label="Orders" emptyLabel="Empty" rowId={row => row.id} onRowOpen={onRowOpen} lineCount={4}
+    selectRow={row => <button onClick={() => check(row.id)}>Choose</button>} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Choose' }))
+  expect(check).toHaveBeenCalledWith('B')
+  expect(onRowOpen).not.toHaveBeenCalled()
+  const text = screen.getByText('Text')
+  expect(text).toHaveClass('line-clamp-4')
+  fireEvent.click(text)
+  expect(onRowOpen).toHaveBeenCalledWith(data[0])
 })

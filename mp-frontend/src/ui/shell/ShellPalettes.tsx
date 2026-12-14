@@ -10,7 +10,7 @@ import { colorRoles, type ColorRole, type RolePalettes, type ShellTone } from '.
 type Labels = (id: keyof typeof en) => string
 const chromatic = buttonPalettes.filter(name => !palettes.some(neutral => neutral === name))
 
-function PaletteChoice<P extends Tone['palette']>({ label, description, choices, value, onChange, neutral }: {
+export function PaletteChoice<P extends Tone['palette']>({ label, description, choices, value, onChange, neutral }: {
   label: string
   description: string
   choices: readonly P[]

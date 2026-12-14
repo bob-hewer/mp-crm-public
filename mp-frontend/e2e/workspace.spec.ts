@@ -14,6 +14,7 @@ const schema = {
 }
 test.beforeEach(async ({ page, iam }) => {
   iam.state = 'authenticated'
+  iam.canManageTheme = true
   await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
   let preview: unknown
   const sockets = new Set<WebSocketRoute>()
@@ -30,12 +31,12 @@ test.beforeEach(async ({ page, iam }) => {
   await page.routeWebSocket('**/api/web/live', ws => {
     sockets.add(ws)
     let selection = 0
-    ws.onMessage(() => frame(ws, ++selection, selection === 1))
+    ws.onMessage(message => {
+      if ('field' in JSON.parse(String(message))) return
+      frame(ws, ++selection, selection === 1)
+    })
     ws.onClose(() => sockets.delete(ws))
   })
-  await page.route('**/api/web/theme', route => route.fulfill({ json: {
-    theme: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 1, values: {} }, canManage: true,
-  } }))
   await page.route(/\/api\/web\/records(\/.*)?$/, async route => {
     const req = route.request()
     const path = new URL(req.url()).pathname.slice('/api/web/records'.length).replace('/Order', '')
@@ -108,7 +109,7 @@ test.beforeEach(async ({ page, iam }) => {
 
 test('object navigation, live row, expanded workspace, stage action and return', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Open CRM' }).click()
+  await expect(page).toHaveURL('/crm/Order')
   await page.getByRole('row', { name: /First/ }).click()
   const card = page.getByRole('region', { name: 'Record' })
   await expect(card).toBeVisible()
@@ -205,6 +206,42 @@ test('layout mode swaps two live fields and can discard the preview without a wr
   await expect(placements.first()).toHaveAttribute('data-placement', 'name')
 })
 
+test('compact and full card layouts publish independently without shifting controls in edit mode', async ({ page }) => {
+  let compact: object | undefined
+  await page.route('**/api/web/records/Order/layouts/compact', route => {
+    const request = route.request()
+    if (request.method() === 'GET') return compact
+      ? route.fulfill({ json: { layout: compact, schema } })
+      : route.fulfill({ status: 404 })
+    expect(request.method()).toBe('PUT')
+    expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    expect(request.postDataJSON()).toMatchObject({ version: 0, revision: 'r', fields: ['name', 'stage'] })
+    compact = { ...request.postDataJSON(), version: 7 }
+    return route.fulfill({ json: compact })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  const input = card.locator('[data-placement=name]')
+  await expect(input).toBeVisible()
+  await expect(card.locator('[aria-current=step]')).toHaveText('new')
+  const before = await input.boundingBox()
+  await card.getByRole('button', { name: 'Card layout' }).click()
+  expect(await input.boundingBox()).toEqual(before)
+  await card.getByRole('button', { name: 'Field options Subject' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: 'Field label on this card' }).fill('Compact subject')
+  await dialog.getByRole('textbox', { name: 'Section name' }).fill('Summary')
+  await dialog.getByRole('button', { name: 'Publish layout' }).click()
+  await expect(input).toContainText('Compact subject')
+  await card.getByRole('button', { name: 'Summary', exact: true }).click()
+  await expect(input).toBeHidden()
+  await card.getByRole('button', { name: 'Expand' }).click()
+  await expect(input).toContainText('Subject')
+  await expect(card.getByRole('button', { name: 'Summary' })).toHaveCount(0)
+  await card.getByRole('button', { name: 'Collapse' }).click()
+  await expect(input).toContainText('Compact subject')
+})
+
 test('transition input stays editable after failed preview and cancel is a separate action', async ({ page }) => {
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
@@ -253,27 +290,169 @@ test('save columns, favorite and select the default view, then delete it', async
     return route.fulfill({ status: 204 })
   })
   await page.goto('/crm/Order')
-  await page.getByRole('button', { name: 'Columns', exact: true }).click()
+  await page.getByRole('tab', { name: 'Table' }).hover()
+  const menu = page.getByRole('tablist', { name: 'Views' }).getByRole('button', { name: 'View options' })
+  await menu.click()
+  await page.getByRole('menuitem', { name: 'Columns', exact: true }).click()
   const modal = page.getByRole('dialog')
   await modal.getByRole('checkbox', { name: 'Stage' }).click()
   await modal.getByRole('button', { name: 'Apply' }).click()
-  await page.getByRole('button', { name: 'Save view' }).click()
+  await page.getByRole('button', { name: 'Add view' }).click()
   await modal.getByRole('textbox').fill('Short')
   await modal.getByRole('button', { name: 'Save view' }).click()
-  const menu = page.getByRole('button', { name: 'View options' })
+  const saved = page.getByRole('tab', { name: 'Short' })
+  await expect(saved).toHaveAttribute('aria-selected', 'true')
+  await saved.hover()
   await menu.click()
   await page.getByRole('menuitem', { name: 'Add to favorite views' }).click()
   await expect.poll(() => preferences.version).toBe(1)
+  await saved.hover()
   await menu.click()
   await page.getByRole('menuitem', { name: 'Set as default' }).click()
   await expect.poll(() => preferences.defaultId).toBe(viewId)
   await page.reload()
-  await expect(page.getByRole('combobox', { name: 'View' })).toContainText('Short')
+  await expect(saved).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('columnheader', { name: 'Stage' })).toHaveCount(0)
+  await saved.hover()
   await menu.click()
   await page.getByRole('menuitem', { name: 'Delete view' }).click()
   await page.getByRole('button', { name: 'Delete view' }).click()
   await expect(page.getByRole('columnheader', { name: 'Stage' })).toBeVisible()
+  await expect(saved).toHaveCount(0)
+  await expect(page.getByRole('tab', { name: 'Table' })).toHaveAttribute('aria-selected', 'true')
+})
+
+test('a saved table restores sticky columns and a keyboard-adjusted width', async ({ page }) => {
+  const viewId = '95e42062-6aa6-4f4b-88be-bb32837def93'
+  const columns = [{ field: 'name', width: 180, pinned: 'left' }, { field: 'stage', width: 1900 }]
+  let definition = { id: viewId, name: 'Large', editable: true, scope: 'personal', version: 1, columns }
+  await page.route('**/api/web/records/Order/views**', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: {
+      items: [definition], preferences: { version: 1, defaultId: viewId, favorites: [] },
+      canCreatePersonal: true, canCreateShared: false,
+    } })
+    expect(req.method()).toBe('PUT')
+    expect(req.postDataJSON()).toEqual({
+      name: definition.name, scope: 'personal', version: 1, columns: [{ ...columns[0], width: 170 }, columns[1]],
+    })
+    definition = { ...definition, ...req.postDataJSON(), version: 2 }
+    return route.fulfill({ json: definition })
+  })
+  await page.goto('/crm/Order')
+  const name = page.getByRole('columnheader', { name: /Subject/ })
+  await expect(name).toHaveCSS('position', 'sticky')
+  await expect(name).toHaveCSS('width', '180px')
+  await name.getByRole('separator').press('ArrowLeft')
+  await expect(name).toHaveCSS('width', '170px')
+  const left = (await name.boundingBox())!.x
+  await page.getByRole('table').evaluate(table => { table.parentElement!.scrollLeft = 800 })
+  expect((await name.boundingBox())!.x).toBe(left)
+  await page.getByRole('tab', { name: 'Large' }).hover()
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Update view' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Update view' }).click()
+  await expect.poll(() => definition.version).toBe(2)
+  await page.reload()
+  await expect(name).toHaveCSS('position', 'sticky')
+  await expect(name).toHaveCSS('width', '170px')
+})
+
+test('tab order and list layout survive a reload without persisting search or row values', async ({ page, iam }) => {
+  const tabs = page.getByRole('tablist', { name: 'Views' })
+  const list = tabs.getByRole('tab', { name: 'List' })
+  const values = () => iam.requests.filter(req => req.method() === 'PUT' && req.url().endsWith('/workspace/preferences'))
+    .map(req => req.postDataJSON().values)
+  await page.goto('/crm/Order')
+  await list.click()
+  await list.focus()
+  await page.keyboard.press('Shift+ArrowLeft')
+  await expect(tabs.getByRole('tab').first()).toHaveAccessibleName('List')
+  await expect.poll(values).toHaveLength(1)
+  await list.hover()
+  await tabs.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Search records' }).click()
+  await page.getByRole('dialog').getByRole('textbox').fill('Sensitive text')
+  await page.getByRole('button', { name: 'Apply' }).click()
+  await list.hover()
+  await tabs.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Single line' }).click()
+  await expect.poll(values).toHaveLength(2)
+  expect(values()[1]).toEqual({ 'recordViews.Order': {
+    order: ['list', 'table', 'gallery'], tabs: { list: { layout: 'singleLine' } },
+  } })
+  await page.reload()
+  await expect(tabs.getByRole('tab').first()).toHaveAccessibleName('List')
+  await list.click()
+  await list.hover()
+  await tabs.getByRole('button', { name: 'View options' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Two lines' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Clear search' })).toHaveCount(0)
+})
+
+test('one Shell view bar navigates saved table presets with the keyboard and respects read-only access', async ({ page }) => {
+  const shared = '13f096b2-d09c-4e31-84b4-9ac9d575a3cc'
+  await page.route('**/api/web/records/Order/views', route => route.fulfill({ json: {
+    items: [{ id: shared, name: 'Team', scope: 'shared', version: 3, editable: false, columns: [{ field: 'name' }] }],
+    preferences: { version: 1, favorites: [] }, canCreatePersonal: false, canCreateShared: false,
+  } }))
+  await page.goto('/crm/Order')
+  const bar = page.locator('[data-shell=views]')
+  await expect(bar).toHaveCount(1)
+  await expect(bar.getByRole('button', { name: 'Add view' })).toHaveCount(0)
+  const tabs = bar.getByRole('tablist', { name: 'Views' })
+  const table = tabs.getByRole('tab', { name: 'Table' })
+  const team = tabs.getByRole('tab', { name: 'Team' })
+  await expect(table).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('columnheader', { name: 'Stage' })).toBeVisible()
+  await table.focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(tabs.getByRole('tab', { name: 'List' })).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await expect(tabs.getByRole('tab', { name: 'Gallery' })).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await expect(team).toBeFocused()
+  await expect(team).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('columnheader', { name: 'Stage' })).toHaveCount(0)
+  await page.keyboard.press('Tab')
+  const settings = tabs.getByRole('button', { name: 'View options' })
+  await expect(settings).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('menuitem', { name: 'Columns' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Set as default' })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: 'Delete view' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(settings).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Home')
+  await expect(table).toBeFocused()
+  await expect(page.getByRole('columnheader', { name: 'Stage' })).toBeVisible()
+})
+
+test('one live row can be selected in a table and opened from the line or gallery presentation', async ({ page }) => {
+  await page.goto('/crm/Order')
+  const tabs = page.getByRole('tablist', { name: 'Views' })
+  const menu = tabs.getByRole('button', { name: 'View options' })
+  const table = tabs.getByRole('tab', { name: 'Table' })
+  await expect(page.getByRole('row', { name: /First/ })).toBeVisible()
+  await table.hover()
+  await menu.click()
+  await page.getByRole('menuitem', { name: 'Select records' }).click()
+  await page.getByRole('row', { name: /First/ }).getByRole('checkbox').check()
+  const list = tabs.getByRole('tab', { name: 'List' })
+  await list.click()
+  const row = page.getByRole('listitem').filter({ hasText: 'First' })
+  await expect(row.getByRole('checkbox')).toBeChecked()
+  await list.hover()
+  await menu.click()
+  await page.getByRole('menuitem', { name: 'Single line' }).click()
+  await expect(row.getByRole('button', { name: 'First' })).toBeVisible()
+  await tabs.getByRole('tab', { name: 'Gallery' }).click()
+  const card = page.getByRole('article').filter({ hasText: 'First' })
+  await expect(card.getByRole('checkbox')).toBeChecked()
+  await card.getByRole('checkbox').uncheck()
+  await card.getByRole('button', { name: 'First' }).click()
+  await expect(page).toHaveURL('/crm/Order/record/' + id)
 })
 
 test('the widget menu moves fields into a new row without duplicating placements', async ({ page }) => {
@@ -316,7 +495,7 @@ test('comments retry the same submission and history shows both values in the ca
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
   await card.getByRole('tab', { name: 'Comments' }).click()
-  const send = card.getByRole('button', { name: 'Send' })
+  const send = card.getByRole('button', { name: 'Send', exact: true })
   await card.locator('[data-field-usage=admin] textarea').fill('Review')
   await send.click()
   await expect(card.getByRole('alert')).toBeVisible()
@@ -326,4 +505,110 @@ test('comments retry the same submission and history shows both values in the ca
   expect(submitted[1]).toEqual(submitted[0])
   await card.getByRole('tab', { name: 'History' }).click()
   await expect(card.getByRole('article')).toContainText('Subject · Initial → First')
+})
+
+test('shows live discussion viewers and sends only field focus using the open card socket', async ({ page }) => {
+  const peer = 'ce9100b6-47f4-4d37-b6ee-000000000003'
+  const reported: object[] = []
+  await page.route('**/api/web/records/User/' + peer + '*', route => route.fulfill({
+    json: { id: peer, version: 1, values: { name: 'Alex' } },
+  }))
+  await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(message => {
+    const body = JSON.parse(String(message))
+    if ('field' in body) return void reported.push(body)
+    ws.send(JSON.stringify({
+      type: 'ready', cursor: 15, selection: 1,
+      presence: body.id ? [{ userId: peer, field: 'name' }] : [],
+      page: { items: [{ id, version: 1, values: { name: 'First', stage: 'new' } }], order: [id], total: 1, nextCursor: '' },
+    }))
+  }))
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  const name = card.locator('[data-placement=name] input')
+  await name.click()
+  await expect.poll(() => reported).toEqual([{ field: 'name' }])
+  await card.getByRole('button', { name: 'Viewing this record · 1' }).click()
+  await expect.poll(() => reported).toEqual([{ field: 'name' }, { field: '' }])
+  await expect(page.getByText('Editing · Subject')).toBeVisible()
+  await expect(page.getByText('Alex', { exact: true })).toBeVisible()
+})
+
+test('opens a discussion link on an older page and sends a reply with a mention and attachment', async ({ page }) => {
+  const parent = 'ce9100b6-47f4-4d37-b6ee-000000000001'
+  const file = 'ce9100b6-47f4-4d37-b6ee-000000000002'
+  const user = 'ce9100b6-47f4-4d37-b6ee-000000000003'
+  const createdAt = '2026-03-20T08:30:00Z'
+  const sent: object[] = []
+  await page.route('**/api/web/records/User/query', route => route.fulfill({
+    json: { items: [{ id: user, values: { name: 'Alex' }, version: 1 }] },
+  }))
+  await page.route('**/api/web/attachments?*', route => {
+    const request = route.request()
+    expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    expect(request.headers()['content-type']).toBe('application/octet-stream')
+    expect(request.postData()).toBe('test')
+    expect(Object.fromEntries(new URL(request.url()).searchParams)).toEqual({
+      recordId: id, object: 'Order', field: '$comment', name: 'report.txt',
+    })
+    return route.fulfill({ status: 201, json: { id: file, name: 'report.txt' } })
+  })
+  await page.route('**/api/web/records/Order/' + id + '/comments*', route => {
+    const request = route.request()
+    if (request.method() === 'POST') {
+      sent.push(request.postDataJSON())
+      return route.fulfill({ status: 201, json: sent[0] })
+    }
+    if (new URL(request.url()).searchParams.get('before') === 'earlier+/') {
+      return route.fulfill({ json: { items: [{ id: parent, text: 'Original request', createdAt }] } })
+    }
+    return route.fulfill({ json: { items: [{ id: user, text: 'Recent', createdAt }], nextCursor: 'earlier+/' } })
+  })
+  await page.goto('/crm/Order/record/' + id + '?comment=' + parent)
+  const card = page.getByRole('region', { name: 'Record' })
+  const article = card.getByRole('article').filter({ hasText: 'Original request' })
+  await expect(article).toBeFocused()
+  await article.getByRole('button', { name: 'Reply' }).click()
+  const editor = card.getByPlaceholder('Add a comment')
+  await expect(editor).toBeFocused()
+  await card.getByRole('button', { name: 'Mention users' }).click()
+  await card.getByRole('combobox', { name: 'Mention users' }).click()
+  await page.getByRole('option', { name: 'Alex' }).click()
+  await page.keyboard.press('Escape')
+  await card.locator('input[type=file][aria-label="Attach files"]').setInputFiles({
+    name: 'report.txt', mimeType: 'text/plain', buffer: Buffer.from('test'),
+  })
+  await editor.fill('Ready')
+  await editor.press('Enter')
+  await expect(editor).toHaveValue('')
+  expect(sent).toEqual([{ id: expect.any(String), text: 'Ready', replyTo: parent, attachments: [file], mentions: [user] }])
+})
+
+test('uses Shell navigation, menu sizing and view tabs directly in the authenticated app', async ({ page, iam }) => {
+  await page.goto('/?view=mine#activity')
+  await expect(page).toHaveURL('/crm/Order?view=mine#activity')
+  const rail = page.locator('[data-shell=rail]')
+  const menu = page.locator('[data-shell=menu]')
+  const header = page.locator('[data-shell=header]')
+  await expect(rail).toHaveCSS('width', '64px')
+  await expect(menu).toHaveCSS('width', '260px')
+  await expect(menu.getByRole('heading', { name: 'Objects' })).toBeVisible()
+  await expect(menu.getByRole('button', { name: 'Orders' })).toHaveAttribute('aria-current', 'page')
+  await expect(header.getByRole('heading', { name: 'Orders' })).toBeVisible()
+  await expect(page.locator('[data-shell=views]').getByRole('tab', { name: 'Table' })).toBeVisible()
+  await menu.getByRole('button', { name: 'Collapse menu' }).click()
+  await expect(menu).toHaveCSS('width', '48px')
+  await menu.getByRole('button', { name: 'Expand menu' }).click()
+  const resize = page.getByRole('separator', { name: 'Menu width' })
+  await resize.press('ArrowRight')
+  await expect(menu).toHaveCSS('width', '268px')
+  await expect.poll(() => iam.preferences['sizes.menu']).toBe(268)
+  await page.setViewportSize({ width: 390, height: 800 })
+  await expect(menu).toHaveCSS('width', '48px')
+  const area = page.getByTestId('work-area')
+  const before = await area.boundingBox()
+  await menu.getByRole('button', { name: 'Expand menu' }).click()
+  await expect(menu).toHaveCSS('width', '268px')
+  expect(await area.boundingBox()).toEqual(before)
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveCSS('width', '48px')
 })

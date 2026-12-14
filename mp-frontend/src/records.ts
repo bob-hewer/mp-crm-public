@@ -35,6 +35,7 @@ export type RecordProjection = Omit<RecordRow, 'version'> & { object: string }
 
 const problem = z.object({
   error: z.string(), issues: z.array(issue).optional(), action: z.string().optional(), current: recordRow.optional(),
+  issue: z.object({ node: z.string().optional(), input: z.string() }).optional(),
 })
 
 export class RecordRequestError extends Error {
@@ -44,6 +45,7 @@ export class RecordRequestError extends Error {
     readonly issues: z.infer<typeof issue>[] = [],
     readonly current?: RecordRow,
     readonly action?: string,
+    readonly workflowIssue?: { node?: string; input: string },
   ) {
     super('Record request failed')
   }
@@ -80,23 +82,31 @@ const results = z.object({
 
 type RequestOptions =
   | { method: 'GET' }
-  | { method: 'PATCH'; body: object; csrfToken: string; idempotencyKey?: string }
-  | { method: 'POST' | 'PUT' | 'DELETE'; body?: object; csrfToken: string; idempotencyKey?: string }
+  | { method: 'PATCH'; body: object; rawJSON?: never; csrfToken: string; idempotencyKey?: string }
+  | { method: 'POST' | 'PUT' | 'DELETE'; body?: object; rawJSON?: never; csrfToken: string; idempotencyKey?: string }
+  | { method: 'POST'; body: Blob; contentType: 'application/zip'; rawJSON?: never; csrfToken: string; idempotencyKey?: never }
+  | { method: 'POST'; rawJSON: string; body?: never; csrfToken: string; idempotencyKey?: never }
 
 export async function request(path: string, options: RequestOptions, signal?: AbortSignal) {
+  const response = await requestRaw(path, options, signal)
+  if (response.status !== 204) return response.json()
+}
+
+// Configuration packages must retain their exact numeric tokens across installations.
+export async function requestRaw(path: string, options: RequestOptions, signal?: AbortSignal) {
   const payload: RequestInit = {}
   if (options.method !== 'GET') {
     payload.headers = { 'X-CSRF-Token': options.csrfToken }
     if (options.idempotencyKey) payload.headers['Idempotency-Key'] = options.idempotencyKey
     if (options.body instanceof Blob) {
-      payload.headers['Content-Type'] = 'application/octet-stream'
+      payload.headers['Content-Type'] = 'contentType' in options ? options.contentType : 'application/octet-stream'
       payload.body = options.body
     } else if (options.body instanceof FormData) {
       // The browser supplies the multipart boundary for worksheet uploads.
       payload.body = options.body
-    } else if (options.body !== undefined) {
+    } else if (options.body !== undefined || options.rawJSON !== undefined) {
       payload.headers['Content-Type'] = 'application/json'
-      payload.body = JSON.stringify(options.body)
+      payload.body = options.rawJSON ?? JSON.stringify(options.body)
     }
   }
   const response = await fetch('/api/web/' + path, {
@@ -104,9 +114,9 @@ export async function request(path: string, options: RequestOptions, signal?: Ab
   })
   if (!response.ok) {
     const { data } = problem.safeParse(await response.json().catch(() => null))
-    throw new RecordRequestError(response.status, data?.error, data?.issues, data?.current, data?.action)
+    throw new RecordRequestError(response.status, data?.error, data?.issues, data?.current, data?.action, data?.issue)
   }
-  if (response.status !== 204) return response.json()
+  return response
 }
 
 const relationKey = z.string().regex(/^[a-z][A-Za-z0-9]{0,127}$/)
@@ -150,7 +160,7 @@ const fileItem = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('file'), id: record.shape.id, name: z.string(), size: z.int().nonnegative() }),
 ])
 const treePage = offsetPage.extend({ items: fileItem.array(), maxDepth: z.int().nonnegative() })
-const taskPage = offsetPage.extend({ items: recordRow.array(), unseen: record.shape.id.array().optional() })
+export const taskPage = offsetPage.extend({ items: recordRow.array(), unseen: record.shape.id.array().optional() })
 
 export type AttachmentItem = z.infer<typeof fileItem>
 type CardSource = Pick<z.infer<typeof record>, 'object' | 'id' | 'csrfToken'>

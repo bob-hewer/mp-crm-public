@@ -196,8 +196,8 @@ export function ShellContent({ context, current, samples, enabled, selected, res
     )
   }
   return (
-    <main key={current + (active?.id ?? results?.scope ?? '')} className="min-h-0 flex-1 overflow-auto p-(--shell-gutter)">
+    <div key={current + (active?.id ?? results?.scope ?? '')} className="min-h-0 flex-1 overflow-auto p-(--shell-gutter)">
       {content()}
-    </main>
+    </div>
   )
 }

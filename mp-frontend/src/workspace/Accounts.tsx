@@ -14,7 +14,7 @@ import { Choice, TextEntry } from './BuilderFields'
 import { quiet, type Screen, useLabels } from './runtime'
 
 type Props = Pick<Screen, 'dark' | 'csrfToken'>
-const actions = ['invitation', 'reset', 'unlock'] as const
+const actions = ['invitation', 'reset', 'block', 'unlock'] as const
 const issued = z.object({
   url: z.string().url(), expiresAt: z.iso.datetime(), login: z.string().optional(),
 })
@@ -51,18 +51,21 @@ export function Accounts(props: Props) {
   </>
 }
 
-function AccountDialog({ dark, csrfToken, close }: Props & { close: () => void }) {
+export function AccountDialog({ dark, csrfToken, close, selectedAccount }: Props & {
+  close: () => void
+  selectedAccount?: { id: string; name: string; login: string }
+}) {
   const { t, i18n, a, primary, action, problem } = useAccountLabels(dark)
-  const [mode, choose] = useState<typeof actions[number]>('invitation')
-  const [value, edit] = useState('')
-  const [target, select] = useState<{ id: string; name: string }>()
+  const [mode, choose] = useState<typeof actions[number]>(selectedAccount ? 'reset' : 'invitation')
+  const [value, edit] = useState(selectedAccount?.login ?? '')
+  const [target, select] = useState<{ id: string; name: string } | undefined>(selectedAccount)
   const [grant, show] = useState<z.infer<typeof issued>>()
   const [copy, copied] = useState<'copied' | 'copyFailed'>()
-  const [unlocked, done] = useState(false)
+  const [completed, done] = useState(false)
   const [checked, check] = useState(false)
   const login = value.trim().toLowerCase()
   const invite = mode === 'invitation'
-  const issue = login ? loginProblem(login, invite ? 'email' : 'either') : 'auth.required'
+  const issue = selectedAccount ? undefined : login ? loginProblem(login, invite ? 'email' : 'either') : 'auth.required'
   const ready = invite || !!target
   const send = useMutation({
     ...quiet,
@@ -85,8 +88,8 @@ function AccountDialog({ dark, csrfToken, close }: Props & { close: () => void }
         return
       }
       const path = 'admin/iam/accounts/' + target.id
-      if (mode === 'unlock') {
-        await request(path + '/block', { method: 'POST', csrfToken, body: { blocked: false } })
+      if (mode === 'unlock' || mode === 'block') {
+        await request(path + '/block', { method: 'POST', csrfToken, body: { blocked: mode === 'block' } })
         done(true)
         return
       }
@@ -97,14 +100,14 @@ function AccountDialog({ dark, csrfToken, close }: Props & { close: () => void }
   const error = send.error
   const message = error instanceof RecordRequestError && error.status === 409 && invite ? a('exists') :
     error instanceof RecordRequestError && error.code === 'account_not_found' ? a('missing') : problem(error)
-  const button = !ready ? 'find' : invite ? 'create' : mode === 'reset' ? 'recover' : 'confirm'
+  const button = !ready ? 'find' : invite ? 'create' : mode === 'reset' ? 'recover' : mode === 'block' ? 'confirmBlock' : 'confirm'
   const dismiss = () => { if (!send.isPending) close() }
   return <Modal title={a('title')} open onClose={dismiss}>
     <FieldSet usage="admin" locale={i18n.locale}>
       <form className="grid w-md max-w-full gap-3 p-3" noValidate onSubmit={event => {
         event.preventDefault()
         check(true)
-        if (!send.isPending && !issue && !grant && !unlocked) send.mutate()
+        if (!send.isPending && !issue && !grant && !completed) send.mutate()
       }}>
         <h2 className="font-semibold">{a('title')}</h2>
         {grant ? <>
@@ -117,13 +120,15 @@ function AccountDialog({ dark, csrfToken, close }: Props & { close: () => void }
             {control => <TextareaControl {...control} readOnly value={grant.url} autoRows={5} />}
           </CrmField>
           {copy && <Alert tone={copy === 'copied' ? 'success' : 'error'} dark={dark} title={a(copy)} />}
-        </> : unlocked ? <Alert tone="success" dark={dark} title={a('unlocked')} description={login} /> : <>
-          {!target ? <>
-            <Choice dark={dark} label={a('action')} items={actions} value={mode} disabled={send.isPending} display={a}
+        </> : completed ? <Alert tone="success" dark={dark} title={a(mode === 'block' ? 'blocked' : 'unlocked')} description={login} /> : <>
+          {(!target || selectedAccount) && <Choice dark={dark} label={a('action')}
+              items={selectedAccount ? actions.filter(key => key !== 'invitation') : actions}
+              value={mode} disabled={send.isPending} display={a}
               change={key => {
                 const next = actions.find(item => item === key)
                 if (next) { choose(next); check(false); send.reset() }
-              }} />
+              }} />}
+          {!target ? <>
             {invite ? <CrmField standalone dark={dark} widthUnits="full" fieldType="email" label={i18n._('auth.email')}
               description={i18n._('auth.emailHint')} issue={checked && issue ? i18n._(issue) : undefined} disabled={send.isPending}>
               {control => <InputControl {...control} type="email" required value={value}
@@ -139,13 +144,13 @@ function AccountDialog({ dark, csrfToken, close }: Props & { close: () => void }
           {send.isError && <Alert tone="error" dark={dark} title={message} />}
         </>}
         <footer className="flex flex-wrap justify-end gap-2">
-          {target && !grant && !unlocked && <ButtonControl appearance={action} label={t('back')}
+          {target && !selectedAccount && !grant && !completed && <ButtonControl appearance={action} label={t('back')}
             disabled={send.isPending} onClick={() => { select(undefined); send.reset() }} />}
           <ButtonControl appearance={action} label={t('close')} disabled={send.isPending} onClick={dismiss} />
           {grant ? <ButtonControl appearance={primary} leading={<IconCopy />} label={a('copy')} onClick={async () => {
             try { await navigator.clipboard.writeText(grant.url); copied('copied') }
             catch { copied('copyFailed') }
-          }} /> : !unlocked && <ButtonControl type="submit" appearance={primary} label={a(button)} disabled={send.isPending} />}
+          }} /> : !completed && <ButtonControl type="submit" appearance={primary} label={a(button)} disabled={send.isPending} />}
         </footer>
       </form>
     </FieldSet>

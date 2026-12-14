@@ -66,7 +66,7 @@ const dayMinWidth = 112
 const clock = { hour: '2-digit', minute: '2-digit', hour12: false } as const
 
 // Horizontal timelines set their own scale. These measurements only fit vertical hours.
-const timeSlots = {
+export const timeSlots = {
   slotHeaderFormat: clock,
   slotHeaderInterval: '01:00:00',
   slotHeaderAlign: 'start',
@@ -159,8 +159,7 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
   const CalendarSurface = timeline ? TimelineMotion : CalendarSchedule
   const [title, setTitle] = useState('')
   const [anchor, setAnchor] = useState(today.getTime())
-  const views = useMemo(() => ({ ...appearance.views, ...setup?.options.views,
-    timeGrid: { ...timeSlots, ...setup?.options.views?.timeGrid } }), [setup?.options.views])
+  const views = useMemo(() => ({ ...appearance.views, ...setup?.options.views }), [setup?.options.views])
   const groups = setup?.groups(mode) ?? workspaceViews
   const [previous, next] = mode.endsWith('Hour') ? [t('previousHour'), t('nextHour')]
     : mode.endsWith('Week') ? [t('previousWeek'), t('nextWeek')]
@@ -261,9 +260,11 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
               setMode(view.type)
               setAnchor(view.calendar.getDate().getTime())
               if (setup) {
-                const week = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', year: 'numeric' })
+                const zone = setup.options.timeZone
+                const week = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', year: 'numeric',
+                  timeZone: zone === 'local' ? undefined : zone })
                 setTitle(view.type.endsWith('Week')
-                  ? week.formatRange(view.currentStart, addDays(view.currentEnd, -1)) : view.title)
+                  ? week.formatRange(view.currentStart, new Date(+view.currentEnd - 1)) : view.title)
                 return
               }
               // Thursday belongs to the majority month of a Monday-based week.

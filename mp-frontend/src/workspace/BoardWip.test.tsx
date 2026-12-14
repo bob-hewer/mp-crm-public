@@ -1,0 +1,86 @@
+import { I18nProvider } from '@lingui/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { createI18n } from '../i18n'
+import { BoardWip } from './BoardWip'
+
+const revision = 'a'.repeat(64)
+const candidate = 'b'.repeat(64)
+const pipeline = {
+  field: 'stage', assignee: 'owner', wip: 8, perAssignee: 3,
+  stages: [{ key: 'todo', kind: 'start' }, { key: 'done', kind: 'success' }, { key: 'lost', kind: 'failure' }],
+  transitions: [{ from: 'todo', to: 'done', hooks: ['complete'] }, { from: 'todo', to: 'lost' }],
+}
+const definition = { settings: { label: 'Order', pipeline }, fields: { note: { type: 'short_text' } } }
+const item = { key: 'Order', open: true, instance: true, addFields: true, addRelations: true,
+  properties: [{ path: '/settings/pipeline', editable: true }] }
+const schema = { revision, object: 'Order', maxHops: 2, fields: {
+  stage: { type: 'enum', multiple: false, create: true, update: false, attributes: [],
+    settings: { options: ['todo', 'done', 'lost'] } },
+} }
+
+afterEach(() => vi.unstubAllGlobals())
+
+function open(stage?: string, current = revision, editable = true) {
+  const member = { ...item, properties: [{ path: '/settings/pipeline', editable }] }
+  const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+    if (init.method === 'GET') return Response.json({ revision: current, objects: [member], relationTargets: [], fieldTypes: [] })
+    if (url.endsWith('/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: definition }, records: [],
+    })
+    if (url.endsWith('/preview')) return Response.json({ revision, candidate, objects: [member] })
+    return Response.json({ revision: candidate })
+  })
+  vi.stubGlobal('fetch', fetcher)
+  const refresh = vi.fn()
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <BoardWip schema={schema} csrfToken="session" dark={false} field="stage" stage={stage}
+      close={vi.fn()} refresh={refresh} />
+  </QueryClientProvider></I18nProvider>)
+  return { fetcher, refresh }
+}
+
+it('publishes the reviewed stage limit against the authored definition without changing board limits or transition hooks', async () => {
+  const { fetcher, refresh } = open('todo')
+  const width = await screen.findByRole('textbox', { name: 'Work in progress limit' })
+  expect(width.closest('[data-field-usage]')).toHaveAttribute('data-field-usage', 'admin')
+  fireEvent.change(width, { target: { value: '0' } })
+  expect(screen.getByRole('button', { name: 'Preview' })).toBeDisabled()
+  fireEvent.change(width, { target: { value: '2' } })
+  fireEvent.change(screen.getByRole('textbox', { name: 'Limit per assignee' }), { target: { value: '1' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+  const publish = await screen.findByRole('button', { name: 'Publish' })
+  expect(refresh).not.toHaveBeenCalled()
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+    '/api/web/admin/metadata', '/api/web/admin/configuration/export', '/api/web/admin/metadata/preview',
+  ])
+  const preview = fetcher.mock.calls[2][1]
+  expect(JSON.parse(String(preview.body))).toEqual({ revision, objects: { Order: {
+    ...definition, settings: { label: 'Order', pipeline: { ...pipeline,
+      stages: [{ ...pipeline.stages[0], wip: 2, perAssignee: 1 }, ...pipeline.stages.slice(1)] } },
+  } } })
+  fireEvent.click(publish)
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce())
+  expect(fetcher.mock.calls[3][0]).toBe('/api/web/admin/metadata')
+  expect(fetcher.mock.calls[3][1].body).toBe(preview.body)
+})
+
+it('clears only a board limit and keeps the individual limit', async () => {
+  const { fetcher } = open()
+  const total = await screen.findByRole('textbox', { name: 'Work in progress limit' })
+  expect(total).toHaveValue('8')
+  fireEvent.change(total, { target: { value: '' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+  await screen.findByRole('button', { name: 'Publish' })
+  const next = JSON.parse(String(fetcher.mock.calls[2][1].body)).objects.Order.settings.pipeline
+  expect(next).not.toHaveProperty('wip')
+  expect(next.perAssignee).toBe(3)
+})
+
+it.each([[candidate, true], [revision, false]] as const)('refuses stale or read-only metadata before export', async (value, editable) => {
+  const { fetcher } = open(undefined, value, editable)
+  await screen.findByRole('button', { name: 'Refresh' })
+  expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull()
+  expect(fetcher).toHaveBeenCalledOnce()
+})

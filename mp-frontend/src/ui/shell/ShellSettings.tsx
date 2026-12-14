@@ -13,7 +13,7 @@ import { defaultAppearance } from '../control-appearance'
 import { initialThemes, themeVariables } from '../order-theme'
 import { primitiveMessages } from '../primitive-preview'
 import { ShellColorRow, ShellPalettes } from './ShellPalettes'
-import { changeSize, exportShell, initialShell, shellColors, sizeBounds, type ShellSettingsValue } from './shell-theme'
+import { changeSize, exportShell, groupsByTab, initialShell, shellColors, sizeBounds, type ShellSettingsValue } from './shell-theme'
 
 const messages = {
   en: { ...primitiveMessages.en, ...en },
@@ -21,53 +21,6 @@ const messages = {
 }
 
 const tabs = ['sizes', 'colors'] as const
-const groups = [
-  {
-    label: 'sections',
-    sizes: ['rail', 'railButton', 'railIcon', 'railGap'],
-    colors: ['railBg', 'railText', 'railHover', 'railActive', 'railSelected', 'updateDot'],
-  },
-  {
-    label: 'sidebar',
-    sizes: ['menu', 'compact', 'menuButton', 'menuIcon', 'menuGap', 'searchHeight', 'logo'],
-    colors: ['menuBg', 'menuText', 'menuHover', 'menuActive', 'menuSelected', 'logo', 'search', 'searchText', 'searchHighlight', 'searchAll'],
-  },
-  {
-    label: 'topbar',
-    sizes: ['header', 'headerButton', 'headerIcon', 'headerGutter', 'border'],
-    colors: ['headerBg', 'headerText', 'headerHover', 'crumb'],
-  },
-  {
-    label: 'tabs',
-    sizes: ['tabHeight', 'tabGutter', 'tabPadding', 'tabGap', 'tabIcon', 'tabLine'],
-    colors: ['tabBg', 'tabText', 'tabHover', 'tabActive', 'tabSelected'],
-  },
-  {
-    label: 'popups',
-    sizes: ['searchWidth', 'searchMaxHeight', 'popupWidth'],
-    colors: [],
-  },
-  {
-    label: 'workspace',
-    sizes: ['gutter'],
-    colors: ['page', 'surface', 'text', 'muted', 'divider', 'accent', 'avatar'],
-  },
-  {
-    label: 'controls',
-    sizes: [],
-    colors: ['controlAccent', 'controlBg', 'controlInk', 'neutralInk', 'controlHover', 'controlRaised', 'controlBorder', 'popupBorder', 'elevated'],
-  },
-  {
-    label: 'records',
-    sizes: [],
-    colors: ['recordHeader', 'recordHeaderInk', 'recordRow', 'recordInk', 'recordHover', 'recordDivider', 'recordSelection', 'recordSort', 'recordLink'],
-  },
-] as const
-const groupsByTab = {
-  sizes: groups.filter(group => group.sizes.length),
-  colors: groups.filter(group => group.colors.length),
-}
-
 type Props = {
   value: ShellSettingsValue
   onChange: (value: ShellSettingsValue) => void

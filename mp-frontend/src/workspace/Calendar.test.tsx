@@ -8,6 +8,7 @@ import { createI18n } from '../i18n'
 import { FieldSet } from '../ui/field-presentation'
 import { BookingDialog } from './BookingDialog'
 import { Calendar } from './Calendar'
+import { Planning } from './Planning'
 
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
 const taskId = 'ce9100b6-47f4-4d37-b6ee-000000000001'
@@ -33,6 +34,24 @@ it('keeps early hours available when opening the day view for a timed field', as
   await userEvent.click(await screen.findByRole('button', { name: 'Day' }))
   await waitFor(() => expect(document.querySelector('.calendar-hour-label')).toBeTruthy())
   expect(document.querySelector('.crm-calendar')).toHaveTextContent('02:00')
+})
+
+it('keeps an unavailable saved resource out of the calendar and requires an explicit selection before booking', async () => {
+  const pickResources = vi.fn()
+  const fetcher = vi.fn(async (url: string, _init: RequestInit) => {
+    if (url.endsWith('/query')) return Response.json({ items: booking.resources })
+    if (url.includes(taskId)) return Response.json({ error: 'not_found' }, { status: 404 })
+    return Response.json({ items: [] })
+  })
+  vi.stubGlobal('fetch', fetcher)
+  mount(<Planning {...props} resources={[taskId, id]} pickResources={pickResources}
+    schema={{ object: 'Task', revision: 'v1', fields: {}, maxHops: 2 }} />)
+  const confirm = await screen.findByRole('button', { name: 'Keep available resources' })
+  expect(screen.getByRole('button', { name: 'New booking' })).toBeDisabled()
+  expect(fetcher.mock.calls.every(([path]) => !path.endsWith('/calendar'))).toBe(true)
+  expect(pickResources).not.toHaveBeenCalled()
+  await userEvent.click(confirm)
+  expect(pickResources).toHaveBeenCalledWith([id])
 })
 
 it('requires a new availability check after changing units and reports invalid quantities', async () => {

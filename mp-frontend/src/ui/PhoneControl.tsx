@@ -16,6 +16,8 @@ type PhoneProps = {
   ref?: Ref<HTMLInputElement>
   appearance: ControlAppearance
   label: string
+  displayText?: string
+  defaultCountry?: Country
   countryLabel: string
   clearLabel?: string
   endContent?: ReactNode
@@ -128,7 +130,7 @@ function CountrySelect({ appearance, label, options, value, onChange, input, num
 }
 
 export function PhoneControl({
-  appearance, label, countryLabel, clearLabel, endContent, locale, value, onValueChange, disabled: disabledProp, required, ref,
+  appearance, label, countryLabel, defaultCountry, displayText, clearLabel, endContent, locale, value, onValueChange, disabled: disabledProp, required, ref,
 }: PhoneProps) {
   const disabled = useControlDisabled(disabledProp)
   const session = useFieldSession()
@@ -156,7 +158,10 @@ export function PhoneControl({
   }
 
   return (
-    <PhoneInput international value={value.length > 1 ? value : undefined} onChange={changeNumber}
+    <div className="relative min-w-0">
+    {displayText && <span aria-hidden className="pointer-events-none absolute inset-x-1.25 top-1/2 -translate-y-1/2 truncate">{displayText}</span>}
+    <div className={displayText ? 'opacity-0' : undefined}>
+    <PhoneInput international defaultCountry={defaultCountry} value={value.length > 1 ? value : undefined} onChange={changeNumber}
       smartCaret={false} labels={countryLabels[locale]} locales={locale} disabled={disabled}
       reset={reset}
       ref={(node: unknown) => { input.current = node instanceof HTMLInputElement ? node : null }}
@@ -170,5 +175,7 @@ export function PhoneControl({
         // A pasted international number replaces even a previously selected prefix.
         if (event.clipboardData.getData('text/plain').trimStart().startsWith('+')) event.currentTarget.select()
       }} />
+    </div>
+    </div>
   )
 }

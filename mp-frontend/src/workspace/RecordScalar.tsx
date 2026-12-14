@@ -1,4 +1,7 @@
-import { format, parseISO } from 'date-fns'
+import { useContext } from 'react'
+import { Temporal } from 'temporal-polyfill'
+import { PreferencesContext } from './preferences'
+import { useFieldDisplay, localDateTime, usePhoneCountry } from './field-display'
 import type { RecordProjection, RecordValues } from '../records'
 import { InputControl } from '../ui/ActionControls'
 import { CalendarControl } from '../ui/CalendarControl'
@@ -13,7 +16,7 @@ import { useFieldContent } from '../ui/field-presentation'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { PhoneControl } from '../ui/PhoneControl'
 import { UrlControl } from '../ui/UrlControl'
-import { SwitchControl, TextareaControl } from '../ui/ValueControls'
+import { CheckboxControl, SwitchControl, TextareaControl } from '../ui/ValueControls'
 import { useInputLabels } from './input-labels'
 import type { RecordInputProps } from './RecordInput'
 import { options } from './schema'
@@ -46,6 +49,9 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
   const settings: NonNullable<EditorField['settings']> = { ...field.settings, options: choices,
     required: mode === 'saved' && control.required }
   const editing = useFieldSession()?.editing
+  const { timeZone } = useContext(PreferencesContext)
+  const country = usePhoneCountry(field)
+  const display = useFieldDisplay()
   function read(record: RecordProjection): Draft {
     const saved = record.values[key]
     const stored = currency && record.values[currency]
@@ -53,7 +59,7 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
     if (kind === 'multi_enum') value = Array.isArray(saved) ? saved.filter(item => typeof item === 'string') : []
     else if (kind === 'boolean') value = typeof saved === 'boolean' ? saved : null
     else if (kind === 'duration' && typeof saved === 'number') value = duration(saved)
-    else if (kind === 'datetime' && typeof saved === 'string') value = format(parseISO(saved), 'yyyy-MM-dd HH:mm')
+    else if (kind === 'datetime' && typeof saved === 'string') value = localDateTime(saved, timeZone)
     else value = saved == null ? '' : String(saved)
     return { value, unit: typeof stored === 'string' && stored ? stored : fixed ?? '' }
   }
@@ -65,9 +71,10 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
       const invalid = temporalIssue(kind, text)
       if (invalid) return { values: { [key]: text }, issue: t(invalid) }
       if (kind === 'date') return { values: { [key]: text } }
-      const instant = parseISO(text.replace(' ', 'T'))
-      if (format(instant, 'yyyy-MM-dd HH:mm') !== text) return { values: { [key]: text }, issue: t('calendarTimeFormat') }
-      return { values: { [key]: instant.toISOString() } }
+      const local = Temporal.PlainDateTime.from(text)
+      const instant = local.toZonedDateTime(timeZone)
+      if (!local.equals(instant.toPlainDateTime())) return { values: { [key]: text }, issue: t('calendarTimeFormat') }
+      return { values: { [key]: new Date(instant.epochMilliseconds).toISOString() } }
     }
     const input = kind === 'duration' && text ? durationSeconds(text, 'seconds') : value
     if (input === undefined) return { values: { [key]: text }, issue: feedback('incomplete_value') }
@@ -94,10 +101,19 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
   const clear = clearLabel ? { label: clearLabel, onClear: () => update('') } : undefined
   const input = { ...control, value: text, onValueChange: update }
   const select = { ...control, items, itemLabels, emptyLabel: t('empty') }
-  useFieldContent({ filled: !!text, copyText: text })
+  const view = !editing && text && (kind === 'phone' ||
+    ((kind === 'datetime' || kind === 'date') && (field.settings?.displayFormat || field.settings?.relativeDisplay)))
+    ? display(field, row.values, name) : undefined
+  useFieldContent({ filled: !!text, copyText: view || text })
+  const boolean = { label: control.label, checked: value === true, onCheckedChange: (checked: boolean) => update(checked),
+    appearance: { ...control.appearance, variant: 'ghost' as const } }
   switch (kind) {
-    case 'boolean': return <SwitchControl label={control.label} checked={value === true} onCheckedChange={update}
-      appearance={{ ...control.appearance, variant: 'ghost' }} />
+    case 'boolean':
+      if (field.settings?.displayMode === 'select') return <SelectControl {...control} items={['yes', 'no']}
+        emptyLabel={t('empty')} itemLabels={{ yes: t('yes'), no: t('no') }}
+        value={value === null ? null : value ? 'yes' : 'no'}
+        onValueChange={choice => update(choice === null ? null : choice === 'yes')} />
+      return field.settings?.displayMode === 'checkbox' ? <CheckboxControl {...boolean} /> : <SwitchControl {...boolean} />
     case 'enum': return <SelectControl {...select} value={text || null} onValueChange={update} />
     case 'multi_enum': return <MultiChoiceControl {...select} removeLabel={t('remove')} value={Array.isArray(value) ? value : []}
       onValueChange={update} />
@@ -106,10 +122,10 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
       clearLabel={clearLabel} onValueChange={next => change({ value: next.amount, unit: next.unit })} />
     case 'date':
     case 'datetime':
-    case 'duration': return <CalendarControl {...input} kind={kind} locale={locale} t={t}
+    case 'duration': return <CalendarControl {...input} displayText={view} kind={kind} locale={locale} t={t}
       clearLabel={clearLabel} durationPrecision="seconds" />
     case 'long_text': return <TextareaControl {...input} clear={clear} />
-    case 'phone': return <PhoneControl {...input} countryLabel={t('country')} locale={locale} clearLabel={clearLabel} />
+    case 'phone': return <PhoneControl {...input} displayText={view} defaultCountry={country} countryLabel={t('country')} locale={locale} clearLabel={clearLabel} />
     case 'url': return <UrlControl {...input} clearLabel={clearLabel} />
     default: return <InputControl {...input} clear={clear}
       inputMode={kind === 'integer' ? 'numeric' : kind === 'decimal' ? 'decimal' : kind === 'email' ? 'email' : 'text'} />

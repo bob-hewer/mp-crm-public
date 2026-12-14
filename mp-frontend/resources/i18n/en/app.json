@@ -28,7 +28,7 @@
   "auth.passwordShort": "Enter at least 14 characters.",
   "auth.passwordLong": "Use up to 1024 characters.",
   "auth.passwordEncoding": "Invalid password character",
-  "auth.remainingAttempts": "Failed attempts remaining before lockout:\u00a0{count}",
+  "auth.remainingAttempts": "Failed attempts remaining before lockout: {count}",
   "auth.hoursMinutes": "{hours} hr, {minutes} min",
   "auth.minutes": "{minutes} min",
   "auth.loginBlocked": "Sign-in blocked",
@@ -44,6 +44,7 @@
   "auth.invalidCredentials": "The login or password is incorrect.",
   "auth.invalidInvitation": "This invitation is no longer valid. Request a new invitation.",
   "auth.signInFailed": "Could not sign in. Please try again.",
+  "auth.registeredSignIn": "Your account was created. Sign in to continue.",
   "auth.registrationFailed": "Could not create the account. Check the details and try again.",
   "auth.showPassword": "Show password",
   "auth.hidePassword": "Hide password",
@@ -74,5 +75,10 @@
   "expression.SUM.value": "Numbers or one numeric collection to add. An empty collection gives zero.",
   "expression.COUNT.value": "Use a relation to count records or a field to count nonempty values.",
   "expression.COUNT_DISTINCT.value": "Values or one collection. Count each distinct nonempty value once.",
-  "expression.COUNTBLANK.value": "Values or one collection. Count only nulls. Empty strings are present."
+  "expression.COUNTBLANK.value": "Values or one collection. Count only nulls. Empty strings are present.",
+  "update.available": "New version available",
+  "update.later": "Later",
+  "update.reload": "Reload page",
+  "update.confirm": "Reload this page?",
+  "update.unsaved": "Unsaved changes may be lost. Choose Later to finish your work before reloading."
 }

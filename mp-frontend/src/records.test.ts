@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { createRecordPatcher, getRecord, queryAttachmentTree, queryCardTasks, queryRecords, recordNeedsReload, RecordRequestError, request, searchRecords } from './records'
+import { createRecordPatcher, getRecord, queryAttachmentTree, queryCardTasks, queryRecords, recordNeedsReload, RecordRequestError, request, requestRaw, searchRecords } from './records'
 
 const record = {
   object: 'Project', id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', version: 3, csrfToken: 'session-csrf',
@@ -8,6 +8,32 @@ const path = '/api/web/records/Project/' + record.id
 const saved = (version: number) => Response.json({ id: record.id, version, values: {} })
 
 afterEach(() => { vi.unstubAllGlobals() })
+
+it('preserves numeric tokens in configuration exports and imported request bodies', async () => {
+  const rawJSON = '{"value":1234567890123456789.0123400}'
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(new Response(rawJSON))
+    .mockResolvedValueOnce(Response.json({ revision: 'v1' }))
+    .mockResolvedValueOnce(Response.json({ error: 'invalid_import' }, { status: 400 }))
+  vi.stubGlobal('fetch', fetch)
+  const options = { method: 'POST', csrfToken: 'token' } as const
+  const file = await requestRaw('admin/configuration/export', { ...options, body: { objects: ['Order'] } })
+  expect(await file.text()).toBe(rawJSON)
+  const value = await request('admin/configuration/preview', { ...options, rawJSON })
+  expect(value).toEqual({ revision: 'v1' })
+  expect(fetch.mock.calls[1][1]).toMatchObject({
+    body: rawJSON, headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': 'token' },
+  })
+  await expect(requestRaw('admin/configuration/apply', { ...options, rawJSON })).rejects.toMatchObject({ status: 400 })
+})
+
+it('retains the input and node identified by workflow publication errors', async () => {
+  const issue = { node: 'waitForReview', input: 'seconds' }
+  vi.stubGlobal('fetch', async () => Response.json({ error: 'invalid_record', issue }, { status: 400 }))
+  await expect(request('admin/workflows/review/publish', {
+    method: 'POST', body: { revision: 1, active: true }, csrfToken: 'token',
+  })).rejects.toMatchObject({ status: 400, workflowIssue: issue })
+})
 
 it('sends a replacement or an empty delete and accepts a no-content response', async () => {
   const fetch = vi.fn(async (_url: string, _options: RequestInit) => new Response(null, { status: 204 }))

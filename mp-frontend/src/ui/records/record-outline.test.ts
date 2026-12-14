@@ -1,6 +1,15 @@
 import { expect, it } from 'vitest'
 import { recordOutline } from './record-outline'
 
+it('rejects a forbidden source kind before previewing placement in a folder', () => {
+  const tree = recordOutline(['folder', 'section', 'link'], key => key, {
+    parentId: () => undefined, canAccept: (parent, source) => parent === 'folder' && source === 'link',
+  })
+  const folder = tree.nodes.get('folder')!
+  expect(tree.inside(tree.nodes.get('section')!, folder)).toBeUndefined()
+  expect(tree.inside(tree.nodes.get('link')!, folder)?.parent).toBe(folder)
+})
+
 it('uses the third facing the gap and restarts nesting on a displaced row', () => {
   const tree = recordOutline(['a', 'b'], id => id, { parentId: () => undefined })
   const a = tree.nodes.get('a')!

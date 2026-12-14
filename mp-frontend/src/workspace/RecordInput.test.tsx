@@ -187,3 +187,25 @@ it('uses the rule state for editability and option selection', () => {
   expect(screen.queryByRole('combobox')).toBeNull()
   expect(screen.getByText('Start')).toBeVisible()
 })
+
+it('respects per-field boolean presentation and preserves a false selection in administration', async () => {
+  const change = vi.fn()
+  const flag: FieldInfo = { ...field, type: 'boolean', settings: { displayMode: 'select', label: 'Enabled' },
+    attributes: [{ key: 'active', kind: 'boolean', role: 'value', sortable: true }] }
+  render(<FieldSet locale="en"><RecordInput {...props} name="active" field={flag} mode="admin" onChange={change} /></FieldSet>)
+  await userEvent.click(screen.getByRole('combobox', { name: 'Enabled' }))
+  await userEvent.click(screen.getByRole('option', { name: 'No' }))
+  expect(change).toHaveBeenLastCalledWith({ active: false })
+})
+
+it('keeps a non-inline field readable and honors its copy preference', () => {
+  const time: FieldInfo = { ...field, type: 'date', settings: { label: 'Start', displayFormat: 'yyyy/MM/dd',
+    presentation: { inlineEditable: false, copyable: false } },
+    attributes: [{ key: 'start', kind: 'date', role: 'value', sortable: true }] }
+  render(<FieldSet locale="en" copy={{ copy: 'Copy', copied: 'Done', failed: 'Failed' }}>
+    <RecordInput {...props} row={{ ...row, values: { start: '2026-03-19' } }} name="start" field={time} mode="saved" />
+  </FieldSet>)
+  expect(screen.getByText('2026/03/19')).toBeVisible()
+  expect(screen.queryByRole('textbox')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull()
+})

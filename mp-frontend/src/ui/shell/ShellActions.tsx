@@ -14,18 +14,21 @@ type ActionGroup = {
 }
 
 export type ShellActionsProps = {
-  onCreate: () => void
+  onCreate?: () => void
+  createLabel?: string
+  creating?: boolean
   /** Omit to show Create, or supply the object's complete set of actions. */
   actions?: readonly (Command | ActionGroup)[]
 }
 
-export function ShellActions({ context, actions, onCreate }: ShellActionsProps & {
+export function ShellActions({ context, actions, onCreate, createLabel, creating }: ShellActionsProps & {
   context: { t: ShellLabels; dark: boolean }
 }) {
   const appearance = { ...defaultAppearance, size: 'sm', fontSize: 'sm', dark: context.dark, tone: 'content', variant: 'subtle' } as const
   if (!actions) {
+    if (!onCreate) return null
     const create = {
-      label: context.t('create'), leading: <IconPlus />, onClick: onCreate,
+      label: createLabel ?? context.t('create'), disabled: creating, leading: <IconPlus />, onClick: onCreate,
       appearance: { ...appearance, variant: 'solid', tone: 'accent' } as const,
     }
     return <>

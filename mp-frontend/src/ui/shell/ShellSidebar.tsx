@@ -1,35 +1,36 @@
 import { Button } from '@base-ui/react/button'
 import { Checkbox } from '@base-ui/react/checkbox'
-import {
-  IconBriefcase2, IconBuilding, IconCalendarEvent, IconCheck, IconFolderOpen, IconHeadphones, IconLayoutSidebarLeftCollapse,
-  IconMenu2, IconUser, IconUsers, IconUsersGroup,
-} from '@tabler/icons-react'
-import { useId, useState, type ComponentProps, type KeyboardEvent } from 'react'
+import { IconCheck, IconChevronDown, IconLayoutSidebarLeftCollapse, IconMenu2, type Icon } from '@tabler/icons-react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type KeyboardEvent } from 'react'
 import { Resizable } from 'react-resizable'
 import { Hint } from '../Hint'
 import { CheckboxControl } from '../ValueControls'
 import { colorTransition } from '../button-preview'
 import { defaultAppearance } from '../control-appearance'
-import { ShellSearch } from './ShellSearch'
-import { lists, objects, sectionOf, type CalendarSource, type ShellLabels } from './shell-labels'
-import { menuBounds, type ShellSettingsValue } from './shell-theme'
-import type { ObjectKey } from './search-data'
+import { ControlPortalContext } from '../control-portal'
+import type { InterfaceLocale } from '../InterfaceSettings'
+import type { ShellLabels } from './shell-labels'
+import { menuBounds, shellVariables, type ShellSettingsValue } from './shell-theme'
 
-const icons = {
-  deals: IconBriefcase2, contacts: IconUsers, companies: IconBuilding, projects: IconFolderOpen,
-  personal: IconUser, team: IconUsersGroup, production: IconHeadphones, externalCalendar: IconCalendarEvent,
+export type ShellMenuItem = {
+  id: string
+  label: string
+  icon: Icon
+  color?: string
+  select: () => void
+  checked?: boolean
+  expanded?: boolean
+  nested?: boolean
+  disabled?: boolean
 }
-const sourceGroups = [
-  { title: 'lists', items: lists }, { title: 'objects', items: objects },
-  { title: 'external', items: ['externalCalendar'] },
-] as const
+export type ShellMenuGroup = { id?: string; label: string; items: readonly ShellMenuItem[] }
 
-type Props = Omit<ComponentProps<typeof ShellSearch>, 'compact' | 'objectLabel'> & {
+type Props = {
   t: ShellLabels
-  current: ObjectKey
-  showObject: (key: ObjectKey) => void
-  enabled: readonly CalendarSource[]
-  toggleSource: (source: CalendarSource) => void
+  dark: boolean
+  current?: string
+  groups: readonly ShellMenuGroup[]
+  search: (compact: boolean) => ReactNode
   sizes: ShellSettingsValue['sizes']
   collapsed: boolean
   setCollapsed: (collapsed: boolean) => void
@@ -37,10 +38,9 @@ type Props = Omit<ComponentProps<typeof ShellSearch>, 'compact' | 'objectLabel'>
 }
 
 export function ShellSidebar({
-  t, current, showObject, enabled, toggleSource, sizes, collapsed, setCollapsed, setWidth, ...search
+  t, dark, current, groups, sizes, collapsed, setCollapsed, setWidth, search
 }: Props) {
   const menuId = useId()
-  const section = sectionOf(current)
   const [drag, setDrag] = useState<number>()
   // A drag previews the compact rail without overwriting the width restored by the burger.
   const threshold = (menuBounds.min + sizes.compact) / 2
@@ -86,7 +86,7 @@ export function ShellSidebar({
       <aside data-shell="menu" id={menuId} aria-label={t('sidebar')}
         style={drag === undefined ? undefined : { width }}
         className={`relative z-10 flex h-full max-w-[calc(100dvw-var(--shell-rail))] shrink-0 flex-col bg-(--shell-menu-bg) text-(color:--shell-menu-text)
-          shadow-[4px_0_8px_-4px] ${search.dark ? 'shadow-black/25' : 'shadow-black/15'}
+          shadow-[4px_0_8px_-4px] ${dark ? 'shadow-black/25' : 'shadow-black/15'}
           ${compact ? 'w-(--shell-compact)' : 'w-(--shell-menu)'}`}>
         <div data-shell="logo" className={`@container flex h-(--shell-rail) shrink-0 items-center ${compact ? 'flex-col justify-center' : 'justify-between gap-2 ps-5 pe-3'}`}>
           <p className={`truncate leading-none font-extrabold tracking-tighter ${compact
@@ -103,20 +103,19 @@ export function ShellSidebar({
           } />
         </div>
         <div className={`flex shrink-0 justify-center ${compact ? '' : 'px-3'}`}>
-          <ShellSearch {...search} current={current} compact={compact} objectLabel={t} />
+          {search(compact)}
         </div>
         <nav className={`mt-5 min-h-0 flex-1 overflow-y-auto pb-5 ${compact ? 'px-1' : 'px-3'}`} aria-label={t('sidebar')}>
-          {section === 'calendar' ? sourceGroups.map(({ title, items }) => (
-            <div key={title} role="group" aria-label={t(title)} className="mb-5 last:mb-0">
-              {!compact && <h2 className={groupTitle}>{t(title)}</h2>}
-              <div className={itemGroup}>
-                {items.map(source => {
-                  const Icon = icons[source]
-                  const check = { checked: enabled.includes(source), onCheckedChange: () => toggleSource(source) }
+          {groups.map(group => <div key={group.id ?? group.label} role="group" aria-label={group.label} className="mb-5 last:mb-0">
+            {!compact && <h2 className={groupTitle}>{group.label}</h2>}
+            <div className={itemGroup}>
+              {group.items.map(({ id: key, label, icon: Icon, color, select, checked, expanded, nested, disabled }) => {
+                if (checked !== undefined) {
+                  const check = { checked, onCheckedChange: select }
                   // The expanded wrapper and compact checkbox have different trigger nodes.
-                  return <Hint key={compact ? 'icon-' + source : source} content={t(source)} onlyOverflow={!compact} placement={{ side: 'right' }}
+                  return <Hint key={compact ? 'icon-' + key : key} content={label} onlyOverflow={!compact} placement={{ side: 'right' }}
                     trigger={compact ? (
-                      <Checkbox.Root nativeButton render={<button type="button" />} aria-label={t(source)} {...check}
+                      <Checkbox.Root nativeButton render={<button type="button" />} aria-label={label} {...check}
                         className={`relative flex cursor-pointer items-center rounded-md hover:bg-(--shell-menu-hover)
                           data-checked:bg-(--shell-menu-active) data-checked:text-(color:--shell-menu-selected) ${itemSize} ${colorTransition}`}>
                         <Icon aria-hidden stroke={1.75} className={menuIcon} />
@@ -126,36 +125,91 @@ export function ShellSidebar({
                       </Checkbox.Root>
                     ) : (
                       <div className={`flex items-center rounded-md hover:bg-(--shell-menu-hover) ${itemSize}`}>
-                        <CheckboxControl appearance={{ ...defaultAppearance, variant: 'none', dark: search.dark }}
-                          label={t(source)} {...check}>
-                          <span className="truncate text-(color:--shell-menu-text)">{t(source)}</span>
+                        <CheckboxControl appearance={{ ...defaultAppearance, variant: 'none', dark }}
+                          label={label} {...check}>
+                          <span className="truncate text-(color:--shell-menu-text)">{label}</span>
                         </CheckboxControl>
                       </div>
                     )} />
-                })}
-              </div>
-            </div>
-          )) : <>
-            {!compact && <h2 className={groupTitle}>{t(section === 'crm' ? 'objects' : 'lists')}</h2>}
-            <div className={itemGroup}>
-              {(section === 'crm' ? objects : lists).map(key => {
-                const Icon = icons[key]
+                }
                 return (
-                  <Hint key={key} content={t(key)} onlyOverflow={!compact} placement={{ side: 'right' }} trigger={
-                    <Button aria-label={t(key)} aria-current={current === key ? 'page' : undefined}
-                      className={`flex shrink-0 cursor-pointer items-center rounded-md text-base ${colorTransition} ${itemSize} ${key === current
+                  <Hint key={key} content={label} onlyOverflow={!compact} placement={{ side: 'right' }} trigger={
+                    <Button aria-label={label} aria-current={current === key ? 'page' : undefined} aria-expanded={expanded}
+                      disabled={disabled}
+                      className={`relative flex shrink-0 cursor-pointer items-center rounded-md text-base disabled:cursor-wait
+                        ${nested && !compact ? 'ps-7!' : ''} ${colorTransition} ${itemSize} ${key === current
                         ? 'bg-(--shell-menu-active) font-semibold text-(color:--shell-menu-selected)' : 'hover:bg-(--shell-menu-hover)'}`}
-                      onClick={() => showObject(key)}>
-                      <Icon aria-hidden stroke={1.75} className={menuIcon} />
-                      {!compact && <span className="truncate">{t(key)}</span>}
+                      onClick={select}>
+                      <Icon aria-hidden stroke={1.75} className={menuIcon} color={color} />
+                      {!compact && <span className="truncate">{label}</span>}
+                      {expanded !== undefined && <IconChevronDown aria-hidden
+                        className={`shrink-0 motion-safe:transition-transform ${compact ? 'absolute end-0 bottom-0 size-3' : 'ms-auto size-icon-sm'}
+                          ${expanded ? '' : '-rotate-90'}`} />}
                     </Button>
                   } />
                 )
               })}
             </div>
-          </>}
+          </div>)}
         </nav>
       </aside>
     </Resizable>
+  )
+}
+
+const narrow = '(width < 48rem)'
+
+export function useShellMenu(mode: 'auto' | 'desktop' | 'mobile' = 'auto') {
+  const [small, setSmall] = useState(() => matchMedia(narrow).matches)
+  const overlay = mode === 'auto' ? small : mode === 'mobile'
+  const [collapsed, setCollapsed] = useState(overlay)
+  useEffect(() => {
+    const media = matchMedia(narrow)
+    const adapt = () => setSmall(media.matches)
+    media.addEventListener('change', adapt)
+    return () => media.removeEventListener('change', adapt)
+  }, [])
+  useEffect(() => { setCollapsed(overlay) }, [overlay])
+  const closeOverlay = useCallback(() => {
+    if (overlay) setCollapsed(true)
+  }, [overlay])
+  return { collapsed, setCollapsed, closeOverlay, overlay }
+}
+
+export function ShellLayout({ locale, settings, dark, menu, rail, sidebar, tools, children }: {
+  locale: InterfaceLocale
+  settings: ShellSettingsValue
+  dark: boolean
+  menu: ReturnType<typeof useShellMenu>
+  rail: ReactNode
+  sidebar: Pick<Props, 't' | 'groups' | 'current' | 'search' | 'setWidth'>
+  tools?: ReactNode
+  children: ReactNode
+}) {
+  const portal = useRef<HTMLDivElement>(null)
+  const { style } = shellVariables(settings, dark ? 'dark' : 'light')
+  return (
+    <ControlPortalContext.Provider value={portal}>
+      <div lang={locale} style={style}
+        className="relative isolate flex h-dvh overflow-hidden bg-page font-sans text-content"
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !event.defaultPrevented) menu.closeOverlay()
+        }}>
+        {rail}
+        <div className={'relative z-10 h-full shrink-0 ' + (menu.overlay ? 'w-(--shell-compact)' : '')}>
+          {menu.overlay && !menu.collapsed && <div aria-hidden className="fixed inset-y-0 start-(--shell-rail) end-0 bg-neutral-ink/15"
+            onClick={menu.closeOverlay} />}
+          <ShellSidebar {...sidebar} dark={dark} sizes={settings.sizes}
+            collapsed={menu.collapsed} setCollapsed={menu.setCollapsed} />
+        </div>
+        {/* The flush table shares its top border with the bar above it. */}
+        <main data-testid="work-area" className="@container relative flex min-w-0 flex-1 flex-col data-flush:[&_table]:border-t-0"
+          data-flush={settings.sizes.gutter === 0 || undefined}>
+          {children}
+        </main>
+        {tools}
+        <div className="absolute inset-x-0 top-0" ref={portal} />
+      </div>
+    </ControlPortalContext.Provider>
   )
 }

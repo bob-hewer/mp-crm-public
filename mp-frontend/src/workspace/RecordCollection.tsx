@@ -12,6 +12,7 @@ import { checkInput } from '../ui/feedback/validation'
 import { useFieldDraft, type PreparedDraft } from '../ui/field-edit'
 import { PhoneControl } from '../ui/PhoneControl'
 import { UrlControl } from '../ui/UrlControl'
+import { usePhoneCountry } from './field-display'
 import { useInputLabels } from './input-labels'
 import type { RecordInputProps } from './RecordInput'
 
@@ -22,7 +23,8 @@ const blank: Contact = { kind: 'email', value: '', label: '' }
 
 type Props = RecordInputProps & { control: FieldControl }
 
-function Entry({ control, value, set, input, contact, kind }: {
+function Entry({ field, control, value, set, input, contact, kind }: {
+  field: RecordInputProps['field']
   control: FieldControl
   value: Contact
   set: (item: Contact) => void
@@ -31,8 +33,9 @@ function Entry({ control, value, set, input, contact, kind }: {
   kind: string
 }) {
   const { t, locale } = useInputLabels()
+  const country = usePhoneCountry(field)
   const common = { ...control, ref: input, value: value.value, onValueChange: (text: string) => set({ ...value, value: text }) }
-  const entry = kind === 'phone' ? <PhoneControl {...common} locale={locale} countryLabel={t('country')} /> :
+  const entry = kind === 'phone' ? <PhoneControl {...common} defaultCountry={country} locale={locale} countryLabel={t('country')} /> :
     kind === 'url' ? <UrlControl {...common} /> :
     <InputControl {...common} inputMode={kind === 'email' ? 'email' : 'text'} />
   if (!contact) return entry
@@ -96,7 +99,7 @@ export function RecordCollection(props: Props) {
       onInvalid?.(name, issue)
       onChange?.(encode(values))
     } }}>
-    {entry => <Entry control={{ ...control, label: entry.label }} input={entry.ref} contact={compound}
+    {entry => <Entry field={field} control={{ ...control, label: entry.label }} input={entry.ref} contact={compound}
       value={entry.value} set={entry.onValueChange} kind={compound ? entry.value.kind : kind} />}
   </CollectionControl>
 }
@@ -127,5 +130,5 @@ export function RecordContact({ name, row, field, control, mode, onChange, onInv
       onChange?.(encode('issue' in result ? item : result.value))
     } } : undefined,
   })
-  return <Entry control={control} contact value={value} set={set} kind={value.kind} />
+  return <Entry field={field} control={control} contact value={value} set={set} kind={value.kind} />
 }

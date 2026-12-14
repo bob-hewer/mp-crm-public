@@ -4,7 +4,7 @@ export type RecordHierarchy<T> = {
   allRecords?: readonly T[]
   maxDepth?: number
   canMove?: (record: T) => boolean
-  canAccept?: (record: T) => boolean
+  canAccept?: (parent: T, source: T) => boolean
   completed?: (record: T) => boolean
   countLabel: string
   toggleLabel: (record: T, expanded: boolean) => string
@@ -118,7 +118,7 @@ export function recordOutline<T>(
     if (!canMove(source) || contains(source, parent)) return false
     if (!parent || source.parent === parent) return true
     if (parent.depth + 1 + source.height > (hierarchy.maxDepth ?? Infinity)) return false
-    return hierarchy.canAccept?.(parent.record) ?? true
+    return hierarchy.canAccept?.(parent.record, source.record) ?? true
   }
   function inside(source: Branch<T>, parent: Branch<T>): Placement<T> | undefined {
     if (!accepts(source, parent)) return

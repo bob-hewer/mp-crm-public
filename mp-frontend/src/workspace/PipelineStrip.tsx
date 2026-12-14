@@ -13,6 +13,7 @@ import { FieldSet } from '../ui/field-presentation'
 import { RecordTable } from '../ui/records/RecordTable'
 import { options, label, stageWindow } from './schema'
 import { arrows, elapsed, paint, pipeline, transitionRecord, type Edge } from './pipeline'
+import { usePipelineLabels } from './pipeline-labels'
 import { quiet, type Screen, useLabels } from './runtime'
 import { RecordInput } from './RecordInput'
 
@@ -21,6 +22,7 @@ type Props = Screen & { row: RecordProjection; version: number; paused: boolean;
 export function PipelineStrip(props: Props) {
   const { row, version, dark, schema, csrfToken, paused } = props
   const { t, i18n, action, primary, problem } = useLabels(dark)
+  const { t: p } = usePipelineLabels(dark)
   const small = { ...action, variant: 'soft', size: 'xs', fontSize: 'xs' } as const
   const path = 'records/' + schema.object + '/' + row.id
   const [history, setHistory] = useState(false)
@@ -30,10 +32,12 @@ export function PipelineStrip(props: Props) {
   const track = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(640)
   const stages = useInfiniteQuery({
-    ...quiet, queryKey: ['crm', 'pipeline', path, version], initialPageParam: 0,
+    ...quiet, queryKey: ['crm', 'pipeline', path, version, schema.revision], initialPageParam: 0,
     queryFn: async ({ signal, pageParam }) => {
       try {
-        return pipeline.parse(await request(path + '/pipeline' + (pageParam ? '?before=' + pageParam : ''), { method: 'GET' }, signal))
+        const page = pipeline.parse(await request(path + '/pipeline' + (pageParam ? '?before=' + pageParam : ''), { method: 'GET' }, signal))
+        if (pageParam && (page.version !== version || page.modelRevision !== schema.revision)) throw new RecordRequestError(409)
+        return page
       } catch (reason) {
         if (reason instanceof RecordRequestError && [403, 404].includes(reason.status)) return null
         throw reason
@@ -58,9 +62,15 @@ export function PipelineStrip(props: Props) {
       return transitionRecord(path, csrfToken, body, previous.current.key)
     },
     onSuccess() { choose(undefined); props.refresh() },
-    onError(reason) { if (reason instanceof RecordRequestError && reason.status === 409) props.refresh() },
+    onError(reason) {
+      if (reason instanceof RecordRequestError && reason.status === 409 && reason.code !== 'PIPELINE_CAPACITY') props.refresh()
+    },
   })
-  if (stages.isError && !state) return <Alert dark={dark} tone="error" title={problem(stages.error)} />
+  const reload = <ButtonControl label={t('reload')} appearance={{ ...action, size: 'md' }} disabled={stages.isFetching}
+    onClick={() => { props.refresh(); void stages.refetch() }} />
+  if (stages.isError && !state) return <div className="flex items-center gap-2">
+    <Alert dark={dark} tone="error" title={problem(stages.error)} />{reload}
+  </div>
   if (!stages.data || !state || !schema.fields[state.field]) return null
   const field = schema.fields[state.field]
   const choices = options(field)
@@ -75,7 +85,8 @@ export function PipelineStrip(props: Props) {
     .map(key => order.indexOf(key) <= current ? [key] : order.slice(current + 1, current + 4))
   const visible = slots.flat()
   const ended = state.kind === 'success' || state.kind === 'failure'
-  const locked = paused || send.isPending || state.version !== version
+  const stale = state.version !== version || state.modelRevision !== schema.revision
+  const locked = paused || send.isPending || stale
   function select(target: Edge) {
     if (locked) return
     send.reset()
@@ -92,9 +103,13 @@ export function PipelineStrip(props: Props) {
   const date = new Intl.DateTimeFormat(i18n.locale, { dateStyle: 'medium', timeStyle: 'medium' })
   const issues = send.error instanceof RecordRequestError ? send.error.issues : []
   const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
-  const failure = send.isError && <Alert tone="error" dark={dark} title={problem(send.error)}
-    description={issues.map(issue => describeIssue(issue, labels)).join(' ')} />
+  const code = send.error instanceof RecordRequestError ? send.error.code : undefined
+  const failure = send.isError && <Alert tone="error" dark={dark}
+    title={code === 'PIPELINE_CAPACITY' ? p('capacity') : code === 'PIPELINE_MODEL_CONFLICT' ? p('stale') : problem(send.error)}
+    description={issues.map(issue => issue.code === 'pipeline_entry' ? p('entryFailed') :
+      issue.code === 'pipeline_exit' ? p('exitFailed') : describeIssue(issue, labels)).join(' ')} />
   return <section aria-label={t('stages')} className="grid gap-2 border-b border-divider p-3">
+    {stale && <div className="flex items-center gap-2"><Alert dark={dark} tone="warning" title={p('stale')} />{reload}</div>}
     <div className="flex flex-wrap items-center gap-2">
       <strong className="me-auto truncate text-sm">{label(state.field, field)}</strong>
       {ended ? !!reopen.length && <ActionMenu label={t('reopen')} appearance={action} items={reopen}

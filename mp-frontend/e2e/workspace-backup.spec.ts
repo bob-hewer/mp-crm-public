@@ -1,0 +1,56 @@
+import { expect, test } from './iam'
+
+test.use({ locale: 'en-US' })
+
+test('an administrator previews a compatible subset and verifies the committed catalog revision', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const file = Buffer.from('archive fixture')
+  const selected = ['entity:Invoice', 'records:Invoice']
+  const unsupported = ['permissions']
+  const digest = '2'.repeat(64)
+  const requests: string[] = []
+  await page.route('**/api/web/theme', route => route.fulfill({ json: {
+    theme: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 1, values: {} }, canManage: true,
+  } }))
+  await page.route('**/api/web/admin/imports/legacy/**', route => {
+    const req = route.request()
+    const { pathname, searchParams } = new URL(req.url())
+    const step = pathname.split('/').at(-1)!
+    requests.push(step)
+    expect(req.method()).toBe('POST')
+    expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    expect(req.headers()['content-type']).toBe('application/zip')
+    expect(req.postDataBuffer()).toEqual(file)
+    if (step === 'sections') {
+      expect(searchParams.size).toBe(0)
+      return route.fulfill({ json: { selected, unsupported } })
+    }
+    expect(searchParams.getAll('section')).toEqual([selected[0]])
+    expect(searchParams.get('digest')).toBe(step === 'apply' ? digest : null)
+    return route.fulfill({ json: {
+      selected: [selected[0]], unsupported, digest, objects: ['Invoice'], records: 0,
+      revision: step === 'apply' ? 'accepted' : 'fixture',
+    } })
+  })
+  await page.route('**/api/web/admin/metadata', route => {
+    expect(route.request().method()).toBe('GET')
+    requests.push('verify')
+    return route.fulfill({ json: { revision: 'accepted' } })
+  })
+  await page.goto('/crm/backup')
+  await page.getByLabel('Configuration ZIP').setInputFiles({ name: 'v1.zip', mimeType: 'application/octet-stream', buffer: file })
+  await page.getByRole('button', { name: 'Inspect archive' }).click()
+  await expect(page.getByText('permissions', { exact: true })).toBeVisible()
+  const preview = page.getByRole('button', { name: 'Preview import' })
+  await expect(preview).toBeDisabled()
+  await page.getByRole('checkbox', { name: selected[0] }).click()
+  await preview.click()
+  await expect(page.getByText(/Catalog revision.*fixture/)).toBeVisible()
+  expect(requests).toEqual(['sections', 'preview'])
+  const apply = page.getByRole('button', { name: 'Import selection' })
+  await apply.click()
+  await expect(page.getByText('Import verified')).toBeVisible()
+  await expect(apply).toHaveCount(0)
+  await expect(page.getByText(/Catalog revision.*accepted/)).toBeVisible()
+  expect(requests).toEqual(['sections', 'preview', 'apply', 'verify'])
+})

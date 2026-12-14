@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, type CSSProperties, type ReactNode } from 'react'
+import { createContext, useContext, useLayoutEffect, type CSSProperties, type ReactElement, type ReactNode } from 'react'
 
 export type FieldLayout = 'tile' | 'linear'
 export type FieldUsage = 'card' | 'admin'
@@ -17,6 +17,7 @@ type Settings = {
   segmentBorders?: boolean
   describe?: (fieldType: string) => string | undefined
   copy?: FieldCopyLabels
+  placeAction?: (kind: 'help' | 'input', size: string, button: ReactElement) => ReactElement
 }
 
 const Presentation = createContext<Settings>({})

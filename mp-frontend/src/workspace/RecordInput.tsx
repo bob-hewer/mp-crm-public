@@ -8,7 +8,8 @@ import { RecordScalar, scalarTypes } from './RecordScalar'
 import { RecordRelation } from './RecordRelation'
 import { collectionTypes, contact, RecordCollection, RecordContact } from './RecordCollection'
 import { editableDocument, RecordDocument } from './RecordDocument'
-import { display, label, type FieldInfo } from './schema'
+import { useFieldDisplay } from './field-display'
+import { fieldVisible, label, type FieldInfo } from './schema'
 
 export type RecordInputProps = {
   name: string
@@ -17,6 +18,8 @@ export type RecordInputProps = {
   csrfToken: string
   dark: boolean
   mode: 'saved' | 'create' | 'transition' | 'admin'
+  relationView?: 'tags' | 'rows'
+  candidateIds?: ReadonlySet<string>
   onChange?: (values: RecordValues) => void
   onInvalid?: (name: string, issue?: string) => void
   issue?: string
@@ -27,15 +30,17 @@ export type RecordInputProps = {
 export function RecordInput(props: RecordInputProps) {
   const { name, field, row, mode, issue } = props
   const { feedback } = useInputLabels()
+  const display = useFieldDisplay()
   const hints = row.ruleStates?.[name]
   if (hints?.visible === false) return null
   const admin = mode === 'transition' || mode === 'admin'
   const kind = field.component ?? field.type
-  const editable = (mode === 'create' ? field.create : field.update) && hints?.editable !== false
+  const editable = (mode === 'create' ? field.create : field.update) && hints?.editable !== false &&
+    (mode !== 'saved' || fieldVisible(field, 'inlineEditable'))
   const required = mode === 'transition' || (hints?.required ?? field.settings?.required === true)
   const warning = row.warnings?.find(item => item.field === name && (!item.id || item.id === row.id) &&
     (!item.object || item.object === row.object))
-  const shared = { label: label(name, field), fieldType: kind, issue, warning: warning && describeIssue(warning, feedback) }
+  const shared = { copy: fieldVisible(field, 'copyable') ? undefined : false as const, label: label(name, field), fieldType: kind, issue, warning: warning && describeIssue(warning, feedback) }
   const roles = kind === 'currency' ? ['value', 'currency'] :
     kind === 'contact' || kind === 'multi_contact' ? ['kind', 'value', 'label'] : ['value']
   const complete = roles.length === field.attributes.length && roles.every(role =>

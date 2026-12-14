@@ -1,0 +1,206 @@
+import { IconArrowDown, IconArrowUp, IconSettings, IconTrash } from '@tabler/icons-react'
+import { useState } from 'react'
+import type { LiveQuery } from '../record-live'
+import { ButtonControl } from '../ui/ActionControls'
+import { Alert } from '../ui/feedback/Feedback'
+import { FieldSet } from '../ui/field-presentation'
+import { Modal } from '../ui/Modal'
+import { CheckboxControl } from '../ui/ValueControls'
+import type { ColumnLayout } from '../ui/records/table-window'
+import { Choice, TextEntry, Toggle } from './BuilderFields'
+import { parentFields, type ViewSettings } from './record-view-settings'
+import type { Appearance } from './RecordListRows'
+import { useLabels, type Screen } from './runtime'
+import { label } from './schema'
+
+type Props = { dark: boolean; close: () => void }
+
+export function SearchDialog({ dark, value, close, apply }: Props & { value?: string; apply: (search?: string) => void }) {
+  const { t, input, primary } = useLabels(dark)
+  const [term, change] = useState(value ?? '')
+  return <Modal open onClose={close} title={t('search')}>
+    <FieldSet usage="admin">
+      <form className="grid w-96 max-w-full gap-3 p-3" onSubmit={event => { event.preventDefault(); apply(term.trim() || undefined) }}>
+        <TextEntry dark={dark} label={t('search')} required={false} value={term} change={change} />
+        <ButtonControl label={t('apply')} appearance={{ ...primary, size: 'md' }} type="submit" />
+        <ButtonControl label={t('cancel')} appearance={input} onClick={close} />
+      </form>
+    </FieldSet>
+  </Modal>
+}
+
+export function ViewDialog({ dark, active, save, close, personal, shared, pending, disabled, error }: Props & {
+  active?: { name: string; scope: string }
+  personal: boolean
+  shared: boolean
+  pending: boolean
+  disabled: boolean
+  error: unknown
+  save: (name: string, scope: string) => void
+}) {
+  const { t, input, primary, problem } = useLabels(dark)
+  const [name, setName] = useState(active?.name ?? '')
+  const [scope, setScope] = useState(active?.scope ?? (personal ? 'personal' : 'shared'))
+  const allowed = scope === 'personal' ? personal : shared
+  const title = t(active ? 'updateView' : 'saveView')
+  return <Modal open onClose={close} title={title}>
+    <FieldSet usage="admin">
+      <div className="grid w-96 max-w-full gap-3 p-3">
+        <TextEntry dark={dark} label={t('viewName')} value={name} change={setName} disabled={pending} />
+        {!active && personal && shared && <Choice dark={dark} label={t('visibility')} items={['personal', 'shared']}
+          value={scope} display={key => t(key + 'View')} change={setScope} disabled={pending} />}
+        <p className="text-sm text-muted">{t('viewStorage')}</p>
+        {!!error && <Alert tone="error" dark={dark} title={problem(error)} />}
+        <ButtonControl label={title} appearance={{ ...primary, size: 'md' }}
+          disabled={disabled || pending || !allowed || !name.trim() || Array.from(name.trim()).length > 128}
+          onClick={() => save(name.trim(), scope)} />
+        <ButtonControl label={t('cancel')} appearance={input} onClick={close} disabled={pending} />
+      </div>
+    </FieldSet>
+  </Modal>
+}
+
+export function SortDialog({ dark, schema, order, available, apply, close }: Props & Screen & {
+  order: LiveQuery['sort']
+  available: string[]
+  apply: (next: LiveQuery['sort']) => void
+}) {
+  const { t, input, primary, action } = useLabels(dark)
+  const [sort, change] = useState([...(order ?? [])])
+  const attrs = new Map(available.flatMap(name => {
+    const field = schema.fields[name]
+    return field.attributes.filter(attr => attr.sortable).map(attr =>
+      [attr.key, label(name, field) + (field.attributes.length === 1 ? '' : ' · ' + attr.key)] as const)
+  }))
+  const unused = [...attrs.keys()].filter(key => !sort.some(term => term.field === key))
+  const button = { ...action, size: 'md' } as const
+  function move(index: number, step: number) {
+    const next = [...sort]
+    next.splice(index + step, 0, ...next.splice(index, 1))
+    change(next)
+  }
+  return <Modal open onClose={close} title={t('sortOrder')}>
+    <FieldSet usage="admin">
+      <div className="grid w-[34rem] max-w-full grid-cols-1 gap-3 p-3">
+        <h2 className="font-semibold">{t('sortOrder')}</h2>
+        {sort.map(({ field, desc }, index) => {
+          const caption = attrs.get(field) ?? field
+          return <div key={field} className="flex flex-wrap items-end gap-1">
+            <div className="min-w-32 flex-1">
+              <Choice dark={dark} label={t('field')} value={field} items={[field, ...unused]} display={key => attrs.get(key) ?? key}
+                change={key => change(sort.map((term, i) => i === index ? { field: key, desc } : term))} />
+            </div>
+            <div className="min-w-32 flex-1">
+              <Choice dark={dark} label={t('direction')} items={['ascending', 'descending']} value={desc ? 'descending' : 'ascending'}
+                display={t} change={key => change(sort.map((term, i) => i === index ? { field, desc: key === 'descending' } : term))} />
+            </div>
+            <ButtonControl label={t('up') + ' · ' + caption} iconOnly leading={<IconArrowUp />} appearance={button}
+              disabled={!index} onClick={() => move(index, -1)} />
+            <ButtonControl label={t('down') + ' · ' + caption} iconOnly leading={<IconArrowDown />} appearance={button}
+              disabled={index === sort.length - 1} onClick={() => move(index, 1)} />
+            <ButtonControl label={t('remove') + ' · ' + caption} iconOnly leading={<IconTrash />} appearance={button}
+              onClick={() => change(sort.filter((_, i) => i !== index))} />
+          </div>
+        })}
+        <ButtonControl label={t('addField')} appearance={input} disabled={!unused.length || sort.length >= 5}
+          onClick={() => change([...sort, { field: unused[0] }])} />
+        <ButtonControl label={t('apply')} appearance={{ ...primary, size: 'md' }}
+          onClick={() => apply(sort.length ? sort : undefined)} />
+        <ButtonControl label={t('cancel')} appearance={input} onClick={close} />
+      </div>
+    </FieldSet>
+  </Modal>
+}
+
+export function ColumnSettings({ dark, schema, available, fields, lines, styles, settings, list, apply, close }: Props & Screen & {
+  available: string[]
+  fields: string[]
+  lines?: Appearance['lines']
+  styles: ColumnLayout
+  settings: ViewSettings
+  list: boolean
+  apply: (fields: string[], styles: ColumnLayout, patch: ViewSettings) => void
+}) {
+  const { t, input, primary, action } = useLabels(dark)
+  const [draft, choose] = useState(fields)
+  const [query, search] = useState('')
+  const [height, resize] = useState(lines)
+  const [locked, lock] = useState(settings.locked ?? false)
+  const [layout, style] = useState(styles)
+  const [selected, select] = useState('')
+  const [width, setWidth] = useState('')
+  const valid = !width || /^\d+$/.test(width) && Number(width) >= 40 && Number(width) <= 4096
+  const parents = list ? parentFields(schema) : []
+  const [parent, changeParent] = useState(settings.parentField && parents.includes(settings.parentField) ? settings.parentField : '$none')
+  const visible = new Set(draft)
+  const order = [...draft, ...available.filter(key => !visible.has(key))]
+  const matches = order.filter(key => (key + ' ' + label(key, schema.fields[key])).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+  function move(index: number, step: number) {
+    const next = [...draft]
+    next.splice(index + step, 0, ...next.splice(index, 1))
+    choose(next)
+  }
+  return <Modal open onClose={close} title={t('columns')}>
+    <FieldSet usage="admin">
+      <div className="grid w-[30rem] max-w-full min-w-0 grid-cols-1 gap-3 p-3">
+        <h2 className="font-semibold">{t('columns')}</h2>
+        {height && <Choice dark={dark} label={t('rowHeight')} value={height} items={['oneLine', 'twoLines', 'fourLines']}
+          display={t} change={value => resize(value === 'twoLines' || value === 'fourLines' ? value : 'oneLine')} />}
+        {height && <Toggle dark={dark} label={t('lockWidths')} checked={locked} change={lock} />}
+        {!!parents.length && <>
+          <Choice dark={dark} label={t('hierarchy')} items={['$none', ...parents]} value={parent} change={changeParent}
+            display={key => key === '$none' ? t('flatList') : label(key, schema.fields[key])} />
+          {parent !== '$none' && <p className="text-sm text-muted">{t('hierarchyHint')}</p>}
+        </>}
+        {selected && <div className="grid gap-2 rounded-lg border border-divider p-2">
+          <h3 className="font-semibold">{label(selected, schema.fields[selected])}</h3>
+          <TextEntry dark={dark} label={t('columnWidth')} description={t('widthHint')} required={false} value={width}
+            issue={valid ? undefined : t('widthRange')} disabled={locked} change={value => {
+              setWidth(value)
+              style({ ...layout, [selected]: { ...layout[selected], width: value ? Number(value) : undefined } })
+            }} />
+          <Choice dark={dark} label={t('pinColumn')} value={layout[selected]?.pinned ?? 'unpinned'}
+            items={['unpinned', 'left', 'right']} display={key => t(key === 'left' ? 'pinLeft' : key === 'right' ? 'pinRight' : key)}
+            change={side => style({ ...layout, [selected]: { ...layout[selected], pinned: side === 'left' || side === 'right' ? side : undefined } })} />
+          <ButtonControl appearance={input} label={t('resetColumn')} disabled={locked}
+            onClick={() => { style({ ...layout, [selected]: {} }); setWidth('') }} />
+        </div>}
+        <TextEntry dark={dark} label={t('findField')} required={false} value={query} change={search} />
+        <div className="flex gap-2">
+          <ButtonControl label={t('selectAll')} appearance={input} onClick={() => choose([...new Set([...draft, ...matches])])} />
+          <ButtonControl label={t('clear')} appearance={input} onClick={() => choose(draft.filter(key => !matches.includes(key)))} />
+        </div>
+        <div className="grid max-h-[40dvh] grid-cols-1 gap-1 overflow-auto">
+          {matches.map(key => {
+            const name = label(key, schema.fields[key])
+            const index = draft.indexOf(key)
+            return <div key={key} className="flex min-w-0 items-center gap-1">
+              <div className="min-w-0 flex-1 truncate">
+                <CheckboxControl appearance={{ ...input, variant: 'ghost' }} label={name} checked={visible.has(key)}
+                  onCheckedChange={value => choose(value ? [...draft, key] : draft.filter(field => key !== field))} />
+              </div>
+              {height && <ButtonControl iconOnly label={t('columnSettings') + ' · ' + name} appearance={{ ...action, size: 'md' }}
+                leading={<IconSettings />} aria-expanded={key === selected} disabled={!valid} onClick={() => {
+                  select(key === selected ? '' : key)
+                  setWidth(String(layout[key]?.width ?? ''))
+                }} />}
+              {index !== -1 && !query.trim() && <>
+                <ButtonControl iconOnly label={t('up') + ' · ' + name} appearance={{ ...action, size: 'md' }} leading={<IconArrowUp />}
+                  disabled={!index} onClick={() => move(index, -1)} />
+                <ButtonControl iconOnly label={t('down') + ' · ' + name} appearance={{ ...action, size: 'md' }} leading={<IconArrowDown />}
+                  disabled={index === draft.length - 1} onClick={() => move(index, 1)} />
+              </>}
+            </div>
+          })}
+        </div>
+        <ButtonControl label={t('apply')} appearance={{ ...primary, size: 'md' }} disabled={!valid || !draft.length || draft.length > 1000}
+          onClick={() => apply(draft, layout, {
+            ...(height && height !== lines && { lines: height }),
+            ...(height && locked !== !!settings.locked && { locked }),
+            ...(parents.length && (parent !== '$none' || settings.parentField) && { parentField: parent === '$none' ? null : parent }),
+          })} />
+        <ButtonControl label={t('cancel')} appearance={input} onClick={close} />
+      </div>
+    </FieldSet>
+  </Modal>
+}

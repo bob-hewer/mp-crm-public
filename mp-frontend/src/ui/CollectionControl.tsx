@@ -19,7 +19,22 @@ type RowControl<T> = {
   onValueChange: (value: T) => void
 }
 
-type CollectionProps<T> = FieldControl & {
+type Binding<T> = {
+  encode?: (values: T[]) => RecordValues
+  field?: string
+  readSaved?: (row: RecordProjection) => T[]
+  local?: { row: RecordProjection; onChange: (values: T[]) => void }
+  onValuesChange?: never
+} | {
+  // An administrative form can own a local draft without a record or a writer.
+  onValuesChange: (values: T[]) => void
+  readSaved?: never
+  encode?: never
+  field?: never
+  local?: never
+}
+
+type CollectionProps<T> = FieldControl & Binding<T> & {
   initial: readonly T[]
   blank: T
   filled: (item: T) => boolean
@@ -29,22 +44,22 @@ type CollectionProps<T> = FieldControl & {
   clearLabel?: string
   placeholder?: string
   removeLabel: string
-  encode?: (values: T[]) => RecordValues
-  field?: string
-  readSaved?: (row: RecordProjection) => T[]
-  local?: { row: RecordProjection; onChange: (values: T[]) => void }
   checkCount?: (count: number) => string | undefined
   children: (row: RowControl<T>, entryPreview?: boolean) => ReactNode
 }
 
 export function CollectionControl<T>({
   label, appearance, disabled, initial, blank, filled, display, prepareItem, addLabel, clearLabel, removeLabel, placeholder,
-  encode, field, readSaved, local, checkCount, children,
+  encode, field, readSaved, local, onValuesChange, checkCount, children,
 }: CollectionProps<T>) {
   const input = useRef<HTMLInputElement>(null)
   const session = useFieldSession()
   // Keep row identity independent of duplicate values and array indexes after a deletion.
   const entries = (values: readonly T[]) => ({ rows: values.map((value, id) => ({ id, value })), pending: { id: values.length, value: blank } })
+  function values({ rows, pending }: ReturnType<typeof entries>) {
+    const items = filled(pending.value) ? [...rows, pending] : rows
+    return items.map(row => row.value)
+  }
   const [draft, setDraft] = useFieldDraft(
     () => entries(initial),
     encode && (({ rows }) => encode(rows.map(row => row.value))),
@@ -64,12 +79,14 @@ export function CollectionControl<T>({
       }
       return { warning, value: { rows: items, pending: { id: pending.id + 1, value: blank } } }
     },
-    { field, local: local && { row: local.row, onChange({ rows, pending }) {
-      const items = filled(pending.value) ? [...rows, pending] : rows
-      local.onChange(items.map(row => row.value))
-    } } },
+    { field, local: local && { row: local.row, onChange: draft => local.onChange(values(draft)) } },
   )
 
+  function change(next: typeof draft) {
+    setDraft(next)
+    onValuesChange?.(values(next))
+  }
+  const action = { ...segmentButtonAppearance(appearance), size: onValuesChange ? appearance.size : undefined }
   const hasEntry = filled(draft.pending.value)
   const copy = useFieldContent({ filled: draft.rows.length > 0 || hasEntry })
 
@@ -92,7 +109,7 @@ export function CollectionControl<T>({
   function remove(id: number) {
     // Removing the focused button does not dispatch blur in every browser.
     input.current?.focus()
-    setDraft({ ...draft, rows: draft.rows.filter(row => row.id !== id) })
+    change({ ...draft, rows: draft.rows.filter(row => row.id !== id) })
   }
 
   return (
@@ -106,13 +123,13 @@ export function CollectionControl<T>({
               {children({
                 label: name, value,
                 endContent: copy && text ? <CopyFieldValue value={text} labels={copy} /> : undefined,
-                onValueChange: next => setDraft({
+                onValueChange: next => change({
                   ...draft, rows: draft.rows.map(row => row.id === id ? { id, value: next } : row),
                 }),
               })}
               {/* Enter editing on activation. Moving focus to the button on
                   pointer-down must not shift it before the click arrives. */}
-              <ButtonControl data-field-view="" label={`${removeLabel} ${name}`} appearance={segmentButtonAppearance(appearance)}
+              <ButtonControl data-field-view="" label={`${removeLabel} ${name}`} appearance={action}
                 iconOnly leading={<IconX />} onClick={() => remove(id)} />
             </ControlGroup>
           </Field.Root>
@@ -129,9 +146,9 @@ export function CollectionControl<T>({
             label, ref: input, value: draft.pending.value,
             clearLabel: hasEntry ? clearLabel : undefined,
             placeholder: disabled ? undefined : placeholder,
-            onValueChange: value => setDraft({ ...draft, pending: { ...draft.pending, value } }),
+            onValueChange: value => change({ ...draft, pending: { ...draft.pending, value } }),
           }, disabled || session?.editing === false)}
-          <ButtonControl data-field-view="" label={addLabel} appearance={segmentButtonAppearance(appearance)}
+          <ButtonControl data-field-view="" label={addLabel} appearance={action}
             iconOnly leading={<IconPlus />} onClick={add} />
         </ControlGroup>
       </div>

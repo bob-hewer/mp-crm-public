@@ -12,11 +12,12 @@ const schema = { object: 'Album', revision: 'r1', maxHops: 1, fields: {} }
 const action = { key: 'quote', object: 'Album', label: 'Make offer', scope: 'record', version: 3, placements: ['button'],
   parameters: { quantity: { kind: 'integer', required: true }, amount: { kind: 'decimal', required: true } } }
 const assignment = { id: processId, object: 'Album', process: 'review', node: 'accept', recordId: id,
-  status: 'waiting', form: { approved: { kind: 'boolean', required: true } } }
+  status: 'waiting', approval: true, form: { approved: { kind: 'boolean', required: true } } }
 
 async function open(other: (url: string, init: RequestInit) => Response) {
   const mock = vi.fn(async (url: string, init: RequestInit) => {
-    if (url === '/api/web/actions') return Response.json({ items: [action, { ...action, key: 'batch', label: 'Private', placements: ['api'] }] })
+    if (url === '/api/web/actions') return Response.json({ items: [action, { ...action, key: 'batch', label: 'Private', placements: ['api'] },
+      { ...action, key: 'all', label: 'All records', scope: 'object' }, { ...action, key: 'some', label: 'Selection', scope: 'selection' }] })
     if (url === '/api/web/workflow-inbox') return Response.json({ items: [assignment,
       { ...assignment, id, process: 'unrelated', recordId: processId }] })
     return other(url, init)
@@ -29,6 +30,8 @@ async function open(other: (url: string, init: RequestInit) => Response) {
   await userEvent.click(screen.getByRole('button', { name: 'Processes and tasks' }))
   await screen.findByRole('menuitem', { name: 'Make offer' })
   expect(screen.queryByText('Private')).not.toBeInTheDocument()
+  expect(screen.queryByText('All records')).not.toBeInTheDocument()
+  expect(screen.queryByText('Selection')).not.toBeInTheDocument()
   expect(screen.queryByText(/unrelated/)).not.toBeInTheDocument()
   return mock
 }
@@ -60,17 +63,22 @@ it('requires a preview and sends typed input for a record action with a stable k
 })
 
 it('only sends an explicit decision for a matching assignment using its current node', async () => {
+  let attempts = 0
   const mock = await open((url, init) => {
     expect(url).toBe('/api/web/workflow-runs/' + processId + '/answer')
     expect(JSON.parse(String(init.body))).toEqual({ node: 'accept', values: { approved: false } })
     expect(new Headers(init.headers).get('Idempotency-Key')).toBeNull()
+    if (++attempts === 1) return Response.json({ error: 'unavailable' }, { status: 503 })
     return new Response(null, { status: 204 })
   })
   await userEvent.click(await screen.findByRole('menuitem', { name: /review/ }))
-  await userEvent.click(await screen.findByRole('button', { name: 'Send answer' }))
+  const reject = await screen.findByRole('button', { name: 'Reject' })
+  expect(screen.getByRole('button', { name: 'Approve' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Cancel process' })).toBeNull()
   expect(mock.mock.calls.filter(([url]) => url.endsWith('/answer'))).toHaveLength(0)
-  await userEvent.click(screen.getByRole('combobox', { name: 'Approve' }))
-  await userEvent.click(await screen.findByRole('option', { name: 'No' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Send answer' }))
+  await userEvent.click(reject)
+  expect(await screen.findByRole('alert')).toHaveTextContent('Reject')
+  await userEvent.click(reject)
   await waitFor(() => expect(screen.getByText('Answer sent')).toBeVisible())
+  expect(attempts).toBe(2)
 })

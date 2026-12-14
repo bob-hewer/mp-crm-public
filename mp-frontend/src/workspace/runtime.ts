@@ -1,20 +1,60 @@
 import { useLingui } from '@lingui/react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { z } from 'zod'
-import type { BrowserSession } from '../iam'
+import { IAMError, readProfile, signOut, type BrowserSession } from '../iam'
 import { RecordRequestError, request } from '../records'
 import { defaultAppearance } from '../ui/control-appearance'
-import type { Schema } from './schema'
+import { recordSchema, translateSchema, type Schema } from './schema'
+
+const authKey = ['web', 'iam', 'auth'] as const
+
+export function useAccount(session: BrowserSession) {
+  const client = useQueryClient()
+  const profile = useQuery({
+    ...quiet, queryKey: ['web', 'profile', session.subjectId],
+    queryFn: ({ signal }) => readProfile(signal),
+    refetchOnWindowFocus: false,
+  })
+  // Another tab can replace the cookie between reading auth and the profile.
+  // Never render that response under the previous user's session.
+  const changed = profile.data !== undefined && profile.data.subjectId !== session.subjectId
+  const expired = profile.error instanceof IAMError && profile.error.status === 401
+  useEffect(() => {
+    if (changed || expired) void client.invalidateQueries({ queryKey: authKey })
+  }, [changed, expired, client])
+
+  const logout = useMutation({
+    mutationFn: () => signOut(session.csrfToken),
+    ...quiet,
+    onSuccess: () => client.resetQueries({ queryKey: authKey }),
+    onError: error => {
+      if (error instanceof IAMError && (error.status === 401 || error.status === 403)) {
+        return client.invalidateQueries({ queryKey: authKey })
+      }
+    },
+  })
+
+  return { profile, failed: profile.isError || changed, logout }
+}
 
 export type Screen = { dark: boolean; csrfToken: string; schema: Schema }
 export const quiet = { retry: false, gcTime: 0, networkMode: 'always' } as const
+
+export function schemaQuery(subject: string | undefined, object: string, locale: string) {
+  return {
+    ...quiet, queryKey: ['crm', 'schema', subject, object],
+    select: (data: Schema) => translateSchema(data, locale),
+    queryFn: async ({ signal }: { signal: AbortSignal }) => recordSchema.extend({ object: z.literal(object) }).parse(
+      await request('records/' + object + '/schema', { method: 'GET' }, signal)),
+  }
+}
 
 // The authenticated route remounts on a subject change. Use that identity
 // for shared cache entries without adding session tokens to query keys.
 export function useSubject() {
   const client = useQueryClient()
-  return client.getQueryData<BrowserSession>(['web', 'iam', 'auth'])?.subjectId
+  return client.getQueryData<BrowserSession>(authKey)?.subjectId
 }
 
 export function useLabels(dark: boolean) {
@@ -38,7 +78,7 @@ export function useSessionCheck() {
   useEffect(() => {
     const handle = (error: unknown) => {
       if (error instanceof RecordRequestError && [401, 403].includes(error.status)) {
-        void client.invalidateQueries({ queryKey: ['web', 'iam', 'auth'] })
+        void client.invalidateQueries({ queryKey: authKey })
       }
     }
     const reads = client.getQueryCache().subscribe(event => {

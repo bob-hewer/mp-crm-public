@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { Analytics, Board, canBoard } from './Boards'
 import { moveCard } from './board-model'
+import { colorPlan } from './record-colors'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -24,13 +25,13 @@ const schema = {
 const criteria = { search: 'Acme', filter: { field: 'name', op: 'contains', value: 'A' } }
 const props = { dark: false, csrfToken: 'token', schema, criteria }
 
-function mount(View: typeof Board, handler: (body: object) => unknown) {
+function mount(View: typeof Board, handler: (body: object) => unknown, extra: Partial<Parameters<typeof Board>[0]> = {}) {
   vi.stubGlobal('WebSocket', class { close() {} })
   const fetcher = vi.fn(async (_: string, init: RequestInit) => Response.json(handler(JSON.parse(String(init.body)))))
   vi.stubGlobal('fetch', fetcher)
   const open = vi.fn()
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
-    <View {...props} open={open} />
+    <View {...props} open={open} {...extra} />
   </QueryClientProvider></I18nProvider>)
   return { fetcher, open }
 }
@@ -44,6 +45,8 @@ it('uses the server totals, opens records and continues one column with unchange
   fireEvent.click(await screen.findByRole('button', { name: 'Acme' }))
   expect(open).toHaveBeenCalledWith(id)
   expect(screen.getByText('25')).toBeInTheDocument()
+  expect(screen.queryByRole('combobox', { name: 'Group by' })).toBeNull()
+  expect(screen.getByRole('region', { name: 'New' })).toHaveStyle({ width: '300px' })
   fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
   await screen.findByRole('button', { name: 'Second' })
   expect(screen.getByRole('button', { name: 'Acme' })).toBeInTheDocument()
@@ -51,6 +54,42 @@ it('uses the server totals, opens records and continues one column with unchange
   expect(first[0]).toBe('/api/web/presentation/kanban')
   expect(JSON.parse(String(first[1].body))).toMatchObject({ object: 'Deal', groupBy: 'phase', query: criteria })
   expect(JSON.parse(String(next[1].body))).toMatchObject({ columns: [{ value: 'new', cursor: 'next' }], query: criteria })
+})
+
+it('applies the personal width and hides move affordances from readers while keeping the view settings available', async () => {
+  const { open } = mount(Board, () => ({ scope, columns: [{ items: [row], total: 1 }, { items: [], total: 0 }, { items: [], total: 0 }] }),
+    { kanbanWidth: 420, item: { object: schema.object, navigation: true, actions: ['read'] } })
+  fireEvent.click(await screen.findByRole('button', { name: 'Acme' }))
+  expect(open).toHaveBeenCalledWith(id)
+  expect(screen.getByRole('region', { name: 'New' })).toHaveStyle({ width: '420px' })
+  expect(screen.queryByRole('group', { name: /Move/ })).toBeNull()
+})
+
+it('restores personal lanes by option key, drops inaccessible fields, and retains server order', async () => {
+  const order = [{ field: 'name', desc: true }]
+  const { fetcher } = mount(Board, () => ({ scope, columns: [{ items: [row], total: 1 }] }),
+    { order, options: { groupBy: 'phase', hidden: ['done', null, 'old'], extra: ['oldField'] } })
+  await screen.findByRole('button', { name: 'Acme' })
+  expect(screen.queryByRole('region', { name: 'Done' })).toBeNull()
+  expect(JSON.parse(String(fetcher.mock.calls[0][1].body))).toMatchObject({
+    columns: [{ value: 'new' }], query: { ...criteria, fields: ['name', 'phase'], sort: order },
+  })
+})
+
+it('projects color dependencies once without exposing them as card details, and hides rule-suppressed fields', async () => {
+  const flag = { ...common, type: 'enum', attributes: [{ ...attribute, key: 'flag' }],
+    settings: { options: [{ key: 'urgent', color: '#FFD700' }] } }
+  const model = { ...schema, fields: { ...schema.fields, flag } }
+  const flagged = { ...row, values: { ...row.values, flag: 'urgent' }, ruleStates: { name: { visible: false } } }
+  const decoration = colorPlan(model, [], { mode: 'field', field: 'flag' })
+  const { fetcher } = mount(Board, () => ({ scope, columns: [{ items: [flagged], total: 1 }] }),
+    { schema: model, decoration, options: { groupBy: 'phase', hidden: ['done', null],
+      laneColors: [{ key: 'new', tone: { palette: 'amber', shade: '600' } }] } })
+  const card = await screen.findByRole('article')
+  expect(card).toHaveTextContent(id)
+  expect(card).not.toHaveTextContent('Acme')
+  expect(card).not.toHaveTextContent('urgent')
+  expect(JSON.parse(String(fetcher.mock.calls[0][1].body)).query.fields).toEqual(['name', 'phase', 'flag'])
 })
 
 it('moves ordinary cards by version and only commits a pipeline transition after permission and preview', async () => {

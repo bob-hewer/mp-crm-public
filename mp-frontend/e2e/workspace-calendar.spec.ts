@@ -47,7 +47,7 @@ test('loads the visible month, uses a source continuation and starts a fresh ran
     return route.fulfill({ json: { scope, items: [{ source: 0, row, allDay: false }], sources: [more ? {} : { nextCursor: 'next' }] } })
   })
   await page.goto('/crm/Task')
-  await page.getByRole('button', { name: 'Calendar', exact: true }).click({ timeout: 8000 })
+  await page.getByRole('tab', { name: 'Calendar', exact: true }).click({ timeout: 8000 })
   await expect(page.getByText('Session', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Load more events' }).click()
   await expect(page.getByText('Continuation', { exact: true })).toBeVisible()
@@ -75,7 +75,7 @@ test('checks resource availability and submits a versioned booking', async ({ pa
     return route.fulfill({ json: { items: [] } })
   })
   await page.goto('/crm/Task')
-  await page.getByRole('button', { name: 'Calendar', exact: true }).click({ timeout: 8000 })
+  await page.getByRole('tab', { name: 'Calendar', exact: true }).click({ timeout: 8000 })
   await page.getByRole('button', { name: 'Planning', exact: true }).click()
   await page.getByRole('button', { name: 'New booking' }).click()
   const dialog = page.getByRole('dialog')
@@ -84,4 +84,161 @@ test('checks resource availability and submits a versioned booking', async ({ pa
   await dialog.getByRole('button', { name: 'Reserve', exact: true }).click()
   await expect(dialog).toHaveCount(0)
   expect(booking).toMatchObject({ name: 'Concert', allocations: [{ resourceId: resource, resourceVersion: 7, quantity: 1 }] })
+})
+
+test('the calendar section uses authorized sources from Shell and opens the event card', async ({ page }) => {
+  await page.route('**/api/web/presentation/calendar', route => {
+    const { from, sources } = route.request().postDataJSON()
+    expect(sources).toMatchObject([{ object: 'Task', startField: 'start', endField: 'end' }])
+    const day = new Date(from + 'T09:00:00Z')
+    day.setUTCDate(day.getUTCDate() + 10)
+    return route.fulfill({ json: { scope, items: [{ source: 0, allDay: false,
+      row: { id, version: 3, values: { name: 'Team call', start: day.toISOString() } } }], sources: [{}] } })
+  })
+  await page.goto('/crm/Task')
+  await page.locator('[data-shell=rail]').getByRole('button', { name: 'Calendar' }).click()
+  await expect(page).toHaveURL('/crm/calendar')
+  const toggle = page.locator('[data-shell=menu]').getByRole('checkbox', { name: 'Tasks' })
+  await expect(toggle).toBeChecked()
+  const event = page.getByText('Team call', { exact: true }).first()
+  await expect(event).toBeVisible()
+  await toggle.click()
+  await expect(event).toBeHidden()
+  await toggle.click()
+  await page.route('**/api/web/records/Task/**', route => route.fulfill({ status: 404, json: { error: 'not_found' } }))
+  await event.click()
+  await expect(page).toHaveURL('/crm/Task/record/' + id)
+})
+
+test('a saved calendar keeps its filter, point mapping, period and option colors after reload', async ({ page }) => {
+  const filter = { field: 'name', op: 'eq', value: 'Session' }
+  const view = { id, version: 1, editable: true, name: 'Current sessions', scope: 'personal', filter }
+  const phase = { ...schema.fields.name, type: 'enum', settings: { label: 'Stage', options: [{ key: 'new', color: '#CC0000' }] },
+    attributes: [{ ...schema.fields.name.attributes[0], key: 'phase' }] }
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: { ...schema, fields: { ...schema.fields, phase } } }))
+  await page.route('**/api/web/records/Task/views', route => route.fulfill({ json: {
+    items: [view], preferences: { version: 1, defaultId: id, favorites: [] }, canCreatePersonal: true, canCreateShared: false,
+  } }))
+  const calls: object[] = []
+  await page.route('**/api/web/presentation/calendar', route => {
+    const { from, sources } = route.request().postDataJSON()
+    const source = sources[0]
+    expect(source.query.filter).toEqual(filter)
+    expect(source.query).not.toHaveProperty('sort')
+    calls.push(source)
+    const day = new Date(from + 'T09:00:00Z')
+    day.setUTCDate(day.getUTCDate() + 2)
+    return route.fulfill({ json: { scope, items: [{ source: 0, allDay: false, row: {
+      id, version: 3, values: { start: day.toISOString(), name: 'Session', phase: 'new' },
+    } }], sources: [{}] } })
+  })
+  await page.goto('/crm/Task')
+  const tab = page.getByRole('tab', { name: view.name })
+  const menu = page.getByRole('button', { name: 'View options' })
+  await tab.hover()
+  await menu.click()
+  await page.getByRole('menuitem', { name: 'Calendar · for me' }).click()
+  await expect(page.getByRole('button', { name: 'Next month' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Planning', exact: true })).toHaveCount(0)
+  await tab.hover()
+  await menu.click()
+  await page.getByRole('menuitem', { name: 'View settings' }).click()
+  const form = page.getByRole('dialog', { name: 'Calendar settings' })
+  for (const [label, value] of [['Default view', 'Week'], ['End field', 'No end'], ['Event color field', 'Stage']]) {
+    await form.getByRole('combobox', { name: label }).click()
+    await page.getByRole('option', { name: value, exact: true }).click()
+  }
+  const saved = page.waitForResponse('**/api/web/workspace/preferences')
+  await form.getByRole('button', { name: 'Apply' }).click()
+  expect((await saved).request().postData()).not.toContain('Session')
+  await expect(page.getByRole('button', { name: 'Next week' })).toBeVisible()
+  await page.reload()
+  await expect(tab).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('button', { name: 'Next week' })).toBeVisible()
+  await expect(page.getByText('Session', { exact: true })).toBeVisible()
+  expect(calls.at(-1)).toMatchObject({ startField: 'start', colorField: 'phase', query: { filter } })
+  expect(calls.at(-1)).not.toHaveProperty('endField')
+})
+
+test('global source visibility and field choices survive a reload', async ({ page }) => {
+  const calls: object[] = []
+  await page.route('**/api/web/presentation/calendar', route => {
+    calls.push(route.request().postDataJSON().sources[0])
+    return route.fulfill({ json: { scope, items: [], sources: [{}] } })
+  })
+  await page.goto('/crm/calendar')
+  await page.getByRole('button', { name: 'Calendar settings' }).click()
+  const form = page.getByRole('dialog', { name: 'Calendar settings' })
+  await form.getByRole('combobox', { name: 'Start field' }).click()
+  await page.getByRole('option', { name: 'end', exact: true }).click()
+  const applied = page.waitForResponse('**/api/web/workspace/preferences')
+  await form.getByRole('button', { name: 'Apply' }).click()
+  await applied
+  await expect.poll(() => calls.at(-1)).toMatchObject({ object: 'Task', startField: 'end' })
+  const toggle = page.locator('[data-shell=menu]').getByRole('checkbox', { name: 'Tasks' })
+  const hidden = page.waitForResponse('**/api/web/workspace/preferences')
+  await toggle.click()
+  await hidden
+  await page.reload()
+  await expect(toggle).not.toBeChecked()
+  const before = calls.length
+  await toggle.click()
+  await expect.poll(() => calls.length).toBeGreaterThan(before)
+  expect(calls.at(-1)).toMatchObject({ object: 'Task', startField: 'end' })
+  expect(calls.at(-1)).not.toHaveProperty('endField')
+})
+
+test('restores a reviewed selection of two resources using fresh resource rows', async ({ page }) => {
+  const ids = [resource, id]
+  const queries: string[][] = []
+  await page.route('**/api/web/records/PlanningResource/query', route => route.fulfill({ json: {
+    items: ids.map((key, index) => ({ id: key, version: 3, values: { name: 'Room ' + (index + 1) } })),
+  } }))
+  await page.route('**/api/web/presentation/calendar', route => route.fulfill({ json: { scope, items: [], sources: [{}] } }))
+  await page.route('**/api/web/planning/calendar', route => {
+    queries.push(route.request().postDataJSON().resourceIds)
+    return route.fulfill({ json: { items: [] } })
+  })
+  const calendar = page.getByRole('tab', { name: 'Calendar', exact: true })
+  const planning = page.getByRole('button', { name: 'Planning', exact: true })
+  await page.goto('/crm/Task')
+  await calendar.click()
+  await planning.click()
+  await expect.poll(() => queries.at(-1)).toEqual([resource])
+  await page.getByRole('combobox', { name: 'Resources' }).click()
+  const saved = page.waitForResponse('**/api/web/workspace/preferences')
+  await page.getByRole('option', { name: 'Room 2' }).click()
+  const body = (await saved).request().postDataJSON()
+  expect(body.values['recordViews.Task'].resources.calendar).toEqual(ids)
+  await expect.poll(() => queries.at(-1)).toEqual(ids)
+  queries.length = 0
+  await page.reload()
+  await calendar.click()
+  await planning.click()
+  await expect.poll(() => queries[0]).toEqual(ids)
+})
+
+test('a rejected calendar drag reverts the event and submits only one move', async ({ page }) => {
+  const moves: object[] = []
+  await page.route('**/api/web/presentation/calendar', route => {
+    const { from } = route.request().postDataJSON()
+    const day = new Date(from + 'T09:00:00Z')
+    day.setUTCDate(day.getUTCDate() + 10)
+    const row = { id, version: 3, values: { name: 'Review', start: day.toISOString(), end: new Date(+day + 3600000).toISOString() } }
+    return route.fulfill({ json: { scope, items: [{ source: 0, row, allDay: false }], sources: [{}] } })
+  })
+  await page.route('**/api/web/presentation/calendar/move', route => {
+    moves.push(route.request().postDataJSON())
+    return route.fulfill({ status: 409, json: { error: 'conflict' } })
+  })
+  await page.goto('/crm/Task')
+  await page.getByRole('tab', { name: 'Calendar', exact: true }).click()
+  const event = page.locator('.calendar-event').filter({ hasText: 'Review' })
+  await expect(event).toBeVisible()
+  const x = await event.evaluate(node => node.getBoundingClientRect().x)
+  await event.dragTo(page.locator('.crm-calendar [data-date]').nth(12), { steps: 14 })
+  await expect(page.getByText(/The data has changed/)).toBeVisible()
+  await expect.poll(() => event.evaluate(node => node.getBoundingClientRect().x)).toBeCloseTo(x, 0)
+  expect(moves).toHaveLength(1)
+  expect(moves[0]).toMatchObject({ id, object: 'Task', version: 3, startField: 'start', endField: 'end' })
 })

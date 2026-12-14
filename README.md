@@ -39,7 +39,7 @@ It could be a CRM, a project management system, a resource planner, or something
 
 ## Features
 
-Sign in and choose **Open CRM** to work in English or Russian. The [React client](mp-frontend/README.md) builds the menu from the objects available to your account. On a new installation, an administrator can create an object, add fields and publish the configuration from settings. Open the object to create a record or choose an existing row. Use [Storybook](#storybook) to explore components with sample data.
+Sign in to enter the workspace in English or Russian. The [React client](mp-frontend/README.md) builds the menu from the objects available to your account. On a new installation, an administrator can create an object, add fields and publish the configuration from settings. Open the object to create a record or choose an existing row. Use [Storybook](#storybook) to explore components with sample data.
 
 The Go backend exposes the following capabilities through its APIs. The links describe the request formats, permissions and current limits.
 
@@ -62,7 +62,7 @@ The Go backend exposes the following capabilities through its APIs. The links de
 
 ## Project Status
 
-This branch is under active development. The [connected application](docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) handles the first administrator, invitation links, password login with optional session persistence, profile display and sign-out. It syncs explicit language and theme choices after sign-in.
+This branch is under active development. The [connected application](docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) signs you in automatically after first administrator setup or registration by invitation. You can choose **Remember me** on either registration form or at sign-in. Open the three-dot menu in the upper right to see your account or sign out. The application syncs explicit language and theme choices after sign-in.
 
 The [component catalog](mp-frontend/README.md#component-previews) includes a configurable workspace, tiled and linear CRM fields, tables, lists, kanban boards and a gallery. The [live record components](docs/architecture/CLIENT_RUNTIME.md#live-records-in-react) support WebSocket updates and queued edits. The [workspace](docs/architecture/NAVIGATION.md) connects tables, cards, drafts, saved views, trash, import, export and personal search to Go. The available board, calendar, Gantt and summary views depend on the object schema. The object editor covers a subset of the metadata API. Full workflow and policy authoring remain in development.
 
@@ -90,7 +90,7 @@ docker compose exec -T server mpcrm status
 
 Expect `install` to exit with code 0, the other five services to be healthy and the application state to be `ready`. The development installer requests pending migrations through the CLI. If setup fails, inspect `docker compose logs install server db redis web proxy` and the [installation diagnostics](docs/OPERATIONS.md#installation-diagnostics).
 
-Open [http://localhost:3200](http://localhost:3200) with the default settings or use your configured hostname and port. Keep access private while [registering the first administrator](docs/OPERATIONS.md#creating-the-first-administrator). Sign in after registration. No administrator password ships with the application.
+Open [http://localhost:3200](http://localhost:3200) with the default settings or use your configured hostname and port. Keep access private while [registering the first administrator](docs/OPERATIONS.md#creating-the-first-administrator). Registration takes you directly to the workspace. No administrator password ships with the application.
 
 React source changes reload through Vite. Rerun the start command with `--build` after changes to Go code, container scripts or frontend dependencies. Stop the project with `bash scripts/dev/test-down.sh`. Its volumes persist. Keep the checkout, project name, custom files and private state together.
 

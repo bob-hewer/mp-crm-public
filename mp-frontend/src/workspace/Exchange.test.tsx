@@ -4,7 +4,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import { Exchange } from './Exchange'
+import { useExchange } from './Exchange'
 
 const field = { type: 'short_text', create: true, update: true, multiple: false, attributes: [] }
 const schema = { object: 'Album', revision: 'r1', maxHops: 1, fields: {
@@ -13,9 +13,15 @@ const schema = { object: 'Album', revision: 'r1', maxHops: 1, fields: {
 const job = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', state: 'succeeded', processed: 1 }
 const preview = { headers: ['Title'], sample: [['First']], rows: 1, invalidRows: 0, errors: [],
   matches: { matched: 0, missing: 0, ambiguous: 0 }, columns: [{ column: 0, suggestedType: 'short_text' }] }
-const open = async () => {
+type Options = { selected?: Map<string, number>; admin?: boolean; fields?: string[] }
+function Exchange(options: Options) {
+  const { command, dialog } = useExchange({ dark: false, csrfToken: 'csrf', schema, criteria: { search: 'spring' },
+    fields: ['title'], canImport: true, ...options })!
+  return <><button onClick={command.onClick}>{command.label}</button>{dialog}</>
+}
+const open = async (options: Options = {}) => {
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
-    <Exchange dark={false} csrfToken="csrf" schema={schema} criteria={{ search: 'spring' }} fields={['title']} />
+    <Exchange {...options} />
   </QueryClientProvider></I18nProvider>)
   await userEvent.click(screen.getByRole('button', { name: 'Import and export' }))
 }
@@ -34,6 +40,41 @@ it('exports the visible columns in order within the current search and exposes t
   expect(JSON.parse(String(init.body))).toEqual({
     object: 'Album', format: 'xlsx', query: { search: 'spring' }, columns: [{ field: 'title', header: 'Title' }],
   })
+})
+
+it('exports explicit IDs with reordered and renamed columns instead of the criteria', async () => {
+  const fetcher = vi.fn(async (_url: string, _init: RequestInit) => Response.json(job, { status: 202 }))
+  vi.stubGlobal('fetch', fetcher)
+  await open({ selected: new Map([[job.id, 3]]), fields: ['title', 'internal'] })
+  await userEvent.click(await screen.findByRole('button', { name: 'Column order and headings' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Move down · Title' }))
+  const input = screen.getByRole('textbox', { name: /Title/ })
+  await userEvent.clear(input)
+  await userEvent.type(input, 'Album')
+  await userEvent.click(screen.getByRole('button', { name: 'Start export' }))
+  await screen.findByRole('button', { name: 'Download' })
+  expect(JSON.parse(String(fetcher.mock.calls[0][1].body))).toEqual({
+    object: 'Album', format: 'xlsx', ids: [job.id], columns: [{ field: 'internal', header: 'internal' }, { field: 'title', header: 'Album' }],
+  })
+})
+
+it('uses a suggested type only after an administrator chooses to add a new field', async () => {
+  const incoming = { ...preview, headers: ['score'], columns: [{ column: 0, suggestedType: 'integer' }] }
+  const bodies: FormData[] = []
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    bodies.push(init.body as FormData)
+    return Response.json(incoming)
+  }))
+  await open({ admin: true })
+  await userEvent.click(await screen.findByRole('button', { name: 'Import' }))
+  await userEvent.upload(screen.getByLabelText('Worksheet'), new File(['score\n123'], 'albums.csv'))
+  await userEvent.click(screen.getByRole('button', { name: 'Read columns' }))
+  await userEvent.click(await screen.findByRole('combobox', { name: /score/ }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Create a field' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Validate rows' }))
+  await waitFor(() => expect(bodies).toHaveLength(2))
+  const body = JSON.parse(String(bodies[1].get('options')))
+  expect(body.mapping).toEqual([{ column: 0, field: 'score', newField: { type: 'integer', label: 'score' } }])
 })
 
 it('validates a mapped CSV, applies its exact digest and reuses the write key after a lost response', async () => {

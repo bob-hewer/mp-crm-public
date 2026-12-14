@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { describeLayout, display, parseLayout, recordSchema, stageWindow } from './schema'
+import { describeLayout, display, parseLayout, recordSchema, stageWindow, translateCatalog, translateSchema } from './schema'
 
 const field = { type: 'short_text', create: true, update: true, multiple: false }
 const schema = {
@@ -51,4 +51,21 @@ it('displays members under the logical key when attributes have distinct names',
   const members = { ...field, multiple: true, type: 'multi_contact',
     attributes: [{ key: 'contactValue', role: 'value', kind: 'text', sortable: false }] }
   expect(display(members, { contacts: [{ value: 'A' }, { value: 'B' }] }, 'contacts')).toBe('A, B')
+})
+
+it('provides local identity captions after explicit translations and labels, without changing technical keys', () => {
+  const plain = schema.fields.title
+  const role = { ...schema, object: 'Role', fields: {
+    name: plain, key: plain, users: { ...plain, settings: { label: 'Staff' } },
+    groups: { ...plain, settings: { translations: { ru: 'Подразделения' } } },
+  } }
+  const ru = translateSchema(role, 'ru').fields
+  expect(ru.key.settings?.label).toBe('Ключ роли')
+  expect(ru.users.settings?.label).toBe('Staff')
+  expect(ru.groups.settings?.label).toBe('Подразделения')
+  expect(translateSchema(role, 'en').fields.key.settings?.label).toBe('Role key')
+  expect(translateSchema({ ...role, object: 'Order' }, 'ru').fields.key.settings).toBeUndefined()
+  expect(role.fields.name).not.toHaveProperty('settings')
+  expect(translateCatalog({ revision: 'r', items: [{ object: 'User', navigation: false, actions: [] }] }, 'ru').items[0])
+    .toMatchObject({ object: 'User', label: 'Пользователь', pluralLabel: 'Пользователи' })
 })

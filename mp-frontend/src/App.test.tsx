@@ -9,6 +9,8 @@ import { createI18n } from './i18n'
 
 const base = '/api/web/iam/'
 const themeUrl = '/api/web/theme'
+const recordsUrl = '/api/web/records'
+const notificationsUrl = '/api/web/notifications?limit=20'
 const profileUrl = '/api/web/profile'
 const profile = { subjectId: 'user-id', login: 'first.user', name: 'First User', email: 'account@example.org', version: 1 }
 const theme = {
@@ -23,7 +25,10 @@ function Path() {
 }
 function mount(path: string, handler: (url: string, init?: RequestInit) => Response, state?: unknown, language = 'en') {
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === notificationsUrl && init?.method === 'GET') return json({ items: [], unread: 0 })
+    if (url === recordsUrl) return json({ revision: '1', items: [] })
     if (url === themeUrl) return json(theme)
+    if (url === '/api/web/workspace') return json({ ...theme, workspace: theme.theme })
     if (url === profileUrl) return json(profile)
     return handler(url, init)
   })
@@ -66,11 +71,11 @@ it.each(['login_required', 'setup_required'])('keeps unsent %s inputs on a faile
 it('hides protected content when a background check fails', async () => {
   let offline = false
   mount('/', () => offline ? json({}, 503) : json(signedIn))
-  await screen.findByRole('heading', { name: 'MP CRM' })
+  await screen.findByTestId('work-area', {}, { timeout: 5000 })
   offline = true
   window.dispatchEvent(new Event('visibilitychange'))
   await screen.findByRole('heading', { name: 'Sign-in service unavailable' })
-  expect(screen.queryByRole('heading', { name: 'MP CRM' })).not.toBeInTheDocument()
+  expect(screen.queryByTestId('work-area')).not.toBeInTheDocument()
 })
 
 it('keeps the authenticated target and only reads the session and preferences', async () => {
@@ -90,9 +95,10 @@ it('recovers the initial target after an outage without showing either auth form
   expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
   available = true
   await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
-  await screen.findByRole('heading', { name: 'MP CRM' })
-  await screen.findByText(profile.login)
-  expect(fetcher.mock.calls.map(([url]) => url).sort()).toEqual([base + 'auth', base + 'auth', profileUrl, themeUrl])
+  await screen.findByTestId('work-area', {}, { timeout: 5000 })
+  expect(screen.getByLabelText('Location')).toHaveTextContent('/crm?tab=one#two')
+  await waitFor(() => expect(fetcher.mock.calls.map(([url]) => url).sort())
+    .toEqual([base + 'auth', base + 'auth', notificationsUrl, profileUrl, recordsUrl, themeUrl, '/api/web/workspace']))
 })
 
 it('creates the challenge only on submit, sends CSRF, then returns to the complete internal URL', async () => {
@@ -134,7 +140,9 @@ function fillRegistration() {
 it.each(['login', 'email'] as const)('previews the invited %s without an auth probe and submits all four fields', async key => {
   const identity = registration[key]
   const fetcher = mount('/register#invitationKey=private%2Bkey', url => {
-    if (url === base + 'auth') return json({ state: 'login_required' })
+    if (url === base + 'auth') return json(signedIn)
+    if (url === base + 'login/challenge') return json({ csrfToken: 'pre' })
+    if (url === base + 'login') return json({ csrfToken: 'session' })
     if (url === base + 'invitations/preview') return json({ [key]: identity })
     return new Response(null, { status: 201 })
   })
@@ -150,9 +158,11 @@ it.each(['login', 'email'] as const)('previews the invited %s without an auth pr
   expect(screen.queryByLabelText(key === 'login' ? 'Login' : 'Email')).toBeNull()
   fillRegistration()
   await userEvent.click(screen.getByRole('button', { name: 'Register' }))
-  await screen.findByRole('heading', { name: 'Sign in' })
-  expect(screen.getByLabelText('Location')).toHaveTextContent(/^\/login$/)
-  expect(fetcher.mock.calls[1][0]).toBe(base + 'register')
+  await screen.findByTestId('work-area')
+  expect(screen.getByLabelText('Location')).toHaveTextContent(/^\/crm$/)
+  expect(fetcher.mock.calls.map(([url]) => url).slice(1, 5))
+    .toEqual(['register', 'login/challenge', 'login', 'auth'].map(name => base + name))
+  expect(JSON.parse(String(fetcher.mock.calls[3][1]?.body))).toEqual({ login: registration.login, password })
   expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body))).toEqual({ ...registration, invitationKey: 'private+key' })
 })
 
@@ -197,8 +207,8 @@ it.each([
 
 it.each(['https://outside.test','//outside.test/path','/\\outside.test','/login', '/\n/['])('rejects unsafe return targets: %s', async target => {
   mount('/login',()=>json(signedIn),{returnTo:target})
-  await screen.findByRole('heading',{name:'MP CRM'})
-  expect(screen.getByLabelText('Location')).toHaveTextContent(/^\/$/)
+  await screen.findByTestId('work-area')
+  expect(screen.getByLabelText('Location')).toHaveTextContent(/^\/crm$/)
 })
 
 it('lets offline users explicitly retry reading auth', async () => {
@@ -233,8 +243,8 @@ it('retries only GET auth when the session check fails after a successful login'
   expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
   offline = false
   await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
-  await screen.findByRole('heading', { name: 'MP CRM' })
-  expect(screen.getByLabelText('Location')).toHaveTextContent('/?view=mine')
+  await screen.findByTestId('work-area', {}, { timeout: 5000 })
+  expect(screen.getByLabelText('Location')).toHaveTextContent('/crm?view=mine')
   expect(fetcher.mock.calls.filter(([url]) => url === base + 'login')).toHaveLength(1)
 })
 
@@ -252,23 +262,41 @@ it('takes first setup through registration and sign-in back to the requested pag
     state = 'authenticated'
     return json({ csrfToken: 'rotated' })
   })
-  for (const [heading, action] of [['Registration', 'Register'], ['Sign in', 'Sign in']]) {
-    await screen.findByRole('heading', { name: heading })
-    if (action === 'Register') fillRegistration()
-    else {
-      await userEvent.type(screen.getByLabelText('Login'), profile.email)
-      await userEvent.type(screen.getByLabelText('Password'), password)
-    }
-    await userEvent.click(screen.getByRole('button', { name: action }))
-  }
-  await screen.findByRole('heading', { name: 'MP CRM' })
-  expect(await screen.findByText(profile.email)).toBeVisible()
-  expect(screen.getByText(profile.login)).toBeVisible()
-  expect(screen.getByLabelText('Location')).toHaveTextContent('/?tab=settings#profile')
+  await screen.findByRole('heading', { name: 'Registration' })
+  fillRegistration()
+  await userEvent.click(screen.getByRole('checkbox', { name: 'Remember me' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Register' }))
+  await screen.findByTestId('work-area')
+  expect(screen.getByLabelText('Location')).toHaveTextContent('/crm?tab=settings#profile')
+  expect(fetcher.mock.calls.map(([url]) => url).slice(0, 5))
+    .toEqual(['auth', 'register', 'login/challenge', 'login', 'auth'].map(name => base + name))
+  expect(JSON.parse(String(fetcher.mock.calls[3][1]?.body))).toEqual({ login: registration.login, password, rememberMe: true })
+  expect(new Headers(fetcher.mock.calls[3][1]?.headers).get('X-CSRF-Token')).toBe('pre')
   for (const [, init] of fetcher.mock.calls) {
     expect(init?.credentials).toBe('same-origin')
     expect(init?.redirect).toBe('error')
   }
+})
+
+it.each(['login/challenge', 'login'])('never repeats registration when automatic %s fails', async failed => {
+  let registered = false
+  const fetcher = mount('/crm/Order?mine=1#detail', url => {
+    if (url === base + 'auth') return json({ state: registered ? 'login_required' : 'setup_required' })
+    if (url === base + 'register') {
+      registered = true
+      return new Response(null, { status: 201 })
+    }
+    if (url === base + failed) return json({ error: 'iam_unavailable' }, 503)
+    return json({ csrfToken: 'pre' })
+  })
+  await screen.findByLabelText('Full Name')
+  fillRegistration()
+  await userEvent.click(screen.getByRole('button', { name: 'Register' }))
+  await screen.findByRole('heading', { name: 'Sign in' })
+  expect(screen.getByRole('alert')).toHaveTextContent(/account was created/i)
+  expect(screen.getByLabelText('Password')).toHaveValue('')
+  expect(fetcher.mock.calls.filter(([url]) => url === base + 'register')).toHaveLength(1)
+  expect(fetcher.mock.calls.filter(([url]) => url === base + failed)).toHaveLength(1)
 })
 
 it('asks for a fresh challenge on a second sign-in attempt', async () => {
@@ -287,7 +315,7 @@ it('asks for a fresh challenge on a second sign-in attempt', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('The login or password is incorrect.')
   await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
-  await screen.findByRole('heading', { name: 'MP CRM' })
+  await screen.findByTestId('work-area', {}, { timeout: 5000 })
   expect(challenge).toBe(2)
 })
 
@@ -394,7 +422,7 @@ it('does not resubmit, roll back the selection or fail sign-in on a preferences 
   await userEvent.type(screen.getByLabelText('Password'), 'password')
   await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
   await screen.findByText(/Account preferences are unavailable/)
-  expect(await screen.findByText(profile.login)).toBeVisible()
+  expect(await screen.findByTestId('work-area')).toBeVisible()
   expect(screen.getByRole('main').closest('.scheme-dark')).not.toBeNull()
   const writes = fetcher.mock.calls.filter(([url]) => url === themeUrl + '/preferences')
   expect(writes).toHaveLength(1)
@@ -411,15 +439,16 @@ it('keeps the active profile on rejected logout and leaves only after Go confirm
     signOuts++
     return new Response(null, { status: signOuts === 1 ? 503 : 204 })
   })
+  await userEvent.click(await screen.findByRole('button', { name: 'User menu' }))
   await screen.findByText(profile.name)
   const button = screen.getByRole('button', { name: 'Sign out' })
   await userEvent.click(button)
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not sign out.')
-  expect(screen.getByText(profile.login)).toBeVisible()
+  expect(screen.getByText(profile.name)).toBeVisible()
   expect(button).toBeEnabled()
   await userEvent.click(button)
   await screen.findByRole('heading', { name: 'Sign in' })
-  expect(screen.queryByText(profile.login)).not.toBeInTheDocument()
+  expect(screen.queryByText(profile.name)).not.toBeInTheDocument()
   expect(screen.getByLabelText('Location')).toHaveTextContent(/^\/login$/)
   const requests = fetcher.mock.calls.filter(([url]) => url === base + 'logout')
   expect(requests).toHaveLength(2)
@@ -469,4 +498,11 @@ it('explains an expired password link without starting a session', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'Save password' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Request a new link')
   expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+it('keeps the original destination when leaving the password form for sign-in', async () => {
+  const destination = '/crm/preferences?mode=all#appearance'
+  mount('/reset-password#resetKey=one-use', () => json(signedIn), { returnTo: destination })
+  await userEvent.click(await screen.findByRole('link', { name: 'Back to sign-in' }))
+  await waitFor(() => expect(screen.getByLabelText('Location')).toHaveTextContent(destination))
 })

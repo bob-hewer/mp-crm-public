@@ -1,6 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Schema } from './schema'
-import { calendarFields, calendarEntry, calendarMove, loadCalendar, reservation, resourcePage } from './calendar-model'
+import {
+  calendarFields, calendarEntry, calendarMove, calendarStreams, defaultCalendarSource, loadCalendar,
+  loadCalendarStreams, reservation, resourcePage, workspaceEntries, configuredSource, calendarDisplay, globalCalendar,
+} from './calendar-model'
 
 const field = (key: string, type = 'date') => ({
   type, create: true, update: true, multiple: false,
@@ -23,6 +26,20 @@ it('selects only sortable local dates with the required filter operators', () =>
   expect(calendarFields({ ...schema, fields: { ...schema.fields, hidden } })).toEqual(['starts', 'ends', 'createdAt'])
 })
 
+it('allows explicit point mappings, and rejects stale fields, invalid hours and resource IDs in global options', () => {
+  const mapping = { startField: 'ends', titleField: 'title' }
+  expect(configuredSource(schema, mapping)).toMatchObject({ object: 'Order', startField: 'ends' })
+  expect(configuredSource(schema, { ...mapping, startField: 'removed' })).toBeUndefined()
+  expect(configuredSource(schema, { ...mapping, endField: 'createdAt' })).toBeUndefined()
+  expect(configuredSource(schema, { ...mapping, titleField: 'starts' })).toBeUndefined()
+  expect(configuredSource(schema, { ...mapping, colorField: 'title' })).toBeUndefined()
+  const display = { period: 'day', startHour: 10, endHour: 10 }
+  expect(calendarDisplay.safeParse(display).success).toBe(false)
+  expect(globalCalendar.safeParse({ hidden: ['Order'], objects: { Order: mapping },
+    display: { ...display, endHour: 24 } }).success).toBe(true)
+  expect(globalCalendar.safeParse({ resources: [id] }).success).toBe(false)
+})
+
 it('queries a half-open local range and follows the current source cursor without an idempotency key', async () => {
   const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
     Response.json({ scope: { revision: 'v1', acl: 1, cursor: 2, objects: ['Order'] },
@@ -39,6 +56,28 @@ it('queries a half-open local range and follows the current source cursor withou
     from: '2026-03-01', to: '2026-04-01', timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     sources: [{ ...source, query: { cursor: 'first', fields: [] } }],
   })
+})
+
+it('keeps the active criteria and color mapping on every page, without sending local presentation data', async () => {
+  const criteria = { filter: { field: 'title', op: 'eq', value: 'Visit' }, search: 'team' }
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
+    Response.json({ scope: { revision: 'v1', acl: 1, cursor: 2, objects: ['Order'] }, items: [], sources: [{}] }))
+  vi.stubGlobal('fetch', fetch)
+  await loadCalendar({ ...source, criteria, colorField: 'stage', colors: { won: '#abcdef' } }, range, 'csrf', 'more')
+  expect(JSON.parse(String(fetch.mock.calls[0][1].body)).sources).toEqual([{ ...source, colorField: 'stage',
+    query: { ...criteria, fields: [], includeAvatar: false, includeCover: false, cursor: 'more', limit: 200 } }])
+})
+
+it('checks field visibility before turning calendar values into a title, time or enum color', () => {
+  const mapping = { ...source, colorField: 'stage', colors: { won: '#abcdef' }, label: 'Order' }
+  const full = { ...row, values: { ...row.values, stage: 'won' } }
+  const event = { row: full, source: 0, allDay: true }
+  expect(calendarEntry(mapping, event)).toMatchObject({ title: 'Order 1', color: '#abcdef' })
+  const hidden = { visible: false }
+  const masked = calendarEntry(mapping, { ...event, row: { ...full, ruleStates: { stage: hidden, title: hidden } } })
+  expect(masked?.title).toEqual('Order')
+  expect(masked?.color).toBeUndefined()
+  expect(calendarEntry(mapping, { ...event, row: { ...full, ruleStates: { starts: hidden } } })).toBeUndefined()
 })
 
 it('preserves local days on a move and omits the visual fallback end of a point', () => {
@@ -69,4 +108,67 @@ it('reads resource occupancy in the same interval using its own continuation', a
   expect(JSON.parse(String(init.body))).toMatchObject({
     start: range.start.toISOString(), end: range.end.toISOString(), resourceIds: [id], cursor: 'after',
   })
+})
+
+it('chooses a business interval, ignores audit dates and requires an authorized end and title', () => {
+  const end = field('end', 'datetime')
+  end.attributes[0].operators.push('isNull')
+  const fields = { createdAt: field('createdAt', 'datetime'), updatedAt: field('updatedAt') }
+  expect(defaultCalendarSource({ ...schema, fields })).toBeUndefined()
+  expect(defaultCalendarSource({ ...schema, fields: { ...schema.fields, end, start: field('start', 'datetime') } }))
+    .toMatchObject({ object: 'Order', startField: 'start', endField: 'end', titleField: 'title', revision: 'v1' })
+  const fallback = defaultCalendarSource({ ...schema, fields: { ...fields, start: field('start'), end } })
+  expect(fallback?.startField).toBe('start')
+  expect(fallback?.endField).toBeUndefined()
+  expect(fallback?.titleField).toBeUndefined()
+})
+
+it('batches over sixteen sources, budgets 200 records, and translates per-source continuations and identities', async () => {
+  const sources = Array.from({ length: 17 }, (_, index) =>
+    ({ ...source, object: 'Object' + index, label: 'Label ' + index, revision: 'v1' }))
+  const calls: { object: string; label?: string; revision?: string; query: { cursor?: string; limit: number } }[][] = []
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    const { sources: batch } = JSON.parse(String(init.body))
+    calls.push(batch)
+    const page = calls.length
+    return Response.json({
+      scope: { revision: 'v1', acl: 1, cursor: 9 - page, objects: batch.map((s: { object: string }) => s.object) },
+      items: [{ row: { ...row, version: page }, source: 0, allDay: true }],
+      sources: batch.map((_: unknown, i: number) => i === 0 && page === 2 ? { nextCursor: 'after' } : {}),
+    })
+  }))
+  const first = await loadCalendarStreams(sources, calendarStreams(sources), range, 'csrf')
+  expect(calls.map(call => call.length)).toEqual([16, 1])
+  expect(calls.flat().reduce((sum, s) => sum + s.query.limit, 0)).toBeLessThanOrEqual(200)
+  expect(calls.flat().every(s => !('label' in s) && !('revision' in s))).toBe(true)
+  expect(first.scope.objects).toEqual(sources.map(s => s.object))
+  expect(first.scope.cursor).toBe(7)
+  const second = await loadCalendarStreams(sources, first.next, range, 'csrf')
+  expect(calls[2]).toMatchObject([{ object: 'Object16', query: { cursor: 'after', limit: calls[1][0].query.limit } }])
+  expect(second.next).toHaveLength(0)
+  const entries = workspaceEntries(sources, [first, second])
+  expect(entries.map(item => item.id)).toHaveLength(2)
+  expect(entries[0].id).not.toEqual(entries[1].id)
+  expect(entries.find(item => item.object === 'Object16')).toMatchObject({
+    version: 3, recordId: id, title: 'Order 1', sourceLabel: 'Label 16',
+  })
+})
+
+it('does not merge events across changed catalog revisions', async () => {
+  const sources = [{ ...source, revision: 'v1' }]
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    scope: { revision: 'v2', acl: 1, cursor: 1, objects: ['Order'] }, items: [], sources: [{}],
+  })))
+  await expect(loadCalendarStreams(sources, calendarStreams(sources), range, 'csrf')).rejects.toMatchObject({ status: 409 })
+})
+
+it('keeps date-only events at midnight in the selected zone when moving across a DST boundary', () => {
+  const zone = 'America/New_York'
+  const source = { object: 'Task', startField: 'date', endField: 'end' }
+  const item = calendarEntry(source, { source: 0, allDay: true,
+    row: { id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', version: 3, values: { date: '2026-03-08', end: '2026-03-09' } } }, zone)!
+  expect(item.date.toISOString()).toBe('2026-03-08T05:00:00.000Z')
+  expect(item.end.toISOString()).toBe('2026-03-09T04:00:00.000Z')
+  expect(calendarMove(source, item, { date: new Date('2026-03-09T04:00:00Z'),
+    end: new Date('2026-03-10T04:00:00Z'), allDay: true }, zone)).toMatchObject({ start: '2026-03-09', end: '2026-03-10' })
 })

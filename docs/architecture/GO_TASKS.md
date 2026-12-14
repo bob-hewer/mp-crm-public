@@ -41,6 +41,8 @@ To move a branch, distribute work or resolve a scheduling conflict, submit the a
 
 Send the approved proposal to `POST /tasks/apply` with an `Idempotency-Key`. A stale version or a rejected change rolls back the full proposal. Refresh the affected records on a conflict. For a branch transfer include every descendant whose list changes. To resolve a dependency conflict, adjust the predecessor or successor dates the user can edit, then preview again. The server never changes another record's dates implicitly.
 
+The [task editor](../../mp-frontend/src/workspace/TaskEditor.tsx) and [Gantt](../../mp-frontend/src/workspace/TaskGantt.tsx) use the same [review](../../mp-frontend/src/workspace/TaskPlanReview.tsx). They show the server projection of the changes, retain the original command and reuse its key if a response is lost. Dragging a booked task cannot replace its allocations. Use [reservation commands](GO_RESOURCES.md#task-consistency) for that operation.
+
 The same [invariants](../../mp-backend/internal/postgres/task_checks.go) apply to generic record commands, imports, workflows, deletion and restoration. Only the final state is checked across a coordinated plan.
 
 The transaction selects checks from the [pending journal](GO_HISTORY.md#commit-boundary). A normal update contributes changed scalar attributes and relation endpoints. Preview uses the addressed fields before the journal has removed unchanged values. Creation, deletion and restoration select every applicable check. Purging an inactive record does not change the active schedule.

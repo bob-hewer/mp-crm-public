@@ -20,7 +20,7 @@ type LineProps = {
   date: ReactNode
   amount: ReactNode
   onOpen: () => void
-  selection: { dark: boolean; label: string; checked: boolean; onChange: (checked: boolean) => void }
+  selection?: { dark: boolean; label: string; checked: boolean; onChange: (checked: boolean) => void }
 }
 
 export function RecordLine({ layout, title, reference, icon, branch, detail, status, person, date, amount, onOpen, selection }: LineProps) {
@@ -30,14 +30,14 @@ export function RecordLine({ layout, title, reference, icon, branch, detail, sta
         onClick={onOpen}>{title}</Button>
     } />
   )
-  const checkbox = (
+  const checkbox = selection && (
     <div className="w-control-md shrink-0">
       <CheckboxControl appearance={{ ...defaultAppearance, variant: 'none', dark: selection.dark }} label={selection.label}
         checked={selection.checked} onCheckedChange={selection.onChange}>{false}</CheckboxControl>
     </div>
   )
   if (layout === 'twoLines') return (
-    <div className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-1">
+    <div className={`grid min-w-0 flex-1 items-center gap-1 ${selection ? 'grid-cols-[auto_minmax(0,1fr)]' : 'grid-cols-1'}`}>
       {checkbox}
       <div className="flex items-center gap-2">
         {icon && <span className="hidden shrink-0 text-muted sm:inline-flex">{icon}</span>}
@@ -45,7 +45,7 @@ export function RecordLine({ layout, title, reference, icon, branch, detail, sta
         <span className="max-w-1/4 shrink-0 sm:max-w-none">{status}</span>
         <span className="ms-auto shrink-0 font-semibold tabular-nums">{amount}</span>
       </div>
-      <div className={`flex min-w-0 items-center gap-2 text-muted ${textClasses('small')} ${branch ? 'col-span-2 ps-1.75' : 'col-start-2'}`}>
+      <div className={`flex min-w-0 items-center gap-2 text-muted ${textClasses('small')} ${selection ? branch ? 'col-span-2 ps-1.75' : 'col-start-2' : ''}`}>
         {branch}
         <span className="hidden shrink-0 tabular-nums sm:inline">{reference}</span>
         <span className="truncate">{detail}</span>

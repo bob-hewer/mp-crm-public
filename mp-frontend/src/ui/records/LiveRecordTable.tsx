@@ -1,13 +1,13 @@
 import { Button } from '@base-ui/react/button'
 import { setupI18n } from '@lingui/core'
 import { hashKey } from '@tanstack/react-query'
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useLiveRecords, type LiveQuery, type LiveRecords, type LiveRecordsOptions } from '../../record-live'
 import type { RecordRow } from '../../records'
 import en from '../../../resources/i18n/en/fields.json'
 import ru from '../../../resources/i18n/ru/fields.json'
 import { useFieldPresentation } from '../field-presentation'
-import { RecordTable, type RecordColumns, type TableWindow, type VirtualTable } from './RecordTable'
+import { RecordTable, type EditColumns, type RecordColumns, type TableWindow, type VirtualTable } from './RecordTable'
 
 type Props = Pick<LiveRecordsOptions, 'object' | 'csrfToken' | 'onReset'> & {
   label: string
@@ -15,13 +15,17 @@ type Props = Pick<LiveRecordsOptions, 'object' | 'csrfToken' | 'onReset'> & {
   initialSort?: LiveQuery['sort']
   onOrderChange?: (order: LiveQuery['sort']) => void
   onRowOpen?: (row: RecordRow) => void
+  selectRow?: (row: RecordRow) => ReactNode
+  lineCount?: 1 | 2 | 4
+  editColumns?: EditColumns
+  decoration?: { fields: string[]; color: (row: RecordRow) => string | undefined }
   onStatusChange?: (status: LiveRecords['status']) => void
   onTotalChange?: (total: number | undefined) => void
   // Column IDs are logical field names or related display paths. Values can
   // contain several wire attributes and are decoded by the column accessor.
   // Supply an attribute marked sortable by the schema, e.g. priceValue for price.
   columns: (RecordColumns<RecordRow>[number] & { id: string; sortAttribute?: string })[]
-  viewport: Pick<VirtualTable, 'height' | 'rowHeight' | 'columnWidth'>
+  viewport: Pick<VirtualTable, 'height' | 'rowHeight' | 'columnWidth' | 'columnLayout'>
   query?: Pick<LiveQuery, 'search' | 'filter' | 'filterText' | 'includeAvatar' | 'includeCover'>
 }
 
@@ -35,7 +39,7 @@ function windowOffset(range: TableWindow, offset: number, limit: number) {
 // A virtual table owns one subscription regardless of how often the viewport
 // moves. The visible page keeps its own offset until the server confirms a move.
 export function LiveRecordTable({ object, csrfToken, onReset, label, emptyLabel, columns, viewport, query,
-  initialSort, onOrderChange, onRowOpen, onStatusChange, onTotalChange }: Props) {
+  initialSort, onOrderChange, onRowOpen, onStatusChange, onTotalChange, selectRow, lineCount, editColumns, decoration }: Props) {
   const limit = Math.min(200, Math.max(50, Math.ceil(viewport.height / (viewport.rowHeight ?? 41)) * 3 + 12))
   const criteria = hashKey([object, query?.search, query?.filter, query?.filterText])
   const [position, setPosition] = useState<{ criteria: string; offset: number; pages?: number[] }>({ criteria, offset: 0 })
@@ -48,8 +52,11 @@ export function LiveRecordTable({ object, csrfToken, onReset, label, emptyLabel,
   })), [columns])
   const keys = viewport.columnWidth ? visible : columns.map(column => column.id)
   const relatedFields = keys?.filter(key => key.includes('.'))
+  const direct = keys?.filter(key => !key.includes('.')) ?? []
+  const projection = decoration ? [...new Set([...direct, ...decoration.fields])] : direct
+  const fits = projection.length <= 1000
   const selection = keys && {
-    ...query, sort, fields: keys.filter(key => !key.includes('.')),
+    ...query, sort, fields: fits ? projection : direct,
     relatedFields: relatedFields?.length ? relatedFields : undefined,
     includeTotal: true, offset, limit,
   }
@@ -98,7 +105,8 @@ export function LiveRecordTable({ object, csrfToken, onReset, label, emptyLabel,
   const pending = live.status !== 'ready' || live.query?.offset !== offset
   const button = 'cursor-pointer rounded px-2 py-1 text-content hover:bg-record-hover disabled:cursor-default disabled:opacity-50'
   return <><RecordTable label={label} emptyLabel={live.status === 'ready' ? emptyLabel : ''}
-    columns={tableColumns} data={live.rows} rowId={row => row.id} onRowOpen={onRowOpen}
+    columns={tableColumns} data={live.rows} rowId={row => row.id} onRowOpen={onRowOpen} selectRow={selectRow} lineCount={lineCount}
+    editColumns={editColumns} rowColor={fits ? decoration?.color : undefined}
     sort={sort?.flatMap(entry => {
       const field = columns.find(column => column.sortAttribute === entry.field)?.id
       return field ? [{ field, desc: !!entry.desc }] : []

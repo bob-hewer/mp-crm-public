@@ -1,5 +1,3 @@
-import { setupI18n } from '@lingui/core'
-import { compileMessage } from '@lingui/message-utils/compileMessage'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import {
   createCapacitySchedule, type GanttTask, type ResourceDragConfig, type TaskEdit, type TimeAxis,
@@ -7,9 +5,8 @@ import {
 import { IconX } from '@tabler/icons-react'
 import { addDays, addMinutes, addMonths, differenceInCalendarDays, setHours, startOfDay, startOfMonth } from 'date-fns'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import en from '../../../resources/i18n/en/calendar.json'
+import type en from '../../../resources/i18n/en/calendar.json'
 import fieldsEn from '../../../resources/i18n/en/fields.json'
-import ru from '../../../resources/i18n/ru/calendar.json'
 import fieldsRu from '../../../resources/i18n/ru/fields.json'
 import { ButtonControl } from '../ActionControls'
 import { InterfaceSettings, type InterfaceLocale } from '../InterfaceSettings'
@@ -23,6 +20,7 @@ import { useShellLabels } from '../shell/shell-labels'
 import type { CalendarRange } from '../shell/shell-records'
 import { administrator, previewUsers, type PreviewUser } from '../shell/shell-views'
 import { ResourceTimeline, useResourceView } from './AssignmentTimeline'
+import { useCalendarLabels } from './calendar-labels'
 import { bookingRooms, previewResources, studioIds } from './sample-resources'
 import { GanttPreview, type PlanningAssignments } from './GanttPreview'
 import { defaultColumnsPercent, TimelineColumns } from './useTimelineViewport'
@@ -32,10 +30,7 @@ import {
 } from './calendar-layouts'
 
 // Task owners are the same musicians as in the relation picker preview.
-const messages = {
-  en: { ...fieldsEn, ...en },
-  ru: { ...fieldsRu satisfies typeof fieldsEn, ...ru satisfies typeof en },
-}
+const fields = { en: fieldsEn, ru: fieldsRu satisfies typeof fieldsEn }
 
 type Kind = 'standard' | 'resources' | 'timeline' | 'gantt' | 'planning'
 type Studio = keyof typeof studios
@@ -221,12 +216,7 @@ function CalendarPage({ kind, assignments }: PreviewPage) {
   const { style } = usePreviewTheme(dark)
   const portal = useRef<HTMLDivElement>(null)
   const t = useShellLabels(locale)
-  const text = useMemo<CalendarPreviewProps['text']>(() => {
-    // Compile each label once, including ICU parameters in static Storybook builds.
-    const catalog = Object.fromEntries(Object.entries(messages[locale]).map(([key, value]) => [key, compileMessage(value)]))
-    const i18n = setupI18n({ locale, messages: { [locale]: catalog } })
-    return (key, params) => i18n._(key, params)
-  }, [locale])
+  const text = useCalendarLabels(locale, fields[locale])
   const [today] = useState(() => startOfDay(new Date()))
   const [selected, select] = useState<CalendarSelection & { suffix?: string; resourceSuffix?: string }>()
   const title = selected ? text(selected.name) + (selected.suffix ?? '') : ''

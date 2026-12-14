@@ -10,6 +10,7 @@ const auth = z.discriminatedUnion('state', [
 
 const profile = z.object({
   subjectId: z.string().min(1), login: z.string().min(1), name: z.string(), email: z.string().optional(),
+  version: z.int().positive(),
 })
 const invitation = z.union([
   z.strictObject({ email: z.string().min(1) }),
@@ -71,6 +72,22 @@ export async function readAuth() {
 export async function readProfile(signal: AbortSignal) {
   const response = await request('profile', { signal })
   return profile.parse(await response.json())
+}
+
+export async function renameProfile(csrfToken: string, subjectId: string, version: number, name: string) {
+  const response = await request('profile', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+    body: JSON.stringify({ version, name }),
+  })
+  return profile.extend({ subjectId: z.literal(subjectId) }).parse(await response.json())
+}
+
+export async function revokeSessions(csrfToken: string, change?: { currentPassword: string; newPassword: string }) {
+  const response = await request(change ? 'iam/password/change' : 'iam/sessions/revoke', {
+    method: 'POST', headers: { 'X-CSRF-Token': csrfToken, ...(change && { 'Content-Type': 'application/json' }) },
+    body: change && JSON.stringify(change),
+  })
+  if (response.status !== 204) throw new IAMError(response.status)
 }
 
 export async function signOut(csrfToken: string) {

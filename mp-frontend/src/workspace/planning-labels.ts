@@ -1,5 +1,6 @@
+import type { CalendarOptions } from '@fullcalendar/react'
 import { setupI18n } from '@lingui/core'
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import en from '../../resources/i18n/en/planning.json'
 import ru from '../../resources/i18n/ru/planning.json'
 import { useShellLabels } from '../ui/shell/shell-labels'
@@ -18,7 +19,8 @@ export function usePlanningLabels(dark: boolean) {
 export function useCalendarDates() {
   const [today] = useState(() => new Date())
   const [range, setRange] = useState<Interval>()
-  const datesSet = ({ start, end }: Interval) => setRange(old =>
-    old && +old.start === +start && +old.end === +end ? old : { start, end })
-  return { today, range, datesSet }
+  const datesSet = useCallback(({ start, end }: Interval) => setRange(old =>
+    old && +old.start === +start && +old.end === +end ? old : { start, end }), [])
+  const rangeOptions = useMemo<CalendarOptions>(() => ({ datesSet }), [datesSet])
+  return { today, range, rangeOptions }
 }

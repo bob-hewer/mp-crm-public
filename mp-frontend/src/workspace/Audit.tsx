@@ -1,0 +1,84 @@
+import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { z } from 'zod'
+import { request } from '../records'
+import { ButtonControl } from '../ui/ActionControls'
+import { FieldSet } from '../ui/field-presentation'
+import { Alert } from '../ui/feedback/Feedback'
+import { Choice, TextEntry } from './BuilderFields'
+import { Navigation, OperationDialog, OperationsTable, useOperations, type OperationsProps } from './Operations'
+import { quiet, useSubject } from './runtime'
+import { objectKey } from './schema'
+
+const events = ['create', 'update', 'delete', 'restore'] as const
+const entry = z.object({
+  eventId: z.int().positive(), object: objectKey, id: z.guid(), action: z.enum(events), at: z.string(),
+  version: z.int().positive(), actorId: z.guid().optional(),
+  before: z.record(z.string(), z.json()), after: z.record(z.string(), z.json()),
+})
+const page = z.object({ items: entry.array(), nextBefore: z.int().positive().optional() })
+const initial = { object: '', recordId: '', actorId: '', action: 'all' }
+
+export function Audit({ dark }: OperationsProps) {
+  const { op, action, primary, t, date, i18n, problem } = useOperations(dark)
+  const subject = useSubject()
+  const [detail, open] = useState<z.infer<typeof entry>>()
+  const [draft, set] = useState(initial)
+  const [filter, apply] = useState(initial)
+  const [pages, go] = useState<number[]>([])
+  const objectError = draft.object && !objectKey.safeParse(draft.object).success
+  const invalid = (value: string) => !!value && !z.guid().lowercase().safeParse(value).success
+  const params = new URLSearchParams({ limit: '50' })
+  if (filter.object) params.set('object', filter.object)
+  if (filter.recordId) params.set('recordId', filter.recordId)
+  if (filter.actorId) params.set('actorId', filter.actorId)
+  if (filter.action !== 'all') params.set('action', filter.action)
+  if (pages.length) params.set('before', String(pages.at(-1)))
+  const query = useQuery({
+    ...quiet, queryKey: ['crm', 'audit', subject, params.toString()],
+    queryFn: async ({ signal }) => page.parse(await request('admin/audit?' + params, { method: 'GET' }, signal)),
+  })
+  const next = query.data?.nextBefore
+  const blocked = query.isFetching || !!objectError || invalid(draft.recordId) || invalid(draft.actorId)
+  function submit(value: typeof initial) {
+    if (JSON.stringify(value) === JSON.stringify(filter) && !pages.length) void query.refetch()
+    apply(value)
+    go([])
+  }
+  return <FieldSet usage="admin" locale={i18n.locale}>
+    <section className="@container min-h-0 flex-1 overflow-auto p-3 sm:p-5" aria-label={op('audit')}>
+      <div className="mx-auto grid max-w-7xl gap-3">
+        <h1 className="text-xl font-semibold">{op('audit')}</h1>
+        <form className="grid gap-2 @2xl:grid-cols-2 @6xl:grid-cols-4"
+          onSubmit={event => { event.preventDefault(); if (!blocked) submit(draft) }}>
+          <TextEntry dark={dark} label={op('object')} value={draft.object} required={false}
+            issue={objectError ? op('invalidObject') : undefined} change={object => set({ ...draft, object: object.trim() })} />
+          {(['recordId', 'actorId'] as const).map(key =>
+            <TextEntry key={key} dark={dark} label={op(key === 'actorId' ? 'actor' : key)} value={draft[key]} required={false}
+              issue={invalid(draft[key]) ? op('invalidId') : undefined} change={value => set({ ...draft, [key]: value.trim() })} />)}
+          <Choice dark={dark} label={op('event')} items={['all', ...events]} value={draft.action}
+            display={op} change={action => set({ ...draft, action })} />
+          <div className="flex items-center gap-2">
+            <ButtonControl type="submit" label={t('apply')} appearance={primary} disabled={blocked} />
+            <ButtonControl type="button" label={t('clear')} appearance={action} onClick={() => { set(initial); submit(initial) }} />
+          </div>
+        </form>
+        {query.isError ? <Alert dark={dark} tone="error" title={problem(query.error)} /> :
+          query.isPending ? <p role="status">{t('loading')}</p> : !query.data.items.length ? <p>{op('noEvents')}</p> :
+          <OperationsTable columns={[op('time'), op('event'), op('object'), op('recordId'), op('actor'), '']}>
+            {query.data.items.map(row => <tr key={row.eventId} className="hover:bg-elevated">
+              <td><time dateTime={row.at}>{date(row.at)}</time></td><td>{op(row.action)}</td>
+              <td>{row.object}</td><td className="font-mono text-xs">{row.id}</td>
+              <td className="font-mono text-xs">{row.actorId}</td>
+              <td><ButtonControl label={t('details')} appearance={action} onClick={() => open(row)} /></td>
+            </tr>)}
+          </OperationsTable>}
+        <Navigation dark={dark} busy={query.isFetching} previous={pages.length ? () => go(pages.slice(0, -1)) : undefined}
+          next={next ? () => go([...pages, next]) : undefined} />
+      </div>
+      {detail && <OperationDialog dark={dark} title={t('details')} close={() => open(undefined)}>
+        <pre className="min-w-0 overflow-auto text-xs">{JSON.stringify(detail, null, 2)}</pre>
+      </OperationDialog>}
+    </section>
+  </FieldSet>
+}

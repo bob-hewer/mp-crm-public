@@ -1,5 +1,5 @@
 import { useVirtualizer, type Range, type VirtualItem } from '@tanstack/react-virtual'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { splitWheelAxes } from '../wheel-scroll'
 
 export type TableWindow = {
@@ -10,11 +10,15 @@ export type TableWindow = {
   columnIds: string[]
 }
 
+export type ColumnStyle = { width?: number; pinned?: 'left' | 'right' }
+export type ColumnLayout = Record<string, ColumnStyle>
+
 export type VirtualTable = {
   height: number
   rowHeight?: number
-  /** Use uniform widths and virtualize flat column sets. */
+  /** Default width for a virtualized flat column set. */
   columnWidth?: number
+  columnLayout?: ColumnLayout
   /** A server page starts at offset. The full row count owns the scroll extent. */
   offset?: number
   total?: number
@@ -60,18 +64,62 @@ function tracks(items: VirtualItem[], size: number, margin = 0) {
 
 type Entry = { id: string }
 
+function columnGeometry(columns: Entry[], layout: ColumnLayout | undefined, width: number | undefined, viewportWidth: number) {
+  if (!width || !layout) return
+  const styles: CSSProperties[] = []
+  const pinned: number[] = []
+  let left = 0
+  let right = 0
+  let explicit = false
+  for (const [index, column] of columns.entries()) {
+    const item = layout[column.id]
+    const size = item?.width ?? width
+    explicit ||= item?.width !== undefined
+    styles.push({ width: size })
+    if (item?.pinned) {
+      pinned.push(index)
+      if (item.pinned === 'left') left += size
+      else right += size
+    }
+  }
+  // Keep the middle columns reachable on narrow screens. Release both
+  // edges temporarily instead of covering the entire scrollable area.
+  if (left + right + 40 > viewportWidth) pinned.length = 0
+  left = 0
+  for (const index of pinned) {
+    const side = layout[columns[index].id].pinned!
+    const size = Number(styles[index].width)
+    if (side === 'right') right -= size
+    styles[index] = { width: size, position: 'sticky', zIndex: 1, [side]: side === 'left' ? left : right }
+    if (side === 'left') left += size
+  }
+  return { styles, pinned, explicit, signature: styles.map(item => item.width).join(',') }
+}
+
 export function useTableWindow(
   options: VirtualTable | undefined, rows: Entry[], columns: Entry[], flat: boolean,
 ) {
   const viewport = useRef<HTMLDivElement>(null)
+  const [viewportWidth, setViewportWidth] = useState(0)
   const mount = useCallback((element: HTMLDivElement | null) => {
     viewport.current = element
+    if (!element) return
     const release = splitWheelAxes(element)
     return () => {
       release?.()
       viewport.current = null
     }
   }, [])
+  const hasPinned = !!options?.columnLayout && Object.values(options.columnLayout).some(item => !!item.pinned)
+  useLayoutEffect(() => {
+    const element = viewport.current
+    if (!element || !hasPinned) return
+    const measure = () => setViewportWidth(element.clientWidth)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [hasPinned])
   useLayoutEffect(() => {
     if (viewport.current) viewport.current.scrollTop = 0
   }, [options?.criteria])
@@ -88,6 +136,9 @@ export function useTableWindow(
   const offset = options?.pageOnly ? 0 : options?.offset ?? 0
   const total = options?.pageOnly ? rows.length : options?.total ?? offset + rows.length
   const width = flat ? options?.columnWidth : undefined
+  const layout = options?.columnLayout
+  const geometry = useMemo(() => columnGeometry(columns, layout, width, viewportWidth), [columns, layout, width, viewportWidth])
+  const signature = geometry?.signature
   const height = options?.rowHeight ?? 41
   const rowFocus = focus?.row ? rows.findIndex(row => row.id === focus.row) : -1
   const columnFocus = focus ? columns.findIndex(column => column.id === focus.column) : -1
@@ -103,18 +154,22 @@ export function useTableWindow(
   })
   const horizontal = useVirtualizer<HTMLDivElement, HTMLTableCellElement>({
     enabled: !!width, getScrollElement: () => viewport.current, count: columns.length,
-    horizontal: true, estimateSize: () => width ?? 0, overscan: 1,
+    horizontal: true, estimateSize: i => Number(geometry?.styles[i]?.width ?? width ?? 0), overscan: 1,
     useFlushSync: false,
     onChange: axis => { if (axis.scrollDirection) directions.current.x = axis.scrollDirection },
-    rangeExtractor: range => indexes(range, directions.current.x, columnFocus),
+    rangeExtractor: range => {
+      const visible = indexes(range, directions.current.x, columnFocus)
+      if (!geometry?.pinned.length) return visible
+      return [...new Set([...visible, ...geometry.pinned])].sort((a, b) => a - b)
+    },
   })
 
-  const dimensions = useRef({ width, height })
+  const dimensions = useRef({ width, height, signature })
   useLayoutEffect(() => {
-    if (dimensions.current.width !== width) horizontal.measure()
+    if (dimensions.current.width !== width || dimensions.current.signature !== signature) horizontal.measure()
     if (dimensions.current.height !== height) vertical.measure()
-    dimensions.current = { width, height }
-  }, [width, height, horizontal, vertical])
+    dimensions.current = { width, height, signature }
+  }, [width, height, signature, horizontal, vertical])
 
   const rowItems = vertical.getVirtualItems().filter(item => item.index >= offset && item.index < offset + rows.length)
   const columnItems = horizontal.getVirtualItems()
@@ -136,6 +191,11 @@ export function useTableWindow(
 
   return {
     mount, viewport, header, setFocus, offset, total, height, width,
+    // Keep the table's scroll extent stable even when the virtualizer is
+    // between measurements during a change of search criteria.
+    totalWidth: width ? geometry?.explicit ? geometry.styles.reduce((sum, item) => sum + Number(item.width), 0) : width * columns.length : undefined,
+    fixedWidth: geometry?.explicit,
+    styles: geometry?.styles,
     measure: vertical.measureElement,
     rows: options ? tracks(rowItems, vertical.getTotalSize(), margin) : undefined,
     columns: width ? tracks(columnItems, horizontal.getTotalSize()) : undefined,

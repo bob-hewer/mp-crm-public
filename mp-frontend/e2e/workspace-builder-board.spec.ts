@@ -31,6 +31,56 @@ test.beforeEach(async ({ iam, page }) => {
   } }))
 })
 
+test('resumes a background publication after reload and opens the object only after the job succeeds', async ({ page }) => {
+  const fieldTypes = [{ key: 'expression', instanceOpen: true, properties: [
+    { path: '/settings/expressionTemplate', editable: true }, { path: '/settings/materialized', editable: true },
+  ] }]
+  const entry = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
+    properties: [{ path: '/settings/label', editable: true, value: 'Deals' }] }
+  const job = { id, kind: 'schema_plan', group: 'bulk', state: 'queued', createdAt: '2026-03-08T12:00:00Z', attempts: 0, processed: 0 }
+  let submissions = 0
+  let reviewed: object | undefined
+  let complete = false
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: complete ? candidate : revision, items: [object] } }))
+  await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: { settings: { label: 'Deals' } } }, records: [],
+  } }))
+  await page.route('**/api/web/admin/metadata**', route => {
+    const request = route.request()
+    if (request.method() === 'GET') return route.fulfill({ json: {
+      revision: complete ? candidate : revision, relationTargets: [], fieldTypes, objects: [entry],
+    } })
+    expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    if (request.url().endsWith('/preview')) {
+      reviewed = request.postDataJSON()
+      return route.fulfill({ json: { revision, candidate, objects: [entry] } })
+    }
+    expect(request.postDataJSON()).toEqual({ ...reviewed, background: true })
+    submissions++
+    return route.fulfill({ status: 202, headers: { Location: '/api/web/jobs/' + id }, json: job })
+  })
+  await page.route('**/api/web/jobs/' + id, route => route.fulfill({ json: {
+    ...job, state: complete ? 'succeeded' : 'running', attempts: 1, processed: complete ? 300 : 256,
+  } }))
+  await page.goto('/crm/settings/Deal')
+  await page.getByRole('button', { name: 'Add field' }).click()
+  await page.getByRole('textbox', { name: 'Field name' }).fill('Price')
+  await page.getByRole('textbox', { name: 'Field key' }).fill('price')
+  await page.getByRole('textbox', { name: 'Expression or template' }).fill('2 * 3')
+  await page.getByRole('switch', { name: 'Store result' }).click()
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  await page.getByRole('button', { name: 'Publish in background' }).click()
+  await expect(page.getByText('Running · Processed 256')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Open published object' })).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByText('Running · Processed 256')).toBeVisible()
+  complete = true
+  await expect(page.getByText('Succeeded · Processed 300')).toBeVisible()
+  await page.getByRole('button', { name: 'Open published object' }).click()
+  await expect(page).toHaveURL('/crm/Deal')
+  expect(submissions).toBe(1)
+})
+
 test('starts with an empty menu and publishes a reviewed pipeline with explicit reopening', async ({ page }) => {
   let reviewed: string | null = null
   let published = false
@@ -65,8 +115,8 @@ test('starts with an empty menu and publishes a reviewed pipeline with explicit 
   await page.getByRole('textbox', { name: 'Object name' }).fill('Deals')
   await page.getByRole('textbox', { name: 'Object key' }).fill('Deal')
   await page.getByRole('button', { name: 'Add field' }).click()
-  await page.getByRole('textbox', { name: 'Field name' }).fill('Stage')
-  await page.getByRole('textbox', { name: 'Field key' }).fill('phase')
+  await page.getByRole('textbox', { name: 'Field name', exact: true }).fill('Stage')
+  await page.getByRole('textbox', { name: 'Field key', exact: true }).fill('phase')
   await page.getByRole('combobox', { name: 'Field type' }).click()
   await page.getByRole('option', { name: 'Single choice' }).click()
   await page.getByRole('textbox', { name: /Options/ }).fill('new = New\nreview = Review\nwon = Won\nlost = Lost')
@@ -82,7 +132,7 @@ test('starts with an empty menu and publishes a reviewed pipeline with explicit 
   expect(published).toBe(false)
   await page.getByRole('button', { name: 'Publish', exact: true }).click()
   await expect(page).toHaveURL('/crm/Deal')
-  await expect(page.getByRole('link', { name: 'Deals' })).toBeVisible()
+  await expect(page.locator('[data-shell=menu]').getByText('Deals', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'New record' })).toBeVisible()
 })
 
@@ -125,13 +175,154 @@ test('drags a pipeline card through preview and opens the corresponding analytic
     return route.fulfill({ json: { scope, groups: [{ keys: ['won'], values: [1], drilldown: { filter } }] } })
   })
   await page.goto('/crm/Deal')
-  await page.getByRole('button', { name: 'Kanban', exact: true }).click()
+  await page.getByRole('tab', { name: 'Kanban', exact: true }).click()
   const won = page.getByRole('region', { name: 'Won', exact: true })
   await page.getByRole('button', { name: 'Acme' }).dragTo(won.locator('[data-items]'), { steps: 12 })
   await expect(won.getByRole('button', { name: 'Acme' })).toBeVisible()
-  await page.getByRole('button', { name: 'Analytics', exact: true }).click()
+  await page.getByRole('tab', { name: 'Analytics', exact: true }).click()
   await page.getByRole('button', { name: /Won.*1/ }).click()
   await expect(page.getByRole('dialog').getByText('Acme')).toBeVisible()
+})
+
+test('colors live table rows and pinned cells from an explicitly projected off-screen enum', async ({ page }) => {
+  const preset = { id, scope: 'personal', name: 'Short deals', version: 1, editable: true,
+    columns: [{ field: 'name', pinned: 'left', width: 140 }] }
+  const phase = { ...fields.phase, settings: { ...fields.phase.settings,
+    options: [{ ...choices[0], color: '#CC0000' }, ...choices.slice(1)] } }
+  const selections: string[][] = []
+  await page.routeWebSocket('**/api/web/live', ws => {
+    let selection = 0
+    ws.onMessage(data => {
+      const { query } = JSON.parse(String(data))
+      selections.push(query.fields)
+      const row = { id, version: 1, values: { name: 'Acme', ...query.fields.includes('phase') && { phase: 'new' } } }
+      ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
+        page: { items: [row], order: [id], total: 1, nextCursor: '' } }))
+    })
+  })
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object: 'Deal', fields: { ...fields, phase }, titleField: 'name', revision: candidate, maxHops: 2,
+  } }))
+  await page.route('**/api/web/records/Deal/views', route => route.fulfill({ json: {
+    items: [preset], preferences: { version: 1, defaultId: id, favorites: [] }, canCreatePersonal: true, canCreateShared: false,
+  } }))
+  await page.goto('/crm/Deal')
+  const cell = page.getByRole('cell', { name: 'Acme' })
+  const row = page.getByRole('row', { name: 'Acme' })
+  await expect(cell).toHaveCSS('position', 'sticky')
+  const original = await cell.evaluate(node => getComputedStyle(node).backgroundColor)
+  expect(selections.at(-1)).toEqual(['name'])
+  await page.getByRole('tab', { name: 'Short deals' }).hover()
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Table colors' }).click()
+  const editor = page.getByRole('dialog', { name: 'Table colors' })
+  await editor.getByRole('combobox', { name: 'Row color' }).click()
+  await page.getByRole('option', { name: 'By option color' }).click()
+  await editor.getByRole('button', { name: 'Apply' }).click()
+  await page.mouse.move(0, 0)
+  await expect(cell).not.toHaveCSS('background-color', original)
+  await expect(row).toHaveAttribute('style', /#CC0000/i)
+  await expect.poll(() => cell.evaluate(node => getComputedStyle(node).backgroundColor ===
+    getComputedStyle(node.closest('tr')!).backgroundColor)).toBe(true)
+  expect(selections.at(-1)).toEqual(['name', 'phase'])
+  await expect(page.getByRole('columnheader')).toHaveCount(1)
+})
+
+test('colors the board, shares only display keys, and previews a column WIP change before publishing', async ({ page }) => {
+  const row = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
+  const preset = { id, scope: 'shared', name: 'Current deals', version: 1, editable: false,
+    filter: { field: 'name', op: 'eq', value: 'Acme' } }
+  const state = { canManage: true, workspace: { revision: 1, formatVersion: 1, values: {} }, personal: { revision: 2, values: {} } }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: state }))
+  await page.route('**/api/web/workspace/preferences', route => {
+    const body = route.request().postDataJSON()
+    expect(body).toMatchObject({ workspaceRevision: state.workspace.revision, revision: state.personal.revision })
+    state.personal = { revision: state.personal.revision + 1, values: body.values }
+    return route.fulfill({ json: state })
+  })
+  await page.route('**/api/web/admin/workspace', route => {
+    const body = route.request().postDataJSON()
+    expect(body).toEqual({ revision: 1, formatVersion: 1, values: { 'recordViews.Deal': { tabs: { board: {
+      groupBy: 'phase', colorColumns: true, laneColors: [{ key: 'new', tone: { palette: 'blue', shade: '600' } }],
+      boardColors: { mode: 'rules', rules: [{ view: id, tone: { palette: 'blue', shade: '700' } }] },
+    } } } } })
+    state.workspace = { ...body, revision: 2 }
+    return route.fulfill({ json: state })
+  })
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  await page.route('**/api/web/records/Deal/views', route => route.fulfill({ json: {
+    items: [preset], preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: false,
+  } }))
+  await page.route('**/api/web/presentation/kanban', route => route.fulfill({ json: {
+    scope, columns: [row, null, null, null].map(item => item ? { items: [item], total: 1 } : { items: [], total: 0 }),
+  } }))
+  const graph = { field: 'phase', wip: 8,
+    stages: [{ key: 'new', kind: 'start' }, { key: 'won', kind: 'success' }, { key: 'lost', kind: 'failure' }],
+    transitions: [{ from: 'new', to: 'won' }, { from: 'new', to: 'lost' }] }
+  const source = { settings: { label: 'Deals', pipeline: graph }, fields: { phase: { type: 'enum', settings: { options: choices } } } }
+  const item = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
+    properties: [{ path: '/settings/pipeline', editable: true }] }
+  await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
+    version: 1, format: 'mpcrm.configuration', objects: { Deal: source }, records: [],
+  } }))
+  let published = false
+  let reviewed: string | null = null
+  await page.route('**/api/web/admin/metadata**', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: {
+      revision: candidate, relationTargets: [], fieldTypes: [], objects: [item],
+    } })
+    if (req.url().endsWith('/preview')) {
+      reviewed = req.postData()
+      expect(req.postDataJSON()).toEqual({ revision: candidate, objects: { Deal: { ...source, settings: { ...source.settings,
+        pipeline: { ...graph, stages: [{ ...graph.stages[0], wip: 4 }, ...graph.stages.slice(1)] } } } } })
+      return route.fulfill({ json: { revision: candidate, candidate: revision, objects: [item] } })
+    }
+    expect(req.postData()).toBe(reviewed)
+    published = true
+    return route.fulfill({ json: { revision } })
+  })
+  await page.goto('/crm/Deal')
+  const board = page.getByRole('tab', { name: 'Kanban', exact: true })
+  await board.click()
+  const menu = page.getByRole('button', { name: 'View options' })
+  await board.hover()
+  await menu.click()
+  await page.getByRole('menuitem', { name: 'Kanban colors' }).click()
+  const editor = page.getByRole('dialog', { name: 'Kanban colors' })
+  await editor.getByText('Customize column colors').click()
+  await editor.getByRole('button', { name: 'New · blue-600' }).click()
+  await editor.getByRole('combobox', { name: 'Card color' }).click()
+  await page.getByRole('option', { name: 'By rules' }).click()
+  await editor.getByRole('button', { name: 'Add color rule' }).click()
+  await editor.getByRole('button', { name: 'Current deals · blue-700' }).click()
+  await editor.getByRole('button', { name: 'Apply' }).click()
+  const first = page.getByRole('region', { name: 'New', exact: true })
+  await expect(first.getByRole('article')).toHaveAttribute('style', /--color-blue-700/)
+  await expect(first).toHaveAttribute('style', /--color-blue-600/)
+  await board.hover()
+  await menu.click()
+  await page.getByRole('menuitem', { name: 'Publish display settings' }).click()
+  expect(state.workspace.revision).toBe(1)
+  await page.getByRole('button', { name: 'Publish display settings' }).click()
+  await expect.poll(() => state.workspace.revision).toBe(2)
+  await board.hover()
+  await menu.click()
+  await page.getByRole('menuitem', { name: 'Reset my display settings' }).click()
+  await expect.poll(() => state.personal.revision).toBe(4)
+  await page.reload()
+  await board.click()
+  await expect(first.getByRole('article')).toHaveAttribute('style', /--color-blue-700/)
+  await first.getByRole('button', { name: 'Column settings · New' }).click()
+  await page.getByRole('menuitem', { name: 'Column WIP limits' }).click()
+  await page.getByRole('textbox', { name: 'Work in progress limit' }).fill('4')
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  const publish = page.getByRole('button', { name: 'Publish', exact: true })
+  await expect(publish).toBeVisible()
+  expect(published).toBe(false)
+  await publish.click()
+  await expect.poll(() => published).toBe(true)
 })
 
 test('issues an invitation on demand and drops its link when the administrator closes Accounts', async ({ page }) => {
@@ -150,6 +341,7 @@ test('issues an invitation on demand and drops its link when the administrator c
     } })
   })
   await page.goto('/crm')
+  await page.locator('[data-shell=rail]').getByRole('button', { name: 'Settings', exact: true }).click()
   const accounts = page.getByRole('button', { name: 'Accounts', exact: true })
   await accounts.click()
   const dialog = page.getByRole('dialog', { name: 'Accounts' })
@@ -193,6 +385,7 @@ test('locates the account before an administrator confirms a password reset or u
     } })
   })
   await page.goto('/crm')
+  await page.locator('[data-shell=rail]').getByRole('button', { name: 'Settings', exact: true }).click()
   for (const [mode, button] of [['Password reset', 'Create reset link'], ['Unlock account', 'Confirm unlock']]) {
     const count = changes.length
     await page.getByRole('button', { name: 'Accounts', exact: true }).click()

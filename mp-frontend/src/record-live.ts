@@ -19,16 +19,24 @@ export type LiveQuery = {
 type Identity = { object: string; id?: string; csrfToken: string }
 type Reset = 'revoked' | 'resync' | 'invalid'
 export type LiveRecordsOptions = Identity & { query: LiveQuery; onReset?: (reason: Reset) => void }
+const peer = z.object({ userId: z.guid(), field: z.string().optional() })
+export type LiveDiscussion = {
+  peers: z.infer<typeof peer>[]
+  comments: number
+  personal: number
+  report: (field: string) => void
+}
 export type LiveRecords = RecordPage & {
   status: 'idle' | 'connecting' | 'ready' | 'reconnecting' | Reset
   // Keep the accepted selection and rows together until the next window is complete.
   query?: LiveQuery
   cursor?: number
   selection?: number
+  discussion?: LiveDiscussion
 }
 
 type Selection = { key: string; query: LiveQuery }
-type Snapshot = Selection & RecordPage & { selection: number; cursor: number }
+type Snapshot = Selection & RecordPage & { selection: number; cursor: number; discussion?: LiveDiscussion }
 type Listener = (data: LiveRecords) => void
 
 const frame = z.union([
@@ -38,6 +46,7 @@ const frame = z.union([
     cursor: z.int().nonnegative(),
     selection: z.int().positive(),
     page: pageDelta.optional(),
+    presence: peer.array().optional(), comments: z.boolean().optional(), personal: z.boolean().optional(),
   }),
 ])
 
@@ -166,13 +175,29 @@ class LiveStream {
       clearTimeout(this.timer)
       this.retries = 0
     }
-    if (!page) return // Presence and personal notifications can arrive without a page.
+    // The saved card carries the complete presence set and independent
+    // invalidations. Keep the last accepted page on a discussion-only frame.
+    if (!page && !this.identity.id) return
 
     const accepted = changed ? this.sent : previous
     if (!accepted) throw new Error('Unsolicited live selection')
     const { key, query } = accepted
-    const data = applyPage(previous, page, this.identity.id)
-    this.server = { key, query, selection, cursor, ...data }
+    const data = page ? applyPage(previous, page, this.identity.id) : previous
+    if (!data) throw new Error('Missing initial card page')
+    this.server = { ...data, key, query, selection, cursor }
+    if (this.identity.id) {
+      const last = previous?.discussion
+      const socket = this.socket
+      this.server.discussion = {
+        peers: message.presence ?? last?.peers ?? [],
+        comments: (last?.comments ?? 0) + Number(!!message.comments),
+        personal: (last?.personal ?? 0) + Number(!!message.personal),
+        report: last?.report ?? (field => {
+          if (socket !== this.socket || !this.server || field && !this.server.query.fields.includes(field)) return
+          socket?.send(JSON.stringify({ field }))
+        }),
+      }
+    }
     if (changed) this.sent = undefined
 
     // A superseded response is still the base for the next delta. Apply it

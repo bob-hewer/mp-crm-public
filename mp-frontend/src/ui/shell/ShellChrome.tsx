@@ -4,14 +4,13 @@ import {
   IconBell, IconCalendarMonth, IconChevronLeft, IconChevronRight, IconDownload, IconHelpCircle, IconLayoutDashboard,
   IconListCheck, IconMessages, IconSettings, IconTrash,
 } from '@tabler/icons-react'
-import { useContext } from 'react'
+import { useContext, useState, type ReactNode } from 'react'
 import { Breadcrumb, Breadcrumbs, Link } from 'react-aria-components/Breadcrumbs'
 import { Hint } from '../Hint'
 import { MoreButton } from '../MoreButton'
-import { InterfaceSettings, type InterfaceLocale } from '../InterfaceSettings'
+import type { InterfaceLocale } from '../InterfaceSettings'
 import { colorTransition } from '../button-preview'
 import { ControlPortalContext, popupSurface } from '../control-portal'
-import { PreviewUserChoice } from './ShellForms'
 import type { PreviewUser } from './shell-views'
 import { ShellActions, type ShellActionsProps } from './ShellActions'
 import type { Section, ShellLabels } from './shell-labels'
@@ -31,35 +30,34 @@ const railHover = 'hover:bg-(--shell-rail-hover) data-popup-open:bg-(--shell-rai
 const sections = { crm: IconLayoutDashboard, tasks: IconListCheck, calendar: IconCalendarMonth }
 const actionIcons = { settings: IconSettings, trash: IconTrash, help: IconHelpCircle, updates: IconDownload,
   messages: IconMessages, notifications: IconBell }
-type Action = keyof typeof actionIcons | 'account'
+export type ShellActionKey = keyof typeof actionIcons | 'account'
 
-function ActionContent({ action, context }: { action: Action; context: ShellContext }) {
-  const { t, viewer, setViewer, locale, dark, setLocale, setDark } = context
-  switch (action) {
-    case 'account':
-    case 'settings':
-      return <>
-        {action === 'account' && <PreviewUserChoice context={context} value={viewer} change={setViewer} />}
-        <InterfaceSettings locale={locale} dark={dark} onLocaleChange={setLocale} onDarkChange={setDark} />
-      </>
-    case 'help': return t('customize')
-    case 'trash': return t('emptyTrash')
-    case 'messages': return t('emptyMessages')
-    case 'notifications': return t('emptyInbox')
-    case 'updates': return <div><p className="mb-1 font-semibold text-content">{t('newSearch')}</p>{t('newSearchDetail')}</div>
-  }
-}
-
-function ShellAction({ action, context }: { action: Action; context: ShellContext }) {
+export function ShellAction({ action, t, children, onClick, active, badge }: {
+  action: ShellActionKey
+  badge?: { label: string; content: ReactNode }
+  t: ShellLabels
+  children?: ReactNode | ((close: () => void) => ReactNode)
+  onClick?: () => void
+  active?: boolean
+}) {
   const portal = useContext(ControlPortalContext)
-  const label = context.t(action)
+  const [open, setOpen] = useState(false)
+  const label = t(action)
   const rail = action !== 'account'
   const Icon = rail ? actionIcons[action] : undefined
+  if (Icon && onClick) return <Hint content={label} hoverable={false} placement={{ side: 'right' }} trigger={
+    <Button aria-label={label} aria-current={active ? 'page' : undefined}
+      className={`${colorTransition} ${railButton} ${active
+        ? 'bg-(--shell-rail-active) text-(color:--shell-rail-selected)' : railHover}`} onClick={onClick}>
+      <Icon aria-hidden stroke={1.75} className="size-(--shell-rail-icon)" />
+    </Button>
+  } />
   return (
-    <Popover.Root>
+    <Popover.Root open={open} onOpenChange={setOpen}>
       <Hint content={label} hoverable={false} placement={{ side: rail ? 'right' : 'bottom' }} trigger={Icon ?
-        <Popover.Trigger aria-label={label} className={`relative ${colorTransition} ${railButton} ${railHover}`}>
+        <Popover.Trigger aria-label={label} aria-description={badge?.label} className={`relative ${colorTransition} ${railButton} ${railHover}`}>
           <Icon aria-hidden stroke={1.75} className="size-(--shell-rail-icon)" />
+          {badge && <span aria-hidden className="pointer-events-none absolute end-0 top-0 leading-none">{badge.content}</span>}
           {action === 'updates' && <span className="absolute end-1 top-1 size-2 rounded-full bg-(--shell-update-dot)" />}
         </Popover.Trigger> :
         <Popover.Trigger render={<MoreButton aria-label={label}
@@ -68,9 +66,10 @@ function ShellAction({ action, context }: { action: Action; context: ShellContex
       } />
       <Popover.Portal container={portal}>
         <Popover.Positioner side={rail ? 'right' : 'bottom'} sideOffset={8} align="end" className="z-20">
-          <Popover.Popup className={`grid max-h-(--available-height) w-(--shell-popup-width) max-w-(--available-width) gap-3 overflow-auto rounded-lg p-4 text-sm outline-none ${popupSurface}`}>
-            <Popover.Title className="font-semibold">{label}</Popover.Title>
-            <div className="grid min-w-0 gap-3 text-muted [&>div]:flex-wrap"><ActionContent action={action} context={context} /></div>
+          <Popover.Popup className={`grid max-h-(--available-height) ${action === 'notifications' ? 'w-[26rem]' : 'w-(--shell-popup-width)'} max-w-(--available-width) gap-3 overflow-auto rounded-lg p-4 text-sm outline-none ${popupSurface}`}>
+            <Popover.Title className={typeof children === 'function' ? 'sr-only' : 'font-semibold'}>{label}</Popover.Title>
+            {typeof children === 'function' ? children(() => setOpen(false))
+              : <div className="grid min-w-0 gap-3 text-muted [&>div]:flex-wrap">{children}</div>}
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
@@ -78,17 +77,17 @@ function ShellAction({ action, context }: { action: Action; context: ShellContex
   )
 }
 
-export function SectionRail({ context, section, onSection, updates }: {
-  context: ShellContext
-  section: Section
+export function SectionRail({ t, section, onSection, children, available }: {
+  t: ShellLabels
+  section?: Section
+  available?: readonly Section[]
   onSection: (next: Section) => void
-  updates: boolean
+  children: ReactNode
 }) {
-  const { t } = context
   return (
     <nav data-shell="rail" aria-label={t('sections')}
       className="z-10 flex h-full w-(--shell-rail) shrink-0 flex-col items-center gap-(--shell-rail-gap) overflow-y-auto bg-(--shell-rail-bg) text-(color:--shell-rail-text)">
-      {(Object.keys(sections) as Section[]).map(key => {
+      {(available ?? Object.keys(sections) as Section[]).map(key => {
         const Icon = sections[key]
         return <Hint key={key} content={t(key)} placement={{ side: 'right' }} trigger={
           <Button aria-label={t(key)} aria-current={section === key ? 'page' : undefined}
@@ -100,12 +99,7 @@ export function SectionRail({ context, section, onSection, updates }: {
         } />
       })}
       <div className="mt-auto flex shrink-0 flex-col gap-(--shell-rail-gap)">
-        {updates && <ShellAction action="updates" context={context} />}
-        <ShellAction action="messages" context={context} />
-        <ShellAction action="notifications" context={context} />
-        <ShellAction action="help" context={context} />
-        <ShellAction action="trash" context={context} />
-        <ShellAction action="settings" context={context} />
+        {children}
       </div>
     </nav>
   )
@@ -113,8 +107,10 @@ export function SectionRail({ context, section, onSection, updates }: {
 
 export type Crumb = { id: string; label: string; select?: () => void }
 
-export function ShellHeader({ context, trail, onCreate, actions }: {
-  context: ShellContext; trail: Crumb[]
+export function ShellHeader({ context, trail, account, ...actions }: {
+  context: Pick<ShellContext, 't' | 'dark'>
+  trail: Crumb[]
+  account: ReactNode
 } & ShellActionsProps) {
   return (
     <header data-shell="header" className="flex h-(--shell-header) shrink-0 items-center justify-between gap-2 border-b-(length:--shell-border) border-divider bg-(--shell-header-bg) px-(--shell-header-gutter) @max-sm:px-[min(var(--shell-header-gutter),6cqw)] text-(color:--shell-header-text)
@@ -137,8 +133,8 @@ export function ShellHeader({ context, trail, onCreate, actions }: {
       <div className="flex min-w-0 shrink-0 items-center gap-0.5 @max-[12rem]:self-end @sm:max-w-3/5 @sm:gap-1
         @max-[12rem]:[&>button]:h-[min(1.75rem,calc(var(--shell-header)-var(--shell-border)-1.25rem))]
         @max-[12rem]:[&>button:not([data-more-button])]:w-[min(1.75rem,calc(var(--shell-header)-var(--shell-border)-1.25rem))]">
-        <ShellActions context={context} onCreate={onCreate} actions={actions} />
-        <ShellAction action="account" context={context} />
+        <ShellActions context={context} {...actions} />
+        <ShellAction action="account" t={context.t}>{account}</ShellAction>
       </div>
     </header>
   )

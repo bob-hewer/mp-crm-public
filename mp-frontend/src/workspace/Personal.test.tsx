@@ -1,11 +1,15 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import { Favorite, Personal } from './Personal'
+import { useShellLabels } from '../ui/shell/shell-labels'
+import { ShellAction } from '../ui/shell/ShellChrome'
+import { NotificationProvider } from '../ui/feedback/Feedback'
+import { PreferencesContext, resolvePreferences } from './preferences'
+import { Favorite, Personal, NotificationListener, useNotificationCount } from './Personal'
 
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
 const other = 'ce9100b6-47f4-4d37-b6ee-000000000001'
@@ -15,6 +19,10 @@ const props = { dark: false, csrfToken: 'csrf' }
 const click = async (label: string, role = 'button') => userEvent.click(await screen.findByRole(role, { name: label }))
 
 function mount(handler: (path: string, init: RequestInit) => Response, card = false) {
+  function Panel() {
+    const t = useShellLabels('en')
+    return <ShellAction action="notifications" t={t}>{close => <Personal {...props} close={close} />}</ShellAction>
+  }
   const mock = vi.fn(async (url: string, init: RequestInit) => {
     const path = url.slice('/api/web/'.length)
     if (path === 'records/Album/schema') return Response.json(schema)
@@ -25,39 +33,17 @@ function mount(handler: (path: string, init: RequestInit) => Response, card = fa
   })
   vi.stubGlobal('fetch', mock)
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
-    <MemoryRouter><Personal {...props} />{card && <Favorite {...props} id={id} schema={schema} />}</MemoryRouter>
+    <MemoryRouter><Panel />{card && <Favorite {...props} id={id} schema={schema} />}</MemoryRouter>
   </QueryClientProvider></I18nProvider>)
   return mock
 }
 afterEach(() => vi.unstubAllGlobals())
 
-it('searches globally by title, opens the correct route and avoids invalid or blank requests', async () => {
-  const requests = mount((path, init) => {
-    expect(path).toBe('search')
-    expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf')
-    expect(JSON.parse(String(init.body))).toEqual({ search: 'spring', limit: 200, includeAvatar: false, includeCover: false })
-    return Response.json({ items: [{ object: 'Album', row: { id, version: 1, values: { title: 'Spring' } } }] })
-  })
-  await click('Search and inbox')
-  const box = screen.getByRole('textbox', { name: 'Search records' })
-  expect(box.closest('[data-field-usage]')).toHaveAttribute('data-field-usage', 'admin')
-  fireEvent.change(box, { target: { value: ' '.repeat(5) } })
-  expect(requests).not.toHaveBeenCalled()
-  fireEvent.change(box, { target: { value: 's'.repeat(257) } })
-  expect(await screen.findByRole('alert')).toHaveTextContent('256')
-  expect(requests).not.toHaveBeenCalled()
-  fireEvent.change(box, { target: { value: '  spring  ' } })
-  const link = await screen.findByRole('link', { name: /Spring/ })
-  expect(link).toHaveAttribute('href', '/crm/Album/record/' + id)
-  await userEvent.click(link)
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  expect(requests).toHaveBeenCalledOnce()
-})
-
 it('shares all loaded favorite pages between the star and the list, including a match on page two', async () => {
   let starred = true
   const methods: string[] = []
   const requests = mount((path, init) => {
+    if (path === 'notifications') return Response.json({ items: [], unread: 0 })
     if (path === 'favorites?limit=100') return Response.json({ items: [{ ...ref, recordId: other }], nextCursor: 'later+/' })
     if (path === 'favorites?limit=100&before=later%2B%2F') return Response.json({ items: starred ? [ref] : [] })
     expect(path).toBe('records/Album/' + id + '/favorite')
@@ -70,17 +56,22 @@ it('shares all loaded favorite pages between the star and the list, including a 
   const star = screen.getByRole('button', { name: 'Favorite' })
   await waitFor(() => expect(star).toHaveAttribute('aria-pressed', 'true'))
   expect(star.querySelector('svg')).toHaveAttribute('fill', 'currentColor')
-  await click('Search and inbox')
+  await click('Notifications')
   await click('Favorites', 'tab')
   await waitFor(() => expect(screen.getAllByRole('link')).toHaveLength(2))
   expect(requests.mock.calls.filter(([url]) => url.includes('/favorites'))).toHaveLength(2)
+  await userEvent.click(screen.getAllByRole('button', { name: 'Remove from favorites' })[1])
+  await waitFor(() => expect(screen.getAllByRole('link')).toHaveLength(1))
   await click('Close')
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await waitFor(() => expect(star).toHaveAttribute('aria-pressed', 'false'))
+  await userEvent.click(star)
+  await waitFor(() => expect(star).toHaveAttribute('aria-pressed', 'true'))
   await userEvent.click(star)
   await waitFor(() => expect(star).toHaveAttribute('aria-pressed', 'false'))
   await userEvent.click(star)
   await waitFor(() => expect(star).toHaveAttribute('aria-pressed', 'true'))
-  expect(methods).toEqual(['DELETE', 'PUT'])
+  expect(methods).toEqual(['DELETE', 'PUT', 'DELETE', 'PUT'])
 })
 
 it('paginates the filtered inbox, acknowledges one or the category, and dismisses by notification ID', async () => {
@@ -100,7 +91,7 @@ it('paginates the filtered inbox, acknowledges one or the category, and dismisse
     commands.push(path)
     return new Response(null, { status: 204 })
   })
-  await click('Search and inbox')
+  await click('Notifications')
   await click('Notifications', 'tab')
   await click('Category', 'combobox')
   await click('Task reminders', 'option')
@@ -113,4 +104,52 @@ it('paginates the filtered inbox, acknowledges one or the category, and dismisse
   await waitFor(() => expect(commands).toEqual([
     'notifications/' + other + '/read', 'notifications/read-all?category=task_reminder', 'notifications/' + other + '/dismiss',
   ]))
+})
+
+it('indicates unread notices independently of visiting the linked card', async () => {
+  const mock = mount(() => Response.json({
+    items: [{ ...ref, id: other, category: 'mention', commentId: other }, { ...ref, id, category: 'reply', readAt: ref.createdAt }], unread: 1,
+  }))
+  await click('Notifications')
+  expect(await screen.findByText('Unread 1')).toBeInTheDocument()
+  expect(await screen.findByText('Not read')).toBeInTheDocument()
+  expect(await screen.findByText('Read')).toBeInTheDocument()
+  expect(screen.getAllByRole('link')[0]).toHaveAttribute('href', '/crm/Album/record/' + id + '?comment=' + other)
+  expect(screen.getAllByRole('link')[1]).toHaveAttribute('href', '/crm/Album/record/' + id)
+  await userEvent.click(screen.getAllByRole('link')[0])
+  expect(mock.mock.calls.filter(([, init]) => init.method === 'POST')).toHaveLength(0)
+})
+
+it('reports the full inbox count without replaying old, muted or acknowledged notices as popups', async () => {
+  const client = new QueryClient()
+  const preferences = resolvePreferences()
+  preferences.notifications.categories.reply.popup = false
+  let response = { items: [{ ...ref, id, category: 'mention' }], unread: 11 }
+  const fetcher = vi.fn(async () => Response.json(response))
+  vi.stubGlobal('fetch', fetcher)
+  function Counter() {
+    return <span>{useNotificationCount('csrf')}</span>
+  }
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+    <PreferencesContext.Provider value={preferences}>
+      <NotificationProvider label="Notices" closeLabel="Close" dark={false}>
+        <Counter />
+        <NotificationListener {...props} />
+      </NotificationProvider>
+    </PreferencesContext.Provider>
+  </QueryClientProvider></I18nProvider>)
+  await screen.findByText('11')
+  expect(screen.queryByText('Mentions')).toBeNull()
+  response = { items: [
+    { ...ref, id: other, category: 'task_assignment', createdAt: '2026-03-08T13:00:00Z' },
+    { ...ref, id: '439d64f1-2432-4453-a3ba-911d5c9ca0cd', category: 'reply', createdAt: '2026-03-08T12:15:00Z' },
+    ...response.items,
+  ], unread: 13 }
+  await client.invalidateQueries({ queryKey: ['crm', 'notifications'] })
+  await screen.findByText('13')
+  await screen.findByText('Task assignments')
+  expect(screen.queryByText('Replies')).toBeNull()
+  expect(screen.queryByText('Mentions')).toBeNull()
+  await client.invalidateQueries({ queryKey: ['crm', 'notifications'] })
+  expect(screen.getAllByText('Task assignments')).toHaveLength(1)
 })

@@ -42,7 +42,7 @@ export function passwordProblem(password: string) {
 
 export type RegistrationProfile = { name: string; email: string }
 
-function nameProblem(value: string) {
+export function nameProblem(value: string) {
   const name = value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '')
   if (!name) return 'auth.required'
   if (/[\p{Control}\p{Surrogate}]/u.test(value)) return 'auth.nameInvalid'

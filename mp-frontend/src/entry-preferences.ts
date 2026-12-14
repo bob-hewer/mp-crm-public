@@ -1,7 +1,8 @@
 import { useLingui } from '@lingui/react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { editThemeValues, readTheme, saveTheme, themeFormat, type ThemeValues } from './theme'
+import { editThemeValues, readTheme, saveTheme, themeFormat, ThemeRequestError, type ThemeEdit, type ThemeSnapshot, type ThemeValues } from './theme'
 import type { InterfaceLocale, InterfaceMode } from './ui/InterfaceSettings'
+import type { ShellSettingsValue } from './ui/shell/shell-theme'
 
 type Choice = { locale?: InterfaceLocale; mode?: InterfaceMode }
 type Session = { subjectId: string; csrfToken: string }
@@ -36,16 +37,21 @@ function store(key: string, value: Choice) {
   }
 }
 
-async function accountChoices(csrfToken: string, changes: Choice, cancelled: () => boolean) {
-  const current = await readTheme()
+type Preview = { shell: ShellSettingsValue; dark: boolean; setWidth: (width: number) => void }
+
+async function accountChoices(csrfToken: string, edit: ThemeEdit, cancelled: () => boolean) {
+  const current = edit.base ?? await readTheme()
   if (cancelled()) return
   if (current.theme.formatVersion !== themeFormat) throw new Error('Unsupported theme format')
-  const { personal, theme } = current
-  if (Object.entries(changes).some(([key, value]) => personal.values[key] !== value)) {
-    const next = editThemeValues(personal.values, changes)
-    await saveTheme(current, 'personal', next, csrfToken)
-  }
-  return { choices: { ...choices(theme.values), ...choices(personal.values), ...changes }, admin: current.canManage }
+  if (edit.layer === 'shared' && !current.canManage) throw new ThemeRequestError(403)
+  const { values } = edit.layer === 'shared' ? current.theme : current.personal
+  const changed = Object.entries(edit.patch).some(([key, value]) => values[key] !== value)
+  const snapshot = changed
+    ? await saveTheme(current, edit.layer, editThemeValues(values, edit.patch), csrfToken)
+    : current
+  if (snapshot.theme.formatVersion !== themeFormat) throw new Error('Unsupported theme format')
+  const overrides = choices(snapshot.personal.values)
+  return { choices: { ...choices(snapshot.theme.values), ...overrides }, overrides, snapshot }
 }
 
 export function useEntryPreferences(session?: Session, preview = false) {
@@ -53,13 +59,17 @@ export function useEntryPreferences(session?: Session, preview = false) {
   const key = preview ? browserKey + '.preview' : browserKey
   const [local, setLocal] = useState(() => load(key))
   const [account, setAccount] = useState<Choice>({})
-  const [admin, setAdmin] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const [overrides, setOverrides] = useState<Choice>({})
+  const [snapshot, setSnapshot] = useState<ThemeSnapshot>()
+  const [issue, setIssue] = useState<{ edit: ThemeEdit; error: unknown }>()
+  const [saving, setSaving] = useState(false)
+  const [shellPreview, setPreview] = useState<Preview>()
   const [media] = useState(() => window.matchMedia('(prefers-color-scheme: dark)'))
   const [systemDark, setSystemDark] = useState(media.matches)
   const [initialLocale] = useState<InterfaceLocale>(i18n.locale === 'ru' ? 'ru' : 'en')
   const pending = useRef<Choice | null>(null)
   const signingIn = useRef(false)
+  const updateAccount = useRef<(edit: ThemeEdit) => Promise<boolean>>(undefined)
   const { subjectId, csrfToken } = session ?? {}
   const mode = account.mode ?? local.mode ?? 'system'
   const locale = account.locale ?? local.locale ?? initialLocale
@@ -76,28 +86,57 @@ export function useEntryPreferences(session?: Session, preview = false) {
 
   useEffect(() => {
     setAccount({})
-    setAdmin(false)
-    setFailed(false)
+    setOverrides({})
+    setSnapshot(undefined)
+    setIssue(undefined)
+    setSaving(false)
+    setPreview(undefined)
     if (!subjectId || !csrfToken || preview) return
-    // A registration has no session. Only a confirmed, explicit sign-in can
-    // transfer this tab's changes. Opening an existing session is read-only.
+    // Transfer changes after either sign-in flow confirms a session.
+    // Merely opening an existing session is read-only.
     const changes = signingIn.current ? pending.current ?? load(pendingKey) : {}
     signingIn.current = false
     pending.current = null
     store(pendingKey, {})
     let cancelled = false
-    void accountChoices(csrfToken, changes, () => cancelled).then(value => {
-      if (!cancelled && value) {
-        setAccount(value.choices)
-        setAdmin(value.admin)
-      }
-    }).catch(() => {
-      if (!cancelled) setFailed(true)
-    })
-    return () => { cancelled = true }
+    // Serialize edits made in the account menu so each write observes the
+    // revision from the previous one. Discard results from a replaced session.
+    let queued = Promise.resolve()
+    let latest = 0
+    function update(edit: ThemeEdit) {
+      const current = ++latest
+      setSaving(true)
+      const request = queued.then(async () => {
+        if (cancelled || !csrfToken) return false
+        const value = await accountChoices(csrfToken, edit, () => cancelled)
+        if (cancelled || !value) return false
+        setSnapshot(value.snapshot)
+        if (current === latest) {
+          setAccount(value.choices)
+          setOverrides(value.overrides)
+          setIssue(undefined)
+        }
+        return true
+      }).catch((error: unknown) => {
+        if (!cancelled) setIssue({ edit, error })
+        return false
+      }).finally(() => {
+        if (!cancelled && current === latest) setSaving(false)
+      })
+      queued = request.then(() => undefined)
+      return request
+    }
+    void update({ layer: 'personal', patch: changes })
+    updateAccount.current = update
+    return () => { cancelled = true; updateAccount.current = undefined }
   }, [subjectId, csrfToken, preview])
 
   function change(patch: Choice) {
+    if (subjectId && !preview) {
+      setAccount(previous => ({ ...previous, ...patch }))
+      void updateAccount.current?.({ layer: 'personal', patch })
+      return
+    }
     const next = { ...local, ...patch }
     store(key, next)
     setLocal(next)
@@ -108,7 +147,11 @@ export function useEntryPreferences(session?: Session, preview = false) {
   }
 
   return {
-    admin, locale, mode, dark: mode === 'system' ? systemDark : mode === 'dark', failed,
+    admin: snapshot?.canManage ?? false, locale, mode, failed: Boolean(issue),
+    dark: shellPreview?.dark ?? (mode === 'system' ? systemDark : mode === 'dark'),
+    overrides, snapshot, issue, saving, preview: shellPreview, setPreview,
+    apply: (edit: ThemeEdit) => updateAccount.current?.(edit) ?? Promise.resolve(false),
+    reset: (name?: keyof Choice) => change(name ? { [name]: undefined } : { mode: undefined, locale: undefined }),
     signedIn: () => { signingIn.current = true },
     onModeChange: (mode: InterfaceMode) => change({ mode }),
     onLocaleChange: (locale: InterfaceLocale) => change({ locale }),

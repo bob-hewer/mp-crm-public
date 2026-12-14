@@ -15,7 +15,7 @@ type Props = RecordInputProps & { control: FieldControl; editable: boolean }
 
 type Search = { text: string; object: string }
 
-function useCandidates({ row, revision, csrfToken, name, field, editable }: Props, fallback: string) {
+function useCandidates({ row, revision, csrfToken, name, field, editable, candidateIds }: Props, fallback: string) {
   const subject = useSubject()
   const [query, setQuery] = useState<Search>()
   const [search, setSearch] = useState<Search>()
@@ -38,7 +38,7 @@ function useCandidates({ row, revision, csrfToken, name, field, editable }: Prop
     }, csrfToken, signal),
   })) })
   // Candidate queries without fields project the permitted title only.
-  const records = results.flatMap(result => result.data?.items.map(item =>
+  const records = results.flatMap(result => result.data?.items.filter(item => !candidateIds || candidateIds.has(item.id)).map(item =>
     relationCandidate(item, Object.keys(item.values)[0], fallback)) ?? [])
   return { onSearch, records, failed: results.some(result => result.isError) }
 }
@@ -71,7 +71,7 @@ export function RecordRelation(props: Props) {
       objects: (field.targets ?? []).map(key => ({ key, label: key, palette: 'sky' as const })),
     } : undefined,
   }
-  const collection = { ...option, presentation: 'tags' as const, removeLabel: t('remove') }
+  const collection = { ...option, presentation: props.relationView ?? 'tags' as const, removeLabel: t('remove') }
   // Existing records use the shared atomic membership delta. Draft and
   // command forms send role values with their other changes.
   const original = useRef<RelationValue[]>([])

@@ -1,4 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test'
+import { openUserMenu } from './user-menu'
 
 const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? ''
 const login = process.env.MPCRM_E2E_LOGIN?.trim() ?? ''
@@ -21,9 +22,7 @@ async function enterCredential(field: Locator, value: string) {
 
 test('the Go session survives a reload and ends on explicit sign-out', async ({ page }) => {
   const signIn = page.getByRole('button', { name: /^(Sign in|Войти)$/ })
-  const signOut = page.getByRole('button', { name: /^(Sign out|Выйти)$/ })
   const remember = page.getByRole('checkbox', { name: /^(Remember me|Запомнить меня)$/ })
-  const values = page.getByRole('main').locator('dd')
 
   async function sessionExpiries() {
     return (await page.context().cookies(baseURL))
@@ -31,12 +30,15 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
       .map(({ expires }) => expires)
   }
 
-  async function expectHome() {
-    await expect(page).toHaveURL(new URL('/', baseURL).href)
-    await expect(signOut).toBeVisible()
-    await expect.poll(async () => (await values.allTextContents()).some(
-      text => text.trim().toLowerCase() === login.toLowerCase(),
-    )).toBe(true)
+  async function expectWorkspace(displayName: string) {
+    await expect(page).toHaveURL(url => url.origin === new URL(baseURL).origin && /^\/crm(?:\/[A-Z][A-Za-z0-9]*)?$/.test(url.pathname))
+    await expect(page.getByTestId('work-area')).toBeVisible()
+    const menu = await openUserMenu(page)
+    await expect(menu.getByRole('button', { name: /^(Sign out|Выйти)$/ })).toBeVisible()
+    // Keep profile values out of the report, including on an assertion failure.
+    await expect.poll(async () => (await menu.allTextContents()).some(text => text.includes(displayName))).toBe(true)
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeHidden()
   }
 
   await page.goto(baseURL)
@@ -55,14 +57,18 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
     await signIn.click()
     expect((await access).status()).toBe(200)
     try {
-      await expectHome()
-      expect((await profile).status()).toBe(200)
+      const response = await profile
+      expect(response.status()).toBe(200)
+      const account = await response.json()
+      expect([account.login, account.email].includes(login.toLowerCase())).toBe(true)
+      const displayName = account.name || account.login
+      await expectWorkspace(displayName)
       const expiries = await sessionExpiries()
       expect(expiries).toHaveLength(1)
       if (rememberMe) expect(expiries[0]).toBeGreaterThan(Date.now() / 1000)
       else expect(expiries[0]).toBe(-1)
       await page.reload()
-      await expectHome()
+      await expectWorkspace(displayName)
       const marker = process.env.MPCRM_E2E_RECORD_MARKER
       if (marker && rememberMe) {
         // The isolated installation probe created this record before restart.
@@ -107,12 +113,13 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
           await expect(name).toHaveValue(value)
         } finally {
           await page.goto('/')
-          await expectHome()
+          await expectWorkspace(displayName)
         }
       }
     } finally {
+      const menu = await openUserMenu(page)
       const logout = page.waitForResponse('**/api/web/iam/logout')
-      await signOut.click()
+      await menu.getByRole('button', { name: /^(Sign out|Выйти)$/ }).click()
       expect((await logout).status()).toBe(204)
     }
     await expect(page).toHaveURL(new URL('/login', baseURL).href)
