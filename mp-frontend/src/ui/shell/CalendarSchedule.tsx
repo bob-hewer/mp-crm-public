@@ -49,7 +49,7 @@ export function ScheduleEvent({ event, children }: { event: EventApi; children: 
   const { ref } = useDraggable({ id, data: { event } })
   const eventRef = useCallback((node: HTMLSpanElement | null) => ref(node?.closest('.calendar-event') ?? null), [ref])
   return (
-    <span ref={eventRef} data-record-title="" className="block min-w-0 flex-1 cursor-grab active:cursor-grabbing">
+    <span ref={eventRef} data-record-title="" className="block min-w-0 flex-1">
       {children}
     </span>
   )

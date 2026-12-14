@@ -50,7 +50,7 @@ export function FloatingPreviewPanel({ t, dark, close, toolbar, children, compac
         <header className="flex shrink-0 flex-wrap items-center gap-1 border-b border-current/10 p-2 text-xs">
           <Hint content={t('move')} trigger={
             <button type="button" aria-label={t('move')}
-              className="flex min-w-6 flex-1 cursor-grab touch-none items-center self-stretch rounded hover:bg-current/10 active:cursor-grabbing"
+              className="flex min-w-6 flex-1 cursor-default touch-none items-center self-stretch rounded hover:bg-current/10"
               onPointerDown={event => drag.start(event)}
               onKeyDown={event => {
                 if (event.key.startsWith('Arrow') || event.key === 'Home') {

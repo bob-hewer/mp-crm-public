@@ -33,7 +33,7 @@ function SortableCard({ id, label, index, group, children }: {
   const drag = useSortable({ id, index, group, type: 'record', accept: 'record', transition: { duration: 150 } })
   return (
     <div ref={drag.ref} data-record={id} tabIndex={0} role="group" aria-label={label}
-      className={`cursor-grab rounded-lg focus-visible:outline-accent ${drag.isDragSource ? 'opacity-25' : ''}`}>
+      className={`rounded-lg focus-visible:outline-accent ${drag.isDragSource ? 'opacity-25' : ''}`}>
       {children}
     </div>
   )

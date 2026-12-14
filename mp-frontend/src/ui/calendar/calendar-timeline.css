@@ -22,7 +22,7 @@
 .crm-calendar .calendar-timeline-cell {
   background: var(--color-record-row);
   padding-inline: calc(var(--spacing) * 2);
-  cursor: grab;
+  cursor: default;
 }
 
 .crm-calendar [role=presentation]:has(> .calendar-timeline-cell [data-drop-slot]) > .calendar-timeline-cell {
@@ -46,14 +46,6 @@
 
 .crm-calendar .calendar-capacity-lane {
   justify-content: flex-start;
-  /* Each available slot starts at the same pitch as the event stack.
-     Exclude the two lane spacers so the last slot has no internal rule. */
-  background-image: repeating-linear-gradient(to bottom,
-    transparent 0 calc(var(--resource-track-height) - 1px),
-    color-mix(in srgb, var(--color-record-divider) 60%, transparent) calc(var(--resource-track-height) - 1px) var(--resource-track-height));
-  background-position: center;
-  background-size: 100% calc(100% - 2 * var(--spacing) - 1px);
-  background-repeat: no-repeat;
 }
 
 .crm-calendar .calendar-off-hours {

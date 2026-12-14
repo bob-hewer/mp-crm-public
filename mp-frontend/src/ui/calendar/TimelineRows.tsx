@@ -188,7 +188,7 @@ export function TimelineRows<T extends Row>({ rows, order, hierarchy, groupBy, c
       }}>
       <MovingRow.Provider value={preview}>{children(displayed)}</MovingRow.Provider>
       <DragOverlay dropAnimation={null}>
-        {preview && <div inert className="flex h-full cursor-grabbing items-center rounded-md border border-record-divider bg-record-row text-sm text-record-ink shadow-lg">
+        {preview && <div inert className="flex h-full items-center rounded-md border border-record-divider bg-record-row text-sm text-record-ink shadow-lg">
           {preview.cells.map(({ width, label }, index) => <span key={index} className="truncate px-2" style={{ width }}>{label}</span>)}
         </div>}
       </DragOverlay>

@@ -770,6 +770,7 @@ test('Gantt moves a milestone as a point and edits finish-to-start links with po
   const to = page.locator('[data-task="mixing"][data-side="start"]')
   const link = page.locator('[data-from="drums"][data-to="mixing"]')
   await expect(point).toBeVisible()
+  await expect(point).toHaveCSS('cursor', 'default')
   const matchingFill = async () => {
     // The milestone shares a board with recording and an assignee with
     // postproduction. Its fill follows the board, including after a move.
@@ -1356,6 +1357,7 @@ test('Gantt resource lanes reserve their concurrency limit through drops, zoom a
   const { lane, bar } = await openPlanning(page)
   const height = async () => (await lane('producer').boundingBox())!.height
   const initial = await height()
+  await expect(lane('producer')).toHaveCSS('background-image', 'none')
   const single = (await lane('drummer').boundingBox())!
   const offset = async (id: string) => (await bar(id).boundingBox())!.y - (await lane('producer').boundingBox())!.y
   const pitch = (await bar('mastering').boundingBox())!.y - (await bar('postproduction').boundingBox())!.y
@@ -1367,9 +1369,11 @@ test('Gantt resource lanes reserve their concurrency limit through drops, zoom a
   const original = (await bar('guitars').boundingBox())!
   const dest = (await lane('producer').boundingBox())!
   await bar('guitars').hover()
+  await expect(bar('guitars')).toHaveCSS('cursor', 'default')
   await page.mouse.down()
   await page.mouse.move(original.x + original.width / 2, dest.y + dest.height / 2, { steps: 5 })
   await expect(lane('producer').locator('[data-task-id=guitars]')).toBeVisible()
+  await expect(page.locator('[data-dragging=move]')).toHaveCSS('cursor', 'default')
   await expect.poll(async () => (await bar('guitars').boundingBox())!.y - (await bar('recording').boundingBox())!.y)
     .toBeCloseTo(pitch, 0)
   expect(await height()).toEqual(initial)
@@ -1411,7 +1415,9 @@ test('timeline rows follow their resources without nesting or reassigning bookin
   const studioA = rowHeader(page, 'studioA')
   const top = () => studioA.evaluate(el => el.getBoundingClientRect().top)
   const original = await top()
+  await expect(studioA).toHaveCSS('cursor', 'default')
   await moveHeader(page, 'studioA', 'studioB', .85)
+  await expect(page.locator('body')).toHaveCSS('cursor', 'default')
   await expect.poll(top).toBeGreaterThan(original)
   await page.keyboard.press('Escape')
   await page.mouse.up()

@@ -112,7 +112,7 @@ const TaskCell = memo(function TaskCell(props: CellProps) {
     <Hint content={title} onlyOverflow hoverable={false} trigger={
       <Button type="button" data-record-title="" aria-description={parent ? text('taskTreeKeys') : undefined}
         aria-keyshortcuts={parent ? 'ArrowLeft ArrowRight' : undefined}
-        className={`cursor-pointer truncate text-start hover:text-record-link hover:underline
+        className={`cursor-default truncate text-start hover:text-record-link hover:underline
           focus-visible:outline-record-selection ${parent ? 'font-semibold' : ''}`}
         onKeyDown={event => {
           if (!parent || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
@@ -145,7 +145,7 @@ function taskTable(
       { field: 'end', headerContent: text('due'), width: 104 },
     ],
     resourceColumnHeaderInnerClass: 'font-semibold! truncate',
-    resourceCellClass: 'calendar-timeline-cell cursor-pointer border-s-0! *:w-full',
+    resourceCellClass: 'calendar-timeline-cell border-s-0! *:w-full',
     resourceCellInnerClass: `m-0! flex h-10 min-w-0 items-center text-record-ink ${textClasses('body', 'sm')}`,
     // Reserve the first expander before Scheduler measures it. A zero-width
     // indent would resize the observed title again in the same frame.

@@ -107,7 +107,7 @@ const appearance = {
     const mode = view.type.startsWith('list') ? 'calendar-event--list'
       : event.allDay ? 'calendar-event--all-day'
         : view.type.toLowerCase().includes('timegrid') ? 'calendar-event--timed' : ''
-    return `calendar-event ${mode} cursor-grab active:cursor-grabbing`
+    return `calendar-event ${mode} cursor-default!`
   },
   popoverCloseContent: <IconX aria-hidden className="size-5" />,
 } satisfies CalendarOptions

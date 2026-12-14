@@ -35,7 +35,7 @@ export function ViewTab({ ref, value, name, active, icon: Leading, badge, descri
             // A pointer press may become a drag. Wait for the click to select.
             if (sortable && !event.currentTarget.matches(':focus-visible')) event.preventBaseUIHandler()
           }}
-          className={`flex h-full cursor-pointer ${sortable ? 'active:cursor-grabbing' : ''} items-center gap-1.5 px-(--shell-tab-padding)
+          className={`flex h-full cursor-pointer items-center gap-1.5 px-(--shell-tab-padding)
             focus-visible:inset-ring focus-visible:inset-ring-current`}>
           {Leading && <Leading aria-hidden stroke={1.75} className={viewTabIcon} />}
           <span className="max-w-[min(13rem,round(down,35cqw,1px))] truncate">{name}</span>
