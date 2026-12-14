@@ -1,23 +1,19 @@
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { connectedEdges, dependencyPath, movePoint, projectTask, taskIndex, type Point, type Row, type Side, type TimeAxis } from './layout'
-import { canConnect, canSchedule, type GanttConfig, type GanttTask } from './model'
+import { canConnect, type GanttConfig } from './model'
+import { useTaskDrag } from './useTaskDrag'
 
 // Only this layer consumes animation frames. Scheduler keeps its final layout.
 export const TimelineScale = createContext(1)
 
 type Port = { id: string; side: Side }
-type Drag = { id: string; side: Side | 'milestone' | 'deadline'; origin: Point; cursor?: Point }
+type Drag = { id: string; side: Side; origin: Point; cursor?: Point }
 type Props = {
   config: GanttConfig
   rows: Row[]
   rowTops: ReadonlyMap<string, number>
   rowHeights: ReadonlyMap<string, number>
   axis: TimeAxis
-}
-
-function moveDeadline(task: GanttTask, distance: number, axis: TimeAxis) {
-  const date = task.deadline && movePoint(task.deadline, distance, axis)
-  return date && date < task.end ? task.end : date
 }
 
 export function PlanningLayer({ config, rows, rowTops, rowHeights, axis: base }: Props) {
@@ -28,7 +24,7 @@ export function PlanningLayer({ config, rows, rowTops, rowHeights, axis: base }:
     ...base, width: base.width * scale, snapWidth: base.snapWidth * scale,
     project: (date: Date) => base.project(date) * scale,
   }
-  const { labels, tasks, onToggleDependency, onMoveMilestone, onMoveDeadline, onOpen } = config
+  const { labels, tasks, onToggleDependency, onEdit, onOpen } = config
   const arrowId = useId()
   const canvas = useRef<HTMLDivElement>(null)
   const suppressClick = useRef(false)
@@ -37,25 +33,18 @@ export function PlanningLayer({ config, rows, rowTops, rowHeights, axis: base }:
   const [drag, setDrag] = useState<Drag>()
   const [invalid, setInvalid] = useState(false)
 
-  const index = useMemo(() => taskIndex(tasks), [tasks])
+  // Dependency edits and enabling auto-scheduling use the same snap as dragging.
+  useLayoutEffect(() => config.onSnapChange(base.snapDuration), [config, base.snapDuration])
+
+  const lookup = useMemo(() => taskIndex(tasks), [tasks])
+  const source = useMemo(() => lookup(tasks), [lookup, tasks])
+  const preview = useTaskDrag(canvas, axis, config, source.byId, setInvalid)
+  const index = preview && preview !== tasks ? lookup(preview) : source
   const { byId } = index
-  // Use one geometry for the drag preview, both ports, slack and all incident
-  // links. The original task graph stays unchanged until a valid drop.
+  // Use one projection for all affected rows, including clipped endpoints.
   const items = rows.flatMap(row => {
-    const task = byId.get(row.id)
-    if (!task) return []
-    let current = row.preview ? { ...task, ...row.preview } : task
-    if (drag?.id === task.id && drag.cursor) {
-      const dx = drag.cursor.x - drag.origin.x
-      if (drag.side === 'milestone') {
-        const point = movePoint(task.start, dx, axis)
-        if (point) current = { ...task, start: point, end: point }
-      } else if (drag.side === 'deadline') {
-        const deadline = moveDeadline(task, dx, axis)
-        if (deadline) current = { ...task, deadline }
-      }
-    }
-    return [projectTask(current, row, axis)]
+    const task = byId(row.id)
+    return task ? [projectTask(task, row, axis)] : []
   })
   const positions = new Map(items.map(item => [item.task.id, item]))
   const edges = connectedEdges(positions, index, axis, rowTops, rowHeights)
@@ -91,13 +80,12 @@ export function PlanningLayer({ config, rows, rowTops, rowHeights, axis: base }:
   function pair(a: Port, b: Port) {
     setSelected(undefined)
     const [from, to] = a.side === 'finish' ? [a.id, b.id] : [b.id, a.id]
-    const existing = byId.get(to)?.predecessors?.includes(from)
+    const existing = byId(to)?.predecessors?.includes(from)
     if (a.side === b.side || (!existing && !canConnect(tasks, from, to))) {
       setInvalid(true)
       return
     }
-    setInvalid(false)
-    onToggleDependency(from, to)
+    setInvalid(!onToggleDependency(from, to))
   }
 
   function choose(port: Port) {
@@ -147,27 +135,12 @@ export function PlanningLayer({ config, rows, rowTops, rowHeights, axis: base }:
     setDrag(undefined)
     if (!drag?.cursor) return
     const cursor = position(event)
-    if (drag.side === 'deadline') {
-      const task = byId.get(drag.id)
-      if (!task?.deadline) return
-      const date = moveDeadline(task, cursor.x - drag.origin.x, axis)
-      if (date && +date !== +task.deadline) onMoveDeadline(task.id, date)
-      return
-    }
-    if (drag.side === 'milestone') {
-      const task = byId.get(drag.id)
-      if (!task) return
-      const start = movePoint(task.start, cursor.x - drag.origin.x, axis)
-      if (!start || !canSchedule(tasks, task.id, start, start)) setInvalid(true)
-      else if (+start !== +task.start) onMoveMilestone(task.id, start)
-      return
-    }
     const side = drag.side === 'finish' ? 'start' : 'finish'
     const target = findTarget({ id: drag.id, side: drag.side }, cursor)
     if (target) pair({ id: drag.id, side: drag.side }, { id: target.task.id, side })
   }
 
-  const sourcePort = drag?.cursor && (drag.side === 'start' || drag.side === 'finish')
+  const sourcePort = drag?.cursor
     ? { id: drag.id, side: drag.side } : null
   const origin = sourcePort && positions.get(sourcePort.id)?.[sourcePort.side]
   const target = sourcePort && drag?.cursor && findTarget(sourcePort, drag.cursor)
@@ -176,7 +149,7 @@ export function PlanningLayer({ config, rows, rowTops, rowHeights, axis: base }:
   const fromId = sourcePort?.side === 'finish' ? sourcePort.id : target?.task.id
   const toId = sourcePort?.side === 'start' ? sourcePort.id : target?.task.id
   const allowed = useMemo(() => fromId && toId &&
-    (byId.get(toId)?.predecessors?.includes(fromId) || canConnect(tasks, fromId, toId)), [fromId, toId, tasks, byId])
+    (byId(toId)?.predecessors?.includes(fromId) || canConnect(tasks, fromId, toId)), [fromId, toId, tasks, byId])
   const chosenEdge = link && edges.find(edge => edge.from.id === link.from && edge.to.id === link.to)
   const handle = chosenEdge && (positions.get(chosenEdge.from.id)?.finish ?? chosenEdge.start)
   const firstTop = rows[0]?.top ?? 0
@@ -187,18 +160,18 @@ export function PlanningLayer({ config, rows, rowTops, rowHeights, axis: base }:
       onPointerMove={move} onPointerUp={drop} onPointerCancel={() => setDrag(undefined)}
       onKeyDown={() => { suppressClick.current = false }}>
       {items.map(({ task, deadline, y }) => deadline && task.deadline && (
-        <span key={task.id} className="mp-gantt-reserve" data-deadline={task.id}
+        <span key={task.id} className="mp-gantt-reserve" data-deadline={task.id} data-tight={deadline.tight || undefined}
           style={{ left: deadline.left, top: y, width: deadline.right - deadline.left }}>
           {deadline.line && (
             <button type="button" className="mp-gantt-deadline" aria-label={labels.deadline(task.title, task.deadline)}
-              onPointerDown={event => grab(event, task.id, 'deadline')}
-              onClick={() => { if (!suppressClick.current) onOpen(task.id) }}
+              onClick={() => onOpen(task.id)}
               onKeyDown={event => {
                 if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
                 event.preventDefault()
                 event.stopPropagation()
-                const date = moveDeadline(task, event.key === 'ArrowLeft' ? -axis.snapWidth : axis.snapWidth, axis)
-                if (date) onMoveDeadline(task.id, date)
+                const date = movePoint(task.deadline!, event.key === 'ArrowLeft' ? -axis.snapWidth : axis.snapWidth, axis)
+                if (date) setInvalid(!onEdit({ id: task.id, start: task.start, end: task.end,
+                  deadline: date < task.end ? task.end : date }))
               }} />
           )}
         </span>
@@ -240,17 +213,21 @@ export function PlanningLayer({ config, rows, rowTops, rowHeights, axis: base }:
         )}
       </svg>
       {items.map(item => {
-        const { task, diamond, y } = item
-        if (diamond == null && !item.start && !item.finish) return null
-        const blocked = diamond != null && drag?.id === task.id && drag.side === 'milestone'
-          && !canSchedule(tasks, task.id, task.start, task.end)
+        const { task, diamond, y, bar } = item
+        const mirror = bar && task !== source.byId(task.id)
+        if (!mirror && diamond == null && !item.start && !item.finish) return null
         return (
           <div className="mp-gantt-task" key={task.id}>
+            {mirror && (
+              <div aria-hidden className="mp-gantt-preview" data-preview={task.id}
+                style={{ left: bar.left, width: bar.width, top: y, '--event-accent': task.color } as React.CSSProperties}>
+                {config.renderBar(task)}
+              </div>
+            )}
             {diamond != null && (
               <button type="button" className="mp-gantt-point" data-milestone={task.id}
-                style={{ left: diamond, top: y, color: blocked ? 'var(--color-danger)' : task.color }} aria-label={labels.milestone(task.title)}
-                onPointerDown={event => grab(event, task.id, 'milestone')}
-                onClick={() => { if (!suppressClick.current) onOpen(task.id) }}>
+                style={{ left: diamond, top: y, color: task.color }} aria-label={labels.milestone(task.title)}
+                onClick={() => onOpen(task.id)}>
                 <svg aria-hidden="true" width="100%" height="100%"><rect /></svg>
               </button>
             )}
@@ -280,7 +257,7 @@ export function PlanningLayer({ config, rows, rowTops, rowHeights, axis: base }:
           })}
         </div>
       )}
-      {invalid && <span role="alert" className="mp-gantt-invalid">{labels.invalid}</span>}
+      {(invalid || preview === null) && <span role="alert" className="mp-gantt-invalid">{labels.invalid}</span>}
     </div>
   )
 }

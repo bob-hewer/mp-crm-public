@@ -37,6 +37,13 @@
   background: transparent;
 }
 
+/* Don't cover the end grip when it meets the deadline. */
+.mp-gantt-reserve[data-tight] .mp-gantt-deadline {
+  width: calc(var(--spacing) * 1.5);
+  translate: 100% 0;
+  justify-items: start;
+}
+
 .mp-gantt-deadline::before {
   content: '';
   width: 2px;
@@ -175,4 +182,29 @@
   font-size: var(--text-sm);
   color: var(--color-danger);
   background: var(--color-danger-surface);
+}
+
+/* Keep the original measured row height during a proposal, including when
+   a zero-length edit temporarily replaces the entire bar with a diamond. */
+[data-previewing] .calendar-event {
+  visibility: hidden;
+}
+
+[data-dragging=move]:has(> .mp-gantt) {
+  cursor: grabbing;
+}
+
+:is([data-dragging=left], [data-dragging=right], [data-dragging=deadline]):has(> .mp-gantt) {
+  cursor: ew-resize;
+}
+
+.mp-gantt-preview {
+  position: absolute;
+  z-index: 2;
+  height: var(--bar-height);
+  translate: 0 -50%;
+  border-radius: var(--bar-radius);
+  overflow: hidden;
+  color: var(--color-record-ink);
+  background: var(--timeline-fill);
 }

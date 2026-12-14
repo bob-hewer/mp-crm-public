@@ -1,4 +1,6 @@
+import type { TimeAxis } from './layout'
 import type { ReactNode } from 'react'
+import type { ScheduleEdit } from './schedule'
 
 export interface GanttTask {
   id: string
@@ -32,10 +34,14 @@ export function taskRows(tasks: readonly Pick<GanttTask, 'id' | 'title' | 'paren
 
 export interface GanttConfig {
   tasks: readonly GanttTask[]
+  autoSchedule: boolean
+  onSnapChange: (duration: TimeAxis['snapDuration']) => void
   onOpen: (id: string) => void
-  onMoveDeadline: (id: string, date: Date) => void
-  onMoveMilestone: (id: string, date: Date) => void
-  onToggleDependency: (from: string, to: string) => void
+  plan: (edit: ScheduleEdit) => readonly GanttTask[] | null
+  onEdit: (edit: ScheduleEdit) => boolean
+  onPreview?: (tasks: readonly GanttTask[]) => void
+  onToggleDependency: (from: string, to: string) => boolean
+  renderBar: (task: GanttTask) => ReactNode
   renderRemove: (label: string, remove: () => void) => ReactNode
   labels: {
     dependency: (fromTitle: string, toTitle: string) => string
@@ -48,28 +54,14 @@ export interface GanttConfig {
   }
 }
 
-// A scheduling preview can check the visible graph. The server still owns the
-// complete graph, permissions and resource reservations.
-export function canSchedule(tasks: readonly GanttTask[], id: string, start: Date, end: Date) {
-  const task = tasks.find(item => item.id === id)
-  if (!task || !Number.isFinite(+start) || !Number.isFinite(+end)) return false
-  if (task.milestone ? +start !== +end : start >= end) return false
-  if (task.deadline && end > task.deadline) return false
-  return tasks.every(other => {
-    if (task.predecessors?.includes(other.id) && start < other.end) return false
-    if (other.predecessors?.includes(id) && end > other.start) return false
-    return true
-  })
-}
-
+// Time conflicts are handled separately by the selected planning mode.
+// A parent's finish also depends on its children, including hidden rows.
 export function canConnect(tasks: readonly GanttTask[], from: string, to: string) {
-  const byId = new Map(tasks.map(task => [task.id, task]))
-  const before = byId.get(from)
-  const after = byId.get(to)
-  if (!before || !after || from === to || after.predecessors?.includes(from)) return false
-  if (before.end > after.start) return false
-
-  // Equal-time milestones can form a cycle even when all dates are ordered.
+  const inputs = new Map(tasks.map(task => [task.id, [...(task.predecessors ?? [])]]))
+  if (!inputs.has(from) || !inputs.has(to) || inputs.get(to)!.includes(from)) return false
+  for (const task of tasks) {
+    if (task.parentId) inputs.get(task.parentId)?.push(task.id)
+  }
   const pending = [from]
   const seen = new Set<string>()
   while (pending.length) {
@@ -77,7 +69,7 @@ export function canConnect(tasks: readonly GanttTask[], from: string, to: string
     if (id === to) return false
     if (seen.has(id)) continue
     seen.add(id)
-    for (const parent of byId.get(id)?.predecessors ?? []) pending.push(parent)
+    for (const input of inputs.get(id) ?? []) pending.push(input)
   }
   return true
 }

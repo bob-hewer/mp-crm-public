@@ -29,7 +29,7 @@ export function bindTimelineGestures(host: HTMLElement, gestures: Gesture) {
       event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? pane.clientHeight : 1
     pending += event.deltaY * unit
     const { left, width } = pane.getBoundingClientRect()
-    anchor = (event.clientX - left) / width - 0.5
+    anchor = Math.max(-0.5, Math.min(0.5, (event.clientX - left) / width - 0.5))
     if (!frame) frame = requestAnimationFrame(() => {
       frame = 0
       gestures.wheel(pending, anchor)

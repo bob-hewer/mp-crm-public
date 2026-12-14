@@ -1,7 +1,8 @@
-import { canConnect, canSchedule, dependencyRoute, movePoint, projectTask, taskRows, type GanttTask } from '@mp-crm/fullcalendar-gantt'
+import { canConnect, createSchedule, dependencyRoute, movePoint, projectTask, taskRows, type GanttTask } from '@mp-crm/fullcalendar-gantt'
 import { expect, it } from 'vitest'
 import { presetFor, shiftViewport, timelineScale } from './timeline-scale'
 
+const halfHour = { years: 0, months: 0, days: 0, milliseconds: 1800000 }
 const at = (hour: number) => new Date(2026, 11, 14, hour)
 const task = (id: string, start: number, end: number, predecessors: string[] = []): GanttTask => ({
   id, title: id, color: 'blue', start: at(start), end: at(end), milestone: start === end, predecessors,
@@ -29,30 +30,33 @@ it('preserves local time for days and elapsed time for half-hour steps across da
   expect(movePoint(before, 32, axis({ milliseconds }))).toEqual(new Date(+before + milliseconds))
 })
 
-it('allows adjacent tasks but respects both neighbours and the independent deadline', () => {
+it('distinguishes manual overlap from the automatic shift of both neighbours', () => {
   const tasks = [
     task('setup', 8, 10),
     { ...task('record', 10, 12, ['setup']), deadline: at(14) },
     task('ready', 15, 15, ['record']),
     task('mix', 16, 18, ['ready']),
   ]
-  expect(canSchedule(tasks, 'record', at(10), at(14))).toBe(true)
-  expect(canSchedule(tasks, 'record', at(9), at(11))).toBe(false)
-  expect(canSchedule(tasks, 'record', at(10), at(15))).toBe(false)
-  expect(canSchedule(tasks, 'record', at(11), at(11))).toBe(false)
-  expect(canSchedule(tasks, 'ready', at(12), at(12))).toBe(true)
-  expect(canSchedule(tasks, 'ready', at(16), at(16))).toBe(true)
-  expect(canSchedule(tasks, 'ready', at(17), at(17))).toBe(false)
-  expect(canSchedule(tasks, 'ready', at(14), at(15))).toBe(false)
+  const plan = createSchedule(tasks)
+  const move = (start: number, end: number, auto: false | typeof halfHour) => plan({ id: 'record', start: at(start), end: at(end) }, auto)
+  expect(move(9, 11, false)?.[1].start).toEqual(at(9))
+  expect(move(9, 11, halfHour)?.[1]).toMatchObject({ start: at(10), end: at(12) })
+  expect(move(10, 15, false)).toBeNull()
+  expect(move(11, 11, false)?.[1].milestone).toBe(true)
+  expect(plan({ id: 'ready', start: at(17), end: at(17) }, false)?.[3]).toBe(tasks[3])
+  expect(plan({ id: 'ready', start: at(17), end: at(17) }, halfHour)?.[3]).toMatchObject({ start: at(17), end: at(19) })
 })
 
-it('rejects duplicate, missing, reversed and cyclic links even between simultaneous milestones', () => {
+it('allows date conflicts but rejects missing links, duplicates and cycles through parents or milestones', () => {
   const tasks = [task('a', 8, 8), task('b', 8, 8, ['a']), task('c', 8, 8, ['b']), task('d', 8, 9)]
   expect(canConnect(tasks, 'c', 'd')).toBe(true)
   expect(canConnect(tasks, 'b', 'b')).toBe(false)
   expect(canConnect(tasks, 'a', 'b')).toBe(false)
   expect(canConnect(tasks, 'c', 'a')).toBe(false)
-  expect(canConnect(tasks, 'd', 'a')).toBe(false)
+  expect(canConnect(tasks, 'd', 'a')).toBe(true)
+  const tree = [{ ...tasks[0], parentId: 'd' }, ...tasks.slice(1)]
+  expect(canConnect(tree, 'd', 'a')).toBe(false)
+  expect(canConnect(tree, 'd', 'b')).toBe(true)
   expect(canConnect(tasks, 'a', 'missing')).toBe(false)
 })
 
@@ -96,8 +100,8 @@ it('routes around clipped bars and changes sides between overlapping rows in bot
 
 it('keeps all zoom presets available and resists flickering around grid thresholds', () => {
   for (const width of [0, 360, 960, 1920]) {
-    for (const step of ['Hour', 'Day', 'Week', 'Month', 'Year']) {
-      expect(timelineScale(presetFor('gantt' + step), width).step).toBe(step)
+    for (const [step, count] of [['Hour', 24], ['Day', 7], ['Week', 4], ['Month', 12], ['Year', 5]] as const) {
+      expect(timelineScale(presetFor('gantt' + step), width)).toMatchObject({ step, count })
     }
   }
   expect(timelineScale(2, 840, 'Hour').step).toBe('Day')

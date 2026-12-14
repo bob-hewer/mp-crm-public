@@ -20,21 +20,35 @@ The [calendar stories](../../mp-frontend/src/ui/calendar/Calendar.stories.tsx) u
 
 The resource calendar places rooms in columns and supports both grids for day and week plus a monthly grid. The resource timeline places rooms in rows. Both the resource timeline and Gantt use hour, day, week, month and year as grid steps. Horizontal scrolling moves through a virtual window that shifts near either edge. All five steps use a two-row time header. At year scale, the upper row shows the range of year labels whose centres lie in the viewport. It follows horizontal scrolling one year at a time. Today centres the current time. The arrows move one step.
 
-Zoom is continuous from 24 hours to five years. Grid and snap units follow the available cell width. Slightly different thresholds in each direction keep the unit stable near a boundary. The five buttons centre presets of 24 hours, seven days, eight weeks, twelve months and five years on the current midpoint. Pressing the active button restores its preset.
+Zoom is continuous from 24 hours to five years. Grid and snap units follow the available cell width. Slightly different thresholds in each direction keep the unit stable near a boundary. The buttons name the visible range. Day shows 24 hours, Week shows seven days, Month shows exactly four weeks, Year shows twelve months and 5 years shows five annual cells. Each preset keeps the current midpoint. Pressing the active button restores its preset.
 
 - Over the event grid, hold Ctrl and roll up to zoom in or down to zoom out around the instant under the pointer.
 - Drag either row of the time header horizontally to pan. Drag up to zoom out or down to zoom in. Diagonal drags keep the grabbed instant under the pointer until release.
 - Hold the middle mouse button over the event grid to pan on both axes. Both panes scroll vertically together with one floating thumb on the right. Ordinary scrolling remains available.
 
-Labels keep their size and follow their cells or bars. Resizable bars show a handle on each editable edge. Hover highlights that edge alone. Drag either edge to adjust the corresponding end of the interval. The middle of the bar moves the whole event. Event widths remain proportional to duration, so short events can disappear at year scale.
+Labels keep their size and follow their cells or bars. As the available space narrows, the header shortens dates and skips some hour labels. Resizable bars show a handle on each editable edge. Hover highlights that edge alone. Drag either edge to adjust the corresponding end of the interval. The middle of the bar moves the whole event. Event widths remain proportional to duration, so short events can disappear at year scale.
 
 Click a booking to inspect its room and interval. A drag updates the time and assigned room together. End dates are exclusive, so the details show the last occupied day of an all-day booking. Each story keeps its own edits in memory across period, theme and language changes. Reloading the story restores the samples.
 
+### Gantt planning
+
 The [Gantt preview](../../mp-frontend/src/ui/calendar/GanttPreview.tsx) uses the [local Scheduler extension](../../mp-packages/fullcalendar-gantt/README.md). Each row is a task, including the roots of the four-level hierarchy. The left columns show its name, assignee and finish time. Click a cell or the empty part of its lane to centre the task. Click the bar or milestone to inspect it. The chevron folds the branch. With the name focused, Left and Right Arrow collapse and expand the branch, and Enter centres the task.
 
-Drag or resize a task bar to change its own interval. Parent and child dates are independent. A rounded diamond represents a milestone with zero duration. It shares the task fill intensity in both themes. Drag it to change its time. The red line marks the independent deadline. Drag that line to change the deadline without moving the task. It cannot precede the finish. Gray fill runs beneath the bar and shows the remaining time to the right of it.
+Shrink a bar from either side to zero duration to create a milestone at the fixed endpoint. Its diamond stays connected to the same tasks. Converting a bar to a milestone clears its own deadline. Drag the diamond to change its time. The red line marks the deadline. Drag it or use Left and Right Arrow while it has focus. It stops at the task finish. The grey area shows the time left until the deadline. When moving a bar against its deadline, the whole interval stops there and keeps its duration.
 
-Drag from a finish port to a start port or activate both with the keyboard. The nearby target highlights while dragging. The preview updates the ports and dependencies throughout a move. Links follow the shorter route around intervening bars and prefer the left side when distances are equal. An arrow continues to the edge when the other task scrolls out of view. Folding a branch hides links to its hidden tasks. Using the same pair again removes the dependency. Select an arrow to highlight it and reveal its remove button. Delete removes a focused arrow. Escape cancels the pending selection. The example checks the project for finish-to-start order, cycles and deadlines. It does not reschedule successors automatically or send changes to the [task commands](GO_TASKS.md#preview-and-commit).
+Drag between a finish port and a start port or activate both with the keyboard. The nearby target highlights while dragging. The preview rejects cycles, including those through the hierarchy. Using the same pair again removes the dependency. Select an arrow to reveal its remove button or press Delete on a focused arrow. Links take the shorter route around intervening bars and prefer the left side on ties. They continue to the edge for tasks outside the viewport. Folding a branch hides its internal rows and their arrows.
+
+**Auto-scheduling** is off by default. Moving or resizing a task in manual mode respects its own deadline. Linked tasks may overlap and keep their links. Parents and children can move independently.
+
+Turning on auto-scheduling reconciles the whole project, including folded branches. Adding a link or changing an interval recalculates the affected dates.
+
+- A successor cannot start before the latest finish of its predecessors. The schedule uses any existing gap first. An earlier finish leaves the successor in place.
+- A delayed successor keeps its duration where possible. Its own deadline and those of its ancestors limit its finish. Automatic shortening stops at one snap of the active grid (half an hour, one day, one week, one calendar month or one calendar year). A task already shorter than a snap keeps its duration. Changing the scale alone never changes dates. Only an explicit resize can turn a bar into a milestone.
+- A parent expands to contain its children's scheduled dates. Dragging a start past a predecessor only affects the parent if the resulting interval extends beyond the parent. If you drag the parent's start past its earliest child, the subtree shifts forward until the two starts coincide. Moving the parent's finish earlier clips overlapping children. An interval wholly beyond the new end takes the parent's available interval. A milestone beyond that end moves to the end and remains a point.
+
+Bars, milestones, links and finish times preview the proposed schedule during the drag. If the next snap would violate the minimum duration, the drag stops at the last feasible snap. Reverse the drag to restore earlier positions or press Escape to cancel. Release to apply all changes together. An impossible plan leaves the previous schedule and mode intact.
+
+These edits stay in Storybook. The preview does not call the [Go task commands](GO_TASKS.md#preview-and-commit), which validate the submitted schedule, including dependencies, permissions and reservations.
 
 ## Applying a view
 

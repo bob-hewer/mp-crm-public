@@ -4,8 +4,9 @@ import { PlanningLayer } from './PlanningLayer'
 import type { GanttConfig } from './model'
 
 export { TimelineScale } from './PlanningLayer'
-export { dependencyRoute, movePoint, projectTask } from './layout'
-export { canConnect, canSchedule, taskRows, type GanttConfig, type GanttTask } from './model'
+export { type TimeAxis, dependencyRoute, movePoint, projectTask } from './layout'
+export { createSchedule, type ScheduleEdit } from './schedule'
+export { canConnect, taskRows, type GanttConfig, type GanttTask } from './model'
 
 export function ganttOptions(config: GanttConfig) {
   return { mpGantt: { component: PlanningLayer, config } }

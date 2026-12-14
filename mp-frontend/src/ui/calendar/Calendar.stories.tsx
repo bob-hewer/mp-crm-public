@@ -1,4 +1,5 @@
 import { setupI18n } from '@lingui/core'
+import { compileMessage } from '@lingui/message-utils/compileMessage'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { IconX } from '@tabler/icons-react'
 import { addDays, addMinutes, addMonths, setHours, startOfDay, startOfMonth } from 'date-fns'
@@ -106,7 +107,9 @@ function CalendarPage({ kind }: { kind: Kind }) {
   const portal = useRef<HTMLDivElement>(null)
   const t = useShellLabels(locale)
   const text = useMemo<CalendarPreviewProps['text']>(() => {
-    const i18n = setupI18n({ locale, messages })
+    // Compile each label once, including ICU parameters in static Storybook builds.
+    const catalog = Object.fromEntries(Object.entries(messages[locale]).map(([key, value]) => [key, compileMessage(value)]))
+    const i18n = setupI18n({ locale, messages: { [locale]: catalog } })
     return (key, params) => i18n._(key, params)
   }, [locale])
   const [today] = useState(() => startOfDay(new Date()))

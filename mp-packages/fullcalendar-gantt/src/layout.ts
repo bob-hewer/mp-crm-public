@@ -17,7 +17,6 @@ export type Row = {
   id: string
   top: number
   height: number
-  preview?: Pick<GanttTask, 'start' | 'end'>
 }
 export type Point = { x: number; y: number }
 export type Side = 'start' | 'finish'
@@ -36,7 +35,7 @@ export function projectTask(task: GanttTask, row: Row, axis: TimeAxis) {
   // extra half-pixel at each tip is an optical adjustment only.
   const portOffset = diamond ? 21 : 7
   const startX = start - portOffset
-  const deadlineX = task.deadline && axis.project(task.deadline)
+  const deadlineX = !task.milestone && task.deadline ? axis.project(task.deadline) : undefined
   // Leave the connection handle clear of the deadline on more compressed scales.
   const finishX = diamond ? start + portOffset : deadlineX != null && deadlineX >= right && deadlineX < right + 13
     ? deadlineX + 7 : right + 7
@@ -46,9 +45,12 @@ export function projectTask(task: GanttTask, row: Row, axis: TimeAxis) {
         left: Math.max(0, start),
         right: Math.min(deadlineX, axis.width),
         line: visible(task.deadline, deadlineX),
+        tight: !diamond && deadlineX - right < 6,
       } : null
   return {
-    task, y, deadline, top: row.top, bottom: row.top + row.height, diamond: diamond ? start : null,
+    task, y, deadline,
+    bar: bar ? { left: Math.max(0, start), width: Math.min(axis.width, right) - Math.max(0, start) } : null,
+    top: row.top, bottom: row.top + row.height, diamond: diamond ? start : null,
     // A clipped port can disappear while the bar still blocks a link.
     obstacle: bar || diamond ? { left: startX - 9, right: finishX + 9 } : null,
     start: (diamond || (bar && visible(task.start, start))) && startX >= 0 ? { x: startX, y } : null,
@@ -58,8 +60,13 @@ export function projectTask(task: GanttTask, row: Row, axis: TimeAxis) {
 
 type Position = ReturnType<typeof projectTask>
 
+type TaskIndex = {
+  byId: (id: string) => GanttTask | undefined
+  successors: ReadonlyMap<string, readonly string[]>
+}
+
 export function taskIndex(tasks: readonly GanttTask[]) {
-  const byId = new Map(tasks.map(task => [task.id, task]))
+  const offsets = new Map(tasks.map((task, i) => [task.id, i]))
   const successors = new Map<string, string[]>()
   for (const task of tasks) {
     for (const id of task.predecessors ?? []) {
@@ -68,34 +75,43 @@ export function taskIndex(tasks: readonly GanttTask[]) {
       else successors.set(id, [task.id])
     }
   }
-  return { byId, successors }
+  // Proposals replace dates in place in the row order. Keep the same
+  // topology and look up only mounted rows and their neighbours per snap.
+  return (snapshot: readonly GanttTask[]): TaskIndex => ({
+    successors,
+    byId(id: string) {
+      const i = offsets.get(id)
+      return i == null ? undefined : snapshot[i]
+    },
+  })
 }
 
 // Look up only neighbours of mounted ports. The native row offsets also cover
 // virtual rows, whereas descendants of collapsed phases have no offset.
 export function connectedEdges(
-  positions: Map<string, Position>, index: ReturnType<typeof taskIndex>, axis: TimeAxis,
+  positions: Map<string, Position>, index: TaskIndex, axis: TimeAxis,
   rowTops: ReadonlyMap<string, number>, rowHeights: ReadonlyMap<string, number>,
 ) {
   const edges: { from: GanttTask; to: GanttTask; finish: Point; start: Point }[] = []
   function endpoint(id: string, side: Side) {
     const local = positions.get(id)?.[side]
     if (local) return local
-    const task = index.byId.get(id)
+    const task = index.byId(id)
     const top = rowTops.get(id)
     if (!task || top == null) return
     const date = side === 'finish' ? task.end : task.start
     const x = axis.project(date)
     const y = top + (rowHeights.get(id) ?? 0) / 2
     if (date < axis.start || x <= 0) return { x: -24, y }
-    if (date >= axis.end || x >= axis.width) return { x: axis.width + 24, y }
+    // Calendar fractions may land a floating-point rounding error inside the clip.
+    if (date >= axis.end || x >= axis.width - 1e-6) return { x: axis.width + 24, y }
     return { x: x + (side === 'finish' ? 7 : -7), y }
   }
   for (const { task, start, finish } of positions.values()) {
     if (start) {
       for (const id of task.predecessors ?? []) {
         const previous = endpoint(id, 'finish')
-        const from = index.byId.get(id)
+        const from = index.byId(id)
         if (previous && from) edges.push({ from, to: task, finish: previous, start })
       }
     }
@@ -103,7 +119,7 @@ export function connectedEdges(
       for (const id of index.successors.get(task.id) ?? []) {
         if (positions.get(id)?.start) continue // Already emitted by the visible successor.
         const next = endpoint(id, 'start')
-        const to = index.byId.get(id)
+        const to = index.byId(id)
         if (next && to) edges.push({ from: task, to, finish, start: next })
       }
     }
@@ -197,11 +213,15 @@ export function movePoint(
   if (!steps) return date
   // Shift from the original point, not the start of its slot. Calendar units
   // preserve local time across DST, while sub-day steps measure elapsed time.
-  const { years, months, days, milliseconds } = axis.snapDuration
-  let target = date
-  if (years) target = addYears(target, steps * years)
-  if (months) target = addMonths(target, steps * months)
-  if (days) target = addDays(target, steps * days)
-  if (milliseconds) target = addMilliseconds(target, steps * milliseconds)
+  const target = addSnaps(date, steps, axis.snapDuration)
   return target >= axis.start && target < axis.end ? target : null
+}
+
+export function addSnaps(date: Date, steps: number, snap: TimeAxis['snapDuration']) {
+  const { years, months, days, milliseconds } = snap
+  if (years) date = addYears(date, steps * years)
+  if (months) date = addMonths(date, steps * months)
+  if (days) date = addDays(date, steps * days)
+  if (milliseconds) date = addMilliseconds(date, steps * milliseconds)
+  return date
 }

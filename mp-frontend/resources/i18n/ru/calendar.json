@@ -11,6 +11,7 @@
   "postproduction": "Обработка звука",
   "release": "Выпуск сингла",
   "taskTreeKeys": "Стрелка влево сворачивает подзадачи, вправо — разворачивает.",
+  "autoSchedule": "Автопланирование",
   "milestone": "Веха",
   "milestoneLabel": "Веха «{title}»",
   "deadline": "Дедлайн",

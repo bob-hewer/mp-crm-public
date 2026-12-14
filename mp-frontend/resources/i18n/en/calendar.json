@@ -11,6 +11,7 @@
   "postproduction": "Post-production",
   "release": "Single release",
   "taskTreeKeys": "Use the left arrow to collapse subtasks and the right arrow to expand them.",
+  "autoSchedule": "Auto-scheduling",
   "milestone": "Milestone",
   "milestoneLabel": "Milestone “{title}”",
   "deadline": "Deadline",

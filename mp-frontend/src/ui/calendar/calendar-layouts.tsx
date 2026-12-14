@@ -145,7 +145,7 @@ const scales = {
   },
 } satisfies Record<Step, NonNullable<CalendarOptions['views']>[string]>
 
-const resizeGrip = 'calendar-timeline-grip absolute inset-y-0 w-1.25! max-w-1/4 motion-safe:transition-colors'
+export const resizeGrip = 'calendar-timeline-grip absolute inset-y-0 w-1.25! max-w-1/4 motion-safe:transition-colors'
 
 export function timelineOptions(prefix: TimelineFamily): CalendarOptions {
   return {
@@ -169,8 +169,10 @@ export function timelineOptions(prefix: TimelineFamily): CalendarOptions {
     slotLaneClass: info => 'calendar-timeline-slot' + (info.isToday && !info.view.type.endsWith('Hour') ? ' bg-record-selection/5!' : ''),
     // Use the time projection even below one CSS pixel on coarse scales.
     eventMinWidth: 0,
-    rowEventBeforeClass: info => info.isStartResizable ? resizeGrip + ' start-0!' : '',
-    rowEventAfterClass: info => info.isEndResizable ? resizeGrip + ' end-0!' : '',
+    rowEventBeforeClass: info => (prefix === 'gantt' ? info.isStart : info.isStartResizable)
+      ? resizeGrip + ' calendar-grip-start start-0! cursor-ew-resize' : '',
+    rowEventAfterClass: info => (prefix === 'gantt' ? info.isEnd : info.isEndResizable)
+      ? resizeGrip + ' end-0! cursor-ew-resize' : '',
     views: Object.fromEntries(timelineSteps.map(step => [prefix + step, {
       ...scales[step], slotHeaderInterval: scales[step].slotDuration,
       displayEventTime: prefix === 'mpTimeline' && step === 'Hour',
@@ -178,12 +180,13 @@ export function timelineOptions(prefix: TimelineFamily): CalendarOptions {
   }
 }
 
-const stepLabels = { Hour: 'hour', Day: 'day', Week: 'week', Month: 'month', Year: 'year' } as const
+// The controls name the visible range. The view id still describes a single grid cell.
+const rangeLabels = { Hour: 'day', Day: 'week', Week: 'month', Month: 'year', Year: 'fiveYears' } as const
 
 export function timelineGroups(prefix: TimelineFamily): CalendarViewGroup[] {
   return [{
-    label: 'calendarStep',
-    options: timelineSteps.map(step => ({ label: stepLabels[step], value: prefix + step })),
+    label: 'calendarRange',
+    options: timelineSteps.map(step => ({ label: rangeLabels[step], value: prefix + step })),
   }]
 }
 

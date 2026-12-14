@@ -11,7 +11,7 @@ const year = 365.25
 const units = [
   { step: 'Hour', days: 1 / 24, preset: 1, pixels: 21, min: 1.6, max: 2.5 },
   { step: 'Day', days: 1, preset: 7, pixels: 46, min: 11, max: 23 },
-  { step: 'Week', days: 7, preset: 56, pixels: 68, min: 70, max: 140 },
+  { step: 'Week', days: 7, preset: 28, pixels: 68, min: 70, max: 140 },
   { step: 'Month', days: year / 12, preset: year, pixels: 54, min: 460, max: 730 },
   { step: 'Year', days: year, preset: year * 5, pixels: 1, min: Infinity, max: Infinity },
 ] as const
