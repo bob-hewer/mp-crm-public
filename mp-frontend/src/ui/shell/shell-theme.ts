@@ -6,6 +6,7 @@ const sizes = {
   rail: 64, railButton: 64, railIcon: 25, railGap: 0,
   menu: 260, compact: 48, menuButton: 32, menuIcon: 18, menuGap: 4, searchHeight: 32, logo: 32,
   header: 48, headerButton: 32, headerIcon: 18, headerGutter: 10,
+  tabHeight: 40, tabGutter: 10, tabPadding: 10, tabGap: 0, tabIcon: 16, tabLine: 2,
   searchWidth: 440, searchMaxHeight: 600, popupWidth: 320,
   gutter: 0, border: 1,
 }
@@ -32,6 +33,12 @@ const limits: Record<Size, Limit> = {
   headerButton: { min: 28, max: 72, fit: s => s.header - 12 },
   headerIcon: { min: 16, max: 40, fit: s => s.headerButton - 10 },
   headerGutter: { min: 0, max: 64 },
+  tabHeight: { min: 32, max: 80 },
+  tabGutter: { min: 0, max: 64 },
+  tabPadding: { min: 8, max: 32 },
+  tabGap: { min: 0, max: 24 },
+  tabIcon: { min: 14, max: 32, fit: s => s.tabHeight - 16 },
+  tabLine: { min: 1, max: 4 },
   searchWidth: { min: 288, max: 720 },
   searchMaxHeight: { min: 240, max: 840 },
   popupWidth: { min: 240, max: 480 },
@@ -65,13 +72,13 @@ export type RolePalettes = {
 type Mode = 'light' | 'dark'
 export type ShellTone = Tone | { role: ColorRole; shade: Tone['shade'] }
 
-function tones(dark: boolean) {
+function baseTones(dark: boolean) {
   const neutral = (shade: Tone['shade']): ShellTone => ({ role: 'neutral', shade })
   const primary = (shade: Tone['shade']): ShellTone => ({ role: 'primary', shade })
   const secondary = (shade: Tone['shade']): ShellTone => ({ role: 'secondary', shade })
   // The section rail has its own palette, even when Neutral also happens to be slate.
   const rail = (shade: Tone['shade']): ShellTone => ({ palette: 'slate', shade })
-  const page = neutral(dark ? '950' : '50')
+  const page = neutral(dark ? '950' : '100')
   const surface = neutral(dark ? '900' : 'white')
   const text = neutral(dark ? '50' : '950')
   return {
@@ -93,7 +100,7 @@ function tones(dark: boolean) {
     avatar: primary('500'),
     recordLink: primary('500'),
     recordHeader: neutral(dark ? '800' : '100'),
-    recordHeaderInk: neutral(dark ? '300' : '600'),
+    recordHeaderInk: neutral(dark ? '300' : '700'),
     recordRow: surface,
     recordInk: text,
     recordHover: neutral(dark ? '800' : '100'),
@@ -115,10 +122,27 @@ function tones(dark: boolean) {
     searchText: text,
     searchHighlight: secondary(dark ? '800' : '100'),
     searchAll: primary('500'),
-    headerBg: page,
+    headerBg: dark ? page : surface,
     headerText: text,
     headerHover: neutral(dark ? '800' : '200'),
   }
+}
+
+// Start new and previously saved palettes with matching tab colors.
+// Each tab binding can then be edited independently.
+export function tabTones(base: ReturnType<typeof baseTones>) {
+  return {
+    tabBg: base.headerBg,
+    tabText: base.muted,
+    tabHover: base.headerHover,
+    tabActive: base.crumb,
+    tabSelected: base.crumb,
+  }
+}
+
+function tones(dark: boolean) {
+  const base = baseTones(dark)
+  return { ...base, ...tabTones(base) }
 }
 
 export type ShellSettingsValue = {
@@ -131,7 +155,7 @@ export type ShellSettingsValue = {
 export const initialShell: ShellSettingsValue = {
   sizes,
   roles: {
-    light: { neutral: 'slate', primary: 'blue', secondary: 'slate' },
+    light: { neutral: 'neutral', primary: 'blue', secondary: 'slate' },
     dark: { neutral: 'slate', primary: 'blue', secondary: 'blue' },
   },
   colors: { light: tones(false), dark: tones(true) }, updates: true,
@@ -164,7 +188,7 @@ export function shellVariables(settings: ShellSettingsValue, colorScheme: Mode) 
   const theme = { ...initialThemes[colorScheme], page, surface, text, muted, divider, border: divider }
   const tokens: Record<string, string> = {}
   for (const [key, tone] of Object.entries(bindings)) {
-    const navigation = /^(rail|menu|search|header|logo|crumb|avatar|updateDot)/.test(key)
+    const navigation = /^(rail|menu|search|header|tab|logo|crumb|avatar|updateDot)/.test(key)
     tokens[tokenName(key, navigation ? 'shell' : 'color')] = color(tone)
   }
   for (const [key, value] of Object.entries(settings.sizes)) {

@@ -14,6 +14,7 @@ type Props = {
   content?: string
   onlyOverflow?: boolean
   pinned?: boolean
+  hoverable?: boolean
   placement?: Pick<Tooltip.Positioner.Props, 'anchor' | 'side' | 'align' | 'sideOffset' | 'collisionAvoidance'>
   closeOnClick?: boolean
 }
@@ -24,13 +25,13 @@ function clipped(trigger: Element | undefined) {
   return [trigger, ...trigger.querySelectorAll('.truncate')].some(node => node.scrollWidth > node.clientWidth)
 }
 
-export function Hint({ content, trigger, onlyOverflow, closeOnClick, pinned = false, placement, tone = 'neutral' }: Props) {
+export function Hint({ content, trigger, onlyOverflow, closeOnClick, pinned = false, hoverable = true, placement, tone = 'neutral' }: Props) {
   const portal = useContext(ControlPortalContext)
   const id = useId()
   const [active, setActive] = useState(false)
   const open = (pinned || active) && !!content
   return (
-    <Tooltip.Root open={open} disableHoverablePopup={pinned} onOpenChange={(next, details) => {
+    <Tooltip.Root open={open} disableHoverablePopup={pinned || !hoverable} onOpenChange={(next, details) => {
       if (pinned) return
       if (next && onlyOverflow && !clipped(details.trigger)) return details.cancel()
       setActive(next)
@@ -39,7 +40,7 @@ export function Hint({ content, trigger, onlyOverflow, closeOnClick, pinned = fa
         delay={0} closeOnClick={closeOnClick} disabled={!content} />
       <Tooltip.Portal container={portal}>
         <Tooltip.Positioner sideOffset={6} {...placement}
-          className={`data-anchor-hidden:invisible ${pinned ? 'pointer-events-none! z-30' : 'z-40'}
+          className={`data-anchor-hidden:invisible ${pinned || !hoverable ? 'pointer-events-none!' : ''} ${pinned ? 'z-30' : 'z-40'}
             ${placement?.align === 'end' ? 'max-w-[max(7rem,var(--anchor-width))]' : 'max-w-(--available-width)'}`}>
           <Tooltip.Popup id={id} role="tooltip" data-tone={tone}
             className={`cursor-default wrap-anywhere rounded-md ${surfaces[tone]} ${pinned

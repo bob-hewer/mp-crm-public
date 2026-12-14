@@ -26,6 +26,11 @@ const columns = {
 } as const
 
 export type ObjectKey = keyof typeof columns
+export const details = {
+  deals: 'client', contacts: 'company', companies: 'city', projects: 'client', personal: 'project',
+  team: 'owner', production: 'project', calendar: 'participant',
+} as const satisfies Record<ObjectKey, string>
+
 export type SearchRecord = { id: string; index: number; object: ObjectKey; title: string; detail: string }
 
 export function searchRecords(locale: InterfaceLocale): SearchRecord[] {
@@ -42,7 +47,7 @@ function normalize(text: string) {
   return text.toLowerCase().replaceAll('ё', 'е')
 }
 
-export function filterRecords(records: SearchRecord[], query: string) {
+export function filterRecords<T extends SearchRecord>(records: T[], query: string) {
   const words = normalize(query).trim().split(/\s+/)
   if (!words[0]) return records
   return records.filter(({ title, detail }) => {
