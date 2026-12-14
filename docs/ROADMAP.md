@@ -10,8 +10,13 @@
 ## Platform Development
 
 - Connect [versioned layouts](architecture/LAYOUTS.md) to a visual editor and configurable navigation.
-- Support portable export and import of selected configuration and data with a preview of dependencies, identity mappings and conflicts. The current [version 1 ZIP reader](architecture/GO_LEGACY_IMPORT.md) covers selected imports.
-- Extend metadata configuration, automation, expressions, and calculations.
+- Extend the [portable object and record package](architecture/RECORD_EXCHANGE.md#portable-configuration) to additional kinds of configuration. The [version 1 ZIP reader](architecture/GO_LEGACY_IMPORT.md) remains available for earlier exports.
+- Extend metadata configuration and automation.
+- Evaluate formula extensions in this order.
+  1. Compare text and Boolean values in `IF` and select the first nonempty value with `COALESCE`, preserving zero and false.
+  2. Filter the rows included in a rollup, for example to sum only paid invoices.
+  3. Construct dates, calculate day differences and shift dates by days or months. Define the working calendar before adding business-day functions.
+  4. Trim text, change case, measure length and extract prefixes and suffixes consistently for Unicode input.
 - Improve task management, resource planning, and business processes.
 - Add management of additional system administrators, including their identity
   and conflict handling during archive restore.

@@ -15,6 +15,14 @@ type DuplicateMatch struct {
 	GroupID int64    `json:"groupId,omitempty"`
 }
 
+// ImportCheck retains the proposed input even when a decision omits a row
+// from insertion. Matches is keyed by source UUID. A unique match with no
+// fields denotes an existing record with that exact UUID.
+type ImportCheck struct {
+	Rows    []Node
+	Matches map[string][]DuplicateMatch
+}
+
 type DuplicateRepository interface {
 	Duplicates(context.Context, access.Principal, string, map[string]any, string) ([]DuplicateMatch, error)
 }

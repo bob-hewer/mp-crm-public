@@ -67,9 +67,12 @@ func (t *recordTx) authorizeImport(base string) error {
 	return requirePublishedSettings(t.ctx, t.Tx, t.cat, t.actor, "metadata", "update", records.ErrForbidden)
 }
 
-func (r *RecordRepository) ImportRecords(ctx context.Context, p access.Principal, base string, pages [][]records.Node) error {
+func (r *RecordRepository) ImportRecords(ctx context.Context, p access.Principal, base string, pages [][]records.Node, check *records.ImportCheck) error {
 	return r.run(ctx, p, func(t *recordTx) error {
 		if err := t.authorizeImport(base); err != nil {
+			return err
+		}
+		if err := t.checkImportMatches(check); err != nil {
 			return err
 		}
 		return t.importArchive(pages)
@@ -78,10 +81,22 @@ func (r *RecordRepository) ImportRecords(ctx context.Context, p access.Principal
 
 // A configuration transfer uses the publisher's transaction. Bad record
 // values or dependencies reject both the DDL and every imported page.
-func (s *Service) PublishImport(ctx context.Context, c *metadata.Catalog, base string, p access.Principal, pages [][]records.Node) error {
+func (s *Service) PublishImport(ctx context.Context, c *metadata.Catalog, base string, p access.Principal, pages [][]records.Node, check *records.ImportCheck) error {
 	return s.publishObjects(ctx, c, base, p, catalogOperation{importRows: func(tx pgx.Tx) error {
 		if err := lockAdministrator(ctx, tx, p, records.ErrForbidden); err != nil {
 			return err
+		}
+		if check != nil {
+			// The catalog lock still fences record writers. Use the same keys
+			// and permissions as preview, before activating any new indexes.
+			prior := s.recordModel.Load()
+			if prior == nil || prior.cat.Digest() != base {
+				return metadata.ErrRevisionConflict
+			}
+			preview := newRecordTx(ctx, tx, prior, p, records.GraphRules{})
+			if err := preview.checkImportMatches(check); err != nil {
+				return err
+			}
 		}
 		t := newRecordTx(ctx, tx, newRecordModel(c), p, records.GraphRules{})
 		if err := t.importArchive(pages); err != nil {

@@ -110,6 +110,8 @@ Redis is required for application service and private drafts. Retrying a complet
 
 The browser must support [CSV and XLSX exchange](architecture/GO_JOBS_API.md#csv-and-xlsx-exchange) with column mapping, preview, permission checks and explicit creation. A [legacy configuration import](architecture/GO_LEGACY_IMPORT.md) must preserve the identity and relationships of selected compatible business records. Unsupported sections require explicit selection of a compatible subset. No import may implicitly replace accounts, credentials or access policies.
 
+Administrators must be able to [transfer selected custom objects and records](architecture/RECORD_EXCHANGE.md#portable-configuration) between installations. Preview must identify dependencies, incompatible definitions and potential duplicates both in the destination and within the selection. Reusing an existing record must redirect incoming links to it and preserve its own field values. Creation must respect unique keys. Apply the reviewed changes atomically and reject stale decisions.
+
 ### Processes and integrations in the Go backend
 
 Administrators must be able to edit and publish [processes](architecture/GO_WORKFLOWS.md) independently of runs already in progress. Users can preview action inputs, start work on an object, record or selection, and answer assigned forms and approvals. Automatic starts, timers and manual retries must survive a restart and preserve completed work. Each continuation must respect the executor's current permissions. History must distinguish an uncertain external delivery from a confirmed outcome.

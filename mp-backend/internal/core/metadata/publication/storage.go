@@ -21,7 +21,7 @@ type Acceptance struct {
 	// publishing it. A compatible change returns ErrMigrationRequired.
 	Verify                func(context.Context, *metadata.Catalog) error
 	PublishSheetImport    func(context.Context, *metadata.Catalog, string, access.Principal, bulk.SheetJob) (jobs.Job, error)
-	PublishImport         func(context.Context, *metadata.Catalog, string, access.Principal, [][]records.Node) error
+	PublishImport         func(context.Context, *metadata.Catalog, string, access.Principal, [][]records.Node, *records.ImportCheck) error
 	Purge                 func(context.Context, *metadata.Catalog, string, metadata.PurgeTarget) error
 	SchemaPlans           SchemaPlans
 	PublishRoleDefinition func(context.Context, *metadata.Catalog, string, access.Principal, string) error

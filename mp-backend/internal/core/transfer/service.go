@@ -17,11 +17,11 @@ import (
 type Publisher interface {
 	Snapshot() *metadata.Catalog
 	PreviewObjects(context.Context, string, map[string]json.RawMessage) (*metadata.Catalog, error)
-	SubmitImport(context.Context, access.Principal, string, map[string]json.RawMessage, [][]records.Node) (string, error)
+	SubmitImport(context.Context, access.Principal, string, map[string]json.RawMessage, [][]records.Node, *records.ImportCheck) (string, error)
 }
 type Repository interface {
 	InspectImport(context.Context, access.Principal, string, *metadata.Catalog, [][]records.Node, []records.Ref) error
-	ImportRecords(context.Context, access.Principal, string, [][]records.Node) error
+	ImportRecords(context.Context, access.Principal, string, [][]records.Node, *records.ImportCheck) error
 }
 
 func (a *Archive) Process(ctx context.Context, p access.Principal, choice Selection, confirm string, publisher Publisher, repo Repository) (Review, error) {
@@ -68,9 +68,9 @@ func (a *Archive) Process(ctx context.Context, p access.Principal, choice Select
 		return out, nil
 	}
 	if len(changes) > 0 {
-		out.Revision, err = publisher.SubmitImport(ctx, p, out.Revision, changes, pages)
+		out.Revision, err = publisher.SubmitImport(ctx, p, out.Revision, changes, pages, nil)
 	} else if len(pages) > 0 {
-		err = repo.ImportRecords(ctx, p, out.Revision, pages)
+		err = repo.ImportRecords(ctx, p, out.Revision, pages, nil)
 	}
 	if err != nil {
 		return Review{}, err
