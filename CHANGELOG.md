@@ -65,6 +65,9 @@ Published sections describe their respective releases. For current installation 
 
 ### Fixed
 
+- [Configuration imports](docs/architecture/RECORD_EXCHANGE.md#portable-configuration) now include creation defaults when checking for duplicates in the database and within a package. An explicit null still suppresses the default.
+- In the [Gantt preview](docs/architecture/RECORD_VIEWS.md#gantt-planning), dragging a long task by one step no longer jumps to its deadline or fails when its start is offscreen. Timeline zoom now limits style updates to elements with time coordinates.
+- In the [workspace preview](docs/architecture/RECORD_VIEWS.md#workspace-preview), recipients can sort a shared table even after manually arranging its rows as a list.
 - Independent Go task edits avoid unnecessary scheduling checks and conflicts. [Repeated tasks](docs/architecture/GO_TASKS.md#recurrence-and-reminders) reserve required resources automatically or enter the planning backlog when capacity is unavailable.
 - Go analytics reuse a virtual field across measures in the same widget. Custom integer fields enforce numeric limits supplied as decimal text.
 - A short first page in a live table after searching, filtering or sorting no longer requests the previous scroll position.
