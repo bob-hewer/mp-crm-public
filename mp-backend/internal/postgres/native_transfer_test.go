@@ -241,3 +241,115 @@ func TestNativeCompositeIndexRoundTrip(t *testing.T) {
 		t.Fatal("second transfer changed group identity")
 	}
 }
+
+func TestNativeDuplicateDefaults(t *testing.T) {
+	f := schemaPlanFixture(t)
+	ctx := t.Context()
+	const doc = `{"fields":{"code":{"type":"short_text","settings":{"defaultValue":"COMMON"}}},"settings":{"indexes":{"fields":[{"field":"code","dedup":true}]}}}`
+	objects := map[string]json.RawMessage{"Client": json.RawMessage(doc)}
+	if _, err := f.catalog.SubmitAs(ctx, f.actor, f.base, objects); err != nil {
+		t.Fatal(err)
+	}
+	id := records.NewID()
+	values := map[string]any{"name": "incoming"}
+	request := transfer.NativeImport{Package: transfer.Package{Format: "mpcrm.configuration", Version: 1,
+		Objects: objects, Records: []records.Node{{Object: "Client", ID: id, Values: values}},
+	}}
+	run := func() transfer.NativeReview {
+		t.Helper()
+		got, err := request.Process(ctx, f.actor, f.catalog, f.repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	base := f.catalog.Snapshot().Digest()
+	check := &records.ImportCheck{Rows: request.Package.Records}
+	var err error
+	check.Matches, err = f.repo.ImportMatches(ctx, f.actor, base, check.Rows)
+	if err != nil || len(check.Matches) != 0 {
+		t.Fatal("expected empty destination", check.Matches, err)
+	}
+	existing := fCreate(t, f.repo, f.actor, "Client", map[string]any{"name": "current", "code": "COMMON"})
+	if err := f.repo.ImportRecords(ctx, f.actor, base, [][]records.Node{check.Rows}, check); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("transaction missed a new default match", err)
+	}
+
+	checkMatch := func() {
+		t.Helper()
+		got := run()
+		hits := got.Matches[id]
+		if got.Digest != "" || len(got.Conflicts) != 1 || got.Conflicts[0].Code != "duplicate" || len(hits) != 1 || hits[0].ID != existing.ID || len(hits[0].Fields) != 1 || hits[0].Fields[0] != "code" {
+			t.Fatalf("expected duplicate on code: %#v", got)
+		}
+	}
+	values["code"] = "COMMON"
+	checkMatch()
+	values["code"] = nil
+	if got := run(); got.Digest == "" || len(got.Matches) != 0 {
+		t.Fatal("explicit null must suppress default", got)
+	}
+	delete(values, "code")
+	checkMatch()
+	if _, ok := values["code"]; ok {
+		t.Fatal("preview mutated source values")
+	}
+	request.Decisions = map[string]string{id: "create"}
+	request.Digest = run().Digest
+	if request.Digest == "" || run().Records != 1 {
+		t.Fatal("could not confirm explicit creation")
+	}
+	row, err := f.repo.Get(ctx, f.actor, "Client", id)
+	if err != nil || row.Values["code"] != "COMMON" {
+		t.Fatal("different default at commit", row, err)
+	}
+}
+
+func TestNativeUniqueDefaults(t *testing.T) {
+	f := schemaPlanFixture(t)
+	first, second := records.NewID(), records.NewID()
+	const doc = `{"fields":{"code":{"type":"short_text","settings":{"defaultValue":"COMMON"}}},"settings":{"indexes":{"fields":[{"field":"code","unique":true}]}}}`
+	request := transfer.NativeImport{Package: transfer.Package{Format: "mpcrm.configuration", Version: 1,
+		Objects: map[string]json.RawMessage{"Client": json.RawMessage(doc)},
+		Records: []records.Node{
+			{Object: "Client", ID: first, Values: map[string]any{"name": "first"}},
+			{Object: "Client", ID: second, Values: map[string]any{"name": "second"}},
+		},
+	}}
+	run := func() transfer.NativeReview {
+		t.Helper()
+		got, err := request.Process(t.Context(), f.actor, f.catalog, f.repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	checkConflict := func(stored bool) {
+		t.Helper()
+		request.Decisions = nil
+		got := run()
+		hits := got.Matches[second]
+		if got.Digest != "" || len(got.Conflicts) != 1 || got.Conflicts[0].Code != "duplicate" {
+			t.Fatal("expected duplicate before confirmation", got)
+		}
+		request.Decisions = map[string]string{second: "create"}
+		got = run()
+		if got.Digest != "" || len(got.Conflicts) != 1 || got.Conflicts[0].Code != "unique_conflict" {
+			t.Fatal("expected unresolved unique conflict", got)
+		}
+		if len(hits) != 1 || hits[0].ID != first || !hits[0].Unique || (hits[0].Version > 0) != stored {
+			t.Fatal("expected first client", hits)
+		}
+	}
+	// The same default key must match a package peer before the object
+	// exists and the persisted row after publishing the object.
+	checkConflict(false)
+	request.Decisions[second] = first
+	request.Digest = run().Digest
+	if request.Digest == "" || run().Records != 1 {
+		t.Fatal("could not reuse package peer")
+	}
+	request.Digest = ""
+	request.Package.Records = request.Package.Records[1:]
+	checkConflict(true)
+}
