@@ -187,13 +187,28 @@ diff --git a/chunks/1c56f06f.js b/chunks/1c56f06f.js
 +                                                    })),
 +                                                    axis: ganttAxis(context.dateEnv, tDateProfile, slotWidth, slotDateShift, options.eventMinWidth, options.mpTimeline?.snap),
                                                  })] }), timelineNeedsBottomFiller && (jsx("div", { className: joinClassNames(generateClassName(options.fillerClass, { inTableHeader: false }), classNames.borderlessX, classNames.borderlessBottom, classNames.fillX), style: {
-@@ -1696,3 +1790,4 @@
+@@ -1696,6 +1790,19 @@
          const timeClientWidthChange = prevState.timeClientWidth !== state.timeClientWidth;
 -        if (dateProfileChange || slotWidthChange || timeCanvasWidthChange || timeClientWidthChange) {
 +        const centerChange = options.mpTimeline && options.mpTimeline.center !== this.timelineRequest;
 +        if (centerChange || dateProfileChange || slotWidthChange || timeCanvasWidthChange || timeClientWidthChange) {
              if (dateProfileChange && options.scrollTimeReset) {
-@@ -1735,4 +1830,16 @@
+                 this.resetTimeScroll();
+             }
++            else if (centerChange && slotWidthChange) {
++                // A zoom replaces both linked grids. Wait for their layout
++                // effects to finish before scrollLeft forces a layout. One
++                // microtask uses the latest geometry before the next paint.
++                if (!this.pendingTimeScroll) {
++                    this.pendingTimeScroll = true;
++                    queueMicrotask(() => {
++                        this.pendingTimeScroll = false;
++                        if (!this._isUnmounting) this.applyTimeScroll();
++                    });
++                }
++            }
+             else {
+@@ -1735,4 +1842,16 @@
      handleAnyEntityScroll(scroll) {
          this.currentEntityScroll = scroll;
 -        this.updateVirtualizerScroll();
@@ -211,17 +226,17 @@ diff --git a/chunks/1c56f06f.js b/chunks/1c56f06f.js
 +        if (remaining < 0) flushSync(this.boundForceUpdate);
 +        else if (remaining < rows.viewportSize / 2) this.boundForceUpdate();
      }
-@@ -1769,3 +1876,3 @@
+@@ -1769,3 +1888,3 @@
              this.timeFooterScrollerRef.current,
 -        ]);
 +        ].filter(Boolean));
          this.bodyScroller.handleChildren([
-@@ -1778,3 +1885,3 @@
+@@ -1778,3 +1897,3 @@
              this.spreadsheetFooterScrollerRef.current,
 -        ]);
 +        ].filter(Boolean));
      }
-@@ -1786,5 +1893,23 @@
+@@ -1786,5 +1905,23 @@
      applyTimeScroll() {
 -        const x = this.computeTimeScroll();
 +        let x = this.computeTimeScroll();
@@ -246,7 +261,7 @@ diff --git a/chunks/1c56f06f.js b/chunks/1c56f06f.js
 +                this.scroll.time = undefined;
 +            }
              if (this.scroll.x !== x) {
-@@ -1799,2 +1924,11 @@
+@@ -1799,2 +1936,11 @@
          const { tDateProfile } = props;
 +        const { mpTimeline } = context.options;
 +        if (mpTimeline) {
@@ -258,13 +273,13 @@ diff --git a/chunks/1c56f06f.js b/chunks/1c56f06f.js
 +            return Math.max(0, Math.min(this.maxHScroll, x));
 +        }
          const slotWidth = props.slotWidth ?? ESTIMATED_SLOT_WIDTH;
-@@ -2282,2 +2416,5 @@
+@@ -2282,2 +2428,5 @@
          this.buildTimelineDateProfile = memoize(buildTimelineDateProfile);
 +        // The viewport and task callbacks change independently of the calendar grid.
 +        this.gridOptions = memoize((slotDuration, snapDuration, slotHeaderInterval, slotHeaderFormat) =>
 +            ({ mpTimeline: true, slotDuration, snapDuration, slotHeaderInterval, slotHeaderFormat }));
          this.filterResourceStore = memoize(filterResourceStore);
-@@ -2340,3 +2477,6 @@
+@@ -2340,3 +2489,6 @@
          /* date */
 -        let tDateProfile = this.buildTimelineDateProfile(dateProfile, context.dateEnv, options, context.dateProfileGenerator);
 +        const grid = options.mpTimeline && options.slotHeaderFormat
@@ -272,7 +287,7 @@ diff --git a/chunks/1c56f06f.js b/chunks/1c56f06f.js
 +            : options;
 +        let tDateProfile = this.buildTimelineDateProfile(dateProfile, context.dateEnv, grid, context.dateProfileGenerator);
          let { unit: timerUnit, value: timeUnitValue } = greatestDurationDenominator(tDateProfile.slotDuration);
-@@ -2358,3 +2498,6 @@
+@@ -2358,3 +2510,6 @@
          /* table positions */
 -        let [timeCanvasWidth, slotWidth, slotLiquid] = this.computeSlotWidth(tDateProfile.slotCnt, tDateProfile.slotsPerLabel, options.slotMinWidth, state.slotInnerWidth, // is ACTUALLY the last-level label width. rename?
 +        // Measure the time grid only. Keep fractional pixels across resizes and zoom levels.
