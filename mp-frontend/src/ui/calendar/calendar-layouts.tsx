@@ -181,6 +181,21 @@ export function timelineOptions(prefix: TimelineFamily): CalendarOptions {
   }
 }
 
+// Linked panes share a time origin in pixels. Give both the same frozen
+// width and keep the independent Scheduler divider out of the hit area.
+export function taskTimelineOptions(linked: boolean): CalendarOptions {
+  return {
+    ...timelineOptions('gantt'),
+    resourceColumnsWidth: '38%',
+    ...(linked && { resourceColumnDividerClass: 'calendar-timeline-divider pointer-events-none' }),
+    resourceOrder: 'order',
+    eventResourceEditable: false,
+    eventInnerClass: 'calendar-event-inner calendar-gantt-bar',
+    expandRows: false,
+    displayEventTime: false,
+  }
+}
+
 // The controls name the visible range. The view id still describes a single grid cell.
 const rangeLabels = { Hour: 'day', Day: 'week', Week: 'month', Month: 'year', Year: 'fiveYears' } as const
 

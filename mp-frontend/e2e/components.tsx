@@ -20,7 +20,7 @@ async function preview() {
     return <Records />
   }
   const kind = params.get('calendar')
-  if (kind === 'standard' || kind === 'resources' || kind === 'timeline' || kind === 'gantt') {
+  if (kind === 'standard' || kind === 'resources' || kind === 'timeline' || kind === 'gantt' || kind === 'planning') {
     const { default: { component: CalendarPreview } } = await import('../src/ui/calendar/Calendar.stories')
     return <CalendarPreview kind={kind} />
   }

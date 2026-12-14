@@ -7,6 +7,7 @@ export interface GanttTask {
   title: string
   parentId?: string
   color: string
+  assignee?: string
   start: Date
   end: Date
   milestone?: boolean
@@ -32,14 +33,20 @@ export function taskRows(tasks: readonly Pick<GanttTask, 'id' | 'title' | 'paren
   })
 }
 
-export interface GanttConfig {
+export type TaskEdit = ScheduleEdit & { assignee?: string; part?: 'move' | 'left' | 'right' | 'deadline' }
+
+export interface TaskDragConfig {
   tasks: readonly GanttTask[]
   autoSchedule: boolean
   onSnapChange: (duration: TimeAxis['snapDuration']) => void
+  plan: (edit: TaskEdit) => readonly GanttTask[] | null
+  onEdit: (edit: TaskEdit) => boolean
+  onPreview?: (changes: readonly GanttTask[], proposal?: readonly GanttTask[]) => void
+}
+
+export interface GanttConfig extends TaskDragConfig {
+  externalPreview?: readonly GanttTask[]
   onOpen: (id: string) => void
-  plan: (edit: ScheduleEdit) => readonly GanttTask[] | null
-  onEdit: (edit: ScheduleEdit) => boolean
-  onPreview?: (tasks: readonly GanttTask[]) => void
   onToggleDependency: (from: string, to: string) => boolean
   renderBar: (task: GanttTask) => ReactNode
   renderRemove: (label: string, remove: () => void) => ReactNode

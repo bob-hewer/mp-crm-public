@@ -20,7 +20,7 @@ import './ShellCalendar.css'
 import { ButtonControl, ToggleControl } from '../ActionControls'
 import { ControlGroup } from '../ControlGroup'
 import { Hint } from '../Hint'
-import { TimelineMotion, TimelineTitle, useTimelineViewport } from '../calendar/useTimelineViewport'
+import { TimelineMotion, TimelineTitle, useTimelineViewport, type createTimelineLink } from '../calendar/useTimelineViewport'
 import { calendarSourcePlugins } from '../calendar/calendar-source-plugins'
 import { defaultAppearance } from '../control-appearance'
 import { CalendarSchedule, ScheduleEvent, scheduleHeader } from './CalendarSchedule'
@@ -41,6 +41,8 @@ export type CalendarViewGroup = {
 export type CalendarSetup = {
   timeline?: 'gantt' | 'mpTimeline'
   toolbar?: ReactNode
+  timelineLink?: ReturnType<typeof createTimelineLink>
+  hideToolbar?: boolean
   rowDates?: ReadonlyMap<string, Date>
   initialView: string
   plugin: PluginInput
@@ -143,7 +145,7 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
   const initialView = setup?.initialView ?? workspaceViews[0].options[0].value
   const activePlugins = useMemo(() => setup ? [...plugins, setup.plugin] : plugins, [setup?.plugin])
   const [calendarMode, setMode] = useState(initialView)
-  const timeline = useTimelineViewport(calendar, today, locale, initialView, setup?.timeline)
+  const timeline = useTimelineViewport(calendar, today, locale, initialView, setup?.timeline, setup?.timelineLink)
   const mode = timeline?.mode ?? calendarMode
   const CalendarSurface = timeline ? TimelineMotion : CalendarSchedule
   const [title, setTitle] = useState('')
@@ -164,8 +166,8 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
   })), [records, sourceLabel])
 
   return (
-    <section aria-label={t('calendar')} className="@container flex min-h-96 flex-1 flex-col text-record-ink">
-      <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 px-2 py-1.5">
+    <section aria-label={t('calendar')} className={`@container flex flex-1 flex-col text-record-ink ${setup?.timelineLink ? 'min-h-0' : 'min-h-96'}`}>
+      <div hidden={setup?.hideToolbar} className="flex shrink-0 flex-wrap items-center justify-center gap-2 px-2 py-1.5">
         <h2 className="grow text-center font-semibold first-letter:uppercase" aria-live="polite">
           {timeline ? <TimelineTitle {...timeline.heading} /> : title}
         </h2>
@@ -249,7 +251,8 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
               const date = view.type === 'timeGridWeek' ? addDays(view.currentStart, 3) : view.currentStart
               setTitle(new Intl.DateTimeFormat(locale, { month: 'long' }).format(date) + ' ' + date.getFullYear())
             }}
-            events={events} eventOrder="position" eventOrderStrict listDayHeaderContent={scheduleHeader}
+            events={events} eventOrder={setup?.options.eventOrder ?? 'position'}
+            eventOrderStrict={setup?.options.eventOrderStrict ?? true} listDayHeaderContent={scheduleHeader}
             editable={setup?.timeline !== 'gantt'} eventResizableFromStart forceEventDuration allDayMaintainDuration dragRevertDuration={0}
             eventChange={({ event, revert }) => {
               if (!event.start || !event.end || event.end <= event.start) return revert()

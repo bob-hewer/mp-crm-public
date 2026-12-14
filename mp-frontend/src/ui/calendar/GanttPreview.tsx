@@ -1,6 +1,9 @@
 import { Button } from '@base-ui/react/button'
 import type { CalendarOptions } from '@fullcalendar/react'
-import { createSchedule, ganttOptions, ganttPlugin, taskRows, type GanttConfig, type GanttTask, type ScheduleEdit, type TimeAxis } from '@mp-crm/fullcalendar-gantt'
+import {
+  createCapacitySchedule, ganttOptions, ganttPlugin, taskRows,
+  type GanttConfig, type GanttTask, type TaskEdit, type TimeAxis,
+} from '@mp-crm/fullcalendar-gantt'
 import '@mp-crm/fullcalendar-gantt/styles.css'
 import { IconChevronDown, IconX } from '@tabler/icons-react'
 import { addDays, set } from 'date-fns'
@@ -12,12 +15,31 @@ import { defaultAppearance } from '../control-appearance'
 import { color } from '../order-theme'
 import { ShellCalendar, type CalendarSetup } from '../shell/ShellCalendar'
 import { textClasses } from '../typography'
-import { resizeGrip, timelineGroups, timelineOptions, type CalendarPreviewProps, type CalendarSelection } from './calendar-layouts'
+import { AssignmentTimeline, PlanningPane } from './AssignmentTimeline'
+import { createTimelineLink } from './useTimelineViewport'
+import { resizeGrip, taskTimelineOptions, timelineGroups, type CalendarPreviewProps, type CalendarSelection } from './calendar-layouts'
 
+// The same assignee keys drive colours, workload limits and lane order.
 const team = {
-  arranger: 'cyan', conductor: 'violet', producer: 'violet', drummer: 'teal', guitarist: 'indigo',
-  singer: 'blue', editor: 'rose', soundEngineer: 'cyan', artist: 'orange',
+  producer: { palette: 'violet', limit: 2 },
+  drummer: { palette: 'teal', limit: 1 },
+  guitarist: { palette: 'indigo', limit: 1 },
+  singer: { palette: 'blue', limit: 1 },
+  editor: { palette: 'rose', limit: 2 },
+  soundEngineer: { palette: 'cyan', limit: 1 },
+  conductor: { palette: 'violet', limit: 2 },
+  arranger: { palette: 'cyan', limit: 1 },
+  artist: { palette: 'orange', limit: 1 },
 } as const
+const limits = new Map(Object.entries(team).map(([id, person]) => [id, person.limit]))
+
+function isAssignee(id?: string): id is keyof typeof team {
+  return !!id && Object.hasOwn(team, id)
+}
+
+function taskColor(id: keyof typeof team) {
+  return color({ palette: team[id].palette, shade: '500' })
+}
 
 type Step = Omit<GanttTask, 'id' | 'title' | 'color'> & {
   id: CalendarSelection['name']
@@ -58,19 +80,18 @@ function project(today: Date): Step[] {
   ]
 }
 
-// Only changed dates notify their visible cells during a drag. Calendar and
-// its event source receive the new snapshot once, when the pointer is released.
-function previewDates() {
+// Keep the task tree and its event source stable during either gesture.
+function previewCells() {
   const listeners = new Set<() => void>()
-  let dates = new Map<string, Date>()
+  let changed = new Map<string, GanttTask>()
   return {
-    end: (id: string) => dates.get(id),
+    task: (id: string) => changed.get(id),
     subscribe(listener: () => void) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     },
     show(tasks: readonly GanttTask[]) {
-      dates = new Map(tasks.map(t => [t.id, t.end]))
+      changed = new Map(tasks.map(t => [t.id, t]))
       for (const listener of listeners) listener()
     },
   }
@@ -84,17 +105,23 @@ type CellProps = {
   text: CalendarPreviewProps['text']
   date: Intl.DateTimeFormat
   compact: Intl.DateTimeFormat
-  preview: ReturnType<typeof previewDates>
+  preview: ReturnType<typeof previewCells>
 }
 
 const Finish = memo(function Finish({ task, date, compact, preview }: CellProps) {
-  const end = useSyncExternalStore(preview.subscribe, () => preview.end(task.id) ?? task.end)
+  const end = useSyncExternalStore(preview.subscribe, () => preview.task(task.id)?.end ?? task.end)
   return (
     <Hint content={date.format(end)} hoverable={false} trigger={
       <time className="truncate tabular-nums" dateTime={end.toISOString()}>{compact.format(end)}</time>
     } />
   )
 })
+
+function Assignee({ task, text, preview }: CellProps) {
+  const who = useSyncExternalStore(preview.subscribe, () => preview.task(task.id)?.assignee)
+  const name = text(isAssignee(who) ? who : task.assignee)
+  return <Hint content={name} onlyOverflow hoverable={false} trigger={<span className="truncate">{name}</span>} />
+}
 
 const TaskCell = memo(function TaskCell(props: CellProps) {
   const { task, title, parent, field, text } = props
@@ -116,10 +143,7 @@ const TaskCell = memo(function TaskCell(props: CellProps) {
         }}>{title}</Button>
     } />
   )
-  if (field === 'assignee') {
-    const name = text(task.assignee)
-    return <Hint content={name} onlyOverflow hoverable={false} trigger={<span className="truncate">{name}</span>} />
-  }
+  if (field === 'assignee') return <Assignee {...props} />
   return <Finish {...props} />
 })
 
@@ -132,7 +156,6 @@ function taskTable(
     day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
   })
   return {
-    resourceColumnsWidth: '38%',
     resourceColumns: [
       { field: 'title', headerContent: text('tasks'), width: 204 },
       { field: 'assignee', headerContent: text('assignee'), width: 136 },
@@ -154,29 +177,48 @@ function taskTable(
   }
 }
 
-export function GanttPreview({ context, text, today, open }: CalendarPreviewProps) {
+export function GanttPreview({ context, text, today, open, combined = false }: CalendarPreviewProps & { combined?: boolean }) {
+  const [timelineLink] = useState(createTimelineLink)
+  const firstView = useRef(true)
+  const [treeOpen, setTreeOpen] = useState(true)
+  const [peopleOpen, setPeopleOpen] = useState(true)
+  const [draft, setDraft] = useState<{ tasks: readonly GanttTask[]; fromPeople: boolean }>()
+  const people = useMemo(() => Array.from(limits.keys()).filter(isAssignee).map((id, order) => ({
+    id, order, title: text(id), eventColor: taskColor(id),
+  })), [text])
   const initial = useMemo(() => project(today), [today])
   const [steps, setSteps] = useState<readonly Step[]>(initial)
   const [auto, setAuto] = useState(false)
   const snap = useRef<TimeAxis['snapDuration'] | null>(null)
   const [failed, setFailed] = useState(false)
-  const [preview] = useState(previewDates)
-  // Only dates and links are editable. A new resources array would reset the
-  // Scheduler's data source on every drag, even though its tree stays intact.
+  const [preview] = useState(previewCells)
+  // Dates, links and assignees are independent of the Scheduler tree.
   const resources = useMemo(() => taskRows(initial.map(({ id, parentId }) => ({
     id, parentId, title: text(id),
   }))), [initial, text])
   const tasks = useMemo(() => steps.map(step => ({
-    ...step, title: text(step.id), color: color({ palette: team[step.assignee], shade: '500' }),
+    ...step, title: text(step.id), color: taskColor(step.assignee),
   })), [steps, text])
   const records = useMemo(() => tasks.filter(task => !task.milestone).map(task => ({
     ...task, date: task.start, resourceId: task.id, allDay: false,
   })), [tasks])
 
-  const plan = useMemo(() => createSchedule(tasks), [tasks])
-  const setup = useMemo<CalendarSetup>(() => {
+  const capacity = useMemo(() => combined ? limits : new Map<string, number>(), [combined])
+  const plan = useMemo(() => createCapacitySchedule(tasks, capacity), [tasks, capacity])
+  const { config, date, resourceDrag } = useMemo(() => {
     const date = new Intl.DateTimeFormat(context.locale, { dateStyle: 'medium', timeStyle: 'short', hour12: false })
-    const propose = (edit: ScheduleEdit) => auto ? snap.current && plan(edit, snap.current) : plan(edit, false)
+    const propose = (edit: TaskEdit) => snap.current && plan(edit, auto, snap.current)
+    function projectChanges(fromPeople: boolean) {
+      return (changes: readonly GanttTask[], proposal?: readonly GanttTask[]) => {
+        preview.show(changes)
+        if (!combined) return
+        if (!proposal) return setDraft(undefined)
+        const display = fromPeople ? proposal.map((task, i) =>
+          task.assignee !== tasks[i].assignee && isAssignee(task.assignee)
+            ? { ...task, color: taskColor(task.assignee) } : task) : proposal
+        setDraft({ tasks: display, fromPeople })
+      }
+    }
     const config: GanttConfig = {
       tasks, autoSchedule: auto,
       onSnapChange(duration) { snap.current = duration },
@@ -185,8 +227,8 @@ export function GanttPreview({ context, text, today, open }: CalendarPreviewProp
         if (task) open({ ...task, name: task.id, date: task.start, allDay: false })
       },
       plan: propose,
-      onPreview: preview.show,
-      onEdit(edit: ScheduleEdit) {
+      onPreview: projectChanges(false),
+      onEdit(edit) {
         const next = propose(edit)
         if (!next) return false
         if (next !== tasks) setSteps(next)
@@ -194,13 +236,13 @@ export function GanttPreview({ context, text, today, open }: CalendarPreviewProp
         return true
       },
       onToggleDependency(from, to) {
-        const linked = steps.map(row => {
+        const linked = tasks.map(row => {
           if (row.id !== to) return row
           const previous = row.predecessors ?? []
           const predecessors = previous.includes(from) ? previous.filter(id => id !== from) : [...previous, from]
           return { ...row, predecessors }
         })
-        const next = auto ? snap.current && createSchedule(linked)(null, snap.current) : linked
+        const next = auto ? snap.current && createCapacitySchedule(linked, capacity)(null, true, snap.current) : linked
         if (!next) return false
         setFailed(false)
         setSteps(next)
@@ -228,45 +270,77 @@ export function GanttPreview({ context, text, today, open }: CalendarPreviewProp
         start: title => text('dependencyStart', { title }),
         finish: title => text('dependencyFinish', { title }),
         remove: (from, to) => text('removeDependency', { from, to }),
-        invalid: text('invalidSchedule'),
+        invalid: text(combined ? 'noSlot' : 'invalidSchedule'),
       },
     }
-    return {
-      plugin: ganttPlugin,
-      toolbar: (
-        <div className="relative">
-          <SwitchControl label={text('autoSchedule')} checked={auto}
-            appearance={{ ...defaultAppearance, variant: 'none', size: 'sm', fontSize: 'sm', dark: context.dark }}
-            onCheckedChange={enabled => {
-              const next = enabled ? snap.current && plan(null, snap.current) : tasks
-              setFailed(!next)
-              if (!next) return
-              if (next !== tasks) setSteps(next)
-              setAuto(enabled)
-            }} />
-          {failed && <span role="alert" className="absolute start-0 top-full z-10 rounded-md border border-danger bg-danger-surface p-2 text-sm text-danger">
-            {text('invalidSchedule')}
-          </span>}
-        </div>
-      ),
-      initialView: 'ganttHour',
-      timeline: 'gantt',
-      rowDates: new Map(tasks.map(task => [task.id, new Date((+task.start + +task.end) / 2)])),
-      groups: () => timelineGroups('gantt'),
-      options: {
-        ...timelineOptions('gantt'), ...ganttOptions(config),
-        ...taskTable(tasks, preview, text, date),
-        resources, resourceOrder: 'order',
-        expandRows: false, displayEventTime: false,
-        eventResourceEditable: false,
-        eventInnerClass: 'calendar-event-inner calendar-gantt-bar',
-        resourceLaneClass: 'calendar-timeline-lane [&_.calendar-event]:m-0! [&_.calendar-event]:touch-none',
-        resourceLaneTopClass: 'h-1.5! w-px!',
-        resourceLaneBottomClass: 'h-1.5! w-px!',
-      },
+    const resourceDrag = {
+      tasks, autoSchedule: auto, onSnapChange: config.onSnapChange, plan: propose,
+      onOpen: config.onOpen, onEdit: config.onEdit, onPreview: projectChanges(true), reportInvalid: setFailed,
     }
-  }, [context.locale, context.dark, tasks, resources, text, open, steps, plan, auto, failed, preview])
+    return { config, date, resourceDrag }
+  }, [auto, capacity, combined, context.dark, context.locale, open, plan, preview, tasks, text])
 
-  return <ShellCalendar context={context} today={today} setup={setup} records={records}
-    open={record => open({ ...record, name: record.id })} />
+  const toolbar = (
+    <div className="relative">
+      <SwitchControl label={text('autoSchedule')} checked={auto}
+        appearance={{ ...defaultAppearance, variant: 'none', size: 'sm', fontSize: 'sm', dark: context.dark }}
+        onCheckedChange={enabled => {
+          const next = enabled ? snap.current && plan(null, true, snap.current) : tasks
+          setFailed(!next)
+          if (!next) return
+          if (next !== tasks) setSteps(next)
+          setAuto(enabled)
+        }} />
+      {failed && <span role="alert" className="absolute start-0 top-full z-10 rounded-md border border-danger bg-danger-surface p-2 text-sm text-danger">
+        {config.labels.invalid}
+      </span>}
+    </div>
+  )
+  const externalPreview = draft?.fromPeople ? draft.tasks : undefined
+  const tree = useMemo<CalendarSetup>(() => ({
+    plugin: ganttPlugin,
+    initialView: 'ganttHour',
+    timeline: 'gantt',
+    rowDates: new Map(tasks.map(task => [task.id, new Date((+task.start + +task.end) / 2)])),
+    groups: () => timelineGroups('gantt'),
+    options: {
+      ...taskTimelineOptions(combined), ...ganttOptions(config),
+      // Start the paired demo on today's recording session alongside its assignees.
+      resourceLaneDidMount({ el, resource }) {
+        if (!combined || !firstView.current || resource.id !== 'recording') return
+        requestAnimationFrame(() => {
+          const body = el.closest<HTMLElement>('[data-timeline-canvas=body]')
+          if (!body?.isConnected || !firstView.current) return
+          firstView.current = false
+          body.parentElement!.scrollTop = el.getBoundingClientRect().top - body.getBoundingClientRect().top
+        })
+      },
+      ...taskTable(tasks, preview, text, date),
+      resources,
+      resourceLaneClass: 'calendar-timeline-lane [&_.calendar-event]:m-0! [&_.calendar-event]:touch-none',
+      resourceLaneTopClass: 'h-1.5! w-px!',
+      resourceLaneBottomClass: 'h-1.5! w-px!',
+    },
+  }), [combined, config, date, preview, resources, tasks, text])
+  const options = useMemo(() => externalPreview
+    ? { ...tree.options, ...ganttOptions({ ...config, externalPreview }) }
+    : tree.options, [tree.options, config, externalPreview])
+
+  const gantt = (
+    <ShellCalendar context={context} today={today} records={records} open={record => config.onOpen(record.id)}
+      setup={{ ...tree, options, toolbar, timelineLink: combined ? timelineLink : undefined }} />
+  )
+  if (!combined) return gantt
+
+  return (
+    <div className="flex flex-1 flex-col gap-2">
+      <PlanningPane label={text('gantt')} expanded={treeOpen} toggle={() => setTreeOpen(value => !value)}>
+        {gantt}
+      </PlanningPane>
+      <PlanningPane label={text('assignments')} expanded={peopleOpen} toggle={() => setPeopleOpen(value => !value)}>
+        <AssignmentTimeline context={context} today={today} text={text} limits={limits} people={people}
+          drag={resourceDrag} tasks={draft?.tasks ?? tasks} setup={{ toolbar, timelineLink, hideToolbar: treeOpen }} />
+      </PlanningPane>
+    </div>
+  )
 }

@@ -1,15 +1,22 @@
 import type { PluginInput } from '@fullcalendar/react'
 import resourceTimeline from '@fullcalendar/react-scheduler/resource-timeline'
 import { PlanningLayer } from './PlanningLayer'
+import { ResourceDragLayer, type ResourceDragConfig } from './ResourceDragLayer'
 import type { GanttConfig } from './model'
 
 export { TimelineScale } from './PlanningLayer'
 export { type TimeAxis, dependencyRoute, movePoint, projectTask } from './layout'
 export { createSchedule, type ScheduleEdit } from './schedule'
-export { canConnect, taskRows, type GanttConfig, type GanttTask } from './model'
+export { createCapacitySchedule } from './capacity'
+export { workload, saturatedRanges } from './workload'
+export { canConnect, taskRows, type GanttConfig, type GanttTask, type TaskEdit, type TaskDragConfig } from './model'
 
 export function ganttOptions(config: GanttConfig) {
   return { mpGantt: { component: PlanningLayer, config } }
+}
+
+export function assignmentOptions(config: ResourceDragConfig) {
+  return { mpGantt: { component: ResourceDragLayer, config } }
 }
 
 export type TimelineViewport = {
@@ -37,6 +44,6 @@ export const timelinePlugin: PluginInput = {
 export const ganttPlugin: PluginInput = {
   name: 'mp-gantt',
   deps: [timelinePlugin],
-  optionRefiners: { mpGantt: (value: ReturnType<typeof ganttOptions>['mpGantt']) => value },
+  optionRefiners: { mpGantt: (value: ReturnType<typeof ganttOptions | typeof assignmentOptions>['mpGantt']) => value },
   views: timelineViews('gantt'),
 }

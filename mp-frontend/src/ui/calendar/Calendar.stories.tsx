@@ -30,7 +30,7 @@ const messages = {
   ru: { ...fieldsRu satisfies typeof fieldsEn, ...ru satisfies typeof en },
 }
 
-type Kind = 'standard' | 'resources' | 'timeline' | 'gantt'
+type Kind = 'standard' | 'resources' | 'timeline' | 'gantt' | 'planning'
 type Studio = keyof typeof studios
 const studioIds = Object.keys(studios) as Studio[]
 type Booking = CalendarRange & { name: keyof typeof en; room: Studio }
@@ -75,7 +75,7 @@ function CalendarPreview({ kind }: { kind: Kind }) {
   return <CalendarPage key={kind} kind={kind} />
 }
 
-function BookingPreview({ kind, context, text, today, open }: CalendarPreviewProps & { kind: Exclude<Kind, 'gantt'> }) {
+function BookingPreview({ kind, context, text, today, open }: CalendarPreviewProps & { kind: Exclude<Kind, 'gantt' | 'planning'> }) {
   const [items, setItems] = useState(() => bookings(today))
   const setup = useMemo(() => {
     if (kind === 'standard') return standard
@@ -124,7 +124,9 @@ function CalendarPage({ kind }: { kind: Kind }) {
           <h1 className="text-xl font-semibold">{text(kind)}</h1>
           <InterfaceSettings locale={locale} dark={dark} onLocaleChange={setLocale} onDarkChange={setDark} />
         </header>
-        {kind === 'gantt' ? <GanttPreview {...preview} /> : <BookingPreview {...preview} kind={kind} />}
+        {kind === 'gantt' || kind === 'planning'
+          ? <GanttPreview {...preview} combined={kind === 'planning'} />
+          : <BookingPreview {...preview} kind={kind} />}
         {selected && (
           <Modal open onClose={() => select(undefined)} title={text(selected.name)}>
             <div className="grid w-80 max-w-full gap-3 p-2">
@@ -162,3 +164,4 @@ export const Standard: Story = { name: 'Обычный календарь', args
 export const Resources: Story = { name: 'Календарь ресурсов', args: { kind: 'resources' } }
 export const Timeline: Story = { name: 'Таймлайн ресурсов', args: { kind: 'timeline' } }
 export const Gantt: Story = { name: 'Гантт', args: { kind: 'gantt' } }
+export const Planning: Story = { name: 'Гантт и ресурсы', args: { kind: 'planning' } }

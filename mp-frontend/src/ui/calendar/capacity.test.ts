@@ -1,0 +1,92 @@
+import { createCapacitySchedule, type GanttTask } from '@mp-crm/fullcalendar-gantt'
+import { expect, it } from 'vitest'
+
+const hour = { years: 0, months: 0, days: 0, milliseconds: 3_600_000 }
+const at = (hours: number) => new Date(hours * hour.milliseconds)
+const edit = (start: number, end: number, assignee = 'studio') =>
+  ({ id: 'take', start: at(start), end: at(end), assignee })
+const studio = new Map([['studio', 1]])
+
+function task(id: string, start: number, end: number, options?: Partial<GanttTask>): GanttTask {
+  return { ...edit(start, end), id, title: id, color: 'blue', milestone: start === end, ...options }
+}
+
+it('snaps a reassigned bar to the closer free edge and reuses the preview for a repeated snap', () => {
+  const tasks = [task('take', 4, 6, { assignee: 'mix' }), task('busy', 3, 8)]
+  const plan = createCapacitySchedule(tasks, studio)
+  const before = plan(edit(4, 6), false, hour)!
+  expect(before[0]).toMatchObject(edit(1, 3))
+  expect(before[1]).toBe(tasks[1])
+  expect(plan(edit(4, 6), false, { ...hour })).toBe(before)
+  expect(plan(edit(4, 6, 'mix'), false, hour)).toBe(tasks)
+  expect(plan(edit(5, 7), false, hour)?.[0]).toMatchObject(edit(8, 10))
+  expect(plan(edit(4.5, 6.5), false, hour)?.[0]).toMatchObject(edit(1, 3))
+  expect(tasks[0]).toMatchObject(edit(4, 6, 'mix'))
+})
+
+it('counts only full load, excludes the moving task and ignores milestones', () => {
+  const plan = createCapacitySchedule([
+    task('take', 0, 3), task('a', 1, 5), task('b', 4, 8), task('point', 2, 2),
+  ], new Map([['studio', 2]]))
+  expect(plan(edit(1, 4), false, hour)?.[0]).toMatchObject(edit(1, 4))
+  expect(plan(edit(3.5, 6.5), false, hour)?.[0]).toMatchObject(edit(5, 8))
+  expect(plan(edit(4, 4), false, hour)?.[0]).toMatchObject({ ...edit(4, 4), milestone: true })
+})
+
+it('stops the resized edge at the first blocker without moving the fixed endpoint', () => {
+  const plan = createCapacitySchedule([task('take', 5, 8), task('before', 1, 4), task('after', 9, 12)], studio)
+  expect(plan({ ...edit(2, 8), part: 'left' }, false, hour)?.[0]).toMatchObject(edit(4, 8))
+  expect(plan({ ...edit(5, 15), part: 'right' }, false, hour)?.[0]).toMatchObject(edit(5, 9))
+  expect(plan({ ...edit(5, 5), part: 'right' }, false, hour)?.[0]).toMatchObject({ milestone: true })
+})
+
+it('prefers a farther full gap over a nearby short one', () => {
+  const plan = createCapacitySchedule([task('take', 0, 4), task('a', 4, 8), task('b', 10, 11)], studio)
+  expect(plan(edit(7, 11), false, hour)?.[0]).toMatchObject(edit(11, 15))
+})
+
+it('shortens inside dependency and inherited deadline bounds only down to one real snap', () => {
+  const tasks = [
+    task('take', 3, 7, { assignee: 'mix', parentId: 'root', predecessors: ['before'] }),
+    task('before', 1, 3, { assignee: 'mix' }), task('root', 1, 10, { assignee: undefined, deadline: at(10) }),
+    task('busy', 3, 9),
+  ]
+  const plan = createCapacitySchedule(tasks, studio)
+  expect(plan(edit(3, 7), true, hour)?.[0]).toMatchObject({ ...edit(9, 10), milestone: false })
+  expect(plan(edit(3, 7), true, { ...hour, milliseconds: 2 * hour.milliseconds })).toBeNull()
+  expect(plan(edit(3, 7), false, hour)?.[0]).toMatchObject(edit(-1, 3))
+})
+
+it('keeps bars shorter than a coarse snap intact or rejects a smaller opening', () => {
+  const take = task('take', 3, 3.5, { assignee: 'mix', predecessors: ['before'], deadline: at(5) })
+  const before = task('before', 1, 3, { assignee: 'mix' })
+  const plan = (until: number) => createCapacitySchedule([take, before, task('busy', 3, until)], studio)
+  expect(plan(4.5)(edit(3, 3.5), true, hour)?.[0]).toMatchObject(edit(4.5, 5))
+  expect(plan(4.75)(edit(3, 3.5), true, hour)).toBeNull()
+})
+
+it('rechecks all shifted tasks and backs up to the nearest opening on a successor’s lane', () => {
+  const tasks = [
+    task('take', 1, 3), task('master', 3, 5, { assignee: 'mix', predecessors: ['take'] }),
+    task('busy', 7, 10, { assignee: 'mix' }),
+  ]
+  const plan = createCapacitySchedule(tasks, new Map([['mix', 1]]))
+  const rows = plan(edit(4, 6), true, hour)!
+  expect(rows[0]).toMatchObject(edit(3, 5))
+  expect(rows[1]).toMatchObject({ start: at(5), end: at(7) })
+  expect(rows[2]).toBe(tasks[2])
+  expect(plan(edit(4, 6), false, hour)?.[1]).toBe(tasks[1])
+})
+
+it('rejects a conflicting link reconciliation and invalid proposals without mutating the plan', () => {
+  const tasks = [
+    task('before', 1, 5, { assignee: 'mix' }),
+    task('take', 2, 4, { predecessors: ['before'] }), task('busy', 6, 9),
+  ]
+  const plan = createCapacitySchedule(tasks, studio)
+  expect(plan(null, true, hour)).toBeNull()
+  expect(plan(null, false, hour)).toBe(tasks)
+  expect(plan(edit(5, 2), false, hour)).toBeNull()
+  expect(plan({ ...edit(1, 4), id: 'missing' }, true, hour)).toBeNull()
+  expect(tasks[1]).toMatchObject(edit(2, 4))
+})

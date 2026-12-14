@@ -48,6 +48,16 @@ Turning on auto-scheduling reconciles the whole project, including folded branch
 
 Bars, milestones, links and finish times preview the proposed schedule during the drag. If the next snap would violate the minimum duration, the drag stops at the last feasible snap. Reverse the drag to restore earlier positions or press Escape to cancel. Release to apply all changes together. An impossible plan leaves the previous schedule and mode intact.
 
+### Gantt and resources
+
+The [paired Storybook view](http://localhost:6006/?path=/story/calendar--planning) shows one local project twice. The upper pane uses the task hierarchy. The lower pane groups the same intervals by `assignee`. A separate person or resource record is unnecessary for this preview. Collapse either pane to work in the other. Date navigation, zoom and horizontal scrolling stay aligned. Each pane scrolls vertically on its own.
+
+Moving or resizing a task in either pane previews the entire proposed schedule in both. Drag a bar across resource rows to change its assignee. Releasing the pointer applies time and assignment together. Escape cancels the gesture. Milestones still participate in dependencies but have no resource bar or workload. Scheduler stacks overlapping intervals and adapts each row to the visible stack.
+
+The WIP column shows peak simultaneous tasks over the whole project divided by the assignee's limit. Assigned parent tasks and collapsed descendants count. A task ending as another begins frees its place immediately. The sample uses limits of one or two. Both manual and automatic planning respect these limits even when the resource pane is collapsed.
+
+When a proposed move exceeds WIP, the [capacity planner](../../mp-packages/fullcalendar-gantt/src/capacity.ts) looks for the nearest free interval that preserves duration. Equal distances favour the earlier interval. A shorter gap between scheduling constraints must span at least one snap. Resizing stops the moving edge at a busy interval. The planner checks each candidate against the entire resulting schedule, including changes to successors. If no proposal fits, the project keeps its previous state. These checks use the local task list only. The [server reservation model](GO_RESOURCES.md) has its own availability and permission checks.
+
 These edits stay in Storybook. The preview does not call the [Go task commands](GO_TASKS.md#preview-and-commit), which validate the submitted schedule, including dependencies, permissions and reservations.
 
 ## Applying a view

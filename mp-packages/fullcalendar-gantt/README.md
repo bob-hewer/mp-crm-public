@@ -20,15 +20,23 @@ Import `@mp-crm/fullcalendar-gantt/styles.css` and spread `ganttOptions(config)`
 
 Milestones share the event corner radius and extend half a CSS pixel above and below the bar for optical alignment. The patch gives [PlanningLayer](src/PlanningLayer.tsx) the mounted rows, row offsets and a time axis relative to the horizontal clip. The layer projects neighbours of visible ports to keep connections to offscreen rows. Collapsed descendants have no row offset but remain in the schedule.
 
-Disable native event editing for Gantt. FullCalendar would reject a zero-length resize before the application could convert it to a milestone. The [task drag handler](src/useTaskDrag.ts) reads the original interval, the fixed endpoint and the current time projection. It uses the event and grip classes from the shared view settings to distinguish moves from resizes. Resource timelines keep native editing.
+Disable native event editing for Gantt. FullCalendar would reject a zero-length resize before the application could convert it to a milestone. The [task drag handler](src/useTaskDrag.ts) reads the original interval, the fixed endpoint and the current time projection. It uses the event and grip classes from the shared view settings to distinguish moves from resizes. The separate studio booking timeline keeps native editing.
 
 ## Scheduling contract
 
 Use [`createSchedule(tasks)`](src/schedule.ts) once per immutable project snapshot, including folded branches. The planner indexes the hierarchy and dependencies and returns a function that accepts a `ScheduleEdit` and either `false` for manual mode or the current `TimeAxis.snapDuration` for automatic scheduling. Each proposal starts from that snapshot. Repeated requests for the same snap reuse the last result. Unchanged rows retain object identity. A rejected proposal returns `null`.
 
 - Store the current snap received from `onSnapChange` for the local planner. Set `autoSchedule` to the mode used by `plan(edit)`. Supply the task ID, start, end and optionally a changed deadline. The [planning rules](../../docs/architecture/RECORD_VIEWS.md#gantt-planning) apply to timed tasks in the supplied graph.
-- During a drag, the layer hides the affected bars and uses `renderBar` for their projected replacements. A proposal must retain row order and link topology so the layer can reuse the task index while dragging. The optional `onPreview` receives changed rows for the finish cells and an empty array when the preview clears. Keep the event source stable during the gesture.
+- During a drag, the layer hides the affected bars and uses `renderBar` for their projected replacements. A proposal must retain row order and link topology so the layer can reuse the task index while dragging. The optional `onPreview` receives changed rows and the full proposal. An empty change list without a proposal clears the preview. Keep the tree event source stable during the gesture.
 - On release, `onEdit` applies the complete accepted proposal and reports success. Use `canConnect` to check a new edge for cycles. For `onToggleDependency`, calculate from the proposed links before replacing any rows. Pass `null` as the edit and the current snap as the mode to reconcile a changed graph or enable automatic scheduling.
+
+## Linked task and assignee panes
+
+Use `ganttPlugin` for both panes. The [assignment timeline](../../mp-frontend/src/ui/calendar/AssignmentTimeline.tsx) supplies `assignmentOptions(config)`, independent resource rows keyed by assignee and positive-duration events keyed by task ID. Set `data-task-id` on each event in `eventDidMount`. Disable native event editing in this mode. Scheduler still owns stacking, virtualization and lane heights. [ResourceDragLayer](src/ResourceDragLayer.tsx) uses the same clipped axis, snap and pointer handler as the tree. Each `TaskEdit` distinguishes a move, edge resize or deadline change. Only moving a bar between lanes changes its assignee.
+
+Create one [timeline link](../../mp-frontend/src/ui/calendar/useTimelineViewport.tsx) outside both collapsible panes. Use equal frozen widths and identical scale settings. The link mirrors horizontal scroll, shares animation frames and retains the latest scale and centre for a remounted pane. During a resource drag pass the proposed plan to `GanttConfig.externalPreview`. During either gesture feed the positive intervals of the proposed plan to the resource pane. The original task array and drag callbacks stay stable until commit.
+
+Wrap the task snapshot with [`createCapacitySchedule(tasks, limits)`](src/capacity.ts) and call the result with `(edit, auto, snap)`. Supply positive integer WIP limits keyed by assignee. An omitted limit leaves that assignee unconstrained. [Workload](src/workload.ts) uses half-open intervals over the complete snapshot. The planner searches saturated interval boundaries instead of walking screen pixels or individual ticks. See [paired planning behaviour](../../docs/architecture/RECORD_VIEWS.md#gantt-and-resources).
 
 ## Maintenance and attribution
 

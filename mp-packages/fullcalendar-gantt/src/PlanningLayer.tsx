@@ -42,7 +42,7 @@ export function PlanningLayer({ config, rows, rowTops, rowHeights, axis: base }:
 
   const lookup = useMemo(() => taskIndex(tasks), [tasks])
   const source = useMemo(() => lookup(tasks), [lookup, tasks])
-  const preview = useTaskDrag(canvas, axis, config, source.byId, setInvalid)
+  const preview = useTaskDrag(canvas, axis, config, source.byId, setInvalid, { externalPreview: config.externalPreview })
   // Moving the free end of a new link only changes the guide. Keep the existing
   // routes until a row, obstacle or the projection itself changes.
   const { byId, items, positions, edges } = useMemo(() => {
