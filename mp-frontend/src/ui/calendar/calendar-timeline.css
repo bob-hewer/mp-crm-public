@@ -1,0 +1,114 @@
+/* Public FullCalendar hooks for the horizontal resource scale. */
+.crm-calendar .calendar-timeline-header {
+  background: var(--color-record-header);
+  color: var(--color-record-header-ink);
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.crm-calendar .calendar-timeline-divider {
+  background: var(--color-record-divider);
+  width: 1px;
+}
+
+.crm-calendar .calendar-timeline-cell {
+  background: var(--color-record-row);
+  padding-inline: calc(var(--spacing) * 2);
+}
+
+.crm-calendar :is(.calendar-timeline-cell, .calendar-timeline-lane) {
+  justify-content: center;
+  border-color: var(--color-record-divider);
+}
+
+.crm-calendar .calendar-timeline-lane:hover {
+  background: color-mix(in srgb, var(--color-record-hover) 45%, transparent);
+}
+
+.crm-calendar {
+  --gantt-bar-height: calc(var(--spacing) * 7);
+}
+
+.crm-calendar .calendar-timeline-lane .calendar-event,
+.crm-calendar .mp-gantt-preview,
+.crm-calendar .mp-gantt-point {
+  --timeline-fill: color-mix(in srgb, var(--event-accent, currentColor) 25%, var(--color-record-row));
+}
+
+.crm-calendar .calendar-timeline-lane .calendar-event {
+  border: 0;
+  background: var(--timeline-fill);
+}
+
+/* FullCalendar owns both resize handles. The bar clips their outer corners
+   and the centre remains a move target even on short events. */
+.crm-calendar .calendar-timeline-grip {
+  display: block;
+  background-color: color-mix(in srgb, var(--event-accent) 65%, var(--color-record-row));
+}
+
+.crm-calendar .calendar-timeline-grip:hover {
+  background-color: var(--event-accent);
+}
+
+.crm-calendar .mp-gantt-preview .calendar-event-content,
+.crm-calendar .calendar-timeline-lane .calendar-event-content {
+  padding-inline-start: calc(var(--spacing) * 2);
+  padding-block: calc(var(--spacing) * 1.25);
+}
+
+.crm-calendar .calendar-timeline-lane .calendar-event--all-day .calendar-event-content {
+  padding-block: calc(var(--spacing) * 0.75);
+}
+
+.crm-calendar .calendar-gantt-bar .calendar-event-content {
+  height: var(--gantt-bar-height);
+  padding-block: calc(var(--spacing) * 1.5);
+}
+
+/* Omit text on narrow bars without changing their projected width. */
+.crm-calendar .calendar-timeline-lane .calendar-event,
+.crm-calendar .mp-gantt-preview,
+.crm-calendar .calendar-gantt-bar {
+  container: calendar-bar / inline-size;
+}
+
+@container calendar-bar (width < 2rem) {
+  .crm-calendar .calendar-event-title {
+    opacity: 0;
+  }
+}
+
+.crm-calendar [data-timeline-canvas=header] {
+  touch-action: none;
+  user-select: none;
+}
+
+.crm-calendar [data-timeline-canvas=header],
+.crm-calendar [data-timeline-canvas=header] * {
+  cursor: grab;
+}
+
+/* The host retains pointer capture outside the header and across grid changes. */
+:root:has(.crm-calendar[data-panning]),
+:root:has(.crm-calendar[data-panning]) * {
+  cursor: grabbing !important;
+}
+
+/* Distribute subpixel remainders across the row instead of accumulating
+   rounding errors between the projected dates and the cell boundaries. */
+.crm-calendar .calendar-timeline-slot,
+.crm-calendar .calendar-timeline-header[data-date] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* The linked panes still scroll natively. Only the time body owns thumbs. */
+.crm-calendar .calendar-timeline-body:has(.calendar-timeline-cell) {
+  --overlay-scroll-y: none;
+}
+
+.crm-calendar :has(> [data-timeline-canvas=header]) {
+  --overlay-scroll-x: none;
+}

@@ -63,6 +63,8 @@ The Go executable starts in `mp-backend/cmd`. Under `internal/`, `app` assembles
 
 In `mp-frontend/`, [main.tsx](../mp-frontend/src/main.tsx) sets up the application providers and [App.tsx](../mp-frontend/src/App.tsx) owns browser routes. The [src/ui](../mp-frontend/src/ui/) directory contains reusable controls, CRM fields and record views. Browser features use the web API. Follow the [client runtime](architecture/CLIENT_RUNTIME.md) for components, data access and state management.
 
+Local extensions live under `mp-packages/`. The frontend [pnpm workspace](../mp-frontend/pnpm-workspace.yaml) links the [Gantt package](../mp-packages/fullcalendar-gantt/README.md) directly. Install from `mp-frontend/` as usual. Compose supplies the additional `gantt` build context. To build just the React development image from the repository root, use `docker build --build-context gantt=./mp-packages/fullcalendar-gantt ./mp-frontend`.
+
 [Storybook](../mp-frontend/.storybook/main.ts) discovers `src/**/*.stories.tsx`. Its [preview](../mp-frontend/.storybook/preview.tsx) supplies the shared stylesheet, overlay scrolling, Lingui and TanStack Query. Keep sample data and development controls in previews and test fixtures. Adding a story alone leaves the application routes unchanged.
 
 Do not introduce directories, modules, layers, or abstractions solely to make the source code appear more organized.

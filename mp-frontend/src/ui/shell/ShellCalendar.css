@@ -1,5 +1,6 @@
 /* FullCalendar classic ships unlayered rules. Scope overrides to its public hooks. */
 .crm-calendar {
+  --calendar-event-radius: 3px;
   --fc-classic-background: var(--color-record-row);
   --fc-classic-foreground: var(--color-record-ink);
   --fc-classic-faint: var(--color-record-row);
@@ -17,11 +18,15 @@
 }
 
 .crm-calendar .calendar-event {
+  --event-accent: var(--fc-event-color, var(--fc-classic-primary));
+  --event-stripe: 2px;
+  /* Reserve the inset, then clip the stripe only at the outer corners. */
   border: 0;
-  border-inline-start: 2px solid var(--fc-event-color, var(--fc-classic-primary));
-  border-radius: 3px;
+  border-left: var(--event-stripe) solid transparent;
+  border-radius: var(--calendar-event-radius);
   color: var(--color-record-ink);
-  background: color-mix(in srgb, var(--fc-event-color, var(--fc-classic-primary)) 22%, var(--color-record-row));
+  background: linear-gradient(var(--event-accent) 0 0) left / var(--event-stripe) 100% no-repeat border-box
+    color-mix(in srgb, var(--event-accent) 22%, var(--color-record-row));
   box-shadow: none;
   overflow: hidden;
 }

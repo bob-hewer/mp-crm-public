@@ -1,0 +1,8 @@
+**
+!package.json
+!styles.css
+!patches/*.patch
+!src/**/*.ts
+!src/**/*.tsx
+**/node_modules/
+**/.cache/

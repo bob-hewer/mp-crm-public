@@ -1,0 +1,201 @@
+import type { CalendarOptions } from '@fullcalendar/react'
+import multiMonthPlugin from '@fullcalendar/react/multimonth'
+import resourceTimeGridPlugin from '@fullcalendar/react-scheduler/resource-timegrid'
+import { timelinePlugin, timelineSteps } from '@mp-crm/fullcalendar-gantt'
+import { addDays, addMonths, addWeeks, addYears, startOfDay, startOfISOWeek, startOfMonth, startOfYear } from 'date-fns'
+import type en from '../../../resources/i18n/en/calendar.json'
+import type fields from '../../../resources/i18n/en/fields.json'
+import type { CalendarSetup, CalendarViewGroup } from '../shell/ShellCalendar'
+import type { ShellContext } from '../shell/ShellChrome'
+import type { CalendarRange } from '../shell/shell-records'
+import './calendar-timeline.css'
+
+export const studios = {
+  studioA: 'blue', studioB: 'teal', hall: 'violet', voice: 'orange',
+  mix: 'cyan', production: 'rose', rehearsal: 'indigo',
+} as const
+
+export type CalendarSelection = CalendarRange & {
+  name: keyof typeof en
+  deadline?: Date
+  milestone?: boolean
+} & ({ room: keyof typeof studios } | { assignee: keyof typeof fields })
+
+export type CalendarPreviewProps = {
+  context: Pick<ShellContext, 't' | 'locale' | 'dark'>
+  today: Date
+  text: (key: keyof typeof en | keyof typeof fields, params?: Record<string, string>) => string
+  open: (item: CalendarSelection) => void
+}
+
+type Period = 'day' | 'week' | 'month' | 'year'
+type Layout = 'byHour' | 'byDay' | 'byMonth' | 'schedule'
+type Choice = { label: Layout; value: string }
+type Range = { label: Period; layouts: [Choice, ...Choice[]] }
+
+function viewGroups(ranges: Range[]): CalendarSetup['groups'] {
+  return view => {
+    const current = ranges.find(range => range.layouts.some(choice => choice.value === view))
+    if (!current) throw new Error('Unconfigured calendar view ' + view)
+    const active = current.layouts.find(choice => choice.value === view)
+    const groups: CalendarViewGroup[] = [{
+      label: 'calendarRange',
+      options: ranges.map(({ label, layouts }) => {
+        // Keep Schedule across ranges and the chosen grid between Day and Week.
+        // On entering another scale, default to the first supported layout.
+        const sameGrid = current.layouts[0].label === layouts[0].label
+        const preferred = sameGrid || active?.label === 'schedule'
+          ? layouts.find(choice => choice.label === active?.label) : undefined
+        return { label, value: (preferred ?? layouts[0]).value }
+      }),
+    }]
+    if (current.layouts.length > 1) groups.push({ label: 'calendarView', options: current.layouts })
+    return groups
+  }
+}
+
+export const standard: CalendarSetup = {
+  plugin: multiMonthPlugin,
+  initialView: 'dayGridMonth',
+  options: { views: { dayGridWeek: { dayMinWidth: 112 } } },
+  groups: viewGroups([
+    { label: 'day', layouts: [
+      { label: 'byHour', value: 'timeGridDay' }, { label: 'byDay', value: 'dayGridDay' }, { label: 'schedule', value: 'listDay' },
+    ] },
+    { label: 'week', layouts: [
+      { label: 'byHour', value: 'timeGridWeek' }, { label: 'byDay', value: 'dayGridWeek' }, { label: 'schedule', value: 'listWeek' },
+    ] },
+    { label: 'month', layouts: [{ label: 'byDay', value: 'dayGridMonth' }, { label: 'schedule', value: 'listMonth' }] },
+    { label: 'year', layouts: [
+      { label: 'byMonth', value: 'multiMonthYear' }, { label: 'byDay', value: 'dayGridYear' }, { label: 'schedule', value: 'listYear' },
+    ] },
+  ]),
+}
+
+type Studio = { id: string; title: string; eventColor: string }
+
+function studioLabel(studio: Studio) {
+  return (
+    <span className="calendar-resource flex min-w-0 items-center gap-2 text-sm font-medium text-record-ink">
+      <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: studio.eventColor }} />
+      <span className="truncate">{studio.title}</span>
+    </span>
+  )
+}
+
+export function resourceCalendar(resources: Studio[]): CalendarSetup {
+  return {
+    plugin: resourceTimeGridPlugin,
+    initialView: 'resourceTimeGridDay',
+    options: {
+      resources, resourceOrder: 'order', dayMinWidth: 144,
+      resourceDayHeaderClass: 'bg-record-header!',
+      resourceDayHeaderContent: ({ resource }) => studioLabel(resource),
+    },
+    groups: viewGroups([
+      { label: 'day', layouts: [{ label: 'byHour', value: 'resourceTimeGridDay' }, { label: 'byDay', value: 'resourceDayGridDay' }] },
+      { label: 'week', layouts: [{ label: 'byHour', value: 'resourceTimeGridWeek' }, { label: 'byDay', value: 'resourceDayGridWeek' }] },
+      { label: 'month', layouts: [{ label: 'byDay', value: 'resourceDayGridMonth' }] },
+    ]),
+  }
+}
+
+type TimelineFamily = 'gantt' | 'mpTimeline'
+type Step = typeof timelineSteps[number]
+
+// Calendar-aligned buffers stay below Scheduler's 1000-slot limit, including DST.
+// The viewport can move beyond either end by replacing the buffer around its center.
+function windowAround(start: (date: Date) => Date, shift: (date: Date, count: number) => Date, radius: number) {
+  return (date: Date) => {
+    const origin = start(date)
+    return { start: shift(origin, -radius), end: shift(origin, radius + 1) }
+  }
+}
+
+const scales = {
+  Hour: {
+    visibleRange: windowAround(startOfDay, addDays, 10),
+    slotDuration: { hours: 1 }, snapDuration: { minutes: 30 }, slotMinWidth: 64,
+    slotHeaderFormat: [
+      { weekday: 'long', day: 'numeric', month: 'long' },
+      { hour: '2-digit', minute: '2-digit', hour12: false },
+    ],
+  },
+  Day: {
+    visibleRange: windowAround(startOfDay, addDays, 64),
+    slotDuration: { days: 1 }, slotMinWidth: 92,
+    slotHeaderFormat: [{ month: 'long', year: 'numeric' }, { weekday: 'short', day: 'numeric' }],
+  },
+  Week: {
+    visibleRange: windowAround(startOfISOWeek, addWeeks, 52),
+    slotDuration: { weeks: 1 }, slotMinWidth: 112,
+    slotHeaderFormat: [{ year: 'numeric' }, { day: 'numeric', month: 'short' }],
+  },
+  Month: {
+    visibleRange: windowAround(startOfMonth, addMonths, 60),
+    slotDuration: { months: 1 }, slotMinWidth: 112,
+    slotHeaderFormat: [{ year: 'numeric' }, { month: 'short' }],
+  },
+  Year: {
+    visibleRange: windowAround(startOfYear, addYears, 24),
+    slotDuration: { years: 1 }, slotMinWidth: 128,
+    // Group the buffered years in a single sticky cell. Its visible range
+    // comes from the live viewport, independently of the much wider buffer.
+    slotHeaderFormat: [() => '', { year: 'numeric' }],
+  },
+} satisfies Record<Step, NonNullable<CalendarOptions['views']>[string]>
+
+export const resizeGrip = 'calendar-timeline-grip absolute inset-y-0 w-1.25! max-w-1/4 motion-safe:transition-colors'
+
+export function timelineOptions(prefix: TimelineFamily): CalendarOptions {
+  return {
+    virtualization: true, scrollTimeReset: false, nowIndicatorSnap: false,
+    tableHeaderClass: 'min-h-15 bg-record-header',
+    tableBodyClass: 'calendar-timeline-body',
+    resourceColumnsWidth: 168,
+    resourceColumnHeaderClass: 'calendar-timeline-header',
+    resourceColumnDividerClass: 'calendar-timeline-divider',
+    resourceCellClass: 'calendar-timeline-cell',
+    resourceCellContent: ({ resource }) => resource && studioLabel(resource),
+    resourceLaneClass: 'calendar-timeline-lane [&_.calendar-event]:mx-0! [&_.calendar-event]:my-[calc(var(--spacing)/8)]!',
+    // The classic theme contributes a larger bottom spacer. Keep both
+    // sides equal and leave the same total height for a resource row.
+    resourceLaneTopClass: 'h-1.75!',
+    resourceLaneBottomClass: 'h-1.75!',
+    slotHeaderAlign: 'center',
+    slotHeaderInnerClass: 'calendar-timeline-label mx-0! px-0! text-xs! leading-5! text-center',
+    slotHeaderClass: info => '@container/slot calendar-timeline-header'
+      + (info.isTime ? ' overflow-visible!' : info.isToday ? ' text-record-selection!' : ''),
+    slotLaneClass: info => 'calendar-timeline-slot' + (info.isToday && !info.view.type.endsWith('Hour') ? ' bg-record-selection/5!' : ''),
+    // Use the time projection even below one CSS pixel on coarse scales.
+    eventMinWidth: 0,
+    rowEventBeforeClass: info => (prefix === 'gantt' ? info.isStart : info.isStartResizable)
+      ? resizeGrip + ' calendar-grip-start start-0! cursor-ew-resize' : '',
+    rowEventAfterClass: info => (prefix === 'gantt' ? info.isEnd : info.isEndResizable)
+      ? resizeGrip + ' end-0! cursor-ew-resize' : '',
+    views: Object.fromEntries(timelineSteps.map(step => [prefix + step, {
+      ...scales[step], slotHeaderInterval: scales[step].slotDuration,
+      displayEventTime: prefix === 'mpTimeline' && step === 'Hour',
+    }])),
+  }
+}
+
+// The controls name the visible range. The view id still describes a single grid cell.
+const rangeLabels = { Hour: 'day', Day: 'week', Week: 'month', Month: 'year', Year: 'fiveYears' } as const
+
+export function timelineGroups(prefix: TimelineFamily): CalendarViewGroup[] {
+  return [{
+    label: 'calendarRange',
+    options: timelineSteps.map(step => ({ label: rangeLabels[step], value: prefix + step })),
+  }]
+}
+
+export function resourceTimeline(resources: Studio[], heading: string): CalendarSetup {
+  return {
+    plugin: timelinePlugin,
+    initialView: 'mpTimelineHour',
+    timeline: 'mpTimeline',
+    options: { ...timelineOptions('mpTimeline'), resources, resourceOrder: 'order', resourceColumnHeaderContent: heading },
+    groups: () => timelineGroups('mpTimeline'),
+  }
+}

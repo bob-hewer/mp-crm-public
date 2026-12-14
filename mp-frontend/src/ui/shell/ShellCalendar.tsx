@@ -1,4 +1,5 @@
-import FullCalendar, { type CalendarOptions, type CalendarRef } from '@fullcalendar/react'
+import { ToggleGroup } from '@base-ui/react/toggle-group'
+import FullCalendar, { type CalendarOptions, type CalendarRef, type PluginInput } from '@fullcalendar/react'
 import dayGridPlugin from '@fullcalendar/react/daygrid'
 import interactionPlugin from '@fullcalendar/react/interaction'
 import listPlugin from '@fullcalendar/react/list'
@@ -6,41 +7,62 @@ import ru from '@fullcalendar/react/locales/ru'
 import classicThemePlugin from '@fullcalendar/react/themes/classic'
 import timeGridPlugin from '@fullcalendar/react/timegrid'
 import scrollGridPlugin from '@fullcalendar/react-scheduler/scrollgrid'
-import { IconChevronLeft, IconChevronRight, IconX } from '@tabler/icons-react'
+import {
+  IconCalendar, IconCalendarEvent, IconCalendarMonth, IconCalendarStats, IconCalendarWeek, IconChevronLeft, IconChevronRight,
+  IconClock, IconLayoutGrid, IconList, IconX,
+} from '@tabler/icons-react'
 import { addDays } from 'date-fns'
-import { useMemo, useRef, useState } from 'react'
+import { memo, useMemo, useRef, useState, type ReactNode } from 'react'
 import '@fullcalendar/react/skeleton.css'
 import '@fullcalendar/react/themes/classic/theme.css'
 import '@fullcalendar/react/themes/classic/palette.css'
 import './ShellCalendar.css'
-import { ButtonControl } from '../ActionControls'
-import { SelectControl } from '../ChoiceControls'
+import { ButtonControl, ToggleControl } from '../ActionControls'
 import { ControlGroup } from '../ControlGroup'
 import { Hint } from '../Hint'
+import { TimelineMotion, TimelineTitle, useTimelineViewport } from '../calendar/useTimelineViewport'
+import { calendarSourcePlugins } from '../calendar/calendar-source-plugins'
 import { defaultAppearance } from '../control-appearance'
 import { CalendarSchedule, ScheduleEvent, scheduleHeader } from './CalendarSchedule'
 import type { ShellContext } from './ShellChrome'
-import type { SearchRecord } from './search-data'
 import type { CalendarRange } from './shell-records'
 
-const plugins = [classicThemePlugin, dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin, scrollGridPlugin]
-const modes = ['dayGridMonth', 'timeGridWeek', 'timeGridDay', 'listMonth'] as const
+const plugins = [classicThemePlugin, dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin, scrollGridPlugin, ...calendarSourcePlugins]
+const icons = {
+  day: IconCalendarEvent, week: IconCalendarWeek, month: IconCalendarMonth, year: IconCalendar, fiveYears: IconCalendarStats,
+  schedule: IconList, byMonth: IconCalendarMonth, byDay: IconLayoutGrid, byHour: IconClock,
+}
+
+export type CalendarViewGroup = {
+  label: 'calendarView' | 'calendarRange'
+  options: { value: string; label: keyof typeof icons }[]
+}
+
+export type CalendarSetup = {
+  timeline?: 'gantt' | 'mpTimeline'
+  toolbar?: ReactNode
+  rowDates?: ReadonlyMap<string, Date>
+  initialView: string
+  plugin: PluginInput
+  options: CalendarOptions
+  groups: (view: string) => CalendarViewGroup[]
+}
+
+const workspaceViews: CalendarViewGroup[] = [{
+  label: 'calendarView',
+  options: [
+    { value: 'dayGridMonth', label: 'month' },
+    { value: 'timeGridWeek', label: 'week' },
+    { value: 'timeGridDay', label: 'day' },
+    { value: 'listMonth', label: 'schedule' },
+  ],
+}]
+
 const dayMinWidth = 112
 const clock = { hour: '2-digit', minute: '2-digit', hour12: false } as const
 
-// Use FullCalendar's public class hooks so the theme is independent of its generated selectors.
-const appearance = {
-  expandRows: true,
-  dayMaxEvents: true,
-  firstDay: 1,
-  views: {
-    dayGridMonth: { dayMinWidth },
-    timeGridWeek: { dayMinWidth },
-    timeGridDay: { dayHeaderFormat: { weekday: 'long', day: 'numeric', month: 'long' } },
-  },
-  dayHeaderClass: info => `calendar-day-header${info.isToday ? ' text-record-selection!' : ''}`,
-  dayCellClass: info => info.isToday ? 'calendar-today' : '',
-  dayLaneClass: info => info.isToday ? 'calendar-today' : '',
+// Horizontal timelines set their own scale. These measurements only fit vertical hours.
+const timeSlots = {
   slotHeaderFormat: clock,
   slotHeaderInterval: '01:00:00',
   slotHeaderAlign: 'start',
@@ -53,6 +75,22 @@ const appearance = {
   // for hit testing and snapping so a grab near an hour boundary never jumps.
   slotDuration: '00:05:00',
   slotMinHeight: 2,
+} satisfies CalendarOptions
+
+// Use FullCalendar's public class hooks so the theme is independent of its generated selectors.
+const appearance = {
+  expandRows: true,
+  dayMaxEvents: true,
+  firstDay: 1,
+  views: {
+    timeGrid: timeSlots,
+    dayGridMonth: { dayMinWidth },
+    timeGridWeek: { dayMinWidth },
+    timeGridDay: { dayHeaderFormat: { weekday: 'long', day: 'numeric', month: 'long' } },
+  },
+  dayHeaderClass: info => `calendar-day-header${info.isToday ? ' text-record-selection!' : ''}`,
+  dayCellClass: info => info.isToday ? 'calendar-today' : '',
+  dayLaneClass: info => info.isToday ? 'calendar-today' : '',
   nowIndicator: true,
   allDayDividerClass: 'calendar-all-day-divider',
   displayEventEnd: true,
@@ -60,92 +98,174 @@ const appearance = {
   eventInnerClass: 'calendar-event-inner',
   eventClass: ({ view, event }) => {
     const mode = view.type.startsWith('list') ? 'calendar-event--list'
-      : event.allDay ? 'calendar-event--all-day' : view.type.startsWith('timeGrid') ? 'calendar-event--timed' : ''
+      : event.allDay ? 'calendar-event--all-day'
+        : view.type.toLowerCase().includes('timegrid') ? 'calendar-event--timed' : ''
     return `calendar-event ${mode} cursor-grab active:cursor-grabbing`
   },
   popoverCloseContent: <IconX aria-hidden className="size-5" />,
 } satisfies CalendarOptions
 
-export function ShellCalendar({ context, today, records, sourceLabel, open, onReschedule }: {
-  context: ShellContext
+type CalendarEntry = CalendarRange & { id: string; title: string; resourceId?: string; color?: string }
+
+// FullCalendar refreshes render hooks on scale changes. Keep overflow tooltips
+// mounted when the event itself and its displayed time did not change.
+const EventLabel = memo(function EventLabel({ title, source, time }: {
+  title: string; source?: string; time: string
+}) {
+  return (
+    <Hint content={source ? title + ' · ' + source : title} onlyOverflow hoverable={false} trigger={
+      <span className="calendar-event-content block min-w-0 overflow-hidden text-xs leading-4">
+        <span className="calendar-event-title block truncate">{title}</span>
+        {source && <span className="block truncate opacity-80">{source}</span>}
+        {time && <span className="block text-[10px]/3.5 text-muted">{time}</span>}
+      </span>
+    } />
+  )
+})
+
+function taskRow(target: EventTarget | null) {
+  if (!(target instanceof Element) || target.closest('.calendar-event, .calendar-stage-expander, .mp-gantt')) return
+  return target.closest<HTMLElement>('[data-resource-id]')?.dataset.resourceId
+}
+
+export function ShellCalendar<T extends CalendarEntry>({ context, today, records, sourceLabel, open, onReschedule, setup }: {
+  context: Pick<ShellContext, 't' | 'locale' | 'dark'>
   today: Date
-  records: readonly (SearchRecord & CalendarRange)[]
-  sourceLabel?: (record: SearchRecord) => string
-  open: (record: SearchRecord) => void
-  onReschedule: (id: string, range: CalendarRange) => void
+  records: readonly T[]
+  sourceLabel?: (record: T) => string
+  open: (record: T) => void
+  onReschedule?: (id: string, range: CalendarRange, resourceId?: string) => void
+  setup?: CalendarSetup
 }) {
   const { t, locale, dark } = context
   const calendar = useRef<CalendarRef>(null)
-  const [mode, setMode] = useState<string>(modes[0])
-  const [month, setMonth] = useState(today.getTime())
-  const monthName = new Intl.DateTimeFormat(locale, { month: 'long' }).format(month)
-  const labels = { dayGridMonth: t('month'), timeGridWeek: t('week'), timeGridDay: t('day'), listMonth: t('schedule') }
-  const [previous, next] = mode === 'timeGridWeek' ? [t('previousWeek'), t('nextWeek')]
-    : mode === 'timeGridDay' ? [t('previousDay'), t('nextDay')] : [t('previousMonth'), t('nextMonth')]
+  const pressedRow = useRef<{ id: string; x: number; y: number } | null>(null)
+  const initialView = setup?.initialView ?? workspaceViews[0].options[0].value
+  const activePlugins = useMemo(() => setup ? [...plugins, setup.plugin] : plugins, [setup?.plugin])
+  const [calendarMode, setMode] = useState(initialView)
+  const timeline = useTimelineViewport(calendar, today, locale, initialView, setup?.timeline)
+  const mode = timeline?.mode ?? calendarMode
+  const CalendarSurface = timeline ? TimelineMotion : CalendarSchedule
+  const [title, setTitle] = useState('')
+  const [anchor, setAnchor] = useState(today.getTime())
+  const views = useMemo(() => ({ ...appearance.views, ...setup?.options.views }), [setup?.options.views])
+  const groups = setup?.groups(mode) ?? workspaceViews
+  const [previous, next] = mode.endsWith('Hour') ? [t('previousHour'), t('nextHour')]
+    : mode.endsWith('Week') ? [t('previousWeek'), t('nextWeek')]
+    : mode.endsWith('Day') ? [t('previousDay'), t('nextDay')]
+    : mode.endsWith('Year') ? [t('previousYear'), t('nextYear')] : [t('previousMonth'), t('nextMonth')]
   const controls = { ...defaultAppearance, dark, tone: 'content', size: 'sm', fontSize: 'sm' } as const
   // Keep the view's order within each day, including records that share a date.
   const events = useMemo(() => records.map((record, position) => ({
     id: record.id, title: record.title, start: record.date, end: record.end, allDay: record.allDay,
+    ...(record.resourceId && { resourceId: record.resourceId }),
+    ...(record.color && { color: record.color }),
     extendedProps: { position, source: sourceLabel?.(record) },
   })), [records, sourceLabel])
 
   return (
     <section aria-label={t('calendar')} className="@container flex min-h-96 flex-1 flex-col text-record-ink">
       <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 px-2 py-1.5">
-        <h2 className="grow text-center font-semibold capitalize" aria-live="polite">
-          {monthName} {new Date(month).getFullYear()}
+        <h2 className="grow text-center font-semibold first-letter:uppercase" aria-live="polite">
+          {timeline ? <TimelineTitle {...timeline.heading} /> : title}
         </h2>
-        <div className="flex flex-wrap items-center justify-center gap-2">
-          <ButtonControl label={t('today')} appearance={controls} onClick={() => calendar.current?.getApi().today()} />
-          <ControlGroup appearance={controls} label={t('calendarView')}>
+        <div className="flex items-center gap-2">
+          <ButtonControl label={t('today')} appearance={controls} onClick={() => timeline ? timeline.navigate(0) : calendar.current?.getApi().today()} />
+          <ControlGroup appearance={controls}>
             <Hint content={previous} hoverable={false} trigger={
               <ButtonControl label={previous} iconOnly leading={<IconChevronLeft />} appearance={controls}
-                onClick={() => calendar.current?.getApi().prev()} />
+                onClick={() => timeline ? timeline.navigate(-1) : calendar.current?.getApi().prev()} />
             } />
-            <SelectControl appearance={controls} label={t('calendarView')} width="auto" items={modes} value={mode}
-              itemLabels={labels} emptyLabel={t('noResults')} triggerClassName="font-medium [--color-control-ink:var(--color-neutral-ink)]"
-              onValueChange={value => { if (value) calendar.current?.getApi().changeView(value) }} />
             <Hint content={next} hoverable={false} trigger={
               <ButtonControl label={next} iconOnly leading={<IconChevronRight />} appearance={controls}
-                onClick={() => calendar.current?.getApi().next()} />
+                onClick={() => timeline ? timeline.navigate(1) : calendar.current?.getApi().next()} />
             } />
           </ControlGroup>
         </div>
+        {setup?.toolbar}
+        {groups.map(({ label, options }) => (
+          <ToggleGroup key={label} aria-label={t(label)} value={[mode]} className="flex max-w-full overflow-x-auto"
+            onValueChange={([value], details) => {
+              if (!value) {
+                timeline?.changeScale(mode)
+                return details.cancel()
+              }
+              if (timeline) timeline.changeScale(value)
+              else calendar.current?.getApi().changeView(value)
+            }}>
+            <ControlGroup appearance={controls}>
+              {options.map(({ value, label }) => {
+                const Icon = icons[label]
+                return (
+                  <Hint key={label} content={t(label)} onlyOverflow hoverable={false} trigger={
+                    <ToggleControl value={value} label={t(label)} appearance={controls} activeTone="accent" activeVariant="soft"
+                      className="@max-[17rem]:w-control-sm" render={props => (
+                        <button {...props}>
+                          <Icon aria-hidden className="hidden size-icon-sm @max-[17rem]:block" />
+                          <span className="truncate @max-[17rem]:sr-only">{props.children}</span>
+                        </button>
+                      )} />
+                  } />
+                )
+              })}
+            </ControlGroup>
+          </ToggleGroup>
+        ))}
       </div>
-      <div className="crm-calendar min-h-0 flex-1 overflow-hidden rounded-md border border-record-divider bg-record-row">
-        <CalendarSchedule>
-          <FullCalendar ref={calendar} plugins={plugins} schedulerLicenseKey="AGPL-My-Frontend-And-Backend-Are-Open-Source"
-            {...appearance} initialView={modes[0]} initialDate={today} locale={locale === 'ru' ? ru : 'en'}
-            headerToolbar={false} height="100%" noEventsContent={t('noEvents')} allDayText={t('allDay')}
+      <div ref={timeline?.host} className="crm-calendar min-h-0 flex-1 overflow-hidden rounded-md border border-record-divider bg-record-row"
+        onPointerDownCapture={setup?.rowDates ? event => {
+          const id = taskRow(event.target)
+          pressedRow.current = id ? { id, x: event.clientX, y: event.clientY } : null
+        } : undefined}
+        onClick={setup?.rowDates && timeline ? event => {
+          const id = taskRow(event.target)
+          const pressed = pressedRow.current
+          pressedRow.current = null
+          // The browser can target the lane when a drag ends over Scheduler's
+          // event mirror. Navigating then interrupts the eventChange callback.
+          if (event.detail && (!pressed || pressed.id !== id ||
+            Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 4)) return
+          const date = id && setup.rowDates?.get(id)
+          if (date) timeline.goTo(date)
+        } : undefined}>
+        <CalendarSurface {...timeline?.transition}>
+          {/* Changing locale in place refreshes FullCalendar's NowTimer during React render.
+              Recreate that timer with the same view and date. Bookings live outside the grid. */}
+          <FullCalendar key={locale} ref={calendar} plugins={activePlugins} schedulerLicenseKey="AGPL-My-Frontend-And-Backend-Are-Open-Source"
+            {...appearance} {...setup?.options} views={views}
+            {...timeline?.options} initialView={mode} initialDate={timeline?.options.mpTimeline.center ?? anchor} locale={locale === 'ru' ? ru : 'en'}
+            headerToolbar={false} height="100%" eventsHint={t('events')} noEventsContent={t('noEvents')} allDayText={t('allDay')}
             datesSet={({ view }) => {
+              if (setup?.timeline) return
               setMode(view.type)
+              setAnchor(view.calendar.getDate().getTime())
+              if (setup) {
+                const week = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', year: 'numeric' })
+                setTitle(view.type.endsWith('Week')
+                  ? week.formatRange(view.currentStart, addDays(view.currentEnd, -1)) : view.title)
+                return
+              }
               // Thursday belongs to the majority month of a Monday-based week.
-              setMonth((view.type === 'timeGridWeek' ? addDays(view.currentStart, 3) : view.currentStart).getTime())
+              const date = view.type === 'timeGridWeek' ? addDays(view.currentStart, 3) : view.currentStart
+              setTitle(new Intl.DateTimeFormat(locale, { month: 'long' }).format(date) + ' ' + date.getFullYear())
             }}
             events={events} eventOrder="position" eventOrderStrict listDayHeaderContent={scheduleHeader}
-            editable eventResizableFromStart forceEventDuration allDayMaintainDuration dragRevertDuration={0}
+            editable={setup?.timeline !== 'gantt'} eventResizableFromStart forceEventDuration allDayMaintainDuration dragRevertDuration={0}
             eventChange={({ event, revert }) => {
               if (!event.start || !event.end || event.end <= event.start) return revert()
-              onReschedule(event.id, { date: event.start, end: event.end, allDay: event.allDay })
+              const resource = setup?.options.resources ? event.getResources()[0] : undefined
+              onReschedule?.(event.id, { date: event.start, end: event.end, allDay: event.allDay }, resource?.id)
             }}
             eventContent={({ event, timeText, view }) => {
               const source = event.extendedProps.source
-              const content = (
-                <Hint content={source ? event.title + ' · ' + source : event.title} onlyOverflow hoverable={false} trigger={
-                  <span className="calendar-event-content block min-w-0 overflow-hidden text-xs leading-4">
-                    <span className="calendar-event-title block truncate">{event.title}</span>
-                    {source && <span className="block truncate opacity-80">{source}</span>}
-                    {timeText && !event.allDay && <span className="block text-[10px]/3.5 text-muted">{timeText}</span>}
-                  </span>
-                } />
-              )
-              return view.type === 'listMonth' ? <ScheduleEvent event={event}>{content}</ScheduleEvent> : content
+              const content = <EventLabel title={event.title} source={source} time={event.allDay ? '' : timeText} />
+              return view.type.startsWith('list') ? <ScheduleEvent event={event}>{content}</ScheduleEvent> : content
             }}
             eventClick={({ event }) => {
               const record = records.find(row => row.id === event.id)
               if (record) open(record)
             }} />
-        </CalendarSchedule>
+        </CalendarSurface>
       </div>
     </section>
   )

@@ -181,6 +181,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  '@fullcalendar/react-scheduler@7.1.5': 130c5ff12978636cece1ff844ac63195c91d21ed4854580b3c83ae5cedfd0610
+
 importers:
 
   .:
@@ -197,12 +200,21 @@ importers:
       '@fontsource-variable/nunito-sans':
         specifier: 5.3.1
         version: 5.3.1
+      '@fullcalendar/google-calendar':
+        specifier: 7.1.5
+        version: 7.1.5(temporal-polyfill@1.0.9)
+      '@fullcalendar/icalendar':
+        specifier: 7.1.5
+        version: 7.1.5(ical.js@2.2.1)(temporal-polyfill@1.0.9)
       '@fullcalendar/react':
         specifier: 7.1.5
         version: 7.1.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)
       '@fullcalendar/react-scheduler':
         specifier: 7.1.5
-        version: 7.1.5(@fullcalendar/react@7.1.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)
+        version: 7.1.5(patch_hash=130c5ff12978636cece1ff844ac63195c91d21ed4854580b3c83ae5cedfd0610)(@fullcalendar/react@7.1.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)
+      '@fullcalendar/rrule':
+        specifier: 7.1.5
+        version: 7.1.5(rrule@2.8.1)(temporal-polyfill@1.0.9)
       '@hookform/resolvers':
         specifier: 7.0.13
         version: 7.0.13(@standard-schema/spec@1.1.0)(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(zod@4.6.7)
@@ -215,6 +227,9 @@ importers:
       '@monaco-editor/react':
         specifier: 4.7.0
         version: 4.7.0(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mp-crm/fullcalendar-gantt':
+        specifier: file:../mp-packages/fullcalendar-gantt
+        version: link:../mp-packages/fullcalendar-gantt
       '@tabler/icons-react':
         specifier: 3.56.0
         version: 3.56.0(react@19.3.1)
@@ -251,6 +266,9 @@ importers:
       date-fns:
         specifier: 4.4.0
         version: 4.4.0
+      ical.js:
+        specifier: 2.2.1
+        version: 2.2.1
       imask:
         specifier: 7.6.1
         version: 7.6.1
@@ -299,6 +317,9 @@ importers:
       recharts:
         specifier: 3.11.3
         version: 3.11.3(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react-is@19.3.1)(react@19.3.1)(redux@5.0.1)
+      rrule:
+        specifier: 2.8.1
+        version: 2.8.1
       tailwindcss:
         specifier: 4.3.5
         version: 4.3.5
@@ -348,6 +369,9 @@ importers:
       '@fontsource-variable/source-sans-3':
         specifier: 5.3.2
         version: 5.3.2
+      '@lingui/message-utils':
+        specifier: 6.12.0
+        version: 6.12.0
       '@playwright/test':
         specifier: 1.65.2
         version: 1.65.2
@@ -402,6 +426,24 @@ importers:
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+
+  ../mp-packages/fullcalendar-gantt:
+    dependencies:
+      '@fullcalendar/react':
+        specifier: 7.1.5
+        version: 7.1.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)
+      '@fullcalendar/react-scheduler':
+        specifier: 7.1.5
+        version: 7.1.5(patch_hash=130c5ff12978636cece1ff844ac63195c91d21ed4854580b3c83ae5cedfd0610)(@fullcalendar/react@7.1.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)
+      '@types/react':
+        specifier: 19.3.3
+        version: 19.3.3
+      date-fns:
+        specifier: 4.4.0
+        version: 4.4.0
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
 
 packages:
 
@@ -717,6 +759,17 @@ packages:
       '@full-ui/headless-calendar': 7.1.5
       temporal-polyfill: ^1.0.7
 
+  '@fullcalendar/google-calendar@7.1.5':
+    resolution: {integrity: sha512-S+GVRqQ7enmuH0u4cQeLv1k4pWkWNvclmwTHYtEbKrQ40ZikfvjXPtPx1L4jDdgmQiASt7INzJcN/v5xxGrR5Q==}
+    peerDependencies:
+      temporal-polyfill: ^1.0.7
+
+  '@fullcalendar/icalendar@7.1.5':
+    resolution: {integrity: sha512-LmHbXIO/F3U0jnBmYksw7VPaqyqmFJg3rM5x8Of+zLFJ5gTWGi8dMouHx5kbGyXtsy7o+7DJTvGa2hC3s48Tjw==}
+    peerDependencies:
+      ical.js: ^2.0.0
+      temporal-polyfill: ^1.0.7
+
   '@fullcalendar/react-scheduler@7.1.5':
     resolution: {integrity: sha512-l+20/PW3Zhk/miwDcD5Vt+SBdPlwYxuFXanKcZ1L44FEhcQDutte8tj3ZVeE2or+9Tfh78WT8gHxoB7b5KHH9Q==}
     peerDependencies:
@@ -730,6 +783,12 @@ packages:
     peerDependencies:
       react: ^17 || ^18 || ^19
       react-dom: ^17 || ^18 || ^19
+      temporal-polyfill: ^1.0.7
+
+  '@fullcalendar/rrule@7.1.5':
+    resolution: {integrity: sha512-he7+X8C3H0jMkCEUl2LIS3Z52ahzgccJUhuVE/XKR/dThjB305Qn96PWJPGBYCJvdCW1DTk3pwP8hgafEFGcGg==}
+    peerDependencies:
+      rrule: ^2.6.0
       temporal-polyfill: ^1.0.7
 
   '@hookform/resolvers@7.0.13':
@@ -2080,6 +2139,9 @@ packages:
     resolution: {integrity: sha512-EykJT/Q1KjTWctppgIAgfSO0tKVuZUjhgMr17kqTumMl6Afv3EISleU7qZUzoXDFTAHTDC4NOoG/ZxU3EvlMPQ==}
     engines: {node: '>=8'}
 
+  ical.js@2.2.1:
+    resolution: {integrity: sha512-yK/UlPbEs316igb/tjRgbFA8ZV75rCsBJp/hWOatpyaPNlgw0dGDmU+FoicOcwX4xXkeXOkYiOmCqNPFpNPkQg==}
+
   imask@7.6.1:
     resolution: {integrity: sha512-sJlIFM7eathUEMChTh9Mrfw/IgiWgJqBKq2VNbyXvBZ7ev/IlO6/KQTKlV/Fm+viQMLrFLG/zCuudrLIwgK2dg==}
     engines: {npm: '>=4.0.0'}
@@ -2543,6 +2605,9 @@ packages:
 
   rope-sequence@1.3.4:
     resolution: {integrity: sha512-UT5EDe2cu2E/6O4igUr5PSFs23nvvukicWHx6GnOPlHAiiYbzNuCRQCuiUdHJQcqKalLKlrYJnjY0ySGsXNQXQ==}
+
+  rrule@2.8.1:
+    resolution: {integrity: sha512-hM3dHSBMeaJ0Ktp7W38BJZ7O1zOgaFEsn41PDk+yHoEtfLV+PoJt9E9xAlZiWgf/iqEqionN0ebHFZIDAp+iGw==}
 
   scheduler@0.28.0:
     resolution: {integrity: sha512-juorfCmIkIw8tT+p5BXSm6PJjQF/ycEYmKyzURCIt/RaZIhL+PulbQ9Yu2z1HdOJDdqDTlxA1+xKBmHXJsczAw==}
@@ -3012,7 +3077,20 @@ snapshots:
       '@full-ui/headless-calendar': 7.1.5(temporal-polyfill@1.0.9)
       temporal-polyfill: 1.0.9
 
-  '@fullcalendar/react-scheduler@7.1.5(@fullcalendar/react@7.1.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)':
+  '@fullcalendar/google-calendar@7.1.5(temporal-polyfill@1.0.9)':
+    dependencies:
+      '@full-ui/headless-calendar': 7.1.5(temporal-polyfill@1.0.9)
+      '@fullcalendar/core': 7.1.5(@full-ui/headless-calendar@7.1.5(temporal-polyfill@1.0.9))(temporal-polyfill@1.0.9)
+      temporal-polyfill: 1.0.9
+
+  '@fullcalendar/icalendar@7.1.5(ical.js@2.2.1)(temporal-polyfill@1.0.9)':
+    dependencies:
+      '@full-ui/headless-calendar': 7.1.5(temporal-polyfill@1.0.9)
+      '@fullcalendar/core': 7.1.5(@full-ui/headless-calendar@7.1.5(temporal-polyfill@1.0.9))(temporal-polyfill@1.0.9)
+      ical.js: 2.2.1
+      temporal-polyfill: 1.0.9
+
+  '@fullcalendar/react-scheduler@7.1.5(patch_hash=130c5ff12978636cece1ff844ac63195c91d21ed4854580b3c83ae5cedfd0610)(@fullcalendar/react@7.1.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)':
     dependencies:
       '@full-ui/headless-calendar': 7.1.5(temporal-polyfill@1.0.9)
       '@full-ui/headless-grid': 7.1.5
@@ -3028,6 +3106,13 @@ snapshots:
       '@fullcalendar/core': 7.1.5(@full-ui/headless-calendar@7.1.5(temporal-polyfill@1.0.9))(temporal-polyfill@1.0.9)
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
+      temporal-polyfill: 1.0.9
+
+  '@fullcalendar/rrule@7.1.5(rrule@2.8.1)(temporal-polyfill@1.0.9)':
+    dependencies:
+      '@full-ui/headless-calendar': 7.1.5(temporal-polyfill@1.0.9)
+      '@fullcalendar/core': 7.1.5(@full-ui/headless-calendar@7.1.5(temporal-polyfill@1.0.9))(temporal-polyfill@1.0.9)
+      rrule: 2.8.1
       temporal-polyfill: 1.0.9
 
   '@hookform/resolvers@7.0.13(@standard-schema/spec@1.1.0)(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(zod@4.6.7)':
@@ -4098,6 +4183,8 @@ snapshots:
 
   has-flag@4.0.0: {}
 
+  ical.js@2.2.1: {}
+
   imask@7.6.1:
     dependencies:
       '@babel/runtime-corejs3': 7.29.17
@@ -4594,6 +4681,10 @@ snapshots:
       '@rolldown/binding-win32-x64-msvc': 1.4.0
 
   rope-sequence@1.3.4: {}
+
+  rrule@2.8.1:
+    dependencies:
+      tslib: 2.9.1
 
   scheduler@0.28.0: {}
 

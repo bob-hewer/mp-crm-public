@@ -382,6 +382,9 @@ test('calendar sources filter records and keep the same checks in the compact me
   const event = month.getByRole('button', { name: records.event1 })
   await expect(event).toContainText('Мои задачи')
   await expect(event).toHaveCSS('border-left-width', '2px')
+  await expect(event).toHaveCSS('border-left-color', transparent)
+  await expect(event).toHaveCSS('background-origin', 'border-box')
+  await expect(event).toHaveCSS('background-size', '2px 100%')
   await expect(month.locator('.calendar-day-header')).toHaveCount(7)
   await expect(month.locator('[data-date]')).toHaveCount(42)
   await button(month, 'Следующий месяц').click()
@@ -641,7 +644,14 @@ test('calendar modes share event moves and use the same compact controls', async
   await viewTab(page, 'Календарь').click()
   const calendar = page.getByRole('region', { name: 'Календарь' })
   const today = button(calendar, 'Сегодня')
-  const mode = chooser(page, 'Вид календаря')
+  const modes = calendar.getByRole('group', { name: 'Вид календаря' })
+  await expect(modes.getByRole('button')).toHaveText(['Месяц', 'Неделя', 'День', 'Расписание'])
+  const selectMode = async (label: string) => {
+    await button(modes, label).click()
+    await expect(modes.getByRole('button', { pressed: true })).toHaveText(label)
+  }
+  await selectMode('Месяц')
+  const mode = button(modes, 'Неделя')
   for (const property of ['height', 'font-size', 'font-weight', 'background-color', 'color']) {
     await expect(mode).toHaveCSS(property, await today.evaluate((node, key) => getComputedStyle(node).getPropertyValue(key), property))
   }
@@ -649,9 +659,9 @@ test('calendar modes share event moves and use the same compact controls', async
   const day = (value: string) => calendar.locator(`[data-date$="-${value}"]`).first()
   await item.dragTo(day('04'), { steps: 14 })
   await expect(day('04')).toContainText(records.deal1)
-  await choose(page, 'Вид календаря', 'Расписание')
+  await selectMode('Расписание')
   await item.dragTo(day('10'), { steps: 16 })
-  await choose(page, 'Вид календаря', 'День')
+  await selectMode('День')
   const timed = calendar.locator('.calendar-event').filter({ hasText: records.deal5 })
   await expect(timed).toContainText('10:00')
   const box = (await timed.boundingBox())!
@@ -666,9 +676,9 @@ test('calendar modes share event moves and use the same compact controls', async
   // FullCalendar briefly keeps the drag mirror beside the original event.
   await expect(timed).toHaveCount(1)
   await expect(timed).toContainText('11:00')
-  await choose(page, 'Вид календаря', 'Неделя')
+  await selectMode('Неделя')
   await expect(timed).toContainText('13:00')
-  await choose(page, 'Вид календаря', 'Месяц')
+  await selectMode('Месяц')
   await expect(day('10')).toContainText(records.deal1)
   await viewTab(page, 'Список').click()
   await expect(dealRecord(page, 1).locator('time')).toContainText('10')

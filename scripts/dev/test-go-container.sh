@@ -88,7 +88,8 @@ else
         xargs -0 -r cp --parents -t "$fixture" --
 fi
 cp --parents mp-frontend/{Dockerfile,.dockerignore,package.json,pnpm-lock.yaml,pnpm-workspace.yaml,index.html,vite.config.ts,tsconfig.json} "$fixture"
-find mp-frontend/src mp-frontend/resources/i18n -type d -name node_modules -prune -o \
+cp --parents mp-packages/fullcalendar-gantt/{.dockerignore,package.json,styles.css,patches/*.patch} "$fixture"
+find mp-frontend/src mp-frontend/resources/i18n mp-packages/fullcalendar-gantt/src -type d -name node_modules -prune -o \
     -type f \( -name '*.ts' -o -name '*.tsx' -o -name '*.css' -o -name '*.json' \) -print0 |
     xargs -0 -r cp --parents -t "$fixture" --
 cd "$fixture"

@@ -107,8 +107,12 @@ function install() {
       const css = getComputedStyle(owner)
       const theme = page ? document.querySelector<HTMLElement>('[lang].bg-page') : null
       const ink = (theme ? getComputedStyle(theme) : css).getPropertyValue('--color-neutral-ink')
-      if (owner.scrollWidth > width && (page || canScroll.test(css.overflowX))) x ??= showThumb(owner, false)
-      if (owner.scrollHeight > height && (page || canScroll.test(css.overflowY))) y ??= showThumb(owner, true)
+      // Synchronized panes can share a thumb on either axis while both
+      // retain their native scrolling and wheel/keyboard behaviour.
+      if (owner.scrollWidth > width && (page || canScroll.test(css.overflowX)) &&
+        css.getPropertyValue('--overlay-scroll-x').trim() !== 'none') x ??= showThumb(owner, false)
+      if (owner.scrollHeight > height && (page || canScroll.test(css.overflowY)) &&
+        css.getPropertyValue('--overlay-scroll-y').trim() !== 'none') y ??= showThumb(owner, true)
       const start = Math.max(0, left)
       const upper = Math.max(0, top)
       const visibleWidth = Math.min(left + width, root.clientWidth) - start
