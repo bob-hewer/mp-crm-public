@@ -3,15 +3,16 @@ import { IconArrowBackUp, IconDownload, IconSend, IconTextSize, IconX } from '@t
 import { EditorContent, useEditor, type JSONContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { exitSuggestion } from '@tiptap/suggestion'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useDraftGuard } from '../../unsaved'
 import { ButtonControl, ToggleControl } from '../ActionControls'
 import { AttachmentControl, downloadFile } from '../AttachmentControl'
-import { RecordLabel, type RelationRecord } from '../RelationPicker'
 import { MentionSchema, useMentionMenu } from '../RichTextBlocks'
 import { documentClasses, Formatting } from '../RichTextControl'
 import { defaultAppearance } from '../control-appearance'
 import { Alert } from '../feedback/Feedback'
 import type { CardLabels } from './card-labels'
+import type { FrameLabels } from './card-frame-labels'
 
 type Draft = { body?: JSONContent; replyTo?: string; files: File[] }
 export type CardComment = Draft & { id: string; at: number }
@@ -31,20 +32,16 @@ export function useCommentDraft(post: (comment: CardComment) => void | Promise<v
   const canSend = !busy && (hasContent(draft.body) || draft.files.length > 0)
   const dirty = canSend || busy || !!draft.replyTo
 
-  useEffect(() => {
-    if (!dirty) return
-    function preventLoss(event: BeforeUnloadEvent) {
-      event.preventDefault()
-      event.returnValue = true
-    }
-    window.addEventListener('beforeunload', preventLoss)
-    return () => window.removeEventListener('beforeunload', preventLoss)
-  }, [dirty])
+  useDraftGuard(dirty)
+
+  function resetRetry() {
+    setError(false)
+    retry.current = undefined
+  }
 
   function reset() {
     setDraft(empty)
-    setError(false)
-    retry.current = undefined
+    resetRetry()
   }
 
   async function send() {
@@ -74,7 +71,7 @@ export function useCommentDraft(post: (comment: CardComment) => void | Promise<v
   }
 
   return { draft, change: (patch: Partial<Draft>) => setDraft(current => ({ ...current, ...patch })),
-    busy, dirty, error, canSend, send, reset }
+    busy, dirty, error, canSend, send, reset, resetRetry }
 }
 
 export type Discussion = { messages: CardComment[]; composer: ReturnType<typeof useCommentDraft> }
@@ -90,17 +87,32 @@ function CommentBody({ body }: { body: JSONContent }) {
   return <EditorContent editor={editor} />
 }
 
-type Props = Discussion & {
-  t: CardLabels
-  dark: boolean
-  date: (instant: number) => string
-  people: RelationRecord[]
-  exampleTime: number
+type Message = Pick<CardComment, 'id' | 'at' | 'replyTo' | 'body'> & {
+  author: ReactNode
+  replyLabel?: ReactNode
+  own: boolean
+  content?: ReactNode
+  files?: File[]
 }
 
-export function CardComments({ t, dark, date, people, messages, composer, exampleTime }: Props) {
-  const [anna, self] = people
-  const { draft, change, send, busy, error, canSend } = composer
+type Props = {
+  messages: Message[]
+  composer: Discussion['composer']
+  t: FrameLabels
+  dark: boolean
+  date: (instant: number) => string
+  people: Parameters<typeof useMentionMenu>[1]
+  formatting?: CardLabels
+  onJump?: (id: string) => void
+  disabled?: boolean
+  sendError?: string
+  earlier?: ReactNode
+}
+
+export function CardComments({ t, dark, date, people, messages, composer, formatting, onJump, disabled, sendError, earlier }: Props) {
+  const { draft, change, busy, error } = composer
+  const canSend = composer.canSend && !disabled
+  const send = () => { if (canSend) void composer.send() }
   const [focused, setFocused] = useState(false)
   const [format, setFormat] = useState(false)
   const viewport = useRef<HTMLDivElement>(null)
@@ -109,7 +121,11 @@ export function CardComments({ t, dark, date, people, messages, composer, exampl
   const action = { ...defaultAppearance, dark, variant: 'ghost', tone: 'content', size: 'xs', fontSize: 'xs' } as const
   const editor = useEditor({
     injectCSS: false, content: draft.body,
-    extensions: [StarterKit.configure({ trailingNode: false, link: { openOnClick: false } }), mentions.extension],
+    extensions: [StarterKit.configure(formatting ? { trailingNode: false, link: { openOnClick: false } } : {
+      trailingNode: false, link: false, bold: false, italic: false, code: false, strike: false, underline: false,
+      blockquote: false, heading: false, bulletList: false, orderedList: false, listItem: false, listKeymap: false,
+      codeBlock: false, horizontalRule: false,
+    }), mentions.extension],
     editorProps: {
       attributes: {
         ...mentions.attributes, role: 'textbox', 'aria-label': t('newComment'), 'aria-multiline': 'true',
@@ -120,7 +136,7 @@ export function CardComments({ t, dark, date, people, messages, composer, exampl
         if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey ||
           event.isComposing || event.keyCode === 229 || event.defaultPrevented || view.dom.hasAttribute('aria-activedescendant')) return false
         event.preventDefault()
-        if (!event.repeat) void send()
+        if (!event.repeat) send()
         return true
       },
     },
@@ -139,9 +155,9 @@ export function CardComments({ t, dark, date, people, messages, composer, exampl
     if (list && nearEnd.current) list.scrollTop = list.scrollHeight
   }, [messages, focused, format])
 
-  const sample: CardComment = { id: 'example', at: exampleTime, files: [] }
-  const author = (id: string) => id === sample.id ? anna : self
+  const parent = draft.replyTo && messages.find(item => item.id === draft.replyTo)
   function jump(id: string) {
+    if (onJump) return onJump(id)
     const target = viewport.current?.querySelector<HTMLElement>('#comment-' + CSS.escape(id))
     target?.scrollIntoView({ block: 'nearest' })
     target?.focus({ preventScroll: true })
@@ -155,17 +171,19 @@ export function CardComments({ t, dark, date, people, messages, composer, exampl
           if (event.target instanceof Element && event.target.closest('button')) event.preventDefault()
         }}
         onScroll={({ currentTarget: list }) => { nearEnd.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48 }}>
-        {[sample, ...messages].map(message => (
+        {earlier}
+        {messages.map(message => (
           <article key={message.id} id={'comment-' + message.id} tabIndex={-1}
-            className={`grid max-w-[95%] shrink-0 gap-1 rounded-lg px-2 py-1 ${message === sample ? 'self-start bg-elevated/50' : 'self-end bg-accent/10'}`}>
+            className={`grid max-w-[95%] shrink-0 gap-1 rounded-lg px-2 py-1 ${message.own ? 'self-end bg-accent/10' : 'self-start bg-elevated/50'}`}>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-              <strong className="inline-flex min-w-0 items-center gap-1"><RecordLabel record={author(message.id)} dark={dark} size="xs" /></strong>
+              <strong className="inline-flex min-w-0 items-center gap-1">{message.author}</strong>
               <time className="text-muted" dateTime={new Date(message.at).toISOString()}>{date(message.at)}</time>
             </div>
             {message.replyTo && <ButtonControl label={t('replyLink')} className="justify-self-start"
               appearance={{ ...action, variant: 'link', tone: 'accent' }} onClick={() => jump(message.replyTo!)} />}
-            {message === sample ? t('commentExample') : message.body && <CommentBody body={message.body} />}
-            {message.files.map((file, i) => <div key={i} className="flex min-w-0 items-center gap-2">
+            {message.content}
+            {message.body && <CommentBody body={message.body} />}
+            {message.files?.map((file, i) => <div key={i} className="flex min-w-0 items-center gap-2">
               <span className="wrap-anywhere">{file.name}</span>
               <ButtonControl label={t('downloadFile') + ' ' + file.name} appearance={action}
                 iconOnly leading={<IconDownload />} onClick={() => downloadFile(file)} />
@@ -183,16 +201,16 @@ export function CardComments({ t, dark, date, people, messages, composer, exampl
           if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
           setFocused(false)
           setFormat(false)
-        }} onSubmit={event => { event.preventDefault(); void send() }}>
-        {draft.replyTo && focused && (
+        }} onSubmit={event => { event.preventDefault(); send() }}>
+        {parent && focused && (
           <div className="flex min-w-0 items-center justify-between rounded bg-elevated p-2">
-            {t('replyHelp')} {author(draft.replyTo).label}
+            <span className="truncate">{t('replyHelp')} {parent.replyLabel ?? parent.author}</span>
             <ButtonControl label={t('cancelReply')} appearance={action} iconOnly leading={<IconX />} disabled={busy}
               onClick={() => { editor?.view.focus(); change({ replyTo: undefined }) }} />
           </div>
         )}
-        {editor && format && focused && <Formatting editor={editor} dark={dark} t={t}
-          commentLink={{ label: t('commentLink'), prompt: t('linkPrompt') }} />}
+        {editor && formatting && format && focused && <Formatting editor={editor} dark={dark} t={formatting}
+          commentLink={{ label: formatting('commentLink'), prompt: formatting('linkPrompt') }} />}
         <div className="relative min-w-0">
           {(!draft.body || editor?.isEmpty) && <span aria-hidden className="pointer-events-none absolute top-0 start-0 leading-6 text-muted/70">
             {t('commentHint')}
@@ -215,13 +233,13 @@ export function CardComments({ t, dark, date, people, messages, composer, exampl
             <AttachmentControl iconOnly appearance={{ ...defaultAppearance, dark }} label={t('attachFiles')}
               value={draft.files} removeLabel={t('removeAttachment')} disabled={busy} onValueChange={files => change({ files })} />
           </Field.Root>
-          <ToggleControl label={t('formatting')} iconOnly leading={<IconTextSize />} appearance={action}
-            pressed={format} onPressedChange={setFormat} disabled={busy} />
+          {formatting && <ToggleControl label={formatting('formatting')} iconOnly leading={<IconTextSize />} appearance={action}
+            pressed={format} onPressedChange={setFormat} disabled={busy} />}
           <ButtonControl type="submit" className="ms-auto" label={t('send')} iconOnly leading={<IconSend />}
             disabled={!canSend} loading={busy ? 'left' : undefined} appearance={{ ...action, variant: 'soft', tone: 'accent' }} />
         </div>
-        {error && <Alert tone="error" dark={dark} title={t('sendFailed')} description={
-          <ButtonControl label={t('retryComment')} appearance={action} onClick={() => void send()} />
+        {error && !disabled && <Alert tone="error" dark={dark} title={sendError ?? t('sendFailed')} description={
+          <ButtonControl label={t('retryComment')} appearance={action} disabled={!canSend} onClick={send} />
         } />}
       </form>
     </div>

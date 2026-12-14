@@ -23,9 +23,10 @@ type Repeat = {
   until: string
 }
 
-// Local presentation values for the card preview. Whole-day ranges include
-// both dates. A timed range represents elapsed seconds in the browser zone.
+// Whole-day ranges include both dates. Timed ranges use elapsed seconds in
+// the account zone. Standalone previews default to the browser's zone.
 export type ScheduleValue = {
+  timeZone?: string
   range: string
   from: string
   to: string
@@ -60,29 +61,29 @@ export function editSchedule(value: ScheduleValue) {
 
 export type ScheduleDraft = ReturnType<typeof editSchedule>
 
-function localInstant(day: string, time: string) {
+export function localInstant(day: string, time: string, zone = Temporal.Now.timeZoneId()) {
   return Temporal.PlainDateTime.from(day + 'T' + time)
-    .toZonedDateTime(Temporal.Now.timeZoneId(), { disambiguation: 'reject' })
+    .toZonedDateTime(zone, { disambiguation: 'reject' })
 }
 
-function dateTimeIssue(value: string) {
+function dateTimeIssue(value: string, zone?: string) {
   const issue = temporalIssue('datetime', value)
   if (!value || issue) return issue
   try {
-    localInstant(value.slice(0, 10), value.slice(11))
+    localInstant(value.slice(0, 10), value.slice(11), zone)
   } catch {
     return 'calendarTimeFormat'
   }
 }
 
-function elapsed({ range, from, to, allDay }: ScheduleDraft) {
+function elapsed({ range, from, to, allDay, timeZone }: ScheduleDraft) {
   if (!range || temporalIssue('dateRange', range)) return null
   const [first, last] = range.split(rangeSeparator)
   if (allDay) return (Temporal.PlainDate.from(first).until(last).days + 1) * daySeconds
   if (!from || !to || temporalIssue('time', from) || temporalIssue('time', to.slice(0, 5))) return null
   try {
-    const start = localInstant(first, from)
-    const end = localInstant(last, to)
+    const start = localInstant(first, from, timeZone)
+    const end = localInstant(last, to, timeZone)
     const seconds = end.since(start).total('seconds')
     return seconds > 0 ? seconds : null
   } catch {
@@ -134,7 +135,7 @@ export function changeDuration(value: ScheduleDraft, duration: string) {
   }
   if (!next.from || temporalIssue('time', next.from)) return next
   try {
-    const end = localInstant(first, next.from).add({ seconds })
+    const end = localInstant(first, next.from, next.timeZone).add({ seconds })
     const to = end.toPlainTime().toString({ smallestUnit: end.second ? 'second' : 'minute' })
     return { ...next, range: first + rangeSeparator + end.toPlainDate().toString(), to }
   } catch {
@@ -143,7 +144,7 @@ export function changeDuration(value: ScheduleDraft, duration: string) {
 }
 
 export function reminderIssue(reminder: Reminder, value: ScheduleDraft) {
-  if (reminder.preset === 'at') return reminder.at ? dateTimeIssue(reminder.at) : 'needDate'
+  if (reminder.preset === 'at') return reminder.at ? dateTimeIssue(reminder.at, value.timeZone) : 'needDate'
   if (reminder.preset === 'custom') {
     const max = 43200 / reminderUnits[reminder.unit]
     if (checkInput({ type: 'integer', settings: { required: true, min: 0, max } }, reminder.amount).status !== 'ok') return 'offsetLimit'
@@ -164,7 +165,7 @@ export function scheduleIssues(value: ScheduleDraft) {
   // Both inputs use the same local ISO date, so comparing their padded
   // strings also handles an end time with fractional minutes.
   const beforeEnd = deadline && interval && (allDay ? deadline.slice(0, 10) < end : deadline + ':00' < end + ' ' + to)
-  const deadlineIssue = dateTimeIssue(deadline) ?? (beforeEnd ? 'earlyDeadline' : undefined)
+  const deadlineIssue = dateTimeIssue(deadline, value.timeZone) ?? (beforeEnd ? 'earlyDeadline' : undefined)
   const custom = repeat.preset === 'custom'
   const repeatDate = repeat.preset !== 'none' && !range && !deadline ? 'needAnchor' : undefined
   const repeatInterval = custom && checkInput({ type: 'integer', settings: { required: true, min: 1, max: 365 } }, repeat.interval).status !== 'ok'

@@ -131,13 +131,15 @@ export function useBlockMenu(t: BlockLabels) {
 }
 
 export type MentionPerson = { id: string; label: string }
+type People = readonly MentionPerson[] | ((query: string, signal: AbortSignal) => Promise<MentionPerson[]>)
 
 export const MentionSchema = Mention.extend<MentionOptions<MentionPerson>>().configure({
   HTMLAttributes: { class: 'font-medium text-accent' },
 })
 
-export function useMentionMenu(label: string, people: readonly MentionPerson[]) {
+export function useMentionMenu(label: string, people: People) {
   const { render, ...menu } = useSuggestionMenu<MentionPerson>(label, person => person.label)
+  const remote = typeof people === 'function'
   const candidates = useRef(people)
   useLayoutEffect(() => { candidates.current = people }, [people])
 
@@ -145,9 +147,12 @@ export function useMentionMenu(label: string, people: readonly MentionPerson[]) 
     suggestion: {
       // Each editor has one menu, so exitSuggestion(view) can dismiss either type on blur.
       pluginKey: SuggestionPluginKey,
-      items: ({ query }) => candidates.current.filter(person => person.label.toLowerCase().includes(query.toLowerCase())),
+      debounce: remote ? 180 : 0,
+      items: ({ query, signal }) => typeof candidates.current === 'function'
+        ? candidates.current(query, signal)
+        : candidates.current.filter(person => person.label.toLowerCase().includes(query.toLowerCase())),
       render,
     },
-  }), [render])
+  }), [render, remote])
   return { extension, ...menu }
 }

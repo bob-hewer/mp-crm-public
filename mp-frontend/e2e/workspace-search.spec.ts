@@ -37,7 +37,12 @@ test('the sidebar previews global matches, expands one group and opens a fresh r
     ] : [artists[5]] } })
   })
   // The target may have disappeared after the search. Opening a match
-  // must still resolve the destination against the current catalog and schema.
+  // must resolve the schema before attempting to open a background list.
+  const artistRequests = new Set<string>()
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (path.startsWith('/api/web/records/Artist/')) artistRequests.add(path)
+  })
   await page.route('**/api/web/records/Artist/schema', route => route.fulfill({ status: 404, json: { error: 'not_found' } }))
   await page.goto('/crm/Album')
   const menu = page.locator('[data-shell=menu]')
@@ -64,5 +69,6 @@ test('the sidebar previews global matches, expands one group and opens a fresh r
   await box.press('Enter')
   await expect(page).toHaveURL(target)
   await expect(page.getByTestId('work-area')).toContainText('Access denied or the item is no longer available')
+  expect([...artistRequests]).toEqual(['/api/web/records/Artist/schema'])
   expect(queries).toBe(2)
 })

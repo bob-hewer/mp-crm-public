@@ -4,6 +4,7 @@ import { IconArrowsMaximize, IconArrowsMinimize, IconChevronDown, IconChevronLef
 import { ButtonControl } from '../ActionControls'
 import { defaultAppearance } from '../control-appearance'
 import { Hint } from '../Hint'
+import { Modal } from '../Modal'
 import type { FrameLabels } from './card-frame-labels'
 import type { FieldControl } from '../CrmField'
 import { FieldSet } from '../field-presentation'
@@ -15,12 +16,11 @@ type PanelProps = {
   resizeLabel: string
   layout: CardLayout
   onResize: (width: number) => void
-  overlay?: boolean
   expanded: boolean
   children: ReactNode
 }
 
-export function CardPanel({ label, resizeLabel, children, layout, onResize, expanded, overlay }: PanelProps) {
+export function CardPanel({ label, resizeLabel, children, layout, onResize, expanded }: PanelProps) {
   const panelId = useId()
   const [, min, max] = cardMetrics.width
   const inset = 10
@@ -57,12 +57,34 @@ export function CardPanel({ label, resizeLabel, children, layout, onResize, expa
         className="absolute inset-y-0 -start-0.5 z-10 w-2 cursor-col-resize touch-none focus-visible:outline-accent" />}>
       <section ref={panel} id={panelId} aria-label={label} data-record-panel=""
         style={{ width: expanded ? '100%' : width }}
-        className={`h-full max-w-full rounded-lg bg-page p-1.25 shadow-lg ring-1 ring-divider
-          ${overlay ? 'absolute inset-y-0 end-0 z-20' : 'relative ms-auto'}`}>
+        className="relative ms-auto h-full max-w-full shrink-0 rounded-lg bg-page p-1.25 shadow-lg ring-1 ring-divider">
         {children}
       </section>
     </Resizable>
   )
+}
+
+// The gallery supplies its comparison controls separately from the record.
+export function RecordCard({ controls, settings, canvas, close, ...panel }: PanelProps & {
+  controls?: ReactNode
+  settings?: 'open' | 'closed'
+  canvas?: Ref<HTMLDivElement>
+  close: () => void
+}) {
+  const { label, layout, expanded, children } = panel
+  const contents = <CardCanvas ref={canvas} settings={settings}>{children}</CardCanvas>
+  if (layout.modal) return (
+    <Modal title={label} variant="card" open initialFocus="dialog" onClose={close}>
+      <div className="min-h-0 max-w-full" style={{
+        width: expanded ? '100dvw' : layout.width, height: expanded ? '100dvh' : layout.modalHeight - 10,
+      }}>{contents}</div>
+      {controls}
+    </Modal>
+  )
+  return <>
+    <CardPanel {...panel}>{contents}</CardPanel>
+    {controls}
+  </>
 }
 
 export function CardCanvas({ ref, children, settings }: {
@@ -84,7 +106,7 @@ export function CardTitleFrame({ layout, priority, children, heading }: {
     <div data-card-title="" className="flex shrink-0 items-start gap-1 rounded-t-lg bg-surface" style={{
       paddingInline: layout.titleInset, paddingBlock: layout.titleGap,
     }}>
-      <div className="min-w-0 flex-1 font-bold text-lg [&_dd]:font-bold [&_dd]:text-lg [&_dd>span]:line-clamp-2 [&_dd>span]:whitespace-normal"
+      <div className="min-w-0 flex-1 font-bold text-lg [&_dd]:font-bold [&_dd]:text-lg [&_dd>span]:line-clamp-2 [&_dd>span]:wrap-anywhere [&_dd>span]:whitespace-normal"
         role={heading ? 'heading' : undefined} aria-level={heading ? 2 : undefined} aria-label={heading} style={{
         '--spacing-control-md': layout.titleHeight + 'px', '--text-lg': layout.titleSize + 'px',
         '--font-weight-bold': layout.titleWeight,

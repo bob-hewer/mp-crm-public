@@ -2,7 +2,7 @@ import { act, render, renderHook, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
-import { assignSelf, CardBody, initialBody } from './CardBody'
+import { assignSelf, CardPreviewBody, initialBody } from './CardPreviewBody'
 import { useCommentDraft, type CardComment } from './CardComments'
 import { fileTree, previewDocument, previewFileRecords } from './card-files'
 import { useCardLabels } from './card-labels'
@@ -19,7 +19,7 @@ function Card({ task = true, locale = 'ru' }: { task?: boolean; locale?: 'ru' | 
   ]), 'root')
   return <>
     <button onClick={() => setValue(assignSelf(value))}>Assign</button>
-    <CardBody task={task} graph={graph} tasks={[]} locale={locale} dark={false} value={value} onChange={setValue}
+    <CardPreviewBody task={task} graph={graph} tasks={[]} locale={locale} dark={false} value={value} onChange={setValue}
       discussion={{ messages, composer }} tags={null} editor={null} stages={null} layout={initialCardLayout} />
   </>
 }

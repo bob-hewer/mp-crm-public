@@ -1,8 +1,12 @@
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { z } from 'zod'
 import { queryAttachmentTree, queryCardTasks, recordRow, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
+import { calendarFormats } from '../ui/calendar-values'
+import { CardFiles, type RenderFile } from '../ui/card/CardFiles'
+import { CardTasks } from '../ui/card/CardTasks'
+import { frameLabels } from '../ui/card/card-frame-labels'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import type { RelationRecord } from '../ui/RelationControl'
@@ -11,10 +15,10 @@ import { Discussion } from './Discussion'
 import { People } from './People'
 import { usePersonalLabels } from './Personal'
 import { Actor } from './Presence'
-import { Download } from './RecordFile'
+import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useLabels } from './runtime'
 import { display, label } from './schema'
-import { useFieldDisplay } from './field-display'
+import { localDateTime, useFieldDisplay } from './field-display'
 
 type Props = Screen & { id: string; focusComments?: string; onOpen?: (object: string, id: string) => void }
 type Widget = 'comments' | 'tasks' | 'history' | 'files'
@@ -40,6 +44,7 @@ function History({ schema, id, dark, csrfToken }: Props) {
   const { t, i18n, action, problem } = useLabels(dark)
   const { t: p } = usePersonalLabels(dark)
   const formatValue = useFieldDisplay()
+  const { timeZone } = useContext(PreferencesContext)
   const [actor, setActor] = useState<RelationRecord | null>(null)
   const [field, setField] = useState('$all')
   const [event, setEvent] = useState('$all')
@@ -77,7 +82,7 @@ function History({ schema, id, dark, csrfToken }: Props) {
         <div className="flex flex-wrap items-center gap-2">
           <strong>{t(eventLabels[item.action])}</strong>
           {item.actorId && <Actor id={item.actorId} fallback={p('person')} />}
-          <time className="text-xs text-muted" dateTime={item.at}>{new Date(item.at).toLocaleString(i18n.locale)}</time>
+          <time className="text-xs text-muted" dateTime={item.at}>{new Date(item.at).toLocaleString(i18n.locale, { timeZone })}</time>
         </div>
         {Object.entries(schema.fields).map(([name, field]) => {
           if (display(field, item.before, name) === display(field, item.after, name)) return null
@@ -93,7 +98,9 @@ function History({ schema, id, dark, csrfToken }: Props) {
 }
 
 function Tasks({ schema, id, csrfToken, dark, onOpen }: Props) {
-  const { t, action, problem } = useLabels(dark)
+  const { t, i18n, action, problem } = useLabels(dark)
+  const locale = i18n.locale === 'ru' ? 'ru' : 'en'
+  const { timeZone } = useContext(PreferencesContext)
   const tasks = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'tasks', schema.object, id], initialPageParam: 0,
     queryFn: ({ signal, pageParam }) => queryCardTasks({ object: schema.object, id, csrfToken }, { offset: pageParam }, signal),
@@ -103,46 +110,70 @@ function Tasks({ schema, id, csrfToken, dark, onOpen }: Props) {
     <Alert dark={dark} tone="error" title={problem(tasks.error)} />
     <ButtonControl label={t('retry')} appearance={action} disabled={tasks.isFetching} onClick={() => void tasks.refetch()} />
   </>
+  if (!tasks.data) return null
+  const rows = new Map(tasks.data.pages.flatMap(page => page.items.map(task => [task.id, task] as const)))
   return <div className="grid gap-1">
-    {tasks.data?.pages.flatMap(page => page.items.map(task =>
-      <ButtonControl key={task.id} label={String(task.values.name ?? task.values.title ?? task.id)} appearance={action}
-        onClick={() => onOpen?.('Task', task.id)} />))}
-    {tasks.data?.pages[0]?.items.length === 0 && <p className="p-2 text-muted">{t('empty')}</p>}
+    <CardTasks dark={dark} t={frameLabels[locale]} tasks={[...rows.values()].map(({ id, values, ruleStates }) => {
+      const visible = (field: string) => ruleStates?.[field]?.visible !== false
+      const status = visible('status') && values.status
+      const assignee = visible('assignee') && values.assigneeName
+      const deadline = visible('deadline') && values.deadline
+      const due = typeof deadline === 'string' ? Date.parse(deadline) : NaN
+      return {
+        id, title: visible('name') && typeof values.name === 'string' ? values.name :
+          visible('title') && typeof values.title === 'string' ? values.title : id,
+        complete: status === 'completed',
+        stage: typeof status === 'string' && ['open', 'in_progress', 'cancelled'].includes(status)
+          ? i18n._('tasks.' + status) : undefined,
+        assignee: typeof assignee === 'string' ? assignee : undefined,
+        date: Number.isFinite(due) ? calendarFormats[locale].display(localDateTime(new Date(due).toISOString(), timeZone)) : undefined,
+        onOpen: () => onOpen?.('Task', id),
+      }
+    })} />
     {tasks.hasNextPage && <ButtonControl appearance={action} label={t('more')} disabled={tasks.isFetching} onClick={() => void tasks.fetchNextPage()} />}
   </div>
 }
 
 type Folder = { object: string; id: string; field: string }
-function Files({ schema, id, csrfToken, dark, path = [], field }: Props & { path?: Folder[]; field?: string }) {
+type FileBranch = { path: Folder[]; field?: string; prefix: string; render: RenderFile }
+function Files({ schema, id, csrfToken, dark, branch }: Props & { branch?: FileBranch }) {
   const { t, action, problem, i18n } = useLabels(dark)
-  const [open, expand] = useState<string>()
+  const locale = i18n.locale === 'ru' ? 'ru' : 'en'
+  const labels = frameLabels[locale]
+  const { path = [], field, prefix = id } = branch ?? {}
   const files = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'files', schema.object, id, path, field], initialPageParam: 0,
     queryFn: ({ signal, pageParam }) => queryAttachmentTree({ object: schema.object, id, csrfToken },
       { field, path: path.length ? path : undefined, offset: pageParam }, signal),
     getNextPageParam: page => page.nextOffset,
   })
-  if (files.isError) return <>
-    <Alert dark={dark} tone="error" title={problem(files.error)} />
-    <ButtonControl label={t('retry')} appearance={action} disabled={files.isFetching} onClick={() => void files.refetch()} />
-  </>
-  const size = new Intl.NumberFormat(i18n.locale, { style: 'unit', unit: 'byte', unitDisplay: 'short' })
-  return <div className="grid gap-1 ps-2 text-sm">
-    {files.data?.pages.flatMap(page => page.items.map(item => {
-      if (item.kind === 'file') return <div className="flex min-w-0 items-center gap-2 p-1" key={item.id}>
-        <Download id={item.id} name={item.name} />
-        <span className="shrink-0 text-xs text-muted">{size.format(item.size)}</span>
-      </div>
-      const record = item.kind === 'record'
-      const key = record ? item.object + item.id : item.field
-      const title = record ? item.name || item.object : item.kind === 'comments' ? t('comments') : item.label || key
-      return <div key={key}>
-        <ButtonControl appearance={action} label={title} aria-expanded={open === key} onClick={() => expand(open === key ? undefined : key)} />
-        {open === key && <Files schema={schema} id={id} csrfToken={csrfToken} dark={dark}
-          path={record && field ? [...path, { object: item.object, id: item.id, field }] : path} field={record ? undefined : item.field} />}
-      </div>
-    }))}
-    {files.data?.pages[0]?.items.length === 0 && <p className="p-2 text-muted">{t('empty')}</p>}
-    {files.hasNextPage && <ButtonControl appearance={action} label={t('more')} disabled={files.isFetching} onClick={() => void files.fetchNextPage()} />}
-  </div>
+  function entries(render: RenderFile) {
+    const feedback = (name: string, content: React.ReactNode) =>
+      render({ kind: 'feedback', id: prefix + '/$feedback', name, content })
+    if (files.isError) return feedback(problem(files.error), <>
+      <Alert dark={dark} tone="error" title={problem(files.error)} />
+      <ButtonControl label={t('retry')} appearance={action} disabled={files.isFetching} onClick={() => void files.refetch()} />
+    </>)
+    if (!files.data) return null
+    if (branch && !files.data.pages[0].items.length) return feedback(labels('emptyFolder'),
+      <p className="p-2 text-muted">{labels('emptyFolder')}</p>)
+    return <>
+      {files.data.pages.flatMap(page => page.items.map(item => {
+        if (item.kind === 'file') return render({ ...item, id: prefix + '/' + item.id, href: '/api/web/attachments/' + item.id })
+        const record = item.kind === 'record'
+        const key = prefix + '/' + (record ? item.object + '/' + item.id : item.field)
+        const name = record ? item.name || item.object : item.kind === 'comments' ? t('comments') : item.label || item.field
+        return render({ kind: item.kind, id: key, name,
+          branch: <Files schema={schema} id={id} csrfToken={csrfToken} dark={dark} branch={{ render, prefix: key,
+            path: record && field ? [...path, { object: item.object, id: item.id, field }] : path,
+            field: record ? undefined : item.field }} /> })
+      }))}
+      {files.hasNextPage && feedback(t('more'), <ButtonControl appearance={action} label={t('more')}
+        disabled={files.isFetching} onClick={() => void files.fetchNextPage()} />)}
+    </>
+  }
+  if (branch) return entries(branch.render)
+  if (files.isPending) return null
+  return <CardFiles key={id} dark={dark} locale={locale} entries={entries}
+    t={key => key === 'attachments' ? t('files') : labels(key)} />
 }

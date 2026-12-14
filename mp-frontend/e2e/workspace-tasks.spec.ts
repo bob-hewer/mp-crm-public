@@ -232,3 +232,66 @@ test('task list drops preview the server order and parent together and survive a
   expect(rows[2].values.parentTaskId).toBe(task)
   expect(commits).toBe(3)
 })
+
+test('task card writes only the selected real priority and the changed schedule through the field queue', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const fields = {
+    ...schema.fields, start: field('start', 'datetime'), end: field('end', 'datetime'), deadline: field('deadline', 'datetime'),
+    duration: field('duration', 'integer'),
+    priority: { ...field('priority', 'enum'), settings: { label: 'Urgency', options: [
+      { key: 'p1', label: 'Standard' }, { key: 'p2', label: 'Critical' }, { key: 'p3', label: 'Special' },
+    ] } },
+  }
+  const row = { version: 3, id: task, values: { name: 'Delivery', status: 'open', priority: 'p1', deadline: null,
+    start: '2026-03-20T08:30:00Z', end: '2026-03-20T09:30:00Z', duration: 3600 },
+    ruleStates: { priority: { optionKeys: ['p1', 'p2'] } } }
+  const send = new Set<() => void>()
+  await page.routeWebSocket('**/api/web/live', ws => {
+    let count = 0
+    const emit = () => ws.send(JSON.stringify({ type: count ? 'update' : 'ready', selection: 1, cursor: ++count,
+      page: { items: [row], order: [row.id], total: 1, nextCursor: '' } }))
+    ws.onMessage(() => { if (!count) emit() })
+    ws.onClose(() => send.delete(emit))
+    send.add(emit)
+  })
+  await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
+  await page.route(/\/api\/web\/records(\/.*)?$/, async route => {
+    const req = route.request()
+    const reply = (json: object) => route.fulfill({ json })
+    switch (req.method() + ' ' + new URL(req.url()).pathname.slice('/api/web/records'.length)) {
+      case 'GET ': return reply({ revision: 'r', items: [{ object: 'Task', actions, navigation: true }] })
+      case 'GET /Task/schema': return reply({ ...schema, fields })
+      case 'GET /Task/views': return reply({ items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: false })
+      case 'GET /Task/layouts/compact': case 'GET /Task/' + task + '/pipeline': return route.fulfill({ status: 404 })
+      case 'POST /Task/capabilities': return reply({ revision: 'r', items: [{ id: task, version: row.version, actions }] })
+      case 'PATCH /Task/' + task: {
+        const { version, values } = req.postDataJSON()
+        expect(version).toBe(row.version)
+        expect(req.headers()['idempotency-key']).toBeTruthy()
+        expect(values).toEqual(version === 3 ? { priority: 'p2' } : { end: '2026-03-20T10:30:10Z', duration: 7210 })
+        row.version++
+        Object.assign(row.values, values)
+        send.forEach(emit => emit())
+        return reply(row)
+      }
+      default: return route.fallback()
+    }
+  })
+  await page.goto('/crm/Task/record/' + task)
+  const timing = page.locator('[data-card-timing]')
+  const priority = timing.getByRole('combobox', { name: 'Urgency' })
+  await priority.click()
+  await expect(page.getByRole('option', { name: 'Special' })).toHaveCount(0)
+  await page.getByRole('option', { name: 'Critical' }).click()
+  await expect(priority).toContainText('Critical')
+  await timing.getByRole('button', { name: 'Dates and reminders' }).click()
+  const dates = page.getByRole('dialog', { name: 'Dates and reminders' })
+  await expect(dates.getByRole('checkbox', { name: 'All day' })).toHaveCount(0)
+  const duration = dates.locator('[data-field-type=duration]').getByRole('textbox')
+  await duration.press('Control+a')
+  await duration.pressSequentially('00020010')
+  await duration.press('Enter')
+  await expect.poll(() => row.version).toBe(5)
+  await timing.getByRole('checkbox', { name: 'Complete task' }).click()
+  await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Result' })).toBeVisible()
+})

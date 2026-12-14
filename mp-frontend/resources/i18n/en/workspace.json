@@ -19,6 +19,7 @@
   "crm.saved": "Draft saved",
   "crm.discard": "Discard draft",
   "crm.discardCheck": "Delete this draft and all of its changes?",
+  "crm.leave": "Leave without saving",
   "crm.unsaved": "Leave without saving changes?",
   "crm.record": "Record",
   "crm.expand": "Expand",

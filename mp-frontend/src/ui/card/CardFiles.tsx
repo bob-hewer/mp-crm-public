@@ -2,7 +2,7 @@ import {
   IconChevronRight, IconDownload, IconFile, IconFileText, IconFileTypePdf, IconFolder, IconFolderOpen,
   IconLink, IconMessage, IconPhoto, IconTable,
 } from '@tabler/icons-react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { I18nProvider } from 'react-aria-components/I18nProvider'
 import { Button, Tree, TreeItem, TreeItemContent, type Key } from 'react-aria-components/Tree'
 import { ButtonControl } from '../ActionControls'
@@ -11,7 +11,6 @@ import { Hint } from '../Hint'
 import type { InterfaceLocale } from '../InterfaceSettings'
 import { controlProps, defaultAppearance, squareClass } from '../control-appearance'
 import type { FileEntry } from './card-files'
-import type { CardLabels } from './card-labels'
 
 function fileIcon(file: File) {
   if (file.type.startsWith('image/')) return IconPhoto
@@ -27,11 +26,22 @@ function size(bytes: number, locale: InterfaceLocale) {
   }).format(bytes / 1024 ** scale)
 }
 
-type Props = { entries: FileEntry[]; t: CardLabels; locale: InterfaceLocale; dark: boolean }
+type RemoteEntry = { id: string; name: string } & (
+  | { kind: 'file'; size: number; href: string }
+  | { kind: Exclude<FileEntry['kind'], 'file'>; branch: ReactNode }
+  | { kind: 'feedback'; content: ReactNode }
+)
+export type RenderFile = (entry: RemoteEntry) => ReactNode
+type Props = {
+  entries: FileEntry[] | ((render: RenderFile) => ReactNode)
+  t: (key: 'attachments' | 'emptyFolder' | 'downloadFile') => string
+  locale: InterfaceLocale
+  dark: boolean
+}
 
 export function CardFiles({ entries, t, locale, dark }: Props) {
   const [expanded, setExpanded] = useState<Set<Key>>(() =>
-    new Set(entries.filter(item => item.kind === 'attachments' && item.children.length).map(item => item.id)))
+    new Set(Array.isArray(entries) ? entries.filter(item => item.kind === 'attachments' && item.children.length).map(item => item.id) : []))
   const appearance = { ...defaultAppearance, dark, tone: 'content', variant: 'ghost', size: 'xs', fontSize: 'xs' } as const
   const arrow = controlProps(appearance, 'button')
 
@@ -43,16 +53,19 @@ export function CardFiles({ entries, t, locale, dark }: Props) {
       return next
     })
   }
-  function item(node: FileEntry) {
-    const branch = node.kind !== 'file' && node.children.length > 0
+  function item(node: FileEntry | RemoteEntry) {
+    if (node.kind === 'feedback') return <TreeItem key={node.id} id={node.id} textValue={node.name} aria-label={node.name}>
+      <TreeItemContent>{node.content}</TreeItemContent>
+    </TreeItem>
+    const branch = 'branch' in node || 'children' in node && node.children.length > 0
     const action = branch ? () => toggle(node.id) : undefined
     return (
-      <TreeItem key={node.id} id={node.id} textValue={node.name} aria-label={node.name} onAction={action}
+      <TreeItem key={node.id} id={node.id} textValue={node.name} aria-label={node.name} onAction={action} hasChildItems={branch}
         className={`rounded-md outline-none data-focus-visible:inset-ring data-focus-visible:inset-ring-accent
           ${branch ? 'cursor-pointer data-hovered:bg-elevated' : ''}`}>
         <TreeItemContent>
           {({ isExpanded, level }) => {
-            const Icon = node.kind === 'file' ? fileIcon(node.file)
+            const Icon = node.kind === 'file' ? 'file' in node ? fileIcon(node.file) : IconFile
               : node.kind === 'record' ? IconTable : node.kind === 'relation' ? IconLink
               : node.kind === 'comments' ? IconMessage : node.kind === 'image' ? IconPhoto : isExpanded ? IconFolderOpen : IconFolder
             return (
@@ -71,17 +84,19 @@ export function CardFiles({ entries, t, locale, dark }: Props) {
                   <span className={`truncate ${node.kind === 'file' ? '' : 'font-semibold'}`}>{node.name}</span>
                 } />
                 {node.kind === 'file' ? <>
-                  <span className="ms-auto shrink-0 px-2 text-xs text-muted tabular-nums">{size(node.file.size, locale)}</span>
+                  <span className="ms-auto shrink-0 px-2 text-xs text-muted tabular-nums">{size('file' in node ? node.file.size : node.size, locale)}</span>
                   <ButtonControl label={t('downloadFile') + ' ' + node.name} iconOnly leading={<IconDownload />}
-                    appearance={appearance} onClick={() => downloadFile(node.file)} />
-                </> : <span className="ms-2 shrink-0 text-xs text-muted tabular-nums">
+                    appearance={appearance} {...('file' in node ? { onClick: () => downloadFile(node.file) }
+                      : { nativeButton: false, render: <a href={node.href} download /> })} />
+                </> : 'children' in node && <span className="ms-2 shrink-0 text-xs text-muted tabular-nums">
                   {node.children.length || t('emptyFolder')}
                 </span>}
               </div>
             )
           }}
         </TreeItemContent>
-        {node.kind !== 'file' && node.children.map(item)}
+        {'children' in node && node.children.map(item)}
+        {'branch' in node && expanded.has(node.id) && node.branch}
       </TreeItem>
     )
   }
@@ -89,7 +104,7 @@ export function CardFiles({ entries, t, locale, dark }: Props) {
     <I18nProvider locale={locale}>
       <Tree aria-label={t('attachments')} expandedKeys={expanded} onExpandedChange={setExpanded}
         className="min-w-0 p-1" renderEmptyState={() => <p className="p-4 text-center text-sm text-muted">{t('emptyFolder')}</p>}>
-        {entries.map(item)}
+        {Array.isArray(entries) ? entries.map(item) : entries(item)}
       </Tree>
     </I18nProvider>
   )

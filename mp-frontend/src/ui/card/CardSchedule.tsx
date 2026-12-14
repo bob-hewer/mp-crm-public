@@ -23,13 +23,15 @@ import {
 
 export { emptySchedule, type ScheduleValue } from './schedule'
 
-type Props = {
+export type ScheduleProps = {
   value: ScheduleValue
   onChange: (value: ScheduleValue) => void
   locale: InterfaceLocale
   dark: boolean
   compact?: boolean
   columnWidth?: number
+  disabled?: boolean
+  available?: { interval: boolean; deadline: boolean }
 }
 
 type Labels = ReturnType<typeof useScheduleLabels>
@@ -42,6 +44,7 @@ type EditorProps = {
   t: Labels
   appearance: ControlAppearance
   attempted: boolean
+  available?: ScheduleProps['available']
 }
 
 export function scheduleSummary(value: ScheduleValue, locale: InterfaceLocale) {
@@ -52,23 +55,23 @@ export function scheduleSummary(value: ScheduleValue, locale: InterfaceLocale) {
   return value.allDay ? span : span + ', ' + value.from + '–' + value.to
 }
 
-function ScheduleDates({ draft, update, issues, t, locale, appearance, attempted }: EditorProps) {
+function ScheduleDates({ draft, update, issues, t, locale, appearance, attempted, available }: EditorProps) {
   const issue = (key?: Label) => key && attempted ? t(key) : undefined
   const { dark } = appearance
   const calendar = { t, locale, clearLabel: t('clear') }
   const setDuration = (text: string) => update(changeDuration(draft, text))
   return (
     <>
-      <div className="col-span-4 @min-[26rem]:col-span-3">
+      <div className={available ? 'col-span-4' : 'col-span-4 @min-[26rem]:col-span-3'}>
         <CrmField standalone dark={dark} widthUnits="full" fieldType="dateRange" label={t('scheduleDate')} issue={issue(issues.dates)}>
           {control => <CalendarControl {...control} {...calendar} kind="dateRange" value={draft.range}
             onValueChange={range => update(changeDates(draft, { range }))} />}
         </CrmField>
       </div>
-      <div className="col-span-4 w-fit @min-[26rem]:col-span-1">
+      {!available && <div className="col-span-4 w-fit @min-[26rem]:col-span-1">
         <CheckboxControl appearance={{ ...appearance, variant: 'none' }} label={t('allDay')} checked={draft.allDay}
           onCheckedChange={allDay => update(changeDates(draft, { allDay }))} />
-      </div>
+      </div>}
       {!draft.allDay && <>
         <div className="col-span-2">
           <CrmField standalone dark={dark} widthUnits="full" fieldType="time" label={t('from')} issue={issue(issues.time)}>
@@ -249,7 +252,8 @@ function Reminders({ draft, update, t, locale, appearance, attempted }: EditorPr
   )
 }
 
-export function CardSchedule({ value, onChange, locale, dark, compact, columnWidth = cardMetrics.scheduleColumnWidth[0] }: Props) {
+export function CardSchedule({ value, onChange, locale, dark, compact, disabled, available,
+  columnWidth = cardMetrics.scheduleColumnWidth[0] }: ScheduleProps) {
   const t = useScheduleLabels(locale)
   const portal = useContext(ControlPortalContext)
   const [open, setOpen] = useState(false)
@@ -258,10 +262,10 @@ export function CardSchedule({ value, onChange, locale, dark, compact, columnWid
   const current = draft ?? editSchedule(value)
   const appearance = { ...defaultAppearance, dark }
   const issues = scheduleIssues(current)
-  const props = { draft: current, update: setDraft, issues, locale, t, appearance, attempted }
+  const props = { draft: current, update: setDraft, issues, locale, t, appearance, attempted, available }
   const label = scheduleSummary(value, locale)
   function finish(cancel = false) {
-    if (!cancel && draft) {
+    if (!cancel && !disabled && draft) {
       const result = readSchedule(draft)
       if (result) onChange(result)
     }
@@ -269,14 +273,15 @@ export function CardSchedule({ value, onChange, locale, dark, compact, columnWid
     setDraft(undefined)
   }
   return (
-    <Popover.Root open={open} onOpenChange={(next, details) => {
+    <Popover.Root open={open && !disabled} onOpenChange={(next, details) => {
       if (next) {
+        setDraft(undefined)
         setAttempted(false)
         setOpen(true)
       } else finish(details.reason === 'escape-key')
     }}>
       <Hint content={t('schedule')} trigger={
-        <Popover.Trigger render={<ButtonControl label={label ?? t('schedule')} aria-label={t('schedule')}
+        <Popover.Trigger disabled={disabled} render={<ButtonControl label={label ?? t('schedule')} aria-label={t('schedule')}
           iconOnly={compact && !label} leading={<IconCalendarEvent />} data-card-schedule=""
           className="min-w-0 max-w-full overflow-hidden"
           appearance={{ ...appearance, size: 'sm', fontSize: 'sm', variant: 'ghost', tone: 'content' }} />} />
@@ -292,10 +297,10 @@ export function CardSchedule({ value, onChange, locale, dark, compact, columnWid
             }}
             className={`@container grid max-h-(--available-height) max-w-(--available-width) grid-cols-4 items-end gap-2.5 overflow-auto rounded-lg p-2.5 outline-none ${popupSurface}`}>
             <FieldSet usage="admin" locale={locale} layout="tile">
-              <ScheduleDates {...props} />
-              <RepeatOptions {...props} />
-              <Reminders {...props} />
-              <div className="col-span-4 grid grid-cols-subgrid border-t border-divider pt-2">
+              {(!available || available.interval) && <ScheduleDates {...props} />}
+              {!available && <RepeatOptions {...props} />}
+              {!available && <Reminders {...props} />}
+              {(!available || available.deadline) && <div className="col-span-4 grid grid-cols-subgrid border-t border-divider pt-2">
                 <div className="col-span-4 @min-[22rem]:col-span-3">
                   <CrmField standalone dark={dark} widthUnits="full" fieldType="datetime" label={t('deadline')}
                     issue={attempted && issues.deadline ? t(issues.deadline) : undefined}>
@@ -303,7 +308,7 @@ export function CardSchedule({ value, onChange, locale, dark, compact, columnWid
                       clearLabel={t('clear')} onValueChange={deadline => setDraft({ ...current, deadline })} />}
                   </CrmField>
                 </div>
-              </div>
+              </div>}
             </FieldSet>
           </Popover.Popup>
         </Popover.Positioner>

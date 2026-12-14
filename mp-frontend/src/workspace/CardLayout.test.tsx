@@ -32,7 +32,9 @@ function mount(respond: (url: string, init: RequestInit) => Response, admin = tr
       version={2} row={record} editing={editing} configure={configure} writable={false} issues={[]} />
   }
   const fetch = vi.fn(async (url: string, init: RequestInit) => respond(url, init))
-  vi.stubGlobal('fetch', fetch)
+  vi.stubGlobal('fetch', (url: string, init: RequestInit) =>
+    url === '/api/web/records/Album/' + row.id + '/comments' && init.method === 'GET'
+      ? Promise.resolve(Response.json({ items: [] })) : fetch(url, init))
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
     <Host />
   </QueryClientProvider></I18nProvider>)
@@ -94,6 +96,9 @@ it('renders the same placements in edit mode, previews a new section and publish
   await screen.findByText('Blue')
   const fieldNode = screen.getByText('Blue').closest('[data-placement]')
   expect(fieldNode?.closest('[data-card-title]')).toBeTruthy()
+  expect(screen.getByText('K.').closest('[data-card-block="main"]')).toBeTruthy()
+  expect(screen.queryByRole('tab', { name: 'Comments' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Comments' })).toHaveAttribute('aria-expanded', 'true')
   await click('Card layout')
   expect(screen.getByText('Blue').closest('[data-placement]')).toBe(fieldNode)
   await click('Widget 1')

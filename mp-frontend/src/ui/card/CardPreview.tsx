@@ -1,15 +1,14 @@
 import { useMemo, useRef, useState, type CSSProperties } from 'react'
-import { CardCanvas, CardPanel } from './CardFrame'
+import { RecordCard } from './CardFrame'
 import { ButtonControl } from '../ActionControls'
 import type { InterfaceLocale } from '../InterfaceSettings'
-import { Modal } from '../Modal'
 import type { RichTextValue } from '../RichTextControl'
 import { defaultAppearance } from '../control-appearance'
 import { ControlPortalContext } from '../control-portal'
 import { MessageDialog } from '../feedback/Feedback'
 import { FieldSet } from '../field-presentation'
 import { usePreviewTheme } from '../preview-theme'
-import { assignSelf, CardBody, cardPeople, initialBody, type CardBodyValue } from './CardBody'
+import { assignSelf, CardPreviewBody, cardPeople, initialBody, type CardBodyValue } from './CardPreviewBody'
 import { useCommentDraft, type CardComment } from './CardComments'
 import { CardEditor, CardStages, CardTitle, type Stage } from './CardFields'
 import { CardHeader } from './CardHeader'
@@ -138,7 +137,7 @@ export function CardPreview({ modal = false, initialIndex = 0 }: { modal?: boole
     <div className="shrink-0" style={{
       '--spacing-control-xs': layout.priorityHeight + 'px', transform: 'translateY(' + layout.priorityOffset + 'px)',
     } as CSSProperties}>
-      <CardPriority locale={locale} dark={dark} value={draft.priority} onChange={priority => edit({ priority })} />
+      <CardPriority locale={locale} dark={dark} value={draft.priority} onChange={(priority: Priority) => edit({ priority })} />
     </div>
   )
   const controls = <CardSettings locale={locale} dark={dark} onLocaleChange={setLocale} onDarkChange={setDark}
@@ -148,7 +147,7 @@ export function CardPreview({ modal = false, initialIndex = 0 }: { modal?: boole
     <FieldSet usage="card" locale={locale} copy={layout.fieldCopy ? {
       copy: t('copyField'), copied: t('fieldCopied'), failed: t('fieldCopyFailed'),
     } : undefined}>
-      <CardCanvas settings={settings ? 'open' : 'closed'}>
+
         <CardHeader {...context} locale={locale} recordKey={index} priority={layout.priorityInHeader && priority}
           completion={task ? { checked: draft.complete, onCheckedChange: complete => edit({ complete }) } : undefined}
           previous={index > 0 ? () => move(index - 1) : undefined}
@@ -161,7 +160,7 @@ export function CardPreview({ modal = false, initialIndex = 0 }: { modal?: boole
         <CardTitle key={index} {...context} value={draft.title ?? title}
           onChange={next => edit({ title: next === title ? undefined : next })}
           priority={!layout.priorityInHeader && priority} />
-        <CardBody key={samples[index]} tasks={tasks} graph={graph} layout={layout} locale={locale} dark={dark} task={task}
+        <CardPreviewBody key={samples[index]} tasks={tasks} graph={graph} layout={layout} locale={locale} dark={dark} task={task}
           discussion={{ messages: row.comments, composer }} value={draft.body} onChange={body => edit({ body })}
           stages={layout.showStages && <CardStages dark={dark} t={t} value={draft.stage} onChange={stage => edit({ stage })} />}
           tags={layout.showTags ? control => <CardTags control={control} locale={locale} dark={dark} value={draft.tags} onCreate={createTag}
@@ -183,7 +182,7 @@ export function CardPreview({ modal = false, initialIndex = 0 }: { modal?: boole
             </div>
           ))}
         </div>}
-      </CardCanvas>
+
     </FieldSet>
   )
 
@@ -196,20 +195,10 @@ export function CardPreview({ modal = false, initialIndex = 0 }: { modal?: boole
             <ButtonControl label={t('openCard')} appearance={{ ...defaultAppearance, dark, variant: 'solid' }}
               onClick={() => setOpen(true)} />
           </div>
-        ) : layout.modal ? (
-          <Modal title={t('card')} variant="card" open initialFocus="dialog" onClose={close}>
-            <div className="min-h-0 max-w-full" style={{
-              width: expanded ? '100dvw' : layout.width, height: expanded ? '100dvh' : layout.modalHeight - 10,
-            }}>{contents}</div>
-            {controls}
-          </Modal>
-        ) : <>
-          <CardPanel label={t('card')} resizeLabel={t('resizeCard')} layout={layout} expanded={expanded}
-            onResize={width => change({ ...layout, width })}>
-            {contents}
-          </CardPanel>
-          {controls}
-        </>}
+        ) : <RecordCard label={t('card')} resizeLabel={t('resizeCard')} layout={layout} expanded={expanded}
+          onResize={width => change({ ...layout, width })} close={close} settings={settings ? 'open' : 'closed'} controls={controls}>
+          {contents}
+        </RecordCard>}
       </main>
     </ControlPortalContext.Provider>
   )

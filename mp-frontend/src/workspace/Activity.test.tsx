@@ -1,6 +1,7 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { Editor } from '@tiptap/react'
 import userEvent from '@testing-library/user-event'
 import { createRef, type ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -50,16 +51,16 @@ it('requests older pages to focus a linked comment, stages the reply file once a
     return Response.json(submitted[0], { status: 201 })
   })
   const { container } = mount(<Activity {...props} widget="comments" focusComments={parent} />)
-  const article = (await screen.findByText('Original')).closest('article')
+  const article = (await screen.findByText('Original')).closest('article')!
   await waitFor(() => expect(article).toHaveFocus())
-  await userEvent.click(screen.getAllByRole('button', { name: 'Reply' })[1])
-  const text = screen.getByPlaceholderText('Add a comment')
+  await userEvent.click(within(article).getByRole('button', { name: 'Reply' }))
+  const text = screen.getByRole('textbox', { name: 'Record comment' })
   expect(text).toHaveFocus()
   const file = new File(['hello'], 'test.txt')
   await userEvent.upload(container.querySelector<HTMLInputElement>('input[type=file]')!, file)
   await userEvent.click(screen.getByRole('button', { name: 'Send' }))
   expect(await screen.findByRole('alert')).toBeVisible()
-  await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Retry sending' }))
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   expect(uploads).toEqual([file])
   expect(submitted).toHaveLength(2)
@@ -75,20 +76,27 @@ it('counts UTF-8 bytes and requires a successful reload after a conflicting comm
     return Response.json({}, { status: attempts.length === 1 ? 409 : 201 })
   })
   mount(<Activity {...props} widget="comments" />)
-  const text = await screen.findByPlaceholderText('Add a comment')
+  const text = await screen.findByRole('textbox', { name: 'Record comment' })
+  const editor = 'editor' in text && text.editor
+  if (!(editor instanceof Editor)) throw Error('Comment editor missing')
+  act(() => text.focus())
   const send = screen.getByRole('button', { name: 'Send' })
-  fireEvent.change(text, { target: { value: 'я'.repeat(8193) } })
+  act(() => { editor.commands.setContent('я'.repeat(8193)) })
   expect(send).toBeDisabled()
-  fireEvent.change(text, { target: { value: 'я'.repeat(8192) } })
+  act(() => { editor.commands.setContent('я'.repeat(8192)) })
+  expect(send).toBeEnabled()
   fireEvent.keyDown(text, { key: 'Enter', shiftKey: true })
   expect(attempts).toEqual([])
+  expect(send).toBeDisabled()
+  act(() => { editor.commands.setContent('я'.repeat(8192)) })
   fireEvent.keyDown(text, { key: 'Enter' })
   const reload = await screen.findByRole('button', { name: 'Refresh' })
   expect(send).toBeDisabled()
   await userEvent.click(reload)
+  act(() => text.focus())
   await waitFor(() => expect(send).toBeEnabled())
   await userEvent.click(send)
-  await waitFor(() => expect(text).toHaveValue(''))
+  await waitFor(() => expect(text).toHaveTextContent(/^$/))
   expect(new Set(attempts).size).toBe(2)
 })
 
@@ -119,8 +127,68 @@ it('keeps the root identity when opening comment files and renders the authorize
     })
   })
   mount(<Activity {...props} widget="files" />)
-  await userEvent.click(await screen.findByRole('button', { name: 'Comments' }))
-  expect(await screen.findByRole('link', { name: 'invoice.csv' })).toHaveAttribute('href', '/api/web/attachments/' + fileId)
+  const folder = await screen.findByRole('row', { name: 'Comments' })
+  expect(folder).toHaveAttribute('aria-expanded', 'false')
+  await userEvent.click(folder)
+  const download = await screen.findByLabelText('Download invoice.csv')
+  expect(download).toHaveAttribute('href', '/api/web/attachments/' + fileId)
+  expect(download).toHaveAttribute('download')
+  await userEvent.click(folder)
+  await waitFor(() => expect(screen.queryByLabelText('Download invoice.csv')).toBeNull())
+})
+
+it('pages a related folder on demand and drops its whole projection on a denied response', async () => {
+  const path = [{ field: 'artists', object: 'Artist', id: parent }]
+  const requests: object[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    expect(url).toBe(root + '/attachment-tree')
+    const body = JSON.parse(String(init.body))
+    requests.push(body)
+    if (body.offset) return Response.json({}, { status: 403 })
+    if (body.field === 'artists') return Response.json({ maxDepth: 3, items: [{ kind: 'record', object: 'Artist', id: parent, name: 'Band' }] })
+    if (body.field === 'docs') return Response.json({
+      maxDepth: 3, items: [{ kind: 'file', id: fileId, name: 'invoice.csv', size: 20 }], nextOffset: 1,
+    })
+    return Response.json({ maxDepth: 3, items: body.path ? [{ kind: 'attachments', field: 'docs', label: 'Documents' }]
+      : [{ kind: 'relation', field: 'artists', label: 'Artists' }] })
+  })
+  mount(<Activity {...props} widget="files" />)
+  const folder = await screen.findByRole('row', { name: 'Artists' })
+  expect(requests).toEqual([{ offset: 0 }])
+  await userEvent.click(folder)
+  await userEvent.click(await screen.findByRole('row', { name: 'Band' }))
+  await userEvent.click(await screen.findByRole('row', { name: 'Documents' }))
+  expect(await screen.findByLabelText('Download invoice.csv')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'More' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Access denied')
+  expect(screen.queryByLabelText('Download invoice.csv')).toBeNull()
+  expect(requests).toEqual([{ offset: 0 }, { field: 'artists', offset: 0 }, { path, offset: 0 },
+    { path, field: 'docs', offset: 0 }, { path, field: 'docs', offset: 1 }])
+})
+
+it('renders only projected task details, pages in context and opens a task without offering a write', async () => {
+  const open = vi.fn()
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    expect(url).toBe('/api/web/tasks/query')
+    const body = JSON.parse(String(init.body))
+    expect(body).toMatchObject({ scope: 'context', object: schema.object, id })
+    if (body.offset === 1) return Response.json({ items: [{ id: fileId, version: 1, values: { name: 'Mix' } }] })
+    return Response.json({ items: [{
+      id: parent, version: 1, values: { name: 'Record', status: 'in_progress', deadline: createdAt, assigneeName: 'Hidden' },
+      ruleStates: { assignee: { visible: false } },
+    }], nextOffset: 1 })
+  })
+  mount(<Activity {...props} widget="tasks" onOpen={open} />)
+  const list = await screen.findByRole('list', { name: 'Tasks' })
+  expect(list).toHaveTextContent('In progress')
+  expect(list).toHaveTextContent('2026')
+  expect(list).not.toHaveTextContent('Hidden')
+  expect(list).not.toHaveTextContent('Unassigned')
+  expect(screen.queryByRole('checkbox')).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'More' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Mix' }))
+  expect(screen.getAllByRole('listitem')).toHaveLength(2)
+  expect(open).toHaveBeenCalledWith('Task', fileId)
 })
 
 it('reports focus for editable record fields only, clears it on blur and deduplicates viewers', async () => {

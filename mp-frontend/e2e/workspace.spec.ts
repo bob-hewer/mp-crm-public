@@ -159,7 +159,11 @@ test('the card follows the live window order and keeps its size when paging and 
     })
   })
   await page.goto('/crm/Order')
-  await page.getByRole('row', { name: /First/ }).click()
+  const first = page.getByRole('row', { name: /First/ })
+  await expect(first).toBeVisible()
+  const views = page.locator('[data-shell="views"]')
+  const full = (await views.boundingBox())!.width
+  await first.click()
   const card = page.getByRole('region', { name: 'Record' })
   const canvas = card.locator('[data-card-canvas]')
   const previous = card.getByRole('button', { name: 'Previous record' })
@@ -171,9 +175,26 @@ test('the card follows the live window order and keeps its size when paging and 
   await expect(canvas).toHaveCSS('width', '640px')
   await expect(canvas.locator('header').first()).toHaveCSS('height', '36px')
   await expect(previous).toBeDisabled()
+  const header = (await page.locator('[data-shell="header"]').boundingBox())!
+  const panel = (await card.boundingBox())!
+  const compact = (await views.boundingBox())!
+  expect(panel.y).toBeGreaterThanOrEqual(header.y + header.height)
+  expect(compact.width).toBeLessThan(full)
+  expect(compact.x + compact.width).toBeLessThanOrEqual(panel.x + 1)
+  await page.getByRole('row', { name: /Second/ }).click()
+  await expect(title).toHaveValue('Second')
+  await card.getByRole('button', { name: 'Card layout' }).click()
+  await first.click()
+  const leave = page.getByRole('dialog', { name: 'Leave without saving changes?' })
+  await leave.getByRole('button', { name: 'Cancel' }).click()
+  await expect(title).toHaveValue('Second')
+  await expect(card.getByRole('button', { name: 'Layout options' })).toBeVisible()
+  await first.click()
+  await leave.getByRole('button', { name: 'Leave without saving' }).click()
+  await expect(title).toHaveValue('First')
   await page.setViewportSize({ width: 1280, height: 245 })
   const top = (await title.boundingBox())!.y
-  const scroll = await card.locator('[data-card-body]').evaluate(node => {
+  const scroll = await card.locator('[data-card-scroll]').evaluate(node => {
     node.scrollTop = 100
     return node.scrollTop
   })
@@ -190,10 +211,34 @@ test('the card follows the live window order and keeps its size when paging and 
   await previous.click()
   await expect(title).toHaveValue('First')
   await expect(handle).toHaveCount(0)
+  await expect(views).toHaveCSS('visibility', 'hidden')
   expect((await card.boundingBox())!.width).toBe((await page.getByTestId('work-area').boundingBox())!.width)
   await card.getByRole('button', { name: 'Collapse' }).click()
+  await expect(views).toHaveCSS('visibility', 'visible')
   await page.setViewportSize({ width: 390, height: 800 })
+  await expect(views).toHaveCSS('visibility', 'hidden')
   expect((await card.boundingBox())!.width).toBe((await page.getByTestId('work-area').boundingBox())!.width)
+})
+
+test('a read-only heading wraps at most twice and keeps the full value accessible', async ({ page }) => {
+  const name = 'заголовок'.repeat(35)
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    ...schema, fields: { ...fields, name: { ...fields.name, update: false } },
+  } }))
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let count = 0
+    socket.onMessage(message => {
+      if ('field' in JSON.parse(String(message))) return
+      socket.send(JSON.stringify({ type: count ? 'update' : 'ready', selection: ++count, cursor: count,
+        page: { items: [{ id, version: 1, values: { name, stage: 'new' } }], order: [id], total: 1, nextCursor: '' } }))
+    })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  const heading = page.getByRole('heading', { name, exact: true })
+  const title = heading.locator('dd > span').first()
+  await expect(title).toHaveText(name)
+  const lines = await title.evaluate(el => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))
+  expect(lines).toBeCloseTo(2, 1)
 })
 
 test('creation uses one draft across reload and switches to the saved card', async ({ page }) => {
@@ -204,7 +249,17 @@ test('creation uses one draft across reload and switches to the saved card', asy
   await expect(card.locator('[data-card-canvas]')).toHaveCSS('width', '640px')
   await expect(title).toHaveAttribute('placeholder', 'Subject')
   await expect(card.getByRole('group', { name: 'Record actions' }).getByRole('button', { name: 'Save draft' })).toBeVisible()
+  const titleLines = () => title.evaluate(el => {
+    const style = getComputedStyle(el)
+    return (el.getBoundingClientRect().height - 2 * parseFloat(style.paddingTop)) / parseFloat(style.lineHeight)
+  })
+  expect(await titleLines()).toBeCloseTo(1, 1)
+  await title.fill('Перенос заголовка '.repeat(7))
+  expect(await titleLines()).toBeCloseTo(2, 1)
+  await title.fill('длинныйзаголовок'.repeat(16))
+  expect(await titleLines()).toBeCloseTo(2, 1)
   await title.fill('Second')
+  expect(await titleLines()).toBeCloseTo(1, 1)
   await card.getByRole('button', { name: 'Save draft' }).click()
   await expect(card.getByText('Draft saved')).toBeVisible()
   await page.reload()
@@ -257,12 +312,45 @@ test('layout mode swaps two live fields and can discard the preview without a wr
   await card.getByRole('button', { name: 'Card layout' }).click()
   const placements = card.locator('[data-placement]')
   await expect(placements.first()).toHaveAttribute('data-placement', 'name')
+  const handle = placements.first().getByRole('button', { name: 'Subject', exact: true })
+  await handle.focus()
+  await page.keyboard.press('Space')
+  await expect(card.locator('[aria-grabbed=true]')).toBeVisible()
+  await page.keyboard.press('ArrowDown')
+  await expect(placements.last().locator('[data-drop-slot]')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(handle).toBeFocused()
+  await expect(placements.first()).toHaveAttribute('data-placement', 'name')
   const from = (await placements.first().boundingBox())!
   const to = (await placements.last().boundingBox())!
   await page.mouse.move(from.x + 120, from.y + 10)
   await page.mouse.down()
   await page.mouse.move(to.x + 120, to.y + 20, { steps: 12 })
+  await expect(card.locator('[data-placement="stage"] [data-drop-slot]')).toBeVisible()
+  const dragged = page.locator('[data-placement="name"]').filter({ has: page.getByRole('textbox', { name: 'Subject', includeHidden: true }) })
+  await expect.poll(() => dragged.evaluateAll(all => Math.max(...all.map(item => item.getBoundingClientRect().top)))).toBeGreaterThan(from.y + 10)
+  await page.keyboard.press('Escape')
   await page.mouse.up()
+  await expect(placements.first()).toHaveAttribute('data-placement', 'name')
+  await expect(card.locator('[data-drop-slot]')).toHaveCount(0)
+  await page.mouse.move(from.x + 120, from.y + 10)
+  await page.mouse.down()
+  await page.mouse.move(to.x + 120, to.y + 20, { steps: 12 })
+  await page.mouse.up()
+  await expect(placements.first()).toHaveAttribute('data-placement', 'stage')
+  const subject = placements.last().getByRole('button', { name: 'Subject', exact: true })
+  await subject.press('Space')
+  await expect(card.locator('[aria-grabbed=true]')).toBeVisible()
+  await page.keyboard.press('ArrowUp')
+  await expect(placements.first().locator('[data-drop-slot]')).toBeVisible()
+  await page.keyboard.press('Enter')
+  await expect(placements.first()).toHaveAttribute('data-placement', 'name')
+  await expect(handle).toBeFocused()
+  await handle.press('Space')
+  await expect(card.locator('[aria-grabbed=true]')).toBeVisible()
+  await page.keyboard.press('ArrowDown')
+  await expect(placements.last().locator('[data-drop-slot]')).toBeVisible()
+  await page.keyboard.press('Space')
   await expect(placements.first()).toHaveAttribute('data-placement', 'stage')
   await card.getByRole('button', { name: 'Layout options' }).click()
   await page.getByRole('button', { name: 'Reset layout' }).click()
@@ -457,6 +545,88 @@ test('table totals use the complete filtered search and refresh outside the live
   await page.reload()
   await expect(totals).toContainText('Sum · 63.8 EUR')
   expect(requests.at(-1)).toEqual({ ...body, query: { filter } })
+})
+
+test('dragging a column previews its cells, cancels and reorders without sorting or resizing', async ({ page }) => {
+  await page.goto('/crm/Order')
+  const table = page.getByRole('table')
+  const title = table.getByRole('button', { name: 'Subject', exact: true })
+  const subject = table.getByRole('columnheader', { name: /Subject/ })
+  const stage = table.getByRole('columnheader', { name: /Stage/ })
+  const cell = table.getByRole('cell', { name: 'First', exact: true })
+  await expect(cell).toBeVisible()
+  await title.focus()
+  const start = (await title.boundingBox())!
+  const destination = (await stage.boundingBox())!
+  const x = start.x + start.width / 2
+  const y = start.y + start.height / 2
+  const initial = (await cell.boundingBox())!.x
+  const drag = async () => {
+    await expect(subject).toHaveAttribute('aria-grabbed', 'false')
+    await title.hover()
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(destination.x + destination.width - 14, y, { steps: 10 })
+    await expect.poll(async () => (await cell.boundingBox())!.x).toBeGreaterThan(initial + 60)
+    await expect(subject).toHaveAttribute('aria-colindex', '1')
+    await expect.poll(async () => (await stage.boundingBox())!.x).toBeLessThan(destination.x - 60)
+  }
+  await drag()
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect.poll(async () => (await cell.boundingBox())!.x).toBeCloseTo(initial, 0)
+  await expect(subject).toHaveAttribute('aria-colindex', '1')
+  await expect(title).toBeFocused()
+  await drag()
+  await page.mouse.up()
+  await expect(subject).toHaveAttribute('aria-colindex', '2')
+  await expect(cell).toHaveAttribute('aria-colindex', '2')
+  await expect(title).toBeFocused()
+  await title.press('Alt+ArrowLeft')
+  await expect(subject).toHaveAttribute('aria-colindex', '1')
+  await expect(title).toBeFocused()
+  const divider = subject.getByRole('separator')
+  const edge = (await divider.boundingBox())!
+  const width = Number(await divider.getAttribute('aria-valuenow'))
+  await page.mouse.move(edge.x + edge.width / 2, y)
+  await page.mouse.down()
+  await page.mouse.move(edge.x + edge.width / 2 + 35, y, { steps: 6 })
+  await page.mouse.up()
+  await expect.poll(async () => Number(await divider.getAttribute('aria-valuenow'))).toBeGreaterThan(width)
+  await expect(subject).toHaveAttribute('aria-colindex', '1')
+  await expect(subject).not.toHaveAttribute('aria-sort')
+  await title.click()
+  await expect(subject).toHaveAttribute('aria-sort', 'ascending')
+})
+
+test('dragging a column keeps its source through a jump across virtual columns', async ({ page }) => {
+  const extra = Object.fromEntries(Array.from({ length: 16 }, (_, index) => {
+    const key = 'field' + index
+    return [key, { ...fields.name, settings: { label: key }, attributes: [{ ...fields.name.attributes[0], key }] }]
+  }))
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    ...schema, fields: { ...fields, ...extra },
+  } }))
+  await page.setViewportSize({ width: 720, height: 700 })
+  await page.goto('/crm/Order')
+  const table = page.getByRole('table')
+  const title = table.getByRole('button', { name: 'Subject', exact: true })
+  const heading = table.getByRole('columnheader', { name: /Subject/ })
+  await title.hover()
+  const start = (await title.boundingBox())!
+  const width = (await heading.boundingBox())!.width
+  const x = start.x + start.width / 2
+  const y = start.y + start.height / 2
+  await page.mouse.down()
+  await page.mouse.move(x + width, y, { steps: 10 })
+  await expect(heading).toHaveAttribute('aria-grabbed', 'true')
+  await table.evaluate((table, offset) => { table.parentElement!.scrollLeft = offset }, 8 * width)
+  await expect(table.locator('th[aria-colindex="10"]')).toBeVisible()
+  await expect(title).toBeInViewport()
+  await page.mouse.move(x + width * 1.25, y)
+  await page.mouse.up()
+  await expect(heading).toHaveAttribute('aria-colindex', '10')
+  await expect(title).toBeFocused()
 })
 
 test('a saved table restores sticky columns and a keyboard-adjusted width', async ({ page }) => {
@@ -876,6 +1046,19 @@ test('the widget menu moves fields into a new row without duplicating placements
   const summary = card.locator('[data-widget]').filter({ hasText: 'Summary' })
   await expect(summary.locator('[data-placement]')).toHaveCount(2)
   await expect(card.locator('[data-placement]')).toHaveCount(2)
+  await card.getByRole('button', { name: 'Card layout' }).click()
+  const grip = summary.getByRole('separator', { name: 'Resize field Subject' })
+  const box = (await grip.boundingBox())!
+  await page.mouse.move(box.x + 2, box.y + 10)
+  await page.mouse.down()
+  const width = (await summary.locator('[data-placement]').first().boundingBox())!.width
+  // One third of the original half-row changes 1:1 into 2:1.
+  await page.mouse.move(box.x + 2 + width / 3, box.y + 10, { steps: 10 })
+  await page.mouse.up()
+  await expect(grip).toHaveAttribute('aria-valuenow', '2')
+  await grip.press('ArrowLeft')
+  await expect(grip).toHaveAttribute('aria-valuenow', '1')
+  await expect(summary.locator('[data-placement]').first()).toHaveAttribute('data-placement', 'name')
 })
 
 test('comments retry the same submission and history shows both values in the card', async ({ page }) => {
@@ -894,17 +1077,23 @@ test('comments retry the same submission and history shows both values in the ca
   ] } }))
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
-  await card.getByRole('tab', { name: 'Comments' }).click()
-  const send = card.getByRole('button', { name: 'Send', exact: true })
-  await card.locator('[data-field-usage=admin] textarea').fill('Review')
-  await send.click()
-  await expect(card.getByRole('alert')).toBeVisible()
-  await send.click()
-  await expect(card.getByRole('article')).toContainText('Review')
+  const comments = card.locator('[data-card-block="comments"]')
+  await expect(card.getByRole('tab', { name: 'Comments' })).toHaveCount(0)
+  await expect(comments.getByRole('button', { name: 'Comments' })).toHaveAttribute('aria-expanded', 'true')
+  await expect(comments.getByRole('article')).toHaveCount(0)
+  const editor = comments.getByRole('textbox', { name: 'Record comment' })
+  await editor.fill('Review')
+  await expect(comments.getByRole('button', { name: 'Formatting' })).toHaveCount(0)
+  await comments.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(comments.getByRole('alert')).toBeVisible()
+  await expect(editor).toHaveText('Review')
+  await comments.getByRole('button', { name: 'Retry sending' }).click()
+  await expect(comments.getByRole('article')).toContainText('Review')
   expect(submitted).toHaveLength(2)
   expect(submitted[1]).toEqual(submitted[0])
   await card.getByRole('tab', { name: 'History' }).click()
-  await expect(card.getByRole('article')).toContainText('Subject · Initial → First')
+  await expect(card.getByRole('tabpanel', { name: 'History' }).getByRole('article')).toContainText('Subject · Initial → First')
+  await expect(comments.getByRole('article')).toContainText('Review')
 })
 
 test('shows live discussion viewers and sends only field focus using the open card socket', async ({ page }) => {
@@ -968,18 +1157,19 @@ test('opens a discussion link on an older page and sends a reply with a mention 
   const article = card.getByRole('article').filter({ hasText: 'Original request' })
   await expect(article).toBeFocused()
   await article.getByRole('button', { name: 'Reply' }).click()
-  const editor = card.getByPlaceholder('Add a comment')
+  const editor = card.getByRole('textbox', { name: 'Record comment' })
   await expect(editor).toBeFocused()
-  await card.getByRole('button', { name: 'Mention users' }).click()
-  await card.getByRole('combobox', { name: 'Mention users' }).click()
-  await page.getByRole('option', { name: 'Alex' }).click()
-  await page.keyboard.press('Escape')
+  await editor.pressSequentially('@Al')
+  await expect(page.getByRole('option', { name: 'Alex' })).toBeVisible()
+  await editor.press('Enter')
+  await expect(editor.locator('[data-type=mention]')).toHaveText('@Alex')
+  expect(sent).toHaveLength(0)
+  await page.keyboard.insertText('Ready')
   await card.locator('input[type=file][aria-label="Attach files"]').setInputFiles({
     name: 'report.txt', mimeType: 'text/plain', buffer: Buffer.from('test'),
   })
-  await editor.fill('Ready')
   await editor.press('Enter')
-  await expect(editor).toHaveValue('')
+  await expect(editor).toHaveText('')
   expect(sent).toEqual([{ id: expect.any(String), text: 'Ready', replyTo: parent, attachments: [file], mentions: [user] }])
 })
 
@@ -1011,4 +1201,71 @@ test('uses Shell navigation, menu sizing and view tabs directly in the authentic
   expect(await area.boundingBox()).toEqual(before)
   await page.keyboard.press('Escape')
   await expect(menu).toHaveCSS('width', '48px')
+})
+
+test('filter switches between the literal, a compatible field and two independent expressions', async ({ page }) => {
+  const numeric = (key: string) => ({ type: 'integer', create: true, update: true, multiple: false,
+    attributes: [{ key, role: 'value', kind: 'integer', sortable: true, operators: ['eq', 'gte', 'oneOf', 'isNull'] }] })
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    ...schema, fields: { quantity: numeric('quantity'), threshold: numeric('threshold'), ...fields },
+  } }))
+  let catalogs = 0
+  await page.route('**/api/web/expressions/functions', route => {
+    catalogs++
+    return route.fulfill({ json: { functions: [
+      { name: 'ABS', result: 'decimal', arguments: [{ kinds: ['integer', 'decimal'], required: true }], executors: ['sql'] },
+      { name: 'Unavailable', result: 'decimal', arguments: [], executors: ['go'] },
+    ] } })
+  })
+  let filter: unknown
+  await page.routeWebSocket('**/api/web/live', ws => {
+    let selection = 0
+    ws.onMessage(message => {
+      const { query } = JSON.parse(String(message))
+      if (!query) return
+      filter = query.filter
+      ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor: 9, selection: ++selection,
+        page: { items: [], order: [], total: 0, nextCursor: '' } }))
+    })
+  })
+  await page.goto('/crm/Order')
+  await page.getByRole('tab', { name: 'Table' }).hover()
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Filter', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Filter' })
+  const operands = modal.locator('[data-field-type=dynamicFilter]')
+  const lhs = operands.first()
+  const rhs = operands.last()
+  const field = rhs.getByRole('combobox', { name: 'Value' })
+  const literal = rhs.getByRole('textbox', { name: 'Value' })
+  await literal.fill('7')
+  await rhs.getByRole('button', { name: 'Insert field' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Subject' })).toHaveCount(0)
+  await page.getByRole('menuitem', { name: 'threshold' }).click()
+  await expect(field).toHaveValue('threshold')
+  expect(catalogs).toBe(0)
+  const fx = rhs.getByRole('button', { name: 'Expression mode' })
+  await fx.click()
+  await expect(rhs.locator('textarea.inputarea')).toBeFocused()
+  const insert = rhs.getByRole('button', { name: 'Insert field or function' })
+  await insert.click()
+  await page.getByRole('menuitem', { name: 'Formula' }).hover()
+  await expect(page.getByRole('menuitem', { name: 'ABS' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Unavailable' })).toHaveCount(0)
+  await page.getByRole('menuitem', { name: 'ABS' }).click()
+  await insert.click()
+  await page.getByRole('menuitem', { name: 'threshold' }).click()
+  await expect(rhs.locator('textarea.inputarea')).toHaveValue('ABS({threshold})')
+  await fx.click()
+  await expect(field).toHaveValue('threshold')
+  await rhs.getByRole('button', { name: 'Clear · Value' }).click()
+  await expect(literal).toHaveValue('7')
+  await fx.click()
+  await expect(rhs.locator('textarea.inputarea')).toHaveValue('ABS({threshold})')
+  await lhs.getByRole('button', { name: 'Expression mode' }).click()
+  await expect(lhs.locator('textarea.inputarea')).toBeFocused()
+  await page.keyboard.insertText('{quantity} + 1')
+  await modal.getByRole('button', { name: 'Apply' }).click()
+  await expect.poll(() => filter).toEqual({ expr: '{quantity} + 1', op: 'eq', value: { expr: 'ABS({threshold})' } })
+  expect(catalogs).toBe(1)
 })

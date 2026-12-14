@@ -24,6 +24,11 @@ type RecordEditor = {
 
 const RecordContext = createContext<RecordEditor | null>(null)
 
+// Compound card controls in the header share the same write queue as fields.
+export function useRecordEditor() {
+  return useContext(RecordContext)
+}
+
 type FieldProps = Pick<RecordEditor, 'error' | 'conflict'> & {
   fieldLabel?: FieldAddress['fieldLabel']
   object: string

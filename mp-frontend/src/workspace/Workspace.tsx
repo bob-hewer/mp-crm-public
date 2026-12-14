@@ -351,6 +351,7 @@ function ObjectPage({ preferences, kanbanWidth, subjectId, csrfToken, item, admi
   const client = useQueryClient()
   const { t, i18n, action, problem } = useLabels(dark)
   const data = useQuery(schemaQuery(subjectId, object, i18n.locale))
+  const requestLeave = useRef<(proceed: () => void) => void>(null)
   const [order, setOrder] = useState<string[]>([])
   const visibleOrder = useCallback((ids: string[]) => {
     setOrder(current => current.length === ids.length && current.every((item, index) => ids[index] === item) ? current : ids)
@@ -366,18 +367,26 @@ function ObjectPage({ preferences, kanbanWidth, subjectId, csrfToken, item, admi
   const index = section === 'record' && key ? order.indexOf(key) : -1
   if (section && !card && !trash) return <Navigate replace to={path} />
   if (trash) return data.data ? <Trash dark={dark} csrfToken={csrfToken} schema={data.data} /> : <ShellLoading>{t('loading')}</ShellLoading>
-  // Load the view bundle and saved selection while the authorized schema is in flight.
-  // A directly linked card must not wait for the background list.
-  return <>
-    <div className="flex min-h-0 flex-1 flex-col" inert={card}>
+  // Only a list route may start loading views before the schema arrives.
+  // Opening a card from a loaded list keeps that list mounted.
+  if (card && !data.data) return <ShellLoading>{t('loading')}</ShellLoading>
+  function open(id: string) {
+    if (section === 'record' && id === key) return
+    const show = () => void navigate(path + '/record/' + id, { replace: card })
+    if (requestLeave.current) requestLeave.current(show)
+    else show()
+  }
+  return <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+    {/* Preserve the live window for card navigation but exclude a zero-width view from the tab order. */}
+    <div className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden @max-[1px]/pane:*:invisible">
       <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
         <RecordList dark={dark} csrfToken={csrfToken} schema={data.data} preferences={preferences} kanbanWidth={kanbanWidth} item={item} refresh={refresh} admin={admin}
           onConfigure={admin ? () => void navigate('/crm/settings/' + object) : undefined}
-          onVisibleOrder={section === 'record' ? visibleOrder : undefined} open={id => void navigate(path + '/record/' + id)} />
+          onVisibleOrder={section === 'record' ? visibleOrder : undefined} open={open} />
       </Suspense>
     </div>
-    {card && key && data.data && <Card dark={dark} csrfToken={csrfToken} schema={data.data} id={key} admin={admin} draft={section === 'draft'}
+    {card && key && data.data && <Card requestLeave={requestLeave} dark={dark} csrfToken={csrfToken} schema={data.data} id={key} admin={admin} draft={section === 'draft'}
       previous={index > 0 ? order[index - 1] : undefined} next={index >= 0 ? order[index + 1] : undefined}
       refresh={refresh} onClose={() => void navigate(path, { replace: true })} />}
-  </>
+  </div>
 }

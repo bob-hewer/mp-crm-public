@@ -1,10 +1,10 @@
 import { Button } from '@base-ui/react/button'
-import { DragDropProvider, DragOverlay, KeyboardSensor } from '@dnd-kit/react'
+import { DragDropProvider, DragOverlay } from '@dnd-kit/react'
 import { IconChevronDown, IconCornerLeftUp, IconSubtask } from '@tabler/icons-react'
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Hint } from '../Hint'
 import type { RecordGrouping } from './RecordList'
-import { recordPointer, type RecordColumn } from './SortableRecords'
+import { recordPointer, SlotKeyboard, type RecordColumn } from './SortableRecords'
 import { recordOutline, watchRowDwell, type Branch, type Direction, type Placement, type RecordHierarchy, type RecordReorder, type RowHover } from './record-outline'
 
 export type BranchDisplay = {
@@ -16,13 +16,7 @@ export type BranchDisplay = {
   step: (direction: Direction, shift: boolean) => void
 }
 
-class OutlineKeyboard extends KeyboardSensor {
-  protected override handleMove(direction: Direction, event: KeyboardEvent) {
-    event.preventDefault()
-    this.manager.dragOperation.source?.data.step(direction, event.shiftKey)
-  }
-}
-const sensors = [recordPointer, OutlineKeyboard]
+const sensors = [recordPointer, SlotKeyboard]
 
 type Props<T> = {
   label: string

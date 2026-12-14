@@ -1,7 +1,7 @@
 import { DragDropProvider, DragOverlay, KeyboardSensor, PointerSensor, type DragDropEventHandlers } from '@dnd-kit/react'
 import { isSortable } from '@dnd-kit/react/sortable'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
-import { insertAfter } from './record-outline'
+import { insertAfter, type Direction } from './record-outline'
 
 // A title opens the record on click and moves it on drag. Keep dnd-kit's
 // default activation rules for checkboxes, editors and other row actions.
@@ -11,6 +11,15 @@ export const recordPointer = PointerSensor.configure({
     return PointerSensor.defaults.preventActivation?.(event, source) ?? false
   },
 })
+
+// Step over logical destinations even when adjacent rows differ in height.
+export class SlotKeyboard extends KeyboardSensor {
+  protected override handleMove(direction: Direction, event: KeyboardEvent) {
+    event.preventDefault()
+    this.manager.dragOperation.source?.data.step(direction, event.shiftKey)
+  }
+}
+
 const boardSensors = [recordPointer, KeyboardSensor]
 
 export type RecordColumn<T> = { id: string; records: readonly T[] }
@@ -46,7 +55,7 @@ export function moveVisibleRecord<T>(
 
 // Keyboard sensors set their target directly. When a list scrolls, hit-testing
 // at the original pointer coordinates would undo a keyboard move.
-const pointerCollisions: DragDropEventHandlers['onCollision'] = (event, manager) => {
+export const pointerCollisions: DragDropEventHandlers['onCollision'] = (event, manager) => {
   if (manager.dragOperation.activatorEvent instanceof KeyboardEvent) event.preventDefault()
 }
 

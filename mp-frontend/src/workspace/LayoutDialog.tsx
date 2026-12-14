@@ -1,7 +1,7 @@
 import { useMutation } from '@tanstack/react-query'
 import { IconArrowDown, IconArrowLeft, IconArrowRight, IconArrowUp, IconX } from '@tabler/icons-react'
 import { useState } from 'react'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { CrmField } from '../ui/CrmField'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
@@ -134,7 +134,7 @@ export function LayoutDialog(props: Props) {
         {confirm && <div className="grid gap-2" role="group" aria-label={t(confirm)}>
           <p className="text-sm">{t(confirm === 'removeShared' ? 'removeSharedHint' : 'replaceLayoutHint')}</p>
           <div className="flex gap-2">
-            <ButtonControl label={t('cancel')} appearance={input} onClick={() => ask(undefined)} />
+            <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={() => ask(undefined)} />
             <ButtonControl label={t('confirmLayout')} appearance={input} onClick={() => {
               if (confirm === 'removeShared') onPublish(null)
               else if (confirm === 'copyVariant') copy.mutate()
@@ -257,9 +257,9 @@ export function LayoutDialog(props: Props) {
           <p className="text-sm text-muted">{t('layoutScope')}</p>
           {(error || !valid) && <Alert tone="error" dark={dark} title={error || t('layoutInvalid')} />}
           <div className="flex flex-wrap justify-end gap-2">
-            <ButtonControl label={t('reset')} appearance={input} onClick={onDiscard} />
-            <ButtonControl label={t('cancel')} appearance={input} onClick={onClose} />
-            <ButtonControl label={t('apply')} appearance={input} disabled={!valid} onClick={() => onApply(layout, index)} />
+            <ButtonControl label={t('reset')} appearance={dialogSecondary(dark)} onClick={onDiscard} />
+            <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={onClose} />
+            <ButtonControl label={t('apply')} appearance={dialogSecondary(dark)} disabled={!valid} onClick={() => onApply(layout, index)} />
             <ButtonControl label={t('publish')} appearance={{ ...primary, size: 'md' }} disabled={!valid}
               onClick={() => onPublish(layout)} />
           </div>

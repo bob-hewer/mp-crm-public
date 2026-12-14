@@ -19,6 +19,7 @@ export type RecordInputProps = {
   dark: boolean
   mode: 'saved' | 'create' | 'transition' | 'admin'
   cardTitle?: boolean
+  hideLabel?: boolean
   relationView?: 'tags' | 'rows'
   candidateIds?: ReadonlySet<string>
   onChange?: (values: RecordValues) => void
@@ -44,7 +45,7 @@ export function RecordInput(props: RecordInputProps) {
     object: row.object, id: row.id, field: name, attributes: field.attributes.map(attr => attr.key),
   }, feedback, 'warning').warning)
   const shared = { copy: fieldVisible(field, 'copyable') ? undefined : false as const, label: label(name, field), fieldType: kind, issue, warning,
-    hideLabel: props.cardTitle, widthUnits: props.cardTitle ? 'full' as const : undefined }
+    hideLabel: props.cardTitle || props.hideLabel, widthUnits: props.cardTitle || props.hideLabel ? 'full' as const : undefined }
   const roles = kind === 'currency' ? ['value', 'currency'] :
     kind === 'contact' || kind === 'multi_contact' ? ['kind', 'value', 'label'] : ['value']
   const complete = roles.length === field.attributes.length && roles.every(role =>

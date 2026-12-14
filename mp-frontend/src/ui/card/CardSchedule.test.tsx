@@ -9,6 +9,14 @@ import { changeDates, changeDuration, editSchedule, readSchedule, scheduleIssues
 
 const range = '2026-03-03 – 2026-03-03'
 
+it('uses the account zone for elapsed seconds, end time and ambiguous deadlines', () => {
+  const draft = editSchedule({ ...emptySchedule, timeZone: 'America/New_York' })
+  const dates = changeDates(draft, { range: '2026-03-08 – 2026-03-08', from: '01:30', to: '03:30' })
+  expect(readSchedule(dates)?.duration).toBe(3600)
+  expect(changeDuration(dates, '00:01:00:20').to).toBe('03:30:20')
+  expect(readSchedule({ ...dates, deadline: '2026-11-01 01:30' })).toBeUndefined()
+})
+
 it('uses the same duration input with minute or second precision', async () => {
   const user = userEvent.setup()
   const props = { appearance: defaultAppearance, locale: 'en', t: (key: string) => key,
