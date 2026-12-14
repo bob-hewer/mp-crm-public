@@ -1,3 +1,4 @@
+import { useLingui } from '@lingui/react'
 import { IconPlus, IconTrash } from '@tabler/icons-react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { createContext, useContext, useState } from 'react'
@@ -8,8 +9,8 @@ import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { NumberControl, SwitchControl, TextareaControl } from '../ui/ValueControls'
 import { Choice } from './BuilderFields'
 import { zones } from './preferences'
-import { quiet, useLabels, useSubject } from './runtime'
-import { label, objectKey, recordSchema, type CatalogItem } from './schema'
+import { quiet, schemaQuery, useLabels, useSubject } from './runtime'
+import { label, objectKey, type CatalogItem } from './schema'
 import { LaunchButton } from './WorkflowButton'
 import { WorkflowIntegration } from './WorkflowIntegration'
 import { buttonSchema, catalog, scopes, valueTypes, workflowKey, type Binding, type Definition, type Parameters, type WorkflowButton } from './workflow-model'
@@ -22,17 +23,15 @@ export function useWorkflowLabels(dark: boolean) {
   }
 }
 
+export function describeStep(definition: Definition, key: string, w: (key: string) => string) {
+  const step = Object.hasOwn(definition.nodes, key) && definition.nodes[key]
+  return step ? w(step.kind) + ' · ' + key : key
+}
+
 export function useObjectFields(object: string) {
+  const { i18n } = useLingui()
   const subject = useSubject()
-  return useQuery({
-    ...quiet, enabled: objectKey.safeParse(object).success,
-    queryKey: ['crm', 'schema', subject, object],
-    queryFn: async ({ signal }) => {
-      const schema = recordSchema.parse(await request('records/' + object + '/schema', { method: 'GET' }, signal))
-      if (schema.object !== object) throw new Error('Unexpected schema')
-      return schema
-    },
-  })
+  return useQuery({ ...schemaQuery(subject, object, i18n.locale), enabled: objectKey.safeParse(object).success })
 }
 
 type Props = { dark: boolean; label: string }
@@ -157,6 +156,7 @@ export function BindingField({ dark, label, value, change }: Props & { value?: B
       value={mode} change={mode => update(mode, text)} />
     {(mode === 'ref' || mode === 'expression') && sources.length > 0 &&
       <Choice dark={dark} label={w('sources')} items={sources} value={mode === 'ref' && sources.includes(text) ? text : ''}
+        display={key => key.startsWith('context.') || key === 'loop.item' ? w(key) + ' · ' + key : key}
         change={key => update(mode, mode === 'ref' ? key : text + '{' + key + '}')} />}
     <Entry dark={dark} label={w(mode)} multiline={mode === 'json' || mode === 'expression'} value={text}
       description={mode === 'ref' || mode === 'expression' ? w(mode + 'Help') : undefined}

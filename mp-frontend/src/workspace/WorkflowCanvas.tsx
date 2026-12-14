@@ -1,14 +1,18 @@
 import { Graph as LayoutGraph, layout } from '@dagrejs/dagre'
 import { IconPlayerPlay, IconRoute } from '@tabler/icons-react'
-import { Background, Handle, MarkerType, Position, ReactFlow, type Edge, type Node, type NodeProps } from '@xyflow/react'
+import {
+  Background, Handle, MarkerType, Position, ReactFlow, type Edge, type Node,
+  type NodeProps, type ReactFlowInstance, type XYPosition,
+} from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { createContext, useContext, useId, useState } from 'react'
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from 'react'
 import { GraphControls } from './GraphControls'
 import { useWorkflowLabels } from './WorkflowFields'
-import { branching, targets, type Definition, type Target } from './workflow-model'
+import { branching, kinds, stepTransfer, targets, type Definition, type Kind, type Target } from './workflow-model'
 
 type Props = {
-  dark: boolean; graph: Definition; selected: string; select: (key: string) => void
+  dark: boolean; graph: Definition; selected: string; select: (key: string, branch?: Target) => void
+  insert?: (kind: Kind) => string | undefined
   connect: (source: string, branch: Target, target: string) => void
 }
 type StepNode = Node<{ label: string; start: boolean; end: boolean; split: boolean }, 'step'>
@@ -34,7 +38,7 @@ function Step({ data, id }: NodeProps<StepNode>) {
 }
 const nodeTypes = { step: Step }
 
-function diagram(graph: Definition, w: (key: string) => string) {
+function diagram(graph: Definition, w: (key: string) => string, positions?: Map<string, XYPosition>) {
   const shape = new LayoutGraph().setGraph({ rankdir: 'TB', ranksep: 76, nodesep: 42 })
   const steps = Object.entries(graph.nodes)
   for (const [id] of steps) shape.setNode(id, { width, height })
@@ -55,38 +59,97 @@ function diagram(graph: Definition, w: (key: string) => string) {
       })
     }
   }
-  layout(shape)
+  if (!positions) layout(shape)
   const nodes: StepNode[] = steps.map(([id, step]) => {
-    const { x, y } = shape.node(id)
+    const position = positions?.get(id) ?? { x: shape.node(id).x - width / 2, y: shape.node(id).y - height / 2 }
     const label = w(step.kind)
-    return { id, type: 'step', ariaLabel: label + ' · ' + id, position: { x: x - width / 2, y: y - height / 2 },
+    return { id, type: 'step', ariaLabel: label + ' · ' + id, position,
       data: { label, start: graph.start === id, end: step.kind === 'end', split: branching(step.kind) } }
   })
   return { nodes, edges }
 }
 
-function Diagram({ dark, graph, select, connect, reset }: Props & { reset: () => void }) {
+// Click and keyboard insertion need a free slot without moving existing steps.
+function nextPosition(positions: Map<string, XYPosition>, selected: string, before: boolean) {
+  const anchor = positions.get(selected)
+  if (!anchor) return { x: 0, y: 0 }
+  const point = { x: anchor.x, y: anchor.y + (before ? -1 : 1) * (height + 76) }
+  while (Array.from(positions.values()).some(p => Math.abs(p.x - point.x) < width + 20 && Math.abs(p.y - point.y) < height + 20)) {
+    point.x += width + 42
+  }
+  return point
+}
+
+function Diagram({ dark, graph, selected, select, connect, insert, reset }: Props & { reset: () => void }) {
   const id = useId()
-  const { w } = useWorkflowLabels(dark)
-  const [{ nodes, edges }] = useState(() => diagram(graph, w))
-  return <ReactFlow id={id} defaultNodes={nodes} defaultEdges={edges} fitView minZoom={0.1} maxZoom={2}
+  const { w, i18n } = useWorkflowLabels(dark)
+  const [flow, ready] = useState<ReactFlowInstance<StepNode, Edge>>()
+  const drop = useRef<{ id: string; position: XYPosition } | null>(null)
+  const [{ nodes, edges: initialEdges }] = useState(() => diagram(graph, w))
+  const [edges, setEdges] = useState(initialEdges)
+  const topology = JSON.stringify([i18n.locale, graph.start,
+    Object.entries(graph.nodes).map(([id, step]) => [id, step.kind, step.next, step.else])])
+  const previous = useRef({ topology, selected })
+
+  // React Flow owns live positions and the viewport. Synchronize only the
+  // semantic graph, keeping a dragged step under the cursor at any zoom.
+  useLayoutEffect(() => {
+    if (!flow) return
+    const prior = previous.current
+    previous.current = { topology, selected }
+    if (topology === prior.topology) return
+    const positions = new Map(flow.getNodes().map(node => [node.id, node.position]))
+    let fit = false
+    for (const key of Object.keys(graph.nodes)) {
+      if (positions.has(key)) continue
+      if (drop.current?.id === key) positions.set(key, drop.current.position)
+      else {
+        positions.set(key, nextPosition(positions, prior.selected, graph.nodes[prior.selected]?.kind === 'end'))
+        fit = true
+      }
+    }
+    drop.current = null
+    const next = diagram(graph, w, positions)
+    flow.setNodes(next.nodes)
+    setEdges(next.edges)
+    if (fit) void flow.fitView()
+  }, [flow, graph, selected, topology, w])
+
+  return <ReactFlow<StepNode, Edge> id={id} defaultNodes={nodes} edges={edges} fitView minZoom={0.1} maxZoom={2}
+    onInit={ready} aria-label={w('canvasLabel')} forceColorMode={dark ? 'dark' : 'light'}
+    style={{ backgroundColor: 'var(--color-page)' }}
+    ariaLabelConfig={{
+      'node.a11yDescription.default': w('nodeHelp'), 'edge.a11yDescription.default': w('edgeHelp'),
+      'handle.ariaLabel': w('port'),
+      'node.a11yDescription.ariaLiveMessage': ({ x, y }) => w('moved') + ' ' + x + ', ' + y,
+    }}
+    onDragOver={event => {
+      if (!insert || !event.dataTransfer.types.includes(stepTransfer)) return
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'copy'
+    }}
+    onDrop={event => {
+      if (!insert || !flow) return
+      const type = event.dataTransfer.getData(stepTransfer)
+      const kind = kinds.find(step => step === type)
+      if (!kind) return
+      event.preventDefault()
+      const point = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+      const key = insert(kind)
+      if (key) drop.current = { id: key, position: { x: point.x - width / 2, y: point.y - height / 2 } }
+    }}
     nodeTypes={nodeTypes} deleteKeyCode={null} onNodeClick={(_, node) => select(node.id)}
-    onEdgeClick={(_, edge) => select(edge.source)}
+    onEdgeClick={(_, edge) => select(edge.source, edge.sourceHandle === 'else' ? 'else' : 'next')}
     isValidConnection={({ source, target }) => source !== target}
     onConnect={({ source, target, sourceHandle }) => connect(source, sourceHandle === 'else' ? 'else' : 'next', target)}>
-    <Background gap={22} size={1} />
+    <Background gap={22} size={1} bgColor="var(--color-page)" color="var(--color-divider)" />
     <GraphControls dark={dark} reset={reset} />
   </ReactFlow>
 }
 
 export function WorkflowCanvas(props: Props) {
-  const { i18n } = useWorkflowLabels(props.dark)
   const [reset, arrange] = useState(0)
-  // Only process topology is persisted. Keep the viewport and local drag
-  // positions stable while configuring the selected step.
-  const topology = Object.entries(props.graph.nodes).map(([id, node]) => [id, node.kind, node.next, node.else])
-  const key = JSON.stringify([i18n.locale, reset, props.graph.start, topology])
   return <Selected.Provider value={props.selected}>
-    <Diagram key={key} {...props} reset={() => arrange(value => value + 1)} />
+    <Diagram key={reset} {...props} reset={() => arrange(value => value + 1)} />
   </Selected.Provider>
 }

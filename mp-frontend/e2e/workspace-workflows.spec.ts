@@ -156,3 +156,104 @@ test('previews exactly the checked records, invalidates a changed input and laun
   await expect(dialog).toContainText('Process started')
   expect(submitted).toEqual(['Morning', 'Evening', 'Evening'].map(comment => ({ ids: [ids[0], ids[2]], values: { comment } })))
 })
+
+test('the workflow palette drops a step at the cursor after zoom and pan and saves the graph without canvas coordinates', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  iam.preferences = { mode: 'light', locale: 'ru' }
+  await page.setViewportSize({ width: 1760, height: 980 })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await configureOrders(page)
+  const definition = { label: 'Доставка', object, scope: 'object', start: 'end', nodes: { end: { kind: 'end' } } }
+  let saved = false
+  await page.route('**/api/web/admin/workflows/ship', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: { definition, revision: 1, published: 0 } })
+    expect(req.method()).toBe('PUT')
+    expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    const body = req.postDataJSON()
+    expect(body).toEqual({ revision: 1, definition: { ...definition, start: 'approval', nodes: {
+      ...definition.nodes, approval: { kind: 'approval', next: 'end', else: 'end', assignee: { ref: 'context.actor' }, task: { title: 'Проверить' } },
+    } } })
+    saved = true
+    return route.fulfill({ json: { definition: body.definition, revision: 2, published: 0 } })
+  })
+  await page.goto('/crm/workflows/ship')
+  const palette = page.getByRole('region', { name: 'Добавить шаг' })
+  const diagram = page.getByRole('application', { name: 'Схема процесса' })
+  const end = diagram.locator('[data-id="end"]')
+  await expect(end).toBeVisible()
+  await expect(diagram).toHaveCSS('color-scheme', 'light')
+  const background = diagram.locator('.react-flow__background')
+  const light = await background.evaluate(element => getComputedStyle(element).backgroundColor)
+  const original = (await end.boundingBox())!
+  await diagram.getByRole('button', { name: 'Отдалить' }).click()
+  await expect.poll(async () => (await end.boundingBox())!.width).toBeLessThan(original.width)
+  const bounds = (await diagram.boundingBox())!
+  const before = (await end.boundingBox())!
+  await page.mouse.move(bounds.x + 30, bounds.y + 105)
+  await page.mouse.down()
+  await page.mouse.move(bounds.x + 70, bounds.y + 165, { steps: 6 })
+  await page.mouse.up()
+  await expect.poll(async () => (await end.boundingBox())!.y).toBeGreaterThan(before.y)
+  const target = { x: Math.round(bounds.width / 2), y: 170 }
+  const pos = (await end.boundingBox())!
+  await palette.getByRole('button', { name: 'Согласование' }).dragTo(diagram, { targetPosition: target })
+  const step = diagram.locator('[data-id="approval"]')
+  await expect(step).toBeVisible()
+  const inserted = (await step.boundingBox())!
+  expect(Math.abs(inserted.x + inserted.width / 2 - bounds.x - target.x)).toBeLessThan(2)
+  expect(Math.abs(inserted.y + inserted.height / 2 - bounds.y - target.y)).toBeLessThan(2)
+  expect(await end.boundingBox()).toEqual(pos)
+  const panel = page.getByRole('tabpanel', { name: 'Настройки шага' })
+  await expect(panel).toHaveCSS('width', '640px')
+  expect((await panel.boundingBox())!.x).toBeGreaterThan(bounds.x + bounds.width)
+  const grid = panel.locator('section').first()
+  await expect(grid).toHaveCSS('grid-template-columns', '160px 160px 160px 160px')
+  const title = page.getByRole('textbox', { name: 'Заголовок задания' })
+  await expect(title).toBeVisible()
+  await expect(panel.locator('[data-field-type=long_text]')).toHaveCSS('width', '630px')
+  await expect(panel.locator('[data-field-type]').filter({ has: title })).toHaveCSS('width', '470px')
+  const approve = page.getByRole('textbox', { name: 'Текст согласования' })
+  await expect(panel.locator('[data-field-type]').filter({ has: approve })).toHaveCSS('width', '320px')
+  await title.fill('Проверить')
+  await page.getByRole('button', { name: 'Сохранить черновик' }).click()
+  await expect(page.getByText('Черновик сохранён')).toBeVisible()
+  expect(saved).toBe(true)
+  expect(await step.boundingBox()).toEqual(inserted)
+  iam.preferences = { mode: 'dark', locale: 'ru' }
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.reload()
+  await expect(diagram).toHaveCSS('color-scheme', 'dark')
+  await expect(background).not.toHaveCSS('background-color', light)
+})
+
+test('the workflow editor keeps translated fields and keyboard insertion reachable in a narrow workspace', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  iam.preferences = { mode: 'light', locale: 'ru' }
+  await page.setViewportSize({ width: 1160, height: 740 })
+  await configureOrders(page)
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    revision: 'a'.repeat(64), object, maxHops: 1, titleField: 'name', fields: {
+      name: { type: 'short_text', create: true, update: true, multiple: false,
+        attributes: [{ key: 'name', kind: 'text', role: 'value', sortable: true }],
+        settings: { label: 'Order name', translations: { ru: 'Название заказа' } } },
+    },
+  } }))
+  await page.goto('/crm/workflows?new=1')
+  const diagram = page.getByRole('application', { name: 'Схема процесса' })
+  await expect(diagram.locator('[data-id="end"]')).toBeVisible()
+  await page.getByRole('button', { name: 'Чтение записи' }).press('Enter')
+  const step = diagram.locator('[data-id="read"]')
+  await expect(step).toBeInViewport()
+  const panel = page.getByRole('tabpanel', { name: 'Настройки шага' })
+  await expect(panel).toBeVisible()
+  await panel.getByRole('combobox', { name: 'Поля для чтения' }).click()
+  await page.getByRole('option', { name: 'Название заказа' }).click()
+  await page.keyboard.press('Escape')
+  await expect(panel).toContainText('Название заказа')
+  await expect(panel).not.toContainText('workflows.')
+  await page.getByRole('tab', { name: 'Настройки процесса' }).click()
+  await expect(page.getByRole('textbox', { name: 'Ключ процесса' })).toBeVisible()
+})

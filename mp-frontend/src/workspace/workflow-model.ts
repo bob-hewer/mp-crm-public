@@ -15,7 +15,14 @@ export const taskSchema = z.strictObject({
   title: z.string().optional(), description: z.string().optional(), approve: z.string().optional(), reject: z.string().optional(),
 })
 export type Parameters = z.infer<typeof parameters>
-export const kinds = ['read', 'command', 'compound-command', 'condition', 'approval', 'form', 'wait', 'call', 'foreach', 'http', 'end'] as const
+export const stepGroups = {
+  records: ['read', 'command', 'compound-command'],
+  people: ['form', 'approval'],
+  flow: ['condition', 'wait', 'foreach', 'end'],
+  services: ['call', 'http'],
+} as const
+export const kinds = Object.values(stepGroups).flat()
+export const stepTransfer = 'application/x-mp-crm-workflow-step'
 export const operations = ['create', 'update', 'delete', 'transition', 'link', 'unlink'] as const
 export const scopes = ['object', 'record', 'selection'] as const
 export const valueTypes = ['text', 'integer', 'decimal', 'boolean', 'uuid', 'date', 'datetime', 'json']
@@ -89,6 +96,13 @@ export function newDraft(object: string): Draft {
   return { revision: 0, published: 0, definition: {
     object, label: '', scope: 'object', placements: ['button'], start: 'end', nodes: { end: { kind: 'end' } },
   } }
+}
+
+export function nextStepKey(kind: Kind, keys: string[]) {
+  const base = kind === 'compound-command' ? 'compoundCommand' : kind
+  let key = base
+  for (let suffix = 2; keys.includes(key); suffix++) key = base + suffix
+  return key
 }
 
 export function branching(kind: Kind) {

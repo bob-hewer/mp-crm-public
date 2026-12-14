@@ -1,5 +1,5 @@
 import { Tabs } from '@base-ui/react/tabs'
-import { IconArrowLeft, IconCheck, IconHistory, IconInbox, IconPlayerPlay, IconPlus, IconRefresh, IconRoute } from '@tabler/icons-react'
+import { IconArrowLeft, IconCheck, IconGripVertical, IconHistory, IconInbox, IconPlayerPlay, IconPlus, IconRefresh, IconRoute } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
@@ -12,13 +12,13 @@ import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { publishedActions, usePublishedActions, useWorkflowInbox, WorkflowDialog, type WorkflowSelection } from './Actions'
 import { Choice } from './BuilderFields'
 import { LaunchButton } from './WorkflowButton'
-import { Entry, Settings, useWorkflowCatalog, useWorkflowLabels } from './WorkflowFields'
+import { describeStep, Entry, Settings, useWorkflowCatalog, useWorkflowLabels } from './WorkflowFields'
 import { WorkflowHistory } from './WorkflowHistory'
 import { WorkflowNode } from './WorkflowNode'
 import { quiet, type Screen, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
 import {
-  addNode, branching, catalog, draftSchema, graphProblem, kinds, newDraft, removeNode, saveDefinition,
+  addNode, branching, catalog, draftSchema, graphProblem, newDraft, nextStepKey, removeNode, saveDefinition, stepGroups, stepTransfer,
   targets, workflowKey, type Definition, type Draft, type Kind, type Target,
 } from './workflow-model'
 
@@ -45,7 +45,7 @@ export function Workflows(props: Props) {
     queryFn: async ({ signal }) => draftSchema.parse(await request(endpoint + '/' + workflowKey.parse(key), { method: 'GET' }, signal)),
   })
   return <FieldSet usage="admin" locale={i18n.locale}>
-    <section className="@container min-h-0 flex-1 overflow-auto p-3 sm:p-5" aria-label={w(actionsOnly ? 'actionSettings' : 'title')}>
+    <section className={'@container min-h-0 min-w-0 flex-1 overflow-auto ' + (actionsOnly || !create && !key ? 'p-3 sm:p-5' : 'p-2')} aria-label={w(actionsOnly ? 'actionSettings' : 'title')}>
       {(key || actionsOnly) && !props.admin ? <Alert tone="error" dark={dark} title={t('denied')} /> :
         create ? <Editor key="create" {...props} source={newDraft(props.items.find(item => item.navigation)?.object || props.items[0]?.object || '')} /> :
         !key ? actionsOnly ? <List {...props} /> : <Library {...props} /> :
@@ -181,7 +181,7 @@ function List({ dark, csrfToken, actionsOnly, items }: Props) {
 }
 
 function Editor({ dark, csrfToken, items, workflowKey: initial, source, actionsOnly }: Props & { source: Draft }) {
-  const { w, t, problem, primary, action, i18n } = useWorkflowLabels(dark)
+  const { w, t, problem, primary, action } = useWorkflowLabels(dark)
   const navigate = useNavigate()
   const location = useLocation()
   const root = actionsOnly ? location.pathname : workflows
@@ -192,7 +192,7 @@ function Editor({ dark, csrfToken, items, workflowKey: initial, source, actionsO
   const [definition, set] = useState(source.definition)
   const [dialog, show] = useState<'history' | 'run' | 'leave' | 'stop' | 'reload'>()
   const [selected, select] = useState(definition.start || Object.keys(definition.nodes)[0] || '')
-  const [kind, pick] = useState<Kind>('wait')
+  const [panel, setPanel] = useState(initial && selected ? 'step' : 'process')
   const [branch, choose] = useState<Target>('next')
   const [name, rename] = useState('')
   const nodeKeys = Object.keys(definition.nodes)
@@ -200,7 +200,8 @@ function Editor({ dark, csrfToken, items, workflowKey: initial, source, actionsO
   const dirty = !base.revision || base.definition !== definition
   const ready = workflowKey.safeParse(key).success
   const invalid = graphProblem(definition)
-  const canInsert = workflowKey.safeParse(name).success && !['loop', 'context', 'input', ...nodeKeys].includes(name)
+  const validName = !name || workflowKey.safeParse(name).success && !['loop', 'context', 'input', ...nodeKeys].includes(name)
+  const canInsert = validName && nodeKeys.length < 64
   const edge = node && branching(node.kind) ? branch : 'next'
   const path = endpoint + '/' + key
   const execute = useMutation({
@@ -220,11 +221,11 @@ function Editor({ dark, csrfToken, items, workflowKey: initial, source, actionsO
       if (!initial) return navigate(actionsOnly ? '?edit=' + key : root + '/' + key, { replace: true })
       saved(next)
       set(next.definition)
-      if (!Object.hasOwn(next.definition.nodes, selected)) select(next.definition.start)
+      if (!Object.hasOwn(next.definition.nodes, selected)) focusStep(next.definition.start)
     },
     onError: error => {
       const name = error instanceof RecordRequestError && error.workflowIssue?.node
-      if (name && Object.hasOwn(definition.nodes, name)) select(name)
+      if (name && Object.hasOwn(definition.nodes, name)) focusStep(name)
     },
   })
   const launch = useMutation({
@@ -240,16 +241,22 @@ function Editor({ dark, csrfToken, items, workflowKey: initial, source, actionsO
     launch.reset()
     set(value)
   }
+  function focusStep(name: string, branch: Target = 'next') {
+    select(name)
+    choose(branch)
+    setPanel(name ? 'step' : 'process')
+  }
   function connect(source: string, branch: Target, target: string) {
     edit({ ...definition, nodes: { ...definition.nodes, [source]: { ...definition.nodes[source], [branch]: target } } })
-    select(source)
-    choose(branch)
+    focusStep(source, branch)
   }
-  function insert() {
-    edit(addNode(definition, selected, edge, name, kind))
-    select(name)
+  function insert(kind: Kind) {
+    if (!canInsert || busy) return
+    const id = name || nextStepKey(kind, nodeKeys)
+    edit(addNode(definition, selected, edge, id, kind))
+    focusStep(id)
     rename('')
-    choose('next')
+    return id
   }
   const busy = execute.isPending || launch.isPending || !initial && execute.isSuccess
   const error = execute.error ?? launch.error
@@ -258,7 +265,18 @@ function Editor({ dark, csrfToken, items, workflowKey: initial, source, actionsO
     issue ? [issue.node, issue.input].filter(Boolean).join(' · ') : undefined
   const close = () => show(undefined)
   const leave = () => void navigate(root)
-  return <div className="grid min-w-0 gap-3">
+  const stepLabel = (key: string) => describeStep(definition, key, w)
+  const feedback = <>
+    {error && <Alert tone="error" dark={dark} title={message ? w('invalid') : problem(error)} description={message} />}
+    {invalid && <Alert tone="warning" dark={dark} title={w(invalid)} />}
+    {execute.isSuccess && <p className="text-sm text-muted" role="status">{w(execute.variables + 'Done')}</p>}
+  </>
+  const settings = <>
+    <Entry dark={dark} label={w('key')} required value={key} change={setKey} disabled={!!base.revision}
+      issue={!ready && key ? w('keyRules') : undefined} />
+    <Settings dark={dark} value={definition} actionsOnly={actionsOnly} items={items} change={edit} />
+  </>
+  return <div className={actionsOnly ? 'grid min-w-0 gap-3' : 'flex h-full min-h-[26rem] min-w-0 flex-col gap-2'}>
     <header className="flex flex-wrap items-center gap-2">
       <ButtonControl label={t('back')} leading={<IconArrowLeft />} iconOnly appearance={action} disabled={busy}
         onClick={() => dirty ? show('leave') : leave()} />
@@ -278,51 +296,69 @@ function Editor({ dark, csrfToken, items, workflowKey: initial, source, actionsO
       <ButtonControl label={w('publish')} disabled={busy || dirty || !!invalid || base.revision === base.published}
         appearance={primary} leading={<IconCheck />} onClick={() => execute.mutate('publish')} />
     </header>
-    {error && <Alert tone="error" dark={dark} title={message ? w('invalid') : problem(error)} description={message} />}
-    {invalid && <Alert tone="warning" dark={dark} title={w(invalid)} />}
-    {execute.isSuccess && <p className="text-sm text-muted" role="status">{w(execute.variables + 'Done')}</p>}
     {actionsOnly && <p className="text-sm text-muted">{w('actionHelp')} {initial && !dirty &&
       <Link to={workflows + '/' + initial} className="underline">{w('editSteps')}</Link>}</p>}
-    <div inert={busy} className={actionsOnly ? 'mx-auto w-full max-w-xl' :
-      'grid min-w-0 items-start gap-3 @5xl:grid-cols-[minmax(16rem,20rem)_1fr] @7xl:grid-cols-[19rem_1fr_21rem]'}>
-      <div className="grid min-w-0 gap-2 rounded-lg border border-divider bg-surface p-3">
-        <Entry dark={dark} label={w('key')} required value={key} change={setKey} disabled={!!base.revision}
-          issue={!ready && key ? w('keyRules') : undefined} />
-        <Settings dark={dark} value={definition} actionsOnly={actionsOnly} items={items} change={edit} />
+    {actionsOnly ? <div inert={busy} className="mx-auto grid w-full max-w-xl gap-2 rounded-lg border border-divider bg-surface p-3">
+      {feedback}
+      {settings}
+    </div> : <div inert={busy} className="grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-2 @min-[500px]:grid-cols-[208px_minmax(0,1fr)]
+      @min-[1100px]:grid-cols-[208px_minmax(0,1fr)_640px] @min-[1100px]:grid-rows-[minmax(0,1fr)]">
+      <section aria-label={w('addStep')} className="min-w-0 overflow-y-auto rounded-lg bg-surface p-2
+        @max-[500px]:max-h-56 @min-[500px]:@max-[1100px]:h-[65dvh]">
+        <h2 className="mb-1 font-semibold">{w('addStep')}</h2>
+        <Entry dark={dark} label={w('stepKey')} value={name} change={rename}
+          description={w('stepKeyHelp')} issue={!validName ? w('keyRules') : undefined} />
+        {node && branching(node.kind) && <Choice dark={dark} label={w('branch')} items={targets} value={branch}
+          display={key => w(key === 'next' ? 'yes' : 'no')} change={key => choose(key === 'next' ? 'next' : 'else')} />}
+        {nodeKeys.length >= 64 && <p role="status">{w('stepLimit')}</p>}
+        {Object.entries(stepGroups).map(([group, types]) => <section key={group}>
+          <h3 className="mt-3 mb-1 text-sm font-semibold text-muted">{w('group.' + group)}</h3>
+          <ul>{types.map(kind => <li key={kind}>
+            <ButtonControl label={w(kind)} appearance={{ ...action, variant: 'ghost' }} leading={<IconGripVertical />}
+              className="w-full cursor-grab! justify-start! py-1 text-start whitespace-normal! active:cursor-grabbing!"
+              disabled={!canInsert} draggable={canInsert} onClick={() => insert(kind)}
+              onDragStart={event => {
+                event.dataTransfer.effectAllowed = 'copy'
+                event.dataTransfer.setData(stepTransfer, kind)
+              }} />
+          </li>)}</ul>
+        </section>)}
+        <p className="mt-3 text-xs text-muted">{w('canvas')}</p>
+      </section>
+      <div className="min-w-0 overflow-hidden rounded-lg border border-divider @max-[1100px]:h-[65dvh]">
+        <Suspense fallback={<p role="status">{t('loading')}</p>}>
+          <Canvas dark={dark} graph={definition} selected={selected} select={focusStep} connect={connect}
+            insert={canInsert ? insert : undefined} />
+        </Suspense>
       </div>
-      {!actionsOnly && <div className="grid min-w-0 gap-2 @5xl:row-span-2 @7xl:row-span-1">
-        <div className="grid gap-2 @3xl:grid-cols-2">
-          <Choice dark={dark} label={w('start')} items={nodeKeys} value={definition.start} change={start => edit({ ...definition, start })} />
-          <Choice dark={dark} label={w('selected')} items={nodeKeys} value={selected} change={name => { select(name); choose('next') }} />
-        </div>
-        <p className="text-sm text-muted">{w('canvas')}</p>
-        <div className="h-[clamp(20rem,48dvh,44rem)] overflow-hidden rounded-xl border border-divider">
-          {nodeKeys.length > 0 && <Suspense fallback={<p role="status">{t('loading')}</p>}>
-            <Canvas dark={dark} graph={definition} selected={selected} select={id => { select(id); choose('next') }} connect={connect} />
-          </Suspense>}
-        </div>
-        <div className="grid min-w-0 items-end gap-2 @3xl:grid-cols-2">
-          <Choice dark={dark} label={w('type')} items={kinds} display={w} value={kind}
-            change={kind => pick(kinds.find(value => value === kind)!)} />
-          {node && branching(node.kind) && <Choice dark={dark} label={w('branch')} items={targets} value={branch}
-            display={key => w(key === 'next' ? 'yes' : 'no')} change={key => choose(key === 'next' ? 'next' : 'else')} />}
-          <Entry dark={dark} label={w('stepKey')} value={name} change={rename}
-            issue={name && !canInsert ? w('keyRules') : undefined} />
-          <ButtonControl label={w('addStep')} appearance={action} leading={<IconPlus />}
-            disabled={!canInsert || nodeKeys.length >= 64} onClick={insert} />
-        </div>
-      </div>}
-      {!actionsOnly && node && <div className="min-w-0 rounded-lg border border-divider bg-surface p-3">
-        <WorkflowNode key={selected} dark={dark} csrfToken={csrfToken} name={selected} current={key} definition={definition} items={items}
-          change={step => edit({ ...definition, nodes: { ...definition.nodes, [selected]: step } })}
-          remove={() => {
-            const next = removeNode(definition, selected)
-            edit(next)
-            select(next.start)
-            choose('next')
-          }} />
-      </div>}
-    </div>
+      <Tabs.Root value={node ? panel : 'process'} onValueChange={setPanel}
+        className="@container/inspector flex min-h-0 w-full max-w-[640px] flex-col justify-self-end rounded-lg bg-surface @max-[1100px]:col-span-full">
+        <ViewTabList label={w('settings')} dark={dark}>
+          {node && <ViewTab name={w('stepSettings')} value="step" active={panel === 'step'} />}
+          <ViewTab name={w('processSettings')} value="process" active={panel === 'process' || !node} />
+        </ViewTabList>
+        <div className="shrink-0 px-[5px] empty:hidden">{feedback}</div>
+        <Tabs.Panel value="process" className="min-h-0 overflow-y-auto">
+          <div className="grid gap-2 p-2">
+            {nodeKeys.length > 0 && <Choice dark={dark} label={w('start')} items={nodeKeys} display={stepLabel} value={definition.start}
+              change={start => edit({ ...definition, start })} />}
+            {settings}
+          </div>
+        </Tabs.Panel>
+        {node && <Tabs.Panel value="step" className="min-h-0 overflow-y-auto">
+          <div className="p-[5px]">
+            <Choice dark={dark} label={w('selected')} items={nodeKeys} display={stepLabel} value={selected} change={focusStep} />
+          </div>
+          <WorkflowNode key={selected} dark={dark} csrfToken={csrfToken} name={selected} current={key}
+            definition={definition} items={items} change={step => edit({ ...definition, nodes: { ...definition.nodes, [selected]: step } })}
+            remove={() => {
+              const next = removeNode(definition, selected)
+              edit(next)
+              focusStep(next.start)
+            }} />
+        </Tabs.Panel>}
+      </Tabs.Root>
+    </div>}
     {dialog === 'history' && <WorkflowHistory dark={dark} csrfToken={csrfToken} process={key} close={close} />}
     {dialog === 'run' && launch.data && <WorkflowDialog dark={dark} csrfToken={csrfToken}
       picked={{ action: launch.data, title: launch.data.label }} close={close} />}
