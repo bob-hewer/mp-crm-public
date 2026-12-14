@@ -47,6 +47,10 @@ export function LiveRecordTable({ object, csrfToken, onReset, label, emptyLabel,
   // The byte limit can end a page before the requested row count. Never
   // count these missing rows as prefetched or leave a distant jump empty.
   const rangeRef = useRef<TableWindow>(undefined)
+  // A short first page can arrive before the browser reports the scroll back to the top.
+  // Never use the last visible row of the previous selection to request another page.
+  useLayoutEffect(() => { rangeRef.current = undefined }, [criteria, sort])
+
   const short = live.nextCursor && live.query?.offset === offset && live.rows.length < limit
   useLayoutEffect(() => {
     const range = rangeRef.current

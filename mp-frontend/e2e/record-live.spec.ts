@@ -202,6 +202,7 @@ test('changing only a polymorphic target type hides the previous qualified path'
 
 test('a virtual table moves the active window and columns on a single socket', async ({ page }) => {
   const { frame, reads, queries } = await setup(page)
+  await page.clock.install()
   await page.goto('/e2e/relations.html?live-table')
   const table = page.getByRole('table')
   const viewport = table.locator('..')
@@ -241,15 +242,23 @@ test('a virtual table moves the active window and columns on a single socket', a
   await expect.poll(() => queries.length).toBe(5)
   respond()
   await expect(table.getByText('field30-1000', { exact: true })).toBeVisible()
+  // Finish the previous scroll, then deliver a short search result before the reset scroll event.
+  await page.clock.fastForward(1000)
+  await viewport.evaluate(el => {
+    el.addEventListener('scroll', event => event.stopImmediatePropagation(), { capture: true, once: true })
+  })
   await page.getByRole('searchbox').fill('x')
   await expect.poll(() => queries.length).toBe(6)
   expect(queries[5]).toMatchObject({ search: 'x', offset: 0, sort: queries[3].sort })
   respond(16)
+  await expect(table.getByText('field30-1000', { exact: true })).toHaveCount(0)
+  await viewport.dispatchEvent('scroll')
   await expect(table.getByText('field30-0', { exact: true })).toBeVisible()
   expect(await viewport.evaluate(el => el.scrollTop)).toBe(0)
   await viewport.evaluate(el => { el.scrollTop = 820 })
   await expect.poll(() => queries.length).toBe(7)
   expect(queries[6].offset).toBeGreaterThan(15)
+  expect(queries[6].offset).toBeLessThanOrEqual(20)
   respond(16)
   await expect(table.getByText('field30-20', { exact: true })).toBeVisible()
   expect(queries).toHaveLength(7)
