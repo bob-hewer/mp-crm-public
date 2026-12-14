@@ -40,6 +40,7 @@ The [entry flow](../docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) us
 | Workspace → [Auth](src/Auth.stories.tsx) | Login, Registration and Invitation. The registration examples also show separate full name, email and username inputs. An invited address is locked. Choose Login Warning, Login Locked or Login Blocked to compare restrictions. |
 | Workspace → [Home](src/Home.stories.tsx) | Profile, loading, profile failure and sign-out failure. |
 | Workspace → [Shell](src/ui/shell/Shell.stories.tsx) | Switch [object views](../docs/architecture/RECORD_VIEWS.md#workspace-preview), try contextual search, add sample records and use the account menu to compare access as different users. |
+| [Календарь](src/ui/calendar/Calendar.stories.tsx) | Compare [calendar views](../docs/architecture/RECORD_VIEWS.md#calendar-previews) with local studio bookings. Drag a booking between rooms and click it to inspect the new time and room. |
 | Foundations → [Typography](src/ui/Typography.stories.tsx), [Type Scale](src/ui/TypeScale.stories.tsx) and [Order Preview](src/ui/OrderPreview.stories.tsx) | Compare twelve font families, adjust text roles, and preview spacing, surfaces and buttons on a sample order. |
 | Foundations → [Primitives](src/ui/Primitives.stories.tsx) and [Tags](src/ui/Tags.stories.tsx) | Compare control sizes, states, grouped segments, badges, pills, icons and avatars. |
 | Foundations → [Fields](src/ui/Fields.stories.tsx) | Try tiled or linear card fields, including read-only values. Open Relations and Restricted Relations to compare navigation, tags, collections and labels without card access. |
@@ -81,7 +82,7 @@ To verify a static build of the catalog, run `pnpm exec storybook build` in this
 
 | Area | Browser coverage |
 | --- | --- |
-| Entry and workspace | [Registration and login](e2e/auth.spec.ts), [account page](e2e/home.spec.ts) with intercepted IAM responses, [workspace shell](e2e/shell.spec.ts) with local data |
+| Entry and workspace | [Registration and login](e2e/auth.spec.ts), [account page](e2e/home.spec.ts) with intercepted IAM responses, [workspace shell](e2e/shell.spec.ts) and [calendar views](e2e/calendar-views.spec.ts) with local data |
 | Fields | [Layouts and usage](e2e/field-layout.spec.ts), [editing](e2e/field-edit.spec.ts), [clear and copy](e2e/field-clear.spec.ts), [validation](e2e/field-validation.spec.ts), [dates and duration](e2e/calendar.spec.ts), [international phone numbers](e2e/phone.spec.ts) |
 | Relations | [Pickers](e2e/relations.spec.ts), [tags](e2e/relation-tags.spec.ts), [collections](e2e/relation-collections.spec.ts), [polymorphic links](e2e/polymorphic.spec.ts), [linear layouts](e2e/linear-relations.spec.ts), [clearing and atomic membership edits](e2e/relation-clear.spec.ts) |
 | Editors and feedback | [Monaco expressions](e2e/expressions.spec.ts), [Tiptap blocks](e2e/rich-text.spec.ts), [covers](e2e/cover.spec.ts), [components, local files and messages](e2e/components.spec.ts) |

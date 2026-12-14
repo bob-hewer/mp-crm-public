@@ -14,6 +14,14 @@ The [workspace calendar](../../mp-frontend/src/ui/shell/ShellCalendar.tsx) start
 
 These examples simulate visibility within one browser. The [saved view API](QUERY_API_GO.md#saved-views) supports personal and administrator-managed shared scopes. A future integration needs a contract for individual recipients, presentation kind and grouping, plus a translation from the preview's text match to an object filter. Keep test identities and browser-only definitions out of authenticated requests.
 
+## Calendar previews
+
+The [calendar stories](../../mp-frontend/src/ui/calendar/Calendar.stories.tsx) use the workspace calendar with a separate period selector. When several layouts fit the period, a second group switches between them. The standard calendar offers a day grid and a schedule for day, week, month and year, an hourly grid for day and week, and a year arranged by month.
+
+The resource calendar places rooms in columns and supports both grids for day and week plus a monthly grid. The resource timeline places rooms in rows and spans a day, week, month or year. Gantt opens a separate instance of the same timeline. Dependencies, milestones and deadlines remain future work.
+
+Click a booking to inspect its room and interval. A drag updates the time and assigned room together. End dates are exclusive, so the details show the last occupied day of an all-day booking. Each story keeps its own edits in memory across period, theme and language changes. Reloading the story restores the samples.
+
 ## Applying a view
 
 1. Fetch `GET /records/{object}/views` under the browser or integration prefix. The response lists the views available to this actor, creation capabilities and independently versioned personal preferences.

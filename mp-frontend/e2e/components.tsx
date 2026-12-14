@@ -19,6 +19,11 @@ async function preview() {
     const { default: { component: Records } } = await import('../src/ui/records/Records.stories')
     return <Records />
   }
+  const kind = params.get('calendar')
+  if (kind === 'standard' || kind === 'resources' || kind === 'timeline' || kind === 'gantt') {
+    const { default: { component: CalendarPreview } } = await import('../src/ui/calendar/Calendar.stories')
+    return <CalendarPreview kind={kind} />
+  }
   if (params.has('feedback')) {
     const { default: { component: Feedback } } = await import('../src/ui/feedback/Feedback.stories')
     return <Feedback mode="all" />

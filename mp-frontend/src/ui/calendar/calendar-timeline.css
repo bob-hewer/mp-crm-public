@@ -1,0 +1,38 @@
+/* Public FullCalendar hooks for the horizontal resource scale. */
+.crm-calendar .calendar-timeline-header {
+  background: var(--color-record-header);
+  color: var(--color-record-header-ink);
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.crm-calendar .calendar-timeline-divider {
+  background: var(--color-record-divider);
+  width: 1px;
+}
+
+.crm-calendar .calendar-timeline-cell {
+  background: var(--color-record-row);
+  padding-inline: calc(var(--spacing) * 2);
+}
+
+.crm-calendar :is(.calendar-timeline-cell, .calendar-timeline-lane) {
+  justify-content: center;
+  border-color: var(--color-record-divider);
+}
+
+.crm-calendar .calendar-timeline-lane:hover {
+  background: color-mix(in srgb, var(--color-record-hover) 45%, transparent);
+}
+
+/* Short bookings stay clickable at year scale. The overflow hint still reads their title. */
+.crm-calendar .calendar-year .calendar-event {
+  container: year-booking / inline-size;
+}
+
+@container year-booking (width < 2rem) {
+  .crm-calendar .calendar-event-title {
+    opacity: 0;
+  }
+}
