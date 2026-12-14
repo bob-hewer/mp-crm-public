@@ -159,9 +159,10 @@ export function timelineOptions(prefix: TimelineFamily): CalendarOptions {
     resourceCellContent: ({ resource }) => resource && studioLabel(resource),
     resourceLaneClass: 'calendar-timeline-lane [&_.calendar-event]:mx-0! [&_.calendar-event]:my-[calc(var(--spacing)/8)]!',
     // The classic theme contributes a larger bottom spacer. Keep both
-    // sides equal and leave the same total height for a resource row.
-    resourceLaneTopClass: 'h-1.75!',
-    resourceLaneBottomClass: 'h-1.75!',
+    // sides equal. The empty spacers only set height, so a fixed width keeps
+    // Scheduler's ResizeObserver out of horizontal zoom frames.
+    resourceLaneTopClass: 'h-1.75! w-px!',
+    resourceLaneBottomClass: 'h-1.75! w-px!',
     slotHeaderAlign: 'center',
     slotHeaderInnerClass: 'calendar-timeline-label mx-0! px-0! text-xs! leading-5! text-center',
     slotHeaderClass: info => '@container/slot calendar-timeline-header'

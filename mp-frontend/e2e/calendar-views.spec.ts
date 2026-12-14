@@ -289,6 +289,30 @@ for (const [kind, title] of [['gantt', 'Гантт'], ['timeline', 'Таймла
     await expect(page.getByRole('dialog')).toContainText(kind === 'gantt' ? '10:30–12:30' : '10:30–13:30')
   })
 
+  test(title + ' formats hourly labels only near the visible window on zoom', async ({ page }) => {
+    await openCalendar(page, kind, title)
+    await selectPeriod(page, 'Неделя')
+    // Count work, not wall time. The hourly buffer contains 21 days, although
+    // only one day and its overscan need formatted labels on this transition.
+    const counter = await page.evaluateHandle(() => {
+      const format = Intl.DateTimeFormat.prototype.formatToParts
+      let calls = 0
+      Intl.DateTimeFormat.prototype.formatToParts = function (date) {
+        calls++
+        return format.call(this, date)
+      }
+      return () => {
+        Intl.DateTimeFormat.prototype.formatToParts = format
+        return calls
+      }
+    })
+    await selectPeriod(page, 'День')
+    const hours = page.locator('.calendar-timeline-header[data-date*="T"]')
+    await expect(hours.filter({ hasText: '12:00' }).first()).toBeVisible()
+    const calls = await counter.evaluate(stop => stop())
+    expect(calls).toBeLessThan(24 * 7)
+  })
+
   test(title + ' virtualizes time steps and continues beyond the original window', async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', error => errors.push(error.message))

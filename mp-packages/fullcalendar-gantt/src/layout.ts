@@ -24,7 +24,7 @@ export type Side = 'start' | 'finish'
 export function projectTask(task: GanttTask, row: Row, axis: TimeAxis) {
   const y = row.top + row.height / 2
   const start = axis.project(task.start)
-  const end = axis.project(task.end)
+  const end = task.milestone ? start : axis.project(task.end)
   const visible = (date: Date, x: number) =>
     date >= axis.start && date < axis.end && x >= 0 && x < axis.width
   const diamond = task.milestone && visible(task.start, start)

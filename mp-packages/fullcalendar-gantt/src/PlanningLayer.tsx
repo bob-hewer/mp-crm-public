@@ -1,10 +1,13 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react'
 import { connectedEdges, dependencyPath, movePoint, projectTask, taskIndex, type Point, type Row, type Side, type TimeAxis } from './layout'
 import { canConnect, type GanttConfig } from './model'
 import { useTaskDrag } from './useTaskDrag'
 
 // Only this layer consumes animation frames. Scheduler keeps its final layout.
-export const TimelineScale = createContext(1)
+export const TimelineScale = createContext<{
+  readScale: () => number
+  subscribe: (listener: () => void) => () => void
+}>({ readScale: () => 1, subscribe: () => () => {} })
 
 type Port = { id: string; side: Side }
 type Drag = { id: string; side: Side; origin: Point; cursor?: Point }
@@ -19,11 +22,12 @@ type Props = {
 export function PlanningLayer({ config, rows, rowTops, rowHeights, axis: base }: Props) {
   // Project only time coordinates during a zoom. Ports, arrow
   // tips, bend radii and the routing clearances all stay in screen pixels.
-  const scale = useContext(TimelineScale)
-  const axis = scale === 1 ? base : {
+  const motion = useContext(TimelineScale)
+  const scale = useSyncExternalStore(motion.subscribe, motion.readScale)
+  const axis = useMemo(() => scale === 1 ? base : {
     ...base, width: base.width * scale, snapWidth: base.snapWidth * scale,
     project: (date: Date) => base.project(date) * scale,
-  }
+  }, [base, scale])
   const { labels, tasks, onToggleDependency, onEdit, onOpen } = config
   const arrowId = useId()
   const canvas = useRef<HTMLDivElement>(null)
@@ -39,15 +43,19 @@ export function PlanningLayer({ config, rows, rowTops, rowHeights, axis: base }:
   const lookup = useMemo(() => taskIndex(tasks), [tasks])
   const source = useMemo(() => lookup(tasks), [lookup, tasks])
   const preview = useTaskDrag(canvas, axis, config, source.byId, setInvalid)
-  const index = preview && preview !== tasks ? lookup(preview) : source
-  const { byId } = index
-  // Use one projection for all affected rows, including clipped endpoints.
-  const items = rows.flatMap(row => {
-    const task = byId(row.id)
-    return task ? [projectTask(task, row, axis)] : []
-  })
-  const positions = new Map(items.map(item => [item.task.id, item]))
-  const edges = connectedEdges(positions, index, axis, rowTops, rowHeights)
+  // Moving the free end of a new link only changes the guide. Keep the existing
+  // routes until a row, obstacle or the projection itself changes.
+  const { byId, items, positions, edges } = useMemo(() => {
+    const index = preview && preview !== tasks ? lookup(preview) : source
+    const items = rows.flatMap(row => {
+      const task = index.byId(row.id)
+      return task ? [projectTask(task, row, axis)] : []
+    })
+    const positions = new Map(items.map(item => [item.task.id, item]))
+    const edges = connectedEdges(positions, index, axis, rowTops, rowHeights)
+      .map(edge => ({ ...edge, path: dependencyPath(edge.finish, edge.start, items) }))
+    return { byId: index.byId, items, positions, edges }
+  }, [preview, tasks, lookup, source, rows, axis, rowTops, rowHeights])
   const active = selected && positions.get(selected.id)?.[selected.side] ? selected : undefined
 
   const hasInteraction = !!(selected || drag || invalid || link)
@@ -184,7 +192,7 @@ export function PlanningLayer({ config, rows, rowTops, rowHeights, axis: base }:
             <path d="M0 0 L7 4 L0 8 Z" fill="currentColor" />
           </marker>
         </defs>
-        {edges.map(({ from, to: task, start, finish }) => {
+        {edges.map(({ from, to: task, path }) => {
           const id = from.id
           const chosen = link?.from === id && link.to === task.id
           const selectLink = () => {
@@ -194,7 +202,7 @@ export function PlanningLayer({ config, rows, rowTops, rowHeights, axis: base }:
           }
           return (
             <path key={JSON.stringify([id, task.id])} data-from={id} data-to={task.id}
-              d={dependencyPath(finish, start, items)} markerEnd={`url(#${arrowId})`}
+              d={path} markerEnd={`url(#${arrowId})`}
               className="mp-gantt-link" role="button" tabIndex={0}
               aria-label={labels.dependency(from.title, task.title)} aria-pressed={chosen} onClick={selectLink}
               onKeyDown={event => {

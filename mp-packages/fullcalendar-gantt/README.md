@@ -8,9 +8,11 @@ Register `timelinePlugin` for resource rows or `ganttPlugin` for task rows. Both
 
 The [Scheduler patch](patches/react-scheduler-7.1.5.patch) measures the remaining buffer in pixels across both header rows and the time grid. Their shared window advances when any row runs low. The remaining reserve follows the most recent scroll distance, up to half of the buffer. A jump past the mounted cells forces a synchronous refill. The patch also indexes projected event spans per lane and scale. Prefix maxima keep long events visible even when their starts lie outside the window. Both timelines retain partial days on coarse scales and use `eventMinWidth: 0` so endpoints follow the grid even below one pixel.
 
+With explicit header formats, the grid profile depends on the date range, locale and slot settings. Changes to the viewport or task callbacks reuse it. The upper tier merges matching headings. The bottom tier formats only mounted cells, preserving the exact instant for repeated hours. Empty vertical spacers have a fixed width so resizing a lane does not trigger a new height measurement.
+
 The [gesture handlers](../../mp-frontend/src/ui/calendar/timeline-gestures.ts) combine pointer or wheel input once per animation frame. During a header drag, the controller reuses the mounted cells until the grid step changes, the gesture needs more buffer or the pointer is released. Wheel bursts share the same projection. If a zoom-out would expose unmounted slots, the controller first fits the larger window and animates from the previous visual scale around the pointer. Reduced motion skips wheel easing. The [scale model](../../mp-frontend/src/ui/calendar/timeline-scale.ts) anchors the same instant across changes between elapsed hours and local calendar intervals, including unequal months.
 
-Both canvases use the same scale and offset for time coordinates. Text, ports, arrowheads and routing clearances stay in CSS pixels. The planning layer reads the scale through `TimelineScale` so zoom previews can update its geometry without rebuilding Scheduler on every frame.
+Both canvases use the same scale and offset for time coordinates. Text, ports, arrowheads and routing clearances stay in CSS pixels. The `TimelineScale` context provides a stable subscription. Only the planning layer reads frame updates. Changing a free link endpoint reuses the existing routes until a row, obstacle or projection changes.
 
 ## Gantt integration
 

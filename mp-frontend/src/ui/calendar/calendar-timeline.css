@@ -80,6 +80,13 @@
   }
 }
 
+/* Stop per-frame viewport variables at the last element that uses them.
+   Gantt projects its own coordinates. Labels and icons stay in screen pixels. */
+.crm-calendar :is(.mp-gantt, .calendar-event-inner, .calendar-timeline-label) {
+  --timeline-scale: initial;
+  --timeline-offset: initial;
+}
+
 .crm-calendar [data-timeline-canvas=header] {
   touch-action: none;
   user-select: none;

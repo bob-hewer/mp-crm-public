@@ -131,14 +131,12 @@ function createMotion(host?: RefObject<HTMLDivElement | null>) {
 
 const idleMotion = createMotion()
 
-// A horizontal pan only translates both canvases. Notify React only when
-// the planning layer needs to reproject its screen-sized link geometry.
+// Keep the provider stable. Only Gantt's planning layer consumes zoom frames.
 export function TimelineMotion({ motion = idleMotion, children }: {
   motion?: ReturnType<typeof createMotion>
   children: ReactNode
 }) {
-  const scale = useSyncExternalStore(motion.subscribe, motion.readScale)
-  return <TimelineScale value={scale}>{children}</TimelineScale>
+  return <TimelineScale value={motion}>{children}</TimelineScale>
 }
 
 function buffer(scale: ReturnType<typeof timelineScale>) {
@@ -270,10 +268,11 @@ export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, tod
     },
   }), [target, scale, center, calendar, locale])
 
+  const visibleYears = scale.step === 'Year' ? scale.count : 0
   const slotHeaderContent = useCallback((info: SlotHeaderInfo) =>
     info.level && info.view.type.endsWith('Year')
-      ? <YearRange center={center} count={scale.count} />
-      : slotLabel(info), [center, scale.count])
+      ? <YearRange center={center} count={visibleYears} />
+      : slotLabel(info), [center, visibleYears])
 
   if (!family) return
   const mode = family + scale.step

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { movePoint, type TimeAxis } from './layout'
 import type { GanttConfig, GanttTask } from './model'
 import type { ScheduleEdit } from './schedule'
@@ -169,19 +169,30 @@ export function useTaskDrag(
     }
   }, [canvas, config, byId, reportInvalid])
 
+  const changed = useMemo(() => preview && preview !== config.tasks
+    ? preview.filter((task, i) => task !== config.tasks[i]) : undefined, [preview, config.tasks])
+
+  // Scrolling can replace DOM lanes while the drag stays on the same snap.
+  // Refresh those lanes without resetting the finish cells in the fixed pane.
+  const { onPreview } = config
+  const active = !!changed
   useLayoutEffect(() => {
-    if (!preview || preview === config.tasks) return
+    if (active && onPreview) return () => onPreview([])
+  }, [active, onPreview])
+  useLayoutEffect(() => {
+    if (changed) onPreview?.(changed)
+  }, [changed, onPreview])
+
+  useLayoutEffect(() => {
+    if (!changed) return
     const surface = canvas.current!.parentElement!
-    const changed = preview.filter((task, i) => task !== config.tasks[i])
     const ids = new Set(changed.map(t => t.id))
     const lanes = Array.from(surface.querySelectorAll<HTMLElement>('[data-resource-id]'))
       .filter(el => ids.has(el.dataset.resourceId!))
     for (const lane of lanes) lane.dataset.previewing = ''
-    config.onPreview?.(changed)
     return () => {
       for (const lane of lanes) delete lane.dataset.previewing
-      config.onPreview?.([])
     }
-  }, [canvas, preview, config, axis])
+  }, [canvas, changed, axis])
   return preview
 }

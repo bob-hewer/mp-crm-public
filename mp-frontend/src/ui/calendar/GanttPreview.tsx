@@ -261,8 +261,8 @@ export function GanttPreview({ context, text, today, open }: CalendarPreviewProp
         eventResourceEditable: false,
         eventInnerClass: 'calendar-event-inner calendar-gantt-bar',
         resourceLaneClass: 'calendar-timeline-lane [&_.calendar-event]:m-0! [&_.calendar-event]:touch-none',
-        resourceLaneTopClass: 'h-1.5!',
-        resourceLaneBottomClass: 'h-1.5!',
+        resourceLaneTopClass: 'h-1.5! w-px!',
+        resourceLaneBottomClass: 'h-1.5! w-px!',
       },
     }
   }, [context.locale, context.dark, tasks, resources, text, open, steps, plan, auto, failed, preview])

@@ -24,7 +24,15 @@ diff --git a/chunks/1c56f06f.js b/chunks/1c56f06f.js
 +            last.index + 1 < this.items.length ? last.start + last.size - scroll - this.viewportSize : Infinity);
 +    }
      _handleViewportChange() {
-@@ -1272,4 +1285,30 @@
+@@ -1119,3 +1132,6 @@
+         this.handleTimeCellHeightChange = (val, key, oldVal) => {
+-            const spreadsheetHeight = this.dataGridEntityInnerHeightMap.current.get(key) ?? this.estimatedRowHeight;
++            const measured = this.dataGridEntityInnerHeightMap.current.get(key);
++            // An event entering/leaving a virtual lane need not move any row.
++            if (this.context.options.mpTimeline && measured != null && measured >= (oldVal || 0) && measured >= val) return;
++            const spreadsheetHeight = measured ?? this.estimatedRowHeight;
+             this.handleBodyRowHeightChange(key, Math.max(spreadsheetHeight, oldVal || 0), Math.max(spreadsheetHeight, val));
+@@ -1272,4 +1288,30 @@
          this.handleTimeScroll = (_isDevice, scroll) => {
 +            const distance = Math.abs(scroll - this.scroll.x);
              this.scroll.x = scroll;
@@ -56,7 +64,7 @@ diff --git a/chunks/1c56f06f.js b/chunks/1c56f06f.js
 +            if (remaining < 0) flushSync(update);
 +            else update();
          };
-@@ -1496,2 +1535,9 @@
+@@ -1496,2 +1538,9 @@
          const forcedTimeScroll = this.computeTimeScroll();
 +        // Keep the previous viewport mounted while the finer grid expands into place.
 +        if (options.mpTimeline) {
@@ -66,34 +74,34 @@ diff --git a/chunks/1c56f06f.js b/chunks/1c56f06f.js
 +            timeHeaderVirtualizers[timeHeaderVirtualizers.length - 1].overscan = extra;
 +        }
          const slotDatePositions = this.slotVirtualizer.computePositions(tDateProfile.slotKeys, virtualizationDisabled, forcedTimeScroll);
-@@ -1570,3 +1616,3 @@
+@@ -1570,3 +1619,3 @@
                                                          cellColIndex: colSpecs.length,
 -                                                    }), role: "columnheader", "aria-rowspan": totalHeaderRowSpan, className: classNames.srOnly, children: options.eventsHint }) }), jsxs("div", { "aria-hidden": true, className: joinClassNames(// TODO: DRY
 +                                                    }), role: "columnheader", "aria-rowspan": totalHeaderRowSpan, className: classNames.srOnly, children: options.eventsHint }) }), jsxs("div", { "aria-hidden": true, "data-timeline-canvas": options.mpTimeline && "header", className: joinClassNames(// TODO: DRY
                                                  classNames.rel, // origin for now-indicator
-@@ -1582,5 +1628,2 @@
+@@ -1582,5 +1631,2 @@
                                                          const shift = computeShift(headerCellPositions);
 -                                                        if (shift) {
 -                                                            timeHeaderVirtualizers[rowIndex].computePositions(cells, virtualizationDisabled, forcedTimeScroll);
 -                                                        }
                                                          return (jsx(TimelineHeaderRow, { className: joinClassNames(classNames.rel, classNames.grow), dateProfile: props.dateProfile, tDateProfile: tDateProfile, nowDate: props.nowDate, nowMs: props.nowMs, todayRange: props.todayRange, rowLevel: rowLevel, cells: cells, slotWidth: slotWidth, innerWidthRef: this.headerRowInnerWidthMap.createRef(rowIndex), innerHeighRef: this.timelineHeaderRowInnerHeightMap.createRef(rowIndex), insetInlineStart: shift && shift[0], width: shift ? (shift[1] - shift[0]) : undefined, cellStartIndex: shift && shift[2], cellCount: headerCellPositions.length }, rowIndex));
-@@ -1612,3 +1655,3 @@
+@@ -1612,3 +1658,3 @@
                                      // horizontal scrollbars when there normally wouldn't be any
 -                                    props.slotLiquid && classNames.crop), style: {
 +                                    props.slotLiquid && classNames.crop), "data-timeline-canvas": options.mpTimeline && "body", style: {
                                          minWidth: timeCanvasWidth,
-@@ -1623,2 +1666,2 @@
+@@ -1623,2 +1669,2 @@
                                                  bottom: yFillHeight == null ? 0 : undefined,
 -                                                insetInlineStart: slotDateShift?.[0],
 +                                                insetInlineStart: timelineLength(tDateProfile, slotDateShift?.[0], true),
-@@ -1635,4 +1678,4 @@
+@@ -1635,4 +1681,4 @@
                                                  top: 0,
 -                                                insetInlineStart: slotDateShift?.[0],
 -                                                width: slotDateShift ? (slotDateShift[1] - slotDateShift[0]) : undefined,
 +                                                insetInlineStart: timelineLength(tDateProfile, slotDateShift?.[0], true),
 +                                                width: slotDateShift ? timelineLength(tDateProfile, slotDateShift[1] - slotDateShift[0]) : undefined,
                                              }, children: [groupRowPositions.map((rowPosition) => {
-@@ -1656,2 +1699,9 @@
+@@ -1656,2 +1702,9 @@
                                                          clipStart: slotDateShift?.[0], clipEnd: slotDateShift?.[1] }));
 +                                                }), options.mpGantt && slotDateShift && props.slotWidth != null && jsx(options.mpGantt.component, {
 +                                                    config: options.mpGantt.config,
@@ -103,13 +111,23 @@ diff --git a/chunks/1c56f06f.js b/chunks/1c56f06f.js
 +                                                    })),
 +                                                    axis: ganttAxis(context.dateEnv, tDateProfile, slotWidth, slotDateShift, options.eventMinWidth),
                                                  })] }), timelineNeedsBottomFiller && (jsx("div", { className: joinClassNames(generateClassName(options.fillerClass, { inTableHeader: false }), classNames.borderlessX, classNames.borderlessBottom, classNames.fillX), style: {
-@@ -1696,3 +1746,4 @@
+@@ -1696,3 +1749,4 @@
          const timeClientWidthChange = prevState.timeClientWidth !== state.timeClientWidth;
 -        if (dateProfileChange || slotWidthChange || timeCanvasWidthChange || timeClientWidthChange) {
 +        const centerChange = options.mpTimeline && options.mpTimeline.center !== this.timelineRequest;
 +        if (centerChange || dateProfileChange || slotWidthChange || timeCanvasWidthChange || timeClientWidthChange) {
              if (dateProfileChange && options.scrollTimeReset) {
-@@ -1786,5 +1837,22 @@
+@@ -1769,3 +1823,3 @@
+             this.timeFooterScrollerRef.current,
+-        ]);
++        ].filter(Boolean));
+         this.bodyScroller.handleChildren([
+@@ -1778,3 +1832,3 @@
+             this.spreadsheetFooterScrollerRef.current,
+-        ]);
++        ].filter(Boolean));
+     }
+@@ -1786,5 +1840,23 @@
      applyTimeScroll() {
 -        const x = this.computeTimeScroll();
 +        let x = this.computeTimeScroll();
@@ -122,18 +140,19 @@ diff --git a/chunks/1c56f06f.js b/chunks/1c56f06f.js
 +                    this.rebasePending = false;
 +                }
 +                // Ignore the browser's round-trip of our own scroll. A pixel can span days.
-+                this.centerRemainder = x - this.timeScroller.x;
++                const actualX = this.timeScroller.x;
++                this.centerRemainder = x - actualX;
 +                // scrollLeft rounds to device pixels. Keep the same instant under
 +                // the pointer even for a fractional column width on a coarse grid.
 +                const header = this.timeHeaderScrollerRef.current?.el?.querySelector('[data-timeline-canvas]');
 +                const shift = this.centerRemainder ? -this.centerRemainder + 'px' : '';
 +                if (header) header.style.translate = shift;
 +                if (this.bodyEl) this.bodyEl.style.translate = shift;
-+                x = this.timeScroller.x;
++                x = actualX;
 +                this.scroll.time = undefined;
 +            }
              if (this.scroll.x !== x) {
-@@ -1799,2 +1867,11 @@
+@@ -1799,2 +1871,11 @@
          const { tDateProfile } = props;
 +        const { mpTimeline } = context.options;
 +        if (mpTimeline) {
@@ -145,7 +164,21 @@ diff --git a/chunks/1c56f06f.js b/chunks/1c56f06f.js
 +            return Math.max(0, Math.min(this.maxHScroll, x));
 +        }
          const slotWidth = props.slotWidth ?? ESTIMATED_SLOT_WIDTH;
-@@ -2358,3 +2435,6 @@
+@@ -2282,2 +2363,5 @@
+         this.buildTimelineDateProfile = memoize(buildTimelineDateProfile);
++        // The viewport and task callbacks change independently of the calendar grid.
++        this.gridOptions = memoize((slotDuration, snapDuration, slotHeaderInterval, slotHeaderFormat) =>
++            ({ mpTimeline: true, slotDuration, snapDuration, slotHeaderInterval, slotHeaderFormat }));
+         this.filterResourceStore = memoize(filterResourceStore);
+@@ -2340,3 +2424,6 @@
+         /* date */
+-        let tDateProfile = this.buildTimelineDateProfile(dateProfile, context.dateEnv, options, context.dateProfileGenerator);
++        const grid = options.mpTimeline && options.slotHeaderFormat
++            ? this.gridOptions(options.slotDuration, options.snapDuration, options.slotHeaderInterval, options.slotHeaderFormat)
++            : options;
++        let tDateProfile = this.buildTimelineDateProfile(dateProfile, context.dateEnv, grid, context.dateProfileGenerator);
+         let { unit: timerUnit, value: timeUnitValue } = greatestDurationDenominator(tDateProfile.slotDuration);
+@@ -2358,3 +2445,6 @@
          /* table positions */
 -        let [timeCanvasWidth, slotWidth, slotLiquid] = this.computeSlotWidth(tDateProfile.slotCnt, tDateProfile.slotsPerLabel, options.slotMinWidth, state.slotInnerWidth, // is ACTUALLY the last-level label width. rename?
 +        // Measure the time grid only. Keep fractional pixels across resizes and zoom levels.
@@ -160,7 +193,31 @@ diff --git a/chunks/66a6cdb6.js b/chunks/66a6cdb6.js
      let tDateProfile = {
 +        preciseTimes: Boolean(allOptions.mpTimeline || allOptions.mpGantt),
          labelInterval: allOptions.slotHeaderInterval,
-@@ -631,3 +632,14 @@
+@@ -579,3 +580,3 @@
+             let isSuperRow = formats.length > 1 && !isLastRow; // more than one row and not the last
+-            let isMajor = isMajorUnit(date, majorUnit, dateEnv);
++            let isMajor = tDateProfile.slotDatesMajor[i];
+             let newCell = null;
+@@ -584,2 +585,8 @@
+             if (isSuperRow) {
++                // Hourly cells share the same date-only heading within a civil day.
++                if (tDateProfile.preciseTimes && timeSlot && rowUnit === 'day' && leadingCell &&
++                    Math.floor(+leadingCell.date / 86400000) === Math.floor(+date / 86400000)) {
++                    leadingCell.colspan += 1;
++                    continue;
++                }
+                 let textParts = formatCell(date, startMs, format, dateEnv);
+@@ -594,4 +601,7 @@
+                 isInt(dateEnv.countDurationsBetween(tDateProfile.normalizedRange.start, date, tDateProfile.labelInterval))) {
+-                let textParts = formatCell(date, startMs, format, dateEnv);
+-                newCell = buildCellObject(key, date, startMs, isMajor, textParts, rowUnit);
++                // The last tier never groups by text. Format just the mounted cells,
++                // retaining the exact instant for repeated hours at DST boundaries.
++                newCell = tDateProfile.preciseTimes
++                    ? { key, date, startMs, isMajor, rowUnit, format, colspan: 1 }
++                    : buildCellObject(key, date, startMs, isMajor, formatCell(date, startMs, format, dateEnv), rowUnit);
+             }
+@@ -631,3 +641,14 @@
  function computeDateSnapCoverage(date, tDateProfile, dateEnv) {
 -    let snapDiff = dateEnv.countDurationsBetween(tDateProfile.normalizedRange.start, date, tDateProfile.snapDuration);
 +    const { normalizedRange, snapDuration } = tDateProfile;
@@ -176,12 +233,12 @@ diff --git a/chunks/66a6cdb6.js b/chunks/66a6cdb6.js
 +        snapDiff = dateEnv.countDurationsBetween(normalizedRange.start, date, snapDuration);
 +    }
      if (snapDiff < 0) {
-@@ -695,3 +707,3 @@
+@@ -695,3 +716,3 @@
  function computeSlotWidth(slatCnt, slatsPerLabel, slatMinWidth, labelInnerWidth, viewportWidth) {
 -    if (labelInnerWidth == null || viewportWidth == null) {
 +    if ((slatMinWidth == null && labelInnerWidth == null) || viewportWidth == null) {
          return [undefined, undefined, false];
-@@ -780,2 +792,38 @@
+@@ -780,2 +801,38 @@
  }
 +// During zoom only time coordinates change. Keep text, borders, hit targets
 +// and sticky labels at native resolution. Apply the pan offset once per origin.
@@ -220,36 +277,67 @@ diff --git a/chunks/66a6cdb6.js b/chunks/66a6cdb6.js
 +    };
 +}
  /*
-@@ -884,3 +932,3 @@
+@@ -884,3 +941,3 @@
          }
 -        let normalRange = normalizeRange(origRange, tDateProfile, dateEnv);
 +        let normalRange = tDateProfile.preciseTimes ? origRange : normalizeRange(origRange, tDateProfile, dateEnv);
          let segs = [];
-@@ -1002,4 +1050,4 @@
+@@ -1002,4 +1059,4 @@
                          return (jsx("div", { "aria-hidden": true, className: classNames.fillY, style: {
 -                                insetInlineStart: start - clipStart,
 -                                width: end - start,
 +                                insetInlineStart: timelineLength(tDateProfile, start - clipStart),
 +                                width: timelineLength(tDateProfile, end - start),
                              }, children: fillType === 'bg-event' ? (jsx(BgEvent, { eventRange: seg.eventRange, isStart: seg.isStart, isEnd: seg.isEnd, isVertical: false, renderProps: props.renderProps, ...getEventRangeMeta(seg.eventRange, todayRange, nowDate, props.nowMs) })) : (renderFill(fillType, options)) }, buildEventRangeKey(seg.eventRange)));
-@@ -1077,3 +1125,3 @@
+@@ -1020,2 +1077,3 @@
+         this.innerWrapperElRef = createRef();
++        this.formatCell = memoize(formatCell);
+     }
+@@ -1031,3 +1089,3 @@
+         let isTime = tDateProfile.isTimeScale && !props.rowLevel; // HACK: faulty way of determining this
+-        let { textParts } = cell;
++        const textParts = cell.textParts ?? this.formatCell(cell.date, cell.startMs, cell.format, dateEnv);
+         let renderProps = {
+@@ -1040,3 +1098,3 @@
+             hasNavLink,
+-            text: cell.text,
++            text: cell.text ?? joinDateTimeFormatParts(textParts),
+             textParts,
+@@ -1077,3 +1135,3 @@
                  width: props.slotWidth != null
 -                    ? props.slotWidth * cell.colspan
 +                    ? timelineLength(tDateProfile, props.slotWidth * cell.colspan)
                      : undefined,
-@@ -1096,3 +1144,3 @@
+@@ -1096,3 +1154,3 @@
                  return;
 -            setRef(props.innerWidthRef, width);
 +            if (!props.tDateProfile.preciseTimes) setRef(props.innerWidthRef, width);
              setRef(props.innerHeightRef, height);
-@@ -1172,4 +1220,4 @@
+@@ -1101,3 +1159,3 @@
+             }
+-        });
++        }, !props.tDateProfile.preciseTimes || (this.align === 'center' && this.isSticky));
+     }
+@@ -1128,3 +1186,5 @@
+         // a locale change, and slots stay too wide until it scrolls back into view.
+-        this.innerWidthRefMap = new RefMap(() => {
++        // Fixed-width timelines never report label widths. Do not retain a
++        // callback for every date ever scrolled through on these two views.
++        this.innerWidthRefMap = this.props.tDateProfile.preciseTimes ? { createRef: () => undefined } : new RefMap(() => {
+             afterSize(this.handleInnerWidths);
+@@ -1158,3 +1218,3 @@
+             }
+-            // TODO: ensure not equal?
++            if (this.props.tDateProfile.preciseTimes && this.state.innerHeight === max) return;
+             setRef(this.props.innerHeighRef, max);
+@@ -1172,4 +1232,4 @@
          return (jsx("div", { className: joinClassNames(props.className, options.slotHeaderRowClass, classNames.flexRow, classNames.borderlessX, classNames.borderlessTop, !props.rowLevel && classNames.borderlessBottom), style: {
 -                insetInlineStart: props.insetInlineStart,
 -                width: props.width,
 +                insetInlineStart: timelineLength(props.tDateProfile, props.insetInlineStart, true),
 +                width: timelineLength(props.tDateProfile, props.width),
                  // we assign height because we allow cells to have distorted heights for visual effect
-@@ -1235,2 +1283,33 @@
+@@ -1235,2 +1295,33 @@
  }
 +// Project once per event set and scale. Prefix maxima include long events
 +// that started before the first visible slot but still intersect the window.
@@ -283,22 +371,22 @@ diff --git a/chunks/66a6cdb6.js b/chunks/66a6cdb6.js
 +    return visible.sort((a, b) => a.orderIndex - b.orderIndex);
 +}
  /**
-@@ -1456,3 +1535,3 @@
+@@ -1456,3 +1547,3 @@
                  height: props.height,
 -                width: (props.slotWidth ?? 0) * slots.length,
 +                width: timelineLength(tDateProfile, (props.slotWidth ?? 0) * slots.length),
                  insetInlineStart: -(props.clipStart ?? 0),
-@@ -1462,3 +1541,3 @@
+@@ -1462,3 +1553,3 @@
                      // dimensions
 -                    width: slotWidth }, slot.key));
 +                    width: timelineLength(tDateProfile, slotWidth) }, slot.key));
              }) }));
-@@ -1525,2 +1604,4 @@
+@@ -1525,2 +1616,4 @@
          this.sortEventSegs = memoize(sortEventSegs);
 +        this.indexSegs = memoize(indexTimelineEvents);
 +        this.clipSegs = memoize(clipTimelineEvents);
          this.buildSegSources = memoize(buildTimelineSegSources);
-@@ -1553,3 +1634,6 @@
+@@ -1553,3 +1646,6 @@
          const projectionSizing = resolveTimelineEventProjectionSizing(props.slotWidth, options.eventMinWidth);
 -        let sourceSegs = this.buildSegSources(fgSegs, projectionSizing.eventMinWidth, context.dateEnv, tDateProfile, projectionSizing.slotWidth, props.clipStart, props.clipEnd);
 +        let sourceSegs = options.mpTimeline
@@ -306,28 +394,28 @@ diff --git a/chunks/66a6cdb6.js b/chunks/66a6cdb6.js
 +                projectionSizing.eventMinWidth, props.clipStart, props.clipEnd)
 +            : this.buildSegSources(fgSegs, projectionSizing.eventMinWidth, context.dateEnv, tDateProfile, projectionSizing.slotWidth, props.clipStart, props.clipEnd);
          let placementResult = buildTimelineSegPlacements(sourceSegs, options.eventOrderStrict, options.eventMaxStack, sliceHeightRefMap.current, moreLinkHeightRefMap.current);
-@@ -1587,4 +1671,4 @@
+@@ -1587,4 +1683,4 @@
                          top,
 -                        insetInlineStart: slice.start,
 -                        width: slice.end - slice.start,
 +                        insetInlineStart: timelineLength(props.tDateProfile, slice.start),
 +                        width: timelineLength(props.tDateProfile, slice.end - slice.start),
                      }, heightRef: this.sliceHeightRefMap.createRef(key), children: jsx(TimelineEvent, { isTimeScale: props.tDateProfile.isTimeScale, eventRange: eventRange, isStart: seg.isStart, isEnd: seg.isEnd, isDragging: isDragging, isResizing: isResizing, isMirror: false, isSelected: isSelected, renderProps: props.renderProps, ...getEventRangeMeta(eventRange, props.todayRange, props.nowDate, props.nowMs) }) }, key));
-@@ -1605,4 +1689,4 @@
+@@ -1605,4 +1701,4 @@
                      top: fgSegTops.get(instanceId) ?? 0,
 -                    insetInlineStart: horizontal?.start,
 -                    width: horizontal && horizontal.end - horizontal.start,
 +                    insetInlineStart: timelineLength(props.tDateProfile, horizontal?.start),
 +                    width: horizontal && timelineLength(props.tDateProfile, horizontal.end - horizontal.start),
                  }, children: jsx(TimelineEvent, { isTimeScale: props.tDateProfile.isTimeScale, eventRange: eventRange, isStart: seg.isStart, isEnd: seg.isEnd, isDragging: isDragging, isResizing: isResizing, isMirror: true, isSelected: isSelected, renderProps: props.renderProps, ...getEventRangeMeta(eventRange, props.todayRange, props.nowDate, props.nowMs) }) }, instanceId));
-@@ -1614,4 +1698,4 @@
+@@ -1614,4 +1710,4 @@
                      top: moreLink.top,
 -                    insetInlineStart: moreLink.start,
 -                    width: moreLink.end - moreLink.start,
 +                    insetInlineStart: timelineLength(props.tDateProfile, moreLink.start),
 +                    width: timelineLength(props.tDateProfile, moreLink.end - moreLink.start),
                  }, heightRef: moreLinkHeightRefMap.createRef(moreLink.key), children: jsx(TimelineLaneMoreLink, { hiddenSegs: moreLink.segs, dateProfile: props.dateProfile, nowDate: props.nowDate, nowMs: props.nowMs, todayRange: props.todayRange, isTimeScale: props.tDateProfile.isTimeScale, eventDrag: props.eventDrag, eventResize: props.eventResize, eventSelection: props.eventSelection, dateSpanProps: props.dateSpanProps, renderProps: props.renderProps }) }, moreLink.key))) }));
-@@ -1649,5 +1733,5 @@
+@@ -1649,5 +1745,5 @@
              : {
 -                insetInlineStart: props.tDateProfile.timeAxis
 +                insetInlineStart: timelineLength(props.tDateProfile, props.tDateProfile.timeAxis
@@ -335,7 +423,7 @@ diff --git a/chunks/66a6cdb6.js b/chunks/66a6cdb6.js
 -                    : dateToCoord(nowDate, context.dateEnv, props.tDateProfile, props.slotWidth)
 +                    : dateToCoord(nowDate, context.dateEnv, props.tDateProfile, props.slotWidth), true)
              };
-@@ -1668,5 +1752,5 @@
+@@ -1668,5 +1764,5 @@
              : {
 -                insetInlineStart: (props.tDateProfile.timeAxis
 +                insetInlineStart: timelineLength(props.tDateProfile, (props.tDateProfile.timeAxis
