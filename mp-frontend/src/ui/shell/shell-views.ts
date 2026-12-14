@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { z } from 'zod'
 import { lineLayouts } from '../records/RecordLine'
 import type { ObjectKey } from './search-data'
+import { sectionOf } from './shell-labels'
 
 export const previewUsers = ['contact1', 'contact2', 'contact3'] as const
 export type PreviewUser = typeof previewUsers[number]
@@ -41,7 +42,7 @@ export function newView(object: ObjectKey, owner: PreviewUser, kind: ShellView['
   return {
     id, object, owner, kind, scope: 'personal', recipients: [],
     group: kind === 'kanban' ? 'stage' : 'none', sort: [], filter: '',
-    layout: 'twoLines', hierarchical: false, showDone: true,
+    layout: 'twoLines', hierarchical: kind === 'list' && sectionOf(object) === 'tasks', showDone: true,
   }
 }
 

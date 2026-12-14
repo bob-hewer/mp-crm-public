@@ -716,6 +716,43 @@ test('calendar modes share event moves and use the same compact controls', async
   await expect(dealRecord(page, 1).locator('time')).toContainText('10')
 })
 
+test('task lists start nested, support dragging into a branch and honour saved flat mode', async ({ page }) => {
+  const tasks = button(rail(page), 'Задачи')
+  const task = (id: number) => page.locator(`main [data-record="personal-${id}"]`)
+  const save = button(page.getByRole('dialog'), 'Сохранить')
+  await tasks.click()
+  await viewTab(page, 'Список').click()
+  await expect(task(8)).toHaveAttribute('aria-level', '4')
+  await expect(task(1).locator('button[aria-expanded]')).toHaveText('1/2')
+
+  const source = (await task(7).boundingBox())!
+  const target = (await task(6).boundingBox())!
+  await page.mouse.move(source.x + 5, source.y + source.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(target.x + 40, target.y + target.height / 2, { steps: 10 })
+  await expect(task(6)).toHaveAttribute('data-drop-placement', 'inside')
+  await page.mouse.up()
+  await expect(task(7)).toHaveAttribute('data-parent', 'personal-6')
+
+  await editView(page, 'Список')
+  await choose(page, 'Группировка', 'Этап')
+  await save.click()
+  await expect(task(6)).toHaveAttribute('data-parent', 'personal-1')
+  await expect(task(7)).toHaveAttribute('aria-level', '1')
+  await editView(page, 'Список')
+  await choose(page, 'Группировка', 'Без группировки')
+  await save.click()
+  await expect(task(7)).toHaveAttribute('data-parent', 'personal-6')
+
+  await editView(page, 'Список')
+  await page.getByRole('switch', { name: 'Иерархический список' }).click()
+  await save.click()
+  await page.reload()
+  await tasks.click()
+  await expect(task(8)).toBeVisible()
+  await expect(task(8)).not.toHaveAttribute('aria-level')
+})
+
 test('hierarchical lists retain nesting across group and layout changes', async ({ page }) => {
   await viewTab(page, 'Список').click()
   await editView(page, 'Список')
