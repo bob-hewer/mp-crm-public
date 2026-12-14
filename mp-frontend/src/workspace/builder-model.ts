@@ -27,8 +27,8 @@ export const manager = z.object({
   fieldTypes: z.object({
     key: z.string(), instanceOpen: z.boolean(), properties: property.array().optional(),
     composition: z.object({
-      collection: z.boolean().optional(), relation: z.string().optional(),
-      attributes: z.object({ suffix: z.string(), kind: z.string(), storage: z.string() }).array(),
+      collection: z.boolean().optional(), relation: z.string().optional(), component: z.string().optional(),
+      attributes: z.object({ suffix: z.string(), role: z.string().optional(), kind: z.string(), storage: z.string() }).array(),
     }).optional(),
   }).array(),
 })

@@ -1,12 +1,17 @@
+import { Combobox } from '@base-ui/react/combobox'
 import { IconTrash } from '@tabler/icons-react'
 import { ButtonControl, InputControl } from '../ui/ActionControls'
-import { SelectControl } from '../ui/ChoiceControls'
+import { ComboboxEntry, ComboboxPopup, itemClasses, SelectControl } from '../ui/ChoiceControls'
 import { CrmField } from '../ui/CrmField'
 import { SwitchControl, TextareaControl } from '../ui/ValueControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { BuilderParameters } from './BuilderParameters'
-import { choices, destinations, generated, relation, relationType, type DraftField, type Manager, type ObjectSummary } from './builder-model'
+import { BuilderFieldPreview } from './BuilderFieldPreview'
+import {
+  choices, destinations, generated, relation, relationType, setting, withSetting,
+  type DraftField, type Manager, type ObjectSummary, type Settings,
+} from './builder-model'
 import { useLabels } from './runtime'
 
 export function useBuilderLabels(dark: boolean) {
@@ -49,8 +54,33 @@ export function Toggle({ checked, change, ...props }: {
   </CrmField>
 }
 
-export function FieldEditor({ dark, field, types, targets, object, objects, catalogs, fieldTypes, drafts, local, allowPipeline, problem, conditions, update, remove }: {
+function FieldTypeChoice({ dark, value, items, change }: Omit<Entry, 'label'> & { items: string[] }) {
+  const { b, i18n } = useBuilderLabels(dark)
+  const lower = (text: string) => text.trim().toLocaleLowerCase(i18n.locale)
+  const about = (key: string) => b('about.' + key)
+  return <CrmField standalone dark={dark} widthUnits="full" fieldType="enum" label={b('type')}>
+    {control => <Combobox.Root<string> items={items} autoHighlight value={value} itemToStringLabel={b}
+      filter={(key, query) => lower([b(key), key, about(key)].join(' ')).includes(lower(query))}
+      onValueChange={key => { if (key && key !== value) change(key) }}>
+      <ComboboxEntry {...control} items={items} width="full" emptyLabel={b('noType')} />
+      <ComboboxPopup emptyLabel={b('noType')}>
+        <Combobox.List>
+          {(key: string) => <Combobox.Item key={key} value={key} aria-label={b(key)} aria-description={about(key)}
+            className={itemClasses(control.appearance) + ' h-auto! py-2!'}>
+            <span className="grid gap-1 whitespace-normal">
+              <span>{b(key)}</span>
+              <span className="text-xs font-normal text-muted">{about(key)}</span>
+            </span>
+          </Combobox.Item>}
+        </Combobox.List>
+      </ComboboxPopup>
+    </Combobox.Root>}
+  </CrmField>
+}
+
+export function FieldEditor({ dark, csrfToken, field, types, targets, object, objects, catalogs, catalogValues, fieldTypes, drafts, local, allowPipeline, problem, conditions, update, remove }: {
   dark: boolean
+  csrfToken: string
   field: DraftField
   types: string[]
   targets: string[]
@@ -60,6 +90,7 @@ export function FieldEditor({ dark, field, types, targets, object, objects, cata
   drafts?: DraftField[]
   local: string[]
   catalogs: Map<string, string>
+  catalogValues: Record<string, Settings[string][]>
   allowPipeline: boolean
   problem?: string
   conditions: Map<string, string>
@@ -67,11 +98,15 @@ export function FieldEditor({ dark, field, types, targets, object, objects, cata
   remove: () => void
 }) {
   const { action, b } = useBuilderLabels(dark)
-  const stages = field.pipeline ? choices(field.options) : []
+  const options = field.type === 'enum' || field.type === 'multi_enum'
+  const entries = options && !field.catalog ? choices(field.options) : []
+  const stages = field.pipeline ? entries : []
   const keys = stages.map(option => option.key)
   const captions = Object.fromEntries(stages.map(item => [item.key, item.label]))
-  const options = field.type === 'enum' || field.type === 'multi_enum'
+  const optionValues = !options ? undefined : field.catalog ? catalogValues[field.catalog] :
+    [...new Map(entries.filter(item => item.key && item.label).map(item => [item.key, item])).values()]
   const descriptor = fieldTypes.find(type => type.key === field.type)
+  const summary = { key: field.key, open: true, properties: descriptor?.properties }
   const owners = objects.find(o => o.key === field.target)?.fields?.filter(f => {
     const value = relation.safeParse(f.properties?.find(p => p.path === '/relation')?.value).data
     return value?.targets.includes(object) && !value.inverseOf
@@ -82,12 +117,15 @@ export function FieldEditor({ dark, field, types, targets, object, objects, cata
         <TextEntry dark={dark} label={b('fieldName')} value={field.label} change={label => update({ label })} />
         <TextEntry dark={dark} label={b('fieldKey')} description={b('invalidField')} value={field.key}
           change={key => update({ key })} />
-        <Choice dark={dark} label={b('type')} items={types} display={b} value={field.type}
+        <FieldTypeChoice dark={dark} items={types} value={field.type}
           change={type => update({ type, settings: {}, target: '', targets: [], catalog: '', inverse: '', cascade: false, pipeline: false,
             reopen: false, moves: new Map(), when: '', required: false })} />
       </div>
       <ButtonControl label={b('remove')} appearance={action} iconOnly leading={<IconTrash />} onClick={remove} />
     </div>
+    {setting(summary, 'description')?.editable && <TextEntry dark={dark} label={b('description')} required={false}
+      value={typeof field.settings.description === 'string' ? field.settings.description : ''}
+      change={v => update({ settings: withSetting(field.settings, 'description', v) })} />}
     {field.type.startsWith('relation') && <Choice dark={dark} label={b('target')} items={targets} value={field.target}
       change={target => update({ target, inverse: '' })} />}
     {field.type.startsWith('parent') && <CrmField standalone dark={dark} widthUnits="full"
@@ -104,14 +142,15 @@ export function FieldEditor({ dark, field, types, targets, object, objects, cata
       display={key => b(key === 'none' ? 'plainImage' : key)} value={field.mode} change={mode => update({ mode })} />}
     {options && catalogs.size > 0 && !field.pipeline && <Choice dark={dark} label={b('optionSource')}
       value={field.catalog || '$local'} items={['$local', ...catalogs.keys()]} display={id => catalogs.get(id) ?? b('localOptions')}
-      change={id => update({ catalog: id === '$local' ? '' : id })} />}
+      change={id => update({ catalog: id === '$local' ? '' : id, settings: withSetting(field.settings, 'defaultValue', undefined) })} />}
     {options && !field.catalog && <CrmField standalone dark={dark} widthUnits="full" fieldType="long_text" label={b('options')} required>
       {control => <TextareaControl {...control} autoRows={8} placeholder={b('example')} value={field.options}
         onValueChange={options => update({ options })} />}
     </CrmField>}
     <div className="grid items-end gap-2 sm:grid-cols-2">
       {field.type === 'enum' && allowPipeline && !field.catalog && <Toggle dark={dark} label={b('pipeline')} checked={field.pipeline}
-        change={pipeline => update({ pipeline, reopen: false, required: false, when: '' })} />}
+        change={pipeline => update({ pipeline, reopen: false, required: false, when: '',
+          settings: withSetting(field.settings, 'defaultValue', undefined) })} />}
       {field.pipeline && <Toggle dark={dark} label={b('reopen')} checked={field.reopen} change={reopen => update({ reopen })} />}
       {!generated.has(field.type) && field.type !== 'image' && !field.pipeline && (conditions.size || field.when ?
         <Choice dark={dark} label={b('required')} items={['$no', '$yes', ...conditions.keys()]}
@@ -135,9 +174,13 @@ export function FieldEditor({ dark, field, types, targets, object, objects, cata
           onClick={() => update({ moves: new Map() })} />
       </div>
     </details>}
-    {descriptor && <BuilderParameters dark={dark} type={field.type} field={{ key: field.key, open: true, properties: descriptor.properties }}
+    {descriptor && <BuilderParameters dark={dark} type={field.type} field={summary} optionValues={optionValues}
       settings={field.settings} update={settings => update({ settings })} object={object} objects={objects}
       fieldTypes={fieldTypes} drafts={drafts} local={local} creating stage={field.pipeline} />}
+    {descriptor && <BuilderFieldPreview dark={dark} csrfToken={csrfToken} object={object} name={field.key} descriptor={descriptor}
+      settings={{ ...field.settings, label: field.label, required: field.required || field.pipeline,
+        ...(optionValues && { options: optionValues }), ...(field.pipeline && keys.length && { defaultValue: keys[0] }) }}
+      targets={field.target ? [field.target] : field.targets} />}
     {problem && <Alert dark={dark} tone="error" title={b(problem)} />}
   </article>
 }

@@ -11,6 +11,7 @@ import {
 export type FieldParameters = {
   dark: boolean; type: string; field: FieldSummary; settings: Settings; update: (next: Settings) => void
   fieldTypes: Manager['fieldTypes']; drafts?: DraftField[]
+  optionValues?: Settings[string][]
   object: string; objects: ObjectSummary[]; local: string[]; stage?: boolean; creating?: boolean
 }
 
@@ -32,7 +33,7 @@ function exactInteger(value: string) {
   return /^-?\d+$/.test(value) && Number.isSafeInteger(num) ? num : value
 }
 
-function DefaultValue({ dark, settings, update, type }: FieldParameters) {
+function DefaultValue({ dark, settings, update, type, optionValues }: FieldParameters) {
   const { b } = useBuilderLabels(dark)
   const value = settings.defaultValue
   const change = (v?: Settings[string]) => update(withSetting(settings, 'defaultValue', v))
@@ -55,10 +56,10 @@ function DefaultValue({ dark, settings, update, type }: FieldParameters) {
     </CrmField>
   }
   if (type === 'enum' || type === 'multi_enum') {
-    const items = (Array.isArray(settings.options) ? settings.options : []).map(optionRecord).filter(item => item?.active)
+    const items = (optionValues ?? (Array.isArray(settings.options) ? settings.options : [])).map(optionRecord).filter(item => item?.active)
     const labels = Object.fromEntries(items.map(item => [item!.key, item!.label]))
     const keys = Object.keys(labels)
-    if (!keys.length) return null
+    if (!keys.length && value == null) return null
     if (type === 'multi_enum') return <CrmField dark={dark} standalone widthUnits="full" fieldType="multi_enum" label={label}>
       {control => <MultiChoiceControl {...control} items={keys} itemLabels={labels}
         value={Array.isArray(value) ? value.filter(v => typeof v === 'string') : []}

@@ -356,7 +356,8 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, cata
     {(tab === 'fields' || tab === 'relations') && <>
       {item && <PublishedFields fieldTypes={data.fieldTypes} dark={dark} csrfToken={csrfToken} item={item} objects={data.objects} draft={draft} drafts={fields} update={setDraft} relations={tab === 'relations'} />}
       {fields.map((field, index) => (tab === 'fields' || relationType(field.type)) &&
-        <FieldEditor key={index} dark={dark} field={field} types={fieldTypes} object={key} objects={data.objects}
+        <FieldEditor key={index} dark={dark} csrfToken={csrfToken} field={field} types={fieldTypes} object={key} objects={data.objects}
+          catalogValues={catalogs.values}
           fieldTypes={data.fieldTypes} drafts={fields} local={['name', ...Object.keys(draft.fields ?? {}), ...fields.map(f => f.key)]}
           catalogs={catalogs.labels} targets={targets} problem={checked ? problems[index] : undefined}
           conditions={new Map([...conditions].filter(([key]) => key !== field.key))}

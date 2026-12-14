@@ -5,10 +5,11 @@ import { Modal } from '../ui/Modal'
 import { RecordTable } from '../ui/records/RecordTable'
 import { filterCatalog } from './BuilderCatalog'
 import { Choice, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
+import { BuilderFieldPreview } from './BuilderFieldPreview'
 import { BuilderParameters } from './BuilderParameters'
 import { PublishedProperties } from './BuilderOverview'
 import { BuilderRules } from './BuilderRules'
-import { BuilderOptions } from './BuilderOptions'
+import { BuilderOptions, sharedCatalogs } from './BuilderOptions'
 import {
   caption, fieldKinds, objectValue, relation, relationType, setting, typeOf, type Definition, type DraftField, type Manager, type FieldSummary, type ObjectSummary,
 } from './builder-model'
@@ -97,15 +98,23 @@ function FieldDialog({ dark, csrfToken, item, objects, fieldTypes, drafts, draft
       number < (constraints?.minimum ?? 0) || number > (constraints?.maximum ?? Number.MAX_SAFE_INTEGER)
   }
   const label = typeof settings.label === 'string' ? settings.label : caption(field)
+  const descriptor = fieldTypes.find(item => item.key === type)
+  const catalogId = objectValue(settings.optionSource).catalogId
+  const optionValues = typeof catalogId === 'string' ? sharedCatalogs(objects, item.key, draft).values[catalogId] : undefined
   const changed = (name: string, value: boolean | string) => configure({ ...settings, [name]: value })
   const modes = setting(field, 'editability')?.declaration?.choices
-  function save() {
-    if (!editable || !update) return
+  function configured() {
     const next = { ...settings }
     for (const [name, value] of Object.entries(limits)) {
+      if (badLimit(name)) continue
       if (value) next[name] = Number(value)
       else delete next[name]
     }
+    return next
+  }
+  function save() {
+    if (!editable || !update || numbers.some(badLimit)) return
+    const next = configured()
     const fields = { ...draft.fields, [key]: { ...(original ?? { type }), settings: next } }
     const relations = canCascade && endpoint ? { ...draft.relations, [key]: endpoint } : draft.relations
     update({ ...draft, fields, ...(relations && { relations }) })
@@ -136,12 +145,14 @@ function FieldDialog({ dark, csrfToken, item, objects, fieldTypes, drafts, draft
           checked={settings.archived === true} change={v => changed('archived', v)} />}
       </div>
       {!editable && <PublishedProperties dark={dark} item={field} />}
-      {editable && <BuilderParameters dark={dark} type={type} field={field} settings={settings} update={configure}
+      {editable && <BuilderParameters dark={dark} type={type} field={field} settings={settings} update={configure} optionValues={optionValues}
         stage={Boolean(stage)} objects={objects} fieldTypes={fieldTypes} drafts={drafts} object={item.key} local={Object.keys(draft.fields ?? {})} />}
       {allows('options') && !stage && objectValue(settings.optionSource).kind !== 'catalog' && Array.isArray(settings.options) &&
         <BuilderOptions dark={dark} options={settings.options} update={options => configure({ ...settings, options })} />}
       {editable && <BuilderRules dark={dark} csrfToken={csrfToken} object={item.key} objects={objects}
         field={field} settings={settings} update={configure} targets={endpoint?.targets} draft={draft} />}
+      {editable && descriptor && <BuilderFieldPreview dark={dark} csrfToken={csrfToken} object={item.key} name={key}
+        descriptor={descriptor} targets={endpoint?.targets} settings={{ ...configured(), label, ...(optionValues && { options: optionValues }) }} />}
       <footer className="flex flex-wrap justify-end gap-2">
         <ButtonControl label={t('back')} appearance={action} onClick={close} />
         {editable && <ButtonControl label={b('applyField')} appearance={primary} onClick={save}

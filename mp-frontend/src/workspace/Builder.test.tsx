@@ -42,6 +42,43 @@ async function click(name: string) {
   fireEvent.click(button)
 }
 
+it('resolves a shared catalog default in the live field without copying the options into the schema', async () => {
+  const user = userEvent.setup()
+  const catalogId = 'c110da77-7154-4aad-a734-a565cac303af'
+  const options = [{ key: 'std', label: 'Standard' }, { key: 'fast', label: 'Express' }]
+  const { calls } = mount((_, init) => init.method === 'GET' ? Response.json({
+    ...metadata,
+    objects: [{ ...entry, properties: [...entry.properties, {
+      path: '/settings/optionCatalogs', editable: true, value: { [catalogId]: options },
+    }] }],
+    fieldTypes: [{ key: 'enum', instanceOpen: true,
+      properties: [{ path: '/settings/defaultValue', editable: true }],
+      composition: { attributes: [{ suffix: '', storage: 'column', role: 'value', kind: 'text' }] },
+    }],
+  }) : Response.json({ revision, candidate, objects: [entry, { ...entry, key: 'Shipment' }] }), 'new')
+  await input('Object key', 'Shipment')
+  await input('Object name', 'Shipments')
+  await click('Add field')
+  await input('Field name', 'Delivery')
+  await input('Field key', 'delivery')
+  await user.click(screen.getByRole('combobox', { name: 'Choice source' }))
+  await user.click(await screen.findByRole('option', { name: /Standard/ }))
+  await user.click(screen.getByRole('combobox', { name: 'Default value' }))
+  await user.click(await screen.findByRole('option', { name: 'Standard' }))
+  await click('Try field')
+  const control = await screen.findByRole('combobox', { name: 'Delivery' })
+  expect(control).toHaveTextContent('Standard')
+  await user.click(control)
+  await user.click(await screen.findByRole('option', { name: 'Express' }))
+  expect(control).toHaveTextContent('Express')
+  await click('Preview')
+  await screen.findByRole('button', { name: 'Publish' })
+  expect(calls).toHaveBeenCalledTimes(2)
+  expect(JSON.parse(String(calls.mock.calls[1][1].body)).objects.Shipment.fields.delivery.settings).toEqual({
+    label: 'Delivery', optionSource: { kind: 'catalog', catalogId }, defaultValue: 'std',
+  })
+})
+
 it('previews a new object and publishes the exact reviewed request only after confirmation', async () => {
   const { calls, published } = mount((url, init) => {
     if (init.method === 'GET') return Response.json(metadata)
@@ -668,7 +705,10 @@ it('edits typed field limits, API flags, inline editing and defaults without tou
   ] }
   const item = { ...custom, fields: [field] }
   const { calls } = mount((url, init) => {
-    if (init.method === 'GET') return Response.json({ ...metadata, objects: [item] })
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [item],
+      fieldTypes: [{ key: 'short_text', instanceOpen: true,
+        composition: { attributes: [{ suffix: '', storage: 'column', role: 'value', kind: 'text' }] } }],
+    })
     if (url.endsWith('/configuration/export')) return Response.json({
       format: 'mpcrm.configuration', version: 1, objects: { Order: authored }, records: [],
     })
@@ -677,6 +717,10 @@ it('edits typed field limits, API flags, inline editing and defaults without tou
   fireEvent.click(await screen.findByRole('row', { name: /Code/ }))
   await input('Maximum length', '36')
   await input('Default value', 'Initial')
+  await click('Try field')
+  expect(screen.getByRole('textbox', { name: 'Code' })).toHaveValue('Initial')
+  await input('Code', 'Local sample')
+  expect(screen.getByRole('textbox', { name: 'Default value' })).toHaveValue('Initial')
   const user = userEvent.setup()
   await user.click(screen.getByRole('combobox', { name: 'Inline editing' }))
   await user.click(await screen.findByRole('option', { name: 'Disabled' }))
