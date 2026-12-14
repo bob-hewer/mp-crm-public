@@ -1311,19 +1311,26 @@ test('Gantt resource lanes keep a short task on its original interval and honour
   expect(start.width).toBeLessThan(day / 4)
   const x = start.x + start.width / 2
   const destination = (await lane('guitarist').boundingBox())!
-  const move = async (delta: number, days: number) => {
-    await page.mouse.move(x + delta, destination.y + destination.height / 2)
-    await expect.poll(async () => (await drums.boundingBox())!.x).toBeCloseTo(start.x + day * days, 0)
+  // The week preset has six four-hour editing steps per day. Measure
+  // drift and recapture against the editing step, not the native slot.
+  const snap = day / 6
+  const move = async (delta: number, steps: number) => {
+    await page.mouse.move(x + snap * delta, destination.y + destination.height / 2)
+    await expect.poll(async () => (await drums.boundingBox())!.x).toBeCloseTo(start.x + snap * steps, 0)
   }
   await drums.hover()
   await page.mouse.down()
   // The target shift starts at 10:00. Even the partial 08:30–10:30 overlap fits.
-  await move(day / 2 + 8, 0)
+  await move(0.7, 0)
   await expect(lane('guitarist').locator('[data-task-id=drums]')).toBeVisible()
   expect(await accent('drums')).toBe(board)
-  await move(day, 1)
-  await move(day / 2 + 4, 0)
-  await move(day / 2 + 8, 0)
+  // A four-hour step lands at 12:30 inside the guitar session. The first
+  // free start is its exact end at 13:30. The following snap is clear.
+  await move(1, 1.25)
+  await move(2, 2)
+  await move(6, 6)
+  await move(0.58, 0)
+  await move(0.7, 0)
   await page.mouse.up()
   await expect(lane('guitarist').locator('[data-task-id=drums]')).toBeVisible()
   expect(await accent('drums')).toBe(board)

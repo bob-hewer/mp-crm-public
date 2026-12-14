@@ -216,3 +216,27 @@ it('searches neighbouring working days when both edges of a reservation fall out
   const monday = createCapacitySchedule([take], studio, [{ assignee: 'studio', ...span(14, 9, 18) }], hours)
   expect(monday({ id: 'take', ...span(14, 10, 11) }, false, hour)?.[0]).toMatchObject(span(15, 9, 10))
 })
+
+it('reuses unchanged availability across snaps but checks a different lane', () => {
+  let reads = 0
+  const reservation = { ...task('booked', 4, 6), assignee: 'studio', get start() { reads++; return at(4) } }
+  const moving = task('take', 1, 2)
+  const plan = createCapacitySchedule([moving, task('other', 7, 9, { assignee: 'hall' })],
+    new Map([['studio', 1], ['hall', 1]]), [reservation])
+  expect(plan(edit(2, 3), true, hour)?.[0].start).toEqual(at(2))
+  const initial = reads
+  expect(initial).toBeGreaterThan(0)
+  expect(plan(edit(4, 5), true, hour)?.[0].start).toEqual(at(3))
+  expect(plan(edit(5, 6), true, hour)?.[0].start).toEqual(at(6))
+  expect(reads).toBe(initial)
+  expect(plan(edit(7, 8, 'hall'), true, hour)?.[0].start).toEqual(at(6))
+  expect(plan(edit(7, 8), true, hour)?.[0].start).toEqual(at(7))
+})
+
+it('does not approve a local edit when an unrelated lane is already over capacity', () => {
+  const limits = new Map([['studio', 1], ['hall', 1]])
+  const fixed = [edit(1, 4, 'hall'), edit(2, 5, 'hall')]
+  const plan = createCapacitySchedule([task('take', 1, 2)], limits, fixed)
+  expect(plan(edit(2, 3), true, hour)).toBeNull()
+  expect(plan(edit(3, 4), false, hour)).toBeNull()
+})

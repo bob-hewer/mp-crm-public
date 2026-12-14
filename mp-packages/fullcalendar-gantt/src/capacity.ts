@@ -97,6 +97,42 @@ export function createCapacitySchedule<T extends GanttTask>(
   const schedule = createSchedule(tasks)
   const byId = new Map(tasks.map((task, i) => [task.id, i]))
 
+  // A single bar normally visits many snaps against the same fixed bookings.
+  // Only the last set of lanes is retained. Propagation to any other task
+  // invalidates this shortcut, as does a conflict in the original snapshot.
+  let validLoad: boolean | undefined
+  let last: { index: number; ids: string[]; busy: Interval[] } | undefined
+  function fixedRanges(rows: readonly T[], index: number) {
+    if (validLoad === false || rows.some((row, i) => i !== index && row !== tasks[i])) return
+    validLoad ??= [...workload(tasks, limits, reservations).values()].every(entry =>
+      Number.isInteger(entry.limit) && entry.limit > 0 && !entry.conflict)
+    if (!validLoad) return
+    const ids = taskResourceIds(rows[index]).filter(id => limits.has(id))
+    const cached = last
+    if (cached?.index === index && cached.ids.length === ids.length && ids.every((id, i) => id === cached.ids[i])) {
+      return cached.busy
+    }
+    const constraints = new Map(ids.map(id => [id, limits.get(id)!]))
+    const busy = ids.length ? saturatedResourceRanges(tasks, constraints, tasks[index].id, reservations) : []
+    last = { index, ids, busy }
+    return busy
+  }
+
+  function conflict(rows: readonly T[], index: number | undefined) {
+    if (index !== undefined) {
+      const busy = fixedRanges(rows, index)
+      if (busy) {
+        const task = rows[index]
+        const start = +task.start
+        const end = +task.end
+        const overlaps = !task.milestone && start < end && busy.some(range => start < range.end && range.start < end)
+        return overlaps ? { busy } : null
+      }
+    }
+    const load = workload(rows, limits, reservations)
+    return [...load.values()].some(entry => entry.conflict) ? { load } : null
+  }
+
   function fitsShifts(rows: readonly T[]) {
     if (!hours?.size) return true
     return rows.every((task, i) => {
@@ -126,8 +162,8 @@ export function createCapacitySchedule<T extends GanttTask>(
     const rows = propose(edit)
     if (!rows) return null
     if (!limits.size) return fitsShifts(rows) ? rows : null
-    const load = workload(rows, limits, reservations)
-    if (![...load.values()].some(entry => entry.conflict)) return fitsShifts(rows) ? rows : null
+    const blocked = conflict(rows, index)
+    if (!blocked) return fitsShifts(rows) ? rows : null
     if (!edit || index === undefined || edit.part === 'deadline' || +edit.end === +edit.start) return null
 
     const moving = rows[index]
@@ -143,34 +179,40 @@ export function createCapacitySchedule<T extends GanttTask>(
     const candidates: Interval[] = []
     const start = +edit.start
     const end = +edit.end
-    for (const [i, task] of rows.entries()) {
-      if (task.milestone || (i !== index && task === tasks[i])) continue
-      const ids = taskResourceIds(task)
-      if (!ids.some(id => load.get(id)?.conflict)) continue
-      // An alternative slot can hit a different resource, even one that
-      // wasn't over capacity at the proposed time. Search their joint gaps.
-      const constraints = new Map<string, number>()
-      for (const id of ids) {
-        const resource = load.get(id)
-        if (!resource) continue
-        if (!Number.isInteger(resource.limit) || resource.limit < 1) return null
-        if (resource.peak >= resource.limit) constraints.set(id, resource.limit)
-      }
-      const busy = saturatedResourceRanges(rows, constraints, task.id, reservations)
-      if (i === index) {
-        const calendars = ids.map(id => hours?.get(id)).filter(item => item !== undefined)
-        candidates.push(...placements(edit, busy, earliest, latest, snap, calendars))
-      } else {
-        // A successor on another resource may be the only conflicting bar.
-        // Translate its free boundaries back to the edited bar. Replanning
-        // below accounts for slack, parent bounds and other moving tasks.
-        for (const range of busy) {
-          for (const shift of [range.start - +task.end, range.end - +task.start]) {
-            if (edit.part === 'right') {
-              if (shift < 0 && end + shift > start) candidates.push({ start, end: end + shift })
-            } else if (edit.part === 'left') {
-              if (shift > 0 && start + shift < end) candidates.push({ start: start + shift, end })
-            } else candidates.push({ start: start + shift, end: end + shift })
+    if (blocked.busy) {
+      const calendars = taskResourceIds(moving).map(id => hours?.get(id)).filter(item => item !== undefined)
+      candidates.push(...placements(edit, blocked.busy, earliest, latest, snap, calendars))
+    } else {
+      const { load } = blocked
+      for (const [i, task] of rows.entries()) {
+        if (task.milestone || (i !== index && task === tasks[i])) continue
+        const ids = taskResourceIds(task)
+        if (!ids.some(id => load.get(id)?.conflict)) continue
+        // An alternative slot can hit a different resource, even one that
+        // wasn't over capacity at the proposed time. Search their joint gaps.
+        const constraints = new Map<string, number>()
+        for (const id of ids) {
+          const resource = load.get(id)
+          if (!resource) continue
+          if (!Number.isInteger(resource.limit) || resource.limit < 1) return null
+          if (resource.peak >= resource.limit) constraints.set(id, resource.limit)
+        }
+        const busy = saturatedResourceRanges(rows, constraints, task.id, reservations)
+        if (i === index) {
+          const calendars = ids.map(id => hours?.get(id)).filter(item => item !== undefined)
+          candidates.push(...placements(edit, busy, earliest, latest, snap, calendars))
+        } else {
+          // A successor on another resource may be the only conflicting bar.
+          // Translate its free boundaries back to the edited bar. Replanning
+          // below accounts for slack, parent bounds and other moving tasks.
+          for (const range of busy) {
+            for (const shift of [range.start - +task.end, range.end - +task.start]) {
+              if (edit.part === 'right') {
+                if (shift < 0 && end + shift > start) candidates.push({ start, end: end + shift })
+              } else if (edit.part === 'left') {
+                if (shift > 0 && start + shift < end) candidates.push({ start: start + shift, end })
+              } else candidates.push({ start: start + shift, end: end + shift })
+            }
           }
         }
       }
@@ -184,7 +226,8 @@ export function createCapacitySchedule<T extends GanttTask>(
     for (const slot of candidates) {
       if (slot.start === start && slot.end === end) continue
       const next = propose({ ...edit, start: new Date(slot.start), end: new Date(slot.end) })
-      if (next && fitsShifts(next) && ![...workload(next, limits, reservations).values()].some(entry => entry.conflict)) return next
+      if (!next || !fitsShifts(next)) continue
+      if (!conflict(next, index)) return next
     }
     return null
   }
