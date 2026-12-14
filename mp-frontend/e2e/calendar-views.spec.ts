@@ -1201,6 +1201,33 @@ async function openPlanning(page: Page) {
   return { bar, lane, canvases }
 }
 
+test('a quick reversal across the hour and day boundary reuses both planning grids', async ({ page }) => {
+  const { canvases } = await openPlanning(page)
+  // Drive the gesture clock independently of the speed of the test machine.
+  const now = Date.now()
+  await page.clock.install({ time: now })
+  await page.clock.pauseAt(now + 1000)
+  const grid = await canvases.first().evaluate(el => el.parentElement!.getBoundingClientRect().toJSON())
+  const x = Math.round(grid.x + grid.width / 2)
+  const y = Math.round(grid.y - 14)
+  const cells = () => canvases.evaluateAll(panes => panes.map(pane =>
+    pane.querySelector('.calendar-timeline-slot')!.getBoundingClientRect().width))
+  const initial = await cells()
+  const originals = await Promise.all([0, 1].map(index =>
+    canvases.nth(index).locator('.calendar-timeline-slot').first().elementHandle()))
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  for (const dy of [-90, -35, -90, 0]) {
+    await page.mouse.move(x, y + dy)
+    await page.clock.runFor(32)
+    const widths = await cells()
+    for (const [index, width] of widths.entries()) expect(width).toBeCloseTo(initial[index] * 2 ** (dy / 80), 1)
+  }
+  await page.mouse.up()
+  await page.clock.runFor(150)
+  expect(await page.evaluate(nodes => nodes.every(node => node.isConnected), originals)).toBe(true)
+})
+
 test('Gantt and resources preview the same snap, reassign to the closest free slot and undo with Escape', async ({ page }) => {
   const { lane, bar } = await openPlanning(page)
   const task = ganttBar(page, 'guitars')

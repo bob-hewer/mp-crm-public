@@ -142,6 +142,11 @@ function createMotion(hosts: () => Iterable<CanvasHost> = () => []) {
   const active = new Map<HTMLElement, ReturnType<typeof projectTimeline>>()
   let value = resting
   let frame = 0
+  let gridTimer: number | undefined
+  function stop() {
+    cancelAnimationFrame(frame)
+    window.clearTimeout(gridTimer)
+  }
   const listeners = new Set<() => void>()
   function show(next: Frame) {
     if (next === resting) {
@@ -179,10 +184,13 @@ function createMotion(hosts: () => Iterable<CanvasHost> = () => []) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     },
-    stop() { cancelAnimationFrame(frame) },
+    stop,
+    settleGrid(finish: () => void) {
+      gridTimer = window.setTimeout(finish, 100)
+    },
     show,
     animate(to: Frame, finish: () => void) {
-      cancelAnimationFrame(frame)
+      stop()
       const start = performance.now()
       const initial = value.scale
       const tick = (now: number) => {
@@ -207,8 +215,9 @@ export function TimelineMotion({ motion = idleMotion, children }: {
 }
 
 function buffer(scale: ReturnType<typeof timelineScale>) {
-  // At the fine end of each step leave room for the next coarser scale.
-  return scale.step === 'Hour' ? Math.ceil(scale.count * 0.29) : Math.max(10, Math.ceil(scale.count * 0.85))
+  // The day preset can reach the coarsest hourly grid (60 hours) in one
+  // drag. Keep 18 hours on either side of its initial 24-hour window.
+  return scale.step === 'Hour' ? Math.max(18, Math.ceil(scale.count * 0.29)) : Math.max(10, Math.ceil(scale.count * 0.85))
 }
 
 // At the start of a gesture the window can be asymmetric after scrolling.
@@ -385,19 +394,36 @@ export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, tod
         wheelGoal.current = start
         let moved = false
         let mounted: ReturnType<typeof measureWindow> | undefined
+        let step = requested.current.step
         return (pointer, dy, end) => {
           if (!moved && pointer === anchor && !dy && motion.read() === resting) return
           moved = true
+          motion.stop()
           const previous = requested.current
           mounted ??= measureWindow(element, motion.read())
-          const next = timelineScale(start * 2 ** (-dy / 80), mounted.width, previous.step)
+          const next = timelineScale(start * 2 ** (-dy / 80), mounted.width, step)
+          step = next.step
           const frame = { scale: previous.span / next.span, pivot: base, offset: pointer - base }
-          if (end || next.step !== previous.step || !mounted.fits(frame)) {
+          function settle() {
             mounted = undefined
+            // Releasing after a pause or returning to the starting position
+            // does not require another layout of both linked calendars.
+            if (previous.span === next.span && base === pointer && previous.step === next.step) {
+              wheelGoal.current = next.span
+              motion.show(resting)
+              return
+            }
             commit(next, shiftViewport(date, next, -pointer))
             base = pointer
+          }
+          // A change of unit replaces the grid, labels and business-hour
+          // segments in both panes. Keep the existing projection during a
+          // quick reversal. Refill immediately if it would expose a gap.
+          if (end || !mounted.fits(frame) || (frame.scale > 2.5 && next.step !== previous.step)) {
+            settle()
           } else {
             motion.show(frame)
+            if (next.step !== previous.step) motion.settleGrid(settle)
           }
         }
       },
