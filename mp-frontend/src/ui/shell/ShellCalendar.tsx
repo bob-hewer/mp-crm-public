@@ -20,12 +20,13 @@ import './ShellCalendar.css'
 import { ButtonControl, ToggleControl } from '../ActionControls'
 import { ControlGroup } from '../ControlGroup'
 import { Hint } from '../Hint'
+import { calendarSourcePlugins } from '../calendar/calendar-source-plugins'
 import { defaultAppearance } from '../control-appearance'
 import { CalendarSchedule, ScheduleEvent, scheduleHeader } from './CalendarSchedule'
 import type { ShellContext } from './ShellChrome'
 import type { CalendarRange } from './shell-records'
 
-const plugins = [classicThemePlugin, dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin, scrollGridPlugin]
+const plugins = [classicThemePlugin, dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin, scrollGridPlugin, ...calendarSourcePlugins]
 const icons = {
   month: IconCalendarMonth, week: IconCalendarWeek, day: IconCalendarEvent, year: IconCalendar,
   schedule: IconList, byMonth: IconCalendarMonth, byDay: IconLayoutGrid, byHour: IconClock,

@@ -316,6 +316,8 @@ The [package manifest](../../mp-frontend/package.json) records direct versions. 
 | Records | TanStack Table models rows and columns. TanStack Virtual determines the visible window. dnd-kit handles dragging in the list and kanban examples. |
 | Editors | Tiptap React with StarterKit, task lists and suggestions handles rich text. The [Monaco adapter](../../mp-frontend/src/ui/MonacoEditor.tsx) imports the editor API directly and uses a local Vite worker. |
 
+The [frontend manifest](../../mp-frontend/package.json) includes FullCalendar adapters for recurrence (`@fullcalendar/rrule` with `rrule`), public Google Calendar feeds (`@fullcalendar/google-calendar`) and iCalendar feeds (`@fullcalendar/icalendar` with `ical.js`). The [shared calendar](../../mp-frontend/src/ui/shell/ShellCalendar.tsx) registers the [source plugins](../../mp-frontend/src/ui/calendar/calendar-source-plugins.ts). The previews use local events only. They neither connect personal accounts nor request remote feeds. [CRM task recurrence](GO_TASKS.md#recurrence-and-reminders) is resolved by Go. Expanding those tasks again in the browser could duplicate occurrences or change their dates in short months.
+
 The manifest also includes packages with no current feature integration. These include Zustand, the React Hook Form resolvers, the React wrapper for Monaco, Yjs and Tiptap collaboration, React Grid Layout, Recharts, React Flow and Dagre.
 
 The preview uses FullCalendar's [AGPLv3 option](https://fullcalendar.io/license#agplv3-open-source). This option requires both frontend and backend to be open source under AGPLv3 and users to have access to the corresponding source of the version they use.
