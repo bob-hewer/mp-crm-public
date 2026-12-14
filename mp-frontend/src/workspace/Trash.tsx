@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, recordRow, request, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -11,8 +11,10 @@ import { RecordInput } from './RecordInput'
 import { quiet, type Screen, useCapabilities, useLabels } from './runtime'
 import { display } from './schema'
 
-export function Lifecycle({ dark, schema, csrfToken, row, operation, done }: Screen & {
+export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDismiss }: Screen & {
   row: RecordRow; operation: 'delete' | 'archive' | 'restore'; done: () => void
+  /** A host that already received an explicit command mounts the confirmation directly. */
+  onDismiss?: () => void
 }) {
   const { t, problem, action, primary, i18n } = useLabels(dark)
   const path = 'records/' + schema.object + '/' + row.id
@@ -64,12 +66,25 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done }: Scr
     onSuccess() { reset(); done() },
   })
   const error = submit.error ?? preview.error
+  const started = useRef(false)
+  useEffect(() => {
+    if (!onDismiss || started.current) return
+    started.current = true
+    preview.mutate(undefined)
+  }, [onDismiss, preview.mutate])
   const issues = error instanceof RecordRequestError ? error.issues : []
   const correcting = fields.length > 0 && !preview.data
-  const cancel = () => { if (!preview.isPending && !submit.isPending) { reset(); submit.reset() } }
+  const cancel = () => {
+    if (preview.isPending || submit.isPending) return
+    reset()
+    submit.reset()
+    onDismiss?.()
+  }
   return <>
-    <ButtonControl label={t(operation)} appearance={operation === 'restore' ? { ...action, size: 'md' } : action}
-      disabled={preview.isPending || submit.isPending} onClick={() => { submit.reset(); preview.mutate(undefined) }} />
+    {onDismiss
+      ? preview.isPending && <span role="status" className="text-sm text-muted">{t('loading')}</span>
+      : <ButtonControl label={t(operation)} appearance={operation === 'restore' ? { ...action, size: 'md' } : action}
+        disabled={preview.isPending || submit.isPending} onClick={() => { submit.reset(); preview.mutate(undefined) }} />}
     {correcting && <Modal open onClose={cancel} title={t('restore')}>
       <FieldSet usage="admin" locale={i18n.locale}>
         <form className="grid w-md max-w-full gap-3 p-3" noValidate onSubmit={event => {
@@ -106,6 +121,7 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done }: Scr
       confirm={{ label: t('confirm'), onClick: () => { if (!submit.isPending) submit.mutate() } }}
       cancelLabel={t('cancel')} onClose={cancel} />}
     {!correcting && !!error && <Alert dark={dark} tone="error" title={problem(error)} />}
+    {onDismiss && !correcting && !!error && <ButtonControl label={t('close')} appearance={action} onClick={cancel} />}
   </>
 }
 

@@ -5,6 +5,28 @@ import { bufferedRange } from './table-window'
 
 afterEach(() => vi.restoreAllMocks())
 
+it('keeps row commands outside the data projection and independent from opening or checking the row', () => {
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(480)
+  const onWindowChange = vi.fn<(range: TableWindow) => void>()
+  const open = vi.fn()
+  const menu = vi.fn()
+  const data = [{ id: 'A', title: 'Order' }]
+  render(<RecordTable data={data} rowId={row => row.id}
+    label="Orders" emptyLabel="Empty" virtual={{ height: 200, columnWidth: 250,
+      columnLayout: { title: { pinned: 'right', width: 140 } }, onWindowChange }}
+    columns={[{ accessorKey: 'id', header: 'ID' }, { accessorKey: 'title', header: 'Title' }]}
+    onRowOpen={open} selectRow={() => <input type="checkbox" />}
+    rowActions={{ label: 'Actions', render: (row, page) => <button onClick={() => menu(row.id, page)}>More</button> }} />)
+  expect(screen.getByRole('table')).toHaveAttribute('aria-colcount', '3')
+  expect(onWindowChange.mock.calls.at(-1)![0].columnIds).toEqual(['id', 'title'])
+  expect(screen.getByText('Order')).toHaveStyle({ right: '28px' })
+  fireEvent.click(screen.getByRole('button', { name: 'More' }))
+  expect(menu).toHaveBeenCalledWith('A', data)
+  expect(open).not.toHaveBeenCalled()
+  expect(screen.getByRole('checkbox')).not.toBeChecked()
+})
+
 it('keeps keyboard column moves and resize separate from sorting', () => {
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(480)

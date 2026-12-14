@@ -26,6 +26,7 @@
   "crm.details": "Details",
   "crm.tabs": "Tabs",
   "crm.delete": "Move to trash",
+  "crm.noRowActions": "No actions available",
   "crm.trash": "Trash",
   "crm.restore": "Restore",
   "crm.confirm": "Confirm",

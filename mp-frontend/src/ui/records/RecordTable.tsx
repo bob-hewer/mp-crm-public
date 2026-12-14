@@ -20,6 +20,7 @@ const features = tableFeatures({
 export type RecordColumns<T extends object> = TableOptions<typeof features, T>['columns']
 
 export type TableFooter = { label: string; cells: ReadonlyMap<string, string> }
+export type RowActions<T> = { label: string; render: (row: T, page: T[]) => ReactNode }
 
 export type EditColumns = {
   move: (id: string, target: string, after: boolean) => void
@@ -70,13 +71,14 @@ type TableProps<T extends object> = {
   lineCount?: 1 | 2 | 4
   editColumns?: EditColumns
   rowColor?: (row: T) => string | undefined
+  rowActions?: RowActions<T>
   footer?: TableFooter
 }
 
 // The scroll viewport owns overflow at narrow widths. Only horizontal rules
 // separate rows, so a table can also span a card with its own outside frame.
 export function RecordTable<T extends object>({
-  label, emptyLabel, data, columns, rowId, alignEnd, virtual, sort, onSortChange, onRowOpen, selectRow, lineCount, editColumns, rowColor, footer,
+  label, emptyLabel, data, columns, rowId, alignEnd, virtual, sort, onSortChange, onRowOpen, selectRow, lineCount, editColumns, rowColor, footer, rowActions,
 }: TableProps<T>) {
   const [localSort, setSorting] = useState<SortingState>([])
   const sorting = useMemo(() => sort?.map(({ field, desc }) => ({ id: field, desc })) ?? localSort, [sort, localSort])
@@ -93,7 +95,9 @@ export function RecordTable<T extends object>({
   const rows = table.getRowModel().rows
   const leaves = table.getAllLeafColumns()
   const groups = table.getHeaderGroups()
-  const view = useTableWindow(virtual, rows, leaves, groups.length === 1)
+  // The command strip stays outside the virtual field projection and its sort keys.
+  const actionsWidth = rowActions ? 28 : 0
+  const view = useTableWindow(virtual, rows, leaves, groups.length === 1, actionsWidth)
   const drag = useRef<string>(undefined)
   const alignment = (id: string) => alignEnd?.includes(id) ? 'text-end tabular-nums' : 'text-start'
   const columnTracks = view.columns ?? leaves.map((_, i) => i)
@@ -107,8 +111,8 @@ export function RecordTable<T extends object>({
       tabIndex={virtual ? 0 : undefined} style={virtual ? { height: virtual.height } : undefined}
       onBlur={virtual ? () => view.setFocus(undefined) : undefined}>
       <table aria-label={label} aria-rowcount={virtual ? rowCount : undefined}
-        aria-colcount={view.width ? leaves.length : undefined}
-        style={view.width ? { width: view.totalWidth } : undefined}
+        aria-colcount={view.width ? leaves.length + Number(!!rowActions) : undefined}
+        style={view.totalWidth !== undefined ? { width: view.totalWidth + actionsWidth } : undefined}
         className={`w-full whitespace-nowrap border-y border-record-divider ${textClasses('body', 'sm')} ${view.width ? 'table-fixed' : ''} ${view.fixedWidth ? '' : 'min-w-full'}`}>
         <thead ref={virtual ? view.header : undefined}
           className={`text-record-header-ink ${virtual ? 'sticky top-0 z-10 bg-record-header' : 'bg-record-header/60'}`}>
@@ -165,6 +169,8 @@ export function RecordTable<T extends object>({
                   </th>
                 )
               })}
+              {rowActions && <th scope="col" aria-label={rowActions.label} aria-colindex={leaves.length + 1}
+                className="sticky right-0 z-2 bg-record-header" style={{ width: actionsWidth }} />}
             </tr>
           ))}
         </thead>
@@ -190,7 +196,7 @@ export function RecordTable<T extends object>({
                   onRowOpen(row.original)
                 })}
                 style={{ height: virtual ? view.height : undefined, ...tint }}
-                className={`border-t border-record-divider bg-record-row text-record-ink hover:bg-record-hover/60 focus-within:bg-record-hover/60 ${colorTransition} ${onRowOpen ? 'cursor-pointer' : ''}`}>
+                className={`group/row border-t border-record-divider bg-record-row text-record-ink hover:bg-record-hover/60 focus-within:bg-record-hover/60 ${colorTransition} ${onRowOpen ? 'cursor-pointer' : ''}`}>
                 {columnTracks.map((col, index) => {
                   if (typeof col !== 'number') return <td key={'gap-' + index} aria-hidden />
                   const cell = cells?.[col] ?? constructCell(leaves[col], row, table)
@@ -208,11 +214,18 @@ export function RecordTable<T extends object>({
                     </td>
                   )
                 })}
+                {rowActions && <td aria-colindex={leaves.length + 1} className="sticky right-0 z-2 cursor-default bg-record-row text-center"
+                  onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
+                  onFocus={virtual ? () => view.setFocus({ row: row.id, column: '' }) : undefined}>
+                  <span className="inline-flex group-hover/row:opacity-100 focus-within:opacity-100 has-aria-expanded:opacity-100 [@media(hover:hover)]:opacity-0">
+                    {rowActions.render(row.original, data)}
+                  </span>
+                </td>}
               </tr>
             )
           })}
           {!view.total && (
-            <tr><td className="p-6 text-center text-muted" colSpan={columnTracks.length}>{emptyLabel}</td></tr>
+            <tr><td className="p-6 text-center text-muted" colSpan={columnTracks.length + Number(!!rowActions)}>{emptyLabel}</td></tr>
           )}
         </tbody>
         {footer && <tfoot aria-label={footer.label} className="sticky bottom-0 z-10 bg-record-header text-record-header-ink">
@@ -224,6 +237,7 @@ export function RecordTable<T extends object>({
               return <td key={id} aria-colindex={view.width ? col + 1 : undefined} title={text} style={view.styles?.[col]}
                 className="truncate bg-record-header px-3 py-2 font-semibold tabular-nums">{text}</td>
             })}
+            {rowActions && <td aria-colindex={leaves.length + 1} className="sticky right-0 z-2 bg-record-header" />}
           </tr>
         </tfoot>}
       </table>

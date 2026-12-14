@@ -15,17 +15,18 @@ export type Command = {
   onClick: () => void
 }
 
-export function ActionMenu({ label, items, appearance, className, trigger }: {
+export function ActionMenu({ label, items, appearance, className, trigger, onOpenChange }: {
   label: string
   items: readonly Command[]
   appearance: ControlAppearance<'subtle' | 'ghost'>
   trigger?: ReactElement
+  onOpenChange?: (open: boolean) => void
   className?: string
 }) {
   const portal = useContext(ControlPortalContext)
   const row = `${itemClasses(appearance)} outline-none data-disabled:cursor-default data-disabled:opacity-50`
   return (
-    <Menu.Root modal={false}>
+    <Menu.Root modal={false} onOpenChange={onOpenChange}>
       <Hint hoverable={false} content={label} placement={{ side: 'bottom' }} trigger={
         <Menu.Trigger render={trigger ??
           <ButtonControl label={label} iconOnly leading={<IconChevronDown />} appearance={appearance} className={className} />

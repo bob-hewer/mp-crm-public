@@ -26,6 +26,7 @@
   "crm.details": "Данные",
   "crm.tabs": "Вкладки",
   "crm.delete": "В корзину",
+  "crm.noRowActions": "Нет доступных действий",
   "crm.trash": "Корзина",
   "crm.restore": "Восстановить",
   "crm.confirm": "Подтвердить",

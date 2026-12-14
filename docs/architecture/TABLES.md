@@ -24,6 +24,12 @@ The Columns dialog edits order, visibility, width and pinning. Drag a header or 
 
 When a byte-limited window ends before the visible range, the table requests a new window at the first visible row. If a page with a continuation fits inside the viewport, explicit previous and next actions take over. Each forward step uses the returned row count, and the table remembers prior offsets for backward navigation. This keeps one live subscription and avoids an endless loop of requests for a page too short to scroll. A new selection or sort resets the offset and page history.
 
+## Row actions
+
+The [workspace table](../../mp-frontend/src/workspace/RecordListRows.tsx) reserves a narrow right-hand column when the object offers deletion or a published process button for individual records. This column stays outside the field projection, sort order and saved column layout. Opening a menu requests [capabilities](QUERY_API_GO.md#object-catalog-and-row-actions) for the loaded window in one batch. Scrolling alone issues no permission queries. Only matching IDs, row versions and catalog revisions enable commands. The server verifies each operation again.
+
+A process command opens the [usual workflow dialog](../../mp-frontend/src/workspace/Actions.tsx) with just the row ID. It uses the same preview and run steps as a card. Moving the row to the trash requires a delete grant, a [dependency preview](RECORDS.md#trash-and-restoration) and explicit confirmation. The command carries the previewed version. The live subscription supplies the new table contents. Only a successful deletion removes that ID from the checked selection.
+
 ## Column totals
 
 The Columns dialog also sets a function for each eligible column. [View preferences](../../mp-frontend/src/workspace/record-view-settings.ts) store only the logical field and function per tab. The same choices can be published as workspace defaults. A hidden column retains its choice but contributes no measure. The table rechecks the current schema before requesting totals or publishing settings.

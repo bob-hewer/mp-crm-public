@@ -1,9 +1,12 @@
 import { hashKey } from '@tanstack/react-query'
+import { IconTrash } from '@tabler/icons-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { avatarInitials } from '../record-images'
 import { useLiveRecords, type LiveQuery, type LiveRecords } from '../record-live'
 import type { RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
+import { ActionMenu, type Command } from '../ui/ActionMenu'
+import { MoreButton } from '../ui/MoreButton'
 import { ControlAvatar } from '../ui/ControlAvatar'
 import { Tag } from '../ui/Tag'
 import { Alert } from '../ui/feedback/Feedback'
@@ -13,12 +16,14 @@ import { GalleryCard, RecordGrid } from '../ui/records/RecordCard'
 import { RecordLine, type LineLayout } from '../ui/records/RecordLine'
 import { RecordList as List } from '../ui/records/RecordList'
 import { LiveRecordTable } from '../ui/records/LiveRecordTable'
+import type { RowActions } from '../ui/records/RecordTable'
 import type { ColumnLayout } from '../ui/records/table-window'
 import { type Criteria, quantity, titleKey } from './board-model'
 import { LoadError, useGroups } from './Boards'
 import { usePresentationUpdates } from './presentation'
 import { maxTableMeasures, tableMeasures, type ViewSettings } from './record-view-settings'
-import { useLabels, type Screen } from './runtime'
+import { useCapabilities, useLabels, type Screen } from './runtime'
+import { Lifecycle } from './Trash'
 import { useFieldDisplay } from './field-display'
 import { label } from './schema'
 import type { ColorPlan } from './record-colors'
@@ -37,6 +42,8 @@ type Source = Screen & Appearance & {
   fields: string[]
   columnLayout: ColumnLayout
   totals?: ViewSettings['totals']
+  rowCommands?: (id: string) => Command[]
+  canDelete?: boolean
   decoration?: ColorPlan
   locked?: boolean
   applyColumns: (fields: string[], styles: ColumnLayout) => void
@@ -194,10 +201,52 @@ function useTableTotals(props: Props) {
   return { footer: { label: t('tableTotals'), cells } }
 }
 
+function useRowActions(props: Props) {
+  const { t, action, problem } = useLabels(props.dark)
+  const [menu, inspect] = useState<{ id: string; ids: string[] }>()
+  const [remove, confirm] = useState<RecordRow>()
+  // Capture a single authorized window at menu open. Scrolling and mounting
+  // virtual rows do not subscribe to per-row permission queries.
+  const rights = useCapabilities(props, menu?.ids ?? [])
+  const label = t('recordActions')
+  const rowActions: RowActions<RecordRow> | undefined = props.canDelete || props.rowCommands ? {
+    label,
+    render(row, page) {
+      const { id, version } = row
+      const name = label + ' · ' + headline(props, row).title
+      const loading = menu?.id !== id || rights.isFetching
+      const grant = !loading && !rights.isError && rights.data?.find(entry => entry.id === id)
+      const allowed = grant && grant.version === version && grant.actions.includes('read') ? grant.actions : []
+      const commands = allowed.length ? props.rowCommands?.(id) ?? [] : []
+      if (props.canDelete && allowed.includes('delete')) {
+        commands.push({ id: 'delete', label: t('delete'), icon: <IconTrash />, onClick: () => confirm(row) })
+      }
+      if (!commands.length) {
+        const info = loading ? t('loading') : rights.isError ? problem(rights.error) :
+          grant && grant.version !== version ? t('conflict') : t('noRowActions')
+        commands.push({ id: 'empty', label: info, disabled: true, onClick: () => {} })
+      }
+      return <ActionMenu label={name} items={commands} appearance={action}
+        trigger={<MoreButton aria-label={name} disabled={!!remove} />}
+        onOpenChange={open => inspect(current => open ? { id, ids: page.map(item => item.id) } :
+          current?.id === id ? undefined : current)} />
+    },
+  } : undefined
+  return { rowActions, dialog: remove && <Lifecycle {...props} row={remove} operation="delete" onDismiss={() => confirm(undefined)}
+    done={() => {
+      confirm(undefined)
+      if (!props.checked?.has(remove.id)) return
+      const remaining = new Map(props.checked)
+      remaining.delete(remove.id)
+      props.check(remaining)
+    }} /> }
+}
+
 function Table(props: Props) {
   const { fields, columnLayout, csrfToken, schema, criteria, order, lines, status, total, refresh, open, sort } = props
   const { t } = useLabels(props.dark)
   const { footer, error } = useTableTotals(props)
+  const { rowActions, dialog } = useRowActions(props)
   const [height, resize] = useState(0)
   const area = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -212,10 +261,11 @@ function Table(props: Props) {
   }).sort((a, b) => pinOrder(columnLayout, a.id) - pinOrder(columnLayout, b.id)), [fields, schema, props.display, columnLayout])
   return <div className="flex min-h-0 flex-1 flex-col p-(--shell-gutter)">
     {error}
+    {dialog}
     <div className="flex min-h-0 flex-1 flex-col" ref={area}>
       {height > 0 && <LiveRecordTable key={JSON.stringify([...fields].sort())} object={schema.object} csrfToken={csrfToken} label={props.label}
         emptyLabel={t('empty')} query={criteria} columns={columns} initialSort={order} onOrderChange={sort} decoration={props.decoration}
-        footer={footer}
+        footer={footer} rowActions={rowActions}
         editColumns={{
           resizeLabel: id => t('columnWidth') + ' · ' + label(id, schema.fields[id]),
           resize: props.locked ? undefined : (id, width) => props.applyColumns(fields, {

@@ -503,6 +503,94 @@ test('one Shell view bar navigates saved table presets with the keyboard and res
   await expect(page.getByRole('columnheader', { name: 'Stage' })).toBeVisible()
 })
 
+test('table actions check a window on demand and target one record independently of selection', async ({ page }) => {
+  const second = 'c7361842-725b-4871-9e03-bcffb9e188ef'
+  const run = '4efac0b4-a9bf-4c2b-9e5e-838bb27d3771'
+  const first = { id, version: 5, values: { name: 'First', stage: 'new' } }
+  const other = { id: second, version: 2, values: { name: 'Other', stage: 'new' } }
+  const checks: object[] = []
+  const submitted: object[] = []
+  let removed = false
+  let publish!: () => void
+  await page.routeWebSocket('**/api/web/live', ws => {
+    let selection = 0
+    let cursor = 0
+    publish = () => {
+      const items = removed ? [other] : [first, other]
+      ws.send(JSON.stringify({ type: cursor ? 'update' : 'ready', cursor: ++cursor, selection,
+        page: { items, total: items.length, order: items.map(item => item.id), nextCursor: '' } }))
+    }
+    ws.onMessage(() => { selection++; publish() })
+  })
+  await page.route('**/api/web/actions', route => route.fulfill({ json: { items: [
+    { key: 'ship', label: 'Ship order', object: 'Order', scope: 'record', placements: ['button'], version: 3 },
+    { key: 'bulk', label: 'Process orders', object: 'Order', scope: 'selection', placements: ['button'], version: 1 },
+  ] } }))
+  await page.route('**/api/web/actions/ship/*', route => {
+    const req = route.request()
+    submitted.push(req.postDataJSON())
+    if (req.url().endsWith('/preview')) return route.fulfill({ json: { version: 3 } })
+    expect(req.headers()['idempotency-key']).toBeTruthy()
+    return route.fulfill({ status: 202, json: { id: run, version: 3 } })
+  })
+  await page.route('**/api/web/records/Order/capabilities', route => {
+    checks.push(route.request().postDataJSON())
+    return route.fulfill({ json: { revision: 'r', items: [
+      { id: second, version: 3, actions: ['read', 'delete'] }, { id, version: 5, actions: ['read', 'delete'] },
+    ] } })
+  })
+  await page.route('**/api/web/records/Order/' + id + '/lifecycle-preview', route => {
+    expect(route.request().postDataJSON()).toEqual({ version: 5, action: 'delete' })
+    return route.fulfill({ json: { total: 3, counts: { Order: 1, Note: 2 } } })
+  })
+  await page.route('**/api/web/records/Order/' + id + '?version=5', async route => {
+    expect(route.request().method()).toBe('DELETE')
+    expect(route.request().headers()['idempotency-key']).toBeTruthy()
+    removed = true
+    await route.fulfill({ status: 204 })
+    publish()
+  })
+  await page.goto('/crm/Order')
+  const table = page.getByRole('table')
+  const firstMenu = table.getByRole('button', { name: 'Record actions · First' })
+  const otherMenu = table.getByRole('button', { name: 'Record actions · Other' })
+  await expect(firstMenu).toBeVisible()
+  await page.getByRole('tab', { name: 'Table' }).hover()
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Select records' }).click()
+  const checked = table.getByRole('checkbox', { name: 'Other' })
+  await checked.check()
+  expect(checks).toEqual([])
+  await otherMenu.press('ArrowDown')
+  const remove = page.getByRole('menuitem', { name: 'Move to trash' })
+  await expect(page.getByRole('menuitem', { name: /The data has changed/ })).toBeDisabled()
+  await expect(remove).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await firstMenu.click()
+  await expect(remove).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Process orders' })).toHaveCount(0)
+  await page.getByRole('menuitem', { name: 'Ship order' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Check inputs' }).click()
+  await dialog.getByRole('button', { name: 'Run process' }).click()
+  await expect(dialog).toContainText('Process started')
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  expect(submitted).toEqual([{ id }, { id }])
+  await expect(checked).toBeChecked()
+  await firstMenu.click()
+  await remove.click()
+  await expect(dialog).toContainText('Affected records · 3')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  expect(removed).toBe(false)
+  await firstMenu.click()
+  await remove.click()
+  await dialog.getByRole('button', { name: 'Confirm' }).click()
+  await expect(firstMenu).toHaveCount(0)
+  await expect(checked).toBeChecked()
+  await expect(page).toHaveURL('/crm/Order')
+  expect(checks).toEqual(Array(4).fill({ ids: [id, second] }))
+})
+
 test('one live row can be selected in a table and opened from the line or gallery presentation', async ({ page }) => {
   await page.goto('/crm/Order')
   const tabs = page.getByRole('tablist', { name: 'Views' })

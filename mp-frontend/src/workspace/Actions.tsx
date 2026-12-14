@@ -55,6 +55,7 @@ export function useListActions({ dark, csrfToken, schema, checked, ready }: Scre
   const actions = usePublishedActions(true)
   const [picked, pick] = useState<{ action: z.infer<typeof actionSchema>; title: string; ids?: string[] }>()
   const available = actions.isError ? [] : actions.data?.filter(item => item.object === schema.object) ?? []
+  const recordActions = available.filter(item => item.scope === 'record')
   const visible = available.filter(item => {
     if (!checked) return item.scope === 'object'
     return item.scope === 'selection' || (item.scope === 'record' && checked.size === 1)
@@ -63,6 +64,11 @@ export function useListActions({ dark, csrfToken, schema, checked, ready }: Scre
   const disabled = !!checked && (!ready || !checked.size || excessive)
   return {
     canSelect: available.some(item => item.scope !== 'object'),
+    rowCommands: recordActions.length ? (id: string): Command[] => recordActions.map(item => {
+      const title = item.button?.label || item.label || item.key
+      return { id: 'action-' + item.key, label: title, icon: <ActionIcon button={item.button} />, disabled: !ready,
+        onClick: () => pick({ title, action: item, ids: [id] }) }
+    }) : undefined,
     controls: <>
       {actions.isError && <div className="px-3 py-1">
         <ButtonControl label={i18n._('workflows.retryActions')} leading={<IconRoute />} appearance={input}

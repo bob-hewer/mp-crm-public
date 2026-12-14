@@ -362,6 +362,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       {!fields.length || fields.some(name => !Object.hasOwn(schema.fields, name))
         ? <p className="m-auto">{t('noFields')}</p> : rows && <RecordListRows key={key + ':' + generation}
           {...input} {...appearance} fields={fields} columnLayout={styles} parentField={parent} decoration={decoration}
+          rowCommands={workflows.rowCommands} canDelete={item.actions.includes('delete')}
           applyColumns={(fields, styles) => change({ fields, styles })}
           order={order} sort={order => change({ order })} mode={rows}
           label={item.label || item.object} status={setStatus} total={setTotal} checked={checked} check={checked => change({ checked })} />}

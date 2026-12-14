@@ -64,12 +64,12 @@ function tracks(items: VirtualItem[], size: number, margin = 0) {
 
 type Entry = { id: string }
 
-function columnGeometry(columns: Entry[], layout: ColumnLayout | undefined, width: number | undefined, viewportWidth: number) {
+function columnGeometry(columns: Entry[], layout: ColumnLayout | undefined, width: number | undefined, viewportWidth: number, endInset: number) {
   if (!width || !layout) return
   const styles: CSSProperties[] = []
   const pinned: number[] = []
   let left = 0
-  let right = 0
+  let right = endInset
   let explicit = false
   for (const [index, column] of columns.entries()) {
     const item = layout[column.id]
@@ -97,7 +97,7 @@ function columnGeometry(columns: Entry[], layout: ColumnLayout | undefined, widt
 }
 
 export function useTableWindow(
-  options: VirtualTable | undefined, rows: Entry[], columns: Entry[], flat: boolean,
+  options: VirtualTable | undefined, rows: Entry[], columns: Entry[], flat: boolean, endInset = 0,
 ) {
   const viewport = useRef<HTMLDivElement>(null)
   const [viewportWidth, setViewportWidth] = useState(0)
@@ -137,7 +137,8 @@ export function useTableWindow(
   const total = options?.pageOnly ? rows.length : options?.total ?? offset + rows.length
   const width = flat ? options?.columnWidth : undefined
   const layout = options?.columnLayout
-  const geometry = useMemo(() => columnGeometry(columns, layout, width, viewportWidth), [columns, layout, width, viewportWidth])
+  const geometry = useMemo(() => columnGeometry(columns, layout, width, viewportWidth, endInset),
+    [columns, layout, width, viewportWidth, endInset])
   const signature = geometry?.signature
   const height = options?.rowHeight ?? 41
   const rowFocus = focus?.row ? rows.findIndex(row => row.id === focus.row) : -1
