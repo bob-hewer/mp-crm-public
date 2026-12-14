@@ -26,9 +26,21 @@ func taskSchemas() map[string]obj {
 	return map[string]obj{
 		"TaskVersion": object(obj{"id": id, "version": version}, "id", "version"),
 		"TaskContext": object(obj{"id": id, "version": version, "object": text, "recordId": id, "remove": obj{"type": "boolean"}}, "id", "version", "object", "recordId", "remove"),
-		"TaskQuery":   object(obj{"scope": obj{"type": "string", "enum": []string{"all", "inbox", "list", "board", "children", "context", "digest"}}, "id": id, "object": text, "limit": obj{"type": "integer", "minimum": 1, "maximum": records.MaxRequestRecords, "default": records.DefaultPageSize}, "offset": obj{"type": "integer", "minimum": 0, "maximum": 2147483647}}, "scope"),
-		"TaskPlan":    object(obj{"changes": obj{"type": "array", "minItems": 1, "maxItems": records.MaxRequestRecords, "items": object(obj{"id": id, "version": version, "values": obj{"type": "object", "minProperties": 1}}, "id", "version", "values")}}, "changes"),
-		"TaskPage":    object(obj{"items": obj{"type": "array", "items": ref("Record")}, "unseen": obj{"type": "array", "items": id}, "nextOffset": obj{"type": "integer", "minimum": 1}}, "items"),
+		"TaskQuery": object(obj{
+			"scope":        obj{"type": "string", "enum": []string{"all", "inbox", "list", "board", "children", "context", "digest"}},
+			"id":           id,
+			"object":       text,
+			"limit":        obj{"type": "integer", "minimum": 1, "maximum": records.MaxRequestRecords, "default": records.DefaultPageSize},
+			"offset":       obj{"type": "integer", "minimum": 0, "maximum": 2147483647},
+			"includeTotal": obj{"type": "boolean", "default": false, "description": "Count visible tasks in this scope before pagination."},
+		}, "scope"),
+		"TaskPlan": object(obj{"changes": obj{"type": "array", "minItems": 1, "maxItems": records.MaxRequestRecords, "items": object(obj{"id": id, "version": version, "values": obj{"type": "object", "minProperties": 1}}, "id", "version", "values")}}, "changes"),
+		"TaskPage": object(obj{
+			"items":      obj{"type": "array", "items": ref("Record")},
+			"unseen":     obj{"type": "array", "items": id},
+			"nextOffset": obj{"type": "integer", "minimum": 1},
+			"total":      obj{"type": "integer", "minimum": 0, "description": "Visible tasks across all pages, returned only for queries with includeTotal set to true."},
+		}, "items"),
 	}
 }
 

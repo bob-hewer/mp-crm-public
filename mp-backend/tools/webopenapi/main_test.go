@@ -227,8 +227,12 @@ func TestWebContract(t *testing.T) {
 		input["offset"].(obj)["minimum"] != 0 || schemas["AttachmentTreeHop"]["additionalProperties"] != false {
 		t.Fatal("incorrect attachment tree input", input)
 	}
+	if !strings.Contains(dump(input["field"]), "$comment") || strings.Contains(dump(schemas["AttachmentTreeHop"]), "$comment") ||
+		input["includeTotal"].(obj)["type"] != "boolean" || schemas["AttachmentTreePage"]["properties"].(obj)["total"].(obj)["minimum"] != 0 {
+		t.Fatal("incorrect discussion or total contract", input)
+	}
 	items := dump(schemas["AttachmentTreeItem"])
-	for _, kind := range []string{"image", "attachments", "relation", "record", "file"} {
+	for _, kind := range []string{"image", "attachments", "comments", "$comment", "relation", "record", "file"} {
 		if !strings.Contains(items, `"`+kind+`"`) {
 			t.Error("missing attachment tree item kind", kind)
 		}

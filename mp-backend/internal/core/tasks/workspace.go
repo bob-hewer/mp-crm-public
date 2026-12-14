@@ -10,11 +10,12 @@ import (
 )
 
 type Query struct {
-	Scope  string `json:"scope"`
-	Object string `json:"object,omitempty"`
-	ID     string `json:"id,omitempty"`
-	Limit  int    `json:"limit,omitempty"`
-	Offset int    `json:"offset,omitempty"`
+	Scope        string `json:"scope"`
+	Object       string `json:"object,omitempty"`
+	ID           string `json:"id,omitempty"`
+	Limit        int    `json:"limit,omitempty"`
+	Offset       int    `json:"offset,omitempty"`
+	IncludeTotal bool   `json:"includeTotal,omitempty"`
 }
 
 func (q Query) Valid() bool {
@@ -56,6 +57,7 @@ type Page struct {
 	Items      []records.Row `json:"items"`
 	Unseen     []string      `json:"unseen,omitempty"`
 	NextOffset *int          `json:"nextOffset,omitempty"`
+	Total      *int64        `json:"total,omitempty"`
 }
 
 type Repository interface {

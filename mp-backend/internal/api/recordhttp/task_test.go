@@ -2,6 +2,7 @@ package recordhttp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"strings"
@@ -18,7 +19,11 @@ func (taskWebRepo) TaskWorkspace(_ context.Context, _ access.Principal, q tasks.
 	if q.Scope != "inbox" || q.Limit != 7 {
 		return tasks.Page{}, records.ErrInvalid
 	}
-	return tasks.Page{Items: []records.Row{}}, nil
+	page := tasks.Page{Items: []records.Row{}}
+	if q.IncludeTotal {
+		page.Total = new(int64)
+	}
+	return page, nil
 }
 
 func (taskWebRepo) TaskPlan(_ context.Context, _ access.Principal, edits []tasks.Edit, preview bool) (tasks.Page, error) {
@@ -44,6 +49,9 @@ func TestTaskRoutesRequireExplicitTypedRequests(t *testing.T) {
 		{"query", `{"scope":"inbox","limit":7}`, true},
 		{"query", `{"scope":"inbox","limit":0}`, false},
 		{"query", `{"scope":"inbox","limit":7,"owner":"self"}`, false},
+		{"query", `{"scope":"inbox","limit":7,"includeTotal":null}`, false},
+		{"query", `{"scope":"inbox","limit":7,"includeTotal":1}`, false},
+		{"query", `{"scope":"inbox","limit":7,"includeTotal":"true"}`, false},
 		{"preview", plan, true}, {"apply", plan, false}, {"preview", `{"changes":[]}`, false},
 		{"seen", `{"id":"` + id + `","version":2}`, true},
 		{"context", `{"id":"` + id + `","version":2,"object":"Note","recordId":"` + records.NewID() + `","remove":false}`, true},
@@ -59,6 +67,27 @@ func TestTaskRoutesRequireExplicitTypedRequests(t *testing.T) {
 		_, err := h.Execute(httptest.NewRecorder(), req, access.Principal{}, route)
 		if tc.valid && err != nil || !tc.valid && !errors.Is(err, records.ErrInvalid) {
 			t.Fatal(tc, err)
+		}
+	}
+}
+
+func TestTaskQueryOptionalTotal(t *testing.T) {
+	h := Handler{Repository: taskWebRepo{}}
+	route, _ := Match("/tasks/query")
+	for _, tc := range []struct{ body, want string }{
+		{`{"scope":"inbox","limit":7}`, `{"items":[]}`},
+		{`{"scope":"inbox","limit":7,"includeTotal":false}`, `{"items":[]}`},
+		{`{"scope":"inbox","limit":7,"includeTotal":true}`, `{"items":[],"total":0}`},
+	} {
+		req := httptest.NewRequest("POST", "/tasks/query", strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		res, err := h.Execute(httptest.NewRecorder(), req, access.Principal{}, route)
+		if err != nil || res.Status != 200 {
+			t.Fatal(tc.body, res.Status, err)
+		}
+		raw, err := json.Marshal(res.Body)
+		if err != nil || string(raw) != tc.want {
+			t.Errorf("%s returned %s, want %s: %v", tc.body, raw, tc.want, err)
 		}
 	}
 }

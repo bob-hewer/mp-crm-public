@@ -9,6 +9,7 @@ import (
 )
 
 const MaxAttachmentDepth = 4
+const CommentAttachmentField = "$comment"
 
 // AttachmentTreeHop identifies one relation member relative to the preceding
 // record. The repository checks the entire path again on each request.
@@ -19,10 +20,11 @@ type AttachmentTreeHop struct {
 }
 
 type AttachmentTreeQuery struct {
-	Path   []AttachmentTreeHop `json:"path,omitempty"`
-	Field  string              `json:"field,omitempty"`
-	Limit  int                 `json:"limit,omitempty"`
-	Offset int                 `json:"offset,omitempty"`
+	IncludeTotal bool                `json:"includeTotal,omitempty"`
+	Path         []AttachmentTreeHop `json:"path,omitempty"`
+	Field        string              `json:"field,omitempty"`
+	Limit        int                 `json:"limit,omitempty"`
+	Offset       int                 `json:"offset,omitempty"`
 }
 
 // Valid checks a query after applying the default page size.
@@ -30,7 +32,10 @@ func (q AttachmentTreeQuery) Valid() bool {
 	if len(q.Path) > MaxAttachmentDepth || q.Limit < 1 || q.Limit > MaxRequestRecords || q.Offset < 0 || q.Offset > math.MaxInt32 {
 		return false
 	}
-	if q.Field != "" && !metadata.ValidResourceKey(q.Field) {
+	if q.IncludeTotal && (q.Field != "" || len(q.Path) != 0) {
+		return false
+	}
+	if q.Field != "" && q.Field != CommentAttachmentField && !metadata.ValidResourceKey(q.Field) {
 		return false
 	}
 	for _, hop := range q.Path {
@@ -52,6 +57,7 @@ type AttachmentTreeItem struct {
 }
 
 type AttachmentTreePage struct {
+	Total      *int64               `json:"total,omitempty"`
 	Items      []AttachmentTreeItem `json:"items"`
 	MaxDepth   int                  `json:"maxDepth"`
 	NextOffset *int                 `json:"nextOffset,omitempty"`

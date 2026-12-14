@@ -80,7 +80,9 @@ func TestBrowserAttachmentTree(t *testing.T) {
 	customerID := records.NewID()
 	hop := `{"field":"customer","object":"Customer","id":"` + customerID + `"}`
 	for _, body := range []string{
-		"", `null`, `[]`, `{"extra":1}`, `{"field":""}`, `{"field":null}`, `{"field":"$comment"}`, `{"field":"a.b"}`,
+		"", `null`, `[]`, `{"extra":1}`, `{"field":""}`, `{"field":null}`, `{"field":"$avatar"}`, `{"field":"$comments"}`,
+		`{"includeTotal":null}`, `{"includeTotal":"true"}`, `{"includeTotal":true,"field":"$comment"}`,
+		`{"includeTotal":true,"path":[` + hop + `]}`, `{"path":[` + strings.Replace(hop, "customer", "$comment", 1) + `]}`, `{"field":"a.b"}`,
 		`{"limit":null}`, `{"limit":0}`, `{"limit":201}`, `{"limit":1,"limit":2}`, `{"offset":null}`,
 		`{"offset":-1}`, `{"offset":2147483648}`, `{"offset":"0"}`, `{"offset":1.1}`, `{"path":null}`, `{"path":{}}`,
 		`{"path":[null]}`, `{"path":[{"field":"customer","object":"Customer"}]}`,
@@ -121,4 +123,13 @@ func TestBrowserAttachmentTree(t *testing.T) {
 	if w.Code != 200 || len(store.query.Path) != 4 || !strings.Contains(w.Body.String(), `"items":[]`) || strings.Contains(w.Body.String(), "nextOffset") {
 		t.Fatal("incorrect last level", w.Code, w.Body.String())
 	}
+	w = run("POST", "", `{"path":[`+hop+`],"field":"$comment"}`, "token", "")
+	if w.Code != 200 || store.query.Field != "$comment" || len(store.query.Path) != 1 {
+		t.Fatal("discussion folder on a linked record", w.Code, store.query)
+	}
+	w = run("POST", "", `{"includeTotal":true}`, "token", "")
+	if w.Code != 200 || !store.query.IncludeTotal {
+		t.Fatal("root file count", w.Code, store.query)
+	}
+
 }

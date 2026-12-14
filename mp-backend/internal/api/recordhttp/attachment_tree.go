@@ -39,6 +39,12 @@ func decodeAttachmentTree(body map[string]any) (records.AttachmentTreeQuery, err
 	q := records.AttachmentTreeQuery{Limit: records.DefaultPageSize}
 	for key, value := range body {
 		switch key {
+		case "includeTotal":
+			flag, ok := value.(bool)
+			if !ok {
+				return q, records.ErrInvalid
+			}
+			q.IncludeTotal = flag
 		case "path":
 			path, ok := value.([]any)
 			if !ok || len(path) > records.MaxAttachmentDepth {

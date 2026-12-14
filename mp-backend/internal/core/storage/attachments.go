@@ -6,10 +6,11 @@ import (
 	"time"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/records"
 )
 
 const (
-	CommentField = "$comment"
+	CommentField = records.CommentAttachmentField
 	AvatarField  = "$avatar"
 )
 

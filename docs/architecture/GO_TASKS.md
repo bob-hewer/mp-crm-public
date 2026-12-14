@@ -12,6 +12,8 @@ The ordinary ACL applies first. The factory ownership setting includes the task'
 
 Send JSON to `POST /tasks/query`. A response contains `items` in the usual record format, optional `unseen` task IDs for the caller and an optional `nextOffset`. Supply `limit` from 1 to 200 (default 50) and `offset` from zero. The server applies visibility before pagination.
 
+Set `"includeTotal": true` to receive `total`, the exact number of tasks visible to the caller in the requested scope across all pages. The count is independent of `limit` and `offset`, including when the page is empty. A scope with no visible tasks returns zero. Omitting `includeTotal` or setting it to false skips the count and omits `total`.
+
 | Body | Selection |
 | --- | --- |
 | `{"scope":"all"}` | Active visible tasks |
