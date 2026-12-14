@@ -214,10 +214,10 @@ export function TimelineMotion({ motion = idleMotion, children }: {
   return <TimelineScale value={motion}>{children}</TimelineScale>
 }
 
-function buffer(scale: ReturnType<typeof timelineScale>) {
-  // The day preset can reach the coarsest hourly grid (60 hours) in one
-  // drag. Keep 18 hours on either side of its initial 24-hour window.
-  return scale.step === 'Hour' ? Math.max(18, Math.ceil(scale.count * 0.29)) : Math.max(10, Math.ceil(scale.count * 0.85))
+function buffer(scale: ReturnType<typeof timelineScale>, linked: boolean) {
+  // A linked day preset needs enough room for both panes to cross the
+  // hour/day boundary without two synchronous refills during the gesture.
+  return scale.step === 'Hour' ? Math.max(linked ? 18 : 0, Math.ceil(scale.count * 0.29)) : Math.max(10, Math.ceil(scale.count * 0.85))
 }
 
 // At the start of a gesture the window can be asymmetric after scrolling.
@@ -435,7 +435,7 @@ export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, tod
   const viewport = useMemo<TimelineViewport>(() => ({
     center: center.read(),
     visibleSlots: scale.count,
-    overscan: buffer(scale),
+    overscan: buffer(scale, !!link),
     onColumnsResize: resizeColumns,
     onScroll(date, rebase) {
       if (rebase) {
