@@ -42,6 +42,12 @@ The sample task's own colour takes priority. A task without a colour inherits it
 
 Click a booking to inspect its room and interval. A drag updates the time and assigned room together. End dates are exclusive, so the details show the last occupied day of an all-day booking. Each story keeps its own edits in memory across period, theme and language changes. Reloading the story restores the samples.
 
+### ResizeObserver diagnostics
+
+Chromium can report `ResizeObserver loop completed with undelivered notifications.` during [calendar preview checks](../../mp-frontend/e2e/calendar-views.spec.ts). The browser [defers some resize notifications to the next paint](https://developer.mozilla.org/en-US/docs/Web/API/ResizeObserver#observation_errors) when layout changes again during notification delivery.
+
+FullCalendar and the [floating scrollbars](../../mp-frontend/src/ui/overlay-scroll.ts) both observe element sizes. The message alone identifies neither the callback responsible nor the cause of pauses during timeline zoom. To investigate, record a browser performance trace while zooming with Ctrl and the wheel or dragging the time header vertically. Compare the timing of resize callbacks, repeated layout work and missed frames.
+
 ### Gantt planning
 
 The [Gantt preview](../../mp-frontend/src/ui/calendar/GanttPreview.tsx) uses the [local Scheduler extension](../../mp-packages/fullcalendar-gantt/README.md). Each row is a task, including the roots of the four-level hierarchy. The left columns show its name, assignee and finish time. Click a cell or the empty part of its lane to centre the task. Click the bar or milestone to inspect it. The chevron folds the branch. With the name focused, Left and Right Arrow collapse and expand the branch, and Enter centres the task.
