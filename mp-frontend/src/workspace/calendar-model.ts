@@ -1,7 +1,7 @@
 import { addHours, parseISO } from 'date-fns'
 import { Temporal } from 'temporal-polyfill'
 import { z } from 'zod'
-import { page, recordRow, RecordRequestError, request, type RecordRow } from '../records'
+import { page, recordRow, RecordRequestError, request } from '../records'
 import { systemZone } from './preferences'
 import type { CalendarRange } from '../ui/shell/shell-records'
 import { objectKey, options, type Schema } from './schema'
@@ -224,12 +224,4 @@ export function instants(range: Interval) {
 export async function resourcePage(range: Interval, resourceIds: string[], csrfToken: string, cursor?: string, signal?: AbortSignal) {
   const body = { ...instants(range), resourceIds, cursor, limit: 200 }
   return page.parse(await request('planning/calendar', { method: 'POST', body, csrfToken }, signal))
-}
-
-export function reservation(name: string, range: Interval, resources: RecordRow[], quantity: number, task?: RecordRow) {
-  return {
-    name: name.trim(), ...instants(range),
-    allocations: resources.map(resource => ({ resourceId: resource.id, resourceVersion: resource.version, quantity })),
-    ...(task ? { taskId: task.id, taskVersion: task.version } : {}),
-  }
 }

@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import enIdentity from '../../resources/i18n/en/identity.json'
 import ruIdentity from '../../resources/i18n/ru/identity.json'
+import enPlanning from '../../resources/i18n/en/planning.json'
+import ruPlanning from '../../resources/i18n/ru/planning.json'
 import type { RecordValues } from '../records'
 
 export const objectKey = z.string().regex(/^[A-Z][A-Za-z0-9]{0,127}$/)
@@ -133,7 +135,20 @@ export function fieldVisible(field: FieldInfo, mode: 'list' | 'create' | 'compac
   return !flags || Array.isArray(flags) || typeof flags !== 'object' || flags[mode] !== false
 }
 
-function identityCaptions(object: string, locale: string) {
+function factoryCaptions(object: string, locale: string) {
+  if (object === 'PlanningResource' || object === 'ResourceWorkingHours' || object === 'ResourceSection' ||
+    object === 'Booking' || object === 'Occupancy') {
+    const text = locale === 'ru' ? ruPlanning : enPlanning
+    return {
+      label: text[object], pluralLabel: text[`${object}Plural`],
+      field(key: string) {
+        if (key === 'booking') return text.Booking
+        if (key === 'quantity') return text.units
+        if (['name', 'kind', 'timeZone', 'capacity', 'wipLimit', 'contact', 'section', 'resource', 'weekday',
+          'startMinute', 'endMinute', 'start', 'end', 'performer', 'task'].includes(key)) return text[key as keyof typeof text]
+      },
+    }
+  }
   if (object !== 'Role' && object !== 'Group' && object !== 'User') return
   const messages = locale === 'ru' ? ruIdentity : enIdentity
   return {
@@ -151,7 +166,7 @@ function identityCaptions(object: string, locale: string) {
 export function translateCatalog(data: z.infer<typeof catalog>, locale: string) {
   return { ...data, items: data.items.map(item => {
     const labels = item.translations?.[locale]
-    const fallback = identityCaptions(item.object, locale)
+    const fallback = factoryCaptions(item.object, locale)
     if (fallback) {
       const label = labels?.label || item.label
       return { ...item, label: label || fallback.label, pluralLabel: labels?.pluralLabel || item.pluralLabel || label || fallback.pluralLabel }
@@ -162,12 +177,22 @@ export function translateCatalog(data: z.infer<typeof catalog>, locale: string) 
 
 export function translateSchema(data: Schema, locale: string): Schema {
   const fields = { ...data.fields }
-  const fallback = identityCaptions(data.object, locale)
+  const fallback = factoryCaptions(data.object, locale)
   for (const [key, field] of Object.entries(fields)) {
     const labels = field.settings?.translations
     const translated = labels && typeof labels === 'object' && !Array.isArray(labels) ? labels[locale] : undefined
     const label = typeof translated === 'string' ? translated : !field.settings?.label ? fallback?.field(key) : undefined
     if (typeof label === 'string') fields[key] = { ...field, settings: { ...field.settings, label } }
+    if (data.object === 'PlanningResource' && key === 'kind' && Array.isArray(field.settings?.options)) {
+      const text = locale === 'ru' ? ruPlanning : enPlanning
+      const options = field.settings.options.map(option => {
+        const key = typeof option === 'string' ? option :
+          option && typeof option === 'object' && !Array.isArray(option) && !option.label ? option.key : undefined
+        if (key !== 'place' && key !== 'person' && key !== 'equipment') return option
+        return { ...(option && typeof option === 'object' ? option : {}), key, label: text[key] }
+      })
+      fields[key] = { ...field, settings: { ...fields[key].settings, options } }
+    }
   }
   return { ...data, fields }
 }

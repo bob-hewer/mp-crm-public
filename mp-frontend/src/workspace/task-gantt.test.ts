@@ -18,6 +18,15 @@ const person = { ...row(1), values: { ...row(1).values, assigneeId: id(20), assi
 const grants = new Map(Array.from({ length: 10 }, (_, index) =>
   [id(index), { version: index + 1, actions: ['update', 'relate'] }] as const))
 
+it('distinguishes a projected empty collection from an omitted one', () => {
+  const second = { ...row(2), values: { ...row(2).values, predecessors: null } }
+  const empty = ganttModel([person, second])
+  expect(empty.incomplete).toBe(false)
+  expect(changesForPlan(schema, empty, [empty.tasks[0], { ...empty.tasks[1], predecessors: [person.id] }], grants))
+    .toEqual([{ id: second.id, version: 3, values: { predecessors: [{ id: person.id }] } }])
+  expect(ganttModel([{ ...row(2), values: { start, end } }]).incomplete).toBe(true)
+})
+
 it('projects only known dates and readable edges and cannot drop an omitted predecessor when editing another link', () => {
   const second: RecordRow = { ...row(2), values: { ...row(2).values, parentTaskId: id(1), predecessors: [
     { id: id(1), canOpen: true }, { name: 'Private', canOpen: false },

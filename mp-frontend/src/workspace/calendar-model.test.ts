@@ -1,8 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Schema } from './schema'
+import { reservation } from './booking-model'
 import {
   calendarFields, calendarEntry, calendarMove, calendarStreams, defaultCalendarSource, loadCalendar,
-  loadCalendarStreams, reservation, resourcePage, workspaceEntries, configuredSource, calendarDisplay, globalCalendar,
+  loadCalendarStreams, resourcePage, workspaceEntries, configuredSource, calendarDisplay, globalCalendar,
 } from './calendar-model'
 
 const field = (key: string, type = 'date') => ({
@@ -93,7 +94,7 @@ it('preserves local days on a move and omits the visual fallback end of a point'
 it('sends exact instants and versions for every allocation and attached task', () => {
   const task = { ...row, id: '439d64f1-2432-4453-a3ba-911d5c9ca0cd', version: 8 }
   const span = { start: new Date('2026-03-01T10:00:00+03:00'), end: new Date('2026-03-01T11:00:00+03:00') }
-  expect(reservation('Session', span, [row], 2, task)).toEqual({
+  expect(reservation('Session', span, [{ resource: row, quantity: '2' }], task)).toEqual({
     name: 'Session', start: '2026-03-01T07:00:00.000Z', end: '2026-03-01T08:00:00.000Z',
     allocations: [{ resourceId: id, quantity: 2, resourceVersion: 3 }], taskId: task.id, taskVersion: 8,
   })

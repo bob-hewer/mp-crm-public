@@ -1,7 +1,7 @@
 import resourceTimeGrid from '@fullcalendar/react-scheduler/resource-timegrid'
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { parseISO } from 'date-fns'
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { getRecord, queryRecords, RecordRequestError, type RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { CrmField } from '../ui/CrmField'
@@ -11,6 +11,7 @@ import { ShellCalendar, type CalendarSetup } from '../ui/shell/ShellCalendar'
 import { BookingDialog } from './BookingDialog'
 import { resourcePage } from './calendar-model'
 import { useCalendarDates, usePlanningLabels } from './planning-labels'
+import { PreferencesContext } from './preferences'
 import { quiet, type Screen } from './runtime'
 
 function title(row: RecordRow) {
@@ -47,6 +48,8 @@ export function Planning({ dark, csrfToken, resources: restored, pickResources }
 }) {
   const { t, context, input, primary, problem } = usePlanningLabels(dark)
   const { range, rangeOptions, today } = useCalendarDates()
+  const { timeZone } = useContext(PreferencesContext)
+  const client = useQueryClient()
   const [local, setLocal] = useState<string[]>()
   const [overLimit, warn] = useState(false)
   const [dialog, show] = useState<'new' | RecordRow>()
@@ -54,7 +57,7 @@ export function Planning({ dark, csrfToken, resources: restored, pickResources }
   const resources = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'planning', 'resources'], initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam, signal }) => queryRecords('PlanningResource',
-      { fields: ['name'], includeAvatar: false, includeCover: false, cursor: pageParam, limit: 200 }, csrfToken, signal),
+      { includeAvatar: false, includeCover: false, cursor: pageParam, limit: 200 }, csrfToken, signal),
     getNextPageParam: page => page.nextCursor || undefined,
   })
   const rows = resources.isError ? [] : resources.data?.pages.flatMap(page => page.items) ?? []
@@ -121,7 +124,7 @@ export function Planning({ dark, csrfToken, resources: restored, pickResources }
     {loading ? <p role="status">{t('loading')}</p> : !valid
       ? <p role="status">{t(ids.length > 100 ? 'limit' : rows.length ? 'choose' : 'none')}</p>
       : <ShellCalendar today={today} context={context} records={events}
-          setup={{ ...setup, options: { ...setup.options, ...rangeOptions, resources: selected.map(row => ({ id: row.id, title: title(row) })) } }}
+          setup={{ ...setup, options: { ...setup.options, ...rangeOptions, timeZone, resources: selected.map(row => ({ id: row.id, title: title(row) })) } }}
           open={({ row }) => {
             if (row.relationAccess?.booking?.canOpen && row.values.bookingId) {
               setNotice(undefined)
@@ -129,7 +132,13 @@ export function Planning({ dark, csrfToken, resources: restored, pickResources }
             } else setNotice('missing')
           }} />}
     {dialog && range && <BookingDialog dark={dark} csrfToken={csrfToken} resources={selected} day={range.start}
+      choices={[...byId.values()]} refresh={refresh}
       bookingId={dialog === 'new' ? undefined : String(dialog.values.bookingId)} close={() => show(undefined)}
-      done={result => { setNotice(result); show(undefined); refresh() }} />}
+      done={result => {
+        setNotice(result)
+        show(undefined)
+        refresh()
+        void client.invalidateQueries({ queryKey: ['crm', 'task-workspace'] })
+      }} />}
   </>
 }

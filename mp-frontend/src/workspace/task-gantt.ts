@@ -59,7 +59,8 @@ export function ganttModel(rows: readonly RecordRow[]) {
     }
     if (id || !parent && (row.values.parentTaskId != null || row.values.parentTaskName != null)) detached.add(task.id)
     else if (parent) task.parentId = parent
-    const members = row.values.predecessors
+    // The Go projection encodes a present nil collection as JSON null.
+    const members = row.values.predecessors === null ? [] : row.values.predecessors
     if (!visible(row, 'predecessors') || !Array.isArray(members)) {
       partialLinks.add(task.id)
       continue

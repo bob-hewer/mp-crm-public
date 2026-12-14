@@ -18,6 +18,7 @@ import { Actions } from './Actions'
 import { Lifecycle } from './Trash'
 import { PipelineStrip } from './PipelineStrip'
 import { CardLayout } from './CardLayout'
+import { ResourceSchedule } from './ResourceSchedule'
 import { quiet, type Screen, useCapabilities, useLabels } from './runtime'
 import { display } from './schema'
 
@@ -129,6 +130,8 @@ export function Card(props: Props) {
       <h2 className="min-w-0 flex-1 truncate px-1 font-semibold">{title || (draft ? t('new') : object)}</h2>
       {props.admin && !draft && snapshot && !paused && !editing &&
         <IdentityActions {...props} row={snapshot} disabled={blocked} />}
+      {object === 'PlanningResource' && !draft && snapshot && !paused && !editing &&
+        <ResourceSchedule dark={dark} csrfToken={csrfToken} row={snapshot} disabled={blocked} />}
       {!draft && snapshot && !paused && !editing && <>
         <Presence {...props} panel={panel} discussion={live.discussion} writable={grants.includes('update')} />
         <Favorite {...props} /><Actions {...props} />
