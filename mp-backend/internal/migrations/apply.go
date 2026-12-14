@@ -214,6 +214,7 @@ func (e Executor) Apply(ctx context.Context, p schema.Publication) (string, erro
 			// loadBaseline has already locked and verified the physical tables.
 			// Nothing may move, including a retained column or archived binding.
 			model.Retired = previous.model.Retired
+			model.RetainArchivedColumns(previous.model)
 			steps, err := plan(previous.model, model)
 			if err != nil || len(steps) != 0 {
 				return errors.New("permission change produced a different storage model")

@@ -13,6 +13,19 @@ type ColumnRename struct {
 	Table, From, To string
 }
 
+// RetainArchivedColumns carries historical values into a fresh projection.
+// Authored fields describe only the active columns. Permission-only changes
+// also need the archived ones when checking that storage stays unchanged.
+func (next Model) RetainArchivedColumns(previous Model) {
+	for table, cols := range previous.Tables {
+		for col, typ := range cols {
+			if strings.HasPrefix(col, "archive_") && next.Tables[table] != nil {
+				next.Tables[table][col] = typ
+			}
+		}
+	}
+}
+
 // prepareColumns runs under the publication lock on the transaction's private
 // models. Include older archives in every receipt, including startup replay.
 // Only a previously materialized result can authorize a physical rename.
@@ -23,13 +36,7 @@ func prepareColumns(previous Model, prior []byte, next Model, c *metadata.Catalo
 		}
 		return nil, nil
 	}
-	for table, cols := range previous.Tables {
-		for col, typ := range cols {
-			if strings.HasPrefix(col, "archive_") && next.Tables[table] != nil {
-				next.Tables[table][col] = typ
-			}
-		}
-	}
+	next.RetainArchivedColumns(previous)
 	before, err := metadata.DecodeDefinitions(prior)
 	if err != nil {
 		return nil, err
