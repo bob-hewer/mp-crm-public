@@ -1,0 +1,13 @@
+{
+  "formatVersion": 2,
+  "key": "ExampleContact",
+  "titleField": "name",
+  "persistence": "physical",
+  "fields": {
+    "name": {"type": "short_text", "required": true},
+    "email": {"type": "short_text"},
+    "active": {"type": "boolean", "defaultValue": true},
+    "credit": {"type": "decimal", "defaultValue": "0"},
+    "birthday": {"type": "date"}
+  }
+}

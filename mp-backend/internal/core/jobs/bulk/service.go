@@ -116,10 +116,20 @@ func classify(err error) error {
 // RegisterImport keeps retries bounded for ordinary input pages. Only a
 // committed page awaiting ACL publication requires mandatory recovery.
 func (s *Service) RegisterImport(r *jobs.Registry) {
-	r.RegisterCheckpointRecovery(Group, ImportKind, s.Import, func(checkpoint json.RawMessage) bool {
-		var ck cursor
-		return json.Unmarshal(checkpoint, &ck) == nil && ck.AwaitRolePublication
+	r.RegisterCheckpointRecovery(Group, ImportKind, s.Import, NeedsRolePublication)
+	// Cancellation discards the input. This system continuation can only
+	// publish already committed identities, never process another input page.
+	r.RegisterRecovery(Group, PublishRolesKind, func(ctx context.Context, j jobs.Job) (jobs.Step, error) {
+		if j.SubjectID != "" || j.ScheduleID != "" {
+			return jobs.Step{}, jobs.ErrPermanent
+		}
+		return jobs.Step{Done: true}, s.repo.PublishBulkRoles(ctx)
 	})
+}
+
+func NeedsRolePublication(checkpoint json.RawMessage) bool {
+	var ck cursor
+	return json.Unmarshal(checkpoint, &ck) == nil && ck.AwaitRolePublication
 }
 
 func (s *Service) Import(ctx context.Context, j jobs.Job) (jobs.Step, error) {

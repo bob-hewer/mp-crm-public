@@ -48,7 +48,7 @@ Record URLs are relative to either `/api/web` or `/api/v1`. See the [integration
 | `POST /records/{object}/{id}/archive` | Moves an active row to the same trash with the independent `archive` grant. Send `{"version":4}`. Returns 204. |
 | `GET /records/{object}/trash` | Returns `{items, limit, offset}` for trashed rows in the reader's scope. |
 | `GET /records/{object}/trash/{id}` | Returns the trashed row with its current version and `deletedAt`. |
-| `POST /records/{object}/trash/{id}/restore` | Send `{"version":5}`. Returns 200 with the active record. Requires both `read` and `restore`. |
+| `POST /records/{object}/trash/{id}/restore` | Send `{"version":5}`. Returns 200 with the active record. Requires both `read` and `restore`. Optional `values` also require ordinary update permission. |
 | `POST /records/{object}/trash/{id}/purge` | Permanently removes a trashed row. A human administrator must send `{"version":5,"confirm":true}`. Returns 204. |
 | `POST /records/{object}/trash/empty` | Confirm permanent deletion of every current tombstone of this object. Returns 201 with a job receipt or 200 for an empty trash. |
 | `GET`, `PUT`, `DELETE` on `/records/{object}/{id}/relations/{field}` | Read, replace or clear the endpoint. PUT takes the record version and only that field's writable values. DELETE takes the version in the query. |
@@ -82,7 +82,9 @@ Refresh the trash after a 204. Send the **trash version** from the list or detai
 
 Restoration competes for the same keys as an ordinary write. HTTP 409 `record_restore_unique_conflict` on web or `RECORD_RESTORE_UNIQUE_CONFLICT` on v1 leaves the record in the trash. Use the visible values from the trash detail to [find the active card](#finding-duplicates). The user can correct the active card and retry, keep both versions in their present states, or transfer selected values by [merging](#merging-two-cards). Two tombstones in one atomic restore can conflict with each other even when no active card matches.
 
-The server checks required links on the final active graph. If an entry needs its folder, restore the folder first. Restoring an entry rechecks current relation filters and dynamic validation. Existing scalar values can survive becoming read-only. Surviving active endpoints whose membership changes receive new versions, and the server refreshes dependent computations. Refresh the affected records as well as the restored one. A rejected transition rolls back all changes. A validation failure involving other rows returns 400 `INVALID_RECORD` without identifying those rows.
+The [restore transaction](../../mp-backend/internal/postgres/records_trash.go) checks required scalar values, collections and links on the final active graph. If an entry needs its folder, restore the folder first. Restoring an entry rechecks current relation filters and dynamic validation. Existing scalar values can survive becoming read-only. Surviving active endpoints whose membership changes receive new versions, and the server refreshes dependent computations. Refresh the affected records as well as the restored one. A rejected transition rolls back all changes. A validation failure involving other rows returns 400 `INVALID_RECORD` without identifying those rows.
+
+When a new requirement blocks a single restore, submit a correction such as `{"version":5,"values":{"code":"A01"}}`. The nonempty `values` object accepts ordinary writable inputs other than relations on the selected root. The [graph writer](../../mp-backend/internal/postgres/graph_repository.go) checks these edits under current permissions and field rules. A successful correction and restore advance the version once. On failure, the record keeps its previous version in the trash. Bulk commands accept no corrections. Resolve incompatible schema changes on dependent records before retrying a cascade.
 
 #### Emptying the trash
 
@@ -105,6 +107,8 @@ On either API, send `POST /records/Order/{id}/lifecycle-preview` with `{"version
 ```
 
 Use these counts in the confirmation dialog, then send the normal versioned command. The preview runs the transition in a transaction and rolls it back. It reserves nothing. Reload on a conflict. The actual command recomputes membership and verifies permissions. The preview needs read access to the root and the operation itself. Each dependent requires read access and the corresponding action. A refusal aborts the transaction without returning partial counts or a list of hidden IDs.
+
+Only a restore preview accepts corrections, for example `{"action":"restore","version":5,"values":{"code":"A01"}}`. The [trash view](../../mp-frontend/src/workspace/Trash.tsx) prompts for missing required inputs on the selected record when the server identifies the field and the current schema and row expose it for editing. This form excludes relations, images and attachments. It retains entered values if another required field needs attention. Preview the corrected record again, then confirm the result and send the same version and values to the restore endpoint.
 
 The [endpoint flag](GO_METADATA.md#default-titles-and-paired-relations) applies when archiving or deleting a record. If two orders still share a project, losing one order leaves the project active. Losing the last one moves the project and any eligible project lines to the trash. The check includes active peers outside the current view. Cycles terminate and each record changes once. An atomic transition including roots and dependents is limited to 2,048 records. HTTP 409 `cascade_limit` on web or `CASCADE_LIMIT` on v1 leaves it unapplied. Reduce the selection or process dependent records first. Ordinary unlinking, merging and permanent purge do not start a cascade.
 

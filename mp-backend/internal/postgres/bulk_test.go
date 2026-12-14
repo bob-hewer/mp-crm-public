@@ -399,3 +399,45 @@ func TestRoleImportOnlyCompletesAfterPublication(t *testing.T) {
 	}
 	check("succeeded", 0)
 }
+
+func TestRoleImportCancelAfterCommit(t *testing.T) {
+	ctx := t.Context()
+	repo, pool, p := recordFixture(t, nil)
+	db := &Service{sessionPool: pool}
+	queue, err := db.OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := queue.Enqueue(ctx, jobs.Request{Group: bulk.Group, Kind: bulk.ImportKind, SubjectID: p.SubjectID, Payload: json.RawMessage(`{"object":"Role","batchSize":1,"rows":[{"values":{"name":"First","key":"imported_first"}},{"values":{"name":"Second","key":"imported_second"}}]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runImportStep(t, queue, bulk.New(repo))
+	pending, err := db.PendingRoleKeys(ctx)
+	if err != nil || len(pending) != 1 || pending["imported_first"] == "" {
+		t.Fatal(pending, err)
+	}
+	for range 2 {
+		j, err := queue.CancelOwnedJob(ctx, created.ID, p.SubjectID)
+		if err != nil || j.State != "canceled" || j.Processed != 1 {
+			t.Fatal(j, err)
+		}
+	}
+	reopened, err := db.OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runImportStep(t, reopened, bulk.New(repo))
+	pending, err = db.PendingRoleKeys(ctx)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("unpublished after cancellation: %+v %v", pending, err)
+	}
+	j, err := queue.GetJob(ctx, created.ID)
+	if err != nil || j.State != "canceled" || j.Processed != 1 {
+		t.Fatal(j, err)
+	}
+	page, err := repo.Query(ctx, p, "Role", records.Query{FilterText: `key = "imported_second"`})
+	if err != nil || len(page.Items) != 0 {
+		t.Fatal("import continued after cancellation", page, err)
+	}
+}

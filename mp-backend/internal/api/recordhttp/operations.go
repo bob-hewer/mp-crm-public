@@ -92,10 +92,11 @@ func (h *Handler) recordOperation(w http.ResponseWriter, r *http.Request, p iam.
 		}
 		version, ok := parseVersion(m["version"])
 		action, _ := m["action"].(string)
-		if !ok || len(m) != 2 || action == "" {
+		values, valid := lifecycleValues(m, action, 2)
+		if !ok || !valid || action == "" {
 			return Result{}, records.ErrInvalid
 		}
-		v, err := repo.PreviewLifecycle(ctx, p, path.Object, path.ID, action, version)
+		v, err := repo.PreviewLifecycleWithValues(ctx, p, path.Object, path.ID, action, version, values)
 		return Result{200, v}, err
 	case "duplicates":
 		return h.duplicates(ctx, p, path.Object, m)
@@ -153,6 +154,16 @@ func (h *Handler) recordOperation(w http.ResponseWriter, r *http.Request, p iam.
 		return Result{201, result}, err
 	}
 	return Result{}, records.ErrInvalid
+}
+
+// Keep the full body intact for the mutation replay fingerprint.
+func lifecycleValues(m map[string]any, action string, required int) (map[string]any, bool) {
+	raw, found := m["values"]
+	if !found {
+		return nil, len(m) == required
+	}
+	values, ok := raw.(map[string]any)
+	return values, ok && action == "restore" && len(m) == required+1 && len(values) != 0
 }
 
 func takeTrash(m map[string]any) (bool, error) {
@@ -345,11 +356,17 @@ func (h *Handler) applyOperation(r *http.Request, p iam.Principal, path Route, k
 		}
 	default:
 		version, ok := parseVersion(m["version"])
-		if !ok || action == "purge" && (len(m) != 2 || m["confirm"] != true) || action != "purge" && len(m) != 1 {
+		if !ok {
 			return Result{}, records.ErrInvalid
 		}
+		var values map[string]any
 		if action == "purge" {
+			if len(m) != 2 || m["confirm"] != true {
+				return Result{}, records.ErrInvalid
+			}
 			action = "delete"
+		} else if values, ok = lifecycleValues(m, action, 1); !ok {
+			return Result{}, records.ErrInvalid
 		}
 		perform = func(h *Handler) (Result, error) {
 			repo, ok := h.Repository.(records.TrashRepository)
@@ -358,7 +375,7 @@ func (h *Handler) applyOperation(r *http.Request, p iam.Principal, path Route, k
 			}
 			switch path.operation {
 			case "restore":
-				row, err := repo.Restore(ctx, p, path.Object, path.ID, version)
+				row, err := repo.RestoreWithValues(ctx, p, path.Object, path.ID, version, values)
 				return Result{200, row}, err
 			case "purge":
 				return Result{204, nil}, repo.Purge(ctx, p, path.Object, path.ID, version)

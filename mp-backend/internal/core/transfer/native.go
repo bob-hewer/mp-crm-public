@@ -182,7 +182,7 @@ func (in NativeImport) Process(ctx context.Context, p access.Principal, publishe
 		return empty, err
 	}
 	out := NativeReview{Revision: c.Digest(), Objects: []string{}, Conflicts: []Conflict{}, Dependencies: map[string][]string{}, External: map[string]string{}, Matches: map[string][]records.DuplicateMatch{}}
-	changes, err := out.mergeObjects(c, objects, in.KeepExisting)
+	changes, err := out.mergeObjects(c, objects, in.KeepExisting, in.Package.Objects)
 	if err != nil {
 		return empty, err
 	}

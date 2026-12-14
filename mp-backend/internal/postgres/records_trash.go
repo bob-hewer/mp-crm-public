@@ -2,8 +2,10 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -13,6 +15,7 @@ import (
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/schema"
+	"mpcrm/internal/utils/jsonutil"
 )
 
 // A damaged or partially restored lifecycle must not silently release a key
@@ -103,12 +106,40 @@ func (r *RecordRepository) Archive(ctx context.Context, p access.Principal, obje
 }
 
 func (r *RecordRepository) Restore(ctx context.Context, p access.Principal, object, id string, version int64) (records.Row, error) {
+	return r.RestoreWithValues(ctx, p, object, id, version, nil)
+}
+
+// A corrected restore must use the same graph for preview and confirmation.
+// Membership edits need a separate graph plan, so only allow ordinary values
+// on the selected root.
+func (t *recordTx) planSingleLifecycle(object, id, action string, version int64, values map[string]any) (*lifecyclePlan, error) {
+	plan, err := t.planLifecycle(object, action, map[string]int64{id: version})
+	if err != nil || values == nil {
+		return plan, err
+	}
+	if action != "restore" || len(values) == 0 {
+		return nil, records.ErrInvalid
+	}
+	for key := range values {
+		field, ok := t.cat.RecordInputField(object, key)
+		if _, relation := t.cat.RelationBinding(object, field); !ok || relation {
+			return nil, records.ErrInvalid
+		}
+	}
+	plan.repair = &records.Node{Object: object, ID: id, Version: version, Values: values}
+	return plan, nil
+}
+
+func (r *RecordRepository) RestoreWithValues(ctx context.Context, p access.Principal, object, id string, version int64, values map[string]any) (records.Row, error) {
 	var row records.Row
 	err := r.runMutation(ctx, p, object, func(t *recordTx) error {
-		if err := t.changeTrash(object, "restore", map[string]int64{id: version}); err != nil {
+		plan, err := t.planSingleLifecycle(object, id, "restore", version, values)
+		if err != nil {
 			return err
 		}
-		var err error
+		if err := t.applyLifecycle(plan, "restore"); err != nil {
+			return err
+		}
 		row, err = t.readRecord(records.Ref{Object: object, ID: id}, true)
 		return err
 	})
@@ -257,6 +288,18 @@ func (t *recordTx) applyLifecycle(p *lifecyclePlan, action string) error {
 			return err
 		}
 	}
+	if p.repair != nil {
+		// Once the lifecycle and active keys agree, the normal graph writer
+		// can check update permission, field rules, history and version.
+		graph, err := records.CommandGraph(t.cat, *p.repair, nil)
+		if err != nil {
+			return err
+		}
+		if _, err = t.persistGraph(graph); err != nil {
+			return err
+		}
+		t.trackChange(graph.Root().Ref()).Action = "restore"
+	}
 	for binding, anchors := range required {
 		if err := t.requireMembers(binding, anchors); err != nil {
 			return err
@@ -273,6 +316,9 @@ func (t *recordTx) applyLifecycle(p *lifecyclePlan, action string) error {
 	}
 	if restoring {
 		for _, object := range objects {
+			if err := t.checkRestoredValues(object, sortedKeys(p.versions[object]), p.parent); err != nil {
+				return err
+			}
 			for id := range p.versions[object] {
 				ref := records.Ref{Object: object, ID: id}
 				affected.changed[ref] = true
@@ -304,6 +350,60 @@ func (t *recordTx) applyLifecycle(p *lifecyclePlan, action string) error {
 		clear(t.permissions)
 	}
 	return bumpRecordACLRevision(t.ctx, t.Tx)
+}
+
+// Required values on old rows can be missing after a metadata change.
+// Check every stored role, including hidden ones, without applying unrelated
+// current write constraints to the whole historical row.
+func (t *recordTx) checkRestoredValues(object string, ids []string, parents map[string]string) error {
+	type input struct{ field, kind, key string }
+	var inputs []input
+	d := t.decisions[object]
+	args := []any{ids}
+	cols := []string{"o.id::text", t.scopeExpr(object, d, d.RequiredScopes("read"), &args)}
+	for field := range t.cat.RequiredCreateFields(object) {
+		f, ft, _ := t.cat.RecordField(object, field)
+		for key := range ft.RecordInputKeys(field) {
+			inputs = append(inputs, input{field, f.Type, key})
+			cols = append(cols, "to_jsonb(o."+attr(key)+")")
+		}
+	}
+	if len(inputs) == 0 {
+		return nil
+	}
+	rows, err := t.Query(t.ctx, "SELECT "+strings.Join(cols, ",")+" FROM "+objectTable(object)+" o WHERE o.id=ANY($1::text[]::uuid[]) ORDER BY o.id", args...)
+	if err != nil {
+		return err
+	}
+	var id string
+	var scope metadata.RowScopes
+	raw := make([]json.RawMessage, len(inputs))
+	dest := []any{&id, &scope}
+	for i := range raw {
+		dest = append(dest, &raw[i])
+	}
+	_, err = pgx.ForEachRow(rows, dest, func() error {
+		for i, attr := range inputs {
+			var value any
+			if len(raw[i]) > 0 {
+				v, e := jsonutil.ParseValue(raw[i])
+				if e != nil {
+					return e
+				}
+				value = v
+			}
+			if !records.MissingRequiredInput(attr.kind, value) {
+				continue
+			}
+			if parents[id] != "" || !records.ReadableField(t.cat, t.actor, object, attr.field) ||
+				!t.cat.AttributeUse(object, attr.key).Visible || !d.PermitsValue("read", scope, attr.field, attr.key) {
+				return records.ErrInvalid
+			}
+			return &records.FieldError{Object: object, ID: id, Field: attr.field, Code: "required"}
+		}
+		return nil
+	})
+	return err
 }
 
 // Look up active neighbours once per logical relation, including inverse

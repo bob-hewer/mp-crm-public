@@ -47,7 +47,7 @@ func TestConvertEntitiesPhysicalExamplesAndAdditiveImport(t *testing.T) {
 	c := entityCatalog(t, files)
 	sections := map[string][]byte{"navigation": []byte("irrelevant")}
 	for _, name := range []string{"ExampleProject", "ExampleContact", "fields/FieldsExample"} {
-		raw, err := os.ReadFile("../../../../app/resources/server/metadata/examples/" + name + ".json")
+		raw, err := os.ReadFile("testdata/legacy-entities/" + name + ".json")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -77,7 +77,7 @@ func TestConvertEntitiesDirectInverseAndPolymorphic(t *testing.T) {
 	files := fstest.MapFS{}
 	sections := map[string][]byte{}
 	for _, name := range []string{"RelationProject", "RelationTag", "RelationItem", "RelationDetail", "RelationTask"} {
-		raw, err := os.ReadFile("../../../../app/resources/server/metadata/examples/relations/" + name + ".json")
+		raw, err := os.ReadFile("testdata/legacy-entities/relations/" + name + ".json")
 		if err != nil {
 			t.Fatal(err)
 		}

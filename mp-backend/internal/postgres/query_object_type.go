@@ -96,7 +96,7 @@ func (c *filterCompiler) bindObjectType(parent pathSource, guard, object string,
 		c.plan.tables += " LEFT JOIN (" + visible + ") " + source.alias + " ON " + source.alias + ".id=" + fk
 		c.joins[key] = source
 	}
-	return source, combineGuards(guard, "("+fk+" IS NULL OR "+source.alias+".id IS NOT NULL)"), nil
+	return source, combineGuards(guard, availableLink(fk, source.alias)), nil
 }
 
 func objectTypes(kind string, refs []records.Ref) (any, error) {

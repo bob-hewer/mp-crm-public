@@ -24,6 +24,7 @@ type TrashRepository interface {
 	GetTrash(context.Context, access.Principal, string, string) (TrashedRow, error)
 	Archive(context.Context, access.Principal, string, string, int64) error
 	Restore(context.Context, access.Principal, string, string, int64) (Row, error)
+	RestoreWithValues(context.Context, access.Principal, string, string, int64, map[string]any) (Row, error)
 	Purge(context.Context, access.Principal, string, string, int64) error
 	EmptyTrash(context.Context, access.Principal, string) (BatchResult, error)
 }
@@ -35,5 +36,5 @@ type LifecyclePreview struct {
 	Counts map[string]int `json:"counts"`
 }
 type LifecyclePreviewer interface {
-	PreviewLifecycle(context.Context, access.Principal, string, string, string, int64) (LifecyclePreview, error)
+	PreviewLifecycleWithValues(context.Context, access.Principal, string, string, string, int64, map[string]any) (LifecyclePreview, error)
 }

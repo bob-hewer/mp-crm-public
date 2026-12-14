@@ -46,3 +46,31 @@ func TestDocumentRecordsAndSchema(t *testing.T) {
 		t.Fatal(row, err)
 	}
 }
+
+func TestDocumentConditionalRequired(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Article.json": {Data: []byte(`{"fields":{
+	  "published":{"type":"boolean"},
+	  "body":{"type":"rich_text","settings":{"rules":{"required":[{"field":"published","op":"eq","value":true}]}}}
+	}}`)}})
+	body := func(content string) map[string]any {
+		t.Helper()
+		value, err := jsonutil.ParseObject([]byte(`{"schemaVersion":1,"doc":{"type":"doc","content":[{"type":"paragraph"` + content + `}]}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	for _, paragraph := range []string{"", `,"content":[{"type":"text","text":"  "}]`} {
+		record := fCreate(t, repo, p, "Article", map[string]any{"name": "Draft", "published": false, "body": body(paragraph)})
+		_, err := repo.Update(ctx, p, "Article", record.ID, records.Change{Version: record.Version, Values: map[string]any{"published": true}})
+		expectDynamicIssue(t, err, "body", "required")
+		got, err := repo.Get(ctx, p, "Article", record.ID)
+		if err != nil || got.Version != record.Version || got.Values["published"] != false {
+			t.Fatal("invalid transition persisted", got, err)
+		}
+	}
+	for _, text := range []string{`{"type":"text","text":"Ready"}`, `{"type":"mention","attrs":{"id":"ffffffff-ffff-4fff-8fff-ffffffffffff","label":"User"}}`} {
+		fCreate(t, repo, p, "Article", map[string]any{"name": "Public", "published": true, "body": body(`,"content":[` + text + `]`)})
+	}
+}

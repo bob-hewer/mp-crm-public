@@ -125,6 +125,74 @@ func TestRecordRoutesAndStrictCommands(t *testing.T) {
 	}
 }
 
+type restoreStore struct {
+	records.Repository
+	records.TrashRepository
+	preview, committed records.Row
+}
+
+func (s *restoreStore) PreviewLifecycleWithValues(_ context.Context, _ iam.Principal, object, id, action string, version int64, values map[string]any) (records.LifecyclePreview, error) {
+	if object != "Order" || action != "restore" {
+		return records.LifecyclePreview{}, records.ErrUnavailable
+	}
+	s.preview = records.Row{ID: id, Version: version, Values: values}
+	return records.LifecyclePreview{Total: 1, Counts: map[string]int{object: 1}}, nil
+}
+
+func (s *restoreStore) RestoreWithValues(_ context.Context, _ iam.Principal, object, id string, version int64, values map[string]any) (records.Row, error) {
+	if object != "Order" {
+		return records.Row{}, records.ErrUnavailable
+	}
+	s.committed = records.Row{ID: id, Version: version, Values: values}
+	return records.Row{ID: id, Version: version + 1, Values: values}, nil
+}
+
+func TestRestoreCorrectionCommands(t *testing.T) {
+	id := records.NewID()
+	preview := "/records/Order/" + id + "/lifecycle-preview"
+	restore := "/records/Order/trash/" + id + "/restore"
+	store := &restoreStore{}
+	h := Handler{Repository: store}
+	call := func(path, body string) (Result, error) {
+		t.Helper()
+		route, ok := Match(path)
+		if !ok {
+			t.Fatal("unknown route", path)
+		}
+		r := httptest.NewRequest("POST", path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		return h.Execute(httptest.NewRecorder(), r, iam.Principal{}, route)
+	}
+	for _, invalid := range []struct{ path, body string }{
+		{preview, `{"action":"archive","version":5,"values":{"code":"X"}}`},
+		{preview, `{"action":"restore","version":5,"values":null}`},
+		{preview, `{"action":"restore","version":5,"values":{}}`},
+		{restore, `{"version":5,"values":{}}`},
+		{restore, `{"version":5,"values":{"code":"X"},"action":"restore"}`},
+		{"/records/Order/" + id + "/archive", `{"version":5,"values":{"code":"X"}}`},
+	} {
+		if _, err := call(invalid.path, invalid.body); !errors.Is(err, records.ErrInvalid) {
+			t.Fatalf("unexpected result for %s: %v", invalid.body, err)
+		}
+	}
+	if store.preview.ID != "" || store.committed.ID != "" {
+		t.Fatal("invalid command reached storage")
+	}
+	if result, err := call(preview, `{"action":"restore","version":5,"values":{"code":"X"}}`); err != nil ||
+		result.Status != 200 || result.Body.(records.LifecyclePreview).Total != 1 || store.committed.ID != "" {
+		t.Fatal("preview", result, err)
+	}
+	if result, err := call(restore, `{"version":5,"values":{"code":"X"}}`); err != nil ||
+		result.Status != 200 || result.Body.(records.Row).Version != 6 {
+		t.Fatal("restore", result, err)
+	}
+	for _, row := range []records.Row{store.preview, store.committed} {
+		if row.ID != id || row.Version != 5 || len(row.Values) != 1 || row.Values["code"] != "X" {
+			t.Fatal("incorrect restore inputs", row)
+		}
+	}
+}
+
 func TestInvalidIdempotencyKeyRejectsMutation(t *testing.T) {
 	h := Handler{}
 	route, _ := Match("/records/Invoice/drafts")

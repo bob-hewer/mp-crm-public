@@ -89,6 +89,15 @@ func emptyFieldAtom(kind string, x any) bool {
 	return emptyAtom(x)
 }
 
+// MissingRequiredInput tests one stored input in a complete proposed value.
+// A draft may omit that input entirely. The caller decides when to enforce it.
+func MissingRequiredInput(kind string, value any) bool {
+	if list, ok := value.([]any); ok {
+		return len(list) == 0
+	}
+	return emptyFieldAtom(kind, value)
+}
+
 func emptyAtom(x any) bool {
 	if x == nil {
 		return true

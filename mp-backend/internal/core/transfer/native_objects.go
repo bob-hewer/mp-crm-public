@@ -35,7 +35,7 @@ func stripLocalGroupIDs(doc map[string]any) {
 
 // Reconcile authored members by technical key. An absent member never removes
 // local configuration, even when the input is a partial object document.
-func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[string]json.RawMessage, keepExisting []string) (map[string]json.RawMessage, error) {
+func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[string]json.RawMessage, keepExisting []string, packaged map[string]json.RawMessage) (map[string]json.RawMessage, error) {
 	changes := map[string]json.RawMessage{}
 	keep := map[string]bool{}
 	for _, key := range keepExisting {
@@ -45,6 +45,7 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 		keep[key] = true
 	}
 	files := current.SourceFiles()
+	owners := packageOptionOwners(packaged)
 	for _, key := range slices.Sorted(maps.Keys(objects)) {
 		if !metadata.ValidObjectKey(key) {
 			return nil, records.ErrInvalid
@@ -80,6 +81,27 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 			for _, name := range slices.Sorted(maps.Keys(members)) {
 				value := members[name]
 				path := "/" + group + "/" + name
+				if group == "fields" {
+					if old, exists := prior[name]; exists && keep[key] && compatibleMember(group, old, value) {
+						continue
+					}
+					if id := fieldCatalogID(value); id != "" {
+						owner := current.OptionCatalogOwner(id)
+						resolved := owner != ""
+						if !resolved {
+							owner = owners[id]
+						}
+						location := path + "/settings/optionSource/catalogId"
+						if owner == "" {
+							out.Conflicts = append(out.Conflicts, Conflict{key, location, "missing_option_catalog"})
+						} else if owner != key {
+							dependencies[owner] = true
+							if !resolved && objects[owner] == nil {
+								out.Conflicts = append(out.Conflicts, Conflict{key, location, "missing_object"})
+							}
+						}
+					}
+				}
 				if group == "relations" {
 					rel, ok := value.(map[string]any)
 					if !ok {
@@ -134,6 +156,35 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 		}
 	}
 	return changes, nil
+}
+
+// Keep unselected definitions out of the publisher, but use them to tell the
+// caller which object to include when a referenced catalog is missing.
+func packageOptionOwners(objects map[string]json.RawMessage) map[string]string {
+	owners := map[string]string{}
+	for _, key := range slices.Sorted(maps.Keys(objects)) {
+		var doc struct {
+			Settings struct{ OptionCatalogs map[string]json.RawMessage }
+		}
+		if !metadata.ValidObjectKey(key) || json.Unmarshal(objects[key], &doc) != nil {
+			continue
+		}
+		for id := range doc.Settings.OptionCatalogs {
+			owners[id] = key
+		}
+	}
+	return owners
+}
+
+func fieldCatalogID(field any) string {
+	f, _ := field.(map[string]any)
+	settings, _ := f["settings"].(map[string]any)
+	source, _ := settings["optionSource"].(map[string]any)
+	if source["kind"] != "catalog" {
+		return ""
+	}
+	id, _ := source["catalogId"].(string)
+	return id
 }
 
 func compatibleMember(group string, old, next any) bool {

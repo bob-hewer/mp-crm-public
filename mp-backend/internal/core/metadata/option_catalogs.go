@@ -59,5 +59,10 @@ func (c *Catalog) bindOptionCatalogs() error {
 			c.sharedOptions[relationKey{object, key}] = lists[source.CatalogID]
 		}
 	}
+	c.optionOwners = owners
 	return nil
 }
+
+// OptionCatalogOwner resolves the authoring object for configuration transfer.
+// Regular record projections expose only the options of the consuming field.
+func (c *Catalog) OptionCatalogOwner(id string) string { return c.optionOwners[id] }

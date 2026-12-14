@@ -1,0 +1,115 @@
+{
+  "formatVersion": 2,
+  "key": "FieldsExample",
+  "titleField": "name",
+  "persistence": "physical",
+  "fields": {
+    "name": {
+      "type": "short_text",
+      "required": true,
+      "config": {
+        "minLength": 1,
+        "maxLength": 200
+      }
+    },
+    "description": {
+      "type": "long_text",
+      "config": {
+        "maxLength": 20000
+      }
+    },
+    "quantity": {
+      "type": "integer",
+      "defaultValue": 0,
+      "config": {
+        "min": 0,
+        "max": 100000
+      }
+    },
+    "ratio": {
+      "type": "decimal",
+      "config": {
+        "precision": 4,
+        "min": "0",
+        "max": "1"
+      }
+    },
+    "price": {
+      "type": "currency",
+      "defaultValue": "0.00",
+      "config": {
+        "currency": "RUB",
+        "precision": 2,
+        "min": "0"
+      }
+    },
+    "enabled": {
+      "type": "boolean",
+      "defaultValue": false
+    },
+    "dueOn": {
+      "type": "date"
+    },
+    "startsAt": {
+      "type": "datetime"
+    },
+    "elapsed": {
+      "type": "duration",
+      "defaultValue": 0
+    },
+    "status": {
+      "type": "enum",
+      "defaultValue": "new",
+      "config": {
+        "options": [
+          {
+            "key": "new",
+            "label": "New",
+            "color": "#607d8b"
+          },
+          {
+            "key": "done",
+            "label": "Done",
+            "color": "#008000"
+          }
+        ]
+      }
+    },
+    "labels": {
+      "type": "multi_enum",
+      "defaultValue": [],
+      "config": {
+        "options": [
+          "music",
+          "video"
+        ],
+        "maxItems": 2
+      }
+    },
+    "website": {
+      "type": "url"
+    },
+    "links": {
+      "type": "multi_url"
+    },
+    "notes": {
+      "type": "string_array",
+      "defaultValue": [],
+      "config": {
+        "maxItems": 50
+      }
+    },
+    "externalCode": {
+      "type": "short_text",
+      "editability": "api_only"
+    }
+  },
+  "indexes": [
+    {
+      "key": "statusIndex",
+      "fields": [
+        "status"
+      ]
+    }
+  ]
+}

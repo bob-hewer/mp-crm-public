@@ -245,11 +245,11 @@ func (r *JobRepository) CancelOwnedJob(ctx context.Context, id, owner string) (j
 	var j jobs.Job
 	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
 		var err error
-		j, err = readJob(tx.QueryRow(ctx, `SELECT `+jobBaseFields+` FROM mpcrm_jobs.jobs
+		err = tx.QueryRow(ctx, `SELECT `+jobBaseFields+`,checkpoint FROM mpcrm_jobs.jobs
  WHERE id=$1 AND subject_id=$2 AND group_id=$3 AND (kind IN ($4,$5,$6) OR (kind=$7 AND payload->>'keyId'='')) FOR UPDATE`,
-			id, owner, bulk.Group, bulk.ImportKind, bulk.ExportKind, publication.SchemaPlanKind, BatchJobKind))
+			id, owner, bulk.Group, bulk.ImportKind, bulk.ExportKind, publication.SchemaPlanKind, BatchJobKind).Scan(append(jobFields(&j), &j.Checkpoint)...)
 		if err != nil {
-			return err
+			return jobError(err)
 		}
 		switch j.State {
 		case "canceled":
@@ -257,6 +257,14 @@ func (r *JobRepository) CancelOwnedJob(ctx context.Context, id, owner string) (j
 		case "queued", "running":
 		default:
 			return jobs.ErrConflict
+		}
+		if j.Kind == bulk.ImportKind && bulk.NeedsRolePublication(j.Checkpoint) {
+			// Hand off the committed page before clearing its checkpoint. Use
+			// one job per import so a concurrently finishing publication cannot
+			// acknowledge a later cancellation it never observed.
+			if _, err := EnqueueJobTx(ctx, tx, jobs.Request{Group: bulk.Group, Kind: bulk.PublishRolesKind, DedupKey: j.ID}); err != nil {
+				return err
+			}
 		}
 		j, err = readJob(tx.QueryRow(ctx, `UPDATE mpcrm_jobs.jobs SET state='canceled',token=NULL,lease_until=NULL,queue_id=NULL,checkpoint=NULL WHERE id=$1 RETURNING `+jobBaseFields, id))
 		if err != nil {

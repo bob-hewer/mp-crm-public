@@ -213,6 +213,7 @@ func (t *recordTx) readWithImages(ref records.Ref, warnings bool, images records
 type recordPageRow struct {
 	row    records.Row
 	values map[string]any
+	failed map[string]bool
 	scopes metadata.RowScopes
 }
 
@@ -435,6 +436,7 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 		text, integer bool
 	}
 	var scanColumns []scanColumn
+	var failureChecks, failureFields []string
 	guards := map[string]func(metadata.RowScopes) bool{}
 	d := t.decisions[object]
 	expr := []string{"o.id::text", "COALESCE(l.version,1)", plan.mask}
@@ -468,11 +470,15 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 			}
 			a.Kind = calc.Program.Result
 			if !calc.Stored {
-				sql, _, err := computationSQL(t.cat, object, a.Field, "o")
+				value, _, err := projectedComputationSQL(t.cat, object, a.Field, "o")
 				if err != nil {
 					return nil, err
 				}
-				computed = "(" + sql + ")"
+				if value.failure != "" {
+					failureChecks = append(failureChecks, "COALESCE("+value.failure+",false)")
+					failureFields = append(failureFields, a.Field)
+				}
+				computed = "(" + value.sql + ")"
 			}
 		} else if a.Storage != "column" && ft.Relation == "" {
 			continue
@@ -506,6 +512,7 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 		scanColumns = append(scanColumns, scanColumn{k, directText, integer})
 		expr = append(expr, col)
 	}
+	expr = append(expr, failureChecks...)
 	// Attachment reads require an active owner. A trash page can still
 	// display images fetched directly from its active linked records.
 	var picture recordPicture
@@ -529,6 +536,10 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 	dest := make([]any, len(expr))
 	raw := make([]json.RawMessage, len(scanColumns))
 	text := make([]*string, len(scanColumns))
+	failures := make([]bool, len(failureChecks))
+	for i := range failures {
+		dest[offset+len(scanColumns)+i] = &failures[i]
+	}
 	for i, col := range scanColumns {
 		if col.text {
 			dest[offset+i] = &text[i]
@@ -556,6 +567,14 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 		}
 		if err := row.Scan(dest...); err != nil {
 			return out, err
+		}
+		for i, failed := range failures {
+			if failed {
+				if out.failed == nil {
+					out.failed = map[string]bool{}
+				}
+				out.failed[failureFields[i]] = true
+			}
 		}
 		if variant != nil && d.PermitsValue("read", out.scopes, picture.field, picture.field) {
 			if picture.mode == "avatar" {
@@ -610,6 +629,10 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 		for index, field := range fields {
 			if guard := guards[field]; guard != nil {
 				if !guard(r.scopes) {
+					continue
+				}
+				if r.failed[field] {
+					r.row.Warnings = append(r.row.Warnings, records.FieldError{Object: object, ID: r.row.ID, Field: field, Code: "calculation_failed", Severity: "warning"})
 					continue
 				}
 				// A virtual calculation may be out of range on a historical

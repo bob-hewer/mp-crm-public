@@ -226,3 +226,58 @@ func TestVirtualCalculationRejectsInvalidSourceChange(t *testing.T) {
 		})
 	}
 }
+
+func TestVirtualDivisionHistoricalValues(t *testing.T) {
+	ctx := t.Context()
+	defs := func(detail string) fstest.MapFS {
+		return fstest.MapFS{"definition/objects/Proposal.json": {Data: []byte(`{"fields":{"cost":{"type":"decimal"},"units":{"type":"decimal"}` + detail + `}}`)}}
+	}
+	repo, _, p := aclRecordFixture(t, defs(""))
+	old := fCreate(t, repo.RecordRepository, p, "Proposal", map[string]any{"name": "old", "cost": "9", "units": "0"})
+	good := fCreate(t, repo.RecordRepository, p, "Proposal", map[string]any{"name": "good", "cost": "8", "units": "4"})
+	next, err := metadata.Load(resources.Factory(), defs(`,
+		"ratio":{"type":"expression","settings":{"expressionTemplate":{"source":"{cost} / {units}"}}},
+		"positive":{"type":"expression","settings":{"expressionTemplate":{"source":"{ratio} > 0"}}},
+		"safe":{"type":"expression","settings":{"expressionTemplate":{"source":"IF({units} > 0, {cost} / {units}, 0)"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = repo.service.PublishCatalog(ctx, next, false); err != nil {
+		t.Fatal(err)
+	}
+	repo.catalog = next
+	repo.service.PrepareRecordModel(next)
+	check := func(row records.Row) {
+		t.Helper()
+		if row.ID == good.ID {
+			if row.Values["ratio"] != "2" || row.Values["positive"] != true || len(row.Warnings) != 0 {
+				t.Fatal("valid row", row)
+			}
+			return
+		}
+		if row.ID != old.ID || row.Values["name"] != "old" || row.Values["safe"] != "0" || len(row.Warnings) != 2 {
+			t.Fatal("historical projection", row)
+		}
+		for _, issue := range row.Warnings {
+			if _, found := row.Values[issue.Field]; found || issue.Code != "calculation_failed" || issue.Severity != "warning" || (issue.Field != "ratio" && issue.Field != "positive") {
+				t.Fatal(row)
+			}
+		}
+	}
+	page, err := repo.Query(ctx, p, "Proposal", records.Query{Fields: []string{"name", "ratio", "positive", "safe"}})
+	if err != nil || len(page.Items) != 2 {
+		t.Fatal(page, err)
+	}
+	for _, row := range page.Items {
+		check(row)
+	}
+	row, err := repo.Get(ctx, p, "Proposal", old.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(row)
+	row, err = repo.Update(ctx, p, "Proposal", old.ID, records.Change{Version: old.Version, Values: map[string]any{"units": "3"}})
+	if err != nil || row.Values["ratio"] != "3" || row.Values["positive"] != true || len(row.Warnings) != 0 {
+		t.Fatal("repair", row, err)
+	}
+}

@@ -352,6 +352,9 @@ func (g *recordGraph) finishMerge(touched map[endpoint]bool) error {
 	}
 	if m.restore {
 		t.mergeRestoreObject = ""
+		if err := t.checkRestoredValues(g.root.Object, []string{g.root.ID}, nil); err != nil {
+			return err
+		}
 		if err := t.auditRecords(g.root.Object, []string{g.root.ID}, "restore"); err != nil {
 			var cause *pgconn.PgError
 			if errors.As(err, &cause) && cause.Code == "23505" {

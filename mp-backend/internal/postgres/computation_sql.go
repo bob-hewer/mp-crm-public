@@ -15,7 +15,25 @@ import (
 // access to the result. Stored dependencies are read from their columns, so a
 // captured lookup never becomes an accidental live lookup inside a formula.
 func computationSQL(c *metadata.Catalog, object, key, alias string) (string, string, error) {
-	return stagedComputationSQL(c, object, key, alias, nil)
+	value, fingerprint, err := projectedComputationSQL(c, object, key, alias)
+	return value.sql, fingerprint, err
+}
+
+// Keep the diagnostic predicate on the expression itself. A lookup's second
+// result is its path fingerprint, even when the value is SQL NULL.
+func projectedComputationSQL(c *metadata.Catalog, object, key, alias string) (fieldTerm, string, error) {
+	// Projections recover from invalid historical inputs. Validation and
+	// materialization below still use the strict PostgreSQL operation.
+	compiler := fieldSQL{catalog: c, outer: alias, projection: true}
+	calc, ok := c.Computation(object, key)
+	if !ok {
+		return fieldTerm{}, "", formula.ErrInvalid
+	}
+	value, fingerprint, err := compiler.computation(object, calc, alias)
+	if value.failure != "" {
+		value.sql = "(CASE WHEN " + value.failure + " THEN NULL ELSE " + value.sql + " END)"
+	}
+	return value, fingerprint, err
 }
 
 func pendingColumn(name string) string {
@@ -28,13 +46,18 @@ func stagedComputationSQL(c *metadata.Catalog, object, key, alias string, stagin
 		return "", "", formula.ErrInvalid
 	}
 	compiler := fieldSQL{catalog: c, outer: alias, staging: staging}
+	value, fingerprint, err := compiler.computation(object, calc, alias)
+	return value.sql, fingerprint, err
+}
+
+func (compiler *fieldSQL) computation(object string, calc metadata.Computation, alias string) (fieldTerm, string, error) {
 	root := calc.Program.Root
 	row := pgx.Identifier{alias}.Sanitize()
 	// All lookup modes return the path identity. Only snapshots persist it.
 	if calc.SettingKind == metadata.LookupCalculation {
-		path, err := c.CalculationPath(object, root.Path)
+		path, err := compiler.catalog.CalculationPath(object, root.Path)
 		if err != nil {
-			return "", "", err
+			return fieldTerm{}, "", err
 		}
 		return compiler.scalar(row, path)
 	}
@@ -47,6 +70,7 @@ type fieldSQL struct {
 	outer          string
 	aliases, nodes int
 	staging        map[calculationKey]bool
+	projection     bool
 }
 
 func (c *fieldSQL) alias() string {
@@ -64,18 +88,32 @@ func (c *fieldSQL) alias() string {
 var calculationEscape = strings.NewReplacer(`\`, `\\`, `'`, `''`)
 
 type fieldTerm struct {
-	sql  string // scalar expression or a one-column SELECT for a collection
-	kind string
+	sql     string // scalar expression or a one-column SELECT for a collection
+	kind    string
+	failure string // optional SQL predicate, separate from a genuine NULL
+}
+
+func anyFailure(predicates []string) string {
+	var parts []string
+	for _, predicate := range predicates {
+		if predicate != "" {
+			parts = append(parts, predicate)
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "(" + strings.Join(parts, " OR ") + ")"
 }
 
 // Normalize each arithmetic result at its field boundary, including inlined
 // virtual programs. A direct reference retains the source field's scale.
-func (c *fieldSQL) result(object, row string, root *formula.Instruction) (string, error) {
+func (c *fieldSQL) result(object, row string, root *formula.Instruction) (fieldTerm, error) {
 	value, err := c.compile(object, row, root)
 	if value.kind == "decimal" && root.Op != "field" {
 		value.sql = "trim_scale(" + value.sql + ")"
 	}
-	return value.sql, err
+	return value, err
 }
 
 func (c *fieldSQL) compile(object, row string, n *formula.Instruction) (fieldTerm, error) {
@@ -91,32 +129,31 @@ func (c *fieldSQL) compile(object, row string, n *formula.Instruction) (fieldTer
 		if n.Path == formula.NumberTextInput {
 			term, kind = "lpad(reserved.number::text,greatest(char_length(reserved.number::text),E'"+calculationEscape.Replace(n.Value)+"'::int),'0')", "text"
 		}
-		return fieldTerm{"(SELECT " + term + " FROM " + recordNumbers + " reserved WHERE reserved.record_id=" + row + ".id AND reserved.field_key=E'" + calculationEscape.Replace(n.Name) + "')", kind}, nil
+		return fieldTerm{sql: "(SELECT " + term + " FROM " + recordNumbers + " reserved WHERE reserved.record_id=" + row + ".id AND reserved.field_key=E'" + calculationEscape.Replace(n.Name) + "')", kind: kind}, nil
 	case "number":
-		return fieldTerm{"E'" + calculationEscape.Replace(n.Value) + "'::numeric", "decimal"}, nil
+		return fieldTerm{sql: "E'" + calculationEscape.Replace(n.Value) + "'::numeric", kind: "decimal"}, nil
 	case "text":
-		return fieldTerm{"E'" + calculationEscape.Replace(n.Value) + "'::text", "text"}, nil
+		return fieldTerm{sql: "E'" + calculationEscape.Replace(n.Value) + "'::text", kind: "text"}, nil
 	case "field":
 		path, err := c.catalog.CalculationPath(object, n.Path)
 		if err != nil {
 			return fieldTerm{}, err
 		}
-		var sql string
 		if strings.HasSuffix(path.Kind, "[]") {
-			sql, err = c.collection(row, path)
-		} else {
-			sql, _, err = c.scalar(row, path)
+			return c.collection(row, path)
 		}
-		return fieldTerm{sql, path.Kind}, err
+		value, _, err := c.scalar(row, path)
+		return value, err
 	}
 	values := make([]string, len(n.Args))
+	failures := make([]string, len(n.Args))
 	kinds := make([]string, len(n.Args))
 	for i, arg := range n.Args {
 		v, err := c.compile(object, row, arg)
 		if err != nil {
 			return fieldTerm{}, err
 		}
-		values[i], kinds[i] = v.sql, v.kind
+		values[i], kinds[i], failures[i] = v.sql, v.kind, v.failure
 		if n.Op == "template" {
 			values[i] = templateText(v)
 		} else if v.kind == "integer" {
@@ -127,8 +164,14 @@ func (c *fieldSQL) compile(object, row string, n *formula.Instruction) (fieldTer
 	kind := "decimal"
 	switch n.Op {
 	case "template":
-		return fieldTerm{"(" + strings.Join(values, " || ") + ")", "text"}, nil
+		return fieldTerm{sql: "(" + strings.Join(values, " || ") + ")", kind: "text", failure: anyFailure(failures)}, nil
 	case "+", "-", "*", "/", "eq", "ne", "lt", "lte", "gt", "gte":
+		if c.projection && n.Op == "/" {
+			// A denominator may itself contain a virtual program. Keep its
+			// value safe while evaluating the enclosing failure predicate.
+			failures = append(failures, "COALESCE("+values[1]+",0)=0")
+			values[1] = "COALESCE(NULLIF(" + values[1] + ",0),1)"
+		}
 		sql, kind = binaryFormulaSQL(n.Op, values[0], values[1])
 	case "call":
 		if n.Name == "ROUND" && len(kinds) == 2 {
@@ -142,6 +185,14 @@ func (c *fieldSQL) compile(object, row string, n *formula.Instruction) (fieldTer
 		switch n.Name {
 		case "IF":
 			sql = chooseSQL(values[0], values[1], values[2])
+			if failures[1] != "" || failures[2] != "" {
+				for i := 1; i <= 2; i++ {
+					if failures[i] == "" {
+						failures[i] = "FALSE"
+					}
+				}
+				failures = []string{failures[0], chooseSQL(values[0], failures[1], failures[2])}
+			}
 		case "SAME_CURRENCY":
 			sql = sameCurrencySQL(values[0], values[1])
 		case "ABS":
@@ -166,7 +217,7 @@ func (c *fieldSQL) compile(object, row string, n *formula.Instruction) (fieldTer
 	default:
 		return fieldTerm{}, formula.ErrInvalid
 	}
-	return fieldTerm{sql, kind}, nil
+	return fieldTerm{sql: sql, kind: kind, failure: anyFailure(failures)}, nil
 }
 
 func templateText(v fieldTerm) string {
@@ -221,22 +272,22 @@ func (c *fieldSQL) prefix(row string, steps []metadata.PathStep) fieldPrefix {
 	return p
 }
 
-func (c *fieldSQL) scalar(row string, path metadata.FieldPath) (string, string, error) {
+func (c *fieldSQL) scalar(row string, path metadata.FieldPath) (fieldTerm, string, error) {
 	p := c.prefix(row, path.Steps)
-	value := p.row + "." + attr(path.Attribute.Key)
+	value := fieldTerm{sql: p.row + "." + attr(path.Attribute.Key), kind: path.Kind}
 	// An ordinary column can have a formula rule, but readers still see
 	// its accepted value. Only a derived attribute expands into SQL.
 	if path.Attribute.Storage == "derived" {
 		calc, ok := c.catalog.Computation(path.Object, path.Attribute.Field)
 		if !ok {
-			return "", "", formula.ErrInvalid
+			return fieldTerm{}, "", formula.ErrInvalid
 		}
 		if calc.Stored && c.staging[calculationKey{path.Object, path.Attribute.Field}] {
-			value = p.row + "." + pendingColumn(schema.AttributeColumn(path.Attribute.Field))
+			value.sql = p.row + "." + pendingColumn(schema.AttributeColumn(path.Attribute.Field))
 		} else if !calc.Stored {
 			v, err := c.result(path.Object, p.row, calc.Program.Root)
 			if err != nil {
-				return "", "", err
+				return fieldTerm{}, "", err
 			}
 			value = v
 		}
@@ -245,30 +296,36 @@ func (c *fieldSQL) scalar(row string, path metadata.FieldPath) (string, string, 
 	if len(p.ids) > 0 {
 		fingerprint = p.selectValue("jsonb_build_array(" + strings.Join(p.ids, ",") + ")")
 	}
-	return p.selectValue(value), fingerprint, nil
+	value.sql = p.selectValue(value.sql)
+	if value.failure != "" {
+		value.failure = p.selectValue(value.failure)
+	}
+	return value, fingerprint, nil
 }
 
-func (c *fieldSQL) collection(row string, path metadata.FieldPath) (string, error) {
+func (c *fieldSQL) collection(row string, path metadata.FieldPath) (fieldTerm, error) {
 	p := c.prefix(row, path.Steps)
 	if path.Attribute.Storage != "reference" {
 		list := queryList{operand: operand{kind: path.Kind, sql: p.selectValue(p.row + "." + attr(path.Attribute.Field))}}
-		return jsonListRows(list)
+		sql, err := jsonListRows(list)
+		return fieldTerm{sql: sql, kind: path.Kind}, err
 	}
 	b, ok := c.catalog.RelationBinding(path.Object, path.Attribute.Field)
 	if !ok || b.TargetObject == "" {
-		return "", formula.ErrInvalid
+		return fieldTerm{}, formula.ErrInvalid
 	}
 	member := c.alias()
-	value := member + ".id"
+	value := fieldTerm{sql: member + ".id"}
 	if path.Projection != nil {
 		var err error
 		value, _, err = c.scalar(member, *path.Projection)
 		if err != nil {
-			return "", err
+			return fieldTerm{}, err
 		}
 	}
 	owner := p.selectValue(p.row + ".id")
 	from := calculationTable(b.TargetObject, member)
+	var where string
 	if b.OwnerCardinality == "many" {
 		edge := c.alias()
 		source, target := "source_id", "target_id"
@@ -276,10 +333,17 @@ func (c *fieldSQL) collection(row string, path metadata.FieldPath) (string, erro
 			source, target = target, source
 		}
 		from += " JOIN " + edgeTable(b.OwnerObject, b.OwnerField) + " " + edge + " ON " + edge + "." + target + "=" + member + ".id"
-		return "SELECT " + value + " FROM " + from + " WHERE " + edge + "." + source + "=" + owner, nil
+		where = edge + "." + source + "=" + owner
+	} else if b.Reversed {
+		where = member + "." + attr(b.OwnerField+"Id") + "=" + owner
+	} else {
+		return fieldTerm{}, formula.ErrInvalid
 	}
-	if !b.Reversed {
-		return "", formula.ErrInvalid
+	tail := " FROM " + from + " WHERE " + where
+	if value.failure != "" {
+		value.failure = "EXISTS(SELECT" + tail + " AND " + value.failure + ")"
 	}
-	return "SELECT " + value + " FROM " + from + " WHERE " + member + "." + attr(b.OwnerField+"Id") + "=" + owner, nil
+	value.sql = "SELECT " + value.sql + tail
+	value.kind = path.Kind
+	return value, nil
 }

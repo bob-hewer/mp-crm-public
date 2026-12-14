@@ -216,3 +216,51 @@ func TestCandidateRuleTraversesIdentityWithoutDisplayName(t *testing.T) {
 		})
 	}
 }
+
+func TestCandidateRuleArchivedTarget(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Batch.json":    {Data: []byte(`{"fields":{"offer":{"type":"relation","settings":{"filters":{"Offer":[{"field":"customer.name","op":"isNull"}]}}}},"relations":{"offer":{"targets":["Offer"]}}}`)},
+		"definition/objects/Offer.json":    {Data: []byte(`{"fields":{"customer":{"type":"relation"}},"relations":{"customer":{"targets":["Customer"]}}}`)},
+		"definition/objects/Customer.json": {Data: []byte(`{}`)},
+	})
+	customer := fCreate(t, repo, p, "Customer", map[string]any{"name": "C"})
+	offer := fCreate(t, repo, p, "Offer", map[string]any{"name": "offer", "customerId": customer.ID})
+	blank := fCreate(t, repo, p, "Offer", map[string]any{"name": "empty"})
+	check := func(archived bool) {
+		t.Helper()
+		id := records.NewID()
+		draft := &records.DraftView{ID: id, Revision: 1, Values: map[string]any{"name": "batch"}}
+		page, err := repo.Query(ctx, p, "Offer", records.Query{CandidateField: "offer", Source: &records.QuerySource{Object: "Batch", ID: id, DraftRevision: 1, Draft: draft}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		matches := map[string]bool{}
+		for _, item := range page.Items {
+			matches[item.ID] = true
+		}
+		if !matches[blank.ID] || matches[offer.ID] != archived {
+			t.Errorf("picker with archived=%t: %+v", archived, page.Items)
+		}
+		node := records.Node{Object: "Batch", ID: id, Values: map[string]any{"name": "batch", "offerId": offer.ID}}
+		issues, err := repo.PreviewDraft(ctx, p, node, nil, map[records.Ref]map[string]any{{Object: node.Object, ID: node.ID}: node.Values})
+		if err != nil || archived && len(issues) > 0 || !archived && (len(issues) != 1 || issues[0].Code != "relation_filtered") {
+			t.Errorf("preview: %v %v", issues, err)
+		}
+		_, err = repo.Create(ctx, p, node.Object, records.Change{ID: id, Values: node.Values})
+		if !archived {
+			expectDynamicIssue(t, err, "offer", "relation_filtered")
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(false)
+	if err := repo.Archive(ctx, p, "Customer", customer.ID, customer.Version); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	if _, err := repo.Restore(ctx, p, "Customer", customer.ID, customer.Version+1); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+}

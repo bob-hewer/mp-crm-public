@@ -48,7 +48,7 @@ func (f *planFixture) launch(t *testing.T) {
 	f.repo = db.Records(f.catalog.Snapshot)
 }
 
-func schemaPlanFixture(t *testing.T) *planFixture {
+func publishedFactoryFixture(t *testing.T) *planFixture {
 	t.Helper()
 	ctx := t.Context()
 	f := &planFixture{db: &Service{sessionPool: testmetadata.Database(t)}, dir: t.TempDir(), state: filepath.Join(t.TempDir(), "state")}
@@ -62,11 +62,20 @@ func schemaPlanFixture(t *testing.T) *planFixture {
 		t.Fatal(err)
 	}
 	f.actor.SubjectID = id
+	f.base = f.catalog.Snapshot().Digest()
+	return f
+}
+
+func schemaPlanFixture(t *testing.T) *planFixture {
+	t.Helper()
+	ctx := t.Context()
+	f := publishedFactoryFixture(t)
+	var err error
 	f.queue, err = f.db.OpenJobs(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.base, err = f.catalog.SubmitAs(ctx, f.actor, f.catalog.Snapshot().Digest(), schemaDocument(initialPlanObject))
+	f.base, err = f.catalog.SubmitAs(ctx, f.actor, f.base, schemaDocument(initialPlanObject))
 	if err != nil {
 		t.Fatal(err)
 	}

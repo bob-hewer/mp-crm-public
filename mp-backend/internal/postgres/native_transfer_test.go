@@ -353,3 +353,41 @@ func TestNativeUniqueDefaults(t *testing.T) {
 	request.Package.Records = request.Package.Records[1:]
 	checkConflict(true)
 }
+
+func TestNativeSharedOptionCatalogDependency(t *testing.T) {
+	f := schemaPlanFixture(t)
+	const id = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+	req := transfer.NativeImport{Package: transfer.Package{Format: "mpcrm.configuration", Version: 1, Objects: map[string]json.RawMessage{
+		"Choices": json.RawMessage(`{"settings":{"optionCatalogs":{"` + id + `":["a","b"]}}}`),
+		"Quote":   json.RawMessage(`{"fields":{"code":{"type":"enum","settings":{"optionSource":{"kind":"catalog","catalogId":"` + id + `"}}}}}`),
+	}}}
+	preview := func() transfer.NativeReview {
+		t.Helper()
+		got, err := req.Process(t.Context(), f.actor, f.catalog, f.repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	check := func(got transfer.NativeReview) {
+		t.Helper()
+		if owners := got.Dependencies["Quote"]; len(owners) != 1 || owners[0] != "Choices" || len(got.Conflicts) != 0 || got.Digest == "" {
+			t.Errorf("incomplete preview %+v", got)
+		}
+	}
+	check(preview())
+	req.Objects = []string{"Quote"}
+	if got := preview(); got.Digest != "" || len(got.Dependencies["Quote"]) != 1 || len(got.Conflicts) != 1 || got.Conflicts[0].Code != "missing_object" {
+		t.Fatal("owner omitted", got)
+	}
+	req.Objects = nil
+	owner := req.Package.Objects["Choices"]
+	delete(req.Package.Objects, "Choices")
+	if got := preview(); got.Digest != "" || len(got.Conflicts) != 1 || got.Conflicts[0].Code != "missing_option_catalog" || got.Conflicts[0].Path != "/fields/code/settings/optionSource/catalogId" {
+		t.Fatal("owner absent", got)
+	}
+	if _, err := f.catalog.SubmitAs(t.Context(), f.actor, f.base, map[string]json.RawMessage{"Choices": owner}); err != nil {
+		t.Fatal(err)
+	}
+	check(preview())
+}

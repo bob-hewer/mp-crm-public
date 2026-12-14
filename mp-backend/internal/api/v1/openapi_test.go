@@ -90,7 +90,7 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		collection + "/trash/empty":             {"post": {"201", "BatchResult", "EmptyTrashCommand"}},
 		collection + "/trash":                   {"get": {"200", "TrashPage", ""}},
 		collection + "/trash/{id}":              {"get": {"200", "TrashedRow", ""}},
-		collection + "/trash/{id}/restore":      {"post": {"200", "Record", "LifecycleCommand"}},
+		collection + "/trash/{id}/restore":      {"post": {"200", "Record", "RestoreCommand"}},
 		collection + "/trash/{id}/purge":        {"post": {"204", "", "PurgeCommand"}},
 		collection + "/{id}/pipeline":           {"get": {"200", "PipelineState", ""}},
 		collection + "/{id}/transition":         {"post": {"200", "Record", "TransitionCommand"}},

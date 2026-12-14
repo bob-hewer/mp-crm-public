@@ -66,9 +66,8 @@ cp --parents Dockerfile .dockerignore docker-compose.yaml scripts/dev/test-up.sh
     mp-backend/internal/core/expressions/testdata/filter-cases.json mp-backend/internal/migrations/testdata/cbbaedc_model.json \
     mp-backend/tools/webopenapi/drafts.json "$fixture"
 if [[ $fresh_only == false ]]; then
-    # The transfer tests read these examples outside the Go module. Keep
-    # them out of the application image and mount only these public files.
-    examples=app/resources/server/metadata/examples
+    # Mount the historical transfer fixtures only for the offline test run.
+    examples=mp-backend/internal/core/transfer/testdata/legacy-entities
     cp --parents "$examples"/{ExampleProject,ExampleContact,fields/FieldsExample}.json \
         "$examples"/relations/Relation{Project,Tag,Item,Detail,Task}.json "$fixture"
 fi

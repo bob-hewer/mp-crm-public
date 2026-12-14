@@ -95,6 +95,8 @@ For `qty → cost → total`, changing only the name skips the chain. Resubmitti
 
 Before committing a source change, PostgreSQL evaluates affected virtual programs that contain division, including comparisons and text templates on linked records. A zero or null denominator in a selected branch rejects the change. The [formula rules](QUERY_FILTERS_GO.md#functions-and-aggregation) still allow a null result and skip the unselected branch of `IF`. The check leaves the virtual result and the dependent record's version untouched.
 
+Publishing a virtual field leaves historical inputs in place. If an existing row has a zero or null divisor, a card or query page omits the failed field and reports `calculation_failed` in its readable warnings. A dependent virtual field propagates that failure, including through lookups and aggregates. The [SQL projection](../../mp-backend/internal/postgres/computation_sql.go) evaluates a separate failure predicate so a legitimate null remains distinguishable from a failed result. Correct the input or guard the division with `IF`. Materialization still rejects the invalid definition with `calculation_division_by_zero`.
+
 Publication compares the checked programs and bound paths with the locked previous revision. A label change skips recalculation. A synchronous publication rebuilds changed stored fields and their consumers under the publication lock. An eligible [background schema plan](GO_SCHEMA_PLANS.md) can prepare those results in checkpoints before activation. Existing capture identities preserve historical copies. If a cold publisher cannot compile the prior catalog, it falls back to a full rebuild.
 
 ### Result limits and recovery

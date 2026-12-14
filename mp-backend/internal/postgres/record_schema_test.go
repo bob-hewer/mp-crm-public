@@ -1,11 +1,70 @@
 package postgres
 
 import (
+	"encoding/json"
+	"slices"
 	"testing"
 	"testing/fstest"
 
 	"mpcrm/internal/core/records"
 )
+
+func TestRecordManagerCreationFromFactory(t *testing.T) {
+	ctx := t.Context()
+	f := publishedFactoryFixture(t)
+	view, err := f.catalog.View(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"short_text", "enum", "image", "attachments"} {
+		found := false
+		for _, kind := range view.FieldTypes {
+			if kind.Key == key && kind.InstanceOpen {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("missing field type in manager: %s", key)
+		}
+	}
+	// Match the browser's authored document. Generated title and audit
+	// attributes must be usable immediately after the first publication.
+	doc := map[string]json.RawMessage{"Deal": json.RawMessage(`{
+		"settings":{"label":"Deals","pipeline":{"field":"phase",
+			"stages":[{"key":"new","kind":"start"},{"key":"won","kind":"success"},{"key":"lost","kind":"failure"}],
+			"transitions":[{"from":"new","to":"won"},{"from":"new","to":"lost"},{"from":"won","to":"new"},{"from":"lost","to":"new"}]}},
+		"fields":{
+			"photo":{"type":"image","settings":{"label":"Photo","mode":"avatar"}},
+			"files":{"type":"attachments","settings":{"label":"Files"}},
+			"approved":{"type":"boolean","settings":{"label":"Approved"}},
+			"code":{"type":"short_text","settings":{"label":"Code","rules":{"required":[{"field":"approved","op":"eq","value":true}]}}},
+			"phase":{"type":"enum","settings":{"label":"Stage","options":[{"key":"new","label":"New"},{"key":"won","label":"Won"},{"key":"lost","label":"Lost"}]}}
+		}} `)}
+	if _, err := f.catalog.PreviewObjects(ctx, view.Revision, doc); err != nil {
+		t.Fatal(err)
+	}
+	revision, err := f.catalog.SubmitAs(ctx, f.actor, view.Revision, doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := f.repo.ObjectCatalog(ctx, f.actor)
+	if err != nil || catalog.Revision != revision {
+		t.Fatal("catalog after publication", catalog.Revision, err)
+	}
+	idx := slices.IndexFunc(catalog.Items, func(item records.ObjectActions) bool { return item.Object == "Deal" })
+	if idx < 0 || !catalog.Items[idx].Navigation || catalog.Items[idx].Label != "Deals" || !slices.Contains(catalog.Items[idx].Actions, "create") {
+		t.Fatalf("new object not available in menu: %+v", catalog.Items)
+	}
+	schema, err := f.repo.RecordSchema(ctx, f.actor, "Deal")
+	if err != nil || schema.TitleField != "name" || schema.Fields["phase"].Update {
+		t.Fatal("unexpected record schema", schema.TitleField, err)
+	}
+	row := fCreate(t, f.repo, f.actor, "Deal", map[string]any{"name": "First deal"})
+	state, err := f.repo.Pipeline(ctx, f.actor, records.Ref{Object: "Deal", ID: row.ID}, 0)
+	if err != nil || state.Stage != "new" || len(state.Transitions) != 2 {
+		t.Fatal("new pipeline record", state, err)
+	}
+}
 
 func TestRecordImageSchema(t *testing.T) {
 	ctx := t.Context()

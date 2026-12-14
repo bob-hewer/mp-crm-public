@@ -13,10 +13,11 @@ import (
 )
 
 const (
-	Group      = "bulk"
-	ImportKind = "record_import"
-	ExportKind = "record_export"
-	MaxBytes   = 1 << 20
+	Group            = "bulk"
+	ImportKind       = "record_import"
+	PublishRolesKind = "publish_imported_roles"
+	ExportKind       = "record_export"
+	MaxBytes         = 1 << 20
 )
 
 type request struct {

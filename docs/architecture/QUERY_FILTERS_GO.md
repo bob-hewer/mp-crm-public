@@ -104,6 +104,8 @@ The wire kind of a type attribute remains `text` or `json`. Only the comparison 
 
 For a qualified path such as `owner:Company.name`, an owner of a different type is unknown. A readable empty link yields null. After a collection hop, a mismatched member is excluded, while a genuine null counts toward `COUNTBLANK` and never matches membership. The same rules apply to candidate queries, draft checks and saves. A group can combine `has` with `COUNT` on the same to-many link in either order. The rule engine binds both to the same collection of UUIDs.
 
+Archiving a target removes it from the active graph. A single link to that target behaves like an empty link in path and type conditions until the target is restored. The [SQL predicate](../../mp-backend/internal/postgres/query_filter.go) checks the deletion marker because the stored reference survives in the trash. An active target hidden by permissions remains unknown.
+
 ## Membership and grouping
 
 Scalar membership and collection membership are opposite directions of the same comparison. For example, `region oneOf ["north", "west"]` compares a scalar with two literal values. The equivalent reference forms `region oneOf $source.allowedRegions` and `allowedRegions contains $source.region` place the collection on different sides of the comparison. The [source contract](QUERY_API_GO.md) identifies a saved card or a specific revision of a private draft.

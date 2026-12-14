@@ -82,6 +82,13 @@ func TestOpenAPIProjectionCoversPlatform(t *testing.T) {
 	}
 	create := objectAt(t, schemas, "CreateRecordValues_Deal", "properties")
 	update := objectAt(t, schemas, "UpdateRecordValues_Deal", "properties")
+	for _, path := range []string{"/{id}/lifecycle-preview", "/trash/{id}/restore"} {
+		body := objectAt(t, paths, "/api/v1/records/Deal"+path, "post", "requestBody", "content", "application/json", "schema")
+		values := objectAt(t, body, "properties", "values", "properties")
+		if values["name"] == nil || values["photo"] == nil || values["contacts"] != nil || values["stage"] != nil {
+			t.Fatalf("restore input projection for %s: %v", path, values)
+		}
+	}
 	if create["name"] == nil || create["stage"] == nil || create["photo"] != nil || update["stage"] != nil || update["photo"] == nil {
 		t.Fatal("field permissions not reflected in command bodies")
 	}

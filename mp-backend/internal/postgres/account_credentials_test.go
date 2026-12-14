@@ -146,6 +146,15 @@ func TestAccountCredentialLifecycle(t *testing.T) {
 	if _, _, err := accounts.IssuePasswordReset(ctx, admin, id); !errors.Is(err, records.ErrNotFound) {
 		t.Fatal(err)
 	}
+	// The administrator dialog resolves the exact login before unblocking.
+	// A block disables authentication but keeps the User record discoverable.
+	page, err := repo.Query(ctx, admin, "User", records.Query{
+		Fields: []string{"name", "login"}, Limit: 2,
+		Filter: []byte(`{"field":"login","op":"eq","value":"member.login"}`),
+	})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != id || page.Items[0].Values["login"] != name {
+		t.Fatal("account lookup for unlock", err)
+	}
 	if err = accounts.SetAccountBlocked(ctx, admin, id, false); err != nil {
 		t.Fatal(err)
 	}

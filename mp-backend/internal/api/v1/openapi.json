@@ -1803,7 +1803,7 @@
       "post": {
         "operationId": "restoreRecord",
         "summary": "Restore a deleted record",
-        "description": "Requires records:read and records:write.",
+        "description": "Requires records:read and records:write. Supply optional non-relation values on the selected row to satisfy current requirements. These edits also require ordinary update grants.",
         "security": [
           {
             "apiKeyBearer": []
@@ -1825,7 +1825,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/LifecycleCommand"
+                "$ref": "#/components/schemas/RestoreCommand"
               }
             }
           }
@@ -5502,6 +5502,22 @@
           }
         }
       },
+      "RestoreCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion"
+          },
+          "values": {
+            "$ref": "#/components/schemas/RecordValues",
+            "minProperties": 1
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
       "LifecycleCommand": {
         "type": "object",
         "additionalProperties": false,
@@ -6408,6 +6424,8 @@
       "LifecyclePreviewRequest": {
         "type": "object",
         "additionalProperties": false,
+        "if": { "required": ["values"] },
+        "then": { "properties": { "action": { "const": "restore" } } },
         "required": [
           "action",
           "version"
@@ -6419,6 +6437,10 @@
               "delete",
               "restore"
             ]
+          },
+          "values": {
+            "$ref": "#/components/schemas/RecordValues",
+            "minProperties": 1
           },
           "version": {
             "$ref": "#/components/schemas/RecordVersion"

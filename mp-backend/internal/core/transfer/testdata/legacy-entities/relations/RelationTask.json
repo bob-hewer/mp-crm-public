@@ -1,0 +1,87 @@
+{
+  "formatVersion": 2,
+  "persistence": "physical",
+  "key": "RelationTask",
+  "titleField": "name",
+  "fields": {
+    "name": {
+      "type": "short_text",
+      "required": true
+    },
+    "priority": {
+      "type": "integer",
+      "defaultValue": 0
+    },
+    "secret": {
+      "type": "short_text"
+    },
+    "owner": {
+      "type": "relation"
+    },
+    "group": {
+      "type": "relation"
+    },
+    "project": {
+      "type": "relation"
+    },
+    "detail": {
+      "type": "relation"
+    },
+    "tags": {
+      "type": "relation_many"
+    },
+    "items": {
+      "type": "relation_many"
+    },
+    "parent": {
+      "type": "relation"
+    }
+  },
+  "relations": {
+    "owner": {
+      "kind": "many_to_one",
+      "sourceField": "owner",
+      "target": "User"
+    },
+    "group": {
+      "kind": "many_to_one",
+      "sourceField": "group",
+      "target": "Group"
+    },
+    "project": {
+      "kind": "many_to_one",
+      "sourceField": "project",
+      "target": "RelationProject",
+      "targetField": "tasks"
+    },
+    "detail": {
+      "kind": "one_to_one",
+      "sourceField": "detail",
+      "target": "RelationDetail"
+    },
+    "tags": {
+      "kind": "many_to_many",
+      "sourceField": "tags",
+      "target": "RelationTag",
+      "targetField": "tasks"
+    },
+    "items": {
+      "kind": "one_to_many",
+      "sourceField": "items",
+      "target": "RelationItem",
+      "targetField": "task"
+    },
+    "parent": {
+      "kind": "polymorphic_to_one",
+      "sourceField": "parent",
+      "allowedTargets": [
+        "RelationProject",
+        "RelationTag"
+      ]
+    }
+  },
+  "access": {
+    "ownerField": "owner",
+    "groupField": "group"
+  }
+}

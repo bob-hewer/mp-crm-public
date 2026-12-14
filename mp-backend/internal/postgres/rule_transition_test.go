@@ -208,3 +208,58 @@ func TestRuleTransitionViaInverse(t *testing.T) {
 		t.Fatal("both submitted removals must be identified", issue)
 	}
 }
+
+func TestRestoreNewRequiredScalar(t *testing.T) {
+	ctx := t.Context()
+	defs := func(required string) fstest.MapFS {
+		return fstest.MapFS{"definition/objects/Order.json": {Data: []byte(`{"fields":{
+			"code":{"type":"short_text","settings":{"required":` + required + `}},
+			"city":{"type":"short_text","settings":{"required":` + required + `}}
+		}}`)}}
+	}
+	repo, _, p := aclRecordFixture(t, defs("false"))
+	missing := fCreate(t, repo.RecordRepository, p, "Order", map[string]any{"name": "empty", "city": "Lyon"})
+	both := fCreate(t, repo.RecordRepository, p, "Order", map[string]any{"name": "both"})
+	good := fCreate(t, repo.RecordRepository, p, "Order", map[string]any{"name": "good", "code": "A", "city": "Paris"})
+	for _, row := range []records.Row{missing, both, good} {
+		if err := repo.Archive(ctx, p, "Order", row.ID, row.Version); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next, err := metadata.Load(resources.Factory(), defs("true"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = repo.service.PublishCatalog(ctx, next, false); err != nil {
+		t.Fatal(err)
+	}
+	repo.catalog = next
+	repo.service.PrepareRecordModel(next)
+	_, err = repo.Restore(ctx, p, "Order", missing.ID, missing.Version+1)
+	expectDynamicIssue(t, err, "code", "required")
+	_, err = repo.PreviewLifecycle(ctx, p, "Order", missing.ID, "restore", missing.Version+1)
+	expectDynamicIssue(t, err, "code", "required")
+	_, err = repo.PreviewLifecycleWithValues(ctx, p, "Order", both.ID, "restore", both.Version+1, map[string]any{"code": "C"})
+	expectDynamicIssue(t, err, "city", "required")
+	if issue := records.ValidationIssues(err)[0]; issue.ID != both.ID || issue.Object != "Order" {
+		t.Fatal("the form cannot address the next required field", issue)
+	}
+	corrections := map[string]any{"code": "C", "city": "Brest"}
+	if row, err := repo.RestoreWithValues(ctx, p, "Order", both.ID, both.Version+1, corrections); err != nil ||
+		row.Values["city"] != "Brest" || row.Values["code"] != "C" || row.Version != both.Version+2 {
+		t.Fatal("restore after correcting both fields", row, err)
+	}
+	preview, err := repo.PreviewLifecycleWithValues(ctx, p, "Order", missing.ID, "restore", missing.Version+1, map[string]any{"code": "B"})
+	if err != nil || preview.Total != 1 || preview.Counts["Order"] != 1 {
+		t.Fatal("restore preview with correction", preview, err)
+	}
+	if got, err := repo.GetTrash(ctx, p, "Order", missing.ID); err != nil || got.Version != missing.Version+1 || got.Values["code"] != nil {
+		t.Fatal("rejected restore or preview changed the row", got, err)
+	}
+	if got, err := repo.Restore(ctx, p, "Order", good.ID, good.Version+1); err != nil || got.Values["code"] != "A" {
+		t.Fatal(got, err)
+	}
+	if got, err := repo.RestoreWithValues(ctx, p, "Order", missing.ID, missing.Version+1, map[string]any{"code": "B"}); err != nil || got.Version != missing.Version+2 || got.Values["code"] != "B" || len(got.Warnings) != 0 {
+		t.Fatal("restore with correction", got, err)
+	}
+}

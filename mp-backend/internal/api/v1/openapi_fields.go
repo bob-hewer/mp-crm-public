@@ -44,6 +44,9 @@ func recordProperties(o integrations.Object, action string) apiMap {
 	out := apiMap{}
 	write := action != "read"
 	for key, f := range o.Fields {
+		if action == "restore" && (!f.Update || f.Relation != "") {
+			continue
+		}
 		if action == "create" && !f.Create || action == "update" && !f.Update || action == "relation" && (f.Relation == "" || !f.Update) {
 			continue
 		}
@@ -270,25 +273,41 @@ func recordCommand(id string, o integrations.Object, schemas apiMap) apiMap {
 		schema, props := objectSchema(schemas["MergeCommand"].(apiMap))
 		props["values"] = schemaRef("UpdateRecordValues" + suffix)
 		return schema
-	case "applyRecordBatch", "previewRecordLifecycle":
-		name := "BatchCommand"
+	case "restoreRecord", "previewRecordLifecycle":
+		name := "RestoreCommand"
 		if id == "previewRecordLifecycle" {
 			name = "LifecyclePreviewRequest"
 		}
 		schema, props := objectSchema(schemas[name].(apiMap))
-		var actions []string
-		for _, item := range props["action"].(apiMap)["enum"].([]any) {
-			if action := item.(string); slices.Contains(o.Actions, action) {
-				actions = append(actions, action)
+		if id == "previewRecordLifecycle" {
+			restrictActions(props, o)
+		}
+		delete(props, "values")
+		if slices.Contains(o.Actions, "restore") && slices.Contains(o.Actions, "update") {
+			if values := recordProperties(o, "restore"); len(values) > 0 {
+				props["values"] = apiMap{"type": "object", "properties": values, "additionalProperties": false, "minProperties": 1}
 			}
 		}
-		props["action"] = apiMap{"type": "string", "enum": actions}
-		if name == "BatchCommand" && slices.Contains(o.Actions, "update") {
+		return schema
+	case "applyRecordBatch":
+		schema, props := objectSchema(schemas["BatchCommand"].(apiMap))
+		restrictActions(props, o)
+		if slices.Contains(o.Actions, "update") {
 			props["values"] = apiMap{"$ref": "#/components/schemas/UpdateRecordValues" + suffix, "minProperties": 1}
 		}
 		return schema
 	}
 	return nil
+}
+
+func restrictActions(props apiMap, o integrations.Object) {
+	var actions []string
+	for _, item := range props["action"].(apiMap)["enum"].([]any) {
+		if action := item.(string); slices.Contains(o.Actions, action) {
+			actions = append(actions, action)
+		}
+	}
+	props["action"] = apiMap{"type": "string", "enum": actions}
 }
 
 func bindActionInput(op apiMap, a workflows.Action) {

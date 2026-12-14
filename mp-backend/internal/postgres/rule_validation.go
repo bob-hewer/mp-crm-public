@@ -4,7 +4,6 @@ import (
 	"errors"
 	"reflect"
 	"slices"
-	"strings"
 
 	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/records"
@@ -181,18 +180,8 @@ func (in *ruleInputs) validateField(ep endpoint, before ruleBefore, selected map
 				current = []any{}
 			}
 			changed = changed || direct && !reflect.DeepEqual(previous, current)
-			if current == nil {
+			if records.MissingRequiredInput(f.Type, current) {
 				present = false
-			}
-			switch v := current.(type) {
-			case string:
-				if strings.TrimSpace(v) == "" {
-					present = false
-				}
-			case []any:
-				if len(v) == 0 {
-					present = false
-				}
 			}
 		}
 	}

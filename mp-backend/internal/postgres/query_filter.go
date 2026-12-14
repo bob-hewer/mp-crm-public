@@ -224,10 +224,17 @@ func (c *filterCompiler) join(parent pathSource, step expressions.Step) (pathSou
 	alias := fmt.Sprintf("path%d", len(c.joins))
 	target := "SELECT o.*, " + mask + " AS query_scope FROM " + objectTable(step.Target) + " o JOIN " + accountIdentities + " i ON i.id=o.id AND i.object_key=" + addArg(c.args, step.Target) + " LEFT JOIN " + lifecycle + " l ON l.id=o.id WHERE " + activeClause(step.Target) + fmt.Sprintf(" AND (%s & %d) <> 0", mask, d.Scopes("read"))
 	c.plan.tables += " LEFT JOIN (" + target + ") " + alias + " ON " + alias + ".id=" + fk
-	guard := "(" + parent.guard + " AND (" + parent.alias + ".id IS NULL OR (" + visible + " AND (" + fk + " IS NULL OR " + alias + ".id IS NOT NULL))))"
+	guard := "(" + parent.guard + " AND (" + parent.alias + ".id IS NULL OR (" + visible + " AND " + availableLink(fk, alias) + ")))"
 	source := pathSource{alias, alias + ".query_scope", guard}
 	c.joins[identity] = source
 	return source, nil
+}
+
+// The graph excludes archived targets from membership. Their retained FK
+// represents an empty link until restore. An active but invisible target
+// must still yield unknown, including for isNull and NOT.
+func availableLink(fk, alias string) string {
+	return "(" + fk + " IS NULL OR " + alias + ".id IS NOT NULL OR EXISTS (SELECT FROM " + lifecycle + " archived WHERE archived.id=" + fk + " AND archived.deleted_at IS NOT NULL))"
 }
 
 func (c *filterCompiler) node(n *expressions.Node) (string, error) {

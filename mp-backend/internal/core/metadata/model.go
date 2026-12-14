@@ -77,6 +77,7 @@ type Catalog struct {
 	indexes                               map[string]ObjectIndexes
 	uniqueFields                          map[relationKey]bool
 	sharedOptions                         map[relationKey]json.RawMessage
+	optionOwners                          map[string]string
 	programs                              map[relationKey]fieldProgram
 	recordFields                          map[string]recordFieldIndex
 	roleDefinitions                       map[string]RoleTemplate

@@ -18,6 +18,7 @@ type lifecyclePlan struct {
 	versions map[string]map[string]int64
 	all      map[string]int64
 	parent   map[string]string
+	repair   *records.Node
 }
 
 func (p *lifecyclePlan) add(object, id string, version int64, parent string) error {
@@ -180,10 +181,17 @@ func (t *recordTx) markLifecycle(p *lifecyclePlan, restoring bool) error {
 	ids := sortedKeys(p.all)
 	if restoring || len(p.parent) == 0 {
 		stamp := "transaction_timestamp()"
+		increment := "1"
+		args := []any{ids}
 		if restoring {
 			stamp = "NULL"
+			if p.repair != nil {
+				// The ordinary graph write will advance the repaired root.
+				increment = "CASE WHEN id=$2::uuid THEN 0 ELSE 1 END"
+				args = append(args, p.repair.ID)
+			}
 		}
-		_, err := t.Exec(t.ctx, "UPDATE "+lifecycle+" SET version=version+1, deleted_at="+stamp+",cascade_id=NULL,cascade_parent=NULL WHERE id=ANY($1::text[]::uuid[])", ids)
+		_, err := t.Exec(t.ctx, "UPDATE "+lifecycle+" SET version=version+"+increment+", deleted_at="+stamp+",cascade_id=NULL,cascade_parent=NULL WHERE id=ANY($1::text[]::uuid[])", args...)
 		return err
 	}
 	parents := make([]string, len(ids))
@@ -197,12 +205,16 @@ func (t *recordTx) markLifecycle(p *lifecyclePlan, restoring bool) error {
 var errPreviewLifecycle = errors.New("discard lifecycle preview")
 
 func (r *RecordRepository) PreviewLifecycle(ctx context.Context, actor access.Principal, object, id, action string, version int64) (records.LifecyclePreview, error) {
+	return r.PreviewLifecycleWithValues(ctx, actor, object, id, action, version, nil)
+}
+
+func (r *RecordRepository) PreviewLifecycleWithValues(ctx context.Context, actor access.Principal, object, id, action string, version int64, values map[string]any) (records.LifecyclePreview, error) {
 	var result records.LifecyclePreview
 	if r.transaction != nil || !slices.Contains([]string{"delete", "archive", "restore"}, action) {
 		return result, records.ErrInvalid
 	}
 	err := r.runMutation(ctx, actor, object, func(t *recordTx) error {
-		plan, err := t.planLifecycle(object, action, map[string]int64{id: version})
+		plan, err := t.planSingleLifecycle(object, id, action, version, values)
 		if err != nil {
 			return err
 		}

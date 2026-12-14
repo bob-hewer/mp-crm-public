@@ -69,7 +69,8 @@ The review reports `revision`, changed `objects`, record count, direct object `d
 
 | Finding | Resolution in the next preview |
 | --- | --- |
-| `missing_object` | Include the referenced definition or install it first. Inspect the relation path and the object's dependency list. |
+| `missing_object` | Include the referenced definition or install it first. Inspect the relation or shared option catalog path and the object's dependency list. |
+| `missing_option_catalog` | Neither the package nor the destination defines this catalog UUID. Export the object that owns the list and include it in the next preview, or correct `optionSource.catalogId`. |
 | `different_definition` | Preserve existing settings by listing the object in `keepExisting`. Compatible new fields are added. Different field types or relationship definitions still block the import. Exclude an incompatible definition or correct it explicitly. |
 | `missing_reference` | Supply a `replacements` map from external UUID to an existing readable target UUID of the correct type, or include the missing record in the selection. |
 | `duplicate` | For each source UUID, supply a matching UUID in `decisions` to reuse that record. For a suggestion alone, the value `"create"` permits a distinct record. |
