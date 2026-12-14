@@ -236,7 +236,7 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
             {control => <InputControl {...control} inputMode="numeric" value={quantity} onValueChange={value => update(id, { quantity: value })} />}
           </CrmField>
           <CrmField label={t('customWindow')} dark={dark} fieldType="boolean" widthUnits="full" hideLabel>
-            {control => <SwitchControl {...control} appearance={{ ...control.appearance, variant: 'ghost' }} checked={!!dates}
+            {control => <SwitchControl {...control} checked={!!dates}
               onCheckedChange={enabled => update(id, { dates: enabled ? date : undefined })} />}
           </CrmField>
           {dates && interval(dates, dates => update(id, { dates }), !!rows[index], titles[id])}

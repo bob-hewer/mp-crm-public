@@ -196,7 +196,7 @@ export function ViewEditor({ context, initial, object, mode, onSave, onRemove, o
         <fieldset className="min-w-0">
           <legend className="px-inset-md text-xs text-muted">{t('shareWith')}</legend>
           {previewUsers.filter(key => key !== draft.owner).map(key => (
-            <CheckboxControl key={key} appearance={{ ...defaultAppearance, size: 'sm', fontSize: 'sm', variant: 'ghost', dark }}
+            <CheckboxControl key={key} appearance={toggle}
               label={names(key)} checked={draft.recipients.includes(key)}
               onCheckedChange={checked => update({ recipients: checked
                 ? [...draft.recipients, key] : draft.recipients.filter(id => id !== key) })} />

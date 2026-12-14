@@ -10,7 +10,7 @@ import { InputFrame, clearAction, type ClearEntry } from './ActionControls'
 import { colorTransition } from './button-preview'
 import { useControlDisabled } from './ControlGroup'
 import { editorMargin, editorRowVariables } from './control-size'
-import { controlProps, iconClass, smallerSize, type ControlAppearance } from './control-appearance'
+import { controlProps, iconClass, minimumHeight, smallerSize, type ControlAppearance } from './control-appearance'
 
 type Control = {
   appearance: ControlAppearance
@@ -66,24 +66,32 @@ export function TextareaControl({ appearance, label, clear, endContent, autoRows
   )
 }
 
-type ChoiceControl = Omit<Control, 'appearance'> & { appearance: ControlAppearance<'ghost' | 'none'> }
+// A field can supply an explicit border even in its idle state. Only the
+// indicator and its caption belong to the hit target, in every field mode.
+function choiceFrame(appearance: ControlAppearance) {
+  const frame = controlProps({ ...appearance, variant: 'none', border: { line: 'solid', width: 0, alpha: 0 } })
+  return {
+    style: frame.style,
+    className: `${frame.className} ${minimumHeight[appearance.size]} h-auto! w-fit min-w-0 max-w-full px-0! text-start wrap-anywhere`,
+  }
+}
 
 // Shrink the glyph, keeping the whole control as the pointer and keyboard target.
-function choiceSize({ size }: ChoiceControl['appearance']) {
+function choiceSize({ size }: ControlAppearance) {
   return iconClass(size === 'xs' ? '2xs' : smallerSize(size))
 }
 
 const mark = `grid place-items-center bg-surface inset-ring inset-ring-control-border
   group-data-checked/choice:bg-accent group-data-checked/choice:inset-ring-accent ${colorTransition}`
 
-type Checkable = ChoiceControl & { children?: ReactNode } & Pick<ComponentProps<typeof Checkbox.Root>, 'defaultChecked' | 'checked' | 'onCheckedChange'>
+type Checkable = Control & { children?: ReactNode } & Pick<ComponentProps<typeof Checkbox.Root>, 'defaultChecked' | 'checked' | 'onCheckedChange'>
 
 export function CheckboxControl({ appearance, label, children, ...props }: Checkable) {
-  const frame = controlProps(appearance)
+  const frame = choiceFrame(appearance)
   const disabled = useControlDisabled(props.disabled)
   return (
     <Checkbox.Root nativeButton render={<button type="button" />} {...props} disabled={disabled} aria-label={label} style={frame.style}
-      className={`${frame.className} group/choice w-full min-w-0 cursor-pointer whitespace-nowrap`}>
+      className={`${frame.className} group/choice cursor-pointer`}>
       <span className={`${choiceSize(appearance)} ${mark} rounded-sm`}>
         <Checkbox.Indicator className="grid size-full place-items-center text-surface">
           <IconCheck aria-hidden stroke={2.5} className="size-full" />
@@ -94,19 +102,19 @@ export function CheckboxControl({ appearance, label, children, ...props }: Check
   )
 }
 
-type Choice = ChoiceControl & Pick<RadioGroup.Props<string>, 'defaultValue' | 'value' | 'onValueChange'> & {
+type Choice = Control & Pick<RadioGroup.Props<string>, 'defaultValue' | 'value' | 'onValueChange'> & {
   options: readonly [string, string]
 }
 
 export function RadioControl({ appearance, label, options, ...props }: Choice) {
-  const frame = controlProps(appearance)
+  const frame = choiceFrame(appearance)
   const disabled = useControlDisabled(props.disabled)
   return (
     <RadioGroup {...props} disabled={disabled} aria-label={label} style={frame.style}
-      className={`${frame.className} w-full justify-evenly whitespace-nowrap`}>
+      className={`${frame.className} flex-wrap gap-x-3! gap-y-0!`}>
       {options.map(option => (
         <Radio.Root nativeButton render={<button type="button" />} key={option} value={option} aria-label={option}
-          className="group/choice inline-flex cursor-pointer items-center gap-1.5">
+          className={`group/choice inline-flex cursor-pointer items-center gap-1.5 focus-visible:outline-1 focus-visible:outline-current ${minimumHeight[appearance.size]}`}>
           <span className={`${choiceSize(appearance)} ${mark} rounded-full`}>
             <Radio.Indicator className="size-1/2 rounded-full bg-surface" />
           </span>
@@ -117,14 +125,14 @@ export function RadioControl({ appearance, label, options, ...props }: Choice) {
   )
 }
 
-type Toggle = ChoiceControl & Pick<ComponentProps<typeof Switch.Root>, 'defaultChecked' | 'checked' | 'onCheckedChange'>
+type Toggle = Control & Pick<ComponentProps<typeof Switch.Root>, 'defaultChecked' | 'checked' | 'onCheckedChange'>
 
 export function SwitchControl({ appearance, label, ...props }: Toggle) {
-  const frame = controlProps(appearance)
+  const frame = choiceFrame(appearance)
   const disabled = useControlDisabled(props.disabled)
   return (
     <Switch.Root nativeButton render={<button type="button" />} {...props} disabled={disabled} aria-label={label} style={frame.style}
-      className={`${frame.className} group/choice w-full cursor-pointer whitespace-nowrap`}>
+      className={`${frame.className} group/choice cursor-pointer`}>
       <span className={`${choiceSize(appearance)} inline-grid w-auto! grid-cols-2 rounded-full bg-control-border p-0.5
         group-data-checked/choice:bg-accent ${colorTransition}`}>
         <Switch.Thumb className="aspect-square h-full rounded-full bg-surface shadow-xs motion-safe:transition-transform data-checked:translate-x-full" />

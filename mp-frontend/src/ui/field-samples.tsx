@@ -253,7 +253,7 @@ export function FieldSample({ fieldType, ...props }: Sample & { fieldType: Field
     )
     case 'boolean': return (
       <Draft initial={true} display={value => t(value ? 'yes' : 'no')}>
-        {({ value, onValueChange }) => <SwitchControl disabled={disabled} appearance={{ ...appearance, variant: 'ghost' }}
+        {({ value, onValueChange }) => <SwitchControl disabled={disabled} appearance={appearance}
           label={t('active')} checked={value} onCheckedChange={onValueChange} />}
       </Draft>
     )

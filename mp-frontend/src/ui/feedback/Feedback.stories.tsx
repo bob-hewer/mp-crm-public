@@ -81,8 +81,10 @@ function ToastExamples({ t, dark, position, changePosition }: Preview & {
         className="mb-4 grid grid-cols-3 gap-1">
         {placements.map(([placement, label, Direction]) => (
           <Radio.Root key={placement} value={placement} nativeButton aria-label={t(placement)}
-            render={<ButtonControl label={t(label)} leading={<Direction />}
-              appearance={{ dark, border, radius, variant: 'subtle', tone: position === placement ? 'accent' : 'content' }} />} />
+            render={<button type="button" />}
+            className="inline-flex h-control-sm w-fit cursor-pointer items-center gap-1 text-sm data-checked:text-accent data-checked:underline focus-visible:outline-1">
+            <Direction aria-hidden className="size-icon-sm" />{t(label)}
+          </Radio.Root>
         ))}
       </RadioGroup>
       <div role="group" aria-label={t('showToast')} className="flex flex-wrap gap-2">

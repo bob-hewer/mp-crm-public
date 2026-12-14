@@ -4,8 +4,9 @@ import { borderStyles } from './control-appearance'
 import { controlSizes } from './control-size'
 import { FloatingPreviewPanel } from './FloatingPreviewPanel'
 import { buttonPalettes, widths } from './order-theme'
-import { panels, segmentVariants, segmentKinds, type Labels, type Options, type Panel, type Segment } from './primitive-preview'
+import { panels, previewChoice, segmentVariants, segmentKinds, type Labels, type Options, type Panel, type Segment } from './primitive-preview'
 import { TonePicker } from './TonePicker'
+import { CheckboxControl } from './ValueControls'
 
 type Editor = { t: Labels; options: Options; change: (patch: Partial<Options>) => void }
 const field = 'min-w-0 cursor-pointer rounded-md border border-current/20 bg-transparent px-2 py-1.5 text-sm font-medium'
@@ -54,18 +55,12 @@ function FrameSettings({ t, options: { border }, change, dark }: Editor & { dark
   return (
     <>
       <PickOne label={t('line')} value={border.line} items={borderStyles} display={t} select={line => set({ line })} />
-      <label className="flex items-center gap-2">
-        <input type="checkbox" checked={Boolean(border.tone)}
-          onChange={event => set({ tone: event.target.checked ? buttonTone(dark) : undefined })} />
-        {t('custom')}
-      </label>
+      <CheckboxControl appearance={previewChoice(dark)} label={t('custom')} checked={Boolean(border.tone)}
+        onCheckedChange={checked => set({ tone: checked ? buttonTone(dark) : undefined })} />
       {border.tone && <TonePicker tone={border.tone} palettes={buttonPalettes}
         label={t('stroke')} paletteLabel={t('palette')} onChange={tone => set({ tone })} />}
-      <label className="flex items-center gap-2">
-        <input type="checkbox" checked={border.alpha === undefined}
-          onChange={event => set({ alpha: event.target.checked ? undefined : 100 })} />
-        {t('opacity')} · {t('auto')}
-      </label>
+      <CheckboxControl appearance={previewChoice(dark)} label={t('opacity') + ' · ' + t('auto')} checked={border.alpha === undefined}
+        onCheckedChange={checked => set({ alpha: checked ? undefined : 100 })} />
       <label className="flex items-center gap-2">{t('opacity')}
         <input type="range" min={0} max={100} disabled={border.alpha === undefined} value={border.alpha ?? 100}
           onChange={event => set({ alpha: event.target.valueAsNumber })} />
@@ -81,15 +76,16 @@ function Segments({ options: { segments, segmentBorders }, change, t, dark }: Ed
   }
   return (
     <>
-      <label className="flex items-center gap-2">
-        <input type="checkbox" checked={segmentBorders} onChange={event => change({ segmentBorders: event.target.checked })} />
-        {t('segmentBorders')}
-      </label>
+      <CheckboxControl appearance={previewChoice(dark)} label={t('segmentBorders')} checked={segmentBorders}
+        onCheckedChange={segmentBorders => change({ segmentBorders })} />
       <p className="text-xs">{t('groupHint')}</p>
       {segments.map(({ kind, variant, tone }, index) => (
         <div key={index} className="grid grid-cols-[1fr_1fr_1fr_auto] items-end gap-2">
           <PickOne label={`${t('segment')} ${index + 1}`} items={segmentKinds} value={kind} display={t}
-            select={value => replace(index, { kind: value, variant: segmentVariants(value).includes(variant) ? variant : 'row' })} />
+            select={value => {
+              const allowed = segmentVariants(value)
+              replace(index, { kind: value, variant: allowed.includes(variant) ? variant : allowed[0] })
+            }} />
           <PickOne label={`${t('buttonVariant')} ${index + 1}`} items={segmentVariants(kind)}
             value={variant} select={value => replace(index, { variant: value })} display={item => item === 'row' ? t('row') : item} />
           <PickOne label={`${t('color')} ${index + 1}`} items={['group', 'accent', 'custom'] as const}
@@ -123,10 +119,8 @@ export function PrimitiveSettings({ panel, show, close, dark, ...editor }: Edito
 }) {
   const { t, options, change } = editor
   function flag(key: 'left' | 'right' | 'iconOnly' | 'leading' | 'trailing' | 'leadingAction' | 'trailingAction', label: string) {
-    return <label className="flex items-center gap-2">
-      <input type="checkbox" checked={options[key]} onChange={event => change({ [key]: event.target.checked })} />
-      {label}
-    </label>
+    return <CheckboxControl appearance={previewChoice(dark)} label={label} checked={options[key]}
+      onCheckedChange={checked => change({ [key]: checked })} />
   }
   return (
     <FloatingPreviewPanel compact dark={dark} close={close} t={t}

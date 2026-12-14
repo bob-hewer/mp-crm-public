@@ -6,7 +6,9 @@ import { controlSizeClasses, controlSizes, scaleVariables, type ControlScale } f
 import { ChoiceContent } from './ChoiceWidth'
 import { itemClasses, popup } from './ChoiceControls'
 import { controlFrame, defaultAppearance } from './control-appearance'
+import { previewChoice } from './primitive-preview'
 import { TonePicker } from './TonePicker'
+import { CheckboxControl } from './ValueControls'
 import { useRef, useState } from 'react'
 import {
   buttonVariables, colorTransition, insetStroke, layers, paints, radii, stateClasses, states, variants,
@@ -68,10 +70,7 @@ export function OrderButtons({ preview, dark, styles, edit }: {
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-xl font-semibold">{t('controlsTitle')}</h3>
         <div className="flex flex-wrap items-center gap-3 text-sm">
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={large} onChange={event => setLarge(event.target.checked)} />
-            {t('additionalSizes')}
-          </label>
+          <CheckboxControl appearance={previewChoice(dark)} label={t('additionalSizes')} checked={large} onCheckedChange={setLarge} />
           <label className="flex items-center gap-2 whitespace-nowrap">
             {t('buttonState')}
             <select className={select} value={mode} onChange={event => setMode(event.target.value as Mode)}>

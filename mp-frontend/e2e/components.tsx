@@ -41,6 +41,18 @@ async function preview() {
     const { default: { component: Primitives } } = await import('../src/ui/Primitives.stories')
     return <Primitives locale="ru" />
   }
+  if (params.has('typography')) {
+    const { default: { component: Typography } } = await import('../src/ui/Typography.stories')
+    return <Typography locale="en" />
+  }
+  if (params.has('tags')) {
+    const { default: { component: Tags } } = await import('../src/ui/Tags.stories')
+    return <Tags locale="en" />
+  }
+  if (params.has('order')) {
+    const { default: { component: Order } } = await import('../src/ui/OrderPreview.stories')
+    return <Order locale="en" />
+  }
   const { default: { component: Fields } } = await import('../src/ui/Fields.stories')
   return <Fields locale="ru" admin={params.has('admin')} linear={params.has('linear')} />
 }

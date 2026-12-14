@@ -258,6 +258,13 @@ test('textarea actions stay above the resize handle', async ({ page }) => {
 test('a centered radio, checkbox and switch use the same compact accent mark', async ({ page }) => {
   await page.goto('/e2e/components.html?primitives')
   const table = page.getByRole('table').last()
+  await expect(table.getByRole('rowheader')).toHaveText(['none'])
+  for (const role of ['checkbox', 'switch', 'radiogroup'] as const) {
+    const choice = table.getByRole(role)
+    await expect(choice).toHaveCSS('border-width', '0px')
+    await expect(choice).toHaveCSS('padding-inline', '0px')
+    expect(await choice.evaluate(el => el.clientWidth < el.parentElement!.clientWidth)).toBe(true)
+  }
   const glyph = table.getByRole('radio', { checked: true }).first().locator('> span')
   await expect(glyph).toBeVisible()
   const center = await glyph.evaluate(element => {
@@ -271,6 +278,47 @@ test('a centered radio, checkbox and switch use the same compact accent mark', a
     await expect(mark).toHaveCSS('height', '16px')
     await expect(mark).toHaveCSS('background-color', await glyph.evaluate(el => getComputedStyle(el).backgroundColor))
   }
+  await table.getByRole('checkbox').press('Tab')
+  const first = table.getByRole('radio').first()
+  await expect(first).toBeFocused()
+  await expect(first).toHaveCSS('outline-style', 'solid')
+  await first.press('ArrowRight')
+  await expect(table.getByRole('radio').last()).toBeChecked()
+  await page.keyboard.press('Tab')
+  await expect(table.getByRole('switch')).toBeFocused()
+  await expect(table.getByRole('switch')).toHaveCSS('outline-style', 'solid')
+})
+
+test('preview settings use the same frameless checkboxes as the forms', async ({ page }) => {
+  for (const [preview, name] of [['typography', 'Inter'], ['tags', 'Clickable'], ['order', 'Large sizes']]) {
+    await page.goto('/e2e/components.html?' + preview)
+    const check = page.getByRole('checkbox', { name, exact: true })
+    await expect(check).toHaveCSS('--border-width-action', '0px')
+    await expect(check).toHaveCSS('padding-inline', '0px')
+    await check.click()
+    await expect(check).toBeChecked()
+    if (preview === 'tags') {
+      await page.getByRole('button', { name: 'Options' }).click()
+      const icon = page.getByRole('checkbox', { name: 'Left icon' })
+      await icon.click()
+      await expect(icon).toBeChecked()
+    }
+  }
+})
+
+test('a boolean admin field fits its caption without inheriting the form border', async ({ page }) => {
+  await page.goto('/e2e/components.html?fields&admin')
+  const toggle = page.locator('[data-field-type=boolean]').getByRole('switch')
+  await expect(toggle).toBeVisible()
+  for (const mode of ['Светлая тема', 'Тёмная тема']) {
+    await page.getByRole('radio', { name: mode }).click()
+    await toggle.hover()
+    await expect(toggle).toHaveCSS('background-color', /(?:, 0|\/ 0)\)$/)
+    expect(await toggle.evaluate(el => getComputedStyle(el).getPropertyValue('--border-width-action'))).toBe('0px')
+    expect(await toggle.evaluate(el => el.clientWidth < el.parentElement!.clientWidth)).toBe(true)
+    await toggle.click()
+  }
+  await expect(toggle).toBeChecked()
 })
 
 test('validation waits for submit and updates errors on corrections and dependency changes', async ({ page }) => {

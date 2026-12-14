@@ -32,7 +32,7 @@ function ChoiceBar<T extends string>({ label, value, options, onChange, dark }: 
   const selected = dark ? 'data-checked:text-content' : 'data-checked:text-accent'
   return (
     <RadioGroup<T> aria-label={label} value={value} onValueChange={onChange}
-      className={`relative inline-grid ${track} rounded-full bg-surface p-0.5 inset-ring inset-ring-neutral-ink/10`}>
+      className={`relative inline-grid w-fit ${track} rounded-full bg-surface p-0.5`}>
       <span aria-hidden className="pointer-events-none absolute inset-0.5">
         <span className={`block h-full ${width} rounded-full shadow-sm motion-safe:transition-transform motion-safe:duration-200 ${thumb} ${offset}`} />
       </span>
@@ -40,7 +40,7 @@ function ChoiceBar<T extends string>({ label, value, options, onChange, dark }: 
         <Hint key={option.value} content={option.label} trigger={
           <Radio.Root nativeButton render={<button type="button" />}
             value={option.value} aria-label={option.label}
-            className={`relative grid h-control-sm w-10 cursor-pointer place-items-center rounded-full text-xs font-semibold
+            className={`relative grid h-control-sm min-w-control-sm cursor-pointer place-items-center rounded-full text-xs font-semibold
               text-muted transition-colors hover:text-content ${selected} focus-visible:outline-accent`}>
             {option.content}
           </Radio.Root>

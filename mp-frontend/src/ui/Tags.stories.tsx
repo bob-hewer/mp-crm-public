@@ -14,7 +14,8 @@ import { borderStyles, type ControlAppearance } from './control-appearance'
 import type { CompactSize } from './control-size'
 import { buttonPalettes, color, shades, widths, type ThemeTokens, type Tone } from './order-theme'
 import { usePreviewTheme } from './preview-theme'
-import { useLabels, type Labels } from './primitive-preview'
+import { previewChoice, useLabels, type Labels } from './primitive-preview'
+import { CheckboxControl } from './ValueControls'
 
 const shapes = ['pill', 'badge'] as const
 const flags = ['leftIcon', 'rightIcon', 'leftAction', 'rightAction', 'avatar'] as const
@@ -67,10 +68,8 @@ function Settings({ t, options, change, panel, show, dark }: Editor & {
               onChange={event => change({ label: event.target.value })} />
           </label>
           <div className="grid grid-cols-2 gap-3">
-            {flags.map(flag => <label key={flag} className="flex items-center gap-2">
-              <input type="checkbox" checked={options[flag]} onChange={event => change({ [flag]: event.target.checked })} />
-              {t(flag)}
-            </label>)}
+            {flags.map(flag => <CheckboxControl key={flag} appearance={previewChoice(dark)} label={t(flag)}
+              checked={options[flag]} onCheckedChange={checked => change({ [flag]: checked })} />)}
             <PickOne label={t('iconSize')} items={['auto', ...tagSizes]} value={options.icon}
               display={v => v === 'auto' ? t(v) : v} select={icon => change({ icon })} />
           </div>
@@ -203,10 +202,8 @@ function Tags({ locale: initialLocale }: { locale: 'ru' | 'en' }) {
         <Button className={previewTool} onClick={() => show('allTags')}>
           <IconAdjustmentsHorizontal className="size-4" />{t('options')}
         </Button>
-        <label className="flex items-center gap-2 self-center text-sm">
-          <input type="checkbox" checked={options.clickable} onChange={event => change({ clickable: event.target.checked })} />
-          {t('clickable')}
-        </label>
+        <CheckboxControl appearance={previewChoice(dark)} label={t('clickable')} checked={options.clickable}
+          onCheckedChange={clickable => change({ clickable })} />
         <span className="ms-auto flex items-center gap-2 self-center text-sm text-muted">
           {buttonPalettes.length} {t('palettesCount')}
           <Button className={previewTool} aria-label={t('previousColors')} onClick={() => move(-1)}><IconArrowLeft className="size-4" /></Button>

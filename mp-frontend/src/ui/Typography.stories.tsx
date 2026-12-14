@@ -6,6 +6,8 @@ import en from '../../resources/i18n/en/typography.json'
 import ru from '../../resources/i18n/ru/typography.json'
 import { fonts } from './preview-fonts'
 import { usePreviewTheme } from './preview-theme'
+import { previewChoice } from './primitive-preview'
+import { CheckboxControl } from './ValueControls'
 
 const orders = [
   ['first', '18 120,00 ₽'],
@@ -30,21 +32,10 @@ function Comparison({ locale }: { locale: 'ru' | 'en' }) {
           <legend className="mb-2 text-sm text-neutral-ink">{t('filter')}</legend>
           <div className="flex flex-wrap gap-2">
             {fonts.map(({ name, family }) => (
-              <label
-                key={name}
-                className={`${family} flex cursor-pointer items-center gap-2 rounded-md border border-control-border bg-surface px-3 py-1.5 text-sm has-checked:border-accent has-checked:bg-accent/10`}
-              >
-                <input
-                  type="checkbox" className="accent-accent"
-                  checked={selected.includes(name)}
-                  onChange={event => {
-                    setSelected(event.target.checked
-                      ? [...selected, name]
-                      : selected.filter(item => item !== name))
-                  }}
-                />
-                {name}
-              </label>
+              <CheckboxControl key={name} appearance={previewChoice(false)} label={name} checked={selected.includes(name)}
+                onCheckedChange={checked => setSelected(checked ? [...selected, name] : selected.filter(item => item !== name))}>
+                <span className={family}>{name}</span>
+              </CheckboxControl>
             ))}
             <button
               type="button"

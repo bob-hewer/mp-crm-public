@@ -35,7 +35,22 @@ it('preserves multiline input and control state when switching variants', async 
   expect(notes).not.toHaveAttribute('placeholder')
 })
 
-const choice = { ...appearance, variant: 'ghost' as const }
+const choice = { ...appearance, variant: 'none' as const }
+
+it('keeps the choice surface plain even when a CRM field supplies a visible frame', () => {
+  const outlined = { ...defaultAppearance, border: { line: 'dashed', width: 3, alpha: 100 } } as const
+  render(<>
+    <CheckboxControl appearance={outlined} label="Active" />
+    <SwitchControl appearance={outlined} label="Sync" />
+    <RadioControl appearance={outlined} label="Mode" options={['One', 'Two']} />
+  </>)
+  for (const role of ['checkbox', 'switch', 'radiogroup']) {
+    const root = screen.getByRole(role)
+    expect(root.style.getPropertyValue('--border-width-action')).toBe('0px')
+    expect(root.style.getPropertyValue('--opacity-action-normal-stroke')).toBe('0%')
+    expect(root.style.getPropertyValue('--opacity-action-normal-fill')).toBe('0%')
+  }
+})
 
 it('allows pointer and keyboard activation of the binary controls', async () => {
   const user = userEvent.setup()

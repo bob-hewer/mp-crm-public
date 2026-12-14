@@ -14,11 +14,11 @@ import { PreviewHeader, previewTool } from './PreviewHeader'
 import { CommonSettings, PrimitiveSettings } from './PrimitiveSettings'
 import { CheckboxControl, NumberControl, RadioControl, SwitchControl, TextareaControl } from './ValueControls'
 import { variants, type Variant } from './button-preview'
-import { defaultAppearance, type ControlAppearance } from './control-appearance'
+import type { ControlAppearance } from './control-appearance'
 import { ControlPortalContext } from './control-portal'
 import { usePreviewTheme } from './preview-theme'
 import {
-  buttonSegmentVariant, choices, choiceRows, entries, initialOptions, rows, secondary, segmentVariant, useLabels,
+  buttonSegmentVariant, choices, choiceRows, entries, initialOptions, previewChoice, rows, secondary, segmentVariant, useLabels,
   type Labels, type Options, type Panel, type Row, type Segment,
 } from './primitive-preview'
 
@@ -63,15 +63,14 @@ function ChoiceSample({ t, options, appearance, kind, segment }: SampleProps & {
 function ValueSample({ t, appearance, disabled, column }: {
   t: Labels; appearance: ControlAppearance; disabled?: boolean; column: Exclude<typeof secondary[number], 'multi'>
 }) {
-  const choice = { ...appearance, variant: appearance.variant === 'none' ? 'none' as const : 'ghost' as const }
   switch (column) {
     case 'number': return <NumberControl disabled={disabled} appearance={appearance} label={t('number')} defaultValue={12}
       increase={t('increaseMetric')} decrease={t('decreaseMetric')} />
     case 'textarea': return <TextareaControl disabled={disabled} appearance={appearance} label={t('lineNote')} />
-    case 'checkbox': return <CheckboxControl disabled={disabled} appearance={choice} label={t('pay')} defaultChecked />
-    case 'radio': return <RadioControl disabled={disabled} appearance={choice} label={t('radio')}
+    case 'checkbox': return <CheckboxControl disabled={disabled} appearance={appearance} label={t('pay')} defaultChecked />
+    case 'radio': return <RadioControl disabled={disabled} appearance={appearance} label={t('radio')}
       options={[t('yes'), t('no')]} defaultValue={t('yes')} />
-    case 'switch': return <SwitchControl disabled={disabled} appearance={choice} label={t('on')} defaultChecked />
+    case 'switch': return <SwitchControl disabled={disabled} appearance={appearance} label={t('on')} defaultChecked />
   }
 }
 
@@ -218,7 +217,7 @@ function Primitives({ locale: initialLocale }: { locale: 'ru' | 'en' }) {
             </Button>
             <div className="py-1">
               <SwitchControl label={t('disabled')} checked={options.disabled} onCheckedChange={disabled => change({ disabled })}
-                appearance={{ ...defaultAppearance, dark, variant: 'none', size: 'sm', fontSize: 'sm' }} />
+                appearance={previewChoice(dark)} />
             </div>
             <p className="self-center text-sm text-muted lg:ms-auto">{t('columnHint')}</p>
           </div>

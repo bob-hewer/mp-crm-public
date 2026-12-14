@@ -30,12 +30,15 @@ export function PaletteChoice<P extends Tone['palette']>({ label, description, c
         {choices.map(palette => (
           <Hint key={palette} content={palette} trigger={
             <Radio.Root nativeButton render={<button type="button" />} value={palette} aria-label={palette}
-              className="grid cursor-pointer place-items-center gap-1 rounded-md p-0.5 hover:bg-current/10 data-checked:ring-2 data-checked:ring-accent">
+              className="grid cursor-pointer place-items-center gap-1 p-0.5 focus-visible:outline-1 focus-visible:outline-current">
               {neutral ? <>
-                <span className="flex h-5 w-full overflow-hidden rounded-sm">
+                <span className="relative flex h-5 w-full overflow-hidden rounded-sm">
                   {(['200', '500', '800'] as const).map(shade => (
                     <span key={shade} className="flex-1" style={{ backgroundColor: color({ palette, shade }) }} />
                   ))}
+                  <Radio.Indicator className="absolute inset-0 m-auto grid size-3 place-items-center rounded-full bg-white text-black">
+                    <IconCheck aria-hidden className="size-2.5" stroke={3} />
+                  </Radio.Indicator>
                 </span>
                 {palette}
               </> : (

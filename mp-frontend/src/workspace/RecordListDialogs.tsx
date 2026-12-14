@@ -197,7 +197,7 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
             const index = draft.indexOf(key)
             return <div key={key} className="flex min-w-0 items-center gap-1">
               <div className="min-w-0 flex-1 truncate">
-                <CheckboxControl appearance={{ ...input, variant: 'ghost' }} label={name} checked={visible.has(key)}
+                <CheckboxControl appearance={input} label={name} checked={visible.has(key)}
                   onCheckedChange={value => choose(value ? [...draft, key] : draft.filter(field => key !== field))} />
               </div>
               {height && <ButtonControl iconOnly label={t('columnSettings') + ' · ' + name} appearance={{ ...action, size: 'md' }}

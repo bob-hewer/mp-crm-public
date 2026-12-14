@@ -15,6 +15,10 @@ export function useLabels(locale: 'ru' | 'en') {
 }
 export type Labels = ReturnType<typeof useLabels>
 
+export const previewChoice = (dark: boolean) => ({
+  ...defaultAppearance, variant: 'none', size: 'sm', fontSize: 'sm', dark,
+} as const)
+
 export const kinds = ['button', 'input', 'select', 'combo'] as const
 export const entries = ['number', 'textarea', 'multi'] as const
 export const choices = ['checkbox', 'radio', 'switch'] as const
@@ -22,8 +26,8 @@ export const secondary = [...entries, ...choices] as const
 export const segmentKinds = [...kinds, 'toggle', 'monaco', ...secondary] as const
 export const panels = ['frame', ...kinds, 'group'] as const
 export type Panel = typeof panels[number]
-export const choiceRows = ['ghost', 'none'] as const
-export const rows = ['outline', 'soft', 'subtle', ...choiceRows] as const
+export const choiceRows = ['none'] as const
+export const rows = ['outline', 'soft', 'subtle', 'ghost', ...choiceRows] as const
 export type Row = typeof rows[number]
 export type Segment = { kind: typeof segmentKinds[number]; variant: Variant | 'none' | 'row'; tone?: ControlAppearance['tone'] }
 export type Options = {
@@ -64,7 +68,7 @@ export const initialOptions: Options = {
 
 export function segmentVariants(kind: Segment['kind']): readonly Segment['variant'][] {
   if (kind === 'button' || kind === 'toggle') return ['row', ...variants]
-  if (choices.some(choice => choice === kind)) return ['row', ...choiceRows]
+  if (choices.some(choice => choice === kind)) return choiceRows
   return ['row', ...rows]
 }
 

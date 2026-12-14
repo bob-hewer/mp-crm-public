@@ -138,7 +138,7 @@ export function Filter({ dark, schema, value, presets = [], active = [], onClose
             return <div key={i} className="grid min-w-0 gap-1">
               {Object.keys(items).length ? select(t('value'), items, text, change) :
                 <CrmField widthUnits="full" standalone dark={dark} fieldType={kind} label={t('value')}>
-                  {control => kind === 'boolean' ? <SwitchControl {...control} appearance={{ ...input, variant: 'ghost' }}
+                  {control => kind === 'boolean' ? <SwitchControl {...control} appearance={input}
                     checked={text === 'true'} onCheckedChange={v => change(String(v))} /> :
                     <InputControl {...control} type={kind === 'date' ? 'date' : 'text'} value={text} onValueChange={change} />}
                 </CrmField>}
