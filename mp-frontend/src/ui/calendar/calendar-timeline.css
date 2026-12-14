@@ -102,11 +102,19 @@
   }
 }
 
-/* Stop per-frame viewport variables at the last element that uses them.
-   Gantt projects its own coordinates. Labels and icons stay in screen pixels. */
-.crm-calendar :is(.mp-gantt, .calendar-event-inner, .calendar-timeline-label) {
-  --timeline-scale: initial;
-  --timeline-offset: initial;
+/* Only Scheduler's time coordinates use the frame projection. Leave
+   descendants (text, icons and the planning layer) out of style updates.
+   Preserve the full decimal tokens until calc() resolves the coordinate. */
+@property --timeline-scale {
+  syntax: "*";
+  inherits: false;
+  initial-value: 1;
+}
+
+@property --timeline-offset {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0px;
 }
 
 .crm-calendar [data-timeline-canvas=header] {

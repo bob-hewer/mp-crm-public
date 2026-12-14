@@ -426,6 +426,48 @@ test('Gantt scrolls both panes with a single vertical thumb on the time pane', a
   expect((await thumb.boundingBox())!.x).toBeGreaterThan(grid.x + grid.width - 18)
 })
 
+test('Gantt projects new slots and tasks while the ruler is held still', async ({ page }) => {
+  await openCalendar(page, 'gantt', 'Гантт')
+  const pane = page.locator('.calendar-timeline-body:has(.calendar-timeline-slot)')
+  const stage = page.locator('.calendar-timeline-cell[data-resource-id=recording] .calendar-stage-expander')
+  const vocal = page.locator('.calendar-timeline-lane[data-resource-id=vocal] .calendar-event')
+  const initial = (await vocal.boundingBox())!.width
+  await stage.click()
+  await expect(vocal).toHaveCount(0)
+
+  const grid = (await pane.boundingBox())!
+  const x = grid.x + grid.width / 2
+  await page.mouse.move(x, grid.y - 12)
+  await page.mouse.down()
+  await page.mouse.move(x, grid.y - 32)
+  const factor = 2 ** (-20 / 80)
+  const slot = pane.locator('.calendar-timeline-slot').first()
+  await expect.poll(async () => (await slot.boundingBox())!.width).toBeCloseTo(grid.width * factor / 24, 1)
+  // Mount a child bar and refill the horizontal window without another
+  // pointer move. Neither should have to wait for the next zoom frame.
+  await stage.evaluate(el => (el as HTMLElement).click())
+  await expect(vocal).toHaveCount(1)
+  expect((await vocal.boundingBox())!.width).toBeCloseTo(initial * factor, 1)
+  const firstFrame = await pane.evaluate(async el => {
+    const slots = () => [...el.querySelectorAll('.calendar-timeline-slot')]
+    const original = new Set(slots())
+    // Scheduler uses the wheel target to choose which pane drives scroll.
+    const deltaX = el.clientWidth * 0.65
+    el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaX }))
+    el.scrollLeft += deltaX
+    for (let i = 0; i < 30; i++) {
+      await new Promise(requestAnimationFrame)
+      const fresh = slots().filter(slot => !original.has(slot))
+      if (fresh.length) return fresh.map(slot => slot.getBoundingClientRect().width)
+    }
+    return []
+  })
+  expect(firstFrame.length).toBeGreaterThan(0)
+  for (const width of firstFrame) expect(width).toBeCloseTo(grid.width * factor / 24, 1)
+  await page.mouse.up()
+  await expect(page.locator('[style*="--timeline-scale:"]')).toHaveCount(0)
+})
+
 test('Gantt keeps labels at native width and anchored to their cell or bar while zooming', async ({ page }) => {
   await openCalendar(page, 'gantt', 'Гантт')
   const samples = await page.locator('.crm-calendar').evaluate(async root => {
@@ -449,10 +491,11 @@ test('Gantt keeps labels at native width and anchored to their cell or bar while
     const result = [measure()]
     const x = pane.getBoundingClientRect().left + pane.clientWidth * 0.6
     pane.dispatchEvent(new WheelEvent('wheel', { clientX: x, ctrlKey: true, deltaY: 64, cancelable: true, bubbles: true }))
-    for (let i = 0; i < 30 && !canvas.style.getPropertyValue('--timeline-scale'); i++) await frame()
+    const projecting = () => canvas.querySelector<HTMLElement>('.calendar-timeline-slot')!.style.getPropertyValue('--timeline-scale')
+    for (let i = 0; i < 30 && !projecting(); i++) await frame()
     for (let i = 0; i < 45; i++) {
       result.push(measure())
-      if (!canvas.style.getPropertyValue('--timeline-scale')) break
+      if (!projecting()) break
       await frame()
     }
     return result
@@ -473,7 +516,8 @@ test('Gantt keeps ports and milestones at fixed size throughout animated zoom', 
     const x = el.getBoundingClientRect().left + el.clientWidth / 2
     const canvas = el.querySelector<HTMLElement>('[data-timeline-canvas=body]')!
     el.dispatchEvent(new WheelEvent('wheel', { clientX: x, bubbles: true, cancelable: true, ctrlKey: true, deltaY: 100 }))
-    for (let i = 0; i < 30 && !canvas.style.getPropertyValue('--timeline-scale'); i++) await nextFrame()
+    const projecting = () => canvas.querySelector<HTMLElement>('.calendar-timeline-slot')!.style.getPropertyValue('--timeline-scale')
+    for (let i = 0; i < 30 && !projecting(); i++) await nextFrame()
     const bounds = (selector: string) => el.querySelector(selector)!.getBoundingClientRect()
     const positions = []
     for (let i = 0; i < 45; i++) {
@@ -486,7 +530,7 @@ test('Gantt keeps ports and milestones at fixed size throughout animated zoom', 
       const tip = link.getPointAtLength(link.getTotalLength()).matrixTransform(link.getScreenCTM()!)
       positions.push([port.width, port.right - bar.left, milestone.width, handle.left - milestone.right,
         bar.width, input.left + input.width / 2 - tip.x, link.getScreenCTM()!.a])
-      if (!canvas.style.getPropertyValue('--timeline-scale')) break
+      if (!projecting()) break
       await nextFrame()
     }
     return positions
@@ -805,6 +849,48 @@ async function grabTask(page: Page, id: string, part: 'start' | 'end' | 'body') 
   const y = rect.y + rect.height / 2
   await page.mouse.down()
   return { unit, move: (count: number) => page.mouse.move(x + count * unit, y, { steps: 12 }) }
+}
+
+for (const id of ['release', 'arrangement', 'band']) {
+  test(`Gantt moves ${id} by one hour even when its start is outside the time buffer`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await openCalendar(page, 'gantt', 'Гантт')
+    if (id === 'arrangement') await page.getByRole('switch', { name: 'Автопланирование' }).click()
+    const row = (task: string) => page.locator(`.calendar-timeline-cell[data-resource-id="${task}"]`)
+    const finish = row(id).locator('time')
+    const original = (await finish.getAttribute('datetime'))!
+    const shifted = new Date(Date.parse(original) + 3600000).toISOString()
+    const preview = page.locator(`.mp-gantt [data-preview="${id}"]`)
+    const grid = (await page.locator('.calendar-timeline-body:has(.calendar-timeline-slot)').boundingBox())!
+    const hour = (await page.locator('.calendar-timeline-slot').first().boundingBox())!.width
+    const x = grid.x + grid.width / 2
+
+    // The task without a deadline spans only 11 days. Approach it from a later
+    // task so its start stays outside the buffer while its body is in view.
+    if (id === 'band') {
+      await row('demo').first().click()
+      await expect(ganttBar(page, 'demo')).toBeVisible()
+      await page.mouse.move(x, grid.y + 20)
+      await page.mouse.wheel(-4 * 24 * hour, 0)
+    } else await row(id).first().click()
+    const bar = ganttBar(page, id)
+    await expect(bar).toBeVisible()
+    const rect = (await bar.boundingBox())!
+    expect(rect.x).toBeLessThan(grid.x)
+    const y = rect.y + rect.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + hour, y, { steps: 8 })
+    await expect(preview).toBeVisible()
+    await expect(finish).toHaveAttribute('datetime', shifted)
+    await page.mouse.move(x, y)
+    await expect(finish).toHaveAttribute('datetime', original)
+    await page.mouse.move(x + hour, y)
+    await page.mouse.up()
+    await expect(preview).toHaveCount(0)
+    await expect(finish).toHaveAttribute('datetime', shifted)
+    await expect(page.getByRole('alert')).toHaveCount(0)
+  })
 }
 
 for (const edge of ['start', 'end'] as const) {

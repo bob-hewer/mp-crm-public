@@ -19,7 +19,15 @@ it('moves points by calendar steps from their original day and time', () => {
   expect(movePoint(point, -64, axis({ days: 7 }))).toEqual(new Date(2026, 10, 30, 14, 30))
   expect(movePoint(new Date(2026, 0, 31), 32, axis({ months: 1 }))).toEqual(new Date(2026, 1, 28))
   expect(movePoint(new Date(2024, 1, 29), 32, axis({ years: 1 }))).toEqual(new Date(2025, 1, 28))
-  expect(movePoint(point, 128, axis({ years: 1 }))).toBeNull()
+  expect(movePoint(point, 128, axis({ years: 1 }))).toEqual(new Date(2030, 11, 14, 14, 30))
+})
+
+it('moves a hidden endpoint by the same snaps regardless of the visible window', () => {
+  const clipped = { ...axis(halfHour), start: at(8), end: at(18) }
+  expect(movePoint(at(-48), 64, clipped)).toEqual(at(-47))
+  expect(movePoint(at(72), -64, clipped)).toEqual(at(71))
+  expect(movePoint(at(17), 64, clipped)).toEqual(at(18))
+  expect(movePoint(at(17), Number.MAX_VALUE, clipped)).toBeNull()
 })
 
 it('preserves local time for days and elapsed time for half-hour steps across daylight saving', () => {

@@ -78,30 +78,94 @@ function slotLabel(info: SlotHeaderInfo) {
 type Frame = { scale: number; pivot: number; offset: number }
 const resting: Frame = { scale: 1, pivot: 0, offset: 0 }
 
+// Scheduler's timelineLength() marks the elements whose own width or inset
+// follows time. Keep that small set only while a projection is active. The
+// virtual window can replace cells and bars between two animation frames.
+function projectTimeline(host: HTMLElement) {
+  const selector = '[style*="var(--timeline-scale"]'
+  const lengths = new Set<HTMLElement>()
+  const origins = new Set<HTMLElement>()
+  let scale = ''
+  let offset = ''
+
+  function register(element: HTMLElement) {
+    lengths.add(element)
+    if (element.style.insetInlineStart.includes('var(--timeline-offset')) origins.add(element)
+  }
+  host.querySelectorAll<HTMLElement>(selector).forEach(register)
+
+  // Mutation delivery precedes paint. Project newly mounted nodes even if
+  // the user holds the ruler still and there is no further animation frame.
+  const observer = new MutationObserver(records => {
+    if (records.some(record => record.removedNodes.length)) {
+      for (const element of lengths) {
+        if (host.contains(element)) continue
+        lengths.delete(element)
+        origins.delete(element)
+      }
+    }
+    function mount(element: HTMLElement) {
+      register(element)
+      element.style.setProperty('--timeline-scale', scale)
+      if (origins.has(element)) element.style.setProperty('--timeline-offset', offset)
+    }
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (!(node instanceof HTMLElement) || !host.contains(node)) continue
+        if (node.matches(selector)) mount(node)
+        if (node.childElementCount) node.querySelectorAll<HTMLElement>(selector).forEach(mount)
+      }
+    }
+  })
+  observer.observe(host, { childList: true, subtree: true })
+
+  return {
+    show(nextScale: string, nextOffset: string) {
+      if (scale !== nextScale) {
+        scale = nextScale
+        for (const element of lengths) element.style.setProperty('--timeline-scale', scale)
+      }
+      if (offset !== nextOffset) {
+        offset = nextOffset
+        for (const element of origins) element.style.setProperty('--timeline-offset', offset)
+      }
+    },
+    reset() {
+      observer.disconnect()
+      for (const element of lengths) element.style.removeProperty('--timeline-scale')
+      for (const element of origins) element.style.removeProperty('--timeline-offset')
+    },
+  }
+}
+
 function createMotion(hosts: () => Iterable<CanvasHost> = () => []) {
+  const active = new Map<HTMLElement, ReturnType<typeof projectTimeline>>()
   let value = resting
   let frame = 0
   const listeners = new Set<() => void>()
   function show(next: Frame) {
-    if (value !== resting || next !== resting) {
-      // Read all scroll positions before changing either pane. A measurement
-      // after a CSS write would trigger an extra layout on each linked frame.
-      const projections: { header: HTMLElement; body: HTMLElement; offset: number }[] = []
+    if (next === resting) {
+      for (const projection of active.values()) projection.reset()
+      active.clear()
+    } else {
+      // Read both panes before the first CSS write to avoid a second layout.
+      const offsets = new Map<HTMLElement, number>()
       for (const host of hosts()) {
-        const body = host.current?.querySelector<HTMLElement>('[data-timeline-canvas=body]')
-        const header = host.current?.querySelector<HTMLElement>('[data-timeline-canvas=header]')
-        if (!body || !header) continue
+        const root = host.current
+        const body = root?.querySelector<HTMLElement>('[data-timeline-canvas=body]')
+        if (!root || !body) continue
         const pane = body.parentElement!
-        const width = next === resting ? 0 : pane.getBoundingClientRect().width
-        const origin = next === resting ? 0 :
-          pane.scrollLeft - (parseFloat(body.style.translate) || 0) + (next.pivot + 0.5) * width
-        projections.push({ body, header, offset: (1 - next.scale) * origin + next.offset * width })
+        const width = pane.getBoundingClientRect().width
+        const origin = pane.scrollLeft - (parseFloat(body.style.translate) || 0) + (next.pivot + 0.5) * width
+        offsets.set(root, (1 - next.scale) * origin + next.offset * width)
       }
-      for (const { body, header, offset } of projections) {
-        for (const canvas of [header, body]) {
-          canvas.style.setProperty('--timeline-scale', next === resting ? '' : String(next.scale))
-          canvas.style.setProperty('--timeline-offset', next === resting ? '' : `${offset}px`)
+      for (const [root, offset] of offsets) {
+        let projection = active.get(root)
+        if (!projection) {
+          projection = projectTimeline(root)
+          active.set(root, projection)
         }
+        projection.show(String(next.scale), `${offset}px`)
       }
     }
     const changed = value.scale !== next.scale
@@ -247,7 +311,13 @@ export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, tod
     else if (navigate) calendar.current?.getApi().gotoDate(date)
   }, [calendar, center, family])
 
-  useLayoutEffect(() => link?.attach(host, apply), [link, apply])
+  useLayoutEffect(() => {
+    if (link) return link.attach(host, apply)
+    return () => {
+      motion.stop()
+      motion.show(resting)
+    }
+  }, [link, apply, motion])
 
   const commit = useCallback((next: Scale, date: Date, enter?: Frame, navigate = false) => {
     motion.stop()
@@ -263,7 +333,6 @@ export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, tod
     incoming.current = undefined
     motion.show(enter ?? resting)
     if (enter && enter !== resting) motion.animate({ ...enter, scale: 1 }, () => motion.show(resting))
-    if (!link) return motion.stop
   }, [link, motion, scale, target])
 
   useEffect(() => {

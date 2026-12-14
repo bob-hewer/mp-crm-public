@@ -17,11 +17,12 @@ function editAt(task: GanttTask, part: Part, dx: number, axis: TimeAxis, limit?:
   if (part === 'move') {
     const duration = +end - +start
     const next = movePoint(start, dx, axis)
-    if (limit && ((next && +next + duration >= +limit) || (!next && dx > 0))) {
+    if (!next) return null
+    if (limit && +next + duration >= +limit) {
       // The stop need not fall on a snap. Preserve duration at that exact instant.
       return { id, start: new Date(+limit - duration), end: limit }
     }
-    return next && { id, start: next, end: new Date(+next + duration) }
+    return { id, start: next, end: new Date(+next + duration) }
   }
   const left = part === 'left'
   const fixed = left ? end : start
@@ -30,8 +31,8 @@ function editAt(task: GanttTask, part: Part, dx: number, axis: TimeAxis, limit?:
     return { id, start: fixed, end: fixed }
   }
   const next = movePoint(left ? start : end, dx, axis)
-  if (!left && limit && (next ? next >= limit : dx > 0)) return { id, start, end: limit }
   if (!next) return null
+  if (!left && limit && next >= limit) return { id, start, end: limit }
   return left ? { id, start: next > end ? end : next, end } : { id, start, end: next < start ? start : next }
 }
 
