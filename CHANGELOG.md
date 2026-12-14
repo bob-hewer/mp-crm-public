@@ -6,6 +6,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
+- Browser users can [send a personal copy](docs/architecture/QUERY_API_GO.md#sending-a-personal-copy) of a saved view or smart filter to a colleague. Only administrators can edit shared views for everyone.
 - The [React client](docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) supports first administrator setup, invitation registration, password sign-in, a protected account page and sign-out. Login shows remaining attempts and timed or manual blocks. Users can choose “Remember me” and sync their language and light, dark or system theme at sign-in.
 - [Storybook](mp-frontend/README.md#component-previews) includes a resizable workspace with contextual search, shared light and dark palettes, typography samples, controls, tags, dialogs and notifications.
 - [CRM field previews](docs/architecture/CLIENT_RUNTIME.md#crm-fields) cover tiled and linear layouts, card and administrative editing, relation pickers, international phone numbers, localized validation, expressions and rich text. Files, avatars and covers can be tried locally.

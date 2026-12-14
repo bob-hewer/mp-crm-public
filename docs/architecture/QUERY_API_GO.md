@@ -10,6 +10,7 @@ A table needs a specific set of columns, a stable sort and the option to defer c
 | `POST /api/web/records/{object}/capabilities` | `POST /api/v1/records/{object}/capabilities` | [Actions on the requested rows](#object-catalog-and-row-actions) |
 | `GET /api/web/records/{object}/schema` | `GET /api/v1/records/{object}/schema` | [Record schema for editors](#record-schema-for-editors) |
 | `GET /api/web/records/{object}/views` | `GET /api/v1/records/{object}/views` | [Saved views, favorites and the default selection](#saved-views) |
+| `POST /api/web/records/{object}/views/{id}/share` | — | [Send a personal copy](#sending-a-personal-copy) |
 | `POST /api/web/records/{object}/query` | `POST /api/v1/records/{object}/query` | A page or a count for one published object |
 | `GET /api/web/expressions/functions` | `GET /api/v1/expressions/functions` | Built-in function signatures and argument hints |
 | `POST /api/web/search` | `POST /api/v1/search` | A bounded list of title matches across visible objects |
@@ -288,6 +289,18 @@ Use version 0 for the first write. Thereafter use the returned version. Supply t
 To apply a view, copy its `filter` and `sort` into the ordinary query request. Derive `fields` from visible columns and add other fields the renderer needs. For the creation example the resulting body is the one in [Query one object](#query-one-object). Start a new page sequence after a selection change. The server never applies a default implicitly to queries, exports or writes.
 
 A shared view publishes its name and literal criteria to eligible readers. Avoid putting private text in these settings. The [repository](../../mp-backend/internal/postgres/views_access.go) validates the definition on save and again for each list reader against the current catalog and permissions. This includes hidden columns, every predicate branch, sort keys and row access to literal relation IDs. If a dependency is inaccessible or invalid, the entire item and its preference references are withheld. Refresh on schema or permission changes. If an active selection disappears, ask the user to select another before fetching more rows. Silently dropping a predicate could return a much broader selection. Record queries still enforce row and attribute grants independently.
+
+### Sending a personal copy
+
+The owner of a personal view or filter-only preset can send a copy to another active browser user. Use `POST /api/web/records/{object}/views/{id}/share` with the source view ID in the path. Send its current version and the recipient's User UUID.
+
+```json
+{"version":2,"recipientId":"c50ebb85-af8a-4032-95e3-7d50020fa9e0"}
+```
+
+The server checks the saved definition for each user in the same transaction. Both must be able to read the object and use the entire definition, including hidden columns and literal links. The recipient gets a personal item with a new UUID at version 1. Neither user's favorites or default selection changes. Subsequent edits and deletion affect only the owner's copy. The recipient can edit the copy even if they can only read the records. The name and literal filter values travel with the definition, so review them before sending.
+
+Success returns 204 with no body. Each successful request creates a copy and counts toward the recipient's personal limit. Avoid automatic retries after a lost response. A stale version or exhausted limit returns 409. A shared source returns 403. An unavailable personal source, an ineligible recipient or an inaccessible dependency returns 404. The integration API has no sharing operation.
 
 ## Relation candidates
 

@@ -4,9 +4,11 @@ import "maps"
 
 const layoutPath = "/records/{object}/layouts/{key}"
 const relationEditPath = "/records/{object}/{id}/relations/{field}"
+const shareViewPath = "/records/{object}/views/{id}/share"
 
 func editorEndpoints() []endpoint {
 	return []endpoint{
+		{"POST", shareViewPath, "Send an independent copy of a personal view to another active user", "204", "ShareView"},
 		{"POST", "/admin/metadata/preview", "Compile an object batch and inspect protected manager views before publication", "200", "PreviewDefinitions"},
 		{"GET", layoutPath, "Read a shared layout and its authorized field dependencies", "200", ""},
 		{"PUT", layoutPath, "Publish a layout against the displayed layout version and catalog revision", "200", "EditorLayout"},
@@ -29,6 +31,8 @@ func editorCache(params []any, responses obj) []any {
 
 func editorParameters(r endpoint, params []any, success, responses obj) []any {
 	switch r.path {
+	case shareViewPath:
+		params = []any{obj{"$ref": "#/components/parameters/ObjectKey"}, obj{"$ref": "#/components/parameters/RecordID"}}
 	case "/admin/metadata/preview":
 		success["content"] = jsonContent(ref("MetadataPreview"))
 	case layoutPath:
@@ -61,6 +65,7 @@ func extendEditorSchemas(s map[string]obj) {
 		return obj{"type": "object", "properties": properties, "required": required, "additionalProperties": false}
 	}
 	integer := obj{"type": "integer"}
+	s["ShareView"] = object(obj{"version": ref("RecordVersion"), "recipientId": ref("RecordId")}, "version", "recipientId")
 	text := obj{"type": "string"}
 	s["PreviewDefinitions"] = object(obj{"revision": text, "objects": obj{"type": "object", "additionalProperties": obj{"type": "object"}}}, "revision", "objects")
 	s["MetadataPreview"] = object(obj{"revision": text, "candidate": text, "objects": obj{"type": "array", "items": obj{"type": "object", "required": []string{"key"}, "properties": obj{"key": text, "fields": obj{"type": "array", "items": obj{"type": "object"}}}}}}, "revision", "candidate", "objects")

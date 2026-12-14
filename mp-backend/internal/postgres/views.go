@@ -131,24 +131,80 @@ func (r *RecordRepository) saveView(ctx context.Context, p iam.Principal, object
 		if id != "" {
 			return t.QueryRow(ctx, "UPDATE "+savedViews+" SET version=version+1,spec=$2 WHERE id=$1 RETURNING version", id, data).Scan(&view.Version)
 		}
-		var owner *string
-		if spec.Scope == records.PersonalView {
-			owner = &p.SubjectID
-		}
-		// The SERIALIZABLE predicate read enforces the limit across creators.
-		err = t.QueryRow(ctx, `INSERT INTO `+savedViews+`(object_key,owner_id,version,spec)
- SELECT $1,$2,1,$3 WHERE (SELECT count(*) FROM `+savedViews+`
- WHERE object_key=$1 AND owner_id IS NOT DISTINCT FROM $2::uuid)<$4
- RETURNING id::text,version`, object, owner, data, records.MaxViewsPerScope).Scan(&view.ID, &view.Version)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return records.ErrConflict
-		}
-		return err
+		return t.insertView(object, &view, data)
 	})
 	if err != nil {
 		return records.SavedView{}, err
 	}
 	return view, nil
+}
+
+func (t *recordTx) insertView(object string, view *records.SavedView, data []byte) error {
+	var owner *string
+	if view.Scope == records.PersonalView {
+		owner = &t.actor.SubjectID
+	}
+	// The SERIALIZABLE predicate read enforces one limit across local
+	// creations and incoming personal copies.
+	err := t.QueryRow(t.ctx, `INSERT INTO `+savedViews+`(object_key,owner_id,version,spec)
+ SELECT $1,$2,1,$3 WHERE (SELECT count(*) FROM `+savedViews+`
+ WHERE object_key=$1 AND owner_id IS NOT DISTINCT FROM $2::uuid)<$4
+ RETURNING id::text,version`, object, owner, data, records.MaxViewsPerScope).Scan(&view.ID, &view.Version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return records.ErrConflict
+	}
+	return err
+}
+
+// ShareView copies an owned definition at the displayed version. Both actors
+// use the same transaction and catalog but independent membership and ACL caches.
+func (r *RecordRepository) ShareView(ctx context.Context, p iam.Principal, object, id string, version int64, recipient string) error {
+	if _, ok := humanPrincipal(p); !ok {
+		return records.ErrForbidden
+	}
+	if !records.ValidID(id) || version < 1 || !records.ValidID(recipient) || recipient == p.SubjectID {
+		return records.ErrInvalid
+	}
+	return r.runMutation(ctx, p, object, func(t *recordTx) error {
+		if err := t.allow(object, "read"); err != nil {
+			return err
+		}
+		shared, err := t.lockView(object, id, version)
+		if err != nil {
+			return err
+		}
+		if shared {
+			return records.ErrForbidden
+		}
+		source, err := t.listViews(object, true, []string{id})
+		if err != nil {
+			return err
+		}
+		if len(source) != 1 {
+			return records.ErrNotFound
+		}
+		reader := newRecordTx(ctx, t.Tx, t.recordModel, iam.Principal{SubjectID: recipient}, t.rules)
+		if err := reader.allow(object, "read"); err != nil {
+			// A recipient's invalid credentials must never sign out the sender.
+			if errors.Is(err, iam.ErrInvalidCredential) || errors.Is(err, records.ErrForbidden) {
+				return records.ErrNotFound
+			}
+			return err
+		}
+		visible, err := reader.visibleViews(object, source)
+		if err != nil {
+			return err
+		}
+		if len(visible) != 1 {
+			return records.ErrNotFound
+		}
+		view := records.SavedView{ViewSpec: source[0].ViewSpec}
+		data, err := json.Marshal(view.ViewSpec)
+		if err != nil {
+			return err
+		}
+		return reader.insertView(object, &view, data)
+	})
 }
 
 func (t *recordTx) lockView(object, id string, version int64) (bool, error) {

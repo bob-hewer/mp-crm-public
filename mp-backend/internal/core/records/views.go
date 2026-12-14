@@ -58,6 +58,7 @@ type ViewRepository interface {
 	Views(context.Context, access.Principal, string) (ViewList, error)
 	CreateView(context.Context, access.Principal, string, ViewSpec) (SavedView, error)
 	ReplaceView(context.Context, access.Principal, string, string, int64, ViewSpec) (SavedView, error)
+	ShareView(context.Context, access.Principal, string, string, int64, string) error
 	DeleteView(context.Context, access.Principal, string, string, int64) error
 	SetViewPreferences(context.Context, access.Principal, string, ViewPreferences) (ViewPreferences, error)
 }
