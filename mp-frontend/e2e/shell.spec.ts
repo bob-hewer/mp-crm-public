@@ -729,7 +729,8 @@ test('task lists start nested, support dragging into a branch and honour saved f
   const target = (await task(6).boundingBox())!
   await page.mouse.move(source.x + 5, source.y + source.height / 2)
   await page.mouse.down()
-  await page.mouse.move(target.x + 40, target.y + target.height / 2, { steps: 10 })
+  const edge = source.y < target.y ? .1 : .9
+  await page.mouse.move(target.x + 40, target.y + target.height * edge, { steps: 10 })
   await expect(task(6)).toHaveAttribute('data-drop-placement', 'inside')
   await page.mouse.up()
   await expect(task(7)).toHaveAttribute('data-parent', 'personal-6')

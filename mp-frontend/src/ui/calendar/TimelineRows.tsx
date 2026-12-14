@@ -1,7 +1,7 @@
 import { DragDropProvider, DragOverlay, useDraggable } from '@dnd-kit/react'
 import { createContext, useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react'
 import { moveVisibleRecord, recordPointer } from '../records/SortableRecords'
-import { nestingDelay, recordOutline, type Branch, type Placement, type RowHover } from '../records/record-outline'
+import { recordOutline, watchRowDwell, type Branch, type Placement, type RowHover } from '../records/record-outline'
 
 type Row = { id: string; title: string; parentId?: string }
 type Hierarchy = {
@@ -44,7 +44,7 @@ type Gesture<T> = RowHover<T> & {
   cells: { width: number; label: string }[]
   pointer?: { x: number; y: number }
   slotTop?: number
-  timer?: ReturnType<typeof setTimeout>
+  cancelDwell?: () => void
 }
 
 export function TimelineRows<T extends Row>({ rows, order, hierarchy, groupBy, children }: Props<T>) {
@@ -76,8 +76,8 @@ export function TimelineRows<T extends Row>({ rows, order, hierarchy, groupBy, c
     })
   }
 
-  function track(gesture: Gesture<T>, x: number, y: number) {
-    const { body, source, candidate } = gesture
+  function locate(gesture: Gesture<T>, x: number, y: number) {
+    const { body, source } = gesture
     const box = body.getBoundingClientRect()
     const within = x >= box.left && x < box.right && y >= box.top && y < box.bottom
     let next: RowHover<T> = {}
@@ -106,17 +106,28 @@ export function TimelineRows<T extends Row>({ rows, order, hierarchy, groupBy, c
           ? { index: tree.siblings().length - Number(!source.parent) } : gesture.slot
       }
     }
-    const target = next.candidate?.node
-    const sameTarget = target && target === candidate?.node
-    gesture.candidate = next.candidate
-    if (!sameTarget) clearTimeout(gesture.timer)
-    if (sameTarget && gesture.slot?.inside) return
-    const slot = next.slot
+    return next
+  }
+
+  function track(gesture: Gesture<T>, x: number, y: number) {
+    const { source, slot: previous } = gesture
+    const { slot, candidate } = locate(gesture, x, y)
+    const target = candidate?.node
+    if (previous?.inside && previous.parent === target) return
     place(gesture, !slot?.parent || hierarchy?.canNest(source.id, slot.parent.id) ? slot : undefined)
-    if (!hierarchy || !target || sameTarget) return
-    gesture.timer = setTimeout(() => {
-      if (drag.current === gesture && hierarchy.canNest(source.id, target.id)) place(gesture, tree.inside(source, target))
-    }, nestingDelay)
+    if (gesture.candidate === candidate && gesture.slot === previous) return
+    gesture.cancelDwell?.()
+    gesture.candidate = candidate
+    if (!hierarchy || !target) return
+    gesture.cancelDwell = watchRowDwell(elapsed => {
+      const point = gesture.pointer
+      if (drag.current !== gesture || !point || gesture.candidate !== candidate) return
+      if (locate(gesture, point.x, point.y).candidate !== candidate) {
+        track(gesture, point.x, point.y)
+      } else if (elapsed && hierarchy.canNest(source.id, target.id)) {
+        place(gesture, tree.inside(source, target))
+      }
+    })
   }
 
   // Edge scrolling can move a different row under a stationary pointer.
@@ -130,14 +141,14 @@ export function TimelineRows<T extends Row>({ rows, order, hierarchy, groupBy, c
     if (!gesture) return
     let frame = 0
     const scroll = () => {
-      clearTimeout(gesture.timer)
+      gesture.cancelDwell?.()
       gesture.candidate = undefined
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(refresh)
     }
     gesture.body.addEventListener('scroll', scroll)
     return () => {
-      clearTimeout(gesture.timer)
+      gesture.cancelDwell?.()
       cancelAnimationFrame(frame)
       gesture.body.removeEventListener('scroll', scroll)
     }
@@ -168,7 +179,7 @@ export function TimelineRows<T extends Row>({ rows, order, hierarchy, groupBy, c
         const gesture = drag.current
         if (!gesture) return
         if (!canceled && nativeEvent instanceof PointerEvent) track(gesture, nativeEvent.clientX, nativeEvent.clientY)
-        clearTimeout(gesture.timer)
+        gesture.cancelDwell?.()
         drag.current = undefined
         show(undefined)
         const { slot, source, body } = gesture

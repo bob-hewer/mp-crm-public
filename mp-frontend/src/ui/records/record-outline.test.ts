@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { recordOutline } from './record-outline'
 
-it('uses the third facing the gap and preserves the nesting target across a shift', () => {
+it('uses the third facing the gap and restarts nesting on a displaced row', () => {
   const tree = recordOutline(['a', 'b'], id => id, { parentId: () => undefined })
   const a = tree.nodes.get('a')!
   const b = tree.nodes.get('b')!
@@ -12,9 +12,14 @@ it('uses the third facing the gap and preserves the nesting target across a shif
   const crossed = tree.hoverRow(a, b, bounds, 80, 0, enter)
   expect(crossed.slot?.index).toBe(1)
   expect(crossed.candidate).toBe(enter.candidate)
-  expect(tree.hoverRow(a, a, bounds, 119, 60, crossed).candidate).toBe(enter.candidate)
+  const gap = tree.hoverRow(a, a, bounds, 119, 60, crossed)
+  expect(gap.slot).toBe(crossed.slot)
+  expect(gap.candidate).toBeUndefined()
   const moved = { top: 0, height: 60 }
-  expect(tree.hoverRow(a, b, moved, 41, 60, crossed).slot?.index).toBe(1)
+  const returning = tree.hoverRow(a, b, moved, 41, 60, crossed)
+  expect(returning.slot?.index).toBe(1)
+  expect(returning.candidate?.node).toBe(b)
+  expect(returning.candidate).not.toBe(enter.candidate)
   expect(tree.hoverRow(a, b, moved, 40, 60, crossed).slot?.index).toBe(0)
   expect(tree.hoverRow(a, b, moved, 60, 60, crossed).candidate).toBeUndefined()
 })

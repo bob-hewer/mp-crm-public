@@ -31,7 +31,16 @@ export type Placement<T> = {
   inside?: boolean
 }
 
-export const nestingDelay = 500
+// Recheck after the slot moves and again at expiry. Neither a layout
+// change nor a stationary pointer is guaranteed to emit another drag event.
+export function watchRowDwell(check: (elapsed: boolean) => void) {
+  const frame = requestAnimationFrame(() => check(false))
+  const timer = setTimeout(() => check(true), 500)
+  return () => {
+    cancelAnimationFrame(frame)
+    clearTimeout(timer)
+  }
+}
 
 type RowBounds = { top: number; height: number }
 export type RowHover<T> = {
@@ -126,10 +135,6 @@ export function recordOutline<T>(
     slotTop: number | undefined, previous: RowHover<T>): RowHover<T> {
     const { top, height } = bounds
     const pending = previous.candidate
-    // A shifted row can leave the pointer over the empty slot. Keep its
-    // dwell alive, but always recalculate the side while still over the row.
-    if (pending && pending.node !== node && pending.node.group === node.group &&
-      y >= pending.top && y < pending.top + pending.height) return previous
     if (inBranch(source, node)) return { slot: previous.slot }
     const slot = beside(source, node, insertAfter(y, top, height, slotTop))
     if (y < top || y >= top + height || !inside(source, node)) return { slot }

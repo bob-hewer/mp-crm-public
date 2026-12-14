@@ -1616,6 +1616,35 @@ test('the paired timeline keeps assignment, room and equipment on the same Gantt
   await expect(booking('studioB')).toBeVisible()
 })
 
+test('Gantt waits for a new dwell on the displaced task and ignores the empty slot', async ({ page }) => {
+  await openCalendar(page, 'gantt', 'Гантт')
+  const source = rowHeader(page, 'guitars')
+  const target = rowHeader(page, 'vocal')
+  const start = (await source.boundingBox())!
+  const original = (await target.boundingBox())!
+  const marker = target.locator('[data-drop-placement=inside]')
+  const x = start.x + 95
+  await moveHeader(page, 'guitars', 'vocal', .15)
+  // Cross in one move, then leave the pointer still over the gap.
+  const heldY = original.y + original.height * .6
+  await page.mouse.move(x, heldY)
+  await expect.poll(async () => (await target.boundingBox())!.y).toBeCloseTo(start.y, 0)
+  const gap = (await source.boundingBox())!
+  expect(heldY).toBeGreaterThan(gap.y)
+  expect(heldY).toBeLessThan(gap.y + gap.height)
+  await page.waitForTimeout(600)
+  await expect(marker).toHaveCount(0)
+
+  const moved = (await target.boundingBox())!
+  await page.mouse.move(x, moved.y + moved.height * .9)
+  await page.waitForTimeout(250)
+  await expect(marker).toHaveCount(0)
+  await expect(marker).toHaveCount(1)
+  await page.mouse.up()
+  await target.locator('.calendar-stage-expander').click()
+  await expect(source).toHaveCount(0)
+})
+
 test('Gantt sorts siblings, nests on dwell and detaches to the root from any frozen column', async ({ page }) => {
   const { lane } = await openPlanning(page)
   const header = (id: string) => rowHeader(page, id)

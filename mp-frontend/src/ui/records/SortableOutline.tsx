@@ -5,7 +5,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, 
 import { Hint } from '../Hint'
 import type { RecordGrouping } from './RecordList'
 import { recordPointer, type RecordColumn } from './SortableRecords'
-import { nestingDelay, recordOutline, type Branch, type Direction, type Placement, type RecordHierarchy, type RowHover } from './record-outline'
+import { recordOutline, watchRowDwell, type Branch, type Direction, type Placement, type RecordHierarchy, type RowHover } from './record-outline'
 
 export type BranchDisplay = {
   group?: string
@@ -77,9 +77,9 @@ export function SortableOutline<T>({
   const [active, setActive] = useState<string>()
   const source = active === undefined ? undefined : tree.nodes.get(active)
   const [hover, setHover] = useState<RowHover<T>>({})
-  const [nested, setNested] = useState<Branch<T>>()
-  const candidate = hover.candidate?.node
-  const destination = source && nested && nested === candidate ? tree.inside(source, nested) : hover.slot
+  const [nested, setNested] = useState<RowHover<T>['candidate']>()
+  const inside = nested && nested === hover.candidate
+  const destination = source && inside ? tree.inside(source, nested.node) : hover.slot
   const keyboardId = useRef<string | undefined>(undefined)
 
   function locate(x: number, y: number): RowHover<T> {
@@ -106,17 +106,21 @@ export function SortableOutline<T>({
   }
   function track(x: number, y: number) {
     const { slot, candidate } = locate(x, y)
+    if (inside && candidate?.node === nested.node) return
     setHover(previous => previous.candidate === candidate && previous.slot?.parent === slot?.parent &&
       previous.slot?.group === slot?.group && previous.slot?.index === slot?.index ? previous : { slot, candidate })
   }
+  const checkDwell = useEffectEvent((expected: RowHover<T>, elapsed: boolean) => {
+    const point = pointer.current
+    if (!point || hover !== expected) return
+    const { candidate } = locate(point.x, point.y)
+    if (candidate !== hover.candidate) setHover({ slot: hover.slot, candidate })
+    else if (elapsed) setNested(candidate)
+  })
   useEffect(() => {
-    if (!candidate) return
-    const timer = setTimeout(() => setNested(candidate), nestingDelay)
-    return () => {
-      clearTimeout(timer)
-      setNested(undefined)
-    }
-  }, [candidate])
+    if (!hover.candidate) return
+    return watchRowDwell(elapsed => checkDwell(hover, elapsed))
+  }, [hover])
   const refresh = useEffectEvent(() => {
     if (pointer.current) track(pointer.current.x, pointer.current.y)
   })
@@ -178,12 +182,19 @@ export function SortableOutline<T>({
           track(to.x, to.y)
         }}
         onDragEnd={({ canceled, nativeEvent }) => {
+          const point = pointer.current
           pointer.current = null
+          setNested(undefined)
           setActive(undefined)
           setHover({})
           if (canceled || !source) return
-          const final = nativeEvent instanceof PointerEvent ? locate(nativeEvent.clientX, nativeEvent.clientY) : hover
-          const slot = nested && nested === final.candidate?.node ? tree.inside(source, nested) : final.slot
+          // Opening the nested preview can itself move the parent away.
+          let slot = destination
+          if (nativeEvent instanceof PointerEvent && (!inside ||
+            nativeEvent.clientX !== point?.x || nativeEvent.clientY !== point?.y)) {
+            const final = locate(nativeEvent.clientX, nativeEvent.clientY)
+            if (!inside || final.candidate?.node !== nested.node) slot = final.slot
+          }
           if (!slot || !tree.accepts(source, slot.parent)) return
           const siblings = tree.siblings(slot.parent, slot.group)
           if (siblings[slot.index] === source) return
