@@ -42,6 +42,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Changed
 
+- Saving [one object's permissions](docs/architecture/ACL.md#managing-a-policy) reuses the unchanged schema and stored calculations. Publication verifies table identities, columns and constraints in batches.
 - The [React field editor](docs/architecture/CLIENT_RUNTIME.md#live-records-in-react) queues changes per record. Multi-relation edits now send additions and removals together in one [atomic request](docs/architecture/RECORDS.md#atomic-membership-edits), preserving members outside the visible selection.
 - Go [record queries](docs/architecture/QUERY_API_GO.md#related-display-fields) reuse access checks and related values within a page and avoid redundant JSON encoding when the result is known to fit.
 - [Phone and contact fields](docs/architecture/FIELD_VALUES_GO.md#international-phone-numbers) in Go now reject unknown international calling codes and impossible lengths on assignment, including draft edits. A number of possible length can still be saved when its range is unfamiliar. Existing values remain readable. Check configured phone defaults before publishing metadata.

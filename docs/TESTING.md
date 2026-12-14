@@ -90,6 +90,8 @@ From `mp-backend`, point `MPCRM_TEST_METADATA_DATABASE_URL` at a disposable Post
 MPCRM_TEST_WIDE_QUERIES=1 go test -count=1 -v ./internal/postgres -run '^TestWideQueryMatrix$'
 ```
 
+For [permission edits](architecture/ACL.md#managing-a-policy), use `-run '^TestObjectACL(PublicationCost|ManagerCost)$'` with the same environment. Both cases alternate one field grant on a 300-field object. The first includes a full candidate compilation, database acceptance and activation, followed by untimed reads as an ordinary user. The second runs the browser publisher with real source files and recovery journal, excluding HTTP. Both enforce a SQL budget on every normal run. The environment flag increases each sample from two to twenty edits. Reported allocation is the process-wide increase in Go's total allocated bytes per edit, including temporary objects.
+
 For one case, use `-run '^TestWideQueryMatrix$/^fields300$/^rows10000$/^clients4$'`. Add `-race` to check concurrency in a separate run. Race instrumentation changes the timings and memory usage.
 
 The matrix reads the first 100 rows through the v1 query handler with 1 and 4 concurrent clients. Each database has 100, 1,000 or 10,000 visible records and an earlier inaccessible row. A role restricts the key to its own rows. Each projection has 20, 100 or 300 logical fields including a title, integers and a reference to a Group. The test checks the returned width, linked title, page length and exclusion of the hidden row. It populates the synthetic data before measurement and runs `ANALYZE`.

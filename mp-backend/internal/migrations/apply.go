@@ -169,6 +169,10 @@ func (previous baseline) checkProjection(model *schema.Model, definition []byte,
 // Executor applies schema publications to one PostgreSQL database. Reconcile
 // participates in the same transaction before the accepted digest is updated.
 type Executor struct {
+	// ReconcileACL is supplied only for a proven single-object permission
+	// edit relative to Expected. A pending stage or upgrade still needs Apply's
+	// full transition, cleanup and reconciliation.
+	ReconcileACL     func(context.Context, pgx.Tx) error
 	Purge            *metadata.PurgeTarget
 	BeforePurge      VerifyPurge
 	Pool             *pgxpool.Pool
@@ -204,6 +208,30 @@ func (e Executor) Apply(ctx context.Context, p schema.Publication) (string, erro
 				return errors.Join(ErrPublicationConflict, ErrMissingPublication)
 			}
 			return ErrPublicationConflict
+		}
+		if e.ReconcileACL != nil && expected != "" && previous.model.Stage == nil &&
+			previous.model.Version == model.Version && e.Prepared == nil && e.Purge == nil {
+			// loadBaseline has already locked and verified the physical tables.
+			// Nothing may move, including a retained column or archived binding.
+			model.Retired = previous.model.Retired
+			steps, err := plan(previous.model, model)
+			if err != nil || len(steps) != 0 {
+				return errors.New("permission change produced a different storage model")
+			}
+			if err := e.ReconcileACL(ctx, tx); err != nil {
+				return err
+			}
+			if digest == expected {
+				return nil
+			}
+			tag, err := tx.Exec(ctx, "UPDATE mpcrm_data.publication_state SET digest=$1,definition=$2::json WHERE singleton", digest, string(definition))
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return errors.New("metadata publication state was not saved")
+			}
+			return nil
 		}
 		if e.Purge != nil {
 			if expected == "" || digest == expected || previous.model.Version != model.Version || p.PrepareColumns == nil || check == nil {

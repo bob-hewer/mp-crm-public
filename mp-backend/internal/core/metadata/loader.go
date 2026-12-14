@@ -240,12 +240,28 @@ func readChanges(factory, custom fs.FS, objects, policies map[string]json.RawMes
 	return sourceDefinitions{roleDefinitions: instance.roleDefinitions, installationObjects: installationObjects, Definitions: result, factoryBindings: factoryBindings, defaultACL: base.defaults, factoryACL: base.policies, instanceACL: instance.policies, factoryResources: base.resources, instanceResources: instance.resources, overrides: overrides}, nil
 }
 
-func readLayer(root fs.FS, factory bool) (sourceLayer, error) {
-	layer := sourceLayer{roleDefinitions: map[string]RoleTemplate{}, definitions: map[string]document{}, protection: map[string]document{}, policies: map[string]document{}, resources: map[string]document{}}
+// CollectInstanceFiles checks the same tree as the compiler, including
+// unexpected empty directories and files that a JSON-only walk would miss.
+func CollectInstanceFiles(root fs.FS) (map[string][]byte, error) {
+	files := map[string][]byte{}
+	err := walkLayer(root, false, func(file string) error {
+		if !strings.HasSuffix(file, ".json") {
+			return fmt.Errorf("%s: expected a JSON metadata file", file)
+		}
+		raw, err := fs.ReadFile(root, file)
+		if err == nil {
+			files[file] = raw
+		}
+		return err
+	})
+	return files, err
+}
+
+func walkLayer(root fs.FS, factory bool, visit func(string) error) error {
 	if root == nil {
-		return layer, nil
+		return nil
 	}
-	err := fs.WalkDir(root, ".", func(file string, entry fs.DirEntry, err error) error {
+	return fs.WalkDir(root, ".", func(file string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -279,6 +295,14 @@ func readLayer(root fs.FS, factory bool) (sourceLayer, error) {
 			}
 			return errors.New(".gitkeep must be empty")
 		}
+		return visit(file)
+	})
+}
+
+func readLayer(root fs.FS, factory bool) (sourceLayer, error) {
+	layer := sourceLayer{roleDefinitions: map[string]RoleTemplate{}, definitions: map[string]document{}, protection: map[string]document{}, policies: map[string]document{}, resources: map[string]document{}}
+	err := walkLayer(root, factory, func(file string) error {
+		var err error
 		if resourceACLDirectory(path.Dir(file)) {
 			key, ok := strings.CutSuffix(path.Base(file), ".json")
 			if !ok || !validIdentifier(key, fieldName) {

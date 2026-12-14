@@ -57,8 +57,12 @@ func reconcileGeneralRole(ctx context.Context, tx pgx.Tx) error {
 			return err
 		}
 	}
+	return verifyGeneralRole(ctx, tx)
+}
+
+func verifyGeneralRole(ctx context.Context, tx pgx.Tx) error {
 	var valid bool
-	err = tx.QueryRow(ctx, "SELECT general_role_installed AND EXISTS(SELECT FROM "+objectTable("Role")+" r JOIN "+accountIdentities+" i USING(id) JOIN "+lifecycle+" l USING(id) WHERE r.id=$1 AND r."+attr("key")+"=$3 AND i.object_key='Role' AND l.deleted_at IS NULL AND r."+attr("createdById")+"=$2) FROM "+accountRegistration+" WHERE singleton", metadata.GeneralRoleID, iam.SystemUserID, metadata.GeneralRoleKey).Scan(&valid)
+	err := tx.QueryRow(ctx, "SELECT general_role_installed AND EXISTS(SELECT FROM "+objectTable("Role")+" r JOIN "+accountIdentities+" i USING(id) JOIN "+lifecycle+" l USING(id) WHERE r.id=$1 AND r."+attr("key")+"=$3 AND i.object_key='Role' AND l.deleted_at IS NULL AND r."+attr("createdById")+"=$2) FROM "+accountRegistration+" WHERE singleton", metadata.GeneralRoleID, iam.SystemUserID, metadata.GeneralRoleKey).Scan(&valid)
 	if err != nil {
 		return err
 	}

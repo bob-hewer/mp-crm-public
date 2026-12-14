@@ -40,7 +40,7 @@ func (f *planFixture) launch(t *testing.T) {
 	db := f.db
 	f.catalog = publication.New(resources.Factory(), instance.NewFiles(f.dir, f.state), publication.Acceptance{
 		Verify: db.VerifyCatalog, Apply: db.PublishCatalogExpected, RoleKeys: db.RoleKeys, PendingRoleKeys: db.PendingRoleKeys, Current: db.CatalogPublication, SourceFiles: db.CatalogSourceFiles,
-		LegacyACL: db.LegacyRecordACL, PublishObjectDefinitions: db.PublishObjectDefinitions, SchemaPlans: db, Purge: db.PurgeCatalogMember,
+		LegacyACL: db.LegacyRecordACL, PublishObjectACL: db.PublishObjectACL, PublishObjectDefinitions: db.PublishObjectDefinitions, SchemaPlans: db, Purge: db.PurgeCatalogMember,
 	}, db.PrepareRecordModel)
 	if err := f.catalog.Publish(t.Context()); err != nil {
 		t.Fatal(err)

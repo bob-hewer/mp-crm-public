@@ -16,6 +16,27 @@ func recordACLRevision(ctx context.Context, tx pgx.Tx) (int64, error) {
 	return n, err
 }
 
+// An ACL publication uses the existing registration and membership stores.
+// Never bootstrap them or scan every business record to change a grant.
+func verifyPolicyStores(ctx context.Context, tx pgx.Tx) error {
+	var valid bool
+	if err := tx.QueryRow(ctx, `SELECT record_lifecycle_store=$1::regclass::oid
+ AND api_key_store=$2::regclass::oid AND general_role_installed AND role_keys_installed
+ AND pending_role_acl_store=$3::regclass::oid
+ AND credential_stores=ARRAY[$4::regclass::oid,$5::regclass::oid]
+ AND acl_revision>0 AND (SELECT count(*) FROM `+accountRegistration+`)=1
+ FROM `+accountRegistration+` WHERE singleton`, lifecycle, recordKeys, pendingRoleACL, accountCredentials, loginAdmissions).Scan(&valid); err != nil {
+		return err
+	}
+	if !valid {
+		return records.ErrUnavailable
+	}
+	if err := reconcileSystemUser(ctx, tx, false); err != nil {
+		return err
+	}
+	return verifyGeneralRole(ctx, tx)
+}
+
 func bumpRecordACLRevision(ctx context.Context, tx pgx.Tx) error {
 	tag, err := tx.Exec(ctx, "UPDATE "+accountRegistration+" SET acl_revision=acl_revision+1 WHERE singleton")
 	if err == nil && tag.RowsAffected() != 1 {
