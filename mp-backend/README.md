@@ -71,8 +71,10 @@ If the development installer stopped, rerun `bash scripts/dev/test-up.sh` after 
 
 #### Pausing for a backup
 
+For a standard Compose installation, use the [host backup CLI](../docs/OPERATIONS.md#backup-and-recovery) to manage the pause, create a physical copy and verify an isolated recovery. The backup excludes storage contents. For manual maintenance use the following steps.
+
 1. Run `mpcrm maintenance enter`. Wait for exit code 0 and `applicationState=maintenance` in `mpcrm --output ndjson status`. If the command disconnects, check status and repeat `enter` to confirm. Never start a copy during `draining` or `maintenance_failed`, on an error or while the socket is unavailable.
-2. Keep the pause in place for the whole copy. Both reads and writes through this daemon stop. Its workers and data connections are closed. PostgreSQL, Redis and other writers are outside this command's control. Coordinate all independent writers and use the storage engines' supported backup tools. Include private state, custom files and storage with the database, and account for drafts in Redis. See [session storage recovery](#session-storage-recovery) for restore limitations.
+2. Keep the pause in place for the whole copy. Both reads and writes through this daemon stop. Its workers and data connections are closed. PostgreSQL, Redis and other writers are outside this command's control. Coordinate all independent writers. Preserve the private state, custom metadata, database and drafts in Redis. See [session storage recovery](#session-storage-recovery) for restore limitations.
 3. During the copy use only `mpcrm status`. The CLI remains available after a restart with the same state directory. A failed healthcheck is expected while paused. After the copy run `mpcrm maintenance leave` and confirm `ready` and both connection probes.
 
 Commands such as `mpcrm migrate status` and `mpcrm cache clear` can open temporary connections. Keep those actions outside the copy window.
@@ -132,7 +134,7 @@ The Go daemon keeps an installation identity and, after confirmed loss, a `recov
 
 If browser IAM returns 503, check the server logs and PostgreSQL connectivity. The monitor retries automatically. A missing notification trigger or owned index can be repaired in place. If the server reports lost or replaced session storage, keep the installation state, stop external writers and restore a verified database containing the original guard and table identity. Do not initialize a blank table or delete the recovery marker to clear the alarm. When the original store returns, the daemon revokes pre-incident sessions, retains their history and resumes browser IAM. The public integration API has a separate credential boundary.
 
-Automated backups, backup selection and importing a logical dump with new PostgreSQL OIDs are not implemented. Restoring deleted rows requires an independent copy. An authorized SQL delete or truncate changes session state and invalidates the cache. The guard cannot infer the operator's intent from those operations. It also cannot prove that a privileged administrator has not rewritten both the data and its evidence. Losing both the database and external installation state removes that evidence.
+[Isolated recovery](../docs/OPERATIONS.md#recover-to-a-new-installation) preserves PostgreSQL object identifiers and marks browser sessions for revocation. A logical dump with new PostgreSQL OIDs is unsupported. Restoring deleted rows requires an independent copy. An authorized SQL delete or truncate changes session state and invalidates the cache. The guard cannot infer the operator's intent from those operations. It also cannot prove that a privileged administrator has not rewritten both the data and its evidence. Losing both the database and external installation state removes that evidence.
 
 ### Custom files and persistent data
 

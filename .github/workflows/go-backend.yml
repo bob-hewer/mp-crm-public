@@ -14,6 +14,8 @@ on:
       - "LICENSE"
       - "docker-compose.yaml"
       - "deploy/go-dev/**"
+      - "deploy/go-backup.py"
+      - "deploy/tests/go_backup.py"
       - "scripts/ci/*go*"
       - "scripts/dev/go_install_probe.py"
       - "scripts/dev/phone-plans.mjs"
@@ -34,6 +36,8 @@ on:
       - "LICENSE"
       - "docker-compose.yaml"
       - "deploy/go-dev/**"
+      - "deploy/go-backup.py"
+      - "deploy/tests/go_backup.py"
       - "scripts/ci/*go*"
       - "scripts/dev/go_install_probe.py"
       - "scripts/dev/phone-plans.mjs"
@@ -104,6 +108,8 @@ jobs:
         run: node scripts/dev/phone-plans.mjs --versions
       - name: Verify the local table benchmark calculations
         run: python3 -B scripts/dev/test_benchmark_tables.py
+      - name: Check backup scope and recovery guards
+        run: python3 -I deploy/tests/go_backup.py
       - name: Build, install, restart and package the Go production image
         run: bash scripts/ci/build-go-preview.sh "$GITHUB_SHA" "$RUNNER_TEMP/go-preview"
       - uses: actions/upload-artifact@v7

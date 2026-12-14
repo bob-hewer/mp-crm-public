@@ -1,0 +1,436 @@
+#!/usr/bin/env python3
+"""Back up, verify and recover the Go Compose installation without file storage."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVICES = ("db", "redis", "server")
+MOUNTS = {"db": "/var/lib/postgresql", "redis": "/data", "state": "/var/lib/mpcrm", "custom": "/data/mpcrm"}
+CRM_ENV = set("""
+    DB_HOST DB_PORT DB_USER DB_NAME DB_PASSWORD REDIS_HOST REDIS_PORT REDIS_PASSWORD
+    HTTP_ENABLED HTTP_HOST HTTP_PORT HTTP_TRUSTED_ORIGIN HTTP_TRUSTED_PROXY MP_CRM_HOST
+    STORAGE_DIR MAX_UPLOAD_SIZE_MIB SESSION_TTL_MINUTES SESSION_IDLE_MINUTES
+    SESSION_SLIDING_EXPIRATION LOGIN_ACCOUNT_ATTEMPTS LOGIN_IP_INITIAL_ATTEMPTS
+    LOGIN_IP_AFTER_HOUR_ATTEMPTS LOGIN_IP_AFTER_DAY_ATTEMPTS
+""".split())
+FORMAT = "mpcrm-go-compose-v1"
+LABEL = "com.docker.compose."
+
+
+class Error(Exception):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise Error(message)
+
+
+def reserve(directory):
+    try:
+        directory.mkdir(mode=0o700)
+    except FileExistsError:
+        raise Error("Choose a new directory. Existing paths are never used.") from None
+
+
+def run(*command, env=None, stdin=None, stdout=subprocess.PIPE):
+    # Compose diagnostics and Docker inspection replies may contain credentials.
+    result = subprocess.run(command, env=env, stdin=stdin, stdout=stdout, stderr=subprocess.PIPE)
+    require(result.returncode == 0, f"{Path(command[0]).name} {command[1]} failed (exit {result.returncode})")
+    if result.stdout is not None:
+        return result.stdout.decode().strip()
+
+
+def docker(*args, **kwargs):
+    return run("docker", *args, **kwargs)
+
+
+def settings_for(env, development):
+    for name in ("DB_USER", "DB_NAME", "DB_PASSWORD", "REDIS_PASSWORD"):
+        require(env.get(name), f"Missing {name}")
+    require(env.get("DB_HOST", "db") == "db" and env.get("REDIS_HOST", "redis") == "redis",
+            "External databases are unsupported. Use dedicated Compose db and redis services.")
+    require(not env.get("MPCRM_ENV_FILE") and not env.get("METADATA_DIR") and
+            env.get("STORAGE_DIR", "") == ("/data/mpcrm/storage" if development else "") and
+            env.get("XDG_STATE_HOME", "/var/lib/mpcrm") == "/var/lib/mpcrm",
+            "Custom installation paths are unsupported.")
+    return {key: value for key, value in env.items() if key in CRM_ENV}
+
+
+def components(development):
+    # Positive selection is important: preview storage lives alongside private state.
+    prefix = "statehome/mpcrm/" if development else "mpcrm/"
+    state = tuple(prefix + name for name in ("sessions", "filestore", "webhooks", "metadata"))
+    parts = {"db": (".",), "redis": (".",)}
+    if development:
+        parts["custom"] = ("custom/metadata",)
+        parts["state"] = state + ("requested", "installed", "history", "serving")
+    else:
+        parts["state"] = state + ("mpcrm/custom/metadata",)
+    return parts
+
+
+def check_members(path, roots):
+    # Only plain, relative, unique names from the chosen subtrees reach tar.
+    with tarfile.open(path, "r:") as archive:
+        seen = set()
+        for member in archive:
+            name = member.name.removeprefix("./")
+            require((member.isfile() or member.isdir()) and not member.issparse() and
+                    (name == "." or all(p not in ("", ".", "..") for p in name.split("/"))) and
+                    name not in seen and len(seen) < 2_000_000 and
+                    any(root == "." or name == root or name.startswith(root + "/") for root in roots),
+                    f"Unexpected member in {path.name}")
+            seen.add(name)
+        require(seen, f"Empty archive {path.name}")
+
+
+def checksum(path):
+    require(not path.is_symlink() and path.is_file(), f"Missing or invalid {path.name}")
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def seal(directory, config):
+    names = [name + ".tar" for name in components(config["development"])]
+    data = {"format": FORMAT, "config": config,
+            "sha256": {name: checksum(directory / name) for name in names}}
+    manifest = directory / "manifest.json"
+    manifest.write_text(json.dumps(data, sort_keys=True) + "\n")
+    (directory / "manifest.sha256").write_text(checksum(manifest) + "\n")
+
+
+def verify(directory):
+    manifest = directory / "manifest.json"
+    signature = directory / "manifest.sha256"
+    require(not signature.is_symlink() and signature.is_file() and signature.stat().st_size == 65 and
+            checksum(manifest) == signature.read_text().strip() and manifest.stat().st_size <= 1024 * 1024,
+            "Missing, oversized or corrupt manifest")
+    data = json.loads(manifest.read_bytes())
+    require(data["format"] == FORMAT, "Unsupported backup format")
+    cfg = data["config"]
+    require(type(cfg["development"]) is bool and set(cfg["images"]) == set(SERVICES) and
+            all(re.fullmatch("sha256:[0-9a-f]{64}", name) for name in cfg["images"].values()) and
+            re.fullmatch("[0-9a-f]{64}", cfg["revision"]) and
+            all(isinstance(value, str) for value in cfg["settings"].values()) and
+            settings_for(cfg["settings"], cfg["development"]) == cfg["settings"], "Invalid installation manifest")
+    parts = components(cfg["development"])
+    expected = {key + ".tar" for key in parts}
+    require(set(data["sha256"]) == expected and
+            {item.name for item in directory.iterdir()} == expected | {"manifest.json", "manifest.sha256"},
+            "Unexpected or missing backup component")
+    for item, roots in parts.items():
+        path = directory / (item + ".tar")
+        require(checksum(path) == data["sha256"][path.name], f"Checksum mismatch for {path.name}")
+        check_members(path, roots)
+    return cfg
+
+
+def environment(container):
+    # Compose can leave bare names for optional settings omitted by the host.
+    return dict(item.split("=", 1) for item in container["Config"]["Env"] if "=" in item)
+
+
+def service_ids(project):
+    containers = {}
+    for service in SERVICES:
+        ids = docker("ps", "-aq", "--no-trunc", "--filter", f"label={LABEL}project={project}",
+                     "--filter", f"label={LABEL}service={service}").splitlines()
+        require(len(ids) == 1, f"Expected exactly one {service} container in {project}")
+        containers[service] = ids[0]
+    return containers
+
+
+def check_volume(project, container, target, volume):
+    mounts = [m for m in container["Mounts"] if m["Destination"] == target]
+    require(len(mounts) == 1 and mounts[0]["Type"] == "volume" and
+            mounts[0]["Name"] == project + "_" + volume, f"Expected dedicated Compose volume {volume}")
+    info = json.loads(docker("volume", "inspect", mounts[0]["Name"]))[0]
+    labels = info["Labels"] or {}
+    require(info["Driver"] == "local" and not info["Options"] and labels.get(LABEL + "project") == project
+            and labels.get(LABEL + "volume") == volume, f"Unrecognized owner of {volume}")
+    users = docker("ps", "-q", "--no-trunc", "--filter", "volume=" + mounts[0]["Name"]).splitlines()
+    require(users == [container["Id"]], f"Volume {volume} is in use by another container")
+
+
+def check_mounts(service, mounts):
+    roots = ("state", "custom") if service == "server" else (service,)
+    for name in roots:
+        root = MOUNTS[name]
+        require(not any(m["Destination"].startswith(root + "/") for m in mounts),
+                f"Nested mounts below {root} are unsupported")
+
+
+def inspect_source(project, ids):
+    containers = dict(zip(SERVICES, json.loads(docker("inspect", *ids.values()))))
+    for name, info in containers.items():
+        require(info["State"]["Running"] and info["Id"] == ids[name], f"{name} must be running")
+        require(set(info["NetworkSettings"]["Networks"]) == {project + "_default"} and
+                not info["HostConfig"]["ExtraHosts"], f"Unsupported {name} service network")
+        check_mounts(name, info["Mounts"])
+    server = containers["server"]
+    dev = server["Config"]["Cmd"] == ["server"]
+    require(dev or server["Config"]["Entrypoint"] == ["/usr/local/bin/mpcrm"], "Unsupported server image")
+    settings = settings_for(environment(server), dev)
+    check_volume(project, containers["db"], MOUNTS["db"], "postgres-data")
+    check_volume(project, containers["redis"], MOUNTS["redis"], "redis-data")
+    check_volume(project, server, MOUNTS["state"], "install-state" if dev else "state")
+    data = [m for m in server["Mounts"] if m["Destination"] == MOUNTS["custom"]]
+    if dev:
+        work = server["Config"]["Labels"][LABEL + "project.working_dir"]
+        require(len(data) == 1, "Missing development data directory")
+        if data[0]["Type"] == "volume":
+            check_volume(project, server, MOUNTS["custom"], "custom")
+        else:
+            require(data[0]["Type"] == "bind" and Path(data[0]["Source"]) == Path(work) / "mpcrm-data",
+                    "Unexpected development data directory")
+    else:
+        require(not data, "Unexpected custom data mount")
+    db, redis = environment(containers["db"]), environment(containers["redis"])
+    require(all(settings[key] == db.get(key) for key in ("DB_USER", "DB_PASSWORD", "DB_NAME")) and
+            settings["REDIS_PASSWORD"] == redis.get("REDIS_PASSWORD") and
+            settings.get("DB_PORT", "5432") == db.get("DB_PORT") and
+            settings.get("REDIS_PORT", "6379") == redis.get("REDIS_PORT") and
+            db.get("PGDATA") == "/var/lib/postgresql/19/docker", "Unsupported database service settings")
+    return dict(development=dev, settings=settings, images={k: v["Image"] for k, v in containers.items()})
+
+
+def application_state(server):
+    output = docker("exec", server, "mpcrm", "--output", "ndjson", "status")
+    return json.loads(output.splitlines()[-1])["data"]["applicationState"]
+
+
+def wait_for(check, expected, message):
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        try:
+            if check() == expected:
+                return
+        except Error:
+            pass
+        time.sleep(1)
+    raise Error(message)
+
+
+def database_revision(ids):
+    # Refuse to capture a shared cluster. The backup is a physical copy, including OIDs.
+    sql = """SELECT digest FROM mpcrm_data.publication_state WHERE singleton
+      AND NOT EXISTS (SELECT FROM pg_database WHERE NOT datistemplate
+                      AND datname NOT IN ('postgres',current_database()))"""
+    revision = docker("exec", ids["db"], "sh", "-ec",
+                      'PGPASSWORD="$DB_PASSWORD" psql -XwAtq -h 127.0.0.1 -p "$DB_PORT" '
+                      '-U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -c "$1"', "probe", sql)
+    require(re.fullmatch("[a-f0-9]{64}", revision), "Expected one installed CRM database in a dedicated cluster")
+    return revision
+
+
+def redis_probe(redis):
+    return docker("exec", redis, "sh", "-ec",
+                  'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli -e --raw -p "$REDIS_PORT" PING')
+
+
+def helper(image, container, *args, **kwargs):
+    docker("run", "--rm", "-i", "--network", "none", "--read-only", "--user", "0:0",
+           "--pull", "never", "--volumes-from", container, "--entrypoint", "/bin/sh", image, "-ec", *args, **kwargs)
+
+
+# tar does not dereference a final link by default, but it does follow
+# symlinks in intermediate components such as custom/metadata.
+COPY = """
+    cd "$1"; shift
+    for root do
+        [ "$root" = . ] || test "$(readlink -f "$root")" = "$PWD/$root"
+    done
+    exec tar -cf - "$@"
+"""
+
+
+def copy_paused(ids, config, directory):
+    server = ids["server"]
+    require(application_state(server) == "maintenance", "Manual maintenance was not confirmed")
+    config["revision"] = database_revision(ids)
+    require(redis_probe(ids["redis"]) == "PONG", "Cannot verify the source Redis service")
+    try:
+        docker("stop", "-t", "90", ids["db"], ids["redis"])
+        for item in ("db", "redis"):
+            require(docker("inspect", "-f", "{{.State.Status}} {{.State.ExitCode}}", ids[item]) == "exited 0",
+                    f"{item} did not stop cleanly")
+        for item, roots in components(config["development"]).items():
+            owner = ids.get(item, server)
+            with (directory / (item + ".tar")).open("xb") as output:
+                helper(config["images"]["server"], owner + ":ro",
+                       COPY, "copy", MOUNTS[item], *roots, stdout=output)
+    finally:
+        docker("start", ids["db"], ids["redis"])
+        wait_for(lambda: database_revision(ids), config["revision"], "PostgreSQL did not recover")
+        wait_for(lambda: redis_probe(ids["redis"]), "PONG", "Redis did not recover")
+
+
+def create(project, directory):
+    require(re.fullmatch("[a-z0-9][a-z0-9_-]*", project), "Supply a Compose project name")
+    with socket.socket(socket.AF_UNIX) as lock:
+        lock.bind("\0mpcrm-go-backup-" + hashlib.sha256(project.encode()).hexdigest())
+        ids = service_ids(project)
+        config = inspect_source(project, ids)
+        server = ids["server"]
+        state = application_state(server)
+        require(state in ("ready", "maintenance"), "The source must be ready or in manual maintenance")
+        reserve(directory)
+        if state == "ready":
+            docker("exec", server, "mpcrm", "maintenance", "enter")
+        try:
+            copy_paused(ids, config, directory)
+        finally:
+            if state == "ready":
+                docker("exec", server, "mpcrm", "maintenance", "leave")
+                require(application_state(server) == "ready", "Check the source maintenance state")
+        seal(directory, config)
+
+
+def compose_spec(project, config):
+    dev = config["development"]
+    env = {k: v.replace("$", "$$") for k, v in config["settings"].items()}
+    state = "install-state" if dev else "state"
+    volumes = ["postgres-data", "redis-data", state]
+    server = {"volumes": [state + ":/var/lib/mpcrm"], "environment": env,
+              "tmpfs": ["/run/mpcrm:uid=10001,gid=10001,mode=0700", "/tmp:mode=1777"]}
+    if dev:
+        volumes.append("custom")
+        server["volumes"].append("custom:/data/mpcrm")
+    else:
+        server["read_only"] = True
+    services = {
+        "server": server,
+        "db": {"volumes": ["postgres-data:/var/lib/postgresql"],
+               "environment": {k: env[k] for k in ("DB_USER", "DB_NAME", "DB_PASSWORD")} |
+                              {"DB_PORT": env.get("DB_PORT", "5432")},
+               "command": ["postgres", "-p", env.get("DB_PORT", "5432")]},
+        "redis": {"volumes": ["redis-data:/data", "./start-redis.sh:/opt/mpcrm/start-redis.sh:ro"],
+                  "entrypoint": ["/bin/sh", "/opt/mpcrm/start-redis.sh"],
+                  "environment": {"REDIS_PASSWORD": env["REDIS_PASSWORD"],
+                                  "REDIS_PORT": env.get("REDIS_PORT", "6379")}},
+    }
+    for name in SERVICES:
+        services[name].update(image=config["images"][name], pull_policy="never")
+    return {"name": project, "services": services, "volumes": {name: {} for name in volumes},
+            "networks": {"default": {"internal": True}}}
+
+
+def unpack(directory, cfg, ids):
+    image = cfg["images"]["server"]
+    for part in components(cfg["development"]):
+        owner = ids.get(part, ids["server"])
+        with (directory / (part + ".tar")).open("rb") as source:
+            helper(image, owner, 'cd "$1"; test -z "$(ls -A)"; exec tar --numeric-owner -xpf -',
+                   "unpack", MOUNTS[part], stdin=source)
+    # A missing pause would start workers on restored data. Require the original
+    # marker before starting any service, and fence all restored browser sessions.
+    base = "/var/lib/mpcrm/" + ("statehome/" if cfg["development"] else "") + "mpcrm"
+    helper(image, ids["server"], """
+        cd "$1"
+        test -f metadata/maintenance
+        test -s metadata/installed
+        test -s sessions/identity
+        test -s filestore/key
+        test -s webhooks/key
+        chown 10001:10001 .
+        chmod 700 .
+        umask 077
+        touch sessions/recovery-required
+        chown 10001:10001 sessions/recovery-required
+        if [ -d custom ]; then chown 10001:10001 custom; fi
+    """, "guard", base)
+
+
+def restore(directory, target, *, trial=False):
+    require(not target.resolve().is_relative_to(directory.resolve()), "Choose a target outside the backup")
+    cfg = verify(directory)
+    project = "mpcrm-recovery-" + secrets.token_hex(12)
+    require(not docker("ps", "-aq", "--filter", f"label={LABEL}project={project}") and
+            not docker("volume", "ls", "-q", "--filter", f"name=^{project}_") and
+            not docker("network", "ls", "-q", "--filter", f"name=^{project}_"),
+            "Recovery project already exists")
+    for image in cfg["images"].values():
+        require(docker("image", "inspect", "-f", "{{.Id}}", image) == image, "Restore the matching images first")
+    require(os.pathsep not in str(target), "Choose a directory without a Compose path separator")
+    reserve(target)
+    spec = compose_spec(project, cfg)
+    file = target / "compose.yaml"
+    file.write_text(json.dumps(spec, indent=2) + "\n")
+    shutil.copyfile(ROOT / "deploy/go-dev/start-redis.sh", target / "start-redis.sh")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("COMPOSE_")}
+    env.update(COMPOSE_PROJECT_NAME=project, COMPOSE_FILE=str(file), COMPOSE_DISABLE_ENV_FILE="1")
+    success = False
+    try:
+        docker("compose", "create", "--no-build", "--pull", "never", env=env)
+        ids = service_ids(project)
+        unpack(directory, cfg, ids)
+        run("bash", ROOT / "scripts/dev/test-up.sh", "--no-build", "--pull", "never", env=env)
+        wait_for(lambda: application_state(ids["server"]), "maintenance", "Restored daemon is not paused")
+        wait_for(lambda: bool(database_revision(ids)), True, "Restored PostgreSQL did not become ready")
+        require(database_revision(ids) == cfg["revision"], "Restored database revision does not match")
+        wait_for(lambda: redis_probe(ids["redis"]), "PONG", "Restored Redis did not become ready")
+        require(docker("exec", ids["server"], "mpcrm", "migrate", "status") == "current",
+                "Restored installation failed its compatibility checks")
+        success = True
+        print("Verified isolated recovery of PostgreSQL, Redis and the paused Go installation.")
+        if not trial:
+            print(f"Restored {project} under {target}. Maintenance remains active. No file storage was copied.")
+    finally:
+        if trial or not success:
+            try:
+                docker("compose", "down", "--volumes", env=env)
+            except Error:
+                raise Error(f"Check temporary recovery resources in project {project}") from None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    for name, help_text in (("create", "Pause an installation, capture it, resume and test recovery"),
+                            ("verify", "Check integrity and rehearse isolated recovery"),
+                            ("restore", "Recover to a new offline Compose project in maintenance")):
+        command = sub.add_parser(name, help=help_text)
+        command.add_argument("backup", type=Path, help="Backup directory")
+        if name == "create":
+            command.add_argument("--project", required=True, help="Exact running Compose project name")
+        if name == "restore":
+            command.add_argument("target", type=Path, help="New installation directory")
+    args = parser.parse_args()
+    directory = args.backup.absolute()
+    if args.action == "restore":
+        restore(directory, args.target.absolute())
+        return
+    if args.action == "create":
+        create(args.project, directory)
+    with tempfile.TemporaryDirectory(prefix="mpcrm-rehearsal-") as work:
+        restore(directory, Path(work) / "project", trial=True)
+    print("Backup verified. Storage contents are excluded.")
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    try:
+        main()
+    except (Error, OSError, tarfile.TarError, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
+        print("Backup operation failed:", str(exc) if isinstance(exc, Error) else type(exc).__name__, file=sys.stderr)
+        sys.exit(1)

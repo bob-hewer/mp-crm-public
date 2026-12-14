@@ -2,8 +2,8 @@
 # Verify one locally built runtime image with fresh data and a cold restart.
 set -euo pipefail
 
-if [[ -z ${1:-} || ($# -gt 1 && $2 != --benchmark) ]]; then
-    echo 'Usage: bash scripts/ci/test-go-production.sh IMAGE [--benchmark [options]]' >&2
+if [[ -z ${1:-} || ($# -gt 1 && $2 != --benchmark && ! ($2 == --backup-cli && $# == 3)) ]]; then
+    echo 'Usage: bash scripts/ci/test-go-production.sh IMAGE [--benchmark [options] | --backup-cli PATH]' >&2
     exit 2
 fi
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
@@ -197,3 +197,68 @@ wait_for_state ready
 check_ready
 check_persistence
 echo "Production Go image passed installation, restart and maintenance checks."
+echo "Checking isolated recovery without storage contents"
+python3 -I deploy/tests/go_backup.py
+backup=(python3 -I "${3:-deploy/go-backup.py}")
+server sh -ec '
+    cd /var/lib/mpcrm/mpcrm/storage-data
+    mkdir -p files/_staged
+    echo excluded-snapshot-payload >files/_staged/omit-me
+'
+"${backup[@]}" create --project "$COMPOSE_PROJECT_NAME" "$temporary/snapshot"
+check_ready
+check_persistence
+if grep -aFq excluded-snapshot-payload "$temporary/snapshot/state.tar"; then
+    echo "Storage content leaked into the state archive" >&2
+    exit 1
+fi
+
+(
+    unset COMPOSE_PROJECT_NAME COMPOSE_FILE
+    export COMPOSE_FILE="$temporary/recovery/compose.yaml"
+    "${backup[@]}" restore "$temporary/snapshot" "$temporary/recovery"
+    trap 'docker compose down --volumes' EXIT
+    [[ $(server mpcrm migrate status) == current ]]
+    server sh -ec '
+        cd /var/lib/mpcrm/mpcrm
+        test -f metadata/maintenance
+        test -f sessions/recovery-required
+        test ! -e storage-data
+    '
+    record=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$temporary/browser-record.json")
+    [[ $(docker compose exec -T -e PGPASSWORD="$DB_PASSWORD" db psql -XwAtq -h 127.0.0.1 \
+        -U "$DB_USER" -d "$DB_NAME" -c "SELECT count(*) FROM mpcrm_records.lifecycle WHERE id='$record'") == 1 ]]
+    docker compose exec -T redis sh -ec '
+        export REDISCLI_AUTH="$REDIS_PASSWORD"
+        key=$(redis-cli --raw --scan --pattern "mpcrm:drafts:*:record:ContainerSave:*")
+        redis-cli --raw HGET "$key" body | grep -q -- "-draft"
+    '
+    # Only this disposable fixture is resumed. A recovery in the CLI stays paused.
+    server mpcrm maintenance leave
+    [[ $(server mpcrm metadata status) == "$saved" ]]
+    [[ $(docker compose exec -T -e PGPASSWORD="$DB_PASSWORD" db psql -XwAtq -h 127.0.0.1 \
+        -U "$DB_USER" -d "$DB_NAME" -c "SELECT count(*) FROM mpcrm_web_sessions WHERE revoked_at IS NULL") == 0 ]]
+)
+check_persistence
+
+# A syntactically valid but mismatched catalog must fail recovery and leave
+# no new containers or volumes. The source remains available throughout.
+python3 -I - "$temporary/snapshot" <<'PYTHON'
+import hashlib, json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+file = root / "manifest.json"
+data = json.loads(file.read_bytes())
+data["config"]["revision"] = "0" * 64
+file.write_text(json.dumps(data))
+(root / "manifest.sha256").write_text(hashlib.sha256(file.read_bytes()).hexdigest() + "\n")
+PYTHON
+if "${backup[@]}" restore "$temporary/snapshot" "$temporary/failed"; then
+    echo "Accepted the wrong catalog" >&2
+    exit 1
+fi
+failed=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["name"])' "$temporary/failed/compose.yaml")
+[[ $failed == mpcrm-recovery-* ]]
+[[ -z $(docker ps -aq --filter "label=com.docker.compose.project=$failed") ]]
+[[ -z $(docker volume ls -q --filter "label=com.docker.compose.project=$failed") ]]
+[[ -z $(docker network ls -q --filter "label=com.docker.compose.project=$failed") ]]
+check_persistence
