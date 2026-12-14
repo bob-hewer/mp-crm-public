@@ -1,5 +1,6 @@
 /* FullCalendar classic ships unlayered rules. Scope overrides to its public hooks. */
 .crm-calendar {
+  --calendar-event-radius: 3px;
   --fc-classic-background: var(--color-record-row);
   --fc-classic-foreground: var(--color-record-ink);
   --fc-classic-faint: var(--color-record-row);
@@ -22,7 +23,7 @@
   /* Reserve the inset, then clip the stripe only at the outer corners. */
   border: 0;
   border-left: var(--event-stripe) solid transparent;
-  border-radius: 3px;
+  border-radius: var(--calendar-event-radius);
   color: var(--color-record-ink);
   background: linear-gradient(var(--event-accent) 0 0) left / var(--event-stripe) 100% no-repeat border-box
     color-mix(in srgb, var(--event-accent) 22%, var(--color-record-row));

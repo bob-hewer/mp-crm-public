@@ -4,7 +4,9 @@ import { IconX } from '@tabler/icons-react'
 import { addDays, addMinutes, addMonths, setHours, startOfDay, startOfMonth } from 'date-fns'
 import { useMemo, useRef, useState } from 'react'
 import en from '../../../resources/i18n/en/calendar.json'
+import fieldsEn from '../../../resources/i18n/en/fields.json'
 import ru from '../../../resources/i18n/ru/calendar.json'
+import fieldsRu from '../../../resources/i18n/ru/fields.json'
 import { ButtonControl } from '../ActionControls'
 import { InterfaceSettings, type InterfaceLocale } from '../InterfaceSettings'
 import { Modal } from '../Modal'
@@ -21,7 +23,11 @@ import {
   resourceCalendar, resourceTimeline, standard, studios, type CalendarPreviewProps, type CalendarSelection,
 } from './calendar-layouts'
 
-const messages = { en, ru: ru satisfies typeof en }
+// Task owners are the same musicians as in the relation picker preview.
+const messages = {
+  en: { ...fieldsEn, ...en },
+  ru: { ...fieldsRu satisfies typeof fieldsEn, ...ru satisfies typeof en },
+}
 
 type Kind = 'standard' | 'resources' | 'timeline' | 'gantt'
 type Studio = keyof typeof studios
@@ -125,7 +131,9 @@ function CalendarPage({ kind }: { kind: Kind }) {
                   appearance={{ ...defaultAppearance, dark, size: 'sm', tone: 'content', variant: 'ghost' }} />
               </div>
               <RecordDetails fields={[
-                { key: 'room', label: text('room'), value: text(selected.room) },
+                'room' in selected
+                  ? { key: 'room', label: text('room'), value: text(selected.room) }
+                  : { key: 'assignee', label: text('assignee'), value: text(selected.assignee) },
                 { key: 'period', label: text(selected.milestone ? 'milestone' : 'period'), value: selected.milestone
                   ? date.format(selected.date)
                   : date.formatRange(selected.date, selected.allDay ? addDays(selected.end, -1) : selected.end) },

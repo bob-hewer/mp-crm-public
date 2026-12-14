@@ -1,9 +1,10 @@
 /* Sibling of the scheduler's ResourceLane nodes in its scrollable canvas. */
 .mp-gantt {
   position: absolute;
-  /* Scheduler gives interactive events their own stacking context. Keep the
-     deadline readable even when the minimum bar width exceeds the time span. */
-  z-index: 3;
+  /* Share Scheduler's stacking context. The fill sits below its bars (z=1)
+     while deadlines and handles stay above the bars and the now indicator. */
+  --bar-radius: var(--calendar-event-radius, var(--radius-xs));
+  --bar-height: var(--gantt-bar-height, calc(var(--spacing) * 7));
   inset: 0 auto auto 0;
   pointer-events: none;
   overflow: clip;
@@ -12,18 +13,42 @@
 
 .mp-gantt-reserve {
   position: absolute;
-  height: calc(var(--spacing) * 7);
-  transform: translateY(-50%);
+  height: var(--bar-height);
+  margin-top: calc(var(--bar-height) / -2);
+  border-start-start-radius: var(--bar-radius);
+  border-end-start-radius: var(--bar-radius);
   background: color-mix(in srgb, var(--color-muted) 13%, transparent);
 }
 
 .mp-gantt-deadline {
   position: absolute;
-  inset: calc(var(--spacing) * -1) 0;
-  border-inline-end: 2px solid var(--color-red-500);
+  z-index: 4;
+  inset-block: 0;
+  inset-inline-end: 0;
+  translate: 50% 0;
+  width: calc(var(--spacing) * 3);
+  padding: 0;
+  border: 0;
+  display: grid;
+  justify-items: center;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: ew-resize;
+  background: transparent;
+}
+
+.mp-gantt-deadline::before {
+  content: '';
+  width: 2px;
+  background: var(--color-red-500);
+}
+
+.mp-gantt-deadline:is(:hover, :focus-visible, :active)::before {
+  width: 4px;
 }
 
 .mp-gantt-links {
+  z-index: 3;
   position: absolute;
   inset: 0;
 }
@@ -53,9 +78,10 @@
 }
 
 .mp-gantt-port, .mp-gantt-point {
+  z-index: 3;
   pointer-events: auto;
   position: absolute;
-  transform: translate(-50%, -50%);
+  translate: -50% -50%;
   touch-action: none;
   display: grid;
   place-items: center;
@@ -64,7 +90,7 @@
   border: none;
   padding: 0;
   width: calc(var(--spacing) * 3.5);
-  height: calc(var(--spacing) * 6);
+  height: var(--bar-height);
 }
 
 .mp-gantt-port::before {
@@ -81,27 +107,43 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 20%, transparent);
 }
 
+.mp-gantt-port[data-drop]::before {
+  width: 10px;
+  height: 10px;
+  background: currentColor;
+  box-shadow: 0 0 0 5px color-mix(in srgb, currentColor 25%, transparent);
+}
+
+.mp-gantt-port[data-drop=blocked]::before {
+  color: var(--color-danger);
+}
+
 .mp-gantt-point {
+  /* Optical overshoot for the two narrow tips. Keep the centre on the task row. */
+  --point-size: calc(var(--bar-height) + 1px);
+  width: var(--point-size);
+  height: var(--point-size);
   cursor: grab;
 }
 
-.mp-gantt-point::before {
-  content: '';
+.mp-gantt-point rect {
+  /* SVG retains the fractional side length before rotation. Only the span
+     between corner centres grows by √2, the two radii stay unchanged. */
+  --diameter: calc(2 * var(--bar-radius));
+  --side: calc((var(--point-size) - var(--diameter)) / sqrt(2) + var(--diameter));
+  --offset: calc((var(--point-size) - var(--side)) / 2);
+  width: var(--side);
+  height: var(--side);
+  x: var(--offset);
+  y: var(--offset);
+  rx: var(--bar-radius);
+  fill: var(--timeline-fill, currentColor);
+  transform-origin: center;
   transform: rotate(45deg);
-  width: 12px;
-  height: 12px;
-  border-radius: var(--radius-xs);
-  background: currentColor;
-  box-shadow: 0 0 0 2px var(--color-record-row);
 }
 
 .mp-gantt-point:active {
   cursor: grabbing;
-}
-
-.mp-gantt-point[aria-hidden] {
-  pointer-events: none;
-  opacity: 0.65;
 }
 
 .mp-gantt .mp-gantt-link:focus {
@@ -114,14 +156,16 @@
 }
 
 .mp-gantt-remove {
+  z-index: 5;
   position: absolute;
-  transform: translate(-50%, -50%);
+  translate: -50% -50%;
   pointer-events: auto;
   background: var(--color-record-row);
   border-radius: var(--radius-md);
 }
 
 .mp-gantt-invalid {
+  z-index: 5;
   position: absolute;
   top: calc(var(--spacing) * 2);
   left: calc(var(--spacing) * 2);

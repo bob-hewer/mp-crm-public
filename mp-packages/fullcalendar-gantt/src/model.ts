@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 export interface GanttTask {
   id: string
   title: string
+  parentId?: string
   color: string
   start: Date
   end: Date
@@ -11,9 +12,28 @@ export interface GanttTask {
   predecessors?: readonly string[]
 }
 
+const maxTaskDepth = 4
+
+// Validate the flat row source once before Scheduler expands its tree. A missing
+// parent would silently hide the task. The depth bound also stops cycles.
+export function taskRows(tasks: readonly Pick<GanttTask, 'id' | 'title' | 'parentId'>[]) {
+  const parents = new Map(tasks.map(task => [task.id, task.parentId]))
+  if (parents.size !== tasks.length) throw new Error('Duplicate Gantt task ID')
+  return tasks.map(({ id, title, parentId }, order) => {
+    let depth = 1
+    for (let parent = parentId; parent !== undefined; parent = parents.get(parent)) {
+      if (!parents.has(parent)) throw new Error('Unknown Gantt parent ' + parent)
+      if (++depth > maxTaskDepth) throw new RangeError('Gantt hierarchy exceeds ' + maxTaskDepth + ' levels')
+    }
+    // Scheduler stringifies an explicit undefined as the parent ID "undefined".
+    return { id, title, parentId: parentId ?? '', order }
+  })
+}
+
 export interface GanttConfig {
   tasks: readonly GanttTask[]
   onOpen: (id: string) => void
+  onMoveDeadline: (id: string, date: Date) => void
   onMoveMilestone: (id: string, date: Date) => void
   onToggleDependency: (from: string, to: string) => void
   renderRemove: (label: string, remove: () => void) => ReactNode

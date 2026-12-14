@@ -1,8 +1,10 @@
 import type { CalendarOptions } from '@fullcalendar/react'
 import multiMonthPlugin from '@fullcalendar/react/multimonth'
 import resourceTimeGridPlugin from '@fullcalendar/react-scheduler/resource-timegrid'
-import resourceTimelinePlugin from '@fullcalendar/react-scheduler/resource-timeline'
+import { timelinePlugin, timelineSteps } from '@mp-crm/fullcalendar-gantt'
+import { addDays, addMonths, addWeeks, addYears, startOfDay, startOfISOWeek, startOfMonth, startOfYear } from 'date-fns'
 import type en from '../../../resources/i18n/en/calendar.json'
+import type fields from '../../../resources/i18n/en/fields.json'
 import type { CalendarSetup, CalendarViewGroup } from '../shell/ShellCalendar'
 import type { ShellContext } from '../shell/ShellChrome'
 import type { CalendarRange } from '../shell/shell-records'
@@ -15,15 +17,14 @@ export const studios = {
 
 export type CalendarSelection = CalendarRange & {
   name: keyof typeof en
-  room: keyof typeof studios
   deadline?: Date
   milestone?: boolean
-}
+} & ({ room: keyof typeof studios } | { assignee: keyof typeof fields })
 
 export type CalendarPreviewProps = {
   context: Pick<ShellContext, 't' | 'locale' | 'dark'>
   today: Date
-  text: (key: keyof typeof en, params?: Record<string, string>) => string
+  text: (key: keyof typeof en | keyof typeof fields, params?: Record<string, string>) => string
   open: (item: CalendarSelection) => void
 }
 
@@ -73,16 +74,11 @@ export const standard: CalendarSetup = {
 
 type Studio = { id: string; title: string; eventColor: string }
 
-export function studioLabel(studio: Studio, subtitle?: string) {
+function studioLabel(studio: Studio) {
   return (
     <span className="calendar-resource flex min-w-0 items-center gap-2 text-sm font-medium text-record-ink">
       <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: studio.eventColor }} />
-      {subtitle
-        ? <span className="grid min-w-0">
-            <span className="truncate">{studio.title}</span>
-            <span className="truncate text-xs font-normal text-muted">{subtitle}</span>
-          </span>
-        : <span className="truncate">{studio.title}</span>}
+      <span className="truncate">{studio.title}</span>
     </span>
   )
 }
@@ -104,57 +100,99 @@ export function resourceCalendar(resources: Studio[]): CalendarSetup {
   }
 }
 
-const dayLabel = { weekday: 'short', day: 'numeric' } as const
-export const timeline = {
-  resourceColumnsWidth: 168,
-  resourceColumnHeaderClass: 'calendar-timeline-header',
-  resourceColumnDividerClass: 'calendar-timeline-divider',
-  resourceCellClass: 'calendar-timeline-cell',
-  resourceCellContent: ({ resource }) => resource && studioLabel(resource),
-  resourceLaneClass: 'calendar-timeline-lane',
-  resourceLaneTopClass: 'h-1.5',
-  resourceLaneBottomClass: 'h-1.5',
-  slotHeaderClass: info => 'calendar-timeline-header' + (info.isToday && !info.isTime ? ' text-record-selection!' : ''),
-  slotLaneClass: info => info.isToday && !info.view.type.endsWith('Day') ? 'bg-record-selection/5!' : '',
-  eventMinWidth: 12,
-  views: {
-    resourceTimelineDay: {
-      displayEventTime: true, slotMinTime: '08:00', slotMaxTime: '24:00', slotMinWidth: 32, slotDuration: '00:30',
-      slotHeaderInterval: '01:00', slotHeaderFormat: { hour: '2-digit', minute: '2-digit', hour12: false },
-    },
-    resourceTimelineWeek: {
-      slotMinWidth: 144, slotDuration: { days: 1 }, slotHeaderFormat: dayLabel,
-    },
-    resourceTimelineMonth: {
-      displayEventTime: false, slotMinWidth: 52, slotDuration: { days: 1 }, slotHeaderFormat: dayLabel,
-    },
-    resourceTimelineYear: {
-      // Reserve both header rows before the scheduler measures the scrollable body.
-      tableHeaderClass: 'min-h-15 bg-record-header',
-      resourceLaneClass: 'calendar-timeline-lane calendar-year',
-      // Month lengths vary. Group daily cells by month above three-week ticks.
-      displayEventTime: false, slotMinWidth: 2, slotDuration: { days: 1 }, slotHeaderInterval: { days: 21 },
-      slotLaneClass: info => info.isMajor ? 'border-record-divider!' : 'border-transparent!',
-      slotHeaderFormat: [{ month: 'long' }, { day: 'numeric' }],
-    },
-  },
-} satisfies CalendarOptions
+type TimelineFamily = 'gantt' | 'mpTimeline'
+type Step = typeof timelineSteps[number]
 
-export function timelineGroups(prefix: 'gantt' | 'resourceTimeline'): CalendarViewGroup[] {
-  return [{
-    label: 'calendarRange',
-    options: [
-      { label: 'day', value: prefix + 'Day' }, { label: 'week', value: prefix + 'Week' },
-      { label: 'month', value: prefix + 'Month' }, { label: 'year', value: prefix + 'Year' },
+// Calendar-aligned buffers stay below Scheduler's 1000-slot limit, including DST.
+// The viewport can move beyond either end by replacing the buffer around its center.
+function windowAround(start: (date: Date) => Date, shift: (date: Date, count: number) => Date, radius: number) {
+  return (date: Date) => {
+    const origin = start(date)
+    return { start: shift(origin, -radius), end: shift(origin, radius + 1) }
+  }
+}
+
+const scales = {
+  Hour: {
+    visibleRange: windowAround(startOfDay, addDays, 10),
+    slotDuration: { hours: 1 }, snapDuration: { minutes: 30 }, slotMinWidth: 64,
+    slotHeaderFormat: [
+      { weekday: 'long', day: 'numeric', month: 'long' },
+      { hour: '2-digit', minute: '2-digit', hour12: false },
     ],
+  },
+  Day: {
+    visibleRange: windowAround(startOfDay, addDays, 64),
+    slotDuration: { days: 1 }, slotMinWidth: 92,
+    slotHeaderFormat: [{ month: 'long', year: 'numeric' }, { weekday: 'short', day: 'numeric' }],
+  },
+  Week: {
+    visibleRange: windowAround(startOfISOWeek, addWeeks, 52),
+    slotDuration: { weeks: 1 }, slotMinWidth: 112,
+    slotHeaderFormat: [{ year: 'numeric' }, { day: 'numeric', month: 'short' }],
+  },
+  Month: {
+    visibleRange: windowAround(startOfMonth, addMonths, 60),
+    slotDuration: { months: 1 }, slotMinWidth: 112,
+    slotHeaderFormat: [{ year: 'numeric' }, { month: 'short' }],
+  },
+  Year: {
+    visibleRange: windowAround(startOfYear, addYears, 24),
+    slotDuration: { years: 1 }, slotMinWidth: 128,
+    // Group the buffered years in a single sticky cell. Its visible range
+    // comes from the live viewport, independently of the much wider buffer.
+    slotHeaderFormat: [() => '', { year: 'numeric' }],
+  },
+} satisfies Record<Step, NonNullable<CalendarOptions['views']>[string]>
+
+const resizeGrip = 'calendar-timeline-grip absolute inset-y-0 w-1.25! max-w-1/4 motion-safe:transition-colors'
+
+export function timelineOptions(prefix: TimelineFamily): CalendarOptions {
+  return {
+    virtualization: true, scrollTimeReset: false, nowIndicatorSnap: false,
+    tableHeaderClass: 'min-h-15 bg-record-header',
+    tableBodyClass: 'calendar-timeline-body',
+    resourceColumnsWidth: 168,
+    resourceColumnHeaderClass: 'calendar-timeline-header',
+    resourceColumnDividerClass: 'calendar-timeline-divider',
+    resourceCellClass: 'calendar-timeline-cell',
+    resourceCellContent: ({ resource }) => resource && studioLabel(resource),
+    resourceLaneClass: 'calendar-timeline-lane [&_.calendar-event]:mx-0! [&_.calendar-event]:my-[calc(var(--spacing)/8)]!',
+    // The classic theme contributes a larger bottom spacer. Keep both
+    // sides equal and leave the same total height for a resource row.
+    resourceLaneTopClass: 'h-1.75!',
+    resourceLaneBottomClass: 'h-1.75!',
+    slotHeaderAlign: 'center',
+    slotHeaderInnerClass: 'calendar-timeline-label mx-0! px-0! text-xs! leading-5! text-center',
+    slotHeaderClass: info => '@container/slot calendar-timeline-header'
+      + (info.isTime ? ' overflow-visible!' : info.isToday ? ' text-record-selection!' : ''),
+    slotLaneClass: info => 'calendar-timeline-slot' + (info.isToday && !info.view.type.endsWith('Hour') ? ' bg-record-selection/5!' : ''),
+    // Use the time projection even below one CSS pixel on coarse scales.
+    eventMinWidth: 0,
+    rowEventBeforeClass: info => info.isStartResizable ? resizeGrip + ' start-0!' : '',
+    rowEventAfterClass: info => info.isEndResizable ? resizeGrip + ' end-0!' : '',
+    views: Object.fromEntries(timelineSteps.map(step => [prefix + step, {
+      ...scales[step], slotHeaderInterval: scales[step].slotDuration,
+      displayEventTime: prefix === 'mpTimeline' && step === 'Hour',
+    }])),
+  }
+}
+
+const stepLabels = { Hour: 'hour', Day: 'day', Week: 'week', Month: 'month', Year: 'year' } as const
+
+export function timelineGroups(prefix: TimelineFamily): CalendarViewGroup[] {
+  return [{
+    label: 'calendarStep',
+    options: timelineSteps.map(step => ({ label: stepLabels[step], value: prefix + step })),
   }]
 }
 
 export function resourceTimeline(resources: Studio[], heading: string): CalendarSetup {
   return {
-    plugin: resourceTimelinePlugin,
-    initialView: 'resourceTimelineDay',
-    options: { ...timeline, resources, resourceOrder: 'order', resourceColumnHeaderContent: heading },
-    groups: () => timelineGroups('resourceTimeline'),
+    plugin: timelinePlugin,
+    initialView: 'mpTimelineHour',
+    timeline: 'mpTimeline',
+    options: { ...timelineOptions('mpTimeline'), resources, resourceOrder: 'order', resourceColumnHeaderContent: heading },
+    groups: () => timelineGroups('mpTimeline'),
   }
 }

@@ -11,6 +11,7 @@
     "@fullcalendar/react": "7.1.5",
     "@fullcalendar/react-scheduler": "7.1.5",
     "@types/react": "19.3.3",
+    "date-fns": "4.4.0",
     "react": "19.3.1"
   }
 }

@@ -20,6 +20,7 @@ import './ShellCalendar.css'
 import { ButtonControl, ToggleControl } from '../ActionControls'
 import { ControlGroup } from '../ControlGroup'
 import { Hint } from '../Hint'
+import { TimelineMotion, TimelineTitle, useTimelineViewport } from '../calendar/useTimelineViewport'
 import { calendarSourcePlugins } from '../calendar/calendar-source-plugins'
 import { defaultAppearance } from '../control-appearance'
 import { CalendarSchedule, ScheduleEvent, scheduleHeader } from './CalendarSchedule'
@@ -28,16 +29,18 @@ import type { CalendarRange } from './shell-records'
 
 const plugins = [classicThemePlugin, dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin, scrollGridPlugin, ...calendarSourcePlugins]
 const icons = {
-  month: IconCalendarMonth, week: IconCalendarWeek, day: IconCalendarEvent, year: IconCalendar,
+  hour: IconClock, month: IconCalendarMonth, week: IconCalendarWeek, day: IconCalendarEvent, year: IconCalendar,
   schedule: IconList, byMonth: IconCalendarMonth, byDay: IconLayoutGrid, byHour: IconClock,
 }
 
 export type CalendarViewGroup = {
-  label: 'calendarView' | 'calendarRange'
+  label: 'calendarView' | 'calendarRange' | 'calendarStep'
   options: { value: string; label: keyof typeof icons }[]
 }
 
 export type CalendarSetup = {
+  timeline?: 'gantt' | 'mpTimeline'
+  rowDates?: ReadonlyMap<string, Date>
   initialView: string
   plugin: PluginInput
   options: CalendarOptions
@@ -103,6 +106,11 @@ const appearance = {
 
 type CalendarEntry = CalendarRange & { id: string; title: string; resourceId?: string; color?: string }
 
+function taskRow(target: EventTarget | null) {
+  if (!(target instanceof Element) || target.closest('.calendar-event, .calendar-stage-expander, .mp-gantt')) return
+  return target.closest<HTMLElement>('[data-resource-id]')?.dataset.resourceId
+}
+
 export function ShellCalendar<T extends CalendarEntry>({ context, today, records, sourceLabel, open, onReschedule, setup }: {
   context: Pick<ShellContext, 't' | 'locale' | 'dark'>
   today: Date
@@ -114,14 +122,19 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
 }) {
   const { t, locale, dark } = context
   const calendar = useRef<CalendarRef>(null)
+  const pressedRow = useRef<{ id: string; x: number; y: number } | null>(null)
   const initialView = setup?.initialView ?? workspaceViews[0].options[0].value
   const activePlugins = useMemo(() => setup ? [...plugins, setup.plugin] : plugins, [setup?.plugin])
-  const [mode, setMode] = useState(initialView)
+  const [calendarMode, setMode] = useState(initialView)
+  const timeline = useTimelineViewport(calendar, today, locale, initialView, setup?.timeline)
+  const mode = timeline?.mode ?? calendarMode
+  const CalendarSurface = timeline ? TimelineMotion : CalendarSchedule
   const [title, setTitle] = useState('')
   const [anchor, setAnchor] = useState(today.getTime())
   const views = useMemo(() => ({ ...appearance.views, ...setup?.options.views }), [setup?.options.views])
   const groups = setup?.groups(mode) ?? workspaceViews
-  const [previous, next] = mode.endsWith('Week') ? [t('previousWeek'), t('nextWeek')]
+  const [previous, next] = mode.endsWith('Hour') ? [t('previousHour'), t('nextHour')]
+    : mode.endsWith('Week') ? [t('previousWeek'), t('nextWeek')]
     : mode.endsWith('Day') ? [t('previousDay'), t('nextDay')]
     : mode.endsWith('Year') ? [t('previousYear'), t('nextYear')] : [t('previousMonth'), t('nextMonth')]
   const controls = { ...defaultAppearance, dark, tone: 'content', size: 'sm', fontSize: 'sm' } as const
@@ -137,26 +150,30 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
     <section aria-label={t('calendar')} className="@container flex min-h-96 flex-1 flex-col text-record-ink">
       <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 px-2 py-1.5">
         <h2 className="grow text-center font-semibold first-letter:uppercase" aria-live="polite">
-          {title}
+          {timeline ? <TimelineTitle {...timeline.heading} /> : title}
         </h2>
         <div className="flex items-center gap-2">
-          <ButtonControl label={t('today')} appearance={controls} onClick={() => calendar.current?.getApi().today()} />
+          <ButtonControl label={t('today')} appearance={controls} onClick={() => timeline ? timeline.navigate(0) : calendar.current?.getApi().today()} />
           <ControlGroup appearance={controls}>
             <Hint content={previous} hoverable={false} trigger={
               <ButtonControl label={previous} iconOnly leading={<IconChevronLeft />} appearance={controls}
-                onClick={() => calendar.current?.getApi().prev()} />
+                onClick={() => timeline ? timeline.navigate(-1) : calendar.current?.getApi().prev()} />
             } />
             <Hint content={next} hoverable={false} trigger={
               <ButtonControl label={next} iconOnly leading={<IconChevronRight />} appearance={controls}
-                onClick={() => calendar.current?.getApi().next()} />
+                onClick={() => timeline ? timeline.navigate(1) : calendar.current?.getApi().next()} />
             } />
           </ControlGroup>
         </div>
         {groups.map(({ label, options }) => (
           <ToggleGroup key={label} aria-label={t(label)} value={[mode]} className="flex max-w-full overflow-x-auto"
             onValueChange={([value], details) => {
-              if (!value) return details.cancel()
-              calendar.current?.getApi().changeView(value)
+              if (!value) {
+                timeline?.changeScale(mode)
+                return details.cancel()
+              }
+              if (timeline) timeline.changeScale(value)
+              else calendar.current?.getApi().changeView(value)
             }}>
             <ControlGroup appearance={controls}>
               {options.map(({ value, label }) => {
@@ -177,15 +194,31 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
           </ToggleGroup>
         ))}
       </div>
-      <div className="crm-calendar min-h-0 flex-1 overflow-hidden rounded-md border border-record-divider bg-record-row">
-        <CalendarSchedule>
+      <div ref={timeline?.host} className="crm-calendar min-h-0 flex-1 overflow-hidden rounded-md border border-record-divider bg-record-row"
+        onPointerDownCapture={setup?.rowDates ? event => {
+          const id = taskRow(event.target)
+          pressedRow.current = id ? { id, x: event.clientX, y: event.clientY } : null
+        } : undefined}
+        onClick={setup?.rowDates && timeline ? event => {
+          const id = taskRow(event.target)
+          const pressed = pressedRow.current
+          pressedRow.current = null
+          // The browser can target the lane when a drag ends over Scheduler's
+          // event mirror. Navigating then interrupts the eventChange callback.
+          if (event.detail && (!pressed || pressed.id !== id ||
+            Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 4)) return
+          const date = id && setup.rowDates?.get(id)
+          if (date) timeline.goTo(date)
+        } : undefined}>
+        <CalendarSurface {...timeline?.transition}>
           {/* Changing locale in place refreshes FullCalendar's NowTimer during React render.
               Recreate that timer with the same view and date. Bookings live outside the grid. */}
           <FullCalendar key={locale} ref={calendar} plugins={activePlugins} schedulerLicenseKey="AGPL-My-Frontend-And-Backend-Are-Open-Source"
             {...appearance} {...setup?.options} views={views}
-            initialView={mode} initialDate={anchor} locale={locale === 'ru' ? ru : 'en'}
+            {...timeline?.options} initialView={mode} initialDate={timeline?.options.mpTimeline.center ?? anchor} locale={locale === 'ru' ? ru : 'en'}
             headerToolbar={false} height="100%" eventsHint={t('events')} noEventsContent={t('noEvents')} allDayText={t('allDay')}
             datesSet={({ view }) => {
+              if (setup?.timeline) return
               setMode(view.type)
               setAnchor(view.calendar.getDate().getTime())
               if (setup) {
@@ -222,7 +255,7 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
               const record = records.find(row => row.id === event.id)
               if (record) open(record)
             }} />
-        </CalendarSchedule>
+        </CalendarSurface>
       </div>
     </section>
   )
