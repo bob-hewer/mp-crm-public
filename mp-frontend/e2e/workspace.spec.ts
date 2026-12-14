@@ -54,7 +54,7 @@ test.beforeEach(async ({ page, iam }) => {
         return send(layout!)
       case 'POST /drafts':
         expect(req.postData()).toBeNull()
-        return send({ id, revision, values: {} })
+        return route.fulfill({ status: 201, json: { id, revision, values: {} } })
       case 'GET /drafts/' + id: return send({ id, revision, values: draftValues })
       case 'PATCH /drafts/' + id:
         expect(req.postDataJSON().revision).toBe(revision)
@@ -64,7 +64,7 @@ test.beforeEach(async ({ page, iam }) => {
         expect(req.postDataJSON()).toEqual({ revision })
         expect(draftValues).toMatchObject({ name: 'Second' })
         Object.assign(row.values, draftValues)
-        return send(row)
+        return route.fulfill({ status: 201, json: row })
       case 'GET /' + id + '/pipeline': {
         const { stage } = row.values
         const ended = ['lost', 'won'].includes(stage)

@@ -486,7 +486,7 @@ pnpm test src/record-live.test.ts src/records.test.ts src/relations.test.ts src/
 pnpm test:e2e e2e/record-live.spec.ts e2e/field-edit.spec.ts e2e/relation-clear.spec.ts
 ```
 
-The isolated installation check supplies `MPCRM_E2E_RECORD_MARKER` for the record created before restart. The signed-in browser opens the restored object table and verifies the record through its card and a direct reload. Manual sign-in checks without this marker do not require a particular object or record.
+The isolated installation check supplies `MPCRM_E2E_RECORD_MARKER` for the record created before restart. The signed-in browser opens and reloads that card. It then creates a second record through the UI, saves and reloads its draft, submits the draft to Go and checks the returned ID and name against the saved card, a direct reload and the row reopened from the list. Manual sign-in checks without this marker skip record operations.
 
 The live record fixture controls WebSocket frames and HTTP responses independently. It covers reconnection, pending input, access changes, linked values and virtual scrolling across rows and columns. For the server side of the protocol, see the [Go checks with loopback WebSockets](#focused-checks). For changes to actual sign-in, permissions or persistence, verify the affected flow with real services and the relevant accounts.
 

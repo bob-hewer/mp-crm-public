@@ -73,9 +73,38 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
           expect((await catalog).status()).toBe(200)
           await page.getByRole('row').filter({ hasText: marker }).click()
           const card = page.getByRole('region', { name: /^(Record|Карточка)$/ })
-          await expect(card.locator('[data-placement=name] input')).toHaveValue(marker)
+          const name = card.locator('[data-placement=name] input')
+          await expect(name).toHaveValue(marker)
           await page.reload()
-          await expect(card.locator('[data-placement=name] input')).toHaveValue(marker)
+          await expect(name).toHaveValue(marker)
+
+          // Only the disposable installation supplies a marker. Exercise the
+          // browser write path independently of the probe's record and draft.
+          await page.goto('/crm/ContainerSave')
+          await page.getByRole('button', { name: /^(New record|Новая запись)$/ }).click()
+          const value = 'browser-' + marker
+          await name.fill(value)
+          await card.getByRole('button', { name: /^(Save draft|Сохранить черновик)$/ }).click()
+          await expect(card.getByText(/^(Draft saved|Черновик сохранён)$/)).toBeVisible()
+          await page.reload()
+          await expect(name).toHaveValue(value)
+          const save = page.waitForResponse('**/api/web/records/ContainerSave/drafts/*/save')
+          await card.getByRole('button', { name: /^(Create record|Создать запись)$/ }).click()
+          const created = await save
+          expect(created.status()).toBe(201)
+          const row = await created.json()
+          expect(row.values.name).toBe(value)
+          const path = '/crm/ContainerSave/record/' + row.id
+          await expect(page).toHaveURL(path)
+          await expect(name).toHaveValue(value)
+          await page.reload()
+          await expect(name).toHaveValue(value)
+          await page.goto('/crm/ContainerSave')
+          const saved = page.getByRole('row').filter({ hasText: value })
+          await expect(saved).toHaveCount(1)
+          await saved.click()
+          await expect(page).toHaveURL(path)
+          await expect(name).toHaveValue(value)
         } finally {
           await page.goto('/')
           await expectHome()
