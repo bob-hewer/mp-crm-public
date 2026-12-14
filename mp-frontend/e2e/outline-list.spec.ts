@@ -253,6 +253,23 @@ test('keyboard can indent, promote and reorder a branch without losing focus or 
   await expect(page.getByRole('listitem')).toHaveCount(12)
 })
 
+test('a keyboard drop preserves focus explicitly moved to search before the drop render commits', async ({ page }) => {
+  const book = row(page, '2046')
+  await book.press('Space')
+  await page.keyboard.press('ArrowRight')
+  await expect(slot(page)).toHaveAttribute('data-parent', '2047')
+  const search = page.getByRole('textbox')
+  // Schedule both actions in one input turn. Two separate Playwright calls
+  // can let the deferred drag-end render finish before the focus change.
+  await search.evaluate(input => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: ' ', code: 'Space' }))
+    input.focus()
+  })
+  await expect(slot(page)).toHaveCount(0)
+  await expect(book).toHaveAttribute('data-parent', '2047')
+  await expect(search).toBeFocused()
+})
+
 async function groupBy(page: Page, name: string) {
   await page.getByRole('combobox', { name: 'Группировка' }).click()
   await page.getByRole('option', { name, exact: true }).click()

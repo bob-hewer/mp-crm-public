@@ -134,8 +134,11 @@ export function SortableOutline<T>({
     const point = pointer.current
     if (!point || hover !== expected) return
     const { candidate } = locate(point.x, point.y)
-    if (candidate !== hover.candidate) setHover({ slot: hover.slot, candidate })
-    else if (elapsed) setNested(candidate)
+    if (candidate !== hover.candidate) {
+      // dnd-kit schedules moves in a React transition. A frame checking a
+      // displaced row must not replace a more recent, still pending slot.
+      setHover(current => current === expected ? { slot: current.slot, candidate } : current)
+    } else if (elapsed) setNested(candidate)
   })
   useEffect(() => {
     if (!hover.candidate) return
@@ -166,9 +169,14 @@ export function SortableOutline<T>({
     const id = keyboardId.current
     if (id === undefined) return
     const row = list.current?.querySelector<HTMLElement>(`[data-record="${CSS.escape(id)}"]`)
+    if (!source) {
+      keyboardId.current = undefined
+      // A drop can finish after focus has already moved to another control.
+      // Restore only the focus lost by moving the row between DOM parents.
+      if (document.activeElement !== document.body && document.activeElement !== row) return
+    }
     row?.focus({ preventScroll: true })
     row?.scrollIntoView({ block: 'nearest', inline: 'start' })
-    if (!source) keyboardId.current = undefined
   }, [source, destination])
 
   const indicator = (node: Branch<T>) => branchIndicator(node, hierarchy, collapsed, toggle)
