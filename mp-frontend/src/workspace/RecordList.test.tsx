@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { RecordList } from './RecordList'
 import { useWorkspacePreferences } from './preferences'
-import { parentFields, tabOrder } from './record-view-settings'
+import { columnTotal, parentFields, shareableSettings, tabOrder, tableMeasures } from './record-view-settings'
 import type { Schema } from './schema'
 
 const first = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
@@ -20,6 +20,30 @@ const data = { canCreatePersonal: true, canCreateShared: false, items: [personal
   preferences: { version: 2, defaultId: first, favorites: [second] } }
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('offers only scalar totals permitted by the current schema and preserves the logical column key', () => {
+  const amount = { ...field, type: 'currency', attributes: [
+    { ...field.attributes[0], kind: 'decimal', key: 'amountValue' },
+    { ...field.attributes[0], role: 'currency', key: 'amountCurrency' },
+  ] }
+  const money = { ...amount, settings: { currency: 'EUR' } }
+  const date = { ...field, type: 'expression', attributes: [{ ...field.attributes[0], key: 'due', kind: 'date' }] }
+  const blocked = { ...field, attributes: [{ ...field.attributes[0], operators: undefined }] }
+  const model = { ...schema, fields: { name: field, amount: money, due: date, blocked } }
+  expect(columnTotal(amount)?.operations).toEqual(['count'])
+  expect(columnTotal(money)?.operations).toEqual(['sum', 'avg', 'min', 'max', 'count'])
+  expect(columnTotal(date)?.operations).toEqual(['min', 'max', 'count'])
+  expect(columnTotal(field)?.operations).toEqual(['count'])
+  expect(columnTotal({ ...field, multiple: true })).toBeUndefined()
+  expect(columnTotal({ ...field, relation: 'one' })).toBeUndefined()
+  expect(columnTotal({ ...field, settings: { presentation: { list: false } } })).toBeUndefined()
+  expect(columnTotal(blocked)).toBeUndefined()
+  expect(tableMeasures(model, ['name', 'amount', 'blocked'], { name: 'min', due: 'max', amount: 'avg', blocked: 'count' }))
+    .toEqual([expect.objectContaining({ column: 'amount', field: 'amountValue', op: 'avg', unit: 'EUR' })])
+  expect(shareableSettings(model, [], { totals: { amount: 'sum', name: 'count' } })).toBe(true)
+  expect(shareableSettings(model, [], { totals: { due: 'sum' } })).toBe(false)
+  expect(shareableSettings(model, [], { totals: { absent: 'count' } })).toBe(false)
+})
 
 it('retains the canonical order of favorites while ignoring vanished tabs and appending new modes', () => {
   expect(tabOrder(['table', 'list', 'board', first, second], [second, first], [first, 'gallery', 'table', second, 'table']))
@@ -78,6 +102,23 @@ it('only advertises built-ins supported by the schema and respects creation righ
   expect(tabs.getAllByRole('tab').map(tab => tab.getAttribute('aria-label')))
     .toEqual(['Table', 'List', 'Gallery', 'Kanban', 'Calendar', 'Analytics', 'Team', 'Mine'])
   expect(screen.queryByRole('button', { name: 'Add view' })).toBeNull()
+})
+
+it('waits for explicit removal if an active quick filter disappears during a preferences refresh', async () => {
+  const { calls } = await open({ ...data, items: [personal, { ...shared,
+    filter: { field: 'name', op: 'eq', value: 'First' } }] })
+  const bar = within(screen.getByRole('group', { name: 'Quick filters' }))
+  await userEvent.click(bar.getByRole('button', { name: 'Team' }))
+  expect(bar.getByRole('button', { name: 'Remove · Team' })).toBeVisible()
+  calls.mockResolvedValueOnce(Response.json({ version: 3, favorites: [] }))
+    .mockResolvedValueOnce(Response.json({ ...data, items: [personal], preferences: { version: 3, favorites: [] } }))
+  await option('Clear default')
+  const reset = await screen.findByRole('button', { name: 'Remove quick filters' })
+  expect(screen.queryByRole('columnheader')).toBeNull()
+  expect(screen.queryByRole('tablist', { name: 'Views' })).toBeNull()
+  await userEvent.click(reset)
+  expect(screen.getByRole('tab', { selected: true })).toHaveAccessibleName('Mine')
+  expect(screen.queryByRole('group', { name: 'Quick filters' })).toBeNull()
 })
 
 it('opens the existing view editor with the plus button, without posting until confirmed', async () => {

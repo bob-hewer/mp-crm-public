@@ -19,6 +19,8 @@ const features = tableFeatures({
 
 export type RecordColumns<T extends object> = TableOptions<typeof features, T>['columns']
 
+export type TableFooter = { label: string; cells: ReadonlyMap<string, string> }
+
 export type EditColumns = {
   move: (id: string, target: string, after: boolean) => void
   resize?: (id: string, width: number) => void
@@ -68,12 +70,13 @@ type TableProps<T extends object> = {
   lineCount?: 1 | 2 | 4
   editColumns?: EditColumns
   rowColor?: (row: T) => string | undefined
+  footer?: TableFooter
 }
 
 // The scroll viewport owns overflow at narrow widths. Only horizontal rules
 // separate rows, so a table can also span a card with its own outside frame.
 export function RecordTable<T extends object>({
-  label, emptyLabel, data, columns, rowId, alignEnd, virtual, sort, onSortChange, onRowOpen, selectRow, lineCount, editColumns, rowColor,
+  label, emptyLabel, data, columns, rowId, alignEnd, virtual, sort, onSortChange, onRowOpen, selectRow, lineCount, editColumns, rowColor, footer,
 }: TableProps<T>) {
   const [localSort, setSorting] = useState<SortingState>([])
   const sorting = useMemo(() => sort?.map(({ field, desc }) => ({ id: field, desc })) ?? localSort, [sort, localSort])
@@ -96,13 +99,14 @@ export function RecordTable<T extends object>({
   const columnTracks = view.columns ?? leaves.map((_, i) => i)
   const rowTracks = view.rows ?? rows.map((_, i) => i)
   const pageStart = virtual?.pageOnly ? virtual.offset ?? 0 : 0
+  const rowCount = (virtual?.total ?? view.total) + groups.length + Number(!!footer)
   const wrap = lineCount === 4 ? 'line-clamp-4' : lineCount === 2 ? 'line-clamp-2' : undefined
 
   return (
     <div ref={view.mount} className="w-full min-w-0 overflow-auto bg-surface"
       tabIndex={virtual ? 0 : undefined} style={virtual ? { height: virtual.height } : undefined}
       onBlur={virtual ? () => view.setFocus(undefined) : undefined}>
-      <table aria-label={label} aria-rowcount={virtual ? (virtual.total ?? view.total) + groups.length : undefined}
+      <table aria-label={label} aria-rowcount={virtual ? rowCount : undefined}
         aria-colcount={view.width ? leaves.length : undefined}
         style={view.width ? { width: view.totalWidth } : undefined}
         className={`w-full whitespace-nowrap border-y border-record-divider ${textClasses('body', 'sm')} ${view.width ? 'table-fixed' : ''} ${view.fixedWidth ? '' : 'min-w-full'}`}>
@@ -211,6 +215,17 @@ export function RecordTable<T extends object>({
             <tr><td className="p-6 text-center text-muted" colSpan={columnTracks.length}>{emptyLabel}</td></tr>
           )}
         </tbody>
+        {footer && <tfoot aria-label={footer.label} className="sticky bottom-0 z-10 bg-record-header text-record-header-ink">
+          <tr aria-rowindex={virtual ? rowCount : undefined} className="border-t border-record-divider">
+            {columnTracks.map((col, index) => {
+              if (typeof col !== 'number') return <td key={'gap-' + index} aria-hidden />
+              const id = leaves[col].id
+              const text = footer.cells.get(id)
+              return <td key={id} aria-colindex={view.width ? col + 1 : undefined} title={text} style={view.styles?.[col]}
+                className="truncate bg-record-header px-3 py-2 font-semibold tabular-nums">{text}</td>
+            })}
+          </tr>
+        </tfoot>}
       </table>
     </div>
   )

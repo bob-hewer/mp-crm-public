@@ -1,136 +1,102 @@
 import { setupI18n } from '@lingui/core'
 import { useMemo, useState, type ReactNode } from 'react'
-import { z } from 'zod'
+import { IconSearch, IconX } from '@tabler/icons-react'
 import en from '../../resources/i18n/en/filter.json'
 import ru from '../../resources/i18n/ru/filter.json'
 import { ButtonControl, InputControl, ToggleControl } from '../ui/ActionControls'
 import { SelectControl } from '../ui/ChoiceControls'
 import { CrmField } from '../ui/CrmField'
-import { checkInput } from '../ui/feedback/validation'
+import { Tag } from '../ui/Tag'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { SwitchControl } from '../ui/ValueControls'
-import { label, options, type Schema } from './schema'
+import {
+  attributes, combineFilter, conjunction, empty, encode, fits, group, hasOpaque, list, operand, restore, rule, terms,
+  type Draft, type Preset,
+} from './filter-model'
 import { type Screen, useLabels } from './runtime'
 
-type Attribute = { key: string; kind: string; title: string; ops: string[]; items: Record<string, string> }
-type Draft = { id: string; negated: boolean } & (
-  | { kind: 'rule'; attr: Attribute; op: string; values: string[] }
-  | { kind: 'group'; op: 'and' | 'or'; args: Draft[] }
-  | { kind: 'saved'; original: object }
-)
-const supported = new Set(['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'contains', 'startsWith', 'notContains', 'oneOf', 'notOneOf', 'isNull'])
-const list = (op: string) => op === 'oneOf' || op === 'notOneOf'
-const empty = (attr: Attribute) => attr.kind === 'boolean' ? 'false' : ''
-const node = () => ({ id: crypto.randomUUID(), negated: false })
-const rule = (attr: Attribute): Draft => ({ ...node(), kind: 'rule', attr, op: attr.ops[0], values: [empty(attr)] })
-const group = (args: Draft[], op: 'and' | 'or' = 'and'): Draft => ({ ...node(), kind: 'group', op, args })
-
-function attributes(schema: Schema) {
-  const result = new Map<string, Attribute>()
-  for (const [name, field] of Object.entries(schema.fields)) {
-    const title = label(name, field)
-    for (const attr of field.attributes) {
-      const ops = attr.operators?.filter(op => supported.has(op)) ?? []
-      if (ops.length) {
-        const items = attr.filterTargets?.map(key => [key, key])
-          ?? (field.settings?.allowCustomOptions ? [] : options(field).map(item => [item.key, item.label]))
-        result.set(attr.key, { key: attr.key, ops, kind: attr.kind.replace(/\[\]$/, ''), items: Object.fromEntries(items),
-          title: title + (field.attributes.length > 1 ? ' · ' + attr.key : '') })
-      }
-      // Membership uses the relation's logical name, not its storage attribute.
-      if (attr.operators?.includes('has')) {
-        const targets = field.relation === 'parent' || field.relation === 'parents' ? field.targets ?? [] : ['']
-        for (const target of targets) {
-          const key = target ? name + ':' + target : name
-          result.set(key, { key, kind: 'uuid', title: target ? title + ' · ' + target : title, ops: ['has'], items: {} })
-        }
-      }
-    }
-  }
-  return result
-}
-
-function operand(attr: Attribute, text: string) {
-  const { kind, items } = attr
-  if (!text || Object.keys(items).length && !Object.hasOwn(items, text)) return
-  if (kind === 'integer' || kind === 'duration' || kind === 'decimal') {
-    const parsed = checkInput({ type: kind }, text)
-    if (parsed.status === 'ok' && (typeof parsed.value === 'number' || typeof parsed.value === 'string')) return parsed.value
-    return
-  }
-  if (kind === 'boolean') return text === 'true'
-  if (kind === 'date') return z.iso.date().safeParse(text).data
-  if (kind === 'datetime') return z.iso.datetime({ offset: true }).safeParse(text).data
-  if (kind === 'uuid') return z.guid().lowercase().safeParse(text).data
-  return text
-}
-
-const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
-
-function restore(value: object, fields: Map<string, Attribute>): Draft {
-  // Only restore editable shapes that round-trip exactly. Paths, formulas and
-  // new operand formats survive edits to sibling conditions in saved views.
-  const saved: Draft = { ...node(), kind: 'saved', original: value }
-  if (!isObject(value)) return saved
-  const { op, args, field } = value
-  const size = Object.keys(value).length
-  if (size === 2 && Array.isArray(args) && args.length && args.every(isObject)) {
-    if (op === 'and' || op === 'or') return group(args.map(arg => restore(arg, fields)), op)
-    if (op === 'not' && args.length === 1) {
-      const child = restore(args[0], fields)
-      if (!child.negated) return { ...child, negated: true }
-    }
-  }
-  const attr = typeof field === 'string' && fields.get(field)
-  if (!attr || typeof op !== 'string' || !attr.ops.includes(op)) return saved
-  if (op === 'isNull' && size === 2) return { ...node(), kind: 'rule', attr, op, values: [empty(attr)] }
-  const raw = list(op) ? value.value : [value.value]
-  if (size !== 3 || op === 'isNull' || !Array.isArray(raw) || !raw.length ||
-    raw.some(item => !['boolean', 'string', 'number'].includes(typeof item) || operand(attr, String(item)) !== item)) return saved
-  return { ...node(), kind: 'rule', attr, op, values: raw.map(String) }
-}
-
-function encode(draft: Draft): object | undefined {
-  let condition: object
-  if (draft.kind === 'saved') condition = draft.original
-  else if (draft.kind === 'group') {
-    const args = draft.args.map(encode)
-    if (args.includes(undefined)) return
-    condition = { op: draft.op, args }
-  } else {
-    const { attr, op } = draft
-    condition = { field: attr.key, op }
-    if (op !== 'isNull') {
-      const values = draft.values.map(text => operand(attr, text))
-      if (values.includes(undefined)) return
-      condition = { ...condition, value: list(op) ? values : values[0] }
-    }
-  }
-  return draft.negated ? { op: 'not', args: [condition] } : condition
-}
-
-function fits(value: object) {
-  let count = 0
-  function visit(expr: object, depth: number): boolean {
-    if (++count > 64 || depth > 10) return false
-    return !('args' in expr && Array.isArray(expr.args)) || expr.args.every(arg => !isObject(arg) || visit(arg, depth + 1))
-  }
-  return visit(value, 1) && new TextEncoder().encode(JSON.stringify(value)).length <= 16 * 1024
-}
-
-export function Filter({ dark, schema, value, onClose, onApply }: Screen & {
-  value?: object; onClose: () => void; onApply: (filter?: object) => void
-}) {
-  const { t, input, primary, i18n } = useLabels(dark)
-  const locale = i18n.locale === 'ru' ? 'ru' : 'en'
+function useFilterLabels(dark: boolean) {
+  const ui = useLabels(dark)
+  const locale = ui.i18n.locale === 'ru' ? 'ru' : 'en'
   const labels = useMemo(() => setupI18n({ locale, messages: { en, ru: ru satisfies typeof en } }), [locale])
   const f = (key: keyof typeof en) => labels._(key)
+  return { ...ui, f, locale, operator: (name: string) => Object.hasOwn(en, name) ? f(name as keyof typeof en) : ui.t(name) }
+}
+
+function AppliedTags({ dark, active, change }: { dark: boolean; active: Preset[]; change: (next: Preset[]) => void }) {
+  const { t, input } = useLabels(dark)
+  return active.map(preset => <Tag key={preset.id} shape="pill" label={preset.name}
+    appearance={{ ...input, size: 'sm', fontSize: 'sm', variant: 'soft', tone: 'accent' }}
+    trailingAction={{ label: t('remove') + ' · ' + preset.name, icon: <IconX />,
+      onClick: () => change(active.filter(item => item.id !== preset.id)) }} />)
+}
+
+type Changes = { filter?: object; search?: string; quick?: Preset[] }
+
+export function FilterTags({ dark, schema, value, favorites, active, search, change, edit }: Pick<Screen, 'dark' | 'schema'> & {
+  value?: object; favorites: Preset[]; active: Preset[]; search?: string
+  change: (patch: Changes) => void; edit: () => void
+}) {
+  const { t, f, operator, input } = useFilterLabels(dark)
+  const fields = useMemo(() => attributes(schema), [schema])
+  const manual = useMemo(() => terms(value).map(term => restore(term, fields)), [fields, value])
+  const choices = manual.some(hasOpaque) ? [] : favorites.filter(item =>
+    !active.some(preset => preset.id === item.id) && item.filter !== value)
+  if (!choices.length && !manual.length && !search && !active.length) return null
+  const appearance = { ...input, size: 'sm', fontSize: 'sm', variant: 'soft', tone: 'accent' } as const
+  function caption(draft: Draft): string {
+    const prefix = draft.negated ? f('not') + ' ' : ''
+    if (draft.kind === 'saved') return prefix + f('saved')
+    if (draft.kind === 'group') return prefix + f(draft.op) + ' · ' + draft.args.length
+    const { attr, op } = draft
+    const values = op === 'isNull' ? [] : draft.values.map(value => Object.hasOwn(attr.items, value) ? attr.items[value] :
+      attr.kind === 'boolean' ? f(value === 'true' ? 'yes' : 'no') : value)
+    return prefix + [attr.title, operator(op), values.join(', ')].filter(Boolean).join(' · ')
+  }
+  return <div role="group" aria-label={f('quickFilters')}
+    className="flex max-h-32 shrink-0 flex-wrap items-center gap-1 overflow-y-auto px-(--shell-gutter) py-1">
+    {choices.map(item => {
+      const quick = [...active, item]
+      const combined = combineFilter(value, quick)
+      return <Tag key={item.id} shape="pill" label={item.name} appearance={{ ...appearance, variant: 'outline', tone: 'content' }}
+        disabled={!!combined && !fits(combined)} onClick={() => change({ quick })} />
+    })}
+    {search && <Tag shape="pill" label={search} appearance={appearance} leading={<IconSearch />}
+      trailingAction={{ label: t('clearSearch'), icon: <IconX />, onClick: () => change({ search: undefined }) }} />}
+    {manual.map((draft, index) => {
+      const title = caption(draft)
+      return <Tag key={draft.id} shape="pill" label={title} appearance={appearance} onClick={edit}
+        trailingAction={{ label: t('remove') + ' · ' + title, icon: <IconX />,
+          onClick: () => change({ filter: conjunction(terms(value).filter((_, i) => i !== index)) }) }} />
+    })}
+    <AppliedTags dark={dark} active={active} change={quick => change({ quick })} />
+  </div>
+}
+
+export function Filter({ dark, schema, value, presets = [], active = [], onClose, onApply }: Screen & {
+  value?: object; presets?: Preset[]; active?: Preset[]
+  onClose: () => void; onApply: (filter?: object, quick?: Preset[]) => void
+}) {
+  const { t, input, primary, f, locale, operator } = useFilterLabels(dark)
   const fields = useMemo(() => attributes(schema), [schema])
   const first = fields.values().next().value
-  const [root, setRoot] = useState(() => value ? restore(value, fields) : first && rule(first))
+  const [root, setRoot] = useState(() => value ? restore(value, fields) : !active.length && first ? rule(first) : undefined)
+  const [manualEdit, setManualEdit] = useState(false)
+  const [quick, setQuick] = useState(active)
+  const [choice, choose] = useState('')
+  const preset = presets.find(item => item.id === choice)
+  const outdated = quick.some(item => !presets.some(next => next.id === item.id && next.version === item.version))
   const result = root && encode(root)
-  const overLimit = result && !fits(result)
+  const combined = combineFilter(result, quick)
+  const overLimit = combined && !fits(combined)
+  const blank = !value && !manualEdit
+  function addPreset(replace: boolean) {
+    if (!preset) return
+    if (replace || blank) setRoot(undefined)
+    setQuick(replace ? [preset] : [...quick, preset])
+    choose('')
+  }
   const names = Object.fromEntries(Array.from(fields, ([key, attr]) => [key, attr.title]))
   function select(title: string, items: Record<string, string>, selected: string, change: (key: string) => void) {
     return <CrmField widthUnits="full" standalone dark={dark} fieldType="enum" label={title}>
@@ -163,7 +129,7 @@ export function Filter({ dark, schema, value, onClose, onApply }: Screen & {
           const attr = fields.get(key)
           if (attr && attr !== draft.attr) update({ ...rule(attr), id: draft.id, negated: draft.negated })
         })}
-        {select(t('operator'), Object.fromEntries(draft.attr.ops.map(op => [op, Object.hasOwn(en, op) ? f(op as keyof typeof en) : t(op)])),
+        {select(t('operator'), Object.fromEntries(draft.attr.ops.map(op => [op, operator(op)])),
           draft.op, op => update({ ...draft, op, values: list(op) ? draft.values : draft.values.slice(0, 1) }))}
         {draft.op !== 'isNull' && <div className="grid min-w-0 gap-2">
           {draft.values.map((text, i) => {
@@ -191,11 +157,27 @@ export function Filter({ dark, schema, value, onClose, onApply }: Screen & {
     <Modal open onClose={onClose} title={t('filter')}>
       <div className="flex max-h-[90dvh] w-[min(48rem,94vw)] max-w-full flex-col gap-3 p-3">
         <h2 className="font-semibold">{t('filter')}</h2>
-        <div className="min-h-0 overflow-auto">{root ? render(root, setRoot) : t('noFields')}</div>
+        <div className="grid min-h-0 gap-2 overflow-auto">
+          {!!presets.length && !(root && hasOpaque(root)) && <div className="flex flex-wrap items-end gap-2">
+            {select(f('quick'), Object.fromEntries(presets.map(item => [item.id, item.name])), choice, choose)}
+            <ButtonControl label={f('append')} appearance={input}
+              disabled={!preset || quick.some(item => item.id === choice) || !!root && !blank && !result}
+              onClick={() => addPreset(false)} />
+            <ButtonControl label={f('replace')} appearance={input} disabled={!preset} onClick={() => addPreset(true)} />
+          </div>}
+          {!!quick.length && <div className="flex flex-wrap gap-1">
+            <AppliedTags dark={dark} active={quick} change={setQuick} />
+          </div>}
+          {outdated && <span role="alert">{t('missingView')}</span>}
+          {root ? render(root, next => { setManualEdit(true); setRoot(next) }) :
+            first ? <ButtonControl label={f('add')} appearance={input}
+              onClick={() => { setManualEdit(true); setRoot(rule(first)) }} /> : t('noFields')}
+        </div>
         {overLimit && <span role="alert">{f('limit')}</span>}
         <div className="flex flex-wrap gap-2">
-          <ButtonControl label={t('apply')} appearance={{ ...primary, size: 'md' }} disabled={!result || overLimit}
-            onClick={() => result && onApply(result)} />
+          <ButtonControl label={t('apply')} appearance={{ ...primary, size: 'md' }}
+            disabled={outdated || !!root && !result || !combined || overLimit}
+            onClick={() => quick.length ? onApply(result, quick) : onApply(result)} />
           <ButtonControl label={t('clear')} appearance={input} onClick={() => onApply()} />
           <ButtonControl label={t('cancel')} appearance={input} onClick={onClose} />
         </div>

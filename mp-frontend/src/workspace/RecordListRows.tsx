@@ -6,6 +6,7 @@ import type { RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { ControlAvatar } from '../ui/ControlAvatar'
 import { Tag } from '../ui/Tag'
+import { Alert } from '../ui/feedback/Feedback'
 import { defaultAppearance } from '../ui/control-appearance'
 import { CheckboxControl } from '../ui/ValueControls'
 import { GalleryCard, RecordGrid } from '../ui/records/RecordCard'
@@ -13,7 +14,10 @@ import { RecordLine, type LineLayout } from '../ui/records/RecordLine'
 import { RecordList as List } from '../ui/records/RecordList'
 import { LiveRecordTable } from '../ui/records/LiveRecordTable'
 import type { ColumnLayout } from '../ui/records/table-window'
-import { type Criteria, titleKey } from './board-model'
+import { type Criteria, quantity, titleKey } from './board-model'
+import { LoadError, useGroups } from './Boards'
+import { usePresentationUpdates } from './presentation'
+import { maxTableMeasures, tableMeasures, type ViewSettings } from './record-view-settings'
 import { useLabels, type Screen } from './runtime'
 import { useFieldDisplay } from './field-display'
 import { label } from './schema'
@@ -32,6 +36,7 @@ type Source = Screen & Appearance & {
   mode: RowMode
   fields: string[]
   columnLayout: ColumnLayout
+  totals?: ViewSettings['totals']
   decoration?: ColorPlan
   locked?: boolean
   applyColumns: (fields: string[], styles: ColumnLayout) => void
@@ -163,9 +168,36 @@ function Page(props: Props) {
   </>
 }
 
+function useTableTotals(props: Props) {
+  const { schema, fields, totals, criteria, dark, csrfToken, display } = props
+  const { i18n, t } = useLabels(dark)
+  const plan = useMemo(() => tableMeasures(schema, fields, totals), [schema, fields, totals])
+  const overLimit = plan.length > maxTableMeasures
+  const result = useGroups(props, criteria, undefined, overLimit ? [] : plan.map(({ field, op }) => ({ field, op })))
+  const reload = () => void result.refetch()
+  usePresentationUpdates(result.isError ? undefined : result.data?.scope, csrfToken, reload)
+  if (!plan.length) return {}
+  const groups = result.data?.groups
+  if (overLimit) return { error: <Alert dark={dark} tone="warning" title={t('totalLimit')} /> }
+  if (result.isError || groups && (groups.length !== 1 || groups[0].values.length !== plan.length)) {
+    return { error: <LoadError error={result.error} dark={dark} reload={reload} /> }
+  }
+  const cells = new Map<string, string>()
+  for (const [index, { column, field, kind, op, unit }] of plan.entries()) {
+    const raw = groups?.[0].values[index]
+    const value = raw === undefined ? t('loading') : raw === null ? '—' :
+      op !== 'count' && (kind === 'date' || kind === 'datetime')
+        ? display({ ...schema.fields[column], type: kind }, { [field]: raw }, column)
+        : quantity(raw, unit, i18n.locale, '—')
+    cells.set(column, t('total.' + op) + ' · ' + value)
+  }
+  return { footer: { label: t('tableTotals'), cells } }
+}
+
 function Table(props: Props) {
   const { fields, columnLayout, csrfToken, schema, criteria, order, lines, status, total, refresh, open, sort } = props
   const { t } = useLabels(props.dark)
+  const { footer, error } = useTableTotals(props)
   const [height, resize] = useState(0)
   const area = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -179,9 +211,11 @@ function Table(props: Props) {
       sortAttribute: field.attributes.find(attr => attr.sortable)?.key }
   }).sort((a, b) => pinOrder(columnLayout, a.id) - pinOrder(columnLayout, b.id)), [fields, schema, props.display, columnLayout])
   return <div className="flex min-h-0 flex-1 flex-col p-(--shell-gutter)">
+    {error}
     <div className="flex min-h-0 flex-1 flex-col" ref={area}>
       {height > 0 && <LiveRecordTable key={JSON.stringify([...fields].sort())} object={schema.object} csrfToken={csrfToken} label={props.label}
         emptyLabel={t('empty')} query={criteria} columns={columns} initialSort={order} onOrderChange={sort} decoration={props.decoration}
+        footer={footer}
         editColumns={{
           resizeLabel: id => t('columnWidth') + ' · ' + label(id, schema.fields[id]),
           resize: props.locked ? undefined : (id, width) => props.applyColumns(fields, {

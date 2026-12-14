@@ -8,7 +8,7 @@ import { Modal } from '../ui/Modal'
 import { CheckboxControl } from '../ui/ValueControls'
 import type { ColumnLayout } from '../ui/records/table-window'
 import { Choice, TextEntry, Toggle } from './BuilderFields'
-import { parentFields, type ViewSettings } from './record-view-settings'
+import { columnTotal, maxTableMeasures, parentFields, tableMeasures, type ViewSettings } from './record-view-settings'
 import type { Appearance } from './RecordListRows'
 import { useLabels, type Screen } from './runtime'
 import { label } from './schema'
@@ -29,18 +29,21 @@ export function SearchDialog({ dark, value, close, apply }: Props & { value?: st
   </Modal>
 }
 
-export function ViewDialog({ dark, active, save, close, personal, shared, pending, disabled, error }: Props & {
+export function ViewDialog({ dark, active, save, close, personal, shared, pending, disabled, error, hasFilter, preset }: Props & {
   active?: { name: string; scope: string }
   personal: boolean
   shared: boolean
   pending: boolean
   disabled: boolean
   error: unknown
-  save: (name: string, scope: string) => void
+  hasFilter: boolean
+  preset: boolean
+  save: (name: string, scope: string, filterOnly: boolean) => void
 }) {
   const { t, input, primary, problem } = useLabels(dark)
   const [name, setName] = useState(active?.name ?? '')
   const [scope, setScope] = useState(active?.scope ?? (personal ? 'personal' : 'shared'))
+  const [filterOnly, setFilterOnly] = useState(hasFilter && preset)
   const allowed = scope === 'personal' ? personal : shared
   const title = t(active ? 'updateView' : 'saveView')
   return <Modal open onClose={close} title={title}>
@@ -49,11 +52,12 @@ export function ViewDialog({ dark, active, save, close, personal, shared, pendin
         <TextEntry dark={dark} label={t('viewName')} value={name} change={setName} disabled={pending} />
         {!active && personal && shared && <Choice dark={dark} label={t('visibility')} items={['personal', 'shared']}
           value={scope} display={key => t(key + 'View')} change={setScope} disabled={pending} />}
-        <p className="text-sm text-muted">{t('viewStorage')}</p>
+        {hasFilter && <Toggle dark={dark} label={t('filterOnly')} checked={filterOnly} change={setFilterOnly} />}
+        <p className="text-sm text-muted">{t(filterOnly ? 'filterStorage' : 'viewStorage')}</p>
         {!!error && <Alert tone="error" dark={dark} title={problem(error)} />}
         <ButtonControl label={title} appearance={{ ...primary, size: 'md' }}
           disabled={disabled || pending || !allowed || !name.trim() || Array.from(name.trim()).length > 128}
-          onClick={() => save(name.trim(), scope)} />
+          onClick={() => save(name.trim(), scope, filterOnly)} />
         <ButtonControl label={t('cancel')} appearance={input} onClick={close} disabled={pending} />
       </div>
     </FieldSet>
@@ -128,6 +132,19 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
   const [locked, lock] = useState(settings.locked ?? false)
   const [layout, style] = useState(styles)
   const [selected, select] = useState('')
+  const [totals, setTotals] = useState<ViewSettings['totals']>()
+  const source = selected && columnTotal(schema.fields[selected])
+  const saved = totals ?? settings.totals
+  const selectedTotal = saved?.[selected]
+  const overLimit = !!height && Object.keys(saved ?? {}).length > maxTableMeasures
+  function setTotal(value: string) {
+    // Drop obsolete column choices on an explicit edit, never on a catalog refresh.
+    const next = Object.fromEntries(tableMeasures(schema, available, saved).map(item => [item.column, item.op]))
+    const operation = source && source.operations.find(op => op === value)
+    if (operation) next[selected] = operation
+    else delete next[selected]
+    setTotals(next)
+  }
   const [width, setWidth] = useState('')
   const valid = !width || /^\d+$/.test(width) && Number(width) >= 40 && Number(width) <= 4096
   const parents = list ? parentFields(schema) : []
@@ -162,9 +179,13 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
           <Choice dark={dark} label={t('pinColumn')} value={layout[selected]?.pinned ?? 'unpinned'}
             items={['unpinned', 'left', 'right']} display={key => t(key === 'left' ? 'pinLeft' : key === 'right' ? 'pinRight' : key)}
             change={side => style({ ...layout, [selected]: { ...layout[selected], pinned: side === 'left' || side === 'right' ? side : undefined } })} />
+          {source && <Choice dark={dark} label={t('columnTotal')}
+            value={selectedTotal && source.operations.includes(selectedTotal) ? selectedTotal : 'none'}
+            items={['none', ...source.operations]} display={op => t('total.' + op)} change={setTotal} />}
           <ButtonControl appearance={input} label={t('resetColumn')} disabled={locked}
-            onClick={() => { style({ ...layout, [selected]: {} }); setWidth('') }} />
+            onClick={() => { style({ ...layout, [selected]: {} }); setWidth(''); if (selectedTotal) setTotal('none') }} />
         </div>}
+        {overLimit && <Alert dark={dark} tone="warning" title={t('totalLimit')} />}
         <TextEntry dark={dark} label={t('findField')} required={false} value={query} change={search} />
         <div className="flex gap-2">
           <ButtonControl label={t('selectAll')} appearance={input} onClick={() => choose([...new Set([...draft, ...matches])])} />
@@ -193,8 +214,9 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
             </div>
           })}
         </div>
-        <ButtonControl label={t('apply')} appearance={{ ...primary, size: 'md' }} disabled={!valid || !draft.length || draft.length > 1000}
+        <ButtonControl label={t('apply')} appearance={{ ...primary, size: 'md' }} disabled={!valid || overLimit || !draft.length || draft.length > 1000}
           onClick={() => apply(draft, layout, {
+            ...(totals && { totals }),
             ...(height && height !== lines && { lines: height }),
             ...(height && locked !== !!settings.locked && { locked }),
             ...(parents.length && (parent !== '$none' || settings.parentField) && { parentField: parent === '$none' ? null : parent }),

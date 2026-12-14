@@ -322,6 +322,80 @@ test('save columns, favorite and select the default view, then delete it', async
   await expect(page.getByRole('tab', { name: 'Table' })).toHaveAttribute('aria-selected', 'true')
 })
 
+test('table totals use the complete filtered search and refresh outside the live window', async ({ page, iam }) => {
+  const viewId = '95e42062-6aa6-4f4b-88be-bb32837def93'
+  const filter = { field: 'stage', op: 'eq', value: 'new' }
+  const amount = { type: 'currency', multiple: false, create: true, update: true,
+    settings: { label: 'Price', currency: 'EUR' },
+    attributes: [{ key: 'amountValue', role: 'value', kind: 'decimal', sortable: true, operators: ['eq'] }] }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: { ...schema, fields: { ...fields, amount } } }))
+  await page.route('**/api/web/records/Order/views', route => route.fulfill({ json: {
+    items: [{ id: viewId, name: 'Prices', editable: true, scope: 'personal', version: 1, filter }],
+    preferences: { version: 1, defaultId: viewId, favorites: [] }, canCreatePersonal: true, canCreateShared: false,
+  } }))
+  let push: WebSocketRoute | undefined
+  let cursor = 17
+  let current = '9007199254740993.125'
+  const requests: object[] = []
+  await page.routeWebSocket('**/api/web/live', ws => {
+    let selection = 0
+    ws.onMessage(message => {
+      const { query, after } = JSON.parse(String(message))
+      if (!query) {
+        push = ws
+        ws.send(JSON.stringify({ type: 'ready', cursor: after }))
+        return
+      }
+      const row = { id, version: 1, values: { name: 'First', stage: 'new', amountValue: '12' } }
+      ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor, selection: ++selection,
+        page: { items: [row], order: [id], total: 7000, nextCursor: 'another' } }))
+    })
+  })
+  await page.route('**/api/web/presentation/analytics', route => {
+    const body = route.request().postDataJSON()
+    requests.push(body)
+    return route.fulfill({ json: {
+      scope: { revision: 'r', acl: 2, objects: ['Order'], cursor },
+      groups: [{ keys: [], values: [current], drilldown: body.query }],
+    } })
+  })
+  const options = async (label: string) => {
+    await page.getByRole('tab', { name: 'Prices' }).hover()
+    await page.getByRole('button', { name: 'View options' }).click()
+    await page.getByRole('menuitem', { name: label, exact: true }).click()
+    return page.getByRole('dialog')
+  }
+  await page.goto('/crm/Order')
+  const dialog = await options('Search records')
+  await dialog.getByRole('textbox').fill('First')
+  await dialog.getByRole('button', { name: 'Apply' }).click()
+  await options('Columns')
+  expect(requests).toEqual([])
+  await dialog.getByRole('button', { name: 'Column settings · Price' }).click()
+  await dialog.getByRole('combobox', { name: 'Column total' }).click()
+  await page.getByRole('option', { name: 'Sum', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Apply' }).click()
+  const totals = page.getByRole('rowgroup', { name: 'Totals for all matching records' })
+  await expect(totals).toContainText('Sum · 9,007,199,254,740,993.125 EUR')
+  const body = { kind: 'metric', object: 'Order', query: { filter, search: 'First' }, measures: [{ field: 'amountValue', op: 'sum' }] }
+  await expect.poll(() => !!push).toBe(true)
+  expect(requests.length).toBeGreaterThan(0)
+  requests.forEach(request => expect(request).toEqual(body))
+  const reads = requests.length
+  current = '63.8'
+  push!.send(JSON.stringify({ type: 'update', cursor: ++cursor, changes: [{ object: 'Order' }] }))
+  await expect(totals).toContainText('Sum · 63.8 EUR')
+  expect(requests.length).toBeGreaterThan(reads)
+  expect(requests.at(-1)).toEqual(body)
+  const preferences = () => iam.requests.find(req => req.method() === 'PUT' && req.url().endsWith('/workspace/preferences'))
+  await expect.poll(() => preferences()?.postDataJSON().values).toEqual({
+    'recordViews.Order': { tabs: { [viewId]: { totals: { amount: 'sum' } } } },
+  })
+  await page.reload()
+  await expect(totals).toContainText('Sum · 63.8 EUR')
+  expect(requests.at(-1)).toEqual({ ...body, query: { filter } })
+})
+
 test('a saved table restores sticky columns and a keyboard-adjusted width', async ({ page }) => {
   const viewId = '95e42062-6aa6-4f4b-88be-bb32837def93'
   const columns = [{ field: 'name', width: 180, pinned: 'left' }, { field: 'stage', width: 1900 }]
@@ -453,6 +527,57 @@ test('one live row can be selected in a table and opened from the line or galler
   await card.getByRole('checkbox').uncheck()
   await card.getByRole('button', { name: 'First' }).click()
   await expect(page).toHaveURL('/crm/Order/record/' + id)
+})
+
+test('quick filters combine saved conditions without changing columns and save only the reviewed filter', async ({ page }) => {
+  const first = { field: 'name', op: 'eq', value: 'First' }
+  const second = { field: 'stage', op: 'eq', value: 'new' }
+  const favorites = ['95e42062-6aa6-4f4b-88be-bb32837def93', '95e42062-6aa6-4f4b-88be-bb32837def94']
+  const items: object[] = [
+    { id: favorites[0], name: 'Priority', scope: 'shared', version: 1, editable: false, filter: first },
+    { id: favorites[1], name: 'Unstarted', scope: 'personal', version: 1, editable: true, filter: second,
+      columns: [{ field: 'name' }] },
+  ]
+  await page.route('**/api/web/records/Order/views', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: {
+      items, preferences: { version: 1, favorites }, canCreatePersonal: true, canCreateShared: false,
+    } })
+    expect(req.method()).toBe('POST')
+    expect(req.postDataJSON()).toEqual({ name: 'Paired', scope: 'personal', filter: { op: 'and', args: [second, first] } })
+    const created = { ...req.postDataJSON(), version: 1, editable: true, id: '95e42062-6aa6-4f4b-88be-bb32837def95' }
+    items.push(created)
+    return route.fulfill({ json: created, status: 201 })
+  })
+  let filter: unknown
+  await page.routeWebSocket('**/api/web/live', ws => {
+    let selection = 0
+    ws.onMessage(message => {
+      const { query } = JSON.parse(String(message))
+      if (!query) return
+      filter = query.filter
+      const row = { id, version: 1, values: { name: 'First', stage: 'new' } }
+      ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor: 9, selection: ++selection,
+        page: { items: [row], order: [id], total: 1, nextCursor: '' } }))
+    })
+  })
+  await page.goto('/crm/Order')
+  const bar = page.getByRole('group', { name: 'Quick filters' })
+  await bar.getByRole('button', { name: 'Priority' }).click()
+  await expect.poll(() => filter).toEqual(first)
+  await bar.getByRole('button', { name: 'Unstarted' }).click()
+  await expect.poll(() => filter).toEqual({ op: 'and', args: [first, second] })
+  await expect(page.getByRole('columnheader', { name: 'Stage' })).toBeVisible()
+  await bar.getByRole('button', { name: 'Remove · Priority' }).click()
+  await expect.poll(() => filter).toEqual(second)
+  await bar.getByRole('button', { name: 'Priority' }).click()
+  await expect.poll(() => filter).toEqual({ op: 'and', args: [second, first] })
+  await page.getByRole('button', { name: 'Add view' }).click()
+  const modal = page.getByRole('dialog')
+  await modal.getByRole('textbox').fill('Paired')
+  await modal.getByRole('switch', { name: 'Save only the filter' }).click()
+  await modal.getByRole('button', { name: 'Save view' }).click()
+  await expect(page.getByRole('tab', { name: 'Paired' })).toHaveAttribute('aria-selected', 'true')
 })
 
 test('the widget menu moves fields into a new row without duplicating placements', async ({ page }) => {

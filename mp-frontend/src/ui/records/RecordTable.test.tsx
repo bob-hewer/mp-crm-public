@@ -32,13 +32,20 @@ it('projects both pinned edges and variable-width columns while moving the horiz
   }))
   const columnLayout = { c0: { width: 90, pinned: 'left' }, c1: { width: 80, pinned: 'left' },
     c2: { width: 430 }, c59: { width: 70, pinned: 'right' } } as const
-  render(<RecordTable data={[{ id: 'A' }]} columns={columns} rowId={row => row.id}
+  const footer = { label: 'Totals', cells: new Map([['c0', 'Count 123'], ['c2', 'Sum 931'], ['c59', 'Mean 4']]) }
+  render(<RecordTable data={[{ id: 'A' }]} columns={columns} rowId={row => row.id} footer={footer}
     label="Orders" emptyLabel="Empty" virtual={{ height: 200, columnWidth: 100, columnLayout, onWindowChange }} />)
   const grid = screen.getByRole('table')
+  expect(grid).toHaveAttribute('aria-rowcount', '3')
+  expect(screen.getByRole('rowgroup', { name: 'Totals' })).toContainElement(screen.getByText('Sum 931'))
+  expect(screen.getByText('Sum 931')).toHaveStyle({ width: '430px' })
   expect(grid).toHaveStyle({ width: '6270px' })
   expect(screen.getByText('Value 2')).toHaveStyle({ width: '430px' })
   fireEvent.scroll(grid.parentElement!, { target: { scrollLeft: 3200 } })
   expect(screen.queryByText('Value 2')).toBeNull()
+  expect(screen.queryByText('Sum 931')).toBeNull()
+  expect(screen.getByText('Count 123')).toHaveStyle({ position: 'sticky', left: '0px' })
+  expect(screen.getByText('Mean 4')).toHaveStyle({ position: 'sticky', right: '0px' })
   expect(screen.getByText('Value 0')).toHaveStyle({ position: 'sticky', left: '0px' })
   expect(screen.getByText('Value 1')).toHaveStyle({ position: 'sticky', left: '90px' })
   expect(screen.getByText('Value 59')).toHaveStyle({ position: 'sticky', right: '0px' })

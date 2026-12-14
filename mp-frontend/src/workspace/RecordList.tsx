@@ -17,7 +17,8 @@ import { ActionMenu, type Command } from '../ui/ActionMenu'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { describeLayout, fieldVisible, layoutFields, type CatalogItem } from './schema'
 import { quiet, type Screen, useLabels } from './runtime'
-import { Filter } from './Filter'
+import { Filter, FilterTags } from './Filter'
+import { combineFilter, filterPresets, type Preset } from './filter-model'
 import { useBulk } from './Bulk'
 import { useListActions } from './Actions'
 import { Board, canBoard, Analytics } from './Boards'
@@ -68,6 +69,7 @@ type Selection = {
   key: string
   search?: string
   filter?: object
+  quick?: Preset[]
   order?: LiveQuery['sort']
   fields: string[]
   styles: ColumnLayout
@@ -168,7 +170,10 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     fields: selected?.columns?.filter(column => !column.hidden && available.includes(column.field)).map(column => column.field) ?? available,
   }), [available, selected, key])
   const current: Selection = draft?.key === key ? draft : initial
-  const { search, filter, order, fields, styles, checked } = current
+  const { search, quick = [], order, fields, styles, checked } = current
+  const presets = useMemo(() => filterPresets(schema, list.items), [schema, list.items])
+  const filter = combineFilter(current.filter, quick)
+  const missingPreset = quick.some(item => !presets.some(next => next.id === item.id && next.version === item.version))
   const criteria = { search, filter }
   const editable = selected?.editable && (selected.scope === 'personal' ? canCreatePersonal : canCreateShared)
   const canPublish = props.admin && workspace?.canManage && (modes.some(key => key === active)
@@ -198,10 +203,10 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     },
   })
   const save = useMutation({
-    mutationFn: async ({ name, scope }: { name: string; scope: string }) => {
+    mutationFn: async ({ name, scope, filterOnly }: { name: string; scope: string; filterOnly: boolean }) => {
       const update = dialog === 'update' && selected
       const columns = savedColumns(selected, fields, available, styles, !!update)
-      const body = { name, scope, sort: order, filter, columns }
+      const body = filterOnly ? { name, scope, filter } : { name, scope, sort: order, filter, columns }
       return view.parse(await (update
         ? request(path + '/' + update.id, { method: 'PUT', csrfToken, body: { ...body, version: update.version } })
         : request(path, { method: 'POST', csrfToken, body })))
@@ -263,6 +268,12 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   }
   function close() { show(undefined) }
   function editor(update = false) { save.reset(); show(update ? 'update' : 'save') }
+  // A retired or changed preset must not silently broaden the active query.
+  if (missingPreset) return <div className="flex flex-wrap items-center gap-2 p-(--shell-gutter)">
+    <Alert dark={dark} tone="warning" title={t('missingFilter')} />
+    <ButtonControl label={t('resetFilters')} appearance={{ ...action, size: 'md' }}
+      onClick={() => change({ quick: undefined, checked: undefined })} />
+  </div>
   if (!unavailable && (presentation !== 'calendar' || hasDates)) {
     commands.push({ id: 'search', label: t('search'), icon: <IconSearch />, onClick: () => show('search') })
     if (search) commands.push({ id: 'clear', label: t('clearSearch'), onClick: () => change({ search: undefined, checked: undefined }) })
@@ -375,6 +386,9 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
         {unavailable && <ViewTab value={picked} active name={t('missingView')} />}
       </ViewTabList>
     </SortableViewTabs>
+    {!unavailable && <FilterTags dark={dark} schema={schema} active={quick} value={current.filter} search={search}
+      favorites={favorites.flatMap(id => presets.filter(item => item.id === id))}
+      edit={() => show('filter')} change={patch => change({ ...patch, checked: undefined })} />}
     {!unavailable && workflows.controls}
     {!unavailable && decoration.invalid && <Alert dark={dark} tone="warning" title={t('invalidColor')} />}
     {remove && editable && selected?.id === remove.id && remove.version === selected.version && <MessageDialog open dark={dark}
@@ -409,7 +423,8 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       </Suspense>}
       {rows && exchange?.dialog}
       {rows && bulk?.dialog}
-      {dialog === 'filter' && <Filter {...props} value={filter} onApply={filter => change({ filter, checked: undefined })} onClose={close} />}
+      {dialog === 'filter' && <Filter {...props} value={current.filter} presets={presets} active={quick}
+        onApply={(filter, quick) => change({ filter, quick, checked: undefined })} onClose={close} />}
       {dialog === 'sort' && <SortDialog {...props} available={available} order={order} close={close}
         apply={order => { change({ order }); restart(n => n + 1) }} />}
       {dialog === 'share' && editable && selected?.scope === 'personal' &&
@@ -421,7 +436,8 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       {(dialog === 'save' && canCreate || dialog === 'update' && editable) && <ViewDialog dark={dark} personal={canCreatePersonal}
         shared={canCreateShared} close={() => { if (!save.isPending) { save.reset(); close() } }} pending={save.isPending}
         error={save.error} active={dialog === 'update' ? selected : undefined} disabled={saveDisabled}
-        save={(name, scope) => save.mutate({ name, scope })} />}
+        hasFilter={!!filter} preset={dialog === 'update' && !!selected?.filter && !selected.columns && !selected.sort}
+        save={(name, scope, filterOnly) => save.mutate({ name, scope, filterOnly })} />}
     </>}
   </Tabs.Root>
 }

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
 import { RecordRequestError } from '../records'
 import type { useWorkspacePreferences } from './preferences'
-import type { Schema } from './schema'
+import type { FieldInfo, Schema } from './schema'
 import { fieldVisible } from './schema'
 import { colorPlan, colorSettings, colorTone, type ColorView } from './record-colors'
 import { boardFields, lanes } from './board-model'
@@ -11,6 +11,10 @@ import { calendarDisplay, calendarMapping, configuredSource } from './calendar-m
 const kind = z.enum(['table', 'list', 'gallery', 'board', 'analytics', 'calendar'])
 const key = z.union([kind, z.guid()])
 const field = z.string().regex(/^[a-z][A-Za-z0-9]{0,127}$/)
+const operation = z.enum(['sum', 'avg', 'min', 'max', 'count'])
+type Operation = z.infer<typeof operation>
+// Keep every displayed total in one presentation/analytics snapshot.
+export const maxTableMeasures = 16
 // Only UI choices belong here. The view endpoint owns criteria, column
 // definitions, favorite order and the default selection.
 const tab = z.strictObject({
@@ -28,6 +32,7 @@ const tab = z.strictObject({
   laneColors: z.array(z.strictObject({ key: z.union([z.string(), z.boolean(), z.null()]), tone: colorTone })).optional(),
   boardColors: colorSettings.optional(),
   tableColors: colorSettings.optional(),
+  totals: z.record(field, operation).optional(),
   calendar: calendarMapping.optional(),
   display: calendarDisplay.optional(),
   analyticsBy: z.union([field, z.literal('$all')]).optional(),
@@ -63,9 +68,33 @@ export function parentFields(schema: Schema) {
   })
 }
 
+export function columnTotal(field?: FieldInfo) {
+  if (!field || field.multiple || field.relation || !fieldVisible(field, 'list')) return
+  const attr = field.attributes.find(item => item.role === 'value' && item.operators?.length)
+  if (!attr || !['integer', 'decimal', 'date', 'datetime', 'text', 'boolean', 'uuid'].includes(attr.kind)) return
+  const currency = field.settings?.currency
+  const unit = field.type === 'currency' && typeof currency === 'string' && /^[A-Z]{3}$/.test(currency) ? currency : undefined
+  const numeric = (attr.kind === 'integer' || attr.kind === 'decimal') && (field.type !== 'currency' || !!unit)
+  const operations: Operation[] = numeric ? operation.options :
+    attr.kind === 'date' || attr.kind === 'datetime' ? ['min', 'max', 'count'] : ['count']
+  return { attr, operations, unit }
+}
+
+export function tableMeasures(schema: Schema, columns: string[], totals: ViewSettings['totals']) {
+  const visible = new Set(columns)
+  return Object.entries(totals ?? {}).flatMap(([column, op]) => {
+    if (!visible.has(column) || !Object.hasOwn(schema.fields, column)) return []
+    const source = columnTotal(schema.fields[column])
+    if (!source?.operations.includes(op)) return []
+    return [{ column, field: source.attr.key, kind: source.attr.kind, op, unit: op === 'count' ? undefined : source.unit }]
+  })
+}
+
 // Shared documents can be read by every workspace user. Recheck even a
 // restored preference against the current catalog before publishing it.
 export function shareableSettings(schema: Schema, views: ColorView[], options: ViewSettings) {
+  const totals = Object.keys(options.totals ?? {})
+  if (totals.length > maxTableMeasures || tableMeasures(schema, totals, options.totals).length !== totals.length) return false
   if (options.calendar && !configuredSource(schema, options.calendar)) return false
   const shared = views.filter(view => view.scope === 'shared')
   if ([options.boardColors, options.tableColors].some(rule => colorPlan(schema, shared, rule).invalid)) return false
