@@ -103,6 +103,9 @@ export function RichTextControl({ appearance, disabled, label, t, value, onValue
   const local = useRef(value)
   const blocks = useBlockMenu(t)
   const editor = useEditor({
+    // A lazy field can stay suspended longer than Tiptap keeps an unmounted
+    // editor alive. Create it after React commits the field to the screen.
+    immediatelyRender: false,
     extensions: [
       StarterKit.configure({ link: false, trailingNode: false }),
       TaskList, TaskItem.configure({ nested: true, a11y: { checkboxLabel: node => node.textContent || t('taskList') } }),
