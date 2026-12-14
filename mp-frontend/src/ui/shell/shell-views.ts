@@ -120,15 +120,18 @@ export function useShellViews(object: ObjectKey, viewer: PreviewUser) {
     })
   }
 
+  function clearOrder() {
+    if (!order) return
+    setOrders(previous => {
+      const next = { ...previous }
+      delete next[orderKey]
+      return next
+    })
+  }
+
   function save(view: ShellView) {
     if (view.owner !== viewer || (view.scope === 'shared' && viewer !== administrator)) return
-    if (order && view.id === active.id && (view.sort.length || view.kind !== active.kind)) {
-      setOrders(previous => {
-        const next = { ...previous }
-        delete next[orderKey]
-        return next
-      })
-    }
+    if (view.id === active.id && (view.sort.length || view.kind !== active.kind)) clearOrder()
     const exists = library.views.some(item => item.object === object && item.id === view.id)
     const views = exists
       ? library.views.map(item => item.object === object && item.id === view.id ? view : item)
@@ -138,7 +141,10 @@ export function useShellViews(object: ObjectKey, viewer: PreviewUser) {
 
   function onSort(sort: ShellView['sort']) {
     if (canEdit) save({ ...active, sort })
-    else setTemporary({ key, id: active.id, sort })
+    else {
+      clearOrder()
+      setTemporary({ key, id: active.id, sort })
+    }
   }
 
   const sort = temporary?.key === key && temporary.id === active.id ? temporary.sort : order ? [] : active.sort
