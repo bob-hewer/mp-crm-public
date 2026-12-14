@@ -107,8 +107,19 @@ func checkBoundUploads(t *testing.T, web recordHTTPFixture, rawID string, legacy
 	transfer("GET", base+"/"+next.Value.Image.Preview.ID, nil, 200)
 	checkRecordImages(t, web, row.ID, next.Value, buf.Bytes(), transfer, legacyGet)
 	comment := upload("$comment&recordId="+row.ID, plain)
+	tree := path + "/" + row.ID + "/attachment-tree"
+	var before records.AttachmentTreePage
+	web.call("POST", tree, obj{"field": storage.CommentField}, 200, &before)
+	if len(before.Items) != 0 || before.Total != nil {
+		t.Fatal("staged file was listed", before)
+	}
 	web.call("POST", path+"/"+row.ID+"/comments", obj{"id": records.NewID(), "attachments": []string{comment.ID}}, 201, nil)
 	transfer("GET", base+"/"+comment.ID, nil, 200)
+	var after records.AttachmentTreePage
+	web.call("POST", tree, obj{"field": storage.CommentField}, 200, &after)
+	if len(after.Items) != 1 || after.Items[0].ID != comment.ID || after.Items[0].Kind != "file" {
+		t.Fatal("published file missing", after)
+	}
 	if forms {
 		draft := web.draft("Asset")
 		prefix := path + "/drafts/" + draft
@@ -173,6 +184,12 @@ func checkRecordImages(t *testing.T, web recordHTTPFixture, asset string, photo 
 	web.call("POST", web.recordsPath("Poster"), obj{"values": obj{"name": "Sunset", "banner": image.Value}}, 201, &poster)
 	web.call("POST", web.recordsPath("Order"), obj{"values": obj{"name": "Example", "assetId": asset, "assets": []obj{{"id": asset}}, "posterId": poster.ID}}, 201, &order)
 	tree := web.recordsPath("Order") + "/" + order.ID + "/attachment-tree"
+	// The Asset appears in both relations. Its image counts once, plus the Poster.
+	var counted records.AttachmentTreePage
+	web.call("POST", tree, obj{"includeTotal": true, "limit": 1}, 200, &counted)
+	if counted.Total == nil || *counted.Total != 2 || len(counted.Items) != 1 || counted.NextOffset == nil {
+		t.Fatal("unique graph total", counted)
+	}
 	expandFolder := func(q obj) []records.AttachmentTreeItem {
 		t.Helper()
 		var page records.AttachmentTreePage

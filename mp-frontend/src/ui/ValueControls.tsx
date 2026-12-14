@@ -9,7 +9,7 @@ import type { ComponentProps, ReactNode } from 'react'
 import { InputFrame, clearAction, type ClearEntry } from './ActionControls'
 import { colorTransition } from './button-preview'
 import { useControlDisabled } from './ControlGroup'
-import { editorRowVariables } from './control-size'
+import { editorMargin, editorRowVariables } from './control-size'
 import { controlProps, iconClass, smallerSize, type ControlAppearance } from './control-appearance'
 
 type Control = {
@@ -52,10 +52,12 @@ export function TextareaControl({ appearance, label, clear, endContent, autoRows
   const disabled = useControlDisabled(props.disabled)
   // The text and its action share a grid cell. Reserve the button's width
   // inside the textarea so its native resize handle stays at the outer edge.
-  const sizing = autoRows ? 'field-sizing-content resize-none self-center wrap-anywhere' : 'resize-y py-1'
-  const reserve = clear || endContent ? 'pe-(--spacing-editor-row)' : ''
+  // Outside spacing keeps the first line fixed without exposing more text in the textarea padding.
+  const sizing = autoRows ? `field-sizing-content resize-none wrap-anywhere ${editorMargin}` : 'resize-y py-1'
+  const action = props.readOnly ? undefined : clearAction(clear, props.value)
+  const reserve = action || endContent ? 'pe-(--spacing-editor-row)' : ''
   return (
-    <InputFrame appearance={appearance} disabled={disabled} grow endContent={endContent} trailingAction={clearAction(clear, props.value)}
+    <InputFrame appearance={appearance} disabled={disabled} readOnly={props.readOnly} grow endContent={endContent} trailingAction={action}
       frameClassName="grid! grid-cols-1 *:col-start-1 *:row-start-1 [&>button]:mt-0.5 [&>button]:self-start [&>button]:justify-self-end">
       <Field.Control {...props} disabled={disabled} aria-label={label} render={<textarea rows={autoRows ? 1 : 2} cols={autoRows ? 1 : 8} />}
         style={{ ...editorRowVariables(appearance.size, false), maxHeight: autoRows && autoRows + 'lh' }}

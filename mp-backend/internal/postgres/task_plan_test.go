@@ -3,6 +3,7 @@ package postgres
 import (
 	"errors"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"mpcrm/internal/core/jobs"
@@ -20,7 +21,7 @@ func TestTaskPlanAtomicPreviewAndWorkspace(t *testing.T) {
 	second := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{"name": "Part", "parentTaskId": first.ID, "start": "2026-03-01T10:00:00Z", "end": "2026-03-01T11:00:00Z"})
 	inbox := tasks.Query{Scope: "inbox"}
 	page, err := f.TaskWorkspace(ctx, f.admin, inbox)
-	if err != nil || len(page.Items) != 1 || len(page.Unseen) != 1 || page.Items[0].ID != first.ID {
+	if err != nil || len(page.Items) != 1 || len(page.Unseen) != 1 || page.Items[0].ID != first.ID || page.Total != nil {
 		t.Fatal(page, err)
 	}
 	if err := f.TaskSeen(ctx, f.admin, first.ID, first.Version); err != nil {
@@ -58,6 +59,59 @@ func TestTaskPlanAtomicPreviewAndWorkspace(t *testing.T) {
 	}
 	if page, err = f.TaskWorkspace(ctx, f.admin, tasks.Query{Scope: "list", ID: list.ID}); err != nil || len(page.Items) != 2 {
 		t.Fatal(page, err)
+	}
+}
+
+func TestTaskWorkspaceTotalRespectsScopeAndVisibility(t *testing.T) {
+	ctx := t.Context()
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Note.json": {Data: []byte(`{"fields":{"name":{"type":"short_text"}}}`)},
+	})
+	if _, err := (&Service{sessionPool: pool}).OpenJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reader := discussionMember(t, repo, admin, "reader@example.com")
+	role := fCreate(t, repo, admin, "Role", map[string]any{"name": "Reader", "key": "reader", "users": []any{map[string]any{"id": reader.SubjectID}}})
+	for _, object := range []string{"Task", "TaskList", "Note"} {
+		policy := records.ObjectACL{Grants: []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all"}}}
+		if err := repo.publishACL(ctx, admin, object, policy); err != nil {
+			t.Fatal(err)
+		}
+	}
+	note := fCreate(t, repo, admin, "Note", map[string]any{"name": "Context"})
+	list := fCreate(t, repo, admin, "TaskList", map[string]any{"name": "Private", "private": true})
+	hidden := fCreate(t, repo, admin, "Task", map[string]any{"name": "Hidden", "listId": list.ID, "position": 0})
+	first := fCreate(t, repo, admin, "Task", map[string]any{"name": "First", "position": 1})
+	second := fCreate(t, repo, admin, "Task", map[string]any{"name": "Second", "position": 2})
+	child := fCreate(t, repo, admin, "Task", map[string]any{"name": "Child", "parentTaskId": first.ID})
+	for _, row := range []records.Row{hidden, first, second} {
+		if err := repo.TaskContext(ctx, admin, row.ID, row.Version, records.Ref{Object: "Note", ID: note.ID}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := tasks.Query{Scope: "context", Object: "Note", ID: note.ID, IncludeTotal: true, Limit: 1}
+	page, err := repo.TaskWorkspace(ctx, admin, q)
+	if err != nil || page.Total == nil || *page.Total != 3 {
+		t.Fatal("administrator context", page, err)
+	}
+	for offset, want := range []string{first.ID, second.ID, ""} {
+		q.Offset = offset
+		page, err := repo.TaskWorkspace(ctx, reader, q)
+		if err != nil || page.Total == nil || *page.Total != 2 {
+			t.Fatal("reader context", offset, page, err)
+		}
+		if want == "" && len(page.Items) != 0 || want != "" && (len(page.Items) != 1 || page.Items[0].ID != want) {
+			t.Fatal("unexpected page", offset, page.Items)
+		}
+		if offset == 0 && (page.NextOffset == nil || *page.NextOffset != 1) || offset > 0 && page.NextOffset != nil {
+			t.Fatal("unexpected continuation", offset, page.NextOffset)
+		}
+	}
+	for parent, want := range map[string]int64{first.ID: 1, child.ID: 0} {
+		page, err := repo.TaskWorkspace(ctx, reader, tasks.Query{Scope: "children", ID: parent, IncludeTotal: true})
+		if err != nil || page.Total == nil || *page.Total != want || int64(len(page.Items)) != want {
+			t.Fatal("children", parent, page, err)
+		}
 	}
 }
 

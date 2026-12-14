@@ -47,14 +47,15 @@ const daySeconds = 86400
 const taskDuration = { type: 'integer', settings: { min: 0, max: 315360000 } } as const
 const twoDigits = (n: number) => String(n).padStart(2, '0')
 
-function durationParts(seconds: number | null, allDay: boolean) {
-  if (seconds === null) return { days: '', clock: '' }
-  const time = [Math.floor(seconds / 3600) % 24, Math.floor(seconds / 60) % 60, seconds % 60]
-  return { days: String(Math.floor(seconds / daySeconds)), clock: allDay ? '' : time.map(twoDigits).join(':') }
+function durationText(seconds: number | null, allDay: boolean) {
+  if (seconds === null) return ''
+  const days = Math.floor(seconds / daySeconds)
+  if (allDay) return days ? String(days) : ''
+  return [days, Math.floor(seconds / 3600) % 24, Math.floor(seconds / 60) % 60, seconds % 60].map(twoDigits).join(':')
 }
 
-export function editSchedule({ duration, ...value }: ScheduleValue) {
-  return { ...value, ...durationParts(duration, value.allDay) }
+export function editSchedule(value: ScheduleValue) {
+  return { ...value, duration: durationText(value.duration, value.allDay) }
 }
 
 export type ScheduleDraft = ReturnType<typeof editSchedule>
@@ -90,16 +91,12 @@ function elapsed({ range, from, to, allDay }: ScheduleDraft) {
   }
 }
 
-function readDuration({ days, clock }: ScheduleDraft) {
-  if (!days && !clock) return { seconds: null }
-  // The standard duration parser handles DD:HH:MM. Only the seconds
-  // segment is specific to the split editor.
-  const time = clock || '00:00:00'
-  const base = durationSeconds(days.padStart(2, '0') + ':' + time.slice(0, 5))
-  const invalid = { seconds: null, issue: 'invalidDuration' } as const
-  if (base === undefined || !/^:[0-5]\d$/.test(time.slice(5))) return invalid
-  const seconds = base + Number(time.slice(6))
-  if (!seconds) return invalid
+function readDuration({ duration, allDay }: ScheduleDraft) {
+  if (!duration) return { seconds: null }
+  const seconds = allDay
+    ? (/^\d+$/.test(duration) ? Number(duration) * daySeconds : undefined)
+    : durationSeconds(duration, 'seconds')
+  if (!seconds) return { seconds: null, issue: 'invalidDuration' } as const
   if (checkInput(taskDuration, seconds).status !== 'ok') {
     return { seconds: null, issue: 'taskDurationLimit' } as const
   }
@@ -113,21 +110,21 @@ export function changeDates(value: ScheduleDraft, patch: Partial<Pick<ScheduleDr
   if (patch.range && temporalIssue('dateRange', patch.range)) {
     // While editing an existing range, don't mistake its calculated
     // duration for an estimate supplied before choosing a first date.
-    return value.range && !temporalIssue('dateRange', value.range) ? { ...next, days: '', clock: '' } : next
+    return value.range && !temporalIssue('dateRange', value.range) ? { ...next, duration: '' } : next
   }
   if ((!value.range || temporalIssue('dateRange', value.range)) && patch.range) {
     const [first, last] = patch.range.split(rangeSeparator)
-    if (first === last && readDuration(value).seconds) return changeDuration(next, {})
+    if (first === last && readDuration(value).seconds) return changeDuration(next, next.duration)
   }
   if (!next.range && patch.range === undefined) {
-    if (patch.allDay && !Number(next.days)) return { ...next, days: '', clock: '' }
-    return { ...next, clock: next.allDay ? '' : next.clock }
+    if (next.allDay === value.allDay) return next
+    return { ...next, duration: durationText(readDuration(value).seconds, next.allDay) }
   }
-  return { ...next, ...durationParts(elapsed(next), next.allDay) }
+  return { ...next, duration: durationText(elapsed(next), next.allDay) }
 }
 
-export function changeDuration(value: ScheduleDraft, patch: Partial<Pick<ScheduleDraft, 'days' | 'clock'>>) {
-  const next = { ...value, ...patch }
+export function changeDuration(value: ScheduleDraft, duration: string) {
+  const next = { ...value, duration }
   const { seconds } = readDuration(next)
   if (!seconds || !next.range || temporalIssue('dateRange', next.range)) return next
   const first = next.range.split(rangeSeparator)[0]
@@ -178,6 +175,5 @@ export function scheduleIssues(value: ScheduleDraft) {
 
 export function readSchedule(draft: ScheduleDraft): ScheduleValue | undefined {
   if (Object.values(scheduleIssues(draft)).some(Boolean) || draft.reminders.some(row => reminderIssue(row, draft))) return
-  const { days, clock, ...value } = draft
-  return { ...value, duration: readDuration(draft).seconds }
+  return { ...draft, duration: readDuration(draft).seconds }
 }

@@ -1,6 +1,7 @@
 // The card canvas is four half-units. The host adds its outer inset separately.
+export const sectionHeading = 'h6'
 export const cardMetrics = {
-  width: [640, 280, 1280],
+  width: [640, 640, 1280],
   modalHeight: [760, 300, 1200],
   padding: [5, 0, 24],
   gap: [5, 0, 24],
@@ -10,7 +11,7 @@ export const cardMetrics = {
   iconSize: [16, 12, 22],
   buttonGap: [2, 0, 12],
   actionGap: [3, 0, 16],
-  scheduleWidth: [480, 300, 720],
+  scheduleColumnWidth: [120, 100, 120],
   titleInset: [10, 0, 48],
   titleGap: [8, 0, 32],
   titleHeight: [32, 28, 52],
@@ -27,17 +28,21 @@ export const cardMetrics = {
 
 export type Metric = keyof typeof cardMetrics
 const cardOptions = {
-  modal: false, grid: false, horizontal: false, scheduleBelow: false, navigationFirst: false,
-  favoriteFirst: false, priorityInHeader: false, priorityCentered: false, tagsFirst: false,
-  fieldCopy: false, commentsBottom: true, showStages: false, showEditor: true, showTags: true,
+  modal: false, grid: false, horizontal: false, scheduleBelow: true, navigationFirst: false,
+  favoriteFirst: false, priorityInHeader: true, priorityCentered: false, tagsFirst: false,
+  fieldCopy: false, commentsBottom: true, historyTab: true, showStages: false, showEditor: true, showTags: true,
 }
 export type CardOption = keyof typeof cardOptions
-export type CardLayout = Record<Metric, number> & Record<CardOption, boolean> & { fieldColumns: 1 | 2 }
+export type CardLayout = Record<Metric, number> & Record<CardOption, boolean> & {
+  fieldColumns: 1 | 2
+  tabTone: 'primary' | 'neutral'
+}
 
 export const initialCardLayout: CardLayout = {
   ...Object.fromEntries(Object.entries(cardMetrics).map(([key, [initial]]) => [key, initial])) as Record<Metric, number>,
   ...cardOptions,
   fieldColumns: 1,
+  tabTone: 'primary',
 }
 
 export function changeMetric(key: Metric, next: number) {
@@ -46,5 +51,8 @@ export function changeMetric(key: Metric, next: number) {
 }
 
 export function exportCardLayout(layout: CardLayout) {
-  return JSON.stringify({ ...layout, columns: 4, columnWidth: layout.width / 4, unitWidth: layout.width / 2 }, null, 2)
+  return JSON.stringify({
+    ...layout, sectionHeading, scheduleWidth: layout.scheduleColumnWidth * 4,
+    columns: 4, columnWidth: layout.width / 4, unitWidth: layout.width / 2,
+  }, null, 2)
 }

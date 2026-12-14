@@ -55,26 +55,39 @@ The 200 response contains a new receipt with the same original ID. Keep its exac
 
 ## Expand the attachment tree
 
-The browser can build an expandable file manager inside a saved record. Send `POST /api/web/records/{object}/{id}/attachment-tree` with a JSON object and normal session and CSRF headers. Keep the root record in the URL as the user expands branches in place. Fetch one page of one folder per request. There is no recursive expansion or provider directory listing. This operation is browser-only.
+The browser can build an expandable file manager inside a saved record. Send `POST /api/web/records/{object}/{id}/attachment-tree` with a JSON object and normal session and CSRF headers. Keep the root record in the URL as the user expands branches in place. Fetch one page of one folder per request. The response never embeds child pages or a provider directory listing. This operation is browser-only.
 
 ### Root and field folders
 
-Send `{}` for the first page. An order with an image, receipts and a link to contacts could return the following page.
+Send `{}` for the first page. An order with an image, receipts, a readable discussion and a link to contacts could return the following page.
 
 ```json
 {
   "items": [
     {"kind": "image", "field": "picture", "label": "Изображение"},
     {"kind": "attachments", "field": "receipts", "label": "Чеки"},
+    {"kind": "comments", "field": "$comment"},
     {"kind": "relation", "field": "contacts", "label": "Контакты"}
   ],
   "maxDepth": 4
 }
 ```
 
-Preserve server order. Image fields come first, then ordinary file fields, then business relations. Within a group the server orders folders by field key. Render the optional label with the field key as a fallback. A visible field can have an empty folder. The initial request reads metadata and access decisions without looking up every folder's contents. Discussion files and personal profile avatars use their own APIs.
+Preserve server order. Image fields come first, then ordinary file fields, the discussion folder and business relations. Within a group the server orders folders by field key. Render the optional label with the field key as a fallback. A visible field can have an empty folder. By default the initial request reads metadata and access decisions without looking up folder contents. Personal profile avatars have their own API.
 
 Send `{"field":"receipts"}` to open the order's receipts. The server lists saved originals in field order. An image folder has at most one original. Prepared image sizes are available through the [image contract](GO_IMAGES.md#record-images-in-collections).
+
+### Discussion files
+
+For a readable discussion, show the localized Comments folder for `{"kind":"comments","field":"$comment"}`, even when empty. Use `{"field":"$comment"}` to open it. Include the same `path` as for the record's ordinary file fields. The reserved key is never a relation hop. At each record the server checks the [current discussion grant](GO_COLLABORATION.md#discussion-access-and-attachments) in addition to the file and row grants. A hidden discussion contributes no folder or files. Opening that folder directly returns 404.
+
+Each item is an original file attached to a posted comment or reply. Messages are ordered by descending creation time and UUID. Files in one message retain their posted order. A draft or staged upload contributes nothing. This folder does not include message bodies or author identities. Downloads use the existing attachment route and recheck access.
+
+### File count
+
+Send `{"includeTotal":true}` on the root folder list to request `total`, including zero. The server counts distinct visible original file IDs across all reachable records up to the depth limit. The count includes readable discussion attachments and excludes prepared image sizes. It is independent of the page's limit and offset. A shared record can be visible under several paths but contributes its files once. Each response uses one transaction for the requested page and count.
+
+This aggregate costs more than reading one folder. The repository groups records by object and access at each depth. It visits each readable record at its shortest distance, so an earlier visit always has at least as much remaining depth. Omit the flag or send false to skip this work and omit `total`. A true flag together with a nonempty path or a field returns 400. Fetch later pages without the flag.
 
 ### Related records
 
@@ -127,7 +140,7 @@ A file item supplies the original file name, the size in bytes and the attachmen
 ### Limits and access
 
 - `limit` defaults to 50 and accepts 1 through 200. `offset` defaults to zero and accepts 0 through 2147483647. When `nextOffset` is present, pass it as `offset` for the same path and field. Its absence ends that folder. Each page uses a fresh database snapshot. Refresh a changed branch from the beginning.
-- The root is at depth zero. Only hops to other records count. Four hops allow customer → order → invoice → payment → receipt. The last record still shows its file fields. Its relation folders are omitted. Records already on the path cannot reappear as children.
+- The root is at depth zero. Only hops to other records count. Four hops allow customer → order → invoice → payment → receipt. The last record still shows its file fields and any readable discussion folder. Its relation folders are omitted. Records already on the path cannot reappear as children.
 - A file read grant and read access to the root are required. The server rechecks each edge, the relation identity attributes, the linked row and the requested field in one transaction. Each related object type contributes its row predicate to the membership query before pagination. Closed records yield no item or count. The [label and avatar permission](RECORDS.md#relation-labels-and-navigation) alone never opens an attachment branch. Download checks current access again.
 - An empty page returns `"items":[]`. Unknown properties, invalid IDs, query parameters, out-of-range pagination and excessive depth return 400. Treat 403 or 404 as a reason to clear that branch and any cached previews. A removed edge, inaccessible field or attempt to revisit an ancestor can invalidate an earlier path.
 

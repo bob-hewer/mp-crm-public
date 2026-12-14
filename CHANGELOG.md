@@ -6,6 +6,8 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
+- The browser [attachment tree](docs/architecture/GO_ATTACHMENTS.md#expand-the-attachment-tree) includes files from readable comments and replies. The root and [task queries](docs/architecture/GO_TASKS.md) offer optional counts across pages.
+
 - Administrators can [export selected custom objects and records, preview conflicts and apply a JSON package](docs/architecture/RECORD_EXCHANGE.md#portable-configuration). Duplicate search covers both existing and incoming records. Reusing a match redirects imported links and preserves the existing field values.
 - The [Compose backup CLI](docs/OPERATIONS.md#backup-and-recovery) pauses Go services, snapshots PostgreSQL, Redis and installation settings, and automatically rehearses recovery in isolation. The copy preserves file references and excludes file storage.
 - Browser users can [send a personal copy](docs/architecture/QUERY_API_GO.md#sending-a-personal-copy) of a saved view or smart filter to a colleague. Only administrators can edit shared views for everyone.

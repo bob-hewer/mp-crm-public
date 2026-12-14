@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/png"
 	"reflect"
+	"slices"
 	"testing"
 	"testing/fstest"
 
@@ -61,9 +62,16 @@ func TestAttachmentTreeOriginals(t *testing.T) {
 		}
 	}
 	page(records.AttachmentTreeQuery{Limit: 2}, []records.AttachmentTreeItem{{Kind: "image", Field: "picture"}, {Kind: "attachments", Field: "docs", Label: "Documents"}}, 2)
-	page(records.AttachmentTreeQuery{Limit: 2, Offset: 2}, []records.AttachmentTreeItem{{Kind: "relation", Field: "links"}}, 0)
+	page(records.AttachmentTreeQuery{Limit: 2, Offset: 2}, []records.AttachmentTreeItem{
+		{Kind: "comments", Field: storage.CommentField}, {Kind: "relation", Field: "links"},
+	}, 0)
+	page(records.AttachmentTreeQuery{Field: storage.CommentField}, []records.AttachmentTreeItem{}, 0)
 	item := func(v storage.Attachment) records.AttachmentTreeItem {
 		return records.AttachmentTreeItem{Kind: "file", ID: v.ID, Name: v.Name, Size: &v.Size}
+	}
+	withTotal, err := repo.AttachmentTree(ctx, p, root, records.AttachmentTreeQuery{IncludeTotal: true})
+	if err != nil || withTotal.Total == nil || *withTotal.Total != 3 {
+		t.Fatal("image and original documents", withTotal, err)
 	}
 	page(records.AttachmentTreeQuery{Field: "picture"}, []records.AttachmentTreeItem{item(photo)}, 0)
 	page(records.AttachmentTreeQuery{Field: "docs", Limit: 1}, []records.AttachmentTreeItem{item(second)}, 1)
@@ -79,6 +87,95 @@ func TestAttachmentTreeOriginals(t *testing.T) {
 		t.Fatal(err)
 	}
 	page(records.AttachmentTreeQuery{Field: "docs"}, []records.AttachmentTreeItem{item(first)}, 0)
+}
+
+func TestAttachmentTreeCommentFiles(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Note.json": {Data: []byte(`{"fields":{"owner":{"type":"relation"},"child":{"type":"relation"}},"relations":{"owner":{"targets":["User"]},"child":{"targets":["Note"]}}}`)},
+	})
+	viewer := discussionMember(t, repo, admin, "tree.comments")
+	child := fCreate(t, repo, admin, "Note", map[string]any{"name": "Child", "ownerId": viewer.SubjectID})
+	parent := fCreate(t, repo, admin, "Note", map[string]any{"name": "Root", "ownerId": admin.SubjectID, "childId": child.ID})
+	root := records.Ref{Object: "Note", ID: parent.ID}
+	path := []records.AttachmentTreeHop{{Field: "child", Object: "Note", ID: child.ID}}
+	if _, err := repo.service.OpenJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, files, _ := mirroredUploadStore(t, repo.service, t.TempDir())
+	service := storage.Attachments{Files: files, Claims: repo}
+	stage := func(id, name string) records.AttachmentTreeItem {
+		t.Helper()
+		target := storage.Target{Object: "Note", RecordID: id, Field: storage.CommentField, Name: name}
+		file, err := service.Stage(ctx, admin, target, bytes.NewBufferString(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return records.AttachmentTreeItem{Kind: "file", ID: file.ID, Name: file.Name, Size: &file.Size}
+	}
+	post := func(id, replyTo string, ids ...string) string {
+		t.Helper()
+		in := records.CommentInput{ID: records.NewID(), ReplyTo: replyTo, Attachments: ids}
+		if _, err := repo.PostComment(ctx, admin, records.Ref{Object: "Note", ID: id}, in); err != nil {
+			t.Fatal(err)
+		}
+		return in.ID
+	}
+	post(parent.ID, "", stage(parent.ID, "private.txt").ID)
+	original := stage(child.ID, "original.txt")
+	comment := post(child.ID, "", original.ID)
+	a, b := stage(child.ID, "a.txt"), stage(child.ID, "b.txt")
+	post(child.ID, comment, b.ID, a.ID)
+	stage(child.ID, "unpublished.txt")
+
+	query := records.AttachmentTreeQuery{Path: path, Field: storage.CommentField, Limit: 2}
+	if _, err := repo.AttachmentTree(ctx, viewer, root, query); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("missing files grant", err)
+	}
+	fCreate(t, repo, admin, "Group", map[string]any{"name": "Readers", "roles": []any{map[string]any{"id": metadata.GeneralRoleID}}, "users": []any{map[string]any{"id": viewer.SubjectID}}})
+	// Both records are readable. Only the child allows this reader to see its discussion.
+	policy := records.ObjectACL{OwnerField: "owner", Grants: []records.RoleGrant{
+		{RoleID: metadata.GeneralRoleID, Action: "read", Scope: "all"},
+		{RoleID: metadata.GeneralRoleID, Action: "read_feed", Scope: "own"},
+	}}
+	if err := repo.publishACL(ctx, admin, "Note", policy); err != nil {
+		t.Fatal(err)
+	}
+	total := func(want int64) {
+		t.Helper()
+		page, err := repo.AttachmentTree(ctx, viewer, root, records.AttachmentTreeQuery{IncludeTotal: true, Limit: 1, Offset: 10})
+		if err != nil || page.Total == nil || *page.Total != want || len(page.Items) != 0 {
+			t.Fatal("visible comment total", page, err)
+		}
+	}
+	total(3)
+	folder := records.AttachmentTreeItem{Kind: "comments", Field: storage.CommentField}
+	for _, branch := range [][]records.AttachmentTreeHop{nil, path} {
+		page, err := repo.AttachmentTree(ctx, viewer, root, records.AttachmentTreeQuery{Path: branch})
+		if err != nil || slices.Contains(page.Items, folder) != (len(branch) != 0) {
+			t.Fatalf("discussion visibility at %+v: %+v, %v", branch, page, err)
+		}
+	}
+	if _, err := repo.AttachmentTree(ctx, viewer, root, records.AttachmentTreeQuery{Field: storage.CommentField}); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("private discussion", err)
+	}
+	first, err := repo.AttachmentTree(ctx, viewer, root, query)
+	if err != nil || !reflect.DeepEqual(first.Items, []records.AttachmentTreeItem{b, a}) || first.NextOffset == nil || *first.NextOffset != 2 {
+		t.Fatal("reply files in attachment order", first, err)
+	}
+	query.Offset = *first.NextOffset
+	last, err := repo.AttachmentTree(ctx, viewer, root, query)
+	if err != nil || !reflect.DeepEqual(last.Items, []records.AttachmentTreeItem{original}) || last.NextOffset != nil {
+		t.Fatal("original comment only", last, err)
+	}
+	policy.Grants = policy.Grants[:1]
+	if err := repo.publishACL(ctx, admin, "Note", policy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.AttachmentTree(ctx, viewer, root, query); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("revoked discussion access on a saved path", err)
+	}
+	total(0)
 }
 
 func TestAttachmentTreeRelationAuthorization(t *testing.T) {
@@ -177,8 +274,21 @@ func TestAttachmentTreeDepthAndInverseEdges(t *testing.T) {
 		path = append(path, hop)
 		parent = hop.ID
 	}
-	for range 11 {
-		child(top.ID)
+	db := &Service{sessionPool: pool}
+	if _, err := db.OpenJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, store, _ := mirroredUploadStore(t, db, t.TempDir())
+	service := storage.Attachments{Files: store, Claims: repo}
+	for _, hop := range path[3:5] {
+		ref := records.Ref{Object: hop.Object, ID: hop.ID}
+		file, err := service.Stage(ctx, p, storage.Target{Object: ref.Object, RecordID: ref.ID, Field: storage.CommentField, Name: "test.txt"}, bytes.NewBufferString("file"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.PostComment(ctx, p, ref, records.CommentInput{ID: records.NewID(), Attachments: []string{file.ID}}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	reader, tr := costReader(t, repo, pool)
 	page := func(q records.AttachmentTreeQuery) records.AttachmentTreePage {
@@ -189,6 +299,23 @@ func TestAttachmentTreeDepthAndInverseEdges(t *testing.T) {
 			t.Fatalf("%+v => %v", q, err)
 		}
 		return out
+	}
+	count := func() int64 {
+		t.Helper()
+		out := page(records.AttachmentTreeQuery{IncludeTotal: true})
+		if out.Total == nil || *out.Total != 1 {
+			t.Fatalf("only the fourth-level file should count: %+v", out)
+		}
+		return int64(tr.n.Load())
+	}
+	// More siblings at the same depth must not cause per-record queries.
+	count()
+	baseline := count()
+	for range 11 {
+		child(top.ID)
+	}
+	if cost := count(); cost > baseline {
+		t.Fatalf("total with one child took %d queries, with twelve took %d", baseline, cost)
 	}
 	page(records.AttachmentTreeQuery{Field: "children"})
 	first := page(records.AttachmentTreeQuery{Field: "children", Limit: 1})
@@ -201,7 +328,9 @@ func TestAttachmentTreeDepthAndInverseEdges(t *testing.T) {
 		t.Fatal("ancestor visible", out)
 	}
 	leaf := page(records.AttachmentTreeQuery{Path: path[:4]})
-	if !reflect.DeepEqual(leaf.Items, []records.AttachmentTreeItem{{Field: "docs", Kind: "attachments"}}) {
+	if !reflect.DeepEqual(leaf.Items, []records.AttachmentTreeItem{
+		{Field: "docs", Kind: "attachments"}, {Field: storage.CommentField, Kind: "comments"},
+	}) {
 		t.Fatal(leaf)
 	}
 	cycle := []records.AttachmentTreeHop{path[0], {Object: "Folder", Field: "parent", ID: top.ID}}

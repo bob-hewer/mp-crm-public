@@ -5,7 +5,7 @@ import { useBlockMenu, type BlockLabels } from './RichTextBlocks'
 import StarterKit from '@tiptap/starter-kit'
 import {
   IconArrowBackUp, IconArrowForwardUp, IconBlockquote, IconBold, IconCode, IconH2,
-  IconItalic, IconList, IconListNumbers, IconStrikethrough, IconUnderline,
+  IconItalic, IconLink, IconList, IconListNumbers, IconStrikethrough, IconUnderline,
 } from '@tabler/icons-react'
 import { useEffect, useRef } from 'react'
 import { ButtonControl, ToggleControl } from './ActionControls'
@@ -31,35 +31,64 @@ const tools = [
 
 type Labels = (key: Parameters<BlockLabels>[0] | typeof tools[number][0] | 'undoEdit' | 'redoEdit' | 'formatting') => string
 
-function Formatting({ editor, dark, t }: { editor: Editor; dark: boolean; t: Labels }) {
+type LinkAction = { label: string; prompt: string }
+
+export function Formatting({ editor, dark, t, commentLink }: {
+  editor: Editor; dark: boolean; t: Labels; commentLink?: LinkAction
+}) {
   const state = useEditorState({
     editor,
     selector: ({ editor }) => ({
       active: tools.map(([type]) => editor.isActive(type, type === 'heading' ? { level: 2 } : {})),
       undo: editor.can().undo(), redo: editor.can().redo(),
+      link: editor.isActive('link'), empty: editor.state.selection.empty,
     }),
   })
   const appearance = { variant: 'ghost', dark, tone: 'content', radius: 'rounded-md', border: { line: 'solid' } } as const
+  function toggleLink() {
+    if (!commentLink) return
+    if (state.link) return editor.chain().focus().unsetLink().run()
+    const href = window.prompt(commentLink.prompt)
+    if (href) editor.chain().focus().setLink({ href }).run()
+  }
+  const divider = commentLink ? 'border-b' : 'border-t'
   return (
-    <div role="group" aria-label={t('formatting')} className="flex flex-wrap gap-0.5 border-t border-divider py-1">
-      {tools.map(([type, Icon, run], index) => (
+    <div role="group" aria-label={t('formatting')} className={`flex flex-wrap gap-0.5 border-divider py-1 ${divider}`}>
+      {tools.map(([type, Icon, run], index) => commentLink && !['bold', 'italic', 'strike', 'code'].includes(type) ? null : (
         <Hint key={type} content={t(type)} trigger={
           <ToggleControl label={t(type)} iconOnly leading={<Icon />}
             pressed={state.active[index]} onPressedChange={() => run(editor)} appearance={appearance}
             activeTone="accent" activeVariant="soft" onMouseDown={event => event.preventDefault()} />
         } />
       ))}
-      <Hint content={t('undoEdit')} trigger={
-        <ButtonControl label={t('undoEdit')} iconOnly leading={<IconArrowBackUp />}
-          disabled={!state.undo} appearance={appearance} onClick={() => editor.chain().focus().undo().run()} />
-      } />
-      <Hint content={t('redoEdit')} trigger={
-        <ButtonControl label={t('redoEdit')} iconOnly leading={<IconArrowForwardUp />}
-          disabled={!state.redo} appearance={appearance} onClick={() => editor.chain().focus().redo().run()} />
-      } />
+      {commentLink ? (
+        <Hint content={commentLink.label} trigger={
+          <ToggleControl label={commentLink.label} iconOnly leading={<IconLink />} appearance={appearance}
+            disabled={state.empty && !state.link} pressed={state.link} onPressedChange={toggleLink}
+            activeTone="accent" activeVariant="soft" onMouseDown={event => event.preventDefault()} />
+        } />
+      ) : <>
+        <Hint content={t('undoEdit')} trigger={
+          <ButtonControl label={t('undoEdit')} iconOnly leading={<IconArrowBackUp />}
+            disabled={!state.undo} appearance={appearance} onClick={() => editor.chain().focus().undo().run()} />
+        } />
+        <Hint content={t('redoEdit')} trigger={
+          <ButtonControl label={t('redoEdit')} iconOnly leading={<IconArrowForwardUp />}
+            disabled={!state.redo} appearance={appearance} onClick={() => editor.chain().focus().redo().run()} />
+        } />
+      </>}
     </div>
   )
 }
+
+export const documentClasses = '[&_ul]:list-disc [&_ol]:list-decimal [&_:is(ul,ol)]:ps-5 [&_blockquote]:border-s-2 [&_blockquote]:border-accent ' +
+  '[&_blockquote]:ps-2 [&_blockquote]:text-muted [&_:is(h1,h2,h3,h4,h5,h6)]:font-semibold ' +
+  '[&_h1]:text-4xl [&_h2]:text-3xl [&_h3]:text-2xl [&_h4]:text-xl [&_h5]:text-lg [&_h6]:text-base ' +
+  '[&_pre]:overflow-auto [&_pre]:rounded-md [&_pre]:bg-elevated [&_pre]:p-2 [&_code]:rounded [&_code]:bg-elevated ' +
+  '[&_p_code]:px-1 [&_strong]:font-semibold [&_hr]:my-2 [&_hr]:border-divider ' +
+  '[&_ul[data-type=taskList]]:ps-0 [&_ul[data-type=taskList]>li]:flex [&_li>label]:me-2 ' +
+  '[&_li>label>input]:size-icon-xs [&_li>label>input]:accent-accent [&_li>div]:min-w-0 [&_li>div]:flex-1 ' +
+  '[&_li[data-checked=true]>div>p]:text-muted [&_li[data-checked=true]>div>p]:line-through'
 
 // Keep the document as structured data. This editing surface is for the
 // StarterKit subset used by the preview, never a lossy import of arbitrary HTML.
@@ -90,14 +119,7 @@ export function RichTextControl({ appearance, disabled, label, t, value, onValue
       role: 'textbox', 'aria-label': label, 'aria-multiline': 'true', 'data-field-enter': '',
       class: (fillHeight ? 'h-full min-h-0 px-2 [&>*+*]:mt-2 [&_li+li]:mt-1 ' : 'min-h-24 max-h-80 ') +
         'overflow-auto py-1 wrap-anywhere whitespace-pre-wrap outline-none ' +
-        '[&_ul]:list-disc [&_ol]:list-decimal [&_:is(ul,ol)]:ps-5 [&_blockquote]:border-s-2 [&_blockquote]:border-accent ' +
-        '[&_blockquote]:ps-2 [&_blockquote]:text-muted [&_:is(h1,h2,h3,h4,h5,h6)]:font-semibold ' +
-        '[&_h1]:text-4xl [&_h2]:text-3xl [&_h3]:text-2xl [&_h4]:text-xl [&_h5]:text-lg [&_h6]:text-base ' +
-        '[&_pre]:overflow-auto [&_pre]:rounded-md [&_pre]:bg-elevated [&_pre]:p-2 [&_code]:rounded [&_code]:bg-elevated ' +
-        '[&_p_code]:px-1 [&_strong]:font-semibold [&_hr]:my-2 [&_hr]:border-divider ' +
-        '[&_ul[data-type=taskList]]:ps-0 [&_ul[data-type=taskList]>li]:flex [&_li>label]:me-2 ' +
-        '[&_li>label>input]:size-icon-xs [&_li>label>input]:accent-accent [&_li>div]:min-w-0 [&_li>div]:flex-1 ' +
-        '[&_li[data-checked=true]>div>p]:text-muted [&_li[data-checked=true]>div>p]:line-through',
+        documentClasses,
     } },
     onUpdate: ({ editor }) => {
       local.current = { schemaVersion: 1, doc: editor.getJSON() }

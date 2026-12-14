@@ -4,7 +4,7 @@ import { Input } from '@base-ui/react/input'
 import { IconLoader2, IconPlus, IconX } from '@tabler/icons-react'
 import { useContext, type ComponentProps, type ReactNode } from 'react'
 import { ControlDisabledContext, GroupSegment, useControlDisabled } from './ControlGroup'
-import { controlProps, iconClass, minimumHeight, smallerSize, squareClass, type ControlAppearance } from './control-appearance'
+import { controlProps, iconClass, minimumHeight, readOnlyAppearance, smallerSize, squareClass, type ControlAppearance } from './control-appearance'
 import { colorTransition, type Variant } from './button-preview'
 import { textSize, type TextSize } from './typography'
 import { useFieldPresentation } from './field-presentation'
@@ -147,14 +147,15 @@ export type InputFrameProps = Adornments & {
   appearance: ControlAppearance
   leadingAction?: InputAction
   trailingAction?: InputAction
+  readOnly?: boolean
   disabled?: boolean
 }
 
 export function InputFrame({
-  appearance, leading, trailing, leadingAction, trailingAction, startContent, endContent, disabled: disabledProp, children, focus, grow, frameClassName,
+  appearance, leading, trailing, leadingAction, trailingAction, startContent, endContent, disabled: disabledProp, readOnly, children, focus, grow, frameClassName,
 }: Omit<InputFrameProps, 'label'> & { children: ReactNode; focus?: () => void; grow?: boolean; frameClassName?: string }) {
   const disabled = useControlDisabled(disabledProp)
-  const frame = controlProps(appearance, 'input')
+  const frame = controlProps(readOnly ? readOnlyAppearance(appearance) : appearance, 'input')
   const height = grow ? `h-auto! ${minimumHeight[appearance.size]}` : ''
   const actionSize = smallerSize(appearance.size)
 
@@ -178,7 +179,7 @@ export function InputFrame({
 
   return (
     <div style={frame.style} data-disabled={disabled ? '' : undefined}
-      className={`${frame.className} ${height} ${frameClassName ?? ''} w-full min-w-0 cursor-text data-disabled:[&_.control-frame]:opacity-100`}
+      className={`${frame.className} ${height} ${frameClassName ?? ''} w-full min-w-0 ${readOnly ? 'cursor-default' : 'cursor-text'} data-disabled:[&_.control-frame]:opacity-100`}
       onClick={event => {
         if (event.target !== event.currentTarget || disabled) return
         focusEntry(event.currentTarget)
@@ -223,8 +224,8 @@ export function InputControl({
     ? 'field-sizing-content min-w-segment flex-auto'
     : 'field-sizing-content min-w-0 flex-auto'
   return (
-    <InputFrame appearance={appearance} disabled={disabled} leading={leading} trailing={trailing}
-      leadingAction={leadingAction} trailingAction={trailingAction ?? clearAction(clear, props.value)} startContent={startContent} endContent={endContent}>
+    <InputFrame appearance={appearance} disabled={disabled} readOnly={props.readOnly} leading={leading} trailing={trailing}
+      leadingAction={leadingAction} trailingAction={trailingAction ?? (props.readOnly ? undefined : clearAction(clear, props.value))} startContent={startContent} endContent={endContent}>
       <Input aria-label={label} {...props} disabled={disabled}
         className={state => [
           linear ? linearWidth : entry, 'h-full bg-transparent outline-none placeholder:text-neutral-ink/75',

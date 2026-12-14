@@ -42,7 +42,9 @@ function TitleInput({ value, onChange, control }: Pick<ValueProps<string>, 'valu
     autoRows={2} value={value} onValueChange={text => change(text.replace(/[\r\n]+/g, ' '))} />
 }
 
-export function CardTitle({ priority, layout, t, dark, value, onChange }: ValueProps<string> & { priority: ReactNode }) {
+export function CardTitle({ priority, layout, t, dark, value, onChange }: ValueProps<string> & {
+  priority: ReactNode
+}) {
   return (
     <div data-card-title="" className="flex shrink-0 items-start gap-1 rounded-t-lg bg-surface" style={{
       paddingInline: layout.titleInset, paddingBlock: layout.titleGap,
@@ -59,7 +61,6 @@ export function CardTitle({ priority, layout, t, dark, value, onChange }: ValueP
       </div>
       {priority && <div className={layout.priorityCentered ? 'self-center' : ''} style={{
         marginTop: layout.priorityCentered ? 0 : (layout.titleHeight - layout.priorityHeight) / 2,
-        transform: 'translateY(' + layout.priorityOffset + 'px)',
       }}>{priority}</div>}
     </div>
   )

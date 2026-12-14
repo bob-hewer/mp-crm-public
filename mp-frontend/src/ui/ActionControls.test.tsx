@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { ButtonControl, InputControl, ToggleControl } from './ActionControls'
 import { buttonTone } from './button-preview'
 import { ControlGroup } from './ControlGroup'
+import { TextareaControl } from './ValueControls'
 import { defaultAppearance, iconClass, squareClass } from './control-appearance'
 
 const appearance = { ...defaultAppearance, size: 'md' as const }
@@ -225,4 +226,21 @@ it.each([false, true])('keeps neutral and colored strokes consistent inside and 
       expect(button.getPropertyValue(`--opacity-action-${state}-ink`)).toBe('100%')
     }
   }
+})
+
+it('keeps read-only text controls static even when given a ghost appearance and a clear action', () => {
+  const props = { appearance: { ...appearance, variant: 'ghost' as const }, value: 'Static', readOnly: true,
+    clear: { label: 'Clear', onClear: vi.fn() } }
+  render(<>
+    <InputControl {...props} label="Name" />
+    <TextareaControl {...props} label="Notes" />
+  </>)
+  for (const label of ['Name', 'Notes']) {
+    const input = screen.getByRole('textbox', { name: label })
+    expect(input).toHaveAttribute('readonly')
+    const frame = input.closest('.control-frame')!
+    expect(frame).toHaveClass('cursor-default')
+    expect(frame.className).not.toContain('hover:')
+  }
+  expect(screen.queryByRole('button', { name: 'Clear' })).not.toBeInTheDocument()
 })

@@ -67,7 +67,7 @@ export function ControlGroup({
   const frame = controlProps(appearance)
   const vertical = orientation === 'vertical'
   const disabled = useControlDisabled(disabledProp)
-  const hideDividers = parent?.hideDividers || appearance.variant === 'ghost'
+  const hideDividers = parent?.hideDividers || appearance.variant === 'ghost' || appearance.variant === 'none'
   const tone = appearance.tone ?? parent?.tone ?? 'content'
   const divider = hideDividers ? 'border-transparent' : 'border-control-border'
   const presentation = useFieldPresentation()

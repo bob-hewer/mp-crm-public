@@ -100,12 +100,15 @@ export function NotificationProvider({ children, ...props }: Notifications & { c
   )
 }
 
-export function MessageDialog({ open, onClose, dark, title, description, tone, confirm, cancelLabel }: ToneProps & Message & {
+export function MessageDialog({ open, onClose, dark, title, description, tone, confirm, discard, cancelLabel }: ToneProps & Message & {
   open: boolean
   onClose: () => void
   confirm: { label: string; onClick: () => void }
+  discard?: { label: string; onClick: () => void }
   cancelLabel?: string
 }) {
+  const cancel = cancelLabel && <Dialog.Close render={<ButtonControl label={cancelLabel}
+    appearance={{ dark, border, radius, variant: 'ghost', tone: 'content' }} />} />
   return (
     <Modal open={open} title={title} onClose={onClose}>
       <div className="grid w-96 max-w-full gap-3 p-3">
@@ -117,10 +120,11 @@ export function MessageDialog({ open, onClose, dark, title, description, tone, c
           </div>
         </div>
         <div className="flex flex-wrap justify-end gap-2">
-          {cancelLabel && <Dialog.Close render={<ButtonControl label={cancelLabel}
-            appearance={{ dark, border, radius, variant: 'ghost', tone: 'content' }} />} />}
+          {!discard && cancel}
           <ButtonControl {...confirm}
             appearance={{ dark, border, radius, variant: 'solid', tone: tone === 'error' ? buttonTone(dark, 'red') : 'accent' }} />
+          {discard && <ButtonControl {...discard} appearance={{ dark, border, radius, variant: 'outline', tone: 'content' }} />}
+          {discard && cancel}
         </div>
       </div>
     </Modal>

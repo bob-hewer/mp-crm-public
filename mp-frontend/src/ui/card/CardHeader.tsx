@@ -26,9 +26,7 @@ type Props = {
   next?: () => void
   close: () => void
   recordKey: number
-  task: boolean
-  complete: boolean
-  toggleComplete: (done: boolean) => void
+  completion?: { checked: boolean; onCheckedChange: (checked: boolean) => void }
   favorite: boolean
   toggleFavorite: (active: boolean) => void
   schedule: ScheduleValue
@@ -41,7 +39,7 @@ type Props = {
 }
 
 export function CardHeader(props: Props) {
-  const { layout, dark, t, locale, expanded, task, favorite, dirty } = props
+  const { layout, dark, t, locale, expanded, completion, favorite, dirty } = props
   const ref = useRef<HTMLElement>(null)
   const [compact, setCompact] = useState(false)
   const appearance = { ...defaultAppearance, dark, size: 'sm', fontSize: 'sm', variant: 'ghost', tone: 'content' } as const
@@ -67,15 +65,18 @@ export function CardHeader(props: Props) {
     <ToggleControl iconOnly label={t('favoriteRecord')} leading={favorite ? <IconStarFilled /> : <IconStar />}
       appearance={appearance} activeTone="accent" activeVariant="ghost" pressed={favorite} onPressedChange={props.toggleFavorite} />
   } />
-  const timing = task && (
-    <div className="flex min-w-0 max-w-full items-center" style={{ gap: layout.buttonGap }}>
-      <div className="shrink-0">
-        <CheckboxControl label={t('completeRecord')} checked={props.complete} onCheckedChange={props.toggleComplete}
-          appearance={appearance}><span className="sr-only">{t('completeRecord')}</span></CheckboxControl>
+  const timing = completion && (
+    <div data-card-timing="" className={`flex min-w-0 items-center gap-1 ${compact ? 'order-last w-full' : 'flex-1'}`}
+      style={{ marginBottom: layout.scheduleBelow || compact ? layout.gap : undefined }}>
+      <div className="w-control-sm shrink-0">
+        <CheckboxControl {...completion} label={t('completeRecord')} appearance={appearance}>{false}</CheckboxControl>
       </div>
-      <span aria-hidden className="mx-1 h-icon-sm w-px shrink-0 bg-divider" />
-      <CardSchedule key={props.recordKey} locale={locale} dark={dark} value={props.schedule} onChange={props.setSchedule}
-        compact={compact && !layout.scheduleBelow} width={layout.scheduleWidth} />
+      <span aria-hidden data-card-divider="" className="h-icon-sm w-px shrink-0 bg-divider" />
+      <div className="min-w-0 flex-1">
+        <CardSchedule key={props.recordKey} locale={locale} dark={dark} value={props.schedule} onChange={props.setSchedule}
+          compact={compact} columnWidth={layout.scheduleColumnWidth} />
+      </div>
+      {props.priority}
     </div>
   )
 
@@ -90,7 +91,6 @@ export function CardHeader(props: Props) {
         </div>
         {!layout.scheduleBelow && timing}
         <div className="ms-auto flex max-w-full flex-wrap items-center justify-end" style={{ gap: layout.buttonGap }}>
-          {props.priority}
           <div role="group" aria-label={t('actionSlot')} className="flex flex-wrap items-center justify-end"
             style={{ gap: layout.actionGap }}>
             {layout.favoriteFirst && star}

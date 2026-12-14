@@ -25,6 +25,14 @@ func decodeTaskQuery(body map[string]any) (tasks.Query, error) {
 		return q, records.ErrInvalid
 	}
 	for key, v := range body {
+		if key == "includeTotal" {
+			include, ok := v.(bool)
+			if !ok {
+				return q, records.ErrInvalid
+			}
+			q.IncludeTotal = include
+			continue
+		}
 		n, ok := v.(json.Number)
 		if !ok {
 			return q, records.ErrInvalid

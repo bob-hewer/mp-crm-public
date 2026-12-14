@@ -1,5 +1,5 @@
 import { Field } from '@base-ui/react/field'
-import { useRef, useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { CopyFieldValue, FieldControlHelp, FieldHelp } from './FieldActions'
 import { Hint } from './Hint'
 import { EditableField } from './field-edit'
@@ -110,7 +110,7 @@ export function CrmField({ widthUnits, controlId, hideLabel, outline = 'focus', 
 }
 
 export function CrmValue({ label, fieldType, value, disabled, widthUnits, description, issue, warning, copy,
-  framed = false, trailing }: Props & { value: string; framed?: boolean; trailing?: ReactNode }) {
+  framed = false, trailing }: Props & { value: string | ReactElement; framed?: boolean; trailing?: ReactNode }) {
   const { linear, stretch, admin, describe, copy: defaultCopy } = useFieldPresentation()
   const copyLabels = copy ?? defaultCopy
   const control = useRef<HTMLElement>(null)
@@ -124,9 +124,11 @@ export function CrmValue({ label, fieldType, value, disabled, widthUnits, descri
         <FieldHelp beside={linear ? control : undefined} description={description ?? describe?.(fieldType)} issue={issue} warning={warning} />
       </dt>
       <dd ref={control} data-field-controls="" className={`${inset} ${textClasses('body')} flex min-h-control-md min-w-0 max-w-full items-center gap-1 ${width} ${outline}`}>
-        <Hint onlyOverflow content={value} trigger={<span className={linear ? 'truncate' : 'wrap-anywhere'}>{value}</span>} />
+        {typeof value === 'string'
+          ? <Hint onlyOverflow content={value} trigger={<span className={linear ? 'truncate' : 'wrap-anywhere'}>{value}</span>} />
+          : value}
         {trailing}
-        {!admin && !disabled && value && copyLabels && <CopyFieldValue value={value} labels={copyLabels} />}
+        {!admin && !disabled && typeof value === 'string' && value && copyLabels && <CopyFieldValue value={value} labels={copyLabels} />}
       </dd>
     </dl>
   )

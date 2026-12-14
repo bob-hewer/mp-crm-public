@@ -1,0 +1,28 @@
+package main
+
+import (
+	"os"
+	"slices"
+	"testing"
+)
+
+func TestTaskQueryWebContract(t *testing.T) {
+	raw, err := os.ReadFile("../../internal/api/v1/openapi.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := generate("https://crm.example", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	query, page := schemas["TaskQuery"], schemas["TaskPage"]
+	include := query["properties"].(obj)["includeTotal"].(obj)
+	if include["type"] != "boolean" || include["default"] != false || slices.Contains(query["required"].([]string), "includeTotal") {
+		t.Error("task totals must be opt-in", query)
+	}
+	total := page["properties"].(obj)["total"].(obj)
+	if total["type"] != "integer" || total["minimum"] != 0 || slices.Contains(page["required"].([]string), "total") {
+		t.Error("task total must be optional and permit zero", page)
+	}
+}

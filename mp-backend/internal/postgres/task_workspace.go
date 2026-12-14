@@ -59,6 +59,14 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 				plan.from += " AND " + guard
 			}
 		}
+		// Count the authorized selection even if the offset is past the last row.
+		if q.IncludeTotal {
+			var total int64
+			if err := t.QueryRow(t.ctx, "SELECT count(*)"+plan.tables+plan.from, plan.args...).Scan(&total); err != nil {
+				return err
+			}
+			page.Total = &total
+		}
 		if t.decisions["Task"].PermitsValue("read", metadata.ScopeAll, "position", "position") {
 			plan.from += " ORDER BY o." + attr("position") + " NULLS LAST,o.id"
 		} else {

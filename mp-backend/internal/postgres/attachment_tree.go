@@ -12,6 +12,7 @@ import (
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/storage"
 )
 
 var _ records.AttachmentTreeRepository = (*RecordRepository)(nil)
@@ -29,18 +30,24 @@ func (r *RecordRepository) AttachmentTree(ctx context.Context, p access.Principa
 		return records.AttachmentTreePage{}, records.ErrInvalid
 	}
 	var items []records.AttachmentTreeItem
+	var total *int64
 	err := r.run(ctx, p, func(t *recordTx) error {
 		if err := t.fileGrant("read"); err != nil {
 			return err
 		}
 		var err error
 		items, err = t.attachmentItems(root, q)
+		if err != nil || !q.IncludeTotal {
+			return err
+		}
+		n, err := t.attachmentTotal(root)
+		total = &n
 		return err
 	})
 	if err != nil {
 		return records.AttachmentTreePage{}, err
 	}
-	page := records.AttachmentTreePage{Items: items, MaxDepth: records.MaxAttachmentDepth}
+	page := records.AttachmentTreePage{Items: items, Total: total, MaxDepth: records.MaxAttachmentDepth}
 	if len(items) > q.Limit {
 		page.Items = items[:q.Limit]
 		next := q.Offset + q.Limit
@@ -72,6 +79,15 @@ func (t *recordTx) attachmentItems(ref records.Ref, q records.AttachmentTreeQuer
 		ancestors = append(ancestors, ref.ID)
 	}
 	descend := len(q.Path) < records.MaxAttachmentDepth
+	if q.Field == storage.CommentField {
+		if err := t.discussionAccess(ref); err != nil {
+			if hiddenCollaborationTarget(err) {
+				return nil, records.ErrNotFound
+			}
+			return nil, err
+		}
+		return t.attachmentFiles(ref, "comments", q)
+	}
 	if q.Field != "" {
 		folder, err := t.attachmentFolder(ref.Object, mask, q.Field, descend)
 		if err != nil {
@@ -87,28 +103,46 @@ func (t *recordTx) attachmentItems(ref records.Ref, q records.AttachmentTreeQuer
 		}
 	}
 
-	// Empty folders are metadata too. Listing them does not walk any links.
-	keys, _ := t.cat.RecordFields(ref.Object)
-	var images, files, links []records.AttachmentTreeItem
+	err = t.discussionAccess(ref)
+	if err != nil && !hiddenCollaborationTarget(err) {
+		return nil, err
+	}
+	folders, err := t.attachmentFolders(ref.Object, mask, descend, err == nil)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]records.AttachmentTreeItem, 0, min(len(folders), q.Limit+1))
+	for _, folder := range folders[min(len(folders), q.Offset):] {
+		items = append(items, folder.item)
+		if len(items) > q.Limit {
+			break
+		}
+	}
+	return items, nil
+}
+
+// Empty folders are metadata too. Listing them does not walk any links.
+func (t *recordTx) attachmentFolders(object string, mask metadata.RowScopes, descend, feed bool) ([]attachmentFolder, error) {
+	keys, _ := t.cat.RecordFields(object)
+	var images, files, links []attachmentFolder
 	for _, key := range keys {
-		folder, err := t.attachmentFolder(ref.Object, mask, key, descend)
+		folder, err := t.attachmentFolder(object, mask, key, descend)
 		if err != nil {
 			return nil, err
 		}
 		switch folder.item.Kind {
 		case "image":
-			images = append(images, folder.item)
+			images = append(images, folder)
 		case "attachments":
-			files = append(files, folder.item)
+			files = append(files, folder)
 		case "relation":
-			links = append(links, folder.item)
+			links = append(links, folder)
 		}
 	}
-	all := make([]records.AttachmentTreeItem, 0, len(images)+len(files)+len(links))
-	all = append(all, images...)
-	all = append(all, files...)
-	all = append(all, links...)
-	return all[min(q.Offset, len(all)):], nil
+	if feed {
+		files = append(files, attachmentFolder{item: records.AttachmentTreeItem{Kind: "comments", Field: storage.CommentField}})
+	}
+	return slices.Concat(images, files, links), nil
 }
 
 func (t *recordTx) attachmentScope(ref records.Ref, from endpoint) (metadata.RowScopes, error) {
@@ -178,19 +212,30 @@ func (t *recordTx) attachmentFolder(object string, mask metadata.RowScopes, key 
 	return folder, nil
 }
 
-// Join the saved value against bound originals. A staged upload, a stale
-// receipt or a rendition cannot enter the page through its binding alone.
-func (t *recordTx) attachmentFiles(ref records.Ref, kind string, q records.AttachmentTreeQuery) ([]records.AttachmentTreeItem, error) {
-	ids := "to_jsonb(o." + attr(q.Field) + ")"
+// Listing and counting must agree on bound originals. A staged upload, a
+// stale receipt or a rendition cannot enter either through its binding alone.
+func attachmentOriginals(object, field, kind string) (from, order string) {
+	const visible = ` AND u.object_key=$2 AND u.field_key=$3 AND u.variant='' AND u.original IS NULL AND u.ready AND NOT u.deleting`
+	if kind == "comments" {
+		return ` FROM ` + recordComments + ` c
+            JOIN ` + commentUploads + ` a ON a.record_id=c.record_id AND a.comment_id=c.id
+            JOIN ` + recordUploads + ` u ON u.id=a.file_id AND u.bound_to=c.record_id
+            WHERE c.record_id=ANY($1::text[]::uuid[])` + visible, "c.created_at DESC,c.id DESC,a.ordinal"
+	}
+	ids := "to_jsonb(o." + attr(field) + ")"
 	if kind == "image" {
 		ids = "jsonb_build_array(" + ids + "->>'id')"
 	}
-	stmt := `SELECT u.id::text,u.file_name,(u.meta->>'size')::bigint FROM ` + objectTable(ref.Object) + ` o
-		CROSS JOIN LATERAL jsonb_array_elements_text(` + ids + `) WITH ORDINALITY AS v(id,ord)
-		JOIN ` + recordUploads + ` u ON u.id=v.id::uuid AND u.bound_to=o.id
-		WHERE o.id=$1 AND u.object_key=$2 AND u.field_key=$3 AND u.variant='' AND u.original IS NULL AND u.ready AND NOT u.deleting
-		ORDER BY v.ord LIMIT $4 OFFSET $5`
-	rows, err := t.Query(t.ctx, stmt, ref.ID, ref.Object, q.Field, q.Limit+1, q.Offset)
+	return ` FROM ` + objectTable(object) + ` o
+        CROSS JOIN LATERAL jsonb_array_elements_text(` + ids + `) WITH ORDINALITY AS v(id,ord)
+        JOIN ` + recordUploads + ` u ON u.id=v.id::uuid AND u.bound_to=o.id
+        WHERE o.id=ANY($1::text[]::uuid[])` + visible, "v.ord"
+}
+
+func (t *recordTx) attachmentFiles(ref records.Ref, kind string, q records.AttachmentTreeQuery) ([]records.AttachmentTreeItem, error) {
+	from, order := attachmentOriginals(ref.Object, q.Field, kind)
+	stmt := `SELECT u.id::text,u.file_name,(u.meta->>'size')::bigint` + from + " ORDER BY " + order + " LIMIT $4 OFFSET $5"
+	rows, err := t.Query(t.ctx, stmt, []string{ref.ID}, ref.Object, q.Field, q.Limit+1, q.Offset)
 	if err != nil {
 		return nil, err
 	}

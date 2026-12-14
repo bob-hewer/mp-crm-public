@@ -9,38 +9,38 @@ import { changeDates, changeDuration, editSchedule, readSchedule, scheduleIssues
 
 const range = '2026-03-03 – 2026-03-03'
 
-it('keeps the standard duration mask and reserves exactly two hour digits for a split duration', async () => {
+it('uses the same duration input with minute or second precision', async () => {
   const user = userEvent.setup()
   const props = { appearance: defaultAppearance, locale: 'en', t: (key: string) => key,
     kind: 'duration', value: '', onValueChange: vi.fn() } as const
   render(<>
     <CalendarControl {...props} label="Days, hours, minutes" />
-    <CalendarControl {...props} label="Hours, minutes, seconds" durationFormat="clock" />
+    <CalendarControl {...props} label="Days, hours, minutes, seconds" durationPrecision="seconds" />
   </>)
   const standard = screen.getByRole('textbox', { name: 'Days, hours, minutes' })
-  const split = screen.getByRole('textbox', { name: 'Hours, minutes, seconds' })
+  const precise = screen.getByRole('textbox', { name: 'Days, hours, minutes, seconds' })
   await user.type(standard, '36521200')
-  await user.type(split, '12005999')
+  await user.type(precise, '365012005999')
   expect(standard).toHaveValue('3652:12:00')
-  expect(split).toHaveValue('12:00:59')
+  expect(precise).toHaveValue('3650:12:00:59')
 })
 
 it('enforces the task duration limit down to the last second', () => {
-  const duration = changeDuration(editSchedule(emptySchedule), { days: '3650', clock: '00:00:00' })
+  const duration = changeDuration(editSchedule(emptySchedule), '3650:00:00:00')
   expect(readSchedule(duration)?.duration).toBe(315360000)
-  const overLimit = { ...duration, clock: '00:00:01' }
+  const overLimit = { ...duration, duration: '3650:00:00:01' }
   expect(scheduleIssues(overLimit).duration).toBe('taskDurationLimit')
   expect(readSchedule(overLimit)).toBeUndefined()
-  expect(scheduleIssues({ ...duration, days: '3651', allDay: true, clock: '' }).duration).toBe('taskDurationLimit')
+  expect(scheduleIssues({ ...duration, duration: '3651', allDay: true }).duration).toBe('taskDurationLimit')
   for (const clock of ['24:00:00', '11:60:00', '11:59:60', '11:59:0']) {
-    expect(scheduleIssues({ ...duration, clock }).duration).toBe('invalidDuration')
+    expect(scheduleIssues({ ...duration, duration: '00:' + clock }).duration).toBe('invalidDuration')
   }
 })
 
 it('derives elapsed seconds from both endpoints and carries seconds across midnight', () => {
   const draft = changeDates(editSchedule(emptySchedule), { range, from: '22:30', to: '23:45' })
   expect(readSchedule(draft)?.duration).toBe(4500)
-  const resized = changeDuration(draft, { clock: '02:30:08' })
+  const resized = changeDuration(draft, '00:02:30:08')
   expect(readSchedule(resized)).toMatchObject({
     range: '2026-03-03 – 2026-03-04', from: '22:30', to: '01:00:08', duration: 9008,
   })
@@ -51,17 +51,17 @@ it('derives elapsed seconds from both endpoints and carries seconds across midni
 it('counts whole days inclusively and rejects reversed, incomplete and zero length ranges', () => {
   const draft = changeDates(editSchedule(emptySchedule), { range, allDay: true })
   expect(readSchedule(draft)?.duration).toBe(86400)
-  expect(readSchedule(changeDuration(draft, { days: '3' }))).toMatchObject({
+  expect(readSchedule(changeDuration(draft, '3'))).toMatchObject({
     range: '2026-03-03 – 2026-03-05', duration: 259200,
   })
-  expect(readSchedule(changeDuration(draft, { days: '0' }))).toBeUndefined()
+  expect(readSchedule(changeDuration(draft, '0'))).toBeUndefined()
   expect(readSchedule(changeDates(draft, { range: '2026-03-03 – 2026-03-02' }))).toBeUndefined()
   expect(readSchedule(changeDates(draft, { range: '2026-03-03 – 2026-03' }))).toBeUndefined()
   expect(readSchedule(changeDates(draft, { allDay: false, to: '09:00' }))).toBeUndefined()
 })
 
 it('applies an estimate to the first chosen day, then derives a new duration when dates are edited', () => {
-  const estimate = changeDuration(editSchedule({ ...emptySchedule, allDay: true }), { days: '3' })
+  const estimate = changeDuration(editSchedule({ ...emptySchedule, allDay: true }), '3')
   const partial = { range: range.slice(0, -1) }
   const scheduled = changeDates(changeDates(estimate, partial), { range })
   expect(scheduled.range).toBe('2026-03-03 – 2026-03-05')
@@ -76,7 +76,7 @@ it('allows a deadline to anchor a repeat rule and keeps the deadline after the s
   expect(readSchedule({ ...draft, deadline })).toMatchObject({ deadline })
   const scheduled = changeDates({ ...draft, deadline }, { range })
   expect(readSchedule(scheduled)?.duration).toBe(3600)
-  expect(readSchedule(changeDuration(scheduled, { clock: '01:00:01' }))).toBeUndefined()
+  expect(readSchedule(changeDuration(scheduled, '00:01:00:01'))).toBeUndefined()
 })
 
 function Example({ change, initial = emptySchedule }: { change: (value: ScheduleValue) => void; initial?: ScheduleValue }) {
@@ -94,9 +94,9 @@ it('keeps edits on dismissal, cancels with Escape and keeps the deadline separat
   const button = screen.getByRole('button', { name: 'Даты и напоминания' })
   await user.click(button)
   const date = await screen.findByRole('textbox', { name: 'Дата' })
-  expect(date).toHaveAttribute('placeholder', 'ДД.ММ.ГГГГ – ДД.ММ.ГГГГ')
+  expect(date).not.toHaveAttribute('placeholder')
   await user.type(date, '0303202603032026')
-  expect(screen.getByRole('textbox', { name: 'Продолжительность' })).toHaveValue('01:00:00')
+  expect(screen.getByRole('textbox', { name: 'Длительность' })).toHaveValue('00:01:00:00')
   await user.click(screen.getByRole('checkbox', { name: 'Весь день' }))
   expect(screen.queryByRole('textbox', { name: 'Время начала' })).toBeNull()
   expect(screen.getByRole('textbox', { name: 'Продолжительность в днях' })).toHaveValue('1')
@@ -130,9 +130,9 @@ it('resizes a timed range from its duration, commits on Enter and skips unchange
   render(<Example change={change} initial={{ ...emptySchedule, range, duration: 3600 }} />)
   const trigger = screen.getByRole('button', { name: 'Даты и напоминания' })
   await user.click(trigger)
-  const length = await screen.findByRole('textbox', { name: 'Продолжительность' })
+  const length = await screen.findByRole('textbox', { name: 'Длительность' })
   await user.clear(length)
-  await user.type(length, '173000')
+  await user.type(length, '00173000')
   expect(screen.getByRole('textbox', { name: 'Время окончания' })).toHaveValue('02:30')
   expect(screen.getByRole('textbox', { name: 'Дата' })).toHaveValue('03.03.2026 – 04.03.2026')
   await user.keyboard('{Enter}')

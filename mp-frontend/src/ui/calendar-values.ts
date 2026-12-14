@@ -8,7 +8,8 @@ export const rangeSeparator = ' – '
 const isoDay = 'yyyy-MM-dd'
 const time = { mask: '00:00' }
 // Keep the familiar two digits for days while allowing long durations.
-const duration = { mask: [{ mask: '00:00:00' }, { mask: '000:00:00' }, { mask: '0000:00:00' }] }
+const duration = { mask: ['00', '000', '0000'].map(days => ({ mask: days + ':00:00' })) }
+const preciseDuration = { mask: duration.mask.map(({ mask }) => ({ mask: mask + ':00' })) }
 
 // Only rearrange complete calendar components. Parsing a partial or invalid
 // date as an instant would lose the user's input and could change the day.
@@ -31,7 +32,7 @@ function calendarFormat(pattern: string) {
   const date = pattern.replace(/[a-z]/gi, '0')
   const datetime = date + ', ' + time.mask
   const masks = {
-    date: { mask: date }, datetime: { mask: datetime }, time, duration,
+    date: { mask: date }, datetime: { mask: datetime }, time, duration, preciseDuration,
     dateRange: { mask: date + rangeSeparator + date },
     datetimeRange: { mask: datetime + rangeSeparator + datetime },
   }
@@ -48,10 +49,11 @@ export const calendarFormats = {
   en: calendarFormat('MM/dd/yyyy'),
 }
 
-export function durationSeconds(text: string) {
-  if (!/^\d{2,4}:(?:[01]\d|2[0-3]):[0-5]\d$/.test(text)) return
-  const [days, hours, minutes] = text.split(':').map(Number)
-  return ((days * 24 + hours) * 60 + minutes) * 60
+export function durationSeconds(text: string, precision: 'minutes' | 'seconds' = 'minutes') {
+  const match = /^(\d{2,4}):([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(text)
+  if (!match || (match[4] !== undefined) !== (precision === 'seconds')) return
+  const [, days, hours, minutes, seconds = '0'] = match
+  return ((Number(days) * 24 + Number(hours)) * 60 + Number(minutes)) * 60 + Number(seconds)
 }
 
 export function calendarDay(text: string) {
