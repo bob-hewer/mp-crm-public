@@ -123,6 +123,8 @@ services:
     image: ${COMPOSE_PROJECT_NAME:?Compose project name is required}-web-dev:local
     build:
       context: ./mp-frontend
+      additional_contexts:
+        gantt: ./mp-packages/fullcalendar-gantt
       target: development
       args:
         BUILDKIT_CACHE_MOUNT_NS: ${COMPOSE_PROJECT_NAME}
@@ -132,6 +134,8 @@ services:
       __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: ${MP_CRM_HOST:-localhost}
     volumes:
       - ./mp-frontend/src:/workspace/src:ro
+      - ./mp-packages/fullcalendar-gantt/src:/mp-packages/fullcalendar-gantt/src:ro
+      - ./mp-packages/fullcalendar-gantt/styles.css:/mp-packages/fullcalendar-gantt/styles.css:ro
       - ./mp-frontend/resources/i18n:/workspace/resources/i18n:ro
       - ./mp-frontend/public:/workspace/public:ro
       - ./mp-frontend/index.html:/workspace/index.html:ro

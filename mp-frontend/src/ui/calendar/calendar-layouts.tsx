@@ -2,8 +2,30 @@ import type { CalendarOptions } from '@fullcalendar/react'
 import multiMonthPlugin from '@fullcalendar/react/multimonth'
 import resourceTimeGridPlugin from '@fullcalendar/react-scheduler/resource-timegrid'
 import resourceTimelinePlugin from '@fullcalendar/react-scheduler/resource-timeline'
+import type en from '../../../resources/i18n/en/calendar.json'
 import type { CalendarSetup, CalendarViewGroup } from '../shell/ShellCalendar'
+import type { ShellContext } from '../shell/ShellChrome'
+import type { CalendarRange } from '../shell/shell-records'
 import './calendar-timeline.css'
+
+export const studios = {
+  studioA: 'blue', studioB: 'teal', hall: 'violet', voice: 'orange',
+  mix: 'cyan', production: 'rose', rehearsal: 'indigo',
+} as const
+
+export type CalendarSelection = CalendarRange & {
+  name: keyof typeof en
+  room: keyof typeof studios
+  deadline?: Date
+  milestone?: boolean
+}
+
+export type CalendarPreviewProps = {
+  context: Pick<ShellContext, 't' | 'locale' | 'dark'>
+  today: Date
+  text: (key: keyof typeof en, params?: Record<string, string>) => string
+  open: (item: CalendarSelection) => void
+}
 
 type Period = 'day' | 'week' | 'month' | 'year'
 type Layout = 'byHour' | 'byDay' | 'byMonth' | 'schedule'
@@ -51,11 +73,16 @@ export const standard: CalendarSetup = {
 
 type Studio = { id: string; title: string; eventColor: string }
 
-function studioLabel(studio: Studio) {
+export function studioLabel(studio: Studio, subtitle?: string) {
   return (
     <span className="calendar-resource flex min-w-0 items-center gap-2 text-sm font-medium text-record-ink">
       <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: studio.eventColor }} />
-      <span className="truncate">{studio.title}</span>
+      {subtitle
+        ? <span className="grid min-w-0">
+            <span className="truncate">{studio.title}</span>
+            <span className="truncate text-xs font-normal text-muted">{subtitle}</span>
+          </span>
+        : <span className="truncate">{studio.title}</span>}
     </span>
   )
 }
@@ -78,7 +105,7 @@ export function resourceCalendar(resources: Studio[]): CalendarSetup {
 }
 
 const dayLabel = { weekday: 'short', day: 'numeric' } as const
-const timeline = {
+export const timeline = {
   resourceColumnsWidth: 168,
   resourceColumnHeaderClass: 'calendar-timeline-header',
   resourceColumnDividerClass: 'calendar-timeline-divider',
@@ -88,7 +115,7 @@ const timeline = {
   resourceLaneTopClass: 'h-1.5',
   resourceLaneBottomClass: 'h-1.5',
   slotHeaderClass: info => 'calendar-timeline-header' + (info.isToday && !info.isTime ? ' text-record-selection!' : ''),
-  slotLaneClass: info => info.isToday && info.view.type !== 'resourceTimelineDay' ? 'bg-record-selection/5!' : '',
+  slotLaneClass: info => info.isToday && !info.view.type.endsWith('Day') ? 'bg-record-selection/5!' : '',
   eventMinWidth: 12,
   views: {
     resourceTimelineDay: {
@@ -113,17 +140,21 @@ const timeline = {
   },
 } satisfies CalendarOptions
 
+export function timelineGroups(prefix: 'gantt' | 'resourceTimeline'): CalendarViewGroup[] {
+  return [{
+    label: 'calendarRange',
+    options: [
+      { label: 'day', value: prefix + 'Day' }, { label: 'week', value: prefix + 'Week' },
+      { label: 'month', value: prefix + 'Month' }, { label: 'year', value: prefix + 'Year' },
+    ],
+  }]
+}
+
 export function resourceTimeline(resources: Studio[], heading: string): CalendarSetup {
   return {
     plugin: resourceTimelinePlugin,
     initialView: 'resourceTimelineDay',
     options: { ...timeline, resources, resourceOrder: 'order', resourceColumnHeaderContent: heading },
-    groups: () => [{
-      label: 'calendarRange',
-      options: [
-        { label: 'day', value: 'resourceTimelineDay' }, { label: 'week', value: 'resourceTimelineWeek' },
-        { label: 'month', value: 'resourceTimelineMonth' }, { label: 'year', value: 'resourceTimelineYear' },
-      ],
-    }],
+    groups: () => timelineGroups('resourceTimeline'),
   }
 }

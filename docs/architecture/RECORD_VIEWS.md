@@ -18,9 +18,13 @@ These examples simulate visibility within one browser. The [saved view API](QUER
 
 The [calendar stories](../../mp-frontend/src/ui/calendar/Calendar.stories.tsx) use the workspace calendar with a separate period selector. When several layouts fit the period, a second group switches between them. The standard calendar offers a day grid and a schedule for day, week, month and year, an hourly grid for day and week, and a year arranged by month.
 
-The resource calendar places rooms in columns and supports both grids for day and week plus a monthly grid. The resource timeline places rooms in rows and spans a day, week, month or year. Gantt opens a separate instance of the same timeline. Dependencies, milestones and deadlines remain future work.
+The resource calendar places rooms in columns and supports both grids for day and week plus a monthly grid. The resource timeline places rooms in rows and spans a day, week, month or year.
 
 Click a booking to inspect its room and interval. A drag updates the time and assigned room together. End dates are exclusive, so the details show the last occupied day of an all-day booking. Each story keeps its own edits in memory across period, theme and language changes. Reloading the story restores the samples.
+
+The [Gantt preview](../../mp-frontend/src/ui/calendar/GanttPreview.tsx) uses the [local Scheduler extension](../../mp-packages/fullcalendar-gantt/README.md). Each row represents a task in a recording project. The room is a secondary label. Drag or resize a task bar to change its interval. Drag a diamond to move a milestone. The red line marks the independent deadline and gray fill shows the remaining time between the end and deadline.
+
+Drag from a finish port to a start port or activate both with the keyboard. Using the same pair again removes the dependency. Select an arrow to highlight it and reveal its remove button. Delete removes a focused arrow. Escape cancels the pending selection. The example checks the visible project for finish-to-start order, cycles and deadlines. It does not reschedule successors automatically or send changes to the [task commands](GO_TASKS.md#preview-and-commit).
 
 ## Applying a view
 

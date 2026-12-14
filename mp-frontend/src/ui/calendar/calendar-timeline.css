@@ -26,12 +26,17 @@
   background: color-mix(in srgb, var(--color-record-hover) 45%, transparent);
 }
 
-/* Short bookings stay clickable at year scale. The overflow hint still reads their title. */
-.crm-calendar .calendar-year .calendar-event {
-  container: year-booking / inline-size;
+.crm-calendar .calendar-gantt-bar .calendar-event-content {
+  padding-block: calc(var(--spacing) * 1.5);
 }
 
-@container year-booking (width < 2rem) {
+/* Short bars stay clickable at wider scales. The overflow hint still reads their title. */
+.crm-calendar .calendar-year .calendar-event,
+.crm-calendar .calendar-gantt-bar {
+  container: calendar-bar / inline-size;
+}
+
+@container calendar-bar (width < 2rem) {
   .crm-calendar .calendar-event-title {
     opacity: 0;
   }

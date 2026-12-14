@@ -1,0 +1,134 @@
+/* Sibling of the scheduler's ResourceLane nodes in its scrollable canvas. */
+.mp-gantt {
+  position: absolute;
+  /* Scheduler gives interactive events their own stacking context. Keep the
+     deadline readable even when the minimum bar width exceeds the time span. */
+  z-index: 3;
+  inset: 0 auto auto 0;
+  pointer-events: none;
+  overflow: clip;
+  color: var(--color-muted);
+}
+
+.mp-gantt-reserve {
+  position: absolute;
+  height: calc(var(--spacing) * 7);
+  transform: translateY(-50%);
+  background: color-mix(in srgb, var(--color-muted) 13%, transparent);
+}
+
+.mp-gantt-deadline {
+  position: absolute;
+  inset: calc(var(--spacing) * -1) 0;
+  border-inline-end: 2px solid var(--color-red-500);
+}
+
+.mp-gantt-links {
+  position: absolute;
+  inset: 0;
+}
+
+.mp-gantt-link, .mp-gantt-guide {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.mp-gantt-link {
+  stroke-opacity: 0.8;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.mp-gantt-link:is(:hover, :focus-visible, [aria-pressed=true]) {
+  color: var(--color-danger);
+  stroke-opacity: 1;
+  stroke-width: 3;
+}
+
+.mp-gantt-guide {
+  color: var(--color-record-selection);
+  stroke-dasharray: 4 3;
+}
+
+.mp-gantt-port, .mp-gantt-point {
+  pointer-events: auto;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  touch-action: none;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  cursor: crosshair;
+  border: none;
+  padding: 0;
+  width: calc(var(--spacing) * 3.5);
+  height: calc(var(--spacing) * 6);
+}
+
+.mp-gantt-port::before {
+  content: '';
+  border-radius: var(--radius-full, 9999px);
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid currentColor;
+  background: var(--color-record-row);
+}
+
+.mp-gantt-port:is(:hover, :focus-visible, [aria-pressed=true])::before {
+  background: currentColor;
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 20%, transparent);
+}
+
+.mp-gantt-point {
+  cursor: grab;
+}
+
+.mp-gantt-point::before {
+  content: '';
+  transform: rotate(45deg);
+  width: 12px;
+  height: 12px;
+  border-radius: var(--radius-xs);
+  background: currentColor;
+  box-shadow: 0 0 0 2px var(--color-record-row);
+}
+
+.mp-gantt-point:active {
+  cursor: grabbing;
+}
+
+.mp-gantt-point[aria-hidden] {
+  pointer-events: none;
+  opacity: 0.65;
+}
+
+.mp-gantt .mp-gantt-link:focus {
+  /* Keyboard focus follows the highlighted path, not its bounding rectangle. */
+  outline: none;
+}
+
+.mp-gantt button:focus-visible {
+  outline: 2px solid var(--color-record-selection);
+}
+
+.mp-gantt-remove {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  background: var(--color-record-row);
+  border-radius: var(--radius-md);
+}
+
+.mp-gantt-invalid {
+  position: absolute;
+  top: calc(var(--spacing) * 2);
+  left: calc(var(--spacing) * 2);
+  padding: var(--spacing) calc(var(--spacing) * 2);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  color: var(--color-danger);
+  background: var(--color-danger-surface);
+}

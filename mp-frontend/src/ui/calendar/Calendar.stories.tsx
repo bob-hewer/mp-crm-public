@@ -16,13 +16,12 @@ import { RecordDetails } from '../records/RecordCard'
 import { ShellCalendar } from '../shell/ShellCalendar'
 import { useShellLabels } from '../shell/shell-labels'
 import type { CalendarRange } from '../shell/shell-records'
-import { resourceCalendar, resourceTimeline, standard } from './calendar-layouts'
+import { GanttPreview } from './GanttPreview'
+import {
+  resourceCalendar, resourceTimeline, standard, studios, type CalendarPreviewProps, type CalendarSelection,
+} from './calendar-layouts'
 
 const messages = { en, ru: ru satisfies typeof en }
-const studios = {
-  studioA: 'blue', studioB: 'teal', hall: 'violet', voice: 'orange',
-  mix: 'cyan', production: 'rose', rehearsal: 'indigo',
-} as const
 
 type Kind = 'standard' | 'resources' | 'timeline' | 'gantt'
 type Studio = keyof typeof studios
@@ -69,20 +68,8 @@ function CalendarPreview({ kind }: { kind: Kind }) {
   return <CalendarPage key={kind} kind={kind} />
 }
 
-function CalendarPage({ kind }: { kind: Kind }) {
-  const [locale, setLocale] = useState<InterfaceLocale>('ru')
-  const [dark, setDark] = useState(false)
-  const { style } = usePreviewTheme(dark)
-  const portal = useRef<HTMLDivElement>(null)
-  const t = useShellLabels(locale)
-  const text = useMemo(() => {
-    const i18n = setupI18n({ locale, messages })
-    return (key: keyof typeof en) => i18n._(key)
-  }, [locale])
-  const [today] = useState(() => startOfDay(new Date()))
+function BookingPreview({ kind, context, text, today, open }: CalendarPreviewProps & { kind: Exclude<Kind, 'gantt'> }) {
   const [items, setItems] = useState(() => bookings(today))
-  const [selection, select] = useState<string>()
-  const selected = items.find(row => row.id === selection)
   const setup = useMemo(() => {
     if (kind === 'standard') return standard
     const resources = studioIds.map((id, order) => ({
@@ -97,6 +84,28 @@ function CalendarPage({ kind }: { kind: Kind }) {
       ? { color: color({ palette: studios[item.room], shade: '500' }) }
       : { resourceId: item.room }),
   })), [items, kind, text])
+  return (
+    <ShellCalendar setup={setup} context={context} today={today} records={records} open={open}
+      onReschedule={(id, range, resourceId) => {
+        const room = studioIds.find(key => key === resourceId)
+        setItems(rows => rows.map(row => row.id === id ? { ...row, ...range, room: room ?? row.room } : row))
+      }} />
+  )
+}
+
+function CalendarPage({ kind }: { kind: Kind }) {
+  const [locale, setLocale] = useState<InterfaceLocale>('ru')
+  const [dark, setDark] = useState(false)
+  const { style } = usePreviewTheme(dark)
+  const portal = useRef<HTMLDivElement>(null)
+  const t = useShellLabels(locale)
+  const text = useMemo<CalendarPreviewProps['text']>(() => {
+    const i18n = setupI18n({ locale, messages })
+    return (key, params) => i18n._(key, params)
+  }, [locale])
+  const [today] = useState(() => startOfDay(new Date()))
+  const [selected, select] = useState<CalendarSelection>()
+  const preview = { context: { locale, dark, t }, today, text, open: select }
   const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', ...(!selected?.allDay && { timeStyle: 'short', hour12: false }) })
 
   return (
@@ -106,12 +115,7 @@ function CalendarPage({ kind }: { kind: Kind }) {
           <h1 className="text-xl font-semibold">{text(kind)}</h1>
           <InterfaceSettings locale={locale} dark={dark} onLocaleChange={setLocale} onDarkChange={setDark} />
         </header>
-        <ShellCalendar setup={setup} context={{ locale, dark, t }} today={today} records={records}
-          open={record => select(record.id)}
-          onReschedule={(id, range, resourceId) => {
-            const room = studioIds.find(key => key === resourceId)
-            setItems(rows => rows.map(row => row.id === id ? { ...row, ...range, room: room ?? row.room } : row))
-          }} />
+        {kind === 'gantt' ? <GanttPreview {...preview} /> : <BookingPreview {...preview} kind={kind} />}
         {selected && (
           <Modal open onClose={() => select(undefined)} title={text(selected.name)}>
             <div className="grid w-80 max-w-full gap-3 p-2">
@@ -122,8 +126,11 @@ function CalendarPage({ kind }: { kind: Kind }) {
               </div>
               <RecordDetails fields={[
                 { key: 'room', label: text('room'), value: text(selected.room) },
-                { key: 'period', label: text('period'), value: date.formatRange(selected.date,
-                  selected.allDay ? addDays(selected.end, -1) : selected.end) },
+                { key: 'period', label: text(selected.milestone ? 'milestone' : 'period'), value: selected.milestone
+                  ? date.format(selected.date)
+                  : date.formatRange(selected.date, selected.allDay ? addDays(selected.end, -1) : selected.end) },
+                ...(selected.deadline
+                  ? [{ key: 'deadline', label: text('deadline'), value: date.format(selected.deadline) }] : []),
               ]} />
             </div>
           </Modal>

@@ -1,0 +1,57 @@
+diff --git a/chunks/1c56f06f.js b/chunks/1c56f06f.js
+--- a/chunks/1c56f06f.js
++++ b/chunks/1c56f06f.js
+@@ -1 +1,2 @@
++import { ganttAxis } from './66a6cdb6.js';
+ import { p as premiumCommonPlugin } from './b7851296.js';
+@@ -330,3 +331,3 @@
+         /* sliced */
+-        let slicedProps = this.slicer.sliceProps(props, props.dateProfile, props.tDateProfile.isTimeScale ? null : options.nextDayThreshold, context, // wish we didn't have to pass in the rest of the args...
++        let slicedProps = this.slicer.sliceProps(props, props.dateProfile, (props.tDateProfile.isTimeScale || options.mpGantt) ? null : options.nextDayThreshold, context, // wish we didn't have to pass in the rest of the args...
+         props.dateProfile, context.dateProfileGenerator, props.tDateProfile, context.dateEnv);
+@@ -1656,2 +1657,8 @@
+                                                         clipStart: slotDateShift?.[0], clipEnd: slotDateShift?.[1] }));
++                                                }), options.mpGantt && slotDateShift && props.slotWidth != null && jsx(options.mpGantt.component, {
++                                                    config: options.mpGantt.config,
++                                                    rows: resourceRowPositions.map(({ item, start, size }) => ({
++                                                        id: getPublicId(item.entity.id), top: start, height: size,
++                                                    })),
++                                                    axis: ganttAxis(context.dateEnv, tDateProfile, slotWidth, slotDateShift, options.eventMinWidth),
+                                                 })] }), timelineNeedsBottomFiller && (jsx("div", { className: joinClassNames(generateClassName(options.fillerClass, { inTableHeader: false }), classNames.borderlessX, classNames.borderlessBottom, classNames.fillX), style: {
+diff --git a/chunks/66a6cdb6.js b/chunks/66a6cdb6.js
+--- a/chunks/66a6cdb6.js
++++ b/chunks/66a6cdb6.js
+@@ -143,2 +143,3 @@
+     let tDateProfile = {
++        preciseTaskTimes: Boolean(allOptions.mpGantt),
+         labelInterval: allOptions.slotHeaderInterval,
+@@ -780,2 +781,24 @@
+ }
++export function ganttAxis(dateEnv, profile, slotWidth, [left, right], minWidth) {
++    const { timeAxis, normalizedRange } = profile;
++    return {
++        width: right - left,
++        minWidth,
++        timed: Boolean(timeAxis),
++        start: timeAxis ? new Date(getTimelineAxisStartMs(timeAxis)) : dateEnv.toDate(normalizedRange.start),
++        end: timeAxis ? new Date(getTimelineAxisEndMs(timeAxis)) : dateEnv.toDate(normalizedRange.end),
++        project(date) {
++            const x = timeAxis ? msToCoord(+date, profile, slotWidth)
++                : dateToCoord(dateEnv.timestampToMarker(+date), dateEnv, profile, slotWidth);
++            return x - left;
++        },
++        snap(x) {
++            const i = Math.floor((left + x) / slotWidth);
++            if (i < 0 || i >= profile.slotCnt) return null;
++            const offset = Math.floor(((left + x) / slotWidth - i) * profile.snapsPerSlot);
++            const snap = computeSnapRange(i, offset, profile, dateEnv);
++            return snap && (snap.startMs == null ? dateEnv.toDate(snap.start) : new Date(snap.startMs));
++        },
++    };
++}
+ /*
+@@ -884,3 +907,3 @@
+         }
+-        let normalRange = normalizeRange(origRange, tDateProfile, dateEnv);
++        let normalRange = tDateProfile.preciseTaskTimes ? origRange : normalizeRange(origRange, tDateProfile, dateEnv);
+         let segs = [];

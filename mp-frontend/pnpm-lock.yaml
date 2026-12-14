@@ -181,6 +181,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  '@fullcalendar/react-scheduler@7.1.5': 04b4c4a8ed3bf5029ec849645963ce14a7a603b45dfd08e0d13f8d28b4e52890
+
 importers:
 
   .:
@@ -208,7 +211,7 @@ importers:
         version: 7.1.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)
       '@fullcalendar/react-scheduler':
         specifier: 7.1.5
-        version: 7.1.5(@fullcalendar/react@7.1.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)
+        version: 7.1.5(patch_hash=04b4c4a8ed3bf5029ec849645963ce14a7a603b45dfd08e0d13f8d28b4e52890)(@fullcalendar/react@7.1.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)
       '@fullcalendar/rrule':
         specifier: 7.1.5
         version: 7.1.5(rrule@2.8.1)(temporal-polyfill@1.0.9)
@@ -224,6 +227,9 @@ importers:
       '@monaco-editor/react':
         specifier: 4.7.0
         version: 4.7.0(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mp-crm/fullcalendar-gantt':
+        specifier: file:../mp-packages/fullcalendar-gantt
+        version: link:../mp-packages/fullcalendar-gantt
       '@tabler/icons-react':
         specifier: 3.56.0
         version: 3.56.0(react@19.3.1)
@@ -417,6 +423,21 @@ importers:
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
+
+  ../mp-packages/fullcalendar-gantt:
+    dependencies:
+      '@fullcalendar/react':
+        specifier: 7.1.5
+        version: 7.1.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)
+      '@fullcalendar/react-scheduler':
+        specifier: 7.1.5
+        version: 7.1.5(patch_hash=04b4c4a8ed3bf5029ec849645963ce14a7a603b45dfd08e0d13f8d28b4e52890)(@fullcalendar/react@7.1.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)
+      '@types/react':
+        specifier: 19.3.3
+        version: 19.3.3
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
 
 packages:
 
@@ -3063,7 +3084,7 @@ snapshots:
       ical.js: 2.2.1
       temporal-polyfill: 1.0.9
 
-  '@fullcalendar/react-scheduler@7.1.5(@fullcalendar/react@7.1.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)':
+  '@fullcalendar/react-scheduler@7.1.5(patch_hash=04b4c4a8ed3bf5029ec849645963ce14a7a603b45dfd08e0d13f8d28b4e52890)(@fullcalendar/react@7.1.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)':
     dependencies:
       '@full-ui/headless-calendar': 7.1.5(temporal-polyfill@1.0.9)
       '@full-ui/headless-grid': 7.1.5
