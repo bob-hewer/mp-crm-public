@@ -15,7 +15,7 @@ export interface GanttTask {
   predecessors?: readonly string[]
 }
 
-const maxTaskDepth = 4
+export const maxTaskDepth = 4
 
 // Validate the flat row source once before Scheduler expands its tree. A missing
 // parent would silently hide the task. The depth bound also stops cycles.
@@ -63,11 +63,14 @@ export interface GanttConfig extends TaskDragConfig {
 
 // Time conflicts are handled separately by the selected planning mode.
 // A parent's finish also depends on its children, including hidden rows.
-export function canConnect(tasks: readonly GanttTask[], from: string, to: string) {
+function canAddEdge(tasks: readonly GanttTask[], from: string, to: string, kind: 'dependency' | 'parent') {
   const inputs = new Map(tasks.map(task => [task.id, [...(task.predecessors ?? [])]]))
-  if (!inputs.has(from) || !inputs.has(to) || inputs.get(to)!.includes(from)) return false
+  if (!inputs.has(from) || !inputs.has(to)) return false
+  // A child may already be an explicit predecessor of its proposed parent.
+  if (kind === 'dependency' && inputs.get(to)!.includes(from)) return false
   for (const task of tasks) {
-    if (task.parentId) inputs.get(task.parentId)?.push(task.id)
+    if (kind === 'parent' && task.id === from) continue
+    if (task.parentId !== undefined) inputs.get(task.parentId)?.push(task.id)
   }
   const pending = [from]
   const seen = new Set<string>()
@@ -79,4 +82,14 @@ export function canConnect(tasks: readonly GanttTask[], from: string, to: string
     for (const input of inputs.get(id) ?? []) pending.push(input)
   }
   return true
+}
+
+export function canConnect(tasks: readonly GanttTask[], from: string, to: string) {
+  return canAddEdge(tasks, from, to, 'dependency')
+}
+
+// The outline separately checks the depth of the entire moving branch.
+export function canReparent(tasks: readonly GanttTask[], id: string, parentId?: string) {
+  if (parentId === undefined) return tasks.some(task => task.id === id)
+  return canAddEdge(tasks, id, parentId, 'parent')
 }

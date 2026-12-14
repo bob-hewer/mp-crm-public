@@ -1,10 +1,12 @@
 import { setupI18n } from '@lingui/core'
 import { compileMessage } from '@lingui/message-utils/compileMessage'
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { canPlaceDuring, type GanttTask, type TaskEdit } from '@mp-crm/fullcalendar-gantt'
+import {
+  createCapacitySchedule, type GanttTask, type ResourceDragConfig, type TaskEdit, type TimeAxis,
+} from '@mp-crm/fullcalendar-gantt'
 import { IconX } from '@tabler/icons-react'
 import { addDays, addMinutes, addMonths, differenceInCalendarDays, setHours, startOfDay, startOfMonth } from 'date-fns'
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import en from '../../../resources/i18n/en/calendar.json'
 import fieldsEn from '../../../resources/i18n/en/fields.json'
 import ru from '../../../resources/i18n/ru/calendar.json'
@@ -20,9 +22,12 @@ import { RecordDetails } from '../records/RecordCard'
 import { ShellCalendar } from '../shell/ShellCalendar'
 import { useShellLabels } from '../shell/shell-labels'
 import type { CalendarRange } from '../shell/shell-records'
+import { administrator, previewUsers, type PreviewUser } from '../shell/shell-views'
+import { ResourceTimeline } from './AssignmentTimeline'
 import { GanttPreview } from './GanttPreview'
+import { defaultColumnsPercent, TimelineColumns } from './useTimelineViewport'
 import {
-  resourceCalendar, resourceTimeline, sampleWorkdays, standard, studios, taskColor, workShift,
+  resourceCalendar, sampleWorkdays, standard, studios, taskColor, workShift,
   type CalendarPreviewProps, type CalendarSelection, type TaskAppearance,
 } from './calendar-layouts'
 
@@ -82,9 +87,42 @@ function bookings(today: Date) {
   ].map((booking, index) => ({ ...booking, id: String(index + 1), color: taskColor(bookingStyle(booking.name)) }))
 }
 
-function CalendarPreview({ kind }: { kind: Kind }) {
-  // A separate instance keeps each story's date, resource assignments and edits local.
-  return <CalendarPage key={kind} kind={kind} />
+function PreviewColumns({ viewer, children }: { viewer: PreviewUser; children: ReactNode }) {
+  const key = 'mp-crm.storybook.timeline-width.v1.' + viewer
+  const read = useCallback(() => {
+    try {
+      const percent = Number(localStorage.getItem(key))
+      if (percent >= 10 && percent <= 80) return percent
+    } catch {
+      // Storage can be disabled for embedded stories.
+    }
+    return defaultColumnsPercent
+  }, [key])
+  const [percent, setPercent] = useState(read)
+  useEffect(() => {
+    function sync(event: StorageEvent) {
+      if (event.key === key || event.key === null) setPercent(read())
+    }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [key, read])
+  const resize = useCallback((fraction: number, finished: boolean) => {
+    const next = Math.min(80, Math.max(10, Math.round(fraction * 10000) / 100))
+    setPercent(next)
+    if (!finished) return
+    try {
+      localStorage.setItem(key, String(next))
+    } catch {
+      // Both panes still share the width for this page.
+    }
+  }, [key])
+  return <TimelineColumns value={{ percent, resize }}>{children}</TimelineColumns>
+}
+
+function CalendarPreview({ kind, viewer = administrator }: { kind: Kind; viewer?: PreviewUser }) {
+  const page = <CalendarPage key={kind} kind={kind} />
+  if (kind === 'standard' || kind === 'resources') return page
+  return <PreviewColumns key={viewer} viewer={viewer}>{page}</PreviewColumns>
 }
 
 function bookingRooms(text: CalendarPreviewProps['text'], today: Date) {
@@ -97,38 +135,57 @@ function bookingRooms(text: CalendarPreviewProps['text'], today: Date) {
   }))
 }
 
-function BookingPreview({ kind, context, text, today, open }: CalendarPreviewProps & { kind: Exclude<Kind, 'gantt' | 'planning'> }) {
-  const [items, setItems] = useState(() => bookings(today))
+const limits = new Map<string, number>(studioIds.map(id =>
+  [id, id === 'studioA' || id === 'studioB' || id === 'rehearsal' ? 1 : 2]))
+
+type StudioBooking = Omit<GanttTask, 'title'> & { name: Booking['name']; allDay: boolean; assignee: Studio }
+
+function StudioTimeline({ context, text, today, open }: CalendarPreviewProps) {
+  const [items, setItems] = useState<readonly StudioBooking[]>(() => bookings(today).map(({ date, room, ...booking }) => ({
+    ...booking, start: date, assignee: room,
+  })))
   const [draft, setDraft] = useState<readonly GanttTask[]>()
   const [invalid, setInvalid] = useState(false)
-  const setup = useMemo(() => {
-    if (kind === 'standard') return standard
-    const rooms = bookingRooms(text, today)
-    if (kind === 'resources') return resourceCalendar(rooms)
-
-    // Use the same drag surface and exact origin as the assignment timeline.
-    // Studio bookings retain full local days and cannot become milestones.
-    const tasks = items.map(item => ({
-      ...item, title: text(item.name), start: item.date, assignee: item.room,
-    }))
+  const snap = useRef<TimeAxis['snapDuration'] | null>(null)
+  const rooms = useMemo(() => bookingRooms(text, today), [text, today])
+  const tasks = useMemo(() => items.map(item => ({ ...item, title: text(item.name) })), [items, text])
+  const drag = useMemo<ResourceDragConfig & { onOpen: (id: string) => void }>(() => {
+    const hours = new Map(rooms.map(room => [room.id, room.hours]))
+    const schedule = createCapacitySchedule(tasks, limits, [], hours)
     function plan(edit: TaskEdit) {
       const index = tasks.findIndex(task => task.id === edit.id)
       const task = tasks[index]
-      const room = rooms.find(row => row.id === (edit.assignee ?? task?.room))
-      if (!room || !task || edit.start >= edit.end) return null
-      let { start, end } = edit
-      if (task.allDay) {
-        const midnight = (date: Date) => addDays(startOfDay(date), date.getHours() >= 12 ? 1 : 0)
-        start = midnight(start)
-        end = edit.part === 'move' ? addDays(start, differenceInCalendarDays(task.end, task.start)) : midnight(end)
+      if (!task || !snap.current || !limits.has(edit.assignee ?? task.assignee)) return null
+      if (!task.allDay) return schedule(edit, false, snap.current)
+
+      // An all-day move keeps the number of local days, including across DST.
+      const midnight = (date: Date) => addDays(startOfDay(date), date.getHours() >= 12 ? 1 : 0)
+      const days = differenceInCalendarDays(task.end, task.start)
+      const start = midnight(edit.start)
+      const end = edit.part === 'move' ? addDays(start, days) : midnight(edit.end)
+      const result = schedule({ ...edit, start, end }, false, snap.current)
+      const slot = result?.[index]
+      if (!slot || (+slot.start === +start && +slot.end === +end)) return result
+
+      // A neighbouring timed session can leave the nearest gap inside a day.
+      // Move the free boundary inward to midnight and recheck the full slot.
+      let from = startOfDay(slot.start)
+      let to = startOfDay(slot.end)
+      if (from < slot.start) from = addDays(from, 1)
+      if (edit.part === 'move') {
+        if (slot.start < start) from = addDays(to, -days)
+        else to = addDays(from, days)
       }
-      if (start >= end || !canPlaceDuring(start, end, room.hours)) return null
-      const next = tasks.slice()
-      next[index] = { ...task, start, date: start, end, assignee: room.id, room: room.id }
-      return next
+      if (from >= to) return null
+      const aligned = schedule({ ...edit, start: from, end: to }, false, snap.current)
+      return aligned && +aligned[index].start === +from && +aligned[index].end === +to ? aligned : null
     }
-    return resourceTimeline(rooms, text('rooms'), {
-      tasks, autoSchedule: false, onSnapChange() {}, plan, reportInvalid: setInvalid,
+    return {
+      tasks, autoSchedule: false, onSnapChange(duration) { snap.current = duration }, plan, reportInvalid: setInvalid,
+      onOpen(id) {
+        const task = tasks.find(item => item.id === id)
+        if (task) open({ ...task, date: task.start, room: task.assignee })
+      },
       onPreview: (_, proposal) => setDraft(proposal),
       onEdit(edit) {
         const next = plan(edit)
@@ -136,26 +193,35 @@ function BookingPreview({ kind, context, text, today, open }: CalendarPreviewPro
         setItems(next)
         return true
       },
-    })
-  }, [items, kind, text, today])
-  const records = useMemo(() => items.map((item, index) => {
-    const preview = draft?.[index]
-    return {
-      ...item, title: text(item.name), date: preview?.start ?? item.date, end: preview?.end ?? item.end,
-      ...(kind !== 'standard' && { resourceId: preview?.assignee ?? item.room }),
     }
-  }), [items, draft, kind, text])
+  }, [tasks, rooms, open])
   return (
     <>
       {invalid && <span role="alert" className="absolute top-12 z-10 self-center rounded-md border border-danger bg-danger-surface p-2 text-sm text-danger">
         {text('outsideShift')}
       </span>}
-      <ShellCalendar setup={setup} context={context} today={today} records={records} open={open}
-        onReschedule={(id, range, resourceId) => {
-          const room = studioIds.find(key => key === resourceId)
-          setItems(rows => rows.map(row => row.id === id ? { ...row, ...range, room: room ?? row.room } : row))
-        }} />
+      <ResourceTimeline context={context} today={today} text={text} heading={text('rooms')}
+        resources={rooms} limits={limits} tasks={draft ?? tasks} drag={drag} />
     </>
+  )
+}
+
+function BookingPreview({ kind, ...props }: CalendarPreviewProps & { kind: Exclude<Kind, 'gantt' | 'planning'> }) {
+  return kind === 'timeline' ? <StudioTimeline {...props} /> : <BookingGrid {...props} kind={kind} />
+}
+
+function BookingGrid({ kind, context, text, today, open }: CalendarPreviewProps & { kind: 'standard' | 'resources' }) {
+  const [items, setItems] = useState(() => bookings(today))
+  const setup = useMemo(() => kind === 'standard' ? standard : resourceCalendar(bookingRooms(text, today)), [kind, text, today])
+  const records = useMemo(() => items.map(item => ({
+    ...item, title: text(item.name), ...(kind !== 'standard' && { resourceId: item.room }),
+  })), [items, kind, text])
+  return (
+    <ShellCalendar setup={setup} context={context} today={today} records={records} open={open}
+      onReschedule={(id, range, resourceId) => {
+        const room = studioIds.find(key => key === resourceId)
+        setItems(rows => rows.map(row => row.id === id ? { ...row, ...range, room: room ?? row.room } : row))
+      }} />
   )
 }
 
@@ -215,7 +281,7 @@ function CalendarPage({ kind }: { kind: Kind }) {
 
 const meta = {
   title: 'Календарь', id: 'calendar', component: CalendarPreview,
-  argTypes: { kind: { control: false } },
+  argTypes: { kind: { control: false }, viewer: { control: 'select', options: previewUsers } },
 } satisfies Meta<typeof CalendarPreview>
 export default meta
 type Story = StoryObj<typeof meta>

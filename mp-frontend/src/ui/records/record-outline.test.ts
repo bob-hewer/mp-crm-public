@@ -7,8 +7,6 @@ it('checks maximum depth against even the filtered-out descendants and rejects c
   const tree = recordOutline(rows.filter(id => id !== 'master'), id => id, {
     allRecords: rows, parentId: id => parents[id], maxDepth: 3,
     canAccept: id => id !== 'done', canMove: id => id !== 'locked',
-    countLabel: '', toggleLabel: () => '', rootLabel: '', expandAllLabel: '', collapseAllLabel: '',
-    onParentChange: () => {},
   })
   const node = (id: string) => tree.nodes.get(id)!
   expect(tree.inside(node('album'), node('podcast'))?.parent).toBe(node('podcast'))
@@ -26,8 +24,6 @@ it('groups before nesting while cycle and depth checks still follow the original
   const parents: Record<string, string> = { mix: 'project', master: 'mix', leaf: 'master' }
   const hierarchy = {
     allRecords: rows, parentId: (id: string) => parents[id], maxDepth: 3,
-    countLabel: '', toggleLabel: () => '', rootLabel: '', expandAllLabel: '', collapseAllLabel: '',
-    onParentChange: () => {},
   }
   const grouped = recordOutline(rows, id => id, hierarchy, id => id === 'mix' ? 'closed' : 'active')
   const node = (id: string) => grouped.nodes.get(id)!

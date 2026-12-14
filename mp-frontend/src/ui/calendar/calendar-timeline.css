@@ -12,14 +12,44 @@
   width: 1px;
 }
 
+/* Let the time canvas's intrinsic row height reach the outer max-content
+   cap through Scheduler's zero-basis flex wrappers. Keep the two columns'
+   horizontal flex sizing and the body's internal scrolling intact. */
+.calendar-fit-rows .crm-calendar :is(:has(.calendar-timeline-divider), .calendar-timeline-body:has(> [data-timeline-canvas=body])) {
+  flex-basis: auto !important;
+}
+
 .crm-calendar .calendar-timeline-cell {
   background: var(--color-record-row);
   padding-inline: calc(var(--spacing) * 2);
+  cursor: grab;
+}
+
+.crm-calendar [role=presentation]:has(> .calendar-timeline-cell [data-drop-slot]) > .calendar-timeline-cell {
+  background: color-mix(in srgb, var(--color-record-selection) 10%, var(--color-record-row));
+  > * { opacity: 0; }
+}
+
+.crm-calendar [role=presentation]:has(> .calendar-timeline-cell [data-drop-placement=inside]) {
+  outline: 2px solid color-mix(in srgb, var(--color-record-selection) 70%, transparent);
+  outline-offset: -2px;
 }
 
 .crm-calendar :is(.calendar-timeline-cell, .calendar-timeline-lane) {
   justify-content: center;
   border-color: var(--color-record-divider);
+}
+
+.crm-calendar .calendar-capacity-lane {
+  justify-content: flex-start;
+  /* Each available slot starts at the same pitch as the event stack.
+     Exclude the two lane spacers so the last slot has no internal rule. */
+  background-image: repeating-linear-gradient(to bottom,
+    transparent 0 calc(var(--resource-track-height) - 1px),
+    color-mix(in srgb, var(--color-record-divider) 60%, transparent) calc(var(--resource-track-height) - 1px) var(--resource-track-height));
+  background-position: center;
+  background-size: 100% calc(100% - 2 * var(--spacing) - 1px);
+  background-repeat: no-repeat;
 }
 
 .crm-calendar .calendar-off-hours {
@@ -30,17 +60,18 @@
 }
 
 .crm-calendar .calendar-timeline-lane:hover {
-  background: color-mix(in srgb, var(--color-record-hover) 45%, transparent);
+  background-color: color-mix(in srgb, var(--color-record-hover) 45%, transparent);
 }
 
 .crm-calendar {
   --gantt-bar-height: calc(var(--spacing) * 7);
+  --resource-track-height: calc(var(--gantt-bar-height) + var(--spacing));
 }
 
 /* Scheduler takes the taller of the label and the event stack. Reserve
    both lane spacers (h-1) and one bar with its my-0.5 margins per slot. */
 .crm-calendar .calendar-assignee {
-  height: calc(2 * var(--spacing) + var(--parallel-limit) * (var(--gantt-bar-height) + var(--spacing)));
+  height: calc(2 * var(--spacing) + var(--parallel-limit) * var(--resource-track-height));
 }
 
 .crm-calendar .calendar-timeline-lane .calendar-event,

@@ -5,7 +5,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, 
 import { Hint } from '../Hint'
 import type { RecordGrouping } from './RecordList'
 import { recordPointer, type RecordColumn } from './SortableRecords'
-import { recordOutline, type Branch, type Direction, type Placement, type RecordHierarchy } from './record-outline'
+import { central, nestingDelay, recordOutline, type Branch, type Direction, type Placement, type RecordHierarchy } from './record-outline'
 
 export type BranchDisplay = {
   group?: string
@@ -72,10 +72,6 @@ type Hover<T> = {
   candidate?: { node: Branch<T>; top: number; height: number }
 }
 
-function central(fraction: number) {
-  return fraction >= .2 && fraction <= .8
-}
-
 export function SortableOutline<T>({
   label, className, data, rowId, hierarchy, columns, grouping, collapsedGroups, renderColumn,
   collapsed, toggle, controls, onReorder, preview, children,
@@ -130,7 +126,7 @@ export function SortableOutline<T>({
   }
   useEffect(() => {
     if (!candidate) return
-    const timer = setTimeout(() => setNested(candidate), 500)
+    const timer = setTimeout(() => setNested(candidate), nestingDelay)
     return () => {
       clearTimeout(timer)
       setNested(undefined)

@@ -1,7 +1,7 @@
 import type { CalendarOptions } from '@fullcalendar/react'
 import multiMonthPlugin from '@fullcalendar/react/multimonth'
 import resourceTimeGridPlugin from '@fullcalendar/react-scheduler/resource-timegrid'
-import { assignmentOptions, canPlaceDuring, ganttPlugin, timelineSteps, type ResourceDragConfig, type WorkingHours } from '@mp-crm/fullcalendar-gantt'
+import { canPlaceDuring, timelineSteps, type WorkingHours } from '@mp-crm/fullcalendar-gantt'
 import { addDays, addMonths, addWeeks, addYears, startOfDay, startOfISOWeek, startOfMonth, startOfYear } from 'date-fns'
 import type en from '../../../resources/i18n/en/calendar.json'
 import type fields from '../../../resources/i18n/en/fields.json'
@@ -174,17 +174,13 @@ export function timelineOptions(prefix: TimelineFamily, reserved?: ReadonlySet<s
     editable: false, virtualization: true, scrollTimeReset: false, nowIndicatorSnap: false,
     tableHeaderClass: 'min-h-15 bg-record-header',
     tableBodyClass: 'calendar-timeline-body',
-    resourceColumnsWidth: 168,
     resourceColumnHeaderClass: 'calendar-timeline-header',
     resourceColumnDividerClass: 'calendar-timeline-divider',
-    resourceCellClass: 'calendar-timeline-cell',
-    resourceCellContent: ({ resource }) => resource && studioLabel(resource),
-    resourceLaneClass: 'calendar-timeline-lane [&_.calendar-event]:mx-0! [&_.calendar-event]:my-[calc(var(--spacing)/8)]! [&_.calendar-event]:touch-none',
-    // The classic theme contributes a larger bottom spacer. Keep both
-    // sides equal. The empty spacers only set height, so a fixed width keeps
-    // Scheduler's ResizeObserver out of horizontal zoom frames.
-    resourceLaneTopClass: 'h-1.75! w-px!',
-    resourceLaneBottomClass: 'h-1.75! w-px!',
+    resourceOrder: 'order',
+    eventResourceEditable: false,
+    eventInnerClass: 'calendar-event-inner calendar-gantt-bar',
+    expandRows: false,
+    displayEventTime: false,
     nonBusinessHoursClass: 'calendar-off-hours',
     slotHeaderAlign: 'center',
     slotHeaderInnerClass: 'calendar-timeline-label mx-0! px-0! text-xs! leading-5! text-center',
@@ -199,23 +195,7 @@ export function timelineOptions(prefix: TimelineFamily, reserved?: ReadonlySet<s
       ? resizeGrip + ' end-0! cursor-ew-resize' : '',
     views: Object.fromEntries(timelineSteps.map(step => [prefix + step, {
       ...scales[step], slotHeaderInterval: scales[step].slotDuration,
-      displayEventTime: prefix === 'mpTimeline' && step === 'Hour',
     }])),
-  }
-}
-
-// Linked panes share a time origin in pixels. Give both the same frozen
-// width and keep the independent Scheduler divider out of the hit area.
-export function taskTimelineOptions(linked: boolean, reserved?: ReadonlySet<string>): CalendarOptions {
-  return {
-    ...timelineOptions('gantt', reserved),
-    resourceColumnsWidth: '38%',
-    ...(linked && { resourceColumnDividerClass: 'calendar-timeline-divider pointer-events-none' }),
-    resourceOrder: 'order',
-    eventResourceEditable: false,
-    eventInnerClass: 'calendar-event-inner calendar-gantt-bar',
-    expandRows: false,
-    displayEventTime: false,
   }
 }
 
@@ -246,19 +226,4 @@ export function timelineResources<T extends { hours?: WorkingHours }>(resources:
     return { ...resource, businessHours }
   })
   return (view: string) => view.endsWith('Hour') ? hourly : view.endsWith('Day') ? daily : resources
-}
-
-export function resourceTimeline(resources: Studio[], heading: string, drag: ResourceDragConfig): CalendarSetup {
-  return {
-    plugin: ganttPlugin,
-    initialView: 'mpTimelineHour',
-    timeline: 'mpTimeline',
-    resourcesForView: timelineResources(resources),
-    options: {
-      ...timelineOptions('mpTimeline'), ...assignmentOptions(drag),
-      eventDidMount: ({ el, event }) => { el.dataset.taskId = event.id },
-      resourceOrder: 'order', resourceColumnHeaderContent: heading,
-    },
-    groups: () => timelineGroups('mpTimeline'),
-  }
 }

@@ -31,8 +31,16 @@ export type Placement<T> = {
   inside?: boolean
 }
 
+export const nestingDelay = 500
+
+export function central(fraction: number) {
+  return fraction >= .2 && fraction <= .8
+}
+
 export function recordOutline<T>(
-  data: readonly T[], rowId: (record: T) => string, hierarchy: RecordHierarchy<T>, groupBy?: (record: T) => string,
+  data: readonly T[], rowId: (record: T) => string,
+  hierarchy: Pick<RecordHierarchy<T>, 'parentId' | 'allRecords' | 'maxDepth' | 'canMove' | 'canAccept'>,
+  groupBy?: (record: T) => string,
 ) {
   const nodes = new Map<string, Branch<T>>()
   const roots: Branch<T>[] = []

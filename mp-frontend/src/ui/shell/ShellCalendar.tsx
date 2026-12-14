@@ -41,6 +41,7 @@ export type CalendarViewGroup = {
 export type CalendarSetup = {
   timeline?: 'gantt' | 'mpTimeline'
   toolbar?: ReactNode
+  heading?: ReactNode
   timelineLink?: ReturnType<typeof createTimelineLink>
   resourcesForView?: (mode: string) => CalendarOptions['resources']
   hideToolbar?: boolean
@@ -169,52 +170,55 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
 
   return (
     <section aria-label={t('calendar')} className={`@container flex flex-1 flex-col text-record-ink ${setup?.timelineLink ? 'min-h-0' : 'min-h-96'}`}>
-      <div hidden={setup?.hideToolbar} className="flex shrink-0 flex-wrap items-center justify-center gap-2 px-2 py-1.5">
-        <h2 className="grow text-center font-semibold first-letter:uppercase" aria-live="polite">
-          {timeline ? <TimelineTitle {...timeline.heading} /> : title}
-        </h2>
-        <div className="flex items-center gap-2">
-          <ButtonControl label={t('today')} appearance={controls} onClick={() => timeline ? timeline.navigate(0) : calendar.current?.getApi().today()} />
-          <ControlGroup appearance={controls}>
-            <Hint content={previous} hoverable={false} trigger={
-              <ButtonControl label={previous} iconOnly leading={<IconChevronLeft />} appearance={controls}
-                onClick={() => timeline ? timeline.navigate(-1) : calendar.current?.getApi().prev()} />
-            } />
-            <Hint content={next} hoverable={false} trigger={
-              <ButtonControl label={next} iconOnly leading={<IconChevronRight />} appearance={controls}
-                onClick={() => timeline ? timeline.navigate(1) : calendar.current?.getApi().next()} />
-            } />
-          </ControlGroup>
-        </div>
-        {setup?.toolbar}
-        {groups.map(({ label, options }) => (
-          <ToggleGroup key={label} aria-label={t(label)} value={[mode]} className="flex max-w-full overflow-x-auto"
-            onValueChange={([value], details) => {
-              if (!value) {
-                timeline?.changeScale(mode)
-                return details.cancel()
-              }
-              if (timeline) timeline.changeScale(value)
-              else calendar.current?.getApi().changeView(value)
-            }}>
+      <div className="flex shrink-0 items-center">
+        {setup?.heading}
+        <div hidden={setup?.hideToolbar} className="flex min-w-0 flex-1 flex-wrap items-center justify-center gap-2 px-2 py-1.5">
+          <h2 className="grow text-center font-semibold first-letter:uppercase" aria-live="polite">
+            {timeline ? <TimelineTitle {...timeline.heading} /> : title}
+          </h2>
+          <div className="flex items-center gap-2">
+            <ButtonControl label={t('today')} appearance={controls} onClick={() => timeline ? timeline.navigate(0) : calendar.current?.getApi().today()} />
             <ControlGroup appearance={controls}>
-              {options.map(({ value, label }) => {
-                const Icon = icons[label]
-                return (
-                  <Hint key={label} content={t(label)} onlyOverflow hoverable={false} trigger={
-                    <ToggleControl value={value} label={t(label)} appearance={controls} activeTone="accent" activeVariant="soft"
-                      className="@max-[17rem]:w-control-sm" render={props => (
-                        <button {...props}>
-                          <Icon aria-hidden className="hidden size-icon-sm @max-[17rem]:block" />
-                          <span className="truncate @max-[17rem]:sr-only">{props.children}</span>
-                        </button>
-                      )} />
-                  } />
-                )
-              })}
+              <Hint content={previous} hoverable={false} trigger={
+                <ButtonControl label={previous} iconOnly leading={<IconChevronLeft />} appearance={controls}
+                  onClick={() => timeline ? timeline.navigate(-1) : calendar.current?.getApi().prev()} />
+              } />
+              <Hint content={next} hoverable={false} trigger={
+                <ButtonControl label={next} iconOnly leading={<IconChevronRight />} appearance={controls}
+                  onClick={() => timeline ? timeline.navigate(1) : calendar.current?.getApi().next()} />
+              } />
             </ControlGroup>
-          </ToggleGroup>
-        ))}
+          </div>
+          {setup?.toolbar}
+          {groups.map(({ label, options }) => (
+            <ToggleGroup key={label} aria-label={t(label)} value={[mode]} className="flex max-w-full overflow-x-auto"
+              onValueChange={([value], details) => {
+                if (!value) {
+                  timeline?.changeScale(mode)
+                  return details.cancel()
+                }
+                if (timeline) timeline.changeScale(value)
+                else calendar.current?.getApi().changeView(value)
+              }}>
+              <ControlGroup appearance={controls}>
+                {options.map(({ value, label }) => {
+                  const Icon = icons[label]
+                  return (
+                    <Hint key={label} content={t(label)} onlyOverflow hoverable={false} trigger={
+                      <ToggleControl value={value} label={t(label)} appearance={controls} activeTone="accent" activeVariant="soft"
+                        className="@max-[17rem]:w-control-sm" render={props => (
+                          <button {...props}>
+                            <Icon aria-hidden className="hidden size-icon-sm @max-[17rem]:block" />
+                            <span className="truncate @max-[17rem]:sr-only">{props.children}</span>
+                          </button>
+                        )} />
+                    } />
+                  )
+                })}
+              </ControlGroup>
+            </ToggleGroup>
+          ))}
+        </div>
       </div>
       <div ref={timeline?.host} className="crm-calendar min-h-0 flex-1 overflow-hidden rounded-md border border-record-divider bg-record-row"
         onPointerDownCapture={setup?.rowDates ? event => {

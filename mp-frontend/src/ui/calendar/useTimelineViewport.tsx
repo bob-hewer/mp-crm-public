@@ -1,7 +1,7 @@
 import type { CalendarRef, SlotHeaderInfo } from '@fullcalendar/react'
 import { TimelineScale, type TimelineViewport } from '@mp-crm/fullcalendar-gantt'
 import { addDays, addHours, addMonths, addWeeks, addYears, setHours, startOfYear } from 'date-fns'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
 import { bindTimelineGestures } from './timeline-gestures'
 import { presetFor, shiftViewport, timelineScale } from './timeline-scale'
 
@@ -231,6 +231,13 @@ function measureWindow(element: HTMLElement, current: Frame) {
 
 type Scale = ReturnType<typeof timelineScale>
 type CanvasHost = RefObject<HTMLDivElement | null>
+
+// The page owns one width preference, including when a linked pane is absent.
+export const defaultColumnsPercent = 38
+export const TimelineColumns = createContext<{
+  percent: number
+  resize: NonNullable<TimelineViewport['onColumnsResize']>
+} | null>(null)
 type ApplyView = (scale: Scale, date: Date, navigate: boolean) => void
 
 // Keep the link outside the collapsible panes. A shared frame drives both
@@ -291,6 +298,8 @@ export function createTimelineLink() {
 
 export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, today: Date, locale: string,
   initial: string, family?: 'gantt' | 'mpTimeline', link?: ReturnType<typeof createTimelineLink>) {
+  const columns = useContext(TimelineColumns)
+  const resizeColumns = columns?.resize
   const [center] = useState(() => createCenter(link?.read()?.date ?? setHours(today, 12)))
   const [target, setTarget] = useState(center.read)
   const host = useRef<HTMLDivElement>(null)
@@ -401,6 +410,7 @@ export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, tod
     center: center.read(),
     visibleSlots: scale.count,
     overscan: buffer(scale),
+    onColumnsResize: resizeColumns,
     onScroll(date, rebase) {
       if (rebase) {
         commit(scale, date, undefined, true)
@@ -409,7 +419,7 @@ export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, tod
         link?.scroll(host, scale, date)
       }
     },
-  }), [target, scale, center, commit, link, locale])
+  }), [target, scale, center, commit, link, locale, resizeColumns])
 
   const visibleYears = scale.step === 'Year' ? scale.count : 0
   const slotHeaderContent = useCallback((info: SlotHeaderInfo) =>
@@ -427,7 +437,7 @@ export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, tod
   return {
     host, goTo, mode,
     transition: { motion },
-    options: { mpTimeline: viewport, slotHeaderContent },
+    options: { mpTimeline: viewport, slotHeaderContent, resourceColumnsWidth: `${columns?.percent ?? defaultColumnsPercent}%` },
     heading: { center, locale, mode },
     navigate(direction: -1 | 0 | 1) {
       goTo(direction ? move(center.read(), direction) : new Date())
