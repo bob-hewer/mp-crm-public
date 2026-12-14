@@ -136,7 +136,7 @@ The current Compose project uses [mp-backend](mp-backend/) and [mp-frontend](mp-
 | File services | A PostgreSQL catalog and [storage adapters](docs/architecture/STORAGE_ADAPTERS.md) for local files, S3, WebDAV, Google Drive and Yandex Disk. Record images accept JPEG, PNG, GIF and WebP. |
 | Browser | [React 19 and TypeScript 6](mp-frontend/package.json), Vite 8, React Router 8, TanStack Query 5, Lingui 6 and Zod 4. |
 | Design system | Base UI, Tailwind CSS 4, Tabler Icons, Nunito Sans and Motion. [Storybook 11](mp-frontend/README.md#component-previews) hosts the interactive examples. |
-| Record views | TanStack Table and Virtual, dnd-kit and the browser WebSocket API for [live records](docs/architecture/CLIENT_RUNTIME.md#live-records-in-react). |
+| Record views | TanStack Table and Virtual, dnd-kit and the browser WebSocket API for [live records](docs/architecture/CLIENT_RUNTIME.md#live-records-in-react). The [workspace preview](docs/architecture/RECORD_VIEWS.md#workspace-preview) uses FullCalendar Premium. |
 | Field editors | Monaco Editor for expressions, Tiptap for rich text, React DatePicker with date-fns and IMask, and React Phone Number Input with libphonenumber-js. |
 | Development | [Compose](docker-compose.yaml) and Caddy 2 serve one browser origin for the API, React client and hot reload. The [frontend image](mp-frontend/Dockerfile) uses Node.js 26 and pnpm 12. |
 | Verification | Go tests with the race detector, disposable service fixtures, [concurrent table reads](docs/TESTING.md#concurrent-browser-table-benchmark), [Vitest, Testing Library and Playwright with Chromium](mp-frontend/README.md#checks), and GitHub Actions. |

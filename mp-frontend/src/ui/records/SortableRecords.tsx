@@ -1,6 +1,16 @@
-import { DragDropProvider, DragOverlay, type DragDropEventHandlers } from '@dnd-kit/react'
+import { DragDropProvider, DragOverlay, KeyboardSensor, PointerSensor, type DragDropEventHandlers } from '@dnd-kit/react'
 import { isSortable } from '@dnd-kit/react/sortable'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+
+// A title opens the record on click and moves it on drag. Keep dnd-kit's
+// default activation rules for checkboxes, editors and other row actions.
+export const recordPointer = PointerSensor.configure({
+  preventActivation(event, source) {
+    if (event.target instanceof Element && event.target.closest('[data-record-title]')) return false
+    return PointerSensor.defaults.preventActivation?.(event, source) ?? false
+  },
+})
+const boardSensors = [recordPointer, KeyboardSensor]
 
 export type RecordColumn<T> = { id: string; records: readonly T[] }
 
@@ -100,7 +110,7 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
   }, [activeId, update])
 
   return (
-    <DragDropProvider sensors={sensors} onCollision={pointerCollisions}
+    <DragDropProvider sensors={sensors ?? boardSensors} onCollision={pointerCollisions}
       onDragStart={({ operation: { source, activatorEvent } }, manager) => {
         if (!isSortable(source)) return
         if (activatorEvent instanceof KeyboardEvent) {

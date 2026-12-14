@@ -2,7 +2,15 @@
 
 A [saved view](QUERY_API_GO.md#saved-views) is a reusable definition for one object. It can supply a typed filter, order and column settings. A view stores no rows, active draft, authorization decision or continuation position. A [layout](LAYOUTS.md) instead describes the controls a renderer needs for an editor.
 
-The [React examples](CLIENT_RUNTIME.md#record-views-and-feedback) show a table, list, kanban and gallery with local data. Flat, grouped and hierarchical rows belong to the list component. Their grouping and drag operations do not change a saved view. The authenticated application has no view manager yet.
+The authenticated application has no view manager yet. The [Records stories](CLIENT_RUNTIME.md#record-views-and-feedback) exercise table, list, kanban and gallery components with local data. Flat, grouped and hierarchical rows belong to the list component.
+
+## Workspace preview
+
+The [Storybook workspace](NAVIGATION.md#storybook-workspace) starts with Table, List, Kanban and Calendar for each object and sample user. The plus button creates another view. The active tab exposes its settings on hover, keyboard focus or touch. The editor saves a name, layout, text filter and one sort field and direction. Lists use the shared one- or two-line row layout and can group by stage or owner. Kanban uses one of those groups for its lanes. The [FullCalendar month view](../../mp-frontend/src/ui/shell/ShellCalendar.tsx) displays sample dates in the current month. Each day respects the view's sort order. Rows and cards open the same record across layouts. The list and kanban use the same drag controls as the Records stories. Dropping between groups updates the sample stage or owner across views. Empty board lanes remain available. Manual order belongs to the viewer and tab. A drag overrides the saved sort locally until a new sort is chosen or the preview reloads. Orders and sample edits stay in memory.
+
+[Shell view state](../../mp-frontend/src/ui/shell/shell-views.ts) stores definitions and the last tab per user and object under `mp-crm.storybook.views.v1` on the preview origin. When storage is unavailable, state lasts for the mounted story. A table header updates the owner's saved sort. A recipient can temporarily re-sort or save a personal copy. Use the account menu to switch between the three example users. Owners can share a personal view with selected peers. Only the example administrator can create a shared view for everyone.
+
+These examples simulate visibility within one browser. The [saved view API](QUERY_API_GO.md#saved-views) supports personal and administrator-managed shared scopes. A future integration needs a contract for individual recipients, presentation kind and grouping, plus a translation from the preview's text match to an object filter. Keep test identities and browser-only definitions out of authenticated requests.
 
 ## Applying a view
 

@@ -1,5 +1,5 @@
 import { Button } from '@base-ui/react/button'
-import { KeyboardSensor, PointerSensor, useDroppable } from '@dnd-kit/react'
+import { KeyboardSensor, useDroppable } from '@dnd-kit/react'
 import { useSortable } from '@dnd-kit/react/sortable'
 import { IconChevronDown, IconChevronsDown, IconChevronsUp } from '@tabler/icons-react'
 import { useId, useState, type CSSProperties, type ReactNode } from 'react'
@@ -7,7 +7,7 @@ import { colorTransition } from '../button-preview'
 import { textClasses } from '../typography'
 import type { RecordHierarchy } from './record-outline'
 import { SortableOutline, type BranchDisplay } from './SortableOutline'
-import { SortableRecords, type RecordColumn } from './SortableRecords'
+import { recordPointer, SortableRecords, type RecordColumn } from './SortableRecords'
 
 export type RecordGrouping<T> = {
   key: (record: T) => string
@@ -51,7 +51,7 @@ class ListKeyboard extends KeyboardSensor {
   }
 }
 
-const listSensors = [PointerSensor, ListKeyboard]
+const listSensors = [recordPointer, ListKeyboard]
 const rowText = `whitespace-nowrap text-record-ink ${textClasses('body', 'sm')}`
 const panel = 'rounded-lg border-card border-record-divider'
 const rowContent = 'flex items-center gap-1 py-1.5 px-3'

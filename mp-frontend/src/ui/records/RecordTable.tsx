@@ -4,7 +4,7 @@ import {
   constructCell, createSortedRowModel, functionalUpdate, rowSortingFeature, sortFns, tableFeatures, useTable,
   type SortingState, type TableOptions,
 } from '@tanstack/react-table'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { colorTransition } from '../button-preview'
 import { textClasses } from '../typography'
 import { useTableWindow, type VirtualTable } from './table-window'
@@ -27,22 +27,25 @@ type TableProps<T extends object> = {
   rowId: (record: T) => string
   alignEnd?: readonly string[]
   virtual?: VirtualTable
-  /** Server ordering applies to the whole selection, never just the mounted page. */
+  /** Pass the host's current order when it can change outside the table. */
+  sort?: readonly { field: string; desc: boolean }[]
+  /** Host ordering applies to the whole selection, never just the mounted page. */
   onSortChange?: (sort: { field: string; desc: boolean }[]) => void
 }
 
 // The scroll viewport owns overflow at narrow widths. Only horizontal rules
 // separate rows, so a table can also span a card with its own outside frame.
 export function RecordTable<T extends object>({
-  label, emptyLabel, data, columns, rowId, alignEnd, virtual, onSortChange,
+  label, emptyLabel, data, columns, rowId, alignEnd, virtual, sort, onSortChange,
 }: TableProps<T>) {
-  const [sorting, setSorting] = useState<SortingState>([])
+  const [localSort, setSorting] = useState<SortingState>([])
+  const sorting = useMemo(() => sort?.map(({ field, desc }) => ({ id: field, desc })) ?? localSort, [sort, localSort])
   const table = useTable({
     features, columns, data, getRowId: rowId, enableMultiSort: false, sortDescFirst: false,
     manualSorting: !!onSortChange, state: { sorting },
     onSortingChange: update => {
       const next = functionalUpdate(update, sorting)
-      setSorting(next)
+      if (!sort) setSorting(next)
       if (virtual && view.viewport.current) view.viewport.current.scrollTop = 0
       onSortChange?.(next.map(({ id, desc }) => ({ field: id, desc })))
     },

@@ -20,6 +20,7 @@ const messages = {
   ru: { ...primitiveMessages.ru, ...ru satisfies typeof en },
 }
 
+const tabs = ['sizes', 'colors'] as const
 const groups = [
   {
     label: 'sections',
@@ -35,6 +36,11 @@ const groups = [
     label: 'topbar',
     sizes: ['header', 'headerButton', 'headerIcon', 'headerGutter', 'border'],
     colors: ['headerBg', 'headerText', 'headerHover', 'crumb'],
+  },
+  {
+    label: 'tabs',
+    sizes: ['tabHeight', 'tabGutter', 'tabPadding', 'tabGap', 'tabIcon', 'tabLine'],
+    colors: ['tabBg', 'tabText', 'tabHover', 'tabActive', 'tabSelected'],
   },
   {
     label: 'popups',
@@ -57,7 +63,10 @@ const groups = [
     colors: ['recordHeader', 'recordHeaderInk', 'recordRow', 'recordInk', 'recordHover', 'recordDivider', 'recordSelection', 'recordSort', 'recordLink'],
   },
 ] as const
-const colorGroups = groups.filter(group => group.label !== 'popups')
+const groupsByTab = {
+  sizes: groups.filter(group => group.sizes.length),
+  colors: groups.filter(group => group.colors.length),
+}
 
 type Props = {
   value: ShellSettingsValue
@@ -90,6 +99,34 @@ export function ShellSettings({ value, onChange, dark, setDark, locale, setLocal
     }
   }
 
+  function sizeRow(key: keyof ShellSettingsValue['sizes']) {
+    const label = t(`size.${key}`)
+    const bounds = sizeBounds(key, value.sizes)
+    function resize(next: number | null) {
+      if (next !== null) onChange({ ...value, sizes: changeSize(value.sizes, key, next) })
+    }
+    return (
+      <div key={key} className="grid grid-cols-[1fr_6rem] items-center gap-3 py-1 sm:grid-cols-[11rem_1fr_6rem]">
+        <span>{label}</span>
+        <input type="range" aria-label={label} {...bounds} value={value.sizes[key]}
+          onChange={event => resize(event.target.valueAsNumber)}
+          className="hidden min-w-0 cursor-pointer accent-blue-600 sm:block" />
+        <NumberControl appearance={compact} label={label} {...bounds} value={value.sizes[key]}
+          increase={t('increaseMetric') + ' ' + label} decrease={t('decreaseMetric') + ' ' + label}
+          onValueChange={resize} />
+      </div>
+    )
+  }
+
+  function colorRow(key: keyof typeof colors) {
+    return (
+      <ShellColorRow key={key} t={t} label={t(`color.${key}`)} tone={colors[key]}
+        onChange={tone => onChange({
+          ...value, colors: { ...value.colors, [mode]: { ...value.colors[mode], [key]: tone } },
+        })} />
+    )
+  }
+
   const toolbar = <InterfaceSettings locale={locale} dark={dark} onLocaleChange={setLocale} onDarkChange={setDark} />
 
   // Keep the editor usable even when the preview has matching text and background colors.
@@ -113,7 +150,7 @@ export function ShellSettings({ value, onChange, dark, setDark, locale, setLocal
           <Tabs.Root defaultValue="sizes" className="flex min-h-0 flex-1 flex-col text-xs">
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b border-current/10 p-2">
               <Tabs.List aria-label={t('settingsTitle')} activateOnFocus className="flex gap-1">
-                {(['sizes', 'colors'] as const).map(tab => (
+                {tabs.map(tab => (
                   <Tabs.Tab key={tab} value={tab} autoFocus={tab === 'sizes'}
                     className="cursor-pointer rounded-md px-2 py-1.5 font-medium hover:bg-current/10 data-active:bg-blue-700 data-active:text-white">
                     {t(tab)}
@@ -125,55 +162,29 @@ export function ShellSettings({ value, onChange, dark, setDark, locale, setLocal
                   onCheckedChange={updates => onChange({ ...value, updates })} />
               </div>
             </div>
-            <Tabs.Panel value="sizes" className="min-h-0 flex-1 overflow-auto overscroll-contain px-3 pb-3">
-              {groups.filter(group => group.label !== 'controls' && group.label !== 'records').map(group => (
-                <fieldset key={group.label} className="min-w-0">
-                  <legend className="pt-3 pb-1 font-semibold">{t(group.label)}</legend>
-                  {group.sizes.map(key => {
-                    const label = t(`size.${key}`)
-                    const bounds = sizeBounds(key, value.sizes)
-                    function resize(next: number | null) {
-                      if (next !== null) onChange({ ...value, sizes: changeSize(value.sizes, key, next) })
-                    }
-                    return (
-                      <div key={key} className="grid grid-cols-[1fr_6rem] items-center gap-3 border-t border-current/10 py-1 sm:grid-cols-[11rem_1fr_6rem]">
-                        <span>{label}</span>
-                        <input type="range" aria-label={label} {...bounds} value={value.sizes[key]}
-                          onChange={event => resize(event.target.valueAsNumber)}
-                          className="hidden min-w-0 cursor-pointer accent-blue-600 sm:block" />
-                        <NumberControl appearance={compact} label={label} {...bounds} value={value.sizes[key]}
-                          increase={t('increaseMetric') + ' ' + label} decrease={t('decreaseMetric') + ' ' + label}
-                          onValueChange={resize} />
-                      </div>
-                    )
-                  })}
-                </fieldset>
-              ))}
-            </Tabs.Panel>
-            <Tabs.Panel value="colors" className="min-h-0 flex-1 overflow-auto overscroll-contain px-3 pb-3">
-              <ShellPalettes t={t} value={value.roles[mode]}
-                onChange={roles => onChange({ ...value, roles: { ...value.roles, [mode]: roles } })} />
-              <Tabs.Root defaultValue="sections">
-                <Tabs.List aria-label={t('source')} className="sticky top-0 z-10 flex flex-wrap gap-1 bg-surface py-2">
-                  {colorGroups.map(group => (
-                    <Tabs.Tab key={group.label} value={group.label}
-                      className="cursor-pointer rounded-md px-2 py-1.5 font-semibold hover:bg-elevated data-active:bg-accent/15">
-                      {t(`group.${group.label}`)}
-                    </Tabs.Tab>
-                  ))}
-                </Tabs.List>
-                {colorGroups.map(group => (
-                  <Tabs.Panel key={group.label} value={group.label} className="min-w-0 divide-y divide-current/10">
-                    {group.colors.map(key => (
-                      <ShellColorRow key={key} t={t} label={t(`color.${key}`)} tone={colors[key]}
-                        onChange={tone => onChange({
-                          ...value, colors: { ...value.colors, [mode]: { ...value.colors[mode], [key]: tone } },
-                        })} />
+            {tabs.map(tab => (
+              <Tabs.Panel key={tab} value={tab} className="min-h-0 flex-1 overflow-auto overscroll-contain px-3 pb-3">
+                {tab === 'colors' && (
+                  <ShellPalettes t={t} value={value.roles[mode]}
+                    onChange={roles => onChange({ ...value, roles: { ...value.roles, [mode]: roles } })} />
+                )}
+                <Tabs.Root defaultValue="sections">
+                  <Tabs.List aria-label={t(tab)} className="sticky top-0 z-10 flex flex-wrap gap-1 bg-surface py-2">
+                    {groupsByTab[tab].map(group => (
+                      <Tabs.Tab key={group.label} value={group.label}
+                        className="cursor-pointer rounded-md px-2 py-1.5 font-semibold hover:bg-elevated data-active:bg-accent/15">
+                        {t(`group.${group.label}`)}
+                      </Tabs.Tab>
                     ))}
-                  </Tabs.Panel>
-                ))}
-              </Tabs.Root>
-            </Tabs.Panel>
+                  </Tabs.List>
+                  {groupsByTab[tab].map(group => (
+                    <Tabs.Panel key={group.label} value={group.label} className="min-w-0 divide-y divide-current/10">
+                      {tab === 'sizes' ? group.sizes.map(sizeRow) : group.colors.map(colorRow)}
+                    </Tabs.Panel>
+                  ))}
+                </Tabs.Root>
+              </Tabs.Panel>
+            ))}
           </Tabs.Root>
           {result === 'manual' && (
             <label className="shrink-0 px-3 text-xs">{t('manual')}

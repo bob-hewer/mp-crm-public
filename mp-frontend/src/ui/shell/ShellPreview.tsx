@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { setPreviewColors, usePreviewColors } from '../preview-theme'
 import { ControlPortalContext } from '../control-portal'
 import type { InterfaceLocale } from '../InterfaceSettings'
 import { SectionRail, ShellHeader, type Crumb } from './ShellChrome'
 import { ShellContent, type Results } from './ShellContent'
+import { CreateRecord } from './ShellForms'
+import { ShellViews } from './ShellViews'
+import { administrator, useShellViews, type PreviewUser } from './shell-views'
 import { ShellSettings } from './ShellSettings'
 import { ShellSidebar } from './ShellSidebar'
-import { searchLabels, searchRecords, type ObjectKey, type SearchRecord } from './search-data'
+import type { ObjectKey, SearchRecord } from './search-data'
+import { useShellRecords } from './shell-records'
 import { firstObject, sectionOf, sources, useShellLabels, type CalendarSource } from './shell-labels'
 import { changeSize, initialShell, shellVariables } from './shell-theme'
 
@@ -27,9 +31,14 @@ export function ShellPreview({ initialLocale = 'ru' }: { initialLocale?: Interfa
   const t = useShellLabels(locale)
   const { style } = shellVariables(settings, dark ? 'dark' : 'light')
   const section = sectionOf(current)
-  const records = useMemo(() => searchRecords(locale), [locale])
+  const [viewer, setViewer] = useState<PreviewUser>(administrator)
+  const [creating, setCreating] = useState(false)
+  const samples = useShellRecords(locale)
+  const views = useShellViews(current, viewer)
+  const collection = !record && !results && current !== 'calendar'
+  const { records } = samples
   const selected = records.find(item => item.id === record)
-  const context = { t, dark, locale, setDark, setLocale, user: searchLabels(locale)('contact1') }
+  const context = { t, dark, locale, setDark, setLocale, viewer, setViewer }
 
   useEffect(() => {
     const media = matchMedia(narrow)
@@ -45,6 +54,14 @@ export function ShellPreview({ initialLocale = 'ru' }: { initialLocale?: Interfa
   const open = useCallback((row: SearchRecord) => show({ current: row.object, record: row.id }), [show])
   const showObject = (key: ObjectKey) => show({ current: key })
 
+  function create(title: string, detail: string) {
+    const row = samples.create(current, title, detail)
+    setCreating(false)
+    open(row)
+  }
+
+  const content = <ShellContent context={context} current={current} selected={selected} results={results}
+    samples={samples} enabled={enabled} open={open} views={views} />
   const trail: Crumb[] = []
   if (current !== 'calendar') {
     trail.push({ id: 'section', label: t(section), select: () => showObject(firstObject[section]) })
@@ -76,12 +93,14 @@ export function ShellPreview({ initialLocale = 'ru' }: { initialLocale?: Interfa
               ? active.filter(item => item !== source) : [...active, source])}
             records={records} onSelect={open} onAll={(scope, query) => show({ current, results: { scope, query } })} />
         </div>
-        {/* When the table touches the header, the header owns their shared rule. */}
+        {/* The flush table shares its top border with the bar above it. */}
         <div className="@container flex min-w-0 flex-1 flex-col data-flush:[&_table]:border-t-0"
           data-flush={settings.sizes.gutter === 0 || undefined}>
-          <ShellHeader context={context} trail={trail} />
-          <ShellContent context={context} current={current} selected={selected} results={results}
-            records={records} enabled={enabled} open={open} />
+          <ShellHeader context={context} trail={trail} onCreate={() => setCreating(true)} />
+          {collection ? (
+            <ShellViews key={current} context={context} object={current} views={views}>{content}</ShellViews>
+          ) : content}
+          {creating && <CreateRecord context={context} object={current} onCreate={create} onClose={() => setCreating(false)} />}
         </div>
         <ShellSettings locale={locale} setLocale={setLocale} dark={dark} setDark={setDark}
           value={settings} onChange={next => {

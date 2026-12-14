@@ -4,10 +4,19 @@ import appEn from '../../../resources/i18n/en/app.json'
 import appRu from '../../../resources/i18n/ru/app.json'
 import en from '../../../resources/i18n/en/shell.json'
 import ru from '../../../resources/i18n/ru/shell.json'
+import recordsEn from '../../../resources/i18n/en/record-views.json'
+import recordsRu from '../../../resources/i18n/ru/record-views.json'
 import type { InterfaceLocale } from '../InterfaceSettings'
 import type { ObjectKey } from './search-data'
 
-const messages = { en: { ...en, brand: appEn['app.name'] }, ru: { ...ru satisfies typeof en, brand: appRu['app.name'] } }
+function recordLabels({ move, select, layout, singleLine, twoLines }: typeof recordsEn) {
+  return { move, select, layout, singleLine, twoLines }
+}
+
+const messages = {
+  en: { ...en, brand: appEn['app.name'], ...recordLabels(recordsEn) },
+  ru: { ...ru satisfies typeof en, brand: appRu['app.name'], ...recordLabels(recordsRu) },
+}
 
 export function useShellLabels(locale: InterfaceLocale) {
   return useMemo(() => {
