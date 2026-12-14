@@ -28,6 +28,10 @@ Zoom is continuous from 24 hours to five years. Grid and snap units follow the a
 
 Labels keep their size and follow their cells or bars. As the available space narrows, the header shortens dates and skips some hour labels. Resizable bars show a handle on each editable edge. Hover highlights that edge alone. Drag either edge to adjust the corresponding end of the interval. The middle of the bar moves the whole event. Event widths remain proportional to duration, so short events can disappear at year scale.
 
+When moving a bar on either resource timeline, small horizontal movements keep its exact original time. Returning to that time snaps the bar back, even for an event shorter than one grid cell. This leaves room for vertical movement between lanes. Edge resizing and moves in the task tree use the normal snap. Capacity and scheduling constraints still apply.
+
+The sample task's own colour takes priority. A task without a colour inherits its board colour. Both panes use this colour during preview and after reassignment. The dot next to the resource name keeps the resource colour.
+
 Click a booking to inspect its room and interval. A drag updates the time and assigned room together. End dates are exclusive, so the details show the last occupied day of an all-day booking. Each story keeps its own edits in memory across period, theme and language changes. Reloading the story restores the samples.
 
 ### Gantt planning
@@ -58,9 +62,11 @@ Lane height represents the assignee’s concurrency limit. Each allowed simultan
 
 The resource pane can also show fixed bookings from other lists sharing that limit. They use a lighter fill and have no editing handles. They consume the same slots as local assignments but stay outside the task tree and its dependency graph. Include them in the capacity snapshot even when they fall beyond the visible dates.
 
-Both resource timelines use FullCalendar’s per-resource business hours. Diagonal hatching spans the entire lane outside each sample shift. Hour cells show nights and days off. Day cells show only whole days off. Coarser cells omit the weekly pattern. The preview uses local time and treats the shading as guidance. Only bookings consume capacity.
+Both resource timelines use FullCalendar’s per-resource business hours. Diagonal hatching spans the entire lane outside each sample shift. Hour cells show nights and days off. Day cells show only whole days off. Coarser cells omit the weekly pattern. The studio calendar and both resource timelines check the actual weekly shifts in local time at every scale. A changed interval must overlap at least one shift for a positive duration. For a shift ending at 18:00, a booking from 17:00 to 19:00 qualifies. One starting at 18:00 needs a later shift. Resources without shifts are always open.
 
-When a proposed move exceeds the concurrency limit, the [capacity planner](../../mp-packages/fullcalendar-gantt/src/capacity.ts) looks for the nearest free interval that preserves duration. Equal distances favour the earlier interval. A shorter gap between scheduling constraints must span at least one snap. Resizing stops the moving edge at a busy interval. The planner checks each candidate against the entire resulting schedule, including changes to successors. If no proposal fits, the project keeps its previous state. The preview checks the local project and the supplied fixed bookings. The [server reservation model](GO_RESOURCES.md) has its own availability and permission checks.
+The paired planner applies this rule to moves, resizes, reassignment, automatically shifted tasks and alternative free intervals. A milestone needs no shift. Unchanged bookings keep their original times. The preview has no overtime control or overtime accounting. Its partial-overlap rule is local to Storybook. The server validates reservations separately under the [resource contract](GO_RESOURCES.md).
+
+When a proposed move exceeds the concurrency limit, the [capacity planner](../../mp-packages/fullcalendar-gantt/src/capacity.ts) looks for the nearest free interval that preserves duration. Equal distances favour the earlier interval. A shorter gap between scheduling constraints must span at least one snap. Resizing stops the moving edge at a busy interval. The planner checks each candidate against the entire resulting schedule, including changes to successors. If no proposal fits, the project keeps its previous state. The preview checks the local project and the supplied fixed bookings.
 
 These edits stay in Storybook. The preview does not call the [Go task commands](GO_TASKS.md#preview-and-commit), which validate the submitted schedule, including dependencies, permissions and reservations.
 

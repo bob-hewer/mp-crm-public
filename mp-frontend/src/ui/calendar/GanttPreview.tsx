@@ -17,23 +17,31 @@ import { ShellCalendar, type CalendarSetup } from '../shell/ShellCalendar'
 import { textClasses } from '../typography'
 import { AssignmentTimeline, PlanningPane, type SharedBooking } from './AssignmentTimeline'
 import { createTimelineLink } from './useTimelineViewport'
-import { resizeGrip, taskTimelineOptions, timelineGroups, type CalendarPreviewProps, type CalendarSelection } from './calendar-layouts'
+import {
+  resizeGrip, sampleWorkdays, taskColor, taskTimelineOptions, timelineGroups, workShift,
+  type CalendarPreviewProps, type CalendarSelection, type TaskAppearance,
+} from './calendar-layouts'
 
-const daytime = { daysOfWeek: [1, 2, 3, 4, 5], startTime: '08:00', endTime: '20:00' }
-const daily = { ...daytime, daysOfWeek: [0, 1, 2, 3, 4, 5, 6] }
-const late = { daysOfWeek: [2, 3, 4, 5, 6], startTime: '10:00', endTime: '22:00' }
+function shifts(today: Date) {
+  return {
+    daily: workShift([0, 1, 2, 3, 4, 5, 6], 8, 20),
+    daytime: workShift(sampleWorkdays(today, 2), 8, 20),
+    late: workShift(sampleWorkdays(today, 1), 10, 22),
+    evening: workShift(sampleWorkdays(today, 1), 14, 24),
+  }
+}
 
 // The same assignee keys drive colours, workload limits and lane order.
 const team = {
-  producer: { palette: 'violet', limit: 2, shift: daily },
-  drummer: { palette: 'teal', limit: 1 },
-  guitarist: { palette: 'indigo', limit: 1, shift: late },
-  singer: { palette: 'blue', limit: 1, shift: late },
-  editor: { palette: 'rose', limit: 2, shift: { ...late, startTime: '14:00', endTime: '24:00' } },
-  soundEngineer: { palette: 'cyan', limit: 1 },
-  conductor: { palette: 'violet', limit: 2 },
-  arranger: { palette: 'cyan', limit: 1 },
-  artist: { palette: 'orange', limit: 1 },
+  producer: { palette: 'violet', limit: 2, shift: 'daily' },
+  drummer: { palette: 'teal', limit: 1, shift: 'daytime' },
+  guitarist: { palette: 'indigo', limit: 1, shift: 'late' },
+  singer: { palette: 'blue', limit: 1, shift: 'late' },
+  editor: { palette: 'rose', limit: 2, shift: 'evening' },
+  soundEngineer: { palette: 'cyan', limit: 1, shift: 'daytime' },
+  conductor: { palette: 'violet', limit: 2, shift: 'daytime' },
+  arranger: { palette: 'cyan', limit: 1, shift: 'daytime' },
+  artist: { palette: 'orange', limit: 1, shift: 'daytime' },
 } as const
 const limits = new Map(Object.entries(team).map(([id, person]) => [id, person.limit]))
 
@@ -41,11 +49,7 @@ function isAssignee(id?: string): id is keyof typeof team {
   return !!id && Object.hasOwn(team, id)
 }
 
-function taskColor(id: keyof typeof team) {
-  return color({ palette: team[id].palette, shade: '500' })
-}
-
-type Step = Omit<GanttTask, 'id' | 'title' | 'color'> & {
+type Step = Omit<GanttTask, 'id' | 'title' | 'color'> & TaskAppearance & {
   id: CalendarSelection['name']
   parentId?: CalendarSelection['name']
   assignee: keyof typeof team
@@ -56,30 +60,30 @@ function project(today: Date): Step[] {
   const day = (offset: number) => addDays(at(12), offset)
   // Longer stages on both sides keep the same project in view across week and year boundaries.
   return [
-    { id: 'preparation', assignee: 'conductor', start: day(-150), end: day(-1), deadline: day(0) },
-    { id: 'arrangement', parentId: 'preparation', assignee: 'arranger', start: day(-150), end: day(-24), deadline: day(-18) },
-    { id: 'band', parentId: 'preparation', assignee: 'conductor', start: day(-16), end: day(-5), predecessors: ['arrangement'] },
-    { id: 'demo', parentId: 'preparation', assignee: 'producer', start: day(-4), end: day(-1), predecessors: ['band'] },
-    { id: 'recording', assignee: 'producer', start: at(8), end: at(14, 30), deadline: at(17) },
-    { id: 'drums', parentId: 'recording', assignee: 'drummer', start: at(8, 30), end: at(10, 30), predecessors: ['demo'] },
-    { id: 'guitars', parentId: 'recording', assignee: 'guitarist', start: at(11, 30), end: at(13, 30), predecessors: ['drums'] },
-    { id: 'vocal', parentId: 'recording', assignee: 'singer', start: at(10), end: at(12), deadline: at(13, 30) },
-    { id: 'takesReady', parentId: 'recording', assignee: 'editor', start: at(14, 30), end: at(14, 30), milestone: true,
+    { id: 'preparation', board: 'recording', assignee: 'conductor', start: day(-150), end: day(-1), deadline: day(0) },
+    { id: 'arrangement', board: 'recording', parentId: 'preparation', assignee: 'arranger', start: day(-150), end: day(-24), deadline: day(-18) },
+    { id: 'band', board: 'recording', parentId: 'preparation', assignee: 'conductor', start: day(-16), end: day(-5), predecessors: ['arrangement'] },
+    { id: 'demo', board: 'recording', parentId: 'preparation', assignee: 'producer', start: day(-4), end: day(-1), predecessors: ['band'] },
+    { id: 'recording', board: 'recording', assignee: 'producer', start: at(8), end: at(14, 30), deadline: at(17) },
+    { id: 'drums', board: 'recording', parentId: 'recording', assignee: 'drummer', start: at(8, 30), end: at(10, 30), predecessors: ['demo'] },
+    { id: 'guitars', board: 'recording', palette: 'cyan', parentId: 'recording', assignee: 'guitarist', start: at(11, 30), end: at(13, 30), predecessors: ['drums'] },
+    { id: 'vocal', board: 'recording', palette: 'rose', parentId: 'recording', assignee: 'singer', start: at(10), end: at(12), deadline: at(13, 30) },
+    { id: 'takesReady', board: 'recording', parentId: 'recording', assignee: 'editor', start: at(14, 30), end: at(14, 30), milestone: true,
       predecessors: ['guitars', 'vocal'] },
-    { id: 'postproduction', assignee: 'editor', start: at(15), end: at(23, 30) },
-    { id: 'mixing', parentId: 'postproduction', assignee: 'soundEngineer', start: at(15), end: at(17, 30), deadline: at(19),
+    { id: 'postproduction', board: 'postproduction', assignee: 'editor', start: at(15), end: at(23, 30) },
+    { id: 'mixing', board: 'postproduction', parentId: 'postproduction', assignee: 'soundEngineer', start: at(15), end: at(17, 30), deadline: at(19),
       predecessors: ['takesReady'] },
-    { id: 'review', parentId: 'postproduction', assignee: 'producer', start: at(18, 30), end: at(19, 30), predecessors: ['mixing'] },
-    { id: 'mastering', parentId: 'postproduction', assignee: 'editor', start: at(20), end: at(22), deadline: at(23),
+    { id: 'review', board: 'postproduction', parentId: 'postproduction', assignee: 'producer', start: at(18, 30), end: at(19, 30), predecessors: ['mixing'] },
+    { id: 'mastering', board: 'postproduction', parentId: 'postproduction', assignee: 'editor', start: at(20), end: at(22), deadline: at(23),
       predecessors: ['review'] },
-    { id: 'masterReady', parentId: 'postproduction', assignee: 'soundEngineer', start: at(23, 30), end: at(23, 30), milestone: true,
+    { id: 'masterReady', board: 'postproduction', parentId: 'postproduction', assignee: 'soundEngineer', start: at(23, 30), end: at(23, 30), milestone: true,
       predecessors: ['mastering'] },
-    { id: 'release', assignee: 'producer', start: day(1), end: day(150), deadline: day(180) },
-    { id: 'artwork', parentId: 'release', assignee: 'artist', start: day(1), end: day(5), predecessors: ['masterReady'] },
-    { id: 'video', parentId: 'release', assignee: 'editor', start: day(7), end: day(23), predecessors: ['artwork'] },
-    { id: 'videoEditing', parentId: 'video', assignee: 'editor', start: day(10), end: day(20), deadline: day(22) },
-    { id: 'colorGrade', parentId: 'videoEditing', assignee: 'artist', start: day(16), end: day(18), deadline: day(19) },
-    { id: 'promotion', parentId: 'release', assignee: 'producer', start: day(31), end: day(150), deadline: day(175),
+    { id: 'release', board: 'release', assignee: 'producer', start: day(1), end: day(150), deadline: day(180) },
+    { id: 'artwork', board: 'release', parentId: 'release', assignee: 'artist', start: day(1), end: day(5), predecessors: ['masterReady'] },
+    { id: 'video', board: 'release', parentId: 'release', assignee: 'editor', start: day(7), end: day(23), predecessors: ['artwork'] },
+    { id: 'videoEditing', board: 'release', parentId: 'video', assignee: 'editor', start: day(10), end: day(20), deadline: day(22) },
+    { id: 'colorGrade', board: 'release', parentId: 'videoEditing', assignee: 'artist', start: day(16), end: day(18), deadline: day(19) },
+    { id: 'promotion', board: 'release', parentId: 'release', assignee: 'producer', start: day(31), end: day(150), deadline: day(175),
       predecessors: ['video'] },
   ]
 }
@@ -187,18 +191,22 @@ export function GanttPreview({ context, text, today, open, combined = false }: C
   const [treeOpen, setTreeOpen] = useState(true)
   const [peopleOpen, setPeopleOpen] = useState(true)
   const [draft, setDraft] = useState<{ tasks: readonly GanttTask[]; fromPeople: boolean }>()
-  const people = useMemo(() => Array.from(limits.keys()).filter(isAssignee).map((id, order) => {
-    const person = team[id]
-    return { id, order, title: text(id), eventColor: taskColor(id), shift: 'shift' in person ? person.shift : daytime }
-  }), [text])
+  const people = useMemo(() => {
+    const hours = shifts(today)
+    return Array.from(limits.keys()).filter(isAssignee).map((id, order) => ({
+      id, order, title: text(id), eventColor: color({ palette: team[id].palette, shade: '500' }),
+      hours: hours[team[id].shift],
+    }))
+  }, [text, today])
+  const hours = useMemo(() => combined ? new Map(people.map(person => [person.id, person.hours])) : undefined, [combined, people])
   const initial = useMemo(() => project(today), [today])
   const reservations = useMemo<SharedBooking[]>(() => {
     if (!combined) return []
     const at = (hours: number, minutes = 0) => set(today, { hours, minutes })
     return [
-      { id: 'broadcast/podcast', title: text('otherBroadcast', { title: text('podcast') }),
+      { id: 'broadcast/podcast', color: taskColor({ board: 'broadcasts' }), title: text('otherBroadcast', { title: text('podcast') }),
         assignee: 'producer', start: at(8, 30), end: at(11) },
-      { id: 'broadcast/voiceover', title: text('otherBroadcast', { title: text('voiceover') }),
+      { id: 'broadcast/voiceover', color: taskColor({ board: 'broadcasts' }), title: text('otherBroadcast', { title: text('voiceover') }),
         assignee: 'singer', start: at(18), end: at(21) },
     ]
   }, [combined, text, today])
@@ -212,14 +220,14 @@ export function GanttPreview({ context, text, today, open, combined = false }: C
     id, parentId, title: text(id),
   }))), [initial, text])
   const tasks = useMemo(() => steps.map(step => ({
-    ...step, title: text(step.id), color: taskColor(step.assignee),
+    ...step, title: text(step.id), color: taskColor(step),
   })), [steps, text])
   const records = useMemo(() => tasks.filter(task => !task.milestone).map(task => ({
     ...task, date: task.start, resourceId: task.id, allDay: false,
   })), [tasks])
 
   const capacity = useMemo(() => combined ? limits : new Map<string, number>(), [combined])
-  const plan = useMemo(() => createCapacitySchedule(tasks, capacity, reservations), [tasks, capacity, reservations])
+  const plan = useMemo(() => createCapacitySchedule(tasks, capacity, reservations, hours), [tasks, capacity, reservations, hours])
   const { config, date, resourceDrag } = useMemo(() => {
     const date = new Intl.DateTimeFormat(context.locale, { dateStyle: 'medium', timeStyle: 'short', hour12: false })
     const propose = (edit: TaskEdit) => snap.current && plan(edit, auto, snap.current)
@@ -228,10 +236,7 @@ export function GanttPreview({ context, text, today, open, combined = false }: C
         preview.show(changes)
         if (!combined) return
         if (!proposal) return setDraft(undefined)
-        const display = fromPeople ? proposal.map((task, i) =>
-          task.assignee !== tasks[i].assignee && isAssignee(task.assignee)
-            ? { ...task, color: taskColor(task.assignee) } : task) : proposal
-        setDraft({ tasks: display, fromPeople })
+        setDraft({ tasks: proposal, fromPeople })
       }
     }
     const config: GanttConfig = {
@@ -257,7 +262,7 @@ export function GanttPreview({ context, text, today, open, combined = false }: C
           const predecessors = previous.includes(from) ? previous.filter(id => id !== from) : [...previous, from]
           return { ...row, predecessors }
         })
-        const next = auto ? snap.current && createCapacitySchedule(linked, capacity, reservations)(null, true, snap.current) : linked
+        const next = auto ? snap.current && createCapacitySchedule(linked, capacity, reservations, hours)(null, true, snap.current) : linked
         if (!next) return false
         setFailed(false)
         setSteps(next)
@@ -293,7 +298,7 @@ export function GanttPreview({ context, text, today, open, combined = false }: C
       onOpen: config.onOpen, onEdit: config.onEdit, onPreview: projectChanges(true), reportInvalid: setFailed,
     }
     return { config, date, resourceDrag }
-  }, [auto, capacity, combined, context.dark, context.locale, open, plan, preview, reservations, tasks, text])
+  }, [auto, capacity, combined, context.dark, context.locale, hours, open, plan, preview, reservations, tasks, text])
 
   const toolbar = (
     <div className="relative">

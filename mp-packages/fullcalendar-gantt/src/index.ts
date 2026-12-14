@@ -4,11 +4,12 @@ import { PlanningLayer } from './PlanningLayer'
 import { ResourceDragLayer, type ResourceDragConfig } from './ResourceDragLayer'
 import type { GanttConfig } from './model'
 
+export type { ResourceDragConfig }
 export { TimelineScale } from './PlanningLayer'
 export { type TimeAxis, dependencyRoute, movePoint, projectTask } from './layout'
 export { createSchedule, type ScheduleEdit } from './schedule'
 export { createCapacitySchedule } from './capacity'
-export { workload, saturatedRanges, type Reservation } from './workload'
+export { workload, saturatedRanges, canPlaceDuring, type Reservation, type WorkingHours } from './workload'
 export { canConnect, taskRows, type GanttConfig, type GanttTask, type TaskEdit, type TaskDragConfig } from './model'
 
 export function ganttOptions(config: GanttConfig) {

@@ -1,9 +1,9 @@
 import { Button } from '@base-ui/react/button'
-import { assignmentOptions, ganttPlugin, type GanttTask, type Reservation, type TaskDragConfig } from '@mp-crm/fullcalendar-gantt'
+import { assignmentOptions, ganttPlugin, type GanttTask, type Reservation, type ResourceDragConfig, type WorkingHours } from '@mp-crm/fullcalendar-gantt'
 import { IconChevronDown } from '@tabler/icons-react'
 import { useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react'
 import { ShellCalendar, type CalendarSetup } from '../shell/ShellCalendar'
-import { taskTimelineOptions, timelineGroups, timelineResources, type CalendarPreviewProps, type Shift } from './calendar-layouts'
+import { taskTimelineOptions, timelineGroups, timelineResources, type CalendarPreviewProps } from './calendar-layouts'
 
 export function PlanningPane({ label, expanded, toggle, children }: {
   label: string
@@ -37,12 +37,12 @@ export function PlanningPane({ label, expanded, toggle, children }: {
   )
 }
 
-export type SharedBooking = Reservation & { id: string; title: string }
+export type SharedBooking = Reservation & { id: string; title: string; color: string }
 
 type Props = Pick<CalendarPreviewProps, 'context' | 'today' | 'text'> & {
   setup: Pick<CalendarSetup, 'timelineLink' | 'toolbar' | 'hideToolbar'>
-  drag: TaskDragConfig & { reportInvalid: (invalid: boolean) => void; onOpen: (id: string) => void }
-  people: { id: string; title: string; eventColor: string; order: number; shift?: Shift }[]
+  drag: ResourceDragConfig & { onOpen: (id: string) => void }
+  people: { id: string; title: string; eventColor: string; order: number; hours: WorkingHours }[]
   limits: ReadonlyMap<string, number>
   reservations: readonly SharedBooking[]
   tasks: readonly GanttTask[]
@@ -62,7 +62,7 @@ export function AssignmentTimeline({ context, today, text, setup, drag, tasks, l
       : []),
     ...fixed,
   ], [tasks, fixed])
-  const resourcesForView = useMemo(() => timelineResources(people, person => person.shift), [people])
+  const resourcesForView = useMemo(() => timelineResources(people), [people])
   const options = useMemo<CalendarSetup['options']>(() => ({
     ...taskTimelineOptions(true, reserved), ...assignmentOptions(drag),
     eventOrder: 'start,position', eventOrderStrict: false,

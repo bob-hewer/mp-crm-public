@@ -1,7 +1,7 @@
 import { addSnaps, type TimeAxis } from './layout'
 import type { GanttTask, TaskEdit } from './model'
 import { createSchedule } from './schedule'
-import { saturatedRanges, workload, type Reservation } from './workload'
+import { canPlaceDuring, saturatedRanges, workload, type Reservation, type WorkingHours } from './workload'
 
 type Snap = TimeAxis['snapDuration']
 type Interval = { start: number; end: number }
@@ -52,9 +52,22 @@ function placements(
  * shifted by dependencies. Each trial starts from the same immutable plan. */
 export function createCapacitySchedule<T extends GanttTask>(
   tasks: readonly T[], limits: ReadonlyMap<string, number>, reservations: readonly Reservation[] = [],
+  hours?: ReadonlyMap<string, WorkingHours>,
 ) {
   const schedule = createSchedule(tasks)
   const byId = new Map(tasks.map((task, i) => [task.id, i]))
+
+  function fitsShifts(rows: readonly T[]) {
+    if (!hours?.size) return true
+    return rows.every((task, i) => {
+      if (!task.assignee || task.milestone || +task.start === +task.end) return true
+      // An existing booking may predate a shift change. Validate only the
+      // placements affected by this edit, including indirect rescheduling.
+      const prior = tasks[i]
+      if (task === prior || (task.assignee === prior.assignee && +task.start === +prior.start && +task.end === +prior.end)) return true
+      return canPlaceDuring(task.start, task.end, hours.get(task.assignee))
+    })
+  }
 
   function calculate(edit: TaskEdit | null, auto: boolean, snap: Snap): readonly T[] | null {
     const index = edit ? byId.get(edit.id) : undefined
@@ -67,9 +80,10 @@ export function createCapacitySchedule<T extends GanttTask>(
     }
 
     const rows = propose(edit)
-    if (!rows || !limits.size) return rows
+    if (!rows) return null
+    if (!limits.size) return fitsShifts(rows) ? rows : null
     const load = workload(rows, limits, reservations)
-    if (![...load.values()].some(entry => entry.conflict)) return rows
+    if (![...load.values()].some(entry => entry.conflict)) return fitsShifts(rows) ? rows : null
     if (!edit || index === undefined || edit.part === 'deadline' || +edit.end === +edit.start) return null
 
     const moving = rows[index]
@@ -117,7 +131,7 @@ export function createCapacitySchedule<T extends GanttTask>(
     for (const slot of candidates) {
       if (slot.start === start && slot.end === end) continue
       const next = propose({ ...edit, start: new Date(slot.start), end: new Date(slot.end) })
-      if (next && ![...workload(next, limits, reservations).values()].some(entry => entry.conflict)) return next
+      if (next && fitsShifts(next) && ![...workload(next, limits, reservations).values()].some(entry => entry.conflict)) return next
     }
     return null
   }

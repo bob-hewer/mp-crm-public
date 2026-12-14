@@ -1,8 +1,9 @@
 import { setupI18n } from '@lingui/core'
 import { compileMessage } from '@lingui/message-utils/compileMessage'
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { canPlaceDuring, type GanttTask, type TaskEdit } from '@mp-crm/fullcalendar-gantt'
 import { IconX } from '@tabler/icons-react'
-import { addDays, addMinutes, addMonths, setHours, startOfDay, startOfMonth } from 'date-fns'
+import { addDays, addMinutes, addMonths, differenceInCalendarDays, setHours, startOfDay, startOfMonth } from 'date-fns'
 import { useMemo, useRef, useState } from 'react'
 import en from '../../../resources/i18n/en/calendar.json'
 import fieldsEn from '../../../resources/i18n/en/fields.json'
@@ -21,7 +22,8 @@ import { useShellLabels } from '../shell/shell-labels'
 import type { CalendarRange } from '../shell/shell-records'
 import { GanttPreview } from './GanttPreview'
 import {
-  resourceCalendar, resourceTimeline, standard, studios, type CalendarPreviewProps, type CalendarSelection,
+  resourceCalendar, resourceTimeline, sampleWorkdays, standard, studios, taskColor, workShift,
+  type CalendarPreviewProps, type CalendarSelection, type TaskAppearance,
 } from './calendar-layouts'
 
 // Task owners are the same musicians as in the relation picker preview.
@@ -34,6 +36,16 @@ type Kind = 'standard' | 'resources' | 'timeline' | 'gantt' | 'planning'
 type Studio = keyof typeof studios
 const studioIds = Object.keys(studios) as Studio[]
 type Booking = CalendarRange & { name: keyof typeof en; room: Studio }
+
+function bookingStyle(name: Booking['name']): TaskAppearance {
+  switch (name) {
+    case 'vocal': return { board: 'recording', palette: 'rose' }
+    case 'podcast': case 'voiceover': return { board: 'broadcasts' }
+    case 'mixing': case 'mastering': case 'editing': case 'review': return { board: 'postproduction' }
+    case 'album': case 'tour': case 'film': case 'festival': return { board: 'release' }
+    default: return { board: 'recording' }
+  }
+}
 
 function bookings(today: Date) {
   function session(room: Studio, name: Booking['name'], day: number, hour: number, minutes: number): Booking {
@@ -67,7 +79,7 @@ function bookings(today: Date) {
     block('production', 'course', -13, 8), block('hall', 'festival', 9, 4), block('studioB', 'session', 7, 3),
     block('voice', 'film', -34, 18), block('mix', 'album', 24, 10), block('hall', 'tour', 42, 18),
     ...projects,
-  ].map((booking, index) => ({ ...booking, id: String(index + 1) }))
+  ].map((booking, index) => ({ ...booking, id: String(index + 1), color: taskColor(bookingStyle(booking.name)) }))
 }
 
 function CalendarPreview({ kind }: { kind: Kind }) {
@@ -75,28 +87,75 @@ function CalendarPreview({ kind }: { kind: Kind }) {
   return <CalendarPage key={kind} kind={kind} />
 }
 
+function bookingRooms(text: CalendarPreviewProps['text'], today: Date) {
+  const daily = workShift([0, 1, 2, 3, 4, 5, 6], 8, 20)
+  const weekdays = workShift(sampleWorkdays(today, 2), 8, 20)
+  const hall = workShift(sampleWorkdays(today, 1, 6), 10, 23)
+  return studioIds.map((id, order) => ({
+    id, order, title: text(id), eventColor: color({ palette: studios[id], shade: '500' }),
+    hours: id === 'hall' ? hall : id === 'studioA' || id === 'studioB' ? daily : weekdays,
+  }))
+}
+
 function BookingPreview({ kind, context, text, today, open }: CalendarPreviewProps & { kind: Exclude<Kind, 'gantt' | 'planning'> }) {
   const [items, setItems] = useState(() => bookings(today))
+  const [draft, setDraft] = useState<readonly GanttTask[]>()
+  const [invalid, setInvalid] = useState(false)
   const setup = useMemo(() => {
     if (kind === 'standard') return standard
-    const resources = studioIds.map((id, order) => ({
-      id, title: text(id), order, eventColor: color({ palette: studios[id], shade: '500' }),
+    const rooms = bookingRooms(text, today)
+    if (kind === 'resources') return resourceCalendar(rooms)
+
+    // Use the same drag surface and exact origin as the assignment timeline.
+    // Studio bookings retain full local days and cannot become milestones.
+    const tasks = items.map(item => ({
+      ...item, title: text(item.name), start: item.date, assignee: item.room,
     }))
-    if (kind === 'resources') return resourceCalendar(resources)
-    return resourceTimeline(resources, text('rooms'))
-  }, [kind, text])
-  const records = useMemo(() => items.map(item => ({
-    ...item, title: text(item.name),
-    ...(kind === 'standard'
-      ? { color: color({ palette: studios[item.room], shade: '500' }) }
-      : { resourceId: item.room }),
-  })), [items, kind, text])
+    function plan(edit: TaskEdit) {
+      const index = tasks.findIndex(task => task.id === edit.id)
+      const task = tasks[index]
+      const room = rooms.find(row => row.id === (edit.assignee ?? task?.room))
+      if (!room || !task || edit.start >= edit.end) return null
+      let { start, end } = edit
+      if (task.allDay) {
+        const midnight = (date: Date) => addDays(startOfDay(date), date.getHours() >= 12 ? 1 : 0)
+        start = midnight(start)
+        end = edit.part === 'move' ? addDays(start, differenceInCalendarDays(task.end, task.start)) : midnight(end)
+      }
+      if (start >= end || !canPlaceDuring(start, end, room.hours)) return null
+      const next = tasks.slice()
+      next[index] = { ...task, start, date: start, end, assignee: room.id, room: room.id }
+      return next
+    }
+    return resourceTimeline(rooms, text('rooms'), {
+      tasks, autoSchedule: false, onSnapChange() {}, plan, reportInvalid: setInvalid,
+      onPreview: (_, proposal) => setDraft(proposal),
+      onEdit(edit) {
+        const next = plan(edit)
+        if (!next) return false
+        setItems(next)
+        return true
+      },
+    })
+  }, [items, kind, text, today])
+  const records = useMemo(() => items.map((item, index) => {
+    const preview = draft?.[index]
+    return {
+      ...item, title: text(item.name), date: preview?.start ?? item.date, end: preview?.end ?? item.end,
+      ...(kind !== 'standard' && { resourceId: preview?.assignee ?? item.room }),
+    }
+  }), [items, draft, kind, text])
   return (
-    <ShellCalendar setup={setup} context={context} today={today} records={records} open={open}
-      onReschedule={(id, range, resourceId) => {
-        const room = studioIds.find(key => key === resourceId)
-        setItems(rows => rows.map(row => row.id === id ? { ...row, ...range, room: room ?? row.room } : row))
-      }} />
+    <>
+      {invalid && <span role="alert" className="absolute top-12 z-10 self-center rounded-md border border-danger bg-danger-surface p-2 text-sm text-danger">
+        {text('outsideShift')}
+      </span>}
+      <ShellCalendar setup={setup} context={context} today={today} records={records} open={open}
+        onReschedule={(id, range, resourceId) => {
+          const room = studioIds.find(key => key === resourceId)
+          setItems(rows => rows.map(row => row.id === id ? { ...row, ...range, room: room ?? row.room } : row))
+        }} />
+    </>
   )
 }
 

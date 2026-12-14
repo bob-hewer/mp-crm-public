@@ -112,3 +112,30 @@ it('preserves a reservation when a dependency pushes a successor into a differen
   expect(plan(edit(4, 6), true, hour)?.[1]).toMatchObject({ start: at(5), end: at(7) })
   expect(plan({ ...edit(7, 9), id: 'foreign' }, true, hour)).toBeNull()
 })
+
+it('checks new assignments, resizes and propagated changes even without a capacity limit', () => {
+  const local = (hour: number) => new Date(2026, 11, 14, hour)
+  const window = (start: number, end: number) => ({ start: local(start), end: local(end) })
+  const shifts = new Map([['mix', { shifts: [{ daysOfWeek: [1], startMinute: 540, endMinute: 1080 }] }]])
+  const tasks = [
+    { ...task('take', 0, 1), ...window(14, 16) },
+    { ...task('master', 1, 2, { predecessors: ['take'], assignee: 'mix' }), ...window(16, 19) },
+  ]
+  const plan = createCapacitySchedule(tasks, new Map(), [], shifts)
+  expect(plan({ id: 'take', ...window(18, 19), assignee: 'mix' }, false, hour)).toBeNull()
+  expect(plan({ id: 'master', ...window(18, 19), part: 'left' }, false, hour)).toBeNull()
+  expect(plan({ id: 'master', ...window(19, 19), part: 'left' }, false, hour)?.[1].milestone).toBe(true)
+  expect(plan({ id: 'take', ...window(15, 17) }, true, hour)?.[1]).toMatchObject(window(17, 20))
+  expect(plan({ id: 'take', ...window(16, 18) }, true, hour)).toBeNull()
+  expect(plan({ id: 'take', ...window(16, 18) }, false, hour)?.[1]).toBe(tasks[1])
+})
+
+it('rejects a nearer free slot outside the shift before accepting a capacity fallback', () => {
+  const time = (hour: number) => new Date(2026, 11, 14, hour)
+  const hours = new Map([['studio', { shifts: [{ daysOfWeek: [1], startMinute: 540, endMinute: 1080 }] }]])
+  const take = { ...task('take', 0, 2), start: time(10), end: time(12) }
+  const fixed = [{ assignee: 'studio', start: time(14), end: time(18) }]
+  const plan = createCapacitySchedule([take], studio, fixed, hours)
+  expect(plan({ id: 'take', start: time(16), end: time(18) }, false, hour)?.[0])
+    .toMatchObject({ start: time(12), end: time(14) })
+})

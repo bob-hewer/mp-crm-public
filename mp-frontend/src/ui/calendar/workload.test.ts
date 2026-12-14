@@ -1,4 +1,4 @@
-import { saturatedRanges, workload } from '@mp-crm/fullcalendar-gantt'
+import { canPlaceDuring, saturatedRanges, workload } from '@mp-crm/fullcalendar-gantt'
 import { expect, it } from 'vitest'
 
 const task = (id: string, start: number, end: number, assignee?: string) =>
@@ -59,4 +59,26 @@ it('excludes the moving task, milestones, empty intervals and other assignees be
 it('requires a positive integer limit for a finite set of busy intervals', () => {
   expect(() => saturatedRanges([], 'a', 0, 'drag')).toThrow(RangeError)
   expect(() => saturatedRanges([], 'a', 1.5, 'drag')).toThrow(RangeError)
+})
+
+it('requires a positive overlap with a local shift unless overtime is allowed', () => {
+  const local = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute)
+  const hours = { shifts: [
+    { daysOfWeek: [1], startMinute: 540, endMinute: 720 },
+    { daysOfWeek: [1], startMinute: 780, endMinute: 1080 },
+  ] }
+  const allowed = (start: Date, end: Date) => canPlaceDuring(start, end, hours)
+  // 14 December is a Monday. The lunch break and overnight gap are closed.
+  expect(allowed(local(14, 17), local(14, 17))).toBe(false)
+  expect(allowed(local(14, 17), local(14, 19))).toBe(true)
+  expect(allowed(local(14, 17, 59), local(14, 20))).toBe(true)
+  expect(allowed(local(14, 18), local(14, 19))).toBe(false)
+  expect(allowed(local(14, 12), local(14, 13))).toBe(false)
+  expect(allowed(local(13, 19), local(14, 9))).toBe(false)
+  expect(allowed(local(13, 19), local(14, 9, 1))).toBe(true)
+  expect(allowed(local(14, 18), local(21, 9))).toBe(false)
+  expect(allowed(local(14, 18), local(21, 10))).toBe(true)
+  expect(allowed(local(14, 18), local(31, 8))).toBe(true)
+  expect(canPlaceDuring(local(14, 19), local(14, 21), { ...hours, allowOvertime: true })).toBe(true)
+  expect(canPlaceDuring(local(14, 19), local(14, 21), { shifts: [] })).toBe(true)
 })

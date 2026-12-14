@@ -81,6 +81,31 @@ test('a vertical timeline move changes the studio and preserves the time across 
   await checkBooking('Студия Б')
 })
 
+test('resource timeline preserves the original time near the grab point and rejects a night booking', async ({ page }) => {
+  await openCalendar(page, 'timeline', 'Таймлайн ресурсов')
+  const vocal = page.locator('.calendar-event').filter({ hasText: 'Запись вокала' })
+  const initial = (await vocal.boundingBox())!
+  const halfHour = initial.width / 6
+  const x = initial.x + initial.width / 2
+  const y = initial.y + initial.height / 2
+  const position = () => expect.poll(async () => (await vocal.boundingBox())!.x)
+  await vocal.hover()
+  await page.mouse.down()
+  await page.mouse.move(x + halfHour, y)
+  await position().toBeCloseTo(initial.x + halfHour, 0)
+  await page.mouse.move(x + halfHour * 0.6, y)
+  await position().toBeCloseTo(initial.x, 0)
+  await page.mouse.move(x + halfHour * 0.75, y)
+  await page.mouse.up()
+  await position().toBeCloseTo(initial.x, 0)
+  await vocal.hover()
+  await page.mouse.down()
+  await page.mouse.move(x - 11 * halfHour, y, { steps: 8 })
+  await page.mouse.up()
+  await expect(page.getByRole('alert')).toContainText('смену')
+  await position().toBeCloseTo(initial.x, 0)
+})
+
 // Measure the mounted cells themselves. The toolbar date can be correct even
 // when Scheduler is still displaying its old scroll position.
 async function centerErrorInPixels(page: Page, expected: number, anchor?: number) {
@@ -681,9 +706,12 @@ test('Gantt moves a milestone as a point and edits finish-to-start links with po
   const link = page.locator('[data-from="drums"][data-to="mixing"]')
   await expect(point).toBeVisible()
   const matchingFill = async () => {
-    const bar = page.locator('.calendar-timeline-lane[data-resource-id=postproduction] .calendar-event')
-    const fill = await bar.evaluate(el => getComputedStyle(el).backgroundColor)
-    await expect(point.locator('rect')).toHaveCSS('fill', fill)
+    // The milestone shares a board with recording and an assignee with
+    // postproduction. Its fill follows the board, including after a move.
+    const fill = (id: string) => ganttBar(page, id).evaluate(el => getComputedStyle(el).backgroundColor)
+    const board = await fill('recording')
+    expect(await fill('postproduction')).not.toBe(board)
+    await expect(point.locator('rect')).toHaveCSS('fill', board)
   }
   await matchingFill()
   const first = page.locator('[data-from="vocal"][data-to="takesReady"]')
@@ -1102,6 +1130,53 @@ test('Gantt and resources preview the same snap, reassign to the closest free sl
   await expect(proposed).toHaveCount(0)
   await expect.poll(async () => (await assigned.boundingBox())!.x).toBeCloseTo(end, 0)
   expect((await task.boundingBox())!.x).toBeCloseTo(end, 0)
+})
+
+test('Gantt resource lanes keep a short task on its original interval and honour hidden hours and task colours', async ({ page }) => {
+  await page.setViewportSize({ width: 1376, height: 900 })
+  const { lane, bar } = await openPlanning(page)
+  const drums = bar('drums')
+  const accent = (id: string) => bar(id).evaluate(el => getComputedStyle(el).getPropertyValue('--event-accent'))
+  const board = await accent('recording')
+  expect(board).toBeTruthy()
+  expect(await accent('drums')).toBe(board)
+  expect(await accent('guitars')).not.toBe(board)
+  await selectPeriod(page, 'Неделя')
+  const start = (await drums.boundingBox())!
+  const day = (await page.locator('.calendar-timeline-slot').last().boundingBox())!.width
+  expect(start.width).toBeLessThan(day / 4)
+  const x = start.x + start.width / 2
+  const destination = (await lane('guitarist').boundingBox())!
+  const move = async (delta: number, days: number) => {
+    await page.mouse.move(x + delta, destination.y + destination.height / 2)
+    await expect.poll(async () => (await drums.boundingBox())!.x).toBeCloseTo(start.x + day * days, 0)
+  }
+  await drums.hover()
+  await page.mouse.down()
+  // The target shift starts at 10:00. Even the partial 08:30–10:30 overlap fits.
+  await move(day / 2 + 8, 0)
+  await expect(lane('guitarist').locator('[data-task-id=drums]')).toBeVisible()
+  expect(await accent('drums')).toBe(board)
+  await move(day, 1)
+  await move(day / 2 + 4, 0)
+  await move(day / 2 + 8, 0)
+  await page.mouse.up()
+  await expect(lane('guitarist').locator('[data-task-id=drums]')).toBeVisible()
+  expect(await accent('drums')).toBe(board)
+  expect((await ganttBar(page, 'drums').boundingBox())!.x).toBeCloseTo(start.x, 0)
+  await drums.click()
+  await expect(page.getByRole('dialog')).toContainText('08:30–10:30')
+  await page.keyboard.press('Escape')
+
+  // The editor only starts at 14:00. The hourly hatching is now hidden.
+  const evening = (await lane('editor').boundingBox())!
+  await drums.hover()
+  await page.mouse.down()
+  await page.mouse.move(x, evening.y + evening.height / 2, { steps: 6 })
+  await page.mouse.up()
+  await expect(page.getByRole('alert')).toContainText('рабочих смен')
+  await expect(lane('guitarist').locator('[data-task-id=drums]')).toBeVisible()
+  expect((await drums.boundingBox())!.x).toBeCloseTo(start.x, 0)
 })
 
 test('Gantt resource lanes show locked bookings from other lists and snap to their end', async ({ page }) => {

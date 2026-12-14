@@ -3,6 +3,32 @@ import type { GanttTask } from './model'
 type Interval = Pick<GanttTask, 'start' | 'end' | 'milestone' | 'assignee'>
 type Assignment = Interval & { id: string }
 export type Reservation = Interval & { assignee: string }
+/** Weekly windows in the calendar's local time. Sunday is day zero in Scheduler. */
+export type WorkingHours = {
+  shifts: readonly { daysOfWeek: number[]; startMinute: number; endMinute: number }[]
+  allowOvertime?: boolean
+}
+
+/** A partial overlap is sufficient. Both the shift and the booking exclude
+ * their end, so touching a shift boundary alone does not count. */
+export function canPlaceDuring(start: Date, end: Date, hours?: WorkingHours): boolean {
+  if (!(start < end)) return false
+  if (!hours?.shifts.length || hours.allowOvertime) return true
+  const day = new Date(start)
+  day.setHours(0, 0, 0, 0)
+  // Include the first partial day and at most one more weekly cycle.
+  // Use local wall-clock minutes, not elapsed minutes from midnight.
+  for (let i = 0; i <= 7 && day < end; i++, day.setDate(day.getDate() + 1)) {
+    for (const shift of hours.shifts) {
+      if (!shift.daysOfWeek.includes(day.getDay())) continue
+      const from = new Date(day).setHours(0, shift.startMinute)
+      const to = new Date(day).setHours(0, shift.endMinute)
+      if (from < to && from < +end && +start < to) return true
+    }
+  }
+  return false
+}
+
 type Load = { peak: number; limit: number; conflict: boolean }
 type Endpoints = { starts: number[]; ends: number[] }
 

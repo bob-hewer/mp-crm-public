@@ -93,12 +93,21 @@ export function useTaskDrag(
       let frame = 0
       let cursor = x
       let active = false
+      let heldAtStart = true
 
       let stopAt: { direction: number; steps: number; edit: TaskEdit } | undefined
       const propose = () => {
         const axis = projection.current
         const shifted = layer.getBoundingClientRect().left + axis.project(task.start)
-        const dx = cursor - x - (shifted - origin)
+        let dx = cursor - x - (shifted - origin)
+        if (reassign) {
+          // Allow some drift when crossing lanes, even if the bar is shorter
+          // than a snap. Recapture a little closer to avoid jitter at release.
+          // Keep the first adjacent snap reachable at every zoom level.
+          const margin = Math.min(10, axis.snapWidth * 0.35)
+          heldAtStart = Math.abs(dx) <= axis.snapWidth / 2 + margin * (heldAtStart ? 1 : 0.6)
+          if (heldAtStart) dx = 0
+        }
         const direction = Math.sign(dx)
         const steps = Math.abs(Math.round(dx / axis.snapWidth))
         const at = (delta: number): TaskEdit | null => {

@@ -1,10 +1,11 @@
 import type { CalendarOptions } from '@fullcalendar/react'
 import multiMonthPlugin from '@fullcalendar/react/multimonth'
 import resourceTimeGridPlugin from '@fullcalendar/react-scheduler/resource-timegrid'
-import { timelinePlugin, timelineSteps } from '@mp-crm/fullcalendar-gantt'
+import { assignmentOptions, canPlaceDuring, ganttPlugin, timelineSteps, type ResourceDragConfig, type WorkingHours } from '@mp-crm/fullcalendar-gantt'
 import { addDays, addMonths, addWeeks, addYears, startOfDay, startOfISOWeek, startOfMonth, startOfYear } from 'date-fns'
 import type en from '../../../resources/i18n/en/calendar.json'
 import type fields from '../../../resources/i18n/en/fields.json'
+import { color, type Tone } from '../order-theme'
 import type { CalendarSetup, CalendarViewGroup } from '../shell/ShellCalendar'
 import type { ShellContext } from '../shell/ShellChrome'
 import type { CalendarRange } from '../shell/shell-records'
@@ -14,6 +15,25 @@ export const studios = {
   studioA: 'blue', studioB: 'teal', hall: 'violet', voice: 'orange',
   mix: 'cyan', production: 'rose', rehearsal: 'indigo',
 } as const
+
+const boards = {
+  recording: 'indigo', postproduction: 'teal', release: 'violet', broadcasts: 'orange',
+} as const
+
+export type TaskAppearance = { board: keyof typeof boards; palette?: Tone['palette'] }
+
+export function taskColor({ board, palette }: TaskAppearance) {
+  return color({ palette: palette ?? boards[board], shade: '500' })
+}
+
+// Sample shifts follow the recording date, including weekend Storybook runs.
+export function sampleWorkdays(today: Date, daysBefore: number, count = 5) {
+  return Array.from({ length: count }, (_, i) => (today.getDay() + i + 7 - daysBefore) % 7)
+}
+
+export function workShift(daysOfWeek: number[], start: number, end: number): WorkingHours {
+  return { shifts: [{ daysOfWeek, startMinute: start * 60, endMinute: end * 60 }] }
+}
 
 export type CalendarSelection = CalendarRange & {
   name: keyof typeof en
@@ -72,9 +92,9 @@ export const standard: CalendarSetup = {
   ]),
 }
 
-type Studio = { id: string; title: string; eventColor: string }
+type Studio = { id: string; title: string; eventColor: string; hours: WorkingHours }
 
-function studioLabel(studio: Studio) {
+function studioLabel(studio: Pick<Studio, 'eventColor' | 'title'>) {
   return (
     <span className="calendar-resource flex min-w-0 items-center gap-2 text-sm font-medium text-record-ink">
       <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: studio.eventColor }} />
@@ -89,6 +109,8 @@ export function resourceCalendar(resources: Studio[]): CalendarSetup {
     initialView: 'resourceTimeGridDay',
     options: {
       resources, resourceOrder: 'order', dayMinWidth: 144,
+      eventAllow: ({ start, end, resource }) =>
+        canPlaceDuring(start, end, resources.find(room => room.id === resource?.id)?.hours),
       resourceDayHeaderClass: 'bg-record-header!',
       resourceDayHeaderContent: ({ resource }) => studioLabel(resource),
     },
@@ -149,7 +171,7 @@ export const resizeGrip = 'calendar-timeline-grip absolute inset-y-0 w-1.25! max
 
 export function timelineOptions(prefix: TimelineFamily, reserved?: ReadonlySet<string>): CalendarOptions {
   return {
-    virtualization: true, scrollTimeReset: false, nowIndicatorSnap: false,
+    editable: false, virtualization: true, scrollTimeReset: false, nowIndicatorSnap: false,
     tableHeaderClass: 'min-h-15 bg-record-header',
     tableBodyClass: 'calendar-timeline-body',
     resourceColumnsWidth: 168,
@@ -157,7 +179,7 @@ export function timelineOptions(prefix: TimelineFamily, reserved?: ReadonlySet<s
     resourceColumnDividerClass: 'calendar-timeline-divider',
     resourceCellClass: 'calendar-timeline-cell',
     resourceCellContent: ({ resource }) => resource && studioLabel(resource),
-    resourceLaneClass: 'calendar-timeline-lane [&_.calendar-event]:mx-0! [&_.calendar-event]:my-[calc(var(--spacing)/8)]!',
+    resourceLaneClass: 'calendar-timeline-lane [&_.calendar-event]:mx-0! [&_.calendar-event]:my-[calc(var(--spacing)/8)]! [&_.calendar-event]:touch-none',
     // The classic theme contributes a larger bottom spacer. Keep both
     // sides equal. The empty spacers only set height, so a fixed width keeps
     // Scheduler's ResizeObserver out of horizontal zoom frames.
@@ -171,9 +193,9 @@ export function timelineOptions(prefix: TimelineFamily, reserved?: ReadonlySet<s
     slotLaneClass: info => 'calendar-timeline-slot' + (info.isToday && !info.view.type.endsWith('Hour') ? ' bg-record-selection/5!' : ''),
     // Use the time projection even below one CSS pixel on coarse scales.
     eventMinWidth: 0,
-    rowEventBeforeClass: info => !reserved?.has(info.event.id) && (prefix === 'gantt' ? info.isStart : info.isStartResizable)
+    rowEventBeforeClass: info => !reserved?.has(info.event.id) && info.isStart
       ? resizeGrip + ' calendar-grip-start start-0! cursor-ew-resize' : '',
-    rowEventAfterClass: info => !reserved?.has(info.event.id) && (prefix === 'gantt' ? info.isEnd : info.isEndResizable)
+    rowEventAfterClass: info => !reserved?.has(info.event.id) && info.isEnd
       ? resizeGrip + ' end-0! cursor-ew-resize' : '',
     views: Object.fromEntries(timelineSteps.map(step => [prefix + step, {
       ...scales[step], slotHeaderInterval: scales[step].slotDuration,
@@ -210,28 +232,33 @@ export function timelineGroups(prefix: TimelineFamily): CalendarViewGroup[] {
 // Scheduler draws the inverse of each weekly shift across the whole lane.
 // Keep stable arrays during zoom. At day resolution a partial shift makes
 // the day open. A repeating week with any shifts has no full weeks off.
-export type Shift = { daysOfWeek: number[]; startTime: string; endTime: string }
-
-export function timelineResources<T extends { id: string }>(resources: T[], shift: (resource: T) => Shift | undefined) {
-  const hourly = resources.map(resource => ({ ...resource, businessHours: shift(resource) }))
-  const daily = hourly.map(({ businessHours, ...resource }) => ({
+export function timelineResources<T extends { hours?: WorkingHours }>(resources: T[]) {
+  const hourly = resources.map(resource => ({
     ...resource,
-    businessHours: businessHours && businessHours.daysOfWeek.length < 7
-      ? { daysOfWeek: businessHours.daysOfWeek, startTime: '00:00', endTime: '24:00' }
-      : undefined,
+    businessHours: resource.hours?.shifts.map(({ daysOfWeek, startMinute, endMinute }) => ({
+      daysOfWeek, startTime: { minutes: startMinute }, endTime: { minutes: endMinute },
+    })),
   }))
+  const daily = resources.map(resource => {
+    const daysOfWeek = [...new Set(resource.hours?.shifts.flatMap(shift => shift.daysOfWeek))]
+    const businessHours = daysOfWeek.length && daysOfWeek.length < 7
+      ? { daysOfWeek, startTime: '00:00', endTime: '24:00' } : undefined
+    return { ...resource, businessHours }
+  })
   return (view: string) => view.endsWith('Hour') ? hourly : view.endsWith('Day') ? daily : resources
 }
 
-export function resourceTimeline(resources: Studio[], heading: string): CalendarSetup {
+export function resourceTimeline(resources: Studio[], heading: string, drag: ResourceDragConfig): CalendarSetup {
   return {
-    plugin: timelinePlugin,
+    plugin: ganttPlugin,
     initialView: 'mpTimelineHour',
     timeline: 'mpTimeline',
-    resourcesForView: timelineResources(resources, room => room.id === 'hall'
-      ? { daysOfWeek: [2, 3, 4, 5, 6, 0], startTime: '10:00', endTime: '23:00' }
-      : { daysOfWeek: [1, 2, 3, 4, 5], startTime: '08:00', endTime: '20:00' }),
-    options: { ...timelineOptions('mpTimeline'), resourceOrder: 'order', resourceColumnHeaderContent: heading },
+    resourcesForView: timelineResources(resources),
+    options: {
+      ...timelineOptions('mpTimeline'), ...assignmentOptions(drag),
+      eventDidMount: ({ el, event }) => { el.dataset.taskId = event.id },
+      resourceOrder: 'order', resourceColumnHeaderContent: heading,
+    },
     groups: () => timelineGroups('mpTimeline'),
   }
 }
