@@ -22,6 +22,8 @@ Flat columns use a default width with optional per-field widths. The workspace g
 
 The Columns dialog edits order, visibility, width and pinning. Drag a header or use Alt + Left or Right Arrow to reorder within a pin group. Drag a divider or focus it and use Left or Right Arrow for ten-pixel steps. The personal width lock disables resizing. These column definitions remain temporary until the user saves or updates a [view definition](QUERY_API_GO.md#saved-views).
 
+The [pointer sensor](UI_COMPONENTS.md#pointer-drag) starts sorting columns by position only after drag activation. A click on a sortable title still orders the records. The resize separator handles its own pointer events. The table keeps the source header mounted across horizontal scrolling and translates its visible cells, including the total, by one shared offset. When the source crosses a neighbour's midpoint the neighbour shifts to preview the new order. Keeping the original table structure during the drag prevents the header from separating from its cells and avoids changing the live projection at every pointer move. A drop in the viewport commits one move. Escape or release outside the viewport keeps the old order.
+
 When a byte-limited window ends before the visible range, the table requests a new window at the first visible row. If a page with a continuation fits inside the viewport, explicit previous and next actions take over. Each forward step uses the returned row count, and the table remembers prior offsets for backward navigation. This keeps one live subscription and avoids an endless loop of requests for a page too short to scroll. A new selection or sort resets the offset and page history.
 
 ## Row actions

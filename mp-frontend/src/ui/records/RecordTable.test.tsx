@@ -37,11 +37,28 @@ it('keeps keyboard column moves and resize separate from sorting', () => {
     label="Orders" emptyLabel="Empty" virtual={{ height: 200, columnWidth: 250 }}
     columns={[{ accessorKey: 'id', header: 'ID' }, { accessorKey: 'title', header: 'Title' }]}
     onSortChange={sort} editColumns={{ move, resize, resizeLabel: key => 'Resize ' + key }} />)
+  expect(screen.getByRole('columnheader', { name: /ID/ })).not.toHaveAttribute('draggable', 'true')
   fireEvent.keyDown(screen.getByRole('button', { name: 'ID' }), { key: 'ArrowRight', altKey: true })
   expect(move).toHaveBeenCalledWith('id', 'title', true)
   fireEvent.keyDown(screen.getByRole('separator', { name: 'Resize title' }), { key: 'ArrowLeft' })
   expect(resize).toHaveBeenCalledWith('title', 240)
   expect(sort).not.toHaveBeenCalled()
+})
+
+it('allows reordering within a pin group when widths are locked', () => {
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(480)
+  const move = vi.fn()
+  render(<RecordTable data={[{ id: 'A', title: 'Order', total: 3 }]} rowId={row => row.id}
+    label="Orders" emptyLabel="Empty" virtual={{ height: 200, columnWidth: 120, columnLayout: { id: { pinned: 'left' } } }}
+    columns={[{ accessorKey: 'id', header: 'ID' }, { accessorKey: 'title', header: 'Title' }, { accessorKey: 'total', header: 'Total' }]}
+    editColumns={{ move, resizeLabel: key => 'Resize ' + key }} />)
+  expect(screen.queryByRole('separator')).toBeNull()
+  const title = screen.getByRole('button', { name: 'Title' })
+  fireEvent.keyDown(title, { key: 'ArrowLeft', altKey: true })
+  expect(move).not.toHaveBeenCalled()
+  fireEvent.keyDown(title, { key: 'ArrowRight', altKey: true })
+  expect(move).toHaveBeenCalledWith('title', 'total', true)
 })
 
 it('projects both pinned edges and variable-width columns while moving the horizontal window', () => {

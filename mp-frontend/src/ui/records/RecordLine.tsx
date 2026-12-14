@@ -31,7 +31,7 @@ export function RecordLine({ layout, title, reference, icon, branch, detail, sta
     } />
   )
   const checkbox = selection && (
-    <div className="w-control-md shrink-0">
+    <div className="flex w-control-md shrink-0 justify-center">
       <CheckboxControl appearance={{ ...defaultAppearance, variant: 'none', dark: selection.dark }} label={selection.label}
         checked={selection.checked} onCheckedChange={selection.onChange}>{false}</CheckboxControl>
     </div>
@@ -45,7 +45,8 @@ export function RecordLine({ layout, title, reference, icon, branch, detail, sta
         <span className="max-w-1/4 shrink-0 sm:max-w-none">{status}</span>
         <span className="ms-auto shrink-0 font-semibold tabular-nums">{amount}</span>
       </div>
-      <div className={`flex min-w-0 items-center gap-2 text-muted ${textClasses('small')} ${selection ? branch ? 'col-span-2 ps-1.75' : 'col-start-2' : ''}`}>
+      <div className={`flex min-w-0 items-center gap-2 text-muted ${textClasses('small')} ${selection
+        ? branch ? 'col-span-2 ps-[calc((var(--spacing-control-md)-var(--spacing-icon-2xs))/2)]' : 'col-start-2' : ''}`}>
         {branch}
         <span className="hidden shrink-0 tabular-nums sm:inline">{reference}</span>
         <span className="truncate">{detail}</span>
