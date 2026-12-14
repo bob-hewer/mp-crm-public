@@ -195,11 +195,6 @@ func (r *RecordRepository) Reserve(ctx context.Context, p access.Principal, cmd 
 	}
 	var result records.Row
 	err := r.runMutation(ctx, p, "Booking", func(t *recordTx) error {
-		if cmd.TaskID != "" {
-			if err := t.lockTasks(); err != nil {
-				return err
-			}
-		}
 		plan, err := t.planReservation(cmd.ID, cmd.Version, cmd.Allocations)
 		if err != nil {
 			return err
@@ -238,11 +233,6 @@ func (r *RecordRepository) Release(ctx context.Context, p access.Principal, cmd 
 		return records.ErrInvalid
 	}
 	return r.runMutation(ctx, p, "Booking", func(t *recordTx) error {
-		if cmd.TaskVersion != 0 {
-			if err := t.lockTasks(); err != nil {
-				return err
-			}
-		}
 		plan, err := t.planReservation(cmd.ID, cmd.Version, nil)
 		if err != nil {
 			return err
@@ -256,4 +246,61 @@ func (r *RecordRepository) Release(ctx context.Context, p access.Principal, cmd 
 		}
 		return t.changeTrash("Booking", "delete", map[string]int64{cmd.ID: cmd.Version})
 	})
+}
+
+// A repeated task only requires allocations mandated by its current board.
+// Retain the reserved quantities for those resources. A completed task may
+// have released its booking, in which case each requirement needs one unit.
+func (t *recordTx) repeatReservation(row records.Row, period planning.Interval) (*planning.Reservation, error) {
+	board, _ := row.Values["boardId"].(string)
+	if board == "" || period.Start.IsZero() || period.End.IsZero() || !period.Start.Before(period.End) {
+		return nil, nil
+	}
+	rows, err := t.Query(t.ctx, `SELECT req.target_id::text,r.version,coalesce(o.`+attr("quantity")+`,1),
+ coalesce(b.id::text,''),coalesce(b.`+attr("performerId")+`=req.target_id,false),coalesce(o.id::text,''),
+ coalesce(b.`+attr("name")+`,board.`+attr("name")+`)
+ FROM `+edgeTable("TaskBoard", "resources")+` req JOIN `+lifecycle+` r ON r.id=req.target_id AND r.deleted_at IS NULL
+ JOIN `+objectTable("TaskBoard")+` board ON board.id=req.source_id
+ LEFT JOIN `+objectTable("Booking")+` b ON `+activeKeyPredicate("Booking", "b")+` b.`+attr("taskId")+`=$2
+ LEFT JOIN `+objectTable("Occupancy")+` o ON `+activeKeyPredicate("Occupancy", "o")+` o.`+attr("bookingId")+`=b.id AND o.`+attr("resourceId")+`=req.target_id
+ WHERE req.source_id=$1 ORDER BY req.target_id LIMIT $3`, board, row.ID, planning.MaxAllocations+1)
+	if err != nil {
+		return nil, err
+	}
+	cmd := &planning.Reservation{Interval: period}
+	var a planning.Allocation
+	var booking, slot string
+	var performer bool
+	var slots []string
+	_, err = pgx.ForEachRow(rows, []any{&a.ResourceID, &a.ResourceVersion, &a.Quantity, &booking, &performer, &slot, &cmd.Name}, func() error {
+		cmd.Allocations = append(cmd.Allocations, a)
+		if performer {
+			cmd.PerformerID = a.ResourceID
+		}
+		if slot != "" {
+			slots = append(slots, slot)
+		}
+		return nil
+	})
+	if err != nil || len(cmd.Allocations) == 0 {
+		return nil, err
+	}
+	// A reservation can have a wider audience than the task. Reuse its
+	// label or the readable board name, never the private task title.
+	fields := []string{"resourcesIds"}
+	if booking == "" {
+		fields = append(fields, "name")
+	}
+	if err = t.planningRead("TaskBoard", []string{board}, fields...); err != nil {
+		return nil, err
+	}
+	if booking != "" {
+		if err = t.planningRead("Booking", []string{booking}, "name", "taskId", "performerId"); err != nil {
+			return nil, err
+		}
+		if err = t.planningRead("Occupancy", slots, "bookingId", "resourceId", "quantity"); err != nil {
+			return nil, err
+		}
+	}
+	return cmd, nil
 }

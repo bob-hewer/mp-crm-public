@@ -15,3 +15,10 @@ func TestIntegrationAPIHasNoFormRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestIntegrationAPIHasNoShareViewRoute(t *testing.T) {
+	rt := NewRecordRouter(keyDecision(iam.Principal{SubjectID: "owner", KeyID: "test-key"}, nil), &recordhttp.Handler{})
+	if w := call(t, rt, "POST", "/records/Project/views/b626c445-6a7d-4594-98de-00e47bf27728/share", "Bearer valid"); w.Code != 404 {
+		t.Fatalf("browser-only view sharing returned %d", w.Code)
+	}
+}

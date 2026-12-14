@@ -1,8 +1,17 @@
-# MP CRM Go control interface
+# MP CRM Go backend
 
 Use this guide to [install the development stack](#clean-installation), [run a native binary](#build-and-try-it), [pause for a backup](#pausing-for-a-backup) or [troubleshoot installation](#installation-diagnostics). For a standalone image and executable, see the [Go backend preview](../docs/RELEASING.md#go-backend-preview).
 
 The **[operator CLI reference](../docs/architecture/GO_CLI.md)** covers all commands, flags, application states, return values and errors. The same `mpcrm` executable runs the daemon and sends commands over a private Unix socket on Linux or WSL. The daemon owns the HTTP APIs, jobs, session monitor and data connections. The control socket remains available during manual maintenance.
+
+## Choosing an API
+
+| Client | Starting point | Working with records |
+| --- | --- | --- |
+| Browser | Use a [session](../docs/architecture/AUTHENTICATION.md#browser-sign-in) under `/api/web`. Generate the [browser OpenAPI document](../docs/architecture/API.md) locally. | Load an [editor schema or layout](../docs/architecture/LAYOUTS.md#loading-an-editor), keep a [creation draft](../docs/architecture/RECORDS.md#editing-a-server-side-draft) or subscribe to [live values](../docs/architecture/LIVE_UPDATES.md#live-pages) for saved records. |
+| Integration | Use a dedicated API user and bearer key under `/api/v1`. Request [OpenAPI for the key](../docs/architecture/GO_OPENAPI.md). | Submit a [record graph](../docs/architecture/RECORDS.md#saving-a-draft-graph) directly, [upsert by unique key](../docs/architecture/RECORDS.md#integration-intake) or receive [signed webhooks](../docs/architecture/GO_WEBHOOKS.md) configured through the browser API. |
+
+Both APIs support [record queries](../docs/architecture/QUERY_API_GO.md) and [versioned edits](../docs/architecture/RECORDS.md#go-record-api). The server checks [permissions](../docs/architecture/ACL.md) for each operation. Follow the [architecture guide](../docs/ARCHITECTURE.md#go-core-and-adapters) to find the Go package responsible for each contract.
 
 ## Development container
 
@@ -62,8 +71,10 @@ If the development installer stopped, rerun `bash scripts/dev/test-up.sh` after 
 
 #### Pausing for a backup
 
+For a standard Compose installation, use the [host backup CLI](../docs/OPERATIONS.md#backup-and-recovery) to manage the pause, create a physical copy and verify an isolated recovery. The backup excludes storage contents. For manual maintenance use the following steps.
+
 1. Run `mpcrm maintenance enter`. Wait for exit code 0 and `applicationState=maintenance` in `mpcrm --output ndjson status`. If the command disconnects, check status and repeat `enter` to confirm. Never start a copy during `draining` or `maintenance_failed`, on an error or while the socket is unavailable.
-2. Keep the pause in place for the whole copy. Both reads and writes through this daemon stop. Its workers and data connections are closed. PostgreSQL, Redis and other writers are outside this command's control. Coordinate all independent writers and use the storage engines' supported backup tools. Include private state, custom files and storage with the database, and account for drafts in Redis. See [session storage recovery](#session-storage-recovery) for restore limitations.
+2. Keep the pause in place for the whole copy. Both reads and writes through this daemon stop. Its workers and data connections are closed. PostgreSQL, Redis and other writers are outside this command's control. Coordinate all independent writers. Preserve the private state, custom metadata, database and drafts in Redis. See [session storage recovery](#session-storage-recovery) for restore limitations.
 3. During the copy use only `mpcrm status`. The CLI remains available after a restart with the same state directory. A failed healthcheck is expected while paused. After the copy run `mpcrm maintenance leave` and confirm `ready` and both connection probes.
 
 Commands such as `mpcrm migrate status` and `mpcrm cache clear` can open temporary connections. Keep those actions outside the copy window.
@@ -123,7 +134,7 @@ The Go daemon keeps an installation identity and, after confirmed loss, a `recov
 
 If browser IAM returns 503, check the server logs and PostgreSQL connectivity. The monitor retries automatically. A missing notification trigger or owned index can be repaired in place. If the server reports lost or replaced session storage, keep the installation state, stop external writers and restore a verified database containing the original guard and table identity. Do not initialize a blank table or delete the recovery marker to clear the alarm. When the original store returns, the daemon revokes pre-incident sessions, retains their history and resumes browser IAM. The public integration API has a separate credential boundary.
 
-Automated backups, backup selection and importing a logical dump with new PostgreSQL OIDs are not implemented. Restoring deleted rows requires an independent copy. An authorized SQL delete or truncate changes session state and invalidates the cache. The guard cannot infer the operator's intent from those operations. It also cannot prove that a privileged administrator has not rewritten both the data and its evidence. Losing both the database and external installation state removes that evidence.
+[Isolated recovery](../docs/OPERATIONS.md#recover-to-a-new-installation) preserves PostgreSQL object identifiers and marks browser sessions for revocation. A logical dump with new PostgreSQL OIDs is unsupported. Restoring deleted rows requires an independent copy. An authorized SQL delete or truncate changes session state and invalidates the cache. The guard cannot infer the operator's intent from those operations. It also cannot prove that a privileged administrator has not rewritten both the data and its evidence. Losing both the database and external installation state removes that evidence.
 
 ### Custom files and persistent data
 
@@ -200,7 +211,11 @@ go test -v -count=1 ./cmd
 
 With `MPCRM_TEST_METADATA_DATABASE_URL` set to a disposable PostgreSQL cluster, tests create and drop their own databases. The test role needs `CREATEDB`. Set `MPCRM_TEST_DRAFT_REDIS_URL` to a disposable Redis URL for draft and HTTP lifecycle checks.
 
-For real session persistence, expiry, revocation and restart recovery, use `MPCRM_TEST_SESSION_STORAGE=1 go test -p 1 -count=1 ./internal/app ./internal/postgres ./internal/redis` with both isolated services available. The [Compose suite](../scripts/dev/test-go-container.sh) also exercises foreground and detached startup, failed credentials, HTTP bind conflicts, signals, shutdown, migration failure and retry, and manual maintenance across process replacement.
+For session persistence, expiry, revocation and restart recovery, prefer the [isolated Go test groups](../docs/TESTING.md#go-backend-checks). They configure disposable services for the session tests as well as the record tests.
+
+For a manual run, the session tests call the [application configuration loader](internal/config/config.go). The two test URLs above leave the session connections unchanged. Set `MPCRM_ENV_FILE` to a separate test file and verify that the effective `DB_*` and `REDIS_*` settings point exclusively to disposable services. Exported variables take precedence over the file. Only then run `MPCRM_TEST_SESSION_STORAGE=1 go test -p 1 -count=1 ./internal/app ./internal/postgres ./internal/redis`.
+
+The [Compose suite](../scripts/dev/test-go-container.sh) also exercises foreground and detached startup, failed credentials, HTTP bind conflicts, signals, shutdown, migration failure and retry, and manual maintenance across process replacement.
 
 ## Upgrading record keys
 

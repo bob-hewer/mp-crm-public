@@ -18,6 +18,8 @@ func matchViews(route Route, parts []string) (Route, bool) {
 		route.Methods, route.viewPreferences = "PUT", true
 	case len(parts) == 3 && records.ValidID(parts[2]):
 		route.Methods, route.ID = "PUT, DELETE", parts[2]
+	case len(parts) == 4 && records.ValidID(parts[2]) && parts[3] == "share":
+		route.Methods, route.ID, route.shareView = "POST", parts[2], true
 	default:
 		return Route{}, false
 	}
@@ -51,7 +53,7 @@ func (h *Handler) executeViews(w http.ResponseWriter, r *http.Request, p iam.Pri
 		return Result{}, err
 	}
 	var version int64
-	if r.Method == "PUT" {
+	if r.Method == "PUT" || route.shareView {
 		n, ok := body["version"].(json.Number)
 		if !ok {
 			return Result{}, records.ErrInvalid
@@ -61,6 +63,13 @@ func (h *Handler) executeViews(w http.ResponseWriter, r *http.Request, p iam.Pri
 			return Result{}, records.ErrInvalid
 		}
 		delete(body, "version")
+	}
+	if route.shareView {
+		recipient, _ := body["recipientId"].(string)
+		if len(body) != 1 || !records.ValidID(recipient) || recipient == p.SubjectID {
+			return Result{}, records.ErrInvalid
+		}
+		return Result{http.StatusNoContent, nil}, repo.ShareView(r.Context(), p, route.Object, route.ID, version, recipient)
 	}
 	if route.viewPreferences {
 		settings, err := decodeViewPreferences(body, version)

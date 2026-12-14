@@ -34,7 +34,7 @@ func (s *Service) sources(ctx context.Context) (sources, error) {
 		src.roles = roles
 	}
 	var err error
-	src.observed, err = readSources(src.instance, collectFiles)
+	src.observed, err = readSources(src.instance, metadata.CollectInstanceFiles)
 	if err != nil {
 		return sources{}, err
 	}
@@ -70,7 +70,7 @@ func (s sources) normalizeSource() (Changes, error) {
 // Check the source again after capturing the journal's preimages, before it
 // becomes recoverable. This also protects equal-digest file normalization.
 func (s sources) verifyObserved() error {
-	now, err := readSources(s.instance, collectFiles)
+	now, err := readSources(s.instance, metadata.CollectInstanceFiles)
 	if err != nil {
 		return err
 	}
@@ -259,6 +259,32 @@ func invalidChange(err error) error {
 	return fmt.Errorf("%w: %w", metadata.ErrInvalidChange, err)
 }
 
+func (src sources) changedCatalog(active *metadata.Catalog, changes Changes) (*metadata.Catalog, error) {
+	// Only the embedded factory stays immutable for the service lifetime.
+	// A matching digest alone would miss source-only edits and new roles.
+	_, embedded := src.factory.(interface{ ImmutableMetadata() })
+	if embedded && len(changes.ACL) == 1 && changes.count() == 1 && len(src.overlay) == 0 &&
+		src.accepted == active.Digest() && maps.EqualFunc(src.prior, src.observed, bytes.Equal) {
+		for object, raw := range changes.ACL {
+			if next, ok := active.WithObjectACLChange(object, raw, src.roles, src.prior); ok {
+				return next, nil
+			}
+		}
+	}
+	disk, err := src.candidate(Changes{})
+	if err != nil {
+		return nil, err
+	}
+	if disk.Digest() != active.Digest() {
+		return nil, metadata.ErrRevisionConflict
+	}
+	next, err := src.candidate(changes)
+	if err != nil {
+		return nil, invalidChange(err)
+	}
+	return next, nil
+}
+
 func (s *Service) save(ctx context.Context, src sources, expected string, changes Changes, publishAuthorized func(*metadata.Catalog, string) error) (string, error) {
 	c := s.Snapshot()
 	if c == nil {
@@ -270,16 +296,9 @@ func (s *Service) save(ctx context.Context, src sources, expected string, change
 	if !s.instance.HasCustom() {
 		return "", errors.New("instance metadata directory is not configured")
 	}
-	disk, err := src.candidate(Changes{})
+	next, err := src.changedCatalog(c, changes)
 	if err != nil {
 		return "", err
-	}
-	if disk.Digest() != expected {
-		return "", metadata.ErrRevisionConflict
-	}
-	next, err := src.candidate(changes)
-	if err != nil {
-		return "", invalidChange(err)
 	}
 	files, err := src.versionChanges(&changes)
 	if err != nil {

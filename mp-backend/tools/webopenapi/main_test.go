@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"mpcrm/internal/api/web"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -62,6 +63,59 @@ func TestWebContract(t *testing.T) {
 		}
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	t.Run("share a personal view", func(t *testing.T) {
+		const path = "/records/{object}/views/{id}/share"
+		if paths["/api/web"+path] == nil || paths["/api/v1"+path] != nil {
+			t.Fatal("expected browser-only view sharing")
+		}
+		share := op(path, "post")
+		if dump(share["security"]) != `[{"csrf":[],"session":[]}]` || !strings.Contains(dump(share["requestBody"]), "ShareView") {
+			t.Fatal("missing session, CSRF or versioned request")
+		}
+		responses := share["responses"].(obj)
+		if responses["204"] == nil || responses["204"].(obj)["content"] != nil || responses["409"] == nil {
+			t.Fatal("wrong success or conflict response")
+		}
+		schema := schemas["ShareView"]
+		if schema["additionalProperties"] != false || dump(schema["required"]) != `["version","recipientId"]` {
+			t.Fatal("sharing accepts only a version and recipient")
+		}
+	})
+	t.Run("live pages and notifications", func(t *testing.T) {
+		socket := dump(op("/live", "get")["x-websocket"])
+		for _, name := range []string{"LiveSubscribe", "LiveFocus", "LiveReselect", "LiveFrame"} {
+			if !strings.Contains(socket, dump(ref(name))) {
+				t.Errorf("missing WebSocket message %s", name)
+			}
+		}
+		for name, keys := range map[string][]string{
+			"LiveSubscribe": {"csrfToken", "after", "query"},
+			"LiveQuery":     {"fields", "relatedFields", "cursor", "offset", "includeTotal"},
+			"LiveReselect":  {"query"},
+			"LiveFrame":     {"cursor", "changes", "selection", "page"},
+			"LivePage":      {"items", "order", "extend", "nextCursor", "total"},
+		} {
+			props, _ := schemas[name]["properties"].(obj)
+			for _, key := range keys {
+				if props[key] == nil {
+					t.Errorf("missing %s.%s", name, key)
+				}
+			}
+		}
+		if dump(schemas["LiveQuery"]["required"]) != `["fields"]` {
+			t.Error("live queries must specify fields")
+		}
+		required, _ := schemas["LivePage"]["required"].([]string)
+		if len(required) != 2 || !slices.Contains(required, "items") || !slices.Contains(required, "nextCursor") {
+			t.Error("every live page must carry rows and a continuation")
+		}
+		if !strings.Contains(dump(schemas["LiveFrame"]["then"]), `"required":["order"]`) {
+			t.Error("the initial live page must establish order, even for an empty table")
+		}
+		if schemas["RecordQuery"]["properties"].(obj)["offset"] != nil {
+			t.Error("live offset leaked into HTTP queries")
+		}
+	})
 	for _, path := range []string{"availability", "calendar", "backlog", "assignments", "reservations/create", "reservations/change", "reservations/release"} {
 		if paths["/api/web/planning/"+path] == nil {
 			t.Errorf("missing planning endpoint %s", path)

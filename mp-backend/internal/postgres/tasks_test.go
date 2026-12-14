@@ -120,3 +120,51 @@ func TestPrivateTaskListAppliesBeyondWorkspace(t *testing.T) {
 		t.Fatal("unreadable list on a repeat", err)
 	}
 }
+
+func TestTaskChecksIncludeDependantsAndRestores(t *testing.T) {
+	r, _, p := recordFixture(t, nil)
+	ctx := t.Context()
+	create := func(object string, values map[string]any) records.Row {
+		t.Helper()
+		return fCreate(t, r, p, object, values)
+	}
+	board := create("TaskBoard", map[string]any{"name": "Visits", "wipLimit": 2})
+	other := create("TaskBoard", map[string]any{"name": "Other"})
+	list := create("TaskList", map[string]any{"name": "List"})
+	typ := create("TaskType", map[string]any{"name": "Visit"})
+	resource := create("PlanningResource", map[string]any{"name": "Room", "capacity": 1, "kind": "place", "timeZone": "UTC"})
+	create("Task", map[string]any{"name": "Done", "boardId": board.ID, "listId": list.ID, "taskTypeId": typ.ID, "status": "completed"})
+	active := func() records.Row {
+		return create("Task", map[string]any{"name": "In progress", "boardId": board.ID, "status": "in_progress", "start": "2028-04-04T10:00:00Z", "end": "2028-04-04T11:00:00Z"})
+	}
+	first := active()
+	active()
+	for _, tc := range []struct {
+		object string
+		row    records.Row
+		values map[string]any
+		code   string
+	}{
+		{"TaskList", list, map[string]any{"boardId": other.ID}, "task_destination"},
+		{"TaskType", typ, map[string]any{"boardId": other.ID}, "task_destination"},
+		{"TaskType", typ, map[string]any{"requireOutcome": true}, "task_outcome"},
+		{"TaskBoard", board, map[string]any{"requireOutcome": true}, "task_outcome"},
+		{"TaskBoard", board, map[string]any{"wipLimit": 1}, "task_wip"},
+	} {
+		_, err := r.Update(ctx, p, tc.object, tc.row.ID, records.Change{Version: tc.row.Version, Values: tc.values})
+		var fe *records.FieldError
+		if !errors.As(err, &fe) || fe.Code != tc.code {
+			t.Fatalf("%s %v: got %v, want %s", tc.object, tc.values, err, tc.code)
+		}
+	}
+	if _, err := r.ChangeLink(ctx, p, "TaskBoard", board.ID, "resources", records.Ref{Object: "PlanningResource", ID: resource.ID}, true, board.Version); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("unreserved tasks", err)
+	}
+	if err := r.Delete(ctx, p, "Task", first.ID, first.Version); err != nil {
+		t.Fatal(err)
+	}
+	active()
+	if _, err := r.Restore(ctx, p, "Task", first.ID, first.Version+1); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("restored above WIP limit", err)
+	}
+}

@@ -74,21 +74,24 @@ Send a complete replacement `query` on the same socket when changing columns, so
 }
 ```
 
-The initial `selection` is 1. Count each subsequent query sent on this socket. The server can combine rapid changes and acknowledge the last selection directly. Even an identical selection receives a page acknowledgement. Apply every received page in socket order to the confirmed snapshot. Render only the latest requested window. A cursor can repeat on a projection change or a clock tick. A linked value may change while the version of its source stays the same.
+The initial `selection` is 1. Count each subsequent query sent on this socket. The server can combine rapid changes and acknowledge the last selection directly. Even an identical selection receives a page acknowledgement. Apply every received page in socket order to the confirmed snapshot. Render only the latest requested window.
+
+The numeric frame `cursor` tracks the [commit journal](GO_HISTORY.md#live-cursors). It can repeat on a projection change or a clock tick. A linked value may change while the version of its source stays the same. Apply these updates even when both numbers are unchanged. Only a string continuation from `page.nextCursor` belongs in `query.cursor`.
 
 | Member | Client action |
 | --- | --- |
-| `page.items` | Replace each returned row in the confirmed selection by ID. Remove old keys absent from the replacement. Treat the link identity, title, navigation rights, image and related values as one update. |
-| `page.extend` | Add only the supplied keys in `values` and `relatedValues` to the matching ID and version. Keep explicit nulls. A missing baseline requires a fresh subscription. |
-| `page.order` | Replace membership and order together after applying the rows. Evict missing IDs. An empty array clears the window. An omitted order preserves the prior order. |
-| `page.nextCursor` and `page.total` | Replace the continuation on every page. An empty string ends the selection. Only a query requesting a total gets a current count. |
+| `page.items` | Always present, possibly empty. Replace each returned row by ID. Remove old keys absent from the replacement. Apply link identity, title, navigation rights, image and related values together. |
+| `page.extend` | Add new keys in `values` and `relatedValues` to the matching ID and version. Keep explicit nulls. A missing row, mismatched version or existing key requires a fresh subscription. |
+| `page.order` | Always present on the initial page. Replace membership and order after applying the rows. Evict missing IDs. An empty array clears the window. Omission on a later page preserves the prior order. |
+| `page.nextCursor` | Always present. Replace the continuation on every page. An empty string ends the selection. |
+| `page.total` | Replace the count, including zero. If a page omits it, clear the previous count. |
 | No `page` | Preserve the selection on presence, personal or discussion updates. Handle connection and permission failures separately. |
 
 The [page reader](../../mp-backend/internal/postgres/live_page.go) checks the committed journal against the objects read by the plan. A direct card can skip changes to unrelated rows. Links include the sources of display names. If a private dependency cannot be narrowed down safely, a commit triggers a fresh authorized query. Time-dependent filters and rules also refresh on the 15-second check. The server re-evaluates the bounded selection so that a row entering or leaving a filter can change the order, count and continuation together.
 
 The [socket comparison](../../mp-backend/internal/api/web/live_page.go) retains row fingerprints, IDs, bounded column names and pagination metadata between reads. It compares the complete projected JSON. When adding columns it can send `extend` if removing the added keys reproduces the previous fingerprint. Access changes, removals or uncertainty use full replacement rows. Several committed changes can become one display update. Use [history](GO_HISTORY.md) to inspect individual edits.
 
-On reconnect, start with a fresh query and replace the old baseline. A projected `resync` ends the subscription. Refresh permissions and schema and check the selection, cursor and size before subscribing again. Avoid retrying a rejected projection unchanged. On `revoked`, remove inaccessible data immediately. Discard frames from retired sockets. Keep pending input separate from the server snapshot.
+On reconnect, start with a fresh query and replace the old baseline. A new connection cannot reuse the previous socket's knowledge of earlier column selections. Use a continuation issued for the exact query, repeat the table offset or start at the first page. A projected `resync` ends the subscription. Refresh permissions and schema and check the selection, cursor and size before subscribing again. Avoid retrying a rejected projection unchanged. On `revoked`, remove inaccessible data immediately. Discard frames from retired sockets. Keep pending input separate from the server snapshot.
 
 ### Change notifications
 

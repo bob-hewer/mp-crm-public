@@ -118,7 +118,7 @@ A successful migration returns the same status fields as `mpcrm status`. The `st
 
 `mpcrm maintenance leave` accepts `maintenance` or `start_pending`. It rechecks the installation and starts services in the same process using its loaded settings. A failed resume from `maintenance` attempts to restore the persistent pause. Failure from `start_pending` leaves the process in that state. Check the resulting state and any error. A successful `enter` or `leave` returns the status fields.
 
-For a [backup](../../mp-backend/README.md#pausing-for-a-backup), wait for `enter` to succeed and verify `maintenance`. Other applications and database clients can still write. Avoid migration and cache operations until the copy has finished. Use a separate backup tool to copy data.
+The [host backup CLI](../OPERATIONS.md#backup-and-recovery) coordinates these commands with dedicated Compose databases. Docker control remains on the host. For a [manual pause](../../mp-backend/README.md#pausing-for-a-backup), wait for `enter` to succeed and verify `maintenance`. Other applications and database clients can still write. Avoid migration and cache operations until the copy has finished.
 
 ### Cache clear
 

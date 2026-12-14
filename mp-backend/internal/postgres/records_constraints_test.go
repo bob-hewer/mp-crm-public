@@ -11,6 +11,61 @@ import (
 	"mpcrm/resources"
 )
 
+func TestCustomIntegerBoundsApplyToRecordWrites(t *testing.T) {
+	repo, _, admin := recordFixture(t, fstest.MapFS{
+		"definition/field-types/custom_int.json": {Data: []byte(`{
+			"attributes":[{"role":"value","kind":"integer","storage":"column","suffix":""}],
+			"settings":{"min":{"kind":"decimalBound"},"max":{"kind":"decimalBound"}}
+		}`)},
+		"definition/objects/Cost.json": {Data: []byte(`{"fields":{
+			"quoted":{"type":"custom_int","settings":{"min":"1","max":"5"}},
+			"numeric":{"type":"custom_int","settings":{"min":1,"max":5}},
+			"wide":{"type":"custom_int","settings":{"min":"-9007199254740990","max":"9007199254740990"}},
+			"fractional":{"type":"custom_int","settings":{"min":"1.00000000000000001","max":"4.99999999999999999"}}
+		}}`)},
+	})
+	ctx := t.Context()
+	for _, tc := range []struct {
+		field       string
+		first, last int64
+	}{
+		{"quoted", 1, 5},
+		{"numeric", 1, 5},
+		{"wide", -9007199254740990, 9007199254740990},
+		{"fractional", 2, 4},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			checkIssue := func(err error, code string) {
+				t.Helper()
+				issues := records.ValidationIssues(err)
+				if len(issues) != 1 || issues[0].Field != tc.field || issues[0].Code != code {
+					t.Errorf("expected %s issue, got %+v, %v", code, issues, err)
+				}
+			}
+			_, err := repo.Create(ctx, admin, "Cost", records.Change{Values: map[string]any{"name": "invalid", tc.field: tc.first - 1}})
+			checkIssue(err, "min")
+			row, err := repo.Create(ctx, admin, "Cost", records.Change{Values: map[string]any{"name": tc.field, tc.field: tc.first}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			row, err = repo.Update(ctx, admin, "Cost", row.ID, records.Change{Version: row.Version, Values: map[string]any{tc.field: tc.last}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = repo.Update(ctx, admin, "Cost", row.ID, records.Change{Version: row.Version, Values: map[string]any{tc.field: tc.last + 1}})
+			checkIssue(err, "max")
+			saved, err := repo.Get(ctx, admin, "Cost", row.ID)
+			if err != nil || saved.Version != row.Version || saved.Values[tc.field] != tc.last {
+				t.Fatalf("rejected update changed the record: %+v, %v", saved, err)
+			}
+			cleared, err := repo.Update(ctx, admin, "Cost", row.ID, records.Change{Version: row.Version, Values: map[string]any{tc.field: nil}})
+			if err != nil || cleared.Values[tc.field] != nil {
+				t.Fatalf("failed to clear optional field: %+v, %v", cleared, err)
+			}
+		})
+	}
+}
+
 func TestInverseReplacementReleasesOccupiedUniqueFKBeforeNewRows(t *testing.T) {
 	f, _, admin := recordFixture(t, fstest.MapFS{
 		"definition/objects/Container.json": {Data: []byte(`{"fields":{"contents":{"type":"relation_many"}},"relations":{"contents":{"targets":["Item"],"inverseOf":"container"}}}`)},

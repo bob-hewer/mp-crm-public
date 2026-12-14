@@ -929,6 +929,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	t.Run("browser lifecycle and autosave", func(t *testing.T) { checkLifecycleAPI(t, web) })
 	t.Run("task plan replay", func(t *testing.T) { testTaskPlanReplay(t, web, public) })
 	t.Run("legacy import", func(t *testing.T) { testLegacyImport(t, web) })
+	t.Run("native transfer", func(t *testing.T) { testNativeTransfer(t, web) })
 	t.Run("stateful drafts", func(t *testing.T) { testRecordDraftsOverHTTP(t, pool, web, public) })
 	t.Run("explicitly disabled General survives a missing policy source", func(t *testing.T) {
 		const route = "/api/web/admin/acl/Team"

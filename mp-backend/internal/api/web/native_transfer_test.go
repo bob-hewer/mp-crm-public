@@ -1,0 +1,196 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"mpcrm/internal/api/recordhttp"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/transfer"
+	"mpcrm/internal/iam"
+	"mpcrm/resources"
+)
+
+const transferRoot = "/admin/configuration/"
+const transferRecord = "ca44145f-d1bc-47e1-a194-1a682da60e9b"
+const transferObject = `{"fields":{"qty":{"type":"integer"}}}`
+
+type configurationFixture struct {
+	Metadata
+	transfer.Publisher
+	records.Repository
+	catalog                      *metadata.Catalog
+	admin, update                bool
+	matches                      map[string][]records.DuplicateMatch
+	exports, inspections, writes int
+	number                       any
+}
+
+func (f *configurationFixture) Snapshot() *metadata.Catalog { return f.catalog }
+
+func (f *configurationFixture) ImportPeers(context.Context, iam.Principal, string, *metadata.Catalog, []records.Node) (map[string][]records.DuplicateMatch, error) {
+	return nil, nil
+}
+
+func (f *configurationFixture) ExportSelection(_ context.Context, p iam.Principal, base string, ids map[string][]string) (map[string][]records.Row, error) {
+	f.exports++
+	if p.SubjectID != "account" || base != f.catalog.Digest() || len(ids["Deal"]) != 1 || ids["Deal"][0] != transferRecord {
+		return nil, records.ErrInvalid
+	}
+	return map[string][]records.Row{"Deal": {{ID: transferRecord, Values: map[string]any{"name": "Sample", "qty": json.Number("9007199254740993")}}}}, nil
+}
+
+func (f *configurationFixture) ImportMatches(_ context.Context, _ iam.Principal, _ string, rows []records.Node) (map[string][]records.DuplicateMatch, error) {
+	if len(rows) == 1 {
+		f.number = rows[0].Values["qty"]
+	}
+	return f.matches, nil
+}
+
+func (f *configurationFixture) InspectImport(_ context.Context, _ iam.Principal, _ string, _ *metadata.Catalog, _ [][]records.Node, _ []records.Ref) error {
+	f.inspections++
+	return nil
+}
+
+func (f *configurationFixture) ImportRecords(_ context.Context, _ iam.Principal, _ string, _ [][]records.Node, check *records.ImportCheck) error {
+	f.writes++
+	if check == nil || len(check.Rows) != 1 || check.Rows[0].ID != transferRecord {
+		return records.ErrInvalid
+	}
+	return nil
+}
+
+func configurationRouter(t *testing.T) (*Router, *configurationFixture) {
+	t.Helper()
+	const path = "definition/objects/Deal.json"
+	c, err := metadata.Load(resources.Factory(), fstest.MapFS{path: {Data: []byte(transferObject)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &configurationFixture{catalog: c.WithSourceFiles(map[string][]byte{path: []byte(transferObject)}), admin: true, update: true}
+	rt := NewRouter(origin, Providers{
+		Sessions: new(testIAM), Metadata: f, RecordAPI: &recordhttp.Handler{Repository: f},
+		IsAdministrator: func(_ context.Context, p iam.Principal) (bool, error) {
+			return f.admin && p.SubjectID == "account", nil
+		},
+		CanAccessResource: func(_ context.Context, p iam.Principal, ns, resource, action string) (bool, error) {
+			return f.update && p.SubjectID == "account" && ns == "admin" && resource == "metadata" && action == "update", nil
+		},
+	})
+	return rt, f
+}
+
+func configurationRequest(rt *Router, op, body string) *httptest.ResponseRecorder {
+	cookie := rt.cookie(sessionCookie, "").Name + "=signed-in"
+	return call(rt, "POST", transferRoot+op, body, "Origin", origin, "Cookie", cookie, "X-CSRF-Token", "session-csrf", "Content-Type", "application/json")
+}
+
+func TestNativeTransferBrowser(t *testing.T) {
+	rt, f := configurationRouter(t)
+	post := func(op, body string, status int) string {
+		t.Helper()
+		w := configurationRequest(rt, op, body)
+		if w.Code != status {
+			t.Fatalf("%s: got %d %q, want %d", op, w.Code, w.Body.String(), status)
+		}
+		return w.Body.String()
+	}
+	raw := post("export", `{"objects":["Deal"],"records":{"Deal":["`+transferRecord+`"]}}`, 200)
+	if f.exports != 1 || !strings.Contains(raw, `"format":"mpcrm.configuration"`) || !strings.Contains(raw, `"qty":9007199254740993`) {
+		t.Fatal(raw)
+	}
+	prefix := `{"package":` + raw
+	review := func(extra string) transfer.NativeReview {
+		t.Helper()
+		var got transfer.NativeReview
+		if err := json.Unmarshal([]byte(post("preview", prefix+extra+"}", 200)), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	f.matches = map[string][]records.DuplicateMatch{transferRecord: {{ID: transferRecord, Version: 1, Unique: true, Fields: []string{}}}}
+	if got := review(""); got.Digest != "" || len(got.Conflicts) != 1 || len(got.Matches[transferRecord]) != 1 || f.writes != 0 {
+		t.Fatal("duplicate preview", got)
+	}
+	f.matches = nil
+	if got := review(`,"objects":["Deal"]`); got.Records != 0 || got.Digest == "" {
+		t.Fatal("selecting only definitions", got)
+	}
+	clean := review("")
+	if !validMetadataRevision(clean.Digest) || f.number != json.Number("9007199254740993") || f.writes != 0 || f.inspections != 2 {
+		t.Fatal("clean preview", clean, f.number, f.inspections, f.writes)
+	}
+	apply := prefix + `,"digest":"` + clean.Digest + `"}`
+	post("preview", apply, 400)
+	post("apply", prefix+"}", 400)
+	post("apply", prefix+`,"digest":"bad"}`, 400)
+	post("apply", prefix+`,"digest":"`+previousRevision+`"}`, 409)
+	if f.writes != 0 {
+		t.Fatal("write without confirmation")
+	}
+	if result := post("apply", apply, 200); strings.Contains(result, `"digest"`) || f.writes != 1 {
+		t.Fatal("wrong commit receipt", result, f.writes)
+	}
+	prefix = strings.Replace(prefix, `"type":"integer"`, `"type":"integer","settings":{"label":"Proposed"}`, 1)
+	if got := review(""); got.Digest != "" || len(got.Conflicts) != 1 {
+		t.Fatal("expected conflicting field definition", got)
+	}
+	if got := review(`,"keepExisting":["Deal"]`); got.Digest == "" || len(got.Conflicts) != 0 || f.writes != 1 {
+		t.Fatal("expected explicit resolution without a second write", got)
+	}
+}
+
+func TestNativeTransferGuards(t *testing.T) {
+	rt, f := configurationRouter(t)
+	cookie := rt.cookie(sessionCookie, "").Name + "=signed-in"
+	for _, op := range []string{"export", "preview", "apply"} {
+		if w := call(rt, "POST", transferRoot+op, "", "Origin", origin); w.Code != 401 {
+			t.Fatal(op, "no session", w.Code)
+		}
+		if w := call(rt, "POST", transferRoot+op, "", "Origin", origin, "Cookie", cookie); w.Code != 403 {
+			t.Fatal(op, "no CSRF", w.Code)
+		}
+		for _, rights := range [][2]bool{{false, true}, {true, false}} {
+			f.admin, f.update = rights[0], rights[1]
+			if w := configurationRequest(rt, op, "bad"); w.Code != 403 {
+				t.Fatal(op, "body read before grants", w.Code)
+			}
+		}
+		f.admin, f.update = true, true
+		if w := call(rt, "POST", transferRoot+op, "{}", "Origin", origin, "Cookie", cookie, "X-CSRF-Token", "session-csrf", "Content-Type", "application/zip"); w.Code != 415 {
+			t.Fatal(op, "wrong media type", w.Code)
+		}
+		if w := configurationRequest(rt, op+"?digest=x", "{}"); w.Code != 400 {
+			t.Fatal(op, "query parameters accepted", w.Code)
+		}
+	}
+	const pkg = `{"format":"mpcrm.configuration","version":1,"objects":{"Deal":{}},"records":[]}`
+	for _, invalid := range []string{
+		`{"package":` + pkg + `,"digest":""}`, `{"package":` + pkg + `,"objects":null}`,
+		`{"package":` + pkg + `,"keepExisting":[null]}`, `{"package":` + pkg + `,"decisions":null}`,
+		`{"package":` + pkg + `,"replacements":{"` + transferRecord + `":"create"}}`,
+		`{"Package":` + pkg + `}`, `{"package":` + pkg + `,"unknown":true}`, `{"package":` + pkg + `}{}`,
+		`{"package":` + strings.Replace(pkg, `"version":1`, `"version":1,"version":1`, 1) + `}`,
+		`{"package":` + strings.Replace(pkg, `"records":[]`, `"records":[],"extra":{}`, 1) + `}`,
+		`{"package":` + strings.Replace(pkg, `"records":[]`, `"records":[{"object":"Deal","id":"`+transferRecord+`","values":{"qty":2,"qty":3}}]`, 1) + `}`,
+		`{"package":` + strings.Replace(pkg, `"records":[]`, `"records":[{"object":"Deal","id":"`+transferRecord+`","values":{},"version":0}]`, 1) + `}`,
+	} {
+		if w := configurationRequest(rt, "preview", invalid); w.Code != 400 {
+			t.Fatal("invalid preview", invalid, w.Code)
+		}
+	}
+	if w := configurationRequest(rt, "export", strings.Repeat(" ", 1<<20)+"{}"); w.Code != 413 {
+		t.Fatal("oversized selection", w.Code)
+	}
+	if w := configurationRequest(rt, "preview", `{"package":{`+strings.Repeat(" ", transfer.NativeMaxBytes)+`}}`); w.Code != 413 {
+		t.Fatal("oversized package", w.Code)
+	}
+	if f.exports+f.inspections+f.writes != 0 {
+		t.Fatal("malformed requests reached repository")
+	}
+}

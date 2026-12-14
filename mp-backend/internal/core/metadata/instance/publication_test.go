@@ -4,15 +4,117 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	core "mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/metadata/publication"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 	testmetadata "mpcrm/internal/testutil/metadata"
+	"mpcrm/resources"
 )
+
+type aclSourceReads struct {
+	*Files
+	reads int
+}
+
+func (s *aclSourceReads) ReadSources(fn func(fs.FS) error) error {
+	s.reads++
+	return s.Files.ReadSources(fn)
+}
+
+func TestObjectACLPublicationReusesOnlyVerifiedInputs(t *testing.T) {
+	dir, state, _, _ := saveFixture(t)
+	src := &aclSourceReads{Files: NewFiles(dir, state)}
+	var accepted string
+	var files map[string][]byte
+	commit := func(c *core.Catalog) {
+		accepted, files = c.Digest(), c.SourceFiles()
+	}
+	db := publication.Acceptance{
+		Verify:      func(context.Context, *core.Catalog) error { return nil },
+		Current:     func(context.Context) (string, error) { return accepted, nil },
+		SourceFiles: func(context.Context) (string, map[string][]byte, error) { return accepted, files, nil },
+		Apply:       func(_ context.Context, c *core.Catalog, _ bool, _ string) error { commit(c); return nil },
+		PublishObjectACL: func(_ context.Context, c *core.Catalog, _ string, _ iam.Principal, object string) error {
+			if object != "Lead" {
+				t.Fatal(object)
+			}
+			commit(c)
+			return nil
+		},
+	}
+	s := publication.New(resources.Factory(), src, db, nil)
+	ctx := t.Context()
+	if err := s.Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	original := s.Snapshot()
+	before, _ := original.ObjectACL("Lead")
+	previous := maps.Clone(files)
+	denied := records.ObjectACL{Grants: []records.RoleGrant{}}
+	for _, policy := range []records.ObjectACL{denied, before} {
+		src.reads = 0
+		if err := s.SubmitACL(ctx, iam.Principal{}, "Lead", accepted, policy); err != nil {
+			t.Fatal(err)
+		}
+		// Pin the input once and verify it again after capturing journal
+		// preimages. Neither the old nor the next catalog needs a fresh load.
+		if src.reads != 2 {
+			t.Errorf("source passes = %d, want the initial read and journal check", src.reads)
+		}
+		fresh, err := core.Load(resources.Factory(), os.DirFS(dir))
+		if err != nil || fresh.Digest() != accepted || s.Snapshot().Digest() != accepted {
+			t.Fatal("restart would change the published permissions", err)
+		}
+		if old, _ := original.ObjectACL("Lead"); !reflect.DeepEqual(old, before) {
+			t.Fatal("the previous reader's grants changed")
+		}
+		for name, data := range previous {
+			if name != core.ObjectACLPath("Lead") && !bytes.Equal(data, files[name]) {
+				t.Fatal("unrelated source was rewritten", name)
+			}
+		}
+	}
+	if accepted != original.Digest() {
+		t.Fatal("reset diverged from the accepted catalog")
+	}
+	t.Run("mutable factory", func(t *testing.T) {
+		factory := &struct{ fs.FS }{resources.Factory()}
+		other := publication.New(factory, src, db, nil)
+		if err := other.LoadAccepted(ctx); err != nil {
+			t.Fatal(err)
+		}
+		factory.FS = os.DirFS(t.TempDir())
+		if err := other.SubmitACL(ctx, iam.Principal{}, "Lead", accepted, denied); err == nil || accepted != original.Digest() {
+			t.Fatal("factory change was ignored", err)
+		}
+	})
+	for _, path := range []string{"unknown", "bad.txt", ".gitkeep", "definition/objects/Unpublished.json"} {
+		t.Run(path, func(t *testing.T) {
+			name := filepath.Join(dir, path)
+			if path == "unknown" {
+				if err := os.Mkdir(name, 0700); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(name, []byte(`{"fields":{"extra":{"type":"email"}}}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SubmitACL(ctx, iam.Principal{}, "Lead", accepted, denied); err == nil || accepted != original.Digest() {
+				t.Fatal("unpublished source drift was accepted", err)
+			}
+			if err := os.Remove(name); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 
 func TestApplyCleansManualProtectedOverrideOnlyAfterAcceptance(t *testing.T) {
 	dir, state, obj, _ := saveFixture(t)

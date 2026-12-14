@@ -134,20 +134,39 @@ func TestRecordHistoryGraphAndLifecycle(t *testing.T) {
 }
 
 func TestRecordHistoryIndependentUpdatesCommitWithoutRetry(t *testing.T) {
+	for _, tc := range []struct {
+		object, field, value string
+	}{
+		{"Note", "name", "new"},
+		{"Task", "name", "new"},
+		{"Task", "deadline", "2028-04-04T11:00:00Z"},
+	} {
+		t.Run(tc.object+"/"+tc.field, func(t *testing.T) {
+			independentUpdates(t, tc.object, tc.field, tc.value)
+		})
+	}
+}
+
+func independentUpdates(t *testing.T, object, field, value string) {
 	ctx := t.Context()
 	r, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
 	// Use distant keys in a populated table so single-row lookups have
 	// disjoint read sets. A scan of lifecycle reads both writers' versions.
 	columns := []string{"id", attr("name"), attr("createdAt"), attr("updatedAt"), attr("createdById"), attr("updatedById")}
+	values := "id,'old',now(),now(),$1,$1"
+	if object == "Task" {
+		columns = append(columns, attr("status"))
+		values += ",'open'"
+	}
 	stmt := `WITH ids AS (
  INSERT INTO ` + accountIdentities + `(id,object_key)
- SELECT ('00000001-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,'Note' FROM generate_series(1,3000) n RETURNING id
+ SELECT ('00000001-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,$2 FROM generate_series(1,3000) n RETURNING id
 ), versions AS (INSERT INTO ` + lifecycle + `(id,version) SELECT id,1 FROM ids)
- INSERT INTO ` + objectTable("Note") + "(" + strings.Join(columns, ",") + ") SELECT id,'old',now(),now(),$1,$1 FROM ids"
-	if _, err := pool.Exec(ctx, stmt, p.SubjectID); err != nil {
+ INSERT INTO ` + objectTable(object) + "(" + strings.Join(columns, ",") + ") SELECT " + values + " FROM ids"
+	if _, err := pool.Exec(ctx, stmt, p.SubjectID, object); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{objectTable("Note"), accountIdentities, lifecycle} {
+	for _, table := range []string{objectTable(object), accountIdentities, lifecycle} {
 		if _, err := pool.Exec(ctx, "ANALYZE "+table); err != nil {
 			t.Fatal(err)
 		}
@@ -158,7 +177,7 @@ func TestRecordHistoryIndependentUpdatesCommitWithoutRetry(t *testing.T) {
 	// its history. Neither transaction may hide a serialization failure by retrying.
 	edit := func(tx *recordTx, id string) error {
 		writer := RecordRepository{transaction: tx}
-		_, err := writer.Update(ctx, p, "Note", id, records.Change{Version: 1, Values: map[string]any{"name": "new"}})
+		_, err := writer.Update(ctx, p, object, id, records.Change{Version: 1, Values: map[string]any{field: value}})
 		return err
 	}
 	err := r.run(ctx, p, func(a *recordTx) error {
@@ -170,7 +189,7 @@ func TestRecordHistoryIndependentUpdatesCommitWithoutRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page, err := r.Changes(ctx, p, records.Ref{Object: "Note"}, 0, 2)
+	page, err := r.Changes(ctx, p, records.Ref{Object: object}, 0, 2)
 	if err != nil || page.More || len(page.Items) != 2 || page.Items[0].ID != second || page.Items[1].ID != first ||
 		page.Items[0].Version != 2 || page.Items[1].Version != 2 {
 		t.Fatal(page, err)

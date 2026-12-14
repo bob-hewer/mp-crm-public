@@ -40,6 +40,7 @@ type Route struct {
 	Target                           records.Ref
 	draft, saveDraft                 bool
 	views, viewPreferences           bool
+	shareView                        bool
 	query, search, functions, schema bool
 }
 
@@ -50,7 +51,7 @@ func (r Route) IntegrationOnly() bool {
 
 // BrowserOnly excludes operations that require an interactive session from the integration API.
 func (r Route) BrowserOnly() bool {
-	if strings.HasPrefix(r.operation, "task_") || strings.HasPrefix(r.operation, "planning_") {
+	if r.shareView || strings.HasPrefix(r.operation, "task_") || strings.HasPrefix(r.operation, "planning_") {
 		return true
 	}
 	if r.workflow {

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"io"
 	"mime"
@@ -14,18 +15,17 @@ import (
 	"mpcrm/internal/iam"
 )
 
-func (rt *Router) legacyImport(w http.ResponseWriter, r *http.Request, p iam.Principal) {
-	ctx, cancel := importContext(w, r)
-	defer cancel()
+// Check both grants before reading a configuration archive or selection.
+func (rt *Router) transferServices(w http.ResponseWriter, ctx context.Context, p iam.Principal) (transfer.Publisher, transfer.Repository, bool) {
 	publisher, ok := rt.metadataProvider.(transfer.Publisher)
 	if rt.records == nil || !ok || rt.isAdministrator == nil || rt.canAccessResource == nil {
 		reject(w, 503, "metadata_unavailable")
-		return
+		return nil, nil, false
 	}
 	repo, ok := rt.records.Repository.(transfer.Repository)
 	if !ok {
 		reject(w, 503, "metadata_unavailable")
-		return
+		return nil, nil, false
 	}
 	admin, err := rt.isAdministrator(ctx, p)
 	if err == nil && admin {
@@ -33,10 +33,20 @@ func (rt *Router) legacyImport(w http.ResponseWriter, r *http.Request, p iam.Pri
 	}
 	if err != nil {
 		reject(w, 503, "metadata_unavailable")
-		return
+		return nil, nil, false
 	}
 	if !admin {
 		reject(w, 403, "metadata_forbidden")
+		return nil, nil, false
+	}
+	return publisher, repo, true
+}
+
+func (rt *Router) legacyImport(w http.ResponseWriter, r *http.Request, p iam.Principal) {
+	ctx, cancel := importContext(w, r)
+	defer cancel()
+	publisher, repo, ok := rt.transferServices(w, ctx, p)
+	if !ok {
 		return
 	}
 	media, _, err := mime.ParseMediaType(single(r.Header, "Content-Type"))
@@ -85,6 +95,10 @@ func (rt *Router) legacyImport(w http.ResponseWriter, r *http.Request, p iam.Pri
 		return
 	}
 	result, err := archive.Process(ctx, p, choice, digest, publisher, repo)
+	transferReply(w, result, err)
+}
+
+func transferReply(w http.ResponseWriter, result any, err error) {
 	switch {
 	case err == nil:
 		reply(w, 200, result)

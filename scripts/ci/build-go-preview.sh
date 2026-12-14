@@ -34,13 +34,20 @@ trap 'exit 143' TERM
 docker build --platform linux/amd64 --target go-production --iidfile "$tmp/image.id" \
     --build-arg REVISION="$revision" -t "$image" .
 [[ $(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image") == "$revision" ]]
-bash scripts/ci/test-go-production.sh "$image"
 
 docker run --network none --rm --entrypoint cat "$image" /usr/local/bin/mpcrm >"$tmp/mpcrm"
 chmod 755 "$tmp/mpcrm"
 [[ $("$tmp/mpcrm" version) == "mpcrm version preview-$revision" ]]
 cp LICENSE "$tmp/"
-tar -C "$tmp" -czf "$out/mpcrm-linux-amd64.tar.gz" mpcrm LICENSE
+tools=(deploy/go-backup.py deploy/go-dev/start-redis.sh scripts/dev/test-up.sh)
+cp --parents "${tools[@]}" "$tmp"
+tar -C "$tmp" -czf "$out/mpcrm-linux-amd64.tar.gz" mpcrm LICENSE "${tools[@]}"
+mkdir "$tmp/check"
+tar -C "$tmp/check" -xzf "$out/mpcrm-linux-amd64.tar.gz"
+python3 -I "$tmp/check/deploy/go-backup.py" --help >/dev/null
+test -r "$tmp/check/deploy/go-dev/start-redis.sh"
+test -r "$tmp/check/scripts/dev/test-up.sh"
+bash scripts/ci/test-go-production.sh "$image" --backup-cli "$tmp/check/deploy/go-backup.py"
 docker image save "$image" | gzip -1 >"$out/mpcrm-go-image-linux-amd64.tar.gz"
 cd "$out"
 sha256sum mpcrm*.tar.gz >SHA256SUMS

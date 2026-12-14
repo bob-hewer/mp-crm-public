@@ -70,5 +70,19 @@ func TestStoredRetypeRequiresConfirmationAndPreservesHistory(t *testing.T) {
 	if err := schema.Publish(ctx, after, before.Digest(), executor.Apply, confirm); err != nil {
 		t.Fatal(err)
 	}
+	// Permission-only publications must keep both earlier captures without
+	// treating the absent archive columns in a fresh projection as a change.
+	checked := false
+	executor.ReconcileACL = func(context.Context, pgx.Tx) error {
+		checked = true
+		return nil
+	}
+	if err := schema.Publish(ctx, after, after.Digest(), executor.Apply); err != nil || !checked {
+		t.Fatalf("ACL publication after retype: checked=%v err=%v", checked, err)
+	}
+	checked = false
+	if err := schema.Publish(ctx, before, after.Digest(), executor.Apply); err == nil || checked {
+		t.Fatalf("ACL path accepted a real type change: checked=%v err=%v", checked, err)
+	}
 	checkSQL(t, pool, `SELECT a_total IS NULL AND (SELECT count(*) FROM jsonb_each(to_jsonb(p)) WHERE key LIKE 'archive_%' AND value IN ('123.456'::jsonb,'246.8'::jsonb))=2 FROM mpcrm_data.obj_payment p`)
 }

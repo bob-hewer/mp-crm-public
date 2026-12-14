@@ -1,6 +1,7 @@
 package metadata
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
@@ -214,17 +215,30 @@ func (c *Catalog) validateObjectACL(object string, p ObjectACL) error {
 func (c *Catalog) installACL(policies map[string]ObjectACL) error {
 	c.policies = map[string]ObjectACL{}
 	for _, object := range slices.Sorted(maps.Keys(policies)) {
-		p, err := c.resolveGroupField(object, policies[object], "")
-		if err != nil {
-			return fmt.Errorf("%s: %w", ObjectACLPath(object), err)
-		}
-		if err := c.validateObjectACL(object, p); err != nil {
-			return fmt.Errorf("%s: %w", ObjectACLPath(object), err)
-		}
-		if p.OwnerField != "" || p.GroupField != "" || len(p.Grants) > 0 {
-			c.policies[object] = p
+		if err := c.installObjectACL(object, policies[object]); err != nil {
+			return err
 		}
 	}
+	return c.updateACLDigest()
+}
+
+func (c *Catalog) installObjectACL(object string, policy ObjectACL) error {
+	p, err := c.resolveGroupField(object, policy, "")
+	if err != nil {
+		return fmt.Errorf("%s: %w", ObjectACLPath(object), err)
+	}
+	if err := c.validateObjectACL(object, p); err != nil {
+		return fmt.Errorf("%s: %w", ObjectACLPath(object), err)
+	}
+	if p.OwnerField != "" || p.GroupField != "" || len(p.Grants) > 0 {
+		c.policies[object] = p
+	} else {
+		delete(c.policies, object)
+	}
+	return nil
+}
+
+func (c *Catalog) updateACLDigest() error {
 	raw, err := c.aclReceiptBytes()
 	if err != nil {
 		return err
@@ -270,31 +284,9 @@ func (c *Catalog) combineACL(defaults document, base, custom map[string]document
 			c.factoryObjectRoles[key][g.RoleID] = true
 		}
 		if patch, ok := custom[key]; ok {
-			// Validate every named operation before applying removal markers, even
-			// when there is currently no inherited value at that location.
-			patch, absolute, err = c.roleKeys.flattenObjectPolicy(patch)
-			if err != nil {
-				return nil, &SourceFileError{File: ObjectACLPath(key), Err: err}
-			}
-			c.customObjectRoles[key] = c.roleKeys.authoredObjectRoles(custom[key], patch)
-			if err := validateACLDelta(patch); err != nil {
-				return nil, c.roleKeys.grantSourceError(ObjectACLPath(key), custom[key], objectACLFile, err)
-			}
-			doc, err = encodeACL(p)
+			p, err = c.mergeObjectACL(key, patch)
 			if err != nil {
 				return nil, err
-			}
-			if absolute {
-				if c.installationObjects[key] {
-					doc = document{}
-				} else {
-					removeRoleGrants(doc, c.customObjectRoles[key])
-				}
-			}
-			mergeACLDocument(doc, patch)
-			p, err = decodeACL(doc)
-			if err != nil {
-				return nil, fmt.Errorf("custom %s: %w", ObjectACLPath(key), err)
 			}
 		} else if c.installationObjects[key] {
 			c.missingObjectPolicies = append(c.missingObjectPolicies, key)
@@ -302,6 +294,64 @@ func (c *Catalog) combineACL(defaults document, base, custom map[string]document
 		out[key] = p
 	}
 	return out, nil
+}
+
+func (c *Catalog) mergeObjectACL(key string, source document) (ObjectACL, error) {
+	// Validate every named operation before applying removal markers, even
+	// when there is currently no inherited value at that location.
+	patch, absolute, err := c.roleKeys.flattenObjectPolicy(source)
+	if err != nil {
+		return ObjectACL{}, &SourceFileError{File: ObjectACLPath(key), Err: err}
+	}
+	c.customObjectRoles[key] = c.roleKeys.authoredObjectRoles(source, patch)
+	if err := validateACLDelta(patch); err != nil {
+		return ObjectACL{}, c.roleKeys.grantSourceError(ObjectACLPath(key), source, objectACLFile, err)
+	}
+	doc, err := encodeACL(c.factoryPolicies[key])
+	if err != nil {
+		return ObjectACL{}, err
+	}
+	if absolute {
+		if c.installationObjects[key] {
+			doc = document{}
+		} else {
+			removeRoleGrants(doc, c.customObjectRoles[key])
+		}
+	}
+	mergeACLDocument(doc, patch)
+	p, err := decodeACL(doc)
+	if err != nil {
+		return ObjectACL{}, fmt.Errorf("custom %s: %w", ObjectACLPath(key), err)
+	}
+	return p, nil
+}
+
+// WithObjectACLChange reuses immutable bindings for one materialized policy.
+// The caller must pin the same factory and compare live and accepted files.
+// Fall back to the full loader for role changes, removals or ambiguous inputs.
+func (c *Catalog) WithObjectACLChange(key string, raw json.RawMessage, roles RoleKeys, accepted map[string][]byte) (*Catalog, bool) {
+	file := ObjectACLPath(key)
+	if raw == nil || accepted[file] == nil || c.customObjectRoles[key] == nil ||
+		!maps.EqualFunc(accepted, c.sourceFiles, bytes.Equal) {
+		return nil, false
+	}
+	idx, err := indexRoleKeys(roles)
+	if err != nil || !maps.Equal(idx.byKey, c.roleKeys.byKey) {
+		return nil, false
+	}
+	doc, err := parseFileDocument(file, raw)
+	if err != nil {
+		return nil, false
+	}
+	next := *c
+	next.sourceFiles, next.initializedRoles, next.onlyRoleACL = nil, nil, false
+	next.policies = maps.Clone(c.policies)
+	next.customObjectRoles = maps.Clone(c.customObjectRoles)
+	p, err := next.mergeObjectACL(key, doc)
+	if err != nil || next.installObjectACL(key, p) != nil || next.updateACLDigest() != nil {
+		return nil, false
+	}
+	return &next, true
 }
 
 func validateACLDelta(p document) error {

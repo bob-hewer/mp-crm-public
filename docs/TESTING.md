@@ -9,7 +9,7 @@ The [Go backend workflow](../.github/workflows/go-backend.yml) runs six test job
 | `core` | Formatting, module graph, `go vet`, browser OpenAPI generation and every package outside the two groups below. Includes Redis sessions, module boundaries and local storage protocol tests with `rclone`. |
 | `application` | CLI processes with `-services`, explicit migrations, failed migration recovery, maintenance across restarts, application startup and shutdown, both HTTP APIs and authenticated session recovery. Process tests share installation keys for the lifetime of their database. The application uses another database. |
 | `postgres` | Four runners split the sorted list of top-level tests in `internal/postgres` by position. Subtests stay together. Each runner compares its selected and executed test names. |
-| `preview` | The compiled image waits for an explicit CLI migration. The probe creates the first administrator, a record and a draft via the browser API. It checks PostgreSQL connections, command rejection and persistence of maintenance across container replacement. Cache clearing must preserve the draft and login. The test checks the session, metadata revision, key files, storage health and installation markers and queries the job counters before packaging. |
+| `preview` | The compiled image waits for an explicit CLI migration. The probe creates the first administrator, a record and a draft via the browser API. It checks PostgreSQL connections, command rejection and persistence of maintenance across container replacement. Cache clearing must preserve the draft and login. The test checks the session, metadata revision, key files, storage health and job counters. The [packaged backup CLI](OPERATIONS.md#backup-and-recovery) must restore the record and draft in isolation, revoke earlier sessions on resume and exclude storage contents. |
 
 Run one or more groups from the repository root on Linux as a regular user with Go from [go.mod](../mp-backend/go.mod), a C compiler, Docker, OpenSSL and `rclone`. Each invocation starts its own authenticated PostgreSQL and Redis containers with random loopback ports and removes them on exit. This isolates database-wide session notifications. The scripts reject unexpected skipped tests. The external S3 bucket check and four performance measurements remain opt-in.
 
@@ -28,6 +28,8 @@ After `pnpm install --frozen-lockfile` in `mp-frontend/`, run `node scripts/dev/
 The regular `core` suite covers normalization, possible lengths and error locations for single and multiple fields. The `application` suite exercises draft validation, editing and saving, plus browser and integration updates.
 
 ### Focused checks
+
+For the [browser OpenAPI description](architecture/API.md), run `go test -count=1 ./tools/webopenapi` in `mp-backend/`. The contract checks cover the HTTP routes and the WebSocket subscription, focus, query change and server frame schemas. When editing [live page examples](architecture/LIVE_UPDATES.md#live-pages), check them against the generated `x-websocket` schemas. Include an empty initial window, an unchanged order on a later page and a notification-only subscription.
 
 For [live pages](architecture/LIVE_UPDATES.md#live-pages), the `core` group checks frame validation, row replacement, column additions and coalescing of viewport changes. The PostgreSQL groups cover visibility rules, linked values, cursor binding, time-dependent filters and skipped reads for unrelated commits. The `application` group exercises column reveal after a concurrent edit and replacement and renaming of a link through real loopback sockets. To isolate the cost of field grants and page sizing, run `go test -run '^$' -bench '^(BenchmarkPageReadAccess|BenchmarkLinkedPageBudget)$' -benchmem ./internal/postgres` in `mp-backend/`. These measurements exclude the database, network and browser.
 
@@ -75,8 +77,10 @@ Two short concurrent read checks run in the ordinary Go suites. Both use a share
 For the browser editor, task plans, resources and file exchange, use the same disposable services. Run the following in `mp-backend`.
 
 ```bash
-go test -race -count=1 -run 'Editor|DynamicRule|Task|Resource|Availability|Sheet|Import|Manifest|RelationRows|ACLTransfer|ACLRejects|Convert|RecordGraphThroughBrowserAndPublicAPI|WebContract' ./internal/core/{tasks,planning,transfer,jobs/bulk} ./internal/postgres ./internal/api/... ./internal/app ./tools/webopenapi
+go test -race -count=1 -run 'Editor|DynamicRule|Task|Resource|Availability|Sheet|Import|Native|Manifest|RelationRows|ACLTransfer|ACLRejects|Convert|RecordGraphThroughBrowserAndPublicAPI|WebContract' ./internal/core/{tasks,planning,transfer,jobs/bulk} ./internal/postgres ./internal/api/... ./internal/app ./tools/webopenapi
 ```
+
+For [portable configuration](architecture/RECORD_EXCHANGE.md#portable-configuration), check the HTTP round trip, stale confirmations, definition conflicts and reordered references after duplicate resolution. Compare duplicate suggestions before publication with the normal database search. Repeating an import of a composite key must preserve its destination identity.
 
 `TestEditorSchemaProjectionCost` compares full, narrow and conditional schema reads on an object with 300 custom fields. Adding 100 inaccessible protected fields to the requested selection must leave the response size unchanged without increasing the SQL count. Run it with `-v` without race instrumentation to inspect payload sizes, SQL counts and timings. Keep access checks active for every request. The synthetic ZIP in `internal/app/testdata` was generated by the v1 configuration writer. Exercise it with the browser session, a stale confirmation and a damaged member. Task and resource fixtures cover restart and competing attempts to reserve the remaining capacity.
 
@@ -87,6 +91,8 @@ From `mp-backend`, point `MPCRM_TEST_METADATA_DATABASE_URL` at a disposable Post
 ```bash
 MPCRM_TEST_WIDE_QUERIES=1 go test -count=1 -v ./internal/postgres -run '^TestWideQueryMatrix$'
 ```
+
+For [permission edits](architecture/ACL.md#managing-a-policy), use `-run '^TestObjectACL(PublicationCost|ManagerCost)$'` with the same environment. Both cases alternate one field grant on a 300-field object. The first includes a full candidate compilation, database acceptance and activation, followed by untimed reads as an ordinary user. The second runs the browser publisher with real source files and recovery journal, excluding HTTP. Both enforce a SQL budget on every normal run. The environment flag increases each sample from two to twenty edits. Reported allocation is the process-wide increase in Go's total allocated bytes per edit, including temporary objects.
 
 For one case, use `-run '^TestWideQueryMatrix$/^fields300$/^rows10000$/^clients4$'`. Add `-race` to check concurrency in a separate run. Race instrumentation changes the timings and memory usage.
 

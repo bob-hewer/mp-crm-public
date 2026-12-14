@@ -10,7 +10,6 @@ import (
 	"path"
 	"reflect"
 	"slices"
-
 	"strings"
 
 	"mpcrm/internal/core/metadata"
@@ -32,33 +31,6 @@ func (c Changes) entries() []map[string]json.RawMessage {
 }
 func (c Changes) count() int {
 	return len(c.Objects) + len(c.ACL) + len(c.FieldTypes) + len(c.Admin) + len(c.Files) + len(c.Roles)
-}
-func collectFiles(root fs.FS) (map[string][]byte, error) {
-	files := map[string][]byte{}
-	if root == nil {
-		return files, nil
-	}
-	err := fs.WalkDir(root, ".", func(name string, e fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if e.IsDir() {
-			return nil
-		}
-		if !e.Type().IsRegular() {
-			return fmt.Errorf("invalid metadata file %s", name)
-		}
-		if !strings.HasSuffix(name, ".json") {
-			return nil
-		}
-		raw, err := fs.ReadFile(root, name)
-		if err != nil {
-			return err
-		}
-		files[name] = raw
-		return nil
-	})
-	return files, err
 }
 
 type fileOverlay struct {
@@ -106,9 +78,12 @@ func (s sources) view(root fs.FS) fs.FS {
 // Compare the authorable document independent of member order and whitespace.
 // Header values are derived by the publisher. They can never authorize a save.
 func versionFile(file string, raw, prior []byte) ([]byte, error) {
-	body, format, _, err := metadata.DecodeSourceFile(file, raw)
+	body, format, revision, err := metadata.DecodeSourceFile(file, raw)
 	if err != nil {
 		return nil, err
+	}
+	if revision != 0 && bytes.Equal(raw, prior) {
+		return prior, nil
 	}
 	rev := uint16(1)
 	if prior != nil {
