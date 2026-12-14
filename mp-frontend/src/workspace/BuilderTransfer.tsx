@@ -1,6 +1,6 @@
 import { IconArrowsExchange } from '@tabler/icons-react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useId, useState } from 'react'
 import { RecordRequestError, request, requestRaw } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { AttachmentControl, downloadFile } from '../ui/AttachmentControl'
@@ -9,12 +9,13 @@ import { Modal } from '../ui/Modal'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import type { RelationRecord } from '../ui/RelationControl'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
+import { Backup } from './Backup'
 import { useBuilderLabels } from './BuilderFields'
 import { BuilderMatches, type Resolutions } from './BuilderMatches'
 import { RecordPicker } from './RecordPicker'
 import { caption, setting, type Manager } from './builder-model'
 import {
-  envelope, InvalidPackage, packageLimit, parsePackage, review, selectionLimit, TransferLimit, type Review,
+  envelope, InvalidPackage, packageLimit, parsePackage, review, selectionLimit, TransferLimit, type Package, type Review,
 } from './builder-transfer'
 import { quiet } from './runtime'
 
@@ -24,10 +25,33 @@ type Props = {
 
 const path = 'admin/configuration/'
 const noChoices = { decisions: {}, replacements: {} }
+class UnsupportedFile extends Error {}
+
+async function readPackage(entries: File[]): Promise<{ archive: File; pack?: never } | { archive?: never; pack: Package }> {
+  if (entries.length !== 1) throw new UnsupportedFile()
+  const file = entries[0]
+  if (/\.zip$/i.test(file.name) || ['application/zip', 'application/x-zip-compressed'].includes(file.type)) {
+    return { archive: file }
+  }
+  // Downloads can have opaque names or no MIME type. Inspect only a short
+  // prefix before applying the JSON size limit or decoding the whole file.
+  if (!/\.json$/i.test(file.name) && file.type !== 'application/json') {
+    const header = await file.slice(0, 64).text()
+    if (header.startsWith('PK\x03\x04')) return { archive: file }
+    if (!header.trimStart().startsWith('{')) throw new UnsupportedFile()
+  }
+  if (file.size > packageLimit) throw new TransferLimit()
+  try {
+    return { pack: parsePackage(await file.text()) }
+  } catch {
+    throw new InvalidPackage()
+  }
+}
 
 function TransferError({ dark, error }: { dark: boolean; error: Error }) {
   const { b, problem } = useBuilderLabels(dark)
   let title = problem(error)
+  if (error instanceof UnsupportedFile) title = b('unsupportedFile')
   if (error instanceof InvalidPackage) title = b('invalidPackage')
   if (error instanceof TransferLimit) title = b('packageLimit')
   if (error instanceof RecordRequestError) {
@@ -81,7 +105,9 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, close, stan
   const [importing, mode] = useState(false)
   const [objects, select] = useState<string[]>([])
   const [sources, chooseSources] = useState<Record<string, RelationRecord[]>>({})
-  const [files, choose] = useState<File[]>([])
+  const [{ files, generation }, choose] = useState({ files: [] as File[], generation: 0 })
+  const archiveKey = ['legacy-import', useId()]
+  const archiveBusy = useIsMutating({ mutationKey: archiveKey }) > 0
   const [records, chooseRecords] = useState<string[]>([])
   const [keep, preserve] = useState<string[]>([])
   const [resolutions, resolve] = useState<Resolutions>(noChoices)
@@ -108,18 +134,12 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, close, stan
   })
   const load = useMutation({
     ...quiet,
-    mutationFn: async (entries: File[]) => {
-      if (entries.length !== 1 || !entries[0].size) throw new InvalidPackage()
-      if (entries[0].size > packageLimit) throw new TransferLimit()
-      try {
-        return parsePackage(await entries[0].text())
-      } catch {
-        throw new InvalidPackage()
-      }
+    mutationFn: readPackage,
+    onSuccess: ({ pack }) => {
+      if (pack) { select(pack.objects); chooseRecords(pack.records) }
     },
-    onSuccess: pack => { select(pack.objects); chooseRecords(pack.records) },
   })
-  const pack = load.data
+  const { pack, archive } = load.data ?? {}
   function refresh(error: Error) {
     if (error instanceof RecordRequestError && error.status === 409) {
       void client.invalidateQueries({ queryKey: ['crm', 'builder'] })
@@ -152,7 +172,7 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, close, stan
     onSuccess: () => { close(); onPublished('') },
     onError: error => { check.reset(); refresh(error) },
   })
-  const busy = download.isPending || load.isPending || check.isPending || apply.isPending
+  const busy = archiveBusy || download.isPending || load.isPending || check.isPending || apply.isPending
   const error = load.error ?? download.error ?? check.error ?? apply.error
   function invalidate(next?: Resolutions) {
     check.reset()
@@ -164,19 +184,22 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, close, stan
   }
   function changeFiles(next: File[]) {
     invalidate()
-    choose(next)
+    // AttachmentControl appends to its current selection. Each import owns
+    // one package and replacing it must discard even a same-named preview.
+    const added = next.length > files.length && files.every((file, i) => file === next[i]) ? next.slice(files.length) : next
+    choose(previous => ({ files: added, generation: previous.generation + 1 }))
     select([])
     preserve([])
     chooseRecords([])
     chooseSources({})
     load.reset()
-    if (next.length) load.mutate(next)
+    if (added.length) load.mutate(added)
   }
   const field = { dark, disabled: busy }
   const blocked = busy || overLimit || !objects.length && !count
   const content = <section className="grid max-h-[85dvh] w-2xl max-w-full grid-cols-1 gap-3 overflow-auto p-4">
     {!standalone && <h2 className="font-semibold">{b('transfer')}</h2>}
-    <p className="text-sm text-muted">{b('transferHint')}</p>
+    {!archive && <p className="text-sm text-muted">{b(importing ? 'importHint' : 'transferHint')}</p>}
     <div className="flex flex-wrap gap-2">
       {[false, true].map(value => <ButtonControl key={String(value)} label={b(value ? 'importDefinitions' : 'exportDefinitions')}
         appearance={value === importing ? primary : action} disabled={busy}
@@ -186,6 +209,8 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, close, stan
       {control => <AttachmentControl {...control} value={files} onValueChange={changeFiles} removeLabel={b('removeFile')} />}
     </CrmField>}
     {load.isPending && <p role="status">{t('loading')}</p>}
+    {archive && <Backup key={generation} dark={dark} csrfToken={csrfToken}
+      embedded={{ file: archive, mutationKey: archiveKey, onReset: () => changeFiles([]), onBack: close }} />}
     {(!importing || pack) && <Selection {...field} label={b('transferObjects')} items={pack?.objects ?? definitions}
       labels={labels} value={objects} change={values => { invalidate(); select(values); preserve(keep.filter(key => values.includes(key))) }} />}
     {!importing && <>
@@ -213,14 +238,14 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, close, stan
       <BuilderMatches {...field} csrfToken={csrfToken} report={report} pack={pack} records={records} value={resolutions} change={invalidate} />
     </>}
     {error && <TransferError dark={dark} error={error} />}
-    <footer className="flex flex-wrap justify-end gap-2">
+    {!archive && <footer className="flex flex-wrap justify-end gap-2">
       <ButtonControl label={t('back')} appearance={action} disabled={busy} onClick={close} />
       {!importing ? <ButtonControl label={b('download')} appearance={primary} onClick={() => download.mutate()} disabled={blocked} /> :
         ready ? <ButtonControl label={b('applyConfig')} appearance={primary} disabled={busy}
           onClick={() => records.length ? ask(true) : apply.mutate()} /> :
         pack && <ButtonControl label={b('preview')} appearance={primary} disabled={blocked}
           onClick={() => { apply.reset(); check.mutate() }} />}
-    </footer>
+    </footer>}
     {confirm && ready && result && <MessageDialog open dark={dark} tone="warning" size="md" title={b('confirmImportTitle')}
       description={b('modified') + ' · ' + result.objects.length + '. ' + b('importCount') + ' · ' + result.records}
       cancelLabel={t('cancel')} onClose={() => ask(false)}

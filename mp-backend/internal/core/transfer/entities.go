@@ -23,6 +23,7 @@ func ConvertEntities(current *metadata.Catalog, sections map[string][]byte) (map
 	}
 	source := current.Definitions()
 	batch := map[string]*legacyEntity{}
+	var problems entityIssues
 	for _, section := range slices.Sorted(maps.Keys(sections)) {
 		name, ok := strings.CutPrefix(section, "entity:")
 		if !ok {
@@ -32,35 +33,49 @@ func ConvertEntities(current *metadata.Catalog, sections map[string][]byte) (map
 			return nil, badEntity
 		}
 		if _, exists := source.Objects[name]; exists && !current.ObjectAccess(name).Open {
-			return nil, badEntity
+			problems.add(name, "", "legacy_managed")
+			continue
 		}
 		obj, err := jsonutil.ParseObject(sections[section])
 		if err != nil || obj["key"] != name {
-			return nil, badEntity
+			problems.add(name, "", "legacy_definition")
+			continue
 		}
-		entity, err := decodeEntity(current, source, name, obj)
-		if err != nil {
-			return nil, err
+		entity, issues := decodeEntity(current, source, name, obj)
+		if len(issues) > 0 {
+			problems = append(problems, issues...)
+			continue
 		}
 		batch[name] = entity
+	}
+	// Resolve dependencies only after every selected object has decoded.
+	// An invalid target must not generate misleading errors on its peers.
+	if len(problems) > 0 {
+		return nil, problems
 	}
 	if len(batch) == 0 {
 		return map[string]json.RawMessage{}, nil
 	}
-	for _, name := range slices.Sorted(maps.Keys(batch)) {
+	names := slices.Sorted(maps.Keys(batch))
+	for _, name := range names {
 		if err := batch[name].bindRelations(current, source, batch); err != nil {
-			return nil, err
+			problems.add(name, "", "legacy_relation")
 		}
+	}
+	if len(problems) > 0 {
+		return nil, problems
 	}
 	if err := bindEntityCatalogs(source, batch, sections["catalogs"]); err != nil {
 		return nil, err
 	}
 	changes := map[string]json.RawMessage{}
-	for name, entity := range batch {
+	for _, name := range names {
+		entity := batch[name]
 		prior, exists := source.Objects[name]
 		doc, changed, err := entity.merge(current, prior, exists)
 		if err != nil {
-			return nil, err
+			problems.add(name, "", "legacy_definition")
+			continue
 		}
 		if changed {
 			raw, err := json.Marshal(doc)
@@ -70,12 +85,30 @@ func ConvertEntities(current *metadata.Catalog, sections map[string][]byte) (map
 			changes[name] = raw
 		}
 	}
+	if len(problems) > 0 {
+		return nil, problems
+	}
 	return changes, nil
 }
 
 // Archive values may be sensitive. Never wrap parser or compiler messages
 // containing fragments of a submitted configuration at this boundary.
 var badEntity = fmt.Errorf("%w: unsupported or conflicting entity definition", metadata.ErrInvalidChange)
+
+// Keep the metadata error classification while exposing only addressed
+// validation issues through the normal record error response.
+type entityIssues []error
+
+func (e entityIssues) Error() string        { return badEntity.Error() }
+func (e entityIssues) Is(target error) bool { return target == metadata.ErrInvalidChange }
+func (e entityIssues) Unwrap() []error      { return e }
+
+func (e *entityIssues) add(object, field, code string) {
+	if !metadata.ValidResourceKey(field) {
+		field = ""
+	}
+	*e = append(*e, &records.FieldError{Object: object, Field: field, Code: code})
+}
 
 type legacyEntity struct {
 	name      string
@@ -105,60 +138,118 @@ func entityFlag(m map[string]any, key string) bool {
 	return !ok || value == false
 }
 
-func decodeEntity(current *metadata.Catalog, defs metadata.Definitions, name string, m map[string]any) (*legacyEntity, error) {
-	if !entityKeys(m, "formatVersion", "key", "titleField", "persistence", "fields", "relations", "indexes", "access", "archived", "deleted", "serviceManaged", "feedEnabled") ||
-		m["formatVersion"] != json.Number("2") || !entityFlag(m, "serviceManaged") || !entityFlag(m, "deleted") || !entityFlag(m, "feedEnabled") {
-		return nil, badEntity
+func decodeEntity(current *metadata.Catalog, defs metadata.Definitions, name string, m map[string]any) (*legacyEntity, entityIssues) {
+	var issues entityIssues
+	if !entityKeys(m, "formatVersion", "key", "titleField", "persistence", "fields", "relations", "indexes", "access", "archived", "deleted", "serviceManaged", "feedEnabled", "ui") ||
+		m["formatVersion"] != json.Number("2") || !entityFlag(m, "deleted") {
+		issues.add(name, "", "legacy_definition")
+		return nil, issues
 	}
 	if v, ok := m["persistence"]; ok && v != "physical" {
-		return nil, badEntity
+		issues.add(name, "", "legacy_definition")
+		return nil, issues
 	}
-	if raw, ok := m["access"]; ok {
-		acl, _ := raw.(map[string]any)
-		if !entityKeys(acl, "ownerField", "groupField") {
-			return nil, badEntity
-		}
-		p, exists := current.ObjectACL(name)
-		for key, value := range acl {
-			if !exists || key == "ownerField" && value != p.OwnerField || key == "groupField" && value != p.GroupField {
-				return nil, badEntity
-			}
-		}
+	if !entityFlag(m, "serviceManaged") {
+		issues.add(name, "", "legacy_managed")
+	}
+	if !entityFlag(m, "feedEnabled") {
+		issues.add(name, "", "legacy_feed")
+	}
+	if raw, ok := m["access"]; ok && !matchesOwnership(current, name, raw) {
+		issues.add(name, "", "legacy_ownership")
 	}
 	title, _ := m["titleField"].(string)
 	fields, _ := m["fields"].(map[string]any)
 	if !metadata.ValidResourceKey(title) || fields[title] == nil {
-		return nil, badEntity
+		issues.add(name, "", "legacy_definition")
+		return nil, issues
 	}
-	e := &legacyEntity{name: name, object: metadata.Object{Fields: map[string]metadata.Field{}, Relations: map[string]metadata.Relation{}, Settings: map[string]json.RawMessage{"titleField": entityJSON(title)}}, catalogs: map[string]bool{}, indexes: metadata.ObjectIndexes{Fields: []metadata.FieldIndex{}, Groups: []metadata.IndexGroup{}}}
+	e := &legacyEntity{
+		name: name,
+		object: metadata.Object{
+			Fields:    map[string]metadata.Field{},
+			Relations: map[string]metadata.Relation{},
+			Settings:  map[string]json.RawMessage{"titleField": entityJSON(title)},
+		},
+		catalogs: map[string]bool{},
+		indexes:  metadata.ObjectIndexes{Fields: []metadata.FieldIndex{}, Groups: []metadata.IndexGroup{}},
+	}
+	if ui, ok := m["ui"]; ok && !e.applyPresentation(ui) {
+		issues.add(name, "", "legacy_ui")
+	}
 	if archived, ok := m["archived"]; ok {
-		if _, valid := archived.(bool); !valid {
-			return nil, badEntity
-		}
-		if archived == true {
+		if value, valid := archived.(bool); !valid {
+			issues.add(name, "", "legacy_definition")
+		} else if value {
 			e.object.Settings["archived"] = entityJSON(true)
 		}
 	}
 	if v, ok := m["relations"]; ok {
 		e.relations, _ = v.(map[string]any)
 		if e.relations == nil {
-			return nil, badEntity
+			issues.add(name, "", "legacy_relation")
 		}
 	}
-	for key, value := range fields {
-		raw, _ := value.(map[string]any)
+	for _, key := range slices.Sorted(maps.Keys(fields)) {
+		raw, _ := fields[key].(map[string]any)
+		config, _ := raw["config"].(map[string]any)
+		if config["pipelineRole"] != nil || config["pipelinePolicyRevision"] != nil {
+			issues.add(name, key, "legacy_pipeline")
+			continue
+		}
 		f, err := e.field(defs, key, raw)
 		if err != nil {
-			return nil, err
+			issues.add(name, key, "legacy_field")
+			continue
 		}
 		e.object.Fields[key] = f
 	}
-	if raw, ok := m["indexes"]; ok {
-		if err := e.parseIndexes(raw); err != nil {
-			return nil, err
+	if raw, ok := m["indexes"]; ok && len(issues) == 0 && e.parseIndexes(raw) != nil {
+		issues.add(name, "", "legacy_definition")
+	}
+	return e, issues
+}
+
+// A definition publication cannot install an independent owner or group
+// binding. Confirm the effective ACL before accepting either declaration.
+func matchesOwnership(current *metadata.Catalog, name string, raw any) bool {
+	acl, _ := raw.(map[string]any)
+	if !entityKeys(acl, "ownerField", "groupField") {
+		return false
+	}
+	p, exists := current.ObjectACL(name)
+	for key, value := range acl {
+		if !exists || key == "ownerField" && value != p.OwnerField || key == "groupField" && value != p.GroupField {
+			return false
 		}
 	}
-	return e, nil
+	return true
+}
+
+// Only these UI settings have direct equivalents in the object manager.
+// Calendar, view and scheduling policies require separate conversions.
+func (e *legacyEntity) applyPresentation(raw any) bool {
+	ui, _ := raw.(map[string]any)
+	if !entityKeys(ui, "icon", "color", "navigation") {
+		return false
+	}
+	for _, key := range []string{"icon", "color"} {
+		if value, ok := ui[key]; ok {
+			if _, valid := value.(string); !valid {
+				return false
+			}
+			e.object.Settings[key] = entityJSON(value)
+		}
+	}
+	if raw, ok := ui["navigation"]; ok {
+		nav, _ := raw.(map[string]any)
+		visible, valid := nav["visible"].(bool)
+		if !entityKeys(nav, "visible") || !valid {
+			return false
+		}
+		e.object.Settings["showNavigation"] = entityJSON(visible)
+	}
+	return true
 }
 
 func (e *legacyEntity) field(defs metadata.Definitions, name string, raw map[string]any) (metadata.Field, error) {
@@ -554,7 +645,13 @@ func bindEntityCatalogs(defs metadata.Definitions, batch map[string]*legacyEntit
 			continue
 		}
 		if used[id] || !entityKeys(m, "id", "key", "label", "active", "items") {
-			return badEntity
+			var issues entityIssues
+			code := "legacy_definition"
+			if owner, ok := m["owner"].(map[string]any); ok && owner["kind"] == "pipeline" {
+				code = "legacy_pipeline"
+			}
+			issues.add(target.name, "", code)
+			return issues
 		}
 		used[id] = true
 		active := true

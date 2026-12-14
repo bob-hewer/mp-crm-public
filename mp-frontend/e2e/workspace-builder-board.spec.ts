@@ -544,3 +544,24 @@ test('restores a trashed record only after previewing and confirming a newly req
   await expect(page.getByText('No records', { exact: true })).toBeVisible()
   expect(restored).toBe(true)
 })
+
+test('the transfer screen sends a selected ZIP to the archive reader only after inspection is requested', async ({ page }) => {
+  const bytes = Buffer.from([80, 75, 3, 4, 33])
+  const calls: string[] = []
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [] } }))
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, objects: [], fieldTypes: [], relationTargets: [],
+  } }))
+  await page.route('**/api/web/admin/imports/legacy/**', route => {
+    calls.push(route.request().url().split('/').at(-1)!)
+    expect(route.request().postDataBuffer()).toEqual(bytes)
+    return route.fulfill({ json: { selected: ['entity:Invoice'], unsupported: ['permissions'] } })
+  })
+  await page.goto('/crm/settings/transfer')
+  await page.getByRole('button', { name: 'Import package' }).click()
+  await page.getByLabel('Configuration file').setInputFiles({ name: 'old.zip', mimeType: 'application/zip', buffer: bytes })
+  expect(calls).toEqual([])
+  await page.getByRole('button', { name: 'Inspect archive' }).click()
+  await expect(page.getByRole('checkbox', { name: 'Definition · Invoice' })).toBeVisible()
+  expect(calls).toEqual(['sections'])
+})

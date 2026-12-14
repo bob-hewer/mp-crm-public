@@ -35,5 +35,16 @@
   "backup.denied": "Import requires administrator access and permission to update metadata.",
   "backup.unavailable": "The metadata service is unavailable. Try again later.",
   "backup.mismatch": "The preview does not match your selection. Inspect the archive again.",
-  "backup.uncertain": "The import result is unknown. Check the object settings and records before starting another preview."
+  "backup.uncertain": "The import result is unknown. Check the object settings and records before starting another preview.",
+  "backup.entity": "Definition",
+  "backup.recordsOf": "Records",
+  "backup.invalidDefinitions": "The selected definitions are incompatible with this installation.",
+  "backup.legacy_ownership": "The owner or group field differs from the access policy on this installation.",
+  "backup.legacy_managed": "A system module manages this object. It cannot be imported as a regular object.",
+  "backup.legacy_ui": "Display settings in the archive cannot be transferred unchanged.",
+  "backup.legacy_feed": "The archive uses unsupported feed settings.",
+  "backup.legacy_pipeline": "The stages and their catalog require a matching pipeline.",
+  "backup.legacy_field": "The field type or its settings are incompatible with the current schema.",
+  "backup.legacy_relation": "Check the related object and the inverse field.",
+  "backup.legacy_definition": "The definition is unsupported or conflicts with an existing object."
 }

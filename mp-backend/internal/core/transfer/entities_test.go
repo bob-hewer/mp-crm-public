@@ -9,6 +9,7 @@ import (
 	"testing/fstest"
 
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
 	"mpcrm/resources"
 )
 
@@ -168,6 +169,66 @@ func TestConvertEntitiesRejectsProtectedLossyAndConflictingInput(t *testing.T) {
 		docs, err := ConvertEntities(c, map[string][]byte{"entity:" + key: []byte(raw)})
 		if len(docs) != 0 || !errors.Is(err, metadata.ErrInvalidChange) || strings.Contains(err.Error(), "sensitive") {
 			t.Fatal(docs, err)
+		}
+	}
+}
+
+func TestConvertEntityPresentation(t *testing.T) {
+	files := fstest.MapFS{}
+	next := publishEntities(t, entityCatalog(t, files), files, map[string][]byte{
+		"entity:Sample": []byte(`{"formatVersion":2,"key":"Sample","titleField":"name","fields":{"name":{"type":"short_text"}},"ui":{"color":"#12ABcd","icon":"file-text","navigation":{"visible":false}}}`),
+	})
+	settings := next.Definitions().Objects["Sample"].Settings
+	if string(settings["color"]) != `"#12ABcd"` || string(settings["icon"]) != `"file-text"` || string(settings["showNavigation"]) != "false" {
+		t.Fatal("presentation did not survive publication")
+	}
+}
+
+func TestConvertEntitiesReportsIncompatibleSettingsAcrossSelection(t *testing.T) {
+	c := entityCatalog(t, fstest.MapFS{})
+	sections := map[string][]byte{
+		"entity:Managed": []byte(`{"formatVersion":2,"key":"Managed","titleField":"name","fields":{"name":{"type":"short_text"}},"serviceManaged":true}`),
+		"entity:Sample":  []byte(`{"formatVersion":2,"key":"Sample","titleField":"name","fields":{"name":{"type":"short_text"},"stage":{"type":"enum","config":{"pipelineRole":"status"}},"custom":{"type":"short_text","config":{"unknown":"sensitive"}}},"access":{"ownerField":"sensitive"},"ui":{"recordViews":{}},"feedEnabled":true}`),
+		"entity:Valid":   []byte(`{"formatVersion":2,"key":"Valid","titleField":"name","fields":{"name":{"type":"short_text"}}}`),
+	}
+	docs, err := ConvertEntities(c, sections)
+	if docs != nil || !errors.Is(err, metadata.ErrInvalidChange) || strings.Contains(err.Error(), "sensitive") {
+		t.Fatal("unsafe or partial definition result")
+	}
+	got := records.ValidationIssues(err)
+	want := []string{"Managed::legacy_managed", "Sample::legacy_feed", "Sample::legacy_ownership", "Sample::legacy_ui", "Sample:custom:legacy_field", "Sample:stage:legacy_pipeline"}
+	if len(got) != len(want) {
+		t.Fatalf("unexpected issues %v", got)
+	}
+	for i, issue := range got {
+		if issue.Object+":"+issue.Field+":"+issue.Code != want[i] {
+			t.Fatalf("unexpected issue %d: %v", i, issue)
+		}
+	}
+	raw, err := json.Marshal(got)
+	if err != nil || strings.Contains(string(raw), "sensitive") {
+		t.Fatal("returned original configuration values")
+	}
+}
+
+func TestConvertEntityRejectsUnmappedNavigationAndOwnedCatalog(t *testing.T) {
+	c := entityCatalog(t, fstest.MapFS{})
+	for _, tc := range []struct {
+		section, code string
+	}{
+		{`{"formatVersion":2,"key":"Sample","titleField":"name","fields":{"name":{"type":"short_text"}},"ui":{"navigation":{"visible":true,"order":2}}}`, "legacy_ui"},
+		{`{"formatVersion":2,"key":"Sample","titleField":"name","fields":{"name":{"type":"short_text"}},"ui":{"navigation":{"visible":"false"}}}`, "legacy_ui"},
+		{`{"formatVersion":2,"key":"Sample","titleField":"name","fields":{"name":{"type":"short_text"},"status":{"type":"enum","config":{"optionSource":{"kind":"catalog","catalogId":"11111111-1234-4123-a123-123456789014"}}}}}`, "legacy_pipeline"},
+		{`{"formatVersion":2,"key":"Sample","titleField":"name","fields":{"name":{"type":"short_text"},"link":{"type":"relation"}},"relations":{"link":{"kind":"many_to_one","sourceField":"link","target":"Missing"}}}`, "legacy_relation"},
+		{`{"formatVersion":2,"key":"Different"}`, "legacy_definition"},
+	} {
+		docs, err := ConvertEntities(c, map[string][]byte{
+			"entity:Sample": []byte(tc.section),
+			"catalogs":      []byte(`[{"id":"11111111-1234-4123-a123-123456789014","owner":{"kind":"pipeline"},"items":[]}]`),
+		})
+		issues := records.ValidationIssues(err)
+		if docs != nil || !errors.Is(err, metadata.ErrInvalidChange) || len(issues) != 1 || issues[0].Code != tc.code || issues[0].Object != "Sample" {
+			t.Fatalf("expected %s, got %v", tc.code, issues)
 		}
 	}
 }

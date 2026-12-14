@@ -46,8 +46,8 @@ it('requires explicit selection, preserves the ZIP and mapping, then verifies th
   expect(await screen.findByText(/permissions/)).toBeInTheDocument()
   expect(screen.queryByRole('checkbox', { name: 'permissions' })).toBeNull()
   expect(button('Preview import')).toBeDisabled()
-  await check(selected[1])
-  await check(selected[0])
+  await check('Records · Invoice')
+  await check('Definition · Invoice')
   await click('Map a reference')
   expect(button('Preview import')).toBeDisabled()
   await userEvent.type(screen.getByRole('textbox', { name: /Source UUID/ }), source)
@@ -82,9 +82,9 @@ it('invalidates preview on edits and forces another preview after a stale digest
     Response.json({ error: 'import_conflict' }, { status: 409 }))
   await click('Preview import')
   await screen.findByRole('button', { name: 'Import selection' })
-  await check(selected[1])
+  await check('Records · Invoice')
   expect(screen.queryByRole('button', { name: 'Import selection' })).toBeNull()
-  await check(selected[1])
+  await check('Records · Invoice')
   await click('Preview import')
   await click('Import selection')
   expect(await screen.findByRole('alert')).toHaveTextContent(/Preview again/)
@@ -108,7 +108,7 @@ it('preserves the import receipt on a changed revision and retries only verifica
 it('reports field-level import issues and rejects a preview of a different subset', async () => {
   await mount(Response.json(inventory), Response.json({ error: 'invalid_import',
     issues: [{ code: 'required', object: 'Invoice', field: 'name' }] }, { status: 400 }), Response.json(review))
-  await check(selected[0])
+  await check('Definition · Invoice')
   await click('Preview import')
   expect(await screen.findByRole('alert')).toHaveTextContent(/Invoice.*name/)
   await click('Preview import')
@@ -147,4 +147,21 @@ it('discards the reviewed digest on a mapping edit and clears all choices when r
   expect(screen.queryByRole('textbox')).toBeNull()
   expect(button('Inspect archive')).toBeDisabled()
   expect(calls).toHaveBeenCalledTimes(2)
+})
+
+it('groups incompatible objects by the returned reason without echoing archive contents', async () => {
+  await mount(Response.json({ selected, unsupported: ['permissions', 'settings', 'layout', 'navigation'] }),
+    Response.json({ error: 'invalid_import', issues: [
+      { object: 'Invoice', field: 'agent', code: 'legacy_ownership', params: { message: 'private label' } },
+      { object: 'Service', code: 'legacy_ownership' },
+      { object: 'Event', code: 'legacy_managed' },
+    ] }, { status: 400 }))
+  await check('Definition · Invoice')
+  expect(screen.getByText(/permissions/).closest('details')?.open).toBe(false)
+  await click('Preview import')
+  const error = await screen.findByRole('alert')
+  expect(error).toHaveTextContent(/owner or group field.*Invoice.agent, Service/)
+  expect(error).toHaveTextContent(/system module.*Event/)
+  expect(error).not.toHaveTextContent(/UUID|private label/)
+  expect(screen.queryByRole('button', { name: 'Import selection' })).toBeNull()
 })

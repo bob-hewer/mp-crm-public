@@ -407,6 +407,70 @@ it('rejects duplicate source IDs and oversized groups and prevents redirections 
     .toEqual({ [first]: existing, [second]: first })
 })
 
+it('imports a legacy ZIP in the transfer screen and drops the reviewed digest on same-name replacement', async () => {
+  const { calls } = mount((url, init) => {
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [custom] })
+    const inventory = { selected: ['entity:Invoice'], unsupported: ['permissions'] }
+    if (url.endsWith('/legacy/sections')) return Response.json(inventory)
+    return Response.json({ ...inventory, revision, digest: candidate, objects: ['Invoice'], records: 0 })
+  }, 'transfer')
+  await click('Import package')
+  const file = (version: string) => new File(['PK\x03\x04', version], 'Previous CRM.ZIP', { type: 'application/octet-stream' })
+  const first = file('first')
+  const second = file('second')
+  const upload = (archive: File) => userEvent.upload(screen.getByLabelText('Configuration file'), archive)
+  await upload(first)
+  async function preview() {
+    expect(document.querySelectorAll('input[type=file]')).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Import selection' })).toBeNull()
+    await click('Inspect archive')
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Definition · Invoice' }))
+    await click('Preview import')
+    await screen.findByRole('button', { name: 'Import selection' })
+  }
+  await preview()
+  expect(calls).toHaveBeenCalledTimes(3)
+  await upload(second)
+  await preview()
+  expect(calls).toHaveBeenCalledTimes(5)
+  await click('Import selection')
+  await screen.findByText('Import verified')
+  const base = '/api/web/admin/imports/legacy/'
+  const section = '?section=entity%3AInvoice'
+  expect(calls.mock.calls.slice(1, 6).map(([url]) => url)).toEqual([
+    base + 'sections', base + 'preview' + section, base + 'sections', base + 'preview' + section,
+    base + 'apply' + section + '&digest=' + candidate,
+  ])
+  for (const [i, [, init]] of calls.mock.calls.slice(1, 6).entries()) {
+    expect(init.body).toBe(i < 2 ? first : second)
+    expect(init.headers).toMatchObject({ 'Content-Type': 'application/zip', 'X-CSRF-Token': 'session' })
+  }
+  expect(calls.mock.calls.filter(([, init]) => init.method !== 'GET')).toHaveLength(5)
+})
+
+it('distinguishes unsupported files and JSON limits from the separate ZIP limit in the import dialog', async () => {
+  const { calls } = mount(() => Response.json({ ...metadata, objects: [custom] }))
+  await click('Transfer configuration')
+  await click('Import package')
+  async function upload(name: string, mib: number) {
+    const file = new File(['file'], name)
+    Object.defineProperty(file, 'size', { value: mib * 1024 * 1024 })
+    await userEvent.upload(screen.getByLabelText('Configuration file'), file)
+  }
+  await upload('wrong.csv', 18)
+  expect(await screen.findByRole('alert')).toHaveTextContent('JSON file or an MP_CRM v1 ZIP')
+  await upload('large.json', 18)
+  expect(await screen.findByRole('alert')).toHaveTextContent('16 MiB')
+  await upload('archive.zip', 18)
+  expect(await screen.findByRole('button', { name: 'Inspect archive' })).toBeEnabled()
+  await upload('large.zip', 129)
+  expect(await screen.findByRole('alert')).toHaveTextContent('128 MiB')
+  expect(screen.getByRole('button', { name: 'Inspect archive' })).toBeDisabled()
+  await userEvent.click(screen.getByRole('button', { name: 'Remove file large.zip' }))
+  expect(screen.queryByRole('button', { name: 'Inspect archive' })).toBeNull()
+  expect(calls).toHaveBeenCalledTimes(1)
+})
+
 it('previews a schema-only JSON import, preserves numeric tokens and confirms the same package and digest', async () => {
   const { calls, published } = mount((url, init) => {
     if (init.method === 'GET') return Response.json({ ...metadata, objects: [custom] })

@@ -43,7 +43,7 @@ test('an administrator previews a compatible subset and verifies the committed c
   await expect(page.getByText('permissions', { exact: true })).toBeVisible()
   const preview = page.getByRole('button', { name: 'Preview import' })
   await expect(preview).toBeDisabled()
-  await page.getByRole('checkbox', { name: selected[0] }).click()
+  await page.getByRole('checkbox', { name: 'Definition · Invoice' }).click()
   await preview.click()
   await expect(page.getByText(/Catalog revision.*fixture/)).toBeVisible()
   expect(requests).toEqual(['sections', 'preview'])
