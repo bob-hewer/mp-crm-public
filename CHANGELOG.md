@@ -63,6 +63,9 @@ Published sections describe their respective releases. For current installation 
 
 ### Fixed
 
+- Independent Go task edits avoid unnecessary scheduling checks and conflicts. [Repeated tasks](docs/architecture/GO_TASKS.md#recurrence-and-reminders) reserve required resources automatically or enter the planning backlog when capacity is unavailable.
+- Go analytics reuse a virtual field across measures in the same widget. Custom integer fields enforce numeric limits supplied as decimal text.
+- A short first page in a live table after searching, filtering or sorting no longer requests the previous scroll position.
 - A delayed save response no longer replaces newer input in React fields. Changing a relation hides values belonging to the previous target, including when two object types share a record ID.
 - Closing a relation picker after clearing a link keeps the change. Links to inaccessible records display the permitted label and thumbnail without offering navigation.
 - The [browser OpenAPI generator](docs/architecture/API.md) now describes both WebSocket modes, including query changes, row replacements and added columns.
