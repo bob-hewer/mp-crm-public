@@ -55,8 +55,9 @@ it.each(['Albums', 'Other objects'])('previews five matches per group and shows 
   expect(groups.map(node => within(node).getAllByRole('option').length)).toEqual([6, 6])
   await userEvent.click(within(group).getByRole('option', { name: /All results.*6/ }))
   const dialog = within(await screen.findByRole('dialog'))
-  expect(dialog.getAllByRole('link')).toHaveLength(6)
   const object = scope === 'Albums' ? 'Album' : 'Artist'
+  const table = dialog.getByRole('table', { name: object + 's' })
+  expect(within(table).getAllByRole('link')).toHaveLength(6)
   const target = '/crm/' + object + '/record/' + match(object, 5).row.id
   const link = dialog.getByRole('link', { name: object + ' 5' })
   expect(link).toHaveAttribute('href', target)

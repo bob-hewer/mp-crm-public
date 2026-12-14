@@ -6,6 +6,8 @@ import { searchRecords } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
+import { RecordTable } from '../ui/records/RecordTable'
+import { textClasses } from '../ui/typography'
 import { SearchCombobox } from '../ui/shell/ShellSearch'
 import { searchLabels } from '../ui/shell/search-data'
 import { usePersonalLabels } from './Personal'
@@ -14,7 +16,7 @@ import type { CatalogItem } from './schema'
 
 type Props = Pick<Screen, 'dark' | 'csrfToken'> & { current?: string; compact: boolean; items: CatalogItem[] }
 type Match = { object: string; id: string; title: string }
-type Selection = { title: string; rows: Match[]; note?: string }
+type Selection = { title: string; groups: Map<string, Match[]>; note?: string }
 const limit = 200
 const path = ({ object, id }: Match) => '/crm/' + object + '/record/' + id
 
@@ -63,7 +65,13 @@ export function WorkspaceSearch({ dark, csrfToken, current, compact, items }: Pr
       onSelect={row => void navigate(path(row))}
       onAll={(scope, search, rows) => {
         const name = current ? scope === 'current' ? objectLabel(current) : labels('others') : labels('everywhere')
-        show({ title: name + ' · ' + search, rows, note })
+        const groups = new Map<string, Match[]>()
+        for (const row of rows) {
+          const group = groups.get(row.object)
+          if (group) group.push(row)
+          else groups.set(row.object, [row])
+        }
+        show({ title: name + ' · ' + search, groups, note })
       }} />
     {selection && <Modal open onClose={close} title={selection.title}>
       <div className="flex max-h-[85dvh] w-[min(36rem,94vw)] flex-col gap-2 p-3">
@@ -73,12 +81,12 @@ export function WorkspaceSearch({ dark, csrfToken, current, compact, items }: Pr
         </div>
         {selection.note && <p role="status" className="text-sm text-muted">{selection.note}</p>}
         <div className="min-h-0 overflow-auto">
-          {selection.rows.map((row, index) => <div key={row.object + ':' + row.id}>
-            {selection.rows[index - 1]?.object !== row.object &&
-              <h3 className="px-2 pt-2 text-sm font-semibold text-muted">{objectLabel(row.object)}</h3>}
-            <Link to={path(row)} onClick={close}
-              className="block truncate rounded p-2 text-sm hover:bg-elevated hover:underline">{row.title}</Link>
-          </div>)}
+          {[...selection.groups].map(([object, rows]) =>
+            <RecordTable key={object} label={objectLabel(object)} emptyLabel={t('noResults')} data={rows}
+              rowId={row => row.id} columns={[{
+                id: 'title', header: objectLabel(object), cell: ({ row }) =>
+                  <Link to={path(row.original)} onClick={close} className={textClasses('link', 'sm')}>{row.original.title}</Link>,
+              }]} />)}
         </div>
       </div>
     </Modal>}

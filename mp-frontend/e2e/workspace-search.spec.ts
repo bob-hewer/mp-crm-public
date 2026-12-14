@@ -53,7 +53,7 @@ test('the sidebar previews global matches, expands one group and opens a fresh r
   await expect(others.locator('[data-search-record]')).toHaveCount(5)
   await others.getByRole('option', { name: /All results.*6/ }).click()
   const dialog = page.getByRole('dialog', { name: /Other objects.*Spring/ })
-  await expect(dialog.getByRole('link')).toHaveCount(6)
+  await expect(dialog.getByRole('table', { name: 'Artists' }).getByRole('link')).toHaveCount(6)
   const target = '/crm/Artist/record/' + artists[5].row.id
   await expect(dialog.getByRole('link', { name: 'Spring 5' })).toHaveAttribute('href', target)
   await dialog.getByRole('button', { name: 'Close' }).click()

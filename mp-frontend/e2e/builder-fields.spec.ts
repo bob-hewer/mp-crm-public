@@ -16,6 +16,9 @@ test('shared options support keyboard and pointer reordering and retain option m
   const review = { id: '60c91187-57d2-48c5-a91d-5d06f8731013', key: 'review', label: 'Review', order: 1, color: '#808080' }
   const lists = { [id]: ['draft', review] }
   const item = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
+    fields: [{ key: 'status', open: true, properties: [
+      { path: '/settings/optionSource', editable: false, value: { kind: 'catalog', catalogId: id } },
+    ] }],
     properties: [{ path: '/settings/optionCatalogs', editable: true, value: lists }] }
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
     revision, relationTargets: [], objects: [item], fieldTypes: [],
@@ -26,7 +29,16 @@ test('shared options support keyboard and pointer reordering and retain option m
   await page.route('**/admin/metadata/preview', route =>
     route.fulfill({ json: { revision, candidate: 'b'.repeat(64), objects: [item] } }))
   await page.goto('/crm/settings/catalogs')
-  await page.getByRole('row', { name: /Review/ }).click()
+  const catalog = page.getByRole('row', { name: /Review/ })
+  await catalog.focus()
+  await page.keyboard.press('Tab')
+  const usage = catalog.getByText('1', { exact: true })
+  await expect(usage).toBeFocused()
+  await expect(page.getByRole('tooltip')).toHaveText('Deal.status')
+  await expect(usage).toHaveAccessibleDescription('Deal.status')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('tooltip')).toBeHidden()
+  await catalog.click()
   const list = page.getByRole('list', { name: 'Choices' })
   const moving = list.getByRole('listitem', { name: 'Move option · review' })
   const first = list.getByRole('listitem').first()

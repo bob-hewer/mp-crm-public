@@ -333,6 +333,12 @@ test('colors live table rows and pinned cells from an explicitly projected off-s
 
 test('colors the board, shares only display keys, and previews a column WIP change before publishing', async ({ page }) => {
   const row = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
+  const colors = ['#FBEAAC', '#19355A', '#C17C52']
+  const phase = { ...fields.phase, settings: { ...fields.phase.settings,
+    options: choices.map((choice, index) => ({ ...choice, color: colors[index] })) } }
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object: 'Deal', fields: { ...fields, phase }, titleField: 'name', revision: candidate, maxHops: 2,
+  } }))
   const preset = { id, scope: 'shared', name: 'Current deals', version: 1, editable: false,
     filter: { field: 'name', op: 'eq', value: 'Acme' } }
   const state = { canManage: true, workspace: { revision: 1, formatVersion: 1, values: {} }, personal: { revision: 2, values: {} } }
@@ -388,6 +394,20 @@ test('colors the board, shares only display keys, and previews a column WIP chan
   await page.goto('/crm/Deal')
   const board = page.getByRole('tab', { name: 'Kanban', exact: true })
   await board.click()
+  const badge = (name: string) => page.getByRole('region', { name, exact: true }).locator('h2 .tag-frame')
+  // CSS color-mix may serialize as OKLab. Compare rendered sRGB colors and opacity.
+  const badgeColors = (name: string) => badge(name).evaluate(element => {
+    const ctx = document.createElement('canvas').getContext('2d')!
+    const { color, backgroundColor } = getComputedStyle(element)
+    return [backgroundColor, color].map(value => {
+      ctx.clearRect(0, 0, 1, 1)
+      ctx.fillStyle = value
+      ctx.fillRect(0, 0, 1, 1)
+      return [...ctx.getImageData(0, 0, 1, 1).data]
+    })
+  })
+  expect(await badgeColors('New')).toEqual([[251, 234, 172, 255], [0, 0, 0, 255]])
+  expect(await badgeColors('Won')).toEqual([[25, 53, 90, 255], [255, 255, 255, 255]])
   const menu = page.getByRole('button', { name: 'View options' })
   await board.hover()
   await menu.click()
@@ -403,6 +423,7 @@ test('colors the board, shares only display keys, and previews a column WIP chan
   const first = page.getByRole('region', { name: 'New', exact: true })
   await expect(first.getByRole('article')).toHaveAttribute('style', /--color-blue-700/)
   await expect(first).toHaveAttribute('style', /--color-blue-600/)
+  await expect(badge('New')).toHaveAttribute('style', /--color-blue-600/)
   await board.hover()
   await menu.click()
   await page.getByRole('menuitem', { name: 'Publish display settings' }).click()

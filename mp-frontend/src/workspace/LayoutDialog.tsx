@@ -3,7 +3,7 @@ import { IconArrowDown, IconArrowLeft, IconArrowRight, IconArrowUp, IconX } from
 import { useState } from 'react'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { CrmField } from '../ui/CrmField'
-import { Alert } from '../ui/feedback/Feedback'
+import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { NumberControl } from '../ui/ValueControls'
@@ -93,7 +93,6 @@ export function LayoutDialog(props: Props) {
     setLayout(next)
     go({ tab, group: 0 })
     choose(undefined)
-    ask(undefined)
   }
   const other = variant === 'compact' ? 'detail' : 'compact'
   const copy = useMutation({
@@ -123,7 +122,7 @@ export function LayoutDialog(props: Props) {
   const fieldWidget = widget.widget === 'fields' || widget.widget === 'relations'
   const valid = publishable(layout, schema)
   return <FieldSet usage="admin" layout="tile">
-    <Modal open onClose={() => { if (!pending) onClose() }} title={t('layoutOptions')}>
+    <Modal open onClose={() => { if (!pending && !confirm) onClose() }} title={t('layoutOptions')}>
       <div className="grid w-xl max-w-full grid-cols-1 gap-3 p-3" inert={pending}>
         <h2 className="font-semibold">{t('layoutOptions')} · {t('variant' + variant)}</h2>
         <div className="flex flex-wrap gap-1">
@@ -131,19 +130,8 @@ export function LayoutDialog(props: Props) {
           <ButtonControl label={t('copyVariant') + ' · ' + t('variant' + other)} appearance={input} onClick={() => ask('copyVariant')} />
           {props.version > 0 && <ButtonControl label={t('removeShared')} appearance={input} onClick={() => ask('removeShared')} />}
         </div>
-        {confirm && <div className="grid gap-2" role="group" aria-label={t(confirm)}>
-          <p className="text-sm">{t(confirm === 'removeShared' ? 'removeSharedHint' : 'replaceLayoutHint')}</p>
-          <div className="flex gap-2">
-            <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={() => ask(undefined)} />
-            <ButtonControl label={t('confirmLayout')} appearance={input} onClick={() => {
-              if (confirm === 'removeShared') onPublish(null)
-              else if (confirm === 'copyVariant') copy.mutate()
-              else load(describeLayout(schema))
-            }} />
-          </div>
-          {copy.isError && confirm === 'copyVariant' && <Alert dark={dark} tone="error"
-            title={copy.error.message === t('missingVariant') ? t('missingVariant') : problem(copy.error)} />}
-        </div>}
+        {copy.isError && <Alert dark={dark} tone="error"
+          title={copy.error.message === t('missingVariant') ? t('missingVariant') : problem(copy.error)} />}
         <div className="grid items-end gap-2 sm:grid-cols-2">
           <TextEntry dark={dark} label={t('tabName')} required={false} value={tab.title}
             change={title => edit((_, page) => { page.title = title })} />
@@ -265,6 +253,16 @@ export function LayoutDialog(props: Props) {
           </div>
         </div>
       </div>
+      {confirm && <MessageDialog open dark={dark} size="md" tone="warning" title={t(confirm)}
+        description={t(confirm === 'removeShared' ? 'removeSharedHint' : 'replaceLayoutHint')}
+        onClose={() => ask(undefined)} cancelLabel={t('cancel')}
+        confirm={{ label: t('confirmLayout'), onClick: () => {
+          ask(undefined)
+          copy.reset()
+          if (confirm === 'removeShared') onPublish(null)
+          else if (confirm === 'copyVariant') copy.mutate()
+          else load(describeLayout(schema))
+        } }} />}
     </Modal>
   </FieldSet>
 }

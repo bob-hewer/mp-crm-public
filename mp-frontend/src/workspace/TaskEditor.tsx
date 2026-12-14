@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { getRecord, RecordRequestError, recordRow, request, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
-import { Alert } from '../ui/feedback/Feedback'
+import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { RecordInput } from './RecordInput'
@@ -219,17 +219,16 @@ function EditorForm(props: Props & Screen) {
         {inconsistent && <Alert dark={dark} tone="error" title={text('task_destination')} />}
         {!!error && <Alert dark={dark} tone="error"
           title={error instanceof TaskBranchLimit ? text('tooMany') : problem(error)} description={issueText} />}
-        {confirm ? <div className="flex flex-wrap items-center gap-2">
-          <span className="me-auto">{t('unsaved')}</span>
-          <ButtonControl appearance={dialogSecondary(dark)} label={text('keep')} onClick={() => ask(false)} />
-          <ButtonControl appearance={dialogSecondary(dark)} label={t('discard')} onClick={() => save.mutate('discard')} />
-        </div> : <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t border-divider bg-surface py-2">
+        <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t border-divider bg-surface py-2">
           <ButtonControl appearance={dialogSecondary(dark)} label={t('cancel')} onClick={cancel} />
           {preview && <ButtonControl appearance={dialogSecondary(dark)} label={text('revise')} onClick={() => { save.reset(); review(undefined) }} />}
           <ButtonControl appearance={{ ...primary, size: 'md' }} disabled={disabled}
             label={draft ? text('create') : edit.object !== 'Task' ? text('save') : preview ? text('confirm') : text('preview')}
             onClick={() => save.mutate(preview ? 'apply' : 'submit')} />
-        </div>}
+        </div>
+        {confirm && <MessageDialog open dark={dark} tone="warning" title={t(draft ? 'discardCheck' : 'unsaved')}
+          onClose={() => ask(false)} cancelLabel={text('keep')}
+          confirm={{ label: t(draft ? 'discard' : 'leave'), onClick: () => { ask(false); save.mutate('discard') } }} />}
       </div>
     </Modal>
   </FieldSet>

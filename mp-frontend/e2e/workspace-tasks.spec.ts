@@ -31,6 +31,7 @@ test('a private list uses real task drafts, eligible members, predecessor previe
   const path = '/api/web/records'
   const values: Record<string, unknown> = {}
   let version = 0
+  let discarded = 0
   let proposal: object | undefined
   const projected = () => ({ id: task, version, values, relationAccess: { list: { canOpen: true }, assignee: { canOpen: true } } })
   await page.route(/\/api\/web\/(records|tasks)(\/|$)/, async route => {
@@ -51,6 +52,10 @@ test('a private list uses real task drafts, eligible members, predecessor previe
       case 'POST ' + path + '/Task/drafts':
         expect(key).toBeTruthy()
         return send({ id: task, revision: 1, values: {} })
+      case 'DELETE ' + path + '/Task/drafts/' + task:
+        expect(new URL(req.url()).searchParams.get('revision')).toBe('1')
+        discarded++
+        return route.fulfill({ status: 204 })
       case 'POST ' + path + '/User/query':
         expect(req.postDataJSON()).toMatchObject({ candidateField: 'assignee', source: { object: 'Task', id: task, draftRevision: 1 } })
         return send({ items: [{ id: member, version: 1, values: { name: 'Anna' } }, { id: previous, version: 2, values: { name: 'Ben' } }] })
@@ -95,6 +100,17 @@ test('a private list uses real task drafts, eligible members, predecessor previe
   await expect(page.getByRole('dialog')).toContainText('Art studio')
   await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
   await button('Quick task').click()
+  await page.getByRole('textbox', { name: 'Name' }).fill('Not ready')
+  await button('Cancel').click()
+  const discard = page.getByRole('dialog', { name: 'Delete this draft and all of its changes?' })
+  await discard.getByRole('button', { name: 'Continue editing' }).click()
+  await expect(page.getByRole('textbox', { name: 'Name' })).toHaveValue('Not ready')
+  expect(discarded).toBe(0)
+  await button('Cancel').click()
+  await discard.getByRole('button', { name: 'Discard draft' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(discarded).toBe(1)
+  await button('Quick task').click()
   await page.getByRole('textbox', { name: 'Name' }).fill('Send designs')
   await page.getByRole('combobox', { name: 'Assignee' }).click()
   await expect(page.getByRole('option', { name: 'Anna' })).toBeVisible()
@@ -113,6 +129,11 @@ test('a private list uses real task drafts, eligible members, predecessor previe
   await button('Task actions · Send designs').click()
   await page.getByRole('menuitem', { name: 'Complete task' }).click()
   await page.getByRole('textbox', { name: 'Result' }).fill('Delivered')
+  await button('Cancel').click()
+  await expect(page.getByRole('dialog', { name: 'Leave without saving changes?' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('textbox', { name: 'Result' })).toHaveValue('Delivered')
+  expect(discarded).toBe(1)
   await button('Preview changes').click()
   await expect(page.getByRole('dialog')).toContainText('Delivered')
   await button('Apply changes').click()

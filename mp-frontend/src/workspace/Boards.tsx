@@ -5,11 +5,13 @@ import type { LiveQuery } from '../record-live'
 import { RecordRequestError, type RecordRow } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { ActionMenu } from '../ui/ActionMenu'
+import { defaultAppearance } from '../ui/control-appearance'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { MoreButton } from '../ui/MoreButton'
-import { color } from '../ui/order-theme'
+import { color, type ThemeTokens } from '../ui/order-theme'
+import { Tag } from '../ui/Tag'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { CrmField } from '../ui/CrmField'
 import { CheckboxControl } from '../ui/ValueControls'
@@ -179,13 +181,19 @@ function Columns(props: Props & { groupBy: string; hidden: number[]; extra: stri
     const next = cursor
     const stage = group.value
     const tone = props.options?.groupBy === groupBy ? props.options.laneColors?.find(item => item.key === stage)?.tone : undefined
-    const defaultColor = paint(group.color)
     const colored = props.options?.colorColumns !== false
+    const stageColor = colored && !tone ? paint(group.color) : undefined
+    // Imported RGB colors use the control accent. Choose the solid recipe
+    // by the ink contrast on that color, independently of the page theme.
+    const accent: ThemeTokens | undefined = stageColor && { '--color-control-accent': stageColor.backgroundColor }
+    const { border } = defaultAppearance
     const command = t('columnSettings') + ' · ' + group.label
     return {
       id: 'column-' + index, label: group.label, total: first.total, records,
-      color: colored ? tone ? color(tone) : defaultColor?.backgroundColor : undefined,
-      heading: <span className="rounded-md px-1.5 py-0.5 font-semibold wrap-anywhere" style={colored && !tone ? defaultColor : undefined}>{group.label}</span>,
+      color: colored && tone ? color(tone) : stageColor?.backgroundColor,
+      heading: stageColor ? <span style={accent}>
+        <Tag label={group.label} shape="badge" appearance={{ border, dark: stageColor.color === '#000', variant: 'solid', state: 'normal' }} />
+      </span> : <Tag label={group.label} shape="badge" appearance={{ dark, border, variant: 'soft', tone: colored && tone || 'content' }} />,
       summary: props.openLimit && typeof stage === 'string' && group.active && <ActionMenu
         label={command} trigger={<MoreButton aria-label={command} />} appearance={{ ...action, size: 'xs' }}
         items={[{ id: 'wip', label: t('laneLimit'), onClick: () => props.openLimit?.(stage) }]} />,
