@@ -102,6 +102,8 @@ Users with the corresponding permissions must be able to inspect the [trash](arc
 
 [Resource reservations](architecture/GO_RESOURCES.md) must respect working windows, time zones, occupancy and capacity. The resource calendar must keep private occupancy details confidential. Updating a reservation and its linked task is atomic. Two concurrent requests cannot both claim the last available place.
 
+When a scheduled task repeats, automatically reserve the resources required by its board for the next interval. If the required capacity is unavailable, create the occurrence in the planning backlog without an assigned interval.
+
 ### Background execution in the Go backend
 
 Administrators must be able to inspect queue groups, add capacity without routing individual jobs and configure immediate or scheduled release for a group. Recurring jobs must use their group's existing queues. Accepted work, its owner and progress must survive a daemon restart. Ordinary record reads and writes remain synchronous. Import, export and explicitly requested background changes must process bounded batches under the initiating user's current record permissions. See [Go background jobs](architecture/GO_JOBS.md).

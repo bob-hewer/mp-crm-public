@@ -31,7 +31,7 @@ func (t *recordTx) planningRead(object string, ids []string, attrs ...string) er
 	var mask metadata.RowScopes
 	tag, err := pgx.ForEachRow(rows, []any{&mask}, func() error {
 		for _, a := range attrs {
-			field := strings.TrimSuffix(a, "Id")
+			field := strings.TrimSuffix(strings.TrimSuffix(a, "Ids"), "Id")
 			if !records.ReadableField(t.cat, t.actor, object, field) || !t.cat.AttributeUse(object, a).Visible || !d.PermitsValue("read", mask, field, a) {
 				return records.ErrForbidden
 			}
