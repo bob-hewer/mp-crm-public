@@ -7,6 +7,7 @@ import (
 
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/tasks"
 	"mpcrm/internal/iam"
 )
 
@@ -46,6 +47,83 @@ func TestTaskGraphChecksAllMutations(t *testing.T) {
 	current, err := repo.Get(ctx, p, "Task", a.ID)
 	if err != nil || current.Version != a.Version {
 		t.Fatal(current, err)
+	}
+}
+
+func TestTaskMixedPlanningCycles(t *testing.T) {
+	r, _, p := recordFixture(t, nil)
+	ctx := t.Context()
+	create := func(name string, parent ...records.Row) records.Row {
+		t.Helper()
+		values := map[string]any{"name": name}
+		if len(parent) > 0 {
+			values["parentTaskId"] = parent[0].ID
+		}
+		return fCreate(t, r, p, "Task", values)
+	}
+	after := func(row records.Row) map[string]any {
+		return map[string]any{"predecessors": []any{map[string]any{"id": row.ID}}}
+	}
+	edit := func(row records.Row, values map[string]any) records.Row {
+		t.Helper()
+		next, err := r.Update(ctx, p, "Task", row.ID, records.Change{Version: row.Version, Values: values})
+		if err != nil {
+			t.Fatalf("valid plan rejected: %v", err)
+		}
+		return next
+	}
+	reject := func(row records.Row, values map[string]any) {
+		t.Helper()
+		_, err := r.Update(ctx, p, "Task", row.ID, records.Change{Version: row.Version, Values: values})
+		var issue *records.FieldError
+		if !errors.As(err, &issue) || issue.Code != "task_cycle" {
+			t.Fatalf("expected task_cycle for %v, got %v", values, err)
+		}
+		current, err := r.Get(ctx, p, "Task", row.ID)
+		if err != nil || current.Version != row.Version {
+			t.Fatalf("rejected plan changed task: %v, %v", current, err)
+		}
+	}
+
+	// No schedule dates. A child already contributes to its parent's finish.
+	parent := create("Parent")
+	child := create("Child", parent)
+	reject(child, after(parent))
+	reject(parent, map[string]any{"parentTaskId": child.ID})
+	// The same direction twice is legal, as are dependencies between siblings.
+	parent = edit(parent, after(child))
+	sibling := edit(create("Sibling", parent), after(child))
+	reject(child, after(sibling))
+
+	// Visit alternating edge kinds. Adding either the last explicit dependency
+	// or the last parent link must close exactly the same scheduling cycle.
+	other := create("Other")
+	leaf := edit(create("Leaf"), after(parent))
+	reject(leaf, map[string]any{"parentTaskId": parent.ID})
+	edit(leaf, map[string]any{"parentTaskId": other.ID})
+	reject(child, after(other))
+	edit(other, after(sibling))
+
+	a, b, c := create("A"), create("B"), create("C")
+	// All three edges are new. No pair alone forms a cycle.
+	first := after(c)
+	first["parentTaskId"] = b.ID
+	changes := []tasks.Edit{
+		{ID: a.ID, Version: a.Version, Values: first},
+		{ID: b.ID, Version: b.Version, Values: map[string]any{"parentTaskId": c.ID}},
+	}
+	for _, preview := range []bool{true, false} {
+		_, err := r.TaskPlan(ctx, p, changes, preview)
+		var issue *records.FieldError
+		if !errors.As(err, &issue) || issue.Code != "task_cycle" {
+			t.Fatalf("preview %v: unexpected cycle verdict %v", preview, err)
+		}
+	}
+	delete(first, "predecessors")
+	changes[1].Values = after(a)
+	changes[1].Values["parentTaskId"] = c.ID
+	if _, err := r.TaskPlan(ctx, p, changes, false); err != nil {
+		t.Fatal("parallel valid links were rejected or previous command did not roll back", err)
 	}
 }
 

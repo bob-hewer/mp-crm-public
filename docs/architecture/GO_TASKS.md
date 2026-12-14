@@ -47,14 +47,16 @@ The same [invariants](../../mp-backend/internal/postgres/task_checks.go) apply t
 
 The transaction selects checks from the [pending journal](GO_HISTORY.md#commit-boundary). A normal update contributes changed scalar attributes and relation endpoints. Preview uses the addressed fields before the journal has removed unchanged values. Creation, deletion and restoration select every applicable check. Purging an inactive record does not change the active schedule.
 
-Each check starts from its own task IDs and follows the relevant indexed links. For example, changing an end time also checks direct successors and children. Only edits to parent or predecessor links and lifecycle changes need to walk the corresponding ancestor paths. Updating a title alone needs no scheduling or reservation query. When adding an invariant, include changes on both sides of each relation it reads.
+Each check starts from its own task IDs and follows the relevant indexed links. For example, changing an end time also checks direct successors and children. Updating a title alone needs no scheduling or reservation query. When adding an invariant, include changes on both sides of each relation it reads.
+
+Parent and predecessor edits and lifecycle changes trigger a single scheduling graph check. A parent depends on its children for its finish, and a successor depends on its predecessors. The recursive query starts at affected edges and walks both sets of inputs through separate indexed lookups. It visits each origin and reachable task pair once. A child can also be its parent's explicit predecessor. Making that child depend on its parent would create a cycle even when both tasks have no dates.
 
 PostgreSQL batches these checks in the writing transaction. A WIP check locks the affected boards with limits in UUID order. Tasks leaving a board can only free capacity. [Serializable isolation and retries](TRANSACTIONS.md#conflicts-and-retries) protect concurrent graph decisions, including changes to different records that would jointly form a cycle. The timer worker locks the matching schedule revision and reservations retain their [resource locks](GO_RESOURCES.md#authorization-and-concurrency). The terminal history append still orders commits.
 
 | Issue code | Condition |
 | --- | --- |
 | `task_schedule` | Start, end and deadline must be ordered. A supplied `duration` equals elapsed seconds from start to end. Only a milestone has equal start and end. |
-| `task_cycle` | Parent chains and finish-to-start predecessor chains must be acyclic. |
+| `task_cycle` | The combined graph of child-to-parent and predecessor-to-successor edges must be acyclic. |
 | `task_parent` | Parent and child share a list. A child's scheduled interval and deadline must respect the parent's available bounds. Finish or cancel children before closing their parent. |
 | `task_dependency` | A successor starts no earlier than the predecessor's end. Starting work or completing requires all predecessors to be completed or cancelled. A conflict can involve a private task. |
 | `task_destination` | The selected list, board and type must be active and compatible. |

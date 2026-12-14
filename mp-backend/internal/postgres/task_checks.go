@@ -57,7 +57,8 @@ type taskScope struct {
 }
 
 func (t *recordTx) validateTaskChanges() error {
-	var hierarchy, dependencies, schedule, parent, predecessor, destination, assignment, outcome taskScope
+	var hierarchy, dependencies []string
+	var schedule, parent, predecessor, destination, assignment, outcome taskScope
 	var wipTasks, wipBoards []string
 	var needed bool
 	for id, c := range t.history {
@@ -69,8 +70,8 @@ func (t *recordTx) validateTaskChanges() error {
 		}
 		switch c.Object {
 		case "Task":
-			include(&hierarchy.direct, "parentTask")
-			include(&dependencies.direct, "predecessors")
+			include(&hierarchy, "parentTask")
+			include(&dependencies, "predecessors")
 			include(&schedule.direct, "start", "end", "deadline", "milestone", "duration")
 			include(&parent.direct, "parentTask", "start", "end", "deadline", "status", "list")
 			include(&parent.childrenOf, "start", "end", "deadline", "status", "list")
@@ -136,16 +137,23 @@ func (t *recordTx) validateTaskChanges() error {
 			queue(code, "affected AS ("+strings.Join(sources, " UNION ALL ")+") "+sql, args...)
 		}
 	}
-	// UNION terminates even when the candidate contains a cycle. Keep the
-	// two graphs separate so recursion uses the index of the actual relation.
-	check(hierarchy, "task_cycle", `, paths(origin,member) AS (
- SELECT id,parent FROM affected WHERE parent IS NOT NULL
- UNION SELECT p.origin,x.parent FROM paths p JOIN task x ON x.id=p.member WHERE x.parent IS NOT NULL)
- SELECT EXISTS(SELECT FROM paths WHERE origin=member)`)
-	check(dependencies, "task_cycle", `, paths(origin,member) AS (
- SELECT x.id,e.target_id FROM affected x JOIN `+edges+` e ON e.source_id=x.id
- UNION SELECT p.origin,e.target_id FROM paths p JOIN task x ON x.id=p.member JOIN `+edges+` e ON e.source_id=x.id)
- SELECT EXISTS(SELECT FROM paths WHERE origin=member)`)
+	// Walk scheduling inputs: a parent needs its children and a successor
+	// needs its predecessors. Seed only changed links. The lateral branches
+	// can use the parent and source indexes independently. UNION visits each
+	// (origin, member) once even for diamonds, parallel edges and cycles.
+	if len(hierarchy)+len(dependencies) > 0 {
+		queue("task_cycle", `paths(origin,member) AS (
+ (SELECT parent,id FROM task WHERE id=ANY($1::text[]::uuid[]) AND parent IS NOT NULL
+  UNION ALL
+  SELECT x.id,e.target_id FROM task x JOIN `+edges+` e ON e.source_id=x.id WHERE x.id=ANY($2::text[]::uuid[]))
+ UNION
+ SELECT p.origin,input.id FROM paths p JOIN task x ON x.id=p.member
+ CROSS JOIN LATERAL (
+   SELECT c.id FROM task c WHERE c.parent=x.id
+   UNION ALL SELECT e.target_id FROM `+edges+` e WHERE e.source_id=x.id
+ ) input)
+ SELECT EXISTS(SELECT FROM paths WHERE origin=member)`, hierarchy, dependencies)
+	}
 	check(schedule, "task_schedule", `SELECT EXISTS(SELECT FROM affected WHERE starts>ends OR ends>deadline OR starts>deadline
  OR starts=ends AND milestone IS NOT TRUE
  OR milestone AND (starts IS NULL OR ends IS DISTINCT FROM starts)
