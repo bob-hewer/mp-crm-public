@@ -115,7 +115,7 @@ export function Fields({ locale: initialLocale, restricted = false, relationsOnl
               {!relationsOnly && <section className={block}>
                 <h2 className={heading}>{t('calculated')}</h2>
                 <FieldLayoutGroup>
-                  {Object.entries(staticValues(t)).map(([fieldType, value]) => (
+                  {Object.entries(staticValues(t, locale)).map(([fieldType, value]) => (
                     <CrmValue key={fieldType} fieldType={fieldType} label={label(fieldType as keyof typeof en)} value={value} disabled={disabled} />
                   ))}
                 </FieldLayoutGroup>

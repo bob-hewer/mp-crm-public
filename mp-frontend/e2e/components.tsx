@@ -7,6 +7,10 @@ import '../src/ui/overlay-scroll'
 // Render the same stories in the standalone Vite fixture without the Storybook manager.
 async function preview() {
   const params = new URLSearchParams(location.search)
+  if (params.has('card')) {
+    const { CardPreview } = await import('../src/ui/card/CardPreview')
+    return <CardPreview />
+  }
   if (params.has('shell')) {
     const { ShellPreview } = await import('../src/ui/shell/ShellPreview')
     return <ShellPreview />

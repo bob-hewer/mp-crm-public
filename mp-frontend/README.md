@@ -46,6 +46,7 @@ The [entry flow](../docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) us
 | Foundations → [Fields](src/ui/Fields.stories.tsx) | Try tiled or linear card fields, including read-only values. Open Relations and Restricted Relations to compare navigation, tags, collections and labels without card access. |
 | Foundations → [Admin Fields](src/ui/AdminFields.stories.tsx) | Compare always-active controls in both layouts. The tiled preview also includes the Monaco expression editor and dynamic filter substitutions. |
 | Components → [Records](src/ui/records/Records.stories.tsx) | Switch between Table, List, Kanban and Gallery. Virtual Table uses 25,000 local rows for scrolling and sorting. |
+| Components → [Record Card](src/ui/card/RecordCard.stories.tsx) | Open [Panel](http://localhost:6006/?path=/story/components-record-card--panel), Dialog or Company. Try tag search, the priority pill and the schedule popup. Drag the panel’s left edge or use arrow keys on its separator. |
 | Components → [Rich Text](src/ui/RichText.stories.tsx) | Type `/` at the start of a paragraph to open the Tiptap block menu. Use arrows and Enter to choose or Escape to close. |
 | Components → [Feedback](src/ui/feedback/Feedback.stories.tsx) | Try alerts, toasts, dialogs and the local validation form. Submit first, then correct a value to see the message update. |
 
@@ -59,6 +60,8 @@ For the entry form, change the `ornament` argument to `dots`, `waves`, `cubes`, 
 
 ### Working with records
 
+- In **Record Card**, move through three sample records in order. Each record keeps its own draft while you change records or switch between the side panel and dialog. Save and discard affect that sample only. Use the adjustments button to open the movable card settings, switch on the four-column guide and compare placements. Copy all exports the layout as JSON without sample data. To show copy actions for field values, enable Copy values under Blocks. The default canvas is 640px (four 160px columns, two columns per unit) with 5px padding on either side. Settings reset on reload.
+- Click the outlined plus in the tag row. Enter reuses a matching name or creates and links a local tag. Select a suggestion to link it instead. The priority selector, stage strip, all-day mode, repeat options and multiple reminders demonstrate presentation choices. They do not define additional task attributes or write to the server.
 - In **Fields**, edit a text value and press Enter or leave the field to commit locally. Escape cancels. In a relation, open the detailed picker, change the selection and apply. Dismissing the picker discards its unconfirmed choices.
 - In **Records → List**, choose one or two lines, group by stage, client or owner and toggle hierarchy. A child in another group appears at the top level of its own group. Clear grouping to see the full tree.
 - Drag a row to the highlighted slot. Hold it over an eligible parent for half a second to nest it. With a row focused, Space starts or finishes a move and Escape cancels. Up and Down move between siblings or groups. Shift with Up or Down adjusts position inside a group. In hierarchy mode, Left promotes a row and Right nests it under the previous sibling.
@@ -86,7 +89,7 @@ To verify a static build of the catalog, run `pnpm exec storybook build` in this
 | Fields | [Layouts and usage](e2e/field-layout.spec.ts), [editing](e2e/field-edit.spec.ts), [clear and copy](e2e/field-clear.spec.ts), [validation](e2e/field-validation.spec.ts), [dates and duration](e2e/calendar.spec.ts), [international phone numbers](e2e/phone.spec.ts) |
 | Relations | [Pickers](e2e/relations.spec.ts), [tags](e2e/relation-tags.spec.ts), [collections](e2e/relation-collections.spec.ts), [polymorphic links](e2e/polymorphic.spec.ts), [linear layouts](e2e/linear-relations.spec.ts), [clearing and atomic membership edits](e2e/relation-clear.spec.ts) |
 | Editors and feedback | [Monaco expressions](e2e/expressions.spec.ts), [Tiptap blocks](e2e/rich-text.spec.ts), [covers](e2e/cover.spec.ts), [components, local files and messages](e2e/components.spec.ts) |
-| Record views | [Lists](e2e/list.spec.ts), [hierarchy](e2e/outline-list.spec.ts), [kanban](e2e/kanban.spec.ts) and gallery examples in [components](e2e/components.spec.ts) |
+| Record views | [Record cards](e2e/card.spec.ts), [Lists](e2e/list.spec.ts), [hierarchy](e2e/outline-list.spec.ts), [kanban](e2e/kanban.spec.ts) and gallery examples in [components](e2e/components.spec.ts) |
 | Live data | [Controlled HTTP and WebSocket responses](e2e/record-live.spec.ts) exercise pending edits, stale acknowledgements, access changes, disconnects and virtual scrolling across 25,000 records and 60 columns. |
 
 ### Checking a running installation

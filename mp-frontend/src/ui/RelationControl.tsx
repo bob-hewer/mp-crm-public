@@ -41,12 +41,24 @@ type Single = Options & {
   onValueChange: (value: RelationRecord | null) => void
 }
 
-type Multiple = Options & {
+type PickerCollection = Options & {
   presentation: 'rows' | 'tags'
   placeholder?: string
+  removeLabel: string
+}
+
+type PillCollection = FieldControl & Pick<Options, 'records' | 'readOnly' | 'palette'> & {
+  presentation: 'pills'
+  polymorphic?: never
+  recordHref?: Options['recordHref']
+  removeLabel: (name: string) => string
+  renderAdd: (candidates: readonly RelationRecord[], add: (record: RelationRecord) => void) => ReactNode
+}
+
+type CollectionOptions = PickerCollection | PillCollection
+type Multiple = CollectionOptions & {
   values: readonly RelationValue[]
   onValuesChange: (values: RelationValue[]) => void
-  removeLabel: string
 }
 
 // The record schema supplies the writable attributes. Titles and avatars stay local.
@@ -88,16 +100,17 @@ function hasTarget(value: RelationValue, polymorphic: Options['polymorphic']): v
   return !!value.id && value.canOpen && (!polymorphic || !!value.object)
 }
 
-function ReferenceTag({ value, options, remove }: {
+function ReferenceTag({ value, options, remove, shape = 'badge' }: {
   value: RelationValue
-  options: Options
+  options: Options | PillCollection
+  shape?: TagProps['shape']
   remove?: TagProps['trailingAction']
 }) {
   const { appearance: { dark }, recordHref, disabled, polymorphic } = options
   const palette = polymorphic ? polymorphic.objects.find(item => item.key === value.object)?.palette : options.palette
-  const tone = palette ? buttonTone(dark, palette) : 'content'
-  const href = !disabled && hasTarget(value, polymorphic) ? recordHref(value) : undefined
-  return <Tag shape="badge" label={value.label} avatar={value.avatar} href={href} disabled={disabled}
+  const tone = palette ? buttonTone(dark, palette) : shape === 'pill' ? 'accent' : 'content'
+  const href = !disabled && hasTarget(value, polymorphic) ? recordHref?.(value) : undefined
+  return <Tag shape={shape} label={value.label} avatar={value.avatar} href={href} disabled={disabled}
     appearance={{ dark, variant: 'soft', tone, border: defaultAppearance.border }} trailingAction={remove} />
 }
 
@@ -105,7 +118,7 @@ function ReferenceTag({ value, options, remove }: {
 // a replacement list built from just the IDs the editor can see.
 export function EditableRelationCollection({
   field, target, fallback, initialValues, ...props
-}: Options & Pick<Multiple, 'presentation' | 'removeLabel' | 'placeholder'> & {
+}: CollectionOptions & {
   field: string
   target?: string
   fallback: string
@@ -151,7 +164,7 @@ export function RelationCollection(props: Multiple) {
 }
 
 // Each saved row owns its clear action. The surrounding group owns a single picker.
-function RelationRows({ options, children }: { options: Multiple; children?: ReactNode }) {
+function RelationRows({ options, children }: { options: Multiple & PickerCollection; children?: ReactNode }) {
   const { values, onValuesChange, appearance, label, labels, disabled, readOnly, polymorphic, required, recordHref } = options
   const field = useFieldSession()
   const recordKey = identityFor(polymorphic)
@@ -191,8 +204,7 @@ export function RelationControl(props: Single) {
 }
 
 function RelationEditor(props: Single | Multiple) {
-  const { appearance, disabled: disabledProp, label, labels, required, records, polymorphic,
-    recordHref, allowCreate, renderCreate, readOnly } = props
+  const { appearance, disabled: disabledProp, label, required, records, polymorphic, readOnly } = props
   const multiple = 'values' in props
   const chips = props.presentation === 'tags'
   const value = multiple ? null : props.value
@@ -221,7 +233,6 @@ function RelationEditor(props: Single | Multiple) {
       .sort((a, b) => collator.compare(a.label, b.label))
   }, [records, polymorphic])
   const candidates = filterRecords(sorted, object).filter(record => !multiple || !selectedKeys.has(recordKey(record)))
-  const items: readonly Option[] = allowCreate ? [{ id: null, label: labels.create }, ...candidates] : candidates
 
   useLayoutEffect(() => {
     if (!value && focusOnClear.current) {
@@ -257,6 +268,28 @@ function RelationEditor(props: Single | Multiple) {
   function add(record: RelationRecord) {
     accept(multiple ? [...editable, record] : [record])
   }
+
+  if (props.presentation === 'pills') {
+    // The host supplies only the inline entry. Selecting and removing still
+    // reconcile the readable members against the entire saved collection.
+    const writable = !disabled && !readOnly
+    return (
+      <div role="group" aria-label={label} className="flex min-w-0 flex-wrap items-center gap-1">
+        {selected.map((member, index) => {
+          const canRemove = writable && hasTarget(member, polymorphic) && (!required || selected.length > 1)
+          return <ReferenceTag key={recordKey(member) || index} shape="pill" options={props} value={member}
+            remove={canRemove ? {
+              label: props.removeLabel(member.label), icon: <IconX />,
+              onClick: () => accept(editable.filter(item => recordKey(item) !== recordKey(member))),
+            } : undefined} />
+        })}
+        {writable && props.renderAdd(candidates, add)}
+      </div>
+    )
+  }
+
+  const { labels, recordHref, allowCreate, renderCreate } = props
+  const items: readonly Option[] = allowCreate ? [{ id: null, label: labels.create }, ...candidates] : candidates
 
   function create() {
     setDialog({ initialName: query.trim() })

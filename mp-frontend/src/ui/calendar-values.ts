@@ -5,16 +5,47 @@ export type CalendarKind = 'date' | 'datetime' | 'time' | 'dateRange' | 'datetim
 export type TemporalKind = CalendarKind | 'duration'
 
 export const rangeSeparator = ' – '
-const date = '0000-00-00'
-const datetime = date + ' 00:00'
-export const masks = {
-  date: { mask: date },
-  datetime: { mask: datetime },
-  time: { mask: '00:00' },
-  dateRange: { mask: date + rangeSeparator + date },
-  datetimeRange: { mask: datetime + rangeSeparator + datetime },
-  // Keep the familiar two digits for days while allowing long durations.
-  duration: { mask: [{ mask: '00:00:00' }, { mask: '000:00:00' }, { mask: '0000:00:00' }] },
+const isoDay = 'yyyy-MM-dd'
+const time = { mask: '00:00' }
+// Keep the familiar two digits for days while allowing long durations.
+const duration = { mask: [{ mask: '00:00:00' }, { mask: '000:00:00' }, { mask: '0000:00:00' }] }
+
+// Only rearrange complete calendar components. Parsing a partial or invalid
+// date as an instant would lose the user's input and could change the day.
+function transpose(value: string, from: string, to: string) {
+  return value.split(rangeSeparator).map(part => {
+    if (part.length < isoDay.length) return part
+    const date = to.replace(/yyyy|MM|dd/g, token => {
+      const start = from.indexOf(token)
+      return part.slice(start, start + token.length)
+    })
+    const rest = part.slice(isoDay.length)
+    if (!rest) return date
+    const source = from === isoDay ? ' ' : ', '
+    const separator = to === isoDay ? ' ' : ', '
+    return date + separator + rest.slice(source.length)
+  }).join(rangeSeparator)
+}
+
+function calendarFormat(pattern: string) {
+  const date = pattern.replace(/[a-z]/gi, '0')
+  const datetime = date + ', ' + time.mask
+  const masks = {
+    date: { mask: date }, datetime: { mask: datetime }, time, duration,
+    dateRange: { mask: date + rangeSeparator + date },
+    datetimeRange: { mask: datetime + rangeSeparator + datetime },
+  }
+  return {
+    masks,
+    format: (instant: number) => format(instant, pattern + ', HH:mm'),
+    display: (value: string) => transpose(value, isoDay, pattern),
+    read: (text: string) => transpose(text, pattern, isoDay),
+  }
+}
+
+export const calendarFormats = {
+  ru: calendarFormat('dd.MM.yyyy'),
+  en: calendarFormat('MM/dd/yyyy'),
 }
 
 export function durationSeconds(text: string) {
