@@ -5,47 +5,45 @@ on:
   push:
     branches: [refactor/go-backend, refactor/full-rewrite]
     paths:
-      - "mp-backend/**"
-      - "app/resources/server/metadata/examples/**"
-      - ".github/workflows/go-backend.yml"
-      - ".dockerignore"
-      - ".env.example"
-      - "Dockerfile"
-      - "LICENSE"
-      - "docker-compose.yaml"
-      - "deploy/go-dev/**"
-      - "deploy/go-backup.py"
-      - "deploy/tests/go_backup.py"
-      - "scripts/ci/*go*"
-      - "scripts/dev/go_install_probe.py"
-      - "scripts/dev/phone-plans.mjs"
-      - "mp-frontend/package.json"
-      - "scripts/dev/benchmark_tables.py"
-      - "scripts/dev/test_benchmark_tables.py"
-      - "scripts/dev/test-go-container.sh"
-      - "scripts/dev/test-up.sh"
+      - 'mp-backend/**'
+      - '.github/workflows/go-backend.yml'
+      - '.dockerignore'
+      - '.env.example'
+      - 'Dockerfile'
+      - 'LICENSE'
+      - 'docker-compose.yaml'
+      - 'deploy/go-dev/**'
+      - 'deploy/go-backup.py'
+      - 'deploy/tests/go_backup.py'
+      - 'scripts/ci/*go*'
+      - 'scripts/dev/go_install_probe.py'
+      - 'scripts/dev/phone-plans.mjs'
+      - 'mp-frontend/package.json'
+      - 'scripts/dev/benchmark_tables.py'
+      - 'scripts/dev/test_benchmark_tables.py'
+      - 'scripts/dev/test-go-container.sh'
+      - 'scripts/dev/test-up.sh'
   pull_request:
     branches: [refactor/full-rewrite]
     paths:
-      - "mp-backend/**"
-      - "app/resources/server/metadata/examples/**"
-      - ".github/workflows/go-backend.yml"
-      - ".dockerignore"
-      - ".env.example"
-      - "Dockerfile"
-      - "LICENSE"
-      - "docker-compose.yaml"
-      - "deploy/go-dev/**"
-      - "deploy/go-backup.py"
-      - "deploy/tests/go_backup.py"
-      - "scripts/ci/*go*"
-      - "scripts/dev/go_install_probe.py"
-      - "scripts/dev/phone-plans.mjs"
-      - "mp-frontend/package.json"
-      - "scripts/dev/benchmark_tables.py"
-      - "scripts/dev/test_benchmark_tables.py"
-      - "scripts/dev/test-go-container.sh"
-      - "scripts/dev/test-up.sh"
+      - 'mp-backend/**'
+      - '.github/workflows/go-backend.yml'
+      - '.dockerignore'
+      - '.env.example'
+      - 'Dockerfile'
+      - 'LICENSE'
+      - 'docker-compose.yaml'
+      - 'deploy/go-dev/**'
+      - 'deploy/go-backup.py'
+      - 'deploy/tests/go_backup.py'
+      - 'scripts/ci/*go*'
+      - 'scripts/dev/go_install_probe.py'
+      - 'scripts/dev/phone-plans.mjs'
+      - 'mp-frontend/package.json'
+      - 'scripts/dev/benchmark_tables.py'
+      - 'scripts/dev/test_benchmark_tables.py'
+      - 'scripts/dev/test-go-container.sh'
+      - 'scripts/dev/test-up.sh'
 
 permissions:
   contents: read

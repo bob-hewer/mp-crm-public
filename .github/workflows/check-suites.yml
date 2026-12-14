@@ -75,24 +75,29 @@ jobs:
       - uses: pnpm/action-setup@v6
         if: (contains(fromJSON('["contracts","client","runtime"]'), matrix.part) || startsWith(matrix.part, 'browser'))
         with:
-          package_json_file: app/package.json
+          package_json_file: mp-frontend/package.json
       - uses: actions/setup-node@v7
         with:
           node-version: 26.14.0
           cache: ${{ (contains(fromJSON('["contracts","client","runtime"]'), matrix.part) || startsWith(matrix.part, 'browser')) && 'pnpm' || '' }}
-          cache-dependency-path: app/pnpm-lock.yaml
-      - uses: astral-sh/setup-uv@v10.2.0
-        if: startsWith(matrix.part, 'pytest-') || matrix.part == 'server-checks' || matrix.part == 'contracts'
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            mp-frontend/pnpm-lock.yaml
+      - uses: actions/setup-go@v7
+        if: startsWith(matrix.part, 'go-')
         with:
-          version: 0.13.12
-          enable-cache: true
-          cache-dependency-glob: app/server/uv.lock
+          go-version-file: mp-backend/go.mod
+          cache-dependency-path: mp-backend/go.sum
+      - name: Install rclone for local storage protocol tests
+        if: matrix.part == 'go-core'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rclone
       - name: Execute check group
         env:
           PART: ${{ matrix.part }}
           MP_CRM_CI_PLAN: ${{ needs.preflight.outputs.plan }}
           MP_CRM_CI_REPORT_ROOT: .runtime/ci-reports/${{ matrix.part }}
-          MP_CRM_CI_PYTEST_WORKERS: '4'
         run: |
           set -o pipefail
           mkdir -p "$MP_CRM_CI_REPORT_ROOT"

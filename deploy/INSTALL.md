@@ -1,4 +1,30 @@
-# Installing the MP CRM Go preview
+# Installing MP CRM
+
+## Install the application archive
+
+Use a fresh directory for each installation, a dedicated Compose project name and unused loopback port. Requirements are Linux or WSL, Bash, Docker Engine with Compose v2.24.4 or newer, Python 3 and curl. Select a verified release that provides the application archive. Obtain the standalone [release.py](release.py) from its matching source revision and run `python3 release.py fetch <version> <empty-directory>`. With all three assets already downloaded, run `python3 release.py unpack <version> <assets-directory> <empty-directory>`. The installer verifies the archive checksum, release identity and image digest. It refuses to overwrite an existing installation.
+
+Use the scripts below for the application archive. A development checkout has its own [setup instructions](../docs/OPERATIONS.md#installing-from-a-branch). The interactive installer and `deploy/crm.sh` belong to earlier releases and expect their original Compose files.
+
+Change to the extracted directory. Copy `.env.example` to a private `.env` and fill all seven settings. Use a unique `COMPOSE_PROJECT_NAME`, a dedicated `DB_NAME` and `DB_USER`, and independent random `DB_PASSWORD` and `REDIS_PASSWORD` values. Set `MP_CRM_HOST` to the hostname alone and `HTTP_TRUSTED_ORIGIN` to the exact browser origin. For local port 3200 these are `localhost` and `http://localhost:3200`. Add `HTTP_PORT` when choosing another local port. For external access terminate TLS on a trusted host proxy, preserve the public Host header and use the exact HTTPS origin. Restrict access during initial administrator registration.
+
+```sh
+docker compose pull
+bash scripts/dev/test-up.sh
+docker compose exec -T server mpcrm migrate status
+```
+
+The control socket opens after the authenticated data services become ready. Wait for `required` on a new installation, then run the following commands.
+
+```sh
+docker compose exec -T server mpcrm migrate --start
+docker compose exec -T server mpcrm --output ndjson status
+docker compose ps
+```
+
+After `applicationState` reaches `ready`, open the configured origin, register the first administrator and sign in. Use `bash scripts/dev/test-down.sh` to stop without removing data. Restart from the same directory with `bash scripts/dev/test-up.sh`. Keep the environment file, all three volumes and separate backups of file contents. Never attach these services to a different installation. The deployment archive supports fresh installation and restart of its pinned image. Cross-version migration requires a separately qualified release path.
+
+## Standalone backend preview
 
 The Linux amd64 preview contains a Go executable and a container image. It provides the API, workers and local operator CLI. It has no bundled frontend, development installer, public release channel or automated upgrade path. Use a new isolated installation. To run the React client and backend together, use the [development project](../docs/OPERATIONS.md#installing-from-a-branch).
 

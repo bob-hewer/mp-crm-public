@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import {
-  existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -8,8 +7,8 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { availableParallelism, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import {
   root,
   run,
@@ -17,21 +16,15 @@ import {
   collectChecks,
   verifyReport,
   browserFixtures,
-  caddyContract,
   executeRuntime,
-  withDatabase,
 } from './check-environment.mjs';
-import {
-  changedPaths,
-  inventory,
-  planChecks,
-  releaseContext,
-} from './test-selection.mjs';
+import { changedPaths, planChecks, releaseContext } from './test-selection.mjs';
+import { verifyBrowserDiscovery } from './browser-results.mjs';
 import { validatePreviousRelease } from './previous-release.mjs';
 import { releaseCatalog, upgradeQualification } from './upgrade-drill.mjs';
 import {
   partsFor,
-  shardFiles,
+  goGroups,
   browserShardFiles,
   isBrowserPart,
   encodeBundle,
@@ -40,58 +33,43 @@ import {
   runLocalParts,
 } from './check-parts.mjs';
 
-const server = join(root, 'app/server');
+const server = join(root, 'mp-backend');
 const args = process.argv.slice(2);
-const integration = [
-  'MP_CRM_TEST_DATABASE_URL',
-  'MP_CRM_TEST_REDIS_URL',
-  'MP_CRM_TEST_POSTGRES_CONTAINER',
+const client = (...argv) => run('pnpm', ['--dir', 'mp-frontend', ...argv]);
+// Direct suite runs reuse installed modules. Validate their manifests as well
+// as enforcing a frozen install when provisioning the preflight runners.
+const verifyLock = [
+  'install',
+  '--frozen-lockfile',
+  '--offline',
+  '--lockfile-only',
 ];
-const requestFullIntegration = args.includes('--require-integration');
-let uvPrefix = [];
-
-const uv = (...argv) =>
-  run('uv', [...uvPrefix, 'run', '--locked', ...argv], { cwd: server });
-const client = (...argv) => run('pnpm', ['--dir', 'app', ...argv]);
 const node = (...argv) => run(process.execPath, argv);
 const docs = () => node('scripts/ci/check-docs.mjs');
 const candidateVersion = () =>
   JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
-const serverFormat = () => uv('ruff', 'format', '--check', '.');
-const clientFormat = () => client('format:check');
-const repositoryFormat = () =>
-  client(
-    'exec',
-    'prettier',
-    '--check',
-    '../scripts/ci/*.mjs',
-    '../.github/workflows/*.yml',
-    '../compose*.yaml',
-    '../package.json',
-  );
-function serverStatic() {
-  collectChecks((check) => {
-    check('Ruff', () => uv('ruff', 'check', '.'));
-    check('Pyright', () => uv('pyright'));
-  });
+
+function serverFormat() {
+  const files = run('gofmt', ['-l', '.'], { cwd: server, output: 'pipe' });
+  if (files) throw new Error('Go formatting required: ' + files);
 }
-function clientStatic() {
-  collectChecks((check) => {
-    for (const script of [
-      'prepare:ui',
-      'architecture:check',
-      'localization:check',
-      'typecheck',
-      'lint',
-    ])
-      check(script, () => client(script));
-  });
+
+function repositoryFormat() {
+  node(
+    'node_modules/prettier/bin/prettier.cjs',
+    '--check',
+    'scripts/ci/*.mjs',
+    '.github/workflows/*.yml',
+    'deploy/go-production/*.yaml',
+    'package.json',
+    'mp-frontend/package.json',
+  );
 }
 
 function ciStatic() {
   node('scripts/ci/validate-contracts.mjs');
-  for (const dir of ['deploy', 'app/local', 'scripts/dev']) {
-    if (!existsSync(join(root, dir))) continue;
+  node('scripts/dev/phone-plans.mjs', '--versions');
+  for (const dir of ['deploy', 'scripts/ci', 'scripts/dev']) {
     for (const entry of readdirSync(join(root, dir), {
       recursive: true,
       withFileTypes: true,
@@ -101,154 +79,83 @@ function ciStatic() {
     }
   }
 }
-function serverTests(
-  files,
-  required,
-  env = process.env,
-  report,
-  maxFailures = 0,
-) {
-  const workers = Number(process.env.MP_CRM_CI_PYTEST_WORKERS ?? 4);
-  if (!Number.isInteger(workers) || workers < 1 || workers > 4)
-    throw new Error('Expected 1 to 4 pytest workers per group');
-  if (required) {
-    const missing = integration.filter((name) => !env[name]?.trim());
-    if (missing.length)
-      throw new Error(
-        `Required integration testing needs disposable services; missing: ${missing.join(', ')}`,
-      );
-  }
-  if (files && !files.length) return;
-  const markers = env.MP_CRM_TEST_DATABASE_URL?.trim()
-    ? []
-    : ['-m', 'not integration'];
-  if (markers.length)
-    console.info(
-      'PostgreSQL integration tests excluded: MP_CRM_TEST_DATABASE_URL is unset.',
-    );
-  run(
-    'uv',
-    [
-      ...uvPrefix,
-      'run',
-      '--locked',
-      'pytest',
-      ...markers,
-      ...(required
-        ? [
-            '-n',
-            String(Math.min(workers, availableParallelism())),
-            '--dist',
-            'load',
-            '--maxschedchunk=2',
-          ]
-        : []),
-      `--maxfail=${maxFailures}`,
-      '-v',
-      '--tb=short',
-      '--durations=20',
-      ...(report
-        ? [
-            `--junitxml=${report}`,
-            '--basetemp=' + join(dirname(report), 'server-tmp'),
-          ]
-        : []),
-      ...(files ?? []).map((path) => path.replace(/^app\/server\//, '')),
-    ],
-    { cwd: server, env, minutes: 120 },
-  );
-  if (report) verifyReport(report);
-}
-function clientTests(files, nodeFiles, directory) {
-  collectChecks((check) => {
-    if (!files || files.length)
-      check('Vitest', () => {
-        const report = directory && join(directory, 'vitest.xml');
-        client(
-          'test',
-          ...(report
-            ? [
-                '--allowOnly=false',
-                '--reporter=default',
-                '--reporter=junit',
-                '--outputFile.junit=' + report,
-              ]
-            : []),
-          ...(files ?? []).map((path) => path.replace(/^app\//, '')),
-        );
-        if (report) verifyReport(report);
-      });
-    check('Client Node contracts', () =>
-      nodeTests(nodeFiles, directory && join(directory, 'client-node.xml')),
-    );
-  });
-}
 
-function suite(name, files, temp) {
+function suite(
+  name,
+  files = planChecks(undefined).files,
+  directory = newReportDir(),
+) {
   collectChecks((check) => {
-    if (name === 'docs') {
-      check('Documentation', docs);
-    } else if (name === 'ci') {
+    if (name === 'docs') check('Documentation', docs);
+    else if (name === 'ci') {
+      check('Repository lockfile', () => run('pnpm', verifyLock));
+      check('Repository formatting', repositoryFormat);
       check('CI static checks', ciStatic);
       check('CI Node contracts', () =>
-        nodeTests(
-          files?.node.filter((path) => path.startsWith('scripts/ci/')) ?? [
-            'scripts/ci/*.test.mjs',
-          ],
-          temp && join(temp, 'ci-node.xml'),
-        ),
+        nodeTests(files.node, join(directory, 'ci-node.xml')),
       );
-    } else if (name === 'server') {
-      check('Server formatting', serverFormat);
-      check('Server static checks', serverStatic);
-      if (files?.pytest.length) {
-        check('Pytest', () =>
-          withDatabase((env) =>
-            serverTests(files.pytest, true, env, join(temp, 'pytest.xml')),
-          ),
+      for (const path of files.python)
+        check(path, () =>
+          run('python3', [path.startsWith('deploy/') ? '-I' : '-B', path]),
         );
-      } else if (!files) {
-        check('Pytest', () => serverTests(undefined, requestFullIntegration));
-      }
-      check('Server build', () =>
-        run('uv', [
-          ...uvPrefix,
-          'build',
-          '--project',
-          'app/server',
-          ...(temp ? ['--out-dir', join(temp, 'dist')] : []),
-        ]),
+    } else if (name === 'server') {
+      check('Go formatting', serverFormat);
+      check('Go vet', () => run('go', ['vet', './...'], { cwd: server }));
+      check('Go tests', () => run('go', ['test', './...'], { cwd: server }));
+      check('Go build', () =>
+        run(
+          'go',
+          ['build', '-mod=readonly', '-o', join(directory, 'mpcrm'), './cmd'],
+          { cwd: server },
+        ),
       );
     } else if (name === 'client') {
-      check('Client formatting', clientFormat);
-      check('Client static checks', clientStatic);
-      check('Client tests', () =>
-        clientTests(
-          files?.vitest,
-          files?.node.filter((path) => path.startsWith('app/client/')) ?? [
-            'app/client/tests/server/*.test.mjs',
+      check('React workspace lockfile', () => client(...verifyLock));
+      check('TypeScript', () => client('typecheck'));
+      check('Playwright inventory', () => {
+        // Compare unfiltered native discovery even for a targeted change.
+        // A successful shard alone cannot reveal an omitted test file.
+        const report = join(directory, 'playwright-inventory.json');
+        run(
+          process.execPath,
+          [
+            'node_modules/@playwright/test/cli.js',
+            'test',
+            '--list',
+            '--forbid-only',
+            '--reporter=json',
           ],
-          temp,
-        ),
-      );
-      check('Client build and icon budget', () => {
-        client('build', '--manifest');
-        client('exec', 'node', 'client/scripts/check-icon-budget.mjs');
+          {
+            cwd: join(root, 'mp-frontend'),
+            env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: report },
+          },
+        );
+        verifyBrowserDiscovery(
+          JSON.parse(readFileSync(report, 'utf8')),
+          planChecks(undefined).files.playwright,
+        );
       });
+      if (files.vitest.length)
+        check('Vitest', () => {
+          const report = join(directory, 'vitest.xml');
+          const selection = files.vitest.map((path) =>
+            path.slice('mp-frontend/'.length),
+          );
+          client(
+            'test',
+            '--allowOnly=false',
+            '--reporter=default',
+            '--reporter=junit',
+            '--outputFile.junit=' + report,
+            ...selection,
+          );
+          verifyReport(report, 'vitest', selection);
+        });
+      check('Vite build', () => client('build'));
     } else throw new Error(`Unknown suite: ${name}`);
   });
 }
 
-function preparePython(sync = true) {
-  const pinned = /^required-version = "==([\d.]+)"$/m.exec(
-    readFileSync(join(server, 'pyproject.toml'), 'utf8'),
-  )[1];
-  const installed = run('uv', ['--version'], { output: 'pipe' }).split(' ')[1];
-  if (installed !== pinned)
-    uvPrefix = ['tool', 'run', '--from', `uv==${pinned}`, 'uv'];
-  if (sync)
-    run('uv', [...uvPrefix, 'sync', '--project', 'app/server', '--locked']);
-}
 async function preflight(
   target,
   base,
@@ -298,6 +205,7 @@ async function preflight(
   };
 
   if (planOnly) {
+    if (!process.env.GITHUB_OUTPUT) return;
     writeFileSync(
       process.env.GITHUB_OUTPUT,
       `parts=${JSON.stringify(partsFor(bundle))}\n` +
@@ -323,16 +231,10 @@ async function preflight(
 
   const prepared = {
     node: prepare(
-      plan.suites.includes('ci') ||
-        parts.includes('client') ||
+      parts.includes('client') ||
         parts.some(isBrowserPart) ||
         (!releaseSource && plan.operations.includes('lifecycle')),
       () => client('install', '--frozen-lockfile'),
-    ),
-    python: prepare(
-      parts.includes('server-checks') ||
-        parts.some((part) => part.startsWith('pytest-')),
-      preparePython,
     ),
   };
 
@@ -348,155 +250,110 @@ function executePart(bundle, part, directory) {
 
   mkdirSync(directory, { recursive: true });
 
-  try {
-    collectChecks((check) => {
-      const nodeReady = () =>
-        check('Node dependencies', () => {
-          const status = process.env.MP_CRM_CI_PREPARED_NODE;
-          if (status === 'failed') throw new Error('Local Node setup failed');
-          if (status !== 'ok') client('install', '--frozen-lockfile');
-        });
+  collectChecks((check) => {
+    const nodeReady = () =>
+      check('Node dependencies', () => {
+        const status = process.env.MP_CRM_CI_PREPARED_NODE;
+        if (status === 'failed') throw new Error('Local Node setup failed');
+        if (status !== 'ok') client('install', '--frozen-lockfile');
+      });
 
-      const pythonReady = () =>
-        check('Python dependencies', () => {
-          const status = process.env.MP_CRM_CI_PREPARED_PYTHON;
-          if (status === 'failed') throw new Error('Local Python setup failed');
-          preparePython(status !== 'ok');
-        });
-
-      if (part === 'contracts') {
-        if (plan.suites.includes('docs')) check('Documentation', docs);
-        if (plan.suites.includes('ci')) {
-          check('CI contracts', () => suite('ci', plan.files, directory));
-          if (nodeReady()) check('Repository formatting', repositoryFormat);
-        }
-        if (ops.includes('compose'))
-          check('Compose and installer', () =>
-            run('bash', ['deploy/tests/compose-contract.sh']),
-          );
-        if (ops.includes('caddy'))
-          check('Caddy', () => caddyContract(directory));
-      } else if (part === 'client') {
-        if (nodeReady())
-          check('Client', () => suite('client', plan.files, directory));
-      } else if (isBrowserPart(part)) {
-        if (nodeReady())
-          check('Browser fixtures', () =>
-            browserFixtures(
-              browserShardFiles(bundle, part),
-              join(directory, 'browser'),
-            ),
-          );
-      } else if (part === 'server-checks') {
-        if (!pythonReady()) return;
-        if (plan.suites.includes('server'))
-          check('Server checks and build', () =>
-            suite('server', { ...plan.files, pytest: [] }, directory),
-          );
-        if (ops.includes('isolation'))
-          check('Pytest isolation', () => {
-            const report = join(directory, 'isolation.xml');
-            uv(
-              'pytest',
-              '-q',
-              '--junitxml=' + report,
-              '--basetemp=' + join(directory, 'isolation-tmp'),
-              'tests/test_pytest_isolation_script.py',
-            );
-            verifyReport(report);
-          });
-        if (ops.includes('recovery'))
-          check('Database recovery', () =>
-            uv('python', 'scripts/verify_database_recovery.py'),
-          );
-      } else if (part.startsWith('pytest-')) {
-        if (pythonReady())
-          check(part, () =>
-            withDatabase((env) =>
-              serverTests(
-                shardFiles(plan, part),
-                true,
-                env,
-                join(directory, 'pytest.xml'),
-              ),
-            ),
-          );
-      } else if (part === 'runtime') {
-        let selected = ops.filter((op) =>
-          ['lifecycle', 'restore', 'upgrade'].includes(op),
+    if (part === 'contracts') {
+      if (plan.suites.includes('docs')) check('Documentation', docs);
+      if (plan.suites.includes('ci')) {
+        check('Repository dependencies', () =>
+          run('pnpm', ['install', '--frozen-lockfile']),
         );
-        if (selected.includes('lifecycle') && !nodeReady())
-          selected = selected.filter((op) => op !== 'lifecycle');
-        if (!selected.length) return;
+        check('CI contracts', () => suite('ci', plan.files, directory));
+      }
+    } else if (part === 'client') {
+      if (nodeReady())
+        check('Client', () => suite('client', plan.files, directory));
+    } else if (isBrowserPart(part)) {
+      if (nodeReady())
+        check('Browser fixtures', () =>
+          browserFixtures(
+            browserShardFiles(bundle, part),
+            join(directory, 'browser'),
+          ),
+        );
+    } else if (goGroups().has(part)) {
+      check(part, () =>
+        run('bash', ['scripts/ci/test-go.sh', ...goGroups().get(part)], {
+          minutes: 45,
+        }),
+      );
+    } else if (part === 'runtime') {
+      let selected = ops.filter((op) =>
+        ['lifecycle', 'restore', 'upgrade'].includes(op),
+      );
+      if (selected.includes('lifecycle') && !nodeReady())
+        selected = selected.filter((op) => op !== 'lifecycle');
+      if (!selected.length) return;
 
-        const image = 'mp-crm:preflight-' + randomUUID();
-        if (
-          check('Production image', () =>
-            run('docker', [
-              'build',
-              '--target',
-              'production',
-              '--build-arg',
-              'MP_CRM_RELEASE_BUILD=1',
-              '-t',
-              image,
-              '.',
-            ]),
-          )
-        ) {
-          try {
-            check('Runtime operations', () =>
-              executeRuntime(
-                selected,
-                image,
-                directory,
-                plan.browser.lifecycle,
-              ),
-            );
-          } finally {
-            check('Image cleanup', () => run('docker', ['image', 'rm', image]));
-          }
+      const image = 'mp-crm:preflight-' + randomUUID();
+      if (
+        check('Production image', () =>
+          run('docker', [
+            'build',
+            '--target',
+            'production',
+            '--build-arg',
+            'REVISION=' + run('git', ['rev-parse', 'HEAD'], { output: 'pipe' }),
+            '--build-arg',
+            'PRODUCT_VERSION=' + candidateVersion(),
+            '-t',
+            image,
+            '.',
+          ]),
+        )
+      ) {
+        try {
+          check('Runtime operations', () =>
+            executeRuntime(selected, image, directory, plan.browser.lifecycle),
+          );
+        } finally {
+          check('Image cleanup', () => run('docker', ['image', 'rm', image]));
         }
       }
-    });
-  } finally {
-    // Preserve evidence, not temporary databases, binaries or build outputs.
-    for (const name of ['server-tmp', 'isolation-tmp', 'dist', 'caddy'])
-      rmSync(join(directory, name), { recursive: true, force: true });
-  }
+    }
+  });
 }
 
 async function cli() {
-  const p0 = args.includes('--critical')
-    ? inventory(root).filter((entry) => entry.priority === 'P0')
-    : null;
   switch (args[0]) {
     case 'setup':
+      run('pnpm', ['install', '--frozen-lockfile']);
       client('install', '--frozen-lockfile');
-      preparePython();
-      client('prepare:ui');
+      run('go', ['mod', 'download'], { cwd: server });
+      run('go', ['mod', 'verify'], { cwd: server });
       break;
     case 'format':
-      serverFormat();
-      clientFormat();
       repositoryFormat();
+      serverFormat();
       break;
     case 'static':
-      serverStatic();
-      clientStatic();
+      run('go', ['vet', './...'], { cwd: server });
+      client('typecheck');
+      ciStatic();
+      break;
+    case 'test': {
+      if (
+        args
+          .slice(1)
+          .some(
+            (value) => !['--critical', '--require-integration'].includes(value),
+          )
+      )
+        throw new Error('Unknown test option');
+      if (args.includes('--require-integration')) {
+        for (const group of goGroups().values())
+          run('bash', ['scripts/ci/test-go.sh', ...group], { minutes: 45 });
+      } else suite('server');
+      suite('client');
       suite('ci');
       break;
-    case 'test':
-      serverTests(
-        p0?.filter((t) => t.runner === 'pytest').map((t) => t.path),
-        requestFullIntegration,
-      );
-      clientTests(
-        p0?.filter((t) => t.runner === 'vitest').map((t) => t.path),
-        ['app/client/tests/server/*.test.mjs'],
-      );
-      nodeTests(['scripts/ci/*.test.mjs']);
-      break;
+    }
     case 'suite':
       suite(args[1]);
       break;
@@ -564,7 +421,7 @@ async function cli() {
       const [image, sha] = args.slice(1);
       node('scripts/ci/release-artifact.mjs', 'verify', image, sha);
       const operations = JSON.parse(process.env.RELEASE_OPERATIONS);
-      if (!operations.includes('lifecycle'))
+      if (!operations.includes('lifecycle') || !operations.includes('restore'))
         throw new Error(
           'Release requires exact artifact lifecycle verification',
         );

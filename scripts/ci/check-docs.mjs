@@ -1,22 +1,21 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const rootFiles = [
-  'README.md',
-  'AGENTS.md',
-  'CONTRIBUTING.md',
-  'CHANGELOG.md',
-  'SECURITY.md',
-].filter((file) => existsSync(join(root, file)));
-const docs = join(root, 'docs');
-const files = [
-  ...rootFiles.map((file) => join(root, file)),
-  ...readdirSync(docs, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
-    .map((entry) => join(entry.parentPath, entry.name)),
-];
+const files = execFileSync(
+  'git',
+  ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
+  {
+    cwd: root,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  },
+)
+  .split('\0')
+  .filter((file) => file.endsWith('.md') && existsSync(join(root, file)))
+  .map((file) => join(root, file));
 const invalid = [];
 for (const path of files) {
   const source = readFileSync(path, 'utf8');

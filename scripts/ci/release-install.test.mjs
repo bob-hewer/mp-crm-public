@@ -5,11 +5,13 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { stageDeployment } from './deployment-files.mjs';
 import { deploymentName, sha256 } from './deployment-artifact.mjs';
 
 const project = 'bob-hewer/mp-crm-public';
@@ -70,30 +72,25 @@ sys.stdout.buffer.write((base / file).read_bytes())
   const commit = 'a'.repeat(40);
   // Archive only the operational files, using the same relative paths as a release.
   const archive = join(temp, name);
+  const paths = stageDeployment(
+    (file) => readFileSync(file, 'utf8'),
+    temp,
+    candidate,
+  );
   writeFileSync(
-    join(temp, 'release.json'),
+    join(temp, 'deploy/release.json'),
     JSON.stringify({ version, commit, image: candidate }),
   );
+  const blankTemplate = readFileSync(join(temp, '.env.example'), 'utf8');
   const packageWithTemplate = (template) => {
     writeFileSync(join(temp, '.env.example'), template);
     execFileSync('tar', [
       '-czf',
       archive,
-      'compose.yaml',
-      'compose.https.yaml',
-      'compose.external-postgres.yaml',
-      'compose.external-proxy.yaml',
-      'compose.external-data.yaml',
-      'deploy/INSTALL.md',
-      'deploy/crm.sh',
-      'deploy/release.py',
-      'deploy/storage_snapshot.py',
-      'LICENSE',
       '-C',
       temp,
-      '--transform=s#^release.json$#deploy/release.json#',
-      'release.json',
-      '.env.example',
+      ...paths,
+      'deploy/release.json',
     ]);
     const checksum = sha256(readFileSync(archive));
     writeFileSync(
@@ -111,7 +108,7 @@ sys.stdout.buffer.write((base / file).read_bytes())
       }),
     );
   };
-  packageWithTemplate('MP_CRM_IMAGE=' + candidate + '\n');
+  packageWithTemplate(blankTemplate);
   const files = [name, name + '.sha256', 'release-artifact.json'];
   const tag = {
     ...releases(version),
@@ -125,9 +122,64 @@ sys.stdout.buffer.write((base / file).read_bytes())
   const result = command('fetch', version, destination);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), candidate);
+  // The PostgreSQL entrypoint switches to its own uid before running the SQL.
+  for (const root of [temp, destination]) {
+    const sql = join(root, 'deploy/go-dev/10-crm-owner.sql');
+    assert.ok(
+      statSync(sql).mode & 0o004,
+      'PostgreSQL must be able to read the mounted initializer',
+    );
+  }
+  const settings = {
+    COMPOSE_PROJECT_NAME: 'mpcrm-archive-test',
+    DB_NAME: 'mpcrm',
+    DB_USER: 'mpcrm',
+    DB_PASSWORD: 'db-test',
+    REDIS_PASSWORD: 'redis-test',
+    MP_CRM_HOST: 'localhost',
+    HTTP_PORT: '3300',
+    HTTP_TRUSTED_ORIGIN: 'http://localhost:3300',
+  };
+  writeFileSync(
+    join(destination, '.env'),
+    Object.entries(settings)
+      .map(([k, v]) => k + '=' + v + '\n')
+      .join(''),
+    { mode: 0o600 },
+  );
+  const config = JSON.parse(
+    execFileSync('docker', ['compose', 'config', '--format', 'json'], {
+      cwd: destination,
+      env: { PATH: process.env.PATH, HOME: process.env.HOME },
+    }),
+  );
+  assert.deepEqual(Object.keys(config.services).sort(), [
+    'db',
+    'proxy',
+    'redis',
+    'server',
+  ]);
+  const { proxy, server } = config.services;
+  assert.equal(proxy.image, candidate);
+  assert.equal(server.image, candidate);
+  assert.equal(
+    server.environment.HTTP_TRUSTED_ORIGIN,
+    settings.HTTP_TRUSTED_ORIGIN,
+  );
+  assert.equal(proxy.ports[0].host_ip, '127.0.0.1');
+  assert.equal(proxy.ports[0].published, settings.HTTP_PORT);
+  for (const [service, spec] of Object.entries(config.services)) {
+    assert.equal(spec.build, undefined);
+    if (service !== 'proxy') assert.equal(spec.ports, undefined);
+    for (const mount of spec.volumes ?? []) {
+      if (mount.type !== 'bind') continue;
+      assert.ok(mount.source.startsWith(destination + '/'));
+      assert.ok(statSync(mount.source).isFile());
+    }
+  }
   assert.equal(
     readFileSync(join(destination, '.env.example'), 'utf8'),
-    'MP_CRM_IMAGE=' + candidate + '\n',
+    blankTemplate,
   );
   assert.deepEqual(
     JSON.parse(readFileSync(join(destination, 'deploy/release.json'))),
@@ -155,17 +207,15 @@ sys.stdout.buffer.write((base / file).read_bytes())
     /evidence does not match/,
   );
 
-  const blankTemplate = 'MP_CRM_IMAGE=\nMP_CRM_IMAGE_TAG=\n\nDB_PASSWORD=\n';
+  const compose = join(temp, 'compose.yaml');
+  const original = readFileSync(compose, 'utf8');
+  writeFileSync(compose, original.replace(candidate, 'mp-crm:latest'));
   packageWithTemplate(blankTemplate);
-  const modernDestination = join(temp, 'modern');
-  const modern = command('unpack', version, temp, modernDestination);
-  assert.equal(modern.status, 0, modern.stderr);
-  assert.equal(modern.stdout.trim(), candidate);
-  assert.equal(
-    readFileSync(join(modernDestination, '.env.example'), 'utf8'),
-    blankTemplate,
+  assert.match(
+    command('unpack', version, temp, join(temp, 'invalid')).stderr,
+    /verified image/,
   );
-
+  writeFileSync(compose, original);
   for (const invalidTemplate of [
     blankTemplate + 'MP_CRM_IMAGE=\n',
     blankTemplate.replace('DB_PASSWORD=', 'DB_PASSWORD=filled'),

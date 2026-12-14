@@ -1,12 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import {
-  closeSync,
-  openSync,
-  readFileSync,
-  realpathSync,
-  mkdirSync,
-} from 'node:fs';
+import { readFileSync, realpathSync, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -55,17 +49,16 @@ export function collectChecks(execute) {
     throw new AggregateError(failures, `${failures.length} checks failed`);
 }
 
-export function verifyReport(report) {
+export function verifyReport(report, runner, files) {
   // Native runners return success for explicit skips, including missing services.
+  if (!['node', 'vitest'].includes(runner) || !files.length)
+    throw new Error('Expected a nonempty Node or Vitest selection');
   run('python3', [
-    '-c',
-    [
-      'import sys, xml.etree.ElementTree as ET',
-      'cases = ET.parse(sys.argv[1]).findall(".//testcase")',
-      'skipped = [case.get("name") for case in cases if case.find("skipped") is not None]',
-      'if not cases or skipped: sys.exit(f"Mandatory selection: {len(cases)} cases, skipped {skipped}")',
-    ].join('\n'),
+    '-I',
+    'scripts/ci/check-report.py',
     report,
+    runner,
+    ...files,
   ]);
 }
 export function nodeTests(files, report, env = process.env) {
@@ -79,80 +72,12 @@ export function nodeTests(files, report, env = process.env) {
       ]
     : [];
   run(process.execPath, ['--test', ...reporters, ...files], { env });
-  if (report) verifyReport(report);
+  if (report) verifyReport(report, 'node', files);
 }
-export function withDatabase(test) {
-  const project = 'mp-crm-preflight-' + randomUUID();
-  const compose = (...argv) =>
-    run(
-      'docker',
-      [
-        'compose',
-        '--env-file',
-        '/dev/null',
-        '-p',
-        project,
-        '-f',
-        'app/server/compose.test.yaml',
-        '-f',
-        'app/server/compose.preflight.yaml',
-        ...argv,
-      ],
-      { output: 'pipe' },
-    );
-  try {
-    compose('up', '-d', '--wait', '--wait-timeout', '90', 'postgres', 'redis');
-    const endpoint = (service, port) => {
-      const match = /^127\.0\.0\.1:(\d+)$/.exec(compose('port', service, port));
-      if (!match)
-        throw new Error(`Expected a private loopback port for ${service}`);
-      return match[0];
-    };
-    test({
-      ...process.env,
-      MP_CRM_TEST_DATABASE_URL: `postgresql+psycopg://mp_crm_test:test_only@${endpoint('postgres', '5432')}/mp_crm_test`,
-      MP_CRM_TEST_REDIS_URL: `redis://${endpoint('redis', '6379')}/0`,
-      MP_CRM_TEST_POSTGRES_CONTAINER: compose('ps', '-q', 'postgres'),
-    });
-  } finally {
-    compose('down', '--volumes', '--remove-orphans');
-  }
-}
-export function caddyContract(directory) {
-  const image = /^FROM (\S+) AS caddy$/im.exec(
-    readFileSync(join(root, 'Dockerfile'), 'utf8'),
-  )?.[1];
-  if (!image) throw new Error('Production Caddy image not found');
-  const binary = join(directory, 'caddy');
-  const fd = openSync(binary, 'wx', 0o700);
-  try {
-    run(
-      'docker',
-      [
-        'run',
-        '--rm',
-        '--network',
-        'none',
-        '--entrypoint',
-        'cat',
-        image,
-        '/usr/bin/caddy',
-      ],
-      { output: fd },
-    );
-  } finally {
-    closeSync(fd);
-  }
-  nodeTests(['deploy/tests/caddy.test.mjs'], join(directory, 'caddy.xml'), {
-    ...process.env,
-    CADDY_BINARY: binary,
-  });
-}
-
 function browserImage() {
   const { version } = JSON.parse(
     readFileSync(
-      join(root, 'app/node_modules/@playwright/test/package.json'),
+      join(root, 'mp-frontend/node_modules/@playwright/test/package.json'),
       'utf8',
     ),
   );
@@ -180,7 +105,9 @@ export function browserFixtures(
       '-e',
       'HOME=/tmp',
       '-v',
-      `${join(root, 'app')}:/workspace/app`,
+      `${join(root, 'mp-frontend')}:/workspace/mp-frontend`,
+      '-v',
+      `${join(root, 'mp-packages')}:/workspace/mp-packages:ro`,
       '-v',
       `${join(root, 'scripts')}:/workspace/scripts:ro`,
       '-v',
@@ -207,7 +134,9 @@ function lifecycle(image, liveSpecs) {
   const path = '/' + randomUUID();
   // Resolve from Playwright's own package so this works with pnpm's strict tree.
   const cli = createRequire(
-    realpathSync(join(root, 'app/node_modules/@playwright/test/package.json')),
+    realpathSync(
+      join(root, 'mp-frontend/node_modules/@playwright/test/package.json'),
+    ),
   );
   const playwright = createRequire(cli.resolve('playwright/package.json'));
   const directory = dirname(playwright.resolve('playwright-core/package.json'));
@@ -271,8 +200,10 @@ export function executeRuntime(
     if (operations.includes('lifecycle'))
       check('Lifecycle', () => lifecycle(image, liveSpecs));
     if (operations.includes('restore'))
-      check('Restore', () =>
-        run(process.execPath, ['scripts/ci/restore-drill.mjs', image]),
+      check('Install, pause, restart and restore', () =>
+        run('bash', ['scripts/ci/test-go-production.sh', image], {
+          minutes: 45,
+        }),
       );
     if (operations.includes('upgrade') || transitionReport)
       check('Compose transitions', () =>

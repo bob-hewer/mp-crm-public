@@ -188,6 +188,9 @@ importers:
       node:
         specifier: runtime:26.14.0
         version: runtime:26.14.0
+      prettier:
+        specifier: 3.9.6
+        version: 3.9.6
 
 packages:
 
@@ -312,6 +315,13 @@ packages:
     version: 26.14.0
     hasBin: true
 
+  prettier@3.9.6:
+    resolution: {integrity: sha512-OpN0zzVdiaiAhxpuuj5efpIS4sY9j7bY6uR5mnj5yPzGkdkjNKSJeUThPb60Jw29QuAZgA4o+/iB49kFiaBX6g==}
+    engines: {node: '>=14'}
+    hasBin: true
+
 snapshots:
 
   node@runtime:26.14.0: {}
+
+  prettier@3.9.6: {}

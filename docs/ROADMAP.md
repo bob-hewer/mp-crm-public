@@ -4,12 +4,12 @@
 
 - Stabilize existing capabilities and resolve critical defects.
 - Improve the architecture, documentation, test coverage, and release automation.
-- Extend the [backend preview](RELEASING.md#go-backend-preview) into an installable release. Verify upgrades, failed upgrades and full recovery of an installation in an empty environment.
+- Qualify the [application archive](RELEASING.md#application-image-and-deployment-archive) against a compatible earlier release. Verify upgrades, failed upgrades and full recovery of an installation in an empty environment.
 - Extend [isolated recovery checks](OPERATIONS.md#backup-and-recovery) to cover queued jobs and workflows waiting for input. Keep file storage independent of CRM backups.
 
 ## Platform Development
 
-- Connect [versioned layouts](architecture/LAYOUTS.md) to a visual editor and configurable navigation.
+- Extend [card layout editing](architecture/LAYOUTS.md) to more surfaces and support configurable navigation.
 - Extend the [portable object and record package](architecture/RECORD_EXCHANGE.md#portable-configuration) to additional kinds of configuration. The [version 1 ZIP reader](architecture/GO_LEGACY_IMPORT.md) remains available for earlier exports.
 - Extend metadata configuration and automation.
 - Evaluate formula extensions in this order.

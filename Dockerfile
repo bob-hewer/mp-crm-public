@@ -10,10 +10,12 @@ COPY mp-backend/ ./
 FROM go-source AS go-build
 
 ARG REVISION=local
+ARG PRODUCT_VERSION
 RUN --network=none case "$REVISION" in local) ;; *[!0-9a-f]*|'') exit 1 ;; esac \
+    && version="${PRODUCT_VERSION:-preview-$REVISION}" \
     && go build -mod=readonly -buildvcs=false -trimpath \
-       -ldflags="-s -w -X mpcrm/internal/cli.buildVersion=preview-$REVISION" -o /out/mpcrm ./cmd \
-    && /out/mpcrm version | grep -Fx "mpcrm version preview-$REVISION"
+       -ldflags="-s -w -X mpcrm/internal/cli.buildVersion=$version" -o /out/mpcrm ./cmd \
+    && /out/mpcrm version | grep -Fx "mpcrm version $version"
 
 # Standalone backend preview. No frontend or build tools in this image.
 FROM alpine:3.25.0 AS go-production
@@ -30,6 +32,37 @@ EXPOSE 3200
 HEALTHCHECK --interval=10s --timeout=5s --start-period=90s CMD mpcrm --output ndjson status | grep -Fq '"applicationState":"ready"'
 ENTRYPOINT ["/usr/local/bin/mpcrm"]
 CMD ["start"]
+
+FROM node:26.14.0-bookworm-slim AS web-build
+
+WORKDIR /workspace/mp-frontend
+COPY mp-frontend/package.json mp-frontend/pnpm-lock.yaml mp-frontend/pnpm-workspace.yaml ./
+COPY mp-packages/fullcalendar-gantt/package.json ../mp-packages/fullcalendar-gantt/
+COPY mp-packages/fullcalendar-gantt/patches/*.patch ../mp-packages/fullcalendar-gantt/patches/
+RUN --mount=type=cache,target=/root/.npm \
+    --mount=type=cache,target=/root/.local/share/pnpm/store \
+    npm install --global "$(node -p 'require("./package.json").packageManager')" \
+    && pnpm install --frozen-lockfile
+COPY mp-packages/fullcalendar-gantt/src/ ../mp-packages/fullcalendar-gantt/src/
+COPY mp-packages/fullcalendar-gantt/styles.css ../mp-packages/fullcalendar-gantt/
+COPY mp-frontend/index.html mp-frontend/tsconfig.json mp-frontend/vite.config.ts ./
+COPY mp-frontend/src/ src/
+COPY mp-frontend/resources/ resources/
+COPY mp-frontend/public/ public/
+COPY package.json ../package.json
+RUN --network=none node -e 'require("node:assert").equal(require("./package.json").version, require("../package.json").version)' \
+    && node node_modules/vite/bin/vite.js build && test -s dist/index.html
+
+FROM caddy:2.11.9-alpine AS caddy
+
+# Both services run this image. Only the proxy selects Caddy as its entrypoint.
+FROM go-production AS production
+COPY --from=caddy /usr/bin/caddy /usr/bin/caddy
+COPY deploy/licenses/Caddy.txt /usr/share/licenses/caddy/LICENSE
+COPY deploy/go-production/Caddyfile /etc/caddy/Caddyfile
+COPY deploy/go-production/catalog.json /usr/share/mpcrm/catalog.json
+COPY --from=web-build /workspace/mp-frontend/dist/ /usr/share/mpcrm/web/
+RUN --network=none MP_CRM_HOST=localhost caddy validate --config /etc/caddy/Caddyfile
 
 # Keep the development image as the default for existing Compose users.
 FROM go-source AS development

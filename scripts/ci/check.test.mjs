@@ -7,103 +7,39 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import {
   partsFor,
-  shardFiles,
-  distributePytest,
+  goGroups,
   distributeBrowser,
   browserShardFiles,
   nativeProgress,
 } from './check-parts.mjs';
-import { collectChecks } from './check-environment.mjs';
+import { collectChecks, verifyReport } from './check-environment.mjs';
 
 const runner = fileURLToPath(new URL('./check.mjs', import.meta.url));
-const database = 'MP_CRM_TEST_DATABASE_URL';
-const redis = 'MP_CRM_TEST_REDIS_URL';
-const postgresContainer = 'MP_CRM_TEST_POSTGRES_CONTAINER';
-
-function check(settings, requireIntegration = true) {
-  const directory = mkdtempSync(join(tmpdir(), 'mp-crm-check-prerequisites-'));
-  try {
-    const env = Object.fromEntries(
-      Object.entries(process.env).filter(
-        ([name]) =>
-          name.toUpperCase() !== 'PATH' &&
-          ![database, redis, postgresContainer].includes(name),
-      ),
-    );
-    // No dependency executable is available: even an incorrectly accepted guard
-    // cannot start pytest, package checks, Redis or PostgreSQL from this test.
-    const result = spawnSync(
-      process.execPath,
-      [
-        runner,
-        'test',
-        ...(requireIntegration ? ['--require-integration'] : []),
-      ],
-      { encoding: 'utf8', env: { ...env, PATH: directory, ...settings } },
-    );
-    assert.equal(result.error, undefined);
-    assert.notEqual(result.status, 0);
-    return (result.stdout + result.stderr).replaceAll('\r\n', '\n');
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-}
-
-test('full release validation rejects missing PostgreSQL and Redis before invoking dependencies', () => {
-  const error = check({});
-  assert.match(
-    error,
-    /missing: MP_CRM_TEST_DATABASE_URL, MP_CRM_TEST_REDIS_URL/,
+test('each Go runner owns a disposable database and rejects missing or extra shards', () => {
+  const groups = goGroups();
+  assert.deepEqual(
+    [...groups.values()],
+    [
+      ['core'],
+      ['application'],
+      ['postgres', '1', '4'],
+      ['postgres', '2', '4'],
+      ['postgres', '3', '4'],
+      ['postgres', '4', '4'],
+    ],
   );
-  assert.doesNotMatch(error, /spawnSync uv/);
-});
-
-test('each required integration URL is checked independently without revealing configured secrets', () => {
-  const privateValue = 'private-connection-value-must-not-be-printed';
-  for (const missing of [database, redis, postgresContainer]) {
-    const settings = {
-      [database]: privateValue,
-      [redis]: privateValue,
-      [postgresContainer]: privateValue,
-    };
-    delete settings[missing];
-    const error = check(settings);
-    assert.match(error, new RegExp(`missing: ${missing}(?:\\n|$)`));
-    assert.ok(!error.includes(privateValue));
-    assert.doesNotMatch(error, /spawnSync uv/);
+  for (const argv of [
+    [],
+    ['core', 'extra'],
+    ['postgres', '0', '4'],
+    ['postgres', '5', '4'],
+  ]) {
+    const result = spawnSync('bash', ['scripts/ci/test-go.sh', ...argv], {
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /Usage:/);
   }
-});
-
-test('blank integration URLs fail instead of silently selecting a smaller suite', () => {
-  const error = check({ [database]: ' ', [redis]: '\t' });
-  assert.match(
-    error,
-    /missing: MP_CRM_TEST_DATABASE_URL, MP_CRM_TEST_REDIS_URL/,
-  );
-});
-
-test('configured integration URLs pass the guard without running external checks in this test', () => {
-  const error = check({
-    [database]: 'configured-test-db',
-    [redis]: 'configured-test-redis',
-    [postgresContainer]: 'disposable-postgres',
-  });
-  assert.doesNotMatch(error, /Required integration testing needs/);
-  assert.match(error, /spawnSync uv ENOENT/);
-});
-
-test('ordinary local mode does not require integration URLs', () => {
-  const error = check({}, false);
-  assert.doesNotMatch(error, /Required integration testing needs/);
-  assert.match(error, /spawnSync uv ENOENT/);
-  assert.match(error, /not integration/);
-});
-
-test('ordinary local mode keeps PostgreSQL discovery without requiring Redis', () => {
-  const error = check({ [database]: 'configured-test-db' }, false);
-  assert.doesNotMatch(error, /Required integration testing needs/);
-  assert.match(error, /spawnSync uv ENOENT/);
-  assert.doesNotMatch(error, /not integration/);
 });
 
 test('release runtime rejects a mutable tag before starting the planned operations', () => {
@@ -169,24 +105,36 @@ test('mandatory Node contracts reject a successful runner with skipped cases', (
   }
 });
 
-test('parallel pytest groups cover every selected file exactly once', () => {
-  const files = Array.from({ length: 17 }, (_, i) => `test-${i}.py`);
+test('JUnit evidence must match the planned Node and Vitest files exactly', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'mp-crm-file-evidence-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const report = join(directory, 'results.xml');
+  for (const [kind, attribute, file, other] of [
+    ['node', 'file', 'scripts/ci/check.test.mjs', 'scripts/ci/extra.test.mjs'],
+    ['vitest', 'classname', 'src/App.test.tsx', 'src/Extra.test.tsx'],
+  ]) {
+    const observed = kind === 'node' ? join(process.cwd(), file) : file;
+    writeFileSync(
+      report,
+      `<testsuites><testcase name="passes" ${attribute}="${observed}"/></testsuites>`,
+    );
+    verifyReport(report, kind, [file]);
+    assert.throws(() => verifyReport(report, kind, [file, other]));
+    assert.throws(() => verifyReport(report, kind, [other]));
+  }
+});
+
+test('preflight executes each Go group once and leaves exact release runtime to the candidate job', () => {
   const plan = {
     suites: ['docs', 'server', 'client'],
     operations: ['browser-fixtures', 'lifecycle', 'restore'],
-    files: { pytest: files },
-    browser: {
-      'browser-fixtures': ['app/client/tests/e2e/example.spec.ts'],
-    },
+    browser: { 'browser-fixtures': ['mp-frontend/e2e/example.spec.ts'] },
   };
-  const parts = partsFor({ plan, releaseSource: false });
-  const selected = parts
-    .filter((part) => part.startsWith('pytest-'))
-    .flatMap((part) => shardFiles(plan, part));
-
-  assert.deepEqual(selected.sort(), [...files].sort());
-  assert.equal(new Set(selected).size, files.length);
-  assert.equal(parts.length, 11);
+  const parts = partsFor({ plan });
+  assert.deepEqual(
+    parts.filter((part) => part.startsWith('go-')),
+    [...goGroups().keys()],
+  );
   assert.ok(parts.includes('runtime'));
   assert.ok(!partsFor({ plan, releaseSource: true }).includes('runtime'));
 });
@@ -208,26 +156,7 @@ test('independent checks continue after failure without returning success', () =
   assert.equal(continued, true);
 });
 
-test('weighted pytest distribution is balanced and deterministic', () => {
-  const files = Array.from({ length: 12 }, (_, i) => `test-${i}.py`);
-  const values = [12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
-  const weights = Object.fromEntries(files.map((file, i) => [file, values[i]]));
-  const groups = distributePytest(files, weights);
-  const loads = groups.map((group) =>
-    group.reduce((sum, file) => sum + weights[file], 0),
-  );
-
-  assert.equal(groups.length, 6);
-  assert.deepEqual(groups.flat().sort(), [...files].sort());
-  assert.ok(Math.max(...loads) - Math.min(...loads) <= 1);
-  assert.deepEqual(distributePytest([...files].reverse(), weights), groups);
-});
-
 test('native progress reads completed tests rather than estimated duration', () => {
-  assert.equal(
-    nativeProgress('pytest-1', '[gw0] [ 42%] PASSED test_a.py::test_a'),
-    '42% tests',
-  );
   assert.equal(
     nativeProgress(
       'browser',
@@ -241,22 +170,19 @@ test('native progress reads completed tests rather than estimated duration', () 
 test('hosted browser shards preserve every selected spec exactly once', () => {
   const files = Array.from(
     { length: 41 },
-    (_, i) => `app/client/tests/e2e/example-${i}.spec.ts`,
+    (_, i) => `mp-frontend/e2e/example-${i}.spec.ts`,
   );
   const plan = {
     suites: ['client', 'server'],
     operations: ['browser-fixtures', 'lifecycle', 'restore'],
-    files: {
-      pytest: Array.from({ length: 17 }, (_, i) => `test-${i}.py`),
-    },
     browser: {
       'browser-fixtures': files,
-      lifecycle: ['app/client/tests/e2e/live.spec.ts'],
+      lifecycle: ['mp-frontend/e2e/live.spec.ts'],
     },
   };
 
   const local = { plan, releaseSource: false };
-  assert.equal(partsFor(local).length, 11);
+  assert.equal(partsFor(local).length, 10);
   assert.deepEqual(
     browserShardFiles(local, 'browser').sort(),
     [...files].sort(),
@@ -264,7 +190,7 @@ test('hosted browser shards preserve every selected spec exactly once', () => {
 
   const hosted = { ...local, browserShards: 4 };
   const parts = partsFor(hosted);
-  assert.equal(parts.length, 14);
+  assert.equal(parts.length, 13);
   assert.deepEqual(
     parts.filter((p) => p.startsWith('browser-')),
     ['browser-1', 'browser-2', 'browser-3', 'browser-4'],

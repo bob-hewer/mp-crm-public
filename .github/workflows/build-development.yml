@@ -28,7 +28,6 @@ jobs:
           target: development
           push: true
           tags: ${{ steps.repository.outputs.name }}:dev-sha-${{ github.sha }}
-          build-args: MP_CRM_RELEASE_BUILD=0
           labels: org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=development
           cache-to: type=gha,mode=max,scope=development

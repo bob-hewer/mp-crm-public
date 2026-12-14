@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
-import { compareVersions, pythonVersion, releaseChannel } from './version.mjs';
+import { compareVersions, parseVersion, releaseChannel } from './version.mjs';
 import { deploymentName, sha256 } from './deployment-artifact.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -13,20 +13,10 @@ const requireState = (condition, message) => {
 
 export function publicationVersion(read) {
   const version = JSON.parse(read('package.json')).version;
-  const expectedPython = pythonVersion(version);
-  const python = read('app/server/pyproject.toml')
-    .replaceAll('\r\n', '\n')
-    .match(/^version = "([^"]+)"$/m)?.[1];
-  const locked = read('app/server/uv.lock')
-    .replaceAll('\r\n', '\n')
-    .split('[[package]]')
-    .find((part) => /^name = "mp-crm-server"$/m.test(part))
-    ?.match(/^version = "([^"]+)"$/m)?.[1];
+  parseVersion(version);
   requireState(
-    JSON.parse(read('app/package.json')).version === version &&
-      python === expectedPython &&
-      locked === expectedPython,
-    'Publication version differs between manifests or uv.lock',
+    JSON.parse(read('mp-frontend/package.json')).version === version,
+    'Publication version differs between product and React manifests',
   );
   return version;
 }

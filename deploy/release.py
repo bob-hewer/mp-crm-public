@@ -22,16 +22,20 @@ DIGEST = r"sha256:[0-9a-f]{64}"
 REQUIRED = {
     "LICENSE",
     "compose.yaml",
-    "compose.https.yaml",
-    "compose.external-postgres.yaml",
-    "compose.external-proxy.yaml",
-    "compose.external-data.yaml",
     ".env.example",
     "deploy/INSTALL.md",
-    "deploy/crm.sh",
+    "deploy/go-backup.py",
+    "deploy/go-dev/start-postgres.sh",
+    "deploy/go-dev/start-redis.sh",
+    "deploy/go-dev/10-crm-owner.sql",
+    "scripts/dev/test-up.sh",
+    "scripts/dev/test-down.sh",
     "deploy/release.json",
-    "deploy/storage_snapshot.py",
     "deploy/release.py",
+}
+REQUIRED_SETTINGS = {
+    "COMPOSE_PROJECT_NAME", "DB_NAME", "DB_USER", "DB_PASSWORD",
+    "REDIS_PASSWORD", "MP_CRM_HOST", "HTTP_TRUSTED_ORIGIN",
 }
 
 
@@ -225,10 +229,7 @@ def unpack(version, assets, destination, allow_local):
                 if (
                     not member.isfile()
                     or path in members
-                    or not re.fullmatch(
-                        r"(?:compose(?:\.[a-z0-9_-]+)?\.yaml|deploy/[a-zA-Z0-9_-]+\.(?:json|py|sh)|\.env\.example|deploy/INSTALL\.md|deploy/adopt-legacy-database\.sql|LICENSE|THIRD_PARTY_NOTICES\.md)",
-                        path,
-                    )
+                    or path not in REQUIRED
                 ):
                     raise ValueError(
                         message(
@@ -246,9 +247,13 @@ def unpack(version, assets, destination, allow_local):
                         )
                     )
                 target = stage / path
-                target.parent.mkdir(exist_ok=True)
+                target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(package.extractfile(member).read())
-                target.chmod(0o700 if path.endswith(".sh") else 0o600)
+                # The bind-mounted SQL runs under the container's postgres uid.
+                if path == "deploy/go-dev/10-crm-owner.sql":
+                    target.chmod(0o644)
+                else:
+                    target.chmod(0o700 if path.endswith(".sh") else 0o600)
         if not REQUIRED.issubset(members):
             raise ValueError(
                 message(
@@ -268,21 +273,20 @@ def unpack(version, assets, destination, allow_local):
             line for line in (stage / ".env.example").read_text().splitlines()
             if line and not line.startswith("#")
         ]
-        image_settings = [
-            line for line in template if line.startswith("MP_CRM_IMAGE=")
-        ]
-        # Published legacy archives carry an image pin in the template. New
-        # archives keep operator settings empty and pin evidence in release.json.
-        blank_template = (
-            image_settings == ["MP_CRM_IMAGE="]
-            and len(template) == len(set(template))
-            and all(re.fullmatch(r"[A-Z][A-Z0-9_]*=", line) for line in template)
-        )
-        if image_settings != ["MP_CRM_IMAGE=" + image] and not blank_template:
+        if sorted(template) != sorted(name + "=" for name in REQUIRED_SETTINGS):
             raise ValueError(
                 message(
-                    "Production template must be blank or select the verified legacy image",
-                    "Параметры шаблона должны быть пустыми либо указывать на проверенный образ старого релиза",
+                    "Production template must contain only the required blank settings",
+                    "Шаблон должен содержать только обязательные пустые настройки",
+                )
+            )
+        compose = (stage / "compose.yaml").read_text().splitlines()
+        pins = [line for line in compose if line.startswith("x-crm-image:")]
+        if pins != ["x-crm-image: &crm-image " + image] or compose.count("    image: *crm-image") != 2:
+            raise ValueError(
+                message(
+                    "Production Compose must select the verified image",
+                    "В Compose требуется проверенный образ поставки",
                 )
             )
         # A same-filesystem replacement also leaves the destination empty on interruption.

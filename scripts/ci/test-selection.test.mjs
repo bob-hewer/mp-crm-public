@@ -5,7 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { browserFileFilters, verifyBrowserReport } from './browser-results.mjs';
+import {
+  browserFileFilters,
+  verifyBrowserDiscovery,
+  verifyBrowserReport,
+} from './browser-results.mjs';
 import {
   classifyTest,
   inventory,
@@ -17,13 +21,13 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const tests = inventory(root);
 const plan = (paths, options) => planChecks(paths, { tests, ...options });
 const docs = ['docs/TESTING.md'];
-const client = ['app/client/src/core/ui/AppVersion.vue'];
+const client = ['mp-frontend/src/App.tsx'];
 const release = (paths, releaseType, options) =>
   plan(paths, { target: 'release', releaseType, ...options });
 
 test('fixture and lifecycle drivers receive the exact planned specs, including nested and new live specs', () => {
-  const nested = 'app/client/tests/e2e/accounts/login-form.spec.ts';
-  const live = 'app/client/tests/e2e/session/new-contract.spec.ts';
+  const nested = 'mp-frontend/e2e/accounts/login-form.spec.ts';
+  const live = 'mp-frontend/e2e/session/new-contract.spec.ts';
   const additions = [
     { path: nested, ...classifyTest(nested) },
     { path: live, ...classifyTest(live), operation: 'lifecycle' },
@@ -35,11 +39,7 @@ test('fixture and lifecycle drivers receive the exact planned specs, including n
   const lifecycle = browserFileFilters(full.browser.lifecycle).map(
     (filter) => new RegExp(filter),
   );
-  for (const path of [
-    nested,
-    live,
-    'app/client/tests/e2e/login-form.spec.ts',
-  ]) {
+  for (const path of [nested, live, 'mp-frontend/e2e/auth-live.spec.ts']) {
     const absolute = join(root, path);
     assert.equal(
       fixture.some((pattern) => pattern.test(absolute)),
@@ -62,7 +62,7 @@ test('fixture and lifecycle drivers receive the exact planned specs, including n
 test('browser evidence requires every planned file and successful execution of its cases', () => {
   const temp = mkdtempSync(join(tmpdir(), 'mp-crm-browser-report-'));
   const file = 'nested/login-form.spec.ts';
-  const path = 'app/client/tests/e2e/' + file;
+  const path = 'mp-frontend/e2e/' + file;
   const report = join(temp, 'report.json');
   const stats = { expected: 1, skipped: 0, unexpected: 0, flaky: 0 };
   const passed = { expectedStatus: 'passed', results: [{ status: 'passed' }] };
@@ -80,17 +80,11 @@ test('browser evidence requires every planned file and successful execution of i
     verifyBrowserReport(report, [path]);
     assert.throws(
       () =>
-        verifyBrowserReport(report, [
-          path,
-          'app/client/tests/e2e/other.spec.ts',
-        ]),
+        verifyBrowserReport(report, [path, 'mp-frontend/e2e/other.spec.ts']),
       /Missing browser specs/,
     );
     assert.throws(
-      () =>
-        verifyBrowserReport(report, [
-          'app/client/tests/e2e/login-form.spec.ts',
-        ]),
+      () => verifyBrowserReport(report, ['mp-frontend/e2e/auth-live.spec.ts']),
       /Unplanned browser spec/,
     );
     write([]);
@@ -113,33 +107,78 @@ test('browser evidence requires every planned file and successful execution of i
   }
 });
 
-test('classifications reflect production imports, real Redis, UI priorities and load contracts', () => {
-  const item = (name) => {
-    const found = tests.find(({ path }) => path.endsWith('/' + name));
-    assert.ok(found, name);
+test('Playwright discovery must include all registered specs and no unclassified files', () => {
+  const file = 'workspace.spec.ts';
+  const planned = ['mp-frontend/e2e/' + file];
+  const found = { suites: [{ file }], errors: [] };
+  verifyBrowserDiscovery(found, planned);
+  assert.throws(
+    () => verifyBrowserDiscovery({ suites: [], errors: [] }, planned),
+    /Missing/,
+  );
+  assert.throws(
+    () =>
+      verifyBrowserDiscovery(
+        { suites: [{ file }, { file: 'unknown.spec.ts' }], errors: [] },
+        planned,
+      ),
+    /Unplanned/,
+  );
+});
+
+test('classifications mirror native discovery and distinguish live sessions from fixtures', () => {
+  const item = (path) => {
+    const found = tests.find((test) => test.path === path);
+    assert.ok(found, path);
     return found;
   };
-  const redis = item('test_cache_publication_redis.py');
-  assert.ok(redis.types.includes('integration'));
-  assert.ok(redis.areas.includes('cache'));
-  const acl = item('test_acl_perf_baseline_postgres.py');
-  assert.ok(
-    acl.types.includes('performance') && acl.types.includes('integration'),
+  assert.deepEqual(item('mp-backend/cmd/process_linux_test.go').types, [
+    'integration',
+  ]);
+  assert.equal(item('mp-frontend/src/App.test.tsx').runner, 'vitest');
+  assert.equal(
+    item('mp-frontend/e2e/auth-live.spec.ts').operation,
+    'lifecycle',
   );
-  assert.equal(acl.priority, 'P0');
-  assert.equal(item('icon-catalogue.test.ts').priority, 'P2');
-  assert.equal(item('calendar-order.test.ts').priority, 'P1');
-  assert.equal(item('live-stack.spec.ts').operation, 'lifecycle');
-  assert.equal(item('test_pytest_basetemp_probe.py').operation, 'isolation');
+  assert.equal(
+    item('mp-frontend/e2e/record-live.spec.ts').operation,
+    'browser-fixtures',
+  );
+  assert.equal(item('deploy/tests/go_backup.py').priority, 'P0');
+  assert.equal(item('scripts/dev/test_benchmark_tables.py').runner, 'python');
+});
+
+test('lockfile and shared fixture changes select all client tests', () => {
+  const full = plan(undefined);
+  for (const path of [
+    'pnpm-lock.yaml',
+    'mp-frontend/pnpm-lock.yaml',
+    'mp-frontend/e2e/iam.ts',
+  ]) {
+    const change = plan([path]);
+    assert.ok(change.suites.includes('ci'), path);
+    assert.ok(change.suites.includes('client'), path);
+    assert.deepEqual(change.files.vitest, full.files.vitest, path);
+    assert.deepEqual(change.browser, full.browser, path);
+  }
+  for (const name of [
+    'iam-password',
+    'workspace',
+    'workspace-builder-board',
+    'workspace-calendar',
+  ]) {
+    const path = `mp-frontend/e2e/${name}.spec.ts`;
+    assert.deepEqual(plan([path]).browser['browser-fixtures'], [path]);
+  }
 });
 
 test('native discovery includes new and nested tests; unsupported test entry points fail validation', () => {
   const temp = mkdtempSync(join(tmpdir(), 'mp-crm-test-discovery-'));
   try {
     execFileSync('git', ['init', '-q'], { cwd: temp });
-    const nested = 'app/server/tests/nested/new_behavior_test.py';
-    mkdirSync(join(temp, 'app/server/tests/nested'), { recursive: true });
-    writeFileSync(join(temp, nested), 'def test_new_behavior(): pass\n');
+    const nested = 'mp-backend/internal/nested/new_behavior_test.go';
+    mkdirSync(join(temp, 'mp-backend/internal/nested'), { recursive: true });
+    writeFileSync(join(temp, nested), 'package nested\n');
     const [found] = inventory(temp);
     assert.equal(found.path, nested);
     assert.equal(found.priority, 'P0');
@@ -166,47 +205,34 @@ test('documentation changes skip runtime unless expanded; unmapped changes and a
   }
   for (const action of [
     'browser-fixtures',
-    'compose',
-    'caddy',
+    'contracts',
     'lifecycle',
     'restore',
-    'recovery',
-    'isolation',
   ])
     assert.ok(full.operations.includes(action), action);
   assert.ok(!full.operations.includes('upgrade'));
 });
 
-test('shared formula and field rules fixtures reach the client and server on both PR targets', () => {
-  for (const [fixture, vitest, pytest] of [
-    [
-      'app/client/tests/fixtures/formula-cases.json',
-      'app/client/tests/unit/workflow-expression.test.ts',
-      'app/server/tests/test_calculations_language.py',
-    ],
-    [
-      'app/client/tests/fixtures/field-rule-cases.json',
-      'app/client/tests/unit/field-rules.test.ts',
-      'app/server/tests/test_field_rules.py',
-    ],
-  ]) {
-    for (const target of ['develop', 'main']) {
-      const fixtureOnly = plan([fixture], { target });
-      assert.ok(fixtureOnly.files.vitest.includes(vitest));
-      assert.ok(fixtureOnly.files.pytest.includes(pytest));
-    }
+test('shared rules fixtures reach the client and server on both PR targets', () => {
+  for (const target of ['develop', 'main']) {
+    const fixture = plan(
+      ['mp-backend/internal/core/expressions/testdata/filter-cases.json'],
+      { target },
+    );
+    assert.ok(fixture.files.vitest.includes('mp-frontend/src/App.test.tsx'));
+    assert.ok(fixture.files.go.length > 0);
   }
 });
 
 test('component changes include transitive consumers and stable PR runtime acceptance', () => {
-  const database = plan(['app/server/src/mp_crm/orm/unit_of_work.py'], {
+  const database = plan(['mp-backend/internal/postgres/records.go'], {
     target: 'main',
   });
   assert.ok(
     database.areas.includes('api') && database.areas.includes('client'),
   );
   assert.ok(
-    database.files.pytest.length &&
+    database.files.go.length &&
       database.files.vitest.length &&
       database.files.playwright.length,
   );
@@ -220,31 +246,22 @@ test('component changes include transitive consumers and stable PR runtime accep
   assert.equal(plan(client, { target: 'main' }).smoke, true);
   assert.ok(!develop.suites.includes('server'));
   assert.ok(
-    plan(['app/client/tests/e2e/login-form.spec.ts'], { target: 'develop' })
-      .smoke,
+    plan(['mp-frontend/e2e/auth-live.spec.ts'], { target: 'develop' }).smoke,
   );
 });
 
-test('release levels are cumulative, with explicit applicability for upgrade and experiment artifacts', () => {
+test('release levels are cumulative, with explicit applicability for upgrade and install checks', () => {
   const patch = release(client, 'patch');
   const minor = release(client, 'minor');
   const major = release(client, 'major');
   assert.equal(patch.smoke, true);
-  assert.ok(
-    patch.files.vitest.some((path) => path.endsWith('icon-catalogue.test.ts')),
-  );
-  assert.ok(minor.files.pytest.length > patch.files.pytest.length);
+  assert.ok(patch.files.vitest.some((path) => path.endsWith('App.test.tsx')));
+  assert.ok(minor.files.go.length > patch.files.go.length);
   for (const [runner, files] of Object.entries(minor.files)) {
     assert.ok(patch.files[runner].every((file) => files.includes(file)));
     assert.ok(files.every((file) => major.files[runner].includes(file)));
   }
-  for (const operation of [
-    'lifecycle',
-    'upgrade',
-    'isolation',
-    'restore',
-    'recovery',
-  ])
+  for (const operation of ['lifecycle', 'upgrade', 'restore'])
     assert.ok(minor.operations.includes(operation), operation);
   for (const check of tests.filter(
     ({ priority, operation, runner }) =>
@@ -257,12 +274,7 @@ test('release levels are cumulative, with explicit applicability for upgrade and
   });
   assert.deepEqual(first.files, major.files);
   assert.ok(!first.operations.includes('upgrade'));
-  assert.ok(
-    first.excluded.some(
-      ({ path, reason }) =>
-        path.endsWith('automation_f7_mixed.py') && /frozen/i.test(reason),
-    ),
-  );
+  assert.ok(first.operations.includes('release-install'));
   assert.deepEqual(
     release(docs, 'prerelease', { purpose: 'qualification' }).files,
     major.files,
@@ -329,28 +341,16 @@ test('Compose qualification skips old images before the new deployment protocol'
 
 test('ordinary release version preparation preserves impact selection; a dependency edit expands it', () => {
   const temp = mkdtempSync(join(tmpdir(), 'mp-crm-version-impact-'));
-  const paths = [
-    'package.json',
-    'app/package.json',
-    'app/server/pyproject.toml',
-    'app/server/uv.lock',
-  ];
+  const paths = ['package.json', 'mp-frontend/package.json'];
   function writeVersion(version, dependency = '') {
-    for (const path of paths) {
-      const content = path.endsWith('.json')
-        ? JSON.stringify({ name: 'crm', version })
-        : (path.endsWith('.lock') ? '[[package]]' : '[project]') +
-          '\nname = "mp-crm-server"\nversion = "' +
-          version +
-          '"\n';
+    for (const path of paths)
       writeFileSync(
         join(temp, path),
-        content + (path.endsWith('.lock') ? dependency : ''),
+        JSON.stringify({ name: 'crm', version, dependency }),
       );
-    }
   }
   try {
-    mkdirSync(join(temp, 'app/server'), { recursive: true });
+    mkdirSync(join(temp, 'mp-frontend'), { recursive: true });
     const git = (...args) =>
       execFileSync('git', args, { cwd: temp, stdio: 'ignore' });
     git('init', '-q');
@@ -375,17 +375,12 @@ test('ordinary release version preparation preserves impact selection; a depende
     };
     const normal = planChecks(paths, options);
     assert.ok(normal.areas.includes('version'));
+    assert.ok(normal.files.node.includes('scripts/ci/version.test.mjs'));
     assert.ok(
-      normal.files.pytest.includes('app/server/tests/test_product_version.py'),
+      normal.files.go.length <
+        planChecks(paths, { ...options, expand: true }).files.go.length,
     );
-    assert.ok(
-      normal.files.pytest.length <
-        planChecks(paths, { ...options, expand: true }).files.pytest.length,
-    );
-    writeVersion(
-      '1.0.1',
-      '\n[[package]]\nname = "new-dependency"\nversion = "1"\n',
-    );
+    writeVersion('1.0.1', 'changed');
     assert.deepEqual(
       planChecks(paths, options).files,
       planChecks(paths, { ...options, expand: true }).files,

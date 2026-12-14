@@ -388,11 +388,17 @@ Changes to test selection tools must undergo their own verification and must not
 
 The [Go workflow](../.github/workflows/go-backend.yml) also supports manual dispatch. Its path filters include `mp-frontend/package.json` for the [phone metadata check](#international-phone-validation). Edits limited to React source files or documentation fall outside those filters. Check the affected contracts directly. A successful backend run does not exercise the React browser scenarios.
 
+The [application workflow](../.github/workflows/rewrite.yml) checks pushes and incoming pull requests on `refactor/full-rewrite` through the same [planner](../scripts/ci/test-selection.mjs) used for `main` and `develop`. Run `node scripts/ci/check.mjs preflight local origin/main --plan-only` to see the file selection without provisioning services. `--expand` includes the full applicable inventory. `node scripts/ci/test-selection.mjs --inventory` lists the active entries. Unsupported test entry points fail planning. An unavailable comparison or unmapped change expands the plan.
+
+Changes to the client and the local FullCalendar Gantt workspace require TypeScript, Vitest, Vite and Chromium fixtures. Go changes also select these consumers, the six [Go groups](#go-backend-checks) and production checks. Browser fixtures run on isolated Vite, split across up to four workers in hosted CI. `auth-live.spec.ts` runs separately against the assembled application. [Browser evidence](../scripts/ci/browser-results.mjs) must contain every selected file, with zero skipped, failed or flaky tests. The production group verifies SPA routing, compiled assets, first registration, login and logout, then exercises the Go restart and restore checks. A release verifies the exact image digest and the extracted deployment archive.
+
+After `pnpm setup:dev`, run `node scripts/ci/check.mjs suite ci` for repository formatting, workflow contracts, release archive extraction, Compose configuration, backup and benchmark helper tests. The archive test uses `docker compose config` without starting services. The [release workflow](../.github/workflows/ci.yml) additionally starts an empty installation from the unpacked files and checks that the session, record and draft survive a cold restart. These checks cover one image. See the [release boundary](RELEASING.md#application-image-and-deployment-archive) for upgrade qualification.
+
 ### Preflight before a pull request
 
 Before opening a pull request, fetch the current target branch and run focused checks for the modified mechanisms, affected consumers and regression scenarios. Include applicable formatting, linting and type checks.
 
-The complete preflight normally runs in hosted CI. For local checks, compare the proposed change against the target, run `git diff --check` and select the applicable [Go jobs](#go-backend-checks) or [React checks](#user-interface-testing). For documentation run `node scripts/ci/check-docs.mjs` from the repository root with Node.js as specified in the [development guide](DEVELOPMENT.md#development-environment). Check heading anchors, examples and command behavior against their sources separately. The script checks local file links in the root documents and `docs/`.
+The complete preflight normally runs in hosted CI. For local checks, compare the proposed change against the target, run `git diff --check` and select the applicable [Go jobs](#go-backend-checks) or [React checks](#user-interface-testing). For documentation run `node scripts/ci/check-docs.mjs` from the repository root with Node.js as specified in the [development guide](DEVELOPMENT.md#development-environment). Check heading anchors, examples and command behavior against their sources separately. The script checks local file links in tracked documentation and new Markdown files.
 
 ## Local Development Checks
 
@@ -451,11 +457,12 @@ The [pull request workflow](../.github/workflows/pull-request.yml) for `main` an
 
 ## User Interface Testing
 
-Use the [React development environment](DEVELOPMENT.md#react-development) and run the checks below in `mp-frontend/`. The frontend checks in the root `pnpm typecheck` command and [test runner](../scripts/ci/check.mjs) target the earlier Vue client in `app/`. Run the Playwright install step when setting up Chromium or updating Playwright.
+Use the [React development environment](DEVELOPMENT.md#react-development) and run the checks below in `mp-frontend/`. The root `pnpm typecheck` runs Go vet and TypeScript. The [test runner](../scripts/ci/check.mjs) also builds React and verifies test reports. Run the Playwright install step when setting up Chromium or updating Playwright.
 
 ```sh
 pnpm typecheck
 pnpm test
+pnpm build
 pnpm exec playwright install --with-deps chromium
 pnpm test:e2e
 ```
@@ -478,6 +485,8 @@ For example, these checks exercise [live records](architecture/CLIENT_RUNTIME.md
 pnpm test src/record-live.test.ts src/records.test.ts src/relations.test.ts src/ui/records/RecordTable.test.tsx
 pnpm test:e2e e2e/record-live.spec.ts e2e/field-edit.spec.ts e2e/relation-clear.spec.ts
 ```
+
+The isolated installation check supplies `MPCRM_E2E_RECORD_MARKER` for the record created before restart. The signed-in browser opens the restored object table and verifies the record through its card and a direct reload. Manual sign-in checks without this marker do not require a particular object or record.
 
 The live record fixture controls WebSocket frames and HTTP responses independently. It covers reconnection, pending input, access changes, linked values and virtual scrolling across rows and columns. For the server side of the protocol, see the [Go checks with loopback WebSockets](#focused-checks). For changes to actual sign-in, permissions or persistence, verify the affected flow with real services and the relevant accounts.
 

@@ -67,6 +67,7 @@ The server checks each settings grant and any additional conditions on the targe
 | --- | --- |
 | `/iam`, `/acl`, `/theme` | Administrator operations for [accounts and invitations](AUTHENTICATION.md#browser-profile-and-invitations-in-go), [object and role policies](ACL.md) and the installation theme. |
 | `/metadata` and `/metadata/preview` | Read, preview or publish [object definitions](GO_METADATA.md#saving-an-object) under metadata permissions and factory protection. |
+| `/configuration/export`, `/configuration/preview`, `/configuration/apply` | POST operations for [portable JSON packages](RECORD_EXCHANGE.md#portable-configuration) under human administrator and metadata update checks. |
 | `/imports/legacy` | Inspect, preview and apply [ZIP configuration imports](GO_LEGACY_IMPORT.md#browser-requests). Requires a human administrator with metadata update access. |
 | `/api-keys` and `/webhooks` | [Issue, rotate and revoke keys](INTEGRATIONS.md#api-key-lifecycle) and manage [outgoing subscriptions](GO_WEBHOOKS.md). |
 | `/jobs` and `/storage` | Inspect and administer [queues and schedules](GO_JOBS_API.md#operating-the-queues) or [connections, folders and assignments](GO_STORAGE.md#administrator-web-api). |
@@ -110,6 +111,6 @@ The Go [HTTP listener](../../mp-backend/internal/api/server.go) allows five seco
 | Operation | Handler-specific timing |
 | --- | --- |
 | [Record attachments and avatars](../../mp-backend/internal/core/storage/httpapi/attachments.go), [raw storage transfers](../../mp-backend/internal/core/storage/httpapi/public.go) | The handler sets read, write and request context deadlines 20 minutes ahead. Provider operations have their own limits. |
-| [NDJSON job import](../../mp-backend/internal/api/web/jobs_bulk.go), [worksheet preview and apply](../../mp-backend/internal/api/web/jobs_sheet.go), [configuration ZIP operations](../../mp-backend/internal/api/web/transfer.go) | Two minutes for reading and processing the request, with five additional seconds to send a response. |
+| [NDJSON job import](../../mp-backend/internal/api/web/jobs_bulk.go), [worksheet preview and apply](../../mp-backend/internal/api/web/jobs_sheet.go), [configuration JSON and ZIP operations](../../mp-backend/internal/api/web/transfer.go) | Two minutes for reading and processing the request, with five additional seconds to send a response. |
 | [Worksheet download](../../mp-backend/internal/api/web/jobs_sheet_export.go) | Two minutes for preparation with a five-second response margin. Sending the file gets a fresh two-minute write deadline. |
 | [Live WebSocket](../../mp-backend/internal/api/web/live.go) | After upgrade, send the initial subscription within five seconds. Follow the [live protocol](LIVE_UPDATES.md#go-browser-protocol) for connection limits and recovery. |

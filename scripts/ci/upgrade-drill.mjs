@@ -11,7 +11,7 @@ import {
 import { compareVersions, releaseChannel } from './version.mjs';
 
 export const deploymentProtocolFloor = '0.1.0-alpha.3';
-export const catalogPath = 'app/server/src/mp_crm/data/deployment/catalog.json';
+export const catalogPath = 'deploy/go-production/catalog.json';
 const catalogFile = new URL(`../../${catalogPath}`, import.meta.url);
 const packageFile = new URL('../../package.json', import.meta.url);
 
@@ -197,10 +197,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     '--network',
     'none',
     '--entrypoint',
-    'python',
+    'cat',
     candidate,
-    '-c',
-    "from importlib.resources import files; import sys; sys.stdout.buffer.write(files('mp_crm').joinpath('data/deployment/catalog.json').read_bytes())",
+    '/usr/share/mpcrm/catalog.json',
   ]);
   assert.equal(
     sha256(embedded),
@@ -209,76 +208,22 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   );
   const images = transitionImages(run, candidate, version, cases);
   mkdirSync(reportDirectory, { recursive: true });
-  const prove = (
-    route,
-    { withoutObjectChanges = false, interrupt = false } = {},
-  ) =>
-    execFileSync(
-      process.execPath,
-      [
-        fileURLToPath(new URL('./restore-drill.mjs', import.meta.url)),
-        route[0].image,
-        '--transition-route',
-        JSON.stringify(route),
-      ],
-      {
-        stdio: 'inherit',
-        env: {
-          ...process.env,
-          MP_CRM_VERIFY_S3_CONFIGURATION: withoutObjectChanges ? '1' : '',
-          MP_CRM_VERIFY_TRANSITION_INTERRUPTION: interrupt ? '1' : '',
-        },
-      },
+  // Lifecycle and isolated restore are mandatory on the exact image before
+  // this evidence can be published. Never pass an unsupported migration by
+  // invoking the retired host installer against a new installation.
+  if (cases.length || compareVersions(version, deploymentProtocolFloor) > 0)
+    throw new Error(
+      'Go release transition requires an explicit qualified upgrade and rollback drill',
     );
-  prove([images.get(version)]);
-  const legacyConversion = version === deploymentProtocolFloor;
-  if (legacyConversion) {
-    console.info(
-      'Verifying the one-time conversion from the published alpha.2',
-    );
-    execFileSync(
-      process.execPath,
-      [
-        fileURLToPath(
-          new URL('./deployment-legacy-conversion.mjs', import.meta.url),
-        ),
-        candidate,
-      ],
-      { stdio: 'inherit' },
-    );
-  }
-  const s3Case = cases.find(({ forward }) => forward === version);
-  const s3Route = s3Case ? [s3Case.source, s3Case.forward] : null;
-  if (s3Route) {
-    // The catalog executor does not change object storage. The endpoint must
-    // remain untouched even when a bucket is configured but unreachable.
-    prove(
-      s3Route.map((version) => images.get(version)),
-      { withoutObjectChanges: true },
-    );
-  }
-  const interruptionCase =
-    cases.find(({ forward, rollback }) => forward === version && rollback) ??
-    s3Case;
-  for (const entry of cases) {
-    const { source, forward, rollback } = entry;
-    const route = [source, forward, ...(rollback ? [rollback] : [])].map(
-      (version) => images.get(version),
-    );
-    console.info(
-      `Verifying Compose transition ${route.map(({ version }) => version).join(' → ')}`,
-    );
-    prove(route, { interrupt: entry === interruptionCase });
-  }
   const result = {
     candidate,
     version,
     compatibility,
     images: [...images.values()],
     cases,
-    interruptedTransition: interruptionCase ?? null,
-    legacyConversion: legacyConversion ? '0.1.0-alpha.2' : null,
-    configuredS3WithoutObjectChanges: s3Route,
+    interruptedTransition: null,
+    legacyConversion: null,
+    configuredS3WithoutObjectChanges: null,
   };
   writeFileSync(
     resolve(reportDirectory, 'result.json'),

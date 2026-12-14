@@ -12,10 +12,20 @@ import { join } from 'node:path';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { root } from './check-environment.mjs';
 
-const shards = 6;
-const pytestWeights = JSON.parse(
-  readFileSync(new URL('./pytest-weights.json', import.meta.url), 'utf8'),
-);
+const postgresShards = 4;
+export function goGroups() {
+  const groups = new Map([
+    ['go-core', ['core']],
+    ['go-application', ['application']],
+  ]);
+  for (let shard = 1; shard <= postgresShards; shard++)
+    groups.set('go-postgres-' + shard, [
+      'postgres',
+      String(shard),
+      String(postgresShards),
+    ]);
+  return groups;
+}
 
 const browserWeights = JSON.parse(
   readFileSync(new URL('./browser-weights.json', import.meta.url), 'utf8'),
@@ -46,10 +56,6 @@ function distributeWeighted(files, weights, count) {
   }
 
   return buckets.map((bucket) => bucket.files);
-}
-
-export function distributePytest(files, weights = pytestWeights) {
-  return distributeWeighted(files, weights, shards);
 }
 
 export function distributeBrowser(files, weights = browserWeights, count = 4) {
@@ -98,15 +104,7 @@ export function partsFor(bundle) {
   if (plan.suites.includes('client')) parts.push('client');
   parts.push(...browserAssignments(bundle).map(({ part }) => part));
 
-  if (
-    plan.suites.includes('server') ||
-    ops.includes('isolation') ||
-    ops.includes('recovery')
-  )
-    parts.push('server-checks');
-
-  for (let i = 0; i < Math.min(shards, plan.files.pytest.length); i++)
-    parts.push(`pytest-${i + 1}`);
+  if (plan.suites.includes('server')) parts.push(...goGroups().keys());
 
   if (
     !releaseSource &&
@@ -115,11 +113,6 @@ export function partsFor(bundle) {
     parts.push('runtime');
 
   return parts;
-}
-
-export function shardFiles(plan, part) {
-  const index = Number(part.slice('pytest-'.length)) - 1;
-  return distributePytest(plan.files.pytest)[index] ?? [];
 }
 
 export const encodeBundle = (bundle) =>
@@ -140,16 +133,6 @@ function duration(milliseconds) {
 }
 
 export function nativeProgress(part, text) {
-  if (part.startsWith('pytest-')) {
-    let percent = -1;
-    for (const match of text.matchAll(
-      /\[\s*(\d{1,3})%\]\s+(?:PASSED|FAILED|SKIPPED|ERROR|XFAIL|XPASS)\b|(?:PASSED|FAILED|SKIPPED|ERROR|XFAIL|XPASS)\s+\[\s*(\d{1,3})%\]/g,
-    )) {
-      percent = Math.max(percent, Number(match[1] ?? match[2]));
-    }
-    return percent >= 0 && percent <= 100 ? `${percent}% tests` : null;
-  }
-
   if (isBrowserPart(part)) {
     const total = Number(
       /Running (\d+) tests? using \d+ workers?/.exec(text)?.[1],
@@ -251,9 +234,6 @@ export async function runLocalParts(bundle, prepared) {
             ...process.env,
             MP_CRM_CI_REPORT_ROOT: report,
             MP_CRM_CI_PREPARED_NODE: prepared.node,
-            MP_CRM_CI_PREPARED_PYTHON: prepared.python,
-            MP_CRM_CI_PYTEST_WORKERS:
-              process.env.MP_CRM_CI_PYTEST_WORKERS ?? '2',
           },
           stdio: ['ignore', fd, fd],
         },

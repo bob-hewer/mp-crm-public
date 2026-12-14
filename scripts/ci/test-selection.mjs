@@ -12,7 +12,7 @@ import {
 import { publicationVersion } from './publish-release.mjs';
 import { initialPublicAlpha } from './previous-release.mjs';
 import { deploymentProtocolFloor } from './upgrade-drill.mjs';
-import { compareVersions, parseVersion, pythonVersion } from './version.mjs';
+import { compareVersions, parseVersion } from './version.mjs';
 
 export { classifyTest };
 const repository = fileURLToPath(new URL('../../', import.meta.url));
@@ -138,15 +138,9 @@ export function inventory(root = repository) {
     });
 }
 
-const versionFiles = [
-  'package.json',
-  'app/package.json',
-  'app/server/pyproject.toml',
-  'app/server/uv.lock',
-];
+const versionFiles = ['package.json', 'mp-frontend/package.json'];
 
-// Release preparation always updates these four files. A version bump must
-// not hide changes to dependencies, package scripts or build configuration.
+// A version bump must not hide a change to dependencies or build scripts.
 function onlyReleaseVersions(root, base, paths) {
   if (!base || !versionFiles.every((file) => paths?.includes(file)))
     return false;
@@ -172,20 +166,10 @@ function onlyReleaseVersions(root, base, paths) {
     return (
       compareVersions(after, before) > 0 &&
       versionFiles.every((file) => {
-        if (file.endsWith('.json')) {
-          const manifest = JSON.parse(previous[file]);
-          manifest.version = after;
-          return (
-            JSON.stringify(manifest) ===
-            JSON.stringify(JSON.parse(current[file]))
-          );
-        }
-        const prefix = 'name = "mp-crm-server"\nversion = "';
+        const manifest = JSON.parse(previous[file]);
+        manifest.version = after;
         return (
-          previous[file].replace(
-            prefix + pythonVersion(before) + '"',
-            prefix + pythonVersion(after) + '"',
-          ) === current[file]
+          JSON.stringify(manifest) === JSON.stringify(JSON.parse(current[file]))
         );
       })
     );
@@ -208,23 +192,12 @@ function impact(paths, tests, versionChange) {
         : sourceArea(path);
     if (owner) {
       owners.add(owner);
-      // API routes and worker handlers are exercised through process entry
-      // points and injected ports in tests without an import of the route.
-      if (['worker', 'api'].includes(owner)) owners.add('server');
       continue;
     }
     const test = testsByPath.get(path);
-    if (!test || test.path.startsWith('scripts/ci/') || test.prerequisite)
+    if (!test || test.runner !== 'playwright')
       return { full: `shared or unmapped impact: ${path}` };
     direct.add(path);
-    // Pytest modules provide shared harnesses imported by other modules.
-    // Test helpers, fixture data and runner configuration fall back to full.
-    if (test.runner === 'pytest') owners.add('server');
-    if (test.runner === 'vitest') owners.add('client');
-    if (test.runner === 'node' && !test.operation) owners.add('client');
-    if (test.operation && test.runner !== 'playwright') {
-      for (const area of test.areas) owners.add(area);
-    }
   }
   return { owners, direct };
 }
@@ -276,7 +249,7 @@ export function planChecks(paths, options = {}) {
   const direct = scope.direct ?? new Set();
   if (release || areas.size || direct.size) areas.add('ci');
   const operations = new Set();
-  const files = { pytest: [], vitest: [], node: [], playwright: [] };
+  const files = { go: [], python: [], vitest: [], node: [], playwright: [] };
   const browser = { 'browser-fixtures': [], lifecycle: [] };
   const excluded = [];
   const suites = new Set(['docs']);
@@ -291,7 +264,10 @@ export function planChecks(paths, options = {}) {
     tests.some(
       (test) => direct.has(test.path) && test.operation === 'lifecycle',
     );
-  if (runtime) operations.add('lifecycle');
+  if (runtime) {
+    operations.add('lifecycle');
+    operations.add('restore');
+  }
   for (const test of tests) {
     const { path, runner, priority, operation, prerequisite } = test;
     const affected =
@@ -318,7 +294,8 @@ export function planChecks(paths, options = {}) {
         affected ||
         (allCritical && priority === 'P0') ||
         (operation === 'upgrade' && requireUpgrade) ||
-        (operation === 'restore' && skipUpgrade) ||
+        (operation === 'contracts' && areas.has('ci')) ||
+        (operation === 'restore' && runtime) ||
         (operation === 'lifecycle' && runtime) ||
         (operation === 'release-install' && release)
       )
@@ -330,21 +307,9 @@ export function planChecks(paths, options = {}) {
     }
     if (operation) operations.add(operation);
     if (runner === 'playwright') browser[operation].push(path);
-    // The isolation driver supplies the evidence path required by its pytest
-    // probe. Other native tests run directly or with their browser/edge driver.
-    if (runner in files && operation !== 'isolation') files[runner].push(path);
-    if (
-      runner === 'pytest' ||
-      operation === 'recovery' ||
-      operation === 'isolation'
-    )
-      suites.add('server');
-    if (
-      runner === 'vitest' ||
-      runner === 'playwright' ||
-      path.startsWith('app/client/')
-    )
-      suites.add('client');
+    if (runner in files) files[runner].push(path);
+    if (runner === 'go') suites.add('server');
+    if (runner === 'vitest' || runner === 'playwright') suites.add('client');
   }
   return {
     target,

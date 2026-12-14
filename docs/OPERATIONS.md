@@ -2,6 +2,10 @@
 
 ## Installation and topology
 
+The [application archive](../deploy/INSTALL.md#install-the-application-archive) contains a separate [production Compose file](../deploy/go-production/compose.yaml). Its `proxy` serves the compiled client and forwards the API to `server`. Only the loopback proxy port is published. PostgreSQL, Redis and the Go state volume belong to one installation. Run the initial migration explicitly. The [backup procedure](#backup-and-recovery) excludes file storage contents, which require an independent copy. No automated cross-version upgrade or scheduled backup is included.
+
+### Development topology
+
 The [development Compose project](../docker-compose.yaml) runs the Go backend and the React development client on one machine. The [Linux amd64 preview](../deploy/INSTALL.md) runs only the Go backend. These are development and verification environments. A public deployment package, automatic upgrades and scheduled backups are outside the current preview.
 
 | Service | Responsibility |

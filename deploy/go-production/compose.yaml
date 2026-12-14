@@ -1,0 +1,109 @@
+# The release packager pins both services to the same verified image.
+name: ${COMPOSE_PROJECT_NAME:?Choose a dedicated project name}
+x-crm-image: &crm-image ${MP_CRM_IMAGE:?Provide a production image}
+
+services:
+  db:
+    image: postgres:19.0-alpine
+    restart: unless-stopped
+    entrypoint: ['/bin/sh', '/opt/mpcrm/start-postgres.sh']
+    environment:
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:?}
+      DB_USER: ${DB_USER:?}
+      DB_PASSWORD: ${DB_PASSWORD:?}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./deploy/go-dev/start-postgres.sh:/opt/mpcrm/start-postgres.sh:ro
+      - ./deploy/go-dev/10-crm-owner.sql:/docker-entrypoint-initdb.d/10-crm-owner.sql:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          PGPASSWORD="$$DB_PASSWORD" PGCONNECT_TIMEOUT=2
+          psql -X -w -q -h 127.0.0.1 -p "$$DB_PORT" -U "$$DB_USER" -d "$$DB_NAME"
+          -v ON_ERROR_STOP=1 -c 'SELECT 1' >/dev/null
+      start_period: 30s
+      interval: 2s
+      timeout: 4s
+      retries: 30
+    stop_grace_period: 45s
+
+  redis:
+    image: redis:8.12.2-alpine
+    restart: unless-stopped
+    entrypoint: ['/bin/sh', '/opt/mpcrm/start-redis.sh']
+    environment:
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+    volumes:
+      - redis-data:/data
+      - ./deploy/go-dev/start-redis.sh:/opt/mpcrm/start-redis.sh:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          pong=$$(REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli --raw -h 127.0.0.1 -p "$$REDIS_PORT" PING 2>&1)
+          && [ "$$pong" = PONG ]
+      start_period: 10s
+      interval: 2s
+      timeout: 4s
+      retries: 30
+    stop_grace_period: 45s
+
+  server:
+    image: *crm-image
+    restart: unless-stopped
+    init: true
+    read_only: true
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file: ./.env
+    environment:
+      DB_HOST: db
+      REDIS_HOST: redis
+      HTTP_ENABLED: 'true'
+      HTTP_HOST: 0.0.0.0
+      HTTP_TRUSTED_ORIGIN: ${HTTP_TRUSTED_ORIGIN:?Set the exact browser origin}
+      HTTP_TRUSTED_PROXY: proxy
+    volumes:
+      - state:/var/lib/mpcrm
+    tmpfs:
+      - /run/mpcrm:uid=10001,gid=10001,mode=0700
+      - /tmp:mode=1777
+    stop_grace_period: 90s
+
+  proxy:
+    image: *crm-image
+    restart: unless-stopped
+    read_only: true
+    depends_on:
+      server:
+        condition: service_started
+    entrypoint: ['/usr/bin/caddy']
+    command: ['run', '--config', '/etc/caddy/Caddyfile']
+    environment:
+      MP_CRM_HOST: ${MP_CRM_HOST:?Set the public hostname}
+      XDG_DATA_HOME: /tmp/data
+      XDG_CONFIG_HOME: /tmp/config
+    ports:
+      - '127.0.0.1:${HTTP_PORT:-3200}:8080'
+    tmpfs:
+      - /tmp:mode=1777
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'wget -qO- --header="Host: $$MP_CRM_HOST" http://127.0.0.1:8080/ | grep -q ''<div id="root"''',
+        ]
+      interval: 10s
+      timeout: 4s
+      retries: 3
+
+volumes:
+  postgres-data:
+  redis-data:
+  state:

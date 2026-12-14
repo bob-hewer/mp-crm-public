@@ -1,5 +1,18 @@
 # Releasing MP CRM
 
+## Application image and deployment archive
+
+From a clean source revision, build the full application with Docker BuildKit. The [production target](../Dockerfile) packages the Go executable, CA certificates, timezone data, rclone, Caddy and compiled React client. The Go and proxy services use the same image. Node, Vite and Go compilers stay in build stages.
+
+```sh
+docker build --target production --build-arg REVISION="$(git rev-parse HEAD)" \
+  --build-arg PRODUCT_VERSION="$(node -p 'require("./package.json").version')" .
+```
+
+[Release validation](../.github/workflows/ci.yml) runs manually on `main`. It validates the version, release notes and planned tests, builds the candidate once and verifies its digest and revision. The [archive builder](../scripts/ci/release-bundle.mjs) takes operational files from the same Git commit, pins both services to the candidate digest and supplies the archive, checksum and release evidence. CI extracts it with [the installer](../deploy/release.py) into a fresh directory and verifies the installed application before making verification evidence available. Publishing remains a separate [maintainer action](../.github/workflows/publish-release.yml).
+
+The [deployment catalog](../deploy/go-production/catalog.json) currently declares no cross-version transition. Its first eligible version is `0.1.0-alpha.3`. Releases before that boundary use an incompatible installer. Qualification requires a clean installation, restart and same-image recovery. A later version is blocked until the transition from a published source image and its failure handling can be exercised. A fresh installation does not establish upgrade compatibility.
+
 ## Go backend preview
 
 The [Go backend workflow](../.github/workflows/go-backend.yml) builds a Linux amd64 preview on the refactoring branches. This temporary CI artifact has no frontend. The workflow creates no release, registry push, deployment or update channel entry. Its `preview-<commit>` build identifier records the tested Git SHA independently of the product version.
@@ -235,7 +248,7 @@ Acceptance of unrelated changes into `main` is suspended during final release ve
 
 If the revision intended for release changes, verification results must be updated according to the nature of the changes and the release testing requirements.
 
-The refactoring workflow does not prepare a release branch, edit product versions or publish deployment materials. Verify that the release tooling covers the Go backend and client before starting a public release.
+The refactoring workflow does not prepare a release branch, edit product versions or publish deployment materials. On clean `main`, `pnpm release:prepare <version>` creates the release branch and updates the root and React manifests. CI passes this version to the Go build and compares the executable with the image label.
 
 ## Release Testing
 

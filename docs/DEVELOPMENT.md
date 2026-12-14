@@ -26,7 +26,7 @@ Choose the environment for the behavior you want to exercise.
 | Check the React entry point in isolation | `pnpm dev` in `mp-frontend/` | [Vite](../mp-frontend/vite.config.ts) requires port 3201. At `http://localhost:3201` the client offers a retry because standalone Vite has no IAM service. |
 | Exercise real sign-in, registration and account preferences | Follow [Local Environment](#local-environment) from the repository root | Use Caddy's browser URL. It serves the React client and forwards the [browser API](ARCHITECTURE.md#browser-and-integration-api-contracts) on the same origin. |
 
-At the repository root, [`pnpm build:client`](../package.json) builds the earlier [Vue client](../app/package.json). The React development image runs Vite from source. For a static copy of the previews, run `pnpm exec storybook build` in `mp-frontend/`. The output in `storybook-static/` contains the component catalog. See [UI testing](TESTING.md#user-interface-testing) for the React checks.
+At the repository root, [`pnpm setup:dev`](../package.json) installs the locked repository tools and React workspace and verifies Go modules. `pnpm build:client` writes the production client to `mp-frontend/dist/`. `pnpm build:server` writes `mp-backend/bin/mpcrm`. Run `pnpm build` for both. See the [application image](RELEASING.md#application-image-and-deployment-archive) for packaging. The React development image runs Vite from source. For a static copy of the previews, run `pnpm exec storybook build` in `mp-frontend/`. The output in `storybook-static/` contains the component catalog. See [UI testing](TESTING.md#user-interface-testing) for the React checks.
 
 ## Local Environment
 
