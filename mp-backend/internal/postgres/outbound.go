@@ -101,22 +101,25 @@ func (r *RecordRepository) DeleteWebhook(ctx context.Context, p access.Principal
 	})
 }
 
-// A fresh journal insert is the unique producer. Deduplication of replayed
-// commands happens before flushHistory. Queue each matching pair in one SQL
-// statement even for an import, without reading any record values into jobs.
-func (t *recordTx) enqueueWebhooks(ids []int64) error {
-	if len(ids) == 0 {
-		return nil
-	}
-	_, err := t.Exec(t.ctx, `INSERT INTO mpcrm_jobs.jobs(group_id,kind,subject_id,dedup_key,payload)
- SELECT $1,$2,k.user_id::text,s.id::text||':'||h.event_id::text,
- pg_catalog.json_build_object('subscriptionId',s.id,'keyId',k.id,'eventId',h.event_id)
- FROM `+recordChanges+` h
- JOIN `+webhookSubscriptions+` s ON s.object_key=h.object_key AND h.action=ANY(s.actions)
- JOIN `+recordKeys+` k ON k.id=s.key_id AND k.revoked_at IS NULL
- WHERE h.event_id=ANY($3::bigint[]) ORDER BY h.event_id,s.id`, integrations.OutboundGroup, integrations.OutboundKind, ids)
-	return err
+// Do not require a job schema on a database without outbound subscriptions.
+// The append below checks each exact object/action pair in this same snapshot.
+func readWebhookInterest(reads *pgx.Batch, objects, actions []string, interested *bool) {
+	reads.Queue(`SELECT EXISTS (SELECT FROM `+webhookSubscriptions+`
+ WHERE object_key=ANY($1::text[]) AND actions && $2::text[])`, objects, actions).
+		QueryRow(func(row pgx.Row) error { return row.Scan(interested) })
 }
+
+// A fresh journal insert is the unique producer. Use RETURNING directly so
+// the commit lock covers no second journal lookup or queue round trip.
+const enqueueWebhookEvents = `, queued AS (
+ INSERT INTO mpcrm_jobs.jobs(group_id,kind,subject_id,dedup_key,payload)
+ SELECT '` + integrations.OutboundGroup + `','` + integrations.OutboundKind + `',k.user_id::text,s.id::text||':'||h.event_id::text,
+ pg_catalog.json_build_object('subscriptionId',s.id,'keyId',k.id,'eventId',h.event_id)
+ FROM inserted h
+ JOIN ` + webhookSubscriptions + ` s ON s.object_key=h.object_key AND h.action=ANY(s.actions)
+ JOIN ` + recordKeys + ` k ON k.id=s.key_id AND k.revoked_at IS NULL
+ ORDER BY h.event_id,s.id
+)`
 
 func (r *RecordRepository) WebhookTarget(ctx context.Context, job jobs.Job, req integrations.DeliveryRequest) (integrations.DeliveryTarget, bool, error) {
 	actor := access.Principal{KeyID: req.KeyID, SubjectID: job.SubjectID, KeyScopes: []string{iam.RecordReadScope}}

@@ -21,10 +21,17 @@ import (
 // projection so a small wire response cannot hide repeated hydration.
 type pageCostTrace struct {
 	importQueries
-	hydrated int64
+	hydrated        int64
+	counts, offsets int
 }
 
 func (tr *pageCostTrace) TraceQueryStart(ctx context.Context, conn *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(d.SQL, "SELECT count(*) FROM "+objectTable("Note")+" o") {
+		tr.counts++
+	}
+	if strings.Contains(d.SQL, " OFFSET ") && strings.Contains(d.SQL, objectTable("Note")+" o") {
+		tr.offsets++
+	}
 	if strings.HasPrefix(d.SQL, "SELECT") && strings.Contains(d.SQL, "o."+attr("body")) {
 		ctx = context.WithValue(ctx, tr, true)
 	}

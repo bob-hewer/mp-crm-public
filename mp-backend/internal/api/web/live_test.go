@@ -21,7 +21,10 @@ type liveProbe struct {
 	reads atomic.Int32
 }
 
-func (p *liveProbe) WatchChanges(ctx context.Context, _ func()) error { <-ctx.Done(); return ctx.Err() }
+func (p *liveProbe) WatchChanges(ctx context.Context, _ func(string)) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
 
 func (p *liveProbe) Audit(_ context.Context, _ iam.Principal, ref records.Ref, q records.HistoryQuery) (records.HistoryPage, error) {
 	p.reads.Add(1)
@@ -166,5 +169,42 @@ func TestLiveEditsCoalesceWithoutBlockingReader(t *testing.T) {
 	if len(c.wake) != 1 || edit.query == nil || edit.query.LiveOffset != 119 || edit.queries != 120 ||
 		edit.field == nil || *edit.field != "" || c.take() != (liveEdit{}) {
 		t.Fatal("lost the final viewport, selection number or blur", edit)
+	}
+}
+
+func TestLiveHubRoutesRecordChanges(t *testing.T) {
+	h := newLiveHub(new(liveProbe))
+	watch := func(sub records.Subscription) *liveClient {
+		c := &liveClient{wake: make(chan struct{}, 1)}
+		h.clients[c] = records.Presence{}
+		h.publish(c, sub, "")
+		return c
+	}
+	source := watch(records.Subscription{Object: "Order", Query: &records.Query{}, Sources: []string{"Order", "Client"}})
+	card := watch(records.Subscription{Object: "Client", ID: "one", Query: &records.Query{}, Sources: []string{}})
+	unknown := watch(records.Subscription{Object: "Note", Query: &records.Query{}})
+	unrelated := watch(records.Subscription{Object: "Note", Query: &records.Query{}, Sources: []string{"Note"}})
+	for range 96 {
+		watch(records.Subscription{Object: "Note", Query: &records.Query{}, Sources: []string{"Note"}})
+	}
+	h.wake("Client")
+	h.wake("Client")
+	var ready int
+	for c := range h.clients {
+		ready += len(c.wake)
+	}
+	if ready != 3 || len(source.wake) != 1 || len(card.wake) != 1 || len(unknown.wake) != 1 {
+		t.Fatalf("routed wake-ups: %d/100", ready)
+	}
+	h.reselect(unrelated)
+	h.wake("Client")
+	if len(unrelated.wake) != 1 {
+		t.Fatal("missed a commit during a column change")
+	}
+	h.wake("")
+	for c := range h.clients {
+		if len(c.wake) != 1 {
+			t.Fatal("missed global refresh")
+		}
 	}
 }

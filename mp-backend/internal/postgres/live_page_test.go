@@ -2,8 +2,11 @@ package postgres
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
@@ -218,4 +221,78 @@ func TestLivePageSkipsUnrelatedCommits(t *testing.T) {
 	if err != nil || len(tail.Items) != 2 || tail.Items[0].ID != all.Items[13].ID {
 		t.Fatal("next window lost its anchor", tail, err)
 	}
+}
+
+func TestLiveWindowCost(t *testing.T) {
+	repo, pool, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Note.json": {Data: []byte(`{"fields":{"body":{"type":"long_text"}}}`)},
+	})
+	ctx := t.Context()
+	const size = 10000
+	columns := []string{"id", attr("name"), attr("body"), attr("createdAt"), attr("updatedAt"), attr("createdById"), attr("updatedById")}
+	stmt := `WITH data AS MATERIALIZED (SELECT ('00000001-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid id FROM generate_series(1,$2::int) n),
+ ids AS (INSERT INTO ` + accountIdentities + `(id,object_key) SELECT id,'Note' FROM data RETURNING id),
+ versions AS (INSERT INTO ` + lifecycle + `(id,version) SELECT id,1 FROM ids)
+ INSERT INTO ` + objectTable("Note") + "(" + strings.Join(columns, ",") + `)
+ SELECT id,'Sample','Details',now(),now(),$1,$1 FROM data`
+	if _, err := pool.Exec(ctx, stmt, p.SubjectID, size); err != nil {
+		t.Fatal(err)
+	}
+	reader, tr := costReader(t, repo, pool)
+	q := records.Query{Fields: []string{"name"}, IncludeTotal: true, Limit: 60, Sort: []records.QuerySort{{Field: "name"}}}
+	sub := records.Subscription{Object: "Note", Query: &q}
+	window := func(start, wantTotal, counts, offsets int) {
+		t.Helper()
+		q.LiveOffset = start
+		tr.counts, tr.offsets = 0, 0
+		before := time.Now()
+		state, err := reader.LiveState(ctx, p, sub, "", nil)
+		if err != nil || state.Page == nil || state.Page.Total == nil || *state.Page.Total != int64(wantTotal) {
+			t.Fatalf("offset %d: page=%+v err=%v", start, state.Page, err)
+		}
+		if tr.counts != counts || tr.offsets != offsets {
+			t.Fatalf("offset %d: COUNT %d, OFFSET %d, want %d/%d", start, tr.counts, tr.offsets, counts, offsets)
+		}
+		t.Logf("offset %d, COUNT %d, OFFSET %d, %s", start, tr.counts, tr.offsets, time.Since(before))
+		if wantTotal == size {
+			if len(state.Page.Items) != min(q.Limit, size-start) {
+				t.Fatal("incomplete page", start)
+			}
+			for i, row := range state.Page.Items {
+				if row.ID != fmt.Sprintf("00000001-0000-4000-8000-%012d", start+i+1) {
+					t.Fatal("wrong window", start, i)
+				}
+			}
+		}
+		// Keep only server-issued state, as the WebSocket reader does during reselection.
+		sub.Window = state.Window
+	}
+	window(9000, size, 1, 1)
+	window(9060, size, 0, 0)
+	q.Fields = []string{"body"}
+	window(9060, size, 0, 0)
+	window(9090, size, 0, 0)
+	window(9123, size, 0, 1)
+	window(100, size, 0, 1)
+	q.Sort = nil
+	window(9000, size, 1, 1)
+	window(9060, size, 0, 0)
+	window(9120, size, 0, 0)
+	window(9980, size, 0, 1)
+	window(size, size, 0, 0)
+	q.Search = "Missing"
+	window(0, 0, 1, 0)
+	fCreate(t, repo, p, "Note", map[string]any{"name": "Missing"})
+	window(0, 1, 1, 0)
+	window(0, 1, 0, 0)
+	q.FilterText = "createdAt <= $context.now"
+	window(0, 1, 1, 0)
+	window(0, 1, 1, 0)
+
+	users := records.Subscription{Object: "User", Query: &records.Query{Fields: []string{"name"}, IncludeTotal: true, Limit: 10}}
+	state, err := reader.LiveState(ctx, p, users, "", nil)
+	if err != nil || state.Page == nil || state.Page.Total == nil || state.Window != nil {
+		t.Fatal("User can change without advancing the record journal", state.Window, err)
+	}
+
 }

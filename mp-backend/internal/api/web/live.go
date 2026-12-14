@@ -53,10 +53,18 @@ func (c *liveClient) signal() {
 	default:
 	}
 }
-func (h *liveHub) wakeAll() {
+func (h *liveHub) wake(source string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for c := range h.clients {
+		sub := c.sub
+		// New subscriptions, private formula dependencies and global
+		// invalidations require an authorized reread without narrowing.
+		if source != "" && sub.Object != "" && source != sub.Object {
+			if sub.Query == nil || sub.Sources != nil && !slices.Contains(sub.Sources, source) {
+				continue
+			}
+		}
 		c.signal()
 	}
 }
@@ -80,7 +88,7 @@ func (h *liveHub) join(c *liveClient) bool {
 		h.stop = stop
 		h.wg.Go(func() {
 			for ctx.Err() == nil {
-				_ = h.repo.WatchChanges(ctx, h.wakeAll)
+				_ = h.repo.WatchChanges(ctx, h.wake)
 				select {
 				case <-ctx.Done():
 					return
@@ -115,13 +123,21 @@ func (h *liveHub) broadcastPresence(c *liveClient) {
 	}
 }
 
+// Do not miss a commit between the new snapshot and publication of its
+// dependency set. The previous projection may not include the new source.
+func (h *liveHub) reselect(c *liveClient) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c.sub.Sources = nil
+}
+
 func (h *liveHub) publish(c *liveClient, sub records.Subscription, editing string) {
-	if sub.ID == "" {
-		return
-	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	c.sub = sub
+	if sub.ID == "" {
+		return
+	}
 	next := records.Presence{UserID: c.user, Field: editing}
 	if next != h.clients[c] {
 		h.clients[c] = next
@@ -399,6 +415,7 @@ func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClien
 			}
 			return
 		}
+		sub.Sources = state.Sources
 		rt.live.publish(c, sub, editing)
 		frame := liveFrame{Type: "update", Cursor: state.Cursor, Changes: state.Changes, Presence: state.Peers, Selection: selection}
 		if prev == nil {
@@ -438,7 +455,7 @@ func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClien
 		prev = &state
 		if sub.Object != "" {
 			sub.After = &state.Cursor
-			sub.Sources = state.Sources
+			sub.Window = state.Window
 			sub.Refresh = false
 		}
 		select {
@@ -478,6 +495,7 @@ func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClien
 			default:
 				sub.CursorProjection = nil
 			}
+			rt.live.reselect(c)
 			sub.Query, sub.After, sub.Sources = edit.query, nil, nil
 			selection += edit.queries
 		}

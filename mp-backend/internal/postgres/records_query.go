@@ -303,6 +303,11 @@ func (t *recordTx) readQueryPage(object string, q records.Query, base selection,
 	related.includeLinks(base.fields)
 	budget := queryPageBudget{remaining: queryPageBytes}
 	chunk := t.initialQueryChunk(object, base, related)
+	skip := q.LiveOffset
+	if w := base.liveWindow; w != nil && w.Start.ID != "" {
+		pos = queryPosition{ID: w.Start.ID, Values: w.Start.Values}
+		skip -= w.Start.Offset
+	}
 	for {
 		plan := base
 		plan.args = slices.Clone(base.args)
@@ -316,8 +321,8 @@ func (t *recordTx) readQueryPage(object string, q records.Query, base selection,
 		order.apply(&plan, pos, fetch)
 		// Once the first batch is consumed, the normal seek position
 		// already includes the offset. Never skip it again within a page.
-		if pos.ID == "" && q.LiveOffset > 0 {
-			plan.from += " OFFSET " + addArg(&plan.args, q.LiveOffset)
+		if len(page.Items) == 0 && skip > 0 {
+			plan.from += " OFFSET " + addArg(&plan.args, skip)
 		}
 		rows, err := t.loadSelection(object, &plan, false)
 		if err != nil {
@@ -336,6 +341,32 @@ func (t *recordTx) readQueryPage(object string, q records.Query, base selection,
 			return page, err
 		}
 		if n > 0 {
+			if w := base.liveWindow; w != nil {
+				// Capture only accepted rows. Never advance past a row
+				// withheld by the byte budget or by the extra cursor probe.
+				save := func(i int) records.LiveAnchor {
+					a := records.LiveAnchor{Offset: q.LiveOffset + len(page.Items) + i + 1, ID: rows[i].ID}
+					if len(plan.positions) > 0 {
+						a.Values = plan.positions[i]
+						// Hidden sort keys can be much larger than the visible
+						// projection. Oversized anchors fall back to OFFSET.
+						size := 0
+						for _, value := range a.Values {
+							if value != nil {
+								size += len(*value)
+							}
+						}
+						if size > maxCursorBytes {
+							return records.LiveAnchor{}
+						}
+					}
+					return a
+				}
+				if mid := q.Limit/2 - len(page.Items) - 1; mid >= 0 && mid < n {
+					w.Middle = save(mid)
+				}
+				w.End = save(n - 1)
+			}
 			page.Items = append(page.Items, rows[:n]...)
 			pos = queryPosition{ID: rows[n-1].ID}
 			if len(plan.positions) > 0 {

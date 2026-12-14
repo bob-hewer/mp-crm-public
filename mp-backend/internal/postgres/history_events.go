@@ -53,7 +53,7 @@ func reconcileHistory(ctx context.Context, tx pgx.Tx) error {
 
 // LISTEN must not consume a slot in the ordinary query pool. Wake after
 // LISTEN commits to cover changes which raced startup or reconnection.
-func (r *RecordRepository) WatchChanges(ctx context.Context, wake func()) error {
+func (r *RecordRepository) WatchChanges(ctx context.Context, wake func(string)) error {
 	connect, cancel := context.WithTimeout(ctx, probeTimeout)
 	conn, err := pgx.ConnectConfig(connect, r.pool.Config().ConnConfig.Copy())
 	cancel()
@@ -71,11 +71,39 @@ func (r *RecordRepository) WatchChanges(ctx context.Context, wake func()) error 
 	if err != nil {
 		return err
 	}
+	const revisions = `(SELECT acl_revision FROM ` + accountRegistration + ` WHERE singleton),
+ (SELECT digest FROM mpcrm_data.publication_state WHERE singleton)`
+	var head, acl int64
+	var revision string
+	if err := conn.QueryRow(ctx, "SELECT ("+changeHeadSQL+"),"+revisions).Scan(&head, &acl, &revision); err != nil {
+		return err
+	}
+	wake("")
 	for {
-		wake()
-		if _, err := conn.WaitForNotification(ctx); err != nil {
+		n, err := conn.WaitForNotification(ctx)
+		if err != nil {
 			return err
 		}
+		if n.Channel != "mpcrm_record_changes" {
+			wake("")
+			continue
+		}
+		// Keep NOTIFY free of object names. A bounded journal lookup on
+		// this listener replaces a separate check on every unrelated socket.
+		// Mixed batches, membership changes and missing hints stay global.
+		previousACL, previousRevision := acl, revision
+		var source string
+		if err := conn.QueryRow(ctx, `SELECT `+revisions+`,coalesce(max(event_id),$1),
+ CASE WHEN count(*) BETWEEN 1 AND 256 AND min(object_key)=max(object_key)
+  THEN min(object_key) ELSE '' END
+ FROM (SELECT event_id,object_key FROM `+recordChanges+`
+ WHERE event_id>$1 ORDER BY event_id DESC LIMIT 257) recent`, head).Scan(&acl, &revision, &head, &source); err != nil {
+			return err
+		}
+		if acl != previousACL || revision != previousRevision || source == "User" || source == "Group" || source == "Role" {
+			source = ""
+		}
+		wake(source)
 	}
 }
 

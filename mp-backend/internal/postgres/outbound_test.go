@@ -16,6 +16,7 @@ import (
 	"mpcrm/internal/core/integrations"
 	"mpcrm/internal/core/jobs"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
 )
 
@@ -103,6 +104,32 @@ func TestWebhookEventDeliveryUsesLiveGrantsAndStableIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	f := workflowFixture{T: t, RecordRepository: r.RecordRepository, pool: pool, admin: admin, queue: queue}
+	f.publish("audit", `{"label":"On create","object":"Note","scope":"record","trigger":{"events":["create"]},
+		"start":"done","nodes":{"done":{"kind":"end"}}}`)
+	// A missing event binding aborts the already prepared process and the
+	// webhook insertion as well as the journal append and business edit.
+	if _, err := pool.Exec(ctx, `CREATE FUNCTION refuse_link() RETURNS trigger LANGUAGE plpgsql AS
+		$$ BEGIN RETURN NULL; END $$;
+		CREATE TRIGGER refuse_link BEFORE UPDATE OF cause ON `+workflowRuns+`
+		FOR EACH ROW EXECUTE FUNCTION refuse_link()`); err != nil {
+		t.Fatal(err)
+	}
+	refused := records.NewID()
+	if _, err := r.Create(ctx, admin, "Note", records.Change{ID: refused, Values: map[string]any{"name": "Rejected"}}); !errors.Is(err, records.ErrUnavailable) {
+		t.Fatal("missing event link was accepted", err)
+	}
+	if _, err := pool.Exec(ctx, "DROP TRIGGER refuse_link ON "+workflowRuns); err != nil {
+		t.Fatal(err)
+	}
+	var leaked bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM `+lifecycle+` WHERE id=$1)
+		OR EXISTS (SELECT FROM `+recordChanges+` WHERE record_id=$1)
+		OR EXISTS (SELECT FROM `+workflowRuns+`)
+		OR EXISTS (SELECT FROM mpcrm_jobs.jobs WHERE kind IN ($2,$3))`,
+		refused, workflows.JobKind, integrations.OutboundKind).Scan(&leaked); err != nil || leaked {
+		t.Fatal("partial history commit", leaked, err)
+	}
 	claim := func() jobs.Job {
 		t.Helper()
 		j, err := queue.Claim(ctx, []string{integrations.OutboundKind}, time.Minute)
@@ -136,6 +163,13 @@ func TestWebhookEventDeliveryUsesLiveGrantsAndStableIDs(t *testing.T) {
 		}
 	}
 	j := claim()
+	var linked int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM `+workflowRuns+` r
+		JOIN `+recordChanges+` h ON r.cause='event:'||h.event_id||':'
+		JOIN mpcrm_jobs.jobs j ON j.payload->>'ID'=r.id::text
+		WHERE h.record_id=$1 AND h.event_id=($2::json->>'eventId')::bigint`, row.ID, j.Payload).Scan(&linked); err != nil || linked != 1 {
+		t.Fatal("replay did not preserve the shared workflow and webhook event", linked, err)
+	}
 	if _, err := hooks.Run(ctx, j); err == nil || errors.Is(err, jobs.ErrPermanent) || len(calls) != 1 || calls[0].Event.After["detail"] != "secret" {
 		t.Fatal("first attempt", err)
 	}

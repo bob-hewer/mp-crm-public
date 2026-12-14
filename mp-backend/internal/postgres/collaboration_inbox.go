@@ -288,32 +288,25 @@ func (t *recordTx) notifyDiscussion(ref records.Ref, in records.CommentInput, pa
 	return nil
 }
 
+type favoriteSubscription struct{ Recipient, Record string }
+
 // One indexed lookup for the complete history batch. Do not copy field names
 // or values into durable inbox rows, live messages or push payloads.
-func (t *recordTx) notifyFavorites(refs []records.Ref) error {
-	if len(refs) == 0 {
-		return nil
+func readFavorites(reads *pgx.Batch, ids []string, sender string, subscriptions *[]favoriteSubscription) {
+	if len(ids) == 0 {
+		return
 	}
-	objects := map[string]string{}
-	for _, ref := range refs {
-		objects[ref.ID] = ref.Object
-	}
-	sender := t.actor.SubjectID
-	if sender == "" {
-		sender = iam.SystemUserID
-	}
-	rows, err := t.Query(t.ctx, `SELECT recipient_id::text,record_id::text FROM `+recordFavorites+`
- WHERE record_id=ANY($1::text[]::uuid[]) AND recipient_id<>$2 ORDER BY recipient_id,record_id`, sortedKeys(objects), sender)
-	if err != nil {
+	reads.Queue(`SELECT recipient_id::text,record_id::text FROM `+recordFavorites+`
+ WHERE record_id=ANY($1::text[]::uuid[]) AND recipient_id<>$2 ORDER BY recipient_id,record_id`, ids, sender).Query(func(rows pgx.Rows) error {
+		var err error
+		*subscriptions, err = pgx.CollectRows(rows, pgx.RowToStructByPos[favoriteSubscription])
 		return err
-	}
-	type subscription struct{ Recipient, Record string }
-	subscriptions, err := pgx.CollectRows(rows, pgx.RowToStructByPos[subscription])
-	if err != nil {
-		return err
-	}
+	})
+}
+
+func (t *recordTx) notifyFavorites(subscriptions []favoriteSubscription) error {
 	for _, s := range subscriptions {
-		ref := records.Ref{Object: objects[s.Record], ID: s.Record}
+		ref := records.Ref{Object: t.history[s.Record].Object, ID: s.Record}
 		if err := t.deliverNotification(ref, s.Recipient, "", records.FavoriteChange); err != nil {
 			return err
 		}

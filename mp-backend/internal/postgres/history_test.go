@@ -321,23 +321,29 @@ func TestRecordHistoryCommitOrderAndSignals(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	writer := (&Service{sessionPool: db}).Records(r.snapshot)
-	wake, done := make(chan struct{}, 10), make(chan error, 1)
-	go func() { done <- r.WatchChanges(ctx, func() { wake <- struct{}{} }) }()
-	wait := func() {
+	wake, done := make(chan string, 10), make(chan error, 1)
+	go func() { done <- r.WatchChanges(ctx, func(source string) { wake <- source }) }()
+	wait := func() string {
 		t.Helper()
 		select {
 		case err := <-done:
 			t.Fatal(err)
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
-		case <-wake:
+		case source := <-wake:
+			return source
 		}
+		return ""
 	}
-	wait()
+	if wait() != "" {
+		t.Fatal("initial refresh must reach every subscriber")
+	}
 	if _, err = pool.Exec(ctx, "NOTIFY mpcrm_collaboration_changes"); err != nil {
 		t.Fatal(err)
 	}
-	wait()
+	if wait() != "" {
+		t.Fatal("collaboration refresh must reach every subscriber")
+	}
 	listener, err := pgx.ConnectConfig(ctx, pool.Config().ConnConfig.Copy())
 	if err != nil {
 		t.Fatal(err)
@@ -380,11 +386,13 @@ func TestRecordHistoryCommitOrderAndSignals(t *testing.T) {
 		t.Fatal(head, err)
 	}
 	close(h.release)
-	for range 2 {
+	for i := range 2 {
 		if err := <-results; err != nil {
 			t.Fatal(err)
 		}
-		wait()
+		if source := wait(); i == 0 && source != "Note" {
+			t.Fatal("missing record source", source)
+		}
 		n, err := listener.WaitForNotification(ctx)
 		if err != nil || n.Payload != "" {
 			t.Fatal(n, err)
@@ -397,6 +405,17 @@ func TestRecordHistoryCommitOrderAndSignals(t *testing.T) {
 	rest, err := r.Changes(ctx, p, records.Ref{Object: "Note"}, page.Cursor, 1)
 	if err != nil || len(rest.Items) != 1 || rest.Items[0].ID != second || rest.More || rest.Cursor <= page.Cursor {
 		t.Fatal(rest, err)
+	}
+	// A changed grant can affect a subscription to a different object.
+	if _, err := pool.Exec(ctx, "UPDATE "+accountRegistration+" SET acl_revision=acl_revision+1 WHERE singleton"); err != nil {
+		t.Fatal(err)
+	}
+	create(r, records.NewID())
+	if err := <-results; err != nil {
+		t.Fatal(err)
+	}
+	if source := wait(); source != "" {
+		t.Fatal("ACL revision requires global refresh", source)
 	}
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {

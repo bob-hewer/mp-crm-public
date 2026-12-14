@@ -379,6 +379,7 @@ func (t *recordTx) lifecycleSelection(object, condition string) selection {
 }
 
 type selection struct {
+	liveWindow         *records.LiveWindow
 	cursorProjection   *records.Query
 	filesReadable      *bool
 	includeAvatar      *bool

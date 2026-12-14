@@ -1,6 +1,8 @@
 package postgres
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"strings"
 
 	"mpcrm/internal/core/records"
@@ -11,6 +13,7 @@ import (
 // into the page or lost access. Never replay journal values to a subscriber.
 func (t *recordTx) livePage(s records.Subscription, state *records.LiveState) error {
 	state.Sources = s.Sources
+	state.Window = s.Window
 	if s.After == nil || s.Sources == nil || s.Refresh {
 		if err := t.QueryRow(t.ctx, changeHeadSQL).Scan(&state.Cursor); err != nil {
 			return err
@@ -54,12 +57,30 @@ func (t *recordTx) livePage(s records.Subscription, state *records.LiveState) er
 	}
 	t.enableLiveRules(s.Object, &plan)
 	plan.cursorProjection = s.CursorProjection
+	state.Window = nil
+	// Account creation and API identities can insert User rows outside
+	// the record journal. Its head cannot validate that particular list.
+	if s.ID == "" && s.Object != "User" && q.IncludeTotal && q.Cursor == "" && !plan.usesClock && !s.Refresh &&
+		(plan.liveRules == nil || !plan.liveRules.external) {
+		plan.liveWindow = t.listWindow(s, state, plan)
+		if plan.liveWindow != nil && plan.liveWindow.Total >= 0 {
+			q.IncludeTotal = false
+		}
+	}
 	page, err := t.pageFromSelection(s.Object, q, plan)
 	if err != nil {
 		return err
 	}
 	if s.ID != "" && len(page.Items) != 1 {
 		return records.ErrNotFound
+	}
+	if w := plan.liveWindow; w != nil {
+		if page.Total != nil {
+			w.Total = *page.Total
+		} else {
+			page.Total = &w.Total
+		}
+		state.Window = w
 	}
 	state.Page = &page
 	state.UsesClock = plan.usesClock
@@ -120,4 +141,27 @@ func (t *recordTx) livePageSources(s records.Subscription) ([]string, error) {
 		return []string{}, nil
 	}
 	return sortedKeys(objects), nil
+}
+
+// Only reuse the count and sort positions on the same journal head and
+// authorization snapshot. Projection columns and page length do not affect
+// membership. A fresh query plan still validates every requested field.
+func (t *recordTx) listWindow(s records.Subscription, state *records.LiveState, plan selection) *records.LiveWindow {
+	key, err := json.Marshal([]any{state.Revision, state.ACL, state.Cursor, t.actor, t.membership,
+		s.Object, plan.tables, plan.from, plan.args, s.Query.Sort})
+	if err != nil {
+		return nil
+	}
+	w := &records.LiveWindow{Selection: sha256.Sum256(key), Total: -1}
+	if old := s.Window; old != nil && old.Selection == w.Selection {
+		w.Total = old.Total
+		// A virtual scroll often overlaps the previous window. Seek to its
+		// nearest preceding anchor and skip only the remaining rows.
+		for _, a := range []records.LiveAnchor{old.Start, old.Middle, old.End} {
+			if a.Offset <= s.Query.LiveOffset && a.Offset > w.Start.Offset {
+				w.Start = a
+			}
+		}
+	}
+	return w
 }

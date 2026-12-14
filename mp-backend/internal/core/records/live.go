@@ -11,6 +11,20 @@ type Presence struct {
 	Field  string `json:"field,omitempty"`
 }
 
+// LiveWindow is server-only state from one authorized list snapshot.
+// Keep bounded seek positions, never the projected rows or SQL arguments.
+type LiveWindow struct {
+	Selection          [32]byte
+	Total              int64
+	Start, Middle, End LiveAnchor
+}
+
+type LiveAnchor struct {
+	Offset int
+	ID     string
+	Values []*string
+}
+
 // One socket follows a list, a single card, or just personal changes.
 // Any reconnect must refresh its durable state, even when replay is available.
 type Subscription struct {
@@ -19,8 +33,9 @@ type Subscription struct {
 	After  *int64 `json:"after,omitempty"`
 	// The browser adapter decodes Query with the ordinary HTTP query codec.
 	// Sources are held by the server only, never provided by the subscriber.
-	Query   *Query   `json:"-"`
-	Sources []string `json:"-"`
+	Query   *Query      `json:"-"`
+	Sources []string    `json:"-"`
+	Window  *LiveWindow `json:"-"`
 	// A live window may change columns while keeping its current anchor.
 	CursorProjection *Query `json:"-"`
 	Refresh          bool   `json:"-"`
@@ -48,6 +63,7 @@ func (s Subscription) Valid() bool {
 }
 
 type LiveState struct {
+	Window    *LiveWindow `json:"-"`
 	Cursor    int64
 	Changes   []RecordChange
 	Page      *QueryPage

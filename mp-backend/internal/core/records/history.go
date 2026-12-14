@@ -76,5 +76,6 @@ type HistoryRepository interface {
 	// Changes follows the object's stream when Ref.ID is empty.
 	Changes(ctx context.Context, actor access.Principal, ref Ref, after int64, limit int) (ChangePage, error)
 	// WatchChanges calls wake once after subscribing and again on each signal.
-	WatchChanges(ctx context.Context, wake func()) error
+	// An empty source asks all subscribers to recheck their snapshots.
+	WatchChanges(ctx context.Context, wake func(source string)) error
 }

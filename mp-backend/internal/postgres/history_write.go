@@ -283,53 +283,85 @@ func (t *recordTx) flushHistory() error {
 	if err := t.scheduleTasks(false); err != nil {
 		return err
 	}
-	var refs []records.Ref
+	var ids []string
+	objects, actions := map[string]bool{}, map[string]bool{}
 	batch := make([]*pendingChange, 0, len(t.history))
 	for _, id := range sortedKeys(t.history) {
 		row := t.history[id]
 		batch = append(batch, row)
+		objects[row.Object], actions[row.Action] = true, true
 		if row.Action != "purge" {
-			refs = append(refs, records.Ref{Object: row.Object, ID: id})
+			ids = append(ids, id)
 		}
 	}
-	if len(refs) > 0 {
-		if err := t.notifyFavorites(refs); err != nil {
-			return err
-		}
+	actor := t.actor.SubjectID
+	if actor == "" {
+		actor = iam.SystemUserID
+	}
+	// Match subscribers in a single trip before serializing writers. No
+	// callbacks may write to this connection until all batch reads succeed.
+	var reads pgx.Batch
+	var favorites []favoriteSubscription
+	var webhooks bool
+	keys, kinds := sortedKeys(objects), sortedKeys(actions)
+	readFavorites(&reads, ids, actor, &favorites)
+	readWebhookInterest(&reads, keys, kinds, &webhooks)
+	defs := t.workflowTriggers(&reads, keys, kinds)
+	if err := t.SendBatch(t.ctx, &reads).Close(); err != nil {
+		return err
+	}
+	if err := t.notifyFavorites(favorites); err != nil {
+		return err
+	}
+	links, err := t.triggerWorkflows(batch, defs)
+	if err != nil {
+		return err
 	}
 	raw, err := json.Marshal(batch)
 	if err != nil {
 		return err
 	}
-	actor := t.actor.SubjectID
-	if actor == "" {
-		actor = iam.SystemUserID
+	statement := appendHistory
+	if webhooks {
+		statement += enqueueWebhookEvents
+	}
+	var bindings []byte
+	if len(links) > 0 {
+		bindings, err = json.Marshal(links)
+		if err != nil {
+			return err
+		}
+		statement += linkWorkflowEvents + " SELECT count(*) FROM linked, wake"
+	} else {
+		statement += " SELECT 1 FROM wake"
 	}
 	// Sequence allocation alone can invert commit order. Serialize only the
 	// terminal append, until COMMIT. Aborted allocations may leave holes.
 	if _, err := t.Exec(t.ctx, changeCommitLock); err != nil {
 		return err
 	}
-	var webhookEvents, workflowEvents []int64
-	// A join against jsonb_to_recordset can scan all lifecycle rows even for
-	// one edit. Under SERIALIZABLE that makes unrelated writers conflict.
-	// Look up each live version by primary key within the same batch.
-	err = t.QueryRow(t.ctx, `WITH inserted AS (
- INSERT INTO `+recordChanges+`(object_key,record_id,version,action,actor_id,values_before,values_after)
+	if len(links) == 0 {
+		_, err = t.Exec(t.ctx, statement, raw, actor)
+		return err
+	}
+	var linked int
+	if err := t.QueryRow(t.ctx, statement, raw, actor, bindings, t.workflowCause).Scan(&linked); err != nil {
+		return err
+	}
+	if linked != len(links) {
+		return records.ErrUnavailable
+	}
+	return nil
+}
+
+// A join against jsonb_to_recordset can scan all lifecycle rows even for
+// one edit. Under SERIALIZABLE that makes unrelated writers conflict.
+// Look up each live version by primary key within the same batch.
+const appendHistory = `WITH inserted AS (
+ INSERT INTO ` + recordChanges + `(object_key,record_id,version,action,actor_id,values_before,values_after)
  SELECT c.object_key,c.record_id,
-        coalesce(c.purge_version,(SELECT l.version FROM `+lifecycle+` l WHERE l.id=c.record_id)),
+        coalesce(c.purge_version,(SELECT l.version FROM ` + lifecycle + ` l WHERE l.id=c.record_id)),
         c.action,$2,c.values_before,c.values_after
  FROM pg_catalog.jsonb_to_recordset($1::jsonb) AS c(object_key text,record_id uuid,purge_version bigint,action text,values_before jsonb,values_after jsonb)
- RETURNING event_id,object_key,action
-), wake AS (SELECT pg_catalog.pg_notify('mpcrm_record_changes',''))
- SELECT ARRAY(SELECT h.event_id FROM inserted h WHERE EXISTS (
-   SELECT FROM `+webhookSubscriptions+` s WHERE s.object_key=h.object_key AND h.action=ANY(s.actions)
- )), `+workflowInterests+` FROM wake`, raw, actor).Scan(&webhookEvents, &workflowEvents)
-	if err != nil {
-		return err
-	}
-	if err := t.triggerWorkflows(workflowEvents); err != nil {
-		return err
-	}
-	return t.enqueueWebhooks(webhookEvents)
-}
+ RETURNING event_id,record_id,object_key,action
+), wake AS (SELECT pg_catalog.pg_notify('mpcrm_record_changes',''))`
