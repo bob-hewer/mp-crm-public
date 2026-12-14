@@ -33,6 +33,14 @@ func (r *RecordRepository) LiveState(ctx context.Context, p access.Principal, s 
 		if err = t.allow(ref.Object, "read"); err != nil {
 			return err
 		}
+		if s.Query == nil {
+			// A history-only subscription still needs to recheck task
+			// visibility when the list changes without a task edit.
+			state.Sources = []string{}
+			if ref.Object == "Task" {
+				state.Sources = []string{"TaskList"}
+			}
+		}
 		if s.Query != nil {
 			if err = t.livePage(s, &state); err != nil {
 				return err

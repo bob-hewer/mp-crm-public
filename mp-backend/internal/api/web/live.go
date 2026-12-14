@@ -60,10 +60,9 @@ func (h *liveHub) wake(source string) {
 		sub := c.sub
 		// New subscriptions, private formula dependencies and global
 		// invalidations require an authorized reread without narrowing.
-		if source != "" && sub.Object != "" && source != sub.Object {
-			if sub.Query == nil || sub.Sources != nil && !slices.Contains(sub.Sources, source) {
-				continue
-			}
+		if source != "" && sub.Object != "" && source != sub.Object &&
+			sub.Sources != nil && !slices.Contains(sub.Sources, source) {
+			continue
 		}
 		c.signal()
 	}

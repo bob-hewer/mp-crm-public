@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -160,7 +161,9 @@ func TestPrivateTaskListAppliesBeyondWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	role := fCreate(t, repo.RecordRepository, p, "Role", map[string]any{"key": "seller", "name": "Seller", "users": []any{map[string]any{"id": actor.SubjectID}}})
+	reader := discussionMember(t, repo, p, "member@example.com")
+	members := []any{map[string]any{"id": actor.SubjectID}, map[string]any{"id": reader.SubjectID}}
+	role := fCreate(t, repo.RecordRepository, p, "Role", map[string]any{"key": "seller", "name": "Seller", "users": members})
 	for _, obj := range []string{"Task", "TaskList"} {
 		if err := repo.publishACL(ctx, p, obj, records.ObjectACL{Grants: []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all"}, {RoleID: role.ID, Action: "update", Scope: "all"}}}); err != nil {
 			t.Fatal(err)
@@ -176,11 +179,23 @@ func TestPrivateTaskListAppliesBeyondWorkspace(t *testing.T) {
 			t.Fatal("private edit", obj)
 		}
 	}
-	if _, err := repo.Update(ctx, p, "TaskList", list.ID, records.Change{Version: list.Version, Values: map[string]any{"members": []any{map[string]any{"id": actor.SubjectID}}}}); err != nil {
+	if _, err := repo.Update(ctx, p, "TaskList", list.ID, records.Change{Version: list.Version, Values: map[string]any{"members": members}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := repo.Get(ctx, actor, "Task", task.ID); err != nil {
 		t.Fatal(err)
+	}
+	sub := records.Subscription{Object: "Task", ID: task.ID}
+	state, err := repo.LiveState(ctx, reader, sub, "", nil)
+	if err != nil || !slices.Contains(state.Sources, "TaskList") {
+		t.Fatalf("live task visibility sources %v: %v", state.Sources, err)
+	}
+	if _, err := repo.Update(ctx, p, "TaskList", list.ID, records.Change{Version: list.Version + 1, Values: map[string]any{"members": members[:1]}}); err != nil {
+		t.Fatal(err)
+	}
+	sub.Sources, sub.After = state.Sources, &state.Cursor
+	if _, err := repo.LiveState(ctx, reader, sub, "", nil); !errors.Is(err, records.ErrNotFound) {
+		t.Fatalf("expected the task subscription to end on list removal: %v", err)
 	}
 	// Losing access to the list attribute must never create a successor
 	// outside that list, even if the actor can still read and create tasks.

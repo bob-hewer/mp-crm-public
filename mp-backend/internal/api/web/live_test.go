@@ -196,6 +196,12 @@ func TestLiveHubRoutesRecordChanges(t *testing.T) {
 	if ready != 3 || len(source.wake) != 1 || len(card.wake) != 1 || len(unknown.wake) != 1 {
 		t.Fatalf("routed wake-ups: %d/100", ready)
 	}
+	task := watch(records.Subscription{Object: "Task", ID: "two", Sources: []string{"TaskList"}})
+	other := watch(records.Subscription{Object: "Note", ID: "three", Sources: []string{}})
+	h.wake("TaskList")
+	if len(task.wake) != 1 || len(other.wake) != 0 {
+		t.Fatal("a history subscription must follow its visibility sources")
+	}
 	h.reselect(unrelated)
 	h.wake("Client")
 	if len(unrelated.wake) != 1 {
