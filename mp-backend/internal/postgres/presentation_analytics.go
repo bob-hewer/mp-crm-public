@@ -12,69 +12,95 @@ import (
 	"mpcrm/internal/utils/jsonutil"
 )
 
+type analyticsColumn struct {
+	alias, kind       string
+	ungroupedCurrency bool
+	virtual           bool
+}
+
 // Keys affect membership, so rows outside the key's read scope cannot even
 // form a null group. A measure instead masks only its own unreadable values.
-// This keeps count(*) and independent measures useful on the same chart.
-func (t *recordTx) analyticsInput(d presentation.Dataset, field string, plan *selection) (operand, error) {
+// A key can also supply a measure because its guard already limits every row.
+func (t *recordTx) analyticsInput(d presentation.Dataset, field string, plan *selection, inputs *[]string) (analyticsColumn, error) {
 	path, err := expressions.ResolvePath(t.cat, d.Object, field)
 	if err != nil || len(path.Steps) > 0 || path.Kind == "objectType" {
-		return operand{}, records.ErrInvalid
+		return analyticsColumn{}, records.ErrInvalid
 	}
 	a := path.Attribute
 	guard, err := t.queryVisibility(d.Object, a, &plan.args)
 	if err != nil {
-		return operand{}, err
+		return analyticsColumn{}, err
 	}
 	col, err := t.queryColumn(d.Object, a, "o")
-	return operand{sql: col, guard: guard, kind: path.Kind}, err
+	if err != nil {
+		return analyticsColumn{}, err
+	}
+	if slices.Contains(d.GroupBy, field) {
+		if guard != "TRUE" {
+			plan.from += " AND (" + guard + ")"
+		}
+	} else {
+		col = guarded(guard, col)
+	}
+	v := analyticsColumn{alias: "v" + strconv.Itoa(len(*inputs)), kind: path.Kind}
+	v.ungroupedCurrency = t.defs.Objects[d.Object].Fields[a.Field].Type == "currency" && t.cat.FixedCurrency(path) == "" &&
+		!slices.Contains(d.GroupBy, a.Field+"Currency")
+	if a.Storage == "derived" {
+		calc, ok := t.cat.Computation(d.Object, a.Field)
+		v.virtual = ok && !calc.Stored
+	}
+	*inputs = append(*inputs, col+" AS "+v.alias)
+	return v, nil
 }
 
 func (t *recordTx) analyticsSQL(d presentation.Dataset, plan *selection) (string, []string, error) {
 	var inputs, results, groups, kinds []string
-	for i, field := range d.GroupBy {
-		v, err := t.analyticsInput(d, field, plan)
+	columns := make(map[string]analyticsColumn)
+	for _, field := range d.GroupBy {
+		v, err := t.analyticsInput(d, field, plan, &inputs)
 		if err != nil {
 			return "", nil, err
 		}
-		alias := "g" + strconv.Itoa(i)
-		if v.guard != "TRUE" {
-			plan.from += " AND (" + v.guard + ")"
-		}
-		inputs = append(inputs, v.sql+" AS "+alias)
-		groups = append(groups, alias)
+		columns[field] = v
+		groups = append(groups, v.alias)
 		kinds = append(kinds, v.kind)
+		alias := v.alias
 		if v.kind == "decimal" {
 			alias += "::text"
 		}
 		results = append(results, "to_jsonb("+alias+")")
 	}
-	for i, m := range d.Measures {
+	materialize := false
+	for _, m := range d.Measures {
 		if m.Field == "" {
 			kinds = append(kinds, "integer")
 			results = append(results, "to_jsonb(count(*))")
 			continue
 		}
-		v, err := t.analyticsInput(d, m.Field, plan)
-		if err != nil {
-			return "", nil, err
-		}
-		// Never combine amounts from multiple currencies into one number.
-		if m.Op != "count" {
-			path, _ := expressions.ResolvePath(t.cat, d.Object, m.Field)
-			field := path.Attribute.Field
-			if t.defs.Objects[d.Object].Fields[field].Type == "currency" && t.cat.FixedCurrency(path) == "" &&
-				!slices.Contains(d.GroupBy, field+"Currency") {
-				return "", nil, records.ErrInvalid
+		v, shared := columns[m.Field]
+		if !shared {
+			var err error
+			v, err = t.analyticsInput(d, m.Field, plan, &inputs)
+			if err != nil {
+				return "", nil, err
 			}
+			columns[m.Field] = v
+		}
+		if m.Op != "count" && v.ungroupedCurrency {
+			return "", nil, records.ErrInvalid
+		}
+		// PostgreSQL can inline a projected value at each use, including
+		// both SUM and COUNT inside an exact AVG. Materialize only for
+		// repeated virtual inputs so stored columns can stream directly.
+		if v.virtual && (shared || m.Op == "avg") {
+			materialize = true
 		}
 		name := strings.ToUpper(m.Op)
 		result, err := expressions.CallResult(name, []string{v.kind})
 		if err != nil {
 			return "", nil, err
 		}
-		alias := "m" + strconv.Itoa(i)
-		inputs = append(inputs, guarded(v.guard, v.sql)+" AS "+alias)
-		expr, err := reductionColumnSQL(name, v.kind, alias)
+		expr, err := reductionColumnSQL(name, v.kind, v.alias)
 		if err != nil {
 			return "", nil, err
 		}
@@ -89,7 +115,14 @@ func (t *recordTx) analyticsSQL(d presentation.Dataset, plan *selection) (string
 	if len(inputs) == 0 {
 		inputs = []string{"1"}
 	}
-	stmt := "SELECT " + strings.Join(results, ",") + " FROM (SELECT " + strings.Join(inputs, ",") + plan.tables + plan.from + ") selection"
+	source := "SELECT " + strings.Join(inputs, ",") + plan.tables + plan.from
+	reduce := "SELECT " + strings.Join(results, ",") + " FROM "
+	var stmt string
+	if materialize {
+		stmt = "WITH selection AS MATERIALIZED (" + source + ") " + reduce + "selection"
+	} else {
+		stmt = reduce + "(" + source + ") selection"
+	}
 	if len(groups) > 0 {
 		terms := strings.Join(groups, ",")
 		stmt += " GROUP BY " + terms + " ORDER BY " + terms + " LIMIT " + strconv.Itoa(records.MaxRequestRecords+1)
