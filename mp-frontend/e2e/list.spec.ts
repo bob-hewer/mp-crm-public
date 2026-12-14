@@ -270,26 +270,29 @@ async function reverseThenDrop(page: Page, view: Locator, firstId: string, secon
   const first = row(page, firstId)
   const second = row(page, secondId)
   const start = (await center(first)).y
-  const threshold = (await center(second)).y
+  const target = (await second.boundingBox())!
+  const down = target.y + target.height / 3
   const x = await startDrag(page, first)
-  await page.mouse.move(x, threshold - 8, { steps: 6 })
+  await page.mouse.move(x, down - 3, { steps: 6 })
   await order(view, firstId, secondId, lastId)
-  await page.mouse.move(x, threshold + 8, { steps: 4 })
+  await page.mouse.move(x, down + 3, { steps: 4 })
   await order(view, secondId, firstId, lastId)
-  // Reversing must cross the displaced neighbour's new midpoint.
+  // On reversal, measure a third from the bottom of the displaced neighbour.
   await expect.poll(async () => (await center(second)).y).toBeCloseTo(start, 0)
-  await page.mouse.move(x, start + 8, { steps: 5 })
+  const moved = (await second.boundingBox())!
+  const up = moved.y + moved.height * 2 / 3
+  await page.mouse.move(x, up + 3, { steps: 5 })
   await order(view, secondId, firstId, lastId)
-  await page.mouse.move(x, start - 8, { steps: 4 })
+  await page.mouse.move(x, up - 3, { steps: 4 })
   await order(view, firstId, secondId, lastId)
-  await page.mouse.move(x, threshold + 8, { steps: 6 })
+  await page.mouse.move(x, down + 3, { steps: 6 })
   await page.mouse.up()
   await settled(first)
   await order(view, secondId, firstId, lastId)
 }
 
 for (const layout of ['Однострочный', 'Двухстрочный']) {
-  test(`group reorder uses the displaced neighbour's midpoint in both directions — ${layout}`, async ({ page }) => {
+  test(`group reorder crosses one third of the current neighbour in either direction — ${layout}`, async ({ page }) => {
     await select(page, 'Макет строки', layout)
     await select(page, 'Группировка', 'Этап')
     const group = region(page, 'Заявка')
@@ -326,7 +329,7 @@ for (const layout of ['Однострочный', 'Двухстрочный']) {
     await order(destination, '2047', '2048', '2045', '2043')
   })
 
-  test(`flat list tracks current midpoints and keeps hidden records on reorder — ${layout}`, async ({ page }) => {
+  test(`flat list uses one-third thresholds and keeps hidden records on reorder — ${layout}`, async ({ page }) => {
     await select(page, 'Макет строки', layout)
     await page.getByRole('textbox').fill('Северный звук')
     const list = page.getByRole('list')

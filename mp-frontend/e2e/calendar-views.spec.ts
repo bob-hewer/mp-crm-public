@@ -1410,6 +1410,49 @@ async function moveHeader(page: Page, from: string, to: string, fraction: number
   await expect(rowHeader(page, from).locator('[data-drop-slot]')).toHaveCount(1)
 }
 
+for (const [view, title, source, target] of [
+  ['timeline', 'Таймлайн ресурсов', 'studioB', 'hall'],
+  ['gantt', 'Гантт', 'guitars', 'vocal'],
+] as const) {
+  test(view + ' reorders at one third of the current row on a slow approach and reversal', async ({ page }) => {
+    await openCalendar(page, view, title)
+    const first = rowHeader(page, source)
+    const second = rowHeader(page, target)
+    const start = (await first.boundingBox())!
+    const original = (await second.boundingBox())!
+    const x = start.x + 95
+    const above = () => first.evaluate(el => el.getBoundingClientRect().top)
+    const down = original.y + original.height / 3
+    await moveHeader(page, source, target, .22)
+    expect(await above()).toBe(start.y)
+    await page.mouse.move(x, down + 3, { steps: 3 })
+    await expect.poll(above).toBeGreaterThan(start.y)
+    const displaced = (await second.boundingBox())!
+    const up = displaced.y + displaced.height * 2 / 3
+    await page.mouse.move(x, up + 3, { steps: 4 })
+    expect(await above()).toBeGreaterThan(start.y)
+    await page.mouse.move(x, up - 3)
+    await expect.poll(above).toBe(start.y)
+    await page.mouse.up()
+    await expect(first.locator('[data-drop-slot]')).toHaveCount(0)
+    expect(await above()).toBe(start.y)
+  })
+}
+
+test('releasing over the one-pixel resource divider keeps the proposed order', async ({ page }) => {
+  await openCalendar(page, 'timeline', 'Таймлайн ресурсов')
+  const a = rowHeader(page, 'studioA')
+  const b = rowHeader(page, 'studioB')
+  const after = async () => (await a.boundingBox())!.y > (await b.boundingBox())!.y
+  await moveHeader(page, 'studioA', 'studioB', .7)
+  await expect.poll(after).toBe(true)
+  const slot = (await a.boundingBox())!
+  await page.mouse.move(slot.x + 95, slot.y + slot.height)
+  await page.mouse.up()
+  await expect(a.locator('[data-drop-slot]')).toHaveCount(0)
+  expect(await after()).toBe(true)
+})
+
 test('timeline rows follow their resources without nesting or reassigning bookings', async ({ page }) => {
   await openCalendar(page, 'timeline', 'Таймлайн ресурсов')
   const studioA = rowHeader(page, 'studioA')
@@ -1583,7 +1626,7 @@ test('Gantt sorts siblings, nests on dwell and detaches to the root from any fro
   await page.mouse.up()
   await expect.poll(async () => (await header('guitars').boundingBox())!.y - (await header('vocal').boundingBox())!.y).toBeGreaterThan(0)
   expect(await titleX('guitars')).toBe(child)
-  await moveHeader(page, 'guitars', 'vocal', .5)
+  await moveHeader(page, 'guitars', 'vocal', .95)
   await expect(header('vocal').locator('[data-drop-placement=inside]')).toHaveCount(1)
   await page.mouse.up()
   await expect.poll(() => titleX('guitars')).toBeGreaterThan(child)

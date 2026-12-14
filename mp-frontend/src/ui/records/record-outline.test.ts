@@ -1,6 +1,24 @@
 import { expect, it } from 'vitest'
 import { recordOutline } from './record-outline'
 
+it('uses the third facing the gap and preserves the nesting target across a shift', () => {
+  const tree = recordOutline(['a', 'b'], id => id, { parentId: () => undefined })
+  const a = tree.nodes.get('a')!
+  const b = tree.nodes.get('b')!
+  const bounds = { top: 60, height: 60 }
+  const enter = tree.hoverRow(a, b, bounds, 60, 0, {})
+  expect(enter.candidate?.node).toBe(b)
+  expect(enter.slot?.index).toBe(0)
+  const crossed = tree.hoverRow(a, b, bounds, 80, 0, enter)
+  expect(crossed.slot?.index).toBe(1)
+  expect(crossed.candidate).toBe(enter.candidate)
+  expect(tree.hoverRow(a, a, bounds, 119, 60, crossed).candidate).toBe(enter.candidate)
+  const moved = { top: 0, height: 60 }
+  expect(tree.hoverRow(a, b, moved, 41, 60, crossed).slot?.index).toBe(1)
+  expect(tree.hoverRow(a, b, moved, 40, 60, crossed).slot?.index).toBe(0)
+  expect(tree.hoverRow(a, b, moved, 60, 60, crossed).candidate).toBeUndefined()
+})
+
 it('checks maximum depth against even the filtered-out descendants and rejects cycles and locked parents', () => {
   const rows = ['album', 'mix', 'master', 'podcast', 'guest', 'done', 'locked']
   const parents: Record<string, string> = { mix: 'album', master: 'mix', guest: 'podcast' }

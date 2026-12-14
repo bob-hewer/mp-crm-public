@@ -5,7 +5,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, 
 import { Hint } from '../Hint'
 import type { RecordGrouping } from './RecordList'
 import { recordPointer, type RecordColumn } from './SortableRecords'
-import { central, nestingDelay, recordOutline, type Branch, type Direction, type Placement, type RecordHierarchy } from './record-outline'
+import { nestingDelay, recordOutline, type Branch, type Direction, type Placement, type RecordHierarchy, type RowHover } from './record-outline'
 
 export type BranchDisplay = {
   group?: string
@@ -67,11 +67,6 @@ function visibleBranches<T>(
   return items
 }
 
-type Hover<T> = {
-  slot?: Placement<T>
-  candidate?: { node: Branch<T>; top: number; height: number }
-}
-
 export function SortableOutline<T>({
   label, className, data, rowId, hierarchy, columns, grouping, collapsedGroups, renderColumn,
   collapsed, toggle, controls, onReorder, preview, children,
@@ -81,13 +76,13 @@ export function SortableOutline<T>({
   const pointer = useRef<{ x: number; y: number } | null>(null)
   const [active, setActive] = useState<string>()
   const source = active === undefined ? undefined : tree.nodes.get(active)
-  const [hover, setHover] = useState<Hover<T>>({})
+  const [hover, setHover] = useState<RowHover<T>>({})
   const [nested, setNested] = useState<Branch<T>>()
   const candidate = hover.candidate?.node
   const destination = source && nested && nested === candidate ? tree.inside(source, nested) : hover.slot
   const keyboardId = useRef<string | undefined>(undefined)
 
-  function locate(x: number, y: number): Hover<T> {
+  function locate(x: number, y: number): RowHover<T> {
     if (!source || !list.current) return {}
     const column = Array.from(list.current.querySelectorAll<HTMLElement>(':scope > [data-column]')).find(el => {
       const rect = el.getBoundingClientRect()
@@ -98,23 +93,13 @@ export function SortableOutline<T>({
     const group = grouping && column?.dataset.column
     const offset = y - lane.getBoundingClientRect().top
     if (offset < 0 || (group && collapsedGroups.has(group))) return { slot: { group, index: 0 } }
-    const previous = hover.candidate?.node.group === group ? hover.candidate : undefined
+    const slotTop = lane.querySelector<HTMLElement>(':scope > [data-drop-slot]')?.offsetTop
     for (const row of lane.querySelectorAll<HTMLElement>(':scope > [data-record]')) {
-      const fraction = (offset - row.offsetTop) / row.offsetHeight
-      if (fraction > 1) continue
+      const top = row.offsetTop
+      const height = row.offsetHeight
+      if (offset >= top + height) continue
       const node = tree.nodes.get(row.dataset.record!)
-      if (!node) return {}
-      // The gap may have displaced a pending parent. Its original central
-      // band keeps the dwell timer alive, never a second insertion threshold.
-      if (previous && node !== previous.node && central((offset - previous.top) / previous.height)) return hover
-      // The slot and its descendants are not new targets. Reverse only
-      // after crossing a displaced neighbour's current midpoint.
-      if (tree.inBranch(source, node)) return { slot: hover.slot }
-      const slot = tree.beside(source, node, fraction >= .5)
-      if (!central(fraction) || !tree.inside(source, node)) return { slot }
-      const candidate = previous?.node === node && previous.top === row.offsetTop && previous.height === row.offsetHeight
-        ? previous : { node, top: row.offsetTop, height: row.offsetHeight }
-      return { slot, candidate }
+      return node ? tree.hoverRow(source, node, { top, height }, offset, slotTop, hover) : {}
     }
     const roots = tree.siblings(undefined, group)
     return group || tree.parentOf(source) ? { slot: { group, index: roots.length - Number(roots.includes(source)) } } : {}

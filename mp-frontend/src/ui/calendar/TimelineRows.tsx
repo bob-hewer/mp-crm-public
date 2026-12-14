@@ -1,7 +1,7 @@
 import { DragDropProvider, DragOverlay, useDraggable } from '@dnd-kit/react'
 import { createContext, useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react'
 import { moveVisibleRecord, recordPointer } from '../records/SortableRecords'
-import { central, nestingDelay, recordOutline, type Branch, type Placement } from '../records/record-outline'
+import { nestingDelay, recordOutline, type Branch, type Placement, type RowHover } from '../records/record-outline'
 
 type Row = { id: string; title: string; parentId?: string }
 type Hierarchy = {
@@ -38,13 +38,12 @@ export function TimelineHandle({ id }: { id: string }) {
     data-drop-placement={active?.parent === id ? 'inside' : undefined} />
 }
 
-type Gesture<T> = {
+type Gesture<T> = RowHover<T> & {
   body: Element
   source: Branch<T>
   cells: { width: number; label: string }[]
-  slot?: Placement<T>
   pointer?: { x: number; y: number }
-  candidate?: { top: number; height: number }
+  slotTop?: number
   timer?: ReturnType<typeof setTimeout>
 }
 
@@ -80,48 +79,43 @@ export function TimelineRows<T extends Row>({ rows, order, hierarchy, groupBy, c
   function track(gesture: Gesture<T>, x: number, y: number) {
     const { body, source, candidate } = gesture
     const box = body.getBoundingClientRect()
-    const offset = y - box.top + body.scrollTop
-    let anchor: Branch<T> | undefined
-    let fraction = 0
-    let lastBottom = Infinity
-    let top = 0
-    let height = 0
     const within = x >= box.left && x < box.right && y >= box.top && y < box.bottom
+    let next: RowHover<T> = {}
     if (within) {
-      // Read the mounted neighbours, including any gap already moved by Scheduler.
-      for (const cell of body.querySelectorAll<HTMLElement>('[role=rowheader][data-resource-id]')) {
-        const rect = cell.getBoundingClientRect()
+      // The parent includes Scheduler's one-pixel row divider. Use the same
+      // bounds for hit testing, insertion and dwell, including on release.
+      const cells = body.querySelectorAll<HTMLElement>('[role=rowheader][data-resource-id]')
+      const origin = box.top - body.scrollTop
+      const offset = y - origin
+      let anchor: Branch<T> | undefined
+      let bounds: DOMRect | undefined
+      let lastBottom = Infinity
+      for (const cell of cells) {
+        const rect = cell.parentElement!.getBoundingClientRect()
         lastBottom = rect.bottom
+        if (cell.dataset.resourceId === source.id) gesture.slotTop = rect.top - origin
         if (y < rect.top || y >= rect.bottom) continue
         anchor = tree.nodes.get(cell.dataset.resourceId!)
-        top = rect.top - box.top + body.scrollTop
-        height = rect.height
-        fraction = (offset - top) / height
-        break
+        bounds = rect
       }
-      if (candidate && central((offset - candidate.top) / candidate.height)) return
-    }
-    clearTimeout(gesture.timer)
-    gesture.candidate = undefined
-    if (!within) return place(gesture)
-    // Group headings and the space below the last category are not drop slots.
-    if (groupBy && (!anchor || anchor.group !== source.group)) return place(gesture)
-    if (!anchor) {
-      // Beyond the last visible label the remaining space is a root drop target.
-      if (y >= lastBottom && body.scrollTop + body.clientHeight >= body.scrollHeight - 1) {
-        return place(gesture, { index: tree.siblings().length - Number(!source.parent) })
+      if (anchor && bounds && anchor.group === source.group) {
+        next = tree.hoverRow(source, anchor, { top: bounds.top - origin, height: bounds.height }, offset, gesture.slotTop, gesture)
+      } else if (!groupBy) {
+        // Only the space past the last task accepts a drop at the root.
+        next.slot = y >= lastBottom && body.scrollTop + body.clientHeight >= body.scrollHeight - 1
+          ? { index: tree.siblings().length - Number(!source.parent) } : gesture.slot
       }
-      return
     }
-    if (tree.inBranch(source, anchor)) return
-    const slot = tree.beside(source, anchor, fraction >= .5)
+    const target = next.candidate?.node
+    const sameTarget = target && target === candidate?.node
+    gesture.candidate = next.candidate
+    if (!sameTarget) clearTimeout(gesture.timer)
+    if (sameTarget && gesture.slot?.inside) return
+    const slot = next.slot
     place(gesture, !slot?.parent || hierarchy?.canNest(source.id, slot.parent.id) ? slot : undefined)
-    if (!hierarchy || !central(fraction) || !tree.inside(source, anchor)) return
-    const target = anchor
-    gesture.candidate = { top, height }
+    if (!hierarchy || !target || sameTarget) return
     gesture.timer = setTimeout(() => {
-      if (drag.current !== gesture) return
-      place(gesture, hierarchy.canNest(source.id, target.id) ? tree.inside(source, target) : undefined)
+      if (drag.current === gesture && hierarchy.canNest(source.id, target.id)) place(gesture, tree.inside(source, target))
     }, nestingDelay)
   }
 
