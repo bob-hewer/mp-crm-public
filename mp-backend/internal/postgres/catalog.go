@@ -26,7 +26,10 @@ func (s *Service) PublishCatalogExpected(ctx context.Context, c *metadata.Catalo
 }
 
 func (s *Service) PublishObjectACL(ctx context.Context, c *metadata.Catalog, expected string, p iam.Principal, object string) error {
-	return s.publishCatalog(ctx, c, false, expected, catalogOperation{}, func(ctx context.Context, tx pgx.Tx) error { return validateAdminPolicy(ctx, tx, c, p, object) })
+	if expected == "" {
+		return metadata.ErrRevisionConflict
+	}
+	return s.publishCatalog(ctx, c, false, expected, catalogOperation{aclObject: object}, func(ctx context.Context, tx pgx.Tx) error { return validateAdminPolicy(ctx, tx, c, p, object) })
 }
 
 func (s *Service) PublishRoleDefinition(ctx context.Context, c *metadata.Catalog, expected string, p iam.Principal, key string) error {
@@ -84,6 +87,7 @@ func requireProtectionEditor(ctx context.Context, tx pgx.Tx, actor iam.Principal
 }
 
 type catalogOperation struct {
+	aclObject  string
 	importRows func(pgx.Tx) error
 	prepared   *schemaActivation
 	purge      *metadata.PurgeTarget
@@ -183,6 +187,39 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 		return nil
 	}
 	executor := migrations.Executor{Pool: s.sessionPool, Reconcile: reconcile, Purge: operation.purge, BeforePurge: verifyPurgeReferences}
+	if operation.aclObject != "" {
+		prior := s.recordModel.Load()
+		if prior != nil && prior.cat.Digest() == expected && c.OnlyObjectACLChanged(prior.cat, operation.aclObject) {
+			executor.ReconcileACL = func(ctx context.Context, tx pgx.Tx) error {
+				if err := verifyPolicyStores(ctx, tx); err != nil {
+					return err
+				}
+				if err := authorize(ctx, tx); err != nil {
+					return err
+				}
+				roles := map[string]bool{}
+				for _, pipeline := range prior.pipelines {
+					for _, transition := range pipeline.Transitions {
+						for _, role := range transition.Roles {
+							roles[role] = true
+						}
+					}
+				}
+				if err := checkGrantReferences(ctx, tx, c, prior.defs, roles); err != nil {
+					return err
+				}
+				if err := ensureRecordACL(ctx, tx, c); err != nil {
+					return err
+				}
+				if c.Digest() != expected {
+					if err := bumpRecordACLRevision(ctx, tx); err != nil {
+						return err
+					}
+				}
+				return storeCatalogSources(ctx, tx, c)
+			}
+		}
+	}
 	if prepared != nil {
 		executor.Prepared = prepared.stage
 		executor.BeforeActivation = prepared.check
@@ -242,6 +279,10 @@ func checkCatalogRoles(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, defs
 	if err := checkPipelines(ctx, tx, c, defs, roles, migrate); err != nil {
 		return err
 	}
+	return checkGrantReferences(ctx, tx, c, defs, roles)
+}
+
+func checkGrantReferences(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, defs metadata.Definitions, roles map[string]bool) error {
 	for _, id := range c.ResourceRoleIDs() {
 		roles[id] = true
 	}

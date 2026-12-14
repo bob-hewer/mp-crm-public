@@ -2,7 +2,7 @@
 
 ## Installation and topology
 
-The [development Compose project](../docker-compose.yaml) runs the Go backend and the React development client on one machine. The [Linux amd64 preview](../deploy/INSTALL.md) runs only the Go backend. These are development and verification environments. A public deployment package, automatic upgrades and managed backups are outside the current preview.
+The [development Compose project](../docker-compose.yaml) runs the Go backend and the React development client on one machine. The [Linux amd64 preview](../deploy/INSTALL.md) runs only the Go backend. These are development and verification environments. A public deployment package, automatic upgrades and scheduled backups are outside the current preview.
 
 | Service | Responsibility |
 | --- | --- |
@@ -79,44 +79,41 @@ The local development store is `mpcrm-data/storage/`. Preserve its hidden volume
 
 ## Backup and recovery
 
-The CLI manages the pause and restart of application services. Operators create, verify and restore snapshots with the tools for each storage engine. A [record export or configuration import](architecture/RECORD_EXCHANGE.md) covers selected CRM data. Recovery of a running installation also depends on the matching database, private state, Redis and file storage described below.
+The [host CLI](../deploy/go-backup.py) captures one Go Compose installation. **It excludes all file storage.** PostgreSQL retains the file catalog, bindings, checksums, encrypted provider settings and repair jobs. The backup includes no local or remote provider content, hidden provider markers, replicas, attachments, images, thumbnails, temporary uploads, log files or stored backup files. Arrange independent recovery of the file stores. A [configuration or record transfer](architecture/RECORD_EXCHANGE.md) has a different scope.
 
-### Pause application traffic
+### Create and verify a backup
 
-Use the CLI of the running installation. In Compose, run the following commands.
+Use Linux or WSL with Python 3.10+, Bash and access to the local Docker Engine and Compose. Run the commands from the checkout or the unpacked executable archive. Keep the helper scripts in their original relative locations. The CRM containers need no access to the Docker socket. Use a private, trusted directory outside the installation on a filesystem with enough space for uncompressed copies and temporary recovery volumes.
+
+The source must use the standard development or [Go image](../scripts/ci/go-production.compose.yaml) layout with dedicated Compose-managed PostgreSQL 19 and Redis 8 volumes. The tool rejects external databases and unsupported installation paths. Do not share either data service. Exclude independent writers, filesystem edits and competing operator commands throughout capture. Schedule downtime for application traffic, workers and both database services. Keep the exact server, PostgreSQL and Redis images available locally by image ID for verification and recovery.
 
 ```sh
-docker compose exec -T server mpcrm maintenance enter
-docker compose exec -T server mpcrm --output ndjson status
+python3 -I deploy/go-backup.py create --project my-crm /private/backup-001
+python3 -I deploy/go-backup.py verify /private/backup-001
 ```
 
-Require a successful `enter` and `applicationState` equal to `maintenance`. If the command disconnects, inspect status and confirm the pause again. Do not copy data during `draining`, after a failed pause or while the socket is unavailable. The pause stops application reads, writes and background workers and closes the daemon's data connections. The control socket remains available. The pause survives restart with the same installation state.
+Choose a **new path** for each backup. The command enters maintenance, stops the two data services, copies their physical volumes and selected private state, then restarts the services. A source previously in maintenance remains paused. A ready source resumes before the recovery drill. If interrupted, check the source containers and `mpcrm status` before retrying. Start any stopped database service first and resolve startup errors before resuming the source. Never rely on a partial directory or a failed command as evidence of recoverability.
 
-Coordinate any other writers separately. PostgreSQL, Redis and external file services continue to run. Use only `mpcrm status` during the copy. A migration check can open a PostgreSQL connection. An actual migration can modify data. Cache clearing temporarily reconnects to Redis. Run these operations outside the backup window.
+The private directory contains a versioned manifest, SHA-256 checksums, database archives and the following installation state.
 
-### Capture a consistent installation
+- PostgreSQL keeps its original object identifiers, installation identity, record and relation data, queues, workflow waits, history, file references and access rules. Restoring a logical dump with new table OIDs is unsupported.
+- Redis keeps its persistent dataset, including draft data and command receipts. The restored database hostname, port and name preserve the [draft namespace](../mp-backend/internal/redis/draft_store.go). Original expiration deadlines continue to apply.
+- The state archive preserves installation and maintenance markers, session identity, credential encryption keys, volume binding and the published installation files. Development installations also include the revision history and a separate archive for `custom/metadata`.
+- The manifest records image IDs, catalog revision and CRM service settings, **including passwords**. The backup and restored Compose configuration contain unencrypted secrets. Restrict access and use encrypted storage and transport. SHA-256 detects accidental damage. Restore only trusted copies.
 
-Use the storage engines' supported backup or snapshot procedures while writers are paused. Preserve a matching set from one point in time. Record the source revision, image identity, configuration and restore procedure with the copy. Protect the backup and secrets separately from the live installation.
+Both `create` and `verify` check integrity and actually restore to fresh temporary volumes on an isolated internal network with no published ports. The check confirms the saved maintenance pause, PostgreSQL publication revision, authenticated Redis connectivity and `mpcrm migrate status`. No application workers or external file providers are activated. The temporary project and its volumes are removed after the check. Success does not establish that independent provider contents are available or that every business operation will succeed.
 
-| Data | What to keep |
-| --- | --- |
-| PostgreSQL | The complete database and its original installation and session identities. Use a recoverable physical backup preserving PostgreSQL object identifiers. A logical dump restored with new table OIDs is unsupported for the session guard. |
-| Redis | The persistent dataset, including drafts and command receipts. Account for persistence and expiry when verifying recovery. |
-| Private state | The development `install-state` volume, including revision history and `statehome/mpcrm/` with installation markers, session identity, maintenance state and encryption keys. For the preview image preserve `/var/lib/mpcrm`. Native installations use `$XDG_STATE_HOME/mpcrm` or `~/.local/state/mpcrm`. |
-| Instance files | The entire `mpcrm-data/` bind mount, including custom definitions, access policies and storage. Include separately configured metadata and storage directories. Preserve permissions, ownership and hidden files. |
-| External storage | All retained provider roots and replicas referenced by the catalog. Keep the corresponding [storage keys](architecture/GO_STORAGE.md#installation-and-backup) and [webhook key](architecture/GO_WEBHOOKS.md#recovery). |
+### Recover to a new installation
 
-Record the effective `DB_HOST`, `DB_PORT` and `DB_NAME` alongside the Redis snapshot. The [daemon](../mp-backend/internal/app/services.go) uses these values to identify the [draft namespace](../mp-backend/internal/redis/draft_store.go). Changing even the database hostname makes existing drafts unreachable through the new namespace. For a recovery drill, reproduce the original names and ports inside an isolated network and verify that they resolve to the restored services. Draft expiry still applies.
+```sh
+python3 -I deploy/go-backup.py restore /private/backup-001 /private/recovery-001
+```
 
-The control socket and runtime lock are local to the running process. Recreate the runtime directory when restoring. Do not copy a live database directory as a substitute for an engine-consistent backup.
+The target directory must not exist. Recovery uses the same checks and images, preserves the successful project and prints its generated name. The new directory contains its own Compose configuration. No existing instance is overwritten. On failure the tool attempts to remove the new containers and volumes. Check the reported error before using a new target path.
 
-### Coordinated object storage snapshots
+The recovered backend remains in **maintenance** on an internal network without published ports, frontend or reverse proxy. Inspect it from the new directory in a shell without source-project Compose overrides. Review restored accounts, integration credentials, pending deliveries, timers and changes made after the snapshot. Restored browser sessions are revoked when application services resume. Reconcile any changes since the backup separately.
 
-Keep provider-side changes paused until all corresponding snapshots are complete. Include revision or snapshot identifiers for each root, including objects used by retained backup sets. A replica can reflect the same unwanted change as the primary. Keep independent historical copies. Verify that the catalog, keys, volume markers and actual file bytes agree during a restore drill.
-
-### Resume and verify
-
-After the copy, resume service and confirm `ready` and successful dependency probes.
+Before switching traffic, supply the matching [file storage](architecture/GO_STORAGE.md#installation-and-backup) independently, including its original volume marker. Verify provider access and pending repairs. Keep the original and restored installations from modifying the same storage or sending duplicate notifications. Configure the intended network, proxy and loopback mapping before enabling access. Resume only after these checks.
 
 ```sh
 docker compose exec -T server mpcrm maintenance leave
@@ -126,7 +123,7 @@ docker compose exec -T server mpcrm redis status
 docker compose exec -T server mpcrm storage status
 ```
 
-Exercise recovery on a separate, isolated installation using the same build and matching state. Prevent access to live external services, including outbound jobs and production storage. Restore the complete set before starting the daemon. Expect the saved manual pause to remain in effect. Confirm the pause and the restored configuration before resuming. Verify sign-in, permissions, representative records, files, drafts that should still be valid and worker health. Check a controlled write and read it back.
+Verify sign-in, permissions, representative records, files, drafts that should still be valid and worker health. Check a controlled write and read it back.
 
 If IAM reports lost or replaced session storage, keep the recovery marker and follow [session storage recovery](../mp-backend/README.md#session-storage-recovery). Restoring the original store after confirmed loss revokes pre-incident sessions. A fresh empty database or a deleted marker cannot recover them.
 

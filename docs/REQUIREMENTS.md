@@ -80,7 +80,7 @@ A table, card or private browser draft can request [display values](architecture
 
 A user must be able to combine nested conditions, compare a candidate with a saved card or a private draft, and test membership in the visible values of a related collection in either direction. A comparison can use compatible typed expressions on either or both sides without changing the enclosing group. Users can filter and sort by readable stored and virtual calculations and take the earliest or latest value of a date or datetime collection. Field definitions retain their formula or template source in metadata. The catalog must derive the result type, dependencies and operations during publication without sending records. Each calculation has independent access rights to its result. Reading a result does not grant access to its inputs. Keep hidden fields out of the editor and withhold the local program if its dependencies cannot be published to that reader. The server still supplies the permitted result. Invalid computed values must be diagnosed before committing a change or publishing a materialized field. Query filters are evaluated on the server. The editor must be able to discover supported functions, ordered argument hints, accepted kinds and literal bounds. Users must be able to distinguish related record counts, present values, distinct values and missing values. The [filter language](architecture/QUERY_FILTERS_GO.md) defines supported operations, compatible inputs and the distinction between empty and inaccessible values.
 
-The client must be able to discover [readable objects and available actions](architecture/QUERY_API_GO.md#object-catalog-and-row-actions) and apply [personal and shared views](architecture/QUERY_API_GO.md#saved-views). A view must preserve its criteria and respect the current reader's permissions. Losing access to a filter input must never silently broaden the selection.
+The client must be able to discover [readable objects and available actions](architecture/QUERY_API_GO.md#object-catalog-and-row-actions) and apply [personal and shared views](architecture/QUERY_API_GO.md#saved-views). Only administrators can change a shared view for everyone. Browser users can [send a personal copy](architecture/QUERY_API_GO.md#sending-a-personal-copy) of a view or saved filter to another user. Each owner controls their own copy. A view must preserve its criteria and respect the current reader's permissions. Losing access to a filter input must never silently broaden the selection.
 
 ### Record views and stages in the Go backend
 
@@ -102,6 +102,8 @@ Users with the corresponding permissions must be able to inspect the [trash](arc
 
 [Resource reservations](architecture/GO_RESOURCES.md) must respect working windows, time zones, occupancy and capacity. The resource calendar must keep private occupancy details confidential. Updating a reservation and its linked task is atomic. Two concurrent requests cannot both claim the last available place.
 
+When a scheduled task repeats, automatically reserve the resources required by its board for the next interval. If the required capacity is unavailable, create the occurrence in the planning backlog without an assigned interval.
+
 ### Background execution in the Go backend
 
 Administrators must be able to inspect queue groups, add capacity without routing individual jobs and configure immediate or scheduled release for a group. Recurring jobs must use their group's existing queues. Accepted work, its owner and progress must survive a daemon restart. Ordinary record reads and writes remain synchronous. Import, export and explicitly requested background changes must process bounded batches under the initiating user's current record permissions. See [Go background jobs](architecture/GO_JOBS.md).
@@ -109,6 +111,8 @@ Administrators must be able to inspect queue groups, add capacity without routin
 Redis is required for application service and private drafts. Retrying a completed command must never repeat its effects. [Response cleanup](architecture/GO_JOBS.md#receipt-cleanup-and-cancellation) may clear permanently inaccessible copies after a permissions revision. Preserve command keys, fingerprints and record history. Users must be able to cancel supported jobs while retaining batches already committed.
 
 The browser must support [CSV and XLSX exchange](architecture/GO_JOBS_API.md#csv-and-xlsx-exchange) with column mapping, preview, permission checks and explicit creation. A [legacy configuration import](architecture/GO_LEGACY_IMPORT.md) must preserve the identity and relationships of selected compatible business records. Unsupported sections require explicit selection of a compatible subset. No import may implicitly replace accounts, credentials or access policies.
+
+Administrators must be able to [transfer selected custom objects and records](architecture/RECORD_EXCHANGE.md#portable-configuration) between installations. Preview must identify dependencies, incompatible definitions and potential duplicates both in the destination and within the selection. Reusing an existing record must redirect incoming links to it and preserve its own field values. Creation must respect unique keys. Apply the reviewed changes atomically and reject stale decisions.
 
 ### Processes and integrations in the Go backend
 
@@ -150,6 +154,8 @@ The product must support deployment on the user's own infrastructure without man
 ### Data Ownership
 
 Users must retain control over their data and system configuration, including the ability to back up, restore, and migrate their installations.
+
+The [Go installation backup](OPERATIONS.md#backup-and-recovery) must preserve database state, drafts, configuration, file references and access settings. It must exclude all storage contents, including attachments, images and their derived sizes. Verify recovery in an isolated installation before reporting a successful backup.
 
 The Go operator must be able to pause all application traffic and background work, wait for the daemon to release its database and cache connections, inspect its state and resume service. The pause must survive a restart and take precedence over installation. Clearing this installation's disposable caches must preserve drafts and durable data.
 

@@ -115,9 +115,6 @@ func (r *RecordRepository) TaskPlan(ctx context.Context, p access.Principal, edi
 	}
 	var page tasks.Page
 	err := r.runMutation(ctx, p, "Task", func(t *recordTx) error {
-		if err := t.lockTasks(); err != nil {
-			return err
-		}
 		ids := make([]string, 0, len(edits))
 		for _, edit := range edits {
 			node := records.Node{Object: "Task", ID: edit.ID, Version: edit.Version, Values: edit.Values}
@@ -223,9 +220,6 @@ func (r *RecordRepository) TaskContext(ctx context.Context, p access.Principal, 
 		return records.ErrInvalid
 	}
 	return r.runMutation(ctx, p, "Task", func(t *recordTx) error {
-		if err := t.lockTasks(); err != nil {
-			return err
-		}
 		task := records.Ref{Object: "Task", ID: id}
 		if err := t.taskContextAccess(target, true); err != nil {
 			return err

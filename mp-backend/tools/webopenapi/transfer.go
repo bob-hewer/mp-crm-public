@@ -1,9 +1,19 @@
 package main
 
+import (
+	"maps"
+
+	"mpcrm/internal/core/records"
+)
+
 const transferPath = "/admin/imports/legacy/"
+const configurationPath = "/admin/configuration/"
 
 func transferEndpoints() []endpoint {
 	return []endpoint{
+		{"POST", configurationPath + "export", "Export selected definitions and records as a portable configuration", "200", "ConfigurationExport"},
+		{"POST", configurationPath + "preview", "Inspect dependencies, duplicates and conflicts without applying changes", "200", "ConfigurationPreview"},
+		{"POST", configurationPath + "apply", "Apply the confirmed configuration and record selection atomically", "200", "ConfigurationApply"},
 		{"POST", transferPath + "sections", "List selectable v1 section names without compiling definitions", "200", "LegacyArchive"},
 		{"POST", transferPath + "preview", "Check an MP_CRM v1 ZIP against current objects and record identities", "200", "LegacyArchive"},
 		{"POST", transferPath + "apply", "Import reviewed objects, records and relations in one SQL transaction", "200", "LegacyArchive"},
@@ -12,20 +22,88 @@ func transferEndpoints() []endpoint {
 
 func transferSchemas() map[string]obj {
 	list := obj{"type": "array", "items": obj{"type": "string"}}
-	return map[string]obj{
+	schemas := map[string]obj{
 		"LegacySections": {"type": "object", "required": []string{"selected", "unsupported"}, "properties": obj{"selected": list, "unsupported": list}},
 		"LegacyArchive":  {"type": "string", "format": "binary", "description": "MP_CRM v1 ZIP, up to 128 MiB compressed and 512 MiB expanded."},
 		"LegacyReview":   {"type": "object", "additionalProperties": false, "required": []string{"digest", "revision", "objects", "records", "selected", "unsupported"}, "properties": obj{"digest": obj{"type": "string"}, "revision": obj{"type": "string"}, "objects": list, "records": obj{"type": "integer"}, "selected": list, "unsupported": list}},
 	}
+	configurationSchemas(schemas)
+	return schemas
+}
+
+func configurationSchemas(s map[string]obj) {
+	object := func(props obj, required ...string) obj {
+		out := obj{"type": "object", "properties": props, "additionalProperties": false}
+		if len(required) > 0 {
+			out["required"] = required
+		}
+		return out
+	}
+	list := func(item obj) obj { return obj{"type": "array", "items": item} }
+	selection := func(item obj) obj {
+		return obj{"type": "array", "items": item, "uniqueItems": true, "maxItems": records.MaxRequestRecords}
+	}
+	dictionary := func(key, value obj) obj {
+		return obj{"type": "object", "propertyNames": key, "additionalProperties": value}
+	}
+	id, key := ref("RecordId"), obj{"type": "string", "pattern": "^[A-Z][A-Za-z0-9]{0,127}$"}
+	digest := obj{"type": "string", "pattern": "^[a-f0-9]{64}$"}
+	ids := selection(id)
+	ids["minItems"] = 1
+	s["ConfigurationExport"] = object(obj{"objects": selection(key), "records": dictionary(key, ids)})
+	s["ConfigurationExport"]["description"] = "Select at least one definition or record. Up to 200 record UUIDs in total. The request is limited to 1 MiB."
+	s["ConfigurationExport"]["minProperties"] = 1
+	s["ConfigurationRow"] = object(obj{"object": key, "id": id, "values": obj{"type": "object"}}, "object", "id", "values")
+	definitions := dictionary(key, obj{"type": "object"})
+	definitions["maxProperties"] = records.MaxRequestRecords
+	s["ConfigurationPackage"] = object(obj{
+		"format": obj{"const": "mpcrm.configuration"}, "version": obj{"const": 1},
+		"objects": definitions, "records": obj{"type": "array", "maxItems": records.MaxRequestRecords, "items": ref("ConfigurationRow")},
+	}, "format", "version", "objects", "records")
+	s["ConfigurationPackage"]["description"] = "Portable logical definitions and writable record values, up to 16 MiB."
+	preview := obj{
+		"package": ref("ConfigurationPackage"), "objects": selection(key), "records": selection(id), "keepExisting": selection(key),
+		"replacements": dictionary(id, id), "decisions": dictionary(id, obj{"oneOf": []any{id, obj{"const": "create"}}}),
+	}
+	s["ConfigurationPreview"] = object(preview, "package")
+	s["ConfigurationPreview"]["description"] = "Omit both selectors to inspect all entries. With either selector, only explicit entries are selected. keepExisting preserves local settings for named objects. Map external IDs in replacements and source IDs to a matching UUID or create in decisions. Allow up to 1 MiB in addition to the package."
+	apply := maps.Clone(preview)
+	apply["digest"] = digest
+	s["ConfigurationApply"] = object(apply, "package", "digest")
+	s["ConfigurationApply"]["description"] = "Repeat the reviewed package, selection and mappings with the confirmation digest from a conflict-free preview."
+	s["ConfigurationConflict"] = object(obj{
+		"object": obj{"type": "string", "description": "Object key, or an empty string for a package-wide dependency."},
+		"path":   obj{"type": "string"}, "code": obj{"type": "string"},
+	}, "object", "code")
+	s["ConfigurationMatch"] = object(obj{
+		"id": id, "version": obj{"type": "integer", "minimum": 0, "description": "Zero denotes another record in the incoming package."},
+		"fields": obj{"type": "array", "items": obj{"type": "string"}, "description": "An empty list indicates a matching UUID."},
+		"unique": obj{"type": "boolean"}, "groupId": ref("IndexGroupId"),
+	}, "id", "version", "fields", "unique")
+	s["ConfigurationReview"] = object(obj{
+		"revision": digest, "digest": digest, "objects": list(key), "records": obj{"type": "integer", "minimum": 0},
+		"dependencies": dictionary(key, list(key)), "external": dictionary(id, key),
+		"matches": dictionary(id, list(ref("ConfigurationMatch"))), "conflicts": list(ref("ConfigurationConflict")),
+	}, "revision", "objects", "dependencies", "external", "records", "matches", "conflicts")
+	s["ConfigurationReview"]["description"] = "Only a successful preview without conflicts supplies a confirmation digest. Applying returns the accepted revision."
 }
 
 func transferParameters(r endpoint, params []any, success, responses obj) []any {
-	if r.body != "LegacyArchive" {
+	switch r.body {
+	case "ConfigurationExport":
+		success["content"] = jsonContent(ref("ConfigurationPackage"))
+	case "ConfigurationPreview", "ConfigurationApply":
+		success["content"] = jsonContent(ref("ConfigurationReview"))
+	case "LegacyArchive":
+		success["content"] = jsonContent(ref("LegacyReview"))
+	default:
 		return params
 	}
-	success["content"] = jsonContent(ref("LegacyReview"))
 	for _, code := range []string{"400", "401", "403", "409", "413", "415", "503"} {
 		responses[code] = webError(code)
+	}
+	if r.body != "LegacyArchive" {
+		return params
 	}
 	if r.path == transferPath+"sections" {
 		success["content"] = jsonContent(ref("LegacySections"))

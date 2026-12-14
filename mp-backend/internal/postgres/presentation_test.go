@@ -14,6 +14,7 @@ import (
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/presentation"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/schema"
 	"mpcrm/internal/iam"
 )
 
@@ -135,6 +136,91 @@ func TestPresentationBoardAndAnalytics(t *testing.T) {
 	viewMove(t, r, p, "kanban", move, "other", records.ErrVersionConflict)
 }
 
+func TestPresentationSharesVirtualRollup(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Project.json": {Data: []byte(`{"fields":{
+			"items":{"type":"relation_many"},"budget":{"type":"currency"},
+			"total":{"type":"rollup","settings":{"calculation":{"path":"items.amount","aggregate":"sum"}}}
+		},"relations":{"items":{"targets":["Item"],"inverseOf":"project"}}}`)},
+		"definition/objects/Item.json": {Data: []byte(`{"fields":{
+			"project":{"type":"relation"},"amount":{"type":"decimal"}
+		},"relations":{"project":{"targets":["Project"]}}}`)},
+	})
+	for range 3 {
+		project := fCreate(t, repo, p, "Project", map[string]any{"name": "Project", "budgetValue": "10", "budgetCurrency": "EUR"})
+		for range 5 {
+			fCreate(t, repo, p, "Item", map[string]any{"name": "Line", "projectId": project.ID, "amount": "2"})
+		}
+	}
+
+	// Aliases alone can disappear during planning. Count actual child scans
+	// independently of the chosen index, join strategy and subplan numbering.
+	type node struct {
+		Relation string `json:"Relation Name"`
+		Loops    int    `json:"Actual Loops"`
+		Type     string `json:"Node Type"`
+		Plans    []node
+	}
+	check := func(d presentation.Dataset, wantScans int, want ...any) {
+		t.Helper()
+		page, err := repo.Analytics(ctx, p, d)
+		if err != nil || len(page.Groups) != 1 || !reflect.DeepEqual(page.Groups[0].Values, want) {
+			t.Fatal(page, err)
+		}
+		var explain []struct{ Plan node }
+		err = repo.run(ctx, p, func(tx *recordTx) error {
+			q := d.Query
+			q.Limit = records.DefaultPageSize
+			plan, err := tx.viewPlan(d.Object, q)
+			if err != nil {
+				return err
+			}
+			sql, _, err := tx.analyticsSQL(d, &plan)
+			if err != nil {
+				return err
+			}
+			return tx.QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON, TIMING OFF) "+sql, plan.args...).Scan(&explain)
+		})
+		if err != nil || len(explain) != 1 {
+			t.Fatal(explain, err)
+		}
+		scans := 0
+		var visit func(node)
+		visit = func(n node) {
+			if n.Relation == schema.ObjectTable("Item") {
+				scans += n.Loops
+			}
+			if wantScans == 0 && n.Type == "CTE Scan" {
+				t.Error("stored measures materialized the selection")
+			}
+			for _, child := range n.Plans {
+				visit(child)
+			}
+		}
+		visit(explain[0].Plan)
+		if scans != wantScans {
+			t.Errorf("%v grouped by %v: %d item scans, want %d", d.Measures, d.GroupBy, scans, wantScans)
+		}
+	}
+	d := presentation.Dataset{Object: "Project", Kind: "metric", Measures: []presentation.Measure{
+		{Op: "sum", Field: "total"}, {Op: "avg", Field: "total"}, {Op: "min", Field: "total"}, {Op: "max", Field: "total"},
+	}}
+	check(d, 3, "30", "10", "10", "10")
+	d.Measures = d.Measures[1:2]
+	check(d, 3, "10")
+	d.Kind, d.GroupBy = "chart", []string{"total"}
+	d.Measures[0].Op = "sum"
+	check(d, 3, "30")
+	d.Kind, d.GroupBy = "metric", nil
+	d.Measures = []presentation.Measure{{Op: "count", Field: "budgetValue"}, {Op: "avg", Field: "budgetValue"}}
+	if _, err := repo.Analytics(ctx, p, d); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("count must not allow a subsequent average across currencies", err)
+	}
+	d.Kind, d.GroupBy = "chart", []string{"budgetCurrency"}
+	check(d, 0, int64(3), "10")
+}
+
 func viewMove(t *testing.T, r *RecordRepository, p iam.Principal, mode, body, key string, want error) records.Row {
 	t.Helper()
 	path := "/presentation/" + mode + "/move"
@@ -229,7 +315,8 @@ func TestPresentationCalendar(t *testing.T) {
 func TestPresentationPermissions(t *testing.T) {
 	ctx := t.Context()
 	r, pool, p := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{
-        "fields":{"owner":{"type":"relation"},"price":{"type":"decimal"},"due":{"type":"date","settings":{"presentation":{"detail":false}}},"secret":{"type":"short_text"}},
+        "fields":{"owner":{"type":"relation"},"price":{"type":"decimal"},"due":{"type":"date","settings":{"presentation":{"detail":false}}},"secret":{"type":"short_text"},
+        "doubled":{"type":"expression","settings":{"expressionTemplate":{"source":"{price} * 2"}}}},
         "relations":{"owner":{"targets":["User"]}}
     }`)}})
 	accounts := (&Service{sessionPool: pool}).Accounts()
@@ -257,7 +344,7 @@ func TestPresentationPermissions(t *testing.T) {
 			ownDeal = deal.ID
 		}
 	}
-	rights := map[string]metadata.AccessLevel{"price": metadata.AccessOwn, "secret": metadata.AccessNone, "due": metadata.AccessOwn}
+	rights := map[string]metadata.AccessLevel{"price": metadata.AccessOwn, "doubled": metadata.AccessOwn, "secret": metadata.AccessNone, "due": metadata.AccessOwn}
 	grant := records.RoleGrant{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: rights}
 	publish := func(extra ...records.RoleGrant) {
 		t.Helper()
@@ -298,6 +385,11 @@ func TestPresentationPermissions(t *testing.T) {
 	out, err := r.Analytics(ctx, actor, d)
 	if err != nil || len(out.Groups) != 1 || !reflect.DeepEqual(out.Groups[0].Values, []any{int64(2), "1.23", int64(1)}) {
 		t.Fatal(out, err)
+	}
+	d.Measures = append(d.Measures, presentation.Measure{Op: "avg", Field: "doubled"}, presentation.Measure{Op: "count", Field: "doubled"})
+	out, err = r.Analytics(ctx, actor, d)
+	if err != nil || len(out.Groups) != 1 || !reflect.DeepEqual(out.Groups[0].Values, []any{int64(2), "1.23", int64(1), "2.46", int64(1)}) {
+		t.Fatal("shared virtual inputs must retain their own read scope", out, err)
 	}
 	d.Kind = "chart"
 	d.GroupBy = []string{"due"}

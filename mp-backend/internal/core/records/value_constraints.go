@@ -69,19 +69,19 @@ type valueConstraints struct {
 	required, allowCustom bool
 	integers              map[string]int64
 	currency              *string
-	bounds                []decimalLimit
+	bounds                []numericLimit
 	options               map[string]bool
 	dynamicOptions        bool
 }
 
-type decimalLimit struct {
+type numericLimit struct {
 	setting, text string
 	value         *big.Rat
 }
 
 func constraintsFor(f metadata.Field) valueConstraints {
 	c := valueConstraints{fieldType: f.Type, required: f.UnconditionallyRequired(), allowCustom: flag(f, "allowCustomOptions")}
-	for _, key := range []string{"min", "max", "minItems", "maxItems", "minLength", "maxLength", "precision"} {
+	for _, key := range []string{"minItems", "maxItems", "minLength", "maxLength", "precision"} {
 		raw := f.Settings[key]
 		if len(raw) == 0 {
 			continue
@@ -92,16 +92,11 @@ func constraintsFor(f metadata.Field) valueConstraints {
 			}
 			c.integers[key] = n
 		}
-		if key == "min" || key == "max" {
-			text := string(raw)
-			if raw[0] == '"' {
-				_ = json.Unmarshal(raw, &text)
-			}
-			limit := decimalLimit{setting: key, text: text}
-			if fieldtypes.ValidDecimal(text) {
-				limit.value, _ = new(big.Rat).SetString(text)
-			}
-			c.bounds = append(c.bounds, limit)
+	}
+	for _, key := range []string{"min", "max"} {
+		if f.Settings[key] != nil {
+			text, value := f.NumericBound(key)
+			c.bounds = append(c.bounds, numericLimit{setting: key, text: text, value: value})
 		}
 	}
 	if raw := f.Settings["currency"]; raw != nil {
@@ -134,6 +129,22 @@ func constraintsFor(f metadata.Field) valueConstraints {
 		}
 	}
 	return c
+}
+
+func (c valueConstraints) checkBounds(key string, n *big.Rat, integer bool) *FieldError {
+	for _, bound := range c.bounds {
+		if bound.value == nil {
+			return issue(key, "invalid_configuration")
+		}
+		cmp := n.Cmp(bound.value)
+		if bound.setting == "min" && cmp < 0 || bound.setting == "max" && cmp > 0 {
+			if integer && bound.value.IsInt() {
+				return limitIssue(key, bound.setting, bound.setting, bound.value.Num().Int64())
+			}
+			return limitIssue(key, bound.setting, bound.setting, bound.text)
+		}
+	}
+	return nil
 }
 
 // Contact tuples share the scalar codecs. Keep the two wire shapes
@@ -209,11 +220,10 @@ func (c valueConstraints) check(key string, a metadata.AttributeTemplate, value 
 		if c.fieldType == "duration" && (n < 0 || n > maxDurationSeconds) {
 			return nil, issue(key, "duration_range")
 		}
-		if min, ok := c.integers["min"]; ok && n < min {
-			return nil, limitIssue(key, "min", "min", min)
-		}
-		if max, ok := c.integers["max"]; ok && n > max {
-			return nil, limitIssue(key, "max", "max", max)
+		if len(c.bounds) != 0 {
+			if err := c.checkBounds(key, big.NewRat(n, 1), true); err != nil {
+				return nil, err
+			}
 		}
 	case "decimal":
 		s := value.(string)
@@ -224,14 +234,8 @@ func (c valueConstraints) check(key string, a metadata.AttributeTemplate, value 
 		}
 		if len(c.bounds) != 0 {
 			n, _ := new(big.Rat).SetString(s)
-			for _, bound := range c.bounds {
-				if bound.value == nil {
-					return nil, issue(key, "invalid_configuration")
-				}
-				cmp := n.Cmp(bound.value)
-				if bound.setting == "min" && cmp < 0 || bound.setting == "max" && cmp > 0 {
-					return nil, limitIssue(key, bound.setting, bound.setting, bound.text)
-				}
+			if err := c.checkBounds(key, n, false); err != nil {
+				return nil, err
 			}
 		}
 	case "text":

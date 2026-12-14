@@ -12,10 +12,16 @@ import (
 //go:embed metadata/definition metadata/protection metadata/acl
 var definitions embed.FS
 
+// The publisher can reuse a compiled factory snapshot for the lifetime of
+// this service. A filesystem supplied by an operator or a test can change.
+type embeddedFactory struct{ fs.FS }
+
+func (embeddedFactory) ImmutableMetadata() {}
+
 func Factory() fs.FS {
 	factory, err := fs.Sub(definitions, "metadata")
 	if err != nil {
 		panic(err)
 	} // constant embedded directory
-	return factory
+	return embeddedFactory{factory}
 }

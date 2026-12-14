@@ -11,7 +11,7 @@ import (
 
 // SubmitImport uses the standard source journal. The same SQL transaction
 // accepts the candidate catalog and imports the selected record pages.
-func (s *Service) SubmitImport(ctx context.Context, p access.Principal, expected string, objects map[string]json.RawMessage, pages [][]records.Node) (string, error) {
+func (s *Service) SubmitImport(ctx context.Context, p access.Principal, expected string, objects map[string]json.RawMessage, pages [][]records.Node, check *records.ImportCheck) (string, error) {
 	if s.db.PublishImport == nil {
 		return "", records.ErrUnavailable
 	}
@@ -22,7 +22,7 @@ func (s *Service) SubmitImport(ctx context.Context, p access.Principal, expected
 		if next.Digest() == base {
 			return metadata.ErrRevisionConflict
 		}
-		importErr = s.db.PublishImport(ctx, next, base, p, pages)
+		importErr = s.db.PublishImport(ctx, next, base, p, pages, check)
 		return importErr
 	})
 	if err == nil && importErr != nil {

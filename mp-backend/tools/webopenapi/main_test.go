@@ -63,6 +63,24 @@ func TestWebContract(t *testing.T) {
 		}
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	t.Run("share a personal view", func(t *testing.T) {
+		const path = "/records/{object}/views/{id}/share"
+		if paths["/api/web"+path] == nil || paths["/api/v1"+path] != nil {
+			t.Fatal("expected browser-only view sharing")
+		}
+		share := op(path, "post")
+		if dump(share["security"]) != `[{"csrf":[],"session":[]}]` || !strings.Contains(dump(share["requestBody"]), "ShareView") {
+			t.Fatal("missing session, CSRF or versioned request")
+		}
+		responses := share["responses"].(obj)
+		if responses["204"] == nil || responses["204"].(obj)["content"] != nil || responses["409"] == nil {
+			t.Fatal("wrong success or conflict response")
+		}
+		schema := schemas["ShareView"]
+		if schema["additionalProperties"] != false || dump(schema["required"]) != `["version","recipientId"]` {
+			t.Fatal("sharing accepts only a version and recipient")
+		}
+	})
 	t.Run("live pages and notifications", func(t *testing.T) {
 		socket := dump(op("/live", "get")["x-websocket"])
 		for _, name := range []string{"LiveSubscribe", "LiveFocus", "LiveReselect", "LiveFrame"} {

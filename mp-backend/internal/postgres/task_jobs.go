@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/planning"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/tasks"
 	"mpcrm/internal/core/workflows"
@@ -28,6 +29,7 @@ type taskSchedule struct {
 	start, end, deadline, anchor *time.Time
 	reminder                     *int
 	afterCompletion, advanced    bool
+	successor                    bool
 	repeat                       tasks.Repeat
 	version                      int64
 }
@@ -57,17 +59,8 @@ func (t *recordTx) scheduleTasks(preview bool) error {
 			}
 			continue
 		}
-		if c.Action == "update" {
-			_, changed := c.After.Links["assignee"]
-			for _, field := range []string{"status", "start", "end", "deadline", "repeat", "repeatEvery", "repeatZone", "repeatWeekdays", "repeatNth", "afterCompletion", "repeatUntil", "reminderMinutes"} {
-				if _, ok := c.After.Columns[field]; ok {
-					changed = true
-					break
-				}
-			}
-			if !changed {
-				continue
-			}
+		if !c.affects("assignee", "status", "start", "end", "deadline", "repeat", "repeatEvery", "repeatZone", "repeatWeekdays", "repeatNth", "afterCompletion", "repeatUntil", "reminderMinutes") {
+			continue
 		}
 		var s taskSchedule
 		s.id = id
@@ -75,9 +68,9 @@ func (t *recordTx) scheduleTasks(preview bool) error {
  o.`+attr("start")+`,o.`+attr("end")+`,o.`+attr("deadline")+`,o.`+attr("reminderMinutes")+`,
  coalesce(o.`+attr("repeat")+`,''),coalesce(o.`+attr("repeatEvery")+`,1),coalesce(o.`+attr("repeatZone")+`,''),
  o.`+attr("repeatWeekdays")+`,coalesce(o.`+attr("repeatNth")+`,0),o.`+attr("repeatUntil")+`,
- coalesce(o.`+attr("afterCompletion")+`,false),s.anchor_at,coalesce(s.advanced,false)
+ coalesce(o.`+attr("afterCompletion")+`,false),s.anchor_at,coalesce(s.advanced,false),coalesce(s.ordinal>0,false)
  FROM `+objectTable("Task")+` o JOIN `+lifecycle+` l USING(id) LEFT JOIN `+taskState+` s USING(id)
- WHERE o.id=$1 AND l.deleted_at IS NULL`, id).Scan(&s.version, &s.assignee, &s.status, &s.start, &s.end, &s.deadline, &s.reminder, &s.repeat.Unit, &s.repeat.Every, &s.repeat.Zone, &s.repeat.Weekdays, &s.repeat.Nth, &s.repeat.Until, &s.afterCompletion, &s.anchor, &s.advanced)
+ WHERE o.id=$1 AND l.deleted_at IS NULL`, id).Scan(&s.version, &s.assignee, &s.status, &s.start, &s.end, &s.deadline, &s.reminder, &s.repeat.Unit, &s.repeat.Every, &s.repeat.Zone, &s.repeat.Weekdays, &s.repeat.Nth, &s.repeat.Until, &s.afterCompletion, &s.anchor, &s.advanced, &s.successor)
 		if err != nil {
 			return err
 		}
@@ -92,9 +85,17 @@ func (t *recordTx) setTaskSchedule(s taskSchedule, c *pendingChange, preview boo
 	var next, remind time.Time
 	base := s.base()
 	if base == nil && (s.repeat.Unit != "" || s.reminder != nil) {
-		return taskInvalid("task_schedule")
+		// A successor waiting for capacity can retain its series without
+		// inventing a deadline. Validate edits but arm no timer until booked.
+		if !s.successor || s.anchor == nil || s.repeat.Unit == "" || s.advanced ||
+			c.Action == "update" && c.affects("start", "end", "deadline") {
+			return taskInvalid("task_schedule")
+		}
+		if _, err := s.repeat.Next(*s.anchor, *s.anchor); err != nil {
+			return taskInvalid("task_recurrence")
+		}
 	}
-	if s.repeat.Unit != "" {
+	if base != nil && s.repeat.Unit != "" {
 		last := *base
 		if s.afterCompletion && s.status == "completed" {
 			// A reminder or assignment edit cannot move an occurrence
@@ -114,7 +115,7 @@ func (t *recordTx) setTaskSchedule(s taskSchedule, c *pendingChange, preview boo
 			next = candidate
 		}
 	}
-	if s.reminder != nil && s.assignee != "" && s.status != "cancelled" && s.status != "completed" {
+	if base != nil && s.reminder != nil && s.assignee != "" && s.status != "cancelled" && s.status != "completed" {
 		remind = base.Add(-time.Duration(*s.reminder) * time.Minute)
 	}
 	if preview {
@@ -187,9 +188,6 @@ func (r *RecordRepository) RunTaskJob(ctx context.Context, j jobs.Job) (jobs.Ste
 		if err := reserveJobFinish(ctx, t.Tx, j); err != nil {
 			return err
 		}
-		if err := t.lockTasks(); err != nil {
-			return err
-		}
 		if err := t.runTaskTicket(ticket); err != nil {
 			return err
 		}
@@ -253,6 +251,7 @@ func (t *recordTx) repeatTask(ref records.Ref, next time.Time) error {
 		return err
 	}
 	var shift time.Duration
+	var period planning.Interval
 	for _, field := range []string{"start", "deadline", "end"} {
 		if row.Values[field] == nil {
 			continue
@@ -265,10 +264,40 @@ func (t *recordTx) repeatTask(ref records.Ref, next time.Time) error {
 		if shift == 0 {
 			shift = next.Sub(previous)
 		}
-		values[field] = previous.Add(shift).UTC().Format(time.RFC3339Nano)
+		instant := previous.Add(shift).UTC()
+		values[field] = instant.Format(time.RFC3339Nano)
+		switch field {
+		case "start":
+			period.Start = instant
+		case "end":
+			period.End = instant
+		}
 	}
 	if shift == 0 {
 		return records.ErrForbidden
+	}
+	cmd, err := t.repeatReservation(row, period)
+	if err != nil {
+		return err
+	}
+	pinned := RecordRepository{transaction: t}
+	if cmd != nil {
+		query := planning.Availability{Interval: period, DurationSeconds: int64(period.End.Sub(period.Start) / time.Second)}
+		for _, a := range cmd.Allocations {
+			query.Requirements = append(query.Requirements, planning.Requirement{ResourceID: a.ResourceID, Quantity: a.Quantity})
+		}
+		free, err := pinned.Availability(t.ctx, t.actor, query)
+		if err != nil {
+			return err
+		}
+		// Only a genuine calendar miss sends the task to the backlog.
+		// Permission, validation and storage failures abort the whole job.
+		if len(free) == 0 {
+			delete(values, "start")
+			delete(values, "end")
+			delete(values, "duration")
+			cmd = nil
+		}
 	}
 	id := records.NewID()
 	candidate, err := records.CommandGraph(t.cat, records.Node{Object: "Task", ID: id, Values: values}, nil)
@@ -277,6 +306,16 @@ func (t *recordTx) repeatTask(ref records.Ref, next time.Time) error {
 	}
 	if _, err = t.persistGraph(candidate); err != nil {
 		return err
+	}
+	if cmd != nil {
+		cmd.TaskID = id
+		cmd.TaskVersion, err = t.recordVersion(records.Ref{Object: "Task", ID: id}, false)
+		if err != nil {
+			return err
+		}
+		if _, err = pinned.Reserve(t.ctx, t.actor, *cmd); err != nil {
+			return err
+		}
 	}
 	// Seed the next ordinal before history schedules the new record.
 	_, err = t.Exec(t.ctx, `WITH prior AS (UPDATE `+taskState+` SET advanced=true,next_at=NULL

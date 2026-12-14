@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/planning"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/tasks"
 )
@@ -111,6 +112,142 @@ func TestTaskRecurrenceReminderAndRecovery(t *testing.T) {
 	var reminders int
 	if err = f.pool.QueryRow(ctx, "SELECT count(*) FROM "+recordInbox+" WHERE category='task_reminder'").Scan(&reminders); err != nil || reminders != 2 {
 		t.Fatal(reminders, err)
+	}
+}
+
+func TestTaskRecurrenceWithRequiredResource(t *testing.T) {
+	for _, scenario := range []string{"free", "occupied", "closed", "optional", "released"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := workflowDB(t)
+			ctx := t.Context()
+			room := fCreate(t, f.RecordRepository, f.admin, "PlanningResource", map[string]any{"name": "Room", "capacity": 2, "kind": "place", "timeZone": "UTC"})
+			boardValues := map[string]any{"name": "Visits"}
+			if scenario != "optional" {
+				boardValues["resources"] = []any{map[string]any{"id": room.ID}}
+			}
+			board := fCreate(t, f.RecordRepository, f.admin, "TaskBoard", boardValues)
+			cmd := reservationFixture(room)
+			cmd.Allocations[0].Quantity = 2
+			period := planning.Interval{Start: cmd.Start.Add(24 * time.Hour), End: cmd.End.Add(24 * time.Hour)}
+			task := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{
+				"name": "Private visit", "boardId": board.ID, "deadline": cmd.End.Format(time.RFC3339),
+				"repeat": "day", "repeatZone": "UTC", "repeatUntil": period.Start.Format(time.RFC3339),
+			})
+			cmd.TaskID, cmd.TaskVersion = task.ID, task.Version
+			original, err := f.Reserve(ctx, f.admin, cmd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch scenario {
+			case "released":
+				current, err := f.Get(ctx, f.admin, "Task", task.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				closed, err := f.Update(ctx, f.admin, "Task", task.ID, records.Change{Version: current.Version, Values: map[string]any{"status": "completed"}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = f.Release(ctx, f.admin, planning.Release{ID: original.ID, Version: original.Version, TaskVersion: closed.Version}); err != nil {
+					t.Fatal(err)
+				}
+			case "occupied":
+				// One seat is free, but the original reservation requires two.
+				competing := reservationFixture(room)
+				competing.Interval = period
+				if _, err := f.Reserve(ctx, f.admin, competing); err != nil {
+					t.Fatal(err)
+				}
+			case "closed":
+				// Only Monday is open. The next occurrence is on Tuesday.
+				fCreate(t, f.RecordRepository, f.admin, "ResourceWorkingHours", map[string]any{"name": "Monday", "resourceId": room.ID, "weekday": 1, "startMinute": 540, "endMinute": 780})
+				current, err := f.Get(ctx, f.admin, "Task", task.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = f.Update(ctx, f.admin, "Task", task.ID, records.Change{Version: current.Version, Values: map[string]any{"deadline": nil}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := f.pool.Exec(ctx, "UPDATE mpcrm_jobs.jobs SET due=now() WHERE kind=$1 AND state='queued'", TaskJobKind); err != nil {
+				t.Fatal(err)
+			}
+			for range 3 {
+				job, err := f.queue.Claim(ctx, []string{TaskJobKind}, time.Minute)
+				if errors.Is(err, jobs.ErrEmpty) {
+					break
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if step, err := f.RunTaskJob(ctx, job); err != nil || !step.Committed {
+					t.Fatal(step, err)
+				}
+				if _, err = f.RunTaskJob(ctx, job); !errors.Is(err, jobs.ErrLeaseLost) {
+					t.Fatal("timer replay", err)
+				}
+			}
+			rows, err := f.List(ctx, f.admin, "Task", records.ListOptions{Limit: 10})
+			if err != nil || len(rows) != 2 {
+				t.Fatal(rows, err)
+			}
+			next := rows[0]
+			if next.ID == task.ID {
+				next = rows[1]
+			}
+			if next.Values["boardId"] != board.ID || next.Values["repeat"] != "day" || next.Values["status"] != "open" {
+				t.Fatal(next)
+			}
+			bookings, err := f.TaskAssignments(ctx, f.admin, next.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calendar, err := f.ResourceCalendar(ctx, f.admin, planning.Calendar{Interval: period, ResourceIDs: []string{room.ID}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "occupied" || scenario == "closed" {
+				if len(bookings.Items) != 0 || next.Values["start"] != nil || next.Values["end"] != nil || next.Values["duration"] != nil {
+					t.Fatal(next, bookings)
+				}
+				backlog, err := f.ResourceBacklog(ctx, f.admin, planning.Page{})
+				if err != nil || len(backlog.Items) != 1 || backlog.Items[0].ID != next.ID {
+					t.Fatal(backlog, err)
+				}
+				if scenario == "occupied" {
+					if next.Values["deadline"] != period.End.Format(time.RFC3339) || len(calendar.Items) != 1 || calendar.Items[0].Values["quantity"] != int64(1) {
+						t.Fatal(next, calendar)
+					}
+				} else {
+					if next.Values["deadline"] != nil || len(calendar.Items) != 0 {
+						t.Fatal(next, calendar)
+					}
+					// No deadline was available to anchor the waiting occurrence.
+					cmd.TaskID, cmd.TaskVersion = next.ID, next.Version
+					cmd.Start, cmd.End = cmd.Start.AddDate(0, 0, 7), cmd.End.AddDate(0, 0, 7)
+					if _, err = f.Reserve(ctx, f.admin, cmd); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return
+			}
+			if next.Values["start"] != period.Start.Format(time.RFC3339) || next.Values["end"] != period.End.Format(time.RFC3339) {
+				t.Fatal(next)
+			}
+			if scenario == "optional" {
+				if len(bookings.Items) != 0 || len(calendar.Items) != 0 {
+					t.Fatal(bookings, calendar)
+				}
+				return
+			}
+			name, quantity := cmd.Name, int64(2)
+			if scenario == "released" {
+				name, quantity = "Visits", 1
+			}
+			if len(bookings.Items) != 1 || bookings.Items[0].Values["name"] != name || len(calendar.Items) != 1 || calendar.Items[0].Values["bookingId"] != bookings.Items[0].ID || calendar.Items[0].Values["quantity"] != quantity {
+				t.Fatal(bookings, calendar)
+			}
+		})
 	}
 }
 

@@ -4,6 +4,28 @@ import (
 	"reflect"
 )
 
+// OnlyObjectACLChanged includes a no-op. A digest covers both definitions
+// and grants, so comparing digests alone cannot distinguish a schema update.
+func (c *Catalog) OnlyObjectACLChanged(prior *Catalog, object string) bool {
+	if c == nil || prior == nil || c.policies == nil || prior.policies == nil || len(c.initializedRoles) != 0 {
+		return false
+	}
+	if _, ok := c.definitions.Objects[object]; !ok {
+		return false
+	}
+	defs := c.definitions
+	defs.ACLDigest = prior.definitions.ACLDigest
+	if !reflect.DeepEqual(defs, prior.definitions) || !reflect.DeepEqual(c.resourcePolicies, prior.resourcePolicies) {
+		return false
+	}
+	for key := range defs.Objects {
+		if key != object && !reflect.DeepEqual(c.policies[key], prior.policies[key]) {
+			return false
+		}
+	}
+	return true
+}
+
 // HasSameACLOverrides checks whether a browser definition save preserves
 // authorization. Only an explicit ACL publication may change existing grants.
 // Newly authored objects inherit the prior publication's factory template.

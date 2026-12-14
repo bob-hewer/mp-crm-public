@@ -6,6 +6,9 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
+- Administrators can [export selected custom objects and records, preview conflicts and apply a JSON package](docs/architecture/RECORD_EXCHANGE.md#portable-configuration). Duplicate search covers both existing and incoming records. Reusing a match redirects imported links and preserves the existing field values.
+- The [Compose backup CLI](docs/OPERATIONS.md#backup-and-recovery) pauses Go services, snapshots PostgreSQL, Redis and installation settings, and automatically rehearses recovery in isolation. The copy preserves file references and excludes file storage.
+- Browser users can [send a personal copy](docs/architecture/QUERY_API_GO.md#sending-a-personal-copy) of a saved view or smart filter to a colleague. Only administrators can edit shared views for everyone.
 - The [React client](docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) supports first administrator setup, invitation registration, password sign-in, a protected account page and sign-out. Login shows remaining attempts and timed or manual blocks. Users can choose “Remember me” and sync their language and light, dark or system theme at sign-in.
 - [Storybook](mp-frontend/README.md#component-previews) includes a resizable workspace with contextual search, object actions, shared light and dark palettes, typography samples, controls, tags, dialogs and notifications.
 - [Workspace tabs](docs/architecture/RECORD_VIEWS.md#workspace-preview) preview table, list, kanban and FullCalendar Premium views. Each saves its own settings locally. Sample accounts demonstrate personal views, selected recipients and shared views.
@@ -43,6 +46,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Changed
 
+- Saving [one object's permissions](docs/architecture/ACL.md#managing-a-policy) reuses the unchanged schema and stored calculations. Publication verifies table identities, columns and constraints in batches.
 - The [React field editor](docs/architecture/CLIENT_RUNTIME.md#live-records-in-react) queues changes per record. Multi-relation edits now send additions and removals together in one [atomic request](docs/architecture/RECORDS.md#atomic-membership-edits), preserving members outside the visible selection.
 - Go [record queries](docs/architecture/QUERY_API_GO.md#related-display-fields) reuse access checks and related values within a page and avoid redundant JSON encoding when the result is known to fit.
 - [Phone and contact fields](docs/architecture/FIELD_VALUES_GO.md#international-phone-numbers) in Go now reject unknown international calling codes and impossible lengths on assignment, including draft edits. A number of possible length can still be saved when its range is unfamiliar. Existing values remain readable. Check configured phone defaults before publishing metadata.
@@ -59,6 +63,9 @@ Published sections describe their respective releases. For current installation 
 
 ### Fixed
 
+- Independent Go task edits avoid unnecessary scheduling checks and conflicts. [Repeated tasks](docs/architecture/GO_TASKS.md#recurrence-and-reminders) reserve required resources automatically or enter the planning backlog when capacity is unavailable.
+- Go analytics reuse a virtual field across measures in the same widget. Custom integer fields enforce numeric limits supplied as decimal text.
+- A short first page in a live table after searching, filtering or sorting no longer requests the previous scroll position.
 - A delayed save response no longer replaces newer input in React fields. Changing a relation hides values belonging to the previous target, including when two object types share a record ID.
 - Closing a relation picker after clearing a link keeps the change. Links to inaccessible records display the permitted label and thumbnail without offering navigation.
 - The [browser OpenAPI generator](docs/architecture/API.md) now describes both WebSocket modes, including query changes, row replacements and added columns.

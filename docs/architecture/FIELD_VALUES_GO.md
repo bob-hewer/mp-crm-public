@@ -120,7 +120,9 @@ The integer domain is **−9,007,199,254,740,991 through +9,007,199,254,740,991*
 
 Before upgrading an installation that accepted the full `bigint` range, inspect integer attributes (including integer roles in JSONB collections) for values outside this interval. Repair them through a deliberate data conversion that preserves the business meaning. Projection of an out-of-range stored integer fails. This affects reads and mutations whose response would include the invalid value. A failed transactional projection rolls back the mutation. Publication does not scan or rewrite every historical integer.
 
-Decimal bounds are compared with exact rational arithmetic. Within JSON-valued fields, numbers must be finite in the browser's numeric representation, and integer magnitudes must stay in the safe range. Use decimal fields for exact fractional quantities.
+The [metadata compiler](../../mp-backend/internal/core/metadata/value_settings.go) and [record validator](../../mp-backend/internal/core/records/value_constraints.go) decode numeric `min` and `max` settings the same way. A custom type can declare `decimalBound` for an integer `value` role. Both a JSON integer and exact decimal text then define inclusive bounds. Comparisons use exact rational arithmetic, so `"min":"1.01"` makes 2 the first admissible integer. The setting does not change the required input type of the record value.
+
+Within JSON-valued fields, numbers must be finite in the browser's numeric representation, and integer magnitudes must stay in the safe range. Use decimal fields for exact fractional quantities.
 
 The [Go query API](QUERY_API_GO.md) supports stored and virtual scalar ordering, title search and [typed predicates](QUERY_FILTERS_GO.md), including membership in typed relations. Query flags restrict the supported operations. The independent `calculable` flag controls eligibility as an input to [published expressions](CALCULATIONS.md#computed-fields-in-go). No field type implicitly compares formatted decimal strings, orders connection targets, coalesces missing compound roles or adds amounts in different currencies.
 

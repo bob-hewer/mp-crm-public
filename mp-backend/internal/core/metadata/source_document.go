@@ -121,6 +121,10 @@ func (c *Catalog) WithSourceFiles(files map[string][]byte) *Catalog {
 }
 func (c *Catalog) SourceFiles() map[string][]byte { return copySources(c.sourceFiles) }
 
+// InstanceObject identifies an installation-owned definition, excluding
+// factory objects even when the administrator has added custom fields.
+func (c *Catalog) InstanceObject(key string) bool { return c.installationObjects[key] }
+
 // WithInitializedRoles binds acknowledgment of role creation to the SQL
 // transaction accepting its grants. Only a dedicated role initialization may
 // preserve the originating graph's idempotent response.

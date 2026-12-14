@@ -15,6 +15,8 @@ docker image load -i mpcrm-go-image-linux-amd64.tar.gz
 
 Expect `mpcrm version preview-<commit>` and the image tag `mpcrm-go:preview-<commit>` with the same full Git SHA.
 
+The executable archive also includes the [Compose backup CLI](../docs/OPERATIONS.md#backup-and-recovery) with its scripts. Leave the unpacked `deploy/` and `scripts/` directories together. The CLI uses dedicated local Compose services. Independent PostgreSQL and Redis installations need their own snapshot procedures.
+
 ## Check the image with disposable services
 
 Use Linux or WSL with Bash, Docker Engine, Docker Compose v2.24.4 or newer and Python 3. From the root of a clean checkout at the artifact's exact commit, run the following command after loading the image.
