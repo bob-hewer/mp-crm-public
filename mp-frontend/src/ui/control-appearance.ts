@@ -32,6 +32,11 @@ const active = 'not-data-disabled:active:bg-action-pressed-fill/(--opacity-actio
 
 type Kind = 'button' | 'input' | 'control'
 
+// Keep sizing and typography when a control displays a value without an editor.
+export function readOnlyAppearance(appearance: ControlAppearance): ControlAppearance<'none'> {
+  return { ...appearance, variant: 'none', border: { line: appearance.border.line, alpha: 0 } }
+}
+
 export function controlProps(appearance: ControlAppearance<Variant | 'none'>, kind: Kind = 'control') {
   const frame = controlFrame(appearance, kind)
   const link = appearance.variant === 'link' ? 'underline underline-offset-2' : ''

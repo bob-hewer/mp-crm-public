@@ -4,7 +4,7 @@ import { ButtonControl } from '../ActionControls'
 import { FloatingPreviewPanel, PreviewActions, PreviewSizeRow } from '../FloatingPreviewPanel'
 import { Hint } from '../Hint'
 import { InterfaceSettings, type InterfaceLocale } from '../InterfaceSettings'
-import { SwitchControl } from '../ValueControls'
+import { RadioControl, SwitchControl } from '../ValueControls'
 import { defaultAppearance } from '../control-appearance'
 import { useCardLabels } from './card-labels'
 import {
@@ -13,12 +13,12 @@ import {
 
 const groups = [
   { tab: 'sheet', sizes: ['width', 'modalHeight', 'padding', 'gap'], options: ['modal', 'grid'] },
-  { tab: 'bar', sizes: ['headerHeight', 'headerInset', 'buttonSize', 'iconSize', 'buttonGap', 'actionGap', 'scheduleWidth'],
+  { tab: 'bar', sizes: ['headerHeight', 'headerInset', 'buttonSize', 'iconSize', 'buttonGap', 'actionGap', 'scheduleColumnWidth'],
     options: ['horizontal', 'navigationFirst', 'scheduleBelow', 'favoriteFirst'] },
   { tab: 'titleLine', sizes: ['titleHeight', 'titleSize', 'titleWeight', 'titleInset', 'titleGap', 'priorityHeight', 'priorityOffset'],
     options: ['priorityInHeader', 'priorityCentered'] },
   { tab: 'blocks', sizes: ['rowHeight', 'labelWidth', 'tagHeight', 'sectionHeight', 'editorHeight'],
-    options: ['fieldCopy', 'twoColumns', 'showStages', 'showTags', 'tagsFirst', 'showEditor', 'commentsBottom'] },
+    options: ['fieldCopy', 'twoColumns', 'showStages', 'showTags', 'tagsFirst', 'showEditor', 'historyTab', 'commentsBottom'] },
 ] as const
 
 type Props = {
@@ -47,6 +47,7 @@ export function CardSettings({ locale, dark, onLocaleChange, onDarkChange, layou
   }
 
   function option(key: CardOption | 'twoColumns') {
+    if (key === 'priorityCentered' && layout.priorityInHeader) return null
     return <SwitchControl key={key} label={t(key)} appearance={{ ...compact, variant: 'none' }}
       checked={key === 'twoColumns' ? layout.fieldColumns === 2 : layout[key]}
       onCheckedChange={next => change(key === 'twoColumns'
@@ -79,6 +80,15 @@ export function CardSettings({ locale, dark, onLocaleChange, onDarkChange, layou
             {tab === 'sheet' && (
               <div className="mb-1 flex justify-between border-b border-current/10 py-2 font-semibold tabular-nums">
                 <span>4 × {layout.width / 4} px</span><span>1U = {layout.width / 2} px</span>
+              </div>
+            )}
+            {tab === 'blocks' && (
+              <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 px-1">
+                <span>{t('tabTone')}</span>
+                <RadioControl label={t('tabTone')} appearance={{ ...compact, variant: 'none' }}
+                  options={[t('tabPrimary'), t('tabNeutral')]}
+                  value={layout.tabTone === 'primary' ? t('tabPrimary') : t('tabNeutral')}
+                  onValueChange={name => change({ ...layout, tabTone: name === t('tabPrimary') ? 'primary' : 'neutral' })} />
               </div>
             )}
             {options.map(option)}

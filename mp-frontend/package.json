@@ -34,6 +34,7 @@
     "@tanstack/react-virtual": "3.14.33",
     "@tiptap/extension-collaboration": "3.35.2",
     "@tiptap/extension-list": "3.35.2",
+    "@tiptap/extension-mention": "3.35.2",
     "@tiptap/pm": "3.35.2",
     "@tiptap/react": "3.35.2",
     "@tiptap/starter-kit": "3.35.2",

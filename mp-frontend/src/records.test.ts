@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { createRecordPatcher, getRecord, queryRecords, recordNeedsReload, RecordRequestError, searchRecords } from './records'
+import { createRecordPatcher, getRecord, queryAttachmentTree, queryCardTasks, queryRecords, recordNeedsReload, RecordRequestError, searchRecords } from './records'
 
 const record = {
   object: 'Project', id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', version: 3, csrfToken: 'session-csrf',
@@ -292,4 +292,30 @@ it('cancels the queue when its editing session ends', async () => {
   const result = await Promise.allSettled([edit, second])
   expect(result.map(item => item.status)).toEqual(['rejected', 'rejected'])
   expect(fetch).toHaveBeenCalledOnce()
+})
+
+it('keeps the root when paging linked discussion files and distinguishes missing and zero totals', async () => {
+  const comments = { kind: 'comments', field: '$comment' }
+  const file = { kind: 'file', id: '1ab9f7fe-b1a3-4f98-8577-595e578efe31', name: 'Note.txt', size: 0 }
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ items: [comments], total: 1, maxDepth: 4 }))
+    .mockResolvedValueOnce(Response.json({ items: [file], maxDepth: 4, nextOffset: 3 }))
+    .mockResolvedValueOnce(Response.json({ items: [], total: 0 }))
+    .mockResolvedValueOnce(Response.json({ items: [] }))
+  vi.stubGlobal('fetch', fetch)
+  expect(await queryAttachmentTree(record, { includeTotal: true })).toEqual({ items: [comments], total: 1, maxDepth: 4 })
+  const folder = { path: [{ field: 'client', object: 'Company', id: '34bc6faf-0524-456e-a9a8-b213a9ef767a' }],
+    field: comments.field, offset: 2, limit: 1 }
+  expect(await queryAttachmentTree(record, folder)).toEqual({ items: [file], maxDepth: 4, nextOffset: 3 })
+  expect(fetch).toHaveBeenNthCalledWith(2, path + '/attachment-tree', expect.objectContaining({
+    method: 'POST', body: JSON.stringify(folder),
+  }))
+  expect(await queryCardTasks(record, { includeTotal: true })).toEqual({ items: [], total: 0 })
+  expect(await queryCardTasks({ ...record, object: 'Task' }, {})).toEqual({ items: [] })
+  expect(fetch).toHaveBeenNthCalledWith(3, '/api/web/tasks/query', expect.objectContaining({
+    body: JSON.stringify({ scope: 'context', object: record.object, id: record.id, includeTotal: true }),
+  }))
+  expect(fetch).toHaveBeenNthCalledWith(4, '/api/web/tasks/query', expect.objectContaining({
+    body: JSON.stringify({ scope: 'children', id: record.id }),
+  }))
 })

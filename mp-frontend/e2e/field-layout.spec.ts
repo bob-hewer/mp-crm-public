@@ -5,6 +5,41 @@ test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'The isolated story fixtures are on
 const field = (page: Page, type: string) => page.locator('[data-field-type="' + type + '"]')
 const controls = (page: Page, type: string) => field(page, type).locator('[data-field-controls]').first()
 
+function surface(element: Element) {
+  const styles = getComputedStyle(element)
+  return [styles.backgroundColor, styles.color, styles.boxShadow]
+}
+
+test('read-only values stay static on hover and keep their copy action available', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.context().grantPermissions(['clipboard-write', 'clipboard-read'])
+  await page.goto('/e2e/components.html?fields')
+  const number = controls(page, 'auto_number')
+  const copy = number.locator('[data-copy-field]')
+  await expect(copy).toHaveCSS('opacity', '1')
+  const initial = await number.evaluate(surface)
+  await number.getByText('ALB-0042').hover()
+  expect(await number.evaluate(surface)).toEqual(initial)
+  await expect(copy).toHaveCSS('opacity', '1')
+  await copy.click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('ALB-0042')
+
+  await page.goto('/e2e/relations.html?all&restricted')
+  for (const presentation of ['link', 'tag']) {
+    await page.mouse.move(1, 1)
+    const owner = page.locator(`[data-presentation="${presentation}"] [data-field-type="relation"]`)
+      .filter({ hasText: 'Ответственный' })
+    const name = owner.getByText('Алёна Журавлёва')
+    await expect(name).toHaveCSS('cursor', 'default')
+    const frames = await owner.locator('.control-frame, .tag-frame').all()
+    expect(frames).toHaveLength(presentation === 'tag' ? 2 : 1)
+    const colors = () => Promise.all(frames.map(frame => frame.evaluate(surface)))
+    const before = await colors()
+    await name.hover()
+    expect(await colors()).toEqual(before)
+  }
+})
+
 test('text selection stays inside editable values and disabled fields never show a text cursor', async ({ page }) => {
   await page.goto('/e2e/components.html?fields')
   const title = field(page, 'short_text')
@@ -124,10 +159,6 @@ for (const layout of ['tile', 'linear'] as const) {
     await expect(hint.locator('svg')).toHaveCSS('width', '14px')
     await expect(tooltip).toHaveCSS('cursor', 'default')
     await expect(tooltip).toHaveClass(/ring-popup-border/)
-    function surface(element: Element) {
-      const styles = getComputedStyle(element)
-      return [styles.backgroundColor, styles.color, styles.boxShadow]
-    }
     const colors = await tooltip.evaluate(surface)
     await field(page, 'enum').getByRole('combobox').click()
     const menu = page.getByRole('listbox')

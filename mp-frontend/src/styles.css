@@ -169,7 +169,7 @@
    Keep the controls discoverable on devices without hover and in open popups. */
 @custom-variant field-idle {
   @media (hover: hover) {
-    [data-field-mode="view"] [data-field-controls]:not(:hover, :focus-within, :has([aria-expanded="true"])) & {
+    [data-field-mode="view"]:not([data-readonly]) [data-field-controls]:not(:hover, :focus-within, :has([aria-expanded="true"])) & {
       @slot;
     }
   }

@@ -123,6 +123,43 @@ export async function queryRecords(object: string, query: PageQuery, csrfToken: 
   return { ...result, items: result.items.map(row => ({ ...row, object })) }
 }
 
+const offsetPage = z.object({
+  nextOffset: z.int().positive().optional(),
+  total: z.int().nonnegative().optional(),
+})
+const fileItem = z.discriminatedUnion('kind', [
+  z.object({ kind: z.enum(['image', 'attachments', 'relation']), field: relationKey, label: z.string().optional() }),
+  z.object({ kind: z.literal('comments'), field: z.literal('$comment') }),
+  z.object({ kind: z.literal('record'), object: record.shape.object, id: record.shape.id, name: z.string().optional() }),
+  z.object({ kind: z.literal('file'), id: record.shape.id, name: z.string(), size: z.int().nonnegative() }),
+])
+const treePage = offsetPage.extend({ items: fileItem.array(), maxDepth: z.int().nonnegative() })
+const taskPage = offsetPage.extend({ items: recordRow.array(), unseen: record.shape.id.array().optional() })
+
+export type AttachmentItem = z.infer<typeof fileItem>
+type CardSource = Pick<z.infer<typeof record>, 'object' | 'id' | 'csrfToken'>
+type OffsetQuery = { limit?: number; offset?: number; includeTotal?: boolean }
+type AttachmentQuery = OffsetQuery & (
+  | { includeTotal: true; path?: never; field?: never }
+  | { includeTotal?: false; path?: readonly { object: string; id: string; field: string }[]; field?: string }
+)
+
+// The URL always identifies the root, even for a discussion on a linked record.
+export async function queryAttachmentTree(root: CardSource, query: AttachmentQuery, signal?: AbortSignal) {
+  const path = 'records/' + record.shape.object.parse(root.object) + '/' + record.shape.id.parse(root.id) + '/attachment-tree'
+  const response = await request(path, { method: 'POST', body: query, csrfToken: root.csrfToken }, signal)
+  return treePage.parse(response)
+}
+
+export async function queryCardTasks(root: CardSource, query: OffsetQuery, signal?: AbortSignal) {
+  const id = record.shape.id.parse(root.id)
+  const scope = root.object === 'Task' ? { scope: 'children', id } : { scope: 'context', object: record.shape.object.parse(root.object), id }
+  const response = await request('tasks/query', {
+    method: 'POST', body: { ...scope, ...query }, csrfToken: root.csrfToken,
+  }, signal)
+  return taskPage.parse(response)
+}
+
 export async function searchRecords(
   query: ImageOptions & { search: string; limit?: number }, csrfToken: string, signal?: AbortSignal,
 ) {

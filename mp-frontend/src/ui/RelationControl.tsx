@@ -19,7 +19,7 @@ import {
 import { Tag, type TagProps } from './Tag'
 import type { FieldControl } from './CrmField'
 import { buttonTone } from './button-preview'
-import { controlProps, defaultAppearance, minimumHeight } from './control-appearance'
+import { controlProps, defaultAppearance, minimumHeight, readOnlyAppearance } from './control-appearance'
 import { useFieldDraft, useFieldSession, useRelationProjection } from './field-edit'
 import { useFieldContent, useFieldPresentation } from './field-presentation'
 import { textClasses } from './typography'
@@ -76,7 +76,7 @@ export function EditableRelation({ binding, initialValue, fallback, ...props }: 
   }, row => readRelation(row, binding, fallback))
   useRelationProjection(binding, value, props.records)
   if (value === undefined) return null
-  return <RelationControl {...props} value={value} readOnly={!binding.editable} onValueChange={onValueChange} />
+  return <RelationControl {...props} value={value} readOnly={props.readOnly || !binding.editable} onValueChange={onValueChange} />
 }
 
 export function RelationName({ value, recordHref, appearance, disabled }: {
@@ -111,7 +111,8 @@ function ReferenceTag({ value, options, remove, shape = 'badge' }: {
   const tone = palette ? buttonTone(dark, palette) : shape === 'pill' ? 'accent' : 'content'
   const href = !disabled && hasTarget(value, polymorphic) ? recordHref?.(value) : undefined
   return <Tag shape={shape} label={value.label} avatar={value.avatar} href={href} disabled={disabled}
-    appearance={{ dark, variant: 'soft', tone, border: defaultAppearance.border }} trailingAction={remove} />
+    appearance={{ dark, variant: 'soft', tone, border: defaultAppearance.border,
+      state: options.readOnly || !hasTarget(value, polymorphic) ? 'normal' : 'auto' }} trailingAction={remove} />
 }
 
 // A collection can include members whose identity is withheld. Never send
@@ -168,17 +169,19 @@ function RelationRows({ options, children }: { options: Multiple & PickerCollect
   const { values, onValuesChange, appearance, label, labels, disabled, readOnly, polymorphic, required, recordHref } = options
   const field = useFieldSession()
   const recordKey = identityFor(polymorphic)
-  const frame = controlProps(appearance)
+  const group = readOnly ? readOnlyAppearance(appearance) : appearance
   return (
-    <ControlGroup orientation="vertical" disabled={disabled} appearance={appearance}>
+    <ControlGroup orientation="vertical" disabled={disabled} appearance={group}>
       {values.map((member, index) => {
         const accessible = hasTarget(member, polymorphic)
         const typeKey = polymorphic && accessible && member.object
+        const row = accessible ? group : readOnlyAppearance(appearance)
+        const frame = controlProps(row)
         return (
           <Field.Root key={recordKey(member) || index} data-field-controls="">
-            <ControlGroup appearance={appearance} label={label + ' ' + (index + 1)} growIndex={1}
+            <ControlGroup appearance={row} label={label + ' ' + (index + 1)} growIndex={1}
               segmentClasses={typeKey ? ['min-w-0 max-w-1/4'] : undefined}>
-              {typeKey && <RelationObjectSelect config={polymorphic} appearance={appearance}
+              {typeKey && <RelationObjectSelect config={polymorphic} appearance={row}
                 value={typeKey} locked />}
               <div className={`${frame.className} w-full min-w-0`} style={frame.style} data-field-view="">
                 <RelationName value={member} appearance={appearance} recordHref={recordHref} disabled={disabled || !accessible} />
@@ -217,7 +220,9 @@ function RelationEditor(props: Single | Multiple) {
   const selectedKeys = new Set(editable.map(recordKey))
   const disabled = useControlDisabled(disabledProp)
   const field = useFieldSession()
-  const frame = controlProps(appearance)
+  const missingIdentity = value && !hasTarget(value, polymorphic)
+  const staticValue = readOnly || missingIdentity
+  const frame = controlProps(staticValue ? readOnlyAppearance(appearance) : appearance)
   const focusOnClear = useRef(false)
   const input = useRef<HTMLInputElement>(null)
   const search = useRef<HTMLButtonElement>(null)
@@ -306,8 +311,7 @@ function RelationEditor(props: Single | Multiple) {
     setOpen(true)
   }
 
-  const missingIdentity = value && !hasTarget(value, polymorphic)
-  const removable = value && !readOnly && !required && !missingIdentity
+  const removable = value && !staticValue && !required
   const chipLayout = linear ? singleLineTags : `h-auto! ${minimumHeight[appearance.size]} flex-wrap gap-1 py-1`
   const display = (value || readOnly) && (
     <div className={`${frame.className} w-full min-w-0 ${chips ? chipLayout : ''}`}
@@ -322,7 +326,7 @@ function RelationEditor(props: Single | Multiple) {
     </div>
   )
   if (readOnly && props.presentation === 'rows') return <RelationRows options={props} />
-  if (readOnly || missingIdentity) return display
+  if (staticValue) return display
 
   const chooser = {
     items, disabled, required: required && !selected.length, inputValue: query, open: open && !disabled && !dialog,

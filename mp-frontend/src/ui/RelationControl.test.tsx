@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
-import { RelationControl } from './RelationControl'
+import { RelationCollection, RelationControl } from './RelationControl'
 import { defaultAppearance } from './control-appearance'
 
 const labels = {
@@ -11,6 +11,15 @@ const records = [{ id: 'a', label: 'Alex', canOpen: true }, { id: 'b', label: 'A
 const props = {
   appearance: defaultAppearance, label: 'Owner', labels, records,
   recordHref: (record: typeof records[number]) => '/records/User/' + record.id,
+}
+
+function expectStaticFrames(container: HTMLElement) {
+  const frames = container.querySelectorAll<HTMLElement>('.control-frame, .tag-frame')
+  expect(frames.length).toBeGreaterThan(0)
+  for (const frame of frames) {
+    expect(frame.className).not.toMatch(/(?:hover|active):/)
+    if (frame.matches('.control-frame')) expect(frame.style.getPropertyValue('--opacity-action-normal-stroke')).toBe('0%')
+  }
 }
 
 it('uses record identity for duplicate titles in the list and the single-choice picker', async () => {
@@ -40,7 +49,8 @@ it('shows a name and avatar without a card URL when a visible relation cannot be
   const recordHref = vi.fn(props.recordHref)
   const onValueChange = vi.fn()
   const value = { label: 'Taylor', avatar: { initials: 'TA' }, canOpen: false } as const
-  const { rerender } = render(<RelationControl {...props} recordHref={recordHref} value={value} onValueChange={onValueChange} />)
+  const { container, rerender } = render(<RelationControl {...props} recordHref={recordHref} value={value} onValueChange={onValueChange} />)
+  expectStaticFrames(container)
   const name = screen.getByText('Taylor')
   expect(name).toBeVisible()
   expect(screen.getByText('TA')).toBeVisible()
@@ -62,12 +72,24 @@ it('shows a name and avatar without a card URL when a visible relation cannot be
   expect(screen.getByRole('link', { name: 'Alex' })).toHaveAttribute('href', '/records/User/a')
 })
 
-it('keeps a readable card link when the relation itself is read-only and never opens a picker', () => {
-  const { rerender } = render(<RelationControl {...props} value={records[0]} onValueChange={vi.fn()} readOnly />)
+it.each(['link', 'tag'] as const)('keeps a read-only %s static and allows opening the linked card', presentation => {
+  const options = { ...props, presentation, readOnly: true, onValueChange: vi.fn() }
+  const { container, rerender } = render(<RelationControl {...options} value={records[0]} />)
+  expectStaticFrames(container)
   expect(screen.getByRole('link', { name: 'Alex' })).toHaveAttribute('href', '/records/User/a')
   expect(screen.queryByRole('button')).toBeNull()
-  rerender(<RelationControl {...props} value={null} onValueChange={vi.fn()} readOnly />)
+  rerender(<RelationControl {...options} value={null} />)
+  expectStaticFrames(container)
   expect(screen.queryByRole('link')).toBeNull()
+  expect(screen.queryByRole('button')).toBeNull()
+  expect(screen.queryByRole('combobox')).toBeNull()
+})
+
+it.each(['rows', 'tags'] as const)('keeps read-only %s static without disabling their links', presentation => {
+  const { container } = render(<RelationCollection {...props} presentation={presentation} readOnly
+    values={records} onValuesChange={vi.fn()} removeLabel="Remove" />)
+  expectStaticFrames(container)
+  expect(screen.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(records.map(props.recordHref))
   expect(screen.queryByRole('button')).toBeNull()
   expect(screen.queryByRole('combobox')).toBeNull()
 })

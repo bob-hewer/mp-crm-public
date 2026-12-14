@@ -128,7 +128,7 @@ function Picker({ kind, t, locale, dark, value, apply }: PickerProps) {
   )
 }
 
-export function CalendarControl({ kind, locale, t, value, onValueChange, label, appearance, disabled, clearLabel, endContent, placeholder, durationFormat }: {
+export function CalendarControl({ kind, locale, t, value, onValueChange, label, appearance, disabled, clearLabel, endContent, durationPrecision }: {
   kind: TemporalKind
   locale: 'ru' | 'en'
   t: Labels
@@ -139,9 +139,7 @@ export function CalendarControl({ kind, locale, t, value, onValueChange, label, 
   disabled?: boolean
   clearLabel?: string
   endContent?: ReactNode
-  placeholder?: string
-  // When days have their own input, the remaining segment uses HH:MM:SS.
-  durationFormat?: 'days' | 'clock'
+  durationPrecision?: 'minutes' | 'seconds'
 }) {
   const portal = useContext(ControlPortalContext)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -150,8 +148,7 @@ export function CalendarControl({ kind, locale, t, value, onValueChange, label, 
   const masks = calendar.masks
   const hasDate = kind !== 'duration' && kind !== 'time'
   const display = hasDate ? calendar.display(value) : value
-  const clockDuration = kind === 'duration' && durationFormat === 'clock'
-  const options = clockDuration ? { mask: masks.time.mask + ':00' } : masks[kind]
+  const options = kind === 'duration' && durationPrecision === 'seconds' ? masks.preciseDuration : masks[kind]
   const { ref, maskRef } = useIMask<HTMLInputElement, typeof masks[TemporalKind]>(options, {
     onAccept: (text, _, event) => { if (event) onValueChange(hasDate ? calendar.read(text) : text) },
   })
@@ -180,8 +177,8 @@ export function CalendarControl({ kind, locale, t, value, onValueChange, label, 
     </Popover.Root>
   )
   return (
-    <InputControl ref={ref} label={label} appearance={appearance} disabled={disabled} defaultValue={display} placeholder={placeholder}
-      inputMode="numeric" className={clockDuration ? 'text-center tabular-nums' : 'tabular-nums'} onKeyDown={event => {
+    <InputControl ref={ref} label={label} appearance={appearance} disabled={disabled} defaultValue={display}
+      inputMode="numeric" className="tabular-nums" onKeyDown={event => {
         if (event.altKey && event.key === 'ArrowDown' && trigger.current) {
           event.preventDefault()
           trigger.current.click()
