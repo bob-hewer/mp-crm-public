@@ -603,3 +603,103 @@ test('the transfer screen sends a selected ZIP to the archive reader only after 
   await expect(page.getByRole('checkbox', { name: 'Definition · Invoice' })).toBeVisible()
   expect(calls).toEqual(['sections'])
 })
+
+test('dragging list rows persists a personal order without sending record values and formats audit timestamps', async ({ page }) => {
+  const second = '09d8cc4f-db6e-498f-a4ba-07086045fecc'
+  const stamp = '2026-12-14T22:25:59.677007Z'
+  const items = [id, second].map((id, i) => ({ id, version: 1, values: { name: i ? 'Beta' : 'Alpha', createdAt: stamp } }))
+  const audit = { type: 'createdAt', component: 'datetime', multiple: false, create: false, update: false,
+    attributes: [{ key: 'createdAt', role: 'value', kind: 'datetime', sortable: true }] }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object: 'Deal', fields: { name: fields.name, createdAt: audit }, titleField: 'name', revision: candidate, maxHops: 2,
+  } }))
+  await page.routeWebSocket('**/api/web/live', ws => {
+    let selection = 0
+    ws.onMessage(() => {
+      selection++
+      ws.send(JSON.stringify({ type: selection === 1 ? 'ready' : 'update', cursor: selection, selection,
+        page: { items, order: [id, second], total: 2, nextCursor: '' } }))
+    })
+  })
+  const list = page.getByRole('tab', { name: 'List', exact: true })
+  const rows = page.locator('li[data-record]')
+  await page.goto('/crm/Deal')
+  await list.click()
+  await expect(rows).toHaveCount(2)
+  await expect(rows.first()).toContainText('Alpha')
+  await expect(rows.first()).not.toContainText(stamp)
+  await expect(rows.first()).toContainText(/12\/1[45]\/2026, \d\d:\d\d/)
+  const a = (await rows.first().boundingBox())!
+  const b = (await rows.last().boundingBox())!
+  const saved = page.waitForResponse('**/api/web/workspace/preferences')
+  await page.mouse.move(a.x + 5, a.y + a.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(a.x + 20, a.y + a.height / 2, { steps: 4 })
+  await expect(page.locator('[data-row-preview]')).toBeVisible()
+  await page.mouse.move(b.x + 24, b.y + b.height * 0.8, { steps: 10 })
+  await page.mouse.up()
+  const body = (await saved).request().postDataJSON()
+  expect(body.values['recordViews.Deal']).toEqual({ rowOrder: { list: [second, id] } })
+  await expect(rows.first()).toContainText('Beta')
+  await page.reload()
+  await list.click()
+  await expect(rows.first()).toContainText('Beta')
+})
+
+test('indent in the hierarchical list patches the relation with the row version and waits for live confirmation', async ({ page }) => {
+  const child = '09d8cc4f-db6e-498f-a4ba-07086045fecc'
+  const parent = { type: 'relation', relation: 'one', targets: ['Deal'], multiple: false, create: true, update: true,
+    attributes: [{ key: 'parentId', role: 'id', kind: 'uuid', sortable: true }] }
+  const first = { id, version: 3, values: { name: 'Alpha', parentId: null } }
+  const last = { id: child, version: 4, values: { name: 'Beta', parentId: null } }
+  const updated = { id: child, version: 5, values: { name: 'Beta', parentId: id }, relationAccess: { parent: { canOpen: true } } }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 0, values: {} }, canManage: false,
+    personal: { revision: 0, values: { 'recordViews.Deal': { tabs: { list: { parentField: 'parent' } } } } },
+  } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object: 'Deal', fields: { name: fields.name, parent }, titleField: 'name', revision: candidate, maxHops: 2,
+  } }))
+  let committed = false
+  let notify = () => {}
+  await page.routeWebSocket('**/api/web/live', ws => {
+    let selection = 0
+    ws.onMessage(() => {
+      selection++
+      ws.send(JSON.stringify({ type: selection === 1 ? 'ready' : 'update', cursor: selection, selection,
+        page: { items: [first, last], order: [id, child], total: 2, nextCursor: '' } }))
+      notify = () => ws.send(JSON.stringify({ type: 'update', cursor: selection + 1, selection,
+        page: { items: [first, updated], order: [id, child], total: 2, nextCursor: '' } }))
+    })
+  })
+  await page.route('**/api/web/records/Deal/capabilities', route => route.fulfill({ json: {
+    revision: candidate, items: [
+      { id, version: 3, actions: ['read'] },
+      { id: child, version: committed ? 5 : 4, actions: ['read', 'update', 'relate'] },
+    ],
+  } }))
+  await page.route('**/api/web/records/Deal/' + child, route => {
+    const req = route.request()
+    expect(req.method()).toBe('PATCH')
+    expect(req.headers()['idempotency-key']).toBeTruthy()
+    expect(req.postDataJSON()).toEqual({ version: 4, values: { parentId: id } })
+    committed = true
+    return route.fulfill({ json: updated })
+  })
+  await page.goto('/crm/Deal')
+  await page.getByRole('tab', { name: 'List', exact: true }).click()
+  const rows = page.locator('li[data-record]')
+  await expect(rows).toHaveCount(2)
+  await expect(rows.last()).toHaveAttribute('tabindex', '0')
+  await expect(rows.first()).not.toHaveAttribute('tabindex', '0')
+  await rows.last().press('Space')
+  await page.keyboard.press('ArrowRight')
+  await expect(rows.first()).toHaveAttribute('data-drop-placement', 'inside')
+  await page.keyboard.press('Space')
+  await expect.poll(() => committed).toBe(true)
+  await expect(rows.last()).toHaveAttribute('aria-level', '1')
+  notify()
+  await expect(rows.last()).toHaveAttribute('data-parent', id)
+})

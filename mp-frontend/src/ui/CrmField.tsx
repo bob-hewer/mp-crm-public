@@ -110,17 +110,17 @@ export function CrmField({ widthUnits, controlId, hideLabel, outline = 'focus', 
 }
 
 export function CrmValue({ label, fieldType, value, disabled, widthUnits, description, issue, warning, copy,
-  framed = false, trailing }: Props & { value: string | ReactElement; framed?: boolean; trailing?: ReactNode }) {
+  framed = false, hideLabel, trailing }: Props & { value: string | ReactElement; framed?: boolean; hideLabel?: boolean; trailing?: ReactNode }) {
   const { linear, stretch, admin, describe, copy: defaultCopy } = useFieldPresentation()
   const copyLabels = copy ?? defaultCopy
   const control = useRef<HTMLElement>(null)
   const width = framed || (linear && stretch) ? 'w-full justify-between' : 'w-fit'
   const outline = framed ? 'cursor-default rounded-md inset-ring inset-ring-control-border text-muted' : ''
   return (
-    <dl className={frame(linear, widthUnits)} data-field-type={fieldType} data-disabled={disabled ? '' : undefined}
+    <dl className={frame(linear && !hideLabel, widthUnits)} data-field-type={fieldType} data-disabled={disabled ? '' : undefined}
       data-field-mode={admin ? 'edit' : 'view'} data-readonly="" data-field-layout={linear ? 'linear' : 'tile'} data-field-usage={admin ? 'admin' : 'card'}>
       <dt className={caption(linear)}>
-        <Hint onlyOverflow content={label} trigger={<span className="truncate">{label}</span>} />
+        {hideLabel ? <span className="sr-only">{label}</span> : <Hint onlyOverflow content={label} trigger={<span className="truncate">{label}</span>} />}
         <FieldHelp beside={linear ? control : undefined} description={description ?? describe?.(fieldType)} issue={issue} warning={warning} />
       </dt>
       <dd ref={control} data-field-controls="" className={`${inset} ${textClasses('body')} flex min-h-control-md min-w-0 max-w-full items-center gap-1 ${width} ${outline}`}>

@@ -47,7 +47,7 @@ export function ShellAction({ action, t, children, onClick, active, badge }: {
   const Icon = rail ? actionIcons[action] : undefined
   if (Icon && onClick) return <Hint content={label} hoverable={false} placement={{ side: 'right' }} trigger={
     <Button aria-label={label} aria-current={active ? 'page' : undefined}
-      className={`${colorTransition} ${railButton} ${active
+      className={`${railButton} ${active
         ? 'bg-(--shell-rail-active) text-(color:--shell-rail-selected)' : railHover}`} onClick={onClick}>
       <Icon aria-hidden stroke={1.75} className="size-(--shell-rail-icon)" />
     </Button>
@@ -91,7 +91,7 @@ export function SectionRail({ t, section, onSection, children, available }: {
         const Icon = sections[key]
         return <Hint key={key} content={t(key)} placement={{ side: 'right' }} trigger={
           <Button aria-label={t(key)} aria-current={section === key ? 'page' : undefined}
-            className={`${railButton} ${colorTransition} ${section === key
+            className={`${railButton} ${section === key
               ? 'bg-(--shell-rail-active) text-(color:--shell-rail-selected)' : railHover}`}
             onClick={() => onSection(key)}>
             <Icon aria-hidden className="size-(--shell-rail-icon)" stroke={1.75} />

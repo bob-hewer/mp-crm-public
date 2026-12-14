@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
+import type { RecordProjection } from '../records'
 import { CardLayout } from './CardLayout'
 import {
   blank, moveSection, placeField, removeSection, setPlacement, swapFields, transferWidget,
@@ -24,11 +25,11 @@ const detail = '/api/web/records/Album/layouts/detail'
 function response(content: Layout, version = 5) {
   return Response.json({ schema, layout: { content, version, revision: schema.revision, fields: layoutFields(content) } })
 }
-function mount(respond: (url: string, init: RequestInit) => Response, admin = true) {
+function mount(respond: (url: string, init: RequestInit) => Response, admin = true, record: RecordProjection = row) {
   function Host() {
     const [editing, configure] = useState(false)
     return <CardLayout dark={false} schema={schema} expanded={false} admin={admin} csrfToken="csrf"
-      version={2} row={row} editing={editing} configure={configure} writable={false} issues={[]} />
+      version={2} row={record} editing={editing} configure={configure} writable={false} issues={[]} />
   }
   const fetch = vi.fn(async (url: string, init: RequestInit) => respond(url, init))
   vi.stubGlobal('fetch', fetch)
@@ -92,6 +93,7 @@ it('renders the same placements in edit mode, previews a new section and publish
   })
   await screen.findByText('Blue')
   const fieldNode = screen.getByText('Blue').closest('[data-placement]')
+  expect(fieldNode?.closest('[data-card-title]')).toBeTruthy()
   await click('Card layout')
   expect(screen.getByText('Blue').closest('[data-placement]')).toBe(fieldNode)
   await click('Widget 1')
@@ -147,6 +149,7 @@ it('resizes a placement by keyboard, retains the edit on conflict and only delet
     return new Response(null, { status: init.method === 'PUT' ? 409 : 204 })
   })
   await click('Card layout')
+  expect(screen.getByText('Blue').closest('[data-card-title]')).toBeNull()
   const grip = await screen.findByRole('separator', { name: 'Resize field title' })
   fireEvent.keyDown(grip, { key: 'ArrowRight' })
   expect(grip).toHaveAttribute('aria-valuenow', '2')
@@ -160,6 +163,15 @@ it('resizes a placement by keyboard, retains the edit on conflict and only delet
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   expect(fetch.mock.calls[2][0]).toBe(compact + '?version=5')
   expect(fetch.mock.calls[2][1].method).toBe('DELETE')
+})
+
+it('omits a rule-hidden title in the pinned heading and the layout editor', async () => {
+  mount(() => response(describeLayout(schema)), true, { ...row, ruleStates: { title: { visible: false } } })
+  expect(await screen.findByText('K.')).toBeVisible()
+  expect(screen.queryByRole('heading', { name: 'Blue' })).toBeNull()
+  await click('Card layout')
+  expect(screen.queryByText('Blue')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Field options title' })).toBeNull()
 })
 
 it('uses the designated first tab and never offers publication to a reader', async () => {

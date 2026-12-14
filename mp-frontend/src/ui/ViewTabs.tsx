@@ -9,7 +9,7 @@ import { controlFrame, defaultAppearance } from './control-appearance'
 type Variant = 'underline' | 'pill'
 const TabVariant = createContext<Variant>('underline')
 
-const underline = 'after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-(--shell-tab-line) motion-safe:after:transition-colors'
+const underline = 'after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-(--shell-tab-line)'
 const hover = 'hover:text-content hover:after:bg-(--shell-tab-hover)'
 export const viewTabIcon = 'size-(--shell-tab-icon) shrink-0'
 export const viewTabButton = {
@@ -39,8 +39,8 @@ export function ViewTab({ ref, value, name, active, icon: Leading, badge, descri
   const idle = pill ? 'hover:text-content' : hover
   return (
     <div ref={ref} role="presentation" tabIndex={sortable ? -1 : undefined} onKeyDownCapture={onKeyDownCapture}
-      className={`group/tab relative flex h-full shrink-0 scroll-me-px items-center font-medium ${colorTransition}
-        ${dragging ? 'bg-(--shell-tab-bg) shadow-sm' : ''} ${pill ? '' : underline} ${active ? selected : idle}`}>
+      className={`group/tab relative flex h-full shrink-0 items-center font-medium ${pill ? colorTransition : underline}
+        ${dragging ? 'bg-(--shell-tab-bg) shadow-sm' : ''} ${active ? selected : idle}`}>
       <Hint onlyOverflow hoverable={false} placement={{ side: 'bottom' }} content={name} trigger={
         <Tabs.Tab value={value} aria-label={name} aria-description={description}
           aria-keyshortcuts={sortable ? 'Shift+ArrowLeft Shift+ArrowRight' : undefined}
@@ -77,10 +77,14 @@ export function ViewTabList({ ref, label, add, reveal, children, variant = 'unde
     const list = strip.current
     const tab = list?.querySelector<HTMLElement>('[role=tab][aria-selected=true]')?.parentElement
     if (!reveal || !tab || !list) return
-    // Include the active menu in the visible area, even on a narrow screen.
-    const scroll = () => tab.scrollIntoView({
-      block: 'nearest', inline: tab.offsetWidth > list.clientWidth ? 'end' : 'nearest',
-    })
+    // Reveal the tab and its menu without scrolling an ancestor card or page.
+    const scroll = () => {
+      if (list.scrollWidth <= list.clientWidth) return
+      const strip = list.getBoundingClientRect()
+      const item = tab.getBoundingClientRect()
+      if (item.right > strip.right || item.width > strip.width) list.scrollLeft += item.right - strip.right
+      else if (item.left < strip.left) list.scrollLeft -= strip.left - item.left
+    }
     scroll()
     const observer = new ResizeObserver(scroll)
     observer.observe(tab)

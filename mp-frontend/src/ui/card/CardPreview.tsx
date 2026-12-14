@@ -1,5 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
-import { Resizable } from 'react-resizable'
+import { useMemo, useRef, useState, type CSSProperties } from 'react'
+import { CardCanvas, CardPanel } from './CardFrame'
 import { ButtonControl } from '../ActionControls'
 import type { InterfaceLocale } from '../InterfaceSettings'
 import { Modal } from '../Modal'
@@ -19,7 +19,7 @@ import { CardTags, type CardTag } from './CardTags'
 import { scheduleSummary } from './CardSchedule'
 import { fileTree, previewDocument, previewFileRecords } from './card-files'
 import { useCardLabels, type CardLabels } from './card-labels'
-import { cardMetrics, changeMetric, initialCardLayout, type CardLayout } from './card-layout'
+import { initialCardLayout, type CardLayout } from './card-layout'
 import { emptySchedule, type ScheduleValue } from './schedule'
 
 type Sample = {
@@ -54,56 +54,6 @@ function examples(t: CardLabels) {
     if (index === 1) sample.body.owner = 'anna'
     return { task, favorite: false, saved: sample, draft: sample, comments: [] as CardComment[] }
   })
-}
-
-type PanelProps = {
-  label: string
-  resizeLabel: string
-  layout: CardLayout
-  change: (layout: CardLayout) => void
-  expanded: boolean
-  children: ReactNode
-}
-
-function SidePanel({ label, resizeLabel, children, layout, change, expanded }: PanelProps) {
-  const panelId = useId()
-  const [, min, max] = cardMetrics.width
-  const inset = 10
-  const [available, setAvailable] = useState(window.innerWidth)
-  useEffect(() => {
-    const measure = () => setAvailable(window.innerWidth)
-    window.addEventListener('resize', measure)
-    return () => window.removeEventListener('resize', measure)
-  }, [])
-  const minimum = Math.min(available, min + inset)
-  const maximum = Math.min(available, max + inset)
-  const width = Math.min(available, layout.width + inset)
-  const resize = (width: number) => change({ ...layout, width: changeMetric('width', width) })
-  function keyboard(event: KeyboardEvent) {
-    switch (event.key) {
-      case 'ArrowLeft': resize(width - inset + 8); break
-      case 'ArrowRight': resize(width - inset - 8); break
-      case 'Home': resize(min); break
-      case 'End': resize(max); break
-      default: return
-    }
-    event.preventDefault()
-  }
-  return (
-    <Resizable axis="x" width={width} height={0} minConstraints={[minimum, 0]}
-      maxConstraints={[maximum, 0]} resizeHandles={expanded ? [] : ['w']}
-      onResize={(_, { size }) => resize(size.width - inset)}
-      handle={<div role="separator" aria-controls={panelId} aria-label={resizeLabel} aria-orientation="vertical"
-        aria-valuenow={width - inset} aria-valuemin={minimum - inset} aria-valuemax={maximum - inset} tabIndex={0} onKeyDown={keyboard}
-        onDoubleClick={() => resize(initialCardLayout.width)}
-        className="absolute inset-y-0 -start-0.5 z-10 w-2 cursor-col-resize touch-none focus-visible:outline-accent" />}>
-      <aside id={panelId} aria-label={label} data-record-panel=""
-        style={{ width: expanded ? '100%' : width }}
-        className="relative ms-auto h-full max-w-full rounded-lg bg-page p-1.25 shadow-lg ring-1 ring-divider">
-        {children}
-      </aside>
-    </Resizable>
-  )
 }
 
 export function CardPreview({ modal = false, initialIndex = 0 }: { modal?: boolean; initialIndex?: 0 | 1 | 2 }) {
@@ -198,11 +148,7 @@ export function CardPreview({ modal = false, initialIndex = 0 }: { modal?: boole
     <FieldSet usage="card" locale={locale} copy={layout.fieldCopy ? {
       copy: t('copyField'), copied: t('fieldCopied'), failed: t('fieldCopyFailed'),
     } : undefined}>
-      <div data-card-canvas="" data-settings={settings ? 'open' : 'closed'} className="@container group/card relative flex size-full min-h-0 flex-col"
-        onKeyDown={event => {
-          // A field may have consumed Escape to restore its own value.
-          if (event.key === 'Escape' && event.defaultPrevented) event.stopPropagation()
-        }}>
+      <CardCanvas settings={settings ? 'open' : 'closed'}>
         <CardHeader {...context} locale={locale} recordKey={index} priority={layout.priorityInHeader && priority}
           completion={task ? { checked: draft.complete, onCheckedChange: complete => edit({ complete }) } : undefined}
           previous={index > 0 ? () => move(index - 1) : undefined}
@@ -237,7 +183,7 @@ export function CardPreview({ modal = false, initialIndex = 0 }: { modal?: boole
             </div>
           ))}
         </div>}
-      </div>
+      </CardCanvas>
     </FieldSet>
   )
 
@@ -258,9 +204,10 @@ export function CardPreview({ modal = false, initialIndex = 0 }: { modal?: boole
             {controls}
           </Modal>
         ) : <>
-          <SidePanel label={t('card')} resizeLabel={t('resizeCard')} {...{ layout, change, expanded }}>
+          <CardPanel label={t('card')} resizeLabel={t('resizeCard')} layout={layout} expanded={expanded}
+            onResize={width => change({ ...layout, width })}>
             {contents}
-          </SidePanel>
+          </CardPanel>
           {controls}
         </>}
       </main>

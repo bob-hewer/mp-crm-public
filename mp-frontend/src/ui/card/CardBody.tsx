@@ -22,6 +22,7 @@ import { useCardChoiceLabels } from './card-choice-messages'
 import { useCardLabels, type CardLabels } from './card-labels'
 import type { CardLayout } from './card-layout'
 import { CardSection as Section } from './CardSection'
+import { CardMain } from './CardFrame'
 
 type Layout = Pick<CardLayout, 'padding' | 'gap' | 'labelWidth' | 'sectionHeight' | 'rowHeight' | 'fieldColumns' | 'commentsBottom' | 'tabTone' | 'historyTab' | 'tagsFirst' | 'tagHeight'>
 
@@ -168,7 +169,7 @@ export function CardBody({ task, locale, dark, tags, editor, stages, layout, dis
     <div className={`@container flex min-h-0 min-w-0 flex-1 flex-col ${layout.commentsBottom ? '' : 'overflow-y-auto'}`}
       style={{ gap }} data-card-body="">
       <div className={`flex flex-col ${layout.commentsBottom ? 'max-h-[calc(100%-8rem)] overflow-y-auto' : 'shrink-0'}`} style={{ gap }}>
-        <div data-card-block="main" className="flex flex-col rounded-b-lg bg-surface" style={{ gap, paddingBlock: padding }}>
+        <CardMain layout={layout}>
           {stages && <div style={{ paddingInline: padding }}>{stages}</div>}
           {layout.tagsFirst && tagRow}
           <FieldSet layout="linear" locale={locale}>
@@ -195,7 +196,7 @@ export function CardBody({ task, locale, dark, tags, editor, stages, layout, dis
           </FieldSet>
           {!layout.tagsFirst && tagRow}
           {editor && <div style={{ paddingInline: padding }}>{editor}</div>}
-        </div>
+        </CardMain>
         <Tabs.Root value={activeTab} onValueChange={value => { if (typeof value === 'string') setTab(value) }}
           className="grid grid-cols-1" style={{ gap }}>
           <ViewTabList label={t('cardTabs')} variant="pill" tone={layout.tabTone} dark={dark}>

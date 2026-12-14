@@ -23,6 +23,7 @@ type Props = Pick<LiveRecordsOptions, 'object' | 'csrfToken' | 'onReset'> & {
   decoration?: { fields: string[]; color: (row: RecordRow) => string | undefined }
   onStatusChange?: (status: LiveRecords['status']) => void
   onTotalChange?: (total: number | undefined) => void
+  onVisibleOrder?: (ids: string[]) => void
   // Column IDs are logical field names or related display paths. Values can
   // contain several wire attributes and are decoded by the column accessor.
   // Supply an attribute marked sortable by the schema, e.g. priceValue for price.
@@ -41,7 +42,7 @@ function windowOffset(range: TableWindow, offset: number, limit: number) {
 // A virtual table owns one subscription regardless of how often the viewport
 // moves. The visible page keeps its own offset until the server confirms a move.
 export function LiveRecordTable({ object, csrfToken, onReset, label, emptyLabel, columns, viewport, query,
-  initialSort, onOrderChange, onRowOpen, onStatusChange, onTotalChange, selectRow, lineCount, editColumns, decoration, footer, rowActions }: Props) {
+  initialSort, onOrderChange, onRowOpen, onStatusChange, onTotalChange, onVisibleOrder, selectRow, lineCount, editColumns, decoration, footer, rowActions }: Props) {
   const limit = Math.min(200, Math.max(50, Math.ceil(viewport.height / (viewport.rowHeight ?? 41)) * 3 + 12))
   const criteria = hashKey([object, query?.search, query?.filter, query?.filterText])
   const [position, setPosition] = useState<{ criteria: string; offset: number; pages?: number[] }>({ criteria, offset: 0 })
@@ -67,6 +68,8 @@ export function LiveRecordTable({ object, csrfToken, onReset, label, emptyLabel,
   const reportTotal = useEffectEvent(() => onTotalChange?.(live.total))
   useEffect(() => { reportStatus() }, [live.status])
   useEffect(() => { reportTotal() }, [live.total])
+  useLayoutEffect(() => { onVisibleOrder?.(live.status === 'ready' ? live.rows.map(row => row.id) : []) },
+    [live.rows, live.status, onVisibleOrder])
   const { locale } = useFieldPresentation()
   const labels = useMemo(() => setupI18n({ locale: locale === 'en' ? 'en' : 'ru', messages: { en, ru } }), [locale])
 

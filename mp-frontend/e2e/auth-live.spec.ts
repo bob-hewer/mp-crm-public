@@ -79,7 +79,7 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
           expect((await catalog).status()).toBe(200)
           await page.getByRole('row').filter({ hasText: marker }).click()
           const card = page.getByRole('region', { name: /^(Record|Карточка)$/ })
-          const name = card.locator('[data-placement=name] input')
+          const name = card.locator('[data-placement=name]').getByRole('textbox')
           await expect(name).toHaveValue(marker)
           await page.reload()
           await expect(name).toHaveValue(marker)

@@ -95,7 +95,7 @@ export const capabilities = z.object({
   revision: z.string(),
   items: z.array(z.object({ id: z.guid(), version: z.int(), actions: z.string().array() })),
 })
-export function useCapabilities({ schema, csrfToken }: Screen, ids: string[], trash = false, version?: number) {
+export function useCapabilities({ schema, csrfToken }: Screen, ids: string[], trash = false, version?: number | readonly number[]) {
   return useQuery({
     ...quiet, enabled: ids.length > 0, queryKey: ['crm', 'rights', schema.object, schema.revision, ids, trash, version],
     queryFn: async ({ signal }) => {

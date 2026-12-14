@@ -236,6 +236,8 @@
   "crm.children": "Child records",
   "crm.collapseAll": "Collapse all",
   "crm.expandAll": "Expand all",
+  "crm.moveRecord": "Move record",
+  "crm.moveToRoot": "Move to top level",
   "crm.collapseBranch": "Collapse branch",
   "crm.expandBranch": "Expand branch",
   "crm.sendCopy": "Send a copy",

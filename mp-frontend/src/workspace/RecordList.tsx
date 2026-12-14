@@ -12,11 +12,12 @@ import { ButtonControl } from '../ui/ActionControls'
 import { MoreButton } from '../ui/MoreButton'
 import { ViewTab, ViewTabList, viewTabButton } from '../ui/ViewTabs'
 import { SortableViewTab, SortableViewTabs } from '../ui/SortableViewTab'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { ColumnLayout } from '../ui/records/table-window'
 import { ActionMenu, type Command } from '../ui/ActionMenu'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { describeLayout, fieldVisible, layoutFields, type CatalogItem } from './schema'
-import { quiet, type Screen, useLabels } from './runtime'
+import { quiet, type Screen, useLabels, useSubject } from './runtime'
 import { Filter, FilterTags } from './Filter'
 import { combineFilter, filterPresets, type Preset } from './filter-model'
 import { useBulk } from './Bulk'
@@ -57,6 +58,7 @@ const identityOrder = new Map([
 type Mode = keyof typeof icons
 type Dialog = 'search' | 'columns' | 'filter' | 'save' | 'update' | 'settings' | 'share' | 'sort' | 'colors' | 'publish' | 'clearDefaults'
 type Props = Screen & {
+  onVisibleOrder?: (ids: string[]) => void
   item: CatalogItem
   open: (id: string) => void
   refresh: () => void
@@ -76,17 +78,18 @@ type Selection = {
   checked?: Map<string, number>
 }
 
-export function RecordList(props: Props) {
-  const { item, dark } = props
+export function RecordList(props: Omit<Props, 'schema'> & { schema?: Screen['schema'] }) {
+  const { item, dark, schema } = props
+  const subject = useSubject()
   const { t, action, problem } = useLabels(dark)
   const result = useQuery({
-    ...quiet, queryKey: ['crm', 'views', item.object],
+    ...quiet, queryKey: ['crm', 'views', subject, item.object],
     queryFn: async ({ signal }) => views.parse(await request('records/' + item.object + '/views', { method: 'GET' }, signal)),
   })
+  if (!schema || result.isPending || props.preferences?.read.isPending) return <ShellLoading>{t('loading')}</ShellLoading>
   if (result.isError) return <><Alert tone="error" dark={dark} title={problem(result.error)} />
     <ButtonControl label={t('retry')} appearance={action} onClick={() => void result.refetch()} /></>
-  if (!result.data) return <p role="status">{t('loading')}</p>
-  return <RecordViews key={item.object} {...props} list={result.data} loading={result.isFetching} reload={() => result.refetch()} />
+  return <RecordViews key={item.object} {...props} schema={schema} list={result.data} loading={result.isFetching} reload={() => result.refetch()} />
 }
 
 // Hidden columns remain part of a preset. Changing visibility or moving a
@@ -125,8 +128,11 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   const [remove, confirmRemove] = useState<Saved>()
   const [limit, setLimit] = useState<{ field: string; stage?: string }>()
   const [status, setStatus] = useState<LiveRecords['status']>('connecting')
-  const [total, setTotal] = useState<number>()
   const [generation, restart] = useState(0)
+  function reloadRows() {
+    props.refresh()
+    restart(n => n + 1)
+  }
   const available = useMemo(() => {
     const fields = layoutFields(describeLayout(schema)).filter(name => fieldVisible(schema.fields[name], 'list'))
     const first = identityOrder.get(schema.object)
@@ -256,7 +262,6 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     const next = modes.find(mode => mode === key)
     setMode(next ?? 'table')
     setStatus('connecting')
-    setTotal(undefined)
     show(undefined)
     // Other presentations can reuse a saved selection. Explicit Table
     // returns to the object's base definition.
@@ -285,7 +290,6 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       for (const next of modes) if (next !== presentation && (next !== 'calendar' || hasDates)) commands.push({
         id: next, label: t(next) + ' · ' + t('localMode'), onClick: () => {
           setStatus('connecting')
-          setTotal(undefined)
           updateSettings({ mode: next })
         },
       })
@@ -315,7 +319,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     if (group || presentation === 'table') commands.push({
       id: 'colors', label: t(group ? 'boardColors' : 'tableColors'), onClick: () => show('colors'),
     })
-    if (personal.own?.[active] || personal.resources?.[active]) {
+    if (personal.own?.[active] || personal.resources?.[active] || personal.rowOrder?.[active]) {
       commands.push({ id: 'reset', label: t('myDisplayReset'), onClick: () => personal.reset(active) })
       if (canPublish && personal.own?.[active]) commands.push({ id: 'publish', label: t('publishDisplay'), disabled: busy || personal.busy || !!personal.failure,
         onClick: () => show('publish') })
@@ -340,32 +344,27 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   if (props.admin && props.onConfigure) commands.push({ id: 'configure', label: t('builder'), onClick: props.onConfigure })
   const menu = !!commands.length && <ActionMenu label={t('viewOptions')} appearance={action} items={commands}
     trigger={<MoreButton {...viewTabButton} aria-label={t('viewOptions')} />} />
-  const badge = <>
-    {search && <IconSearch aria-hidden className="size-icon-xs" />}
-    {filter && <IconFilter aria-hidden className="size-icon-xs" />}
-    {rows && status === 'ready' && total !== undefined && <span className="text-xs tabular-nums">
-      {checked && checked.size + ' / '}{total}
-    </span>}
-  </>
   const failed = ['revoked', 'invalid', 'resync'].includes(status)
   const settings = { settingsOpen: dialog === 'settings', onCloseSettings: close, options, updateSettings }
   const content = unavailable ? <Alert tone="warning" dark={dark} title={t('missingView')} /> :
-    presentation === 'calendar' ? <Suspense fallback={<p role="status">{t('loading')}</p>}>
+    presentation === 'calendar' ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
       <Calendar key={active} {...input} {...settings} resources={personal.resources?.[active]}
         pickResources={ids => personal.pickResources(active, ids)} />
     </Suspense> :
     presentation === 'board' ? <Board {...input} {...settings} order={order} openLimit={openLimit} decoration={decoration} /> :
     presentation === 'analytics' ? <Analytics {...input} {...settings} /> : <>
       {failed && <div className="flex items-center gap-2"><Alert tone="warning" dark={dark} title={status === 'revoked' ? t('denied') : t('error')} />
-        <ButtonControl label={t('reload')} appearance={action} onClick={() => { props.refresh(); restart(n => n + 1) }} /></div>}
+        <ButtonControl label={t('reload')} appearance={action} onClick={reloadRows} /></div>}
       {status === 'reconnecting' && <Alert tone="warning" dark={dark} title={t('reconnect')} />}
       {!fields.length || fields.some(name => !Object.hasOwn(schema.fields, name))
         ? <p className="m-auto">{t('noFields')}</p> : rows && <RecordListRows key={key + ':' + generation}
           {...input} {...appearance} fields={fields} columnLayout={styles} parentField={parent} decoration={decoration}
+          canUpdate={item.actions.includes('update')} rowOrder={personal.rowOrder?.[active]} reloadRows={reloadRows}
+          reorderRows={workspace && !personal.failure && !order?.length ? ids => personal.reorderRows(active, ids) : undefined}
           rowCommands={workflows.rowCommands} canDelete={item.actions.includes('delete')}
           applyColumns={(fields, styles) => change({ fields, styles })}
           order={order} sort={order => change({ order })} mode={rows}
-          label={item.label || item.object} status={setStatus} total={setTotal} checked={checked} check={checked => change({ checked })} />}
+          label={item.label || item.object} status={setStatus} checked={checked} check={checked => change({ checked })} />}
     </>
   return <Tabs.Root value={active} onValueChange={select} className="@container flex min-h-0 min-w-0 flex-1 flex-col">
     <SortableViewTabs moveTab={moveTab}>
@@ -381,7 +380,6 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
             badge={<>
               {favorites.includes(key) && <IconStarFilled aria-hidden className="size-icon-xs" />}
               {shared && <IconUsers aria-hidden className="size-icon-xs" />}
-              {active === key && badge}
             </>} />
         })}
         {unavailable && <ViewTab value={picked} active name={t('missingView')} />}
@@ -402,10 +400,10 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       <ButtonControl label={t('reload')} appearance={action} onClick={() => void personal.reload()} />
     </div>}
     {!dialog && save.isError && <Alert dark={dark} tone="error" title={problem(save.error)} />}
-    {[...tabKeys, ...(unavailable ? [picked] : [])].map(tab =>
-      <Tabs.Panel key={tab} value={tab} className="flex min-h-0 min-w-0 flex-1 flex-col outline-none">
-        {active === tab && content}
-      </Tabs.Panel>)}
+    {/* Keep one live page when switching between List and Gallery. A different
+        preset still remounts RecordListRows through its selection key. */}
+    <Tabs.Panel key={rows === 'list' || rows === 'gallery' ? 'page' : active} value={active}
+      className="flex min-h-0 min-w-0 flex-1 flex-col outline-none">{content}</Tabs.Panel>
     {!unavailable && <>
       {dialog === 'colors' && (group || presentation === 'table') && <RecordColors {...props} views={list.items}
         settings={options} groupBy={group} close={close} apply={updateSettings} />}
@@ -419,7 +417,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
             close()
             void personal.publish(active, publishable ? options : undefined)
           } }} />}
-      {limit && openLimit && limit.field === group && <Suspense fallback={<p role="status">{t('loading')}</p>}>
+      {limit && openLimit && limit.field === group && <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
         <BoardWip {...props} {...limit} close={() => setLimit(undefined)} />
       </Suspense>}
       {rows && exchange?.dialog}

@@ -236,6 +236,8 @@
   "crm.children": "Дочерние записи",
   "crm.collapseAll": "Свернуть все",
   "crm.expandAll": "Развернуть все",
+  "crm.moveRecord": "Переместить запись",
+  "crm.moveToRoot": "Перенести на верхний уровень",
   "crm.collapseBranch": "Свернуть ветку",
   "crm.expandBranch": "Развернуть ветку",
   "crm.sendCopy": "Отправить копию",

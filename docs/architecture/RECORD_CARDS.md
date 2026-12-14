@@ -1,8 +1,14 @@
 # Record Cards
 
-## Data for a card
+## Panel and navigation
 
 The [card](../../mp-frontend/src/workspace/Card.tsx) opens on the right of an object page. Expanding it fills the work area while preserving navigation. Each size selects its own [layout](LAYOUTS.md). The default includes fields, comments, history, tasks and files. Saved cards can also expose favorites, workflow commands, [pipeline transitions](GO_PIPELINES.md#read-and-transition-a-card) and lifecycle actions.
+
+The [shared frame](../../mp-frontend/src/ui/card/CardFrame.tsx) supplies the panel, toolbar, pinned title and main block to both the workspace and the component gallery. The workspace supplies the current record or draft, permitted commands and [layout placements](LAYOUTS.md#card-document). Example records and preview settings stay in the gallery. The [default dimensions](../../mp-frontend/src/ui/card/card-layout.ts) give the content 640 pixels plus a 5-pixel inset on each side. Drag the left edge or use its arrow keys to resize. Double-clicking restores the default. The available work area caps the panel width even when the sidebar changes.
+
+Previous and Next follow the loaded window of the active table, list or gallery. The list excludes collapsed branches and drag previews. At a window boundary, when the current record drops out of the selection or when no ordered window is available, the corresponding action is disabled. The host retains width and expansion while changing records. Each record gets its own subscription and editing session so field changes cannot follow the user into the next card. Drafts and layout editing disable these navigation actions.
+
+## Data for a card
 
 Saved cards submit edits through the [live record session](CLIENT_RUNTIME.md#live-records-in-react). Creation starts with a server draft. Save draft sends local changes and retains the returned revision for the next command. Only accepted changes survive a reload. Create submits outstanding edits before saving the root. The [draft API](RECORDS.md#saving-a-draft-graph) also supports nested creation beyond the current root form.
 

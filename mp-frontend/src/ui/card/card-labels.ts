@@ -8,10 +8,11 @@ import en from '../../../resources/i18n/en/card.json'
 import ru from '../../../resources/i18n/ru/card.json'
 import type { InterfaceLocale } from '../InterfaceSettings'
 import { primitiveMessages } from '../primitive-preview'
+import { frameMessages } from './card-frame-labels'
 
 const messages = {
-  en: { ...primitiveMessages.en, ...fieldsEn, ...en, ...bodyEn },
-  ru: { ...primitiveMessages.ru, ...fieldsRu, ...ru satisfies typeof en, ...bodyRu satisfies typeof bodyEn },
+  en: { ...primitiveMessages.en, ...fieldsEn, ...frameMessages.en, ...en, ...bodyEn },
+  ru: { ...primitiveMessages.ru, ...fieldsRu, ...frameMessages.ru, ...ru satisfies typeof en, ...bodyRu satisfies typeof bodyEn },
 }
 
 export function useCardLabels(locale: InterfaceLocale) {

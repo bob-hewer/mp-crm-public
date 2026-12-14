@@ -136,11 +136,74 @@ test('object navigation, live row, expanded workspace, stage action and return',
   await expect(page.getByRole('row', { name: /First/ })).toBeVisible()
 })
 
+test('the card follows the live window order and keeps its size when paging and expanding', async ({ page }) => {
+  const second = '07bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
+  const rows = [
+    { id, version: 1, values: { name: 'First', stage: 'new' } },
+    { id: second, version: 1, values: { name: 'Second', stage: 'new' } },
+  ]
+  await page.route('**/api/web/records/Order/' + second + '/pipeline', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({
+    json: { revision: 'r', items: rows.map(({ id, version }) => ({ id, version, actions })) },
+  }))
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let record: string | undefined
+    let count = 0
+    socket.onMessage(message => {
+      const body = JSON.parse(String(message))
+      if ('field' in body) return
+      record ??= body.id
+      const items = rows.filter(row => !record || row.id === record)
+      socket.send(JSON.stringify({ type: count ? 'update' : 'ready', selection: ++count, cursor: count,
+        page: { items, order: items.map(row => row.id), total: items.length, nextCursor: '' } }))
+    })
+  })
+  await page.goto('/crm/Order')
+  await page.getByRole('row', { name: /First/ }).click()
+  const card = page.getByRole('region', { name: 'Record' })
+  const canvas = card.locator('[data-card-canvas]')
+  const previous = card.getByRole('button', { name: 'Previous record' })
+  const next = card.getByRole('button', { name: 'Next record' })
+  const title = card.locator('[data-card-title]').getByRole('textbox')
+  const handle = card.getByRole('separator', { name: 'Side panel width' })
+  await expect(title).toHaveValue('First')
+  await expect(card).toHaveCSS('width', '650px')
+  await expect(canvas).toHaveCSS('width', '640px')
+  await expect(canvas.locator('header').first()).toHaveCSS('height', '36px')
+  await expect(previous).toBeDisabled()
+  await page.setViewportSize({ width: 1280, height: 245 })
+  const top = (await title.boundingBox())!.y
+  const scroll = await card.locator('[data-card-body]').evaluate(node => {
+    node.scrollTop = 100
+    return node.scrollTop
+  })
+  expect(scroll).toBeGreaterThan(0)
+  expect((await title.boundingBox())!.y).toBe(top)
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await handle.press('ArrowLeft')
+  await expect(canvas).toHaveCSS('width', '648px')
+  await next.click()
+  await expect(title).toHaveValue('Second')
+  await expect(next).toBeDisabled()
+  await expect(canvas).toHaveCSS('width', '648px')
+  await card.getByRole('button', { name: 'Expand' }).click()
+  await previous.click()
+  await expect(title).toHaveValue('First')
+  await expect(handle).toHaveCount(0)
+  expect((await card.boundingBox())!.width).toBe((await page.getByTestId('work-area').boundingBox())!.width)
+  await card.getByRole('button', { name: 'Collapse' }).click()
+  await page.setViewportSize({ width: 390, height: 800 })
+  expect((await card.boundingBox())!.width).toBe((await page.getByTestId('work-area').boundingBox())!.width)
+})
+
 test('creation uses one draft across reload and switches to the saved card', async ({ page }) => {
   await page.goto('/crm/Order')
   await page.getByRole('button', { name: 'New record' }).click()
   const card = page.getByRole('region', { name: 'Record' })
-  const title = card.locator('[data-field-type=short_text] input')
+  const title = card.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' })
+  await expect(card.locator('[data-card-canvas]')).toHaveCSS('width', '640px')
+  await expect(title).toHaveAttribute('placeholder', 'Subject')
+  await expect(card.getByRole('group', { name: 'Record actions' }).getByRole('button', { name: 'Save draft' })).toBeVisible()
   await title.fill('Second')
   await card.getByRole('button', { name: 'Save draft' }).click()
   await expect(card.getByText('Draft saved')).toBeVisible()
@@ -180,7 +243,7 @@ test('publish tabs with admin controls and show the result on a card', async ({ 
 test('edits an authorized field and sees the new version in the list', async ({ page }) => {
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
-  const title = card.locator('[data-field-type=short_text] input')
+  const title = card.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' })
   await title.fill('Updated')
   await title.press('Enter')
   await expect(card.getByRole('heading', { name: 'Updated' })).toBeVisible()
@@ -236,7 +299,7 @@ test('compact and full card layouts publish independently without shifting contr
   await card.getByRole('button', { name: 'Summary', exact: true }).click()
   await expect(input).toBeHidden()
   await card.getByRole('button', { name: 'Expand' }).click()
-  await expect(input).toContainText('Subject')
+  await expect(input.getByRole('textbox', { name: 'Subject' })).toBeVisible()
   await expect(card.getByRole('button', { name: 'Summary' })).toHaveCount(0)
   await card.getByRole('button', { name: 'Collapse' }).click()
   await expect(input).toContainText('Compact subject')
@@ -591,6 +654,76 @@ test('table actions check a window on demand and target one record independently
   expect(checks).toEqual(Array(4).fill({ ids: [id, second] }))
 })
 
+test('opens authorized views in parallel with a slow schema and keeps the shell mounted on return', async ({ page }) => {
+  const rail = page.locator('[data-shell=rail]')
+  await page.goto('/crm/general')
+  const before = await rail.elementHandle()
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let reads = 0
+  await page.route('**/api/web/records/Order/schema', async route => {
+    await gate
+    await route.fallback()
+  })
+  // StrictMode can cancel and restart a read before it receives a response.
+  page.on('response', response => {
+    if (response.url().endsWith('/api/web/records/Order/views') && response.ok()) reads++
+  })
+  await rail.getByRole('button', { name: 'CRM', exact: true }).click()
+  try {
+    await expect(page).toHaveURL('/crm/Order')
+    await expect.poll(() => reads).toBe(1)
+    expect(await before.evaluate(node => node.isConnected)).toBe(true)
+    await expect(page.getByTestId('work-area').getByRole('status').filter({ hasText: 'Loading' })).toHaveCSS('opacity', '1')
+    await expect(page.getByRole('tablist', { name: 'Views' })).toHaveCount(0)
+  } finally { release() }
+  await expect(page.getByRole('row', { name: /First/ })).toBeVisible()
+  expect(reads).toBe(1)
+})
+
+test('switches row presentations without flashing loading or reconnecting the list for gallery images', async ({ page }) => {
+  let pageConnections = 0
+  let sendGallery: (() => void) | undefined
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let selection = 0
+    socket.onMessage(message => {
+      const { query } = JSON.parse(String(message))
+      if (!selection && !query.includeTotal) pageConnections++
+      const frame = JSON.stringify({ type: selection ? 'update' : 'ready', cursor: ++selection, selection,
+        page: { items: [{ id, version: selection, values: { name: query.includeAvatar ? 'Gallery row' : 'List row' } }],
+          order: [id], total: 1, nextCursor: '' } })
+      if (query.includeAvatar) sendGallery = () => socket.send(frame)
+      else socket.send(frame)
+    })
+  })
+  await page.goto('/crm/Order')
+  await expect(page.getByRole('row', { name: /List row/ })).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+  const tabs = page.getByRole('tablist', { name: 'Views' })
+  const gallery = tabs.getByRole('tab', { name: 'Gallery' })
+  const initial = await gallery.boundingBox()
+  await tabs.getByRole('tab', { name: 'List' }).click()
+  await expect(page.getByRole('listitem').filter({ hasText: 'List row' })).toBeVisible()
+  expect(await gallery.boundingBox()).toEqual(initial)
+  const firstFrame = await gallery.evaluate(tab => new Promise<string>(resolve => {
+    if (!(tab instanceof HTMLElement)) throw new Error('Expected an HTML tab')
+    tab.click()
+    requestAnimationFrame(() => {
+      const status = document.querySelector('[role=tabpanel] [role=status]')
+      resolve(status ? getComputedStyle(status).opacity : 'absent')
+    })
+  }))
+  expect(firstFrame).toBe('0')
+  const panel = page.getByRole('tabpanel', { name: 'Gallery' })
+  await expect(panel.getByRole('status')).toHaveCSS('opacity', '1')
+  await expect(panel).not.toContainText('List row')
+  expect(pageConnections).toBe(1)
+  sendGallery!()
+  await expect(panel.getByRole('article')).toContainText('Gallery row')
+  await expect(panel.getByRole('status')).toHaveCount(0)
+  expect(await gallery.boundingBox()).toEqual(initial)
+})
+
 test('one live row can be selected in a table and opened from the line or gallery presentation', async ({ page }) => {
   await page.goto('/crm/Order')
   const tabs = page.getByRole('tablist', { name: 'Views' })
@@ -601,10 +734,12 @@ test('one live row can be selected in a table and opened from the line or galler
   await menu.click()
   await page.getByRole('menuitem', { name: 'Select records' }).click()
   await page.getByRole('row', { name: /First/ }).getByRole('checkbox').check()
+  await expect(table).toHaveText('Table')
   const list = tabs.getByRole('tab', { name: 'List' })
   await list.click()
   const row = page.getByRole('listitem').filter({ hasText: 'First' })
   await expect(row.getByRole('checkbox')).toBeChecked()
+  await expect(list).toHaveText('List')
   await list.hover()
   await menu.click()
   await page.getByRole('menuitem', { name: 'Single line' }).click()
@@ -612,6 +747,7 @@ test('one live row can be selected in a table and opened from the line or galler
   await tabs.getByRole('tab', { name: 'Gallery' }).click()
   const card = page.getByRole('article').filter({ hasText: 'First' })
   await expect(card.getByRole('checkbox')).toBeChecked()
+  await expect(tabs.getByRole('tab', { name: 'Gallery' })).toHaveText('Gallery')
   await card.getByRole('checkbox').uncheck()
   await card.getByRole('button', { name: 'First' }).click()
   await expect(page).toHaveURL('/crm/Order/record/' + id)
@@ -788,7 +924,7 @@ test('shows live discussion viewers and sends only field focus using the open ca
   }))
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
-  const name = card.locator('[data-placement=name] input')
+  const name = card.locator('[data-placement=name]').getByRole('textbox')
   await name.click()
   await expect.poll(() => reported).toEqual([{ field: 'name' }])
   await card.getByRole('button', { name: 'Viewing this record · 1' }).click()

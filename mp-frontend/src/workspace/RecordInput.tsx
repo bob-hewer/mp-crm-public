@@ -18,6 +18,7 @@ export type RecordInputProps = {
   csrfToken: string
   dark: boolean
   mode: 'saved' | 'create' | 'transition' | 'admin'
+  cardTitle?: boolean
   relationView?: 'tags' | 'rows'
   candidateIds?: ReadonlySet<string>
   onChange?: (values: RecordValues) => void
@@ -42,7 +43,8 @@ export function RecordInput(props: RecordInputProps) {
   const warning = props.warning ?? (row.warnings && fieldFeedback(row.warnings, {
     object: row.object, id: row.id, field: name, attributes: field.attributes.map(attr => attr.key),
   }, feedback, 'warning').warning)
-  const shared = { copy: fieldVisible(field, 'copyable') ? undefined : false as const, label: label(name, field), fieldType: kind, issue, warning }
+  const shared = { copy: fieldVisible(field, 'copyable') ? undefined : false as const, label: label(name, field), fieldType: kind, issue, warning,
+    hideLabel: props.cardTitle, widthUnits: props.cardTitle ? 'full' as const : undefined }
   const roles = kind === 'currency' ? ['value', 'currency'] :
     kind === 'contact' || kind === 'multi_contact' ? ['kind', 'value', 'label'] : ['value']
   const complete = roles.length === field.attributes.length && roles.every(role =>

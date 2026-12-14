@@ -3,7 +3,7 @@ import {
   IconActivity, IconAdjustments, IconHome, IconSitemap, IconArchive, IconHistory, IconServer, IconBook2, IconBriefcase2, IconDatabase, IconDatabaseExport, IconKey, IconLanguage, IconPlayerPlay, IconBuilding, IconCalendarEvent, IconFolderOpen, IconListCheck,
   IconBolt, IconLogout, IconPalette, IconSettings, IconShield, IconTable, IconUser, IconUserPlus, IconUsers, IconUsersGroup, type Icon,
 } from '@tabler/icons-react'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router'
 import { z } from 'zod'
 import type { useEntryPreferences } from '../entry-preferences'
@@ -15,6 +15,7 @@ import { Alert } from '../ui/feedback/Feedback'
 import { InterfaceSettings } from '../ui/InterfaceSettings'
 import { SectionRail, ShellAction, ShellHeader, type Crumb } from '../ui/shell/ShellChrome'
 import { ShellLayout, useShellMenu, type ShellMenuGroup } from '../ui/shell/ShellSidebar'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useShellLabels, type Section } from '../ui/shell/shell-labels'
 import { changeSize } from '../ui/shell/shell-theme'
 import { resolveShell } from './appearance-model'
@@ -146,15 +147,14 @@ export default function Workspace({ session, appearance }: Props) {
   })
   const crm = visible.filter(item => !taskObjects.has(item.object))
   const navigation = useNavigation({ preferences, items: crm, current: object, go, iconFor, label: labels('objects'), admin })
-  const first = navigation.first
-  if (!object && first && !preferences.read.isPending && !result.error) return <Navigate replace to={'/crm/' + first.object + search + hash} />
+  const first = !preferences.read.isPending && !result.error ? navigation.first : undefined
 
   function go(path: string) {
     closeOverlay()
-    void navigate('/crm' + path)
+    if ('/crm' + path !== pathname + search + hash) void navigate('/crm' + path)
   }
   function showSection(key: Section) {
-    go(key === 'crm' ? '' : '/' + key)
+    go(key === 'crm' ? first ? '/' + first.object : '' : '/' + key)
   }
   function open(object: string, id: string) { go('/' + object + '/record/' + id) }
 
@@ -287,28 +287,29 @@ export default function Workspace({ session, appearance }: Props) {
       {failed && <Alert dark={dark} tone="error" title={t('error')} />}
       {result.isError ? <><Alert dark={dark} tone="error" title={problem(result.error)} />
         <ButtonControl label={t('reload')} appearance={action} onClick={() => void result.refetch()} /></> :
-        !result.data || (!object && preferences.read.isPending) ? <p role="status">{t('loading')}</p> :
-        object === 'dashboard' ? <Suspense fallback={<p role="status">{t('loading')}</p>}>
+        !result.data || (!object && preferences.read.isPending) ? <ShellLoading>{t('loading')}</ShellLoading> :
+        !object && first ? <Navigate replace to={'/crm/' + first.object + search + hash} /> :
+        object === 'dashboard' ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           <Dashboard {...screen} preferences={preferences} items={items} open={open} />
         </Suspense> :
         object === 'profile' ? <Profile dark={dark} account={account} session={session} /> :
-        object === 'workflows' && (!section || admin) ? <Suspense fallback={<p role="status">{t('loading')}</p>}>
+        object === 'workflows' && (!section || admin) ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           <Workflows {...screen} admin={admin} items={items} workflowKey={section} />
         </Suspense> :
-        object === 'navigation' && admin ? <Suspense fallback={<p role="status">{t('loading')}</p>}>
+        object === 'navigation' && admin ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           <Navigation dark={dark} preferences={preferences} items={crm} />
         </Suspense> :
-        AdminScreen && object && canVisit(object) ? <Suspense fallback={<p role="status">{t('loading')}</p>}>
+        AdminScreen && object && canVisit(object) ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           <AdminScreen {...screen} admin={admin} canRead={object === 'storage' || object === 'jobs' ? allowed(object, 'read') : admin}
             canManage={object === 'storage' || object === 'jobs' ? allowed(object, 'update') : admin} />
         </Suspense> :
-        object === 'workflow-actions' && admin ? <Suspense fallback={<p role="status">{t('loading')}</p>}>
+        object === 'workflow-actions' && admin ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           <WorkflowActions {...screen} admin={admin} items={items} />
         </Suspense> :
-        object === 'general' || object === 'preferences' ? <Suspense fallback={<p role="status">{t('loading')}</p>}>
+        object === 'general' || object === 'preferences' ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           <Settings key={object} csrfToken={csrfToken} general={object === 'general'} appearance={appearance} preferences={preferences} />
         </Suspense> :
-        object === 'settings' && canVisit(currentPage ?? 'settings') ? <Suspense fallback={<p role="status">{t('loading')}</p>}><div className="flex-1 overflow-auto p-3">
+        object === 'settings' && canVisit(currentPage ?? 'settings') ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}><div className="flex-1 overflow-auto p-3">
           <Builder key={section} {...screen} admin={admin} canManage={allowed('metadata', 'update')} object={section} onSelect={selectObject}
             onPublished={async key => {
               await client.invalidateQueries({ queryKey: ['crm'] })
@@ -322,8 +323,8 @@ export default function Workspace({ session, appearance }: Props) {
         </> : calendar ? <>
           {!!sourceErrors.length && <><Alert dark={dark} tone="error" title={problem(sourceErrors[0].error)} />
             <ButtonControl label={t('retry')} appearance={action} onClick={() => sourceErrors.forEach(item => void item.refetch())} /></>}
-          <Suspense fallback={<p role="status">{t('loading')}</p>}>
-            {preferences.read.isPending || sources.some(item => item.isPending) ? <p role="status">{t('loading')}</p> :
+          <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+            {preferences.read.isPending || sources.some(item => item.isPending) ? <ShellLoading>{t('loading')}</ShellLoading> :
               <WorkspaceCalendar {...screen} available={calendars} open={open} settings={calendarPreferences.current ?? {}}
                 update={calendarPreferences.setDraft} failure={calendarPreferences.failure ?? preferences.read.error}
                 reload={calendarPreferences.reload} />}
@@ -350,26 +351,33 @@ function ObjectPage({ preferences, kanbanWidth, subjectId, csrfToken, item, admi
   const client = useQueryClient()
   const { t, i18n, action, problem } = useLabels(dark)
   const data = useQuery(schemaQuery(subjectId, object, i18n.locale))
+  const [order, setOrder] = useState<string[]>([])
+  const visibleOrder = useCallback((ids: string[]) => {
+    setOrder(current => current.length === ids.length && current.every((item, index) => ids[index] === item) ? current : ids)
+  }, [])
   const refresh = () => {
     void client.invalidateQueries({ queryKey: ['web', 'iam', 'auth'] })
     void client.invalidateQueries({ queryKey: ['crm'] })
   }
   if (data.isError) return <><Alert dark={dark} tone="error" title={problem(data.error)} />
     <ButtonControl label={t('reload')} appearance={action} onClick={refresh} /></>
-  if (!data.data) return <p role="status">{t('loading')}</p>
-  const screen = { dark, csrfToken, schema: data.data }
   const trash = section === 'trash'
   const card = (section === 'record' || section === 'draft') && z.guid().safeParse(key).success
+  const index = section === 'record' && key ? order.indexOf(key) : -1
   if (section && !card && !trash) return <Navigate replace to={path} />
+  if (trash) return data.data ? <Trash dark={dark} csrfToken={csrfToken} schema={data.data} /> : <ShellLoading>{t('loading')}</ShellLoading>
+  // Load the view bundle and saved selection while the authorized schema is in flight.
+  // A directly linked card must not wait for the background list.
   return <>
     <div className="flex min-h-0 flex-1 flex-col" inert={card}>
-      {trash ? <Trash {...screen} /> : <Suspense fallback={<p role="status">{t('loading')}</p>}>
-        <RecordList {...screen} preferences={preferences} kanbanWidth={kanbanWidth} item={item} refresh={refresh} admin={admin}
+      <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+        <RecordList dark={dark} csrfToken={csrfToken} schema={data.data} preferences={preferences} kanbanWidth={kanbanWidth} item={item} refresh={refresh} admin={admin}
           onConfigure={admin ? () => void navigate('/crm/settings/' + object) : undefined}
-          open={id => void navigate(path + '/record/' + id)} />
-      </Suspense>}
+          onVisibleOrder={section === 'record' ? visibleOrder : undefined} open={id => void navigate(path + '/record/' + id)} />
+      </Suspense>
     </div>
-    {card && key && <Card key={section + key} {...screen} id={key} admin={admin} draft={section === 'draft'}
+    {card && key && data.data && <Card dark={dark} csrfToken={csrfToken} schema={data.data} id={key} admin={admin} draft={section === 'draft'}
+      previous={index > 0 ? order[index - 1] : undefined} next={index >= 0 ? order[index + 1] : undefined}
       refresh={refresh} onClose={() => void navigate(path, { replace: true })} />}
   </>
 }

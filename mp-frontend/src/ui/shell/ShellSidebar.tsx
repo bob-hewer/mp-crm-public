@@ -137,7 +137,7 @@ export function ShellSidebar({
                     <Button aria-label={label} aria-current={current === key ? 'page' : undefined} aria-expanded={expanded}
                       disabled={disabled}
                       className={`relative flex shrink-0 cursor-pointer items-center rounded-md text-base disabled:cursor-wait
-                        ${nested && !compact ? 'ps-7!' : ''} ${colorTransition} ${itemSize} ${key === current
+                        ${nested && !compact ? 'ps-7!' : ''} ${itemSize} ${key === current
                         ? 'bg-(--shell-menu-active) font-semibold text-(color:--shell-menu-selected)' : 'hover:bg-(--shell-menu-hover)'}`}
                       onClick={select}>
                       <Icon aria-hidden stroke={1.75} className={menuIcon} color={color} />

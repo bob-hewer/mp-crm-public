@@ -5,6 +5,7 @@ import { useFieldDisplay, localDateTime, usePhoneCountry } from './field-display
 import type { RecordProjection, RecordValues } from '../records'
 import { InputControl } from '../ui/ActionControls'
 import { CalendarControl } from '../ui/CalendarControl'
+import { CardTitleControl } from '../ui/card/CardFrame'
 import { durationSeconds, temporalIssue } from '../ui/calendar-values'
 import { SelectControl } from '../ui/ChoiceControls'
 import type { FieldControl } from '../ui/CrmField'
@@ -36,7 +37,7 @@ function duration(seconds: number) {
     .map(value => String(value).padStart(2, '0')).join(':')
 }
 
-export function RecordScalar({ control, name, field, row, mode, onChange, onInvalid }: RecordInputProps & { control: FieldControl }) {
+export function RecordScalar({ control, name, field, row, mode, onChange, onInvalid, cardTitle }: RecordInputProps & { control: FieldControl }) {
   const { t, locale, feedback } = useInputLabels()
   const kind = field.component ?? field.type
   const key = field.attributes.find(item => item.role === 'value')!.key
@@ -106,7 +107,8 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
     ? display(field, row.values, name) : undefined
   useFieldContent({ filled: !!text, copyText: view || text })
   const boolean = { label: control.label, checked: value === true, onCheckedChange: (checked: boolean) => update(checked),
-    appearance: { ...control.appearance, variant: 'ghost' as const } }
+    appearance: control.appearance }
+  if (cardTitle && kind === 'short_text') return <CardTitleControl control={control} value={text} onChange={update} />
   switch (kind) {
     case 'boolean':
       if (field.settings?.displayMode === 'select') return <SelectControl {...control} items={['yes', 'no']}

@@ -1,9 +1,11 @@
-import { hashKey } from '@tanstack/react-query'
+import { hashKey, useMutation } from '@tanstack/react-query'
 import { IconTrash } from '@tabler/icons-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { avatarInitials } from '../record-images'
 import { useLiveRecords, type LiveQuery, type LiveRecords } from '../record-live'
-import type { RecordRow } from '../records'
+import { createRecordPatcher, type RecordRow } from '../records'
+import { relationBinding } from '../relations'
+import { moveVisibleRecord } from '../ui/records/SortableRecords'
 import { ButtonControl } from '../ui/ActionControls'
 import { ActionMenu, type Command } from '../ui/ActionMenu'
 import { MoreButton } from '../ui/MoreButton'
@@ -16,13 +18,14 @@ import { GalleryCard, RecordGrid } from '../ui/records/RecordCard'
 import { RecordLine, type LineLayout } from '../ui/records/RecordLine'
 import { RecordList as List } from '../ui/records/RecordList'
 import { LiveRecordTable } from '../ui/records/LiveRecordTable'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { RowActions } from '../ui/records/RecordTable'
 import type { ColumnLayout } from '../ui/records/table-window'
 import { type Criteria, quantity, titleKey } from './board-model'
 import { LoadError, useGroups } from './Boards'
 import { usePresentationUpdates } from './presentation'
 import { maxTableMeasures, tableMeasures, type ViewSettings } from './record-view-settings'
-import { useCapabilities, useLabels, type Screen } from './runtime'
+import { quiet, useCapabilities, useLabels, type Screen } from './runtime'
 import { Lifecycle } from './Trash'
 import { useFieldDisplay } from './field-display'
 import { label } from './schema'
@@ -38,12 +41,17 @@ export type Appearance = {
 export const initialAppearance: Appearance = { layout: 'twoLines', image: 'avatar', format: 'portrait', lines: 'oneLine' }
 
 type Source = Screen & Appearance & {
+  onVisibleOrder?: (ids: string[]) => void
   mode: RowMode
   fields: string[]
   columnLayout: ColumnLayout
   totals?: ViewSettings['totals']
   rowCommands?: (id: string) => Command[]
   canDelete?: boolean
+  canUpdate?: boolean
+  rowOrder?: string[]
+  reorderRows?: (ids: string[]) => void
+  reloadRows: () => void
   decoration?: ColorPlan
   locked?: boolean
   applyColumns: (fields: string[], styles: ColumnLayout) => void
@@ -56,7 +64,6 @@ type Source = Screen & Appearance & {
   checked?: Map<string, number>
   check: (next: Map<string, number>) => void
   status: (value: LiveRecords['status']) => void
-  total: (value?: number) => void
   refresh: () => void
 }
 
@@ -115,12 +122,79 @@ function Line({ row, source, branch }: { row: RecordRow; source: Props; branch?:
     amount={amount} date={date} />
 }
 
+const rowId = (row: RecordRow) => row.id
+
+function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] }) {
+  const { action, t, problem } = useLabels(source.dark)
+  const { schema, parentField: key, rowOrder, reorderRows, csrfToken } = source
+  const field = key && schema.fields[key]
+  const binding = key && field && (field.relation === 'one' || field.relation === 'parent')
+    ? relationBinding(key, { ...field, relation: field.relation }) : undefined
+  const data = useMemo(() => {
+    if (!rowOrder || source.order?.length) return rows
+    const rank = new Map(rowOrder.map((id, index) => [id, index]))
+    return [...rows].sort((a, b) => (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size))
+  }, [rows, rowOrder, source.order])
+  const check = !!(reorderRows && binding?.editable && source.canUpdate)
+  const grants = useCapabilities(source, check ? rows.map(rowId) : [], false, rows.map(row => row.version))
+  const move = useMutation({
+    ...quiet,
+    mutationFn: async ({ row, parent }: { row: RecordRow; parent?: RecordRow; order?: string[] }) => {
+      if (!binding?.id) throw new Error()
+      const patch = createRecordPatcher({ object: schema.object, id: row.id, version: row.version, csrfToken })
+      await patch({ [binding.id]: parent?.id ?? null,
+        ...(binding.parent && binding.type && { [binding.type]: parent ? schema.object : null }) })
+    },
+    onSuccess: (_, { order }) => { if (order) reorderRows?.(order) },
+  })
+  function parentId(row: RecordRow) {
+    if (!binding?.id || !key || !row.relationAccess?.[key]?.canOpen || row.ruleStates?.[key]?.visible === false) return
+    if (binding.parent && (!binding.type || row.values[binding.type] !== schema.object)) return
+    const value = row.values[binding.id]
+    return typeof value === 'string' ? value : undefined
+  }
+  function canMove(row: RecordRow) {
+    if (!binding?.id || !key || !check || move.isPending || grants.isError) return false
+    const rule = row.ruleStates?.[key]
+    // Never detach an inaccessible or off-page parent by treating it as a root.
+    if (rule?.visible === false || rule?.editable === false || !Object.hasOwn(row.values, binding.id) ||
+      row.values[binding.id] != null && !rows.some(item => item.id === parentId(row))) return false
+    return !!grants.data?.some(item => item.id === row.id && item.version === row.version && item.actions.includes('update') && item.actions.includes('relate'))
+  }
+  function reorder(row: RecordRow, visible: readonly RecordRow[], index: number, parent?: RecordRow) {
+    const next = moveVisibleRecord(data, row.id, visible.map(rowId), index, rowId)
+    if (binding && parentId(row) !== parent?.id) {
+      if (!canMove(row) || parent && !rows.includes(parent)) return
+      move.mutate({ row, parent, order: next !== data ? next.map(rowId) : undefined })
+    } else if (next !== data) reorderRows?.(next.map(rowId))
+  }
+  const hierarchy = binding && {
+    parentId, countLabel: t('children'), expandAllLabel: t('expandAll'), collapseAllLabel: t('collapseAll'),
+    toggleLabel: (row: RecordRow, expanded: boolean) => t(expanded ? 'collapseBranch' : 'expandBranch') + ' ' + headline(source, row).title,
+  }
+  const list = { label: source.label, emptyLabel: t('empty'), data, rowId, onVisibleOrder: source.onVisibleOrder,
+    children: (row: RecordRow, branch?: ReactNode) => <Line row={row} source={source} branch={branch} /> }
+  const error = move.error ?? grants.error
+  return <>
+    {!!error && <div className="flex items-center gap-2">
+      <Alert dark={source.dark} tone="error" title={problem(error)} />
+      <ButtonControl label={t('reload')} appearance={action} onClick={() => {
+        if (move.isError) source.reloadRows()
+        else void grants.refetch()
+      }} />
+    </div>}
+    {!reorderRows || hierarchy && !check ? <List {...list} readOnly hierarchy={hierarchy} /> :
+      <List {...list} moveLabel={row => t('moveRecord') + ' ' + headline(source, row).title} onReorder={reorder}
+        hierarchy={hierarchy && { ...hierarchy, canMove, rootLabel: t('moveToRoot') }} />}
+  </>
+}
+
 function Page(props: Props) {
-  const { mode, csrfToken, schema, fields, image, format, criteria, order, open, total, status, refresh } = props
+  const { mode, csrfToken, schema, fields, image, format, criteria, order, open, status, refresh } = props
   const { action, t } = useLabels(props.dark)
   const parent = mode === 'list' && props.parentField || undefined
   const query = { ...criteria, fields: parent && !fields.includes(parent) ? [...fields, parent] : fields,
-    sort: order, includeTotal: true, limit: 50,
+    sort: order, limit: 50,
     includeAvatar: mode === 'gallery' && image === 'avatar', includeCover: mode === 'gallery' && image === 'cover' }
   const key = hashKey([query])
   const [history, setHistory] = useState({ key, offsets: [0] })
@@ -132,28 +206,16 @@ function Page(props: Props) {
     onReset: reason => { if (reason !== 'invalid') refresh() } })
   // A new query can leave the old live snapshot available until its replacement arrives.
   const current = live.status === 'ready' && hashKey([live.query]) !== hashKey([request]) ? 'connecting' : live.status
-  useEffect(() => { status(current) }, [current, status])
-  useEffect(() => { total(current === 'ready' ? live.total : undefined) }, [current, live.total, total])
-  if (current !== 'ready') return current === 'connecting' ? <p role="status">{t('loading')}</p> : null
+  useEffect(() => { status(current) }, [current, status, mode])
+  useLayoutEffect(() => {
+    if (current !== 'ready' || !live.rows.length) props.onVisibleOrder?.([])
+    else if (mode === 'gallery') props.onVisibleOrder?.(live.rows.map(row => row.id))
+  }, [current, mode, props.onVisibleOrder, live.rows])
+  if (current !== 'ready') return current === 'connecting' ? <ShellLoading>{t('loading')}</ShellLoading> : null
   return <>
     <div key={offset} className="min-h-0 flex-1 overflow-auto p-(--shell-gutter)">
       {!live.rows.length ? <p role="status" className="py-6 text-center text-muted">{t('empty')}</p> :
-        mode === 'list' ? <List readOnly label={props.label} emptyLabel={t('empty')} data={live.rows} rowId={row => row.id}
-          hierarchy={parent ? {
-            parentId: row => {
-              if (!row.relationAccess?.[parent]?.canOpen || row.ruleStates?.[parent]?.visible === false) return
-              const field = schema.fields[parent]
-              const type = field.attributes.find(attr => attr.role === 'type')
-              if (field.relation === 'parent' && (!type || row.values[type.key] !== schema.object)) return
-              const id = field.attributes.find(attr => attr.role === 'id')
-              const value = id && row.values[id.key]
-              return typeof value === 'string' ? value : undefined
-            },
-            countLabel: t('children'), expandAllLabel: t('expandAll'), collapseAllLabel: t('collapseAll'),
-            toggleLabel: (row, expanded) => t(expanded ? 'collapseBranch' : 'expandBranch') + ' ' + headline(props, row).title,
-          } : undefined}>
-          {(row, branch) => <Line row={row} source={props} branch={branch} />}
-        </List> : <RecordGrid label={props.label}>
+        mode === 'list' ? <ListPage source={props} rows={live.rows} /> : <RecordGrid label={props.label}>
           {live.rows.map(row => {
             const { key, title } = headline(props, row)
             return <GalleryCard key={row.id} title={title} mode={image} coverFormat={format} reference={row.id.slice(0, 8)}
@@ -243,7 +305,7 @@ function useRowActions(props: Props) {
 }
 
 function Table(props: Props) {
-  const { fields, columnLayout, csrfToken, schema, criteria, order, lines, status, total, refresh, open, sort } = props
+  const { fields, columnLayout, csrfToken, schema, criteria, order, lines, status, refresh, open, sort } = props
   const { t } = useLabels(props.dark)
   const { footer, error } = useTableTotals(props)
   const { rowActions, dialog } = useRowActions(props)
@@ -281,7 +343,7 @@ function Table(props: Props) {
         }}
         lineCount={({ oneLine: 1, twoLines: 2, fourLines: 4 } as const)[lines]}
         viewport={{ height, columnWidth: 216, columnLayout, rowHeight: { oneLine: 41, twoLines: 61, fourLines: 101 }[lines] }}
-        onRowOpen={row => open(row.id)} onStatusChange={status} onTotalChange={total}
+        onRowOpen={row => open(row.id)} onStatusChange={status} onVisibleOrder={props.onVisibleOrder}
         selectRow={props.checked ? row => checkbox(props, row, headline(props, row).title) : undefined}
         onReset={reason => { if (reason !== 'invalid') refresh() }} />}
     </div>
@@ -294,6 +356,7 @@ function pinOrder(layout: ColumnLayout, id: string) {
 }
 
 export function RecordListRows(source: Source) {
+  useLayoutEffect(() => () => source.onVisibleOrder?.([]), [source.onVisibleOrder])
   const props = { ...source, display: useFieldDisplay() }
   return props.mode === 'table' ? <Table {...props} /> : <Page {...props} />
 }

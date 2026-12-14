@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { RecordList } from './RecordList'
 import { useWorkspacePreferences } from './preferences'
-import { columnTotal, parentFields, shareableSettings, tabOrder, tableMeasures } from './record-view-settings'
+import { columnTotal, mergeVisibleOrder, parentFields, shareableSettings, tabOrder, tableMeasures } from './record-view-settings'
 import type { Schema } from './schema'
 
 const first = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
@@ -336,7 +336,8 @@ it('uses live selection and actual short-page offsets in the list, then opens a 
   const { tabs, onOpen, calls } = await open({ ...data, items: [{ ...personal, filter, sort }] }, schema, ['read', 'update'])
   await userEvent.click(tabs.getByRole('tab', { name: 'List' }))
   const list = connect()
-  expect(list.sent[0]).toMatchObject({ object: 'Order', query: { fields: ['name'], offset: 0, filter, sort, includeTotal: true } })
+  expect(list.sent[0]).toMatchObject({ object: 'Order', query: { fields: ['name'], offset: 0, filter, sort } })
+  expect(list.sent[0]).not.toHaveProperty('query.includeTotal')
   list.page(1, 'First', 'next')
   expect(await screen.findByRole('listitem')).toHaveTextContent('First')
   await option('Single line')
@@ -348,9 +349,12 @@ it('uses live selection and actual short-page offsets in the list, then opens a 
   expect(list.sent.at(-1)).toMatchObject({ query: { offset: 0 } })
   list.page(3, 'First', 'next')
   await userEvent.click(tabs.getByRole('tab', { name: 'Gallery' }))
-  const gallery = connect()
-  expect(gallery.sent[0]).toMatchObject({ query: { fields: ['name'], includeAvatar: true, offset: 0, filter, sort } })
-  gallery.page(1, 'First')
+  expect(list.close).not.toHaveBeenCalled()
+  expect(list.sent).toHaveLength(4)
+  expect(list.sent.at(-1)).toMatchObject({ query: { fields: ['name'], includeAvatar: true, offset: 0, filter, sort } })
+  expect(list.sent.at(-1)).not.toHaveProperty('query.includeTotal')
+  expect(screen.queryByText('First')).toBeNull()
+  list.page(4, 'First')
   const card = within(await screen.findByRole('article'))
   await userEvent.click(card.getByRole('button', { name: 'First' }))
   expect(onOpen).toHaveBeenCalledWith(first)
@@ -432,4 +436,9 @@ it('does not request suppressed list fields, including fields in an older saved 
   await option('Columns')
   expect(screen.queryByRole('checkbox', { name: 'private' })).toBeNull()
   expect(screen.getByRole('checkbox', { name: 'name' })).toBeChecked()
+})
+
+it('reorders only visible rows without losing personal positions outside the current window', () => {
+  expect(mergeVisibleOrder(['a', 'b', 'c', 'd'], ['d', 'a', 'e'])).toEqual(['d', 'b', 'c', 'a', 'e'])
+  expect(mergeVisibleOrder(['a', 'a', 'c'], ['c', 'a'])).toEqual(['c', 'a'])
 })

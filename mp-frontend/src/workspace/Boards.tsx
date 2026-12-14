@@ -16,6 +16,7 @@ import { CheckboxControl } from '../ui/ValueControls'
 import { RecordBoard } from '../ui/records/RecordBoard'
 import { RecordCard } from '../ui/records/RecordCard'
 import { RecordTable } from '../ui/records/RecordTable'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice } from './BuilderFields'
 import {
   boardFields, chart, dataset, details, dimensions, lanes, measuresFor, moveCard, readBoard, titleKey,
@@ -91,7 +92,7 @@ export function Board(props: Props) {
         </CrmField>}
         <h2 className="font-semibold">{t('visibleLanes')}</h2>
         <div className="grid max-h-[35dvh] grid-cols-1 overflow-auto">
-          {groups.map((group, index) => <CheckboxControl key={index} appearance={{ ...input, variant: 'ghost' }}
+          {groups.map((group, index) => <CheckboxControl key={index} appearance={input}
             label={group.label} checked={!hidden.includes(index)} disabled={hidden.length + 1 === groups.length && !hidden.includes(index)}
             onCheckedChange={value => {
               const next = value ? hidden.filter(column => column !== index) : [...hidden, index]
@@ -158,7 +159,7 @@ function Columns(props: Props & { groupBy: string; hidden: number[]; extra: stri
     onSettled: reload,
   })
   if (result.isError) return <LoadError error={result.error} dark={dark} reload={reload} />
-  if (!current) return <p role="status">{t('loading')}</p>
+  if (!current) return <ShellLoading>{t('loading')}</ShellLoading>
   const columns = groups.map((group, index) => {
     const first = current.columns[index]
     const records = [...first.items]
@@ -272,7 +273,7 @@ function Chart(props: Props & { by?: string; measure?: string }) {
   const reload = () => void result.refetch()
   usePresentationUpdates(result.data?.scope, csrfToken, reload)
   if (result.isError) return <LoadError error={result.error} dark={dark} reload={reload} />
-  if (!result.data) return <p role="status">{t('loading')}</p>
+  if (!result.data) return <ShellLoading>{t('loading')}</ShellLoading>
   const groups = result.data.groups
   const max = Math.max(1, ...groups.map(group => Number(group.values[0])))
   const choices = by && options(schema.fields[by])
@@ -323,7 +324,7 @@ export function Drilldown({ schema, open, csrfToken, dark, group, title, close }
     <section className="grid max-h-[75dvh] w-xl max-w-full gap-3 overflow-auto p-3">
       <h2 className="font-semibold">{title}</h2>
       {error ? <LoadError dark={dark} error={error} reload={reload} /> :
-        !result.data ? <p role="status">{t('loading')}</p> :
+        !result.data ? <ShellLoading>{t('loading')}</ShellLoading> :
           <RecordTable<RecordRow> label={title} emptyLabel={t('empty')} data={result.data.pages.flatMap(p => p.records.items)}
             rowId={row => row.id} onRowOpen={row => { close(); open(row.id) }}
             columns={[{ id: 'title', header: key ? label(key, schema.fields[key]) : t('record'),
