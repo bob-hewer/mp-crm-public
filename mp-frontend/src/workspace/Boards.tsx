@@ -2,7 +2,7 @@ import { Button } from '@base-ui/react/button'
 import { useInfiniteQuery, useMutation, useQueries, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { LiveQuery } from '../record-live'
-import { RecordRequestError, request, type RecordRow } from '../records'
+import { RecordRequestError, type RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { ActionMenu } from '../ui/ActionMenu'
 import { Alert } from '../ui/feedback/Feedback'
@@ -18,11 +18,12 @@ import { RecordCard } from '../ui/records/RecordCard'
 import { RecordTable } from '../ui/records/RecordTable'
 import { Choice } from './BuilderFields'
 import {
-  boardFields, chart, details, dimensions, lanes, moveCard, readBoard, titleKey,
+  boardFields, chart, dataset, details, dimensions, lanes, measuresFor, moveCard, readBoard, titleKey,
   type BoardRequest, type Criteria, type Group,
 } from './board-model'
 import { paint } from './pipeline'
 import { usePresentationUpdates } from './presentation'
+import { useDatasetPages } from './DashboardSubscriptions'
 import { quiet, type Screen, useLabels } from './runtime'
 import { useFieldDisplay } from './field-display'
 import { fieldVisible, label, options, type CatalogItem, type Schema } from './schema'
@@ -43,7 +44,7 @@ type Props = Screen & {
   decoration?: ColorPlan
 }
 
-function useBoardLabels(dark: boolean) {
+export function useBoardLabels(dark: boolean) {
   const ui = useLabels(dark)
   return {
     ...ui, action: { ...ui.action, size: 'md' } as const,
@@ -105,7 +106,7 @@ export function Board(props: Props) {
   </FieldSet>
 }
 
-function LoadError({ error, dark, reload }: { error: unknown; dark: boolean; reload: () => void }) {
+export function LoadError({ error, dark, reload }: { error: unknown; dark: boolean; reload: () => void }) {
   const { t, b, action, problem } = useBoardLabels(dark)
   return <div className="flex flex-wrap items-center gap-2">
     <Alert dark={dark} tone="error" title={error instanceof RecordRequestError && error.status === 413 ? b('narrow') : problem(error)} />
@@ -216,14 +217,6 @@ function Columns(props: Props & { groupBy: string; hidden: number[]; extra: stri
   </>
 }
 
-function measuresFor(schema: Schema) {
-  return Object.entries(schema.fields).flatMap(([key, field]) => {
-    if (!fieldVisible(field, 'list') || field.multiple || field.type === 'currency' && !field.settings?.currency) return []
-    const value = field.attributes.find(attr => attr.role === 'value' && ['integer', 'decimal'].includes(attr.kind) && attr.operators?.length)
-    return value ? [{ key: value.key, label: label(key, field) }] : []
-  })
-}
-
 export function Analytics(props: Props) {
   const { dark, schema } = props
   const { i18n, b, t, input } = useBoardLabels(dark)
@@ -259,22 +252,23 @@ export function Analytics(props: Props) {
   </FieldSet>
 }
 
+export function useGroups(screen: Screen, criteria: Criteria, by: string | undefined, measures: { op: string; field?: string }[]) {
+  const body = {
+    query: criteria, kind: by ? 'chart' : 'metric', groupBy: by ? [by] : undefined, measures,
+  }
+  return useQuery({
+    ...quiet, enabled: measures.length > 0, queryKey: ['crm', 'analytics', screen.schema.object, screen.schema.revision, body],
+    queryFn: ({ signal }) => dataset(screen, chart, body, signal),
+  })
+}
+
 function Chart(props: Props & { by?: string; measure?: string }) {
   const { criteria, dark, schema, csrfToken, by, measure } = props
   const { b, t } = useBoardLabels(dark)
   const [detail, show] = useState<Group>()
-  const body = {
-    object: schema.object, query: criteria, kind: by ? 'chart' : 'metric', groupBy: by ? [by] : undefined,
-    measures: [{ op: 'count' }, ...(measure ? [{ op: 'sum', field: measure }, { op: 'avg', field: measure }] : [])],
-  }
-  const result = useQuery({
-    ...quiet, queryKey: ['crm', 'analytics', schema.revision, body],
-    queryFn: async ({ signal }) => {
-      const data = chart.parse(await request('presentation/analytics', { method: 'POST', csrfToken, body }, signal))
-      if (data.scope.revision !== schema.revision) throw new RecordRequestError(409)
-      return data
-    },
-  })
+  const result = useGroups(props, criteria, by, [
+    { op: 'count' }, ...(measure ? [{ op: 'sum', field: measure }, { op: 'avg', field: measure }] : []),
+  ])
   const reload = () => void result.refetch()
   usePresentationUpdates(result.data?.scope, csrfToken, reload)
   if (result.isError) return <LoadError error={result.error} dark={dark} reload={reload} />
@@ -307,36 +301,35 @@ function Chart(props: Props & { by?: string; measure?: string }) {
   </div>
 }
 
-function Drilldown({ schema, open, csrfToken, dark, group, title, close }: Props & {
-  group: Group; title: string; close: () => void
+export function useDatasetRecords(screen: Screen, criteria: object, fields: string[]) {
+  const query = { ...criteria, fields, includeAvatar: false, limit: 50 }
+  return useInfiniteQuery({
+    ...quiet, queryKey: ['crm', 'analytics', screen.schema.object, screen.schema.revision, 'records', query], initialPageParam: '',
+    queryFn: ({ signal, pageParam }) => dataset(screen, details,
+      { kind: 'records', query: { ...query, cursor: pageParam || undefined } }, signal),
+    getNextPageParam: page => page.records.nextCursor || undefined,
+  })
+}
+
+export function Drilldown({ schema, open, csrfToken, dark, group, title, close }: Screen & {
+  open: (id: string) => void; group: Group; title: string; close: () => void
 }) {
   const { b, t, action } = useBoardLabels(dark)
   const display = useFieldDisplay()
   const key = titleKey(schema)
-  const query = { ...group.drilldown, fields: key ? [key] : [], includeAvatar: false, limit: 50 }
-  const result = useInfiniteQuery({
-    ...quiet, queryKey: ['crm', 'analytics', schema.object, schema.revision, query], initialPageParam: '',
-    queryFn: async ({ signal, pageParam }) => {
-      const body = { kind: 'records', object: schema.object, query: { ...query, cursor: pageParam || undefined } }
-      const data = details.parse(await request('presentation/analytics', { method: 'POST', csrfToken, body }, signal))
-      if (data.scope.revision !== schema.revision) throw new RecordRequestError(409)
-      return data
-    },
-    getNextPageParam: page => page.records.nextCursor || undefined,
-  })
-  const reload = () => void result.refetch()
-  usePresentationUpdates(result.data?.pages[0]?.scope, csrfToken, reload)
+  const result = useDatasetRecords({ schema, dark, csrfToken }, group.drilldown, key ? [key] : [])
+  const { reload, error } = useDatasetPages(result, csrfToken)
   return <Modal title={title} open onClose={close}>
     <section className="grid max-h-[75dvh] w-xl max-w-full gap-3 overflow-auto p-3">
       <h2 className="font-semibold">{title}</h2>
-      {result.isError ? <LoadError dark={dark} error={result.error} reload={reload} /> :
+      {error ? <LoadError dark={dark} error={error} reload={reload} /> :
         !result.data ? <p role="status">{t('loading')}</p> :
           <RecordTable<RecordRow> label={title} emptyLabel={t('empty')} data={result.data.pages.flatMap(p => p.records.items)}
             rowId={row => row.id} onRowOpen={row => { close(); open(row.id) }}
             columns={[{ id: 'title', header: key ? label(key, schema.fields[key]) : t('record'),
-              accessorFn: row => key && display(schema.fields[key], row.values) || row.id }]} />}
+              accessorFn: row => key && row.ruleStates?.[key]?.visible !== false && display(schema.fields[key], row.values, key) || row.id }]} />}
       <footer className="flex justify-end gap-2">
-        {result.hasNextPage && <ButtonControl appearance={action} label={b('more')} disabled={result.isFetching}
+        {!error && result.hasNextPage && <ButtonControl appearance={action} label={b('more')} disabled={result.isFetching}
           onClick={() => void result.fetchNextPage()} />}
         <ButtonControl appearance={action} label={t('close')} onClick={close} />
       </footer>

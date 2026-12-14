@@ -31,9 +31,14 @@ import ruSettings from '../resources/i18n/ru/settings.json'
 import enWorkflows from '../resources/i18n/en/workflows.json'
 import ruWorkflows from '../resources/i18n/ru/workflows.json'
 
+import enBoards from '../resources/i18n/en/boards.json'
+import enDashboard from '../resources/i18n/en/dashboard.json'
+import ruBoards from '../resources/i18n/ru/boards.json'
+import ruDashboard from '../resources/i18n/ru/dashboard.json'
+
 export function createI18n(languages: readonly string[]) {
-  const english = { ...en, ...enWorkspace, ...enBuilder, ...enExchange, ...enTasks, ...enWorkflows, ...enSettings, ...enStorage, ...enOperations, ...enBackup, ...enIntegrations, ...enIdentity, ...enNavigation }
-  const available = { en: english, ru: { ...ru, ...ruWorkspace, ...ruBuilder, ...ruExchange, ...ruTasks, ...ruWorkflows, ...ruSettings, ...ruStorage, ...ruOperations, ...ruBackup, ...ruIntegrations, ...ruIdentity, ...ruNavigation } satisfies typeof english }
+  const english = { ...en, ...enWorkspace, ...enDashboard, ...enBoards, ...enBuilder, ...enExchange, ...enTasks, ...enWorkflows, ...enSettings, ...enStorage, ...enOperations, ...enBackup, ...enIntegrations, ...enIdentity, ...enNavigation }
+  const available = { en: english, ru: { ...ru, ...ruWorkspace, ...ruDashboard, ...ruBoards, ...ruBuilder, ...ruExchange, ...ruTasks, ...ruWorkflows, ...ruSettings, ...ruStorage, ...ruOperations, ...ruBackup, ...ruIntegrations, ...ruIdentity, ...ruNavigation } satisfies typeof english }
   const locale = languages.map(tag => tag.toLowerCase().split('-')[0])
     .find(language => Object.hasOwn(available, language)) ?? 'en'
   return setupI18n({ locale, messages: available })

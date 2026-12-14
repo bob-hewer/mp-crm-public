@@ -31,6 +31,7 @@ Compose mounts the source, translations, public assets, HTML entry and Vite conf
 | `/` | Go directly to `/crm` with a valid session. An unknown authenticated path offers a link to the workspace. |
 | `/crm` | Open the first navigable object or the empty workspace. The [workspace controls](../docs/architecture/NAVIGATION.md#entry-and-route-ownership) provide navigation, search, favorites and notifications. Open the upper-right three-dot menu for your account and **Sign out**. |
 | `/crm/tasks/:scope?` | Open Inbox by default. Choose `all`, `digest` or a list UUID for another [task scope](../docs/architecture/GO_TASKS.md#browser-workspace). Use the List tab’s menu to switch between flat rows and collapsible subtasks. |
+| `/crm/dashboard` | Open Home to view or customize the [dashboard](../docs/architecture/GO_PRESENTATION.md#dashboard-datasets-and-table-totals). |
 | `/crm/calendar` | Open the calendar section. |
 | `/crm/workflows` | Launch an available [automation](../docs/architecture/GO_WORKFLOWS.md#editing-and-running-in-the-browser), answer an assigned task or inspect a personal run. Administrators can also manage drafts. |
 | `/crm/workflows/:key`, `/crm/workflow-actions` | Administrators can edit a process graph and configure its manual actions. |

@@ -71,6 +71,7 @@ export function useWorkspacePreferences(subject: string, csrfToken: string) {
       patch: Partial<PersonalSettings & PhoneDefaults> & {
         navigation?: NavigationEntry[]
         sidebarFolders?: Record<string, boolean>
+        dashboard?: WorkspaceSnapshot['personal']['values'][string]
         calendar?: WorkspaceSnapshot['personal']['values'][string]
         [key: `recordViews.${string}`]: WorkspaceSnapshot['personal']['values'][string] | undefined
       }

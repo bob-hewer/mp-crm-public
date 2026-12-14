@@ -15,6 +15,7 @@ class Socket {
 const current: Socket[] = []
 afterEach(() => {
   current.length = 0
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -38,4 +39,27 @@ it('follows all scope objects from the committed cursor and ignores retired stre
   act(() => account.receive({ type: 'update', cursor: 11, changes: [{ eventId: 11 }] }))
   expect(refresh).toHaveBeenCalledTimes(1)
   expect(account.close).toHaveBeenCalled()
+})
+
+it('limits connections, catches up after transport failures and rereads all sources on the visible-page timer', () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('WebSocket', Socket)
+  const client = new QueryClient()
+  const refresh = vi.fn()
+  const scope = { cursor: 9, revision: 'v1', acl: 2, objects: ['Sale', 'Account', 'Lead', 'Payment', 'Product'] }
+  const { unmount } = renderHook(() => usePresentationUpdates(scope, 'token', refresh),
+    { wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client, children }) })
+  expect(current).toHaveLength(4)
+  act(() => current[0].receive({ type: 'unavailable' }))
+  expect(current[0].close).toHaveBeenCalled()
+  act(() => vi.advanceTimersByTime(1000))
+  expect(current).toHaveLength(5)
+  act(() => current[4].receive({ type: 'ready', cursor: 9, changes: [] }))
+  expect(refresh).toHaveBeenCalledWith('Sale')
+  act(() => vi.advanceTimersByTime(14000))
+  expect(refresh).toHaveBeenLastCalledWith()
+  expect(refresh).toHaveBeenCalledTimes(2)
+  unmount()
+  act(() => vi.advanceTimersByTime(15000))
+  expect(refresh).toHaveBeenCalledTimes(2)
 })

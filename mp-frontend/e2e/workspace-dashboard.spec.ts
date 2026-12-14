@@ -1,0 +1,126 @@
+import { expect, test } from './iam'
+
+const revision = 'a'.repeat(64)
+const object = 'Deal'
+const scope = { revision, cursor: 9, acl: 1, objects: [object] }
+
+test('dashboard saves a resized metric, uses its server drilldown and keeps desktop geometry after a narrow view', async ({ iam, page }) => {
+  iam.state = 'authenticated'
+  await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(() => {
+    socket.send(JSON.stringify({ type: 'ready', cursor: 9 }))
+  }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: {
+    revision, items: [{ object, navigation: true, label: 'Deals', actions: ['read'] }],
+  } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object, revision, titleField: 'name', maxHops: 2, fields: {
+      name: { type: 'short_text', create: true, update: true, multiple: false, settings: { label: 'Name' },
+        attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true, operators: ['eq', 'isNull'] }] },
+    },
+  } }))
+  const drilldown = { search: 'Echo', filter: { field: 'name', op: 'eq', value: 'Echo Studios' } }
+  await page.route('**/api/web/presentation/analytics', async route => {
+    const body = route.request().postDataJSON()
+    expect(body.object).toBe(object)
+    if (body.kind === 'metric') {
+      expect(body.query).toEqual({ search: 'Echo' })
+      expect(body.measures).toEqual([{ op: 'count' }])
+      return route.fulfill({ json: { scope, groups: [{ keys: [], values: [1], drilldown }] } })
+    }
+    expect(body.kind).toBe('records')
+    expect(body.query).toMatchObject(drilldown)
+    await route.fulfill({ json: { scope, records: { items: [
+      { id: '1c575f49-85c3-493f-9539-f04e01f3cbaf', version: 1, values: { name: 'Echo Studios' } },
+    ] } } })
+  })
+  await page.setViewportSize({ width: 1400, height: 900 })
+  await page.goto('/crm/dashboard')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const select = async (option: string) => {
+    await page.getByRole('tab', { selected: true }).hover()
+    await button('View options').click()
+    await page.getByRole('menuitem', { name: option }).click()
+  }
+  await select('Customize for me')
+  await button('Add tab').click()
+  await page.getByRole('textbox', { name: /Tab title/ }).fill('Sales')
+  await button('Apply').click()
+  await select('Set as start tab')
+  await select('Add widget')
+  await page.getByRole('textbox', { name: /Widget title/ }).fill('Quotes')
+  await page.getByRole('dialog').getByRole('textbox', { name: 'Search records' }).fill('Echo')
+  await button('Apply').click()
+  const tile = page.locator('.react-grid-item').filter({ hasText: 'Quotes' })
+  await expect(tile.getByText('1', { exact: true })).toBeVisible()
+  const before = (await tile.boundingBox())!
+  const grip = tile.locator('.react-resizable-handle-se')
+  await grip.hover()
+  await page.mouse.down()
+  await page.mouse.move(before.x + before.width + 140, before.y + before.height + 60, { steps: 6 })
+  await page.mouse.up()
+  await expect.poll(async () => (await tile.boundingBox())!.width).toBeGreaterThan(before.width + 60)
+  const response = page.waitForResponse('**/api/web/workspace/preferences')
+  await button('Save').click()
+  const { values } = (await response).request().postDataJSON()
+  expect(values.dashboard.tabs[1].widgets[0].w).toBeGreaterThan(4)
+  expect(values.dashboard.startTab).toBe(values.dashboard.tabs[1].id)
+  await expect(button('Save')).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByRole('tab', { name: 'Sales' })).toHaveAttribute('aria-selected', 'true')
+  await expect(tile.getByText('1', { exact: true })).toBeVisible()
+  await page.setViewportSize({ width: 580, height: 800 })
+  await expect(tile).toHaveCount(0)
+  await button('More · Quotes').click()
+  await page.getByRole('menuitem', { name: 'Expand' }).click()
+  await page.getByRole('dialog').getByText('1', { exact: true }).click()
+  await expect(page.getByRole('row').filter({ hasText: 'Echo Studios' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await button('Close').click()
+  await page.setViewportSize({ width: 1400, height: 900 })
+  await expect.poll(async () => (await tile.boundingBox())!.width).toBeGreaterThan(before.width + 60)
+  await select('Restore shared dashboard')
+  await button('Restore shared dashboard').click()
+  await expect(page.getByRole('tab', { name: 'Overview' })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Sales' })).toHaveCount(0)
+})
+
+test('dashboard keeps the draft on conflict and only reapplies it over fresh settings after an explicit choice', async ({ iam, page }) => {
+  iam.state = 'authenticated'
+  const snapshot = {
+    workspace: { formatVersion: 1, revision: 1, values: { kanbanColumnWidth: 360 } },
+    personal: { revision: 0, values: {} }, canManage: true,
+  }
+  let writes = 0
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: snapshot }))
+  await page.route('**/api/web/admin/workspace', async route => {
+    const body = route.request().postDataJSON()
+    expect(body.revision).toBe(snapshot.workspace.revision)
+    snapshot.workspace.revision++
+    if (++writes === 1) {
+      snapshot.workspace.values.kanbanColumnWidth = 440
+      return route.fulfill({ status: 409, json: { error: 'conflict' } })
+    }
+    expect(body.values.kanbanColumnWidth).toBe(440)
+    expect(body.values.dashboard.tabs[0].title).toBe('General')
+    snapshot.workspace.values = body.values
+    return route.fulfill({ json: snapshot })
+  })
+  await page.goto('/crm/dashboard')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  for (const name of ['Customize for everyone', 'Rename tab']) {
+    await page.getByRole('tab', { selected: true }).hover()
+    await button('View options').click()
+    await page.getByRole('menuitem', { name }).click()
+  }
+  await page.getByRole('textbox', { name: /Tab title/ }).fill('General')
+  await button('Apply').click()
+  await button('Save').click()
+  await expect(button('Apply to latest version')).toBeVisible()
+  expect(writes).toBe(1)
+  await expect(page.getByRole('tab', { name: 'General' })).toBeVisible()
+  await button('Apply to latest version').click()
+  await expect(button('Save')).toHaveCount(0)
+  expect(writes).toBe(2)
+  await page.reload()
+  await expect(page.getByRole('tab', { name: 'General' })).toBeVisible()
+})

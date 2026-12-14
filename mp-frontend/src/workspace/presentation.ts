@@ -13,7 +13,7 @@ const frame = z.object({
 
 // HTTP projections cover more than one live table window. Follow the journal
 // for the published dependencies, including rows outside the visible groups.
-export function usePresentationUpdates(current: z.infer<typeof scope> | undefined, csrfToken: string, refresh: () => void) {
+export function usePresentationUpdates(current: z.infer<typeof scope> | undefined, csrfToken: string, refresh: (object?: string) => void) {
   const client = useQueryClient()
   const reload = useEffectEvent(refresh)
   const last = useEffectEvent(() => current?.cursor ?? 0)
@@ -57,7 +57,7 @@ export function usePresentationUpdates(current: z.infer<typeof scope> | undefine
               if (data.type === 'unavailable') return reconnect()
               const catchUp = data.type === 'ready' && (failures > 0 || data.cursor !== after)
               failures = 0
-              if (catchUp || data.changes?.length) reload()
+              if (catchUp || data.changes?.length) reload(object)
             } catch { reconnect() }
           }
           stream.onclose = () => { if (!disposed && stream === socket) reconnect() }

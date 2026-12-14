@@ -50,6 +50,10 @@ Both move requests require `Idempotency-Key`. The adapter maps the command insid
 
 ## Dashboard datasets and table totals
 
+The [dashboard](../../mp-frontend/src/workspace/Dashboard.tsx) opens from Home in the CRM menu. The active tab menu starts personal customization or, for administrators, editing of the shared default. The editor uses Shell tabs and React Grid Layout with twelve columns. Drag a widget by its title and resize it from its corner. Use the tab menu for new widgets and the widget menu to expand, edit or remove one. At widths up to 720 CSS pixels the page stacks widgets in reading order and preserves desktop coordinates. Saving writes one [workspace preference](PREFERENCES.md). Cancel returns to the saved document.
+
+Each widget selects an accessible object, optional search and filter, and either a measure, a grouped chart, record fields or an activity feed. Recharts renders line, vertical or horizontal bar and donut charts. Clicking a measure or legend item opens the exact server selection. The dashboard shares subscriptions across the active tab and periodically refreshes additional sources. Failure of an individual dataset leaves the other widgets available.
+
 Send `POST /analytics` per widget. Use `query.filter` or `query.filterText` and `query.search` to restrict the entire dataset. Counts and reductions operate in SQL over all active matches before pagination.
 
 The React analytics view shows a count for the selection or a bar for each group. A numeric measure adds its sum and average. Currency measures require a fixed currency in this view. Selecting a result requests a records page with the server's drilldown predicate. The client never reconstructs that predicate from the displayed label.

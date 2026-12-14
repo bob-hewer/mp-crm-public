@@ -3,7 +3,7 @@ import { RecordRequestError, page, recordRow, request, type RecordRow } from '..
 import { pipeline, transitionRecord } from './pipeline'
 import { scope } from './presentation'
 import type { Screen } from './runtime'
-import { fieldVisible, options, type FieldInfo, type Schema } from './schema'
+import { fieldVisible, label, options, type FieldInfo, type Schema } from './schema'
 import type { LiveQuery } from '../record-live'
 
 export type Criteria = { search?: string; filter?: object }
@@ -17,6 +17,14 @@ export function dimensions(schema: Schema) {
     return fieldVisible(field, 'list') && !field.multiple && field.attributes.length === 1 && attr.key === key &&
       attr.operators?.includes('eq') && attr.operators.includes('isNull') &&
       ['boolean', 'text', 'integer', 'decimal', 'date', 'datetime'].includes(attr.kind)
+  })
+}
+
+export function measuresFor(schema: Schema) {
+  return Object.entries(schema.fields).flatMap(([key, field]) => {
+    if (!fieldVisible(field, 'list') || field.multiple || field.type === 'currency' && !field.settings?.currency) return []
+    const value = field.attributes.find(attr => attr.role === 'value' && ['integer', 'decimal'].includes(attr.kind) && attr.operators?.length)
+    return value ? [{ key: value.key, label: label(key, field) }] : []
   })
 }
 
@@ -87,5 +95,35 @@ const group = z.object({
   keys: scalar.array(), values: z.array(scalar).min(1), drilldown: z.record(z.string(), z.json()),
 })
 export type Group = z.infer<typeof group>
+// SQL reductions are decimal strings. Only geometry and axis ticks use
+// floating point. A label, tooltip or metric must preserve every digit.
+export function quantity(value: Group['values'][number], unit: string | undefined, locale: string, empty: string) {
+  if (value === null) return empty
+  const raw = String(value)
+  const parts = /^(-?)(\d+)(?:\.(\d+))?$/.exec(raw)
+  if (!parts) return raw
+  const [, sign, whole, fraction] = parts
+  const grouped = BigInt(whole).toLocaleString(locale)
+  const decimal = fraction ? (locale === 'ru' ? ',' : '.') + fraction : ''
+  return sign + grouped + decimal + (unit ? ' ' + unit : '')
+}
+
 export const chart = z.object({ scope, groups: group.array() })
 export const details = z.object({ scope, records: page })
+export const activity = z.object({ scope, activity: z.object({
+  items: z.array(z.object({
+    eventId: z.int().positive(), object: z.string(), id: z.guid(), version: z.int().positive(),
+    action: z.enum(['create', 'update', 'delete', 'restore']), at: z.iso.datetime({ offset: true }),
+  })),
+  nextBefore: z.int().positive().optional(),
+}) })
+
+export async function dataset<T extends { scope: z.infer<typeof scope> }>(
+  { schema, csrfToken }: Screen, parser: z.ZodType<T>, body: object, signal?: AbortSignal,
+) {
+  const data = parser.parse(await request('presentation/analytics', {
+    method: 'POST', csrfToken, body: { ...body, object: schema.object },
+  }, signal))
+  if (data.scope.revision !== schema.revision) throw new RecordRequestError(409)
+  return data
+}

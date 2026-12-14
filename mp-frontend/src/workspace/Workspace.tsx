@@ -1,6 +1,6 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  IconActivity, IconAdjustments, IconSitemap, IconArchive, IconHistory, IconServer, IconBook2, IconBriefcase2, IconDatabase, IconDatabaseExport, IconKey, IconLanguage, IconPlayerPlay, IconBuilding, IconCalendarEvent, IconFolderOpen, IconListCheck,
+  IconActivity, IconAdjustments, IconHome, IconSitemap, IconArchive, IconHistory, IconServer, IconBook2, IconBriefcase2, IconDatabase, IconDatabaseExport, IconKey, IconLanguage, IconPlayerPlay, IconBuilding, IconCalendarEvent, IconFolderOpen, IconListCheck,
   IconBolt, IconLogout, IconPalette, IconSettings, IconShield, IconTable, IconUser, IconUserPlus, IconUsers, IconUsersGroup, type Icon,
 } from '@tabler/icons-react'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
@@ -33,6 +33,7 @@ import { Trash } from './Trash'
 import { useNavigation } from './navigation'
 import { WorkspaceSearch } from './WorkspaceSearch'
 
+const Dashboard = lazy(async () => ({ default: (await import('./Dashboard')).Dashboard }))
 const WorkspaceCalendar = lazy(async () => ({ default: (await import('./Calendar')).WorkspaceCalendar }))
 const RecordList = lazy(async () => ({ default: (await import('./RecordList')).RecordList }))
 const Builder = lazy(async () => ({ default: (await import('./Builder')).Builder }))
@@ -212,7 +213,10 @@ export default function Workspace({ session, appearance }: Props) {
         id, label, icon: id === 'inbox' ? IconUser : IconListCheck, select: () => go('/tasks/' + id),
       })),
     })
-    if (!inTasks) groups.push(...navigation.groups)
+    if (!inTasks) groups.push({
+      id: 'dashboard', label: labels('crm'),
+      items: [{ id: 'dashboard', label: i18n._('dashboard.home'), icon: IconHome, select: () => go('/dashboard') }],
+    }, ...navigation.groups)
     else groups.push({
       label: labels('objects'),
       items: visible.filter(item => taskObjects.has(item.object)).map(item => ({
@@ -244,7 +248,7 @@ export default function Workspace({ session, appearance }: Props) {
   const currentPage = object === 'settings' && ['catalogs', 'transfer', 'metadata', 'localization'].includes(section ?? '') ? section : object
   const activeSetting = settings ? groups.flatMap(group => group.items).find(entry => entry.id === currentPage) : undefined
   trail.push({ id: 'object', label: activeSetting?.label || current && pluralName(current) ||
-    (object === 'settings' ? t('builder') : object === 'tasks'
+    (object === 'dashboard' ? i18n._('dashboard.title') : object === 'settings' ? t('builder') : object === 'tasks'
       ? lists.items.find(item => item.id === taskScope)?.label ?? labels('tasks') : labels(selected)),
     select: trash ? () => go('/' + object) : undefined })
   if (trash) trail.push({ id: 'trash', label: labels('trash') })
@@ -284,6 +288,9 @@ export default function Workspace({ session, appearance }: Props) {
       {result.isError ? <><Alert dark={dark} tone="error" title={problem(result.error)} />
         <ButtonControl label={t('reload')} appearance={action} onClick={() => void result.refetch()} /></> :
         !result.data || (!object && preferences.read.isPending) ? <p role="status">{t('loading')}</p> :
+        object === 'dashboard' ? <Suspense fallback={<p role="status">{t('loading')}</p>}>
+          <Dashboard {...screen} preferences={preferences} items={items} open={open} />
+        </Suspense> :
         object === 'profile' ? <Profile dark={dark} account={account} session={session} /> :
         object === 'workflows' && (!section || admin) ? <Suspense fallback={<p role="status">{t('loading')}</p>}>
           <Workflows {...screen} admin={admin} items={items} workflowKey={section} />

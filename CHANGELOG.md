@@ -6,6 +6,10 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
+- The [dashboard](docs/architecture/GO_PRESENTATION.md#dashboard-datasets-and-table-totals) supports personal and shared tabs, movable and resizable metrics, charts, lists, tables and activity feeds. Select a metric or chart group to open the matching records.
+- [Task planning](docs/architecture/GO_TASKS.md) rejects circular schedules formed by combining task hierarchies with predecessor links, including tasks without dates.
+- [Live tables](docs/architecture/LIVE_UPDATES.md#switching-windows-and-applying-changes) reuse exact counts and seek positions across compatible windows. The server routes record signals by source and prepares automatic workflows before taking the journal lock.
+
 - The browser [attachment tree](docs/architecture/GO_ATTACHMENTS.md#expand-the-attachment-tree) includes files from readable comments and replies. The root and [task queries](docs/architecture/GO_TASKS.md) offer optional counts across pages.
 
 - Administrators can [export selected custom objects and records, preview conflicts and apply a JSON package](docs/architecture/RECORD_EXCHANGE.md#portable-configuration). Duplicate search covers both existing and incoming records. Reusing a match redirects imported links and preserves the existing field values.
