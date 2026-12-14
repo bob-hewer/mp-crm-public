@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { z } from 'zod'
 import { buttonPalettes, palettes, shades } from './order-theme'
-import { colorRoles, initialShell, shellVariables, type ShellSettingsValue } from './shell/shell-theme'
+import { colorRoles, initialShell, shellVariables, tabTones, type ShellSettingsValue } from './shell/shell-theme'
 
 // Only stories share the palette draft. Layout dimensions and demo controls stay local.
 const key = 'mp-crm.storybook.palette.v1'
@@ -11,10 +11,12 @@ const mode = z.enum(['light', 'dark'])
 const palette = z.enum(buttonPalettes)
 const shade = z.enum(shades)
 const bindings = z.union([z.object({ role: z.enum(colorRoles), shade }), z.object({ palette, shade })])
-const slots = Object.keys(defaults.colors.light) as (keyof Draft['colors']['light'])[]
+const slots = z.enum(Object.keys(defaults.colors.light) as (keyof Draft['colors']['light'])[])
+const tabSlots = Object.keys(tabTones(defaults.colors.light)) as (keyof ReturnType<typeof tabTones>)[]
+const legacyColors = z.record(slots.exclude(tabSlots), bindings).transform(base => ({ ...base, ...tabTones(base) }))
 const schema = z.object({
   roles: z.record(mode, z.object({ neutral: z.enum(palettes), primary: palette, secondary: palette })),
-  colors: z.record(mode, z.record(z.enum(slots), bindings)),
+  colors: z.record(mode, z.record(slots, bindings).or(legacyColors)),
 })
 
 function read(fallback = defaults): Draft {

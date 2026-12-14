@@ -39,7 +39,7 @@ The [entry flow](../docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) us
 | --- | --- |
 | Workspace → [Auth](src/Auth.stories.tsx) | Login, Registration and Invitation. The registration examples also show separate full name, email and username inputs. An invited address is locked. Choose Login Warning, Login Locked or Login Blocked to compare restrictions. |
 | Workspace → [Home](src/Home.stories.tsx) | Profile, loading, profile failure and sign-out failure. |
-| Workspace → [Shell](src/ui/shell/Shell.stories.tsx) | Resize or collapse the menu, switch sections, try contextual search and adjust both themes in the floating panel. |
+| Workspace → [Shell](src/ui/shell/Shell.stories.tsx) | Switch [object views](../docs/architecture/RECORD_VIEWS.md#workspace-preview), try contextual search, add sample records and use the account menu to compare access as different users. |
 | Foundations → [Typography](src/ui/Typography.stories.tsx), [Type Scale](src/ui/TypeScale.stories.tsx) and [Order Preview](src/ui/OrderPreview.stories.tsx) | Compare twelve font families, adjust text roles, and preview spacing, surfaces and buttons on a sample order. |
 | Foundations → [Primitives](src/ui/Primitives.stories.tsx) and [Tags](src/ui/Tags.stories.tsx) | Compare control sizes, states, grouped segments, badges, pills, icons and avatars. |
 | Foundations → [Fields](src/ui/Fields.stories.tsx) | Try tiled or linear card fields, including read-only values. Open Relations and Restricted Relations to compare navigation, tags, collections and labels without card access. |
@@ -50,7 +50,7 @@ The [entry flow](../docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) us
 
 ### Comparing themes
 
-In **Workspace → Shell**, choose a palette independently for each role in light and dark mode. Assign an element a role and shade to follow later palette changes, or choose a fixed swatch. Try changing Primary and compare the selected breadcrumb, record links and sorting icon across stories. The section rail starts with its own Slate swatches.
+In **Workspace → Shell**, open the floating layout panel. Both Sizes and Colors have a Tabs category for the view bar. Choose a palette independently for each role in light and dark mode. Assign an element a role and shade to follow later palette changes, or choose a fixed swatch. Try changing Primary and compare the selected breadcrumb, record links and sorting icon across stories. The section rail starts with its own Slate swatches.
 
 The [preview store](src/ui/preview-theme.ts) shares role palettes and color assignments across stories on the same origin when browser storage is available. Dimensions and other demonstration controls stay local to the story. Copy the full layout before reloading. The preview store is separate from the [account theme API](../docs/architecture/PREFERENCES.md#browser-theme-in-go).
 

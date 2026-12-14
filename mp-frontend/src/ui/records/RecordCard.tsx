@@ -23,7 +23,7 @@ export function RecordCard({ title, subtitle, reference, action, summary, footer
       </header>
       <div className="grow">
         <h3 className={textClasses('h6')}>
-          <Button type="button" onClick={onOpen} className={`cursor-pointer text-start wrap-anywhere hover:text-record-link ${colorTransition}`}>
+          <Button type="button" data-record-title="" onClick={onOpen} className={`cursor-pointer text-start wrap-anywhere hover:text-record-link ${colorTransition}`}>
             {title}
           </Button>
         </h3>

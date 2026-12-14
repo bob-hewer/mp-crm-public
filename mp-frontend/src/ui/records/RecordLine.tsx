@@ -26,7 +26,7 @@ type LineProps = {
 export function RecordLine({ layout, title, reference, icon, branch, detail, status, person, date, amount, onOpen, selection }: LineProps) {
   const name = (
     <Hint onlyOverflow content={title} trigger={
-      <Button type="button" className="min-w-0 cursor-pointer truncate text-start font-semibold hover:text-record-link hover:underline"
+      <Button type="button" data-record-title="" className="min-w-0 cursor-pointer truncate text-start font-semibold hover:text-record-link hover:underline"
         onClick={onOpen}>{title}</Button>
     } />
   )
@@ -49,8 +49,10 @@ export function RecordLine({ layout, title, reference, icon, branch, detail, sta
         {branch}
         <span className="hidden shrink-0 tabular-nums sm:inline">{reference}</span>
         <span className="truncate">{detail}</span>
-        <span aria-hidden>·</span>
-        <span className="min-w-0 truncate">{person}</span>
+        {person && <>
+          {detail && <span aria-hidden>·</span>}
+          <span className="min-w-0 truncate">{person}</span>
+        </>}
         <span className="ms-auto shrink-0 tabular-nums">{date}</span>
       </div>
     </div>

@@ -63,7 +63,7 @@ For a create-only value, allow changes while editing a creation draft. After the
 | Expression mode | Place the Fx toggle last. Preserve its pressed state on blur and keep keyboard focus distinct. |
 | Save feedback | Keep the submitted value visible without interrupting editing. Report failures and preserve newer input. Follow the [card editing lifecycle](RECORD_CARDS.md#editing-and-leaving). |
 
-Join adjacent segments with only the outer corners rounded, including nested groups. Allocate the remaining width to the value. Keep single-line icon actions square and stretch adjoining segments to the height of a wrapping group. Apply invalid state to the whole control. Show card actions on hover of the relevant control or row and keep them visible during editing. Retain active toggles and configured tag actions in view mode.
+Join adjacent segments with only the outer corners rounded, including nested groups. Allocate the remaining width to the value. Keep single-line icon actions square except for [ellipsis buttons](#local-icons) and stretch adjoining segments to the height of a wrapping group. Apply invalid state to the whole control. Show card actions on hover of the relevant control or row and keep them visible during editing. Retain active toggles and configured tag actions in view mode.
 
 ## Text and contact fields
 
@@ -167,11 +167,13 @@ Verify each new control on its ordinary surfaces with keyboard, pointer, narrow 
 
 ## Local icons
 
+Use [MoreButton](../../mp-frontend/src/ui/MoreButton.tsx) for every ellipsis action. Its vertical dots sit in a narrow, transparent button. Hover, keyboard focus and the open state increase the contrast of the dots. Give each trigger a localized accessible name that identifies the menu or action.
+
 Use the local Tabler React icon package listed in the [client manifest](../../mp-frontend/package.json). Supply localized accessible names for icon-only actions. Decorative glyphs should not repeat a label to assistive technology. Resolve a stored icon key through the supported catalog and use a safe fallback for an unknown key.
 
 ## Pointer drag
 
-Use dnd-kit for sortable lists and draggable entries. Require an intentional drag before moving an item. Keep clicks and ordinary scrolling available. Allow text selection inside editors. Show the prospective destination and keep the original position on cancellation. Provide a keyboard alternative and visible focus.
+Use dnd-kit for sortable lists and draggable entries. Require an intentional drag before moving an item. Keep clicks and ordinary scrolling available. A click on a record title opens the card. Dragging the same title moves the row or card. Keep checkbox and editor interactions independent of dragging. Allow text selection inside editors. Show the prospective destination and keep the original position on cancellation. Provide a keyboard alternative and visible focus.
 
 For [board moves](GO_PRESENTATION.md#kanban), use the authorized move operation and reconcile the accepted result. Preserve the previous state on a rejection and explain the failure. Keep dragging, resizing and ordinary activation separate.
 

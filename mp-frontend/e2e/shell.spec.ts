@@ -16,7 +16,20 @@ const header = (page: Page) => page.locator('[data-shell=header]')
 const button = (parent: Locator, name: string) => parent.getByRole('button', { name, exact: true })
 const search = (page: Page) => page.locator('input[role=combobox]').filter({ visible: true })
 
-test('section and header actions are square, ordered and switch the contextual menu', async ({ page }) => {
+const transparent = 'rgba(0, 0, 0, 0)'
+async function checkEllipsis(action: Locator) {
+  const icon = action.locator('.tabler-icon-dots-vertical')
+  await expect(icon).toBeVisible()
+  const box = (await action.boundingBox())!
+  expect(box.width).toBeLessThan(box.height)
+  await expect(action).toHaveCSS('background-color', transparent)
+  await expect(icon).toHaveCSS('opacity', '0.6')
+  await action.hover()
+  await expect(icon).toHaveCSS('opacity', '1')
+  await expect(action).toHaveCSS('background-color', transparent)
+}
+
+test('the square section buttons and narrow account action are ordered and switch the contextual menu', async ({ page }) => {
   await expect(rail(page)).toHaveCSS('width', '64px')
   await expect(page.locator('[data-shell=logo]')).toHaveCSS('height', '64px')
   await expect(menu(page)).toHaveCSS('width', '260px')
@@ -28,28 +41,35 @@ test('section and header actions are square, ordered and switch the contextual m
   await expect(title).toHaveCSS('font-weight', '700')
   const bar = (await rail(page).boundingBox())!
   for (const [region, names, axis] of [
-    [rail(page), ['CRM', 'Задачи', 'Календарь', 'Обновления', 'Справка', 'Корзина', 'Настройки'], 'y'],
-    [header(page), ['Центр коммуникаций', 'Центр уведомлений', 'Меню пользователя'], 'x'],
+    [rail(page), ['CRM', 'Задачи', 'Календарь', 'Обновления', 'Чаты', 'Уведомления', 'Справка', 'Корзина', 'Настройки'], 'y'],
+    [header(page), ['Создать', 'Меню пользователя'], 'x'],
   ] as const) {
     let previous = -1
     for (const [index, name] of names.entries()) {
       const action = button(region, name)
       await expect(action).toBeVisible()
       const box = (await action.boundingBox())!
-      expect(box.width).toBe(box.height)
-      if (axis === 'y') {
+      if (name === 'Создать') {
+        expect(box.width).toBeGreaterThan(box.height)
+        expect(box.height).toBe(28)
+      } else if (axis === 'y') {
+        expect(box.width).toBe(box.height)
         const offset = index < 3 ? index * 64 : bar.height - (names.length - index) * 64
         expect(box).toMatchObject({ x: bar.x, y: bar.y + offset, width: 64 })
         await expect(action).toHaveCSS('border-radius', '0px')
-      } else {
-        expect(box.width).toBe(32)
+      } else if (name === 'Меню пользователя') {
+        expect(box).toMatchObject({ width: 16, height: 32 })
       }
       expect(box[axis]).toBeGreaterThan(previous)
       previous = box[axis]
     }
   }
 
-  await button(header(page), 'Меню пользователя').click()
+  await expect(header(page).locator('img')).toHaveCount(0)
+  const account = button(header(page), 'Меню пользователя')
+  await checkEllipsis(account)
+  await account.click()
+  await expect(account).toHaveCSS('background-color', transparent)
   const profile = page.getByRole('dialog', { name: 'Меню пользователя' })
   await expect(profile.getByRole('radio', { name: 'Русский' })).toBeVisible()
   await page.keyboard.press('Escape')
@@ -145,10 +165,12 @@ test('compact menu search supports keyboard selection and the breadcrumb returns
   await expect(header(page)).not.toContainText(records.deal1)
 })
 
-test('the table reaches the header and both edges until its own gutter changes', async ({ page }) => {
+test('the table reaches the view tabs and both edges until its own gutter changes', async ({ page }) => {
   const table = page.getByRole('table')
   const top = (await header(page).boundingBox())!
-  const flush = { x: top.x, y: top.y + top.height, width: top.width }
+  const bar = (await page.locator('[data-shell=views]').boundingBox())!
+  expect(bar).toMatchObject({ x: top.x, y: top.y + top.height, width: top.width, height: 40 })
+  const flush = { x: top.x, y: bar.y + bar.height, width: top.width }
   const expectHeaderPadding = async (padding: string) => {
     await expect(header(page)).toHaveCSS('padding-left', padding)
     await expect(header(page)).toHaveCSS('padding-right', padding)
@@ -161,10 +183,12 @@ test('the table reaches the header and both edges until its own gutter changes',
 
   await page.getByRole('button', { name: 'Открыть настройки макета' }).click()
   const panel = page.getByRole('complementary', { name: 'Настройки макета' })
+  await panel.getByRole('tab', { name: 'Шапка' }).click()
   await panel.getByRole('slider', { name: 'Боковые отступы шапки' }).press('ArrowRight')
   await expectHeaderPadding('11px')
   await expect.poll(() => table.boundingBox()).toMatchObject(flush)
 
+  await panel.getByRole('tab', { name: 'Общее' }).click()
   await panel.getByRole('slider', { name: 'Отступы рабочей области' }).press('ArrowRight')
   await expect.poll(() => table.boundingBox()).toMatchObject({
     x: flush.x + 1, y: flush.y + 1, width: flush.width - 2,
@@ -220,7 +244,8 @@ test('floating settings preserve layout, synchronize the logo and toggle updates
       light: {
         railBg: { palette: 'slate', shade: '950' },
         railHover: { palette: 'slate', shade: '900' }, railActive: { palette: 'slate', shade: '800' },
-        menuBg: { palette: 'slate', shade: 'white' }, headerBg: { palette: 'slate', shade: '50' },
+        page: { palette: 'neutral', shade: '100' }, menuBg: { palette: 'neutral', shade: 'white' },
+        headerBg: { palette: 'neutral', shade: 'white' }, recordHeaderInk: { palette: 'neutral', shade: '700' },
       },
       dark: {
         railBg: { palette: 'slate', shade: '950' },
@@ -310,13 +335,21 @@ test('the compact menu and header keep equal dimensions on narrow screens', asyn
   await page.setViewportSize({ width: 320, height: 680 })
   await expect(menu(page)).toHaveCSS('width', '48px')
   await expect(header(page)).toHaveCSS('height', '48px')
-  await expect.poll(() => page.getByRole('table').boundingBox()).toMatchObject({ x: 112, y: 48 })
+  await expect.poll(() => page.getByRole('table').boundingBox()).toMatchObject({ x: 112, y: 88 })
+  await button(header(page), 'Меню пользователя').click()
+  await page.keyboard.press('Escape')
+  await button(page.locator('[data-shell=views]'), 'Добавить представление').click()
+  await expect(page.getByRole('dialog', { name: 'Добавить представление' }).getByRole('heading')).toHaveCount(1)
 })
 
 test('small windows keep a readable title and all header controls with the largest panel dimensions', async ({ page }) => {
   await page.getByRole('button', { name: 'Открыть настройки макета' }).click()
   const panel = page.getByRole('complementary', { name: 'Настройки макета' })
-  for (const name of ['Ширина панели разделов', 'Ширина свёрнутого меню', 'Высота верхней панели', 'Кнопки верхней панели']) {
+  for (const [tab, name] of [
+    ['Разделы', 'Ширина панели разделов'], ['Меню', 'Ширина свёрнутого меню'],
+    ['Шапка', 'Высота верхней панели'], ['Шапка', 'Кнопки верхней панели'],
+  ]) {
+    await panel.getByRole('tab', { name: tab, exact: true }).click()
     await panel.getByRole('slider', { name, exact: true }).press('End')
   }
   await page.keyboard.press('Escape')
@@ -328,7 +361,8 @@ test('small windows keep a readable title and all header controls with the large
     expect(await title.evaluate(node => node.clientWidth >= node.scrollWidth && node.clientWidth > 0)).toBe(true)
     for (const action of await header(page).getByRole('button').all()) {
       const box = (await action.boundingBox())!
-      expect(box.width).toBe(box.height)
+      if (await action.getAttribute('aria-label') === 'Меню пользователя') expect(box.width).toBeLessThan(box.height)
+      else expect(box.width).toBe(box.height)
       expect(box.x + box.width).toBeLessThanOrEqual(width)
     }
   }
@@ -343,7 +377,16 @@ test('small windows keep a readable title and all header controls with the large
 test('calendar sources filter records and keep the same checks in the compact menu', async ({ page }) => {
   await button(rail(page), 'Календарь').click()
   const source = menu(page).getByRole('checkbox', { name: 'Мои задачи', exact: true })
-  const event = page.getByRole('table').getByRole('button', { name: records.event1 })
+  const month = page.getByRole('region', { name: 'Календарь' })
+  await expect(month.locator('[data-date][aria-current=date]')).toHaveCount(1)
+  const event = month.getByRole('button', { name: records.event1 })
+  await expect(event).toContainText('Мои задачи')
+  await expect(event).toHaveCSS('border-left-width', '2px')
+  await expect(month.locator('.calendar-day-header')).toHaveCount(7)
+  await expect(month.locator('[data-date]')).toHaveCount(42)
+  await button(month, 'Следующий месяц').click()
+  await expect(event).toHaveCount(0)
+  await button(month, 'Сегодня').click()
   await expect(event).toBeVisible()
   await source.click()
   await expect(event).toHaveCount(0)
@@ -364,9 +407,374 @@ test('the account menu switches language without losing the open record', async 
   await expect(header(page).getByRole('heading', { level: 1 })).toHaveText(english.contact3)
   await header(page).getByRole('link', { name: 'Contacts' }).click()
   await expect(button(page.getByRole('table'), english.contact3)).toBeVisible()
-  await button(header(page), 'Notification center').click()
+  await button(rail(page), 'Notifications').click()
   await expect(page.getByText('No new notifications', { exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
-  await button(header(page), 'Communication center').click()
+  await button(rail(page), 'Chats').click()
   await expect(page.getByText('No unread messages', { exact: true })).toBeVisible()
+})
+
+const viewTabs = (page: Page) => page.locator('[data-shell=views]')
+const viewTab = (page: Page, name: string) => viewTabs(page).getByRole('tab', { name, exact: true })
+const chooser = (page: Page, name: string) => page.getByRole('combobox', { name, exact: true })
+async function choose(page: Page, label: string, value: string) {
+  await chooser(page, label).click()
+  await page.getByRole('option', { name: value, exact: true }).click()
+}
+
+async function editView(page: Page, name: string) {
+  await viewTab(page, name).hover()
+  await button(viewTabs(page), 'Настройки представления').click()
+  await expect(page.getByRole('dialog', { name: 'Настройки представления' })).toBeVisible()
+}
+
+test('view tabs reveal a single settings action and switch the same records with mouse or keyboard', async ({ page }) => {
+  const tabs = viewTabs(page)
+  const settings = button(tabs, 'Настройки представления')
+  await expect(tabs.getByRole('tab')).toHaveText(['Таблица', 'Список', 'Канбан', 'Календарь'])
+  await expect(settings).toHaveCount(1)
+  const table = viewTab(page, 'Таблица')
+  const list = viewTab(page, 'Список')
+  const underline = (tab: Locator) => tab.evaluate(node => getComputedStyle(node.parentElement!, '::after').backgroundColor)
+  const before = await table.boundingBox()
+  await list.hover()
+  await expect(settings).toHaveCSS('opacity', '0')
+  await expect.poll(() => underline(list)).not.toBe(transparent)
+  await expect(list.locator('..')).toHaveCSS('background-color', transparent)
+  await table.hover()
+  await expect(settings).toHaveCSS('opacity', '1')
+  await expect.poll(() => underline(list)).toBe(transparent)
+  await expect.poll(() => underline(table)).not.toBe(transparent)
+  await expect(table.locator('..')).toHaveCSS('background-color', transparent)
+  await expect(table).toHaveCSS('padding-left', '10px')
+  await expect(table).toHaveCSS('padding-right', '10px')
+  expect(await table.boundingBox()).toEqual(before)
+  await checkEllipsis(settings)
+  const dots = (await settings.boundingBox())!
+  expect(dots.x + dots.width).toBe(before!.x + before!.width)
+  expect(dots.width).toBeLessThanOrEqual(10)
+  const glyph = (await settings.locator('svg').boundingBox())!
+  expect(dots.x + dots.width - (glyph.x + glyph.width / 2)).toBe(3)
+  expect((await list.boundingBox())!.x).toBe(before!.x + before!.width)
+  await page.mouse.move(10, 10)
+  await viewTab(page, 'Таблица').press('ArrowRight')
+  await expect(viewTab(page, 'Список')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('main [data-record]')).toHaveCount(8)
+  await page.keyboard.press('Tab')
+  await expect(settings).toBeFocused()
+  await expect(settings).toHaveCSS('opacity', '1')
+  await page.keyboard.press('Enter')
+  await choose(page, 'Группировка', 'Ответственный')
+  await button(page.getByRole('dialog'), 'Сохранить').click()
+  await expect(page.locator('main [data-group]')).toHaveCount(3)
+  await viewTab(page, 'Канбан').click()
+  await expect(page.locator('main [data-column]')).toHaveCount(5)
+  await viewTab(page, 'Календарь').click()
+  await expect(page.getByRole('region', { name: 'Календарь' }).locator('[data-date][aria-current=date]')).toHaveCount(1)
+  await button(page.locator('main'), records.deal1).click()
+  await expect(viewTabs(page)).toHaveCount(0)
+  await header(page).getByRole('link', { name: 'Сделки' }).click()
+  await expect(viewTab(page, 'Календарь')).toHaveAttribute('aria-selected', 'true')
+  await viewTab(page, 'Список').click()
+  await expect(page.locator('main [data-group]')).toHaveCount(3)
+})
+
+test('reorder view tabs without switching records and keep the order for this object', async ({ page }) => {
+  const tabs = viewTabs(page).getByRole('tab')
+  const calendar = viewTab(page, 'Календарь')
+  const table = viewTab(page, 'Таблица')
+  const list = viewTab(page, 'Список')
+  await calendar.dragTo(table, { targetPosition: { x: 10, y: 15 }, steps: 20 })
+  await expect(tabs).toHaveText(['Календарь', 'Таблица', 'Список', 'Канбан'])
+  await expect(table).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('table')).toBeVisible()
+
+  await list.click()
+  await page.keyboard.press('Shift+ArrowLeft')
+  const order = ['Календарь', 'Список', 'Таблица', 'Канбан']
+  await expect(tabs).toHaveText(order)
+  await expect(list).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await expect(table).toHaveAttribute('aria-selected', 'true')
+  await page.reload()
+  await expect(tabs).toHaveText(order)
+  await button(menu(page), 'Контакты').click()
+  await expect(tabs).toHaveText(['Таблица', 'Список', 'Канбан', 'Календарь'])
+})
+
+test('the active tab keeps its settings on screen after resizing and renaming', async ({ page }) => {
+  const last = viewTab(page, 'Календарь')
+  await last.click()
+  const edge = (await last.boundingBox())!
+  expect((await button(viewTabs(page), 'Добавить представление').boundingBox())!.x).toBe(edge.x + edge.width)
+  await page.setViewportSize({ width: 390, height: 720 })
+  const settings = button(viewTabs(page), 'Настройки представления')
+  await expect(settings).toBeInViewport({ ratio: 1 })
+  await editView(page, 'Календарь')
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: 'Название представления' }).fill('Все события календаря на текущий месяц')
+  await button(dialog, 'Сохранить').click()
+  await expect(settings).toBeInViewport({ ratio: 1 })
+})
+
+test('personal views retain distinct filters, sorting and selection per object after reload', async ({ page }) => {
+  const dialog = page.getByRole('dialog')
+  const rows = page.locator('tbody tr')
+  await button(viewTabs(page), 'Добавить представление').click()
+  await button(dialog, 'Создать').click()
+  await expect(page.getByRole('tooltip', { name: 'Укажите название' })).toBeVisible()
+  await dialog.getByRole('textbox', { name: 'Название представления' }).fill('Студии')
+  await dialog.getByRole('textbox', { name: 'Фильтр по тексту' }).fill('студия')
+  await choose(page, 'Сортировка', 'Сумма')
+  await choose(page, 'Порядок', 'По убыванию')
+  await button(dialog, 'Создать').click()
+  await expect(viewTab(page, 'Студии')).toHaveAttribute('aria-selected', 'true')
+  await expect(rows).toHaveCount(6)
+  await expect(rows.first()).toContainText(records.deal1)
+  await page.getByRole('columnheader', { name: 'Сумма' }).getByRole('button').click()
+  await page.getByRole('columnheader', { name: 'Сумма' }).getByRole('button').click()
+  await expect(rows.first()).toContainText(records.deal3)
+  await viewTab(page, 'Таблица').click()
+  await expect(rows).toHaveCount(8)
+  await expect(rows.first()).toContainText(records.deal1)
+  await viewTab(page, 'Студии').click()
+  await button(menu(page), 'Контакты').click()
+  await expect(viewTab(page, 'Студии')).toHaveCount(0)
+  await button(menu(page), 'Сделки').click()
+  await page.reload()
+  await expect(viewTab(page, 'Студии')).toHaveAttribute('aria-selected', 'true')
+  await expect(rows.first()).toContainText(records.deal3)
+  await editView(page, 'Студии')
+  await button(dialog, 'Удалить представление').click()
+  await button(dialog, 'Подтвердить удаление').click()
+  await expect(viewTab(page, 'Студии')).toHaveCount(0)
+  await expect(rows).toHaveCount(8)
+})
+
+test('a shared preset and a targeted personal view have different audiences', async ({ page }) => {
+  const dialog = page.getByRole('dialog')
+  const add = button(viewTabs(page), 'Добавить представление')
+  const name = dialog.getByRole('textbox', { name: 'Название представления' })
+  async function switchTo(value: string) {
+    await button(header(page), 'Меню пользователя').click()
+    await choose(page, 'Пользователь в примере', value)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+  }
+  await add.click()
+  await name.fill('Для всех')
+  await choose(page, 'Вид', 'Канбан')
+  await choose(page, 'Группировка', 'Ответственный')
+  await choose(page, 'Доступ', 'Общее')
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0)
+  await button(dialog, 'Создать').click()
+  await expect(page.locator('main [data-column]')).toHaveCount(3)
+  await switchTo(records.contact2)
+  await expect(viewTab(page, 'Для всех')).toBeVisible()
+  await add.click()
+  await expect(chooser(page, 'Доступ')).toHaveCount(0)
+  await name.fill('Для двоих')
+  await dialog.getByRole('checkbox', { name: records.contact3 }).click()
+  await button(dialog, 'Создать').click()
+  await switchTo(records.contact3)
+  await viewTab(page, 'Для двоих').click()
+  await editView(page, 'Для двоих')
+  await expect(button(dialog, 'Сохранить личную копию')).toBeVisible()
+  await expect(button(dialog, 'Удалить представление')).toHaveCount(0)
+  await button(dialog, 'Отмена').click()
+  await switchTo(records.contact1 + ' · Администратор')
+  await expect(viewTab(page, 'Для двоих')).toHaveCount(0)
+  await expect(viewTab(page, 'Для всех')).toHaveAttribute('aria-selected', 'true')
+})
+
+test('the header command creates a local record across views, separately from adding a tab', async ({ page }) => {
+  const dialog = page.getByRole('dialog')
+  await button(header(page), 'Создать').click()
+  await dialog.getByRole('textbox', { name: 'Название' }).fill('Новая заявка')
+  await button(dialog, 'Создать').click()
+  await expect(header(page).getByRole('heading', { level: 1 })).toHaveText('Новая заявка')
+  await header(page).getByRole('link', { name: 'Сделки' }).click()
+  await expect(page.locator('main tbody tr')).toHaveCount(9)
+  await viewTab(page, 'Список').click()
+  await expect(button(page.locator('main'), 'Новая заявка')).toBeVisible()
+  await expect(viewTabs(page).getByRole('tab')).toHaveCount(4)
+})
+
+test('both settings categories expose live tab tokens and reset them without moving the header', async ({ page }) => {
+  await button(page.locator('body'), 'Открыть настройки макета').click()
+  const panel = page.getByRole('complementary', { name: 'Настройки макета' })
+  const tabs = panel.getByRole('tab', { name: 'Вкладки' })
+  await tabs.click()
+  await panel.getByRole('slider', { name: 'Высота панели вкладок' }).press('ArrowRight')
+  await expect(viewTabs(page)).toHaveCSS('height', '41px')
+  await panel.getByRole('slider', { name: 'Значки вкладок' }).press('End')
+  const active = viewTab(page, 'Таблица')
+  await expect(active.locator('svg')).toHaveCSS('width', '25px')
+  await panel.getByRole('slider', { name: 'Толщина подчёркивания' }).press('End')
+  await expect.poll(() => active.evaluate(node => getComputedStyle(node.parentElement!, '::after').height)).toBe('4px')
+  await panel.getByRole('slider', { name: 'Отступы внутри вкладки' }).press('Home')
+  await active.hover()
+  const text = (await active.locator('span').boundingBox())!
+  const settings = (await button(viewTabs(page), 'Настройки представления').boundingBox())!
+  expect(text.x + text.width).toBeLessThanOrEqual(settings.x)
+  await panel.getByRole('tab', { name: 'Цвета' }).click()
+  await tabs.click()
+  const target = button(panel, 'Фон панели вкладок · neutral-200')
+  await target.click()
+  await expect(viewTabs(page)).toHaveCSS('background-color', await target.evaluate(node => getComputedStyle(node).backgroundColor))
+  await button(panel, 'Сбросить всё').click()
+  await expect(viewTabs(page)).toHaveCSS('height', '40px')
+  await expect(header(page)).toHaveCSS('height', '48px')
+})
+
+const dealRecord = (page: Page, id: number) => page.locator(`main [data-record="deals-${id}"]`)
+const dragDeal = (page: Page, id: number, target: Locator) =>
+  dealRecord(page, id).dragTo(target, { sourcePosition: { x: 6, y: 8 }, targetPosition: { x: 6, y: 8 }, steps: 12 })
+
+async function expectDealOrder(container: Locator, ...ids: number[]) {
+  await expect(container).toBeVisible()
+  await expect.poll(() => container.locator('[data-record]').evaluateAll(items => items.map(item => item.dataset.record)))
+    .toEqual(ids.map(id => 'deals-' + id))
+}
+
+test('calendar modes share event moves and use the same compact controls', async ({ page }) => {
+  await viewTab(page, 'Календарь').click()
+  const calendar = page.getByRole('region', { name: 'Календарь' })
+  const today = button(calendar, 'Сегодня')
+  const mode = chooser(page, 'Вид календаря')
+  for (const property of ['height', 'font-size', 'font-weight', 'background-color', 'color']) {
+    await expect(mode).toHaveCSS(property, await today.evaluate((node, key) => getComputedStyle(node).getPropertyValue(key), property))
+  }
+  const item = calendar.locator('.calendar-event').filter({ hasText: records.deal1 })
+  const day = (value: string) => calendar.locator(`[data-date$="-${value}"]`).first()
+  await item.dragTo(day('04'), { steps: 14 })
+  await expect(day('04')).toContainText(records.deal1)
+  await choose(page, 'Вид календаря', 'Расписание')
+  await item.dragTo(day('10'), { steps: 16 })
+  await choose(page, 'Вид календаря', 'День')
+  const timed = calendar.locator('.calendar-event').filter({ hasText: records.deal5 })
+  await expect(timed).toContainText('10:00')
+  const box = (await timed.boundingBox())!
+  const hour = calendar.locator('.calendar-hour-lane[data-time="10:00:00"]')
+  const distance = (await hour.boundingBox())!.height * 12
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x, y + distance, { steps: 14 })
+  await page.mouse.up()
+  // FullCalendar briefly keeps the drag mirror beside the original event.
+  await expect(timed).toHaveCount(1)
+  await expect(timed).toContainText('11:00')
+  await choose(page, 'Вид календаря', 'Неделя')
+  await expect(timed).toContainText('13:00')
+  await choose(page, 'Вид календаря', 'Месяц')
+  await expect(day('10')).toContainText(records.deal1)
+  await viewTab(page, 'Список').click()
+  await expect(dealRecord(page, 1).locator('time')).toContainText('10')
+})
+
+test('hierarchical lists retain nesting across group and layout changes', async ({ page }) => {
+  await viewTab(page, 'Список').click()
+  await editView(page, 'Список')
+  await page.getByRole('switch', { name: 'Иерархический список' }).click()
+  await button(page.getByRole('dialog'), 'Сохранить').click()
+  const branch = dealRecord(page, 1).locator('button[aria-expanded]')
+  await expect(branch).toHaveText('2')
+  await branch.click()
+  await expect(dealRecord(page, 6)).toHaveCount(0)
+  await branch.click()
+  await expect(dealRecord(page, 6)).toHaveAttribute('data-parent', 'deals-1')
+  await editView(page, 'Список')
+  await choose(page, 'Группировка', 'Этап')
+  await choose(page, 'Макет строки', 'Однострочный')
+  await button(page.getByRole('dialog'), 'Сохранить').click()
+  await page.reload()
+  await expect(branch).toHaveText('1')
+  await expect(dealRecord(page, 4)).toHaveAttribute('aria-level', '1')
+  await expect(dealRecord(page, 6)).toHaveAttribute('data-parent', 'deals-1')
+})
+
+test('dragging a flat list row keeps the manual order in that view across tab changes', async ({ page }) => {
+  await viewTab(page, 'Список').click()
+  const list = page.locator('main')
+  await expectDealOrder(list, 1, 2, 3, 4, 5, 6, 7, 8)
+  const second = dealRecord(page, 2)
+  const checkbox = second.getByRole('checkbox')
+  await checkbox.click()
+  await button(second, records.deal2).dragTo(dealRecord(page, 1), { targetPosition: { x: 100, y: 8 }, steps: 12 })
+  await expect(checkbox).toBeChecked()
+  await expectDealOrder(list, 2, 1, 3, 4, 5, 6, 7, 8)
+  await viewTab(page, 'Таблица').click()
+  await expect(page.locator('main tbody tr').first()).toContainText(records.deal1)
+  await viewTab(page, 'Список').click()
+  await expectDealOrder(list, 2, 1, 3, 4, 5, 6, 7, 8)
+  await button(second, records.deal2).click()
+  await expect(header(page).getByRole('heading')).toHaveText(records.deal2)
+})
+
+test('a single-line list can reorder a sorted subset without losing hidden rows', async ({ page }) => {
+  const list = page.locator('main')
+  const dialog = page.getByRole('dialog')
+  const filter = dialog.getByRole('textbox', { name: 'Фильтр по тексту' })
+  await viewTab(page, 'Список').click()
+  await editView(page, 'Список')
+  await choose(page, 'Макет строки', 'Однострочный')
+  await choose(page, 'Сортировка', 'Сумма')
+  await choose(page, 'Порядок', 'По убыванию')
+  await filter.fill('студия')
+  await button(dialog, 'Сохранить').click()
+  await expectDealOrder(list, 1, 6, 4, 5, 2, 3)
+  await dragDeal(page, 2, dealRecord(page, 6))
+  await expectDealOrder(list, 1, 2, 6, 4, 5, 3)
+  await editView(page, 'Список')
+  await filter.clear()
+  await button(dialog, 'Сохранить').click()
+  await expectDealOrder(list, 1, 2, 6, 7, 4, 5, 8, 3)
+  await editView(page, 'Список')
+  await choose(page, 'Сортировка', 'Сумма')
+  await button(dialog, 'Сохранить').click()
+  await expectDealOrder(list, 3, 8, 2, 5, 4, 7, 6, 1)
+})
+
+test('dragging a row to a group header prepends it and changes its stage across views', async ({ page }) => {
+  await viewTab(page, 'Список').click()
+  await editView(page, 'Список')
+  await choose(page, 'Группировка', 'Этап')
+  await button(page.getByRole('dialog'), 'Сохранить').click()
+  const active = page.locator('main [data-group=active]')
+  const negotiation = page.locator('main [data-group=negotiation]')
+  await expectDealOrder(active, 1, 6)
+  await expectDealOrder(negotiation, 2, 7)
+  await dragDeal(page, 6, negotiation.locator('button[aria-expanded]'))
+  await expectDealOrder(active, 1)
+  await expectDealOrder(negotiation, 6, 2, 7)
+  await viewTab(page, 'Таблица').click()
+  await expect(page.getByRole('row').filter({ hasText: records.deal6 })).toContainText('Согласование')
+  await viewTab(page, 'Список').click()
+  await expectDealOrder(negotiation, 6, 2, 7)
+  await expectDealOrder(active, 1)
+})
+
+test('a kanban lane stays available as a drop target after its last card moves out', async ({ page }) => {
+  await viewTab(page, 'Канбан').click()
+  const incoming = page.locator('main [data-column=new]')
+  const offer = page.locator('main [data-column=offer]')
+  await expectDealOrder(incoming, 3, 8)
+  await expectDealOrder(offer, 5)
+  await button(dealRecord(page, 5), records.deal5).dragTo(dealRecord(page, 3), {
+    targetPosition: { x: 100, y: 8 }, steps: 12,
+  })
+  await expectDealOrder(incoming, 5, 3, 8)
+  await expectDealOrder(offer)
+  await viewTab(page, 'Таблица').click()
+  await expect(page.getByRole('row').filter({ hasText: records.deal5 })).toContainText('Новая')
+  await viewTab(page, 'Канбан').click()
+  await expectDealOrder(incoming, 5, 3, 8)
+  await expectDealOrder(offer)
+  await dragDeal(page, 3, offer.locator('[data-items]'))
+  await expectDealOrder(incoming, 5, 8)
+  await expectDealOrder(offer, 3)
+  await viewTab(page, 'Таблица').click()
+  await expect(page.getByRole('row').filter({ hasText: records.deal3 })).toContainText('Предложение')
 })
