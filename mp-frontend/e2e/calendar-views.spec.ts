@@ -651,8 +651,10 @@ test('links to offscreen predecessors and successors continue beyond the virtual
   await expect(page.locator('[data-task=demo]')).toHaveCount(0)
   await expect(incoming).toHaveAttribute('d', /^M-.*Q/)
   const outgoing = page.locator('[data-from=masterReady][data-to=artwork]')
-  // Keep the source in view and the next-day target outside even the overscan.
-  await page.locator('.calendar-timeline-cell[data-resource-id=mixing]').first().click()
+  // Centre on 14:30. At 16:00 the following noon can land in the last
+  // mounted slot and the target port will exist when its row is buffered.
+  await page.locator('.calendar-timeline-cell[data-resource-id=takesReady]').first().click()
+  await expect(page.locator('[data-task=masterReady][data-side=finish]')).toBeInViewport()
   await expect(page.locator('[data-task=artwork]')).toHaveCount(0)
   await expect(outgoing).toHaveCount(1)
   expect(await outgoing.evaluate(el => {
@@ -1669,6 +1671,43 @@ test('Gantt sorts siblings, nests on dwell and detaches to the root from any fro
   await header('recording').locator('.calendar-stage-expander').click()
   await expect(header('guitars')).toBeVisible()
   await expect(header('vocal')).toHaveCount(0)
+})
+
+test('Gantt covers both panes on the first frame of a jump between opposite ends', async ({ page }) => {
+  const { canvases } = await openPlanning(page)
+  const body = canvases.first().locator('..')
+  const headers = page.locator('.calendar-timeline-body:has(.calendar-timeline-cell)').first()
+  // The tall pane fits most of this project. The short pane must recycle rows.
+  for (const height of [1300, 660]) {
+    await page.setViewportSize({ width: 1676, height })
+    await expect.poll(() => body.evaluate(el => el.clientHeight > 350)).toBe(height === 1300)
+    await body.evaluate(el => { el.scrollTop = el.scrollHeight })
+    await expect(headers.locator('[role=rowheader][data-resource-id=promotion]')).toBeInViewport()
+    if (height === 660) await expect(headers.locator('[role=rowheader][data-resource-id=preparation]')).toHaveCount(0)
+    for (const top of [true, false]) {
+      // Capture the first paint opportunity after a single scroll, before any delayed
+      // virtualizer can repair a blank frame. Polling here would miss the regression.
+      const gaps = await body.evaluate((pane, top) => new Promise<number[]>(resolve => {
+        const grid = document.querySelector<HTMLElement>('.calendar-timeline-body:has(.calendar-timeline-cell)')!
+        const gap = (host: Element, selector: string) => {
+          const rows = host.querySelectorAll(selector)
+          const edge = rows[top ? 0 : rows.length - 1]?.getBoundingClientRect()
+          const box = host.getBoundingClientRect()
+          if (!edge) return box.height
+          return top ? edge.top - box.top : box.bottom - edge.bottom
+        }
+        pane.addEventListener('scroll', () => requestAnimationFrame(() => resolve([
+          gap(grid, '[role=rowheader][data-resource-id]'), gap(pane, '.calendar-timeline-lane'),
+        ])), { once: true })
+        // Move beyond the current time buffer, then jump vertically in one step.
+        pane.scrollLeft += pane.clientWidth * (top ? 3 : -5)
+        pane.scrollTop = top ? 0 : pane.scrollHeight
+      }), top)
+      expect(Math.max(...gaps), 'uncovered pixels at the ' + (top ? 'top' : 'bottom')).toBeLessThanOrEqual(1)
+      const id = top ? 'preparation' : 'promotion'
+      await expect(headers.locator('[role=rowheader][data-resource-id=' + id + ']')).toBeInViewport()
+    }
+  }
 })
 
 test('Gantt follows the virtual rows under a stationary pointer during edge scrolling', async ({ page }) => {

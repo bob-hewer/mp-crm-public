@@ -91,7 +91,25 @@ diff --git a/chunks/1c56f06f.js b/chunks/1c56f06f.js
 +            if (remaining < 0) flushSync(update);
 +            else update();
          };
-@@ -1496,2 +1550,9 @@
+@@ -1362,2 +1416,5 @@
+-                if (this.queuedEntityScroll || this.context.options.virtualization) {
++                // A fully mounted project has no new row measurements to settle on scroll end.
++                const rows = this.rowVirtualizer;
++                const windowed = !this.context.options.mpTimeline || rows.itemPositions?.length !== rows.items.length;
++                if (this.queuedEntityScroll || (this.context.options.virtualization && windowed)) {
+                     this.forceUpdate();
+@@ -1455,2 +1512,10 @@
+         const forcedEntityScroll = this.computeEntityScroll();
++        if (options.mpTimeline && !virtualizationDisabled) {
++            // Keep a screen in each direction. If that budget covers the whole
++            // list, keep both ends mounted even when the viewport is at an edge.
++            const rows = Math.max(1, Math.ceil(this.rowVirtualizer.viewportSize / this.estimatedRowHeight));
++            const extraRows = flatRowLayouts.length <= 3 * rows ? flatRowLayouts.length : rows;
++            this.rowVirtualizer.overscan = extraRows;
++            for (const column of this.groupColVirtualizers) column.overscan = extraRows;
++        }
+         const rowPositions = this.rowVirtualizer.computePositions(flatRowLayouts, virtualizationDisabled, forcedEntityScroll);
+@@ -1496,2 +1561,9 @@
          const forcedTimeScroll = this.computeTimeScroll();
 +        // Keep the previous viewport mounted while the finer grid expands into place.
 +        if (options.mpTimeline) {
@@ -101,34 +119,34 @@ diff --git a/chunks/1c56f06f.js b/chunks/1c56f06f.js
 +            timeHeaderVirtualizers[timeHeaderVirtualizers.length - 1].overscan = extra;
 +        }
          const slotDatePositions = this.slotVirtualizer.computePositions(tDateProfile.slotKeys, virtualizationDisabled, forcedTimeScroll);
-@@ -1570,3 +1631,3 @@
+@@ -1570,3 +1642,3 @@
                                                          cellColIndex: colSpecs.length,
 -                                                    }), role: "columnheader", "aria-rowspan": totalHeaderRowSpan, className: classNames.srOnly, children: options.eventsHint }) }), jsxs("div", { "aria-hidden": true, className: joinClassNames(// TODO: DRY
 +                                                    }), role: "columnheader", "aria-rowspan": totalHeaderRowSpan, className: classNames.srOnly, children: options.eventsHint }) }), jsxs("div", { "aria-hidden": true, "data-timeline-canvas": options.mpTimeline && "header", className: joinClassNames(// TODO: DRY
                                                  classNames.rel, // origin for now-indicator
-@@ -1582,5 +1643,2 @@
+@@ -1582,5 +1654,2 @@
                                                          const shift = computeShift(headerCellPositions);
 -                                                        if (shift) {
 -                                                            timeHeaderVirtualizers[rowIndex].computePositions(cells, virtualizationDisabled, forcedTimeScroll);
 -                                                        }
                                                          return (jsx(TimelineHeaderRow, { className: joinClassNames(classNames.rel, classNames.grow), dateProfile: props.dateProfile, tDateProfile: tDateProfile, nowDate: props.nowDate, nowMs: props.nowMs, todayRange: props.todayRange, rowLevel: rowLevel, cells: cells, slotWidth: slotWidth, innerWidthRef: this.headerRowInnerWidthMap.createRef(rowIndex), innerHeighRef: this.timelineHeaderRowInnerHeightMap.createRef(rowIndex), insetInlineStart: shift && shift[0], width: shift ? (shift[1] - shift[0]) : undefined, cellStartIndex: shift && shift[2], cellCount: headerCellPositions.length }, rowIndex));
-@@ -1612,3 +1670,3 @@
+@@ -1612,3 +1681,3 @@
                                      // horizontal scrollbars when there normally wouldn't be any
 -                                    props.slotLiquid && classNames.crop), style: {
 +                                    props.slotLiquid && classNames.crop), "data-timeline-canvas": options.mpTimeline && "body", style: {
                                          minWidth: timeCanvasWidth,
-@@ -1623,2 +1681,2 @@
+@@ -1623,2 +1692,2 @@
                                                  bottom: yFillHeight == null ? 0 : undefined,
 -                                                insetInlineStart: slotDateShift?.[0],
 +                                                insetInlineStart: timelineLength(tDateProfile, slotDateShift?.[0], true),
-@@ -1635,4 +1693,4 @@
+@@ -1635,4 +1704,4 @@
                                                  top: 0,
 -                                                insetInlineStart: slotDateShift?.[0],
 -                                                width: slotDateShift ? (slotDateShift[1] - slotDateShift[0]) : undefined,
 +                                                insetInlineStart: timelineLength(tDateProfile, slotDateShift?.[0], true),
 +                                                width: slotDateShift ? timelineLength(tDateProfile, slotDateShift[1] - slotDateShift[0]) : undefined,
                                              }, children: [groupRowPositions.map((rowPosition) => {
-@@ -1656,2 +1714,9 @@
+@@ -1656,2 +1725,9 @@
                                                          clipStart: slotDateShift?.[0], clipEnd: slotDateShift?.[1] }));
 +                                                }), options.mpGantt && slotDateShift && props.slotWidth != null && jsx(options.mpGantt.component, {
 +                                                    config: options.mpGantt.config,
@@ -138,23 +156,41 @@ diff --git a/chunks/1c56f06f.js b/chunks/1c56f06f.js
 +                                                    })),
 +                                                    axis: ganttAxis(context.dateEnv, tDateProfile, slotWidth, slotDateShift, options.eventMinWidth),
                                                  })] }), timelineNeedsBottomFiller && (jsx("div", { className: joinClassNames(generateClassName(options.fillerClass, { inTableHeader: false }), classNames.borderlessX, classNames.borderlessBottom, classNames.fillX), style: {
-@@ -1696,3 +1761,4 @@
+@@ -1696,3 +1772,4 @@
          const timeClientWidthChange = prevState.timeClientWidth !== state.timeClientWidth;
 -        if (dateProfileChange || slotWidthChange || timeCanvasWidthChange || timeClientWidthChange) {
 +        const centerChange = options.mpTimeline && options.mpTimeline.center !== this.timelineRequest;
 +        if (centerChange || dateProfileChange || slotWidthChange || timeCanvasWidthChange || timeClientWidthChange) {
              if (dateProfileChange && options.scrollTimeReset) {
-@@ -1769,3 +1835,3 @@
+@@ -1735,4 +1812,16 @@
+     handleAnyEntityScroll(scroll) {
+         this.currentEntityScroll = scroll;
+-        this.updateVirtualizerScroll();
++        const { options } = this.context;
++        const rows = this.rowVirtualizer;
++        if (!options.mpTimeline || !options.virtualization || !rows.viewportSize) {
++            return this.updateVirtualizerScroll();
++        }
++        // Record the same offset for every column before requesting a render.
++        // A wheel or scrollbar jump can cross the entire mounted range in one frame.
++        let remaining = rows.remainingBuffer(scroll);
++        for (const column of this.groupColVirtualizers) {
++            remaining = Math.min(remaining, column.remainingBuffer(scroll));
++        }
++        if (remaining < 0) flushSync(this.boundForceUpdate);
++        else if (remaining < rows.viewportSize / 2) this.boundForceUpdate();
+     }
+@@ -1769,3 +1858,3 @@
              this.timeFooterScrollerRef.current,
 -        ]);
 +        ].filter(Boolean));
          this.bodyScroller.handleChildren([
-@@ -1778,3 +1844,3 @@
+@@ -1778,3 +1867,3 @@
              this.spreadsheetFooterScrollerRef.current,
 -        ]);
 +        ].filter(Boolean));
      }
-@@ -1786,5 +1852,23 @@
+@@ -1786,5 +1875,23 @@
      applyTimeScroll() {
 -        const x = this.computeTimeScroll();
 +        let x = this.computeTimeScroll();
@@ -179,7 +215,7 @@ diff --git a/chunks/1c56f06f.js b/chunks/1c56f06f.js
 +                this.scroll.time = undefined;
 +            }
              if (this.scroll.x !== x) {
-@@ -1799,2 +1883,11 @@
+@@ -1799,2 +1906,11 @@
          const { tDateProfile } = props;
 +        const { mpTimeline } = context.options;
 +        if (mpTimeline) {
@@ -191,13 +227,13 @@ diff --git a/chunks/1c56f06f.js b/chunks/1c56f06f.js
 +            return Math.max(0, Math.min(this.maxHScroll, x));
 +        }
          const slotWidth = props.slotWidth ?? ESTIMATED_SLOT_WIDTH;
-@@ -2282,2 +2375,5 @@
+@@ -2282,2 +2398,5 @@
          this.buildTimelineDateProfile = memoize(buildTimelineDateProfile);
 +        // The viewport and task callbacks change independently of the calendar grid.
 +        this.gridOptions = memoize((slotDuration, snapDuration, slotHeaderInterval, slotHeaderFormat) =>
 +            ({ mpTimeline: true, slotDuration, snapDuration, slotHeaderInterval, slotHeaderFormat }));
          this.filterResourceStore = memoize(filterResourceStore);
-@@ -2340,3 +2436,6 @@
+@@ -2340,3 +2459,6 @@
          /* date */
 -        let tDateProfile = this.buildTimelineDateProfile(dateProfile, context.dateEnv, options, context.dateProfileGenerator);
 +        const grid = options.mpTimeline && options.slotHeaderFormat
@@ -205,7 +241,7 @@ diff --git a/chunks/1c56f06f.js b/chunks/1c56f06f.js
 +            : options;
 +        let tDateProfile = this.buildTimelineDateProfile(dateProfile, context.dateEnv, grid, context.dateProfileGenerator);
          let { unit: timerUnit, value: timeUnitValue } = greatestDurationDenominator(tDateProfile.slotDuration);
-@@ -2358,3 +2457,6 @@
+@@ -2358,3 +2480,6 @@
          /* table positions */
 -        let [timeCanvasWidth, slotWidth, slotLiquid] = this.computeSlotWidth(tDateProfile.slotCnt, tDateProfile.slotsPerLabel, options.slotMinWidth, state.slotInnerWidth, // is ACTUALLY the last-level label width. rename?
 +        // Measure the time grid only. Keep fractional pixels across resizes and zoom levels.
