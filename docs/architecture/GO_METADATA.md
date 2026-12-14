@@ -282,6 +282,8 @@ The [metadata handler](../../mp-backend/internal/api/web/admin_metadata.go) can 
 
 For a supported calculation rebuild or index addition, the manager can request [background preparation](GO_SCHEMA_PLANS.md) with `"background": true`. HTTP 202 returns a job to monitor. The current revision remains active during preparation.
 
+The [job panel](../../mp-frontend/src/workspace/BuilderPlan.tsx) remembers the job UUID per account and object in tab session storage. Reopening the object resumes monitoring when that storage is available. The panel checks a running or queued job every two seconds in the active tab. A failed status read requires an explicit retry. Cancellation requires confirmation. Success refreshes the catalog and record schemas and lets the user open the published object without resubmitting the change.
+
 A rejected definition returns `invalid_metadata_change`. When the server can locate the problem in a submitted object, the response includes an `issues` array with the object key, an optional field key, a JSON Pointer within the object document when available, a stable reason code and any safe localization parameters. For example, `invalid_type` can include the expected value kind, `value_out_of_range` can include the declared bounds, and an existing duplicate blocking a unique constraint produces `unique_conflict` at the corresponding `/settings/indexes/fields/{i}` or `/settings/indexes/groups/{i}` entry. The response omits internal diagnostics and existing record values.
 
 Under the publication lock, the migrator checks the accepted definition before planning physical changes. This preserves the source address when both checks would reject an edit. A change that needs conversion returns `migration_required` at the affected property, such as `/fields/amount/type`. Removing a field identifies its former path. The compiler reports `unknown_relation_target` or `invalid_relation_target` at the submitted target index before sorting the allowlist. It reports `duplicate_relation_target` and `invalid_target_count` on the list, and `invalid_inverse` on the reverse field's `inverseOf` property. A relation error may involve several declarations, so its address helps the author locate it without directing automatic source recovery to rewrite one endpoint.
@@ -326,7 +328,7 @@ The following administrative routes share the same catalog and authorization rul
 
 * `/crm/settings/catalogs` lists editable shared lists across active installation objects. Each list has a stable UUID. Select a list or its owning object to change the ordered values using the object draft.
 * `/crm/settings/localization` edits [installation captions](LOCALIZATION.md#installation-captions) by object.
-* `/crm/settings/transfer` imports or exports [portable configuration](RECORD_EXCHANGE.md#portable-configuration). The browser sends the original JSON bytes of an imported package inside the preview and apply requests to retain exact numeric tokens.
+* `/crm/settings/transfer` imports and exports selected definitions and records, including [conflict review and confirmation](RECORD_EXCHANGE.md#portable-configuration).
 * `/crm/settings/metadata` reloads the published revision and lists archived objects and fields. Selecting an entry opens its owner. Reading this screen never applies pending files. Source recovery, offline migration and permanent retirement remain operator commands.
 
 #### Archiving and restoring definitions

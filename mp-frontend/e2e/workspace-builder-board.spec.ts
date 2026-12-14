@@ -31,6 +31,87 @@ test.beforeEach(async ({ iam, page }) => {
   } }))
 })
 
+test('transfer package keeps exact values, matches existing records and maps external references before confirmation', async ({ page }) => {
+  const second = 'ec05d73f-44a7-45bc-80e9-dbbc003b2554'
+  const existing = '77970ce7-e9f9-43a8-88fc-4ba267adac21'
+  const external = '64901900-bba0-4b2f-ba7e-10c97de237fe'
+  const pack = '{"format":"mpcrm.configuration","version":1,"objects":{},"records":[' +
+    '{"object":"Deal","id":"' + id + '","values":{"name":"Invoice","cost":123456789012345678.90,"parentId":"' + external + '"}},' +
+    '{"object":"Deal","id":"' + second + '","values":{"name":"Contract"}}]}'
+  const entry = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
+    properties: [{ path: '/settings/label', editable: true, value: 'Deals' }] }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [object] } }))
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: { revision, objects: [entry], fieldTypes: [], relationTargets: [] } }))
+  await page.route('**/api/web/records/Deal/query', route => {
+    expect(route.request().postDataJSON().fields).toEqual(['name'])
+    return route.fulfill({ json: { items: [
+      { id, version: 1, values: { name: 'Invoice' } }, { id: second, version: 1, values: { name: 'Contract' } },
+      { id: existing, version: 8, values: { name: 'Original' } },
+    ] } })
+  })
+  let applied = 0
+  let reviewed: object | undefined
+  await page.route('**/api/web/admin/configuration/*', route => {
+    const request = route.request()
+    const body = request.postDataJSON()
+    expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    if (request.url().endsWith('/export')) {
+      expect(body).toEqual({ objects: [], records: { Deal: [id, second] } })
+      return route.fulfill({ body: pack, contentType: 'application/json' })
+    }
+    expect(request.postData()).toContain(pack)
+    const result = { revision, objects: [], records: 1, conflicts: [], dependencies: {}, external: { [external]: 'Deal' },
+      matches: { [second]: [{ id: existing, version: 8, fields: ['name'], unique: false }] } }
+    if (request.url().endsWith('/apply')) {
+      expect(body).toEqual({ ...reviewed, digest: candidate })
+      applied++
+      return route.fulfill({ json: result })
+    }
+    expect(body.records).toEqual([id, second])
+    if (!body.decisions[second]) {
+      return route.fulfill({ json: { ...result, records: 2, conflicts: [{ object: 'Deal', code: 'duplicate' }] } })
+    }
+    expect(body.decisions).toEqual({ [second]: existing })
+    expect(body.replacements).toEqual({ [external]: existing })
+    reviewed = body
+    return route.fulfill({ json: { ...result, digest: candidate } })
+  })
+  await page.goto('/crm/settings/transfer')
+  const picker = (name: RegExp) => page.getByRole('combobox', { name })
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await picker(/Select records from/).click()
+  await page.getByRole('option', { name: /Deals/ }).click()
+  await page.keyboard.press('Escape')
+  for (const name of ['Invoice', 'Contract']) {
+    await picker(/Records to transfer/).click()
+    await page.getByRole('option', { name: new RegExp(name) }).click()
+    await page.keyboard.press('Escape')
+  }
+  const download = page.waitForEvent('download')
+  await button('Download JSON').click()
+  const file = await download
+  expect(file.suggestedFilename()).toBe('mpcrm.configuration.json')
+  await button('Import package').click()
+  await page.getByLabel('Configuration file').setInputFiles(await file.path())
+  await button('Preview').click()
+  await picker(/Decision.*Contract/).click()
+  await expect(page.getByRole('option', { name: 'Create a separate record' })).toBeVisible()
+  await page.getByRole('option', { name: /Existing record/ }).click()
+  await picker(/Replacement.*Deal/).click()
+  await expect(page.getByRole('option', { name: /Original/ })).toBeVisible()
+  await expect(page.getByRole('option', { name: /Invoice|Contract/ })).toHaveCount(0)
+  await page.getByRole('option', { name: /Original/ }).click()
+  await expect(button('Apply configuration')).toHaveCount(0)
+  await button('Preview').click()
+  await button('Apply configuration').click()
+  await button('Cancel').click()
+  expect(applied).toBe(0)
+  await button('Apply configuration').click()
+  await button('Confirm import').click()
+  await expect(page).toHaveURL('/crm/settings')
+  expect(applied).toBe(1)
+})
+
 test('resumes a background publication after reload and opens the object only after the job succeeds', async ({ page }) => {
   const fieldTypes = [{ key: 'expression', instanceOpen: true, properties: [
     { path: '/settings/expressionTemplate', editable: true }, { path: '/settings/materialized', editable: true },

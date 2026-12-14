@@ -1,37 +1,69 @@
 import { IconArrowsExchange } from '@tabler/icons-react'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { z } from 'zod'
 import { RecordRequestError, request, requestRaw } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { AttachmentControl, downloadFile } from '../ui/AttachmentControl'
 import { CrmField } from '../ui/CrmField'
 import { Modal } from '../ui/Modal'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
-import { Alert } from '../ui/feedback/Feedback'
+import type { RelationRecord } from '../ui/RelationControl'
+import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { useBuilderLabels } from './BuilderFields'
-import { caption, exported, type Manager } from './builder-model'
+import { BuilderMatches, type Resolutions } from './BuilderMatches'
+import { RecordPicker } from './RecordPicker'
+import { caption, setting, type Manager } from './builder-model'
+import {
+  envelope, InvalidPackage, packageLimit, parsePackage, review, selectionLimit, TransferLimit, type Review,
+} from './builder-transfer'
 import { quiet } from './runtime'
-import { objectKey } from './schema'
 
 type Props = {
   dark: boolean; data: Manager; csrfToken: string; onPublished: (key: string) => void
 }
 
-const review = z.object({
-  revision: z.string(), digest: z.string().regex(/^[0-9a-f]{64}$/).optional(), records: z.literal(0),
-  objects: objectKey.array(), dependencies: z.record(objectKey, objectKey.array()),
-  conflicts: z.array(z.object({ object: z.string(), path: z.string().optional(), code: z.string() })),
-})
 const path = 'admin/configuration/'
-const maxBytes = 16 * 1024 * 1024
-class InvalidPackage extends Error {}
+const noChoices = { decisions: {}, replacements: {} }
 
-// The parsed copy supplies names only. Forward the original package so
-// precise numeric defaults survive a trip through the browser unchanged.
-function envelope(source: string, objects: string[], keepExisting: string[], digest?: string) {
-  const options = JSON.stringify({ objects, keepExisting, digest })
-  return '{"package":' + source + ',' + options.slice(1)
+function TransferError({ dark, error }: { dark: boolean; error: Error }) {
+  const { b, problem } = useBuilderLabels(dark)
+  let title = problem(error)
+  if (error instanceof InvalidPackage) title = b('invalidPackage')
+  if (error instanceof TransferLimit) title = b('packageLimit')
+  if (error instanceof RecordRequestError) {
+    if (error.status === 413) title = b('packageLimit')
+    if (error.status === 409) title = b('stalePackage')
+    if (error.code === 'invalid_import') title = b('invalidImport')
+    if (error.code === 'missing_import_dependency') title = b('missingImport')
+    if (error.issues.length) title += ' · ' + error.issues.map(issue =>
+      [issue.object, issue.id, issue.field, issue.path, issue.code].filter(Boolean).join(' · ')).join(', ')
+  }
+  return <Alert dark={dark} tone="error" title={title} />
+}
+
+function Selection({ dark, disabled, label, items, labels, value, change }: {
+  dark: boolean; disabled: boolean; label: string; items: string[]; labels: Record<string, string>
+  value: string[]; change: (next: string[]) => void
+}) {
+  const { b } = useBuilderLabels(dark)
+  if (!items.length) return null
+  return <CrmField dark={dark} disabled={disabled} standalone widthUnits="full" fieldType="multi_enum" label={label}>
+    {control => <MultiChoiceControl {...control} items={items} itemLabels={labels} emptyLabel={label}
+      removeLabel={b('removeTarget')} value={value} onValueChange={change} />}
+  </CrmField>
+}
+
+function Summary({ dark, result }: { dark: boolean; result: Review }) {
+  const { b } = useBuilderLabels(dark)
+  return <>
+    {!!result.objects.length && <p className="wrap-anywhere">{b('modified')} · {result.objects.join(', ')}</p>}
+    {Object.entries(result.dependencies).map(([key, dependencies]) =>
+      <p key={key} className="wrap-anywhere">{b('depends')} · {key} → {dependencies.join(', ')}</p>)}
+    {result.records > 0 && <p>{b('importCount')} · {result.records}</p>}
+    {result.conflicts.map(({ object, code, path }, index) =>
+      <Alert key={index} dark={dark} tone="error" title={[object, path, b('conflict.' + code)].filter(Boolean).join(' · ')} />)}
+    {!result.conflicts.length && !result.objects.length && !result.records && <Alert dark={dark} tone="info" title={b('unchanged')} />}
+  </>
 }
 
 export function BuilderTransfer(props: Props) {
@@ -44,104 +76,155 @@ export function BuilderTransfer(props: Props) {
 }
 
 export function TransferDialog({ dark, data, csrfToken, onPublished, close, standalone }: Props & { close: () => void; standalone?: boolean }) {
-  const { action, primary, b, t, problem } = useBuilderLabels(dark)
+  const { action, primary, b, t } = useBuilderLabels(dark)
+  const client = useQueryClient()
   const [importing, mode] = useState(false)
-  const [files, choose] = useState<File[]>([])
-  const [available, setAvailable] = useState<string[]>()
   const [objects, select] = useState<string[]>([])
+  const [sources, chooseSources] = useState<Record<string, RelationRecord[]>>({})
+  const [files, choose] = useState<File[]>([])
+  const [records, chooseRecords] = useState<string[]>([])
   const [keep, preserve] = useState<string[]>([])
-  const eligible = data.objects.filter(item => item.instance && item.open)
-  const labels = Object.fromEntries(eligible.map(item => [item.key, caption(item) + ' · ' + item.key]))
-  const invalid = files.length > 1 || files.length === 1 && (!files[0].size || files[0].size > maxBytes)
+  const [resolutions, resolve] = useState<Resolutions>(noChoices)
+  const [report, setReport] = useState<Review>()
+  const [confirm, ask] = useState(false)
+
+  const custom = data.objects.filter(item => item.instance)
+  const definitions = custom.filter(item => item.open).map(item => item.key)
+  const active = custom.filter(item => !setting(item, 'archived')?.value).map(item => item.key)
+  const labels = Object.fromEntries(custom.map(item => [item.key, caption(item) + ' · ' + item.key]))
+  const selected = Object.values(sources).flatMap(rows => rows.map(row => row.id))
+  const count = importing ? records.length : selected.length
+  const overLimit = objects.length > selectionLimit || count > selectionLimit
   const send = { method: 'POST', csrfToken } as const
   const download = useMutation({
     ...quiet,
     mutationFn: async () => {
-      const result = await requestRaw(path + 'export', { ...send, body: { objects } })
+      const byObject = Object.fromEntries(Object.entries(sources).filter(([, rows]) => rows.length)
+        .map(([object, rows]) => [object, rows.map(row => row.id)]))
+      const result = await requestRaw(path + 'export', { ...send, body: { objects, records: byObject } })
       const blob = await result.blob()
       downloadFile(new File([blob], 'mpcrm.configuration.json', { type: 'application/json' }))
     },
   })
-  const check = useMutation({
+  const load = useMutation({
     ...quiet,
-    mutationFn: async () => {
-      const source = await files[0].text()
-      let keys: string[]
+    mutationFn: async (entries: File[]) => {
+      if (entries.length !== 1 || !entries[0].size) throw new InvalidPackage()
+      if (entries[0].size > packageLimit) throw new TransferLimit()
       try {
-        keys = Object.keys(exported.parse(JSON.parse(source)).objects)
+        return parsePackage(await entries[0].text())
       } catch {
         throw new InvalidPackage()
       }
-      if (!keys.length || keys.length > 200) throw new InvalidPackage()
-      const chosen = available ? objects : keys
-      const rawJSON = envelope(source, chosen, keep)
+    },
+    onSuccess: pack => { select(pack.objects); chooseRecords(pack.records) },
+  })
+  const pack = load.data
+  function refresh(error: Error) {
+    if (error instanceof RecordRequestError && error.status === 409) {
+      void client.invalidateQueries({ queryKey: ['crm', 'builder'] })
+    }
+  }
+  const check = useMutation({
+    ...quiet,
+    mutationFn: async () => {
+      if (!pack) throw new InvalidPackage()
+      const replacements = Object.fromEntries(Object.entries(resolutions.replacements).map(([key, row]) => [key, row.id]))
+      const selection = { objects, records, keepExisting: keep, decisions: resolutions.decisions, replacements }
+      const rawJSON = envelope(pack.source, selection)
       const result = review.parse(await request(path + 'preview', { ...send, rawJSON }))
       if (result.revision !== data.revision) throw new RecordRequestError(409)
-      return { result, source, keys, chosen, keep }
+      return { result, selection, source: pack.source }
     },
-    onSuccess: ({ keys, chosen }) => { setAvailable(keys); select(chosen) },
+    onSuccess: ({ result }) => setReport(result),
+    onError: refresh,
   })
   const preview = check.data
-  const result = preview?.result
+  const result = preview?.result.revision === data.revision ? preview.result : undefined
+  const ready = !!result?.digest && !result.conflicts.length && result.objects.length + result.records > 0
   const apply = useMutation({
     ...quiet,
     mutationFn: async () => {
-      if (!preview || !result?.digest || result.conflicts.length) throw new InvalidPackage()
-      const rawJSON = envelope(preview.source, preview.chosen, preview.keep, result.digest)
+      if (!preview || !ready || !result?.digest) throw new InvalidPackage()
+      const rawJSON = envelope(preview.source, preview.selection, result.digest)
       review.parse(await request(path + 'apply', { ...send, rawJSON }))
     },
     onSuccess: () => { close(); onPublished('') },
-    onError: () => check.reset(),
+    onError: error => { check.reset(); refresh(error) },
   })
-  const busy = download.isPending || check.isPending || apply.isPending
-  const error = download.error ?? check.error ?? apply.error
-  const reset = () => { check.reset(); apply.reset(); download.reset() }
+  const busy = download.isPending || load.isPending || check.isPending || apply.isPending
+  const error = load.error ?? download.error ?? check.error ?? apply.error
+  function invalidate(next?: Resolutions) {
+    check.reset()
+    apply.reset()
+    download.reset()
+    ask(false)
+    resolve(next ?? noChoices)
+    if (!next) setReport(undefined)
+  }
   function changeFiles(next: File[]) {
-    reset()
+    invalidate()
     choose(next)
-    setAvailable(undefined)
     select([])
     preserve([])
+    chooseRecords([])
+    chooseSources({})
+    load.reset()
+    if (next.length) load.mutate(next)
   }
-  const field = { dark, disabled: busy, standalone: true, widthUnits: 'full' } as const
-  const content = <section className="grid max-h-[85dvh] w-2xl max-w-full gap-3 overflow-auto p-4">
-      {!standalone && <h2 className="font-semibold">{b('transfer')}</h2>}
-      <p className="text-sm text-muted">{b('transferHint')}</p>
-      <div className="flex flex-wrap gap-2">
-        {[false, true].map(value => <ButtonControl key={String(value)} label={b(value ? 'importDefinitions' : 'exportDefinitions')}
-          appearance={value === importing ? primary : action} disabled={busy}
-          onClick={() => { if (value !== importing) { changeFiles([]); mode(value) } }} />)}
-      </div>
-      {importing && <CrmField {...field} fieldType="files" label={b('packageFile')} issue={invalid ? b('invalidPackage') : undefined}>
-        {control => <AttachmentControl {...control} value={files} onValueChange={changeFiles} removeLabel={b('removeFile')} />}
-      </CrmField>}
-      {(!importing || available) && <CrmField {...field} fieldType="multi_enum" label={b('transferObjects')}>
-        {control => <MultiChoiceControl {...control} items={available ?? eligible.map(item => item.key)} itemLabels={labels}
-          emptyLabel={b('transferObjects')} removeLabel={b('removeTarget')} value={objects}
-          onValueChange={values => { reset(); select(values); preserve(keep.filter(key => values.includes(key))) }} />}
-      </CrmField>}
-      {importing && available && objects.some(key => labels[key]) && <CrmField {...field} fieldType="multi_enum" label={b('keep')}>
-        {control => <MultiChoiceControl {...control} items={objects.filter(key => labels[key])} itemLabels={labels}
-          emptyLabel={b('keep')} removeLabel={b('removeTarget')} value={keep} onValueChange={v => { reset(); preserve(v) }} />}
-      </CrmField>}
-      {result && <>
-        {result.objects.length > 0 && <p className="wrap-anywhere">{b('modified')} · {result.objects.join(', ')}</p>}
-        {Object.entries(result.dependencies).map(([key, dependencies]) =>
-          <p key={key} className="wrap-anywhere">{b('depends')} · {key} → {dependencies.join(', ')}</p>)}
-        {result.conflicts.map(({ object, code, path }, index) =>
-          <Alert key={index} dark={dark} tone="error" title={[object, path, code].filter(Boolean).join(' · ')} />)}
-        {!result.conflicts.length && !result.objects.length && <Alert dark={dark} tone="info" title={b('unchanged')} />}
-      </>}
-      {error && <Alert dark={dark} tone="error" title={error instanceof InvalidPackage ? b('invalidPackage') : problem(error)} />}
-      <footer className="flex flex-wrap justify-end gap-2">
-        <ButtonControl label={t('back')} appearance={action} disabled={busy} onClick={close} />
-        {!importing ? <ButtonControl label={b('download')} appearance={primary} onClick={() => download.mutate()}
-          disabled={busy || !objects.length || objects.length > 200} /> :
-          result?.digest && !result.conflicts.length && result.objects.length > 0 ?
-            <ButtonControl label={b('applyConfig')} appearance={primary} onClick={() => apply.mutate()} disabled={busy} /> :
-            <ButtonControl label={b('preview')} appearance={primary} onClick={() => check.mutate()}
-              disabled={busy || invalid || !files.length || !!available && !objects.length} />}
-      </footer>
-    </section>
+  const field = { dark, disabled: busy }
+  const blocked = busy || overLimit || !objects.length && !count
+  const content = <section className="grid max-h-[85dvh] w-2xl max-w-full grid-cols-1 gap-3 overflow-auto p-4">
+    {!standalone && <h2 className="font-semibold">{b('transfer')}</h2>}
+    <p className="text-sm text-muted">{b('transferHint')}</p>
+    <div className="flex flex-wrap gap-2">
+      {[false, true].map(value => <ButtonControl key={String(value)} label={b(value ? 'importDefinitions' : 'exportDefinitions')}
+        appearance={value === importing ? primary : action} disabled={busy}
+        onClick={() => { if (value !== importing) { changeFiles([]); mode(value) } }} />)}
+    </div>
+    {importing && <CrmField {...field} standalone widthUnits="full" fieldType="files" label={b('packageFile')}>
+      {control => <AttachmentControl {...control} value={files} onValueChange={changeFiles} removeLabel={b('removeFile')} />}
+    </CrmField>}
+    {load.isPending && <p role="status">{t('loading')}</p>}
+    {(!importing || pack) && <Selection {...field} label={b('transferObjects')} items={pack?.objects ?? definitions}
+      labels={labels} value={objects} change={values => { invalidate(); select(values); preserve(keep.filter(key => values.includes(key))) }} />}
+    {!importing && <>
+      <Selection {...field} label={b('recordSources')} items={active} labels={labels} value={Object.keys(sources)}
+        change={keys => { invalidate(); chooseSources(Object.fromEntries(keys.map(key => [key, sources[key] ?? []]))) }} />
+      {Object.entries(sources).map(([key, rows]) => <RecordPicker key={key} {...field} csrfToken={csrfToken} object={key}
+        label={b('transferRecords') + ' · ' + labels[key]} showId multiple value={rows} excluded={new Set(selected)}
+        change={next => { invalidate(); chooseSources({ ...sources, [key]: next }) }} />)}
+    </>}
+    {pack && <>
+      <Selection {...field} label={b('keep')} items={objects.filter(key => labels[key])}
+        labels={labels} value={keep} change={values => { invalidate(); preserve(values) }} />
+      <Selection {...field} label={b('transferRecords')} items={pack.records} labels={pack.labels}
+        value={records} change={values => { invalidate(); chooseRecords(values) }} />
+      {pack.records.length > 1 && <div>
+        <ButtonControl label={b(records.length ? 'clearRecords' : 'selectRecords')} disabled={busy} appearance={action}
+          onClick={() => { invalidate(); chooseRecords(records.length ? [] : pack.records) }} />
+      </div>}
+    </>}
+    {count > 0 && <p className="text-sm text-muted">{b('selectedRecords')} · {count} / {selectionLimit}</p>}
+    {overLimit && <Alert dark={dark} tone="error" title={b('selectionLimit')} />}
+    {result && <Summary dark={dark} result={result} />}
+    {pack && report && <>
+      {!result && !busy && !error && <Alert dark={dark} tone="info" title={b('reviewAgain')} />}
+      <BuilderMatches {...field} csrfToken={csrfToken} report={report} pack={pack} records={records} value={resolutions} change={invalidate} />
+    </>}
+    {error && <TransferError dark={dark} error={error} />}
+    <footer className="flex flex-wrap justify-end gap-2">
+      <ButtonControl label={t('back')} appearance={action} disabled={busy} onClick={close} />
+      {!importing ? <ButtonControl label={b('download')} appearance={primary} onClick={() => download.mutate()} disabled={blocked} /> :
+        ready ? <ButtonControl label={b('applyConfig')} appearance={primary} disabled={busy}
+          onClick={() => records.length ? ask(true) : apply.mutate()} /> :
+        pack && <ButtonControl label={b('preview')} appearance={primary} disabled={blocked}
+          onClick={() => { apply.reset(); check.mutate() }} />}
+    </footer>
+    {confirm && ready && result && <MessageDialog open dark={dark} tone="warning" size="md" title={b('confirmImportTitle')}
+      description={b('modified') + ' · ' + result.objects.length + '. ' + b('importCount') + ' · ' + result.records}
+      cancelLabel={t('cancel')} onClose={() => ask(false)}
+      confirm={{ label: b('confirmImport'), onClick: () => { ask(false); apply.mutate() } }} />}
+  </section>
   return standalone ? content : <Modal title={b('transfer')} open onClose={() => { if (!busy) close() }}>{content}</Modal>
 }

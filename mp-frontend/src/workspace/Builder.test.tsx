@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { Builder } from './Builder'
 import { preparationAvailable } from './BuilderPlan'
+import { changeDecision, parsePackage } from './builder-transfer'
 import { aggregateChoices, calculationPaths } from './builder-calculation'
 import { catalog, recordSchema, translateCatalog, translateSchema } from './schema'
 import { compileFields, fieldProblem, ImpreciseSource, newField, sourceFor } from './builder-model'
@@ -351,15 +352,33 @@ it('assigns a shared catalog without duplicating its options on the field', () =
   })
 })
 
+const first = '11111111-1111-4111-a111-111111111111'
+const second = '22222222-2222-4222-a222-222222222222'
+const existing = '33333333-3333-4333-a333-333333333333'
+
+it('rejects duplicate source IDs and oversized groups and prevents redirections through discarded package peers', () => {
+  const row = { object: 'Order', id: first, values: {} }
+  const pack = (records: unknown[]) => JSON.stringify({ format: 'mpcrm.configuration', version: 1, objects: {}, records })
+  expect(() => parsePackage(pack([row, { ...row, object: 'Invoice' }]))).toThrow()
+  expect(() => parsePackage(pack(Array.from({ length: 201 }, (_, index) => ({
+    ...row, id: first.slice(0, -3) + String(index).padStart(3, '0'),
+  }))))).toThrow()
+  expect(() => parsePackage(pack([]))).toThrow()
+  const peer = { id: first, version: 0, fields: ['code'], unique: false }
+  expect(changeDecision({ [second]: first }, { [second]: [peer] }, first, existing)).toEqual({ [first]: existing })
+  expect(changeDecision({ [second]: first }, { [second]: [{ ...peer, version: 3 }] }, first, existing))
+    .toEqual({ [first]: existing, [second]: first })
+})
+
 it('previews a schema-only JSON import, preserves numeric tokens and confirms the same package and digest', async () => {
   const { calls, published } = mount((url, init) => {
     if (init.method === 'GET') return Response.json({ ...metadata, objects: [custom] })
-    const review = { revision, objects: ['Invoice'], records: 0, dependencies: { Invoice: ['Order'] }, conflicts: [] }
+    const review = { revision, objects: ['Invoice'], records: 0, dependencies: { Invoice: ['Order'] }, conflicts: [], matches: {}, external: {} }
     if (url.endsWith('/configuration/preview')) return Response.json({ ...review, digest: candidate })
     return Response.json(review)
   })
   await click('Transfer configuration')
-  await click('Import definitions')
+  await click('Import package')
   const original = '{"format":"mpcrm.configuration","version":1,"objects":{"Invoice":{"settings":{"amount":123456789012345678.90}}},"records":[]}'
   const file = new File([original], 'input.json', { type: 'application/json' })
   Object.defineProperty(file, 'text', { value: async () => original })
@@ -378,15 +397,49 @@ it('previews a schema-only JSON import, preserves numeric tokens and confirms th
   })
 })
 
-it('rejects packages containing business records before sending a schema-only import', async () => {
+it('reviews package peers, preserves integer tokens and rechecks the decisions before applying', async () => {
+  const user = userEvent.setup()
+  const { calls, published } = mount((url, init) => {
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [custom] })
+    const review = { revision, objects: [], records: 1, dependencies: {}, external: {},
+      matches: { [second]: [{ id: first, version: 0, fields: ['code'], unique: true, groupId: 7 }] } }
+    if (JSON.parse(String(init.body)).decisions[second] === first) return Response.json({ ...review, conflicts: [], digest: candidate })
+    return Response.json({ ...review, records: 2, conflicts: [{ object: 'Order', code: 'duplicate', path: '/records/' + second }] })
+  }, 'transfer')
+  await click('Import package')
+  const source = '{"format":"mpcrm.configuration","version":1,"objects":{},"records":[' +
+    '{"object":"Order","id":"' + first + '","values":{"name":"A","code":9223372036854775807}},' +
+    '{"object":"Order","id":"' + second + '","values":{"name":"B","code":9223372036854775807}}]}'
+  const file = new File([source], 'orders.json')
+  Object.defineProperty(file, 'text', { value: async () => source })
+  fireEvent.change(await screen.findByLabelText('Configuration file'), { target: { files: [file] } })
+  await click('Preview')
+  await user.click(await screen.findByRole('combobox', { name: /Decision.*Order.*B/ }))
+  expect(screen.queryByRole('option', { name: 'Create a separate record' })).toBeNull()
+  await user.click(await screen.findByRole('option', { name: /Package.*Order.*A/ }))
+  expect(screen.queryByRole('button', { name: 'Apply configuration' })).toBeNull()
+  await click('Preview')
+  await click('Apply configuration')
+  expect(calls).toHaveBeenCalledTimes(3)
+  await user.click(await screen.findByRole('button', { name: 'Confirm import' }))
+  await waitFor(() => expect(published).toHaveBeenCalledWith(''))
+  const apply = calls.mock.calls[3]
+  expect(apply[0]).toBe('/api/web/admin/configuration/apply')
+  expect(apply[1].body).toContain(source)
+  expect(JSON.parse(String(apply[1].body))).toEqual({ ...JSON.parse(String(calls.mock.calls[2][1].body)), digest: candidate })
+  expect(JSON.parse(String(apply[1].body))).toMatchObject({
+    objects: [], records: [first, second], keepExisting: [], decisions: { [second]: first }, replacements: {},
+  })
+})
+
+it('rejects malformed business records locally before sending an import', async () => {
   const { calls } = mount(() => Response.json({ ...metadata, objects: [custom] }))
   await click('Transfer configuration')
-  await click('Import definitions')
+  await click('Import package')
   const original = JSON.stringify({ format: 'mpcrm.configuration', version: 1, objects: { Invoice: {} }, records: [{}] })
   const file = new File([original], 'data.json')
   Object.defineProperty(file, 'text', { value: async () => original })
   fireEvent.change(await screen.findByLabelText('Configuration file'), { target: { files: [file] } })
-  await click('Preview')
   await screen.findByRole('alert')
   expect(calls).toHaveBeenCalledTimes(1)
 })
@@ -661,7 +714,7 @@ it('opens a shared catalog from the directory in the owning object draft and rev
 
 it('opens the transfer tool directly from its settings route', async () => {
   mount(() => Response.json({ ...metadata, objects: [custom] }), 'transfer')
-  await screen.findByRole('button', { name: 'Import definitions' })
+  await screen.findByRole('button', { name: 'Import package' })
   expect(screen.getByRole('button', { name: 'Download JSON' })).toBeDisabled()
 })
 
@@ -859,7 +912,7 @@ it.each([{ admin: false, canManage: true }, { admin: true, canManage: false }])(
   'requires both administration and metadata update for the transfer route ($admin, $canManage)', async rights => {
     const { calls } = mount(() => Response.json({ ...metadata, objects: [custom] }), 'transfer', rights)
     await screen.findByRole('alert')
-    expect(screen.queryByRole('button', { name: 'Import definitions' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Import package' })).toBeNull()
     expect(calls).toHaveBeenCalledTimes(1)
   })
 
