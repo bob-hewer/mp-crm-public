@@ -1,0 +1,17 @@
+{
+  "select": "Select a value",
+  "and": "All conditions",
+  "or": "Any condition",
+  "match": "Match",
+  "negate": "Negate",
+  "add": "Add condition",
+  "group": "Add group",
+  "remove": "Remove",
+  "addValue": "Add value",
+  "saved": "Saved condition (read-only)",
+  "oneOf": "One of",
+  "notOneOf": "None of",
+  "has": "Includes record",
+  "limit": "Reduce the filter to 64 nodes, 10 levels and 16 KiB.",
+  "invalid": "Check the value"
+}

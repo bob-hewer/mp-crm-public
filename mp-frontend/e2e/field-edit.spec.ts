@@ -41,9 +41,12 @@ test('a delayed rejection keeps newer typing and a correction uses the last ackn
   await title.press('Enter')
   await sent
   await title.fill('Исправление')
+  const rejection = page.waitForResponse(response => response.request().method() === 'PATCH')
   release()
-  await expect(page.getByRole('alert')).toHaveClass('sr-only')
-  await expect(page.locator('[data-field-help=issue]')).toBeVisible()
+  await (await rejection).finished()
+  await page.evaluate(() => new Promise(requestAnimationFrame))
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.locator('[data-field-help=issue]')).toHaveCount(0)
   await expect(title).toHaveValue('Исправление')
   await title.press('Enter')
   await expect.poll(() => updates).toEqual([
@@ -484,4 +487,57 @@ test('Escape restores deleted rows, Shift+Enter inserts a newline, Enter accepts
   await expect(genres.getByText('Джаз')).toBeVisible()
   await expect(input).not.toBeFocused()
   await expect(genres).toHaveAttribute('data-field-mode', 'view')
+})
+
+test('schema-backed draft relations use the private revision, remote search and complete target IDs', async ({ page }) => {
+  const calls: { candidateField: string; search?: string }[] = []
+  const id = 'ce9100b6-47f4-4d37-b6ee-000000000001'
+  await page.route('**/api/web/records/User/query', async route => {
+    const query = route.request().postDataJSON()
+    expect(query.source).toEqual({ object: 'Album', id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', draftRevision: 7 })
+    calls.push(query)
+    await route.fulfill({ json: { items: query.search === 'Мар' || query.candidateField === 'people'
+      ? [{ id, version: 1, values: { fullName: 'Марина' } }] : [] } })
+  })
+  await page.goto('/e2e/relations.html?schema')
+  const single = page.locator('[data-field-type=relation]')
+  await single.getByRole('combobox').fill('Мар', { timeout: 5000 })
+  await page.getByRole('option', { name: 'Марина' }).click()
+  expect(calls.at(-1)).toMatchObject({ candidateField: 'owner', search: 'Мар' })
+  await expect(page.locator('output')).toContainText('"ownerId":"' + id + '"')
+  await expect(single.getByRole('link')).toHaveAttribute('href', '/crm/User/record/' + id)
+  const many = page.locator('[data-field-type=relation_many]')
+  await many.getByRole('button', { name: 'Поиск' }).click()
+  await page.getByRole('checkbox', { name: 'Марина' }).click()
+  await page.getByRole('button', { name: 'Применить' }).click()
+  await expect(page.locator('output')).toContainText('"people":[{"id":"' + id + '"}]')
+})
+
+test('schema-backed collections keep the last pending row and normalize it before a form submit', async ({ page }) => {
+  await page.goto('/e2e/relations.html?schema')
+  const output = page.locator('output')
+  const emails = page.locator('[data-field-type=multi_email] input')
+  await emails.first().fill('Test@EXAMPLE.ORG', { timeout: 5000 })
+  await expect(output).toContainText('"emails":["Test@example.org"]')
+  await emails.first().press('Enter')
+  await emails.last().fill('second@example.org')
+  await expect(output).toContainText('"emails":["Test@example.org","second@example.org"]')
+  await emails.last().press('Escape')
+  await expect(output).toContainText('"emails":["Test@example.org"]')
+  const contacts = page.locator('[data-field-type=multi_contact]')
+  await contacts.getByRole('textbox').first().fill('Music@TEST.ORG')
+  await contacts.getByRole('textbox').last().fill('Work')
+  await expect(output).toContainText('"contacts":[{"kind":"email","value":"Music@test.org","label":"Work"}]')
+})
+
+test('a schema-backed draft submits a versioned rich document and a zone-free calendar date', async ({ page }) => {
+  await page.goto('/e2e/relations.html?schema')
+  const editor = page.locator('[data-field-type=rich_text]').getByRole('textbox')
+  await editor.fill('Концерт', { timeout: 5000 })
+  const output = page.locator('output')
+  await expect(output).toContainText('"notes":{"schemaVersion":1,"doc":{"type":"doc"')
+  await expect(output).toContainText('"text":"Концерт"')
+  const date = page.locator('[data-field-type=date] input')
+  await date.pressSequentially('31122026')
+  await expect(output).toContainText('"due":"2026-12-31"')
 })

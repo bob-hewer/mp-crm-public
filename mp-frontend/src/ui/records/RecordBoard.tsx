@@ -10,6 +10,8 @@ export type BoardColumn<T> = {
   label: string
   heading: ReactNode
   summary?: ReactNode
+  total?: number
+  footer?: ReactNode
   records: readonly T[]
 }
 
@@ -53,7 +55,7 @@ function Lane<T>({ column, emptyLabel, isDropTarget, children, empty }: {
         ? 'bg-record-selection/10 inset-ring inset-ring-record-selection/50' : 'bg-elevated'}`}>
       <header className="mb-3 flex flex-wrap items-center gap-1.5 px-1 pt-1">
         <h2>{column.heading}</h2>
-        <span className={`text-muted ${textClasses('small')}`}>{column.records.length}</span>
+        <span className={`text-muted ${textClasses('small')}`}>{column.total ?? column.records.length}</span>
         <span className={`ms-auto text-muted ${textClasses('numbers', 'sm')}`}>{column.summary}</span>
       </header>
       <div data-items className="relative grid gap-2">
@@ -64,6 +66,7 @@ function Lane<T>({ column, emptyLabel, isDropTarget, children, empty }: {
           </div>
         )}
       </div>
+      {column.footer}
     </section>
   )
 }

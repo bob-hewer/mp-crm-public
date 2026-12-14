@@ -1,0 +1,44 @@
+import { z } from 'zod'
+import { recordRow, request, type RecordValues } from '../records'
+
+export const transition = z.object({
+  kind: z.enum(['move', 'cancel', 'complete', 'reopen']), to: z.string(), from: z.string(), required: z.string().array().optional(),
+})
+export const pipeline = z.object({
+  version: z.int(), modelRevision: z.string(), field: z.string(), stage: z.string(),
+  kind: z.enum(['start', 'normal', 'success', 'failure']), transitions: transition.array(),
+  history: z.array(z.object({
+    stage: z.string(), enteredAt: z.string(), exitedAt: z.string().optional(), durationSeconds: z.int().nonnegative(),
+  })), nextBefore: z.int().optional(),
+})
+export type Edge = z.infer<typeof transition>
+
+export async function transitionRecord(path: string, csrfToken: string, body: {
+  modelRevision: string; version: number; to: string; values: RecordValues
+}, idempotencyKey: string) {
+  const command = { method: 'POST', csrfToken, body } as const
+  recordRow.parse(await request(path + '/transition-preview', command))
+  return recordRow.parse(await request(path + '/transition', { ...command, idempotencyKey }))
+}
+
+// Repeated visits stay in the log. On the strip a previous stage can itself
+// be an allowed return destination. Show that arrow in its last position once.
+export function arrows(current: string, history: { stage: string }[], transitions: Pick<Edge, 'to' | 'kind'>[]) {
+  const visited = [...new Set([current, ...history.map(item => item.stage)])].reverse()
+  return [...visited, ...transitions.filter(edge => edge.kind === 'move' && !visited.includes(edge.to)).map(edge => edge.to)]
+}
+
+export function elapsed(seconds: number) {
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map(value => value.toString().padStart(2, '0')).join(':')
+}
+
+// Options carry user-defined sRGB hex colours, independent of the UI palette.
+export function paint(value: string | undefined) {
+  if (!value || !/^#[a-f0-9]{6}$/i.test(value)) return
+  const [r, g, b] = [1, 3, 5].map(i => {
+    const s = Number.parseInt(value.slice(i, i + 2), 16) / 255
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+  })
+  return { backgroundColor: value, color: r * .2126 + g * .7152 + b * .0722 > .179 ? '#000' : '#fff' }
+}

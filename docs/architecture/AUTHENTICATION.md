@@ -103,4 +103,8 @@ Both password login and rotation accept `rememberMe`. Omit it or use `false` for
 
 The recovery URL uses the configured browser origin and the fragment `/reset-password#resetKey=…`. Deliver it privately. The server sends no email and stores only a digest, the administrator's ID and a one-hour deadline. Reissuing a link supersedes the earlier one. Redemption rechecks the issuing administrator's current grant. A password change or a block invalidates outstanding links for the target. Blocking an administrator also withdraws invitations and recovery links they issued.
 
+The [Accounts dialog](../../mp-frontend/src/workspace/Accounts.tsx) in the administrator menu issues an invitation for a login. Before requesting a recovery link or unblocking an account it resolves the exact normalized login through the User record query, displays the person's name and login and waits for explicit confirmation. The IAM endpoint checks the administrator and the target account. Unblocking an account leaves [IP restrictions](#password-sign-in-limits-in-go) unchanged.
+
+The dialog checks the returned origin, route, fragment and expiry before displaying a one-use URL and its local expiry time. It keeps the result only while open, outside the query cache and browser history. The administrator can copy the URL explicitly. A lost response requires another explicit request.
+
 Password replacement and account blocking revoke existing browser sessions in the same commit. A browser request checks the session digest against PostgreSQL together with the active account, including on a session cache hit. Live sockets recheck the durable session without renewing it. The [session monitor](../ARCHITECTURE.md#durable-browser-sessions) propagates cache invalidations separately.

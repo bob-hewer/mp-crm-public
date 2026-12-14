@@ -16,6 +16,10 @@ Keep cached pages private to the identity, request, schema and permissions. A ch
 
 [RecordTable](../../mp-frontend/src/ui/records/RecordTable.tsx) fills the available width with horizontal separators. It sorts local data by one column or delegates ordering to its host. A server-backed table must order the complete selection before paging. The [virtual viewport](../../mp-frontend/src/ui/records/table-window.ts) uses measured row heights and a sticky header. Both axes share one focusable scroll container and the [common overlay scrollbars](CLIENT_RUNTIME.md#scrolling-and-text-selection). A focused cell can stay mounted outside the visible range while its row remains in the loaded page.
 
+The [live table](../../mp-frontend/src/ui/records/LiveRecordTable.tsx) initializes ordering from `initialSort` and reports subsequent server orders, subscription status and totals to its host. The optional `onRowOpen` handler lets users open a loaded record by clicking its row or pressing Enter on the focused row.
+
+When a byte-limited window ends before the visible range, the table requests a new window at the first visible row. If a page with a continuation fits inside the viewport, explicit previous and next actions take over. Each forward step uses the returned row count, and the table remembers prior offsets for backward navigation. This keeps one live subscription and avoids an endless loop of requests for a page too short to scroll. A new selection or sort resets the offset and page history.
+
 ## Planned React behavior
 
 * Let narrow workspaces use the responsive gallery where appropriate. Preserve unresolved edits even when their rows leave the loaded page. Activate the common field editor on intentional pointer or keyboard entry, preserving text alignment.

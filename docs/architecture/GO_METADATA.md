@@ -296,6 +296,16 @@ The first publication creates the factory System identity with a stable UUID, se
 
 An installation marker outside PostgreSQL prevents silently initializing an empty namespace after the loss of accepted CRM tables. Preserve it together with the database. Relation OIDs and column positions identify accepted physical storage. Restoring a logical dump with new OIDs needs a deliberate verification and re-baselining procedure, which this version does not provide. Structural checks cannot restore rows, detect every direct SQL edit or distinguish a first installation after the loss of both the database and its external installation state.
 
+#### Browser object builder
+
+The [React builder](../../mp-frontend/src/workspace/Builder.tsx) starts a new installation object from its key and label. It offers field types supported by the record editor and open in the manager, including attachments and images. An image can serve as the avatar, the cover or a regular field. Checking a boolean field can make another new field required. The builder leaves generated fields to the compiler.
+
+On a new object an enum can define a simple [pipeline](GO_PIPELINES.md). The first option is the start, the last two are success and failure. Each active stage initially allows advancing or cancelling. Administrators can select distinct destinations for each active stage, including branches and returns. The builder checks reachability before preview. Enabling reopening adds a transition from each terminal stage to the start.
+
+The manager view supplies available properties, targets, permissions and the base revision. It can omit settings. Before renaming an existing installation object or adding fields, the builder requests its complete authored definition through a [configuration export](RECORD_EXCHANGE.md) with no records. Without that source the definition stays read-only. This includes factory objects. The preview shows the candidate's visible field list. Confirmation sends the same complete request against the original revision. A stale revision requires reloading the object and reconciling changes.
+
+For an existing object the permissions tab independently reads the [object policy](ACL.md). It edits basic create, read, update and delete scopes of General. Multiple grants per action and field-specific grants stay read-only. Saving preserves the other grants and ownership settings and checks the policy revision.
+
 #### Archiving and restoring definitions
 
 Save the complete installation document through the manager or `mpcrm metadata save` with `settings.archived` set to `true` on the object or field. For example, an installation object with one archived field can have the document `{"fields":{"detail":{"type":"short_text","settings":{"archived":true}}}}`. To restore it, submit the same document with that flag cleared at the current publication revision. The usual authorization, factory protection, validation and concurrency checks apply. Use synchronous publication for these operations.

@@ -180,7 +180,7 @@ export function FieldSample({ fieldType, ...props }: Sample & { fieldType: Field
   const contact: ContactValue = { kind: 'email', text: examples.email.initial, note: t('work') }
   const message = diagnostics[props.locale ?? 'ru']
   function numeric(type: 'integer' | 'decimal', input: string): PreparedDraft<string> {
-    const result = checkInput({ type }, input)
+    const result = checkInput({ type, settings: type === 'decimal' ? { precision: 2 } : undefined }, input)
     if (result.status === 'ok') return { value: result.value == null ? '' : String(result.value) }
     return { issue: result.status === 'unresolved' ? message('unchecked') : describeIssue(result, message) }
   }

@@ -1,0 +1,117 @@
+import { format, parseISO } from 'date-fns'
+import type { RecordProjection, RecordValues } from '../records'
+import { InputControl } from '../ui/ActionControls'
+import { CalendarControl } from '../ui/CalendarControl'
+import { durationSeconds, temporalIssue } from '../ui/calendar-values'
+import { SelectControl } from '../ui/ChoiceControls'
+import type { FieldControl } from '../ui/CrmField'
+import { CurrencyControl } from '../ui/CurrencyControl'
+import { describeIssue } from '../ui/feedback/messages'
+import { checkInput, type EditorField } from '../ui/feedback/validation'
+import { useFieldDraft, useFieldSession } from '../ui/field-edit'
+import { useFieldContent } from '../ui/field-presentation'
+import { MultiChoiceControl } from '../ui/MultiChoiceControl'
+import { PhoneControl } from '../ui/PhoneControl'
+import { UrlControl } from '../ui/UrlControl'
+import { SwitchControl, TextareaControl } from '../ui/ValueControls'
+import { useInputLabels } from './input-labels'
+import type { RecordInputProps } from './RecordInput'
+import { options } from './schema'
+
+export const scalarTypes = new Set([
+  'short_text', 'long_text', 'phone', 'url', 'email', 'boolean', 'integer', 'decimal',
+  'currency', 'date', 'datetime', 'duration', 'enum', 'multi_enum',
+])
+const currencies = Intl.supportedValuesOf('currency')
+
+type Value = string | string[] | boolean | null
+type Draft = { value: Value; unit: string }
+type Parsed = { values: RecordValues; issue?: string; warning?: string }
+
+function duration(seconds: number) {
+  return [Math.floor(seconds / 86400), Math.floor(seconds / 3600) % 24, Math.floor(seconds / 60) % 60, seconds % 60]
+    .map(value => String(value).padStart(2, '0')).join(':')
+}
+
+export function RecordScalar({ control, name, field, row, mode, onChange, onInvalid }: RecordInputProps & { control: FieldControl }) {
+  const { t, locale, feedback } = useInputLabels()
+  const kind = field.component ?? field.type
+  const key = field.attributes.find(item => item.role === 'value')!.key
+  const currency = field.attributes.find(item => item.role === 'currency')?.key
+  const fixed = typeof field.settings?.currency === 'string' ? field.settings.currency : undefined
+  const choices = options(field)
+  const allowed = row.ruleStates?.[name]?.optionKeys
+  const items = choices.filter(item => item.active && (!allowed || allowed.includes(item.key))).map(item => item.key)
+  const itemLabels = Object.fromEntries(choices.map(item => [item.key, item.label]))
+  const settings: NonNullable<EditorField['settings']> = { ...field.settings, options: choices,
+    required: mode === 'saved' && control.required }
+  const editing = useFieldSession()?.editing
+  function read(record: RecordProjection): Draft {
+    const saved = record.values[key]
+    const stored = currency && record.values[currency]
+    let value: Value
+    if (kind === 'multi_enum') value = Array.isArray(saved) ? saved.filter(item => typeof item === 'string') : []
+    else if (kind === 'boolean') value = typeof saved === 'boolean' ? saved : null
+    else if (kind === 'duration' && typeof saved === 'number') value = duration(saved)
+    else if (kind === 'datetime' && typeof saved === 'string') value = format(parseISO(saved), 'yyyy-MM-dd HH:mm')
+    else value = saved == null ? '' : String(saved)
+    return { value, unit: typeof stored === 'string' && stored ? stored : fixed ?? '' }
+  }
+
+  function parse({ value, unit }: Draft): Parsed {
+    const text = String(value ?? '')
+    if (kind === 'date' || kind === 'datetime') {
+      if (!text) return { values: { [key]: null }, issue: settings.required ? feedback('required') : undefined }
+      const invalid = temporalIssue(kind, text)
+      if (invalid) return { values: { [key]: text }, issue: t(invalid) }
+      if (kind === 'date') return { values: { [key]: text } }
+      const instant = parseISO(text.replace(' ', 'T'))
+      if (format(instant, 'yyyy-MM-dd HH:mm') !== text) return { values: { [key]: text }, issue: t('calendarTimeFormat') }
+      return { values: { [key]: instant.toISOString() } }
+    }
+    const input = kind === 'duration' && text ? durationSeconds(text, 'seconds') : value
+    if (input === undefined) return { values: { [key]: text }, issue: feedback('incomplete_value') }
+    const result = checkInput({ type: currency ? 'decimal' : kind, settings }, input)
+    const amount = result.status === 'ok' ? result.value : input
+    const values: RecordValues = { [key]: amount }
+    if (currency) values[currency] = amount == null ? null : unit || null
+    if (result.status === 'invalid' || result.status === 'incomplete') return { values, issue: describeIssue(result, feedback) }
+    if (currency && amount != null && !unit) return { values, issue: feedback('invalid_currency') }
+    return { values, warning: result.status === 'ok' && result.warning ? feedback(result.warning.code) : undefined }
+  }
+  const [draft, change] = useFieldDraft(() => read(row), draft => parse(draft).values, read, value => {
+    const result = parse(value)
+    return result.issue ? { issue: result.issue } : { value, warning: result.warning }
+  }, { field: name, local: mode !== 'saved' ? { row, onChange(next) {
+    const result = parse(next)
+    onInvalid?.(name, result.issue)
+    onChange?.(result.values)
+  } } : undefined })
+  const { value, unit } = draft
+  const text = String(value ?? '')
+  const update = (value: Value) => change({ value, unit })
+  const clearLabel = editing ? t('clear') : undefined
+  const clear = clearLabel ? { label: clearLabel, onClear: () => update('') } : undefined
+  const input = { ...control, value: text, onValueChange: update }
+  const select = { ...control, items, itemLabels, emptyLabel: t('empty') }
+  useFieldContent({ filled: !!text, copyText: text })
+  switch (kind) {
+    case 'boolean': return <SwitchControl label={control.label} checked={value === true} onCheckedChange={update}
+      appearance={{ ...control.appearance, variant: 'ghost' }} />
+    case 'enum': return <SelectControl {...select} value={text || null} onValueChange={update} />
+    case 'multi_enum': return <MultiChoiceControl {...select} removeLabel={t('remove')} value={Array.isArray(value) ? value : []}
+      onValueChange={update} />
+    case 'currency': return <CurrencyControl {...control} locale={locale} unitLabel={t('unit')} emptyLabel={t('empty')}
+      value={{ amount: text, unit }} units={fixed ? [fixed] : unit && !currencies.includes(unit) ? [unit, ...currencies] : currencies}
+      clearLabel={clearLabel} onValueChange={next => change({ value: next.amount, unit: next.unit })} />
+    case 'date':
+    case 'datetime':
+    case 'duration': return <CalendarControl {...input} kind={kind} locale={locale} t={t}
+      clearLabel={clearLabel} durationPrecision="seconds" />
+    case 'long_text': return <TextareaControl {...input} clear={clear} />
+    case 'phone': return <PhoneControl {...input} countryLabel={t('country')} locale={locale} clearLabel={clearLabel} />
+    case 'url': return <UrlControl {...input} clearLabel={clearLabel} />
+    default: return <InputControl {...input} clear={clear}
+      inputMode={kind === 'integer' ? 'numeric' : kind === 'decimal' ? 'decimal' : kind === 'email' ? 'email' : 'text'} />
+  }
+}

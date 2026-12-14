@@ -12,6 +12,8 @@ Every read here returns `scope` with catalog `revision`, `acl` revision, `object
 
 The scope includes readable sources of virtual calculations used by a projection, filter, sort, group or measure. For example, changing a company's limit can change a sum over purchases without advancing any purchase version. Subscribe to both objects and repeat the aggregate on a change to either. Follow virtual inputs transitively up to a stored value, whose own object reports changes. The server applies the [program visibility rules](CALCULATIONS.md#computed-fields-in-go) before exposing dependency names. A private calculation still returns its independently authorized result. Its undisclosed sources cannot be followed through this scope.
 
+The [React presentation hook](../../mp-frontend/src/workspace/presentation.ts) follows up to four object journals per mounted projection, leaving room for other views under the connection limit. The visible page also rereads its HTTP selection every 15 seconds to cover wider dependency sets, reconnects and time-dependent criteria. A revision mismatch invalidates the response. A journal reset reloads the account and CRM queries.
+
 An individual row can be reused across modes under that scope only for the same object, ID, version and field projection. Reusing an entire page also requires identical criteria, sort, position, page size and count request. Include the group predicate or calendar boundaries and mappings when comparing criteria. A column's page and a records widget have the ordinary query page shape. Separate endpoints let the client refresh one widget, source or column independently.
 
 The [root limit](RECORDS.md#root-record-limit) applies across all streams in the request. The default per stream is the smaller of 50 and 200 divided by the number of streams, rounded down. Reduce explicit limits if their sum exceeds 200. Columns and calendar sources also share a 4 MiB page budget. For HTTP 413 narrow the request or load streams separately. An invalid cursor requires restarting that selection.
@@ -25,6 +27,8 @@ Send `POST /kanban` with columns in display order. Each entry in `columns` in th
 ```
 
 For an ordinary group use `POST /kanban/move`. A sortable field on the card can store manual order. Send the destination value and the new sorting value together, for example `{"object":"Deal","id":"f30bf683-20ab-407a-b45d-b220cd9852b7","version":3,"groupBy":"phase","value":"done","orderField":"rank","order":5}`. Omit both order properties to retain the rank. Equal ranks use the normal ID tie-breaker. For a pipeline stage use the card's `transition-preview` and `transition` operations instead. Include the order change in the transition inputs. The record writer rejects ordinary changes to a pipeline stage.
+
+The [React board](../../mp-frontend/src/workspace/Boards.tsx) groups the table's search and filter by a filterable checkbox or fixed single choice. It reserves one of the 32 columns for empty values. Each column displays its server total and loads more rows independently. Moving between columns keeps the original rank. A pipeline field has ordinary updates disabled. Before moving a card the client checks its current stage, allowed transitions and both revisions, then previews the proposed move. A rejected move leaves the original placement intact. The user can open the card to supply additional values.
 
 ## Object and global calendars
 
@@ -47,6 +51,8 @@ Both move requests require `Idempotency-Key`. The adapter maps the command insid
 ## Dashboard datasets and table totals
 
 Send `POST /analytics` per widget. Use `query.filter` or `query.filterText` and `query.search` to restrict the entire dataset. Counts and reductions operate in SQL over all active matches before pagination.
+
+The React analytics view shows a count for the selection or a bar for each group. A numeric measure adds its sum and average. Currency measures require a fixed currency in this view. Selecting a result requests a records page with the server's drilldown predicate. The client never reconstructs that predicate from the displayed label.
 
 ```json
 {"kind":"chart","object":"Deal","query":{"filterText":"rank > 0"},"groupBy":["phase"],"measures":[{"op":"count"},{"op":"sum","field":"price"},{"op":"avg","field":"price"}]}

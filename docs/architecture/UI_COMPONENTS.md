@@ -19,7 +19,7 @@ Use the [published editor schema](FIELD_VALUES_GO.md#browser-editor) to decide w
 
 ## Where fields appear
 
-A CRM field combines its caption, help, state and value with the appropriate control. A grouped control joins adjacent primitives inside one field. A [layout group](LAYOUTS.md) arranges multiple fields. Choose the [layout and editing policy](CLIENT_RUNTIME.md#crm-fields) independently. Card fields own an edit session, while administrative fields stay outlined and leave submission to the enclosing form.
+A CRM field combines its caption, help, state and value with the appropriate control. A grouped control joins adjacent primitives inside one field. A [layout group](LAYOUTS.md) arranges multiple fields. Choose the [layout and editing policy](CLIENT_RUNTIME.md#crm-fields) independently. Card fields own an edit session. All other forms use administrative fields, which stay outlined and leave submission to the enclosing form. Follow [button sizing](CLIENT_RUNTIME.md#control-primitives) for the corresponding surface.
 
 | Surface | Intended placement and behavior |
 | --- | --- |
@@ -123,7 +123,7 @@ Use the [relation response](RECORDS.md#relation-labels-and-navigation) for each 
 | `image` | Respect the field's avatar or cover role. Use the prepared size requested for the placement, retain the original only where access allows it and surface [image validation failures](GO_IMAGES.md#limits-and-failure-handling) on the field. |
 | `attachments` | Show the authorized file entries with download and removal actions where permitted. Keep pending uploads and errors visible. Attach the returned file identities through the [record operation](GO_ATTACHMENTS.md#stage-a-file). |
 
-The [Storybook field examples](../../mp-frontend/src/ui/Fields.stories.tsx) use local files and images. A future attachment browser should render expandable field folders followed by related-record folders. Load each [tree level](GO_ATTACHMENTS.md#expand-the-attachment-tree) on demand. Honor returned limits and access decisions at every step.
+The [Storybook field examples](../../mp-frontend/src/ui/Fields.stories.tsx) use local files and images. The [card browser](../../mp-frontend/src/workspace/Activity.tsx) renders expandable field folders followed by related-record folders. Load each [tree level](GO_ATTACHMENTS.md#expand-the-attachment-tree) on demand. Honor returned limits and access decisions at every step.
 
 ## Generated and calculated fields
 

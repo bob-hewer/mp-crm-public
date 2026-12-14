@@ -142,6 +142,12 @@ Standard application scenarios should be implemented through platform configurat
 
 Equivalent operations, mechanisms, and user interface elements must behave consistently across all areas of the application.
 
+Only record cards use two-state fields. Filters, settings, workflow forms and other dialogs use administrative fields. Settings and administrative action buttons match the height of their fields. Complete, cancel and reopen buttons are one size smaller than ordinary interface buttons.
+
+An expanded card fills the work area. Administrators must be able to configure the actual rendered card in place without shifting its contents. Ellipsis menus and dialogs provide the commands to add widgets, rows and fields. The compact and expanded layouts can be configured independently.
+
+A pipeline strip must show prior stages, the current stage and allowed transitions, preserving branches. Terminal actions and reopening are separate. A clock opens the transition log with time spent at each stage.
+
 When field validation rejects a record save, its editor must stay open with
 the user's input intact. Identify each reported field, mark its control in
 red, and explain what must be corrected. This applies to built-in and

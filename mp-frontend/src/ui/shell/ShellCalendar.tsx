@@ -112,7 +112,10 @@ const appearance = {
   popoverCloseContent: <IconX aria-hidden className="size-5" />,
 } satisfies CalendarOptions
 
-type CalendarEntry = CalendarRange & { id: string; title: string; resourceId?: string; resourceIds?: string[]; color?: string }
+type CalendarEntry = CalendarRange & {
+  id: string; title: string; resourceId?: string; resourceIds?: string[]; color?: string
+  editable?: boolean; durationEditable?: boolean
+}
 
 // FullCalendar refreshes render hooks on scale changes. Keep overflow tooltips
 // mounted when the event itself and its displayed time did not change.
@@ -141,7 +144,7 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
   records: readonly T[]
   sourceLabel?: (record: T) => string
   open: (record: T) => void
-  onReschedule?: (id: string, range: CalendarRange, resourceId?: string) => void
+  onReschedule?: (id: string, range: CalendarRange, resourceId?: string, revert?: () => void) => void
   setup?: CalendarSetup
 }) {
   const { t, locale, dark } = context
@@ -156,7 +159,8 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
   const CalendarSurface = timeline ? TimelineMotion : CalendarSchedule
   const [title, setTitle] = useState('')
   const [anchor, setAnchor] = useState(today.getTime())
-  const views = useMemo(() => ({ ...appearance.views, ...setup?.options.views }), [setup?.options.views])
+  const views = useMemo(() => ({ ...appearance.views, ...setup?.options.views,
+    timeGrid: { ...timeSlots, ...setup?.options.views?.timeGrid } }), [setup?.options.views])
   const groups = setup?.groups(mode) ?? workspaceViews
   const [previous, next] = mode.endsWith('Hour') ? [t('previousHour'), t('nextHour')]
     : mode.endsWith('Week') ? [t('previousWeek'), t('nextWeek')]
@@ -168,6 +172,8 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
     id: record.id, title: record.title, start: record.date, end: record.end, allDay: record.allDay,
     ...(record.resourceIds ? { resourceIds: record.resourceIds } : record.resourceId && { resourceId: record.resourceId }),
     ...(record.color && { color: record.color }),
+    ...(record.editable !== undefined && { editable: record.editable }),
+    ...(record.durationEditable !== undefined && { durationEditable: record.durationEditable }),
     extendedProps: { position, source: sourceLabel?.(record) },
   })), [records, sourceLabel])
 
@@ -248,7 +254,9 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
             {...(setup?.hideTimelineHeader && { tableHeaderClass: 'invisible h-0 overflow-hidden' })}
             {...timeline?.options} initialView={mode} initialDate={timeline?.options.mpTimeline.center ?? anchor} locale={locale === 'ru' ? ru : 'en'}
             headerToolbar={false} height="100%" eventsHint={t('events')} noEventsContent={t('noEvents')} allDayText={t('allDay')}
-            datesSet={({ view }) => {
+            datesSet={info => {
+              setup?.options.datesSet?.(info)
+              const { view } = info
               if (setup?.timeline) return
               setMode(view.type)
               setAnchor(view.calendar.getDate().getTime())
@@ -268,7 +276,7 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
             eventChange={({ event, revert }) => {
               if (!event.start || !event.end || event.end <= event.start) return revert()
               const resource = resources ? event.getResources()[0] : undefined
-              onReschedule?.(event.id, { date: event.start, end: event.end, allDay: event.allDay }, resource?.id)
+              onReschedule?.(event.id, { date: event.start, end: event.end, allDay: event.allDay }, resource?.id, revert)
             }}
             eventContent={({ event, timeText, view }) => {
               const source = event.extendedProps.source

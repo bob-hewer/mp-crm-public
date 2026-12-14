@@ -77,6 +77,10 @@ export const test = base.extend<{ iam: BrowserIAM }>({
           iam.state = 'login_required'
           await route.fulfill({ status: 204 })
           break
+        case 'POST /api/web/iam/password/reset':
+          iam.state = 'login_required'
+          await route.fulfill({ status: 204 })
+          break
         case 'POST /api/web/iam/register':
           iam.state = 'login_required'
           await route.fulfill({ status: 201, body: '' })

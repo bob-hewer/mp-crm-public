@@ -42,6 +42,8 @@ Effects target distinct writable fields. A `set` effect supplies a non-null `val
 
 ## Read and transition a card
 
+The [card strip](../../mp-frontend/src/workspace/PipelineStrip.tsx) shows past visits in their most recent positions, the current stage and permitted moves. Branches leaving the current stage share one position. A previously visited destination is actionable only if the server still offers the edge. Additional moves appear in an overflow menu. The clock opens a paginated log of entry times, exit times and elapsed durations, including repeated visits. Success and failure actions have separate buttons. A terminal card shows its status and any permitted reopening choices. Required inputs open in a form before preview. The [board](../../mp-frontend/src/workspace/board-model.ts) and the strip preview the same command they submit.
+
 Append these routes to `/api/web/records/{object}/{id}` for a browser session or `/api/v1/records/{object}/{id}` for a scoped API key.
 
 * `GET /pipeline` returns the catalog digest as `modelRevision`, record `version`, stage `field`, current `stage` and `kind`, `transitions` and `history`. Each transition reports `from`, `to`, its action kind (`move`, `complete`, `cancel` or `reopen`) and any `required` fields. The list respects current role and row permissions. Input, capacity and version checks still happen on each command.

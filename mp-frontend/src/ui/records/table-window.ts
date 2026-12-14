@@ -18,6 +18,8 @@ export type VirtualTable = {
   /** A server page starts at offset. The full row count owns the scroll extent. */
   offset?: number
   total?: number
+  /** Byte-limited windows that cannot fill the viewport use explicit paging. */
+  pageOnly?: boolean
   /** Criteria changes restart the row window without losing the horizontal position. */
   criteria?: string
   onWindowChange?: (range: TableWindow) => void
@@ -83,8 +85,8 @@ export function useTableWindow(
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
-  const offset = options?.offset ?? 0
-  const total = options?.total ?? offset + rows.length
+  const offset = options?.pageOnly ? 0 : options?.offset ?? 0
+  const total = options?.pageOnly ? rows.length : options?.total ?? offset + rows.length
   const width = flat ? options?.columnWidth : undefined
   const height = options?.rowHeight ?? 41
   const rowFocus = focus?.row ? rows.findIndex(row => row.id === focus.row) : -1

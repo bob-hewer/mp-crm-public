@@ -2,7 +2,9 @@
 
 ## Data for a card
 
-The [React editor components](CLIENT_RUNTIME.md#live-records-in-react) can bind CRM fields to a saved record. The [Storybook views](CLIENT_RUNTIME.md#record-views-and-feedback) use local sample data. A full record route, a creation workflow and the auxiliary panels below still need screen integration.
+The [card](../../mp-frontend/src/workspace/Card.tsx) opens on the right of an object page. Expanding it fills the work area while preserving navigation. Each size selects its own [layout](LAYOUTS.md). The default includes fields, comments, history, tasks and files. Saved cards can also expose favorites, workflow commands, [pipeline transitions](GO_PIPELINES.md#read-and-transition-a-card) and lifecycle actions.
+
+Saved cards submit edits through the [live record session](CLIENT_RUNTIME.md#live-records-in-react). Creation starts with a server draft. Save draft sends local changes and retains the returned revision for the next command. Only accepted changes survive a reload. Create submits outstanding edits before saving the root. The [draft API](RECORDS.md#saving-a-draft-graph) also supports nested creation beyond the current root form.
 
 1. Request the [layout and authorized schema](LAYOUTS.md#loading-an-editor) for the active identity and object. If a form creates related nodes of another type, obtain that object's editor schema too. Values and field descriptions have separate lifetimes.
 2. For a saved card use the first [live page](LIVE_UPDATES.md#live-pages) as the initial projection and retain its `version`. Use `GET /api/web/records/{object}/{id}` for a standalone detail read or when the screen needs [detail warnings](RECORDS.md#errors-and-warnings). Do not repeat the read just to populate fields already delivered over the socket.

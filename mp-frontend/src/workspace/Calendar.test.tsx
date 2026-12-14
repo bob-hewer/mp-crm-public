@@ -1,0 +1,86 @@
+import { I18nProvider } from '@lingui/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { ReactNode } from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { createI18n } from '../i18n'
+import { FieldSet } from '../ui/field-presentation'
+import { BookingDialog } from './BookingDialog'
+import { Calendar } from './Calendar'
+
+const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+const taskId = 'ce9100b6-47f4-4d37-b6ee-000000000001'
+const props = { dark: false, csrfToken: 'csrf' }
+const booking = { ...props, day: new Date(2026, 5, 1),
+  resources: [{ id, version: 3, values: { name: 'Room' } }], close: vi.fn() }
+
+function mount(child: ReactNode) {
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <FieldSet locale="en" usage="admin">{child}</FieldSet>
+  </QueryClientProvider></I18nProvider>)
+}
+afterEach(() => vi.unstubAllGlobals())
+
+it('keeps early hours available when opening the day view for a timed field', async () => {
+  const start = { type: 'datetime', multiple: false, create: true, update: false,
+    attributes: [{ key: 'start', kind: 'datetime', role: 'value', sortable: true, operators: ['lt', 'gte'] }] }
+  const schema = { object: 'Order', revision: 'v1', fields: { start }, maxHops: 2 }
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    scope: { objects: [], revision: 'v1', acl: 1, cursor: 1 }, items: [], sources: [{}],
+  })))
+  mount(<Calendar {...props} schema={schema} open={vi.fn()} />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Day' }))
+  await waitFor(() => expect(document.querySelector('.calendar-hour-label')).toBeTruthy())
+  expect(document.querySelector('.crm-calendar')).toHaveTextContent('02:00')
+})
+
+it('requires a new availability check after changing units and reports invalid quantities', async () => {
+  const request = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('backlog')) return Response.json({ items: [] })
+    const body = JSON.parse(String(init.body))
+    return Response.json([{ start: body.start, end: body.end }])
+  })
+  vi.stubGlobal('fetch', request)
+  mount(<BookingDialog {...booking} done={vi.fn()} />)
+  const name = screen.getByRole('textbox', { name: 'Booking name' })
+  const units = screen.getByRole('textbox', { name: 'Units per resource' })
+  const check = screen.getByRole('button', { name: 'Check availability' })
+  const reserve = screen.getByRole('button', { name: 'Reserve' })
+  expect(units.closest('[data-field-usage]')).toHaveAttribute('data-field-usage', 'admin')
+  expect(reserve).toHaveClass('h-control-md')
+  fireEvent.change(name, { target: { value: 'Studio' } })
+  expect(reserve).toBeDisabled()
+  await userEvent.click(check)
+  await waitFor(() => expect(reserve).toBeEnabled())
+  fireEvent.change(units, { target: { value: '2' } })
+  expect(reserve).toBeDisabled()
+  expect(check).toBeEnabled()
+  fireEvent.change(units, { target: { value: '0' } })
+  expect(check).toBeDisabled()
+  expect(units).toHaveAttribute('aria-invalid', 'true')
+})
+
+it('releases a booking against both current versions and safely repeats a lost reply', async () => {
+  const done = vi.fn()
+  const keys: (string | null)[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('Booking/' + id)) return Response.json({ id, version: 7, values: { name: 'Studio', taskId },
+      relationAccess: { task: { canOpen: true } } })
+    if (url.endsWith('Task/' + taskId)) return Response.json({ id: taskId, version: 12, values: {} })
+    expect(url).toBe('/api/web/planning/reservations/release')
+    expect(JSON.parse(String(init.body))).toEqual({ id, version: 7, taskVersion: 12 })
+    keys.push(new Headers(init.headers).get('Idempotency-Key'))
+    if (keys.length === 1) throw new TypeError('reply lost')
+    return new Response(null, { status: 204 })
+  }))
+  mount(<BookingDialog {...booking} bookingId={id} done={done} />)
+  const release = await screen.findByRole('button', { name: 'Release booking' })
+  await waitFor(() => expect(release).toBeEnabled())
+  await userEvent.click(release)
+  await screen.findByRole('alert')
+  await userEvent.click(release)
+  await waitFor(() => expect(done).toHaveBeenCalledWith('releaseDone'))
+  expect(keys[0]).toBeTruthy()
+  expect(keys[1]).toBe(keys[0])
+})

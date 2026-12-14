@@ -2,10 +2,11 @@ import { Combobox } from '@base-ui/react/combobox'
 import { Dialog } from '@base-ui/react/dialog'
 import { Field } from '@base-ui/react/field'
 import { IconFilter, IconPlus, IconSearch, IconX } from '@tabler/icons-react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { RecordValues } from '../records'
 import { ButtonControl, InputControl } from './ActionControls'
 import { ControlAvatar, type AvatarValue } from './ControlAvatar'
+import { CrmField } from './CrmField'
 import { RelationObjectTabs, type RelationObject, type RelationObjects } from './RelationObjects'
 import { Hint } from './Hint'
 import { Tag } from './Tag'
@@ -27,6 +28,7 @@ export type CreateForm = (props: {
 
 export type Selection = {
   records: readonly RelationRecord[]
+  onSearch?: (text: string, object: string) => void
   polymorphic?: RelationObjects
   labels: Record<'create' | 'clear' | 'search' | 'filters' | 'close' | 'apply' | 'empty', string>
 }
@@ -68,7 +70,7 @@ export function RecordLabel({ record, object, dark, size }: {
   )
 }
 
-export function RelationPicker({ records, value, multiple, required, labels, dark, renderCreate, onApply, polymorphic, initialObject }: Selection & {
+export function RelationPicker({ records, value, multiple, required, labels, dark, renderCreate, onApply, onSearch, polymorphic, initialObject }: Selection & {
   value: readonly RelationRecord[]
   multiple: boolean
   required?: boolean
@@ -88,12 +90,13 @@ export function RelationPicker({ records, value, multiple, required, labels, dar
   }
   const [object, setObject] = useState(initialObject)
   const [filter, setFilter] = useState<string | null>(null)
+  useEffect(() => { onSearch?.(filter ?? '', object) }, [filter, object, onSearch])
   const [view, setView] = useState<'list' | 'create' | 'cancelled' | 'created'>('list')
   const { contains } = Combobox.useFilter()
   const candidates = filterRecords(records, object)
   const matches = filter ? candidates.filter(record => contains(record.label, filter.trim())) : candidates
   const row = { ...defaultAppearance, dark, variant: 'ghost' } as const
-  const button = { dark, border: row.border, radius: row.radius, tone: 'content', variant: 'ghost' } as const
+  const button = { ...row, tone: 'content' } as const
 
   if (view === 'create' && renderCreate) {
     return renderCreate({
@@ -139,11 +142,11 @@ export function RelationPicker({ records, value, multiple, required, labels, dar
         </div>
       </div>
       {filter !== null && (
-        <Field.Root>
-          <InputControl label={labels.search} leading={<IconSearch />} autoFocus
+        <CrmField label={labels.search} dark={dark} standalone hideLabel fieldType="short_text" widthUnits="full">
+          {control => <InputControl {...control} leading={<IconSearch />} autoFocus
             clear={{ label: labels.clear, onClear: () => setFilter('') }}
-            appearance={{ ...defaultAppearance, dark }} value={filter} onValueChange={setFilter} />
-        </Field.Root>
+            value={filter} onValueChange={setFilter} />}
+        </CrmField>
       )}
       {polymorphic ? (
         <RelationObjectTabs config={polymorphic} value={object} onChange={setObject} dark={dark}>

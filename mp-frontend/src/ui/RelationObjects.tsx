@@ -49,14 +49,13 @@ export function RelationObjectTabs({ config, value, onChange, dark, children }: 
   children: ReactNode
 }) {
   const options = choices(config, true)
-  const { border, radius } = defaultAppearance
   return (
     <Tabs.Root value={value} onValueChange={key => { if (typeof key === 'string') onChange(key) }}
       className="flex min-h-0 flex-1 flex-col gap-1.25">
       <Tabs.List aria-label={config.objectLabel} activateOnFocus className="flex shrink-0 gap-1.25 overflow-x-auto">
         {options.map(({ key, label }) => (
           <Tabs.Tab key={key} value={key} render={<ButtonControl label={label} className="shrink-0"
-            appearance={{ dark, border, radius, tone: value === key ? 'accent' : 'content', variant: value === key ? 'soft' : 'ghost' }} />} />
+            appearance={{ ...defaultAppearance, dark, tone: value === key ? 'accent' : 'content', variant: value === key ? 'soft' : 'ghost' }} />} />
         ))}
       </Tabs.List>
       {options.map(({ key }) => (

@@ -65,6 +65,18 @@ describe('local checks before submitting an edit', () => {
     expect(checkInput({ type: 'boolean', settings: { required: true } }, false)).toMatchObject({ value: false })
   })
 
+  it('distinguishes an unfinished decimal comma from an exact, scaled wire value', () => {
+    const field = { type: 'decimal', settings: { precision: 2 } }
+    expect(checkInput(field, '12,')).toMatchObject({ status: 'incomplete' })
+    expect(checkInput(field, '12,30')).toEqual({ status: 'ok', value: '12.30' })
+    expect(checkInput(field, '-9007199254740992,01')).toEqual({ status: 'ok', value: '-9007199254740992.01' })
+    expect(checkInput(field, '12,345')).toMatchObject({ code: 'precision', params: { precision: 2 } })
+    for (const value of ['1,2.3', '1.2,3', '1,2,3']) {
+      expect(checkInput(field, value)).toMatchObject({ code: 'invalid_decimal' })
+    }
+    expect(checkInput({ type: 'integer' }, '12,30')).toMatchObject({ code: 'invalid_integer' })
+  })
+
   it('preserves fractional zeros and compares exact decimals past safe integer precision', () => {
     const field = { type: 'decimal', settings: { min: '-9007199254740992.01', max: '9007199254740992.01', precision: 2 } }
     for (const value of ['1.00', '-9007199254740992.01', '9007199254740992.01']) {

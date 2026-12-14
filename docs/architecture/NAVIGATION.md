@@ -2,7 +2,9 @@
 
 ## Entry and route ownership
 
-[React Router](../../mp-frontend/src/App.tsx) owns sign-in, registration, the authenticated landing page and the fallback for unknown routes. See [the client entry flow](CLIENT_RUNTIME.md#entry-and-navigation) for session discovery, internal return paths, invitations and recovery on temporary failure. The following CRM destinations describe how to apply the available APIs as screens are added.
+[React Router](../../mp-frontend/src/App.tsx) owns sign-in, registration, password reset, the account page, protected CRM routes and the fallback for unknown routes. See [the client entry flow](CLIENT_RUNTIME.md#entry-and-navigation) for session discovery, internal return paths, invitations and recovery on temporary failure. The [route table](../../mp-frontend/README.md) lists the supported addresses. The CRM subtree is scoped to the signed-in subject. [Workspace](../../mp-frontend/src/workspace/Workspace.tsx) keeps the object page mounted while a card is open. The compact panel and the expanded card share a route. The sidebar collapses to a button and opens as an overlay on narrow screens.
+
+The entry theme response identifies the administrator for displaying configuration and account commands. Each API operation checks its own permissions. The settings route offers object configuration even when the catalog has no visible entries. A successful publication invalidates cached projections and opens the object.
 
 ## Building the workspace
 

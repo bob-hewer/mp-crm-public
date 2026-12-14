@@ -1,6 +1,6 @@
 # MP CRM React client
 
-The [application](src/App.tsx) connects to Go for account setup, invitation registration, sign-in, profile display, sign-out and language and theme preferences. The [Storybook catalog](#component-previews) runs independently with local examples. The [live record components](../docs/architecture/CLIENT_RUNTIME.md#live-records-in-react) are available for building CRM screens. The authenticated home route currently shows the account page.
+The [application](src/App.tsx) connects to Go for account setup, invitation registration, sign-in, profile display, sign-out and language and theme preferences. The [Storybook catalog](#component-previews) runs independently with local examples. Choose **Open CRM** on the account page to enter the [workspace](src/workspace/Workspace.tsx). Object tables and saved cards bind the [live record components](../docs/architecture/CLIENT_RUNTIME.md#live-records-in-react) to the current session. A new installation can have an empty object menu until the administrator publishes an object.
 
 ## Local development
 
@@ -27,7 +27,13 @@ Compose mounts the source, translations, public assets, HTML entry and Vite conf
 | --- | --- |
 | `/register` | The first administrator supplies a login and password. A private invitation link also supplies a key in the URL fragment. Use the invited login. After registration, sign in separately. |
 | `/login` | Sign in with an optional remembered session. The form handles the remaining attempts, timed blocks and blocks requiring a manual reset. |
-| `/` | Show the signed-in profile and sign-out action. An authenticated visit to an unknown path displays a link back home. |
+| `/reset-password` | Follow the private link issued by an administrator to set a new password. |
+| `/` | Show the signed-in profile, workspace link and sign-out action. An authenticated visit to an unknown path displays a link back home. |
+| `/crm` | Open the first navigable object or the empty workspace. The sidebar provides search, favorites and notifications. |
+| `/crm/:object` | Load permitted views, fields and records. Choose New record to allocate a private draft. |
+| `/crm/:object/record/:id`, `/crm/:object/draft/:id` | Open a saved card or resume a draft in the object workspace. Expand the card to fill the work area. |
+| `/crm/:object/trash` | Review archived records and available lifecycle actions. |
+| `/crm/settings`, `/crm/settings/:object` | Administrators can create an object or extend an existing one. |
 
 The [entry flow](../docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) uses React Router, TanStack Query, Lingui and the [IAM adapter](src/iam.ts). The page follows the system theme by default and supports English and Russian. [Entry preferences](src/entry-preferences.ts) remember local choices and sync explicit changes from the current tab at sign-in. Opening an existing session reads the account settings.
 

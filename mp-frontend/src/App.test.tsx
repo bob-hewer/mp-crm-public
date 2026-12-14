@@ -74,9 +74,9 @@ it('hides protected content when a background check fails', async () => {
 })
 
 it('keeps the authenticated target and only reads the session and preferences', async () => {
-  const fetcher = mount('/crm/contact?id=7#tasks', () => json(signedIn))
+  const fetcher = mount('/unknown/contact?id=7#tasks', () => json(signedIn))
   await screen.findByRole('heading', { name: 'Page not found' })
-  expect(screen.getByLabelText('Location')).toHaveTextContent('/crm/contact?id=7#tasks')
+  expect(screen.getByLabelText('Location')).toHaveTextContent('/unknown/contact?id=7#tasks')
   expect(fetcher.mock.calls.map(([url, init]) => [url, init?.method ?? 'GET'])).toEqual([
     [base + 'auth', 'GET'], [themeUrl, 'GET'],
   ])
@@ -97,7 +97,7 @@ it('recovers the initial target after an outage without showing either auth form
 
 it('creates the challenge only on submit, sends CSRF, then returns to the complete internal URL', async () => {
   let authenticated = false
-  const fetcher = mount('/crm/a?view=mine#item', (url, init) => {
+  const fetcher = mount('/unknown/a?view=mine#item', (url, init) => {
     if (url === base + 'auth') return json(authenticated ? signedIn : { state: 'login_required' })
     if (url === base + 'login/challenge') return json({ csrfToken:'pre' })
     if (url === base + 'login') {
@@ -115,7 +115,7 @@ it('creates the challenge only on submit, sends CSRF, then returns to the comple
   await userEvent.type(screen.getByLabelText('Password'), 'Test-password-123!')
   await userEvent.click(screen.getByRole('button', {name:'Sign in'}))
   await screen.findByRole('heading', {name:'Page not found'})
-  expect(screen.getByLabelText('Location')).toHaveTextContent('/crm/a?view=mine#item')
+  expect(screen.getByLabelText('Location')).toHaveTextContent('/unknown/a?view=mine#item')
   expect(fetcher.mock.calls.map(([url, o]) => [url, o?.method ?? 'GET'])).toEqual([
     [base+'auth','GET'], [base+'login/challenge','POST'], [base+'login','POST'], [base+'auth','GET'], [themeUrl,'GET'],
   ])
@@ -364,4 +364,44 @@ it('keeps the active profile on rejected logout and leaves only after Go confirm
     expect(new Headers(init?.headers).get('X-CSRF-Token')).toBe(signedIn.csrfToken)
   }
   expect(fetcher.mock.calls.filter(([url]) => url === base + 'auth')).toHaveLength(2)
+})
+
+it('redeems a password link once, with a new password only, and returns to a separate sign-in', async () => {
+  const fetcher = mount('/reset-password#resetKey=one%2Buse', url =>
+    url === base + 'auth' ? json({ state: 'login_required' }) : new Response(null, { status: 204 }))
+  const password = await screen.findByLabelText('New password')
+  await waitFor(() => expect(screen.getByLabelText('Location')).toHaveTextContent(/^\/reset-password$/))
+  expect(screen.queryByLabelText('Login')).not.toBeInTheDocument()
+  expect(password).toHaveAttribute('autocomplete', 'new-password')
+  const submit = screen.getByRole('button', { name: 'Save password' })
+  await userEvent.type(password, '😀'.repeat(13))
+  await userEvent.click(submit)
+  expect(password).toBeInvalid()
+  expect(fetcher).not.toHaveBeenCalled()
+  await userEvent.clear(password)
+  await userEvent.type(password, 'New-password-123!')
+  await userEvent.click(submit)
+  await screen.findByRole('heading', { name: 'Sign in' })
+  expect(screen.getByLabelText('Password')).toHaveValue('')
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([base + 'password/reset', base + 'auth'])
+  const request = fetcher.mock.calls[0][1]
+  expect(request?.method).toBe('POST')
+  expect(JSON.parse(String(request?.body))).toEqual({ resetKey: 'one+use', newPassword: 'New-password-123!' })
+})
+
+it.each(['/reset-password', '/reset-password#resetKey=', '/reset-password?resetKey=wrong'])(
+  'does not try to redeem a missing fragment on %s', async path => {
+    const fetcher = mount(path, () => json({ state: 'login_required' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Request a new link')
+    expect(screen.queryByLabelText('New password')).not.toBeInTheDocument()
+    expect(fetcher).not.toHaveBeenCalled()
+  },
+)
+
+it('explains an expired password link without starting a session', async () => {
+  const fetcher = mount('/reset-password#resetKey=stale', () => json({ error: 'unauthorized' }, 401))
+  await userEvent.type(await screen.findByLabelText('New password'), 'New-password-123!')
+  await userEvent.click(screen.getByRole('button', { name: 'Save password' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Request a new link')
+  expect(fetcher).toHaveBeenCalledTimes(1)
 })

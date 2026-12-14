@@ -18,6 +18,8 @@ import { FieldSample } from '../src/ui/field-samples'
 import { ControlPortalContext } from '../src/ui/control-portal'
 import { initialThemes, themeVariables } from '../src/ui/order-theme'
 import { primitiveMessages } from '../src/ui/primitive-preview'
+import { RecordInput } from '../src/workspace/RecordInput'
+import type { FieldInfo } from '../src/workspace/schema'
 
 const messages = { ...primitiveMessages.ru, ...labels }
 const album = { object: 'Album', id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc' }
@@ -84,9 +86,14 @@ const columns = Array.from({ length: 60 }, (_, i) => {
 
 function LiveSamples({ table }: { table: boolean }) {
   const [search, setSearch] = useState('')
+  const [selected, setSelected] = useState<RecordRow>()
+  const [status, setStatus] = useState('')
+  const [total, setTotal] = useState<number>()
   if (table) return <div className="w-full">
     <input type="search" aria-label={messages.search} value={search} onChange={event => setSearch(event.target.value)} />
+    <output data-status={status} data-total={total}>{String(selected?.values.name ?? '')}</output>
     <LiveRecordTable object={album.object} csrfToken="fixture" label={labels.name} emptyLabel={messages.empty}
+      onRowOpen={setSelected} onStatusChange={setStatus} onTotalChange={setTotal}
       query={search ? { search } : undefined} viewport={{ height: 320, columnWidth: 160 }} columns={columns} />
   </div>
   return <LiveRecordFields {...album} csrfToken="fixture" error={labels.saveFailed} conflict={labels.saveConflict}
@@ -107,7 +114,32 @@ function LiveSamples({ table }: { table: boolean }) {
   </LiveRecordFields>
 }
 
+function SchemaFields() {
+  const [values, setValues] = useState<RecordRow['values']>({ ownerId: null, ownerName: null, tags: [], due: null,
+    emails: [], contacts: [], reviewerId: null, reviewerName: null })
+  const attribute = (key: string, role = 'value') => ({ key, role, kind: 'text', sortable: false })
+  const base = { create: true, update: true, multiple: false }
+  const fields: Record<string, FieldInfo> = {
+    owner: { ...base, type: 'relation', relation: 'one', targets: ['User'],
+      attributes: [attribute('ownerId', 'id'), attribute('ownerName', 'name')] },
+    people: { ...base, type: 'relation_many', multiple: true, relation: 'many', targets: ['User'],
+      attributes: [attribute('peopleId', 'id'), attribute('peopleName', 'name')] },
+    tags: { ...base, type: 'multi_enum', multiple: true, settings: { options: ['demo', 'art'] }, attributes: [attribute('tags')] },
+    emails: { ...base, type: 'multi_email', multiple: true, attributes: [attribute('emails')] },
+    contacts: { ...base, type: 'multi_contact', multiple: true,
+      attributes: [attribute('contactsKind', 'kind'), attribute('contactsValue'), attribute('contactsLabel', 'label')] },
+    due: { ...base, type: 'date', attributes: [attribute('due')] },
+    notes: { ...base, type: 'rich_text', attributes: [attribute('notes')] },
+  }
+  return <div>
+    {Object.entries(fields).map(([name, field]) => <RecordInput key={name} name={name} field={field} row={{ ...album, values }}
+      mode="create" csrfToken="fixture" revision={7} dark={false} onChange={patch => setValues(old => ({ ...old, ...patch }))} />)}
+    <output>{JSON.stringify(values)}</output>
+  </div>
+}
+
 function Samples() {
+  if (location.search === '?schema') return <SchemaFields />
   if (location.search.startsWith('?live')) return <LiveSamples table={location.search === '?live-table'} />
   if (location.search === '?members') return <Members />
   if (location.search === '?thumbnails') return <Candidates />

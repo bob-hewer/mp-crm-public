@@ -1,5 +1,6 @@
 {
   "name": "@mp-crm/react-client",
+  "version": "0.1.0-alpha.2",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.26.0",
@@ -8,6 +9,7 @@
   },
   "scripts": {
     "dev": "vite",
+    "build": "vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",

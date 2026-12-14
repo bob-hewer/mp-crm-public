@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { useLingui } from '@lingui/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router'
@@ -11,14 +11,15 @@ import { defaultAppearance } from './ui/control-appearance'
 import { initialThemes, themeVariables } from './ui/order-theme'
 import { Alert } from './ui/feedback/Feedback'
 import { textClasses } from './ui/typography'
-import { IAMError, readAuth, readProfile, register, signIn, signOut, type BrowserSession } from './iam'
+import { IAMError, readAuth, readProfile, register, resetPassword, signIn, signOut, type BrowserSession } from './iam'
 
+const Workspace = lazy(() => import('./workspace/Workspace'))
 const authKey = ['web', 'iam', 'auth'] as const
 function returnPath(target: unknown) {
   if (typeof target !== 'string' || !target.startsWith('/') || target.startsWith('//') || target.includes('\\')) return '/'
   try {
     const url = new URL(target, window.location.origin)
-    if (url.origin !== window.location.origin || url.pathname.startsWith('//') || /^\/(login|register)\/?$/i.test(url.pathname)) return '/'
+    if (url.origin !== window.location.origin || url.pathname.startsWith('//') || /^\/(login|register|reset-password)\/?$/i.test(url.pathname)) return '/'
     return url.pathname + url.search + url.hash
   } catch {
     return '/'
@@ -27,6 +28,7 @@ function returnPath(target: unknown) {
 
 function SessionHome({ session, dark }: { session: BrowserSession; dark: boolean }) {
   const client = useQueryClient()
+  const navigate = useNavigate()
   const profile = useQuery({
     queryKey: ['web', 'profile', session.subjectId],
     queryFn: ({ signal }) => readProfile(signal),
@@ -55,7 +57,7 @@ function SessionHome({ session, dark }: { session: BrowserSession; dark: boolean
     },
   })
 
-  return <Home dark={dark} profile={changed ? undefined : profile.data} profileFailed={profile.isError || changed}
+  return <Home dark={dark} openWorkspace={() => void navigate('/crm')} profile={changed ? undefined : profile.data} profileFailed={profile.isError || changed}
     retryProfile={() => void profile.refetch()} signOut={() => logout.mutate()}
     signingOut={logout.isPending} signOutFailed={logout.isError} />
 }
@@ -67,29 +69,33 @@ export function App() {
   const client = useQueryClient()
   const atLogin = location.pathname === '/login'
   const atRegister = location.pathname === '/register'
-  const target = returnPath(atLogin || atRegister ? location.state?.returnTo : location.pathname + location.search + location.hash)
+  const atReset = location.pathname === '/reset-password'
+  const target = returnPath(atLogin || atRegister || atReset ? location.state?.returnTo : location.pathname + location.search + location.hash)
 
-  // Strip the invitation from history. Only this mounted registration flow holds it.
-  const linkKey = atRegister ? new URLSearchParams(location.hash.slice(1)).get('invitationKey') : null
-  const [heldKey, setHeldKey] = useState<string | null>(null)
-  const invitation = atRegister ? linkKey ?? heldKey : null
+  // Keep the key only in the matching mounted flow. Neither browser history
+  // nor a later sign-in redirect should carry the private fragment.
+  const linkName = atReset ? 'resetKey' : atRegister ? 'invitationKey' : null
+  const linkKey = linkName ? new URLSearchParams(location.hash.slice(1)).get(linkName) : null
+  const [heldKey, setHeldKey] = useState<{ name: string; value: string } | null>(null)
+  const key = linkKey ?? (heldKey?.name === linkName ? heldKey.value : null)
+  const invitation = atRegister ? key : null
   useEffect(() => {
-    if (linkKey !== null) {
-      setHeldKey(linkKey)
-      void navigate('/register', { replace: true })
-    } else if (!atRegister) {
-      setHeldKey(null)
+    if (linkName && (linkKey !== null || (atReset && (location.hash || location.search)))) {
+      setHeldKey(linkKey === null ? null : { name: linkName, value: linkKey })
+      void navigate(location.pathname, { replace: true })
+    } else {
+      setHeldKey(current => current?.name === linkName ? current : null)
     }
-  }, [atRegister, linkKey, navigate])
+  }, [atReset, linkName, linkKey, location.hash, location.search, location.pathname, navigate])
 
   const auth = useQuery({
     queryKey: authKey,
     queryFn: readAuth,
     retry: false,
     networkMode: 'always',
-    enabled: invitation === null,
+    enabled: !atReset && invitation === null,
   })
-  const session = invitation === null && auth.isSuccess && auth.data.state === 'authenticated' ? auth.data : undefined
+  const session = !atReset && invitation === null && auth.isSuccess && auth.data.state === 'authenticated' ? auth.data : undefined
   const appearance = useEntryPreferences(session)
   const { dark } = appearance
   const [loginCheckFailed, setLoginCheckFailed] = useState(false)
@@ -105,6 +111,17 @@ export function App() {
     void navigate('/login', { replace: true, state: { returnTo: target } })
   }
 
+  if (atReset) return <AuthPage appearance={appearance}>
+    <div className="grid gap-4">
+      {key ? <AuthForm key="reset" mode="reset" dark={dark} submit={async (_, password) => {
+        await resetPassword(key, password)
+        setHeldKey(null)
+        void client.resetQueries({ queryKey: authKey })
+        void navigate('/login', { replace: true, state: { passwordReset: true } })
+      }} /> : <Alert tone="error" dark={dark} title={i18n._('auth.invalidReset')} />}
+      <Link to="/login" replace className={textClasses('link')}>{i18n._('auth.backToLogin')}</Link>
+    </div>
+  </AuthPage>
   if (invitation !== null) return <AuthPage appearance={appearance}>
     <AuthForm key="invite" mode="invitation" dark={dark} submit={createAccount} />
   </AuthPage>
@@ -134,6 +151,11 @@ export function App() {
         {appearance.failed && <Alert tone="warning" dark={dark} title={i18n._('auth.preferencesUnavailable')} />}
         <Routes>
           <Route path="/" element={<SessionHome key={auth.data.subjectId} session={auth.data} dark={dark} />} />
+          <Route path="/crm/:object?/:section?/:key?" element={
+            <Suspense fallback={<p role="status">{i18n._('crm.loading')}</p>}>
+              <Workspace key={auth.data.subjectId} session={auth.data} dark={dark} admin={appearance.admin} />
+            </Suspense>
+          } />
           <Route path="*" element={<main className="grid min-h-dvh place-content-center gap-3 p-5 text-center">
             <h1 className={textClasses('h3')}>{i18n._('route.notFound')}</h1>
             <Link className={textClasses('link')} to="/">{i18n._('route.home')}</Link>
@@ -150,6 +172,9 @@ export function App() {
   }
   if (!atLogin) return <Navigate to="/login" state={{ returnTo: target }} replace />
   return <AuthPage appearance={appearance}>
+    {location.state?.passwordReset === true && <div className="mb-4">
+      <Alert tone="success" dark={dark} title={i18n._('auth.resetDone')} />
+    </div>}
     <AuthForm key="login" mode="login" dark={dark} retry={retry} submit={async (login, password, { rememberMe }) => {
       await signIn(login, password, rememberMe)
       appearance.signedIn()

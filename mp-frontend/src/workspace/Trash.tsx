@@ -1,0 +1,137 @@
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { z } from 'zod'
+import { RecordRequestError, recordRow, request, type RecordRow, type RecordValues } from '../records'
+import { ButtonControl } from '../ui/ActionControls'
+import { Modal } from '../ui/Modal'
+import { Alert, MessageDialog } from '../ui/feedback/Feedback'
+import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
+import { FieldSet } from '../ui/field-presentation'
+import { RecordInput } from './RecordInput'
+import { quiet, type Screen, useCapabilities, useLabels } from './runtime'
+import { display } from './schema'
+
+export function Lifecycle({ dark, schema, csrfToken, row, operation, done }: Screen & {
+  row: RecordRow; operation: 'delete' | 'archive' | 'restore'; done: () => void
+}) {
+  const { t, problem, action, primary, i18n } = useLabels(dark)
+  const path = 'records/' + schema.object + '/' + row.id
+  const [fields, show] = useState<string[]>([])
+  const [values, edit] = useState<RecordValues>({})
+  const [invalid, setInvalid] = useState<Record<string, string | undefined>>({})
+  const feedback = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
+  const repair = (error: unknown) => {
+    if (operation !== 'restore' || !(error instanceof RecordRequestError) || error.status !== 400) return
+    // Only the root can be corrected. A dependent, a link or an omitted
+    // attribute must never be treated as an empty editable value.
+    const names = error.issues.flatMap(issue => {
+      const name = issue.field
+      if (issue.code !== 'required' || !name || issue.object !== schema.object || issue.id !== row.id) return []
+      const field = schema.fields[name]
+      if (!field?.update || field.relation || ['image', 'attachments'].includes(field.component ?? field.type) ||
+          !field.attributes.every(attr => Object.hasOwn(row.values, field.multiple ? name : attr.key))) return []
+      return [name]
+    })
+    if (names.length) show(previous => [...new Set([...previous, ...names])])
+  }
+  const preview = useMutation({
+    ...quiet,
+    mutationFn: async (correction?: RecordValues) => {
+      const version = row.version
+      const body = correction ? { version, values: correction } : { version }
+      const result = await request(path + '/lifecycle-preview', {
+        method: 'POST', csrfToken, body: { ...body, action: operation },
+      })
+      return { body, key: crypto.randomUUID(), ...z.object({ total: z.int(), counts: z.record(z.string(), z.int()) }).parse(result) }
+    },
+    onError: repair,
+  })
+  function reset() {
+    preview.reset()
+    edit({})
+    setInvalid({})
+    show([])
+  }
+  const submit = useMutation({
+    ...quiet,
+    mutationFn: async () => {
+      const { body, key: idempotencyKey } = preview.data!
+      if (operation === 'delete') return request(path + '?version=' + body.version, { method: 'DELETE', csrfToken, idempotencyKey })
+      return request(operation === 'restore' ? 'records/' + schema.object + '/trash/' + row.id + '/restore' : path + '/archive',
+        { method: 'POST', csrfToken, idempotencyKey, body })
+    },
+    onError(error) { preview.reset(); repair(error) },
+    onSuccess() { reset(); done() },
+  })
+  const error = submit.error ?? preview.error
+  const issues = error instanceof RecordRequestError ? error.issues : []
+  const correcting = fields.length > 0 && !preview.data
+  const cancel = () => { if (!preview.isPending && !submit.isPending) { reset(); submit.reset() } }
+  return <>
+    <ButtonControl label={t(operation)} appearance={operation === 'restore' ? { ...action, size: 'md' } : action}
+      disabled={preview.isPending || submit.isPending} onClick={() => { submit.reset(); preview.mutate(undefined) }} />
+    {correcting && <Modal open onClose={cancel} title={t('restore')}>
+      <FieldSet usage="admin" locale={i18n.locale}>
+        <form className="grid w-md max-w-full gap-3 p-3" noValidate onSubmit={event => {
+          event.preventDefault()
+          if (preview.isPending || !Object.keys(values).length || Object.values(invalid).some(Boolean)) return
+          submit.reset()
+          preview.mutate(values)
+        }}>
+          <h2 className="font-semibold">{t('restore')}</h2>
+          <p className="text-sm text-muted">{i18n._('trash.correction')}</p>
+          <fieldset className="grid min-w-0 gap-2" disabled={preview.isPending}>
+            {fields.map(name => {
+              const issue = issues.find(item => item.field === name && (!item.id || item.id === row.id) &&
+                (!item.object || item.object === schema.object))
+              return <RecordInput key={name} name={name} field={schema.fields[name]} dark={dark} csrfToken={csrfToken}
+                mode="admin" row={{ ...row, object: schema.object, values: { ...row.values, ...values } }}
+                issue={invalid[name] ?? (issue && describeIssue(issue, feedback))}
+                onInvalid={(key, message) => setInvalid(old => ({ ...old, [key]: message }))}
+                onChange={patch => { preview.reset(); submit.reset(); edit(old => ({ ...old, ...patch })) }} />
+            })}
+          </fieldset>
+          {!!error && !issues.some(issue => issue.field && fields.includes(issue.field)) &&
+            <Alert tone="error" title={problem(error)} dark={dark} />}
+          <footer className="flex flex-wrap justify-end gap-2">
+            <ButtonControl label={t('cancel')} appearance={{ ...action, size: 'md' }} onClick={cancel} disabled={preview.isPending} />
+            <ButtonControl label={i18n._('builder.preview')} appearance={{ ...primary, size: 'md' }} type="submit"
+              disabled={preview.isPending || !Object.keys(values).length || Object.values(invalid).some(Boolean)} />
+          </footer>
+        </form>
+      </FieldSet>
+    </Modal>}
+    {preview.data && <MessageDialog open dark={dark} size={operation === 'restore' ? 'md' : undefined} tone="warning" title={t(operation)}
+      description={t('affected') + ' · ' + preview.data.total + ' (' + Object.entries(preview.data.counts).map(pair => pair.join(' × ')).join(', ') + ')'}
+      confirm={{ label: t('confirm'), onClick: () => { if (!submit.isPending) submit.mutate() } }}
+      cancelLabel={t('cancel')} onClose={cancel} />}
+    {!correcting && !!error && <Alert dark={dark} tone="error" title={problem(error)} />}
+  </>
+}
+
+export function Trash(props: Screen) {
+  const { schema, dark } = props
+  const { t, action, problem, i18n } = useLabels(dark)
+  const [offset, setOffset] = useState(0)
+  const page = useQuery({
+    ...quiet, queryKey: ['crm', 'trash', schema.object, offset],
+    queryFn: async ({ signal }) => z.object({ items: recordRow.extend({ deletedAt: z.string() }).array() })
+      .parse(await request('records/' + schema.object + '/trash?limit=50&offset=' + offset, { method: 'GET' }, signal)),
+  })
+  const permissions = useCapabilities(props, page.data?.items.map(r => r.id) ?? [], true)
+  const title = schema.titleField && schema.fields[schema.titleField]
+  return <section className="flex-1 overflow-auto p-3">
+    <h2 className="font-semibold">{t('trash')}</h2>
+    <p className="my-2 text-sm text-muted">{t('retention')}</p>
+    {(page.isError || permissions.isError) && <Alert dark={dark} title={problem(page.error ?? permissions.error)} tone="error" />}
+    {page.data?.items.map(row => <div key={row.id} className="flex items-center gap-2 border-b border-divider bg-surface p-2 text-sm">
+      <span className="min-w-0 flex-1 truncate">{title && display(title, row.values) || row.id}</span>
+      <time dateTime={row.deletedAt}>{new Date(row.deletedAt).toLocaleString(i18n.locale)}</time>
+      {permissions.data?.some(r => r.id === row.id && row.version === r.version && r.actions.includes('restore')) &&
+        <Lifecycle key={row.version} {...props} row={row} operation="restore" done={() => void page.refetch()} />}
+    </div>)}
+    {page.data?.items.length === 0 && <p>{t('empty')}</p>}
+    <ButtonControl label={t('back')} appearance={{ ...action, size: 'md' }} disabled={!offset} onClick={() => setOffset(offset - 50)} />
+    <ButtonControl label={t('forward')} appearance={{ ...action, size: 'md' }} disabled={page.data?.items.length !== 50} onClick={() => setOffset(offset + 50)} />
+  </section>
+}

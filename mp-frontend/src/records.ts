@@ -10,12 +10,12 @@ const record = z.object({
   csrfToken: z.string().min(1),
 })
 const attributes = z.record(z.string(), z.json())
-const issue = z.object({
-  code: z.string(), object: z.string().optional(), id: z.string().optional(),
-  field: z.string().optional(), attribute: z.string().optional(), path: z.string().optional(),
+const target = z.object({ object: z.string().optional(), id: z.string().optional(), field: z.string().optional() })
+export const issue = target.extend({
+  code: z.string(), severity: z.string().optional(), attribute: z.string().optional(), path: z.string().optional(),
+  causedBy: target.extend({ action: z.string().optional() }).array().optional(),
   params: attributes.optional(),
 })
-const problem = z.object({ error: z.string(), issues: z.array(issue).optional() })
 
 export type RecordValues = z.infer<typeof attributes>
 export const recordRow = recordImages.extend({
@@ -33,11 +33,17 @@ export const recordRow = recordImages.extend({
 export type RecordRow = z.infer<typeof recordRow>
 export type RecordProjection = Omit<RecordRow, 'version'> & { object: string }
 
+const problem = z.object({
+  error: z.string(), issues: z.array(issue).optional(), action: z.string().optional(), current: recordRow.optional(),
+})
+
 export class RecordRequestError extends Error {
   constructor(
     readonly status: number,
     readonly code?: string,
     readonly issues: z.infer<typeof issue>[] = [],
+    readonly current?: RecordRow,
+    readonly action?: string,
   ) {
     super('Record request failed')
   }
@@ -63,7 +69,7 @@ type PageQuery = ImageOptions & {
   candidateField?: string
 }
 
-const page = z.object({
+export const page = z.object({
   items: z.array(recordRow),
   nextCursor: z.string().optional(),
   total: z.int().nonnegative().optional(),
@@ -74,21 +80,31 @@ const results = z.object({
 
 type RequestOptions =
   | { method: 'GET' }
-  | { method: 'POST' | 'PATCH'; body: object; csrfToken: string; idempotencyKey?: string }
+  | { method: 'PATCH'; body: object; csrfToken: string; idempotencyKey?: string }
+  | { method: 'POST' | 'PUT' | 'DELETE'; body?: object; csrfToken: string; idempotencyKey?: string }
 
-async function request(path: string, options: RequestOptions, signal?: AbortSignal) {
+export async function request(path: string, options: RequestOptions, signal?: AbortSignal) {
   const payload: RequestInit = {}
   if (options.method !== 'GET') {
-    payload.headers = { 'X-CSRF-Token': options.csrfToken, 'Content-Type': 'application/json' }
+    payload.headers = { 'X-CSRF-Token': options.csrfToken }
     if (options.idempotencyKey) payload.headers['Idempotency-Key'] = options.idempotencyKey
-    payload.body = JSON.stringify(options.body)
+    if (options.body instanceof Blob) {
+      payload.headers['Content-Type'] = 'application/octet-stream'
+      payload.body = options.body
+    } else if (options.body instanceof FormData) {
+      // The browser supplies the multipart boundary for worksheet uploads.
+      payload.body = options.body
+    } else if (options.body !== undefined) {
+      payload.headers['Content-Type'] = 'application/json'
+      payload.body = JSON.stringify(options.body)
+    }
   }
   const response = await fetch('/api/web/' + path, {
     method: options.method, credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal, ...payload,
   })
   if (!response.ok) {
     const { data } = problem.safeParse(await response.json().catch(() => null))
-    throw new RecordRequestError(response.status, data?.error, data?.issues)
+    throw new RecordRequestError(response.status, data?.error, data?.issues, data?.current, data?.action)
   }
   if (response.status !== 204) return response.json()
 }
@@ -184,6 +200,19 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
   let live: RecordRow | undefined
   let pending: Promise<(RecordRow & { object: string }) | undefined> = Promise.resolve(undefined)
   let pendingKey: string | undefined
+  let paused: Promise<void> | undefined
+  let resume: (() => void) | undefined
+
+  function setPaused(value: boolean) {
+    if (value && !paused && !signal?.aborted) {
+      paused = new Promise<void>(resolve => { resume = resolve })
+      signal?.addEventListener('abort', resume!, { once: true })
+    } else if (!value && resume) {
+      signal?.removeEventListener('abort', resume)
+      resume()
+      paused = resume = undefined
+    }
+  }
 
   function observeVersion(next: number) {
     if (next > currentVersion) {
@@ -205,6 +234,9 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
     pendingKey = key
 
     async function send() {
+      // An earlier write may finish during reconnect. Recheck the field on
+      // the replacement snapshot before dispatching any queued edits.
+      while (paused && !signal?.aborted) await paused
       signal?.throwIfAborted()
       if (live && unchanged && !unchanged({ ...live, object })) throw new RecordRequestError(409)
       // Capture values at submission but use the version at the head of the queue.
@@ -216,7 +248,12 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
         const saved = acknowledgement.parse(response)
         // Related names, visibility and thumbnails may change without bumping the
         // root version. Keep the whole live projection, never mix the two rows.
-        if (live && live.version >= saved.version) return { ...live, object }
+        if (live && live.version >= saved.version) {
+          // A socket omits detail diagnostics. Carry the corresponding write's
+          // warnings only while both responses still refer to the same version.
+          if (live.version === saved.version) return { ...live, object, warnings: saved.warnings }
+          return { ...live, object }
+        }
         if (saved.version < currentVersion) throw new Error('Outdated record acknowledgement')
         currentVersion = saved.version
         live = undefined
@@ -256,5 +293,5 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
     return enqueue('POST', `${path}/relations/${relation}/delta`, { add, remove })
   }
 
-  return Object.assign(patch, { changeMembers, observe, observeVersion })
+  return Object.assign(patch, { changeMembers, observe, observeVersion, setPaused })
 }

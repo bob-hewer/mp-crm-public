@@ -2,6 +2,7 @@ import { useLingui } from '@lingui/react'
 import { IconLogout } from '@tabler/icons-react'
 import { ButtonControl } from './ui/ActionControls'
 import { CrmValue } from './ui/CrmField'
+import { FieldSet } from './ui/field-presentation'
 import { defaultAppearance } from './ui/control-appearance'
 import { Alert } from './ui/feedback/Feedback'
 import { initialThemes } from './ui/order-theme'
@@ -10,6 +11,7 @@ import { textClasses } from './ui/typography'
 type HomeProps = {
   dark: boolean
   profile?: { name: string; login: string }
+  openWorkspace?: () => void
   profileFailed: boolean
   retryProfile: () => void
   signOut: () => void
@@ -17,12 +19,12 @@ type HomeProps = {
   signOutFailed: boolean
 }
 
-export function Home({ dark, profile, profileFailed, retryProfile, signOut, signingOut, signOutFailed }: HomeProps) {
+export function Home({ dark, profile, openWorkspace, profileFailed, retryProfile, signOut, signingOut, signOutFailed }: HomeProps) {
   const { i18n } = useLingui()
   const { border, radius } = defaultAppearance
   const theme = initialThemes[dark ? 'dark' : 'light']
   return (
-    <main className="grid min-h-dvh grid-cols-1 place-items-center bg-page px-3 py-4 text-content">
+    <FieldSet usage="admin"><main className="grid min-h-dvh grid-cols-1 place-items-center bg-page px-3 py-4 text-content">
       <section className={`max-w-full rounded-lg border-card border-outline bg-surface p-5 ${theme.elevation}`}>
         <div className="grid w-auth max-w-full grid-cols-1 gap-5">
           <h1 className={`text-center ${textClasses('h1')}`}>{i18n._('app.name')}</h1>
@@ -42,11 +44,13 @@ export function Home({ dark, profile, profileFailed, retryProfile, signOut, sign
           ) : (
             <p role="status" className="text-center text-sm text-muted">{i18n._('auth.profileLoading')}</p>
           )}
+          {openWorkspace && profile && <ButtonControl label={i18n._('crm.open')} onClick={openWorkspace}
+            appearance={{ dark, border, radius, size: 'md', variant: 'solid', tone: 'accent' }} />}
           {signOutFailed && <Alert tone="error" dark={dark} title={i18n._('auth.signOutFailed')} />}
           <ButtonControl label={i18n._('auth.signOut')} leading={<IconLogout />} onClick={signOut}
             loading={signingOut ? 'left' : undefined} appearance={{ dark, border, radius, size: 'md', variant: 'outline' }} />
         </div>
       </section>
-    </main>
+    </main></FieldSet>
   )
 }

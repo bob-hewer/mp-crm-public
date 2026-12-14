@@ -22,6 +22,7 @@ const loginLimits = z.object({
 const problem = loginLimits.extend({
   error: z.enum([
     'unauthorized', 'invalid_csrf', 'untrusted_origin', 'too_many_login_attempts',
+    'invalid_password', 'invalid_reset_request',
     'invalid_registration', 'invitation_required', 'invalid_invitation', 'iam_unavailable',
   ]),
 })
@@ -86,4 +87,12 @@ export async function register(login: string, password: string, invitationKey?: 
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ login, password, invitationKey }),
   })
+}
+
+export async function resetPassword(resetKey: string, newPassword: string) {
+  const response = await request('iam/password/reset', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ resetKey, newPassword }),
+  })
+  if (response.status !== 204) throw new IAMError(response.status)
 }

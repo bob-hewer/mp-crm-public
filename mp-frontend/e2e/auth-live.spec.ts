@@ -63,6 +63,24 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
       else expect(expiries[0]).toBe(-1)
       await page.reload()
       await expectHome()
+      const marker = process.env.MPCRM_E2E_RECORD_MARKER
+      if (marker && rememberMe) {
+        // The isolated installation probe created this record before restart.
+        // Leave manually supplied local accounts and their data untouched.
+        const catalog = page.waitForResponse('**/api/web/records')
+        await page.goto('/crm/ContainerSave')
+        try {
+          expect((await catalog).status()).toBe(200)
+          await page.getByRole('row').filter({ hasText: marker }).click()
+          const card = page.getByRole('region', { name: /^(Record|Карточка)$/ })
+          await expect(card.locator('[data-placement=name] input')).toHaveValue(marker)
+          await page.reload()
+          await expect(card.locator('[data-placement=name] input')).toHaveValue(marker)
+        } finally {
+          await page.goto('/')
+          await expectHome()
+        }
+      }
     } finally {
       const logout = page.waitForResponse('**/api/web/iam/logout')
       await signOut.click()

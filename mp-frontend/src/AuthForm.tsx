@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useId, useState, type FormEvent, type ReactE
 import { Trans, useLingui } from '@lingui/react'
 import { IconEye, IconEyeOff, IconLock } from '@tabler/icons-react'
 import { IAMError } from './iam'
-import { registrationProblems, type RegistrationProfile } from './iam-registration'
+import { passwordProblem, registrationProblems, type RegistrationProfile } from './iam-registration'
 import { ButtonControl, InputControl } from './ui/ActionControls'
 import { CrmField, CrmValue } from './ui/CrmField'
 import { defaultAppearance } from './ui/control-appearance'
@@ -19,7 +19,7 @@ const buttonPositions = {
 const { border, radius } = defaultAppearance
 
 type Props = {
-  mode: 'login' | 'setup' | 'invitation'
+  mode: 'login' | 'setup' | 'invitation' | 'reset'
   // The current IAM endpoint only accepts login and password. A host that
   // supports profile registration opts in and supplies the invited address.
   profile?: 'editable' | { invitedEmail: string }
@@ -33,6 +33,11 @@ type Props = {
 function failureMessage(mode: Props['mode'], error: unknown) {
   if (!(error instanceof IAMError) || error.status >= 500) return 'auth.unavailable'
   if (error.status === 403 && error.code === 'untrusted_origin') return 'auth.untrustedOrigin'
+  if (mode === 'reset') {
+    if (error.status === 401 || error.code === 'invalid_reset_request') return 'auth.invalidReset'
+    if (error.code === 'invalid_password') return 'auth.passwordRules'
+    return 'auth.resetFailed'
+  }
   if (mode === 'login') {
     if (error.status === 401 && error.code === 'unauthorized') return 'auth.invalidCredentials'
     if (error.status === 429 && error.code === 'too_many_login_attempts') {
@@ -50,16 +55,16 @@ function readForm(form: HTMLFormElement, mode: Props['mode'], profile: Props['pr
   const values = new FormData(form)
   const login = String(values.get('login') ?? '')
   const password = String(values.get('password') ?? '')
-  const details = profile && mode !== 'login' ? {
+  const details = profile && mode !== 'login' && mode !== 'reset' ? {
     name: String(values.get('name') ?? ''),
     email: profile === 'editable' ? String(values.get('email') ?? '') : profile.invitedEmail,
   } : undefined
-  const registration = mode === 'login' ? undefined : registrationProblems(login, password, details)
+  const registration = mode === 'login' || mode === 'reset' ? undefined : registrationProblems(login, password, details)
   const issues = {
     name: registration?.name,
     email: profile === 'editable' ? registration?.email : undefined,
-    login: /^\p{White_Space}*$/u.test(login) ? 'auth.required' : registration?.login,
-    password: password ? registration?.password : 'auth.required',
+    login: mode === 'reset' ? undefined : /^\p{White_Space}*$/u.test(login) ? 'auth.required' : registration?.login,
+    password: !password ? 'auth.required' : mode === 'reset' ? passwordProblem(password) : registration?.password,
   }
   return { login, password, details, issues }
 }
@@ -112,7 +117,8 @@ export function AuthForm({ mode, profile, submit, retry, initialError, dark, but
   const [showPassword, setShowPassword] = useState(false)
   const [rememberMe, setRememberMe] = useState(false)
   const signingIn = mode === 'login'
-  const title = i18n._(signingIn ? 'auth.loginTitle' : mode === 'setup' ? 'auth.setupTitle' : 'auth.invitationTitle')
+  const resetting = mode === 'reset'
+  const title = i18n._(resetting ? 'auth.resetTitle' : signingIn ? 'auth.loginTitle' : mode === 'setup' ? 'auth.setupTitle' : 'auth.invitationTitle')
   const field = { dark, standalone: true, outline: 'always', widthUnits: 'full' } as const
 
   function recheck(key: keyof Problems, form: HTMLFormElement | null) {
@@ -149,7 +155,7 @@ export function AuthForm({ mode, profile, submit, retry, initialError, dark, but
       {/* Leave room for pinned field messages as the available caption width shrinks. */}
       <div className="grid min-w-0 grid-cols-1 gap-6 @max-[15rem]:gap-10 @max-[12rem]:gap-14">
         <h1 id={titleId} className={`text-center ${textClasses('h4')}`}>{title}</h1>
-        {!signingIn && profile && (
+        {!signingIn && !resetting && profile && (
           <>
             <CrmField {...field} fieldType="short_text" label={i18n._('auth.name')}
               issue={problems.name && i18n._(problems.name)}>
@@ -168,7 +174,7 @@ export function AuthForm({ mode, profile, submit, retry, initialError, dark, but
             )}
           </>
         )}
-        <CrmField {...field} fieldType="short_text" label={i18n._('auth.login')}
+        {!resetting && <CrmField {...field} fieldType="short_text" label={i18n._('auth.login')}
           description={signingIn ? undefined : i18n._(profile ? 'auth.usernameHint' : 'auth.loginRules')}
           issue={problems.login && i18n._(problems.login)}>
           {control => <InputControl {...control} name="login" autoComplete="username" required
@@ -176,8 +182,8 @@ export function AuthForm({ mode, profile, submit, retry, initialError, dark, but
               if (attempts) setError(undefined)
               recheck('login', event.currentTarget.form)
             }} />}
-        </CrmField>
-        <CrmField {...field} fieldType="password" label={i18n._('auth.password')}
+        </CrmField>}
+        <CrmField {...field} fieldType="password" label={i18n._(resetting ? 'auth.newPassword' : 'auth.password')}
           description={signingIn ? undefined : i18n._('auth.passwordRules')}
           issue={problems.password && i18n._(problems.password)}>
           {control => <InputControl {...control} name="password" type={showPassword ? 'text' : 'password'}
@@ -203,7 +209,7 @@ export function AuthForm({ mode, profile, submit, retry, initialError, dark, but
         : message && <Alert tone="error" dark={dark} title={i18n._(message)}
           description={attempts ? i18n._('auth.remainingAttempts', { count: attempts }) : undefined} />}
       {retry}
-      <ButtonControl type="submit" label={i18n._(signingIn ? 'auth.signIn' : 'auth.create')} loading={busy ? 'left' : undefined} disabled={!!retry || blocked}
+      <ButtonControl type="submit" label={i18n._(resetting ? 'auth.savePassword' : signingIn ? 'auth.signIn' : 'auth.create')} loading={busy ? 'left' : undefined} disabled={!!retry || blocked}
         appearance={{ dark, border, radius, size: 'md', variant: 'solid' }}
         className={`mt-2 h-auto! min-h-control-md max-w-full whitespace-normal! ${buttonPositions[buttonPosition]}`} />
     </form>

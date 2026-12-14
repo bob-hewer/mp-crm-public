@@ -31,12 +31,13 @@ type TableProps<T extends object> = {
   sort?: readonly { field: string; desc: boolean }[]
   /** Host ordering applies to the whole selection, never just the mounted page. */
   onSortChange?: (sort: { field: string; desc: boolean }[]) => void
+  onRowOpen?: (row: T) => void
 }
 
 // The scroll viewport owns overflow at narrow widths. Only horizontal rules
 // separate rows, so a table can also span a card with its own outside frame.
 export function RecordTable<T extends object>({
-  label, emptyLabel, data, columns, rowId, alignEnd, virtual, sort, onSortChange,
+  label, emptyLabel, data, columns, rowId, alignEnd, virtual, sort, onSortChange, onRowOpen,
 }: TableProps<T>) {
   const [localSort, setSorting] = useState<SortingState>([])
   const sorting = useMemo(() => sort?.map(({ field, desc }) => ({ id: field, desc })) ?? localSort, [sort, localSort])
@@ -57,12 +58,13 @@ export function RecordTable<T extends object>({
   const alignment = (id: string) => alignEnd?.includes(id) ? 'text-end tabular-nums' : 'text-start'
   const columnTracks = view.columns ?? leaves.map((_, i) => i)
   const rowTracks = view.rows ?? rows.map((_, i) => i)
+  const pageStart = virtual?.pageOnly ? virtual.offset ?? 0 : 0
 
   return (
     <div ref={view.mount} className="w-full min-w-0 overflow-auto bg-surface"
       tabIndex={virtual ? 0 : undefined} style={virtual ? { height: virtual.height } : undefined}
       onBlur={virtual ? () => view.setFocus(undefined) : undefined}>
-      <table aria-label={label} aria-rowcount={virtual ? view.total + groups.length : undefined}
+      <table aria-label={label} aria-rowcount={virtual ? (virtual.total ?? view.total) + groups.length : undefined}
         aria-colcount={view.width ? leaves.length : undefined}
         style={view.width ? { width: view.width * leaves.length } : undefined}
         className={`w-full whitespace-nowrap border-y border-record-divider ${textClasses('body', 'sm')} ${view.width ? 'min-w-full table-fixed' : ''}`}>
@@ -103,9 +105,18 @@ export function RecordTable<T extends object>({
             const cells = view.width ? undefined : row.getAllCells()
             return (
               <tr key={row.id} ref={virtual ? view.measure : undefined} data-index={virtual ? slot : undefined}
-                aria-rowindex={virtual ? slot + groups.length + 1 : undefined}
+                aria-rowindex={virtual ? pageStart + slot + groups.length + 1 : undefined}
+                tabIndex={onRowOpen ? 0 : undefined} aria-keyshortcuts={onRowOpen ? 'Enter' : undefined}
+                onKeyDown={onRowOpen && (event => {
+                  if (event.key === 'Enter' && event.target === event.currentTarget) onRowOpen(row.original)
+                })}
+                onClick={onRowOpen && (event => {
+                  if (event.defaultPrevented || !(event.target instanceof Element) ||
+                    event.target.closest('a,button,input,textarea,select,[role=button],[contenteditable=true]')) return
+                  onRowOpen(row.original)
+                })}
                 style={virtual ? { height: view.height } : undefined}
-                className={`border-t border-record-divider bg-record-row text-record-ink hover:bg-record-hover/60 focus-within:bg-record-hover/60 ${colorTransition}`}>
+                className={`border-t border-record-divider bg-record-row text-record-ink hover:bg-record-hover/60 focus-within:bg-record-hover/60 ${colorTransition} ${onRowOpen ? 'cursor-pointer' : ''}`}>
                 {columnTracks.map((col, index) => {
                   if (typeof col !== 'number') return <td key={'gap-' + index} aria-hidden />
                   const cell = cells?.[col] ?? constructCell(leaves[col], row, table)

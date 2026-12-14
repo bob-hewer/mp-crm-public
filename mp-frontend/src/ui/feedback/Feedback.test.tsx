@@ -26,7 +26,7 @@ it('delays errors until submission, keeps the text and rechecks dependent inputs
   await user.clear(price)
   await user.type(price, '12.340')
   expect(price).toHaveValue('12.340')
-  expect(await screen.findByRole('button', { name: 'До 2 знаков после точки.' })).toBeVisible()
+  expect(await screen.findByRole('button', { name: 'После запятой допускается не больше 2 знаков.' })).toBeVisible()
   expect(screen.getByRole('alert')).toHaveClass('sr-only')
   await user.keyboard('{Backspace}')
   await waitFor(() => expect(screen.queryAllByRole('alert')).toHaveLength(0))

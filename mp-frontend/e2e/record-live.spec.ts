@@ -1,5 +1,7 @@
 import { expect, test, type Page, type WebSocketRoute } from '@playwright/test'
 import type { LiveQuery } from '../src/record-live'
+import labels from '../resources/i18n/ru/fields.json' with { type: 'json' }
+import feedback from '../resources/i18n/ru/feedback.json' with { type: 'json' }
 
 test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'This fixture needs the isolated Vite entry.')
 
@@ -96,6 +98,79 @@ test('live values keep newer input while the previous save and server changes cr
   revoke()
   await expect(title).toHaveCount(0)
   await expect(page.getByRole('link')).toHaveCount(0)
+})
+
+test('a late rejection never rebases a second draft onto somebody else’s edit', async ({ page }) => {
+  const { card, frame } = await setup(page)
+  let release!: () => void
+  const wait = new Promise<void>(resolve => { release = resolve })
+  const patches: unknown[] = []
+  await page.route('**' + path, async route => {
+    patches.push(route.request().postDataJSON())
+    await wait
+    await route.fulfill({ status: 400, json: { error: 'validation_failed', issues: [{ code: 'required', field: 'name' }] } })
+  })
+  const title = await card()
+  await title.fill('Первое')
+  await title.press('Enter')
+  await expect.poll(() => patches.length).toBe(1)
+  await title.fill('Второе')
+  frame({ items: [projection(5, 'Чужое', 'Вера')] })
+  await expect(page.getByRole('link')).toHaveText('Вера')
+  const rejection = page.waitForResponse('**' + path)
+  release()
+  await (await rejection).finished()
+  await page.evaluate(() => new Promise(requestAnimationFrame))
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await title.press('Enter')
+  await expect(page.getByRole('alert')).toHaveText(labels.saveConflict)
+  await expect(title).toHaveValue('Второе')
+  await title.press('Escape')
+  await expect(title).toHaveValue('Чужое')
+  expect(patches).toEqual([{ version: 4, values: { name: 'Первое' } }])
+})
+
+test('the submitted field shows a localized server diagnostic until the next edit', async ({ page }) => {
+  const { card } = await setup(page)
+  await page.route('**' + path, route => route.fulfill({ status: 400,
+    json: { error: 'invalid_record', issues: [{ code: 'required', field: 'name', object: 'Album', id }] } }))
+  const title = await card()
+  await title.fill('')
+  await title.press('Enter')
+  await expect(page.getByRole('alert')).toHaveText(feedback.required)
+  await title.fill('Зима')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('a queued field waits for a new live snapshot before choosing the write version', async ({ page }) => {
+  const { card, frame, queries, disconnect } = await setup(page)
+  let release!: () => void
+  const wait = new Promise<void>(resolve => { release = resolve })
+  const patches: unknown[] = []
+  await page.route('**' + path, async route => {
+    patches.push(route.request().postDataJSON())
+    await wait
+    await route.fulfill({ json: projection(patches.length === 1 ? 5 : 7, 'Лето') })
+  })
+  const title = await card()
+  await title.fill('Лето')
+  await title.press('Enter')
+  await expect.poll(() => patches.length).toBe(1)
+  const price = page.locator('[data-field-type=currency] input').first()
+  await price.fill('85')
+  await price.press('Enter')
+  await disconnect()
+  await expect.poll(() => queries.length).toBe(2)
+  const response = page.waitForResponse('**' + path)
+  release()
+  await (await response).finished()
+  await page.evaluate(() => new Promise(requestAnimationFrame))
+  expect(patches).toHaveLength(1)
+  frame({ items: [projection(6, 'Лето', 'Вера')], order: [id] })
+  await expect.poll(() => patches).toEqual([
+    { version: 4, values: { name: 'Лето' } },
+    { version: 6, values: { priceValue: '85', priceCurrency: 'RUB' } },
+  ])
 })
 
 test('reconnection keeps the draft, a conflicting external change is never overwritten', async ({ page }) => {
@@ -198,6 +273,66 @@ test('changing only a polymorphic target type hides the previous qualified path'
   await expect(page.locator('output')).toHaveText('101')
   frame({ items: [project] })
   await expect(detail).toHaveText('Project')
+})
+
+test('a table pages through byte-limited responses too short to scroll and opens rows by keyboard', async ({ page }) => {
+  const { frame, queries } = await setup(page)
+  await page.goto('/e2e/relations.html?live-table')
+  await expect.poll(() => queries.length).toBe(1)
+  const output = page.locator('output')
+  const table = page.getByRole('table')
+  const top = projection(1, 'Первая')
+  const bottom = { ...projection(1, 'Вторая'), id: target }
+  frame({ items: [top], order: [id], total: 2, nextCursor: 'next' })
+  await expect(table.getByText('Первая')).toBeVisible()
+  await expect(output).toHaveAttribute('data-status', 'ready')
+  await expect(output).toHaveAttribute('data-total', '2')
+  await table.getByRole('row', { name: /Первая/ }).press('Enter')
+  await expect(output).toHaveText('Первая')
+  await page.getByRole('button', { name: 'Следующая страница' }).click()
+  await expect.poll(() => queries.at(-1)?.offset).toBe(1)
+  frame({ items: [bottom], order: [target], total: 2 }, 2)
+  await table.getByText('Вторая').click()
+  await expect(output).toHaveText('Вторая')
+  await expect(table.getByRole('row', { name: /Вторая/ })).toHaveAttribute('aria-rowindex', '3')
+  await page.getByRole('button', { name: 'Предыдущая страница' }).click()
+  await expect.poll(() => queries.at(-1)?.offset).toBe(0)
+  frame({ items: [top], order: [id], total: 2, nextCursor: 'next' }, 3)
+  await expect(table.getByText('Первая')).toBeVisible()
+  expect(queries).toHaveLength(3)
+})
+
+test('a disconnected table hides stale rows without losing the current scroll position', async ({ page }) => {
+  const { frame, queries, disconnect, revoke } = await setup(page)
+  await page.goto('/e2e/relations.html?live-table')
+  await expect.poll(() => queries.length).toBe(1)
+  const table = page.getByRole('table')
+  const viewport = table.locator('..')
+  const snapshot = (selection: number) => {
+    const offset = queries.at(-1)!.offset ?? 0
+    const items = Array.from({ length: 50 }, (_, i) => ({
+      id: '439d64f1-2432-4453-a3ba-' + String(offset + i).padStart(12, '0'), version: 1,
+      values: { name: 'row-' + (offset + i) },
+    }))
+    frame({ items, order: items.map(row => row.id), total: 25000, nextCursor: 'next' }, selection)
+  }
+  snapshot(1)
+  await expect(table.getByText('row-0', { exact: true })).toBeVisible()
+  await viewport.evaluate(el => { el.scrollTop = 41000 })
+  await expect.poll(() => queries.length).toBe(2)
+  snapshot(2)
+  const current = table.getByText('row-1000', { exact: true })
+  await expect(current).toBeVisible()
+  await disconnect()
+  await expect(current).toHaveCount(0)
+  await expect.poll(() => queries.length).toBe(3)
+  expect(queries[2].offset).toBe(queries[1].offset)
+  expect(await viewport.evaluate(el => el.scrollTop)).toBeGreaterThan(40000)
+  snapshot(1)
+  await expect(current).toBeVisible()
+  revoke()
+  await expect(page.locator('output')).toHaveAttribute('data-status', 'revoked')
+  await expect(table).toHaveAttribute('aria-rowcount', '1')
 })
 
 test('a virtual table moves the active window and columns on a single socket', async ({ page }) => {

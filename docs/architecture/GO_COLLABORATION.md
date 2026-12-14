@@ -12,7 +12,7 @@ The [browser handler](../../mp-backend/internal/api/web/collaboration.go) uses t
 | `POST /notifications/{id}/read`, `POST /notifications/{id}/dismiss` | 204 after marking an entry read or removing it from the visible inbox |
 | `POST /notifications/read-all` | 204 after marking accessible entries read, optionally within one category |
 
-GET requests accept `limit` from 1 to 100, default 50. Lists use descending creation time with a UUID tie breaker. Pass `nextCursor` unchanged as `before` to continue with the same filters. An absent cursor ends the list. Both inbox listing and read-all accept the optional query parameter `category` with values `mention`, `reply` or `favorite`. Only comment creation accepts a request body. Send JSON up to 128 KiB.
+GET requests accept `limit` from 1 to 100, default 50. Lists use descending creation time with a UUID tie breaker. Pass `nextCursor` unchanged as `before` to continue with the same filters. An absent cursor ends the list. Both inbox listing and read-all accept the optional query parameter `category` with values `mention`, `reply`, `favorite`, `task_assignment`, `task_reminder` or `task_digest`. Only comment creation accepts a request body. Send JSON up to 128 KiB.
 
 ```json
 {

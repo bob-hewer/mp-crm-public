@@ -153,7 +153,7 @@ test('the picker aligns with the search button and stays usable after a viewport
   expect(box.y).toBeGreaterThanOrEqual(anchor.y + anchor.height)
   expect(box).toMatchObject({ width: 510, height: 410 })
   await expect(dialog).toHaveCSS('padding', '5px')
-  await expect(dialog.getByRole('button', { name: 'Применить' })).toHaveCSS('height', '28px')
+  await expect(dialog.getByRole('button', { name: 'Применить' })).toHaveCSS('height', '32px')
   await page.setViewportSize({ width: 360, height: 320 })
   await expect.poll(() => dialog.evaluate(element => {
     const box = element.getBoundingClientRect()

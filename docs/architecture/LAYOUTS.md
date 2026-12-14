@@ -4,7 +4,9 @@ A shared layout is a versioned renderer document for one object. The Go service 
 
 Use the [layout HTTP contract](GO_METADATA.md#editor-layouts) to publish or read a layout. [Saved views](QUERY_API_GO.md#saved-views) are separate resources for reusable list criteria and column choices.
 
-The [React field components](CLIENT_RUNTIME.md#crm-fields) support tiled fields and linear groups with a shared label width. The examples supply those settings directly. Loading a published layout and editing its structure still require a host screen.
+The [card renderer](../../mp-frontend/src/workspace/CardLayout.tsx) uses `compact` for the side panel and `detail` for the full work area. Each document is an ordered array of tabs. A tab has a title and one or more groups. Each group carries its title, half or full width, widget type, field style, linear label width in pixels and ordered rows. Field rows contain logical keys. Comments, tasks, files and history have no field rows. The [decoder](../../mp-frontend/src/workspace/schema.ts) checks that the field list matches the document, each placement is unique and the projection contains every key. An unrecognized document falls back to the permitted fields with a warning and cannot be overwritten by this renderer.
+
+Administrators turn on a layer of drag targets and ellipsis buttons over the displayed card. The layer leaves the original field and widget boxes in place. Dragging swaps fields within a tab. An ellipsis opens [layout options](../../mp-frontend/src/workspace/LayoutDialog.tsx) for ordering, naming, sizing and adding tabs, widgets, rows and fields. Selecting a field already in another widget moves its placement. Apply previews the working copy. Reset discards that copy. Publish sends the version captured on entry, the schema revision and the full document. A conflicting publication requires reloading the saved version.
 
 ## Loading an editor
 

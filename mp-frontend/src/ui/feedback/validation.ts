@@ -89,6 +89,9 @@ function needsKind(a: string, b: string) {
 
 function decimalInput(text: string, { precision, min, max }: Settings): InputCheck {
   if (text.length > 1000) return invalid('invalid_decimal')
+  // Accept either keyboard separator. A second separator still fails the
+  // canonical grammar. Never round-trip the coefficient through Number.
+  text = text.replace(',', '.')
   if (text === '-' || /^-?(0|[1-9]\d*)\.$/.test(text)) return incomplete
   if (!decimal.test(text)) return invalid('invalid_decimal')
   if (precision !== undefined && (text.split('.')[1]?.length ?? 0) > precision) return invalid('precision', { precision })

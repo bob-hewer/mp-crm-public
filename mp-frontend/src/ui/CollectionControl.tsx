@@ -1,7 +1,7 @@
 import { Field } from '@base-ui/react/field'
 import { IconPlus, IconX } from '@tabler/icons-react'
 import { useLayoutEffect, useRef, type ReactNode, type Ref } from 'react'
-import type { RecordValues } from '../records'
+import type { RecordProjection, RecordValues } from '../records'
 import { ButtonControl, segmentButtonAppearance } from './ActionControls'
 import { ControlGroup } from './ControlGroup'
 import type { FieldControl } from './CrmField'
@@ -30,21 +30,29 @@ type CollectionProps<T> = FieldControl & {
   placeholder?: string
   removeLabel: string
   encode?: (values: T[]) => RecordValues
+  field?: string
+  readSaved?: (row: RecordProjection) => T[]
+  local?: { row: RecordProjection; onChange: (values: T[]) => void }
+  checkCount?: (count: number) => string | undefined
   children: (row: RowControl<T>, entryPreview?: boolean) => ReactNode
 }
 
 export function CollectionControl<T>({
-  label, appearance, disabled, initial, blank, filled, display, prepareItem, addLabel, clearLabel, removeLabel, placeholder, encode, children,
+  label, appearance, disabled, initial, blank, filled, display, prepareItem, addLabel, clearLabel, removeLabel, placeholder,
+  encode, field, readSaved, local, checkCount, children,
 }: CollectionProps<T>) {
   const input = useRef<HTMLInputElement>(null)
   const session = useFieldSession()
   // Keep row identity independent of duplicate values and array indexes after a deletion.
+  const entries = (values: readonly T[]) => ({ rows: values.map((value, id) => ({ id, value })), pending: { id: values.length, value: blank } })
   const [draft, setDraft] = useFieldDraft(
-    () => ({ rows: initial.map((value, id) => ({ id, value })), pending: { id: initial.length, value: blank } }),
+    () => entries(initial),
     encode && (({ rows }) => encode(rows.map(row => row.value))),
-    undefined,
+    readSaved && (row => entries(readSaved(row))),
     ({ rows, pending }) => {
       const items = filled(pending.value) ? [...rows, pending] : [...rows]
+      const issue = checkCount?.(items.length)
+      if (issue) return { issue }
       let warning: string | undefined
       if (prepareItem) {
         for (const [index, item] of items.entries()) {
@@ -56,6 +64,10 @@ export function CollectionControl<T>({
       }
       return { warning, value: { rows: items, pending: { id: pending.id + 1, value: blank } } }
     },
+    { field, local: local && { row: local.row, onChange({ rows, pending }) {
+      const items = filled(pending.value) ? [...rows, pending] : rows
+      local.onChange(items.map(row => row.value))
+    } } },
   )
 
   const hasEntry = filled(draft.pending.value)

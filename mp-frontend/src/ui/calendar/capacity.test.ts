@@ -202,3 +202,17 @@ it('rejects a nearer free slot outside the shift before accepting a capacity fal
   expect(plan({ id: 'take', start: time(16), end: time(18) }, false, hour)?.[0])
     .toMatchObject({ start: time(12), end: time(14) })
 })
+
+it('searches neighbouring working days when both edges of a reservation fall outside shifts', () => {
+  const span = (day: number, start: number, end: number) => ({
+    start: new Date(2026, 11, day, start), end: new Date(2026, 11, day, end),
+  })
+  const hours = new Map([['studio', { shifts: [{ daysOfWeek: [1, 2, 3, 4, 5], startMinute: 540, endMinute: 1080 }] }]])
+  const take = { ...task('take', 0, 1), ...span(14, 11, 12) }
+  const fixed = [{ assignee: 'studio', ...span(16, 9, 18) }]
+  const plan = createCapacitySchedule([take], studio, fixed, hours)
+  expect(plan({ id: 'take', ...span(16, 10, 11) }, false, hour)?.[0]).toMatchObject(span(15, 17, 18))
+  expect(plan({ id: 'take', ...span(16, 16, 17) }, false, hour)?.[0]).toMatchObject(span(17, 9, 10))
+  const monday = createCapacitySchedule([take], studio, [{ assignee: 'studio', ...span(14, 9, 18) }], hours)
+  expect(monday({ id: 'take', ...span(14, 10, 11) }, false, hour)?.[0]).toMatchObject(span(15, 9, 10))
+})

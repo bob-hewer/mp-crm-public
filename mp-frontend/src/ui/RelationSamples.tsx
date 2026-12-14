@@ -1,4 +1,3 @@
-import { Field } from '@base-ui/react/field'
 import { IconX } from '@tabler/icons-react'
 import { useEffect, useState } from 'react'
 import { avatarInitials } from '../record-images'
@@ -56,20 +55,20 @@ function CreateSample({ t, dark, initialName, initialObject, polymorphic, onCanc
   const [object, setObject] = useState(initialObject ?? '')
   const label = t(polymorphic ? 'short_text' : 'fullName')
   const valid = !!name.trim() && (!polymorphic || !!object)
-  const button = { dark, border: defaultAppearance.border, radius: defaultAppearance.radius } as const
+  const button = { ...defaultAppearance, dark }
   return (
     <form className="flex w-77.5 max-w-full flex-col gap-2" onSubmit={event => {
       event.preventDefault()
       if (valid) onCreate(name.trim(), object || undefined)
     }}>
-      {polymorphic && <RelationObjectSelect concrete config={polymorphic} value={object} onChange={setObject}
-        appearance={{ ...defaultAppearance, dark }} />}
-      <Field.Root>
-        <Field.Label className="px-inset-md text-xs text-muted">{label}</Field.Label>
-        <InputControl label={label} autoFocus required value={name} onValueChange={setName}
-          clear={{ label: t('clear'), onClear: () => setName('') }}
-          appearance={{ ...defaultAppearance, dark }} />
-      </Field.Root>
+      {polymorphic && <CrmField standalone dark={dark} label={polymorphic.objectLabel} fieldType="enum" widthUnits="full">
+        {control => <RelationObjectSelect concrete config={polymorphic} value={object} onChange={setObject}
+          appearance={control.appearance} />}
+      </CrmField>}
+      <CrmField standalone dark={dark} label={label} required fieldType="short_text" widthUnits="full">
+        {control => <InputControl {...control} autoFocus value={name} onValueChange={setName}
+          clear={{ label: t('clear'), onClear: () => setName('') }} />}
+      </CrmField>
       <div className="flex justify-end gap-1.25">
         <ButtonControl label={t('cancel')} appearance={{ ...button, variant: 'ghost', tone: 'content' }} onClick={onCancel} />
         <ButtonControl label={t('create')} appearance={{ ...button, variant: 'solid' }} type="submit" disabled={!valid} />

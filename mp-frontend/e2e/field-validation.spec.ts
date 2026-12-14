@@ -167,6 +167,25 @@ test('multi_contact keeps an invalid entry and its note until a valid address is
   await expect(notes.last()).toHaveValue('')
 })
 
+for (const kind of ['decimal', 'currency']) {
+  test(kind + ' keeps incomplete input, checks scale and commits a decimal comma without losing zeros', async ({ page }) => {
+    await page.goto('/e2e/components.html?fields&linear')
+    const row = field(page, kind)
+    const input = row.getByRole('textbox')
+    await input.fill('12,')
+    await input.press('Enter')
+    await expect(row.getByRole('alert')).toHaveText(feedback.incomplete_value)
+    await expect(input).toHaveValue('12,')
+    await input.fill('12,345')
+    await input.press('Enter')
+    await expect(row.getByRole('alert')).toHaveText(feedback.precision.replace('{precision}', '2'))
+    await input.fill('12,30')
+    await input.press('Enter')
+    await expect(row.getByRole('alert')).toHaveCount(0)
+    await expect(input).toHaveValue('12.30')
+  })
+}
+
 for (const kind of ['integer', 'decimal', 'currency']) {
   test(kind + ' blocks invalid amounts on commit without losing the previous value', async ({ page }) => {
     await page.goto('/e2e/components.html?fields&linear')

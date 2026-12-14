@@ -20,6 +20,7 @@ function sameSnap(a: Snap, b: Snap) {
 // forced to shorten one. Touching a busy interval's endpoint is legal.
 function placements(
   edit: TaskEdit, busy: readonly Interval[], earliest: number, latest: number, snap: Snap,
+  calendars: readonly WorkingHours[],
 ) {
   const start = +edit.start
   const end = +edit.end
@@ -34,6 +35,25 @@ function placements(
     } else if (right - left >= duration) {
       const from = Math.max(left, Math.min(start, right - duration))
       candidates.push({ start: from, end: from + duration })
+      // The nearest free edge may fall after closing or before opening.
+      // A weekly schedule repeats in local wall time, even across a DST
+      // transition. Try both edges of each shift and recheck all resources.
+      for (const hours of calendars) {
+        if (canPlaceDuring(new Date(from), new Date(from + duration), hours)) continue
+        const day = new Date(from)
+        day.setHours(0, 0, 0, 0)
+        day.setDate(day.getDate() - 7)
+        for (let i = 0; i <= 14; i++, day.setDate(day.getDate() + 1)) {
+          for (const shift of hours.shifts) {
+            if (!shift.daysOfWeek.includes(day.getDay())) continue
+            const opening = new Date(day).setHours(0, shift.startMinute)
+            const closing = new Date(day).setHours(0, shift.endMinute)
+            for (const time of [opening, closing - duration]) {
+              if (time >= left && time + duration <= right) candidates.push({ start: time, end: time + duration })
+            }
+          }
+        }
+      }
     } else if (+addSnaps(new Date(left), 1, snap) <= right) {
       candidates.push({ start: left, end: right })
     }
@@ -138,7 +158,8 @@ export function createCapacitySchedule<T extends GanttTask>(
       }
       const busy = saturatedResourceRanges(rows, constraints, task.id, reservations)
       if (i === index) {
-        candidates.push(...placements(edit, busy, earliest, latest, snap))
+        const calendars = ids.map(id => hours?.get(id)).filter(item => item !== undefined)
+        candidates.push(...placements(edit, busy, earliest, latest, snap, calendars))
       } else {
         // A successor on another resource may be the only conflicting bar.
         // Translate its free boundaries back to the edited bar. Replanning

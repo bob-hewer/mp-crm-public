@@ -1,7 +1,7 @@
 import { Combobox } from '@base-ui/react/combobox'
 import { Field } from '@base-ui/react/field'
 import { IconListSearch, IconPlus, IconX } from '@tabler/icons-react'
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { MemberChange } from '../records'
 import { readRelation, readRelationMembers, type RelationBinding } from '../relations'
 import { ButtonControl, segmentButtonAppearance } from './ActionControls'
@@ -21,13 +21,13 @@ import type { FieldControl } from './CrmField'
 import { buttonTone } from './button-preview'
 import { controlProps, defaultAppearance, minimumHeight, readOnlyAppearance } from './control-appearance'
 import { useFieldDraft, useFieldSession, useRelationProjection } from './field-edit'
-import { useFieldContent, useFieldPresentation } from './field-presentation'
+import { FieldSet, useFieldContent, useFieldPresentation } from './field-presentation'
 import { textClasses } from './typography'
 
 export type { RelationRecord, RelationValue } from './RelationPicker'
 
 type Options = FieldControl & Selection & {
-  recordHref: (record: RelationRecord) => string
+  recordHref: (record: RelationRecord) => string | undefined
   palette?: RelationObject['palette']
   readOnly?: boolean
 } & (
@@ -85,12 +85,13 @@ export function RelationName({ value, recordHref, appearance, disabled }: {
   appearance: FieldControl['appearance']
   disabled?: boolean
 }) {
+  const href = !disabled && value.canOpen && value.id ? recordHref(value) : undefined
   return (
     <>
       {value.avatar && <ControlAvatar avatar={value.avatar} className="size-control-xs text-accent" />}
-      <Hint onlyOverflow content={value.label} trigger={!disabled && value.canOpen === true && value.id ? (
+      <Hint onlyOverflow content={value.label} trigger={href ? (
         <a className={`truncate text-accent ${textClasses('link', appearance.fontSize)}`}
-          href={recordHref(value)}>{value.label}</a>
+          href={href}>{value.label}</a>
       ) : <span className="truncate">{value.label}</span>} />
     </>
   )
@@ -231,6 +232,10 @@ function RelationEditor(props: Single | Multiple) {
   const [dialog, setDialog] = useState<'picker' | { initialName: string } | null>(null)
   const { contains } = Combobox.useFilter()
   const [object, setObject] = useState('')
+  const searchRecords = props.presentation === 'pills' ? undefined : props.onSearch
+  useEffect(() => {
+    if (open && !dialog) searchRecords?.(query, object)
+  }, [open, query, object, dialog, searchRecords])
   const sorted = useMemo(() => {
     if (!polymorphic) return records
     const collator = new Intl.Collator(polymorphic.locale, { numeric: true, sensitivity: 'base' })
@@ -452,11 +457,14 @@ function RelationEditor(props: Single | Multiple) {
         </ControlGroup>
       )}
       <Modal open={dialog !== null && !disabled} onClose={dismiss} title={label} anchor={search}>
+        <FieldSet usage="admin" layout="tile">
         {dialog === 'picker'
           ? <RelationPicker records={sorted} polymorphic={polymorphic} initialObject={object} value={editable}
+              onSearch={searchRecords}
               multiple={multiple} labels={labels} dark={appearance.dark} required={required && editable.length === selected.length}
               renderCreate={allowCreate ? renderCreate : undefined} onApply={accept} />
           : dialog && allowCreate && renderCreate({ ...dialog, object: object || undefined, onCreated: add, onCancel: dismiss })}
+        </FieldSet>
       </Modal>
     </>
   )

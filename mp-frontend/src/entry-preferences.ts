@@ -45,7 +45,7 @@ async function accountChoices(csrfToken: string, changes: Choice, cancelled: () 
     const next = editThemeValues(personal.values, changes)
     await saveTheme(current, 'personal', next, csrfToken)
   }
-  return { ...choices(theme.values), ...choices(personal.values), ...changes }
+  return { choices: { ...choices(theme.values), ...choices(personal.values), ...changes }, admin: current.canManage }
 }
 
 export function useEntryPreferences(session?: Session, preview = false) {
@@ -53,6 +53,7 @@ export function useEntryPreferences(session?: Session, preview = false) {
   const key = preview ? browserKey + '.preview' : browserKey
   const [local, setLocal] = useState(() => load(key))
   const [account, setAccount] = useState<Choice>({})
+  const [admin, setAdmin] = useState(false)
   const [failed, setFailed] = useState(false)
   const [media] = useState(() => window.matchMedia('(prefers-color-scheme: dark)'))
   const [systemDark, setSystemDark] = useState(media.matches)
@@ -75,6 +76,7 @@ export function useEntryPreferences(session?: Session, preview = false) {
 
   useEffect(() => {
     setAccount({})
+    setAdmin(false)
     setFailed(false)
     if (!subjectId || !csrfToken || preview) return
     // A registration has no session. Only a confirmed, explicit sign-in can
@@ -85,7 +87,10 @@ export function useEntryPreferences(session?: Session, preview = false) {
     store(pendingKey, {})
     let cancelled = false
     void accountChoices(csrfToken, changes, () => cancelled).then(value => {
-      if (!cancelled && value) setAccount(value)
+      if (!cancelled && value) {
+        setAccount(value.choices)
+        setAdmin(value.admin)
+      }
     }).catch(() => {
       if (!cancelled) setFailed(true)
     })
@@ -103,7 +108,7 @@ export function useEntryPreferences(session?: Session, preview = false) {
   }
 
   return {
-    locale, mode, dark: mode === 'system' ? systemDark : mode === 'dark', failed,
+    admin, locale, mode, dark: mode === 'system' ? systemDark : mode === 'dark', failed,
     signedIn: () => { signingIn.current = true },
     onModeChange: (mode: InterfaceMode) => change({ mode }),
     onLocaleChange: (locale: InterfaceLocale) => change({ locale }),

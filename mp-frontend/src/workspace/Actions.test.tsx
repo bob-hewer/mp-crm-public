@@ -1,0 +1,76 @@
+import { I18nProvider } from '@lingui/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, expect, it, vi } from 'vitest'
+import { createI18n } from '../i18n'
+import { Actions } from './Actions'
+
+const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+const processId = 'cfc61e51-75c5-45a1-9ae3-e87d793cd3f9'
+const schema = { object: 'Album', revision: 'r1', maxHops: 1, fields: {} }
+const action = { key: 'quote', object: 'Album', label: 'Make offer', scope: 'record', version: 3, placements: ['button'],
+  parameters: { quantity: { kind: 'integer', required: true }, amount: { kind: 'decimal', required: true } } }
+const assignment = { id: processId, object: 'Album', process: 'review', node: 'accept', recordId: id,
+  status: 'waiting', form: { approved: { kind: 'boolean', required: true } } }
+
+async function open(other: (url: string, init: RequestInit) => Response) {
+  const mock = vi.fn(async (url: string, init: RequestInit) => {
+    if (url === '/api/web/actions') return Response.json({ items: [action, { ...action, key: 'batch', label: 'Private', placements: ['api'] }] })
+    if (url === '/api/web/workflow-inbox') return Response.json({ items: [assignment,
+      { ...assignment, id, process: 'unrelated', recordId: processId }] })
+    return other(url, init)
+  })
+  vi.stubGlobal('fetch', mock)
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <Actions dark={false} id={id} csrfToken="csrf" schema={schema} />
+  </QueryClientProvider></I18nProvider>)
+  expect(mock).not.toHaveBeenCalled()
+  await userEvent.click(screen.getByRole('button', { name: 'Processes and tasks' }))
+  await screen.findByRole('menuitem', { name: 'Make offer' })
+  expect(screen.queryByText('Private')).not.toBeInTheDocument()
+  expect(screen.queryByText(/unrelated/)).not.toBeInTheDocument()
+  return mock
+}
+afterEach(() => vi.unstubAllGlobals())
+
+it('requires a preview and sends typed input for a record action with a stable key on retry', async () => {
+  const keys: (string | null)[] = []
+  const mock = await open((url, init) => {
+    expect(JSON.parse(String(init.body))).toEqual({ id, values: { quantity: 3, amount: '59.30' } })
+    const headers = new Headers(init.headers)
+    expect(headers.get('X-CSRF-Token')).toBe('csrf')
+    keys.push(headers.get('Idempotency-Key'))
+    if (url.endsWith('preview')) return Response.json({ version: 3 })
+    if (keys.length === 2) throw new TypeError('network')
+    return Response.json({ id: processId, version: 3 }, { status: 202 })
+  })
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Make offer' }))
+  await userEvent.type(await screen.findByLabelText('quantity'), '3')
+  await userEvent.type(screen.getByLabelText('amount'), '59.30')
+  await userEvent.click(screen.getByRole('button', { name: 'Check inputs' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Run process' }))
+  await screen.findByRole('alert')
+  await userEvent.click(screen.getByRole('button', { name: 'Run process' }))
+  await screen.findByText('Process started')
+  expect(keys[0]).toBeNull()
+  expect(keys[1]).toBeTruthy()
+  expect(keys[2]).toBe(keys[1])
+  expect(mock.mock.calls.filter(([url]) => url.endsWith('/run'))).toHaveLength(2)
+})
+
+it('only sends an explicit decision for a matching assignment using its current node', async () => {
+  const mock = await open((url, init) => {
+    expect(url).toBe('/api/web/workflow-runs/' + processId + '/answer')
+    expect(JSON.parse(String(init.body))).toEqual({ node: 'accept', values: { approved: false } })
+    expect(new Headers(init.headers).get('Idempotency-Key')).toBeNull()
+    return new Response(null, { status: 204 })
+  })
+  await userEvent.click(await screen.findByRole('menuitem', { name: /review/ }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Send answer' }))
+  expect(mock.mock.calls.filter(([url]) => url.endsWith('/answer'))).toHaveLength(0)
+  await userEvent.click(screen.getByRole('combobox', { name: 'Approve' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'No' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Send answer' }))
+  await waitFor(() => expect(screen.getByText('Answer sent')).toBeVisible())
+})

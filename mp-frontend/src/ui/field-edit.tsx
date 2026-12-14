@@ -6,6 +6,7 @@ import {
 } from 'react'
 import { previewRelatedValues, type RelationBinding, type RelationPreview } from '../relations'
 import { useFieldPresentation } from './field-presentation'
+import { describeIssue, feedbackLabels } from './feedback/messages'
 import { createRecordPatcher, recordNeedsReload, RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
 
 type RecordEditor = {
@@ -15,6 +16,9 @@ type RecordEditor = {
   preview: (change: RelationPreview) => () => void
   error: string
   conflict: string
+  diagnostics: (row: RecordRow) => void
+  track: () => () => void
+  failure: (reason: unknown) => void
 }
 
 const RecordContext = createContext<RecordEditor | null>(null)
@@ -23,6 +27,8 @@ type FieldProps = Pick<RecordEditor, 'error' | 'conflict'> & {
   object: string
   csrfToken: string
   paused?: boolean
+  onPendingChange?: (pending: boolean) => void
+  onFailure?: (reason: unknown) => void
 } & ({ snapshot: RecordRow; id?: never; version?: never; children: ReactNode | ((row: RecordRow) => ReactNode) }
   | { snapshot?: never; id: string; version: number; children: ReactNode })
 
@@ -33,6 +39,10 @@ export function RecordFields(props: FieldProps) {
   const { id, version } = props.snapshot ?? props
   const snapshot = useMemo(() => props.snapshot && { ...props.snapshot, object }, [props.snapshot, object])
   const [previews, setPreviews] = useState<RelationPreview[]>([])
+  const [detail, setDetail] = useState<Pick<RecordRow, 'id' | 'version' | 'warnings'>>()
+  const diagnostics = useCallback(({ id, version, warnings }: RecordRow) => {
+    setDetail({ id, version, warnings })
+  }, [])
   const preview = useCallback((change: RelationPreview) => {
     setPreviews(previous => [...previous, change])
     return () => setPreviews(previous => previous.filter(item => item !== change))
@@ -40,12 +50,27 @@ export function RecordFields(props: FieldProps) {
   const session = useMemo(() => {
     const controller = new AbortController()
     const save = createRecordPatcher({ object, id, version, csrfToken }, controller.signal)
-    return { controller, save, key: crypto.randomUUID(), mounted: false }
+    return { controller, save, key: crypto.randomUUID(), mounted: false, pending: 0,
+      onPendingChange: props.onPendingChange, onFailure: props.onFailure }
   }, [object, id, csrfToken])
+  useLayoutEffect(() => {
+    session.onPendingChange = props.onPendingChange
+    session.onFailure = props.onFailure
+  }, [session, props.onPendingChange, props.onFailure])
+  function track() {
+    if (++session.pending === 1 && session.mounted) session.onPendingChange?.(true)
+    return () => {
+      if (--session.pending === 0 && session.mounted) session.onPendingChange?.(false)
+    }
+  }
+  function failure(reason: unknown) {
+    if (session.mounted) session.onFailure?.(reason)
+  }
   useLayoutEffect(() => {
     session.mounted = true
     return () => {
       session.mounted = false
+      if (session.pending) session.onPendingChange?.(false)
       // StrictMode immediately reuses the session on its second setup.
       queueMicrotask(() => { if (!session.mounted) session.controller.abort() })
     }
@@ -53,13 +78,18 @@ export function RecordFields(props: FieldProps) {
   useLayoutEffect(() => {
     if (snapshot) session.save.observe(snapshot)
     else session.save.observeVersion(version)
-  }, [session, snapshot, version])
+    session.save.setPaused(!!props.paused)
+  }, [session, snapshot, version, props.paused])
   let display = props.snapshot
+  if (display && detail?.id === display.id && detail.version === display.version && !display.warnings) {
+    display = { ...display, warnings: detail.warnings }
+  }
   if (display && previews.length) {
     display = { ...display, relatedValues: previewRelatedValues(display.relatedValues, previews) }
   }
   return (
-    <RecordContext.Provider key={session.key} value={{ save: session.save, snapshot, error, conflict, preview, paused: props.paused }}>
+    <RecordContext.Provider key={session.key} value={{ save: session.save, snapshot, error, conflict, preview,
+      diagnostics, track, failure, paused: props.paused }}>
       {typeof children === 'function' ? display && children(display) : children}
     </RecordContext.Provider>
   )
@@ -93,6 +123,8 @@ type Diagnostic = { issue?: string; warning?: string }
 
 type Change = {
   check?: () => Diagnostic
+  field?: string
+  attributes?: string[]
   cancel: () => void
   save: (record: RecordEditor | null) => Promise<void> | undefined
 }
@@ -123,11 +155,14 @@ export function useFieldDraft<T>(
   writer?: FieldWriter<T>,
   readSaved?: (row: RecordProjection) => T,
   prepare?: (draft: T) => PreparedDraft<T>,
+  options?: { field?: string; local?: { row: RecordProjection; onChange: (value: T) => void } },
 ): [T, Dispatch<SetStateAction<T>>] {
   const session = useFieldSession()
   const { admin } = useFieldPresentation()
   const record = useContext(RecordContext)
-  const snapshot = admin ? undefined : record?.snapshot
+  const local = options?.local
+  const snapshot = local?.row ?? (admin ? undefined : record?.snapshot)
+  const version = local ? 0 : record?.snapshot?.version ?? 0
   const [value, setDraft] = useState<T>(() => {
     if (snapshot && readSaved) return readSaved(snapshot)
     return typeof initial === 'function' ? (initial as () => T)() : initial
@@ -142,13 +177,15 @@ export function useFieldDraft<T>(
   const dirty = useRef(false)
   const editOrigin = useRef(value)
   const sending = useRef(false)
-  const seenVersion = useRef(snapshot?.version ?? 0)
+  const seenVersion = useRef(version)
   // The field decoder reads one complete projection, even for an unchanged
   // version (a related record can be renamed independently). Never splice
   // a new identity into an older label, avatar or permission.
   useLayoutEffect(() => {
-    if (!snapshot || !readSaved || snapshot.version < seenVersion.current) return
-    seenVersion.current = snapshot.version
+    // Local forms echo their own values on each keystroke. Accept computed
+    // changes for clean fields, keeping the original Escape baseline while typing.
+    if (!snapshot || !readSaved || version < seenVersion.current || (local && dirty.current)) return
+    seenVersion.current = version
     const saved = readSaved(snapshot)
     accepted.current = saved
     if (sending.current) {
@@ -164,7 +201,7 @@ export function useFieldDraft<T>(
       current.current = saved
       setDraft(saved)
     }
-  }, [snapshot])
+  }, [snapshot, version])
   const prepareNow = useRef(prepare)
   useLayoutEffect(() => { prepareNow.current = prepare }, [prepare])
 
@@ -174,8 +211,10 @@ export function useFieldDraft<T>(
     dirty.current = true
     current.current = input
     setDraft(input)
+    local?.onChange(input)
     let draft = input
-    session?.stage({
+    const change: Change = {
+      field: options?.field,
       check: prepare && (() => {
         const result = (prepareNow.current ?? prepare)(input)
         if ('issue' in result) return result
@@ -186,6 +225,7 @@ export function useFieldDraft<T>(
         dirty.current = false
         current.current = baseline.current
         setDraft(baseline.current)
+        local?.onChange(baseline.current)
       },
       save(record) {
         // Only a commit promotes unfinished collection input to a saved row.
@@ -197,7 +237,7 @@ export function useFieldDraft<T>(
           dirty.current = false
           return
         }
-        if (!record) {
+        if (!record || local) {
           dirty.current = false
           accepted.current = baseline.current = draft
           return
@@ -207,6 +247,7 @@ export function useFieldDraft<T>(
         let operation
         if (typeof writer === 'function') {
           const values = writer(draft)
+          change.attributes = Object.keys(values)
           // A compound CRM field is one write unit. The Go codec requires
           // all stored roles together, including both keys of a parent link.
           const confirmed = hashKey([writer(baseline.current)])
@@ -238,9 +279,13 @@ export function useFieldDraft<T>(
         dirty.current = false
         sending.current = true
         const request = ++submitted.current
+        const origin = editOrigin.current
         baseline.current = draft
         return operation.then(row => {
-          if (row) seenVersion.current = Math.max(seenVersion.current, row.version)
+          if (row) {
+            record.diagnostics(row)
+            seenVersion.current = Math.max(seenVersion.current, row.version)
+          }
           const saved = row && readSaved ? readSaved(row) : draft
           accepted.current = saved
           // Keep the new baseline for Escape without overwriting a newer edit.
@@ -256,12 +301,16 @@ export function useFieldDraft<T>(
             sending.current = false
             dirty.current = true
             baseline.current = accepted.current
-            if (!recordNeedsReload(error)) editOrigin.current = accepted.current
+            // A rejected write never established the optimistic baseline.
+            // Escape may restore a newer server value but sending a correction
+            // must still detect a concurrent edit against our original value.
+            editOrigin.current = origin
           }
           throw error
         })
       },
-    })
+    }
+    session?.stage(change)
   }
   return [value, setValue]
 }
@@ -287,16 +336,24 @@ export function EditableField({ fieldType, className, disabled, issue, children 
   const correcting = useRef(false)
   const change = useRef<Change | null>(null)
   const generation = useRef(0)
+  const rejected = useRef<RecordRequestError['issues'][number]>(undefined)
   const leave = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const releaseBlur = useRef<() => void>(undefined)
   const optionKey = useRef<ReturnType<typeof setTimeout>>(undefined)
-  useEffect(() => () => {
+  function cancelLeave() {
     clearTimeout(leave.current)
+    releaseBlur.current?.()
+    releaseBlur.current = undefined
+  }
+  useEffect(() => () => {
+    cancelLeave()
     clearTimeout(optionKey.current)
   }, [])
 
   // Reformat a visible local issue without staging the value or retrying a save.
   useEffect(() => {
-    if (correcting.current && change.current) setDiagnostic(change.current.check?.() ?? {})
+    if (rejected.current) setDiagnostic({ issue: describeIssue(rejected.current, feedbackLabels(locale === 'en' ? 'en' : 'ru')) })
+    else if (correcting.current && change.current) setDiagnostic(change.current.check?.() ?? {})
     else if (acceptedWarning.current) setDiagnostic(acceptedWarning.current())
   }, [locale])
 
@@ -308,11 +365,12 @@ export function EditableField({ fieldType, className, disabled, issue, children 
 
   function finish(save: boolean) {
     if (!active.current) return
-    clearTimeout(leave.current)
+    cancelLeave()
     active.current = false
     setEditing(false)
     const pending = change.current
     if (!pending) return
+    rejected.current = undefined
     const diagnostic = save ? pending.check?.() : acceptedWarning.current?.()
     if (diagnostic?.issue) {
       // Hold the raw input and its cancellation baseline until the user
@@ -328,7 +386,21 @@ export function EditableField({ fieldType, className, disabled, issue, children 
     acceptedWarning.current = diagnostic?.warning ? pending.check : undefined
     function failed(reason: unknown) {
       if (!record) return
+      record.failure(reason)
       change.current ??= pending
+      if (reason instanceof RecordRequestError && reason.status === 400) {
+        const row = record.snapshot
+        const issue = reason.issues.find(item =>
+          (!row || ((!item.id || item.id === row.id) && (!item.object || item.object === row.object))) &&
+          ((!!pending?.field && pending.field === item.field) ||
+            pending?.attributes?.some(key => key === item.field || key === item.attribute)))
+        if (issue) {
+          rejected.current = issue
+          correcting.current = true
+          setDiagnostic({ issue: describeIssue(issue, feedbackLabels(locale === 'en' ? 'en' : 'ru')) })
+          return
+        }
+      }
       setDiagnostic({ issue: recordNeedsReload(reason) ? record.conflict : record.error })
     }
     try {
@@ -337,9 +409,11 @@ export function EditableField({ fieldType, className, disabled, issue, children 
       const request = pending.save(admin ? null : record)
       if (!request) return
       const edit = ++generation.current
+      const release = record?.track()
       void request.catch(reason => {
         if (edit === generation.current) failed(reason)
-      })
+        else if (recordNeedsReload(reason)) record?.failure(reason)
+      }).finally(release)
     } catch (reason) {
       failed(reason)
     }
@@ -349,6 +423,8 @@ export function EditableField({ fieldType, className, disabled, issue, children 
     editing: admin || editing, begin, finish,
     stage(next) {
       begin()
+      generation.current++
+      rejected.current = undefined
       change.current = next
       if (correcting.current) setDiagnostic(next.check?.() ?? {})
     },
@@ -359,13 +435,21 @@ export function EditableField({ fieldType, className, disabled, issue, children 
       data-field-layout={linear ? 'linear' : 'tile'} data-field-usage={admin ? 'admin' : 'card'}
       data-field-mode={session.editing ? 'edit' : 'view'}
       onFocusCapture={event => {
-        clearTimeout(leave.current)
+        cancelLeave()
         if (!event.target.closest('[data-field-view]')) begin()
       }}
       onBlurCapture={event => {
         if (event.currentTarget.contains(event.relatedTarget)) return
-        clearTimeout(leave.current)
-        leave.current = setTimeout(() => finish(true), 0)
+        cancelLeave()
+        // A click can close the card before the deferred blur commits.
+        // Keep the guard until the submitted command takes ownership.
+        if (!admin && active.current && change.current) releaseBlur.current = record?.track()
+        leave.current = setTimeout(() => {
+          const release = releaseBlur.current
+          releaseBlur.current = undefined
+          finish(true)
+          release?.()
+        }, 0)
       }}
       onKeyDownCapture={event => {
         if (admin || !active.current || event.nativeEvent.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return

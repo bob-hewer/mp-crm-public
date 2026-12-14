@@ -30,7 +30,7 @@ function loginProblem(raw: string, kind: 'username' | 'email' | 'either' = 'eith
   if (domain.includes('xn--') && !URL.canParse('https://' + domain)) return 'auth.emailRules'
 }
 
-function passwordProblem(password: string) {
+export function passwordProblem(password: string) {
   // Native minlength counts UTF-16 code units. Go counts Unicode code points.
   let length = 0
   for (const character of password) {

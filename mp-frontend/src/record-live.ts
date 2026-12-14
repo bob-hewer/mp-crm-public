@@ -86,7 +86,9 @@ class LiveStream {
 
   private reconnect() {
     this.close()
-    this.publish({ status: 'reconnecting', rows: [] })
+    // Keep only the scroll extent, never the disconnected projection.
+    // A terminal reset still drops the whole selection including the count.
+    this.publish({ status: 'reconnecting', rows: [], total: this.visible.total })
     const delay = Math.min(30000, 500 * 2 ** this.retries++)
     this.timer = setTimeout(() => this.connect(), delay)
   }

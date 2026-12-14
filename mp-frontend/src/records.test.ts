@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { createRecordPatcher, getRecord, queryAttachmentTree, queryCardTasks, queryRecords, recordNeedsReload, RecordRequestError, searchRecords } from './records'
+import { createRecordPatcher, getRecord, queryAttachmentTree, queryCardTasks, queryRecords, recordNeedsReload, RecordRequestError, request, searchRecords } from './records'
 
 const record = {
   object: 'Project', id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', version: 3, csrfToken: 'session-csrf',
@@ -8,6 +8,31 @@ const path = '/api/web/records/Project/' + record.id
 const saved = (version: number) => Response.json({ id: record.id, version, values: {} })
 
 afterEach(() => { vi.unstubAllGlobals() })
+
+it('sends a replacement or an empty delete and accepts a no-content response', async () => {
+  const fetch = vi.fn(async (_url: string, _options: RequestInit) => new Response(null, { status: 204 }))
+  vi.stubGlobal('fetch', fetch)
+  await expect(request('views/v', { method: 'PUT', body: { name: 'A' }, csrfToken: 'token' })).resolves.toBeUndefined()
+  await expect(request('views/v', { method: 'DELETE', csrfToken: 'token' })).resolves.toBeUndefined()
+  await expect(request('records/Order/drafts', { method: 'POST', csrfToken: 'token' })).resolves.toBeUndefined()
+  expect(fetch.mock.calls[0][1].body).toBe('{"name":"A"}')
+  expect(fetch.mock.calls[1][1].headers).toEqual({ 'X-CSRF-Token': 'token' })
+  expect(fetch.mock.calls[1][1].body).toBeUndefined()
+  expect(fetch.mock.calls[2][1].body).toBeUndefined()
+})
+
+it('disposes of a paused queue on unmount without sending stale writes', async () => {
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  const scope = new AbortController()
+  const patch = createRecordPatcher(record, scope.signal)
+  patch.setPaused(true)
+  const edit = patch({ name: 'West' })
+  await Promise.resolve()
+  scope.abort()
+  await expect(edit).rejects.toMatchObject({ name: 'AbortError' })
+  expect(fetch).not.toHaveBeenCalled()
+})
 
 it('keeps thumbnails separate from projected attributes in collection queries and global search', async () => {
   const thumbnail = { id: '1ab9f7fe-b1a3-4f98-8577-595e578efe31', width: 128, height: 96 }
@@ -72,13 +97,14 @@ it('serializes field snapshots against the last acknowledged version for this re
 })
 
 it('reports a rejected value and allows a correction with the unchanged version', async () => {
-  const issues = [{ field: 'name', code: 'required' }]
+  const issues = [{ object: record.object, field: 'name', code: 'min_length', severity: 'error',
+    params: { minLength: 3 }, causedBy: [{ object: record.object, id: record.id, field: 'name', action: 'update' }] }]
   const fetch = vi.fn()
-    .mockResolvedValueOnce(Response.json({ error: 'invalid_record', issues }, { status: 400 }))
+    .mockResolvedValueOnce(Response.json({ error: 'invalid_record', action: 'update', issues }, { status: 400 }))
     .mockResolvedValueOnce(saved(4))
   vi.stubGlobal('fetch', fetch)
   const patch = createRecordPatcher(record)
-  await expect(patch({ name: null })).rejects.toMatchObject({ status: 400, code: 'invalid_record', issues })
+  await expect(patch({ name: 'X' })).rejects.toMatchObject({ status: 400, code: 'invalid_record', action: 'update', issues })
   await patch({ name: 'Corrected' })
   expect(fetch).toHaveBeenCalledTimes(2)
   expect(fetch).toHaveBeenLastCalledWith(path, expect.objectContaining({
@@ -87,14 +113,28 @@ it('reports a rejected value and allows a correction with the unchanged version'
 })
 
 it('requires a fresh record after a version conflict and never replays pending edits', async () => {
-  const fetch = vi.fn(async () => Response.json({ error: 'record_version_conflict', version: 9 }, { status: 409 }))
+  const current = { id: record.id, version: 9, values: { name: 'Remote' } }
+  const fetch = vi.fn(async () => Response.json({ error: 'record_version_conflict', current, action: 'update' }, { status: 409 }))
   vi.stubGlobal('fetch', fetch)
   const patch = createRecordPatcher(record)
   const first = patch({ name: 'North' })
   const second = patch({ ownerId: null })
-  await expect(first).rejects.toMatchObject({ status: 409, code: 'record_version_conflict' })
-  await expect(second).rejects.toBeInstanceOf(RecordRequestError)
+  await Promise.all([
+    expect(first).rejects.toMatchObject({ status: 409, code: 'record_version_conflict', current, action: 'update' }),
+    expect(second).rejects.toBeInstanceOf(RecordRequestError),
+  ])
   expect(fetch).toHaveBeenCalledOnce()
+})
+
+it('preserves detail warnings separately when the live acknowledgement arrives first', async () => {
+  const warnings = [{ code: 'invalid_when', field: 'name', severity: 'warning', params: { message: 'Unusual' } }]
+  const fetch = vi.fn(async () => Response.json({ id: record.id, version: 4, values: { ownerName: 'Old' }, warnings }))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  const result = patch({ name: 'North' })
+  await Promise.resolve()
+  patch.observe({ id: record.id, version: 4, values: { ownerName: 'New' } })
+  await expect(result).resolves.toMatchObject({ values: { ownerName: 'New' }, warnings })
 })
 
 it('rejects invalid acknowledgements and preserves an HTTP failure without JSON', async () => {
