@@ -34,6 +34,8 @@ export type TaskEdit = {
   object: TaskObject; mode: TaskMode; initial?: RecordValues
 } & ({ draft: TaskDraft; row?: never } | { row: RecordRow; draft?: never })
 export type TaskChange = { id: string; version: number; values: RecordValues }
+type TaskGrant = { version: number; actions: readonly string[] }
+export type TaskRights = ReadonlyMap<string, TaskGrant>
 
 export function taskName(row: RecordRow) {
   return typeof row.values.name === 'string' && row.values.name || row.id
@@ -44,6 +46,18 @@ export function editableTaskField(schema: Schema, name: string, create: boolean)
   if (!field || !fieldVisible(field, create ? 'create' : 'detail')) return false
   if (field.relation && !field.attributes.some(item => item.role === 'id')) return false
   return create ? field.create : field.update
+}
+
+// Task plans write relation IDs, while schema and row rules refer to the
+// owning field. Check the same grant at drop time and during review.
+export function canPlanTaskField(schema: Schema, row: RecordRow, grant: TaskGrant | undefined, attribute: string) {
+  if (grant?.version !== row.version || !grant.actions.includes('update')) return false
+  const field = attribute === 'parentTaskId' ? 'parentTask' : attribute === 'assigneeId' ? 'assignee' : attribute
+  const rules = row.ruleStates?.[field]
+  if (rules?.visible === false || rules?.editable === false || !editableTaskField(schema, field, false)) return false
+  if (field === 'parentTask' || field === 'predecessors') return grant.actions.includes('relate')
+  if (field === 'assignee') return grant.actions.includes('relate') || grant.actions.includes('assign')
+  return true
 }
 
 // Only the list creator and explicitly visible members may be offered as

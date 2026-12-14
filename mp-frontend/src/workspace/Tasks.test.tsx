@@ -5,7 +5,9 @@ import userEvent from '@testing-library/user-event'
 import type { PropsWithChildren } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
+import type { RecordValues } from '../records'
 import { Tasks, useTaskLists } from './Tasks'
+import { useTaskPlan } from './task-plan'
 
 const first = '00000000-0000-4000-8000-000000000001'
 const second = '00000000-0000-4000-8000-000000000002'
@@ -79,6 +81,7 @@ it('loads the inbox in server order, opens cards by click or Enter and starts ea
   fireEvent.click(await screen.findByText('Prepare notes'))
   expect(screen.getByText('In progress')).toBeVisible()
   expect(screen.getByText('New assignment')).toBeVisible()
+  expect(screen.getByRole('tab', { name: 'List' })).toHaveTextContent(/^List$/)
   expect(document.querySelector('time')).toHaveAttribute('datetime', task.values.deadline)
   fireEvent.click(screen.getByRole('button', { name: 'More' }))
   const title = await screen.findByRole('button', { name: second })
@@ -95,7 +98,7 @@ it('loads the inbox in server order, opens cards by click or Enter and starts ea
   expect(screen.queryByText('New assignment')).toBeNull()
   rerender(show('digest'))
   await screen.findByText('No tasks')
-  const page = { limit: 50, offset: 0, includeTotal: true }
+  const page = { limit: 50, offset: 0 }
   expect(calls()).toEqual([
     { scope: 'inbox', ...page }, { scope: 'inbox', limit: 50, offset: 1 },
     { scope: 'list', id: list, ...page }, { scope: 'all', ...page }, { scope: 'digest', ...page },
@@ -183,6 +186,34 @@ function loadTasks(other: (path: string, body: Record<string, unknown>, init: Re
   return fetch
 }
 const click = async (name: string, role = 'button') => userEvent.click(await screen.findByRole(role, { name }))
+
+it.each<{ field: string; values: RecordValues; allowed: string; revoked: string }>([
+  { field: 'predecessors', values: { predecessors: [{ id: second }] }, allowed: 'relate', revoked: 'assign' },
+  { field: 'assignee', values: { assigneeId: member }, allowed: 'assign', revoked: 'read' },
+])('withdraws the confirmation if $field rights change during task review', async ({ field, values, allowed, revoked }) => {
+  const { wrapper, fetch, calls } = setup()
+  fetch.mockResolvedValueOnce(Response.json({ items: [{ ...task, values: { ...task.values, ...values } }] }))
+  const reload = vi.fn()
+  function Review({ permission, editable = true }: { permission: string; editable?: boolean }) {
+    const plan = useTaskPlan({ ...props, schema: descriptor, loading: false, reload,
+      records: new Map([[first, { ...task, ruleStates: { [field]: { editable } } }]]),
+      grants: new Map([[first, { version: task.version, actions: ['update', permission] }]]),
+    })
+    return <><button onClick={() => plan.propose([{ id: first, version: task.version, values }])}>Start</button>{plan.feedback}</>
+  }
+  const { rerender } = render(<Review permission={allowed} />, { wrapper })
+  await click('Start')
+  await screen.findByRole('button', { name: 'Apply changes' })
+  rerender(<Review permission={revoked} />)
+  expect(screen.queryByRole('button', { name: 'Apply changes' })).toBeNull()
+  rerender(<Review permission="relate" />)
+  expect(screen.getByRole('button', { name: 'Apply changes' })).toBeVisible()
+  rerender(<Review permission={allowed} editable={false} />)
+  expect(screen.queryByRole('button', { name: 'Apply changes' })).toBeNull()
+  await click('Refresh')
+  expect(reload).toHaveBeenCalledOnce()
+  expect(calls().map(call => call.url)).toEqual(['/api/web/tasks/preview'])
+})
 
 it('creates a quick task in its list and board, filtering private assignees and keeping draft save revision based', async () => {
   const paths: string[] = []

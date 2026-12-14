@@ -14,6 +14,7 @@ import { calendarFormats } from '../ui/calendar-values'
 import { Alert } from '../ui/feedback/Feedback'
 import { RecordLine } from '../ui/records/RecordLine'
 import { RecordList } from '../ui/records/RecordList'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { capabilities, quiet, schemaQuery, useLabels, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
 import { boardFields } from './board-model'
@@ -21,6 +22,8 @@ import { calendarFields } from './calendar-model'
 import { contextTargets, TaskCatalog, TaskContext } from './TaskCatalog'
 import { useTaskEditor } from './TaskEditor'
 import { editableTaskField, taskName as title, taskObjects, taskScopes as scopes, type TaskMode } from './task-model'
+import { taskOrder } from './task-order'
+import { useTaskPlan } from './task-plan'
 
 const Board = lazy(() => import('./Boards').then(module => ({ default: module.Board })))
 const Calendar = lazy(() => import('./Calendar').then(module => ({ default: module.Calendar })))
@@ -96,13 +99,15 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [] }: Props) {
   const [view, switchView] = useState('list')
   const editor = useTaskEditor({ dark, csrfToken })
   const [hierarchical, setHierarchical] = useState(true)
+  // Gantt and resource planning reuse these pages for their loading progress.
+  const timelineScope = !!item && (scope === 'all' || byList)
   const result = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'task-workspace', subject, scope], initialPageParam: 0,
     queryFn: async ({ pageParam: offset, signal }) => {
       const byList = !scopes.includes(scope)
       if (byList && !recordRow.shape.id.safeParse(scope).success) throw new RecordRequestError(404)
       const selection = byList ? { scope: 'list', id: scope } : { scope }
-      const body = { ...selection, limit: 50, offset, includeTotal: offset === 0 || undefined }
+      const body = { ...selection, limit: 50, offset, includeTotal: timelineScope && offset === 0 || undefined }
       const page = taskPage.parse(await request('tasks/query', { method: 'POST', csrfToken, body }, signal))
       if (page.nextOffset !== undefined && page.nextOffset <= offset) throw new RecordRequestError(409)
       return page
@@ -112,7 +117,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [] }: Props) {
   const pages = result.data?.pages ?? []
   // Rows can cross an offset between reads. Render each ID only once and
   // attach a child only when its parent is present in the loaded projection.
-  const { rows, unseen } = useMemo(() => {
+  const { records, rows, unseen } = useMemo(() => {
     const records = new Map<string, RecordRow>()
     const unseen = new Set<string>()
     for (const page of result.data?.pages ?? []) {
@@ -122,7 +127,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [] }: Props) {
         else unseen.delete(row.id)
       }
     }
-    return { rows: [...records.values()], unseen }
+    return { records, rows: [...records.values()], unseen }
   }, [result.data])
   const rights = useQueries({ queries: descriptor && item?.actions.includes('update') ? pages.map(page => {
     const ids = page.items.map(row => row.id)
@@ -177,7 +182,9 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [] }: Props) {
   }
   const { timeZone } = useContext(PreferencesContext)
   const date = calendarFormats[i18n.locale === 'ru' ? 'ru' : 'en']
-  const reload = () => void result.refetch()
+  const plan = useTaskPlan({ schema: descriptor, dark, csrfToken, records, grants,
+    loading: result.isFetching, reload: () => void result.refetch() })
+  const reload = plan.refresh
   const more = () => void result.fetchNextPage()
   const options = text('options')
   // An inbox or digest has server-side visibility and time rules. Never
@@ -187,7 +194,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [] }: Props) {
   const criteria = byList ? { filter: { field: 'listId', op: 'eq', value: scope } } : {}
   const board = descriptor && allowedView && boardFields(descriptor).length > 0
   const calendar = descriptor && allowedView && calendarFields(descriptor).length > 0
-  const gantt = (scope === 'all' || byList) && descriptor?.fields.start?.type === 'datetime' &&
+  const gantt = timelineScope && descriptor?.fields.start?.type === 'datetime' &&
     descriptor.fields.end?.type === 'datetime'
   const selected = view === 'board' && board || view === 'calendar' && calendar ||
     (view === 'gantt' || view === 'planning') && gantt ? view : 'list'
@@ -195,18 +202,33 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [] }: Props) {
     <Alert dark={dark} tone="error" title={problem(result.error)} />
     <ButtonControl label={t('retry')} appearance={action} disabled={result.isFetching}
       onClick={result.isFetchNextPageError ? more : reload} />
-  </> : result.isPending ? <p role="status">{t('loading')}</p> : null
+  </> : result.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : null
   const error = seen.error ?? schema.error ?? rights.find(page => page.isError)?.error
+  const order = taskOrder(descriptor, records, grants, hierarchical, result.hasNextPage)
+  const hierarchy = hierarchical ? {
+    parentId: (row: RecordRow) => typeof row.values.parentTaskId === 'string' ? row.values.parentTaskId : undefined,
+    completed: (row: RecordRow) => row.values.status === 'completed',
+    countLabel: text('subtasks'), expandAllLabel: text('expandAll'), collapseAllLabel: text('collapseAll'),
+    toggleLabel: (row: RecordRow, expanded: boolean) => text(expanded ? 'collapse' : 'expand') + ' ' + title(row),
+  } : undefined
+  const listProps = rows.some(order.canMove) ? {
+    readOnly: false as const,
+    hierarchy: hierarchy && { ...hierarchy, rootLabel: text('root'), canAccept: order.canAccept },
+    moveLabel: (row: RecordRow) => text('move') + ' · ' + title(row),
+    canMove: (row: RecordRow) => !plan.busy && !editor.busy && order.canMove(row),
+    onReorder: (row: RecordRow, siblings: readonly RecordRow[], index: number, parent?: RecordRow) =>
+      plan.propose(order.change(row, siblings, index, parent)),
+  } : { readOnly: true as const, hierarchy }
   return <Tabs.Root value={selected} onValueChange={value => switchView(String(value))}
     className="@container flex min-h-0 min-w-0 flex-1 flex-col">
     <div className="flex flex-wrap items-center justify-between gap-1">
-    <ViewTabList label={t('tasks')}>
-      <ViewTab active={selected === 'list'} value="list" name={text('list')} icon={IconList} badge={pages[0]?.total}
+    <ViewTabList label={t('tasks')} reveal={selected}>
+      <ViewTab active={selected === 'list'} value="list" name={text('list')} icon={IconList}
         actions={<ActionMenu label={options} appearance={action} trigger={<MoreButton {...viewTabButton} aria-label={options} />}
           items={[
             { id: 'hierarchy', label: text(hierarchical ? 'flat' : 'hierarchy'), icon: hierarchical ? <IconList /> : <IconListTree />,
               onClick: () => setHierarchical(value => !value) },
-            { id: 'reload', label: t('reload'), icon: <IconRefresh />, disabled: result.isFetching, onClick: reload },
+            { id: 'reload', label: t('reload'), icon: <IconRefresh />, disabled: plan.busy, onClick: reload },
           ]} />} />
       {board && <ViewTab active={selected === 'board'} value="board" name={text('boardView')} icon={IconLayoutKanban} />}
       {calendar && <ViewTab active={selected === 'calendar'} value="calendar" name={text('calendar')} icon={IconCalendar} />}
@@ -233,7 +255,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [] }: Props) {
     {manager && <TaskCatalog item={manager} dark={dark} csrfToken={csrfToken} close={() => manage(undefined)} />}
     {context && targets.length > 0 && <TaskContext row={context} dark={dark} csrfToken={csrfToken} targets={targets} close={() => link(undefined)} />}
     {selected !== 'list' && descriptor && <Tabs.Panel value={selected} className="flex min-h-0 flex-1 flex-col">
-      <Suspense fallback={<p role="status">{t('loading')}</p>}>
+      <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
         {selected === 'board' ? <Board dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} item={item}
           options={{ groupBy: 'status' }} criteria={criteria} /> :
           selected === 'calendar' ? <Calendar dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} criteria={criteria} /> :
@@ -243,14 +265,9 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [] }: Props) {
       </Suspense>
     </Tabs.Panel>}
     <Tabs.Panel value="list" className="flex min-h-0 flex-1 flex-col gap-2 p-2">
+      {plan.feedback}
       {loadState ?? <>
-        <RecordList readOnly key={scope} label={t('tasks')} emptyLabel={text('empty')} data={rows} rowId={row => row.id}
-          hierarchy={hierarchical ? {
-            parentId: row => typeof row.values.parentTaskId === 'string' ? row.values.parentTaskId : undefined,
-            completed: row => row.values.status === 'completed',
-            countLabel: text('subtasks'), expandAllLabel: text('expandAll'), collapseAllLabel: text('collapseAll'),
-            toggleLabel: (row, expanded) => text(expanded ? 'collapse' : 'expand') + ' ' + title(row),
-          } : undefined}>
+        <RecordList {...listProps} key={scope} label={t('tasks')} emptyLabel={text('empty')} data={rows} rowId={row => row.id}>
           {(row, branch) => {
             const { description, status, deadline } = row.values
             const due = typeof deadline === 'string' && Date.parse(deadline)

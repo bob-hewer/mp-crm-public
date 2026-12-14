@@ -1,0 +1,100 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { RecordRequestError, type RecordRow } from '../records'
+import { ButtonControl } from '../ui/ActionControls'
+import { Alert } from '../ui/feedback/Feedback'
+import { Modal } from '../ui/Modal'
+import { TaskPlanReview, taskIssueText, type TaskPreview } from './TaskPlanReview'
+import { quiet, useLabels } from './runtime'
+import type { Schema } from './schema'
+import { canPlanTaskField, taskPlan, type TaskChange, type TaskRights } from './task-model'
+import type { OrderIssue } from './task-order'
+
+type Props = {
+  schema?: Schema
+  dark: boolean
+  csrfToken: string
+  records: ReadonlyMap<string, RecordRow>
+  grants: TaskRights
+  loading: boolean
+  reload: () => void
+}
+
+// List and timeline drops keep the source projection unchanged while the
+// server checks the plan. A retry reuses both the original versions and key.
+export function useTaskPlan({ schema, dark, csrfToken, records, grants, loading, reload }: Props) {
+  const { t, i18n, input, primary: action, problem } = useLabels(dark)
+  const primary = { ...action, size: input.size, fontSize: input.fontSize }
+  const text = (key: string) => i18n._('tasks.' + key)
+  const client = useQueryClient()
+  const [notice, setNotice] = useState<string>()
+  const preview = useMutation({
+    ...quiet,
+    mutationFn: async (changes: TaskChange[]): Promise<TaskPreview> => ({
+      changes, rows: await taskPlan(changes, csrfToken), key: crypto.randomUUID(),
+    }),
+  })
+  const apply = useMutation({
+    ...quiet,
+    mutationFn: (proposal: TaskPreview) => taskPlan(proposal.changes, csrfToken, proposal.key),
+    onSuccess() {
+      preview.reset()
+      for (const key of ['task-workspace', 'tasks', 'rights', 'planning', 'calendar']) {
+        void client.invalidateQueries({ queryKey: ['crm', key] })
+      }
+    },
+  })
+  const proposal = preview.data
+  const stale = proposal?.changes.some(change => {
+    const row = records.get(change.id)
+    const grant = grants.get(change.id)
+    return !schema || row?.version !== change.version ||
+      Object.keys(change.values).some(key => !canPlanTaskField(schema, row, grant, key))
+  })
+  const busy = loading || apply.isPending || preview.isPending
+  function propose(changes: TaskChange[] | OrderIssue | undefined) {
+    if (!schema || busy || proposal) return false
+    setNotice(undefined)
+    preview.reset()
+    apply.reset()
+    if (!Array.isArray(changes) || changes.length > 200) {
+      setNotice(Array.isArray(changes) ? 'planLimit' : changes ?? 'planUnavailable')
+      return false
+    }
+    if (changes.length) preview.mutate(changes)
+    return true
+  }
+  function refresh() {
+    setNotice(undefined)
+    preview.reset()
+    apply.reset()
+    reload()
+  }
+  function failure(error: unknown) {
+    return <Alert dark={dark} tone="error" title={problem(error)}
+      description={error instanceof RecordRequestError ? taskIssueText(error.issues, i18n) : undefined} />
+  }
+  const conflict = apply.error instanceof RecordRequestError && apply.error.status === 409
+  const feedback = <>
+    {notice && <Alert dark={dark} tone="warning" title={text(notice)} />}
+    {preview.error && failure(preview.error)}
+    {proposal && schema && <Modal open onClose={() => {
+      if (apply.isPending) return
+      if (stale || conflict) refresh()
+      else preview.reset()
+    }} title={text('preview')}>
+      <div className="grid w-xl max-w-full grid-cols-1 gap-3 p-3">
+        {stale ? <Alert dark={dark} tone="warning" title={t('conflict')} /> :
+          <TaskPlanReview schema={schema} preview={proposal} source={id => records.get(id)?.values} />}
+        {apply.error && failure(apply.error)}
+        <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t border-divider bg-surface py-2">
+          {stale || conflict ? <ButtonControl label={t('reload')} appearance={primary} onClick={refresh} /> : <>
+            <ButtonControl label={t('cancel')} appearance={input} disabled={apply.isPending} onClick={() => preview.reset()} />
+            <ButtonControl label={text('confirm')} appearance={primary} disabled={busy} onClick={() => apply.mutate(proposal)} />
+          </>}
+        </div>
+      </div>
+    </Modal>}
+  </>
+  return { busy, feedback, failure, propose, refresh }
+}

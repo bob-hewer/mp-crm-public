@@ -3,10 +3,9 @@ import type { RecordRow, RecordValues } from '../records'
 import { color } from '../ui/order-theme'
 import type { SharedBooking } from '../ui/calendar/AssignmentTimeline'
 import type { Interval } from './calendar-model'
-import { editableTaskField, type TaskChange } from './task-model'
+import { canPlanTaskField, type TaskChange, type TaskRights } from './task-model'
 import type { Schema } from './schema'
 
-export type TaskRights = ReadonlyMap<string, { version: number; actions: readonly string[] }>
 type Project = ReturnType<typeof ganttModel>
 const bar = color({ palette: 'blue', shade: '500' })
 const occupancy = color({ palette: 'slate', shade: '500' })
@@ -137,9 +136,7 @@ export function changesForPlan(schema: Schema, project: Project, next: readonly 
     const row = project.records.get(task.id)!
     const grant = rights.get(task.id)
     const values: RecordValues = {}
-    const writable = (field: string) => visible(row, field) && row.ruleStates?.[field]?.editable !== false &&
-      editableTaskField(schema, field, false)
-    const relate = grant?.actions.includes('relate')
+    const writable = (field: string) => canPlanTaskField(schema, row, grant, field)
     for (const key of ['start', 'end', 'deadline'] as const) {
       const current = task[key]
       if (current?.getTime() === original[key]?.getTime()) continue
@@ -152,23 +149,22 @@ export function changesForPlan(schema: Schema, project: Project, next: readonly 
       values.duration = span / 1000
     }
     if (task.assignee !== original.assignee) {
-      if ((!relate && !grant?.actions.includes('assign')) || !writable('assignee') || !task.assignee || !users.has(task.assignee)) return
+      if (!writable('assigneeId') || !task.assignee || !users.has(task.assignee)) return
       values.assigneeId = task.assignee
     }
     if (task.parentId !== original.parentId) {
-      if (!relate || !writable('parentTask') || project.detached.has(task.id) ||
+      if (!writable('parentTaskId') || project.detached.has(task.id) ||
         !Object.hasOwn(row.values, 'parentTaskId') || task.parentId && !project.records.has(task.parentId)) return
       values.parentTaskId = task.parentId ?? null
     }
     const before = original.predecessors ?? []
     const after = task.predecessors ?? []
     if (before.length !== after.length || after.some((id, i) => before[i] !== id)) {
-      if (!relate || !writable('predecessors') || project.partialLinks.has(task.id) ||
+      if (!writable('predecessors') || project.partialLinks.has(task.id) ||
         after.some(id => !project.records.has(id))) return
       values.predecessors = after.map(id => ({ id }))
     }
     if (!Object.keys(values).length) continue
-    if (grant?.version !== row.version || !grant.actions.includes('update')) return
     changes.push({ id: task.id, version: row.version, values })
   }
   return changes

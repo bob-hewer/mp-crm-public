@@ -11,8 +11,12 @@ export type RecordHierarchy<T> = {
   expandAllLabel: string
   collapseAllLabel: string
   rootLabel: string
-  onParentChange: (record: T, parent: T | undefined) => void
+  onParentChange?: (record: T, parent: T | undefined) => void
 }
+
+// Persistent lists can submit the position and the parent as one command.
+// The destination siblings still include the source for same-parent moves.
+export type RecordReorder<T> = (record: T, visible: readonly T[], index: number, parent?: T) => void
 
 export type Branch<T> = {
   id: string

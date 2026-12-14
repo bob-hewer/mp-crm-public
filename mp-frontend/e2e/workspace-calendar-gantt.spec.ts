@@ -42,6 +42,7 @@ test('Gantt previews a real list move, applies the approved versions once and sh
       case 'POST tasks/query':
         expect(request.postDataJSON()).toMatchObject({ scope: 'list', id: list })
         if (request.postDataJSON().offset) return send({ items: [{ id: person, version: 1, values: { name: 'Needs dates' } }] })
+        expect(request.postDataJSON().includeTotal).toBe(true)
         return send({ items: [row], total: 2, nextOffset: 1 })
       case 'POST tasks/preview':
         expect(key).toBeUndefined()
@@ -78,6 +79,7 @@ test('Gantt previews a real list move, applies the approved versions once and sh
   const bar = page.locator('.calendar-timeline-lane .calendar-event').filter({ hasText: 'Design review' })
   await expect(bar).toBeVisible()
   await expect(page.getByText('Tasks loaded · 1 / 2')).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'List', exact: true })).toHaveText('List')
   await expect(page.getByRole('switch', { name: 'Auto-scheduling' })).toBeDisabled()
   await page.getByRole('button', { name: 'More', exact: true }).click()
   await expect(page.getByText('Without a visible interval · 1')).toBeVisible()

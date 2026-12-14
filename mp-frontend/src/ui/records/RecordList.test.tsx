@@ -6,6 +6,7 @@ import { moveVisibleRecord } from './SortableRecords'
 
 it('groups on stable keys, recomputes visible subtotals and preserves collapse across label changes', async () => {
   const user = userEvent.setup()
+  const visibleOrder = vi.fn()
   const records = [
     { id: 'a', team: 'North', key: '1', total: 15 },
     { id: 'b', team: 'South', key: '2', total: 25 },
@@ -13,7 +14,7 @@ it('groups on stable keys, recomputes visible subtotals and preserves collapse a
   ]
   const grouped = (data: typeof records) => (
     <RecordList data={data} rowId={row => row.id} label="Orders" emptyLabel="Empty"
-      moveLabel={row => 'Move ' + row.id} onReorder={vi.fn()}
+      moveLabel={row => 'Move ' + row.id} onReorder={vi.fn()} onVisibleOrder={visibleOrder}
       grouping={{
         key: row => row.key, compare: (a, b) => a.team.localeCompare(b.team), heading: row => <strong>{row.team}</strong>,
         summary: rows => '$' + rows.reduce((sum, row) => sum + row.total, 0),
@@ -23,13 +24,16 @@ it('groups on stable keys, recomputes visible subtotals and preserves collapse a
     </RecordList>
   )
   const { rerender } = render(grouped(records))
+  expect(visibleOrder).toHaveBeenLastCalledWith(['a', 'c', 'b'])
   const north = within(screen.getByRole('region', { name: 'North' }))
   expect(north.getByRole('button', { expanded: true })).toHaveAccessibleName('North 2 $20')
   expect(north.getAllByRole('listitem').map(item => item.textContent)).toEqual(['North 15', 'North 5'])
   await user.click(screen.getByRole('button', { name: 'Collapse' }))
   expect(screen.queryAllByRole('listitem')).toHaveLength(0)
+  expect(visibleOrder).toHaveBeenLastCalledWith([])
   await user.click(screen.getByRole('button', { name: 'Expand' }))
   await user.click(north.getByRole('button', { expanded: true }))
+  expect(visibleOrder).toHaveBeenLastCalledWith(['b'])
   rerender(grouped(records.slice(0, 2).map(row => ({ ...row, team: row.team === 'North' ? 'Nord' : row.team }))))
   expect(screen.getByRole('button', { expanded: false })).toHaveAccessibleName('Nord 1 $15')
   rerender(grouped([]))

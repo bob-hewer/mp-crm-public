@@ -119,3 +119,116 @@ test('a private list uses real task drafts, eligible members, predecessor previe
   await expect(page.getByRole('listitem').filter({ hasText: 'Send designs' })).toContainText('Completed')
   expect(version).toBe(3)
 })
+
+test('task list drops preview the server order and parent together and survive a reload', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  type Change = { id: string; version: number; values: { position?: number; parentTaskId?: string | null } }
+  const rows = [task, previous, member].map((id, i) => ({
+    id, version: 3, values: { name: ['First', 'Second', 'Third'][i], listId: list,
+      parentTaskId: null as string | null, position: 10 * (i + 1) },
+  }))
+  const project = (row: typeof rows[number]) => ({ ...row, values: { ...row.values,
+    parentTaskName: rows.find(item => item.id === row.values.parentTaskId)?.values.name ?? null },
+    relationAccess: { list: { canOpen: true }, parentTask: { canOpen: true } } })
+  let preview: Change[] = []
+  let commits = 0
+  await page.route(/\/api\/web\/(records|tasks)(\/|$)/, async route => {
+    const req = route.request()
+    const send = (json: object) => route.fulfill({ json })
+    const key = req.headers()['idempotency-key']
+    switch (req.method() + ' ' + new URL(req.url()).pathname.slice('/api/web/'.length)) {
+      case 'GET records': return send({ revision: 'r', items: [{ object: 'Task', actions, navigation: true }] })
+      case 'GET records/Task/schema': return send({ ...schema, fields: {
+        ...schema.fields, parentTask: relation('parentTask', 'Task'), position: field('position', 'integer'),
+      } })
+      case 'POST records/Task/capabilities':
+        return send({ revision: 'r', items: rows.map(({ id, version }) => ({ id, version, actions: id === previous ? ['read'] : actions })) })
+      case 'POST tasks/query':
+        expect(req.postDataJSON()).toMatchObject({ scope: 'all' })
+        return send({ items: rows.map(project).sort((a, b) => a.values.position - b.values.position) })
+      case 'POST tasks/preview':
+      case 'POST tasks/apply': {
+        expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+        const changes: Change[] = req.postDataJSON().changes
+        const write = req.url().endsWith('/apply')
+        if (write) {
+          expect(key).toBeTruthy()
+          expect(changes).toEqual(preview)
+          commits++
+        } else {
+          expect(key).toBeUndefined()
+          preview = changes
+        }
+        const items = changes.map(change => {
+          const row = rows.find(item => item.id === change.id)!
+          expect(change.version).toBe(row.version)
+          const next = { ...row, version: row.version + 1, values: { ...row.values, ...change.values } }
+          if (write) Object.assign(row, next)
+          return project(next)
+        })
+        return send({ items })
+      }
+      default: return route.fallback()
+    }
+  })
+  await page.goto('/crm/tasks/all')
+  const item = (id: string) => page.locator('[data-record="' + id + '"]')
+  const first = item(task)
+  const third = item(member)
+  const order = () => page.locator('li[data-record]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-record')))
+  const dialog = page.getByRole('dialog', { name: 'Preview changes' })
+  const apply = dialog.getByRole('button', { name: 'Apply changes' })
+  await expect(third).toHaveAttribute('tabindex', '0')
+  await expect(item(previous)).not.toHaveAttribute('tabindex')
+  const from = (await third.boundingBox())!
+  const to = (await first.boundingBox())!
+  await page.mouse.move(from.x + 5, from.y + from.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(from.x + 22, from.y + from.height / 2, { steps: 4 })
+  await expect(page.locator('[data-row-preview]')).toBeVisible()
+  await page.mouse.move(to.x + 40, to.y + 2, { steps: 10 })
+  await page.mouse.up()
+  await expect(dialog).toContainText('Position')
+  expect(preview).toEqual([{ id: member, version: 3, values: { position: expect.any(Number) } }])
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(await order()).toEqual([task, previous, member])
+  expect(commits).toBe(0)
+  await third.press('Space')
+  await page.keyboard.press('ArrowUp')
+  await expect.poll(order).toEqual([task, member, previous])
+  await page.keyboard.press('Enter')
+  await expect(dialog).toBeVisible()
+  expect(preview).toEqual([{ id: member, version: 3, values: { position: 15 } }])
+  await apply.click()
+  await expect.poll(order).toEqual([task, member, previous])
+  await expect(third).toHaveAttribute('tabindex', '0')
+  await third.press('Space')
+  await page.keyboard.press('ArrowRight')
+  await expect(third).toHaveAttribute('data-parent', task)
+  await page.keyboard.press('Enter')
+  await expect(dialog).toContainText('Parent task')
+  await expect(dialog).toContainText('First')
+  expect(preview).toEqual([{ id: member, version: 4, values: { parentTaskId: task } }])
+  await apply.click()
+  await expect(third).toHaveAttribute('data-parent', task)
+  await page.reload()
+  await expect(third).toHaveAttribute('data-parent', task)
+  expect(await order()).toEqual([task, member, previous])
+  expect(commits).toBe(2)
+  await page.getByRole('tab', { name: 'List', exact: true }).hover()
+  await page.getByRole('button', { name: 'List options' }).click()
+  await page.getByRole('menuitem', { name: 'Show flat list' }).click()
+  await expect(third).not.toHaveAttribute('data-parent')
+  await expect(item(previous)).not.toHaveAttribute('tabindex')
+  await third.press('Space')
+  await page.keyboard.press('ArrowDown')
+  await expect.poll(order).toEqual([task, previous, member])
+  await page.keyboard.press('Enter')
+  await expect(dialog).toContainText('Position')
+  expect(preview).toEqual([{ id: member, version: 5, values: { position: expect.any(Number) } }])
+  await apply.click()
+  await expect.poll(order).toEqual([task, previous, member])
+  expect(rows[2].values.parentTaskId).toBe(task)
+  expect(commits).toBe(3)
+})

@@ -5,7 +5,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, 
 import { Hint } from '../Hint'
 import type { RecordGrouping } from './RecordList'
 import { recordPointer, type RecordColumn } from './SortableRecords'
-import { recordOutline, watchRowDwell, type Branch, type Direction, type Placement, type RecordHierarchy, type RowHover } from './record-outline'
+import { recordOutline, watchRowDwell, type Branch, type Direction, type Placement, type RecordHierarchy, type RecordReorder, type RowHover } from './record-outline'
 
 export type BranchDisplay = {
   group?: string
@@ -36,7 +36,7 @@ type Props<T> = {
   renderColumn: (column: RecordColumn<T>, rows: ReactNode, active: boolean) => ReactNode
   collapsed: Set<string>
   toggle: (ids: string[], collapse: boolean) => void
-  onReorder: (record: T, visible: readonly T[], index: number) => void
+  onReorder: RecordReorder<T>
   controls: (ids: string[]) => ReactNode
   preview: (record: T, branch?: ReactNode) => ReactNode
   children: (record: T, index: number, display: BranchDisplay, branch?: ReactNode) => ReactNode
@@ -222,11 +222,10 @@ export function SortableOutline<T>({
           }
           // A root drop only detaches a parent in the destination group.
           // Moving across a boundary otherwise preserves the underlying link.
-          if (slot.parent !== source.parent && (slot.parent || source.parent?.group === slot.group)) {
-            hierarchy.onParentChange(source.record, slot.parent?.record)
-          }
+          const parent = slot.parent || (source.parent?.group !== slot.group ? source.parent : undefined)
+          if (parent !== source.parent) hierarchy.onParentChange?.(source.record, parent?.record)
           if (slot.parent) toggle([slot.parent.id], false)
-          onReorder(source.record, siblings.map(node => node.record), slot.index)
+          onReorder(source.record, siblings.map(node => node.record), slot.index, parent?.record)
         }}>
         <section ref={list} aria-label={label} className={className}>
           {columns.map(column => {

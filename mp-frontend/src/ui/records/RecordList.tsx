@@ -2,10 +2,10 @@ import { Button } from '@base-ui/react/button'
 import { KeyboardSensor, useDroppable } from '@dnd-kit/react'
 import { useSortable } from '@dnd-kit/react/sortable'
 import { IconChevronDown, IconChevronsDown, IconChevronsUp } from '@tabler/icons-react'
-import { useId, useState, type CSSProperties, type ReactNode, type Ref } from 'react'
+import { useId, useLayoutEffect, useState, type CSSProperties, type ReactNode, type Ref } from 'react'
 import { colorTransition } from '../button-preview'
 import { textClasses } from '../typography'
-import { recordOutline, type RecordHierarchy } from './record-outline'
+import { recordOutline, type RecordHierarchy, type RecordReorder } from './record-outline'
 import { branchIndicator, SortableOutline, visibleBranches, type BranchDisplay } from './SortableOutline'
 import { recordPointer, SortableRecords, type RecordColumn } from './SortableRecords'
 
@@ -24,17 +24,20 @@ type ListProps<T> = {
   emptyLabel: string
   data: readonly T[]
   rowId: (record: T) => string
+  onVisibleOrder?: (ids: string[]) => void
   children: (record: T, branch?: ReactNode) => ReactNode
 } & ({
   readOnly: true
   moveLabel?: never
+  canMove?: never
   onReorder?: never
   grouping?: never
   hierarchy?: Pick<RecordHierarchy<T>, 'parentId' | 'completed' | 'countLabel' | 'toggleLabel' | 'expandAllLabel' | 'collapseAllLabel'>
 } | {
   readOnly?: false
   moveLabel: (record: T) => string
-  onReorder: (record: T, visible: readonly T[], index: number) => void
+  canMove?: (record: T) => boolean
+  onReorder: RecordReorder<T>
   grouping?: RecordGrouping<T>
   hierarchy?: RecordHierarchy<T>
 })
@@ -64,23 +67,27 @@ const rowText = `whitespace-nowrap text-record-ink ${textClasses('body', 'sm')}`
 const panel = 'rounded-lg border-card border-record-divider'
 const rowContent = 'flex items-center gap-1 py-1.5 px-3'
 
-function SortableItem({ id, index, group, label, branch, children }: {
+function SortableItem({ id, index, group, label, branch, disabled, children }: {
   id: string
   index: number
   group?: string
   branch?: BranchDisplay
   label: string
+  disabled?: boolean
   children: ReactNode
 }) {
   const drag = useSortable({
     id, index, group: group ?? 'list', transition: { duration: 150 },
-    disabled: branch?.disabled, data: { step: branch?.step },
+    disabled: { draggable: disabled }, data: { step: branch?.step },
   })
   const slot = drag.isDragSource
   // Preserve the measured row height. For keyboard moves the row itself
   // remains visible and focused because there is no floating copy.
   const hideContent = slot && !(drag.sortable.manager?.dragOperation.activatorEvent instanceof KeyboardEvent)
-  return <ListItem ref={drag.ref} id={id} group={group} branch={branch} label={label} slot={slot} hideContent={hideContent}>
+  // A read-only row is still a drop target. Attaching the source ref would
+  // give it a tab stop and drag instructions even with a disabled sensor.
+  return <ListItem ref={disabled ? drag.targetRef : drag.ref} id={id} group={group} branch={branch}
+    label={disabled ? undefined : label} slot={slot} hideContent={hideContent}>
     {children}
   </ListItem>
 }
@@ -182,13 +189,23 @@ function useDisclosure(labels?: { expandAllLabel: string; collapseAllLabel: stri
   return { collapsed, toggle, controls }
 }
 
-export function RecordList<T extends object>({ label, emptyLabel, data, rowId, moveLabel, grouping, hierarchy, onReorder, children, readOnly }: ListProps<T>) {
+export function RecordList<T extends object>({ label, emptyLabel, data, rowId, moveLabel, canMove, grouping, hierarchy, onReorder, children, readOnly, onVisibleOrder }: ListProps<T>) {
   const groups = useDisclosure(grouping)
   const branches = useDisclosure(hierarchy)
-  if (!data.length) return <p role="status" className="py-6 text-center text-muted">{emptyLabel}</p>
   const columns = grouping
     ? groupRecords(data, grouping).map(([id, records]) => ({ id, records }))
     : [{ id: 'list', records: data }]
+  const tree = hierarchy && (readOnly || onVisibleOrder) ? recordOutline(data, rowId, hierarchy, grouping?.key) : undefined
+  useLayoutEffect(() => {
+    // Report committed destinations only, excluding collapsed rows and drag previews.
+    onVisibleOrder?.(columns.flatMap(({ id, records }) => {
+      if (grouping && groups.collapsed.has(id)) return []
+      const group = grouping && id
+      return tree ? visibleBranches(tree.siblings(undefined, group), group, branches.collapsed).map(({ node }) => node.id)
+        : records.map(rowId)
+    }))
+  })
+  if (!data.length) return <p role="status" className="py-6 text-center text-muted">{emptyLabel}</p>
   const groupControls = grouping && groups.controls(columns.map(column => column.id))
   function renderColumn({ id, records }: RecordColumn<T>, rows: ReactNode, active: boolean) {
     if (!grouping) return (
@@ -208,7 +225,6 @@ export function RecordList<T extends object>({ label, emptyLabel, data, rowId, m
   // Keep the same outline and disclosure controls for server-ordered lists.
   // No drag sensors or focusable move targets are mounted in this mode.
   if (readOnly) {
-    const tree = hierarchy && recordOutline(data, rowId, hierarchy)
     const rows = tree && hierarchy
       ? visibleBranches(tree.siblings(), undefined, branches.collapsed).map(({ node, depth, parentId }) => (
         <ListItem key={node.id} id={node.id} branch={{ depth, parentId, dropParent: false }}>
@@ -227,14 +243,15 @@ export function RecordList<T extends object>({ label, emptyLabel, data, rowId, m
     </div>
   )
   if (hierarchy) return (
-    <SortableOutline label={label} className={className} data={data} rowId={rowId} hierarchy={hierarchy}
+    <SortableOutline label={label} className={className} data={data} rowId={rowId}
+      hierarchy={canMove ? { ...hierarchy, canMove: row => canMove(row) && hierarchy.canMove?.(row) !== false } : hierarchy}
       columns={columns} grouping={grouping} collapsedGroups={groups.collapsed} renderColumn={renderColumn}
       collapsed={branches.collapsed} toggle={branches.toggle} onReorder={onReorder} preview={preview}
       controls={ids => (
         <div className="flex flex-wrap gap-2">{groupControls}{branches.controls(ids)}</div>
       )}>
       {(row, index, display, branch) => (
-        <SortableItem key={rowId(row)} id={rowId(row)} index={index} label={moveLabel(row)} branch={display} group={display.group}>
+        <SortableItem key={rowId(row)} id={rowId(row)} index={index} label={moveLabel(row)} disabled={display.disabled} branch={display} group={display.group}>
           {children(row, branch)}
         </SortableItem>
       )}
@@ -257,7 +274,8 @@ export function RecordList<T extends object>({ label, emptyLabel, data, rowId, m
           const folded = !!grouping && groups.collapsed.has(id)
           const visible = folded ? items.slice(0, active ? 1 : 0) : items
           const rows = visible.map((item, index) => (
-            <SortableItem key={rowId(item)} id={rowId(item)} group={grouping && id} index={index} label={moveLabel(item)}>
+            <SortableItem key={rowId(item)} id={rowId(item)} group={grouping && id} index={index} label={moveLabel(item)}
+              disabled={canMove?.(item) === false}>
               {children(item)}
             </SortableItem>
           ))
