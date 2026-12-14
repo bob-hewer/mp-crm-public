@@ -20,7 +20,7 @@ export function PublishedProperties({ dark, item }: { dark: boolean; item: Field
     {item.properties?.map(({ path, value }) => {
       if (!path.startsWith('/settings/') || value == null) return null
       const key = path.slice('/settings/'.length)
-      if (separateTabs.has(key)) return null
+      if (separateTabs.has(key) || !object && ['api', 'query', 'presentation'].includes(key)) return null
       const label = key === 'label' ? b(object ? 'name' : 'fieldName') :
         Object.hasOwn(i18n.messages, 'builder.' + key) ? b(key) : key
       if (typeof value === 'object') return <details key={path} className="min-w-0 text-sm">

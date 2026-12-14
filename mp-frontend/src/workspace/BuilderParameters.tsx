@@ -1,8 +1,9 @@
+import { CheckboxControl } from '../ui/ValueControls'
 import { CrmField } from '../ui/CrmField'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { TextareaControl } from '../ui/ValueControls'
 import { BuilderCalculation } from './BuilderCalculation'
-import { Choice, TextEntry, useBuilderLabels } from './BuilderFields'
+import { Choice, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import { optionRecord } from './BuilderOptions'
 import {
   computed, objectValue, setting, withSetting, type DraftField, type FieldSummary, type Manager, type ObjectSummary, type Settings,
@@ -13,11 +14,6 @@ export type FieldParameters = {
   fieldTypes: Manager['fieldTypes']; drafts?: DraftField[]
   optionValues?: Settings[string][]
   object: string; objects: ObjectSummary[]; local: string[]; stage?: boolean; creating?: boolean
-}
-
-const groups = {
-  api: ['read', 'write'], query: ['filter', 'sort', 'search'], workflowService: ['publishExternal'],
-  presentation: ['create', 'detail', 'compact', 'list', 'layoutEditor', 'copyable', 'inlineEditable'],
 }
 
 export function declaredMembers(field: FieldSummary, key: string) {
@@ -38,8 +34,8 @@ function DefaultValue({ dark, settings, update, type, optionValues }: FieldParam
   const value = settings.defaultValue
   const change = (v?: Settings[string]) => update(withSetting(settings, 'defaultValue', v))
   const label = b('defaultValue')
-  if (type === 'boolean') return <Choice dark={dark} label={label} items={['inherit', 'enabled', 'disabled']} display={b}
-    value={value == null ? 'inherit' : value ? 'enabled' : 'disabled'} change={v => change(v === 'inherit' ? undefined : v === 'enabled')} />
+  if (type === 'boolean') return <Choice dark={dark} label={label} items={['noDefault', 'enabled', 'disabled']} display={b}
+    value={value == null ? 'noDefault' : value ? 'enabled' : 'disabled'} change={v => change(v === 'noDefault' ? undefined : v === 'enabled')} />
   if (type === 'currency') {
     const current = objectValue(value)
     return <>
@@ -77,8 +73,9 @@ export function BuilderParameters(props: FieldParameters) {
   const { b } = useBuilderLabels(dark)
   const can = (name: string) => setting(field, name)?.editable
   const write = (key: string, value?: Settings[string]) => update(withSetting(settings, key, value))
-  const flags = ['nullable', 'allowCreate', 'relativeDisplay', 'preserveEmpty', 'protected']
+  const flags = ['nullable', 'allowCreate', 'relativeDisplay', 'preserveEmpty']
     .concat(creating ? ['showInFeed', 'hidden', ...(stage ? [] : ['allowCustomOptions'])] : []).filter(can)
+  const service = objectValue(settings.workflowService)
   const ints = ['start', 'digits', 'precision', ...(creating ? ['minLength', 'maxLength', 'minItems', 'maxItems'] : [])]
   const limits = ['min', 'max', ...ints].filter(can)
   return <>
@@ -103,36 +100,20 @@ export function BuilderParameters(props: FieldParameters) {
         if (!values?.length) return null
         return <Choice key={key} dark={dark} label={b(key === 'mode' ? 'imageMode' : key)}
           value={String(settings[key] ?? '$default')} items={['$default', ...values]}
-          display={item => item === '$default' ? b('inherit') : desc?.integerChoices ? item : b(item === 'none' ? 'plainImage' : item)}
+          display={item => item === '$default' ? b('automatic') : desc?.integerChoices ? item : b(item === 'none' ? 'plainImage' : item)}
           change={item => write(key, item === '$default' ? undefined : desc?.integerChoices ? Number(item) : item)} />
       })}
-      {flags.map(key => <Flag key={key} label={b(key)} value={settings[key]} dark={dark} change={value => write(key, value)} />)}
+      {flags.map(key => <Toggle key={key} label={b(key)} dark={dark}
+        checked={(settings[key] ?? setting(field, key)?.value ?? (key === 'nullable' || key === 'preserveEmpty')) === true}
+        change={value => write(key, value)} />)}
+      {can('protected') && <CrmField dark={dark} label={b('protected')} standalone hideLabel widthUnits="full" fieldType="boolean">
+        {control => <CheckboxControl {...control} checked={(settings.protected ?? setting(field, 'protected')?.value) === true}
+          onCheckedChange={checked => write('protected', checked)} />}
+      </CrmField>}
+      {can('workflowService') && Object.hasOwn(declaredMembers(field, 'workflowService'), 'publishExternal') &&
+        <Toggle dark={dark} label={b('workflowService.publishExternal')} checked={service.publishExternal === true}
+          change={publishExternal => write('workflowService', { ...service, publishExternal })} />}
       {!stage && can('defaultValue') && defaultTypes.has(type) && <DefaultValue {...props} />}
     </div>
-    {Object.entries(groups).map(([group, fields]) => {
-      if (!can(group)) return null
-      const members = declaredMembers(field, group)
-      const offered = fields.filter(key => Object.hasOwn(members, key))
-      if (!offered.length) return null
-      const current = objectValue(settings[group])
-      return <section key={group} className="grid gap-2">
-        <h3 className="font-semibold">{b(group)}</h3>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {offered.map(key => <Flag key={key} dark={dark} label={b(group + '.' + key)} value={current[key]} change={value => {
-            const next = withSetting(current, key, value)
-            write(group, Object.keys(next).length ? next : undefined)
-          }} />)}
-        </div>
-      </section>
-    })}
   </>
-}
-
-function Flag({ label, value, dark, change }: {
-  label: string; value?: Settings[string]; dark: boolean; change: (value?: boolean) => void
-}) {
-  const { b } = useBuilderLabels(dark)
-  return <Choice dark={dark} label={label} items={['inherit', 'enabled', 'disabled']} display={b}
-    value={value == null ? 'inherit' : value ? 'enabled' : 'disabled'}
-    change={item => change(item === 'inherit' ? undefined : item === 'enabled')} />
 }

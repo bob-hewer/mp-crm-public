@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { requestRaw } from '../records'
-import { objectKey } from './schema'
+import { factoryCaptions, factoryFieldCaption, objectKey } from './schema'
 
 const property = z.object({
   path: z.string(), editable: z.boolean(), value: z.json().optional(),
@@ -73,9 +73,18 @@ export function setting(item: FieldSummary | undefined, key: string) {
   return item?.properties?.find(p => p.path === '/settings/' + key)
 }
 
-export function caption(item: FieldSummary) {
+// These captions only decorate the visible manager summary. Never insert a
+// translated default into the authored definition sent for publication.
+export function managerCaptions(data: Manager, locale: string): Manager {
+  return { ...data, objects: data.objects.map(item => ({
+    ...item, fallback: factoryCaptions(item.key, locale)?.label,
+    fields: item.fields?.map(field => ({ ...field, fallback: factoryFieldCaption(item.key, field.key, locale) })),
+  })) }
+}
+
+export function caption(item: FieldSummary & { fallback?: string }) {
   const label = setting(item, 'label')?.value
-  return typeof label === 'string' && label ? label : item.key
+  return typeof label === 'string' && label ? label : item.fallback || item.key
 }
 
 export function typeOf(field: FieldSummary) {

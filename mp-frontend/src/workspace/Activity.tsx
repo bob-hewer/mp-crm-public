@@ -14,6 +14,7 @@ import { Actor } from './Presence'
 import { Download } from './RecordFile'
 import { quiet, type Screen, useLabels } from './runtime'
 import { display, label } from './schema'
+import { useFieldDisplay } from './field-display'
 
 type Props = Screen & { id: string; focusComments?: string; onOpen?: (object: string, id: string) => void }
 type Widget = 'comments' | 'tasks' | 'history' | 'files'
@@ -38,6 +39,7 @@ export function Activity(props: Props & { widget: Widget }) {
 function History({ schema, id, dark, csrfToken }: Props) {
   const { t, i18n, action, problem } = useLabels(dark)
   const { t: p } = usePersonalLabels(dark)
+  const formatValue = useFieldDisplay()
   const [actor, setActor] = useState<RelationRecord | null>(null)
   const [field, setField] = useState('$all')
   const [event, setEvent] = useState('$all')
@@ -78,9 +80,10 @@ function History({ schema, id, dark, csrfToken }: Props) {
           <time className="text-xs text-muted" dateTime={item.at}>{new Date(item.at).toLocaleString(i18n.locale)}</time>
         </div>
         {Object.entries(schema.fields).map(([name, field]) => {
-          const old = display(field, item.before, name)
-          const next = display(field, item.after, name)
-          return old !== next && <p key={name} className="wrap-anywhere">{label(name, field)} · {old} → {next}</p>
+          if (display(field, item.before, name) === display(field, item.after, name)) return null
+          const old = formatValue(field, item.before, name)
+          const next = formatValue(field, item.after, name)
+          return <p key={name} className="wrap-anywhere">{label(name, field)} · {old} → {next}</p>
         })}
       </article>)}
       {!page.items.length && index === 0 && <p>{t('empty')}</p>}

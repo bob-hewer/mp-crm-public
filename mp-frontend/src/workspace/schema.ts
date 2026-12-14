@@ -3,6 +3,8 @@ import enIdentity from '../../resources/i18n/en/identity.json'
 import ruIdentity from '../../resources/i18n/ru/identity.json'
 import enPlanning from '../../resources/i18n/en/planning.json'
 import ruPlanning from '../../resources/i18n/ru/planning.json'
+import enTasks from '../../resources/i18n/en/tasks.json'
+import ruTasks from '../../resources/i18n/ru/tasks.json'
 import type { RecordValues } from '../records'
 
 export const objectKey = z.string().regex(/^[A-Z][A-Za-z0-9]{0,127}$/)
@@ -135,7 +137,15 @@ export function fieldVisible(field: FieldInfo, mode: 'list' | 'create' | 'compac
   return !flags || Array.isArray(flags) || typeof flags !== 'object' || flags[mode] !== false
 }
 
-function factoryCaptions(object: string, locale: string) {
+export function factoryCaptions(object: string, locale: string) {
+  if (object === 'Task' || object === 'TaskBoard' || object === 'TaskList' || object === 'TaskType' ||
+    object === 'TaskTag' || object === 'TaskFolder') {
+    const text = locale === 'ru' ? ruTasks : enTasks
+    return {
+      label: text[`tasks.${object}Label`], pluralLabel: text[`tasks.${object}`],
+      field: (name: string) => text[`tasks.field.${name}` as keyof typeof text],
+    }
+  }
   if (object === 'PlanningResource' || object === 'ResourceWorkingHours' || object === 'ResourceSection' ||
     object === 'Booking' || object === 'Occupancy') {
     const text = locale === 'ru' ? ruPlanning : enPlanning
@@ -155,10 +165,17 @@ function factoryCaptions(object: string, locale: string) {
     label: messages[`identity.${object}Label`], pluralLabel: messages[`identity.${object}Plural`],
     field(key: string) {
       if (key === 'name' && object === 'User') return messages['identity.fullName']
-      if (!['name', 'key', 'roles', 'groups', 'users', 'login', 'email', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'].includes(key)) return
+      if (!['name', 'key', 'roles', 'groups', 'users', 'login', 'email', 'userType'].includes(key)) return
       return messages['identity.' + key as keyof typeof messages]
     },
   }
+}
+
+export function factoryFieldCaption(object: string, key: string, locale: string) {
+  if (key === 'createdAt' || key === 'createdBy' || key === 'updatedAt' || key === 'updatedBy') {
+    return (locale === 'ru' ? ruIdentity : enIdentity)[`identity.${key}`]
+  }
+  return factoryCaptions(object, locale)?.field(key)
 }
 
 // Keep the source response in the query cache. A language switch can then
@@ -177,19 +194,23 @@ export function translateCatalog(data: z.infer<typeof catalog>, locale: string) 
 
 export function translateSchema(data: Schema, locale: string): Schema {
   const fields = { ...data.fields }
-  const fallback = factoryCaptions(data.object, locale)
   for (const [key, field] of Object.entries(fields)) {
     const labels = field.settings?.translations
     const translated = labels && typeof labels === 'object' && !Array.isArray(labels) ? labels[locale] : undefined
-    const label = typeof translated === 'string' ? translated : !field.settings?.label ? fallback?.field(key) : undefined
+    const label = typeof translated === 'string' ? translated : !field.settings?.label ? factoryFieldCaption(data.object, key, locale) : undefined
     if (typeof label === 'string') fields[key] = { ...field, settings: { ...field.settings, label } }
-    if (data.object === 'PlanningResource' && key === 'kind' && Array.isArray(field.settings?.options)) {
+    const task = data.object === 'Task' && (key === 'status' || key === 'repeat' || key === 'repeatWeekdays')
+    if ((task || data.object === 'PlanningResource' && key === 'kind') && Array.isArray(field.settings?.options)) {
       const text = locale === 'ru' ? ruPlanning : enPlanning
+      const tasks = locale === 'ru' ? ruTasks : enTasks
       const options = field.settings.options.map(option => {
         const key = typeof option === 'string' ? option :
           option && typeof option === 'object' && !Array.isArray(option) && !option.label ? option.key : undefined
-        if (key !== 'place' && key !== 'person' && key !== 'equipment') return option
-        return { ...(option && typeof option === 'object' ? option : {}), key, label: text[key] }
+        if (typeof key !== 'string') return option
+        const caption = task ? tasks[`tasks.${key}` as keyof typeof tasks]
+          : key === 'place' || key === 'person' || key === 'equipment' ? text[key] : undefined
+        if (!caption) return option
+        return { ...(option && typeof option === 'object' ? option : {}), key, label: caption }
       })
       fields[key] = { ...field, settings: { ...fields[key].settings, options } }
     }

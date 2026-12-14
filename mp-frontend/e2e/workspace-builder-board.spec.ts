@@ -545,6 +545,44 @@ test('restores a trashed record only after previewing and confirming a newly req
   expect(restored).toBe(true)
 })
 
+test('the field editor exposes one protected value checkbox and keeps technical settings untouched', async ({ page }) => {
+  const technical = { api: { write: false }, query: { sort: false }, presentation: { inlineEditable: false } }
+  const entry = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
+    fields: [{ key: 'code', open: true, properties: [
+      { path: '/type', editable: false, value: 'short_text' },
+      { path: '/settings/label', editable: false, value: 'Code' },
+      { path: '/settings/protected', editable: true },
+      { path: '/settings/api', editable: true, declaration: { shape: { properties: { write: {} } } } },
+    ] }] }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [object] } }))
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, objects: [entry], fieldTypes: [], relationTargets: [],
+  } }))
+  await page.route('**/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: { settings: { label: 'Deals' },
+      fields: { code: { type: 'short_text', settings: { label: 'Code', ...technical } } } } }, records: [],
+  } }))
+  await page.route('**/admin/metadata/preview', route => {
+    expect(route.request().postDataJSON().objects.Deal.fields.code.settings).toEqual({ label: 'Code', ...technical, protected: true })
+    return route.fulfill({ json: { revision, candidate, objects: [entry] } })
+  })
+  await page.goto('/crm/settings/Deal')
+  await page.getByRole('row', { name: /Code/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Code' })
+  const protection = dialog.getByRole('checkbox', { name: 'Protected value' })
+  await expect(protection).toHaveCount(1)
+  await expect(protection).toHaveCSS('border-width', '0px')
+  await expect(protection).toHaveCSS('--border-width-action', '0px')
+  expect(await protection.evaluate(el => el.clientWidth < el.parentElement!.clientWidth)).toBe(true)
+  await expect(protection).not.toBeChecked()
+  await expect(dialog.getByRole('combobox', { name: /Protected value|API writes/ })).toHaveCount(0)
+  await protection.click()
+  await expect(protection).toBeChecked()
+  await dialog.getByRole('button', { name: 'Apply changes' }).click()
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeVisible()
+})
+
 test('the transfer screen sends a selected ZIP to the archive reader only after inspection is requested', async ({ page }) => {
   const bytes = Buffer.from([80, 75, 3, 4, 33])
   const calls: string[] = []

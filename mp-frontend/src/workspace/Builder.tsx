@@ -21,7 +21,7 @@ import { BuilderTransfer, TransferDialog } from './BuilderTransfer'
 import { PipelineSettings } from './PipelineSettings'
 import { Choice, FieldEditor, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import {
-  caption, compileFields, conditionChoices, fieldKinds, fieldProblem, manager, newField, policy, receipt, relationType, review, setting,
+  caption, compileFields, conditionChoices, fieldKinds, fieldProblem, manager, managerCaptions, newField, policy, receipt, relationType, review, setting,
   ImpreciseSource, retype, sourceFor, type Definition, type DraftField, type Manager, type ObjectSummary,
   type Publication,
 } from './builder-model'
@@ -80,6 +80,7 @@ export function Builder({ admin = true, canManage = true, ...rest }: Props) {
   const result = useQuery({
     ...editing, queryKey: ['crm', 'builder', subject, admin, canManage, generation],
     queryFn: async ({ signal }) => manager.parse(await request(path, { method: 'GET' }, signal)),
+    select: (data: Manager) => managerCaptions(data, i18n.locale),
   })
   const data = result.data
   const current = data?.objects.find(item => item.key === (catalog?.object ?? languageObject ?? selected))

@@ -8,6 +8,7 @@
   "identity.RolePlural": "Роли",
   "identity.name": "Название",
   "identity.fullName": "Имя",
+  "identity.userType": "Тип пользователя",
   "identity.login": "Логин",
   "identity.email": "Электронная почта",
   "identity.key": "Ключ роли",

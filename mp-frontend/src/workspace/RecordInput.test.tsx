@@ -6,6 +6,7 @@ import type { RecordValues } from '../records'
 import { RecordFields } from '../ui/field-edit'
 import { FieldSet } from '../ui/field-presentation'
 import { RecordInput } from './RecordInput'
+import { PreferencesContext, resolvePreferences } from './preferences'
 import type { FieldInfo } from './schema'
 
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
@@ -22,6 +23,22 @@ const edit = (value: string) => fireEvent.change(screen.getByRole('textbox'), { 
 const commit = () => fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' })
 
 afterEach(() => vi.unstubAllGlobals())
+
+it.each(['createdAt', 'updatedAt', 'formula'])('renders %s instants in the selected zone without changing ordinary text', type => {
+  const raw = '2026-12-14T22:25:59.677007Z'
+  const date = { type, create: false, update: false, multiple: false,
+    attributes: [{ key: 'stamp', role: 'value', kind: 'datetime', sortable: true }] }
+  const current = { ...row, values: { stamp: raw } }
+  render(<PreferencesContext.Provider value={{ ...resolvePreferences(), timeZone: 'Europe/Moscow' }}>
+    <FieldSet locale="ru">
+      <RecordInput {...props} mode="saved" row={current} name="stamp" field={date} />
+      <RecordInput {...props} mode="saved" row={current} name="note" field={{ ...date, type: 'short_text',
+        attributes: [{ ...date.attributes[0], kind: 'text' }] }} />
+    </FieldSet>
+  </PreferencesContext.Provider>)
+  expect(screen.getByText('15.12.2026, 01:25')).toBeVisible()
+  expect(screen.getAllByText(raw)).toHaveLength(1)
+})
 
 const owner: FieldInfo = { type: 'relation', create: true, update: true, multiple: false,
   relation: 'one', targets: ['Person'], attributes: [

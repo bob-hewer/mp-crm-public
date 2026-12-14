@@ -69,3 +69,13 @@ it('provides local identity captions after explicit translations and labels, wit
   expect(translateCatalog({ revision: 'r', items: [{ object: 'User', navigation: false, actions: [] }] }, 'ru').items[0])
     .toMatchObject({ object: 'User', label: 'Пользователь', pluralLabel: 'Пользователи' })
 })
+
+it('localizes factory task and audit fields even on custom objects without overwriting installation captions', () => {
+  const field = schema.fields.title
+  const source = { ...schema, object: 'Task', fields: { deadline: field, createdAt: field, name: { ...field, settings: { label: 'Subject' } } } }
+  expect(translateSchema(source, 'ru').fields.deadline.settings?.label).toBe('Дедлайн')
+  expect(translateSchema(source, 'ru').fields.name.settings?.label).toBe('Subject')
+  expect(translateSchema({ ...source, object: 'Order' }, 'ru').fields.createdAt.settings?.label).toBe('Дата создания')
+  expect(translateSchema({ ...source, object: 'Order' }, 'ru').fields.deadline.settings).toBeUndefined()
+  expect(translateSchema(source, 'en').fields.deadline.settings?.label).toBe('Deadline')
+})

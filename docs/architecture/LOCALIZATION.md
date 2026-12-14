@@ -17,6 +17,10 @@ Use stable message IDs and provide text in both [English](../../mp-frontend/reso
 | [Expression arguments](QUERY_API_GO.md#discover-functions-for-an-expression-editor) | Resolve `hintKey` such as `expression.ROUND.places` in the application catalog. Preserve function names, syntax and argument order. |
 | [Validation issues](FIELD_VALUES_GO.md#browser-editor) | Localize the code using permitted parameters. Preserve exact decimal strings. Render the administrator's correction for `invalid_when` as plain text. For `invalid_value` use a generic message that advises contacting the administrator. |
 
+The [schema adapter](../../mp-frontend/src/workspace/schema.ts) prefers installation translations and explicit labels. When absent, it supplies localized captions for known identity, planning and task fields, audit fields on any object and supported factory options. The [object manager](../../mp-frontend/src/workspace/builder-model.ts) uses the same fallback for display and keeps the original keys and labels in the editable definition. Unknown keys remain visible.
+
+The [field formatter](../../mp-frontend/src/workspace/field-display.ts) recognizes dates and instants by the CRM component or type and by the single scalar attribute of a calculated or system field. It formats instants in the selected workspace time zone and preserves civil dates. History compares the original values before formatting them so changes within one displayed minute still appear. Timestamp-shaped strings in text fields remain text.
+
 ## Installation captions
 
 The [localization editor](../../mp-frontend/src/workspace/BuilderLocalization.tsx) at `/crm/settings/localization` opens an installation object in the [metadata manager](GO_METADATA.md#browser-object-builder). Its `settings.translations` map accepts `en` and `ru` entries. Each entry supports an optional singular `label`, a `pluralLabel` and a `fields` map from technical field keys to captions. Clearing an override falls back to the original caption. These changes use the object's preview and publication revision. They do not change the bundled Lingui catalogs or enable additional languages.

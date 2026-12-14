@@ -8,6 +8,7 @@
   "identity.RolePlural": "Roles",
   "identity.name": "Name",
   "identity.fullName": "Full name",
+  "identity.userType": "User type",
   "identity.login": "Login",
   "identity.email": "Email",
   "identity.key": "Role key",

@@ -758,13 +758,15 @@ it('requires a separate decision for an irreversible stored result retype and re
   })
 })
 
-it('edits typed field limits, API flags, inline editing and defaults without touching other metadata', async () => {
+it('edits limits, the protected value checkbox and defaults while preserving technical settings', async () => {
+  const technical = { presentation: { inlineEditable: false }, api: { write: false }, query: { sort: false } }
   const field = { key: 'code', open: true, properties: [
     { path: '/type', editable: false, value: 'short_text' },
     { path: '/settings/label', editable: false, value: 'Code' },
     { path: '/settings/defaultValue', editable: true },
     { path: '/settings/maxLength', editable: true, declaration: { minimum: 1 } },
-    ...['api', 'presentation'].map(key => ({ path: '/settings/' + key, editable: true,
+    { path: '/settings/protected', editable: true },
+    ...['api', 'presentation', 'query'].map(key => ({ path: '/settings/' + key, editable: true,
       declaration: { shape: { properties: key === 'api' ? { read: {}, write: {} } : { inlineEditable: {} } } } })),
   ] }
   const item = { ...custom, fields: [field] }
@@ -774,7 +776,9 @@ it('edits typed field limits, API flags, inline editing and defaults without tou
         composition: { attributes: [{ suffix: '', storage: 'column', role: 'value', kind: 'text' }] } }],
     })
     if (url.endsWith('/configuration/export')) return Response.json({
-      format: 'mpcrm.configuration', version: 1, objects: { Order: authored }, records: [],
+      format: 'mpcrm.configuration', version: 1, objects: { Order: { ...authored, fields: {
+        code: { ...authored.fields.code, settings: { ...authored.fields.code.settings, ...technical } },
+      } } }, records: [],
     })
     return Response.json({ revision, candidate, objects: [item] })
   }, 'Order')
@@ -786,15 +790,16 @@ it('edits typed field limits, API flags, inline editing and defaults without tou
   await input('Code', 'Local sample')
   expect(screen.getByRole('textbox', { name: 'Default value' })).toHaveValue('Initial')
   const user = userEvent.setup()
-  await user.click(screen.getByRole('combobox', { name: 'Inline editing' }))
-  await user.click(await screen.findByRole('option', { name: 'Disabled' }))
-  await user.click(screen.getByRole('combobox', { name: 'API writes' }))
-  await user.click(await screen.findByRole('option', { name: 'Disabled' }))
+  expect(screen.queryByRole('combobox', { name: /Inline editing|API writes|Sorting|Protected value/ })).toBeNull()
+  const protection = screen.getByRole('checkbox', { name: 'Protected value' })
+  expect(protection).not.toBeChecked()
+  await user.click(protection)
+  expect(protection).toBeChecked()
   await click('Apply changes')
   await click('Preview')
   await screen.findByRole('button', { name: 'Publish' })
   expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order.fields.code.settings).toEqual({
-    ...authored.fields.code.settings, maxLength: 36, defaultValue: 'Initial', presentation: { inlineEditable: false }, api: { write: false },
+    ...authored.fields.code.settings, maxLength: 36, defaultValue: 'Initial', protected: true, ...technical,
   })
 })
 

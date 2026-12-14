@@ -23,9 +23,20 @@ export function localDateTime(value: string, zone: string) {
   return Temporal.Instant.from(value).toZonedDateTimeISO(zone).toPlainDateTime().toString({ smallestUnit: 'minute' }).replace('T', ' ')
 }
 
+// System timestamps and calculated dates can share the same storage and
+// display contract while keeping their own metadata type.
+function temporalKind(field: FieldInfo) {
+  const component = field.component ?? field.type
+  if (component === 'date' || component === 'datetime') return component
+  if (!field.multiple && !field.relation && field.attributes.length === 1) {
+    const kind = field.attributes[0].kind
+    if (kind === 'date' || kind === 'datetime') return kind
+  }
+}
+
 export function dateText(raw: string, field: FieldInfo, locale: 'ru' | 'en', zone: string) {
   try {
-    const local = field.type === 'datetime' ? localDateTime(raw, zone) : Temporal.PlainDate.from(raw).toString()
+    const local = temporalKind(field) === 'datetime' ? localDateTime(raw, zone) : Temporal.PlainDate.from(raw).toString()
     if (field.settings?.relativeDisplay) {
       const day = Temporal.PlainDate.from(local.slice(0, 10))
       const delta = Temporal.Now.plainDateISO(zone).until(day).days
@@ -51,7 +62,7 @@ export function useFieldDisplay(): typeof display {
       const style = phoneFormats.find(value => value === field.settings?.displayFormat) ?? preferences.displayFormat
       return raw.split(', ').map(value => phoneText(value, style)).join(', ')
     }
-    if (field.type === 'date' || field.type === 'datetime') {
+    if (temporalKind(field)) {
       return dateText(raw, field, locale, preferences.timeZone)
     }
     return raw

@@ -26,6 +26,11 @@ type Props = {
 }
 
 const typeLabels = new Set<string>(fieldKinds)
+function typeCaption(type: string, b: (key: string) => string) {
+  if (type === 'createdAt' || type === 'updatedAt') return b('datetime')
+  if (type === 'createdBy' || type === 'updatedBy') return b('relation')
+  return typeLabels.has(type) ? b(type) : type || '—'
+}
 const relationPath = '/relation'
 
 function related(field: FieldSummary, draft: Definition) {
@@ -61,7 +66,7 @@ export function PublishedFields({ relations = false, ...props }: Props & { relat
       onRowOpen={select} columns={[
         { id: 'label', header: b('fieldName'), accessorFn: row => caption(row) },
         { id: 'key', header: b('fieldKey'), accessorFn: row => row.key },
-        { id: 'type', header: b('type'), accessorFn: row => typeLabels.has(typeOf(row)) ? b(typeOf(row)) : typeOf(row) || '—' },
+        { id: 'type', header: b('type'), accessorFn: row => typeCaption(typeOf(row), b) },
         { id: 'flags', header: relations ? b('targets') : b('required'), accessorFn: row => {
           if (relations) return related(row, draft)?.targets.join(', ') ?? '—'
           return row.open && setting(row, 'required') ? b(setting(row, 'required')?.value ? 'always' : 'optional') : '—'
@@ -125,7 +130,7 @@ function FieldDialog({ dark, csrfToken, item, objects, fieldTypes, drafts, draft
       <h2 className="font-semibold">{caption(field)}</h2>
       <div className="grid gap-3 sm:grid-cols-2">
         <CrmValue fieldType="text" widthUnits="full" label={b('fieldKey')} value={key} framed />
-        <CrmValue fieldType="text" widthUnits="full" label={b('type')} value={typeLabels.has(type) ? b(type) : type || '—'} framed />
+        <CrmValue fieldType="text" widthUnits="full" label={b('type')} value={typeCaption(type, b)} framed />
         {allows('label') && <TextEntry dark={dark} label={b('fieldName')} value={label} change={v => changed('label', v)}
           issue={!label.trim() ? b('missingName') : undefined} />}
         {allows('description') && <TextEntry dark={dark} label={b('description')} required={false}
