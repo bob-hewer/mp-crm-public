@@ -24,7 +24,7 @@ import type { CalendarRange } from '../shell/shell-records'
 import { administrator, previewUsers, type PreviewUser } from '../shell/shell-views'
 import { ResourceTimeline, useResourceView } from './AssignmentTimeline'
 import { bookingRooms, previewResources, studioIds } from './sample-resources'
-import { GanttPreview } from './GanttPreview'
+import { GanttPreview, type PlanningAssignments } from './GanttPreview'
 import { defaultColumnsPercent, TimelineColumns } from './useTimelineViewport'
 import {
   resourceCalendar, standard, studios, taskColor,
@@ -118,8 +118,10 @@ function PreviewColumns({ viewer, children }: { viewer: PreviewUser; children: R
   return <TimelineColumns value={{ percent, resize }}>{children}</TimelineColumns>
 }
 
-function CalendarPreview({ kind, viewer = administrator }: { kind: Kind; viewer?: PreviewUser }) {
-  const page = <CalendarPage key={kind} kind={kind} />
+type PreviewPage = { kind: Kind; assignments?: PlanningAssignments }
+
+function CalendarPreview({ kind, viewer = administrator, assignments }: PreviewPage & { viewer?: PreviewUser }) {
+  const page = <CalendarPage key={kind} kind={kind} assignments={assignments} />
   if (kind === 'standard' || kind === 'resources') return page
   return <PreviewColumns key={viewer} viewer={viewer}>{page}</PreviewColumns>
 }
@@ -213,7 +215,7 @@ function BookingGrid({ kind, context, text, today, open }: CalendarPreviewProps 
   )
 }
 
-function CalendarPage({ kind }: { kind: Kind }) {
+function CalendarPage({ kind, assignments }: PreviewPage) {
   const [locale, setLocale] = useState<InterfaceLocale>('ru')
   const [dark, setDark] = useState(false)
   const { style } = usePreviewTheme(dark)
@@ -226,7 +228,8 @@ function CalendarPage({ kind }: { kind: Kind }) {
     return (key, params) => i18n._(key, params)
   }, [locale])
   const [today] = useState(() => startOfDay(new Date()))
-  const [selected, select] = useState<CalendarSelection>()
+  const [selected, select] = useState<CalendarSelection & { suffix?: string; resourceSuffix?: string }>()
+  const title = selected ? text(selected.name) + (selected.suffix ?? '') : ''
   const preview = { context: { locale, dark, t }, today, text, open: select }
   const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', ...(!selected?.allDay && { timeStyle: 'short', hour12: false }) })
 
@@ -238,20 +241,20 @@ function CalendarPage({ kind }: { kind: Kind }) {
           <InterfaceSettings locale={locale} dark={dark} onLocaleChange={setLocale} onDarkChange={setDark} />
         </header>
         {kind === 'gantt' || kind === 'planning'
-          ? <GanttPreview {...preview} combined={kind === 'planning'} />
+          ? <GanttPreview {...preview} combined={kind === 'planning'} assignments={assignments} />
           : <BookingPreview {...preview} kind={kind} />}
         {selected && (
-          <Modal open onClose={() => select(undefined)} title={text(selected.name)}>
+          <Modal open onClose={() => select(undefined)} title={title}>
             <div className="grid w-80 max-w-full gap-3 p-2">
               <div className="flex items-center justify-between gap-2">
-                <span aria-hidden className="font-semibold">{text(selected.name)}</span>
+                <span aria-hidden className="font-semibold">{title}</span>
                 <ButtonControl label={text('close')} iconOnly leading={<IconX />} onClick={() => select(undefined)}
                   appearance={{ ...defaultAppearance, dark, size: 'sm', tone: 'content', variant: 'ghost' }} />
               </div>
               <RecordDetails fields={[
                 'room' in selected
                   ? { key: 'room', label: text('room'), value: text(selected.room) }
-                  : { key: 'assignee', label: text('assignee'), value: text(selected.assignee) },
+                  : { key: 'assignee', label: text('assignee'), value: text(selected.assignee) + (selected.resourceSuffix ?? '') },
                 ...(selected.extraFields ?? []),
                 { key: 'period', label: text(selected.milestone ? 'milestone' : 'period'), value: selected.milestone
                   ? date.format(selected.date)
@@ -270,7 +273,7 @@ function CalendarPage({ kind }: { kind: Kind }) {
 
 const meta = {
   title: 'Календарь', id: 'calendar', component: CalendarPreview,
-  argTypes: { kind: { control: false }, viewer: { control: 'select', options: previewUsers } },
+  argTypes: { kind: { control: false }, assignments: { table: { disable: true } }, viewer: { control: 'select', options: previewUsers } },
 } satisfies Meta<typeof CalendarPreview>
 export default meta
 type Story = StoryObj<typeof meta>

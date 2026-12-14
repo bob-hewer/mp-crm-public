@@ -176,3 +176,53 @@
 .crm-calendar :has(> [data-timeline-canvas=header]) {
   --overlay-scroll-x: none;
 }
+
+/* Minor marks follow the projected slot width. Using the border box keeps
+   fractions aligned with the next slot even on a fractional-pixel scale. */
+.crm-calendar {
+  --timeline-major: color-mix(in srgb, var(--color-record-header-ink) 24%, transparent);
+  --timeline-fine: color-mix(in srgb, transparent calc(100% * var(--timeline-blend, 0)), var(--timeline-minor));
+  --timeline-coarse: color-mix(in srgb, var(--timeline-minor) calc(100% * var(--timeline-blend, 0)), transparent);
+  --timeline-minor: color-mix(in srgb, var(--color-record-header-ink) 9%, transparent);
+}
+
+.crm-calendar .timeline-ruler {
+  border-inline-start-color: var(--timeline-major);
+  background-image: var(--timeline-grid, none);
+  background-origin: border-box;
+  background-repeat: no-repeat;
+}
+
+.crm-calendar .timeline-days-28 { background-image: var(--timeline-grid-28, none); }
+.crm-calendar .timeline-days-29 { background-image: var(--timeline-grid-29, none); }
+.crm-calendar .timeline-days-30 { background-image: var(--timeline-grid-30, none); }
+.crm-calendar .timeline-days-31 { background-image: var(--timeline-grid-31, none); }
+.crm-calendar .timeline-days-365 { background-image: var(--timeline-grid-365, none); }
+.crm-calendar .timeline-days-366 { background-image: var(--timeline-grid-366, none); }
+
+/* Hourly marks are native slot borders, including the fading ones. */
+.crm-calendar[data-hour-stride="2"] .timeline-odd-hour,
+.crm-calendar[data-hour-stride="4"] .timeline-even-hour {
+  border-inline-start-color: color-mix(in srgb, transparent calc(100% * var(--timeline-blend)), var(--timeline-major));
+}
+
+.crm-calendar[data-hour-stride="4"] .timeline-odd-hour {
+  border-inline-start-color: transparent;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .crm-calendar .timeline-ruler .calendar-timeline-label { transition: opacity 90ms linear; }
+}
+
+.crm-calendar[data-hour-labels] .timeline-odd-hour .calendar-timeline-label,
+.crm-calendar[data-hour-labels="4"] .timeline-even-hour .calendar-timeline-label {
+  opacity: 0;
+}
+
+@container slot (width < 24px) {
+  .timeline-odd-hour .calendar-timeline-label { visibility: hidden; }
+}
+
+@container slot (width < 12px) {
+  .timeline-even-hour .calendar-timeline-label { visibility: hidden; }
+}

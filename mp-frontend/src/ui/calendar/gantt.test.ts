@@ -2,6 +2,7 @@ import {
   canConnect, canReparent, createSchedule, dependencyRoute, maxTaskDepth, movePoint, projectTask, taskRows, type GanttTask,
 } from '@mp-crm/fullcalendar-gantt'
 import { expect, it } from 'vitest'
+import { gridBlend, gridInterval, gridMarks } from './timeline-grid'
 import { presetFor, shiftViewport, timelineScale } from './timeline-scale'
 
 const halfHour = { years: 0, months: 0, days: 0, milliseconds: 1800000 }
@@ -132,25 +133,73 @@ it('routes around clipped bars and changes sides between overlapping rows in bot
 })
 
 it('keeps all zoom presets available and resists flickering around grid thresholds', () => {
-  for (const width of [0, 360, 960, 1920]) {
-    for (const [step, count] of [['Hour', 24], ['Day', 7], ['Week', 4], ['Month', 12], ['Year', 5]] as const) {
-      expect(timelineScale(presetFor('gantt' + step), width)).toMatchObject({ step, count })
+  for (const [step, count] of [['Hour', 24], ['Day', 7], ['Week', 4], ['Month', 12], ['Year', 5]] as const) {
+    expect(timelineScale(presetFor('gantt' + step))).toMatchObject({ step, count })
+  }
+  expect(timelineScale(2, 'Hour').step).toBe('Hour')
+  expect(timelineScale(2.25, 'Hour').step).toBe('Day')
+  expect(timelineScale(2.1, 'Day').step).toBe('Day')
+  expect(timelineScale(2, 'Day').step).toBe('Hour')
+  expect(timelineScale(0.5).count).toBe(24)
+  expect(timelineScale(1e6).count).toBe(5)
+})
+
+it('counts visible intervals with hysteresis and keeps months in a multi-year view', () => {
+  const hour = 1 / 24
+  expect(gridInterval(1)).toBe(hour / 2)
+  expect(gridInterval(2)).toBe(hour)
+  expect(gridInterval(2.1)).toBe(2 * hour)
+  expect(gridInterval(1.9, 2 * hour)).toBe(2 * hour)
+  expect(gridInterval(1.6, 2 * hour)).toBe(hour)
+  expect(gridInterval(7)).toBe(4 * hour)
+  expect(gridInterval(2 * 365.25)).toBe(365.25 / 12)
+  expect(gridInterval(3 * 365.25)).toBe(365.25 / 12)
+  let previous = hour / 2
+  for (let days = 1; days <= 1826; days *= 1.01) {
+    const next = gridInterval(days, previous)
+    expect(next / previous).toBeLessThanOrEqual(2)
+    expect(days / next).toBeGreaterThanOrEqual(20)
+    expect(days / next).toBeLessThanOrEqual(48)
+    previous = next
+  }
+  expect(gridMarks(1, 2 * hour)).toHaveLength(11)
+  expect(gridMarks(7, 1)).toHaveLength(6)
+  expect(gridMarks(31, 8)).toEqual([8 / 31, 16 / 31, 24 / 31])
+  for (const year of [2027, 2028]) {
+    const start = Date.UTC(year, 0)
+    const end = Date.UTC(year + 1, 0)
+    const length = (end - start) / 86400000
+    for (const stride of [1, 2, 3, 6]) {
+      const expected = Array.from({ length: 12 / stride - 1 }, (_, index) =>
+        (Date.UTC(year, (index + 1) * stride) - start) / (end - start))
+      expect(gridMarks(length, stride * 365.25 / 12)).toEqual(expected)
     }
   }
-  expect(timelineScale(2, 840, 'Hour').step).toBe('Day')
-  expect(timelineScale(2, 1440, 'Hour').step).toBe('Hour')
-  expect(timelineScale(1.6, 840, 'Day').step).toBe('Day')
-  expect(timelineScale(1.4, 840, 'Day').step).toBe('Hour')
-  expect(timelineScale(0.5, 720).count).toBe(24)
-  expect(timelineScale(1e6, 720).count).toBe(5)
+})
+
+it('blends neighbouring steps while keeping a definite editing increment', () => {
+  const hour = 1 / 24
+  for (const count of [39, 42, 46, 48, 52]) {
+    expect(gridBlend(count * hour)).toMatchObject({ fine: hour, coarse: 2 * hour })
+  }
+  expect(gridBlend(42 * hour).mix).toBeLessThan(gridBlend(48 * hour).mix)
+  expect(timelineScale(1).snap).toEqual({ fraction: 0.5, duration: halfHour })
+  expect(timelineScale(2).snap.duration.milliseconds).toBe(3600000)
+  expect(timelineScale(7).snap).toMatchObject({ fraction: 1 / 6, duration: { milliseconds: 4 * 3600000 } })
+  expect(timelineScale(28).snap).toMatchObject({ fraction: 1 / 7, duration: { days: 1 } })
+  expect(timelineScale(365.25).snap.duration.days).toBe(8)
+  const fiveYears = timelineScale(5 * 365.25).snap
+  expect(fiveYears).toMatchObject({ fraction: 1 / 6, duration: { months: 2 } })
+  expect(movePoint(new Date(2027, 11, 31), 10, { snapWidth: 10, snapDuration: fiveYears.duration }))
+    .toEqual(new Date(2028, 1, 29))
 })
 
 it('preserves the date under the pointer across calendar months, leap days and fractional zoom', () => {
   const leap = new Date(2024, 1, 29, 13, 30)
-  const month = timelineScale(presetFor('Month'), 900)
+  const month = timelineScale(presetFor('Month'))
   expect(shiftViewport(new Date(2024, 1, 1), month, 1 / 12)).toEqual(new Date(2024, 2, 1))
   for (const span of [1.32, 7.76, 57, 134, 745, 1826.25]) {
-    const scale = timelineScale(span, 810)
+    const scale = timelineScale(span)
     for (const offset of [-0.48, 0.07, 0.45]) {
       const centre = shiftViewport(leap, scale, -offset)
       expect(shiftViewport(centre, scale, offset)).toEqual(leap)

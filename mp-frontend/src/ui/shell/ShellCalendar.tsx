@@ -153,7 +153,7 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
   const initialView = setup?.initialView ?? workspaceViews[0].options[0].value
   const activePlugins = useMemo(() => setup ? [...plugins, setup.plugin] : plugins, [setup?.plugin])
   const [calendarMode, setMode] = useState(initialView)
-  const timeline = useTimelineViewport(calendar, today, locale, initialView, setup?.timeline, setup?.timelineLink)
+  const timeline = useTimelineViewport(calendar, today, locale, initialView, setup?.timeline, setup?.timelineLink, setup?.hideTimelineHeader)
   const mode = timeline?.mode ?? calendarMode
   const resources = setup?.resourcesForView?.(mode) ?? setup?.options.resources
   const CalendarSurface = timeline ? TimelineMotion : CalendarSchedule

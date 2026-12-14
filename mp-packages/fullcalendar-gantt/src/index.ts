@@ -1,6 +1,7 @@
 import type { PluginInput } from '@fullcalendar/react'
 import resourceTimeline from '@fullcalendar/react-scheduler/resource-timeline'
 import { PlanningLayer } from './PlanningLayer'
+import type { TimeAxis } from './layout'
 import { ResourceDragLayer, type ResourceDragConfig } from './ResourceDragLayer'
 import type { GanttConfig } from './model'
 
@@ -22,8 +23,10 @@ export function assignmentOptions(config: ResourceDragConfig) {
 
 export type TimelineViewport = {
   center: Date
+  snap?: { fraction: number; duration: TimeAxis['snapDuration'] }
   visibleSlots?: number
   overscan?: number
+  hideHeader?: boolean
   onScroll: (center: Date, rebase: boolean) => void
   onColumnsResize?: (fraction: number, finished: boolean) => void
 }

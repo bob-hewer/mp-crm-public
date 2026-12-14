@@ -2,6 +2,7 @@ import type { CalendarRef, SlotHeaderInfo } from '@fullcalendar/react'
 import { TimelineScale, type TimelineViewport } from '@mp-crm/fullcalendar-gantt'
 import { addDays, addHours, addMonths, addWeeks, addYears, setHours, startOfYear } from 'date-fns'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
+import { paintGrid } from './timeline-grid'
 import { bindTimelineGestures } from './timeline-gestures'
 import { presetFor, shiftViewport, timelineScale } from './timeline-scale'
 
@@ -49,12 +50,10 @@ function YearRange({ center, count }: { center: ReturnType<typeof createCenter>;
 function slotLabel(info: SlotHeaderInfo) {
   if (info.isTime) {
     const hour = info.textParts.find(part => part.type === 'hour')?.value
-    const skip = info.date.getHours() % 2 ? '@max-[18px]/slot:invisible'
-      : info.date.getHours() % 4 ? '@max-[10px]/slot:invisible' : ''
     return (
       <>
         <span className="hidden @min-[46px]/slot:inline">{info.text}</span>
-        <span className={`@min-[46px]/slot:hidden ${skip}`}>{hour}</span>
+        <span className="@min-[46px]/slot:hidden">{hour}</span>
       </>
     )
   }
@@ -230,7 +229,6 @@ function measureWindow(element: HTMLElement, current: Frame) {
   const left = source(bounds.left)
   const right = source(bounds.right)
   return {
-    width: pane.width,
     fits({ scale, pivot, offset }: Frame) {
       return (left - pivot) * scale + pivot + offset <= -0.5 &&
         (right - pivot) * scale + pivot + offset >= 0.5
@@ -306,14 +304,14 @@ export function createTimelineLink() {
 }
 
 export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, today: Date, locale: string,
-  initial: string, family?: 'gantt' | 'mpTimeline', link?: ReturnType<typeof createTimelineLink>) {
+  initial: string, family?: 'gantt' | 'mpTimeline', link?: ReturnType<typeof createTimelineLink>, hideHeader = false) {
   const columns = useContext(TimelineColumns)
   const resizeColumns = columns?.resize
   const [center] = useState(() => createCenter(link?.read()?.date ?? setHours(today, 12)))
   const [target, setTarget] = useState(center.read)
   const host = useRef<HTMLDivElement>(null)
   const [motion] = useState(() => link?.motion ?? createMotion(() => [host]))
-  const [scale, setScale] = useState(() => link?.read()?.scale ?? timelineScale(presetFor(initial), 0))
+  const [scale, setScale] = useState(() => link?.read()?.scale ?? timelineScale(presetFor(initial)))
   const requested = useRef(scale)
   const wheelGoal = useRef(scale.span)
   const incoming = useRef<Frame | undefined>(undefined)
@@ -353,6 +351,19 @@ export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, tod
     if (enter && enter !== resting) motion.animate({ ...enter, scale: 1 }, () => motion.show(resting))
   }, [link, motion, scale, target])
 
+  // Linked panes share a density. Only crossing an interval threshold
+  // changes the CSS. Resizing the pane never changes the logical grid.
+  useLayoutEffect(() => {
+    const element = host.current
+    if (!element || !family) return
+    const update = () => {
+      const days = scale.span / motion.readScale()
+      paintGrid(element, scale.step, days)
+    }
+    update()
+    return motion.subscribe(update)
+  }, [family, motion, scale])
+
   useEffect(() => {
     const element = host.current
     if (!element || !family) return
@@ -365,7 +376,7 @@ export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, tod
       wheel(delta, anchor) {
         const previous = requested.current
         const mounted = measureWindow(element, motion.read())
-        const next = timelineScale(wheelGoal.current * 1.35 ** (delta / 100), mounted.width, previous.step)
+        const next = timelineScale(wheelGoal.current * 1.35 ** (delta / 100), previous.step, previous.interval)
         if (next.span === wheelGoal.current) return
         wheelGoal.current = next.span
         const pivot = sourcePosition(anchor)
@@ -394,21 +405,21 @@ export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, tod
         wheelGoal.current = start
         let moved = false
         let mounted: ReturnType<typeof measureWindow> | undefined
-        let step = requested.current.step
+        let last = requested.current
         return (pointer, dy, end) => {
           if (!moved && pointer === anchor && !dy && motion.read() === resting) return
           moved = true
           motion.stop()
           const previous = requested.current
           mounted ??= measureWindow(element, motion.read())
-          const next = timelineScale(start * 2 ** (-dy / 80), mounted.width, step)
-          step = next.step
+          const next = timelineScale(start * 2 ** (-dy / 80), last.step, last.interval)
+          last = next
           const frame = { scale: previous.span / next.span, pivot: base, offset: pointer - base }
           function settle() {
             mounted = undefined
             // Releasing after a pause or returning to the starting position
             // does not require another layout of both linked calendars.
-            if (previous.span === next.span && base === pointer && previous.step === next.step) {
+            if (previous.span === next.span && base === pointer && previous.step === next.step && previous.interval === next.interval) {
               wheelGoal.current = next.span
               motion.show(resting)
               return
@@ -435,7 +446,9 @@ export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, tod
   const viewport = useMemo<TimelineViewport>(() => ({
     center: center.read(),
     visibleSlots: scale.count,
+    snap: scale.snap,
     overscan: buffer(scale, !!link),
+    hideHeader,
     onColumnsResize: resizeColumns,
     onScroll(date, rebase) {
       if (rebase) {
@@ -445,7 +458,7 @@ export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, tod
         link?.scroll(host, scale, date)
       }
     },
-  }), [target, scale, center, commit, link, locale, resizeColumns])
+  }), [target, scale, center, commit, link, locale, resizeColumns, hideHeader])
 
   const visibleYears = scale.step === 'Year' ? scale.count : 0
   const slotHeaderContent = useCallback((info: SlotHeaderInfo) =>
@@ -469,7 +482,7 @@ export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, tod
       goTo(direction ? move(center.read(), direction) : new Date())
     },
     changeScale(view: string) {
-      commit(timelineScale(presetFor(view), 0), new Date(center.read()))
+      commit(timelineScale(presetFor(view)), new Date(center.read()))
     },
   }
 }

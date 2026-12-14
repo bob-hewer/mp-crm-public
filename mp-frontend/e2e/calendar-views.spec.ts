@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import { measureTimelineJumps } from './timeline-latency'
 
 test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'The isolated story fixtures are only served by Vite.')
 
@@ -1115,7 +1116,25 @@ test('Gantt expands a parent only to the scheduled interval when dragging the le
   await check(17, false)
 })
 
-test('Gantt reserves a full week when an inherited deadline clips a successor on the weekly grid', async ({ page }) => {
+test('Gantt uses the intermediate marks for deadlines in the linked week view', async ({ page }) => {
+  const { canvases } = await openPlanning(page)
+  await selectPeriod(page, 'Неделя')
+  const grids = await canvases.evaluateAll(panes => panes.map(pane =>
+    getComputedStyle(pane.querySelector('.calendar-timeline-slot')!).backgroundImage))
+  expect(grids).toHaveLength(2)
+  expect(grids[0]).toContain('16.6667%')
+  expect(grids[0]).toBe(grids[1])
+  const handle = page.locator('[data-deadline=vocal] button')
+  const before = (await handle.boundingBox())!.x
+  await handle.press('ArrowRight')
+  await expect(handle).toHaveAccessibleName(/17:30/)
+  const day = (await canvases.first().locator('.calendar-timeline-slot').first().boundingBox())!.width
+  expect((await handle.boundingBox())!.x - before).toBeCloseTo(day / 6, 0)
+  await handle.press('ArrowLeft')
+  await expect(handle).toHaveAccessibleName(/13:30/)
+})
+
+test('Gantt reserves one day when an inherited deadline clips a successor on the weekly grid', async ({ page }) => {
   await openCalendar(page, 'gantt', 'Гантт')
   await selectPeriod(page, 'Месяц')
   await page.getByRole('switch', { name: 'Автопланирование' }).click()
@@ -1133,18 +1152,26 @@ test('Gantt reserves a full week when an inherited deadline clips a successor on
   await page.locator('[data-from=band][data-to=demo]').press('Delete')
   await expect(page.locator('[data-from=band][data-to=demo]')).toHaveCount(0)
   const deadline = page.locator('[data-deadline=arrangement] button')
-  await deadline.press('ArrowRight')
-  await deadline.press('ArrowRight')
+  // The preparation deadline is today. Move the arrangement deadline
+  // forward 18 daily ticks so its successor can reach the same boundary.
+  const handle = (await deadline.boundingBox())!
+  const slot = (await page.locator('.calendar-timeline-slot').first().boundingBox())!.width
+  const x = handle.x + handle.width / 2
+  const y = handle.y + handle.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + slot * 18 / 7, y, { steps: 4 })
+  await page.mouse.up()
   const band = ganttBar(page, 'band')
   const { unit: week, move } = await grabTask(page, 'arrangement', 'end')
-  // Two snaps leave 10 days. A third would leave only 4.
-  await move(3)
+  // Extending by 24 days would leave no room. Stop on the last feasible day.
+  await move(24 / 7)
   const preview = page.locator('[data-preview=band]')
   await expect(preview).toBeVisible()
-  expect((await preview.boundingBox())!.width).toBeCloseTo(week * 10 / 7, 0)
+  expect((await preview.boundingBox())!.width).toBeCloseTo(week / 7, 0)
   await page.mouse.up()
   await expect(band).toBeVisible()
-  expect((await band.boundingBox())!.width).toBeCloseTo(week * 10 / 7, 0)
+  expect((await band.boundingBox())!.width).toBeCloseTo(week / 7, 0)
 })
 
 for (const [source, next, shift, latest, deadline] of [
@@ -1737,6 +1764,27 @@ test('Gantt covers both panes on the first frame of a jump between opposite ends
   }
 })
 
+test('Gantt presents a filled frame after vertical and cold horizontal jumps under load', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1676, height: 660 })
+  await page.goto('/e2e/components.html?calendar=planning&load=400')
+  const canvases = page.locator('[data-timeline-canvas=body]')
+  await expect(canvases).toHaveCount(2)
+  await page.evaluate(() => document.fonts.ready)
+  for (const [index, name] of ['Gantt', 'Resources'].entries()) {
+    const body = canvases.nth(index).locator('..')
+    await expect.poll(() => body.evaluate(el => el.scrollHeight)).toBeGreaterThan(15000)
+    // Cross the mounted horizontal range before each of the last four jumps.
+    const jumps = [0, 0, 3, 3, -9, 3]
+    const times = await measureTimelineJumps(page, body, jumps)
+    const results = times.map((timing, i) => ({
+      direction: i % 2 ? 'up' : 'down', horizontalScreens: jumps[i], ...timing,
+    }))
+    await info.attach(name + ' wheel to filled frame', { body: JSON.stringify(results), contentType: 'application/json' })
+    // Catch the reported half-second stall independently of the first-frame gap test.
+    for (const result of results) expect(result.presentedMs, JSON.stringify(result)).toBeLessThan(500)
+  }
+})
+
 test('Gantt follows the virtual rows under a stationary pointer during edge scrolling', async ({ page }) => {
   await openPlanning(page)
   const body = page.locator('.calendar-timeline-body:has(.calendar-timeline-cell)').first()
@@ -1801,9 +1849,11 @@ test('planning shows one toolbar and time scale in the first open pane and fits 
     const scale = resourcePane.locator('[data-timeline-canvas=header]')
     if (heading === resources) {
       await expect(scale).toBeVisible()
+      await expect(scale.locator('.calendar-timeline-label').first()).toBeVisible()
       await expect(resourcePane.getByText('Ресурс', { exact: true })).toBeVisible()
     } else {
       await expect(scale).toBeHidden()
+      await expect(scale.locator('.calendar-timeline-label')).toHaveCount(0)
       await expect.poll(() => resourcePane.evaluate(pane => {
         const bottom = pane.querySelector('button')!.getBoundingClientRect().bottom
         const gap = (selector: string) => pane.querySelector(selector)!.getBoundingClientRect().top - bottom

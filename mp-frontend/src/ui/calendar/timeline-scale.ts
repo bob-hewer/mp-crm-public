@@ -1,34 +1,35 @@
 import type { timelineSteps } from '@mp-crm/fullcalendar-gantt'
 import { addDays, addMonths, addWeeks, addYears, differenceInCalendarDays, startOfDay, startOfISOWeek, startOfMonth, startOfYear } from 'date-fns'
+import { gridInterval, gridSnap } from './timeline-grid'
 
 type Step = typeof timelineSteps[number]
 
 // Span is continuous. Nominal days only select the unit and its density.
 // Positions inside a month/year use the actual calendar interval below.
 const year = 365.25
-// Switch before neighbouring labels collide. Bound each threshold so a
-// narrow pane still has all five presets and wide monitors keep useful detail.
+// FullCalendar keeps real calendar cells for hit testing. The ruler can
+// subdivide them, so resize alone never changes a date or snap interval.
 const units = [
-  { step: 'Hour', days: 1 / 24, preset: 1, pixels: 21, min: 1.6, max: 2.5 },
-  { step: 'Day', days: 1, preset: 7, pixels: 46, min: 11, max: 23 },
-  { step: 'Week', days: 7, preset: 28, pixels: 68, min: 70, max: 140 },
-  { step: 'Month', days: year / 12, preset: year, pixels: 54, min: 460, max: 730 },
-  { step: 'Year', days: year, preset: year * 5, pixels: 1, min: Infinity, max: Infinity },
+  { step: 'Hour', days: 1 / 24, preset: 1, until: 54 / 24 },
+  { step: 'Day', days: 1, preset: 7, until: 14 },
+  { step: 'Week', days: 7, preset: 28, until: 84 },
+  { step: 'Month', days: year / 12, preset: year, until: year * 1.5 },
+  { step: 'Year', days: year, preset: year * 5, until: Infinity },
 ] as const
 
 export function presetFor(view: string) {
   return units.find(unit => view.endsWith(unit.step))?.preset ?? 1
 }
 
-export function timelineScale(span: number, width: number, previous?: Step) {
+export function timelineScale(span: number, previous?: Step, previousInterval?: number) {
   span = Math.max(1, Math.min(year * 5, span))
   const last = units.findIndex(unit => unit.step === previous)
   const { step, days } = units.find((unit, index) => {
-    const threshold = Math.max(unit.min, Math.min(unit.max, width * unit.days / unit.pixels))
     // Use different thresholds in opposite directions to avoid oscillation.
-    return span < threshold * (index < last ? 0.9 : 1)
+    return span < unit.until * (index < last ? 0.9 : 1)
   })!
-  return { span, step, count: span / days }
+  const interval = gridInterval(span, previousInterval)
+  return { span, step, count: span / days, interval, snap: gridSnap(interval, days) }
 }
 
 const intervals = {

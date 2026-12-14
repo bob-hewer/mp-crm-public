@@ -486,6 +486,8 @@ pnpm test src/record-live.test.ts src/records.test.ts src/relations.test.ts src/
 pnpm test:e2e e2e/record-live.spec.ts e2e/field-edit.spec.ts e2e/relation-clear.spec.ts
 ```
 
+The [timeline browser checks](../mp-frontend/e2e/calendar-views.spec.ts) exercise zoom reversals, shared snap distances, anchor positions and jumps between opposite ends of both panes. The 400-task fixture uses [Chromium tracing](../mp-frontend/e2e/timeline-latency.ts) to pair wheel input with presentation of the first frame containing the frozen cells and lanes. The half-second ceiling catches long stalls. Inspect the attached timings separately when comparing responsiveness. The coverage check alone cannot measure latency.
+
 The isolated installation check supplies `MPCRM_E2E_RECORD_MARKER` for the record created before restart. The signed-in browser opens and reloads that card. It then creates a second record through the UI, saves and reloads its draft, submits the draft to Go and checks the returned ID and name against the saved card, a direct reload and the row reopened from the list. Manual sign-in checks without this marker skip record operations.
 
 The live record fixture controls WebSocket frames and HTTP responses independently. It covers reconnection, pending input, access changes, linked values and virtual scrolling across rows and columns. For the server side of the protocol, see the [Go checks with loopback WebSockets](#focused-checks). For changes to actual sign-in, permissions or persistence, verify the affected flow with real services and the relevant accounts.

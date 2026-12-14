@@ -23,17 +23,24 @@ import {
   type CalendarPreviewProps, type CalendarSelection, type TaskAppearance,
 } from './calendar-layouts'
 
-type Step = Omit<GanttTask, 'id' | 'title' | 'color'> & TaskAppearance & {
+export type PlanningAssignments = readonly { task: string; resource: string; suffix: string }[]
+
+type Sample = Omit<GanttTask, 'id' | 'title' | 'color'> & TaskAppearance & {
   id: CalendarSelection['name']
-  parentId?: CalendarSelection['name']
   assignee: keyof typeof team
 }
 
-function project(today: Date): Step[] {
+type Step = Omit<GanttTask, 'title' | 'color'> & TaskAppearance & {
+  name: CalendarSelection['name']
+  suffix?: string
+  assignee: string
+}
+
+function project(today: Date, assignments?: PlanningAssignments): Step[] {
   const at = (hours: number, minutes = 0) => set(today, { hours, minutes })
   const day = (offset: number) => addDays(at(12), offset)
   // Longer stages on both sides keep the same project in view across week and year boundaries.
-  return [
+  const sample: Sample[] = [
     { id: 'preparation', board: 'recording', assignee: 'conductor', start: day(-150), end: day(-1), deadline: day(0) },
     { id: 'arrangement', board: 'recording', parentId: 'preparation', assignee: 'arranger', start: day(-150), end: day(-24), deadline: day(-18) },
     { id: 'band', board: 'recording', parentId: 'preparation', assignee: 'conductor', start: day(-16), end: day(-5), predecessors: ['arrangement'] },
@@ -61,13 +68,40 @@ function project(today: Date): Step[] {
     { id: 'promotion', board: 'release', parentId: 'release', assignee: 'producer', start: day(31), end: day(150), deadline: day(175),
       predecessors: ['video'] },
   ]
+  const steps: Step[] = sample.map(task => ({ ...task, name: task.id }))
+  if (assignments?.length) {
+    const { start, end, board, palette } = sample.find(task => task.id === 'guitars')!
+    for (const { task, resource, suffix } of assignments) {
+      steps.push({ id: task, name: 'guitars', suffix, board, palette, assignee: resource, start, end })
+    }
+  }
+  return steps
+}
+
+function projectResources(text: CalendarPreviewProps['text'], today: Date, assignments?: PlanningAssignments) {
+  const catalog = previewResources(text, today, 'people')
+  if (!assignments?.length) return catalog
+  const template = catalog.rows.find(row => row.id === 'guitarist')!
+  const category = { id: 'sessions', title: text('guitars') }
+  const rows = assignments.map(({ resource: id, suffix }) => {
+    catalog.limits.set(id, template.limit)
+    catalog.hours.set(id, template.hours)
+    return { ...template, category, id, title: template.title + suffix }
+  })
+  return { ...catalog, rows: [...catalog.rows, ...rows] }
 }
 
 // Keep the task tree and its event source stable during either gesture.
-function previewCells() {
+function previewCells(assignments?: PlanningAssignments) {
+  const suffixes = new Map(assignments?.map(row => [row.resource, row.suffix]))
   const listeners = new Set<() => void>()
   let changed = new Map<string, GanttTask>()
   return {
+    owner(current: string, proposal?: string) {
+      const id = proposal && (isAssignee(proposal) || suffixes.has(proposal)) ? proposal : current
+      return isAssignee(id) ? { assignee: id, resourceSuffix: '' } :
+        { assignee: 'guitarist' as const, resourceSuffix: suffixes.get(id) ?? '' }
+    },
     task: (id: string) => changed.get(id),
     subscribe(listener: () => void) {
       listeners.add(listener)
@@ -102,7 +136,8 @@ const Finish = memo(function Finish({ task, date, compact, preview }: CellProps)
 
 function Assignee({ task, text, preview }: CellProps) {
   const who = useSyncExternalStore(preview.subscribe, () => preview.task(task.id)?.assignee)
-  const name = text(isAssignee(who) ? who : task.assignee)
+  const { assignee, resourceSuffix } = preview.owner(task.assignee, who)
+  const name = text(assignee) + resourceSuffix
   return <Hint content={name} onlyOverflow hoverable={false} trigger={<span className="truncate">{name}</span>} />
 }
 
@@ -165,7 +200,9 @@ function taskTable(
   }
 }
 
-export function GanttPreview({ context, text, today, open, combined = false }: CalendarPreviewProps & { combined?: boolean }) {
+export function GanttPreview({ context, text, today, open, combined = false, assignments }: CalendarPreviewProps & {
+  combined?: boolean; assignments?: PlanningAssignments
+}) {
   const taskOrder = useTimelineOrder()
   const resourceView = useResourceView()
   const [timelineLink] = useState(createTimelineLink)
@@ -173,9 +210,8 @@ export function GanttPreview({ context, text, today, open, combined = false }: C
   const [treeOpen, setTreeOpen] = useState(true)
   const [resourcesOpen, setResourcesOpen] = useState(true)
   const [draft, setDraft] = useState<{ tasks: readonly GanttTask[]; fromResources: boolean }>()
-  const catalog = useMemo(() => combined ? previewResources(text, today, 'people') : undefined, [combined, text, today])
+  const catalog = useMemo(() => combined ? projectResources(text, today, assignments) : undefined, [combined, text, today, assignments])
   const hours = catalog?.hours
-  const initial = useMemo(() => project(today), [today])
   const reservations = useMemo<SharedBooking[]>(() => {
     if (!combined) return []
     const at = (hours: number, minutes = 0) => set(today, { hours, minutes })
@@ -186,13 +222,13 @@ export function GanttPreview({ context, text, today, open, combined = false }: C
         assignee: 'singer', start: at(18), end: at(21) },
     ]
   }, [combined, text, today])
-  const [steps, setSteps] = useState<readonly Step[]>(initial)
+  const [steps, setSteps] = useState<readonly Step[]>(() => project(today, assignments))
   const [auto, setAuto] = useState(false)
   const snap = useRef<TimeAxis['snapDuration'] | null>(null)
   const [failed, setFailed] = useState(false)
-  const [preview] = useState(previewCells)
+  const [preview] = useState(() => previewCells(assignments))
   const tasks = useMemo(() => steps.map(step => ({
-    ...step, title: text(step.id), color: taskColor(step),
+    ...step, title: text(step.name) + (step.suffix ?? ''), color: taskColor(step),
   })), [steps, text])
   const resources = useMemo(() => taskRows(tasks), [tasks])
   const records = useMemo(() => tasks.filter(task => !task.milestone).map(task => ({
@@ -217,7 +253,7 @@ export function GanttPreview({ context, text, today, open, combined = false }: C
       onSnapChange(duration) { snap.current = duration },
       onOpen(id) {
         const task = tasks.find(item => item.id === id)
-        if (task) open({ ...task, name: task.id, date: task.start, allDay: false, extraFields: catalog?.extraFields(task) })
+        if (task) open({ ...task, ...preview.owner(task.assignee), date: task.start, allDay: false, extraFields: catalog?.extraFields(task) })
       },
       plan: propose,
       onPreview: projectChanges(false),

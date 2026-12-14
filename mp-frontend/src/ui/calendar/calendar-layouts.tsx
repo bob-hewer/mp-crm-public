@@ -9,6 +9,7 @@ import { color, type Tone } from '../order-theme'
 import type { CalendarSetup, CalendarViewGroup } from '../shell/ShellCalendar'
 import type { ShellContext } from '../shell/ShellChrome'
 import type { CalendarRange } from '../shell/shell-records'
+import { gridClass } from './timeline-grid'
 import './calendar-timeline.css'
 
 export const studios = {
@@ -186,8 +187,10 @@ export function timelineOptions(prefix: TimelineFamily, reserved?: ReadonlySet<s
     slotHeaderAlign: 'center',
     slotHeaderInnerClass: 'calendar-timeline-label mx-0! px-0! text-xs! leading-5! text-center',
     slotHeaderClass: info => '@container/slot calendar-timeline-header'
+      + (info.level ? '' : ' timeline-ruler' + gridClass(info.view.type, info.date))
       + (info.isTime ? ' overflow-visible!' : info.isToday ? ' text-record-selection!' : ''),
-    slotLaneClass: info => 'calendar-timeline-slot' + (info.isToday && !info.view.type.endsWith('Hour') ? ' bg-record-selection/5!' : ''),
+    slotLaneClass: info => 'calendar-timeline-slot timeline-ruler' + gridClass(info.view.type, info.date)
+      + (info.isToday && !info.view.type.endsWith('Hour') ? ' bg-record-selection/5!' : ''),
     // Use the time projection even below one CSS pixel on coarse scales.
     eventMinWidth: 0,
     rowEventBeforeClass: info => !reserved?.has(info.event.id) && info.isStart

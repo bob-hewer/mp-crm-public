@@ -26,7 +26,12 @@ async function preview() {
   const kind = params.get('calendar')
   if (kind === 'standard' || kind === 'resources' || kind === 'timeline' || kind === 'gantt' || kind === 'planning') {
     const { default: { component: CalendarPreview } } = await import('../src/ui/calendar/Calendar.stories')
-    return <CalendarPreview kind={kind} />
+    // Keep the 20 linked project tasks intact. Each extra task needs its own
+    // assignee so both panes have real rows to scroll through.
+    const assignments = kind === 'planning' && params.get('load') === '400'
+      ? Array.from({ length: 380 }, (_, i) => ({ task: 'task-' + (i + 21), resource: 'resource-' + (i + 21), suffix: ' ' + (i + 21) }))
+      : undefined
+    return <CalendarPreview kind={kind} assignments={assignments} />
   }
   if (params.has('feedback')) {
     const { default: { component: Feedback } } = await import('../src/ui/feedback/Feedback.stories')
