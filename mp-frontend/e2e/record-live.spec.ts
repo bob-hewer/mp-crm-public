@@ -133,11 +133,15 @@ test('a late rejection never rebases a second draft onto somebody else’s edit'
 test('the submitted field shows a localized server diagnostic until the next edit', async ({ page }) => {
   const { card } = await setup(page)
   await page.route('**' + path, route => route.fulfill({ status: 400,
-    json: { error: 'invalid_record', issues: [{ code: 'required', field: 'name', object: 'Album', id }] } }))
+    json: { error: 'validation_failed', action: 'update', issues: [
+      { code: 'required', field: 'name', object: 'Album', id },
+      { code: 'invalid_when', field: 'price', object: 'Album', id, params: { message: 'Укажите цену.' },
+        causedBy: [{ object: 'Album', id, field: 'name', action: 'update' }] },
+    ] } }))
   const title = await card()
   await title.fill('')
   await title.press('Enter')
-  await expect(page.getByRole('alert')).toHaveText(feedback.required)
+  await expect(page.getByRole('alert')).toHaveText(feedback.required + ' ' + feedback.relatedCheck + ' · Укажите цену.')
   await title.fill('Зима')
   await expect(page.getByRole('alert')).toHaveCount(0)
 })

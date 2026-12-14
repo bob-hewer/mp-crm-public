@@ -6,10 +6,11 @@ import {
 } from 'react'
 import { previewRelatedValues, type RelationBinding, type RelationPreview } from '../relations'
 import { useFieldPresentation } from './field-presentation'
-import { describeIssue, feedbackLabels } from './feedback/messages'
+import { fieldFeedback, feedbackLabels, type FieldAddress } from './feedback/messages'
 import { createRecordPatcher, recordNeedsReload, RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
 
 type RecordEditor = {
+  address: Pick<FieldAddress, 'object' | 'id' | 'fieldLabel'>
   save: ReturnType<typeof createRecordPatcher>
   snapshot?: RecordRow & { object: string }
   paused?: boolean
@@ -24,6 +25,7 @@ type RecordEditor = {
 const RecordContext = createContext<RecordEditor | null>(null)
 
 type FieldProps = Pick<RecordEditor, 'error' | 'conflict'> & {
+  fieldLabel?: FieldAddress['fieldLabel']
   object: string
   csrfToken: string
   paused?: boolean
@@ -89,6 +91,7 @@ export function RecordFields(props: FieldProps) {
   }
   return (
     <RecordContext.Provider key={session.key} value={{ save: session.save, snapshot, error, conflict, preview,
+      address: { object, id, fieldLabel: props.fieldLabel },
       diagnostics, track, failure, paused: props.paused }}>
       {typeof children === 'function' ? display && children(display) : children}
     </RecordContext.Provider>
@@ -336,7 +339,7 @@ export function EditableField({ fieldType, className, disabled, issue, children 
   const correcting = useRef(false)
   const change = useRef<Change | null>(null)
   const generation = useRef(0)
-  const rejected = useRef<RecordRequestError['issues'][number]>(undefined)
+  const rejected = useRef<RecordRequestError['issues']>(undefined)
   const leave = useRef<ReturnType<typeof setTimeout>>(undefined)
   const releaseBlur = useRef<() => void>(undefined)
   const optionKey = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -352,10 +355,18 @@ export function EditableField({ fieldType, className, disabled, issue, children 
 
   // Reformat a visible local issue without staging the value or retrying a save.
   useEffect(() => {
-    if (rejected.current) setDiagnostic({ issue: describeIssue(rejected.current, feedbackLabels(locale === 'en' ? 'en' : 'ru')) })
-    else if (correcting.current && change.current) setDiagnostic(change.current.check?.() ?? {})
+    if (record && rejected.current && change.current) {
+      setDiagnostic(rejection(rejected.current, change.current, record))
+    } else if (correcting.current && change.current) setDiagnostic(change.current.check?.() ?? {})
     else if (acceptedWarning.current) setDiagnostic(acceptedWarning.current())
   }, [locale])
+
+  function rejection(issues: RecordRequestError['issues'], field: Change, editor: RecordEditor) {
+    const address = { ...editor.address, field: field.field, attributes: field.attributes }
+    const result = fieldFeedback(issues, address, feedbackLabels(locale === 'en' ? 'en' : 'ru'))
+    // A warning cannot explain an HTTP rejection by itself.
+    return { issue: result.issue ?? editor.error }
+  }
 
   function begin() {
     if (disabled) return
@@ -385,21 +396,14 @@ export function EditableField({ fieldType, className, disabled, issue, children 
     if (!save) return pending.cancel()
     acceptedWarning.current = diagnostic?.warning ? pending.check : undefined
     function failed(reason: unknown) {
-      if (!record) return
+      if (!record || !pending) return
       record.failure(reason)
       change.current ??= pending
       if (reason instanceof RecordRequestError && reason.status === 400) {
-        const row = record.snapshot
-        const issue = reason.issues.find(item =>
-          (!row || ((!item.id || item.id === row.id) && (!item.object || item.object === row.object))) &&
-          ((!!pending?.field && pending.field === item.field) ||
-            pending?.attributes?.some(key => key === item.field || key === item.attribute)))
-        if (issue) {
-          rejected.current = issue
-          correcting.current = true
-          setDiagnostic({ issue: describeIssue(issue, feedbackLabels(locale === 'en' ? 'en' : 'ru')) })
-          return
-        }
+        rejected.current = reason.issues
+        correcting.current = true
+        setDiagnostic(rejection(reason.issues, change.current, record))
+        return
       }
       setDiagnostic({ issue: recordNeedsReload(reason) ? record.conflict : record.error })
     }

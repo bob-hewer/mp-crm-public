@@ -20,7 +20,7 @@ import { PipelineStrip } from './PipelineStrip'
 import { CardLayout } from './CardLayout'
 import { ResourceSchedule } from './ResourceSchedule'
 import { quiet, type Screen, useCapabilities, useLabels } from './runtime'
-import { display } from './schema'
+import { display, fieldVisible, label } from './schema'
 
 type Props = Screen & { id: string; draft: boolean; admin: boolean; refresh: () => void; onClose: () => void }
 const draftView = recordRow.pick({ id: true, values: true, ruleStates: true, relatedValues: true }).extend({
@@ -160,6 +160,11 @@ export function Card(props: Props) {
       </div>}
       <div className="relative min-h-0 flex-1 overflow-y-auto" inert={save.isPending}>
         {draft ? row && content(row) : snapshot && <RecordFields object={object} csrfToken={csrfToken} snapshot={snapshot}
+          fieldLabel={name => {
+            if (!Object.hasOwn(schema.fields, name) || snapshot.ruleStates?.[name]?.visible === false) return
+            const field = schema.fields[name]
+            if (fieldVisible(field, expanded ? 'detail' : 'compact')) return label(name, field)
+          }}
           onPendingChange={setPending} onFailure={reason => { if (recordNeedsReload(reason)) setFailure(reason) }}
           paused={paused || rights.isFetching} error={t('error')} conflict={t('conflict')}>{content}</RecordFields>}
       </div>

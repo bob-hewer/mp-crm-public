@@ -1,6 +1,6 @@
 import type { RecordProjection, RecordValues } from '../records'
 import { CrmField, CrmValue } from '../ui/CrmField'
-import { describeIssue } from '../ui/feedback/messages'
+import { fieldFeedback } from '../ui/feedback/messages'
 import { FieldSet } from '../ui/field-presentation'
 import { useInputLabels } from './input-labels'
 import { RecordFile } from './RecordFile'
@@ -23,6 +23,7 @@ export type RecordInputProps = {
   onChange?: (values: RecordValues) => void
   onInvalid?: (name: string, issue?: string) => void
   issue?: string
+  warning?: string
   revision?: number
   onOpen?: (object: string, id: string) => void
 }
@@ -38,9 +39,10 @@ export function RecordInput(props: RecordInputProps) {
   const editable = (mode === 'create' ? field.create : field.update) && hints?.editable !== false &&
     (mode !== 'saved' || fieldVisible(field, 'inlineEditable'))
   const required = mode === 'transition' || (hints?.required ?? field.settings?.required === true)
-  const warning = row.warnings?.find(item => item.field === name && (!item.id || item.id === row.id) &&
-    (!item.object || item.object === row.object))
-  const shared = { copy: fieldVisible(field, 'copyable') ? undefined : false as const, label: label(name, field), fieldType: kind, issue, warning: warning && describeIssue(warning, feedback) }
+  const warning = props.warning ?? (row.warnings && fieldFeedback(row.warnings, {
+    object: row.object, id: row.id, field: name, attributes: field.attributes.map(attr => attr.key),
+  }, feedback, 'warning').warning)
+  const shared = { copy: fieldVisible(field, 'copyable') ? undefined : false as const, label: label(name, field), fieldType: kind, issue, warning }
   const roles = kind === 'currency' ? ['value', 'currency'] :
     kind === 'contact' || kind === 'multi_contact' ? ['kind', 'value', 'label'] : ['value']
   const complete = roles.length === field.attributes.length && roles.every(role =>

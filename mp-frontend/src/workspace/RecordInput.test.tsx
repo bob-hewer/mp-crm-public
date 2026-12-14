@@ -117,6 +117,40 @@ it('checks scale before writing both published attributes and clears issues afte
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
+it('shows every addressed rejection on the triggering input without exposing unrelated diagnostics', async () => {
+  const cause = { object: 'Order', id, field: 'price', action: 'update' }
+  const problem = { object: 'Order', id, field: 'total', code: 'invalid_when', severity: 'error' }
+  const fetch = vi.fn(async () => Response.json({ error: 'validation_failed', action: 'update', issues: [
+    { ...problem, field: 'price', severity: 'warning', params: { message: 'Advisory only' } },
+    { ...problem, field: 'hidden', causedBy: [{ ...cause, id: person }], params: { message: 'Wrong record' } },
+    { ...problem, object: 'Person', field: 'price', params: { message: 'Wrong object' } },
+    { ...problem, causedBy: [cause], params: { message: 'Payment required.' } },
+    { ...problem, field: 'folder', code: 'required', causedBy: [cause] },
+    { code: 'invalid_when', attribute: 'amount', params: { message: 'Limit exceeded.' } },
+    { ...problem, field: 'price', params: { message: 'Review price.' } },
+  ] }, { status: 400 }))
+  vi.stubGlobal('fetch', fetch)
+  const view = (locale: 'ru' | 'en') => <FieldSet locale={locale}>
+    <RecordFields object="Order" csrfToken="test" snapshot={row} error="error" conflict="conflict"
+      fieldLabel={name => name === 'total' ? 'Order total' : undefined}>
+      <RecordInput {...props} mode="saved" />
+    </RecordFields>
+  </FieldSet>
+  const { rerender } = render(view('en'))
+  edit('12')
+  commit()
+  const error = await screen.findByRole('alert')
+  expect(error).toHaveTextContent('Order total · Payment required.')
+  expect(error).toHaveTextContent('Fill in this field.')
+  expect(error).toHaveTextContent('Limit exceeded. Review price.')
+  expect(error).not.toHaveTextContent(/Wrong|Advisory|folder|hidden|439d64f1/)
+  rerender(view('ru'))
+  expect(error).toHaveTextContent('Заполните это поле.')
+  expect(fetch).toHaveBeenCalledOnce()
+  edit('13')
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
 it('guards the card from blur through the last queued save and notifies the owner of the failure', async () => {
   let first!: (response: Response) => void
   let second!: (response: Response) => void

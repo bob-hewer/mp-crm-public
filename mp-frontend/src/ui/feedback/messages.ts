@@ -43,3 +43,35 @@ export function describeIssue(issue: Pick<RecordRequestError['issues'][number], 
   }
   return t(codes.find(item => item === code) ?? 'invalid_value')
 }
+
+export type FieldAddress = {
+  object: string
+  id: string
+  field?: string
+  attributes?: string[]
+  fieldLabel?: (field: string) => string | undefined
+}
+
+// A submitted change may fail a check on a different field or record.
+// Only the explicitly addressed cause connects that check to this input.
+export function fieldFeedback(issues: RecordRequestError['issues'], address: FieldAddress, t: FeedbackLabels,
+  defaultSeverity: 'warning' | 'error' = 'error') {
+  const sameRecord = (item: { id?: string; object?: string }) =>
+    (!item.id || item.id === address.id) && (!item.object || item.object === address.object)
+  const matches = (item: { id?: string; object?: string; field?: string; attribute?: string }) =>
+    sameRecord(item) && (!!address.field && item.field === address.field ||
+      address.attributes?.some(key => key === item.field || key === item.attribute))
+  const errors: string[] = []
+  const warnings: string[] = []
+  for (const item of issues) {
+    const direct = matches(item)
+    if (!direct && !item.causedBy?.some(matches)) continue
+    // Never use a raw field key, a foreign ID or a private rule name as a caption.
+    const caption = !direct && sameRecord(item) && item.field && address.fieldLabel?.(item.field)
+    const message = describeIssue(item, t)
+    const text = direct ? message : (caption || t('relatedCheck')) + ' · ' + message
+    if ((item.severity ?? defaultSeverity) === 'warning') warnings.push(text)
+    else errors.push(text)
+  }
+  return { issue: errors.join(' ') || undefined, warning: warnings.join(' ') || undefined }
+}

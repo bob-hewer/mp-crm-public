@@ -60,6 +60,24 @@ it('disposes of a paused queue on unmount without sending stale writes', async (
   expect(fetch).not.toHaveBeenCalled()
 })
 
+it('rechecks the queued field on reconnect before using the replacement version', async () => {
+  let release!: (response: Response) => void
+  const fetch = vi.fn().mockReturnValueOnce(new Promise(resolve => { release = resolve }))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  const first = patch({ ownerId: null })
+  const next = patch({ name: 'West' }, row => row.values.name === 'East')
+  await Promise.resolve()
+  patch.setPaused(true)
+  release(saved(4))
+  await first
+  expect(fetch).toHaveBeenCalledOnce()
+  patch.observe({ id: record.id, version: 5, values: { name: 'North' } })
+  patch.setPaused(false)
+  await expect(next).rejects.toMatchObject({ status: 409 })
+  expect(fetch).toHaveBeenCalledOnce()
+})
+
 it('keeps thumbnails separate from projected attributes in collection queries and global search', async () => {
   const thumbnail = { id: '1ab9f7fe-b1a3-4f98-8577-595e578efe31', width: 128, height: 96 }
   const row = { id: record.id, version: 3, values: { avatar: 'ordinary field' } }

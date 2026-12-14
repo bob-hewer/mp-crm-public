@@ -7,7 +7,7 @@ import { request, RecordRequestError, type RecordProjection } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { CardSection } from '../ui/card/CardSection'
 import { Alert } from '../ui/feedback/Feedback'
-import { feedbackLabels, describeIssue } from '../ui/feedback/messages'
+import { feedbackLabels, fieldFeedback } from '../ui/feedback/messages'
 import { FieldLayoutGroup, FieldSet } from '../ui/field-presentation'
 import { MoreButton } from '../ui/MoreButton'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
@@ -101,8 +101,10 @@ export function CardLayout(props: Props) {
     const definition = schema.fields[name]
     const options = group.settings?.[name]
     const field = options?.title ? { ...definition, settings: { ...definition.settings, label: options.title } } : definition
-    const issue = issues.find(item => (!item.object || item.object === row.object) && (!item.id || item.id === row.id) &&
-      (item.field === name || field.attributes.some(a => a.key === item.attribute)))
+    const feedback = fieldFeedback(issues, {
+      object: row.object, id: row.id, field: name, attributes: field.attributes.map(attr => attr.key),
+      fieldLabel: key => Object.hasOwn(schema.fields, key) && visible(key) ? label(key, schema.fields[key]) : undefined,
+    }, labels)
     const style = options?.labelWidth || options?.style === 'linear' ?
       { '--spacing-field-label': (options.labelWidth ?? group.labelWidth) + 'px' } as CSSProperties : undefined
     return <div key={name} data-placement={name} className="relative min-w-0" style={style}>
@@ -110,7 +112,7 @@ export function CardLayout(props: Props) {
         <FieldSet layout={options?.style ?? group.style}>
           <RecordInput {...props} name={name} mode={version ? 'saved' : 'create'}
             relationView={options?.relationView ?? (group.widget === 'relations' ? 'rows' : undefined)}
-            field={writable || !version ? field : { ...field, update: false }} issue={issue && describeIssue(issue, labels)} />
+            field={writable || !version ? field : { ...field, update: false }} {...feedback} />
         </FieldSet>
       </div>
       {editing && copy && eligible(schema, group, name) &&
