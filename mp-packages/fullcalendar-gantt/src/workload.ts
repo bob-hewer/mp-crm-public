@@ -1,22 +1,25 @@
 import type { GanttTask } from './model'
 
-type Assignment = Pick<GanttTask, 'id' | 'start' | 'end' | 'milestone' | 'assignee'>
+type Interval = Pick<GanttTask, 'start' | 'end' | 'milestone' | 'assignee'>
+type Assignment = Interval & { id: string }
+export type Reservation = Interval & { assignee: string }
 type Load = { peak: number; limit: number; conflict: boolean }
 type Endpoints = { starts: number[]; ends: number[] }
 
 const chronological = (a: number, b: number) => a - b
 
-function collect(tasks: readonly Assignment[], buckets: ReadonlyMap<string, Endpoints>, excludeId?: string) {
-  for (const task of tasks) {
-    if (task.assignee === undefined || task.milestone || task.id === excludeId) continue
+function collect(tasks: readonly Assignment[], reservations: readonly Reservation[],
+  buckets: ReadonlyMap<string, Endpoints>, excludeId?: string) {
+  function add(task: Interval) {
+    if (task.assignee === undefined || task.milestone || !(task.start < task.end)) return
     const bucket = buckets.get(task.assignee)
-    if (!bucket) continue
-    const start = +task.start
-    const end = +task.end
-    if (!(start < end)) continue
-    bucket.starts.push(start)
-    bucket.ends.push(end)
+    if (!bucket) return
+    bucket.starts.push(+task.start)
+    bucket.ends.push(+task.end)
   }
+  for (const task of tasks) if (task.id !== excludeId) add(task)
+  // IDs in other lists need not be unique within the editable list.
+  for (const reservation of reservations) add(reservation)
   for (const { starts, ends } of buckets.values()) {
     starts.sort(chronological)
     ends.sort(chronological)
@@ -24,10 +27,11 @@ function collect(tasks: readonly Assignment[], buckets: ReadonlyMap<string, Endp
 }
 
 /** Count simultaneous tasks across the full plan, including assigned parents. */
-export function workload(tasks: readonly Assignment[], limits: ReadonlyMap<string, number>): ReadonlyMap<string, Load> {
+export function workload(tasks: readonly Assignment[], limits: ReadonlyMap<string, number>,
+  reservations: readonly Reservation[] = []): ReadonlyMap<string, Load> {
   const intervals = new Map<string, Endpoints & { limit: number }>()
   for (const [id, limit] of limits) intervals.set(id, { starts: [], ends: [], limit })
-  collect(tasks, intervals)
+  collect(tasks, reservations, intervals)
 
   const result = new Map<string, Load>()
   for (const [id, { starts, ends, limit }] of intervals) {
@@ -45,12 +49,13 @@ export function workload(tasks: readonly Assignment[], limits: ReadonlyMap<strin
 }
 
 /** Busy intervals in epoch milliseconds, excluding the task being dragged. */
-export function saturatedRanges(tasks: readonly Assignment[], assignee: string, limit: number, excludeId: string) {
-  if (!Number.isInteger(limit) || limit < 1) throw new RangeError('WIP limit must be a positive integer')
+export function saturatedRanges(tasks: readonly Assignment[], assignee: string, limit: number, excludeId: string,
+  reservations: readonly Reservation[] = []) {
+  if (!Number.isInteger(limit) || limit < 1) throw new RangeError('Concurrency limit must be a positive integer')
   const ranges: { start: number; end: number }[] = []
   const starts: number[] = []
   const ends: number[] = []
-  collect(tasks, new Map([[assignee, { starts, ends }]]), excludeId)
+  collect(tasks, reservations, new Map([[assignee, { starts, ends }]]), excludeId)
 
   // After i finishes, saturation requires i + limit starts. That span
   // lasts at least until the next finish. Merge touching spans as we go.

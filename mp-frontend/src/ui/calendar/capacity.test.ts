@@ -90,3 +90,25 @@ it('rejects a conflicting link reconciliation and invalid proposals without muta
   expect(plan({ ...edit(1, 4), id: 'missing' }, true, hour)).toBeNull()
   expect(tasks[1]).toMatchObject(edit(2, 4))
 })
+
+it('counts fixed work from other lists without scheduling it, even with the same local ID', () => {
+  const local = [task('take', 1, 3), task('second', 3, 6)]
+  const fixed = [edit(4, 8), edit(7, 9)]
+  const plan = createCapacitySchedule(local, new Map([['studio', 2]]), fixed)
+  expect(plan(edit(2, 4), false, hour)?.[0]).toMatchObject(edit(2, 4))
+  const moved = plan(edit(4, 6), false, hour)!
+  expect(moved).toHaveLength(2)
+  expect(moved[0]).toMatchObject(edit(2, 4))
+  expect(moved[1]).toBe(local[1])
+  expect(plan(edit(7, 9), true, hour)?.[0]).toMatchObject(edit(8, 10))
+  expect(plan({ ...edit(1, 8), part: 'right' }, false, hour)?.[0]).toMatchObject(edit(1, 4))
+  expect(fixed).toEqual([edit(4, 8), edit(7, 9)])
+})
+
+it('preserves a reservation when a dependency pushes a successor into a different list’s booking', () => {
+  const rows = [task('take', 1, 3), task('master', 3, 5, { assignee: 'mix', predecessors: ['take'] })]
+  const fixed = [edit(7, 10, 'mix')]
+  const plan = createCapacitySchedule(rows, new Map([['mix', 1]]), fixed)
+  expect(plan(edit(4, 6), true, hour)?.[1]).toMatchObject({ start: at(5), end: at(7) })
+  expect(plan({ ...edit(7, 9), id: 'foreign' }, true, hour)).toBeNull()
+})

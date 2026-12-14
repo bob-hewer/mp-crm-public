@@ -1,7 +1,7 @@
 import { addSnaps, type TimeAxis } from './layout'
 import type { GanttTask, TaskEdit } from './model'
 import { createSchedule } from './schedule'
-import { saturatedRanges, workload } from './workload'
+import { saturatedRanges, workload, type Reservation } from './workload'
 
 type Snap = TimeAxis['snapDuration']
 type Interval = { start: number; end: number }
@@ -51,7 +51,7 @@ function placements(
 /** Apply capacity to a complete schedule, including descendants and tasks
  * shifted by dependencies. Each trial starts from the same immutable plan. */
 export function createCapacitySchedule<T extends GanttTask>(
-  tasks: readonly T[], limits: ReadonlyMap<string, number>,
+  tasks: readonly T[], limits: ReadonlyMap<string, number>, reservations: readonly Reservation[] = [],
 ) {
   const schedule = createSchedule(tasks)
   const byId = new Map(tasks.map((task, i) => [task.id, i]))
@@ -68,7 +68,7 @@ export function createCapacitySchedule<T extends GanttTask>(
 
     const rows = propose(edit)
     if (!rows || !limits.size) return rows
-    const load = workload(rows, limits)
+    const load = workload(rows, limits, reservations)
     if (![...load.values()].some(entry => entry.conflict)) return rows
     if (!edit || index === undefined || edit.part === 'deadline' || +edit.end === +edit.start) return null
 
@@ -90,7 +90,7 @@ export function createCapacitySchedule<T extends GanttTask>(
       const resource = load.get(task.assignee)
       if (!resource?.conflict) continue
       if (!Number.isInteger(resource.limit) || resource.limit < 1) return null
-      const busy = saturatedRanges(rows, task.assignee, resource.limit, task.id)
+      const busy = saturatedRanges(rows, task.assignee, resource.limit, task.id, reservations)
       if (i === index) {
         candidates.push(...placements(edit, busy, earliest, latest, snap))
       } else {
@@ -117,7 +117,7 @@ export function createCapacitySchedule<T extends GanttTask>(
     for (const slot of candidates) {
       if (slot.start === start && slot.end === end) continue
       const next = propose({ ...edit, start: new Date(slot.start), end: new Date(slot.end) })
-      if (next && ![...workload(next, limits).values()].some(entry => entry.conflict)) return next
+      if (next && ![...workload(next, limits, reservations).values()].some(entry => entry.conflict)) return next
     }
     return null
   }

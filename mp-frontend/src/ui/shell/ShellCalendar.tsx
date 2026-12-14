@@ -42,6 +42,7 @@ export type CalendarSetup = {
   timeline?: 'gantt' | 'mpTimeline'
   toolbar?: ReactNode
   timelineLink?: ReturnType<typeof createTimelineLink>
+  resourcesForView?: (mode: string) => CalendarOptions['resources']
   hideToolbar?: boolean
   rowDates?: ReadonlyMap<string, Date>
   initialView: string
@@ -147,6 +148,7 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
   const [calendarMode, setMode] = useState(initialView)
   const timeline = useTimelineViewport(calendar, today, locale, initialView, setup?.timeline, setup?.timelineLink)
   const mode = timeline?.mode ?? calendarMode
+  const resources = setup?.resourcesForView?.(mode) ?? setup?.options.resources
   const CalendarSurface = timeline ? TimelineMotion : CalendarSchedule
   const [title, setTitle] = useState('')
   const [anchor, setAnchor] = useState(today.getTime())
@@ -234,7 +236,7 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
           {/* Changing locale in place refreshes FullCalendar's NowTimer during React render.
               Recreate that timer with the same view and date. Bookings live outside the grid. */}
           <FullCalendar key={locale} ref={calendar} plugins={activePlugins} schedulerLicenseKey="AGPL-My-Frontend-And-Backend-Are-Open-Source"
-            {...appearance} {...setup?.options} views={views}
+            {...appearance} {...setup?.options} views={views} {...(resources && { resources })}
             {...timeline?.options} initialView={mode} initialDate={timeline?.options.mpTimeline.center ?? anchor} locale={locale === 'ru' ? ru : 'en'}
             headerToolbar={false} height="100%" eventsHint={t('events')} noEventsContent={t('noEvents')} allDayText={t('allDay')}
             datesSet={({ view }) => {
@@ -256,7 +258,7 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
             editable={setup?.timeline !== 'gantt'} eventResizableFromStart forceEventDuration allDayMaintainDuration dragRevertDuration={0}
             eventChange={({ event, revert }) => {
               if (!event.start || !event.end || event.end <= event.start) return revert()
-              const resource = setup?.options.resources ? event.getResources()[0] : undefined
+              const resource = resources ? event.getResources()[0] : undefined
               onReschedule?.(event.id, { date: event.start, end: event.end, allDay: event.allDay }, resource?.id)
             }}
             eventContent={({ event, timeText, view }) => {

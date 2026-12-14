@@ -147,7 +147,7 @@ const scales = {
 
 export const resizeGrip = 'calendar-timeline-grip absolute inset-y-0 w-1.25! max-w-1/4 motion-safe:transition-colors'
 
-export function timelineOptions(prefix: TimelineFamily): CalendarOptions {
+export function timelineOptions(prefix: TimelineFamily, reserved?: ReadonlySet<string>): CalendarOptions {
   return {
     virtualization: true, scrollTimeReset: false, nowIndicatorSnap: false,
     tableHeaderClass: 'min-h-15 bg-record-header',
@@ -163,6 +163,7 @@ export function timelineOptions(prefix: TimelineFamily): CalendarOptions {
     // Scheduler's ResizeObserver out of horizontal zoom frames.
     resourceLaneTopClass: 'h-1.75! w-px!',
     resourceLaneBottomClass: 'h-1.75! w-px!',
+    nonBusinessHoursClass: 'calendar-off-hours',
     slotHeaderAlign: 'center',
     slotHeaderInnerClass: 'calendar-timeline-label mx-0! px-0! text-xs! leading-5! text-center',
     slotHeaderClass: info => '@container/slot calendar-timeline-header'
@@ -170,9 +171,9 @@ export function timelineOptions(prefix: TimelineFamily): CalendarOptions {
     slotLaneClass: info => 'calendar-timeline-slot' + (info.isToday && !info.view.type.endsWith('Hour') ? ' bg-record-selection/5!' : ''),
     // Use the time projection even below one CSS pixel on coarse scales.
     eventMinWidth: 0,
-    rowEventBeforeClass: info => (prefix === 'gantt' ? info.isStart : info.isStartResizable)
+    rowEventBeforeClass: info => !reserved?.has(info.event.id) && (prefix === 'gantt' ? info.isStart : info.isStartResizable)
       ? resizeGrip + ' calendar-grip-start start-0! cursor-ew-resize' : '',
-    rowEventAfterClass: info => (prefix === 'gantt' ? info.isEnd : info.isEndResizable)
+    rowEventAfterClass: info => !reserved?.has(info.event.id) && (prefix === 'gantt' ? info.isEnd : info.isEndResizable)
       ? resizeGrip + ' end-0! cursor-ew-resize' : '',
     views: Object.fromEntries(timelineSteps.map(step => [prefix + step, {
       ...scales[step], slotHeaderInterval: scales[step].slotDuration,
@@ -183,9 +184,9 @@ export function timelineOptions(prefix: TimelineFamily): CalendarOptions {
 
 // Linked panes share a time origin in pixels. Give both the same frozen
 // width and keep the independent Scheduler divider out of the hit area.
-export function taskTimelineOptions(linked: boolean): CalendarOptions {
+export function taskTimelineOptions(linked: boolean, reserved?: ReadonlySet<string>): CalendarOptions {
   return {
-    ...timelineOptions('gantt'),
+    ...timelineOptions('gantt', reserved),
     resourceColumnsWidth: '38%',
     ...(linked && { resourceColumnDividerClass: 'calendar-timeline-divider pointer-events-none' }),
     resourceOrder: 'order',
@@ -206,12 +207,31 @@ export function timelineGroups(prefix: TimelineFamily): CalendarViewGroup[] {
   }]
 }
 
+// Scheduler draws the inverse of each weekly shift across the whole lane.
+// Keep stable arrays during zoom. At day resolution a partial shift makes
+// the day open. A repeating week with any shifts has no full weeks off.
+export type Shift = { daysOfWeek: number[]; startTime: string; endTime: string }
+
+export function timelineResources<T extends { id: string }>(resources: T[], shift: (resource: T) => Shift | undefined) {
+  const hourly = resources.map(resource => ({ ...resource, businessHours: shift(resource) }))
+  const daily = hourly.map(({ businessHours, ...resource }) => ({
+    ...resource,
+    businessHours: businessHours && businessHours.daysOfWeek.length < 7
+      ? { daysOfWeek: businessHours.daysOfWeek, startTime: '00:00', endTime: '24:00' }
+      : undefined,
+  }))
+  return (view: string) => view.endsWith('Hour') ? hourly : view.endsWith('Day') ? daily : resources
+}
+
 export function resourceTimeline(resources: Studio[], heading: string): CalendarSetup {
   return {
     plugin: timelinePlugin,
     initialView: 'mpTimelineHour',
     timeline: 'mpTimeline',
-    options: { ...timelineOptions('mpTimeline'), resources, resourceOrder: 'order', resourceColumnHeaderContent: heading },
+    resourcesForView: timelineResources(resources, room => room.id === 'hall'
+      ? { daysOfWeek: [2, 3, 4, 5, 6, 0], startTime: '10:00', endTime: '23:00' }
+      : { daysOfWeek: [1, 2, 3, 4, 5], startTime: '08:00', endTime: '20:00' }),
+    options: { ...timelineOptions('mpTimeline'), resourceOrder: 'order', resourceColumnHeaderContent: heading },
     groups: () => timelineGroups('mpTimeline'),
   }
 }

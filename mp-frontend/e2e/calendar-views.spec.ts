@@ -1085,7 +1085,8 @@ test('Gantt and resources preview the same snap, reassign to the closest free sl
   await page.mouse.up()
   await expect(proposed).toHaveCount(0)
   await expect(assignee).toBeVisible()
-  await expect(page.locator('[data-wip=guitarist]')).toHaveText('0 / 1')
+  await expect(lane('guitarist').locator('.calendar-event')).toHaveCount(0)
+  expect((await lane('guitarist').boundingBox())!.height).toEqual((await lane('singer').boundingBox())!.height)
   expect((await task.boundingBox())!.x).toBeCloseTo(end, 0)
   await assigned.click()
   await expect(viewer).toContainText('Тимур Орлов')
@@ -1103,18 +1104,93 @@ test('Gantt and resources preview the same snap, reassign to the closest free sl
   expect((await task.boundingBox())!.x).toBeCloseTo(end, 0)
 })
 
-test('Gantt resource lanes grow and shrink with simultaneous work and exclude milestones', async ({ page }) => {
+test('Gantt resource lanes show locked bookings from other lists and snap to their end', async ({ page }) => {
+  const { lane, bar } = await openPlanning(page)
+  const fixed = lane('producer').locator('[data-reserved]')
+  await expect(fixed).toHaveAttribute('aria-disabled', 'true')
+  await expect(fixed.locator('.calendar-timeline-grip')).toHaveCount(0)
+  const original = (await fixed.boundingBox())!
+  const vocal = (await bar('vocal').boundingBox())!
+  await fixed.hover()
+  await page.mouse.down()
+  await page.mouse.move(original.x + original.width + 80, vocal.y + vocal.height / 2, { steps: 6 })
+  await page.mouse.up()
+  // A locator click waits for aria-disabled to clear. Send an actual pointer
+  // click so the test also covers FullCalendar's delegated click handler.
+  await page.mouse.click(original.x + original.width / 2, original.y + original.height / 2)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(await fixed.boundingBox()).toEqual(original)
+
+  // Both slots are taken at 10:00. The second becomes free exactly at 11:00.
+  const available = original.x + original.width
+  await bar('vocal').hover()
+  await page.mouse.down()
+  await page.mouse.move(vocal.x + vocal.width / 2, original.y + original.height / 2, { steps: 8 })
+  await expect(lane('producer').locator('[data-task-id=vocal]')).toBeVisible()
+  const preview = page.locator('[data-preview=vocal]')
+  await expect(preview).toBeVisible()
+  expect((await preview.boundingBox())!.x).toBeCloseTo(available, 0)
+  expect((await bar('vocal').boundingBox())!.x).toBeCloseTo(available, 0)
+  await page.mouse.up()
+  await expect(preview).toHaveCount(0)
+  expect((await ganttBar(page, 'vocal').boundingBox())!.x).toBeCloseTo(available, 0)
+  expect(await fixed.boundingBox()).toEqual(original)
+})
+
+test('Gantt resource lanes hatch closed hours and only whole days off when zoomed out', async ({ page }) => {
+  const { lane, bar } = await openPlanning(page)
+  const producer = lane('producer')
+  const hatching = producer.locator('.calendar-off-hours')
+  const checkMorning = async () => {
+    // The double lane opens every day at 08:00, exactly when recording starts.
+    const start = (await bar('recording').boundingBox())!.x
+    const row = (await producer.boundingBox())!
+    await expect.poll(() => hatching.evaluateAll((elements, { start, row }) => elements.some(element => {
+      const area = element.getBoundingClientRect()
+      const style = getComputedStyle(element)
+      return Math.abs(area.right - start) < 1 && Math.abs(area.top - row.y) < 1 && area.height >= row.height - 1
+        && style.backgroundImage.includes('repeating-linear-gradient') && style.pointerEvents === 'none'
+    }), { start, row })).toBe(true)
+  }
+  await checkMorning()
+  await selectPeriod(page, 'Неделя')
+  await expect(hatching).toHaveCount(0)
+  const weekends = lane('drummer').locator('.calendar-off-hours')
+  const day = page.locator('.calendar-timeline-slot').last()
+  await expect.poll(async () => {
+    const width = (await day.boundingBox())!.width
+    return weekends.evaluateAll((elements, width) => elements.some(el =>
+      Math.abs(el.getBoundingClientRect().width - width * 2) < 1), width)
+  }).toBe(true)
+  for (const range of ['Месяц', 'Год', '5 лет']) {
+    await selectPeriod(page, range)
+    await expect(page.locator('.calendar-off-hours')).toHaveCount(0)
+  }
+  await selectPeriod(page, 'День')
+  await checkMorning()
+})
+
+test('Gantt resource lanes reserve their concurrency limit through drops, zoom and milestone conversion', async ({ page }) => {
   const { lane, bar } = await openPlanning(page)
   const height = async () => (await lane('producer').boundingBox())!.height
   const initial = await height()
-  expect((await lane('editor').boundingBox())!.height).toBeGreaterThan(initial)
+  const single = (await lane('drummer').boundingBox())!
+  const pitch = (await bar('mastering').boundingBox())!.y - (await bar('postproduction').boundingBox())!.y
+  expect(pitch).toBeGreaterThan(0)
+  expect(initial).toBeCloseTo(single.height + pitch, 0)
+  expect((await lane('editor').boundingBox())!.height).toEqual(initial)
+  await expect(page.getByRole('columnheader', { name: 'WIP' })).toHaveCount(0)
   await expect(bar('takesReady')).toHaveCount(0)
   const original = (await bar('guitars').boundingBox())!
   const dest = (await lane('producer').boundingBox())!
   await bar('guitars').hover()
   await page.mouse.down()
   await page.mouse.move(original.x + original.width / 2, dest.y + dest.height / 2, { steps: 5 })
-  await expect.poll(height).toBeGreaterThan(initial)
+  await expect(lane('producer').locator('[data-task-id=guitars]')).toBeVisible()
+  await expect.poll(async () => (await bar('guitars').boundingBox())!.y - (await bar('recording').boundingBox())!.y)
+    .toBeCloseTo(pitch, 0)
+  expect(await height()).toEqual(initial)
+  expect((await lane('drummer').boundingBox())!.y).toEqual(single.y)
   await page.mouse.up()
   await expect(lane('producer').locator('[data-task-id=guitars]')).toBeVisible()
   const edge = bar('guitars').locator('.calendar-timeline-grip').last()
@@ -1127,6 +1203,9 @@ test('Gantt resource lanes grow and shrink with simultaneous work and exclude mi
   await page.mouse.up()
   await expect(page.locator('[data-milestone=guitars]')).toHaveCount(1)
   await expect(bar('guitars')).toHaveCount(0)
+  await selectPeriod(page, 'Месяц')
+  await expect.poll(height).toEqual(initial)
+  expect((await lane('drummer').boundingBox())!.y).toEqual(single.y)
 })
 
 test('Gantt and resources share horizontal scrolling, zoom and presets across collapsed panes', async ({ page }) => {

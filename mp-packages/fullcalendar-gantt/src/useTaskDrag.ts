@@ -42,7 +42,8 @@ function hit(target: EventTarget | null): { id: string; part: Part } | undefined
   const deadline = target.closest<HTMLElement>('[data-deadline]')?.dataset.deadline
   if (deadline) return { id: deadline, part: 'deadline' }
   const bar = target.closest<HTMLElement>('.calendar-event')
-  const id = bar?.dataset.taskId ?? bar?.closest<HTMLElement>('[data-resource-id]')?.dataset.resourceId
+  if (!bar || bar.hasAttribute('data-reserved')) return
+  const id = bar.dataset.taskId ?? bar.closest<HTMLElement>('[data-resource-id]')?.dataset.resourceId
   if (!id) return
   const grip = target.closest('.calendar-timeline-grip')
   return { id, part: !grip ? 'move' : grip.classList.contains('calendar-grip-start') ? 'left' : 'right' }

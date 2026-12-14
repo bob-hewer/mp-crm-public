@@ -22,12 +22,25 @@
   border-color: var(--color-record-divider);
 }
 
+.crm-calendar .calendar-off-hours {
+  pointer-events: none;
+  background: repeating-linear-gradient(135deg,
+    color-mix(in srgb, var(--color-record-header-ink) 14%, transparent) 0 1px,
+    transparent 1px calc(var(--spacing) * 1.5));
+}
+
 .crm-calendar .calendar-timeline-lane:hover {
   background: color-mix(in srgb, var(--color-record-hover) 45%, transparent);
 }
 
 .crm-calendar {
   --gantt-bar-height: calc(var(--spacing) * 7);
+}
+
+/* Scheduler takes the taller of the label and the event stack. Reserve
+   both lane spacers (h-1) and one bar with its my-0.5 margins per slot. */
+.crm-calendar .calendar-assignee {
+  height: calc(2 * var(--spacing) + var(--parallel-limit) * (var(--gantt-bar-height) + var(--spacing)));
 }
 
 .crm-calendar .calendar-timeline-lane .calendar-event,
@@ -39,6 +52,15 @@
 .crm-calendar .calendar-timeline-lane .calendar-event {
   border: 0;
   background: var(--timeline-fill);
+}
+
+.crm-calendar .calendar-timeline-lane .calendar-event[data-reserved] {
+  --timeline-fill: color-mix(in srgb, var(--event-accent) 12%, var(--color-record-row));
+  cursor: default;
+}
+
+.crm-calendar [data-reserved] .calendar-event-inner {
+  color: var(--color-muted);
 }
 
 /* FullCalendar owns both resize handles. The bar clips their outer corners

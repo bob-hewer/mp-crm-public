@@ -1,10 +1,9 @@
 import { Button } from '@base-ui/react/button'
-import { assignmentOptions, ganttPlugin, workload, type GanttTask, type TaskDragConfig } from '@mp-crm/fullcalendar-gantt'
+import { assignmentOptions, ganttPlugin, type GanttTask, type Reservation, type TaskDragConfig } from '@mp-crm/fullcalendar-gantt'
 import { IconChevronDown } from '@tabler/icons-react'
-import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
-import { Hint } from '../Hint'
+import { useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react'
 import { ShellCalendar, type CalendarSetup } from '../shell/ShellCalendar'
-import { taskTimelineOptions, timelineGroups, type CalendarPreviewProps } from './calendar-layouts'
+import { taskTimelineOptions, timelineGroups, timelineResources, type CalendarPreviewProps, type Shift } from './calendar-layouts'
 
 export function PlanningPane({ label, expanded, toggle, children }: {
   label: string
@@ -38,59 +37,65 @@ export function PlanningPane({ label, expanded, toggle, children }: {
   )
 }
 
+export type SharedBooking = Reservation & { id: string; title: string }
+
 type Props = Pick<CalendarPreviewProps, 'context' | 'today' | 'text'> & {
   setup: Pick<CalendarSetup, 'timelineLink' | 'toolbar' | 'hideToolbar'>
   drag: TaskDragConfig & { reportInvalid: (invalid: boolean) => void; onOpen: (id: string) => void }
-  people: { id: string; title: string; eventColor: string; order: number }[]
+  people: { id: string; title: string; eventColor: string; order: number; shift?: Shift }[]
   limits: ReadonlyMap<string, number>
+  reservations: readonly SharedBooking[]
   tasks: readonly GanttTask[]
 }
 
 // Resource lanes are Scheduler's own event stacks. Keeping resource IDs stable
 // lets Scheduler retain measurements when only a task's dates change.
-export function AssignmentTimeline({ context, today, text, setup, drag, tasks, limits, people }: Props) {
-  const records = useMemo(() => tasks.flatMap(task =>
-    task.assignee && !task.milestone && task.start < task.end
+export function AssignmentTimeline({ context, today, text, setup, drag, tasks, limits, people, reservations }: Props) {
+  const fixed = useMemo(() => reservations.flatMap(entry =>
+    !entry.milestone && entry.start < entry.end
+      ? [{ ...entry, id: 'reserved:' + entry.id, date: entry.start, resourceId: entry.assignee, allDay: false }]
+      : []), [reservations])
+  const reserved = useMemo(() => new Set(fixed.map(entry => entry.id)), [fixed])
+  const records = useMemo(() => [
+    ...tasks.flatMap(task => task.assignee && !task.milestone && task.start < task.end
       ? [{ ...task, date: task.start, resourceId: task.assignee, allDay: false }]
-      : []), [tasks])
-  const counts = useMemo(() => workload(tasks, limits), [tasks, limits])
+      : []),
+    ...fixed,
+  ], [tasks, fixed])
+  const resourcesForView = useMemo(() => timelineResources(people, person => person.shift), [people])
   const options = useMemo<CalendarSetup['options']>(() => ({
-    ...taskTimelineOptions(true), ...assignmentOptions(drag),
-    resources: people,
+    ...taskTimelineOptions(true, reserved), ...assignmentOptions(drag),
     eventOrder: 'start,position', eventOrderStrict: false,
-    eventDidMount: ({ el, event }) => { el.dataset.taskId = event.id },
+    eventDidMount: ({ el, event }) => {
+      if (reserved.has(event.id)) {
+        el.dataset.reserved = event.id
+        el.setAttribute('aria-disabled', 'true')
+      } else el.dataset.taskId = event.id
+    },
     resourceLaneClass: 'calendar-timeline-lane [&_.calendar-event]:mx-0! [&_.calendar-event]:my-0.5! [&_.calendar-event]:touch-none',
     resourceLaneTopClass: 'h-1! w-px!',
     resourceLaneBottomClass: 'h-1! w-px!',
-    resourceColumns: [
-      { field: 'title', headerContent: text('assignee') },
-      { field: 'load', width: 104, headerContent: (
-        <Hint content={text('loadHint')} trigger={<span>{text('wip')}</span>} />
-      ) },
-    ],
+    resourceColumns: [{ field: 'title', headerContent: text('assignee') }],
     resourceColumnHeaderInnerClass: 'font-semibold! truncate',
     resourceCellClass: 'calendar-timeline-cell border-s-0! *:w-full',
-    resourceCellInnerClass: 'm-0! flex min-h-10 min-w-0 items-center px-2 text-sm text-record-ink',
-    resourceCellContent: ({ resource, field }) => {
+    resourceCellInnerClass: 'm-0! flex min-w-0 items-center px-2 text-sm text-record-ink',
+    resourceCellContent: ({ resource }) => {
       if (!resource) return null
-      if (field === 'title') return (
-        <span className="flex min-w-0 items-center gap-2">
+      const limit = limits.get(resource.id) ?? 1
+      return (
+        <span className="calendar-assignee flex min-w-0 items-center gap-2"
+          style={{ '--parallel-limit': limit } as CSSProperties}>
           <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: resource.eventColor }} />
           <span className="truncate">{resource.title}</span>
+          <span className="sr-only">{text('parallelLimit', { limit: String(limit) })}</span>
         </span>
       )
-      const load = counts.get(resource.id)
-      return load && (
-        <Hint content={text('loadHint')} trigger={
-          <span data-wip={resource.id} className={`rounded-md px-2 py-0.5 text-xs font-medium tabular-nums ${
-            load.peak >= load.limit ? 'bg-record-selection/10 text-record-selection' : 'bg-record-header text-record-header-ink'
-          }`}>{load.peak} / {load.limit}</span>
-        } />
-      )
     },
-  }), [drag, people, text, counts])
+  }), [drag, text, limits, reserved])
   return (
-    <ShellCalendar context={context} today={today} records={records} open={record => drag.onOpen(record.id)}
-      setup={{ ...setup, options, initialView: 'ganttHour', timeline: 'gantt', plugin: ganttPlugin, groups: () => timelineGroups('gantt') }} />
+    <ShellCalendar context={context} today={today} records={records} open={record => {
+      if (!reserved.has(record.id)) drag.onOpen(record.id)
+    }}
+      setup={{ ...setup, options, resourcesForView, initialView: 'ganttHour', timeline: 'gantt', plugin: ganttPlugin, groups: () => timelineGroups('gantt') }} />
   )
 }
