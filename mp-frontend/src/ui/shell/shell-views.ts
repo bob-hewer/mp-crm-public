@@ -23,6 +23,8 @@ const definition = z.object({
   sort: viewSort,
   group: z.enum(groupKeys),
   layout: z.enum(lineLayouts).default('twoLines'),
+  hierarchical: z.boolean().default(false),
+  showDone: z.boolean().default(true),
 })
 export type ShellView = z.infer<typeof definition>
 const saved = z.object({
@@ -38,7 +40,8 @@ const storageKey = 'mp-crm.storybook.views.v1'
 export function newView(object: ObjectKey, owner: PreviewUser, kind: ShellView['kind'], id: string): ShellView {
   return {
     id, object, owner, kind, scope: 'personal', recipients: [],
-    group: kind === 'kanban' ? 'stage' : 'none', layout: 'twoLines', sort: [], filter: '',
+    group: kind === 'kanban' ? 'stage' : 'none', sort: [], filter: '',
+    layout: 'twoLines', hierarchical: false, showDone: true,
   }
 }
 

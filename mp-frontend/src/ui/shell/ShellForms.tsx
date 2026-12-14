@@ -5,12 +5,13 @@ import { SelectControl } from '../ChoiceControls'
 import { CrmField } from '../CrmField'
 import { Modal } from '../Modal'
 import { lineLayouts } from '../records/RecordLine'
-import { CheckboxControl } from '../ValueControls'
+import { CheckboxControl, SwitchControl } from '../ValueControls'
 import { Hint } from '../Hint'
 import { defaultAppearance } from '../control-appearance'
 import { FieldSet } from '../field-presentation'
 import type { ShellContext } from './ShellChrome'
 import { details, searchLabels, type ObjectKey } from './search-data'
+import { sectionOf } from './shell-labels'
 import { administrator, changeKind, groupKeys, previewUsers, viewKinds, type PreviewUser, type ShellView } from './shell-views'
 
 type DialogProps = {
@@ -145,6 +146,7 @@ export function ViewEditor({ context, initial, object, mode, onSave, onRemove, o
   const names = searchLabels(context.locale)
   const name = draft.name ?? t(draft.kind)
   const sort = draft.sort[0]
+  const toggle = { ...defaultAppearance, variant: 'none', size: 'sm', fontSize: 'sm', dark } as const
   const update = (patch: Partial<ShellView>) => setDraft(previous => ({ ...previous, ...patch }))
   const save = () => {
     setSubmitted(true)
@@ -165,8 +167,18 @@ export function ViewEditor({ context, initial, object, mode, onSave, onRemove, o
             change={group => update({ group })} />
         ) : null}
       </div>
-      {draft.kind === 'list' && <Choice context={context} label={t('layout')} value={draft.layout}
-        options={lineLayouts} display={t} change={layout => update({ layout })} />}
+      {draft.kind === 'list' && (
+        <div className="grid gap-1">
+          <Choice context={context} label={t('layout')} value={draft.layout}
+            options={lineLayouts} display={t} change={layout => update({ layout })} />
+          <SwitchControl appearance={toggle} label={t('hierarchy')} checked={draft.hierarchical}
+            onCheckedChange={hierarchical => update({ hierarchical })} />
+          {draft.hierarchical && sectionOf(object) === 'tasks' && (
+            <SwitchControl appearance={toggle} label={t('showDone')} checked={draft.showDone}
+              onCheckedChange={showDone => update({ showDone })} />
+          )}
+        </div>
+      )}
       <TextEntry context={context} label={t('filter')} value={draft.filter} change={filter => update({ filter })} />
       <div className="grid grid-cols-2 gap-2 [&>:only-child]:col-span-2">
         <Choice context={context} label={t('sort')} value={sort?.field ?? 'none'}

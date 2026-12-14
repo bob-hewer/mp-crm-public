@@ -94,8 +94,6 @@
 }
 
 .crm-calendar .calendar-all-day-divider {
-  cursor: row-resize;
-  touch-action: none;
   height: 5px;
   background: var(--color-elevated);
   border-color: var(--color-record-divider);

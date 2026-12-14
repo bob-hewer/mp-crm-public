@@ -14,7 +14,7 @@ import { textClasses } from '../typography'
 import { ShellCalendar } from './ShellCalendar'
 import type { ShellContext } from './ShellChrome'
 import { details, filterRecords, type ObjectKey, type SearchRecord } from './search-data'
-import { sources, type CalendarSource } from './shell-labels'
+import { sectionOf, sources, type CalendarSource } from './shell-labels'
 import { stages, type Row, type Stage, type useShellRecords } from './shell-records'
 import { viewSort, type useShellViews } from './shell-views'
 
@@ -115,7 +115,7 @@ export function ShellContent({ context, current, samples, enabled, selected, res
     if (calendar || active?.kind === 'calendar') return (
       <div className="flex h-full flex-col">
         {calendar && !enabled.length && <p role="status" className="p-2 text-sm text-muted">{t('emptyCalendar')}</p>}
-        <ShellCalendar context={context} today={today} records={data} open={open}
+        <ShellCalendar context={context} today={today} records={data} open={open} onReschedule={assign}
           sourceLabel={calendar ? row => t(source(row)) : undefined} />
       </div>
     )
@@ -139,13 +139,23 @@ export function ShellContent({ context, current, samples, enabled, selected, res
     const summary = (items: readonly Row[]) => current === 'deals' && amount(items.reduce((sum, row) => sum + row.amount, 0))
 
     const date = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' })
+    const showDone = sectionOf(current) === 'tasks' && active.showDone
     if (active.kind === 'list') return (
       <RecordList label={label} data={data} emptyLabel={emptyLabel} rowId={rowId} moveLabel={moveLabel} onReorder={reorder}
+        hierarchy={active.hierarchical ? {
+          parentId: row => row.parentId, allRecords: rows, maxDepth: 4,
+          canAccept: row => row.stage !== 'won',
+          completed: showDone ? row => row.stage === 'won' : undefined,
+          countLabel: t(showDone ? 'doneCount' : 'childCount'),
+          toggleLabel: (row, expanded) => t(expanded ? 'collapseBranch' : 'expandBranch') + ' ' + row.title,
+          collapseAllLabel: t('collapseBranches'), expandAllLabel: t('expandBranches'), rootLabel: t('moveToRoot'),
+          onParentChange: (row, parent) => assign(row.id, { parentId: parent?.id }),
+        } : undefined}
         grouping={active.group === 'none' ? undefined : {
           key, heading, compare, summary, onMove: move, collapseAllLabel: t('collapseAll'), expandAllLabel: t('expandAll'),
         }}>
-        {row => (
-          <RecordLine layout={active.layout} title={row.title} reference={<>№ {row.index + 1}</>} detail={row.detail}
+        {(row, branch) => (
+          <RecordLine layout={active.layout} branch={branch} title={row.title} reference={<>№ {row.index + 1}</>} detail={row.detail}
             status={active.group !== 'stage' && badge(row.stage)}
             person={!byOwner && current !== 'team' && (active.layout === 'singleLine' ? person(row.owner) : row.owner)}
             amount={current === 'deals' && amount(row.amount)} date={<time>{date.format(row.date)}</time>}

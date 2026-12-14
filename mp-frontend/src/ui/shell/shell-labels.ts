@@ -9,8 +9,14 @@ import recordsRu from '../../../resources/i18n/ru/record-views.json'
 import type { InterfaceLocale } from '../InterfaceSettings'
 import type { ObjectKey } from './search-data'
 
-function recordLabels({ move, select, layout, singleLine, twoLines }: typeof recordsEn) {
-  return { move, select, layout, singleLine, twoLines }
+function recordLabels({
+  move, select, layout, singleLine, twoLines, hierarchy, showDone, doneCount, childCount,
+  collapseBranch, expandBranch, collapseBranches, expandBranches, moveToRoot,
+}: typeof recordsEn) {
+  return {
+    move, select, layout, singleLine, twoLines, hierarchy, showDone, doneCount, childCount,
+    collapseBranch, expandBranch, collapseBranches, expandBranches, moveToRoot,
+  }
 }
 
 const messages = {

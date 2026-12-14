@@ -637,6 +637,64 @@ async function expectDealOrder(container: Locator, ...ids: number[]) {
     .toEqual(ids.map(id => 'deals-' + id))
 }
 
+test('calendar modes share event moves and use the same compact controls', async ({ page }) => {
+  await viewTab(page, 'Календарь').click()
+  const calendar = page.getByRole('region', { name: 'Календарь' })
+  const today = button(calendar, 'Сегодня')
+  const mode = chooser(page, 'Вид календаря')
+  for (const property of ['height', 'font-size', 'font-weight', 'background-color', 'color']) {
+    await expect(mode).toHaveCSS(property, await today.evaluate((node, key) => getComputedStyle(node).getPropertyValue(key), property))
+  }
+  const item = calendar.locator('.calendar-event').filter({ hasText: records.deal1 })
+  const day = (value: string) => calendar.locator(`[data-date$="-${value}"]`).first()
+  await item.dragTo(day('04'), { steps: 14 })
+  await expect(day('04')).toContainText(records.deal1)
+  await choose(page, 'Вид календаря', 'Расписание')
+  await item.dragTo(day('10'), { steps: 16 })
+  await choose(page, 'Вид календаря', 'День')
+  const timed = calendar.locator('.calendar-event').filter({ hasText: records.deal5 })
+  await expect(timed).toContainText('10:00')
+  const box = (await timed.boundingBox())!
+  const hour = calendar.locator('.calendar-hour-lane[data-time="10:00:00"]')
+  const distance = (await hour.boundingBox())!.height * 12
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x, y + distance, { steps: 14 })
+  await page.mouse.up()
+  // FullCalendar briefly keeps the drag mirror beside the original event.
+  await expect(timed).toHaveCount(1)
+  await expect(timed).toContainText('11:00')
+  await choose(page, 'Вид календаря', 'Неделя')
+  await expect(timed).toContainText('13:00')
+  await choose(page, 'Вид календаря', 'Месяц')
+  await expect(day('10')).toContainText(records.deal1)
+  await viewTab(page, 'Список').click()
+  await expect(dealRecord(page, 1).locator('time')).toContainText('10')
+})
+
+test('hierarchical lists retain nesting across group and layout changes', async ({ page }) => {
+  await viewTab(page, 'Список').click()
+  await editView(page, 'Список')
+  await page.getByRole('switch', { name: 'Иерархический список' }).click()
+  await button(page.getByRole('dialog'), 'Сохранить').click()
+  const branch = dealRecord(page, 1).locator('button[aria-expanded]')
+  await expect(branch).toHaveText('2')
+  await branch.click()
+  await expect(dealRecord(page, 6)).toHaveCount(0)
+  await branch.click()
+  await expect(dealRecord(page, 6)).toHaveAttribute('data-parent', 'deals-1')
+  await editView(page, 'Список')
+  await choose(page, 'Группировка', 'Этап')
+  await choose(page, 'Макет строки', 'Однострочный')
+  await button(page.getByRole('dialog'), 'Сохранить').click()
+  await page.reload()
+  await expect(branch).toHaveText('1')
+  await expect(dealRecord(page, 4)).toHaveAttribute('aria-level', '1')
+  await expect(dealRecord(page, 6)).toHaveAttribute('data-parent', 'deals-1')
+})
+
 test('dragging a flat list row keeps the manual order in that view across tab changes', async ({ page }) => {
   await viewTab(page, 'Список').click()
   const list = page.locator('main')
