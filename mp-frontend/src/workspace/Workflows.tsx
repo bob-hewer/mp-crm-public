@@ -2,7 +2,7 @@ import { Tabs } from '@base-ui/react/tabs'
 import { DragDropProvider, PointerSensor, useDraggable } from '@dnd-kit/react'
 import { IconArrowLeft, IconCheck, IconGripVertical, IconHistory, IconInbox, IconPlayerPlay, IconPlus, IconRefresh, IconRoute } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { lazy, Suspense, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
@@ -207,7 +207,6 @@ function Editor({ dark, csrfToken, items, workflowKey: initial, source, actionsO
   const [launchSource, selectSource] = useState(() => triggerKind(source.definition))
   const [dialog, show] = useState<'history' | 'run' | 'leave' | 'stop' | 'reload'>()
   const [selected, select] = useState(definition.start || triggerId)
-  const [panel, setPanel] = useState(selected === triggerId ? 'process' : 'step')
   const [branch, choose] = useState<Target>('next')
   const [name, rename] = useState('')
   const nodeKeys = Object.keys(definition.nodes)
@@ -261,11 +260,10 @@ function Editor({ dark, csrfToken, items, workflowKey: initial, source, actionsO
     launch.reset()
     set(value)
   }
-  function focusStep(name: string, branch: Target = 'next') {
+  const focusStep = useCallback((name: string, branch: Target = 'next') => {
     select(name || triggerId)
     choose(branch)
-    setPanel(name && name !== triggerId ? 'step' : 'process')
-  }
+  }, [])
   function connect(source: string, branch: Target, target: string) {
     if (source === triggerId) edit({ ...definition, start: target })
     else edit({ ...definition, nodes: { ...definition.nodes, [source]: { ...definition.nodes[source], [branch]: target } } })
@@ -305,11 +303,10 @@ function Editor({ dark, csrfToken, items, workflowKey: initial, source, actionsO
     {invalid && !!base.revision && !dirty && <Alert tone="warning" dark={dark} title={w(invalid)} />}
     {execute.isSuccess && <p className="text-sm text-muted" role="status">{w(execute.variables + 'Done')}</p>}
   </>
-  const settings = <>
-    <Entry dark={dark} label={w('key')} required value={key} change={setKey} disabled={!!base.revision}
-      issue={!validKey && key ? w('keyRules') : undefined} />
-    <Settings dark={dark} value={definition} source={launchSource} selectSource={selectSource} actionsOnly={actionsOnly} items={items} change={edit} />
-  </>
+  const processKey = <Entry dark={dark} label={w('key')} required value={key} change={setKey} disabled={!!base.revision}
+    issue={!validKey && key ? w('keyRules') : undefined} />
+  const settings = <Settings dark={dark} value={definition} source={launchSource} selectSource={selectSource}
+    actionsOnly={actionsOnly} items={items} change={edit} />
   return <div className={actionsOnly ? 'grid min-w-0 gap-3' : 'flex h-full min-h-[26rem] min-w-0 flex-col gap-2'}>
     <header className="flex flex-wrap items-center gap-2">
       <ButtonControl label={t('back')} leading={<IconArrowLeft />} iconOnly appearance={action} disabled={busy}
@@ -334,6 +331,7 @@ function Editor({ dark, csrfToken, items, workflowKey: initial, source, actionsO
       <Link to={workflows + '/' + initial} className="underline">{w('editSteps')}</Link>}</p>}
     {actionsOnly ? <div inert={busy} className="mx-auto grid w-full max-w-xl gap-2 rounded-lg border border-divider bg-surface p-3">
       {feedback}
+      {processKey}
       {settings}
     </div> : <div inert={busy} className="grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-2 @min-[500px]:grid-cols-[208px_minmax(0,1fr)]
       @min-[1100px]:grid-cols-[208px_minmax(0,1fr)_640px] @min-[1100px]:grid-rows-[minmax(0,1fr)]">
@@ -361,32 +359,31 @@ function Editor({ dark, csrfToken, items, workflowKey: initial, source, actionsO
             insert={canInsert ? insert : undefined} />
         </Suspense>
       </div>
-      <Tabs.Root value={node ? panel : 'process'} onValueChange={setPanel}
+      <Tabs.Root value="settings"
         className="@container/inspector flex min-h-0 w-full max-w-[640px] flex-col justify-self-end rounded-lg bg-surface @max-[1100px]:col-span-full">
         <ViewTabList label={w('settings')} dark={dark}>
-          {node && <ViewTab name={w('stepSettings')} value="step" active={panel === 'step'} />}
-          <ViewTab name={w('processSettings')} value="process" active={panel === 'process' || !node} />
+          <ViewTab name={w(node ? 'stepSettings' : 'triggerSettings')} value="settings" active />
         </ViewTabList>
         <div className="shrink-0 px-[5px] empty:hidden">{feedback}</div>
-        <Tabs.Panel value="process" className="min-h-0 overflow-y-auto">
-          <div className="grid gap-2 p-2">
-            {settings}
-            {nodeKeys.length > 0 && <Choice dark={dark} label={w('start')} items={nodeKeys} display={stepLabel} value={definition.start}
-              change={start => edit({ ...definition, start })} />}
-          </div>
-        </Tabs.Panel>
-        {node && <Tabs.Panel value="step" className="min-h-0 overflow-y-auto">
+        <Tabs.Panel key={selected} value="settings" className="min-h-0 overflow-y-auto">
           <div className="p-[5px]">
-            <Choice dark={dark} label={w('selected')} items={nodeKeys} display={stepLabel} value={selected} change={focusStep} />
+            {node ? <Choice dark={dark} label={w('selected')} items={nodeKeys} display={stepLabel}
+              value={selected} change={focusStep} /> : processKey}
           </div>
-          <WorkflowNode key={selected} dark={dark} csrfToken={csrfToken} name={selected} current={key}
+          {node ? <WorkflowNode dark={dark} csrfToken={csrfToken} name={selected} current={key}
             definition={definition} items={items} change={step => edit({ ...definition, nodes: { ...definition.nodes, [selected]: step } })}
             remove={() => {
               const next = removeNode(definition, selected)
               edit(next)
               focusStep(next.start)
-            }} />
-        </Tabs.Panel>}
+            }} /> : <>
+            {settings}
+            {nodeKeys.length > 0 && <div className="p-[5px]">
+              <Choice dark={dark} label={w('start')} items={nodeKeys} display={stepLabel} value={definition.start}
+                change={start => edit({ ...definition, start })} />
+            </div>}
+          </>}
+        </Tabs.Panel>
       </Tabs.Root>
     </div>}
     {dialog === 'history' && <WorkflowHistory dark={dark} csrfToken={csrfToken} process={key} close={close} />}

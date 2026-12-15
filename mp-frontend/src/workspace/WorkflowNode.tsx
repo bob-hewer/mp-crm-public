@@ -5,7 +5,7 @@ import { Choice } from './BuilderFields'
 import { useSubject } from './runtime'
 import { label, type CatalogItem } from './schema'
 import {
-  BindingField, Bindings, BindingSources, describeStep, Entry, Multiple, ObjectChoice, OptionalChoice,
+  BindingField, Bindings, BindingSources, describeStep, Entry, inspectorGrid, Multiple, ObjectChoice, OptionalChoice,
   ParameterFields, ProcessChoice, useObjectFields, useWorkflowLabels,
 } from './WorkflowFields'
 import { WorkflowTargets } from './WorkflowTargets'
@@ -13,9 +13,6 @@ import { WorkflowIntegration } from './WorkflowIntegration'
 import { availableReferences, branching, newCommand, operations, type Binding, type Command, type Definition, type Step } from './workflow-model'
 
 type Props = { dark: boolean; items: CatalogItem[] }
-
-// Insets belong to each field, so the 640px inspector has four 160px tracks.
-const grid = 'grid min-w-0 grid-cols-2 items-start @min-[600px]/inspector:grid-cols-4 *:col-span-2 *:min-w-0 *:p-[5px]'
 
 function WorkflowCommand({ dark, items, command, change }: Props & { command: Command; change: (command: Command) => void }) {
   const { w, problem } = useWorkflowLabels(dark)
@@ -27,7 +24,7 @@ function WorkflowCommand({ dark, items, command, change }: Props & { command: Co
   const options = new Map(keys.filter(key => command.op === 'create' ? fields[key].create : fields[key].update)
     .map(key => [key, label(key, fields[key])]))
   const targets = fields[command.field ?? '']?.targets ?? []
-  return <div className={grid}>
+  return <div className={inspectorGrid}>
     <Choice dark={dark} label={w('operation')} items={operations} value={command.op} display={w}
       change={op => change(newCommand(command.object, operations.find(value => value === op)))} />
     <ObjectChoice dark={dark} items={items} value={command.object} change={object => edit({ object })} />
@@ -80,7 +77,7 @@ export function WorkflowNode({ dark, csrfToken, items, definition, name, current
   const singleCommand = kind === 'command'
   const sources = availableReferences(definition, name)
   const display = (key: string) => describeStep(definition, key, w)
-  return <BindingSources.Provider value={sources}><section className={grid}>
+  return <BindingSources.Provider value={sources}><section className={inspectorGrid}>
     <h3 className="col-span-full! font-semibold wrap-anywhere">{display(name)}</h3>
     {kind !== 'end' && <OptionalChoice dark={dark} label={w(branching(kind) ? 'yes' : 'next')}
       value={node.next ?? ''} change={key => edit({ next: key || undefined })} items={keys} display={display} />}

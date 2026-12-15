@@ -83,7 +83,7 @@
   "workflows.selected": "Выбранный шаг",
   "workflows.settings": "Настройки автоматизации",
   "workflows.stepSettings": "Настройки шага",
-  "workflows.processSettings": "Настройки процесса",
+  "workflows.triggerSettings": "Настройки триггера",
   "workflows.group.records": "Записи",
   "workflows.group.people": "Участники",
   "workflows.group.flow": "Управление потоком",

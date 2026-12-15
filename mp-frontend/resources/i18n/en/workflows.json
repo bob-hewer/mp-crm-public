@@ -82,7 +82,7 @@
   "workflows.selected": "Selected step",
   "workflows.settings": "Automation settings",
   "workflows.stepSettings": "Step settings",
-  "workflows.processSettings": "Process settings",
+  "workflows.triggerSettings": "Trigger settings",
   "workflows.group.records": "Records",
   "workflows.group.people": "People",
   "workflows.group.flow": "Flow control",

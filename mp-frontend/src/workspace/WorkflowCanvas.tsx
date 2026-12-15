@@ -3,10 +3,10 @@ import { useDragDropMonitor } from '@dnd-kit/react'
 import { IconPlayerPlay, IconRoute } from '@tabler/icons-react'
 import {
   Background, Handle, MarkerType, Position, ReactFlow, type Edge, type Node,
-  type NodeProps, type ReactFlowInstance, type XYPosition,
+  type NodeProps, type OnSelectionChangeFunc, type ReactFlowInstance, type XYPosition,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState } from 'react'
 import { GraphControls } from './GraphControls'
 import { useWorkflowLabels } from './WorkflowFields'
 import { branching, kinds, targets, triggerId, type Definition, type Kind, type Target } from './workflow-model'
@@ -110,6 +110,10 @@ function Diagram({ dark, graph, triggerType, selected, select, connect, insert, 
   const topology = JSON.stringify([i18n.locale, graph.start, triggerType,
     Object.entries(graph.nodes).map(([id, step]) => [id, step.kind, step.next, step.else])])
   const previous = useRef({ topology, selected })
+  // React Flow selects a focused node with Enter or Space without dispatching a click.
+  const selection = useCallback<OnSelectionChangeFunc<StepNode>>(({ nodes }) => {
+    if (nodes.length === 1) select(nodes[0].id)
+  }, [select])
 
   // React Flow owns live positions and the viewport. Synchronize only the
   // semantic graph, keeping a dragged step under the cursor at any zoom.
@@ -143,7 +147,7 @@ function Diagram({ dark, graph, triggerType, selected, select, connect, insert, 
       'handle.ariaLabel': w('port'),
       'node.a11yDescription.ariaLiveMessage': ({ x, y }) => w('moved') + ' ' + x + ', ' + y,
     }}
-    nodeTypes={nodeTypes} deleteKeyCode={null} onNodeClick={(_, node) => select(node.id)}
+    nodeTypes={nodeTypes} deleteKeyCode={null} onSelectionChange={selection} onNodeClick={(_, node) => select(node.id)}
     onEdgeClick={(_, edge) => select(edge.source, edge.sourceHandle === 'else' ? 'else' : 'next')}
     isValidConnection={({ source, target }) => source !== target && target !== triggerId}
     onConnect={({ source, target, sourceHandle }) => connect(source, sourceHandle === 'else' ? 'else' : 'next', target)}>

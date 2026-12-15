@@ -5,6 +5,7 @@ import { createContext, useContext, useState, type ComponentProps } from 'react'
 import { z } from 'zod'
 import { request } from '../records'
 import { ButtonControl, InputControl } from '../ui/ActionControls'
+import { CardSection } from '../ui/card/CardSection'
 import { CalendarControl } from '../ui/CalendarControl'
 import { CrmField } from '../ui/CrmField'
 import { ExpressionField } from '../ui/ExpressionField'
@@ -286,33 +287,39 @@ export function Bindings({ dark, value, change, options, fields, parameters }: {
 const events = ['create', 'update', 'delete', 'restore']
 const taskEvents = ['task_assigned', 'task_rescheduled', 'task_completed', 'task_cancelled', 'task_reopened']
 
-function ButtonSettings({ dark, fallback, value, change }: Editable<WorkflowButton> & { dark: boolean; fallback: string }) {
+// Insets belong to each field so both inspectors keep four 160px tracks at full width.
+export const inspectorGrid = 'grid min-w-0 grid-cols-2 items-start @min-[600px]/inspector:grid-cols-4 *:col-span-2 *:min-w-0 *:p-[5px]'
+
+function ButtonSettings({ dark, fallback, value, change, expanded }: Editable<WorkflowButton> & {
+  dark: boolean; fallback: string; expanded?: boolean
+}) {
   const { w } = useWorkflowLabels(dark)
   const set = (patch: WorkflowButton) => change({ ...value, ...patch })
   const variants = buttonSchema.shape.variant.unwrap()
   const icons = buttonSchema.shape.icon.unwrap()
   const colors = buttonSchema.shape.color.unwrap()
-  return <section className="grid gap-2 rounded-lg border border-divider p-2">
-    <h3 className="font-semibold">{w('appearance')}</h3>
-    <Entry dark={dark} label={w('buttonLabel')} value={value.label ?? ''} change={label => set({ label: label || undefined })} />
-    <div className="grid grid-cols-2 gap-2">
-      <Choice dark={dark} label={w('icon')} items={icons.options} display={key => w('icon.' + key)}
-        value={value.icon ?? 'bolt'} change={key => set({ icon: icons.parse(key) })} />
-      <Choice dark={dark} label={w('color')} items={colors.options} display={key => w('color.' + key)}
-        value={value.color ?? 'blue'} change={key => set({ color: colors.parse(key) })} />
+  return <CardSection title={w('appearance')} dark={dark} expanded={expanded}>
+    <div className="@container/button grid min-w-0 gap-2.5 pt-1.25">
+      <Entry dark={dark} label={w('buttonLabel')} value={value.label ?? ''} change={label => set({ label: label || undefined })} />
+      <div className="grid gap-2.5 @min-[480px]/button:grid-cols-2">
+        <Choice dark={dark} label={w('icon')} items={icons.options} display={key => w('icon.' + key)}
+          value={value.icon ?? 'bolt'} change={key => set({ icon: icons.parse(key) })} />
+        <Choice dark={dark} label={w('color')} items={colors.options} display={key => w('color.' + key)}
+          value={value.color ?? 'blue'} change={key => set({ color: colors.parse(key) })} />
+      </div>
+      <Choice dark={dark} label={w('variant')} items={variants.options} display={key => w(key === 'link' ? 'linkStyle' : key)}
+        value={value.variant ?? 'outline'} change={key => set({ variant: variants.parse(key) })} />
+      <Toggle dark={dark} label={w('iconOnly')} value={!!value.iconOnly} change={iconOnly => set({ iconOnly })} />
+      <CrmField standalone dark={dark} fieldType="integer" widthUnits="full" label={w('position')}>
+        {control => <NumberControl {...control} min={-100} max={100} value={value.position ?? 0}
+          decrease={w('decrease')} increase={w('increase')} onValueChange={position => set({ position: position ?? 0 })} />}
+      </CrmField>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm text-muted">{w('preview')}</span>
+        <LaunchButton dark={dark} button={value} label={fallback} disabled />
+      </div>
     </div>
-    <Choice dark={dark} label={w('variant')} items={variants.options} display={key => w(key === 'link' ? 'linkStyle' : key)}
-      value={value.variant ?? 'outline'} change={key => set({ variant: variants.parse(key) })} />
-    <Toggle dark={dark} label={w('iconOnly')} value={!!value.iconOnly} change={iconOnly => set({ iconOnly })} />
-    <CrmField standalone dark={dark} fieldType="integer" widthUnits="full" label={w('position')}>
-      {control => <NumberControl {...control} min={-100} max={100} value={value.position ?? 0}
-        decrease={w('decrease')} increase={w('increase')} onValueChange={position => set({ position: position ?? 0 })} />}
-    </CrmField>
-    <div className="flex items-center justify-between gap-2">
-      <span className="text-sm text-muted">{w('preview')}</span>
-      <LaunchButton dark={dark} button={value} label={fallback} disabled />
-    </div>
-  </section>
+  </CardSection>
 }
 
 export function Settings({ dark, items, value: d, change, actionsOnly, source, selectSource }: Editable<Definition> & {
@@ -342,8 +349,10 @@ export function Settings({ dark, items, value: d, change, actionsOnly, source, s
           kind === 'webhook' ? { webhookKey: tr.webhookKey } : undefined,
     })
   }
-  return <div className="grid min-w-0 gap-2">
-    <Entry dark={dark} label={w('label')} required value={d.label} change={label => edit({ label })} />
+  return <div className={actionsOnly ? 'grid min-w-0 gap-2' : inspectorGrid}>
+    <div className="col-span-full!">
+      <Entry dark={dark} label={w('label')} required value={d.label} change={label => edit({ label })} />
+    </div>
     {!actionsOnly && <Choice dark={dark} label={w('triggerType')} value={source} change={select} display={w}
       items={['action', 'subworkflow', ...recordEvents, 'pipeline', 'webhook', 'schedule', 'dateField', 'combined']} />}
     <ObjectChoice dark={dark} items={items} value={d.object} change={object => {
@@ -357,8 +366,10 @@ export function Settings({ dark, items, value: d, change, actionsOnly, source, s
     {manual && <>
       <Multiple dark={dark} label={w('placements')} items={['button', 'api']} value={d.placements ?? []}
         change={placements => edit({ placements })} display={w} />
-      {d.placements?.includes('button') && <ButtonSettings dark={dark} value={d.button ?? {}}
-        fallback={d.label || w('launch')} change={button => edit({ button })} />}
+      {d.placements?.includes('button') && <div className="col-span-full!">
+        <ButtonSettings dark={dark} value={d.button ?? {}} expanded={!!actionsOnly}
+          fallback={d.label || w('launch')} change={button => edit({ button })} />
+      </div>}
     </>}
     {!actionsOnly && <>
       {combined && d.scope === 'record' && <>
@@ -384,7 +395,9 @@ export function Settings({ dark, items, value: d, change, actionsOnly, source, s
       <Entry dark={dark} label={w('compensation')} description={w('compensationHelp')} value={d.compensation ?? ''}
         change={key => edit({ compensation: key || undefined })} />
     </>}
-    <h3 className="mt-1 text-sm font-semibold">{w('parameters')}</h3>
-    <ParameterFields dark={dark} value={d.parameters ?? {}} change={parameters => edit({ parameters })} />
+    <h3 className="col-span-full! mt-1 text-sm font-semibold">{w('parameters')}</h3>
+    <div className="col-span-full!">
+      <ParameterFields dark={dark} value={d.parameters ?? {}} change={parameters => edit({ parameters })} />
+    </div>
   </div>
 }

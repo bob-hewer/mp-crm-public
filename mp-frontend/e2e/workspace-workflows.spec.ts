@@ -3,6 +3,15 @@ import { expect, test } from './iam'
 
 test.use({ locale: 'en-US' })
 
+function firstFieldOffsets(element: Element) {
+  const panel = element.getBoundingClientRect()
+  const field = element.querySelector('[data-field-type]')!
+  const label = field.querySelector('label')!.getBoundingClientRect()
+  const control = field.querySelector('.control-frame')!.getBoundingClientRect()
+  return { labelTop: label.top - panel.top, labelLeft: label.left - panel.left,
+    top: control.top - panel.top, left: control.left - panel.left, right: panel.right - control.right, height: control.height }
+}
+
 const run = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
 const object = 'Order'
 
@@ -253,18 +262,39 @@ test('the workflow editor keeps translated fields and keyboard insertion reachab
   await expect(diagram.locator('.react-flow__node')).toHaveCount(1)
   await expect(diagram.locator('[data-id="end"]')).toHaveCount(0)
   await expect(page.getByRole('combobox', { name: 'Тип триггера' })).toContainText('Действие')
+  const settings = page.getByRole('tabpanel', { name: 'Настройки триггера' })
+  await expect(settings).toBeVisible()
+  const offsets = await settings.evaluate(firstFieldOffsets)
+  expect(offsets).toMatchObject({ labelTop: 5, left: 5, right: 5, height: 32 })
+  const appearance = settings.getByRole('button', { name: 'Кнопка действия', exact: true })
+  await expect(appearance).toHaveAttribute('aria-expanded', 'false')
+  await appearance.click()
+  const caption = settings.getByRole('textbox', { name: 'Текст кнопки' })
+  await caption.fill('Проверить')
+  await appearance.click()
+  await expect(caption).toBeHidden()
   await page.getByRole('button', { name: 'Чтение записи' }).press('Enter')
   const step = diagram.locator('[data-id="read"]')
   await expect(step).toBeInViewport()
   const panel = page.getByRole('tabpanel', { name: 'Настройки шага' })
   await expect(panel).toBeVisible()
+  await expect(page.getByRole('tab', { name: /Настройки (процесса|триггера)/ })).toHaveCount(0)
+  expect(await panel.evaluate(firstFieldOffsets)).toEqual(offsets)
   await panel.getByRole('combobox', { name: 'Поля для чтения' }).click()
   await page.getByRole('option', { name: 'Название заказа' }).click()
   await page.keyboard.press('Escape')
   await expect(panel).toContainText('Название заказа')
   await expect(panel).not.toContainText('workflows.')
-  await page.getByRole('tab', { name: 'Настройки процесса' }).click()
-  await expect(page.getByRole('textbox', { name: 'Ключ процесса' })).toBeVisible()
+  await trigger.click()
+  await expect(settings.getByRole('textbox', { name: 'Ключ процесса' })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Настройки шага' })).toHaveCount(0)
+  expect(await settings.evaluate(firstFieldOffsets)).toEqual(offsets)
+  await appearance.click()
+  await expect(caption).toHaveValue('Проверить')
+  await step.press('Enter')
+  await expect(panel).toContainText('Название заказа')
+  await trigger.press('Enter')
+  await expect(settings).toBeVisible()
 })
 
 test('a process started from a pipeline saves its selected trigger without a synthetic step', async ({ page, iam }) => {
