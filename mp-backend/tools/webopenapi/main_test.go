@@ -95,6 +95,13 @@ func TestWebContract(t *testing.T) {
 		if !strings.Contains(dump(schemas["WorkspaceState"]), "adminActions") || strings.Contains(dump(schemas["ThemeState"]), "adminActions") {
 			t.Fatal("missing or misplaced delegation hints")
 		}
+		admin := schemas["WorkspaceState"]["properties"].(obj)["adminActions"].(obj)["properties"].(obj)
+		for resource, action := range map[string]string{"users": "read", "roles": "read", "sharedFilters": "update"} {
+			allowed := admin[resource].(obj)["items"].(obj)["enum"]
+			if dump(allowed) != dump([]string{action}) {
+				t.Fatal(resource, allowed)
+			}
+		}
 	})
 	t.Run("trash summary", func(t *testing.T) {
 		trash := op("/trash", "get")
@@ -427,7 +434,13 @@ func TestWebContract(t *testing.T) {
 			t.Fatalf("browser and public schemas diverge for %s", name)
 		}
 	}
-	for _, name := range []string{"RoleDefinition", "ObjectPolicy"} {
+	readRole := dump(op("/admin/acl/roles/{key}", "get")["responses"])
+	saveRole := dump(op("/admin/acl/roles/{key}", "put")["requestBody"])
+	if !strings.Contains(readRole, "RoleInspection") || !strings.Contains(readRole, "RoleDefinition") ||
+		!strings.Contains(saveRole, "RoleDefinition") || strings.Contains(saveRole, "RoleInspection") {
+		t.Fatal("delegated role projection belongs only to role reads")
+	}
+	for _, name := range []string{"RoleDefinition", "ObjectPolicy", "RoleInspection"} {
 		if !strings.Contains(dump(schemas[name]), "protected_fields") {
 			t.Fatalf("missing protected field grant in %s", name)
 		}

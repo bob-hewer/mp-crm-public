@@ -6,42 +6,25 @@ import (
 	"slices"
 	"strings"
 
-	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/metadata"
-	"mpcrm/internal/core/records"
 )
 
-// WarningLocation contains technical references only. The administrator may
-// compare a stale board position by record UUID and column keys. Exclude row
-// contents, user names, free-form labels, expressions and raw sections.
+// WarningLocation contains technical references only. Exclude row contents,
+// record IDs, user names, free-form labels, expressions and raw sections.
 type WarningLocation struct {
-	Object        string `json:"object,omitempty"`
-	Field         string `json:"field,omitempty"`
-	Section       string `json:"section,omitempty"`
-	Setting       string `json:"setting,omitempty"`
-	Role          string `json:"role,omitempty"`
-	Tab           int    `json:"tab,omitempty"`
-	Widget        int    `json:"widget,omitempty"`
-	RecordID      string `json:"recordId,omitempty"`
-	SavedColumn   string `json:"savedColumn,omitempty"`
-	CurrentColumn string `json:"currentColumn,omitempty"`
+	Object  string `json:"object,omitempty"`
+	Field   string `json:"field,omitempty"`
+	Section string `json:"section,omitempty"`
+	Setting string `json:"setting,omitempty"`
+	Role    string `json:"role,omitempty"`
+	Tab     int    `json:"tab,omitempty"`
+	Widget  int    `json:"widget,omitempty"`
 }
 
 type WarningDetail struct {
 	Code     string            `json:"code"`
 	Count    int               `json:"count"`
 	Examples []WarningLocation `json:"examples,omitempty"`
-}
-
-func warningColumn(column string) string {
-	if column == "u" {
-		return column
-	}
-	key, ok := strings.CutPrefix(column, "v:")
-	if ok && (fieldtypes.ValidOption(key) || records.ValidID(key)) {
-		return column
-	}
-	return ""
 }
 
 // Some identifiers belong to removed fields, so they cannot be validated
@@ -65,19 +48,12 @@ func (l WarningLocation) checked() WarningLocation {
 	l.Field = warningKey(l.Field)
 	l.Setting = warningKey(l.Setting)
 	l.Section = warningKey(l.Section)
-	if l.Section == "kanban" && l.Setting == "columnMismatch" && records.ValidID(l.RecordID) {
-		l.SavedColumn = warningColumn(l.SavedColumn)
-		l.CurrentColumn = warningColumn(l.CurrentColumn)
-	} else {
-		l.RecordID, l.SavedColumn, l.CurrentColumn = "", "", ""
-	}
 	return l
 }
 
 func compareLocations(a, b WarningLocation) int {
 	return cmp.Or(strings.Compare(a.Object, b.Object), strings.Compare(a.Section, b.Section),
-		cmp.Compare(a.Tab, b.Tab), cmp.Compare(a.Widget, b.Widget), strings.Compare(a.Field, b.Field), strings.Compare(a.Setting, b.Setting), strings.Compare(a.Role, b.Role),
-		strings.Compare(a.RecordID, b.RecordID), strings.Compare(a.SavedColumn, b.SavedColumn), strings.Compare(a.CurrentColumn, b.CurrentColumn))
+		cmp.Compare(a.Tab, b.Tab), cmp.Compare(a.Widget, b.Widget), strings.Compare(a.Field, b.Field), strings.Compare(a.Setting, b.Setting), strings.Compare(a.Role, b.Role))
 }
 
 // Keep every distinct location. Inserting into a sorted slice per row would

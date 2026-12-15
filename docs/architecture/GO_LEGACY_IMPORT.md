@@ -20,9 +20,9 @@ The [archive import page](../../mp-frontend/src/workspace/Backup.tsx) at `/crm/b
 
 The [conversion report](../../mp-backend/internal/core/transfer/warnings.go) keeps the sorted, distinct `warnings` codes for existing readers. For each code, `warningDetails` can include an occurrence count and all distinct locations in `examples`. The converter adds the counts from record and presentation processing, deduplicates the locations and sorts them before returning the report. The count can exceed the number of rows shown. For example, the same source field can trigger a warning on both the compact and the full card. A missing column placement alone says nothing about whether the record value was imported.
 
-Locations can include the object, field path, layout or section, setting and role key. Dashboard tab and widget numbers refer to their one-based positions in the source arrays, including any widgets omitted during conversion. Only a verified [Kanban column mismatch](#kanban-positions) can also identify the record by UUID in `recordId` and compare `savedColumn` with `currentColumn`. The column format is `u` for an unassigned value or `v:` followed by an option key or a stage UUID. The server and browser check these identifiers and omit invalid details. Record contents, user names, free-form titles, formulas and raw archive sections stay out of the report.
+Locations can include the object, field path, layout or section, setting and role key. Dashboard tab and widget numbers refer to their one-based positions in the source arrays, including any widgets omitted during conversion. Record IDs and contents, user names, free-form titles, formulas and raw archive sections stay out of warning locations.
 
-The [warning list](../../mp-frontend/src/workspace/BackupWarnings.tsx) groups reasons by impact on access and data, behavior and settings, or appearance. Expand an occurrence count to inspect locations. The browser displays 50 rows at a time and offers **Show more** until all are visible. A skipped administrative grant shows its role key and operation, with a description when available. Codes without locations still appear. Unknown codes use a generic explanation. Ranks that v1 already ignored appear separately under automatic adjustments and do not mark the import as incomplete.
+The [warning list](../../mp-frontend/src/workspace/BackupWarnings.tsx) groups reasons by impact on access and data, behavior and settings, or appearance. Expand an occurrence count to inspect locations. The browser displays 50 rows at a time and offers **Show more** until all are visible. A skipped administrative grant shows its role key and operation, with a description when available. Codes without locations still appear. Unknown codes use a generic explanation. Older servers may report [inactive Kanban positions](#kanban-positions) as `legacy_board_inactive`. The browser displays their validated record UUIDs and column keys under **Positions in previous columns** without marking the import as incomplete.
 
 Preview and apply run the same conversion. The receipt takes the larger count per code across those two reports and combines their locations. It shows each distinct formatted row once, even when two locations look identical after invalid details are removed.
 
@@ -67,7 +67,9 @@ A failed preview does not authorize an apply. Recheck access, automation and the
 
 ### Administrative permissions
 
-The [permission adapter](../../mp-backend/internal/core/transfer/restore_metadata.go) reads grants under `$admin.` separately from object policies. For each role it transfers the supported operations with scope `all`. A `denied` row contributes no grant. A wildcard expands only to supported operations for that resource. When the archive includes the common role, the importer clears the mapped defaults on General before applying its grants. Other memberships still contribute their own permissions under the [native role model](ACL.md#file-and-administration-permissions).
+The [permission adapter](../../mp-backend/internal/core/transfer/restore_metadata.go) reads grants under `$admin.` separately from object policies. For each role it transfers the supported operations with scope `all`. A `denied` row contributes no grant. A wildcard expands only to supported operations for that resource. A wildcard on record objects cannot grant an administrative operation.
+
+The importer identifies the common role by its `systemKey` of `common` or `general`. It clears the mapped defaults on General before applying that role's grants. A display name alone cannot identify the role. Other memberships still contribute their own permissions under the [native role model](ACL.md#file-and-administration-permissions).
 
 | V1 resource | Operations transferred | Effect |
 | --- | --- | --- |
@@ -75,9 +77,14 @@ The [permission adapter](../../mp-backend/internal/core/transfer/restore_metadat
 | `actions`, `automations`, `apiKeys` | `read`, `create`, `update` | Each resource keeps its own grants for manual launch settings, process graphs or integration keys. |
 | `triggers`, `webhooks` | `update` | Publication and activation use the [workflow checks](GO_WORKFLOWS.md#publish-a-process), including the extra check for incoming webhook bindings. |
 | `audit` | `read` | Read the audit log. |
-| `jobs` | `read`, `create` | Inspect jobs or schedule a [deferred record update](GO_JOBS_API.md#operating-the-queues). Record permissions still apply to the update. |
+| `users`, `roles` | `read` | Delegate viewing users or inspecting roles, groups and memberships. The record policies for User, Role and Group still apply. |
+| `settings` | `read` | Grant `metadata.read` for ordinary configuration. Publication, storage management, backups and privileged settings keep their own access requirements. |
+| `sharedFilters` | `update` | Manage [shared filter presets](QUERY_API_GO.md#saved-views) on readable objects. Shared table layouts and sort orders remain administrator-only. |
+| `jobs` | `read`, `create`, `update` | Inspect jobs, defer a record update or manage [queues and schedules](GO_JOBS_API.md#operating-the-queues). Record permissions still apply to deferred changes. |
 
-V1 `jobs.update` allowed cancelling and retrying jobs. The destination uses that name for changing queue settings. The importer skips this grant and reports `legacy_permission_admin`. A `jobs.*` grant keeps `read` and `create` and reports the unmatched operation. Other unsupported administrative grants appear under the same warning with their original resource and action keys.
+Review roles with `jobs.update` or `jobs.*` before applying an archive. The importer maps `update` directly to the current job controls. This gives those roles authority over queues, group settings and schedules. In v1, the action controlled cancellation and retries. The destination's rules for cancelling an owned run still apply.
+
+Unsupported administrative operations raise `legacy_permission_admin` with the source role and action. For example, `settings.*`, `users.*` and `roles.*` transfer the corresponding read grant and report the unsupported writes. A `jobs.*` grant transfers all three actions.
 
 ### Workflow actions
 
@@ -111,7 +118,7 @@ The board retains the configured order of visible columns by option key. Missing
 
 Once the importer identifies the main board, it sets manual order as the shared default even if the board has no saved positions or the archive lacks a settings supplement. The v1 board ignored the table's sort order. Personal table preferences therefore have no effect on the imported board order. Record UUIDs and ranks stay in the shared board store, outside workspace preferences.
 
-The [position adapter](../../mp-backend/internal/core/transfer/board_order.go) checks the source object, grouping field, record and column. V1 used a saved rank only when its column key matched the record's current source value exactly. A verified mismatch produces `legacy_board_inactive` with the reason `columnMismatch`. For example, an order moved from `v:new` to `v:paid` can still have a saved position in `v:new`. The order stays in the paid column and the former rank has no effect. A duplicate position for the same record, missing record, unsupported grouping or unrecognized current option produces `legacy_board_position` with the corresponding reason.
+The [position adapter](../../mp-backend/internal/core/transfer/board_order.go) checks the source object, grouping field, record and column. The v1 backup included positions from previous columns. The board used a rank only when its saved column key matched the current source value exactly, with `u` for an unassigned value and `v:` followed by an option key or stage UUID otherwise. For example, an order in `completed` can still have a saved position in `v:in_progress`. The importer follows v1 and treats it as unranked in `completed` without reporting a change. A duplicate active position, missing record, unsupported grouping, malformed column key or unrecognized current option produces `legacy_board_position` with the corresponding reason.
 
 Within each ordinary column, ranked cards come first in ascending rank order. V1 ordered equal ranks and cards without a rank by `identity.created_at` and then by record UUID. The destination uses UUID alone to break ties. To preserve the visible order across pages, the importer assigns distinct increasing ranks once, retaining existing numbers where possible. It synthesizes positions only for active rows with a known column and creation time. A partial export without dates cannot establish the original order of unranked cards.
 

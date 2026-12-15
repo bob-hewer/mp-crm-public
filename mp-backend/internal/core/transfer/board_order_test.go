@@ -30,28 +30,18 @@ func TestLegacyOrderBoardPositions(t *testing.T) {
 			"record_id": id, "column_key": column, "rank_value": index * 100}
 		return BoardPosition{"Order", "status", column, id, int64(index * 100)}
 	}
-	// All four rows fail the v1 column join. Neither an archived option
-	// nor SQL NULL is a reason to drop a position if its own column matches.
-	stale := func(value any, saved, current string) WarningLocation {
-		p := add(value, saved)
-		return WarningLocation{Object: "Order", Field: "status", Section: "kanban", Setting: "columnMismatch",
-			RecordID: p.Record, SavedColumn: saved, CurrentColumn: current}
-	}
-	examples := []WarningLocation{
-		stale("new", "v:old", "v:new"), stale("old", "v:new", "v:old"),
-		stale(nil, "v:new", "u"), stale("new", "u", "v:new"),
-	}
-	slices.SortFunc(examples, compareLocations)
+	// All four rows fail the v1 column join. An archived option and SQL
+	// NULL still keep their own matching positions below.
+	add("new", "v:old")
+	add("old", "v:new")
+	add(nil, "v:new")
+	add("new", "u")
 	check := func(want ...BoardPosition) {
 		t.Helper()
 		sections["records:Order"], sections["settings"] = entityJSON(rows), entityJSON(settings)
 		result, err := ConvertPresentation(catalog, sections)
-		if err != nil || !slices.Equal(result.BoardPositions, want) || len(result.WarningDetails) != 1 || len(result.Preferences) != 1 {
+		if err != nil || !slices.Equal(result.BoardPositions, want) || len(result.Warnings)+len(result.WarningDetails) != 0 || len(result.Preferences) != 1 {
 			t.Fatal(err, result)
-		}
-		w := result.WarningDetails[0]
-		if w.Code != "legacy_board_inactive" || w.Count != 4 || !slices.Equal(w.Examples, examples) {
-			t.Fatal(w)
 		}
 		if doc := string(result.Preferences[0].Values["recordViews.Order"]); !strings.Contains(doc, `"boardOrder":"manual"`) {
 			t.Fatal(doc)
@@ -99,7 +89,7 @@ func TestLegacyOrderBoardCreationOrder(t *testing.T) {
 	check := func(want []int) {
 		t.Helper()
 		result, err := ConvertPresentation(catalog, sections)
-		if err != nil || len(result.BoardPositions) != 8 || len(result.Preferences) != 1 {
+		if err != nil || len(result.Warnings) != 0 || len(result.BoardPositions) != 8 || len(result.Preferences) != 1 {
 			t.Fatal(err, result)
 		}
 		doc := string(result.Preferences[0].Values["recordViews.Order"])
@@ -157,7 +147,7 @@ func TestLegacyOrderPipelineBoardPositions(t *testing.T) {
 	}
 	sections["records:Order"], sections["settings"] = entityJSON(rows), entityJSON(settings)
 	result, err := ConvertPresentation(catalog, sections)
-	if err != nil || !slices.Equal(result.Warnings, []string{"legacy_board_inactive"}) ||
+	if err != nil || len(result.Warnings)+len(result.WarningDetails) != 0 ||
 		!slices.Equal(result.BoardPositions, []BoardPosition{{"Order", "status", "v:won", kept, 100}}) {
 		t.Fatal(err, result)
 	}
@@ -172,7 +162,7 @@ func TestLegacyOrderPipelineBoardPositions(t *testing.T) {
 func TestLegacyOrderBoardPositionWarnings(t *testing.T) {
 	type obj = map[string]any
 	catalog := entityCatalog(t, fstest.MapFS{"definition/objects/Order.json": {Data: []byte(`{"fields":{"status":{"type":"enum","settings":{"options":["new"]}}}}`)}})
-	id, other := records.NewID(), records.NewID()
+	id, other, unknown := records.NewID(), records.NewID(), records.NewID()
 	position := func(record, field, column string) obj {
 		return obj{"object_id": "Order", "status_field_id": "Order." + field, "record_id": record, "column_key": column, "rank_value": 100}
 	}
@@ -183,15 +173,22 @@ func TestLegacyOrderBoardPositionWarnings(t *testing.T) {
 			"mp_kanban_position/3": position(id, "name", "v:new"),
 			"mp_kanban_position/4": position(records.NewID(), "status", "v:new"),
 			"mp_kanban_position/5": position(other, "status", "v:new"),
+			"mp_kanban_position/6": position(id, "status", "v:invalid key"),
+			"mp_kanban_position/7": position(id, "status", "v:previous"),
+			"mp_kanban_position/8": position(unknown, "status", "v:new"),
 		}),
-		"records:Order": entityJSON(obj{id: obj{"values": obj{"status": "new"}}, other: obj{"values": obj{}}}),
+		"records:Order": entityJSON(obj{
+			id:      obj{"values": obj{"status": "new"}},
+			other:   obj{"values": obj{}},
+			unknown: obj{"values": obj{"status": "bad"}},
+		}),
 	}
 	result, err := ConvertPresentation(catalog, sections)
 	if err != nil || len(result.WarningDetails) != 1 || !slices.Equal(result.BoardPositions, []BoardPosition{{"Order", "status", "v:new", id, 100}}) {
 		t.Fatal(err, result)
 	}
 	w := result.WarningDetails[0]
-	if w.Code != "legacy_board_position" || w.Count != 4 || !slices.Equal(w.Examples, []WarningLocation{
+	if w.Code != "legacy_board_position" || w.Count != 6 || !slices.Equal(w.Examples, []WarningLocation{
 		{Object: "Order", Field: "name", Section: "kanban", Setting: "unsupportedField"},
 		{Object: "Order", Field: "status", Section: "kanban", Setting: "duplicatePosition"},
 		{Object: "Order", Field: "status", Section: "kanban", Setting: "missingRecord"},
@@ -223,13 +220,14 @@ func TestLegacyTaskBoardPositions(t *testing.T) {
 		{"completed backlog", "u", "completed", "", obj{"completed": true}},
 		{"unsuccessful CRM root", "u", "cancelled", "", obj{"isCrmRoot": true, "completed": true, "taskOutcome": "failure"}},
 		{"cancelled workflow", "u", "cancelled", "", obj{"completed": false, "workflowStatus": "cancelled", "taskOutcome": "failure"}},
-		{"stale source even if both roles match", "v:" + stage, "", "columnMismatch", task(left, other)},
+		{"stale source even if both roles match", "v:" + stage, "", "", task(left, other)},
 		{"unknown stage on this board", "v:" + left, "", "unknownOption", task(right, left)},
 		{"missing board", "v:" + stage, "", "unknownOption", task(records.NewID(), stage)},
 		{"stage without board", "v:" + stage, "", "unknownOption", obj{"stageId": stage}},
 		{"board without stage", "u", "", "unknownOption", obj{"boardId": left}},
-		{"stale backlog", "u", "", "columnMismatch", task(left, stage)},
-		{"old stage for backlog", "v:" + stage, "", "columnMismatch", obj{"stageId": nil}},
+		{"stale backlog", "u", "", "", task(left, stage)},
+		{"old stage for backlog", "v:" + stage, "", "", obj{"stageId": nil}},
+		{"invalid saved stage", "v:bad", "", "unknownOption", task(left, stage)},
 		{"missing source stage", "v:" + stage, "", "unknownOption", obj{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -249,20 +247,18 @@ func TestLegacyTaskBoardPositions(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.reason != "" {
-				code := "legacy_board_position"
 				want := WarningLocation{Object: "Task", Field: "stageId", Section: "kanban", Setting: tc.reason}
-				if tc.reason == "columnMismatch" {
-					code = "legacy_board_inactive"
-					want.RecordID, want.SavedColumn, want.CurrentColumn = id, tc.column, "u"
-					if stageID, ok := tc.values["stageId"].(string); ok {
-						want.CurrentColumn = "v:" + stageID
-					}
-				}
-				if len(result.BoardPositions) != 0 || !slices.Equal(result.Warnings, []string{code}) || len(result.WarningDetails) != 1 {
+				if len(result.BoardPositions) != 0 || !slices.Equal(result.Warnings, []string{"legacy_board_position"}) || len(result.WarningDetails) != 1 {
 					t.Fatal(result)
 				}
 				if !slices.Equal(result.WarningDetails[0].Examples, []WarningLocation{want}) {
 					t.Fatal(result.WarningDetails)
+				}
+				return
+			}
+			if tc.status == "" {
+				if len(result.BoardPositions) != 0 || len(result.Warnings)+len(result.WarningDetails) != 0 {
+					t.Fatal(result)
 				}
 				return
 			}

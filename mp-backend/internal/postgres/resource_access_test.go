@@ -96,6 +96,7 @@ func TestResourceGrantsUseLiveHumanAndPublishedMemberships(t *testing.T) {
 		for name, grants := range map[string]string{
 			"jobs": `"read":{},"create":{}`, "metadata": `"update":{}`, "storage": `"read":{},"update":{}`, "apiKeys": `"update":{}`,
 			"audit": `"read":{}`, "automations": `"read":{},"create":{},"update":{}`, "triggers": `"update":{}`, "webhooks": `"update":{}`,
+			"users": `"read":{}`, "roles": `"read":{}`, "sharedFilters": `"update":{}`,
 		} {
 			files["acl/admin/"+name+".json"] = &fstest.MapFile{Data: []byte(fmt.Sprintf(`{%q:{%s}}`, roleKey, grants))}
 		}
@@ -128,7 +129,7 @@ func TestResourceGrantsUseLiveHumanAndPublishedMemberships(t *testing.T) {
 		t.Fatal("administrator should use canManage", snapshot, err)
 	}
 	expected := map[string][]string{}
-	for _, resource := range []string{"jobs", "metadata", "storage", "apiKeys", "crm", "tasks", "actions", "audit", "automations", "triggers", "webhooks"} {
+	for _, resource := range []string{"jobs", "metadata", "storage", "apiKeys", "crm", "tasks", "actions", "audit", "automations", "triggers", "webhooks", "users", "roles", "sharedFilters"} {
 		for _, action := range []string{"read", "create", "update"} {
 			allowed, err := repo.CanAccessResource(ctx, human, "admin", resource, action)
 			if err != nil {
@@ -139,7 +140,7 @@ func TestResourceGrantsUseLiveHumanAndPublishedMemberships(t *testing.T) {
 			}
 		}
 	}
-	if snapshot, err := reader.ReadPreferences(ctx, human, preferences.Workspace); err != nil || snapshot.CanManage || len(expected) != 10 || !reflect.DeepEqual(expected, snapshot.AdminActions) {
+	if snapshot, err := reader.ReadPreferences(ctx, human, preferences.Workspace); err != nil || snapshot.CanManage || len(expected) != 13 || !reflect.DeepEqual(expected, snapshot.AdminActions) {
 		t.Fatal("workspace delegation differs from resource grants", expected, snapshot, err)
 	}
 	if _, err := repo.Audit(ctx, human, records.Ref{}, records.HistoryQuery{}); err != nil {

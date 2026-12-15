@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"maps"
+	"reflect"
 	"slices"
 	"testing"
 	"testing/fstest"
@@ -184,8 +185,87 @@ func TestRestoreDelegatedAutomationAndJobPermissions(t *testing.T) {
 		t.Fatal(grants, plan.WarningDetails)
 	}
 	plan.grantAdministration(id, "operator", "jobs", "update")
-	if len(plan.WarningDetails) != 1 || plan.WarningDetails[0].Examples[0].Setting != "jobs.update" || grants["jobs"]["update"] {
-		t.Fatal("v1 retry must not grant control over queue configuration", grants, plan.WarningDetails)
+	if len(plan.WarningDetails) != 0 || !maps.Equal(grants["jobs"], map[string]bool{"create": true, "update": true}) {
+		t.Fatal("missing delegated job update", grants, plan.WarningDetails)
+	}
+}
+
+func TestRestoreArchiveDelegatedPermissions(t *testing.T) {
+	editor := records.NewID()
+	for _, wildcard := range []bool{false, true} {
+		rows := map[string]any{}
+		add := func(role, resource, action, scope string) {
+			rows["access_role_permission/"+role+resource] = map[string]string{
+				"role_id": role, "object_key": "$admin." + resource, "action": action, "scope": scope,
+			}
+		}
+		for resource, action := range map[string]string{"users": "read", "roles": "read", "settings": "read", "sharedFilters": "update", "jobs": "update"} {
+			if wildcard {
+				action = "*"
+			}
+			add(editor, resource, action, "all")
+			add(metadata.GeneralRoleID, resource, action, "denied")
+		}
+		plan := RestorePlan{
+			Sections: map[string][]byte{"access": entityJSON(rows)}, Roles: metadata.RoleKeys{"editor": editor},
+			Identities: map[string]string{records.NewID(): metadata.GeneralRoleID},
+			Policies:   map[string]metadata.ObjectACL{"User": {}, "Role": {}, "Group": {}},
+		}
+		if err := plan.permissions(); err != nil {
+			t.Fatal(err)
+		}
+		grants := plan.Admin[editor]
+		want := map[string]map[string]bool{
+			"users": {"read": true}, "roles": {"read": true}, "metadata": {"read": true},
+			"sharedFilters": {"update": true}, "jobs": {"update": true},
+		}
+		if wildcard {
+			want["jobs"] = map[string]bool{"read": true, "create": true, "update": true}
+		}
+		if !reflect.DeepEqual(grants, want) {
+			t.Fatal(wildcard, grants, want)
+		}
+		for _, policy := range plan.Policies {
+			if len(policy.Grants) != 0 {
+				t.Fatal("administrative grant turned into a record grant", policy)
+			}
+		}
+		for resource, actions := range grants {
+			for action := range actions {
+				if value, ok := plan.Admin[metadata.GeneralRoleID][resource][action]; !ok || value {
+					t.Fatal("denied action was not cleared", resource, action)
+				}
+			}
+		}
+		if !wildcard {
+			if len(plan.Warnings) != 0 {
+				t.Fatal(plan.WarningDetails)
+			}
+			continue
+		}
+		if len(plan.WarningDetails) != 1 || plan.WarningDetails[0].Code != "legacy_permission_admin" || plan.WarningDetails[0].Count != 3 {
+			t.Fatal(plan.WarningDetails)
+		}
+		var unmatched []string
+		for _, location := range plan.WarningDetails[0].Examples {
+			unmatched = append(unmatched, location.Setting)
+		}
+		slices.Sort(unmatched)
+		if !slices.Equal(unmatched, []string{"roles.*", "settings.*", "users.*"}) {
+			t.Fatal(unmatched)
+		}
+	}
+}
+
+func TestRestoreArchiveUnsupportedAdministration(t *testing.T) {
+	for _, entry := range [][2]string{{"settings", "update"}, {"users", "create"}, {"roles", "update"}, {"metadata", "read"}, {"metadata", "*"}} {
+		plan := RestorePlan{Admin: map[string]map[string]map[string]bool{}}
+		plan.grantAdministration(records.NewID(), "operator", entry[0], entry[1])
+		loc := WarningLocation{Role: "operator", Section: "permissions", Setting: entry[0] + "." + entry[1]}
+		if len(plan.Admin) != 0 || !slices.Equal(plan.Warnings, []string{"legacy_permission_admin"}) ||
+			!slices.Equal(plan.WarningDetails[0].Examples, []WarningLocation{loc}) {
+			t.Fatal(entry, plan.Admin, plan.WarningDetails)
+		}
 	}
 }
 

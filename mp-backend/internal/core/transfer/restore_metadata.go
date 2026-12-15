@@ -222,7 +222,8 @@ func (p *RestorePlan) permissions() error {
 	for _, id := range p.Identities {
 		if id == metadata.GeneralRoleID {
 			p.Admin[id] = map[string]map[string]bool{}
-			for resource, actions := range legacyAdministration {
+			for source, actions := range legacyAdministration {
+				resource := destinationAdministration(source)
 				p.Admin[id][resource] = map[string]bool{}
 				for _, action := range actions {
 					p.Admin[id][resource][action] = false
@@ -386,13 +387,22 @@ func (p *RestorePlan) permissions() error {
 // protected_fields. New platform permissions require a separate decision.
 var legacyActions = []string{"read", "create", "update", "archive", "restore", "delete", "relate", "assign", "read_feed", "comment", "attach"}
 
-// Only source operations with a destination of the same scope belong here.
-// V1 jobs.update controlled cancellation and retries, not queue settings.
+// The keys are v1 capabilities. In particular a source named "metadata"
+// cannot bypass the limited set of operations mapped from settings.
 var legacyAdministration = map[string][]string{
 	"crm": {"read"}, "tasks": {"read"}, "audit": {"read"},
+	"users": {"read"}, "roles": {"read"}, "settings": {"read"}, "sharedFilters": {"update"},
 	"actions": {"read", "create", "update"}, "apiKeys": {"read", "create", "update"},
 	"automations": {"read", "create", "update"}, "triggers": {"update"}, "webhooks": {"update"},
-	"jobs": {"read", "create"},
+	// jobs.update intentionally follows the current queue and schedule controls.
+	"jobs": {"read", "create", "update"},
+}
+
+func destinationAdministration(resource string) string {
+	if resource == "settings" {
+		return "metadata"
+	}
+	return resource
 }
 
 func (p *RestorePlan) grantAdministration(role, roleKey, resource, action string) {
@@ -405,12 +415,13 @@ func (p *RestorePlan) grantAdministration(role, roleKey, resource, action string
 	supported := legacyAdministration[resource]
 	matched := slices.Contains(supported, action)
 	if action == "*" {
-		// A jobs wildcard includes the unmatched retry operation.
-		matched = len(supported) > 0 && resource != "jobs"
+		// These v1 wildcards also included writes outside the delegated read.
+		matched = len(supported) > 0 && resource != "settings" && resource != "roles" && resource != "users"
 	}
 	if !matched {
 		p.WarnAt("legacy_permission_admin", loc)
 	}
+	resource = destinationAdministration(resource)
 	for _, op := range supported {
 		if action != "*" && action != op {
 			continue

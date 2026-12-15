@@ -2,11 +2,45 @@ package publication
 
 import (
 	"maps"
+	"reflect"
 	"testing"
 
 	"mpcrm/internal/core/metadata"
 	"mpcrm/resources"
 )
+
+func TestDelegatedRoleUpgrade(t *testing.T) {
+	factory := resources.Factory()
+	c, err := metadata.Load(factory, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role, err := metadata.ReadGeneralRoleTemplate(factory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role.Admin["jobs"]["create"] = false
+	role.Admin["metadata"]["read"] = true
+	for _, resource := range []string{"users", "roles", "sharedFilters"} {
+		delete(role.Admin, resource)
+	}
+	next := upgradeDelegatedRole(c, role, role)
+	if err := c.ValidateRoleResources(next); err != nil {
+		t.Fatal(err)
+	}
+	if next.Admin["jobs"]["create"] || !next.Admin["metadata"]["read"] || next.Admin["metadata"]["update"] {
+		t.Fatal("migration changed existing decisions", next.Admin)
+	}
+	for resource, action := range map[string]string{"users": "read", "roles": "read", "sharedFilters": "update"} {
+		if !maps.Equal(next.Admin[resource], map[string]bool{action: false}) || role.Admin[resource] != nil {
+			t.Fatal(resource, role.Admin, next.Admin)
+		}
+		next.Admin[resource][action] = true
+	}
+	if again := upgradeDelegatedRole(c, role, next); !reflect.DeepEqual(again, next) {
+		t.Fatal("migration overrode explicit grants", again.Admin)
+	}
+}
 
 func TestWorkspaceRoleUpgrade(t *testing.T) {
 	for _, manager := range []bool{false, true} {

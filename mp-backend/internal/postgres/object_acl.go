@@ -99,6 +99,56 @@ func (t *recordTx) decision(object string) (metadata.RecordAccess, error) {
 	return d, nil
 }
 
+// InspectRole uses one live membership and catalog snapshot for the resource,
+// the role row and its policies. No metadata-manager access is implied.
+func (r *RecordRepository) InspectRole(ctx context.Context, p iam.Principal, key string) (metadata.RoleInspection, error) {
+	if _, human := humanPrincipal(p); !human {
+		return metadata.RoleInspection{}, records.ErrForbidden
+	}
+	var out metadata.RoleInspection
+	err := r.run(ctx, p, func(t *recordTx) error {
+		if err := t.allow("Role", "read"); err != nil {
+			return err
+		}
+		if !t.cat.AllowsResource("admin", "roles", "read", *t.membership) {
+			return records.ErrForbidden
+		}
+		plan := t.baseSelection("Role")
+		plan.from += " AND o." + attr("key") + "=" + addArg(&plan.args, key)
+		var mask metadata.RowScopes
+		var id string
+		if err := t.QueryRow(ctx, "SELECT o.id::text,"+plan.mask+plan.tables+plan.from, plan.args...).Scan(&id, &mask); err != nil {
+			return err
+		}
+		if !records.ReadableField(t.cat, p, "Role", "key") || !t.decisions["Role"].PermitsValue("read", mask, "key", "key") {
+			return records.ErrNotFound
+		}
+		def, ok := t.cat.RoleDefinition(key)
+		if !ok {
+			return records.ErrNotFound
+		}
+		out = metadata.RoleInspection{
+			RoleView: metadata.RoleView{Revision: t.cat.Digest(), Definition: def},
+			RoleID:   id, Policies: map[string]metadata.ObjectACL{},
+		}
+		selected := map[string]bool{id: true}
+		for object := range t.cat.RecordObjects() {
+			if !t.cat.ObjectUse(object).Visible {
+				continue
+			}
+			policy, ok := t.cat.RecordACL(object, selected)
+			if ok {
+				out.Policies[object] = metadata.CanonicalACL(policy)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return metadata.RoleInspection{}, err
+	}
+	return out, nil
+}
+
 func validatePolicyRoles(ctx context.Context, tx pgx.Tx, roleIDs map[string]bool, live bool) error {
 	if len(roleIDs) == 0 {
 		return nil

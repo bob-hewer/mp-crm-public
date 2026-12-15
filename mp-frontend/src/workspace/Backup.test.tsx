@@ -56,12 +56,14 @@ it('offers a full transfer by default and submits the same ZIP, even for more th
   for (const key of restored.selected) expect(sections).toHaveTextContent(key)
   await click('Preview import')
   await screen.findByText('Records · 513')
+  expect(screen.queryByText(/Warnings ·|Positions in previous columns/)).toBeNull()
   expect(screen.getByText('No changes have been applied.')).toBeVisible()
   expect(screen.queryByText('Import completed')).toBeNull()
   await click('Apply transfer')
   await screen.findByText('Catalog revision matches the import receipt')
   expect(screen.getByText('Import completed')).toBeVisible()
   expect(screen.getByText('Records imported · 513')).toBeVisible()
+  expect(screen.queryByText(/Warnings ·|Positions in previous columns/)).toBeNull()
   expect(screen.getByText('Object definitions · 1')).toBeVisible()
   expect(screen.getByText('Processed sections · 7')).toBeVisible()
   expect(screen.getByText(/Record values and settings were not compared/)).toBeVisible()
@@ -272,15 +274,36 @@ it('requires confirmation, loads long reports in batches and only shows bounded 
   expect(document.body).not.toHaveTextContent(/private/i)
 })
 
-it('does not request confirmation of a loss for ranks already ignored by the source', async () => {
+it('keeps an older server’s inactive ranks readable without reporting a change or requiring loss confirmation', async () => {
   const review = { ...restored, warnings: ['legacy_board_inactive'] }
   await mount(Response.json(entire), Response.json(review), Response.json(review), Response.json({ revision: review.revision }))
   await click('Preview import')
-  expect(await screen.findByText('Automatic adjustments · 1')).toBeVisible()
+  expect(await screen.findByText('Positions in previous columns')).toBeVisible()
+  expect(screen.queryByText(/Automatic adjustments/)).toBeNull()
   expect(screen.queryByText(/Warnings ·/)).toBeNull()
   await click('Apply transfer')
   expect(await screen.findByText('Import completed')).toBeVisible()
-  expect(screen.getByText('Automatic adjustments · 1')).toBeVisible()
+  expect(screen.getByText('Positions in previous columns')).toBeVisible()
+})
+
+it('keeps real Kanban omissions in the warning report when the server skips inactive positions', async () => {
+  const examples = ['duplicatePosition', 'missingRecord', 'unsupportedField', 'unknownOption'].map(setting =>
+    ({ section: 'kanban', object: 'Order', field: 'status', setting }))
+  const review = { ...restored, warnings: ['legacy_board_position'],
+    warningDetails: [{ code: 'legacy_board_position', count: 4, examples }] }
+  await mount(Response.json(entire), Response.json(review), Response.json(review), Response.json({ revision: review.revision }))
+  await click('Preview import')
+  expect(await screen.findByText('Warnings · 1')).toBeVisible()
+  expect(screen.queryByText('Positions in previous columns')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Apply transfer' })).toBeNull()
+  await click('Transfer with omissions')
+  await screen.findByText('Catalog revision matches the import receipt')
+  expect(screen.getByText('Import completed with warnings')).toBeVisible()
+  expect(screen.queryByText('Positions in previous columns')).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: /Occurrences · 4/ }))
+  const details = screen.getByRole('list', { name: 'Archive details' })
+  expect(within(details).getAllByRole('listitem')).toHaveLength(4)
+  for (const { setting } of examples) expect(details).toHaveTextContent('Setting ' + setting + ' (')
 })
 
 it('omits invalid position identifiers and arbitrary column text while keeping the diagnostic available', async () => {
@@ -297,13 +320,13 @@ it('omits invalid position identifiers and arbitrary column text while keeping t
   await userEvent.click(await screen.findByRole('button', { name: /Occurrences · 4/ }))
   expect(screen.getByText(/Order.*status.*columnMismatch/)).toBeVisible()
   expect(screen.getByText(new RegExp('Record ' + source + '$'))).toBeVisible()
-  expect(screen.getByText(new RegExp('Record ' + target + '.*Current column review_2'))).toBeVisible()
-  expect(document.body).not.toHaveTextContent(/private|Saved column|pppppp|00000000-/i)
+  expect(screen.getByText(new RegExp('Record ' + target + '.*Column from the record review_2'))).toBeVisible()
+  expect(document.body).not.toHaveTextContent(/private|Manual position from column|pppppp|00000000-/i)
 })
 
 it('distinguishes inactive board positions from lost ranks and missing pipeline layouts', async () => {
   const ids = [source, target, '088c1a0b-9ef0-413e-9228-3da24c7acc04', 'ad323fb5-47ed-40f1-b68c-cfe1902daed7']
-  const columns = [['v:new', 'v:closed'], ['u', 'v:open'], ['v:closed', 'u'], ['v:review', 'v:' + source]]
+  const columns = [['v:in_progress', 'v:completed'], ['u', 'v:open'], ['v:closed', 'u'], ['v:review', 'v:' + source]]
   const { i18n } = await mount(Response.json(entire), Response.json({ ...restored, warningDetails: [
     { code: 'legacy_board_inactive', count: 4, examples: ids.map((recordId, index) => ({
       section: 'kanban', object: 'Order', field: 'status', setting: 'columnMismatch', recordId,
@@ -317,16 +340,16 @@ it('distinguishes inactive board positions from lost ranks and missing pipeline 
   ] }))
   await click('Preview import')
   await screen.findByText('Warnings · 2')
-  expect(screen.getByText('Automatic adjustments · 1')).toBeVisible()
+  expect(screen.getByText('Positions in previous columns')).toBeVisible()
   act(() => i18n.activate('ru'))
   await userEvent.click(screen.getByRole('button', { name: /Срабатываний · 4/ }))
   await userEvent.click(screen.getByRole('button', { name: /Срабатываний · 1/ }))
-  const details = within(screen.getByRole('region', { name: 'Автоматические изменения' }))
+  const details = within(screen.getByRole('region', { name: 'Позиции в прежних колонках' }))
   for (const id of ids) expect(details.getByText(new RegExp('Order.*status.*Запись ' + id))).toBeVisible()
-  expect(details.getByText(/Сохранённая колонка new.*Текущая колонка closed/)).toBeVisible()
-  expect(details.getByText(/Сохранённая колонка без значения.*Текущая колонка open/)).toBeVisible()
-  expect(details.getByText(/Сохранённая колонка closed.*Текущая колонка без значения/)).toBeVisible()
-  expect(details.getByText(new RegExp('Сохранённая колонка review.*Текущая колонка ' + source))).toBeVisible()
+  expect(details.getByText(/Ручная позиция из колонки in_progress.*Колонка по данным карточки completed/)).toBeVisible()
+  expect(details.getByText(/Ручная позиция из колонки без значения.*Колонка по данным карточки open/)).toBeVisible()
+  expect(details.getByText(/Ручная позиция из колонки closed.*Колонка по данным карточки без значения/)).toBeVisible()
+  expect(details.getByText(new RegExp('Ручная позиция из колонки review.*Колонка по данным карточки ' + source))).toBeVisible()
   expect(document.body).not.toHaveTextContent(/private/i)
   expect(screen.getByText(/Order.*status.*запись не найдена/)).toBeVisible()
   expect(screen.getByText(/истории переходов/)).toBeVisible()

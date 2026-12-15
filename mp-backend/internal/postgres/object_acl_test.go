@@ -2,16 +2,95 @@ package postgres
 
 import (
 	"errors"
+	"io/fs"
 	"reflect"
 	"slices"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
+	"mpcrm/resources"
 )
+
+func TestDelegatedRoleInspectionRequiresBothGrants(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, nil)
+	accounts := repo.service.Accounts()
+	invite, err := accounts.IssueInvitation(ctx, admin, "role.reader", time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := iam.NewRegistration(accounts).Register(ctx, "role.reader", "a fixture-only password", &invite); err != nil {
+		t.Fatal(err)
+	}
+	id, _, err := accounts.Credential(ctx, "role.reader")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := iam.Principal{SubjectID: id}
+	role, err := repo.Create(ctx, admin, "Role", records.Change{Values: map[string]any{
+		"name": "Reader", "key": "reader", "users": []any{map[string]any{"id": id}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	def, err := fs.ReadFile(resources.Factory(), metadata.GeneralRoleTemplatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.files[metadata.GeneralRoleTemplatePath] = &fstest.MapFile{Data: def}
+	const grant = `{"reader":{"read":{}}}`
+	repo.publishAdminPolicy(t, "roles", grant)
+	inspect := func(want error) metadata.RoleInspection {
+		t.Helper()
+		view, err := repo.InspectRole(ctx, reader, metadata.GeneralRoleKey)
+		if !errors.Is(err, want) || err != nil && view.Policies != nil {
+			t.Fatalf("inspecting general: %v, want %v", err, want)
+		}
+		return view
+	}
+	inspect(records.ErrForbidden) // roles.read cannot grant Role access by itself.
+	allow := func(scope string, fields []string) {
+		t.Helper()
+		policy, _ := repo.catalog.RecordACL("Role", map[string]bool{metadata.GeneralRoleID: true})
+		policy.Grants = append(policy.Grants, metadata.RoleGrant{RoleID: role.ID, Action: "read", Scope: scope, Fields: fields})
+		if err := repo.publishACL(ctx, admin, "Role", policy); err != nil {
+			t.Fatal(err)
+		}
+	}
+	allow("own", nil)
+	inspect(records.ErrNotFound)
+	allow("all", []string{"name"})
+	inspect(records.ErrNotFound)
+	allow("all", nil)
+	view := inspect(nil)
+	if view.RoleID != metadata.GeneralRoleID || view.Revision != repo.catalog.Digest() ||
+		view.Definition.Objects.OwnerField != "createdBy" || len(view.Policies["Role"].Grants) == 0 {
+		t.Fatal("incomplete role projection")
+	}
+	for object, p := range view.Policies {
+		if p.Grants == nil {
+			t.Fatalf("null grant collection for %s", object)
+		}
+		for _, g := range p.Grants {
+			if g.RoleID != view.RoleID {
+				t.Fatalf("unrelated role in %s", object)
+			}
+		}
+	}
+	repo.publishAdminPolicy(t, "users", grant)
+	repo.publishAdminPolicy(t, "roles", `{"reader":{}}`)
+	inspect(records.ErrForbidden)
+	if row, err := repo.Get(ctx, reader, "Role", metadata.GeneralRoleID); err != nil || row.Values["key"] != metadata.GeneralRoleKey {
+		t.Fatalf("ordinary role reference unavailable: %v", err)
+	} else if _, ok := row.Values["users"]; ok {
+		t.Fatal("users.read exposed role members")
+	}
+}
 
 func TestObjectACLResolvesOnlyLiveMembershipsAndPreservesScopeFieldPairs(t *testing.T) {
 	ctx := t.Context()

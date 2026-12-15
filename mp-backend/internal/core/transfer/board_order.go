@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/records"
 )
 
@@ -79,13 +80,27 @@ func (b *presentationBuilder) boardPosition(owner, key string, values, rows map[
 	if !valid {
 		return BoardPosition{}, "unsupportedField"
 	}
-	if column != "u" && (!strings.HasPrefix(column, "v:") || len(column) == 2) {
-		return BoardPosition{}, "unknownOption"
-	}
 	value, present := source[key]
 	taskStage := owner == "Task" && key == "stageId"
 	taskOutcome := owner == "Task" && key == "taskOutcome"
 	kind, _, _ := b.cat.RecordField(object, field)
+	if column != "u" {
+		saved, prefixed := strings.CutPrefix(column, "v:")
+		switch {
+		case taskStage:
+			valid = records.ValidID(saved)
+		case taskOutcome:
+			valid = TaskOutcomeStatus(saved) != ""
+		case kind.Type == "boolean":
+			valid = slices.Contains(choices, saved)
+		default:
+			// A former enum option may have been removed from the catalogue.
+			valid = fieldtypes.ValidOption(saved)
+		}
+		if !prefixed || !valid {
+			return BoardPosition{}, "unknownOption"
+		}
+	}
 	current, ok := sourceBoardColumn(value, choices, kind.Type == "boolean", taskStage || taskOutcome)
 	if taskOutcome && value != nil && TaskOutcomeStatus(stringValue(source, key)) == "" {
 		return BoardPosition{}, "unknownOption"
@@ -109,7 +124,7 @@ func (b *presentationBuilder) boardPosition(owner, key string, values, rows map[
 		return BoardPosition{}, "unknownOption"
 	}
 	if column != current {
-		return BoardPosition{object, field, current, id, 0}, inactiveBoardPosition
+		return BoardPosition{}, inactiveBoardPosition
 	}
 	return BoardPosition{object, field, target, id, rank}, ""
 }

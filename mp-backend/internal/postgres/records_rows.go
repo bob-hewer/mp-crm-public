@@ -44,6 +44,7 @@ func (g *recordGraph) writeRecords() error {
 		return nil
 	}
 	batch := new(pgx.Batch)
+	g.releaseBoardPositions(batch, existing)
 	// PostgreSQL checks uniqueness before the next row is written. When
 	// multiple existing rows submit the same unique field, release the
 	// explicitly addressed keys first so even cyclic exchanges are possible.

@@ -37,7 +37,7 @@ import { fieldVisible, label } from './schema'
 type Props = Screen & {
   opening: ReturnType<typeof recordOpening>
   requestLeave: Ref<(proceed: () => void) => void>
-  id: string; draft: boolean; admin: boolean; previous?: string; next?: string; refresh: () => void; onClose: () => void
+  id: string; draft: boolean; admin: boolean; canReadRoles?: boolean; previous?: string; next?: string; refresh: () => void; onClose: () => void
 }
 
 // Keep the panel size while paging. Each address owns a fresh edit session.
@@ -232,7 +232,7 @@ function CardSession(props: Props & {
         onClick={disabled || !dirty ? undefined : () => save.mutate('draft')} />
       <ButtonControl label={t('create')} appearance={primary} disabled={disabled} onClick={() => save.mutate('create')} />
     </>}
-    {props.admin && !draft && snapshot && !paused && !editing &&
+    {(props.admin || props.canReadRoles) && !draft && snapshot && !paused && !editing &&
       <IdentityActions {...props} row={snapshot} disabled={blocked} />}
     {object === 'PlanningResource' && !draft && snapshot && !paused && !editing &&
       <ResourceSchedule dark={dark} csrfToken={csrfToken} row={snapshot} disabled={blocked} />}

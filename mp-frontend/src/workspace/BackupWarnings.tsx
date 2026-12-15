@@ -10,8 +10,8 @@ import { objectKey } from './schema'
 // Removed fields may not exist in the current schema. Only display technical
 // identifiers, never an arbitrary message, expression or value from the ZIP.
 const path = z.string().max(160).regex(/^(?:\$?[a-zA-Z_][a-zA-Z_0-9]*\.)*(?:\$?[a-zA-Z_][a-zA-Z_0-9]*|\*)$/)
-// Mirror warningColumn on the server. An unassigned column, an enum key
-// and a task stage UUID are the only portable forms supplied by v1.
+// Older servers included inactive Kanban positions. Only accept the v1
+// unassigned column, an enum key or a task stage UUID in these diagnostics.
 const column = z.string().max(65).refine(key => key === 'u' || /^v:[a-z][a-z0-9_]{0,62}$/.test(key) ||
   key.startsWith('v:') && recordRow.shape.id.safeParse(key.slice(2)).success)
 const location = z.object({
@@ -50,8 +50,8 @@ export function mergeWarnings(...reports: (z.infer<typeof warningReport> | undef
       })
     }
   }
-  // These positions were already excluded by the source board. Preserve
-  // the diagnostics without presenting the conversion as a lost ordering.
+  // The current server omits inactive ranks. Keep earlier reports readable
+  // without asking for confirmation of an ordering loss.
   const automatic: Warning[] = []
   const warnings: Warning[] = []
   for (const item of merged.values()) {
@@ -124,12 +124,12 @@ export function BackupWarnings({ warnings, dark, automatic = false }: { warnings
   for (const warning of warnings) groups[warningGroup(warning.code, known('warning.' + warning.code))].push(warning)
   return <section className="grid min-w-0 gap-3">
     <header>
-      <h2 className="font-semibold">{b(automatic ? 'automatic' : 'warnings')} · {warnings.length}</h2>
+      <h2 className="font-semibold">{automatic ? b('previousColumns') : b('warnings') + ' · ' + warnings.length}</h2>
       {!automatic && warnings.some(item => item.count) && <p className="text-sm text-muted">{b('warningHint')}</p>}
     </header>
     {Object.entries(groups).map(([group, items]) => {
       if (!items.length) return null
-      const title = automatic ? b('automatic') : b('warningGroup.' + group)
+      const title = automatic ? b('previousColumns') : b('warningGroup.' + group)
       return <section key={group} aria-label={title} className="grid min-w-0 gap-1 text-sm">
         {!automatic && <h3 className="font-semibold">{title} · {items.length}</h3>}
         <ul className="divide-y divide-divider rounded-lg border border-divider bg-surface">

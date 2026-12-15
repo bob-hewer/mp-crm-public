@@ -22,6 +22,7 @@ export const workspaceSnapshot = z.object({
   adminActions: z.object({
     jobs: actions, metadata: actions, storage: actions, apiKeys: actions, actions, crm: actions, tasks: actions,
     audit: actions, automations: actions, triggers: actions, webhooks: actions,
+    users: actions, roles: actions, sharedFilters: actions,
   }).optional(),
 })
 export type WorkspaceSnapshot = z.infer<typeof workspaceSnapshot>

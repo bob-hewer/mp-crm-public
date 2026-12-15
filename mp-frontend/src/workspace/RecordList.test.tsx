@@ -179,6 +179,107 @@ async function option(name: string) {
   await userEvent.click(await screen.findByRole('menuitem', { name }))
 }
 
+async function delegatedFilter(extra: object) {
+  const workspace = { workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+    canManage: false, adminActions: { sharedFilters: ['update'] } }
+  const item = { ...shared, editable: true, ...extra }
+  const saved = { ...data, preferences: { ...data.preferences, defaultId: second }, items: [item] }
+  const write = vi.fn(async (_url: string, init: RequestInit) => {
+    if (init.method === 'DELETE') {
+      saved.items = []
+      return new Response(null, { status: 204 })
+    }
+    const updated = { id: init.method === 'POST' ? first : second, editable: true, ...JSON.parse(String(init.body)),
+      version: init.method === 'POST' ? 1 : 3 }
+    saved.items = init.method === 'POST' ? [item, updated] : [updated]
+    return Response.json(updated)
+  })
+  vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+    if (url.endsWith('/workspace') || url.endsWith('/workspace/preferences')) return Response.json(workspace)
+    if (url.endsWith('/actions')) return Response.json({ items: [] })
+    return init.method === 'GET' ? Response.json(saved) : write(url, init)
+  })
+  function List() {
+    const preferences = useWorkspacePreferences('tester', 'session')
+    return <RecordList dark={false} schema={schema} item={{ object: schema.object, navigation: true, actions: ['read'] }}
+      csrfToken="session" open={vi.fn()} refresh={vi.fn()} preferences={preferences} />
+  }
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}><List /></QueryClientProvider></I18nProvider>)
+  await screen.findByRole('tab', { selected: true, name: 'Team' })
+  return write
+}
+
+it('allows a shared filter delegate to publish only the predicate of a view with columns and sorting', async () => {
+  const filter = { field: 'name', op: 'eq', value: 'First' }
+  const write = await delegatedFilter({ filter, columns: [{ field: 'name' }], sort: [{ field: 'name' }] })
+  await userEvent.click(screen.getByRole('button', { name: 'View options' }))
+  await screen.findByRole('menuitem', { name: 'Save view' })
+  for (const name of ['Update view', 'Delete view', 'Publish display settings']) expect(screen.queryByRole('menuitem', { name })).toBeNull()
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Save view' }))
+  const form = within(await screen.findByRole('dialog', { name: 'Save view' }))
+  await userEvent.type(form.getByRole('textbox'), 'New filter')
+  expect(form.getByRole('switch', { name: 'Save only the filter' })).not.toBeChecked()
+  await userEvent.click(form.getByRole('combobox', { name: 'Visibility' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Shared' }))
+  const toggle = form.getByRole('switch', { name: 'Save only the filter' })
+  expect(toggle).toBeChecked()
+  expect(toggle).toBeDisabled()
+  await userEvent.click(form.getByRole('combobox', { name: 'Visibility' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Personal' }))
+  expect(toggle).not.toBeChecked()
+  expect(toggle).toBeEnabled()
+  await userEvent.click(form.getByRole('combobox', { name: 'Visibility' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Shared' }))
+  await userEvent.click(form.getByRole('button', { name: 'Save view' }))
+  await waitFor(() => expect(write).toHaveBeenCalledOnce())
+  const [url, init] = write.mock.calls[0]
+  expect(url).toBe('/api/web/records/Order/views')
+  expect(init.method).toBe('POST')
+  expect(JSON.parse(String(init.body))).toEqual({ name: 'New filter', scope: 'shared', filter })
+})
+
+it('lets a delegate update or delete an editable shared filter at the displayed version', async () => {
+  const filter = { field: 'name', op: 'eq', value: 'First' }
+  const write = await delegatedFilter({ filter })
+  await option('Update view')
+  const form = within(await screen.findByRole('dialog', { name: 'Update view' }))
+  expect(form.queryByRole('combobox', { name: 'Visibility' })).toBeNull()
+  expect(form.getByRole('switch', { name: 'Save only the filter' })).toBeDisabled()
+  await userEvent.type(form.getByRole('textbox'), ' two')
+  await userEvent.click(form.getByRole('button', { name: 'Update view' }))
+  await screen.findByRole('tab', { selected: true, name: 'Team two' })
+  const [url, init] = write.mock.calls[0]
+  expect(url).toBe('/api/web/records/Order/views/' + second)
+  expect(init.method).toBe('PUT')
+  expect(JSON.parse(String(init.body))).toEqual({ name: 'Team two', version: 2, scope: 'shared', filter })
+  await option('Delete view')
+  await userEvent.click(screen.getByRole('button', { name: 'Delete view' }))
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(2))
+  expect(write.mock.calls[1][0]).toBe(url + '?version=3')
+  expect(write.mock.calls[1][1].method).toBe('DELETE')
+})
+
+it('keeps new views personal when the shared filter delegate has no active predicate', async () => {
+  await delegatedFilter({ filter: { field: 'name', op: 'eq', value: 'First' } })
+  await userEvent.click(screen.getByRole('button', { name: /Remove · .*First/ }))
+  await userEvent.click(screen.getByRole('button', { name: 'View options' }))
+  expect(await screen.findByRole('menuitem', { name: 'Update view' })).toHaveAttribute('aria-disabled', 'true')
+  expect(screen.getByRole('menuitem', { name: 'Delete view' })).not.toHaveAttribute('aria-disabled', 'true')
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Save view' }))
+  const form = within(await screen.findByRole('dialog', { name: 'Save view' }))
+  expect(form.queryByRole('combobox', { name: 'Visibility' })).toBeNull()
+  expect(form.queryByRole('switch', { name: 'Save only the filter' })).toBeNull()
+})
+
+it('preserves the full shared view editor for administrators', async () => {
+  const item = { ...shared, editable: true, filter: { field: 'name', op: 'eq', value: 'First' }, sort: [{ field: 'name' }] }
+  await open({ ...data, canCreateShared: true, items: [item], preferences: { ...data.preferences, defaultId: second } })
+  await option('Update view')
+  const toggle = screen.getByRole('switch', { name: 'Save only the filter' })
+  expect(toggle).toBeEnabled()
+  expect(toggle).not.toBeChecked()
+})
+
 function adminView(manage = true, privateRule = false) {
   const key = 'recordViews.Order'
   const rule = { view: privateRule ? first : second, tone: { palette: 'amber', shade: '400' } }

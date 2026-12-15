@@ -201,7 +201,9 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   const filter = combineFilter(current.filter, quick)
   const missingPreset = quick.some(item => !presets.some(next => next.id === item.id && next.version === item.version))
   const criteria = { search, filter }
-  const editable = selected?.editable && (selected.scope === 'personal' ? canCreatePersonal : canCreateShared)
+  const canShareFilter = canCreatePersonal && workspace?.adminActions?.sharedFilters?.includes('update') === true
+  const preset = !!selected?.filter && !selected.columns?.length && !selected.sort?.length
+  const editable = selected?.editable && (selected.scope === 'personal' ? canCreatePersonal : canCreateShared || canShareFilter && preset)
   const canPublish = props.admin && workspace?.canManage && (modes.some(key => key === active)
     || active === picked && selected?.scope === 'shared' && editable)
   const publishable = dialog === 'publish' && canPublish && shareableSettings(schema, list.items, options)
@@ -349,7 +351,8 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   }
   if (canCreate) commands.push({ id: 'save', label: t('saveView'), disabled: saveDisabled, onClick: () => editor() })
   if (selected && active === picked) {
-    if (editable) commands.push({ id: 'update', label: t('updateView'), disabled: saveDisabled, onClick: () => editor(true) })
+    if (editable) commands.push({ id: 'update', label: t('updateView'),
+      disabled: saveDisabled || selected.scope === 'shared' && !canCreateShared && !filter, onClick: () => editor(true) })
     if (editable && selected.scope === 'personal') commands.push({
       id: 'share', label: t('sendCopy'), disabled: busy, onClick: () => show('share'),
     })
@@ -460,9 +463,9 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
         lines={rows === 'table' ? appearance.lines : undefined} list={rows === 'list'} styles={styles} settings={options}
         apply={(fields, styles, patch) => { updateSettings(patch); change({ fields, styles }) }} />}
       {(dialog === 'save' && canCreate || dialog === 'update' && editable) && <ViewDialog dark={dark} personal={canCreatePersonal}
-        shared={canCreateShared} close={() => { if (!save.isPending) { save.reset(); close() } }} pending={save.isPending}
+        shared={canCreateShared} sharedFilter={canShareFilter} close={() => { if (!save.isPending) { save.reset(); close() } }} pending={save.isPending}
         error={save.error} active={dialog === 'update' ? selected : undefined} disabled={saveDisabled}
-        hasFilter={!!filter} preset={dialog === 'update' && !!selected?.filter && !selected.columns && !selected.sort}
+        hasFilter={!!filter} preset={dialog === 'update' && preset}
         save={(name, scope, filterOnly) => save.mutate({ name, scope, filterOnly })} />}
     </>}
   </Tabs.Root>

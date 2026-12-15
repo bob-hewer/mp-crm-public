@@ -1232,6 +1232,52 @@ test('quick filters combine saved conditions without changing columns and save o
   await expect(page.getByRole('tab', { name: 'Paired' })).toHaveAttribute('aria-selected', 'true')
 })
 
+test('a shared filter delegate saves only a filter and cannot edit a shared view', async ({ page, iam }) => {
+  iam.canManageTheme = false
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 0, values: {} }, personal: { revision: 0, values: {} },
+    canManage: false, adminActions: { crm: ['read'], sharedFilters: ['update'] },
+  } }))
+  const filter = { field: 'stage', op: 'eq', value: 'new' }
+  const view = { id: '95e42062-6aa6-4f4b-88be-bb32837def93', name: 'Team view', scope: 'shared',
+    editable: false, version: 1, filter, columns: [{ field: 'name' }], sort: [{ field: 'name' }] }
+  const items: object[] = [view]
+  await page.route('**/api/web/records/Order/views', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: {
+      items, preferences: { version: 1, favorites: [], defaultId: view.id }, canCreatePersonal: true, canCreateShared: false,
+    } })
+    expect(req.method()).toBe('POST')
+    expect(req.postDataJSON()).toEqual({ name: 'Team filter', scope: 'shared', filter })
+    const saved = { ...req.postDataJSON(), version: 1, editable: true, id: '95e42062-6aa6-4f4b-88be-bb32837def94' }
+    items.push(saved)
+    return route.fulfill({ json: saved, status: 201 })
+  })
+  await page.goto('/crm/Order')
+  await expect(page.getByRole('tab', { name: view.name })).toHaveAttribute('aria-selected', 'true')
+  const options = page.getByRole('button', { name: 'View options' })
+  await page.getByRole('tab', { name: view.name }).hover()
+  await options.click()
+  await expect(page.getByRole('menuitem', { name: 'Save view' })).toBeVisible()
+  for (const name of ['Update view', 'Delete view']) await expect(page.getByRole('menuitem', { name })).toHaveCount(0)
+  await page.getByRole('menuitem', { name: 'Save view' }).click()
+  const modal = page.getByRole('dialog')
+  await modal.getByRole('textbox').fill('Team filter')
+  await modal.getByRole('combobox', { name: 'Visibility' }).click()
+  await page.getByRole('option', { name: 'Shared' }).click()
+  const toggle = modal.getByRole('switch', { name: 'Save only the filter' })
+  await expect(toggle).toBeChecked()
+  await expect(toggle).toBeDisabled()
+  await modal.getByRole('button', { name: 'Save view' }).click()
+  await expect(page.getByRole('tab', { name: 'Team filter' })).toHaveAttribute('aria-selected', 'true')
+  await page.getByRole('tab', { name: 'Team filter' }).hover()
+  await options.click()
+  for (const name of ['Update view', 'Delete view']) await expect(page.getByRole('menuitem', { name })).toBeVisible()
+  await page.getByRole('menuitem', { name: 'Update view' }).click()
+  await expect(toggle).toBeChecked()
+  await expect(toggle).toBeDisabled()
+})
+
 test('the widget menu moves fields into a new row without duplicating placements', async ({ page }) => {
   await useHeadline(page)
   await page.goto('/crm/Order/record/' + id)

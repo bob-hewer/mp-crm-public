@@ -123,7 +123,7 @@
   "backup.section.table": "Таблица",
   "backup.section.task": "Задачи",
   "backup.section.relation": "Связанные записи",
-  "backup.automatic": "Автоматические изменения",
+  "backup.previousColumns": "Позиции в прежних колонках",
   "backup.warningGroup.access": "Доступ и данные",
   "backup.warningGroup.settings": "Настройки и поведение",
   "backup.warningGroup.appearance": "Оформление",
@@ -132,8 +132,8 @@
   "backup.examples": "Подробности из архива",
   "backup.showMore": "Показать ещё",
   "backup.record": "Запись",
-  "backup.savedColumn": "Сохранённая колонка",
-  "backup.currentColumn": "Текущая колонка",
+  "backup.savedColumn": "Ручная позиция из колонки",
+  "backup.currentColumn": "Колонка по данным карточки",
   "backup.emptyColumn": "без значения",
   "backup.object": "Объект",
   "backup.field": "Поле",
@@ -317,6 +317,6 @@
   "backup.warningSetting.apiKeys.create": "выпуск ключей API",
   "backup.warningSetting.apiKeys.update": "управление выпущенными ключами API",
   "backup.warningSetting.apiKeys.*": "просмотр, выпуск и изменение ключей API",
-  "backup.warning.legacy_board_inactive": "У части карточек позиция осталась в прежней колонке. Старая доска уже не учитывала её при сортировке. Текущая стадия сохранена.",
+  "backup.warning.legacy_board_inactive": "После смены колонки прежняя доска уже не учитывала эти позиции. При переносе карточки остаются в текущих колонках.",
   "backup.warning.legacy_pipeline_presentation": "В карточке время входа и длительность видны на панели стадий и в истории переходов. Для отдельных колонок или подписей нет соответствия."
 }

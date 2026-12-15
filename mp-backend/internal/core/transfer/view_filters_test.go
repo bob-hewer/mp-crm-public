@@ -148,7 +148,7 @@ func TestLegacyPresentationBoardPositions(t *testing.T) {
 	}
 	sections["records:Batch"] = []byte(`{"` + id + `":{"values":{"stage":"b"}}}`)
 	result, err = ConvertPresentation(cat, sections)
-	if err != nil || !slices.Equal(result.Warnings, []string{"legacy_board_inactive"}) || len(result.BoardPositions) != 0 {
+	if err != nil || len(result.Warnings)+len(result.WarningDetails) != 0 || len(result.BoardPositions) != 0 {
 		t.Fatal(err, result)
 	}
 }
@@ -166,6 +166,10 @@ func TestLegacyBooleanBoardPosition(t *testing.T) {
 	data["column_key"] = "u"
 	if _, reason := b.boardPosition("Batch", "sent", data, rows, 100, nil); reason != "columnMismatch" {
 		t.Fatal("false treated as unassigned")
+	}
+	data["column_key"] = "v:other"
+	if _, reason := b.boardPosition("Batch", "sent", data, rows, 100, nil); reason != "unknownOption" {
+		t.Fatal("invalid boolean column treated as inactive")
 	}
 }
 

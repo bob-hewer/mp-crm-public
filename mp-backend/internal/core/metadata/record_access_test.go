@@ -35,6 +35,39 @@ func TestAdministratorUsesOnlyPublishedResourceActions(t *testing.T) {
 	}
 }
 
+func TestIdentityMembershipsNeedRoleDirectoryAndRecordGrants(t *testing.T) {
+	for _, directory := range []string{"users", "roles"} {
+		c, err := Load(resources.Factory(), sourceFiles(map[string]string{
+			"acl/admin/" + directory + ".json": `{"general":{"read":{}}}`,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		actor := access.Membership{Roles: map[string]bool{GeneralRoleID: true}}
+		for object, members := range map[string][]string{
+			"User": {"groups", "roles"}, "Role": {"users", "groups"}, "Group": {"users", "roles"},
+		} {
+			d, ok := c.RecordPermissions(object, actor)
+			if !ok || !d.AllowsObject(object, "read") || !d.Permits("read", ScopeAll, "name") ||
+				d.AllowsObject(object, "update") || d.AllowsObject(object, "create") || d.AllowsObject(object, "delete") {
+				t.Fatalf("ordinary %s access changed by %s.read", object, directory)
+			}
+			if object == "User" && !d.Permits("read", ScopeAll, "login") || object == "Role" && !d.Permits("read", ScopeAll, "key") {
+				t.Errorf("ordinary %s field access changed", object)
+			}
+			admin, _ := c.RecordPermissions(object, access.Membership{Administrator: true})
+			for _, field := range members {
+				if got := d.Permits("read", ScopeAll, field); got != (directory == "roles") {
+					t.Errorf("%s.read exposed %s.%s = %v", directory, object, field, got)
+				}
+				if !admin.Permits("read", ScopeAll, field) {
+					t.Errorf("administrator lost %s.%s", object, field)
+				}
+			}
+		}
+	}
+}
+
 func TestProtectedSettingForConfigurableFieldTypes(t *testing.T) {
 	c, err := Load(resources.Factory(), nil)
 	if err != nil {

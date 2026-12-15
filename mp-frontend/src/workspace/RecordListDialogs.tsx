@@ -29,10 +29,11 @@ export function SearchDialog({ dark, value, close, apply }: Props & { value?: st
   </Modal>
 }
 
-export function ViewDialog({ dark, active, save, close, personal, shared, pending, disabled, error, hasFilter, preset }: Props & {
+export function ViewDialog({ dark, active, save, close, personal, shared, sharedFilter, pending, disabled, error, hasFilter, preset }: Props & {
   active?: { name: string; scope: string }
   personal: boolean
   shared: boolean
+  sharedFilter: boolean
   pending: boolean
   disabled: boolean
   error: unknown
@@ -43,16 +44,19 @@ export function ViewDialog({ dark, active, save, close, personal, shared, pendin
   const { t, primary, problem } = useLabels(dark)
   const [name, setName] = useState(active?.name ?? '')
   const [scope, setScope] = useState(active?.scope ?? (personal ? 'personal' : 'shared'))
-  const [filterOnly, setFilterOnly] = useState(hasFilter && preset)
-  const allowed = scope === 'personal' ? personal : shared
+  const [chosenFilterOnly, setFilterOnly] = useState(hasFilter && preset)
+  const canShare = shared || sharedFilter && hasFilter
+  const requireFilter = scope === 'shared' && !shared
+  const filterOnly = requireFilter || chosenFilterOnly
+  const allowed = scope === 'personal' ? personal : canShare
   const title = t(active ? 'updateView' : 'saveView')
   return <Modal open onClose={close} title={title}>
     <FieldSet usage="admin">
       <div className="grid w-96 max-w-full gap-3 p-3">
         <TextEntry dark={dark} label={t('viewName')} value={name} change={setName} disabled={pending} />
-        {!active && personal && shared && <Choice dark={dark} label={t('visibility')} items={['personal', 'shared']}
+        {!active && personal && canShare && <Choice dark={dark} label={t('visibility')} items={['personal', 'shared']}
           value={scope} display={key => t(key + 'View')} change={setScope} disabled={pending} />}
-        {hasFilter && <Toggle dark={dark} label={t('filterOnly')} checked={filterOnly} change={setFilterOnly} />}
+        {hasFilter && <Toggle dark={dark} label={t('filterOnly')} checked={filterOnly} disabled={pending || requireFilter} change={setFilterOnly} />}
         <p className="text-sm text-muted">{t(filterOnly ? 'filterStorage' : 'viewStorage')}</p>
         {!!error && <Alert tone="error" dark={dark} title={problem(error)} />}
         <ButtonControl label={title} appearance={{ ...primary, size: 'md' }}

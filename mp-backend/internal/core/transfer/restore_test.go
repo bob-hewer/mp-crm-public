@@ -53,6 +53,7 @@ func TestRestoreArchivePermissionRules(t *testing.T) {
 			"access_role_permission/4": rule("$admin.jobs", "*", "", "all"),
 			"access_role_permission/5": rule("Removed", "read", "", "all"),
 			"access_role_permission/6": rule("Book", "delete", "", "group"),
+			"access_role_permission/7": rule("$admin.settings", "update", "", "all"),
 		})},
 	}
 	if err := plan.permissions(); err != nil {
@@ -63,7 +64,7 @@ func TestRestoreArchivePermissionRules(t *testing.T) {
 		t.Fatal(plan.Warnings)
 	}
 	for index, expected := range []WarningLocation{
-		{Role: "reader", Section: "permissions", Setting: "jobs.*"},
+		{Role: "reader", Section: "permissions", Setting: "settings.update"},
 		{Role: "reader", Section: "permissions", Setting: "read", Object: "Removed"},
 		{Role: "reader", Section: "permissions", Setting: "delete", Object: "Book"},
 	} {
@@ -84,7 +85,7 @@ func TestRestoreArchivePermissionRules(t *testing.T) {
 			t.Fatal("field restriction lost", g.Action)
 		}
 	}
-	if !seen["read"] || !seen["create"] || !seen["update"] || plan.Admin[role]["jobs"]["update"] || !plan.Admin[role]["jobs"]["create"] || !plan.Admin[role]["jobs"]["read"] {
+	if !seen["read"] || !seen["create"] || !seen["update"] || !plan.Admin[role]["jobs"]["update"] || !plan.Admin[role]["jobs"]["create"] || !plan.Admin[role]["jobs"]["read"] || plan.Admin[role]["metadata"]["update"] {
 		t.Fatal("missing wildcard action")
 	}
 	if len(plan.Policies["Book"].Grants) != 1 {

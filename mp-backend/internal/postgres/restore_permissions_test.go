@@ -45,6 +45,11 @@ func TestRestoreArchiveTaskFolderPermissions(t *testing.T) {
 			"access_role_permission/10": obj{"role_id": editor, "object_key": "$admin.automations", "action": "update", "scope": "all"},
 			"access_role_permission/11": obj{"role_id": editor, "object_key": "$admin.webhooks", "action": "update", "scope": "all"},
 			"access_role_permission/12": obj{"role_id": editor, "object_key": "$admin.triggers", "action": "update", "scope": "all"},
+			"access_role_permission/13": obj{"role_id": editor, "object_key": "$admin.users", "action": "read", "scope": "all"},
+			"access_role_permission/14": obj{"role_id": common, "object_key": "$admin.roles", "action": "read", "scope": "all"},
+			"access_role_permission/15": obj{"role_id": editor, "object_key": "$admin.settings", "action": "read", "scope": "all"},
+			"access_role_permission/16": obj{"role_id": editor, "object_key": "$admin.sharedFilters", "action": "update", "scope": "all"},
+			"access_role_permission/17": obj{"role_id": common, "object_key": "$admin.jobs", "action": "update", "scope": "all"},
 		},
 	})
 	process := func(digest string) (transfer.Review, error) {
@@ -61,11 +66,11 @@ func TestRestoreArchiveTaskFolderPermissions(t *testing.T) {
 	f.launch(t)
 	cat := f.catalog.Snapshot()
 	for role, expected := range map[string]map[string]string{
-		metadata.GeneralRoleID: {"tasks": "read", "apiKeys": "read"},
-		editor:                 {"actions": "create", "audit": "read", "jobs": "create", "automations": "update", "triggers": "update", "webhooks": "update"},
+		metadata.GeneralRoleID: {"tasks": "read", "apiKeys": "read", "roles": "read", "jobs": "update"},
+		editor:                 {"actions": "create", "audit": "read", "jobs": "create", "automations": "update", "triggers": "update", "webhooks": "update", "users": "read", "metadata": "read", "sharedFilters": "update"},
 	} {
 		member := access.Membership{Roles: map[string]bool{role: true}}
-		for _, resource := range []string{"tasks", "crm", "apiKeys", "actions", "audit", "jobs", "automations", "triggers", "webhooks"} {
+		for _, resource := range []string{"tasks", "crm", "apiKeys", "actions", "audit", "jobs", "automations", "triggers", "webhooks", "users", "roles", "metadata", "storage", "sharedFilters"} {
 			for _, action := range []string{"read", "create", "update"} {
 				if cat.AllowsResource("admin", resource, action, member) != (expected[resource] == action) {
 					t.Fatal(role, resource, action)

@@ -60,18 +60,6 @@ func TestRestoreArchiveWarningBounds(t *testing.T) {
 	}
 }
 
-func TestBoardDiagnosticIdentifiers(t *testing.T) {
-	id := "11111111-1234-4123-a123-123456789013"
-	loc := WarningLocation{Section: "kanban", Setting: "columnMismatch", RecordID: id, SavedColumn: "v:secret name", CurrentColumn: "v:new"}
-	if got := loc.checked(); got.SavedColumn != "" || got.CurrentColumn != "v:new" || got.RecordID != id {
-		t.Fatal(got)
-	}
-	loc.Section = "history"
-	if got := loc.checked(); got.CurrentColumn != "" || got.RecordID != "" {
-		t.Fatal(got)
-	}
-}
-
 func TestAllRoleWarningLocationsSurviveMerge(t *testing.T) {
 	var p RestorePlan
 	var view Presentation

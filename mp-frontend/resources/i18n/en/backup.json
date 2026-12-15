@@ -123,7 +123,7 @@
   "backup.section.table": "Table",
   "backup.section.task": "Tasks",
   "backup.section.relation": "Related records",
-  "backup.automatic": "Automatic adjustments",
+  "backup.previousColumns": "Positions in previous columns",
   "backup.warningGroup.access": "Access and data",
   "backup.warningGroup.settings": "Settings and behavior",
   "backup.warningGroup.appearance": "Appearance",
@@ -132,8 +132,8 @@
   "backup.examples": "Archive details",
   "backup.showMore": "Show more",
   "backup.record": "Record",
-  "backup.savedColumn": "Saved column",
-  "backup.currentColumn": "Current column",
+  "backup.savedColumn": "Manual position from column",
+  "backup.currentColumn": "Column from the record",
   "backup.emptyColumn": "unassigned",
   "backup.object": "Object",
   "backup.field": "Field",
@@ -317,6 +317,6 @@
   "backup.warningSetting.apiKeys.create": "issue API keys",
   "backup.warningSetting.apiKeys.update": "manage issued API keys",
   "backup.warningSetting.apiKeys.*": "view, issue and edit API keys",
-  "backup.warning.legacy_board_inactive": "Some positions belonged to a previous column. The original board already ignored them when sorting. The current stage is retained.",
+  "backup.warning.legacy_board_inactive": "The original board ignored these positions after the cards changed columns. The transfer keeps the cards in their current columns.",
   "backup.warning.legacy_pipeline_presentation": "Entry and duration are available in the stage bar and history. Some standalone columns or labels have no equivalent."
 }

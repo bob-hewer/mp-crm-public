@@ -30,6 +30,10 @@ Automatic order uses the ordinary query sort and ID tie-breaker. For an ordinary
 
 For manual order on a checkbox or fixed single choice send `manual: true` to `POST /kanban` and omit `query.sort`. The response adds a positive `boardVersion`. The [board store](../../mp-backend/internal/postgres/board_order.go) shares a revision and record positions across views of one object grouped by the same field. A position applies only in its recorded column. Unpositioned records follow positioned records, with UUIDs breaking ties. The cursor includes the order mode and revision in its fingerprint and carries only the last readable card ID as its position. On continuation the server looks up that card's rank under the same query and current authorization. This extra lookup keeps private positions off the wire and prevents a skipped card if a preceding row leaves the selection. If the boundary card disappears, restart from the first page.
 
+The [view settings](../../mp-frontend/src/workspace/record-view-settings.ts) store the grouping field and order mode per tab. Automatic order uses the selected sort criteria on current values, so changes to a sort key take effect without rewriting other cards. Two tabs grouped by the same field can have different automatic sorts but share one manual order. Grouping by another field gives the board an independent set of positions. No per-board column is added to the record schema.
+
+Before a scalar update the [record writer](../../mp-backend/internal/postgres/records_rows.go) releases a manual position if its column differs from either the previous or the incoming field value. Checking both prevents a stale position from an earlier installation from taking effect when a card returns. A manual move places the card again in the same transaction. An ordinary edit leaves it unpositioned in its new column. Updating another field or writing the current value preserves a valid position.
+
 Send a manual drop to `POST /kanban/move` with `position` and without `orderField` or `order`.
 
 ```json

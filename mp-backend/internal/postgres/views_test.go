@@ -183,6 +183,114 @@ func TestSavedViewAccess(t *testing.T) {
 	}
 }
 
+func TestSharedFilterDelegation(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Deal.json":  {Data: []byte(`{"fields":{"secret":{"type":"short_text"}}}`)},
+		"definition/objects/Other.json": {Data: []byte(`{}`)},
+	})
+	editor := discussionMember(t, repo, admin, "filter.editor")
+	accounts := repo.service.Accounts()
+	key, err := accounts.IssueRecordKey(ctx, admin, "Filter reader", []string{iam.RecordReadScope, iam.RecordWriteScope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := accounts.AuthenticateKey(ctx, key.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := fCreate(t, repo, admin, "Role", map[string]any{"name": "Editor", "key": "editor",
+		"users": []any{map[string]any{"id": editor.SubjectID}, map[string]any{"id": api.SubjectID}}})
+	policy := records.ObjectACL{Grants: []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all", Fields: []string{"name"}}}}
+	if err := repo.publishACL(ctx, admin, "Deal", policy); err != nil {
+		t.Fatal(err)
+	}
+	filter := records.ViewSpec{Name: "Open", Scope: records.SharedView, Filter: json.RawMessage(`{"field":"name","op":"eq","value":"open"}`)}
+	if _, err := repo.CreateView(ctx, editor, "Deal", filter); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("object read alone allowed publication", err)
+	}
+	repo.publishAdminPolicy(t, "sharedFilters", `{"editor":{"update":{}}}`)
+	if _, err := repo.CreateView(ctx, editor, "Other", filter); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("published for an unreadable object", err)
+	}
+	if _, err := repo.CreateView(ctx, api, "Deal", filter); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("record key used an administrative grant", err)
+	}
+	create := func(owner iam.Principal, spec records.ViewSpec) records.SavedView {
+		t.Helper()
+		view, err := repo.CreateView(ctx, owner, "Deal", spec)
+		if err != nil || !view.Editable {
+			t.Fatal(view, err)
+		}
+		return view
+	}
+	saved := create(editor, filter)
+	other := create(admin, filter)
+	private := filter
+	private.Scope = records.PersonalView
+	mine := create(editor, private)
+	theirs := create(admin, private)
+	if _, err := repo.ReplaceView(ctx, editor, "Deal", theirs.ID, 1, private); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("updated a private filter of another user", err)
+	}
+	if err := repo.DeleteView(ctx, editor, "Deal", theirs.ID, 1); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("deleted a private filter of another user", err)
+	}
+	if _, err := repo.ReplaceView(ctx, editor, "Deal", other.ID, 1, private); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("changed the scope", err)
+	}
+	secret := filter
+	secret.Filter = json.RawMessage(`{"field":"secret","op":"eq","value":"hidden"}`)
+	hidden := create(admin, secret)
+	if _, err := repo.ReplaceView(ctx, editor, "Deal", saved.ID, 1, secret); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("saved unreadable criteria", err)
+	}
+	columns, sort := filter, filter
+	columns.Columns = []records.ViewColumn{{Field: "name"}}
+	sort.Sort = []records.QuerySort{{Field: "name"}}
+	protected := []records.SavedView{hidden}
+	for _, spec := range []records.ViewSpec{columns, sort, {Name: "Empty", Scope: records.SharedView}} {
+		protected = append(protected, create(admin, spec))
+		if _, err := repo.CreateView(ctx, editor, "Deal", spec); !errors.Is(err, records.ErrForbidden) {
+			t.Fatal("published a full view", spec, err)
+		}
+		if _, err := repo.ReplaceView(ctx, editor, "Deal", saved.ID, 1, spec); !errors.Is(err, records.ErrForbidden) {
+			t.Fatal("converted a filter to a full view", spec, err)
+		}
+	}
+	for _, view := range protected {
+		if _, err := repo.ReplaceView(ctx, editor, "Deal", view.ID, 1, filter); !errors.Is(err, records.ErrForbidden) {
+			t.Fatal("replaced a protected view with a filter", view, err)
+		}
+		if err := repo.DeleteView(ctx, editor, "Deal", view.ID, 1); !errors.Is(err, records.ErrForbidden) {
+			t.Fatal("deleted a protected view", view, err)
+		}
+	}
+	list, err := repo.Views(ctx, editor, "Deal")
+	if err != nil || !list.CanCreatePersonal || list.CanCreateShared || len(list.Items) != 6 {
+		t.Fatal(list, err)
+	}
+	for _, view := range list.Items {
+		if view.ID == hidden.ID || view.ID == theirs.ID || view.Editable != (view.ID == saved.ID || view.ID == other.ID || view.ID == mine.ID) {
+			t.Fatal("unexpected visibility or editability", view)
+		}
+	}
+	filter.Name = "Pending"
+	if updated, err := repo.ReplaceView(ctx, editor, "Deal", other.ID, 1, filter); err != nil || updated.Version != 2 || !updated.Editable {
+		t.Fatal(updated, err)
+	}
+	if err := repo.DeleteView(ctx, editor, "Deal", other.ID, 1); !errors.Is(err, records.ErrVersionConflict) {
+		t.Fatal("deleted a stale version", err)
+	}
+	if err := repo.DeleteView(ctx, editor, "Deal", other.ID, 2); err != nil {
+		t.Fatal(err)
+	}
+	repo.publishAdminPolicy(t, "sharedFilters", `{"editor":{}}`)
+	if err := repo.DeleteView(ctx, editor, "Deal", saved.ID, 1); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("retained delegated rights after revocation", err)
+	}
+}
+
 func TestSavedViewConcurrentReplacement(t *testing.T) {
 	ctx := t.Context()
 	repo, _, admin := recordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{}`)}})

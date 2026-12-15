@@ -149,6 +149,8 @@ export default function Workspace({ session, appearance }: Props) {
   const AdminScreen = object && Object.hasOwn(adminScreens, object) ? adminScreens[object as keyof typeof adminScreens] : undefined
   const canVisit = (id: string) => {
     switch (id) {
+      case 'User': return allowed('users', 'read')
+      case 'Role': case 'Group': return allowed('roles', 'read')
       case 'audit': return allowed('audit', 'read')
       case 'storage': return allowed('storage', 'read') || allowed('storage', 'update')
       case 'jobs': return allowed('jobs', 'read') || allowed('jobs', 'create') || allowed('jobs', 'update')
@@ -326,6 +328,8 @@ export default function Workspace({ session, appearance }: Props) {
   }
   const nestedSetting = object === 'settings' && ['catalogs', 'transfer', 'metadata', 'localization'].includes(section ?? '')
   const currentPage = trash || nestedSetting ? section : object
+  const directory = current && identityObjects.has(current.object)
+  const showList = !directory || canVisit(current.object)
   const activeSetting = settings ? groups.flatMap(group => group.items).find(entry => entry.id === currentPage) : undefined
   trail.push({ id: 'object', label: category ? categoryName(category) : activeSetting?.label || current && pluralName(current) ||
     (object === 'dashboard' ? i18n._('dashboard.title') : object === 'settings' ? t('builder') : object === 'tasks'
@@ -441,7 +445,9 @@ export default function Workspace({ session, appearance }: Props) {
             <ResourceCategoryView key={category.id} {...screen} category={category} open={open}
               create={canCreate && !opening ? () => void create() : undefined} />
           </Suspense> :
-        current ? <ObjectPage key={current.object + result.data.revision} {...screen} viewSource={viewSource}
+        directory && preferences.read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
+        current && (showList || section === 'record') ?
+          <ObjectPage key={current.object + result.data.revision} {...screen} viewSource={viewSource} showList={showList}
           preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} item={current} /> :
         <div className="m-auto grid justify-items-center gap-3 text-muted">
           <p>{object || section ? t('denied') : t('noObjects')}</p>
@@ -451,7 +457,8 @@ export default function Workspace({ session, appearance }: Props) {
   </FieldSet></PreferencesContext.Provider>
 }
 
-function ObjectPage({ preferences, kanbanWidth, subjectId, csrfToken, item, admin, dark, viewSource }: {
+function ObjectPage({ preferences, kanbanWidth, subjectId, csrfToken, item, admin, dark, viewSource, showList }: {
+  showList: boolean
   preferences: ReturnType<typeof useWorkspacePreferences>
   viewSource: RefObject<ViewSource>
   kanbanWidth: number; subjectId: string; csrfToken: string; item: CatalogItem; admin: boolean; dark: boolean
@@ -494,16 +501,17 @@ function ObjectPage({ preferences, kanbanWidth, subjectId, csrfToken, item, admi
   }
   return <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
     {/* Preserve the live window for card navigation but exclude a zero-width view from the tab order. */}
-    <div className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden @max-[1px]/pane:*:invisible">
+    {showList && <div className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden @max-[1px]/pane:*:invisible">
       <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
         <RecordList dark={dark} csrfToken={csrfToken} schema={data.data} preferences={preferences} kanbanWidth={kanbanWidth} item={item} refresh={refresh} admin={admin} viewSource={viewSource}
           onConfigure={admin ? () => void navigate('/crm/settings/' + object) : undefined}
           onVisibleOrder={section === 'record' ? visibleOrder : undefined} open={open} />
       </Suspense>
-    </div>
-    {opening && key && data.data && <Card key={section + ':' + opening.origin} opening={opening}
+    </div>}
+    {opening && key && data.data && <Card key={section + ':' + opening.origin}
+      canReadRoles={!!preferences.read.data?.adminActions?.roles?.includes('read')} opening={opening}
       requestLeave={requestLeave} dark={dark} csrfToken={csrfToken} schema={data.data} id={key} admin={admin} draft={draft}
       previous={index > 0 ? order[index - 1] : undefined} next={index >= 0 ? order[index + 1] : undefined}
-      refresh={refresh} onClose={() => void navigate(path, { replace: true })} />}
+      refresh={refresh} onClose={() => void navigate(showList ? path : '/crm', { replace: true })} />}
   </div>
 }

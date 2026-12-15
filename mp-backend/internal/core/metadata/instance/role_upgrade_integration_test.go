@@ -87,7 +87,7 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 		t.Fatal(err)
 	}
 	delete(prior.Objects.Actions, metadata.ProtectedFieldsAction)
-	for _, name := range []string{"crm", "tasks", "actions", "audit", "automations", "triggers", "webhooks"} {
+	for _, name := range []string{"crm", "tasks", "actions", "audit", "automations", "triggers", "webhooks", "users", "roles", "sharedFilters"} {
 		delete(prior.Admin, name)
 	}
 	delete(prior.Admin["jobs"], "create")
@@ -147,7 +147,7 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 		s.Snapshot().AllowsResource("admin", "jobs", "update", general) {
 		t.Fatal("only deferred update creation was available before the upgrade")
 	}
-	for _, op := range [][2]string{{"audit", "read"}, {"automations", "read"}, {"automations", "update"}, {"automations", "create"}, {"triggers", "update"}, {"webhooks", "update"}} {
+	for _, op := range [][2]string{{"audit", "read"}, {"automations", "read"}, {"automations", "update"}, {"automations", "create"}, {"triggers", "update"}, {"webhooks", "update"}, {"users", "read"}, {"roles", "read"}, {"sharedFilters", "update"}} {
 		if !s.Snapshot().ValidResourceAction("admin", op[0], op[1]) || s.Snapshot().AllowsResource("admin", op[0], op[1], general) {
 			t.Fatal("missing or granted administrative operation after upgrade", op)
 		}

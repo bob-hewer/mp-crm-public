@@ -380,6 +380,13 @@ func browserSchemas() map[string]obj {
 			"admin":   obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
 			"files":   obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
 		})}),
+		"RoleInspection": obj{"allOf": []any{ref("RoleDefinition"), obj{
+			"type": "object", "description": "Delegated readers receive only the selected role's grants. Administrators edit full object policies separately.",
+			"required": []string{"roleId", "policies"},
+			"properties": obj{"roleId": ref("RecordId"), "policies": obj{"type": "object", "additionalProperties": object([]string{"grants"}, obj{
+				"grants": obj{"type": "array", "items": grant}, "ownerField": str, "groupField": str,
+			})}},
+		}}},
 		"ObjectPolicy": object([]string{"revision", "grants"}, obj{"revision": str, "grants": obj{"type": "array", "items": grant}, "defaultRoleId": str, "ownerField": str, "groupField": str, "availableScopes": stringsArray}),
 		"KeyGrant":     object([]string{"id", "userId", "token", "scopes"}, obj{"id": ref("RecordId"), "userId": ref("RecordId"), "token": obj{"type": "string", "description": "Returned only in this response."}, "scopes": stringsArray}),
 		"KeyRequest":   object([]string{"name", "scopes"}, obj{"name": str, "scopes": stringsArray}),
@@ -399,6 +406,7 @@ func themeSchemas() map[string]obj {
 		return obj{"type": "array", "minItems": 1, "uniqueItems": true, "items": obj{"enum": names}}
 	}
 	delegated := obj{"type": "object", "additionalProperties": false, "minProperties": 1, "properties": obj{
+		"users": actions("read"), "roles": actions("read"), "sharedFilters": actions("update"),
 		"audit": actions("read"), "automations": actions("read", "create", "update"),
 		"webhooks": actions("update"), "triggers": actions("update"),
 		"jobs": actions("read", "create", "update"), "storage": actions("read", "update"),
@@ -424,7 +432,7 @@ func browserOperation(r endpoint) obj {
 		success["content"] = jsonContent(ref("ObjectPolicy"))
 	}
 	if r.path == "/admin/acl/roles/{key}" && r.method == "GET" {
-		success["content"] = jsonContent(ref("RoleDefinition"))
+		success["content"] = jsonContent(obj{"anyOf": []any{ref("RoleDefinition"), ref("RoleInspection")}})
 	}
 	addJobOrStorageSuccess(r, success)
 	if strings.HasPrefix(r.path, "/profile/avatar") && r.method == "GET" {

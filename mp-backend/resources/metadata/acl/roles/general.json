@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 4,
+  "RevisionVersion": 5,
   "objects": {
     "ownerField": "createdBy",
     "actions": {
@@ -24,6 +24,15 @@
     },
     "tasks": {
       "read": true
+    },
+    "users": {
+      "read": false
+    },
+    "roles": {
+      "read": false
+    },
+    "sharedFilters": {
+      "update": false
     },
     "actions": {
       "read": false,

@@ -832,6 +832,11 @@ func (b *presentationBuilder) boardSettings(d *display, sections map[string][]by
 					stages = sourceTaskStages(settings)
 				}
 				pos, reason := b.boardPosition(owner, field, values, rows[owner], value, stages)
+				if reason == inactiveBoardPosition {
+					// The v1 backup included old ranks even when the board read
+					// the record as unranked in its current column.
+					continue
+				}
 				id := [3]string{pos.Object, pos.Field, pos.Record}
 				if index, duplicate := positions[id]; reason == "" && duplicate {
 					reason = "duplicatePosition"
@@ -844,15 +849,8 @@ func (b *presentationBuilder) boardSettings(d *display, sections map[string][]by
 					}
 				}
 				if reason != "" {
-					code := "legacy_board_position"
 					location := WarningLocation{Object: owner, Field: field, Section: "kanban", Setting: reason}
-					if reason == inactiveBoardPosition {
-						code = "legacy_board_inactive"
-						location.RecordID = pos.Record
-						location.SavedColumn = stringValue(values, "column_key")
-						location.CurrentColumn = pos.Column
-					}
-					b.WarnAt(code, location)
+					b.WarnAt("legacy_board_position", location)
 					continue
 				}
 				positions[id] = len(b.BoardPositions)

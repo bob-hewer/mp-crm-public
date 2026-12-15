@@ -251,10 +251,14 @@ For example, the following request creates a personal view for Invoice.
 }
 ```
 
-* `name` and `scope` are required. Use a nonblank name of up to 128 Unicode code points. Identify items by UUID. Personal views belong to the authenticated user, including the independent user attached to an integration key. Even administrators cannot inspect another user's personal views. Only an administrator can create, edit or delete a `shared` view. Scope stays fixed. To publish a personal view, deliberately create a separate shared copy.
+* `name` and `scope` are required. Use a nonblank name of up to 128 Unicode code points. Identify items by UUID. Personal views belong to the authenticated user, including the independent user attached to an integration key. Even administrators cannot inspect another user's personal views. Scope stays fixed. To publish a personal view, deliberately create a separate shared copy.
 * `filter` accepts the [JSON condition tree](QUERY_FILTERS_GO.md) for this object, including Fx. `sort` accepts up to five terms in [query format](#query-one-object). Both are optional. A filter-only preset can omit sort and columns. Keep one-off search, `filterText`, open-card references including `$source`, draft state, cursors and pagination outside the definition.
 * `columns` is optional. When supplied, list 1–1,000 distinct logical field keys in display order. Each entry requires `field`. Optional settings are `width` in CSS pixels from 40 to 4,096, `hidden` (default false), and `pinned` (`left` or `right`, omitted for an unpinned column). An omitted list leaves the current column layout to the client.
 * The encoded definition is limited to 64 KiB. Each object supports up to 100 personal views per user and 100 shared views. The saved item adds `id`, `version` and `editable`. Only send the definition and the current version on replacement. Omitted options are cleared.
+
+Administrators can create, edit and delete all shared views. A browser user with `admin/sharedFilters.update` can also manage shared filters on readable objects. A shared filter has `scope: "shared"`, a predicate in `filter`, no columns and no sort terms. A view with just a name still requires an administrator. The [repository](../../mp-backend/internal/postgres/views.go) checks the stored definition under lock for replacement and deletion, including the delegate's access to its field and record references. It checks the incoming definition separately. A delegate therefore cannot replace a full view with a filter, add table settings to a shared filter or clear its predicate. Integration keys retain their personal view permissions.
+
+The list flag `canCreateShared` covers full shared views. [The workspace](RECORD_VIEWS.md#connected-workspace) discovers delegated filter creation through `adminActions.sharedFilters`. The item flag `editable` accounts for the definition and the current reader's permissions.
 
 A list response can look like the following. The two versions have independent owners. Setting a shared view as a favorite leaves its definition unchanged.
 

@@ -123,23 +123,31 @@ func upgradeWorkspaceRole(old metadata.RoleTemplate, keyManager bool) (template,
 	return withKeys(old.Admin["apiKeys"]["update"]), withKeys(keyManager)
 }
 
-// Earlier installations let any record editor defer a single update. Keep
-// that operation independently of queue administration. Audit and process
-// authoring were administrator-only and must stay off on existing roles.
-func upgradeDelegatedRole(role metadata.RoleTemplate) metadata.RoleTemplate {
+// A new delegated operation starts disabled. The exception is scheduling
+// a record edit, which any record editor could do before jobs.create.
+func upgradeDelegatedRole(c *metadata.Catalog, old, role metadata.RoleTemplate) metadata.RoleTemplate {
 	role.Admin = maps.Clone(role.Admin)
-	for resource, actions := range map[string]map[string]bool{
-		"audit":       {"read": false},
-		"automations": {"read": false, "create": false, "update": false},
-		"triggers":    {"update": false},
-		"webhooks":    {"update": false},
+	for resource, actions := range map[string][]string{
+		"audit": {"read"}, "automations": {"read", "create", "update"},
+		"triggers": {"update"}, "webhooks": {"update"},
+		"users": {"read"}, "roles": {"read"}, "sharedFilters": {"update"},
 	} {
-		if role.Admin[resource] == nil {
-			role.Admin[resource] = actions
+		if old.Admin[resource] != nil || role.Admin[resource] != nil {
+			continue
+		}
+		defaults := map[string]bool{}
+		for _, action := range actions {
+			if c.ValidResourceAction("admin", resource, action) {
+				defaults[action] = false
+			}
+		}
+		if len(defaults) != 0 {
+			role.Admin[resource] = defaults
 		}
 	}
-	if jobs := role.Admin["jobs"]; jobs != nil {
-		if _, decided := jobs["create"]; !decided {
+	if _, hadCreate := old.Admin["jobs"]["create"]; !hadCreate && c.ValidResourceAction("admin", "jobs", "create") {
+		jobs := role.Admin["jobs"]
+		if _, decided := jobs["create"]; !decided && jobs != nil {
 			role.Admin["jobs"] = maps.Clone(jobs)
 			role.Admin["jobs"]["create"] = true
 		}
@@ -215,9 +223,9 @@ func (src sources) roleDefinitions(c *metadata.Catalog, ch *Changes, pending met
 				}
 				current, policy = upgradeWorkspaceRole(current, granted)
 			}
-			if _, hadCreate := old.Admin["jobs"]["create"]; operator && !hadCreate && c.ValidResourceAction("admin", "jobs", "create") {
-				current = upgradeDelegatedRole(current)
-				policy = upgradeDelegatedRole(policy)
+			if operator {
+				current = upgradeDelegatedRole(c, old, current)
+				policy = upgradeDelegatedRole(c, old, policy)
 			}
 			if !reflect.DeepEqual(old, current) {
 				edits = append(edits, roleChange{key, old, policy, false})

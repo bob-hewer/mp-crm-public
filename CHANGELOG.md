@@ -6,6 +6,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
+- Administrators can delegate access to the user directory, roles and groups, and shared filters. ZIP v1 migration maps ordinary settings to read-only metadata access. Review imported [job permissions](docs/architecture/GO_LEGACY_IMPORT.md#administrative-permissions) because `jobs.update` now controls queues and schedules.
 - Administrators can delegate [audit, automation and scheduling permissions](docs/architecture/ACL.md#file-and-administration-permissions). Published record buttons without inputs run in one click. The [queue screen](docs/architecture/GO_JOBS_API.md#operating-the-queues) shows capacity changes before confirmation and supports record lookup by name for deferred edits.
 
 - The task menu supports [resource categories](docs/architecture/GO_RESOURCES.md#planning-views) with list, timeline and calendar views. Individual limits can be set within a category maximum. Scheduled attendance is checked across roles of the same user.
@@ -30,7 +31,7 @@ Published sections describe their respective releases. For current installation 
 
 - Administrators can [export selected custom objects and records, preview conflicts and apply a JSON package](docs/architecture/RECORD_EXCHANGE.md#portable-configuration). Duplicate search covers both existing and incoming records. Reusing a match redirects imported links and preserves the existing field values.
 - The [Compose backup CLI](docs/OPERATIONS.md#backup-and-recovery) pauses Go services, snapshots PostgreSQL, Redis and installation settings, and automatically rehearses recovery in isolation. The copy preserves file references and excludes file storage.
-- Browser users can [send a personal copy](docs/architecture/QUERY_API_GO.md#sending-a-personal-copy) of a saved view or smart filter to a colleague. Only administrators can edit shared views for everyone.
+- Browser users can [send a personal copy](docs/architecture/QUERY_API_GO.md#sending-a-personal-copy) of a saved view or smart filter to a colleague. Only administrators can change shared layouts and sort orders.
 - The [React client](docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) signs users in automatically after first administrator setup or registration by invitation. Sign-in opens the requested CRM page or the workspace, with the account and sign-out action in the header menu. All three forms offer “Remember me” unchecked by default. Login shows remaining attempts and timed or manual blocks. Language and theme choices sync at sign-in.
 - [Storybook](mp-frontend/README.md#component-previews) includes a resizable workspace with contextual search, object actions, shared light and dark palettes, typography samples, controls, tags, dialogs and notifications.
 - [Workspace tabs](docs/architecture/RECORD_VIEWS.md#workspace-preview) preview table, list, kanban and FullCalendar Premium views. Each saves its own settings locally. Sample accounts demonstrate personal views, selected recipients and shared views.
@@ -95,9 +96,9 @@ Published sections describe their respective releases. For current installation 
 - [Trash](docs/architecture/RECORDS.md#trash-and-restoration) is accessible from every workspace page. Administrators can permanently delete a record or empty one object’s trash after confirmation. A full ZIP transfer blocked by deleted tasks links directly to the affected trash.
 
 - CRM opens Home when the menu has no visible objects, including on a new installation with Tasks enabled.
-- [ZIP v1 migration](docs/architecture/GO_LEGACY_IMPORT.md) restores supported administrative permissions, button definitions and the active board order. The report lists all distinct warning locations and identifies obsolete board positions by record and column.
+- [ZIP v1 migration](docs/architecture/GO_LEGACY_IMPORT.md) restores supported administrative permissions, button definitions and the active board order. Obsolete positions in former columns are ignored during import. Moving a card through a normal record edit now clears its previous manual position.
 
-- ZIP v1 migration restores compatible earlier phone and email history, metric formatting and calendar mappings. Preview distinguishes inactive board positions and generated pipeline fields from missing data.
+- ZIP v1 migration restores compatible earlier phone and email history, metric formatting and calendar mappings. Preview distinguishes generated pipeline fields from missing data.
 - [ZIP v1 import](docs/architecture/GO_LEGACY_IMPORT.md#reading-the-preview-and-receipt) preserves manual task positions across stage conversion and stops reporting skipped fields introduced by automatic column selection. Preview and receipt show how often each warning occurred and where to check the affected settings.
 - Packaged clients display processed row counts, validation parameters and tag names in translated messages. The import review and completion screens now have the same substitutions in development and release builds.
 - [Whole-system ZIP migration](docs/architecture/GO_LEGACY_IMPORT.md#whole-system-migration) restores compatible v1 appearance, captions, board settings and dynamic filters. The preview distinguishes an omitted filter from a change to sorting or colors. The workspace refreshes its theme and language after a successful transfer.

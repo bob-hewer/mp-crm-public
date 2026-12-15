@@ -116,6 +116,10 @@ func TestPresentationBoardPositions(t *testing.T) {
 	empty := `{"object":"Deal","groupBy":"flag","id":"` + rows[0].ID + `","version":2,"value":null,"position":{"boardVersion":2}}`
 	viewMove(t, r, p, "kanban", empty, "empty", nil)
 	selected.Manual, selected.Query.Sort = true, nil
+	// Writing the same grouping value must keep the active rank.
+	if _, err := r.Update(ctx, p, "Deal", rows[1].ID, records.Change{Version: 1, Values: map[string]any{"phase": "a"}}); err != nil {
+		t.Fatal(err)
+	}
 	read(selected, 3, "Fourth", "First", "Second", "Other", "Third")
 	// An ordinary edit can remove a preceding row without changing board
 	// order. Resume after the same record, regardless of its current offset.
@@ -133,6 +137,25 @@ func TestPresentationBoardPositions(t *testing.T) {
 	leave(rows[0].ID, 3)
 	if _, err := r.Kanban(ctx, p, selected); !errors.Is(err, records.ErrVersionConflict) {
 		t.Fatal("continued through an absent card", err)
+	}
+	// A status change outside the board drops only that field's old rank.
+	// Reopening does not bring back the former position.
+	if _, err := r.Update(ctx, p, "Deal", rows[0].ID, records.Change{Version: 4, Values: map[string]any{"phase": "a"}}); err != nil {
+		t.Fatal(err)
+	}
+	selected.Columns[0].Cursor = ""
+	selected.Query.Limit = 20
+	read(selected, 3, "Second", "Other", "Third", "First")
+	if err := r.run(ctx, p, func(tx *recordTx) error {
+		var phase, flag int
+		err := tx.QueryRow(ctx, "SELECT count(*) FILTER (WHERE field_key='phase'),count(*) FILTER (WHERE field_key='flag') FROM "+
+			boardPositions+" WHERE record_id=$1", rows[0].ID).Scan(&phase, &flag)
+		if phase != 0 || flag != 1 {
+			t.Fatalf("unexpected positions after reopening: phase=%d flag=%d", phase, flag)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

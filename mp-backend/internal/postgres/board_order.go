@@ -71,6 +71,42 @@ func boardColumn(value any) string {
 	return "v:" + fmt.Sprint(value)
 }
 
+// A manual rank belongs to one uninterrupted stay in a column. Check both
+// sides before scalar writes so a card returning to a column cannot reclaim
+// a stale rank left by an older installation. A manual move places it again
+// in the same transaction. Other grouping fields keep their own positions.
+func (g *recordGraph) releaseBoardPositions(batch *pgx.Batch, rows []*plannedRecord) {
+	type changes struct{ ids, columns []string }
+	boards := map[string]map[string]*changes{}
+	for _, row := range rows {
+		object := row.ref.Object
+		for field, value := range row.data.Columns {
+			if !presentation.BoardField(g.t.cat, object, field) {
+				continue
+			}
+			if boards[object] == nil {
+				boards[object] = map[string]*changes{}
+			}
+			if boards[object][field] == nil {
+				boards[object][field] = &changes{}
+			}
+			group := boards[object][field]
+			group.ids = append(group.ids, row.ref.ID)
+			group.columns = append(group.columns, boardColumn(value))
+		}
+	}
+	for _, object := range sortedKeys(boards) {
+		for _, field := range sortedKeys(boards[object]) {
+			group := boards[object][field]
+			stmt := "DELETE FROM " + boardPositions + " bp USING " + objectTable(object) + ` o,
+ unnest($3::text[], $4::text[]) AS next(id, column_key)
+ WHERE bp.object_key=$1 AND bp.field_key=$2 AND bp.record_id=next.id::uuid AND o.id=bp.record_id
+ AND (bp.column_key<>next.column_key OR bp.column_key<>coalesce('v:'||o.` + attr(field) + `::text,'u'))`
+			batch.Queue(stmt, object, field, group.ids, group.columns)
+		}
+	}
+}
+
 const laneOrder = "row_number() OVER (ORDER BY bp.rank_value NULLS LAST, o.id)"
 
 func orderBoard(plan *selection, field string, value any, version int64) {
