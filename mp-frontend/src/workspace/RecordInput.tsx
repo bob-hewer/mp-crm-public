@@ -1,15 +1,17 @@
+import { Fragment } from 'react'
 import type { RecordProjection, RecordValues } from '../records'
 import { CrmField, CrmValue } from '../ui/CrmField'
-import { contactList } from '../ui/contact-value'
+import { contactList, displayContact, displayUrl } from '../ui/contact-value'
 import { fieldFeedback } from '../ui/feedback/messages'
 import { FieldSet } from '../ui/field-presentation'
+import { urlLink } from '../ui/UrlControl'
 import { useInputLabels } from './input-labels'
 import { RecordFile } from './RecordFile'
 import { RecordScalar, scalarTypes } from './RecordScalar'
 import { RecordRelation } from './RecordRelation'
 import { collectionTypes, RecordCollection, RecordContact } from './RecordCollection'
 import { editableDocument, RecordDocument } from './RecordDocument'
-import { useFieldDisplay } from './field-display'
+import { readContact, useFieldDisplay, usePhoneFormat } from './field-display'
 import { fieldVisible, label, type FieldInfo, type Placement, type Schema } from './schema'
 
 export type RecordInputProps = {
@@ -21,10 +23,10 @@ export type RecordInputProps = {
   mode: 'saved' | 'create' | 'transition' | 'admin' | 'createMember'
   cardTitle?: boolean
   hideLabel?: boolean
-  relationView?: Placement['relationView']
+  relationView?: Placement['relationView'] | 'pills'
   tables?: Placement['tables']
   allowAdd?: boolean
-  createMember?: (target: Schema) => (() => void) | undefined
+  createMember?: (target: Schema) => ((initialName?: string) => void) | undefined
   relatedDrafts?: readonly RecordProjection[]
   onEditMember?: (target: Schema, id: string) => void
   candidateSource?: { object: string; id: string; draftRevision: number }
@@ -41,6 +43,7 @@ export function RecordInput(props: RecordInputProps) {
   const { name, field, row, mode, issue } = props
   const { feedback } = useInputLabels()
   const display = useFieldDisplay()
+  const formatPhone = usePhoneFormat(field)
   const hints = row.ruleStates?.[name]
   if (hints?.visible === false) return null
   const admin = mode === 'transition' || mode === 'admin' || mode === 'createMember'
@@ -69,6 +72,27 @@ export function RecordInput(props: RecordInputProps) {
     scalarTypes.has(kind) ? RecordScalar : null
   const vertical = !admin && (files || collectionTypes.has(kind) || kind === 'long_text' || kind === 'rich_text' ||
     table || props.relationView === 'rows' && ['many', 'parents'].includes(field.relation ?? ''))
+  function readOnly() {
+    const text = display(field, row.values, name)
+    if (kind === 'url') return <CrmValue {...shared} value={urlLink(text) ?? text} copyText={text} />
+    const raw = row.values[name]
+    const contact = kind === 'contact' && readContact(field, row.values)
+    const items = contact ? [contact] : kind === 'multi_contact' ? contactList.safeParse(raw).data
+      : kind === 'multi_url' && Array.isArray(raw) ? raw.flatMap(value =>
+        typeof value === 'string' && displayUrl(value) ? [{ kind: 'url' as const, label: '', value }] : []) : undefined
+    if (items?.some(item => item.kind === 'url')) {
+      const entries = items.filter(item => displayContact(item, formatPhone))
+      return <CrmValue {...shared} copyText={text} value={<span className="min-w-0 wrap-anywhere">
+        {entries.map((item, index) => {
+          const link = item.kind === 'url' && urlLink(item.value)
+          return <Fragment key={index}>{index > 0 && ', '}
+            {link ? <>{link}{item.label && ' · ' + item.label}</> : displayContact(item, formatPhone)}
+          </Fragment>
+        })}
+      </span>} />
+    }
+    return <CrmValue {...shared} value={text} />
+  }
   return <FieldSet {...vertical && { layout: 'tile' as const }} usage={admin ? 'admin' : 'card'}>
     {files || relation || (editable && complete && validItems && Editor)
       ? <CrmField {...shared} dark={props.dark} required={required}>
@@ -76,6 +100,6 @@ export function RecordInput(props: RecordInputProps) {
             ? <RecordRelation {...props} control={control} editable={editable && hasIdentity} />
             : Editor && <Editor {...props} control={control} />}
         </CrmField>
-      : <CrmValue {...shared} value={display(field, row.values, name)} />}
+      : readOnly()}
   </FieldSet>
 }

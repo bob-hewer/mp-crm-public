@@ -129,6 +129,34 @@ export function CardMain({ layout, children }: { layout: Pick<CardLayout, 'gap' 
   </div>
 }
 
+// Two grid units include the outer field insets. Measure the allocated cell,
+// since a wide card can still contain two narrow columns. The input controls
+// also use the layout to choose their editing behavior, so CSS alone cannot
+// switch it. A resize changes context without remounting an active editor.
+const minLinearWidth = cardMetrics.width[1] - 2 * initialCardLayout.padding
+
+export function CardFieldSlot({ layout = 'linear', inert, children }: {
+  layout?: 'linear' | 'tile' | 'title'; inert?: boolean; children: ReactNode
+}) {
+  const slot = useRef<HTMLDivElement>(null)
+  const [narrow, setNarrow] = useState(false)
+  useLayoutEffect(() => {
+    if (layout !== 'linear') return
+    const element = slot.current!
+    const measure = (width: number) => {
+      if (width > 0) setNarrow(width < minLinearWidth)
+    }
+    measure(element.getBoundingClientRect().width)
+    const observer = new ResizeObserver(([entry]) => measure(entry.contentRect.width))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [layout])
+  const tile = layout === 'tile' || layout === 'linear' && narrow
+  return <div ref={slot} inert={inert} className="flex min-w-0">
+    <FieldSet layout={tile ? 'tile' : 'linear'} usage="card">{children}</FieldSet>
+  </div>
+}
+
 export function CardTitleControl({ control, value, onChange }: {
   control: FieldControl; value: string; onChange: (value: string) => void
 }) {

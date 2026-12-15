@@ -412,8 +412,8 @@ func (b *presentationBuilder) listField(object, key string) (metadata.Field, met
 
 func (b *presentationBuilder) listColumn(object, raw, section string) string {
 	key := viewFieldKey(object, raw)
-	if field, _, visible := b.listField(object, key); !visible {
-		if section == "list" && b.hiddenTagMembership(object, key, field) {
+	if _, _, visible := b.listField(object, key); !visible {
+		if section == "list" && b.cat.IsTagMembership(object, key) {
 			return ""
 		}
 		setting := "columns"
@@ -424,21 +424,6 @@ func (b *presentationBuilder) listColumn(object, raw, section string) string {
 		return ""
 	}
 	return key
-}
-
-// V1 added a managed relation to the tag catalog to ordinary objects.
-// The default list contained its key, but the client never drew a column.
-func (b *presentationBuilder) hiddenTagMembership(object, key string, field metadata.Field) bool {
-	if key != "tags" && !strings.HasPrefix(key, "crmTags") {
-		return false
-	}
-	link, ok := b.cat.RelationBinding(object, key)
-	if !ok || link.TargetObject != "Tag" || link.InverseField != "" || link.OwnerCardinality != "many" {
-		return false
-	}
-	var flags struct{ List, LayoutEditor *bool }
-	return json.Unmarshal(field.Settings["presentation"], &flags) == nil &&
-		flags.List != nil && !*flags.List && flags.LayoutEditor != nil && !*flags.LayoutEditor
 }
 
 // Legacy display paths start at the member object. They cross exactly one

@@ -82,6 +82,9 @@ func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (r
 			field.Settings["translations"], _ = json.Marshal(captions)
 		}
 		view.Fields[key] = field
+		if t.actor.KeyID == "" && len(field.Targets) == 1 && t.cat.IsTagMembership(object, key) {
+			view.TagField = key
+		}
 		if partial {
 			if field.Program != nil {
 				for _, path := range field.Program.Dependencies {

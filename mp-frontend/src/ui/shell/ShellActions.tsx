@@ -28,15 +28,15 @@ export function ExchangeActions({ dark, t, onImport, onExport }: {
   onExport: () => void
 }) {
   const appearance = { ...defaultAppearance, dark, size: 'sm', tone: 'content', variant: 'subtle' } as const
-  const command = (label: string, Icon: typeof IconFileImport, onClick: () => void) =>
+  const command = (label: string, Icon: typeof IconFileImport, onClick: () => void, iconOnly: boolean) =>
     <Hint content={label} hoverable={false} placement={{ side: 'bottom' }} trigger={
-      <ButtonControl label={label} iconOnly leading={<Icon />} appearance={appearance} onClick={onClick} />
+      <ButtonControl label={label} iconOnly={iconOnly} leading={<Icon />} appearance={appearance} onClick={onClick} />
     } />
-  const download = command(t('exportRecords'), IconFileExport, onExport)
+  const download = command(t('exportRecords'), IconFileExport, onExport, false)
   if (!onImport) return download
   return <ControlGroup label={t('exchange')} appearance={appearance}>
-    {command(t('importRecords'), IconFileImport, onImport)}
     {download}
+    {command(t('importRecords'), IconFileImport, onImport, true)}
   </ControlGroup>
 }
 

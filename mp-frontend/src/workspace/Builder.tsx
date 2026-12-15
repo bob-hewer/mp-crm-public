@@ -24,7 +24,7 @@ import { PipelineSettings } from './PipelineSettings'
 import { Choice, FieldEditor, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import {
   caption, compileFields, conditionChoices, fieldKinds, fieldProblem, manager, managerCaptions, newField, policy, receipt, relationType, review, setting,
-  ImpreciseSource, retype, sourceFor, type Definition, type DraftField, type Manager, type ObjectSummary,
+  ImpreciseSource, newObjectDefinitions, retype, sourceFor, type Definition, type DraftField, type Manager, type ObjectSummary,
   type Publication,
 } from './builder-model'
 import { quiet, useSubject } from './runtime'
@@ -248,6 +248,7 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, cata
   const background = candidate && item && !migration && preparationAvailable(source, candidate.body.objects[key])
   if (candidate) return <div className="grid min-w-0 gap-4">
     <h2 className="font-semibold">{b('review')}</h2>
+    {key !== 'Tag' && candidate.body.objects.Tag && <p>{b('newTagCatalog')}</p>}
     <div className="grid gap-2 sm:grid-cols-2">
       <CrmValue fieldType="text" widthUnits="full" label={b('name')} value={name.trim()} />
       <CrmValue fieldType="text" widthUnits="full" label={b('key')} value={key} />
@@ -301,7 +302,7 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, cata
       if (settings.label === undefined) delete doc.settings?.label
       else if (doc.settings) doc.settings.label = settings.label
     }
-    preview.mutate({ revision: data.revision, objects: { [key]: doc } })
+    preview.mutate({ revision: data.revision, objects: item ? { [key]: doc } : newObjectDefinitions(data, key, doc) })
   }
   return <fieldset disabled={preview.isPending} className="grid min-w-0 gap-4">
     {item && tab === 'translations' && <BuilderLocalization dark={dark} item={item} draft={draft} update={setDraft} />}

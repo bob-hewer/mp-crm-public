@@ -34,7 +34,7 @@ export function collectionLimit({ settings }: FieldInfo) {
   return typeof settings?.maxItems === 'number' ? Math.min(2048, settings.maxItems) : 2048
 }
 export const recordSchema = z.object({
-  object: objectKey, revision: z.string(), maxHops: z.int(), titleField: z.string().optional(),
+  object: objectKey, revision: z.string(), maxHops: z.int(), titleField: z.string().optional(), tagField: z.string().optional(),
   pipelines: z.object({
     key: z.string(), field: z.string(), label: z.string(), selector: z.string().optional(),
     stages: z.string().array(), start: z.string(),
@@ -164,6 +164,29 @@ export type Layout = z.infer<typeof document>
 export type LayoutGroup = z.infer<typeof group>
 export type Placement = z.infer<typeof placement>
 export type LayoutSection = z.infer<typeof section>
+export function isAuditField(key: string): key is 'createdAt' | 'createdBy' | 'updatedAt' | 'updatedBy' {
+  return key === 'createdAt' || key === 'createdBy' || key === 'updatedAt' || key === 'updatedBy'
+}
+
+// Normalize only the style. Keep captions, row order and widths from the
+// original publication, including mixed groups in pre-existing imports.
+function tileRecordInfo(layout: Layout): Layout {
+  for (const tab of layout) for (const item of tab.groups) {
+    if (item.widget !== 'fields' && item.widget !== 'relations') continue
+    const info = tab.titleKey === 'taskRecordInfo' || item.titleKey === 'taskRecordInfo' ||
+      tab.sections?.[item.section ?? 0]?.titleKey === 'taskRecordInfo'
+    if (info) item.style = 'tile'
+    for (const row of item.rows) for (const name of row) {
+      if (!info && !isAuditField(name)) continue
+      const options = item.settings?.[name]
+      if ((options?.style ?? item.style) === 'tile') continue
+      item.settings ??= {}
+      item.settings[name] = { ...options, style: 'tile' }
+    }
+  }
+  return layout
+}
+
 export function layoutFields(layout: Layout) {
   return [...new Set(layout.flatMap(tab => tab.groups.flatMap(group => group.rows.flat())))]
 }
@@ -209,19 +232,19 @@ export function parseLayout(content: unknown, fields: string[], schema: Schema, 
     }
     if (new Set(tab.groups.map(item => item.section ?? 0)).size !== count) return
   }
-  return data
+  return tileRecordInfo(data)
 }
 export const taskRequests = ['requestedPerformers', 'requestedResources']
 
 export function describeLayout(schema: Schema): Layout {
   const resources = schema.object === 'Task' && taskRequests.some(name => schema.fields[name])
-  const fields = Object.keys(schema.fields).filter(name => name !== schema.titleField && !(resources && taskRequests.includes(name)))
+  const fields = Object.keys(schema.fields).filter(name => name !== schema.titleField && name !== schema.tagField &&
+    !(resources && taskRequests.includes(name)))
   const style = { title: '', style: 'linear', labelWidth: 160, width: 'full' } as const
-  return [{ title: '', groups: [{ ...style, widget: 'fields', rows: fields.map(name => [name]) }] },
+  return tileRecordInfo([{ title: '', groups: [{ ...style, widget: 'fields', rows: fields.map(name => [name]) }] },
     ...(resources ? [{ title: '', groups: [{ ...style, widget: 'resources' as const, rows: [] }] }] : []),
     ...(schema.object === 'Task' ? [{ title: '', groups: [{ ...style, widget: 'taskContexts' as const, rows: [] }] }] : []),
-    ...(['files', 'tasks', 'history', 'comments'] as const).map(widget => ({ title: '', groups: [{ ...style, widget, rows: [] }] }))]
-
+    ...(['files', 'tasks', 'history', 'comments'] as const).map(widget => ({ title: '', groups: [{ ...style, widget, rows: [] }] }))])
 }
 
 export function stageWindow(stages: string[], current: string, width: number) {
@@ -274,7 +297,7 @@ export function factoryCaptions(object: string, locale: string) {
 }
 
 export function factoryFieldCaption(object: string, key: string, locale: string) {
-  if (key === 'createdAt' || key === 'createdBy' || key === 'updatedAt' || key === 'updatedBy') {
+  if (isAuditField(key)) {
     return (locale === 'ru' ? ruIdentity : enIdentity)[`identity.${key}`]
   }
   return factoryCaptions(object, locale)?.field(key)

@@ -92,6 +92,28 @@ func TestRelationTargetCandidatesExcludeUnusableObjects(t *testing.T) {
 	}
 }
 
+func TestCardTagCatalogAndFirstObject(t *testing.T) {
+	custom := sourceFiles(map[string]string{
+		"definition/objects/Tag.json": `{"settings":{"showNavigation":false,"translations":{
+			"en":{"label":"Tag","pluralLabel":"Tags","fields":{"name":"Name"}}}},
+			"fields":{"name":{"type":"short_text"}}}`,
+		"definition/objects/Contact.json": `{"fields":{"tags":{"type":"short_text"},
+			"other":{"type":"relation_many"},"crmTags2":{"type":"relation_many","settings":{
+				"presentation":{"list":false,"detail":false,"compact":false,"create":false,"copyable":false,"layoutEditor":false}}}},
+			"relations":{"other":{"targets":["Tag"]},"crmTags2":{"targets":["Tag"]}}}`,
+	})
+	c, err := Load(resources.Factory(), custom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ObjectUse("Tag").Navigation || !slices.Contains(c.RelationTargetCandidates(), "Tag") || c.TitleField("Tag") != "name" {
+		t.Fatal("the shared tag catalog must be a named relation target outside navigation")
+	}
+	if !c.IsTagMembership("Contact", "crmTags2") || c.IsTagMembership("Contact", "tags") || c.IsTagMembership("Contact", "other") {
+		t.Fatal("ordinary fields and relations must retain their own placement")
+	}
+}
+
 func TestGeneratedAuditTargetsDoNotRequireManualAuthoringPermission(t *testing.T) {
 	base := relationAuthoringFactory(t)
 	rule := base["protection/objects/User.json"]

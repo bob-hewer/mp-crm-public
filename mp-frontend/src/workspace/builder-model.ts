@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { Temporal } from 'temporal-polyfill'
+import en from '../../resources/i18n/en/tasks.json'
+import ru from '../../resources/i18n/ru/tasks.json'
 import { requestRaw, type RecordValues } from '../records'
 import { factoryCaptions, factoryFieldCaption, objectKey, type FieldInfo } from './schema'
 
@@ -304,6 +306,41 @@ export function compileFields(source: Definition, label: string, added: DraftFie
     fields[field.key] = { type: field.type, settings: config }
   }
   return { ...source, settings, fields, ...(Object.keys(relations).length && { relations }) }
+}
+
+// Keep a clean installation eligible for archive restore. The first object
+// and its tag catalog are reviewed and published together by the builder.
+export function newObjectDefinitions(data: Manager, key: string, doc: Definition): Publication['objects'] {
+  const objects: Publication['objects'] = { [key]: doc }
+  const available = (type: string) => data.fieldTypes.some(item => item.key === type && item.instanceOpen)
+  if (key === 'Tag' || !available('relation_many')) return objects
+  const target = data.objects.find(item => item.key === 'Tag')
+  if (target) {
+    if (!data.relationTargets.includes('Tag') || !target.open ||
+      !target.fields?.some(field => field.key === 'name' && typeOf(field) === 'short_text')) return objects
+  } else {
+    if (!available('short_text') || data.relationTargets.includes('Tag')) return objects
+    const labels = (text: typeof en) => ({
+      label: text['tasks.TaskTagLabel'], pluralLabel: text['tasks.TaskTag'], fields: { name: text['tasks.field.name'] },
+    })
+    objects.Tag = {
+      settings: { showNavigation: false, translations: { en: labels(en), ru: labels(ru) } },
+      fields: { name: { type: 'short_text' } },
+    }
+  }
+  // A user field called tags or tagsIds must keep its own key and storage.
+  const taken = new Set(Object.keys(doc.fields ?? {}))
+  let name = 'tags'
+  for (let n = 1; [name, name + 'Ids', name + 'Names'].some(id => taken.has(id)); n++) {
+    name = n === 1 ? 'crmTags' : 'crmTags' + n
+  }
+  const presentation = { list: false, create: false, detail: false, compact: false, layoutEditor: false, copyable: false }
+  objects[key] = {
+    ...doc,
+    fields: { ...doc.fields, [name]: { type: 'relation_many', settings: { presentation } } },
+    relations: { ...doc.relations, [name]: { targets: ['Tag'] } },
+  }
+  return objects
 }
 
 const levels = z.record(z.string(), z.enum(['all', 'own', 'group', 'none']))

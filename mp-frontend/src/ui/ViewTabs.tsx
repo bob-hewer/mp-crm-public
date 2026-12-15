@@ -98,8 +98,8 @@ export function ViewTabList({ ref, label, add, reveal, tools, endActions, childr
   }, 'button')
   // Reserve space for the active tab when a side card leaves a narrow pane.
   // Let the action group move as a unit if it no longer fits beside the tabs.
-  const narrowBar = endActions ? '@max-[14rem]:h-auto @max-[14rem]:flex-wrap @max-[14rem]:gap-y-0' : ''
-  const narrowTabs = endActions ? '@max-[14rem]:h-(--shell-tab-height) @max-[14rem]:flex-1 @max-[14rem]:min-w-[min(6rem,45cqw)]' : ''
+  const narrowBar = endActions ? '@max-[18rem]:h-auto @max-[18rem]:flex-wrap @max-[18rem]:gap-y-0' : ''
+  const narrowTabs = endActions ? '@max-[18rem]:h-(--shell-tab-height) @max-[18rem]:flex-1 @max-[18rem]:min-w-[min(6rem,45cqw)]' : ''
   return (
     <div {...attributes} className={`flex shrink-0 items-center gap-(--shell-tab-gap) text-sm text-(color:--shell-tab-text) ${narrowBar}
       ${tools ? '@max-2xl:h-auto @max-2xl:flex-wrap @max-2xl:gap-y-0' : ''}
@@ -115,7 +115,7 @@ export function ViewTabList({ ref, label, add, reveal, tools, endActions, childr
       </Tabs.List>
       {add && <Hint hoverable={false} placement={{ side: 'bottom' }} content={add.label} trigger={
         <Button aria-label={add.label} onClick={add.onClick} disabled={add.disabled}
-          className={`relative grid h-full shrink-0 cursor-pointer place-items-center disabled:cursor-default disabled:opacity-50 ${pill ? 'hover:text-content' : underline + ' ' + hover} ${colorTransition} w-[min(calc(var(--shell-tab-height)-0.5rem),2.5rem)] ${endActions ? '@max-[14rem]:h-(--shell-tab-height)' : ''}`}>
+          className={`relative grid h-full shrink-0 cursor-pointer place-items-center disabled:cursor-default disabled:opacity-50 ${pill ? 'hover:text-content' : underline + ' ' + hover} ${colorTransition} w-[min(calc(var(--shell-tab-height)-0.5rem),2.5rem)] ${endActions ? '@max-[18rem]:h-(--shell-tab-height)' : ''}`}>
           <IconPlus aria-hidden className={viewTabIcon} />
         </Button>
       } />}
@@ -124,8 +124,8 @@ export function ViewTabList({ ref, label, add, reveal, tools, endActions, childr
       {tools && <div className="ms-auto flex shrink-0 flex-wrap items-center gap-1 @max-2xl:order-last @max-2xl:basis-full @max-2xl:justify-end @max-2xl:pb-1">
         {tools}
       </div>}
-      {endActions && <div className={`flex shrink-0 items-center gap-1 empty:hidden @max-[14rem]:h-(--shell-tab-height)
-        @max-[14rem]:max-w-full @max-[14rem]:overflow-x-auto @max-[14rem]:[&>button]:shrink-0 ${tools ? 'ms-1 @max-2xl:ms-auto' : 'ms-auto'}`}>
+      {endActions && <div className={`flex shrink-0 items-center gap-1 empty:hidden @max-[18rem]:h-(--shell-tab-height)
+        @max-[18rem]:max-w-full @max-[18rem]:overflow-x-auto @max-[18rem]:[&>button]:shrink-0 ${tools ? 'ms-1 @max-2xl:ms-auto' : 'ms-auto'}`}>
         {endActions}
       </div>}
     </div>

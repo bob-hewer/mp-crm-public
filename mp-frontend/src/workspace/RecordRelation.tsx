@@ -4,6 +4,7 @@ import { queryRecords, RecordRequestError, type RecordProjection, type RecordRow
 import { readRelation, readRelationMembers, relationBinding, relationCandidate } from '../relations'
 import { IconArrowsMaximize, IconPlus, IconUnlink, IconX } from '@tabler/icons-react'
 import { ButtonControl } from '../ui/ActionControls'
+import { useCardTagOptions } from '../ui/card/CardTags'
 import { Alert } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
 import { RecordTable, RecordTitleLink, type TableWindow } from '../ui/records/RecordTable'
@@ -17,7 +18,7 @@ import { useInputLabels } from './input-labels'
 import type { RecordInputProps } from './RecordInput'
 import { catalogQuery, quiet, schemaQuery, useLabels, useSubject } from './runtime'
 import { useFieldDisplay } from './field-display'
-import { expandedTable, label, relationModes, taskRequests, type RelationMode } from './schema'
+import { expandedTable, label, relationModes, taskRequests, type RelationMode, type Schema } from './schema'
 import { Board } from './Boards'
 import { boardFields, dataset, details } from './board-model'
 import { publishedViewSettings } from './record-view-settings'
@@ -59,12 +60,43 @@ function useCandidates({ row, revision, csrfToken, name, field, editable, candid
   })) })
   const items = results.flatMap(result => result.isError ? [] :
     result.data?.items.filter(item => !candidateIds || candidateIds.has(item.id)) ?? [])
-  return { onSearch, items, failed: results.some(result => result.isError) }
+  return { onSearch, items, failed: results.some(result => result.isError), requested: !!query,
+    loading: query !== search || results.some(result => result.isFetching),
+    more: results.some(result => !!result.data?.nextCursor) }
 }
 
 export function RecordRelation(props: Props) {
+  if (props.relationView === 'pills' && props.field.relation === 'many') return <TagRelation {...props} />
   return props.row.object === 'Task' && taskRequests.includes(props.name) && props.field.targets?.[0] === 'PlanningResource'
     ? <ResourceRelation {...props} /> : <DefaultRelation {...props} />
+}
+
+function draftLabel(member: RelationValue, drafts: Map<string, RecordProjection>, schema: Schema | undefined,
+  display: ReturnType<typeof useFieldDisplay>) {
+  const draft = member.id && drafts.get(member.id)
+  const title = schema?.titleField
+  if (!draft || !title || !schema.fields[title] || draft.ruleStates?.[title]?.visible === false) return member.label
+  return display(schema.fields[title], draft.values, title) || member.label
+}
+
+function TagRelation(props: Props) {
+  const { t, locale } = useInputLabels()
+  const display = useFieldDisplay()
+  const { onSearch, items, failed, requested, loading, more } = useCandidates(props)
+  const target = props.field.targets?.[0] ?? ''
+  const drafts = new Map(props.relatedDrafts?.filter(row => row.object === target).map(row => [row.id, row]))
+  const allowCreate = props.editable && props.allowAdd !== false && props.field.settings?.allowCreate !== false && props.createMember
+  const source = useQuery({ ...schemaQuery(useSubject(), target, locale),
+    enabled: !!target && (drafts.size > 0 || !!allowCreate && requested) })
+  const schema = source.isSuccess && target ? source.data : undefined
+  const records = items.map(item => relationCandidate(item, Object.keys(item.values)[0], t('recordLabel')))
+  // Only an authoritative candidate response can offer creation. A partial
+  // page or an in-flight search might still contain an exact match.
+  const create = schema && allowCreate && !more ? allowCreate(schema) : undefined
+  const { pills } = useCardTagOptions({ dark: props.dark, locale, records, create,
+    search: { request: onSearch, status: loading ? t('loading') : failed ? t('candidateError') : undefined, empty: t('empty') } })
+  return <Relation {...props} onSearch={onSearch} records={records} failed={failed} pills={pills}
+    memberLabel={member => draftLabel(member, drafts, schema, display)} />
 }
 
 function DefaultRelation(props: Props) {
@@ -146,6 +178,7 @@ function ResourceRelation(props: Props) {
 function Relation(props: Props & {
   onSearch: (text: string, object: string) => void; records: RelationRecord[]; failed: boolean
   memberLabel?: (member: RelationRecord) => string
+  pills?: ReturnType<typeof useCardTagOptions>['pills']
 }) {
   const { row, name, field, control, editable, onOpen, mode, records, onSearch, failed, memberLabel } = props
   const { locale, t } = useInputLabels()
@@ -195,8 +228,11 @@ function Relation(props: Props & {
   const renderTable: RelationTableSlot | undefined = props.relationView === 'table'
     ? context => <RelationTable {...context} source={props} polymorphic={option.polymorphic} />
     : undefined
-  const collection = { ...option, presentation: props.relationView === 'table' ? 'rows' as const : props.relationView ?? 'tags' as const,
-    renderTable, memberLabel, removeLabel: t('remove'), readOnly: option.readOnly || props.allowAdd === false }
+  const readOnly = option.readOnly || props.allowAdd === false
+  const collection = props.pills
+    ? { ...props.pills, ...control, records: option.records, recordHref: option.recordHref, memberLabel, readOnly }
+    : { ...option, presentation: props.relationView === 'table' || props.relationView === 'rows' ? 'rows' as const : 'tags' as const,
+      renderTable, memberLabel, removeLabel: t('remove'), readOnly }
   // Existing records use the shared atomic membership delta. Draft and
   // command forms send role values with their other changes.
   const original = useRef<RelationValue[]>([])
@@ -322,10 +358,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
     },
   })) : [{ id: 'name', header: t('recordLabel'), enableSorting: false, accessorFn: ({ member }: Row) => member.label }]
   function memberLabel(member: RelationValue) {
-    const draft = member.id && drafts.get(member.id)
-    const title = schema?.titleField
-    if (!draft || !title || !schema.fields[title] || draft.ruleStates?.[title]?.visible === false) return member.label
-    return display(schema.fields[title], draft.values, title) || member.label
+    return draftLabel(member, drafts, schema, display)
   }
   const columnLayout = Object.fromEntries(Object.entries(selection?.widths ?? {}).map(([id, width]) => [id, { width }]))
   if (edit.column) columnLayout[edit.column] = { width: Math.max(columnLayout[edit.column]?.width ?? 0, 320) }
@@ -363,7 +396,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
     {edit.cancelButton}
     {!edit.active && polymorphic && <RelationObjectSelect config={polymorphic} value={filter} appearance={action} onChange={key => { select('table'); choose(key) }} />}
     {!edit.active && pick && <ButtonControl appearance={action} iconOnly leading={<IconPlus />} label={t('addRelationHint')} onClick={pick} />}
-    {create && <ButtonControl appearance={action} label={t('create')} onClick={create} />}
+    {create && <ButtonControl appearance={action} label={t('create')} onClick={() => create()} />}
     <ButtonControl appearance={action} iconOnly leading={expanded ? <IconX /> : <IconArrowsMaximize />}
       disabled={edit.active} label={expanded ? t('close') : t('expandRelation') + ' ' + control.label} onClick={expanded ? close : () => expand(true)} />
   </div>

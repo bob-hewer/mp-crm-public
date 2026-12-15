@@ -53,6 +53,7 @@ func TestLegacyTaskBuiltinLayout(t *testing.T) {
 		layout := result.Layouts[0]
 		groups := relationGroups(t, layout, 5)
 		if layout.Kind != kind || !slices.Equal(layout.Layout.Fields, want) || groups[1].Widget != "taskContexts" ||
+			groups[3].Style != "tile" || groups[3].TitleKey != "taskRecordInfo" ||
 			groups[4].Widget != "resources" || len(groups[4].Rows) != 0 ||
 			!slices.Equal(slices.Concat(groups[0].Rows...), want[:9]) ||
 			!slices.Equal(slices.Concat(groups[2].Rows...), want[9:19]) ||
@@ -68,6 +69,44 @@ func TestLegacyTaskBuiltinLayout(t *testing.T) {
 	for _, field := range []string{"importedCompletedAt", "importedCrmRoot"} {
 		if records.ReadableField(cat, access.Principal{}, "Task", field) {
 			t.Fatal("old private snapshot became readable", field)
+		}
+	}
+}
+
+func TestLegacyCardRecordInfoTiles(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	doc := []byte(`{"entity":"Task","kind":"detail","formatVersion":5,
+		"main":{"kind":"group","children":[{"kind":"field","field":"dueAt"},
+			{"kind":"field","field":"$updatedBy","labelPosition":"left","title":"Editor","widthUnits":2}]},
+		"tabs":[{"id":"info","titleKey":"taskRecordInfo","widgets":[
+			{"kind":"field","field":"completedAt","height":0.5},{"kind":"field","field":"$createdAt"}]}],
+		"cardTabs":[{"id":"first","sectionIds":["info"]}]}`)
+	result, err := ConvertPresentation(cat, map[string][]byte{"layout:Task:detail": doc})
+	if err != nil || len(result.Layouts) == 0 || len(result.Warnings) != 0 {
+		t.Fatal(err, result.WarningDetails)
+	}
+	for _, layout := range result.Layouts {
+		var tabs []cardTab
+		if err := json.Unmarshal(layout.Layout.Content, &tabs); err != nil || len(tabs) != 1 {
+			t.Fatal(err, tabs)
+		}
+		styles := map[string]string{}
+		for _, group := range tabs[0].Groups {
+			for _, row := range group.Rows {
+				for _, field := range row {
+					p := group.Settings[field]
+					if field == "updatedBy" && (p.Title != "Editor" || p.Units != 2) {
+						t.Fatal("lost placement options", p)
+					}
+					styles[field] = group.Style
+					if p.Style != "" {
+						styles[field] = p.Style
+					}
+				}
+			}
+		}
+		if styles["deadline"] != "linear" || styles["updatedBy"] != "tile" || styles["createdAt"] != "tile" || styles["completedAt"] != "tile" {
+			t.Fatal(layout.Kind, styles)
 		}
 	}
 }
@@ -326,6 +365,10 @@ func TestLegacyLayoutHiddenTagMembership(t *testing.T) {
 			"privateNote":{"type":"short_text","presentation":{"list":false}}
 		},"relations":{"tags":{"kind":"many_to_many","sourceField":"tags","target":"Tag"}}}`),
 	})
+	if !cat.IsTagMembership("Contact", "tags") || !cat.IsTagMembership("Task", "tags") ||
+		cat.IsTagMembership("Contact", "privateNote") || cat.IsTagMembership("Task", "subtasks") {
+		t.Fatal("only managed card relations should be identified as tag fields")
+	}
 	result, err := ConvertPresentation(cat, map[string][]byte{
 		"layout:Contact:list": []byte(`{"entity":"Contact","kind":"list","formatVersion":3,
 			"blocks":[{"rows":[{"columns":[{"fields":["name","tags","privateNote"]}]}]}]}`),

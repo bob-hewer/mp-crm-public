@@ -12,11 +12,12 @@ import { PhoneControl } from './PhoneControl'
 import { UrlControl, withUrlScheme } from './UrlControl'
 
 export function Contact({
-  label, appearance, t, locale = 'ru', defaultCountry, ref, disabled, required, placeholder, hideKind, clearLabel, endContent, value, onValueChange,
+  label, appearance, t, locale = 'ru', defaultCountry, formatPhone, ref, disabled, required, placeholder, hideKind, clearLabel, endContent, value, onValueChange,
 }: FieldControl & {
   t: (key: 'mailKind' | 'phoneKind' | 'webKind' | 'country' | 'kind' | 'empty' | 'note') => string
   locale?: 'ru' | 'en'
   defaultCountry?: Country
+  formatPhone?: (value: string) => string
   value: ContactValue
   onValueChange: (value: ContactValue) => void
   placeholder?: string
@@ -30,7 +31,7 @@ export function Contact({
   const input = { ref, label, required, appearance, endContent, value: value.value,
     onValueChange: (text: string) => onValueChange({ ...value, value: text }) }
   const entry = value.kind === 'phone'
-    ? <PhoneControl {...input} locale={locale} defaultCountry={defaultCountry} countryLabel={t('country')} clearLabel={clearLabel} />
+    ? <PhoneControl {...input} locale={locale} defaultCountry={defaultCountry} formatPhone={formatPhone} countryLabel={t('country')} clearLabel={clearLabel} />
     : value.kind === 'url' ? <UrlControl {...input} placeholder={placeholder} clearLabel={clearLabel} />
     : <InputControl {...input} type="text" inputMode="email" addHint={!!placeholder} placeholder={placeholder}
         clear={clearLabel ? { label: clearLabel, onClear: () => input.onValueChange('') } : undefined} />

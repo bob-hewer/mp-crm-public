@@ -35,6 +35,78 @@ const office: FieldInfo = { type: 'contact', create: true, update: true, multipl
 const officeValues = { officeKind: 'email', officeValue: 'hello@example.org', officeLabel: 'Work' }
 const copy = { copy: 'Copy', copied: 'Done', failed: 'Failed' }
 
+it('keeps phone display blank until there are subscriber digits and restores the default country on focus', async () => {
+  const user = userEvent.setup()
+  const change = vi.fn()
+  const phone = { ...office, type: 'phone', attributes: [office.attributes[1]] }
+  const renderPhone = (officeValue: string, displayFormat?: string) =>
+    <PreferencesContext.Provider value={{ ...resolvePreferences(), defaultCountry: 'RU', displayFormat: 'compact' }}>
+      <FieldSet locale="en" layout="linear" copy={copy}>
+        <RecordInput {...props} name="office" field={{ ...phone, settings: displayFormat ? { ...phone.settings, displayFormat } : phone.settings }}
+          row={{ ...row, values: { officeValue } }} mode="create" onChange={change} />
+      </FieldSet>
+    </PreferencesContext.Provider>
+  const { rerender } = render(renderPhone(''))
+  const input = screen.getByRole('textbox', { name: 'Office' })
+  expect(input).toHaveValue('')
+  expect(screen.queryByRole('combobox')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull()
+  await user.click(input)
+  expect(screen.getByRole('combobox')).toHaveTextContent('+7')
+  expect(input).toHaveFocus()
+  await user.keyboard('{Escape}')
+  rerender(renderPhone('+7'))
+  expect(input).toHaveValue('')
+  expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull()
+  rerender(renderPhone('+12025550129'))
+  expect(input).toHaveValue('+12025550129')
+  const compact = parseFloat(input.style.width)
+  rerender(renderPhone('+12025550129', 'parentheses'))
+  expect(input).toHaveValue('+1 (202) 555-0129')
+  expect(parseFloat(input.style.width)).toBeGreaterThan(compact)
+  await user.click(input)
+  expect(screen.getByRole('combobox')).toHaveTextContent('+1')
+  expect(input).toHaveValue('202 555 0129')
+  expect(change).not.toHaveBeenCalled()
+})
+
+it('keeps URL display links and editing separate, including after Escape', async () => {
+  const user = userEvent.setup()
+  const url = 'http://example.org/Mix'
+  const renderUrl = (officeValue: string, editable = true) => <FieldSet locale="en" copy={copy}>
+    <RecordInput {...props} name="office" field={{ ...office, type: 'url', create: editable, attributes: [office.attributes[1]] }}
+      row={{ ...row, values: { officeValue } }} mode="create" />
+  </FieldSet>
+  const { rerender } = render(renderUrl('https://'))
+  const input = screen.getByRole('textbox', { name: 'Office' })
+  expect(input).toHaveValue('')
+  expect(screen.queryByText('https://')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull()
+  rerender(renderUrl(url))
+  const link = screen.getByRole('link', { name: url })
+  expect(link).toHaveAttribute('href', url)
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  link.addEventListener('click', event => event.preventDefault())
+  await user.click(link)
+  expect(link.closest('[data-field-mode]')).toHaveAttribute('data-field-mode', 'view')
+  await user.click(input)
+  expect(input).toHaveFocus()
+  expect(screen.queryByRole('link')).toBeNull()
+  expect(input).toHaveValue('example.org/Mix')
+  expect(input).toHaveAttribute('aria-description', 'http://')
+  await user.clear(input)
+  await user.keyboard('{Escape}')
+  expect(screen.getByRole('link', { name: url })).toBeVisible()
+  rerender(renderUrl(url, false))
+  expect(screen.queryByRole('textbox')).toBeNull()
+  expect(screen.getByRole('link', { name: url })).toHaveAttribute('href', url)
+  expect(screen.getByRole('button', { name: 'Copy' })).toBeVisible()
+  for (const raw of ['javascript:alert(1)', 'ftp://example.org', 'https://user@example.org', 'https://']) {
+    rerender(renderUrl(raw, false))
+    expect(screen.queryByRole('link')).toBeNull()
+  }
+})
+
 it('shows contact labels and applies the field or account phone format without exposing kind codes', () => {
   const phone = '+12025550129'
   const values = { officeKind: 'phone', officeValue: phone, officeLabel: 'Office',
@@ -367,4 +439,76 @@ it('keeps a non-inline field readable and honors its copy preference', () => {
   expect(screen.getByText('2026/03/19')).toBeVisible()
   expect(screen.queryByRole('textbox')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull()
+})
+
+const tagField: FieldInfo = { type: 'relation_many', relation: 'many', multiple: true, create: true, update: true,
+  targets: ['Tag'], attributes: [
+    { key: 'crmTags2Ids', role: 'id', kind: 'uuid', sortable: false },
+    { key: 'crmTags2Names', role: 'name', kind: 'text', sortable: false },
+  ] }
+
+it('searches and changes tag pills by membership delta while preserving a closed member', async () => {
+  const user = userEvent.setup()
+  const closed = { name: 'Closed', canOpen: false }
+  const tag = { name: 'Design', id: person, canOpen: true }
+  const snapshot = { ...row, values: { crmTags2: [closed] } }
+  const writes: object[] = []
+  const fetch = vi.fn(async (url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body))
+    if (url === '/api/web/records/Tag/query') {
+      expect(body).toMatchObject({ source: { object: 'Order', id }, candidateField: 'crmTags2' })
+      return Response.json({ items: body.search ? [{ id: person, version: 1, values: { name: tag.name } }] : [] })
+    }
+    expect(url).toBe('/api/web/records/Order/' + id + '/relations/crmTags2/delta')
+    writes.push(body)
+    return Response.json({ id, version: row.version + writes.length, values: { crmTags2: body.add.length ? [closed, tag] : [closed] } })
+  })
+  vi.stubGlobal('fetch', fetch)
+  render(<QueryClientProvider client={new QueryClient()}><FieldSet locale="en" layout="linear">
+    <RecordFields object="Order" csrfToken="test" snapshot={snapshot} error="error" conflict="conflict">
+      <RecordInput {...props} name="crmTags2" field={tagField} row={snapshot} mode="saved" hideLabel relationView="pills" />
+    </RecordFields>
+  </FieldSet></QueryClientProvider>)
+  expect(screen.getByText('Closed')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Remove tag Closed' })).toBeNull()
+  expect(fetch).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'Add tag' }))
+  await user.keyboard('Design')
+  const option = await screen.findByRole('option', { name: 'Design' })
+  await waitFor(() => expect(option).toHaveAttribute('data-highlighted'))
+  await user.keyboard('{Enter}')
+  const link = { object: 'Tag', id: person }
+  await waitFor(() => expect(writes).toEqual([{ version: 4, add: [link], remove: [] }]))
+  expect(screen.getByRole('link', { name: 'Design' })).toHaveAttribute('href', '/crm/Tag/record/' + person)
+  await user.click(screen.getByRole('button', { name: 'Remove tag Design' }))
+  await waitFor(() => expect(writes[1]).toEqual({ version: 5, add: [], remove: [link] }))
+  expect(screen.getByText('Closed')).toBeVisible()
+})
+
+it('offers a linked task tag dialog only when authorized and leaves membership to the dialog', async () => {
+  const user = userEvent.setup()
+  const create = vi.fn()
+  const change = vi.fn()
+  const client = new QueryClient()
+  const schema = { object: 'TaskTag', revision: 'r', maxHops: 2, fields: {} }
+  const query = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/schema')) return Response.json(schema)
+    expect(JSON.parse(String(init.body))).toMatchObject({ source: { object: 'Task', id, draftRevision: 3 }, candidateField: 'tags' })
+    return Response.json({ items: [] })
+  })
+  vi.stubGlobal('fetch', query)
+  const view = (allowed: boolean) => <QueryClientProvider client={client}><FieldSet locale="en">
+    <RecordInput {...props} name="tags" field={{ ...tagField, targets: ['TaskTag'] }} mode="create" hideLabel relationView="pills"
+      row={{ object: 'Task', id, values: { tags: [] } }} revision={3} onChange={change}
+      createMember={target => allowed && target.object === 'TaskTag' ? create : undefined} />
+  </FieldSet></QueryClientProvider>
+  const { rerender } = render(view(false))
+  await user.click(screen.getByRole('button', { name: 'Add tag' }))
+  await user.keyboard('  Print  ')
+  await screen.findByText('No results')
+  expect(screen.queryByRole('option', { name: /Create/ })).toBeNull()
+  rerender(view(true))
+  await user.click(await screen.findByRole('option', { name: 'Create “Print”' }))
+  expect(create).toHaveBeenCalledExactlyOnceWith('Print')
+  expect(change).not.toHaveBeenCalled()
 })

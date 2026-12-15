@@ -194,11 +194,15 @@ export function useMemberCreation(props: Props) {
     const child = relatedDrafts?.find(same)
     if (existing && !child) return
     const filters = Object.values(target.fields).some(field => field.create && field.relation && fieldVisible(field, 'create'))
-    return () => {
+    return (initialName?: string) => {
       save.reset()
-      setDraft({ field, ...links, target, invalid: {}, existing: !!child, changes: {},
+      const title = target.titleField && target.fields[target.titleField]
+      const key = title && title.create && fieldVisible(title, 'create') && (title.component ?? title.type) === 'short_text'
+        ? title.attributes.find(attribute => attribute.role === 'value')?.key : undefined
+      const changes: RecordValues = !child && key && initialName ? { [key]: initialName } : {}
+      setDraft({ field, ...links, target, invalid: {}, existing: !!child, changes,
         candidates: filters ? candidateDraft(target.object, csrfToken, props.relatedInputs?.find(same)?.values) : undefined,
-        child: child ?? { object: target.object, id: crypto.randomUUID(), values: {} } })
+        child: child ?? { object: target.object, id: crypto.randomUUID(), values: changes } })
     }
   }
 

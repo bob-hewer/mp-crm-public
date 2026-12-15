@@ -2,6 +2,7 @@
   "trash.correction": "Complete the required fields, then preview the restore. Changes apply only after confirmation.",
   "builder.object": "Object",
   "builder.newObject": "New object",
+  "builder.newTagCatalog": "Publishing this object will also create a shared tag catalog. It will stay out of the sidebar.",
   "builder.fields": "Object and fields",
   "builder.permissions": "Permissions",
   "builder.name": "Object name",

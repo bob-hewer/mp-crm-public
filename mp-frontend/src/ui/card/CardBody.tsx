@@ -1,5 +1,5 @@
 import { Tabs } from '@base-ui/react/tabs'
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { ViewTab, ViewTabList } from '../ViewTabs'
 import { CardMain } from './CardFrame'
 import { CardSection, type SectionDisclosure } from './CardSection'
@@ -29,7 +29,7 @@ type Tab = {
   surface?: boolean
 }
 type Props = {
-  layout: Pick<CardLayout, 'padding' | 'gap' | 'sectionHeight' | 'commentsBottom' | 'tabTone' | 'tagsFirst'>
+  layout: Pick<CardLayout, 'padding' | 'gap' | 'sectionHeight' | 'commentsBottom' | 'tabTone' | 'tagHeight' | 'rowHeight'>
   dark: boolean
   label: string
   stages?: ReactNode
@@ -58,11 +58,13 @@ export function CardBody({ layout, dark, label, stages, tags, editor, children, 
       style={{ gap }} data-card-body="">
       <div data-card-scroll="" className={`flex flex-col ${scroll}`} style={{ gap }}>
         <CardMain layout={layout}>
-          {stages && <div style={{ paddingInline: padding }} className="has-[>div:only-child:empty]:hidden">{stages}</div>}
-          {layout.tagsFirst && tags}
           {children}
-          {!layout.tagsFirst && tags}
           {editor && <div style={{ paddingInline: padding }}>{editor}</div>}
+          {tags && <div data-card-tags="" className="grid min-w-0 items-center px-inset-md" style={{
+            '--spacing-control-md': layout.rowHeight + 'px', '--spacing-control-xs': layout.tagHeight + 'px',
+            minHeight: layout.rowHeight, marginInline: padding,
+          } as CSSProperties}>{tags}</div>}
+          {stages && <div data-card-stages="" style={{ paddingInline: padding }} className="has-[>div:only-child:empty]:hidden">{stages}</div>}
         </CardMain>
         <Tabs.Root value={active} onValueChange={value => { if (typeof value === 'string') select(value) }}
           className="grid grid-cols-1" style={{ gap }}>

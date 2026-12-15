@@ -86,7 +86,11 @@ The [workspace header](architecture/NAVIGATION.md#entry-and-route-ownership) mus
 
 [Record tables](architecture/TABLES.md) must fill the available width and retain column choices across visits. Administrators control the visible fields of built-in and shared tabs, subject to each reader's permissions. Each reader controls their own widths and column order. The default table starts with selection controls, available row actions and the accessible title field. Users can move the title column and open a record through its title link. The header checkbox selects all matches, including records outside the viewport.
 
-[Record cards](architecture/RECORD_CARDS.md) must remember the reader's last section choices across records using the same layout. Collapsed sections and widgets must align. Comments must preserve bold, italic, strikethrough, inline code and web links when sent and reopened. The docked comment input must grow upward when adding lines or attachments, keeping the attachment and send actions visible. A saved record with an accessible discussion must offer comments at the bottom when the layout has no explicit placement.
+[Record cards](architecture/RECORD_CARDS.md) must show the primary block below the title and above the tabs. Tags are enabled by default for business objects. The tag row ends the block unless a pipeline strip follows it. Only the main block can show linear fields and each needs at least two units of width. Record information always uses tiled fields, including on imported cards.
+
+In view mode a phone shows its formatted number and a web address is a clickable link. Empty values, a country code alone and a URL scheme alone show no content. Editing exposes the country selector or protocol segment.
+
+Cards must remember the reader's last section choices across records using the same layout. Collapsed sections and widgets must align. Comments must preserve bold, italic, strikethrough, inline code and web links when sent and reopened. The docked comment input must grow upward when adding lines or attachments, keeping the attachment and send actions visible. A saved record with an accessible discussion must offer comments at the bottom when the layout has no explicit placement.
 
 ### Record views and stages in the Go backend
 

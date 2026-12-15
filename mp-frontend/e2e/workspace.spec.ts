@@ -235,6 +235,8 @@ test('title and linear fields fit their content in a card and the title stops at
   const width = async () => (await controls.boundingBox())!.width
   expect(await width()).toBeLessThan(200)
   expect((await card.locator('[data-placement=stage] dd').boundingBox())!.width).toBeLessThan(200)
+  const stage = card.locator('[data-placement=stage] [data-field-layout]')
+  await expect(stage).toHaveAttribute('data-field-layout', 'linear')
   await title.fill('')
   await expect(controls).toHaveCSS('width', '200px')
   const height = (await title.boundingBox())!.height
@@ -246,6 +248,7 @@ test('title and linear fields fit their content in a card and the title stops at
   expect((await title.boundingBox())!.height).toBeCloseTo(height * 2, 0)
   await page.setViewportSize({ width: 375, height: 750 })
   expect(await width()).toBeLessThanOrEqual(375)
+  await expect(stage).toHaveAttribute('data-field-layout', 'tile')
   await title.press('Escape')
   await expect(title).toHaveValue('First')
   expect((await title.boundingBox())!.height).toBe(height)
@@ -346,7 +349,7 @@ test('repeated placements share record edits but keep independent layout, drag t
   const second = card.locator('[data-layout-section="1"]')
   const alias = second.getByRole('textbox', { name: 'Alias' })
   await expect(alias).toHaveValue('First')
-  expect((await second.locator('[data-placement=name] [data-field-controls]').boundingBox())!.width).toBeLessThan(200)
+  await expect(second.locator('[data-placement=name] [data-field-layout]')).toHaveAttribute('data-field-layout', 'tile')
   await alias.fill('Updated')
   await alias.press('Enter')
   await expect(subject).toHaveValue('Updated')

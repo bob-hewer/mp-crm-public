@@ -645,13 +645,14 @@ test('a shared preset and a targeted personal view have different audiences', as
 test('the view bar command creates a local record across views, separately from adding a tab', async ({ page }) => {
   const dialog = page.getByRole('dialog')
   const views = page.locator('[data-shell=views]')
-  const actions = [button(views, 'Импорт'), button(views, 'Экспорт'), button(views, 'Новая запись')]
+  const actions = [button(views, 'Экспорт'), button(views, 'Импорт'), button(views, 'Новая запись')]
   for (const action of actions) await expect(action).toBeVisible()
   const boxes = await Promise.all(actions.map(action => action.boundingBox()))
   expect(boxes[0]!.x).toBeLessThan(boxes[1]!.x)
   expect(boxes[1]!.x).toBeLessThan(boxes[2]!.x)
-  for (const action of actions.slice(0, 2)) await expect(action).toHaveText('')
-  await actions[0].hover()
+  await expect(actions[0]).toHaveText('Экспорт')
+  await expect(actions[1]).toHaveText('')
+  await actions[1].hover()
   await expect(page.getByRole('tooltip')).toHaveText('Импорт')
   await actions[2].click()
   await dialog.getByRole('textbox', { name: 'Название' }).fill('Новая заявка')

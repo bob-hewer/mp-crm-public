@@ -27,6 +27,28 @@ export function CardTags({ value, onChange, options, onCreate, locale, dark, con
   dark: boolean
   control?: FieldControl
 }) {
+  const records = options.map(record)
+  const byId = new Map(records.map(tag => [tag.id, tag]))
+  const values = [...new Set(value)].flatMap(id => byId.get(id) ?? [])
+  const { pills, addButton } = useCardTagOptions({
+    locale, dark, records, create: name => record(onCreate(name)),
+  })
+  return <RelationCollection {...pills} {...control} records={records} values={values}
+    onValuesChange={next => {
+      onChange(next.flatMap(tag => tag.id ?? []))
+      addButton.current?.focus()
+    }} />
+}
+
+// The preview returns a local choice immediately. The workspace can instead
+// open a linked-record dialog, which saves the new tag and membership together.
+export function useCardTagOptions({ locale, dark, records, create, search }: {
+  locale: InterfaceLocale
+  dark: boolean
+  records: readonly RelationRecord[]
+  create?: (name: string) => RelationRecord | void
+  search?: { request: (text: string, object: string) => void; status?: string; empty: string }
+}) {
   const t = useCardChoiceLabels(locale)
   const [input, setInput] = useState<string | null>(null)
   const addButton = useRef<HTMLButtonElement>(null)
@@ -39,9 +61,6 @@ export function CardTags({ value, onChange, options, onCreate, locale, dark, con
     restoreFocus.current = false
   }, [editing])
 
-  const records = options.map(record)
-  const byId = new Map(records.map(tag => [tag.id, tag]))
-  const values = [...new Set(value)].flatMap(id => byId.get(id) ?? [])
   const appearance = { ...defaultAppearance, dark, size: 'xs', fontSize: 'xs', radius: 'rounded-full', tone: 'accent' } as const
   const pill = { dark, border: defaultAppearance.border, variant: 'soft', tone: 'accent' } as const
 
@@ -50,10 +69,15 @@ export function CardTags({ value, onChange, options, onCreate, locale, dark, con
     setInput(null)
   }
 
+  function edit(text: string) {
+    setInput(text)
+    search?.request(text, '')
+  }
+
   function entry(candidates: readonly RelationRecord[], add: (tag: RelationRecord) => void) {
     if (input === null) return <Hint content={t('addTag')} trigger={
       <ButtonControl data-field-view="" ref={addButton} appearance={appearance} leading={<IconPlus />} iconOnly
-        label={t('addTag')} className="w-8!" onClick={() => setInput('')} />
+        label={t('addTag')} className="w-8!" onClick={() => edit('')} />
     } />
 
     const name = input.trim()
@@ -63,13 +87,14 @@ export function CardTags({ value, onChange, options, onCreate, locale, dark, con
     const linked = exact && !candidates.includes(exact)
     // Enter links an exact match or creates the typed name. Partial matches
     // remain available by arrow key or click below the first option.
-    const choices: Choice[] = candidates.filter(tag => tag !== exact && normalize(tag.label).includes(query))
-    if (name && !exact) choices.unshift({ id: null, label: name })
-    if (exact && !linked) choices.unshift(exact)
+    const choices: Choice[] = search?.status ? [] : candidates.filter(tag => tag !== exact && (search || normalize(tag.label).includes(query)))
+    if (!search?.status && name && !exact && create) choices.unshift({ id: null, label: name })
+    if (!search?.status && exact && !linked) choices.unshift(exact)
 
     function choose(choice: Choice | null) {
       if (!choice) return
-      add(choice.id === null ? record(onCreate(choice.label)) : choice)
+      const selected = choice.id === null ? create?.(choice.label) : choice
+      if (selected) add(selected)
       close(true)
     }
 
@@ -85,7 +110,7 @@ export function CardTags({ value, onChange, options, onCreate, locale, dark, con
       }}>
         <Combobox.Root<Choice> defaultOpen autoHighlight={!linked} items={choices} filter={null}
           inputValue={input} itemToStringLabel={item => item.label}
-          onInputValueChange={(next, details) => { if (details.reason === 'input-change') setInput(next) }}
+          onInputValueChange={(next, details) => { if (details.reason === 'input-change') edit(next) }}
           onValueChange={choose} onOpenChange={(open, details) => {
             if (open) return
             if (details.reason === 'escape-key') close(true)
@@ -93,7 +118,7 @@ export function CardTags({ value, onChange, options, onCreate, locale, dark, con
           }}>
           <ComboboxEntry ref={editor} appearance={appearance} label={t('tagName')} items={[]} arrow="none"
             placeholder={t('tagName')} emptyLabel={t('noTags')} />
-          <ComboboxPopup emptyLabel={t(exact ? 'alreadyLinked' : 'noTags')}>
+          <ComboboxPopup emptyLabel={search?.status ?? (linked ? t('alreadyLinked') : query && search ? search.empty : t('noTags'))}>
             <Combobox.List>
               {(item: Choice) => (
                 <Combobox.Item key={item.id ?? ''} value={item} className={itemClasses({ ...defaultAppearance, size: 'sm', fontSize: 'sm' })}>
@@ -108,19 +133,16 @@ export function CardTags({ value, onChange, options, onCreate, locale, dark, con
     )
   }
 
-  return (
-    <RelationCollection label={t('tags')} appearance={appearance} {...control} presentation="pills"
-      records={records} values={values} removeLabel={name => t('removeTag', { name })}
-      renderAdd={(candidates, add) => (
-        // Reserve the same flex item for the plus and the editor so opening a
-        // combobox never reflows the chips or moves the next field.
-        <div className="flex max-w-[min(100%,8rem)] min-w-0 grow basis-20 items-center">
-          {entry(candidates, add)}
-        </div>
-      )}
-      onValuesChange={next => {
-        onChange(next.flatMap(tag => tag.id ?? []))
-        addButton.current?.focus()
-      }} />
-  )
+  const pills = {
+    label: t('tags'), appearance, presentation: 'pills' as const,
+    removeLabel: (name: string) => t('removeTag', { name }),
+    renderAdd: (candidates: readonly RelationRecord[], add: (tag: RelationRecord) => void) => (
+      // Reserve the same flex item for the plus and the editor so opening a
+      // combobox never reflows the chips or moves the next field.
+      <div className="flex max-w-[min(100%,8rem)] min-w-0 grow basis-20 items-center">
+        {entry(candidates, add)}
+      </div>
+    ),
+  }
+  return { pills, addButton }
 }

@@ -10,7 +10,7 @@ import { preparationAvailable } from './BuilderPlan'
 import { changeDecision, parsePackage } from './builder-transfer'
 import { aggregateChoices, calculationPaths } from './builder-calculation'
 import { catalog, recordSchema, translateCatalog, translateSchema } from './schema'
-import { compileFields, fieldProblem, ImpreciseSource, newField, sourceFor } from './builder-model'
+import { compileFields, fieldProblem, ImpreciseSource, newField, newObjectDefinitions, sourceFor } from './builder-model'
 
 // JSDOM cannot measure Monaco. Chromium exercises the real editor, caret and insertion menu.
 vi.mock('../ui/MonacoEditor', () => ({
@@ -84,6 +84,24 @@ it('resolves a shared catalog default in the live field without copying the opti
   expect(JSON.parse(String(calls.mock.calls[1][1].body)).objects.Shipment.fields.delivery.settings).toEqual({
     label: 'Delivery', optionSource: { kind: 'catalog', catalogId }, defaultValue: 'std',
   })
+})
+
+it('proposes a tag catalog once and keeps existing field names and restricted catalogs intact', () => {
+  const first = { ...metadata, fieldTypes: [...metadata.fieldTypes, { key: 'relation_many', instanceOpen: true }] }
+  const initial = newObjectDefinitions(first, 'Order', {})
+  expect(initial.Tag.settings?.showNavigation).toBe(false)
+  expect(initial.Order.relations?.tags).toEqual({ targets: ['Tag'] })
+  expect(initial.Order.fields?.tags.settings?.presentation).toMatchObject({ list: false, layoutEditor: false })
+  const catalog = { ...entry, key: 'Tag', fields: [{ key: 'name', open: true,
+    properties: [{ path: '/type', value: 'short_text', editable: true }] }] }
+  const manager = { ...first, objects: [catalog], relationTargets: ['Tag'] }
+  const doc = { fields: { tags: { type: 'short_text' }, crmTagsIds: { type: 'integer' } } }
+  const next = newObjectDefinitions(manager, 'Contact', doc)
+  expect(next.Tag).toBeUndefined()
+  expect(next.Contact.fields).toMatchObject(doc.fields)
+  expect(next.Contact.relations).toEqual({ crmTags2: { targets: ['Tag'] } })
+  expect(newObjectDefinitions({ ...manager, relationTargets: [] }, 'Contact', doc)).toEqual({ Contact: doc })
+  expect(newObjectDefinitions(first, 'Tag', doc)).toEqual({ Tag: doc })
 })
 
 it('previews a new object and publishes the exact reviewed request only after confirmation', async () => {

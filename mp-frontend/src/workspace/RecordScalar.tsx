@@ -1,10 +1,11 @@
 import { useContext } from 'react'
 import { Temporal } from 'temporal-polyfill'
 import { PreferencesContext } from './preferences'
-import { useFieldDisplay, localDateTime, usePhoneCountry } from './field-display'
+import { useFieldDisplay, localDateTime, usePhoneCountry, usePhoneFormat } from './field-display'
 import type { RecordProjection, RecordValues } from '../records'
 import { InputControl } from '../ui/ActionControls'
 import { CalendarControl } from '../ui/CalendarControl'
+import { displayUrl } from '../ui/contact-value'
 import { CardTitleControl } from '../ui/card/CardFrame'
 import { durationSeconds, temporalIssue } from '../ui/calendar-values'
 import { SelectControl } from '../ui/ChoiceControls'
@@ -52,6 +53,7 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
   const editing = useFieldSession()?.editing
   const { timeZone } = useContext(PreferencesContext)
   const country = usePhoneCountry(field)
+  const formatPhone = usePhoneFormat(field)
   const display = useFieldDisplay()
   function read(record: RecordProjection): Draft {
     const saved = record.values[key]
@@ -102,11 +104,11 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
   const clear = clearLabel ? { label: clearLabel, onClear: () => update('') } : undefined
   const input = { ...control, value: text, onValueChange: update }
   const select = { ...control, items, itemLabels, emptyLabel: t('empty') }
-  const view = !editing && text && (kind === 'phone' ||
-    ((kind === 'datetime' || kind === 'date') && (field.settings?.displayFormat || field.settings?.relativeDisplay)))
+  const view = !editing && text && (kind === 'datetime' || kind === 'date') && (field.settings?.displayFormat || field.settings?.relativeDisplay)
     ? display(field, row.values, name) : undefined
   const selected = value === null ? 'unset' : value ? 'yes' : 'no'
-  useFieldContent({ filled: !!text, copyText: field.booleanLabels?.[selected] ?? (view || text) })
+  const shown = kind === 'phone' ? formatPhone(text) : kind === 'url' ? displayUrl(text) : view || text
+  useFieldContent({ filled: !!shown, copyText: field.booleanLabels?.[selected] ?? shown })
   const boolean = { label: control.label, checked: value === true, onCheckedChange: (checked: boolean) => update(checked),
     appearance: control.appearance }
   if (cardTitle && kind === 'short_text') return <CardTitleControl control={control} value={text} onChange={update} />
@@ -131,7 +133,7 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
     case 'duration': return <CalendarControl {...input} displayText={view} kind={kind} locale={locale} t={t}
       clearLabel={clearLabel} durationPrecision="seconds" />
     case 'long_text': return <TextareaControl {...input} clear={clear} />
-    case 'phone': return <PhoneControl {...input} displayText={view} defaultCountry={country} countryLabel={t('country')} locale={locale} clearLabel={clearLabel} />
+    case 'phone': return <PhoneControl {...input} formatPhone={formatPhone} defaultCountry={country} countryLabel={t('country')} locale={locale} clearLabel={clearLabel} />
     case 'url': return <UrlControl {...input} clearLabel={clearLabel} />
     default: return <InputControl {...input} clear={clear}
       inputMode={kind === 'integer' ? 'numeric' : kind === 'decimal' ? 'decimal' : kind === 'email' ? 'email' : 'text'} />

@@ -100,6 +100,33 @@ function reader(layout: Layout, discussion = () => Response.json({ items: [] }),
   return { writes, readComments, show: (display: Display) => view.rerender(show(display)) }
 }
 
+it('keeps the imported primary block and managed tags above every tab without an empty Data section', async () => {
+  const model: Schema = { ...schema, tagField: 'crmTags2', fields: { ...schema.fields,
+    crmTags2: { type: 'relation_many', relation: 'many', multiple: true, create: true, update: true,
+      targets: ['Tag'], settings: { presentation: { list: false, layoutEditor: false, compact: false, detail: false, create: false } },
+      attributes: [{ key: 'crmTags2Names', role: 'name', kind: 'text', sortable: false },
+        { key: 'crmTags2Ids', role: 'id', kind: 'uuid', sortable: false }] },
+  } }
+  const first: LayoutGroup = { title: '', style: 'linear', width: 'full', labelWidth: 160, widget: 'fields',
+    rows: [['author']], settings: { author: { labelWidth: 150 } } }
+  const main: Layout[number] = { title: '', titleKey: 'main', sections: [
+    { title: '', columns: 1 }, { title: 'Data', columns: 1, collapsed: true },
+  ], groups: [first, { ...first, section: 1, settings: undefined, rows: [['crmTags2']] }] }
+  const tabs: Layout = [main, { title: 'Other', groups: [{ ...first, settings: undefined, widget: 'history', rows: [] }] }]
+  const { show } = reader(tabs, undefined, model, { ...row, values: { ...row.values, crmTags2: [{ name: 'Design', canOpen: false }] } })
+  const primary = (await screen.findByText('K.')).closest<HTMLElement>('[data-card-block="main"]')!
+  const tags = within(primary).getByText('Design')
+  expect(tags.closest('[data-card-tags]')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Data' })).toBeNull()
+  const tabsElement = screen.getByRole('tab', { name: 'Other' })
+  expect(primary.compareDocumentPosition(tabsElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  await userEvent.click(tabsElement)
+  expect(screen.getByText('Design')).toBe(tags)
+  expect(within(primary).getByText('K.')).toBeVisible()
+  show({ expanded: true })
+  expect(await screen.findByText('Design')).toBeVisible()
+})
+
 it('retains the discussion across imported v5 contact tabs and separates identically titled placements', async () => {
   // ConvertPresentation emits a section per service. The source selects
   // the second tab and its service list does not include comments.
@@ -117,6 +144,7 @@ it('retains the discussion across imported v5 contact tabs and separates identic
   await userEvent.click(screen.getByRole('tab', { name: 'Other' }))
   await click('Data')
   expect(screen.getByText('test@example.com')).toBeVisible()
+  expect(screen.getByText('test@example.com').closest('[data-field-layout]')).toHaveAttribute('data-field-layout', 'tile')
   expect(screen.getByRole('textbox', { name: 'Record comment' })).toBe(editor)
   expect(readComments).toHaveBeenCalledTimes(1)
   show({ id: nextID })

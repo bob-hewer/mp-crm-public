@@ -14,6 +14,7 @@ import { calendarFormats } from '../calendar-values'
 import { FieldLayoutGroup, FieldSet, useFieldPresentation } from '../field-presentation'
 import { CardComments, type Discussion } from './CardComments'
 import { CardFiles } from './CardFiles'
+import { CardFieldSlot } from './CardFrame'
 import { CardTasks, type RelatedTask } from './CardTasks'
 import type { fileTree } from './card-files'
 import { useCardEdit } from './CardFields'
@@ -22,7 +23,7 @@ import { useCardLabels, type CardLabels } from './card-labels'
 import type { CardLayout } from './card-layout'
 import { CardSection as Section } from './CardSection'
 
-type Layout = Pick<CardLayout, 'padding' | 'gap' | 'labelWidth' | 'sectionHeight' | 'rowHeight' | 'fieldColumns' | 'commentsBottom' | 'tabTone' | 'historyTab' | 'tagsFirst' | 'tagHeight'>
+type Layout = Pick<CardLayout, 'padding' | 'gap' | 'labelWidth' | 'sectionHeight' | 'rowHeight' | 'fieldColumns' | 'commentsBottom' | 'tabTone' | 'historyTab' | 'tagHeight'>
 
 export type CardBodyValue = {
   owner: string | null
@@ -124,7 +125,7 @@ export function CardPreviewBody({ task, locale, dark, tags, editor, stages, layo
     { date: 'createdAt', person: 'createdBy', at: createdAt, record: self },
     { date: 'updatedAt', person: 'updatedBy', at: updatedAt, record: anna },
   ] as const
-  const { padding, labelWidth, rowHeight, sectionHeight } = layout
+  const { labelWidth, rowHeight, sectionHeight } = layout
   const section = { dark, height: sectionHeight }
   const dimensions = { '--spacing-control-md': rowHeight + 'px' } as CSSProperties
   const columns = task && layout.fieldColumns === 2 ? '@min-[34rem]:grid-cols-2' : ''
@@ -134,13 +135,9 @@ export function CardPreviewBody({ task, locale, dark, tags, editor, stages, layo
     { eventId: 1, at: createdAt, author: <RecordLabel record={self} dark={dark} size="xs" />, text: t('createdRecord') },
   ]} />
   const tagRow = tags && (
-    <div className="flex items-center px-inset-md" style={{
-      ...dimensions, '--spacing-control-xs': layout.tagHeight + 'px', minHeight: rowHeight, marginInline: padding,
-    } as CSSProperties}>
-      <CrmField fieldType="relation_many" widthUnits="full" dark={dark} label={choices('tags')} hideLabel>
-        {tags}
-      </CrmField>
-    </div>
+    <CrmField fieldType="relation_many" widthUnits="full" dark={dark} label={choices('tags')} hideLabel>
+      {tags}
+    </CrmField>
   )
   return <CardBody layout={layout} dark={dark} stages={stages} tags={tagRow} editor={editor}
     label={t('cardTabs')} active={activeTab} select={setTab} commentsLabel={t('comments')}
@@ -181,22 +178,28 @@ export function CardPreviewBody({ task, locale, dark, tags, editor, stages, layo
           <FieldSet layout="linear" locale={locale}>
             <div className={`grid min-w-0 ${columns}`} style={dimensions}>
               <FieldLayoutGroup labelWidth={labelWidth}>
-                <CrmField fieldType="relation" label={t(task ? 'assignee' : 'relation')} dark={dark}>
-                  {control => <LinkField control={control} records={people} id={value.owner}
-                    t={t} change={owner => onChange({ ...value, owner })} />}
-                </CrmField>
+                <CardFieldSlot>
+                  <CrmField fieldType="relation" label={t(task ? 'assignee' : 'relation')} dark={dark}>
+                    {control => <LinkField control={control} records={people} id={value.owner}
+                      t={t} change={owner => onChange({ ...value, owner })} />}
+                  </CrmField>
+                </CardFieldSlot>
               </FieldLayoutGroup>
               {task && <FieldLayoutGroup labelWidth={labelWidth}>
-                <CrmField fieldType="relation" label={t('board')} dark={dark}>
-                  {control => <LinkField control={control} records={boards} id={value.board}
-                    t={t} change={board => onChange({ ...value, board })} />}
-                </CrmField>
+                <CardFieldSlot>
+                  <CrmField fieldType="relation" label={t('board')} dark={dark}>
+                    {control => <LinkField control={control} records={boards} id={value.board}
+                      t={t} change={board => onChange({ ...value, board })} />}
+                  </CrmField>
+                </CardFieldSlot>
               </FieldLayoutGroup>}
               <FieldLayoutGroup labelWidth={labelWidth}>
-                <CrmField fieldType="attachments" dark={dark} label={t('materials')}>
-                  {control => <Materials control={control} files={value.files} t={t}
-                    change={files => onChange({ ...value, files })} />}
-                </CrmField>
+                <CardFieldSlot>
+                  <CrmField fieldType="attachments" dark={dark} label={t('materials')}>
+                    {control => <Materials control={control} files={value.files} t={t}
+                      change={files => onChange({ ...value, files })} />}
+                  </CrmField>
+                </CardFieldSlot>
               </FieldLayoutGroup>
             </div>
           </FieldSet>

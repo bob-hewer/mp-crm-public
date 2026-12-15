@@ -181,6 +181,38 @@ func (tab *cardTab) addSection(section cardSection, groups []cardGroup) {
 	tab.Sections = append(tab.Sections, section)
 }
 
+// Record information uses tiles even if a legacy group or an individual
+// row requested left-aligned labels. Keep the remaining placement options.
+func (tab cardTab) tileRecordInfo() {
+	for i := range tab.Groups {
+		group := &tab.Groups[i]
+		if group.Widget != "fields" && group.Widget != "relations" {
+			continue
+		}
+		info := tab.TitleKey == "taskRecordInfo" || group.TitleKey == "taskRecordInfo" ||
+			group.Section < len(tab.Sections) && tab.Sections[group.Section].TitleKey == "taskRecordInfo"
+		if info {
+			group.Style = "tile"
+		}
+		for _, row := range group.Rows {
+			for _, name := range row {
+				if !info && name != "createdAt" && name != "updatedAt" && name != "createdBy" && name != "updatedBy" {
+					continue
+				}
+				p := group.Settings[name]
+				if group.Style == "tile" && p.Style != "linear" {
+					continue
+				}
+				if group.Settings == nil {
+					group.Settings = map[string]cardPlacement{}
+				}
+				p.Style = "tile"
+				group.Settings[name] = p
+			}
+		}
+	}
+}
+
 func viewFieldKey(object, key string) string {
 	key = DestinationField(object, key)
 	switch key {
@@ -508,6 +540,9 @@ func (b *presentationBuilder) storeCard(source string, doc oldLayout, kind strin
 		} else {
 			tabs[0].addSection(cardSection{Columns: 1}, []cardGroup{resources})
 		}
+	}
+	for _, tab := range tabs {
+		tab.tileRecordInfo()
 	}
 	content, err := json.Marshal(tabs)
 	if err != nil || len(content) > 1<<20 || len(c.fields) > 1000 {

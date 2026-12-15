@@ -21,6 +21,7 @@ type RecordSchema struct {
 	Object        string                      `json:"object"`
 	Revision      string                      `json:"revision"`
 	TitleField    string                      `json:"titleField,omitempty"`
+	TagField      string                      `json:"tagField,omitempty"`
 	Fields        map[string]FieldDescription `json:"fields"`
 	MaxHops       int                         `json:"maxHops"`
 }

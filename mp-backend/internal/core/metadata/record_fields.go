@@ -6,7 +6,30 @@ import (
 	"iter"
 	"maps"
 	"slices"
+	"strings"
 )
+
+// IsTagMembership distinguishes the managed card field from other relations
+// to the same catalog. Older CRM objects use crmTags... when tags was taken.
+func (c *Catalog) IsTagMembership(object, key string) bool {
+	if key != "tags" && !strings.HasPrefix(key, "crmTags") {
+		return false
+	}
+	link, ok := c.RelationBinding(object, key)
+	if !ok || link.Reversed || link.InverseField != "" || link.OwnerCardinality != "many" {
+		return false
+	}
+	if object == "Task" {
+		return key == "tags" && link.TargetObject == "TaskTag"
+	}
+	if link.TargetObject != "Tag" {
+		return false
+	}
+	var flags struct{ List, LayoutEditor *bool }
+	field := c.definitions.Objects[object].Fields[key]
+	return json.Unmarshal(field.Settings["presentation"], &flags) == nil &&
+		flags.List != nil && !*flags.List && flags.LayoutEditor != nil && !*flags.LayoutEditor
+}
 
 // RecordField supplies the value contract of one field without copying the entire catalog.
 // Returned settings and templates may be retained by the caller.

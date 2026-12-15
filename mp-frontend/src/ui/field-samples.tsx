@@ -6,7 +6,7 @@ import { calendarFormats, temporalIssue } from './calendar-values'
 import { SelectControl } from './ChoiceControls'
 import { CollectionControl } from './CollectionControl'
 import { Contact } from './Contact'
-import { displayContact, displayPhone, emptyContact, type ContactValue } from './contact-value'
+import { displayContact, displayPhone, displayUrl, emptyContact, type ContactValue } from './contact-value'
 import { MultiChoiceControl } from './MultiChoiceControl'
 import { CurrencyControl } from './CurrencyControl'
 import { UrlControl } from './UrlControl'
@@ -143,7 +143,7 @@ export function FieldSample({ fieldType, attachment = { multiple: true }, ...pro
     )
     case 'email': return <SampleInput {...entry} type="text" {...examples.email} prepare={value => address('email', value)} />
     case 'url': return (
-      <Draft inlineCopy initial={examples.url.initial} display={value => value} prepare={value => address('url', value)}>
+      <Draft inlineCopy initial={examples.url.initial} display={displayUrl} prepare={value => address('url', value)}>
         {(draft, endContent) => <UrlControl {...entry} {...draft} endContent={endContent} />}
       </Draft>
     )
@@ -216,6 +216,7 @@ export function FieldSample({ fieldType, attachment = { multiple: true }, ...pro
     case 'multi_email':
     case 'multi_url': return (
       <CollectionControl {...entry} addLabel={t('add')} removeLabel={t('remove')} placeholder={t(lists[fieldType].hint)}
+        display={fieldType === 'multi_url' ? displayUrl : undefined}
         initial={[lists[fieldType].initial || t('alias')]} blank="" filled={value => !!value.trim()}
         prepareItem={fieldType === 'string_array' ? undefined
           : (value, index) => address(fieldType === 'multi_email' ? 'email' : 'url', value, index)}>

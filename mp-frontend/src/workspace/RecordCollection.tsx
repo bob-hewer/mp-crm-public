@@ -2,7 +2,7 @@ import type { RecordProjection, RecordValues } from '../records'
 import { InputControl } from '../ui/ActionControls'
 import { CollectionControl } from '../ui/CollectionControl'
 import { Contact } from '../ui/Contact'
-import { contactList, displayContact, displayPhone, emptyContact, type ContactValue } from '../ui/contact-value'
+import { contactList, displayContact, displayUrl, emptyContact, type ContactValue } from '../ui/contact-value'
 import type { FieldControl } from '../ui/CrmField'
 import { describeIssue } from '../ui/feedback/messages'
 import { checkInput } from '../ui/feedback/validation'
@@ -11,7 +11,7 @@ import { useFieldContent } from '../ui/field-presentation'
 import { CopyFieldValue } from '../ui/FieldActions'
 import { PhoneControl } from '../ui/PhoneControl'
 import { UrlControl } from '../ui/UrlControl'
-import { readContact, usePhoneCountry } from './field-display'
+import { readContact, usePhoneCountry, usePhoneFormat } from './field-display'
 import { useInputLabels } from './input-labels'
 import type { RecordInputProps } from './RecordInput'
 import { collectionLimit } from './schema'
@@ -24,6 +24,7 @@ export function RecordCollection(props: Props) {
   const { name, row, field, mode, control, onChange, onInvalid } = props
   const { t, locale, feedback } = useInputLabels()
   const country = usePhoneCountry(field)
+  const formatPhone = usePhoneFormat(field)
   const clearLabel = useFieldSession()?.editing ? t('clear') : undefined
   const type = field.component ?? field.type
   const compound = type === 'multi_contact'
@@ -57,7 +58,8 @@ export function RecordCollection(props: Props) {
     placeholder={placeholder} clearLabel={clearLabel}
     initial={read(row)} readSaved={read} prepareItem={check} encode={encode} checkCount={checkCount}
     filled={item => !!item.value || !!item.label}
-    display={item => compound ? displayContact(item) : kind === 'phone' ? displayPhone(item.value) : item.value}
+    display={item => compound ? displayContact(item, formatPhone) : kind === 'phone' ? formatPhone(item.value)
+      : kind === 'url' ? displayUrl(item.value) : item.value}
     local={mode === 'saved' ? undefined : { row, onChange(items) {
       let issue = checkCount(items.length)
       const values = items.map((item, index) => {
@@ -71,9 +73,9 @@ export function RecordCollection(props: Props) {
     {({ value, onValueChange, clearLabel, ...entry }, preview) => {
       const shared = { ...entry, appearance: control.appearance }
       if (compound) return <Contact {...shared} value={value} onValueChange={onValueChange} hideKind={preview}
-        clearLabel={clearLabel} defaultCountry={country} locale={locale} t={t} />
+        clearLabel={clearLabel} defaultCountry={country} formatPhone={formatPhone} locale={locale} t={t} />
       const input = { ...shared, value: value.value, onValueChange: (text: string) => onValueChange({ ...value, value: text }) }
-      if (kind === 'phone') return <PhoneControl {...input} locale={locale} defaultCountry={country} countryLabel={t('country')} clearLabel={clearLabel} />
+      if (kind === 'phone') return <PhoneControl {...input} locale={locale} defaultCountry={country} formatPhone={formatPhone} countryLabel={t('country')} clearLabel={clearLabel} />
       if (kind === 'url') return <UrlControl {...input} clearLabel={clearLabel} />
       return <InputControl {...input} inputMode={kind === 'email' ? 'email' : 'text'} addHint={!!entry.placeholder}
         clear={clearLabel ? { label: clearLabel, onClear: () => input.onValueChange('') } : undefined} />
@@ -84,6 +86,7 @@ export function RecordCollection(props: Props) {
 export function RecordContact({ name, row, field, control, mode, onChange, onInvalid }: Props) {
   const { t, locale, feedback } = useInputLabels()
   const country = usePhoneCountry(field)
+  const formatPhone = usePhoneFormat(field)
   const clearLabel = useFieldSession()?.editing ? t('clear') : undefined
   const keys = Object.fromEntries(field.attributes.map(attr => [attr.role, attr.key]))
   function read(record: RecordProjection): ContactValue {
@@ -107,8 +110,8 @@ export function RecordContact({ name, row, field, control, mode, onChange, onInv
       onChange?.(encode('issue' in result ? item : result.value))
     } } : undefined,
   })
-  const text = displayContact(value)
+  const text = displayContact(value, formatPhone)
   const copy = useFieldContent({ filled: !!text })
-  return <Contact {...control} value={value} onValueChange={set} t={t} locale={locale} defaultCountry={country}
+  return <Contact {...control} value={value} onValueChange={set} t={t} locale={locale} defaultCountry={country} formatPhone={formatPhone}
     clearLabel={clearLabel} endContent={copy && text ? <CopyFieldValue value={text} labels={copy} /> : undefined} />
 }

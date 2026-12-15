@@ -7,7 +7,7 @@ import { ButtonControl } from '../ui/ActionControls'
 import { CardSection, type SectionDisclosure } from '../ui/card/CardSection'
 import { CardBody } from '../ui/card/CardBody'
 import { frameLabels } from '../ui/card/card-frame-labels'
-import { CardTitleFrame } from '../ui/card/CardFrame'
+import { CardFieldSlot, CardTitleFrame } from '../ui/card/CardFrame'
 import { initialCardLayout as metrics } from '../ui/card/card-layout'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Alert } from '../ui/feedback/Feedback'
@@ -18,7 +18,7 @@ import { RecordInput, type RecordInputProps } from './RecordInput'
 import { quiet, type Screen, useLabels } from './runtime'
 import { useInputLabels } from './input-labels'
 import { useFieldDisplay } from './field-display'
-import { describeLayout, fieldVisible, label, layoutFields, parseLayout, taskRequests, type Layout } from './schema'
+import { describeLayout, fieldVisible, isAuditField, label, layoutFields, parseLayout, taskRequests, type Layout } from './schema'
 import {
   CardSectionsContext, canSwap, eligible, layoutPath, layoutTitle, placementId, publication, readLayout, sectionGroups, sections, setPlacement, startTab,
   swapFields, type Location, type WorkingCopy,
@@ -112,9 +112,10 @@ export function CardLayout(props: Props) {
         return { version: 0, layout: describeLayout(schema) }
       }
       const fields = layoutFields(content)
-      if (!parseLayout(content, fields, schema)) throw new Error('Invalid layout')
+      const normalized = parseLayout(content, fields, schema)
+      if (!normalized) throw new Error('Invalid layout')
       const result = publication.parse(await request(path, {
-        method: 'PUT', csrfToken, body: { fields, revision: schema.revision, version: copy.version, content },
+        method: 'PUT', csrfToken, body: { fields, revision: schema.revision, version: copy.version, content: normalized },
       }))
       const layout = parseLayout(result.content, result.fields, schema)
       if (!layout || result.revision !== schema.revision) throw new RecordRequestError(409)
@@ -203,13 +204,21 @@ export function CardLayout(props: Props) {
     errorTab >= 0 ? hasError(group) : !!props.focusComments && group.widget === 'comments'
   const title = schema.titleField && visible(schema.titleField) ? schema.titleField : undefined
   const first = layout[0].groups[0]
-  const main = !layoutTitle(layout[0], t) && !layout[0].sections && layout[0].groups.length === 1 &&
-    first.widget === 'fields' && first.width === 'full' && first.style === 'linear' && !layoutTitle(first, t) &&
-    !first.collapsed && !first.settings && first.rows.every(row => row.length === 1)
-  const audit = ['createdAt', 'createdBy', 'updatedAt', 'updatedBy']
+  // V1 kept the primary block in the first unnamed section of the first tab.
+  // Default cards have the same group in a standalone unnamed page.
+  const firstSection = layout[0].sections?.[0]
+  const main = first.widget === 'fields' && first.width === 'full' && !layoutTitle(first, t) && !first.collapsed &&
+    (firstSection ? !first.section && !layoutTitle(firstSection, t) && !firstSection.collapsed :
+      !layoutTitle(layout[0], t) && layout[0].groups.length === 1 && first.style === 'linear')
+  const tagField = schema.tagField
+  const tagAdd = tagField && layout.some(page => page.groups.some(group => group.settings?.[tagField]?.allowAdd === false))
+    ? false : undefined
+  function visibleBodyField(name: string) {
+    return name !== tagField && visible(name)
+  }
   const heading = (title && display(schema.fields[title], row.values, title)) || (version ? schema.object : t('new'))
   const copyLabels = { copy: input('copyField'), copied: input('fieldCopied'), failed: input('fieldCopyFailed') }
-  function renderField(name: string, cell?: { tab: number; group: number; row: number; resizable: boolean }, slot?: 'tags' | 'editor' | 'audit') {
+  function renderField(name: string, cell?: { tab: number; group: number; row: number; resizable: boolean }, slot?: 'main' | 'tags' | 'editor' | 'audit') {
     const group = cell && layout[cell.tab].groups[cell.group]
     const definition = schema.fields[name]
     const options = group?.settings?.[name]
@@ -219,20 +228,21 @@ export function CardLayout(props: Props) {
       object: row.object, id: row.id, field: name, attributes: field.attributes.map(attr => attr.key),
       fieldLabel: key => Object.hasOwn(schema.fields, key) && visible(key) ? label(key, schema.fields[key]) : undefined,
     }, labels)
-    const style = group && (options?.labelWidth || options?.style === 'linear') ?
-      { '--spacing-field-label': (options.labelWidth ?? group.labelWidth) + 'px' } as CSSProperties : undefined
+    const linear = slot === 'main' && !isAuditField(name) && (options?.style ?? group?.style) === 'linear'
+    const style = group && linear ?
+      { '--spacing-field-label': (options?.labelWidth ?? group.labelWidth) + 'px' } as CSSProperties : undefined
     const placement = cell && { tab: cell.tab, group: cell.group, row: cell.row, field: name }
     return <div key={name} data-placement={name} data-placement-id={placement && placementId(placement)} className="relative min-w-0" style={style}>
-      <div inert={editing}>
-        <FieldSet layout={slot === 'audit' ? 'tile' : options?.style ?? group?.style ?? 'linear'} usage="card" copy={copyLabels}>
-          <RecordInput {...props} name={name} cardTitle={!cell} hideLabel={slot === 'tags' || slot === 'editor'} mode={version ? 'saved' : 'create'}
-            tables={options?.tables} allowAdd={options?.allowAdd}
-            createMember={options?.relationView === 'table' ? target => creation.command(name, target) : undefined}
+      <CardFieldSlot inert={editing} layout={!cell && !slot ? 'title' : linear ? 'linear' : 'tile'}>
+        <FieldSet copy={copyLabels}>
+          <RecordInput {...props} name={name} cardTitle={!cell && !slot} hideLabel={slot === 'tags' || slot === 'editor'} mode={version ? 'saved' : 'create'}
+            tables={options?.tables} allowAdd={slot === 'tags' ? tagAdd : options?.allowAdd}
+            createMember={slot === 'tags' || options?.relationView === 'table' ? target => creation.command(name, target) : undefined}
             onEditMember={props.onPatchMember ? (target, id) => creation.command(name, target, id)?.() : undefined}
-            relationView={options?.relationView ?? (group?.widget === 'relations' ? 'rows' : undefined)}
+            relationView={slot === 'tags' ? 'pills' : options?.relationView ?? (group?.widget === 'relations' ? 'rows' : undefined)}
             field={writable || !version ? field : { ...field, update: false }} {...feedback} />
         </FieldSet>
-      </div>
+      </CardFieldSlot>
       {editing && copy && placement && group && placement.tab === index && eligible(schema, group, name) &&
         <LayoutLayer dark={dark} caption={label(name, field)} accepts={source => canSwap(layout, source, placement, schema)}
           selected={selected?.tab === index && selected.group === placement.group && selected.field === name}
@@ -249,27 +259,49 @@ export function CardLayout(props: Props) {
       aria-label={t('row') + ' ' + (r + 1) + ' ' + names.map(key => label(key, schema.fields[key])).join(', ')}
       onClick={() => open({ tab: index, group: g, row: r })} />
   }
-  function primaryRow(name: string, r: number, slot?: 'tags' | 'editor' | 'audit') {
-    return <div key={name} className="relative min-w-0">
-      {renderField(name, { tab: 0, group: 0, row: r, resizable: false }, slot)}
-      {index === 0 && rowOptions(0, r, [name])}
-    </div>
-  }
   const fields: ReactNode[] = []
   const details: ReactNode[] = []
-  let tags: ReactNode
   let editor: ReactNode
+  const tags = tagField && schema.fields[tagField]?.relation === 'many' && row.ruleStates?.[tagField]?.visible !== false &&
+    renderField(tagField, undefined, 'tags')
+  function specialRow(key: string, r: number, slot: 'editor' | 'audit') {
+    return <div key={key} className="relative min-w-0">
+      {renderField(key, { tab: 0, group: 0, row: r, resizable: false }, slot)}
+      {index === 0 && rowOptions(0, r, [key])}
+    </div>
+  }
   if (main) {
-    for (const [r, [key]] of first.rows.entries()) {
-      if (!visible(key) || !current.data.version && props.timingFields?.has(key)) continue
-      const field = schema.fields[key]
-      if (audit.includes(key)) details.push(primaryRow(key, r, 'audit'))
-      else if (key === 'tags' && field.relation?.endsWith('many')) {
-        tags = <div className="px-inset-md" style={{ marginInline: metrics.padding }}>{primaryRow(key, r, 'tags')}</div>
-      } else if (key === 'description' && ['rich_text', 'long_text'].includes(field.component ?? field.type)) {
-        editor = primaryRow(key, r, 'editor')
-      } else fields.push(primaryRow(key, r))
+    for (const [r, keys] of first.rows.entries()) {
+      const rowFields: string[] = []
+      for (const key of keys) {
+        if (!visibleBodyField(key) || !current.data.version && props.timingFields?.has(key)) continue
+        const field = schema.fields[key]
+        if (isAuditField(key)) details.push(specialRow(key, r, 'audit'))
+        else if (key === 'description' && ['rich_text', 'long_text'].includes(field.component ?? field.type)) {
+          editor = specialRow(key, r, 'editor')
+        } else rowFields.push(key)
+      }
+      if (rowFields.length) fields.push(fieldRow(0, 0, r, rowFields))
     }
+  }
+  function fieldRow(page: number, g: number, r: number, names: string[]) {
+    const group = layout[page].groups[g]
+    const primary = main && group === first
+    const tracks = names.map(name => 'minmax(0,' + (group.settings?.[name]?.units ?? 1) + 'fr)').join(' ')
+    return <div key={r} className="@container/widget relative w-full min-w-0">
+      <div className="grid min-w-0 grid-cols-1 items-start @lg/widget:grid-cols-(--field-columns)"
+        style={{ '--field-columns': tracks } as CSSProperties}>
+        {names.map(name => renderField(name, { tab: page, group: g, row: r, resizable: names.length > 1 }, primary ? 'main' : undefined))}
+      </div>
+      {index === page && rowOptions(g, r, names)}
+    </div>
+  }
+  function visibleWidget(group: Layout[number]['groups'][number]) {
+    if (editing) return true
+    if (main && group === first) return details.length > 0
+    // A managed tag field can be the only placement in an imported Data section.
+    return !tagField || !group.rows.some(keys => keys.includes(tagField)) ||
+      group.rows.some(keys => keys.some(visibleBodyField))
   }
   function renderWidget(g: number, count: number) {
     const group = tab.groups[g]
@@ -280,22 +312,14 @@ export function CardLayout(props: Props) {
       (group.widget === 'fields' && !group.collapsed ? '' : t(group.widget))
     const content = main && group === first ?
       details.length > 0 && <CardSection dark={dark} height={metrics.sectionHeight} title={card('info')}
-        disclosure={disclosure('audit', schema.object !== 'Task', audit.some(key => invalid.has(key)))}>
+        disclosure={disclosure('audit', schema.object !== 'Task', Array.from(invalid).some(isAuditField))}>
         <div className="grid gap-2 px-1 pb-2 @min-[26rem]:grid-cols-2">{details}</div>
       </CardSection> : group.widget === 'fields' || group.widget === 'relations' ?
-      <FieldSet layout={group.style} usage="card">
+      <FieldSet layout="tile" usage="card">
         <FieldLayoutGroup labelWidth={group.labelWidth}>
           {group.rows.map((keys, r) => {
-            const fields = keys.filter(visible)
-            if (!fields.length) return null
-            const tracks = fields.map(name => 'minmax(0,' + (group.settings?.[name]?.units ?? 1) + 'fr)').join(' ')
-            return <div key={r} className="relative w-full min-w-0">
-              <div className="grid min-w-0 grid-cols-1 items-start @lg/widget:grid-cols-(--field-columns)"
-                style={{ '--field-columns': tracks } as CSSProperties}>
-                {fields.map(name => renderField(name, { tab: index, group: g, row: r, resizable: fields.length > 1 }))}
-              </div>
-              {rowOptions(g, r, fields)}
-            </div>
+            const fields = keys.filter(visibleBodyField)
+            return fields.length ? fieldRow(index, g, r, fields) : null
           })}
         </FieldLayoutGroup>
       </FieldSet> : group.widget === 'resources' ? <div inert={editing} className="grid min-w-0 gap-2 p-1">
@@ -317,7 +341,6 @@ export function CardLayout(props: Props) {
           <Activity {...props} id={row.id} widget={group.widget} />}</div>
     const span = group.width === 'full' ? 'col-span-full' :
       group.width === 'half' && count >= 3 ? (count === 4 ? '@7xl:col-span-2' : '@5xl:col-span-2') : ''
-    if (!editing && main && group === first && !details.length) return null
     const hasHeader = widgetTitle || main && group === first
     return <section key={g} data-widget={group.widget} className={'@container/widget relative min-w-0 rounded-lg bg-surface ' +
       (hasHeader ? '' : 'p-1.25 ') +
@@ -372,7 +395,8 @@ export function CardLayout(props: Props) {
           id: String(i), name: layoutTitle(item, t) || t(item.groups[0].widget === 'fields' ? 'details' : item.groups[0].widget),
           content: i === index && <>
             {sections(tab).map((section, s) => {
-              const groups = sectionGroups(tab, s)
+              const groups = sectionGroups(tab, s).filter(g => visibleWidget(tab.groups[g]))
+              if (!groups.length) return null
               const content = <div className={'grid min-w-0 grid-cols-1 items-start gap-1.25 ' + columns[section.columns]}>
                 {groups.map(g => renderWidget(g, section.columns))}
               </div>
@@ -388,7 +412,7 @@ export function CardLayout(props: Props) {
             })}
           </>,
         }])}>
-        {main && <FieldSet layout="linear" usage="card">
+        {fields.length > 0 && <FieldSet layout="linear" usage="card">
           <FieldLayoutGroup labelWidth={first.labelWidth}>{fields}</FieldLayoutGroup>
         </FieldSet>}
       </CardBody>
