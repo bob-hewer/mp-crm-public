@@ -21,7 +21,6 @@ type ChoiceProps = {
   renderItem?: (value: string) => ReactNode
   defaultValue?: string
   value?: string | null
-  onValueChange?: (value: string | null) => void
   placeholder?: string
   arrow?: TextSize | 'none'
   emptyLabel: string
@@ -40,6 +39,7 @@ export function SelectControl({
   triggerClassName = '', renderValue = renderItem, showValueHint = true, finalFocus, ref, ...root
 }: ChoiceProps & {
   ref?: Ref<HTMLButtonElement>
+  onValueChange?: Select.Root.Props<string>['onValueChange']
   itemLabels?: Readonly<Record<string, string>>
   triggerClassName?: string
   showValueHint?: boolean
@@ -166,6 +166,7 @@ export function ComboboxControl({
   appearance, label, items, width, renderItem, itemDescription, arrow, emptyLabel, placeholder, ref, create, clearLabel, ...root
 }: ChoiceProps & {
   ref?: Ref<HTMLInputElement>
+  onValueChange?: Combobox.Root.Props<string>['onValueChange']
   create?: ChoiceCreation
   clearLabel?: string
   itemToStringLabel?: (value: string) => string
@@ -185,7 +186,7 @@ export function ComboboxControl({
         // Clearing the search to type a replacement must not erase the old
         // selection if creation fails. Only the clear button unsets it.
         if (creation && (details.reason === 'input-clear' || details.reason === 'escape-key')) return details.cancel()
-        if (!creation?.handle(next)) root.onValueChange?.(next)
+        if (!creation?.handle(next)) root.onValueChange?.(next, details)
       }}>
       <ComboboxEntry {...{ appearance, label, items, width, renderItem, arrow, emptyLabel, placeholder, ref, clearLabel }}
         onFocus={creation ? event => event.currentTarget.select() : undefined} />

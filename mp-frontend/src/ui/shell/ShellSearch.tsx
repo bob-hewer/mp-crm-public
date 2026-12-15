@@ -105,7 +105,10 @@ export function SearchCombobox<Row extends Match>({
         collapse(true)
       }}>
       {slot}
-      <Combobox.InputGroup data-shell={expanded ? 'search' : undefined} inert={!expanded} aria-hidden={!expanded}
+      {/* Base UI preserves live regions outside the popup, but otherwise hides
+          the clear button next to the input. Keep the whole group accessible
+          and leave announcements to Combobox.Empty and Combobox.Status. */}
+      <Combobox.InputGroup data-shell={expanded ? 'search' : undefined} inert={!expanded} aria-hidden={!expanded} aria-live="off"
         className={`absolute end-0 z-10 w-(--shell-search-width) max-w-full bg-(--shell-header-bg)
           motion-safe:duration-150 motion-safe:ease-out ${reveal}
           [--spacing-control-md:min(var(--shell-search-height),var(--shell-header)-var(--shell-border)-0.25rem)]

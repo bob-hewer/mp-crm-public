@@ -32,6 +32,28 @@ it('keeps the initially open catalog and its appearance menu inside the changing
   expect(colors()).toEqual(samples)
 })
 
+it('cancels the catalog reorder on Escape and closes the dialog on the next Escape', async ({ onTestFinished }) => {
+  // happy-dom does not implement the document animation query used by dnd-kit.
+  document.getAnimations = () => []
+  onTestFinished(() => { delete (document as Partial<Document>).getAnimations })
+  const Catalog = catalog.component
+  const user = userEvent.setup()
+  render(<Catalog {...catalog.args} locale="en" />)
+  const row = await screen.findByRole('listitem', { name: 'Move option · medium' })
+  const first = () => screen.getAllByRole('listitem')[0]
+  row.focus()
+  await user.keyboard('[Space]')
+  await waitFor(() => expect(row).toHaveAttribute('data-drop-slot'))
+  await user.keyboard('{ArrowUp}')
+  await waitFor(() => expect(first()).toBe(row))
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(first()).toHaveAttribute('data-record', 'normal'))
+  expect(row).not.toHaveAttribute('data-drop-slot')
+  expect(row).toHaveFocus()
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+})
+
 function Example() {
   const [open, setOpen] = useState(false)
   const anchor = useRef<HTMLButtonElement>(null)

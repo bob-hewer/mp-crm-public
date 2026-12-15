@@ -324,7 +324,7 @@ it.each(['draft', 'saved'])('uses the shared tag catalog while editing a %s task
   await userEvent.keyboard('Печать{Enter}')
   const submit = draft ? 'Create' : 'Preview changes'
   await waitFor(() => expect(requests).toEqual([{ object: 'Task', id: draft ? second : first,
-    ...(draft && { draftRevision: 3 }), label: 'Печать' }]))
+    ...(draft && { draftRevision: 3 }), label: 'Печать', locale: 'en' }]))
   expect(screen.getByRole('button', { name: submit })).toBeDisabled()
   expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
   items.push(option)

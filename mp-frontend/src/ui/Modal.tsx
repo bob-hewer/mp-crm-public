@@ -69,7 +69,11 @@ function ModalViewport({ anchor, title, initialFocus, variant, children }: Pick<
 export function Modal({ open, onClose, title, anchor, initialFocus, variant, children }: ModalProps) {
   const portal = useContext(ControlPortalContext)
   return (
-    <Dialog.Root open={open} disablePointerDismissal onOpenChange={next => { if (!next) onClose() }}>
+    <Dialog.Root open={open} disablePointerDismissal onOpenChange={(next, details) => {
+      // A child editor or keyboard drag can consume Escape before the dialog handles it.
+      if (details.reason === 'escape-key' && details.event.defaultPrevented) return details.cancel()
+      if (!next) onClose()
+    }}>
       <Dialog.Portal container={portal}>
         <Dialog.Backdrop className="fixed inset-0 z-30 bg-elevation/(--opacity-elevation)" />
         <ModalViewport variant={variant} title={title} anchor={anchor} initialFocus={initialFocus}>{children}</ModalViewport>

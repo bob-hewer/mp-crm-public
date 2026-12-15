@@ -72,7 +72,8 @@ export function Builder({ admin = true, canManage = true, ...rest }: Props) {
   const [archiving, archive] = useState<string>()
   const select = props.onSelect ?? setSelected
   const [translated, translate] = useWorkspaceState('settings.localization', z.string().optional(), undefined)
-  const [picked, pick] = useWorkspaceState('settings.catalog', z.string().optional(), undefined)
+  const [picked, pick] = useWorkspaceState('settings.catalog', z.union([z.literal('tags'), z.guid()]).optional(), undefined)
+  const [addingCatalog, setAddingCatalog] = useState(false)
   const [generation, reset] = useState(0)
   const [dirty, setDirty] = useState(false)
   const [pending, prompt] = useState<() => void>()
@@ -90,13 +91,15 @@ export function Builder({ admin = true, canManage = true, ...rest }: Props) {
   const data = result.data
   const directory = selected === 'catalogs'
   const languageObject = selected === 'localization' && data?.objects.some(item => item.key === translated) ? translated : undefined
-  const catalog = directory && picked && (picked === 'tags' || Object.hasOwn(data?.optionCatalogs ?? {}, picked)) ? picked : undefined
+  const existing = picked && (picked === 'tags' || Object.hasOwn(data?.optionCatalogs ?? {}, picked)) ? picked : undefined
+  const catalog = addingCatalog && canManage ? 'new' : existing
   const tagList = catalog === 'tags'
   const tags = useTagCatalog(!!data && directory)
   const current = data?.objects.find(item => item.key === (languageObject ?? selected))
   const target = canTransfer && !selected && data?.objects.find(item => item.key === archiving && canArchive(item))
   function closeCatalog() {
     setDirty(false)
+    setAddingCatalog(false)
     pick(undefined)
   }
   const creating = canManage && (selected === 'new' || !selected && !data?.objects.length)
@@ -125,7 +128,8 @@ export function Builder({ admin = true, canManage = true, ...rest }: Props) {
           selected === 'localization' && !languageObject ? <TranslationDirectory readOnly={!canTransfer} dark={dark} objects={data.objects} open={translate} /> :
           selected === 'transfer' ? <TransferDialog {...props} data={data} standalone close={() => select(undefined)} /> :
           directory ? <>
-            <CatalogDirectory dark={dark} data={data} tags={tags.data} open={pick} canManage={canManage} />
+            <CatalogDirectory dark={dark} data={data} tags={tags.data}
+              open={id => id === 'new' ? setAddingCatalog(true) : pick(id)} canManage={canManage} />
             {tags.isError && <Failure error={tags.error} dark={dark} reload={() => void tags.refetch()} />}
             {tags.isPending && <p role="status">{t('loading')}</p>}
             {tagList && tags.data && <TagOptions dark={dark} csrfToken={props.csrfToken} data={tags.data} editable={canTransfer}
