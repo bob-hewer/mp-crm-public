@@ -45,7 +45,7 @@ A CRM field combines its caption, help, state and value with the appropriate con
 | Editing | Use the outline variant. Keep one edit active across segments and their popups. Commit a valid edit on Enter or when focus leaves the field. Escape cancels. Allow editors and open pickers to handle their own keys first. |
 | Read-only or disabled | Every read-only field type uses a static value with no ghost state, hover fill, hover border or edit caret. Keep authorized navigation, viewing and copying actions independently accessible. Dim disabled controls and disable their actions. |
 | Required, visible and editable | Follow the [evaluated rules](FIELD_VALUES_GO.md#field-state-on-the-form). A setting that hides a placement can leave an authorized value available to a rule. A [hidden field](GO_METADATA.md#hidden-record-fields) or denied value must stay out of the projection. |
-| Label | Give every control an accessible name. Put optional help at the far end of a tile caption or immediately after the label in a linear row. Reserve text selection for editable inputs and editors. |
+| Label | Give every control an accessible name. Use the [shared field hint](CLIENT_RUNTIME.md#field-actions) at the far end of a tile caption or immediately after the label in a linear row. Reserve text selection for editable inputs and editors. |
 | Incomplete or invalid | Preserve the text, incomplete row or time segment. Mark invalid input with `aria-invalid` and link the reason to the affected control. Keep the error understandable without color. |
 | Keyboard focus | Show a visible focus treatment on the control, including focus inside a segmented input. Buttons, checkboxes, switches and radio buttons need their own keyboard indication. |
 

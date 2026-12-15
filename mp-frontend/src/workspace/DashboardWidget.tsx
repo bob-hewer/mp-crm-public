@@ -10,14 +10,12 @@ import { RecordTable } from '../ui/records/RecordTable'
 import { activity, dataset, dimensions, measuresFor, quantity, titleKey, type Criteria, type Group } from './board-model'
 import { Drilldown, LoadError, useBoardLabels, useDatasetRecords, useGroups } from './Boards'
 import { DashboardChart } from './DashboardChart'
-import { useDatasetPages, useDatasetUpdates } from './DashboardSubscriptions'
+import { useDatasetPages, useDatasetUpdates } from './DatasetSubscriptions'
 import { isChart, type Widget } from './dashboard-model'
 import { useFieldDisplay } from './field-display'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen } from './runtime'
 import { fieldVisible, label } from './schema'
-
-export { DashboardSubscriptions } from './DashboardSubscriptions'
 
 type Props = Screen & { widget: Widget; criteria: Criteria; open: (id: string) => void }
 

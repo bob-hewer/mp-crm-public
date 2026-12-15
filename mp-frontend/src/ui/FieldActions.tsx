@@ -34,7 +34,8 @@ export function FieldHelp({ description, issue, warning, beside, side = 'inline-
         anchor: gap, align: 'end', sideOffset: ({ anchor }) => 2 - anchor.height,
       }}
       trigger={
-        <Button type="button" data-field-view="" data-field-help={issue ? 'issue' : warning ? 'warning' : 'info'} aria-label={content}
+        <Button type="button" tabIndex={tone === 'neutral' ? -1 : undefined}
+          data-field-view="" data-field-help={issue ? 'issue' : warning ? 'warning' : 'info'} aria-label={content}
           className={`inline-grid size-icon-sm shrink-0 cursor-default place-items-center rounded-full ${color}`}>
           <Icon aria-hidden className="size-icon-xs" />
         </Button>

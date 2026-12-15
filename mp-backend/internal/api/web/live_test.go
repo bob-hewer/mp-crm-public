@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -132,6 +133,59 @@ func TestLiveBoundaryAndShutdown(t *testing.T) {
 	}
 	if _, _, e = c.Read(ctx); e == nil {
 		t.Fatal("shutdown retained a socket")
+	}
+}
+
+type liveCardProbe struct{ liveProbe }
+
+func (p *liveCardProbe) LiveState(_ context.Context, _ iam.Principal, s records.Subscription, _ string, _ []records.Presence) (records.LiveState, error) {
+	state := records.LiveState{Cursor: 7, Page: &records.QueryPage{Items: []records.Row{
+		{ID: s.ID, Version: 1, Values: map[string]any{"name": "Fixed"}},
+	}}}
+	if s.After != nil {
+		state.Cursor = *s.After + 1
+		state.Relations = []string{"people"}
+	}
+	return state, nil
+}
+
+func TestLiveCardRelationNotification(t *testing.T) {
+	router := NewRouter(origin, Providers{Live: new(liveCardProbe), Sessions: new(testIAM)})
+	server := httptest.NewServer(router)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	header := http.Header{"Origin": []string{origin}}
+	header.Set("Cookie", router.cookie(sessionCookie, "signed-in").String())
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/live", &websocket.DialOptions{HTTPHeader: header})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	send := func(message string) liveFrame {
+		t.Helper()
+		if err := c.Write(ctx, websocket.MessageText, []byte(message)); err != nil {
+			t.Fatal(err)
+		}
+		var got liveFrame
+		if err := wsjson.Read(ctx, c, &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	ready := send(`{"csrfToken":"session-csrf","object":"Order","id":"32fa9069-fa38-4c54-8813-107b6a7148da","query":{"fields":["name","people"]}}`)
+	if ready.Type != "ready" || ready.Page == nil || len(ready.Relations) != 0 {
+		t.Fatal(ready)
+	}
+	router.live.wake("Contact")
+	var got liveFrame
+	if err := wsjson.Read(ctx, c, &got); err != nil || got.Type != "update" || got.Page != nil ||
+		got.Cursor != 8 || got.Selection != 1 || !slices.Equal(got.Relations, []string{"people"}) {
+		t.Fatal("notification without a page delta", got, err)
+	}
+	got = send(`{"query":{"fields":["people"]}}`)
+	if got.Page == nil || got.Selection != 2 || got.Cursor != 9 || !slices.Equal(got.Relations, []string{"people"}) {
+		t.Fatal("a concurrent edit must survive reselection", got)
 	}
 }
 

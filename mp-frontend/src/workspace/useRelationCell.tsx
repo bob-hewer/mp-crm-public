@@ -61,7 +61,7 @@ export function useRelationCell({ schema, csrfToken, dark, visible, members, edi
   const ids = active && !visible.includes(active) && members.some(item => item.canOpen && item.id === active)
     ? [...visible, active] : visible
   const queries = useQueries({ queries: schema ? ids.map(id => ({
-    ...quiet, queryKey: [...rowKey(id), relatedFields],
+    ...quiet, queryKey: [...rowKey(id), relatedFields], meta: { memberId: id },
     queryFn: ({ signal }: { signal: AbortSignal }) => getRecord(schema.object, id, { includeAvatar: false, relatedFields }, signal),
   })) : [] })
   const records = new Map(ids.map((id, i) => [id, queries[i]]))
@@ -83,15 +83,10 @@ export function useRelationCell({ schema, csrfToken, dark, visible, members, edi
     onSuccess(saved) {
       if (!saved) return
       const key = rowKey(saved.id)
+      // The card stream refreshes paths, membership pages and totals once.
+      // An equal-version projection may already contain paths missing on PATCH.
       client.setQueriesData<Draft['row']>({ queryKey: key },
-        current => current && current.version <= saved.version ? saved : current)
-      // PATCH returns local attributes only. A path can also change when
-      // its link or the linked target is recomputed.
-      void client.invalidateQueries({ queryKey: key, predicate: query => {
-        const paths = query.queryKey.at(-1)
-        return Array.isArray(paths) && paths.length > 0
-      } })
-      void client.invalidateQueries({ queryKey: ['crm', 'analytics', saved.object] })
+        current => current && current.version < saved.version ? saved : current)
       close()
     },
   })

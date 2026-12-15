@@ -214,6 +214,7 @@ type liveFrame struct {
 	Type      string                 `json:"type"`
 	Cursor    int64                  `json:"cursor"`
 	Changes   []records.RecordChange `json:"changes,omitempty"`
+	Relations []string               `json:"relations,omitempty"`
 	Page      *livePageDelta         `json:"page,omitempty"`
 	Selection int64                  `json:"selection,omitempty"`
 	Presence  []records.Presence     `json:"presence"`
@@ -395,6 +396,7 @@ func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClien
 	var editing string
 	var page livePageState
 	var usesClock bool
+	var reselect bool
 	var selection int64
 	if sub.Query != nil {
 		selection = 1
@@ -432,7 +434,7 @@ func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClien
 			frame.Changes = nil
 		} else if state.Page != nil {
 			usesClock = state.UsesClock
-			if prev != nil && sub.After == nil {
+			if reselect {
 				frame.Page, err = page.reselect(*state.Page)
 			} else {
 				frame.Page, err = page.update(*state.Page)
@@ -442,7 +444,10 @@ func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClien
 				return
 			}
 		}
-		if frame.Type != "update" || frame.Page != nil || len(frame.Changes) > 0 || frame.Comments || frame.Personal || !slices.Equal(prev.Peers, state.Peers) {
+		if frame.Type == "update" && sub.ID != "" && sub.Query != nil {
+			frame.Relations = state.Relations
+		}
+		if frame.Type != "update" || frame.Page != nil || len(frame.Relations) > 0 || len(frame.Changes) > 0 || frame.Comments || frame.Personal || !slices.Equal(prev.Peers, state.Peers) {
 			if err = liveSend(ctx, conn, frame); err != nil {
 				return
 			}
@@ -450,7 +455,7 @@ func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClien
 				return // rebind to current schema and permissions with a fresh snapshot
 			}
 		}
-		state.Page, state.Changes = nil, nil
+		state.Page, state.Changes, state.Relations = nil, nil, nil
 		prev = &state
 		if sub.Object != "" {
 			sub.After = &state.Cursor
@@ -481,7 +486,8 @@ func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClien
 		default:
 		}
 		edit := c.take()
-		if edit.query != nil {
+		reselect = edit.query != nil
+		if reselect {
 			switch edit.query.Cursor {
 			case "":
 				sub.CursorProjection = nil
@@ -495,7 +501,14 @@ func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClien
 				sub.CursorProjection = nil
 			}
 			rt.live.reselect(c)
-			sub.Query, sub.After, sub.Sources = edit.query, nil, nil
+			sub.Query, sub.Sources = edit.query, nil
+			if sub.ID != "" {
+				// Reproject the card but keep the journal boundary for member
+				// edits that raced the new field selection.
+				sub.Refresh = true
+			} else {
+				sub.After = nil
+			}
 			selection += edit.queries
 		}
 		if edit.field != nil {

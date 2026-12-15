@@ -3,7 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import { DashboardSubscriptions, DashboardWidget } from './DashboardWidget'
+import { DashboardWidget } from './DashboardWidget'
+import { DatasetSubscriptions } from './DatasetSubscriptions'
 import type { Widget } from './dashboard-model'
 import type { Schema } from './schema'
 
@@ -51,9 +52,9 @@ function mount(widgets: Widget[], response: (body: Body) => object) {
   vi.stubGlobal('fetch', fetcher)
   const open = vi.fn()
   const view = render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
-    <DashboardSubscriptions csrfToken="token">{widgets.map(widget =>
+    <DatasetSubscriptions csrfToken="token" mode="periodic">{widgets.map(widget =>
       <DashboardWidget key={widget.id} widget={widget} criteria={criteria} schema={schema} open={open} csrfToken="token" dark />
-    )}</DashboardSubscriptions>
+    )}</DatasetSubscriptions>
   </QueryClientProvider></I18nProvider>)
   return { ...view, sockets, open, fetcher, bodies: () => fetcher.mock.calls.map(([, init]) => JSON.parse(String(init.body))) }
 }

@@ -144,6 +144,8 @@ Equivalent operations, mechanisms, and user interface elements must behave consi
 
 Only record cards use two-state fields. Filters, settings, workflow forms and other dialogs use administrative fields. Settings and administrative action buttons match the height of their fields. Complete, cancel and reopen buttons are one size smaller than ordinary interface buttons.
 
+Tab and Shift+Tab skip the information icon on every field. The hint remains available on hover and as an accessible description of the control.
+
 An expanded card fills the work area. Administrators must be able to configure the actual rendered card in place without shifting its contents. Ellipsis menus and dialogs provide the commands to add widgets, rows and fields. The compact and expanded layouts can be configured independently. A field, including the record title, may appear once per section across multiple sections or tabs. Each placement has its own presentation settings. All placements edit the same value. Moving or removing one must preserve the others.
 
 A pipeline strip must show prior stages, the current stage and allowed transitions, preserving branches. Terminal actions and reopening are separate. A clock opens the transition log with time spent at each stage.
@@ -175,7 +177,7 @@ Configuration flexibility must not compromise data integrity, access restriction
 
 Opening `/` with a valid session takes the user directly to the workspace at `/crm`. A link to a specific CRM page keeps its internal destination through sign-in or first administrator setup, including the query and fragment. Users can sign out from the workspace. A fresh installation directs the visitor to first administrator registration. If the session check is unavailable, the user can retry it at the current address. The server independently checks access to each protected resource.
 
-Sign-in, first administrator setup and invitation registration each offer “Remember me”, initially unchecked. Within each form, Tab visits editable fields in display order, then “Remember me”, the submit button and any field hints. Fixed invitation values are skipped.
+Sign-in, first administrator setup and invitation registration each offer “Remember me”, initially unchecked. Within each form, Tab visits editable fields in display order, then “Remember me”, the submit button and secondary actions. Fixed invitation values are skipped.
 
 Password sign-in must limit consecutive failures per login and per client IP, including unknown logins. Operators can configure the thresholds and reset an IP. The browser must receive the remaining count for the last five attempts and the time left on a temporary restriction. Indefinite restrictions must indicate that manual intervention is required. The [password sign-in policy](architecture/AUTHENTICATION.md#password-sign-in-limits-in-go) specifies the default thresholds, escalation and recovery.
 

@@ -104,6 +104,22 @@ it('keeps the card while peers and inbox change, discards stale signals and bind
   expect(sockets[1].sent.at(-1)).toEqual({ field: 'name' })
 })
 
+it('keeps per-field card invalidations across consecutive updates without a new card page', () => {
+  const { result } = watch({ ...subscription, id: order, query: { fields: ['people', 'lines'] } })
+  const [socket] = sockets
+  socket.ready()
+  const rows = result.current.rows
+  socket.receive({ type: 'update', selection: 1, cursor: 10, relations: ['people'] })
+  socket.receive({ type: 'update', selection: 1, cursor: 12, relations: ['lines'] })
+  socket.receive({ type: 'update', selection: 1, cursor: 13, comments: true })
+  expect(result.current.rows).toBe(rows)
+  expect(result.current.relationCursors).toEqual(new Map([['people', 10], ['lines', 12]]))
+  act(() => socket.onclose?.({ code: 1006 }))
+  act(() => vi.advanceTimersByTime(501))
+  sockets[1].ready()
+  expect(result.current.relationCursors?.size ?? 0).toBe(0)
+})
+
 it('replaces equal-version links, rules and related data atomically without disturbing untouched rows', () => {
   const { result } = watch()
   const socket = sockets[0]

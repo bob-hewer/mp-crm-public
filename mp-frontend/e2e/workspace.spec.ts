@@ -1492,22 +1492,24 @@ test('filter switches between the literal, a compatible field and two independen
 })
 
 async function liveCard(page: Page, snapshot: () => { version: number }) {
-  const frames = new Set<() => void>()
+  const frames = new Set<(relations?: string[]) => void>()
   await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({
     json: { revision: 'r', items: [{ id, version: snapshot().version, actions }] },
   }))
   await page.routeWebSocket('**/api/web/live', socket => {
     let selection = 0
     let cursor = 0
-    const send = () => socket.send(JSON.stringify({ type: cursor ? 'update' : 'ready', selection, cursor: ++cursor,
-      page: { items: [snapshot()], order: [id], total: 1, nextCursor: '' } }))
+    const send = (relations?: string[]) => socket.send(JSON.stringify({
+      type: cursor ? 'update' : 'ready', selection, cursor: ++cursor, relations,
+      page: relations ? undefined : { items: [snapshot()], order: [id], total: 1, nextCursor: '' },
+    }))
     frames.add(send)
     socket.onMessage(message => {
       if ('query' in JSON.parse(String(message))) { selection++; send() }
     })
     socket.onClose(() => frames.delete(send))
   })
-  return () => frames.forEach(send => send())
+  return (relations?: string[]) => frames.forEach(send => send(relations))
 }
 
 const peopleField = {
@@ -1588,7 +1590,8 @@ test('imported to-many table shows allowed columns, expands and changes only the
 })
 
 test('a related table filters, sorts, searches and reads expanded paths within one membership', async ({ page }) => {
-  const members = ['Anna', 'Boris'].map((name, i) => ({
+  await page.clock.install()
+  const members = ['Anna', 'Anya', 'Anton', 'Artem', 'Boris'].map((name, i) => ({
     name, id: (i + 1) + '7bd98a1-2db0-4b54-a757-b7afbc4eeb0a', canOpen: true,
   }))
   const owner = { ...schema, fields: { ...fields, people: peopleField } }
@@ -1617,30 +1620,53 @@ test('a related table filters, sorts, searches and reads expanded paths within o
       }],
     }] },
   } }))
-  await liveCard(page, () => ({ id, version: 1, values: { name: 'First', stage: 'new', people: members } }))
+  const publish = await liveCard(page, () => ({ id, version: 1, values: { name: 'First', stage: 'new', people: members } }))
+  let suffix = ' Inc.'
   for (const { id, name } of members) {
     await page.route('**/api/web/records/Person/' + id + '*', route => {
       expect(new URL(route.request().url()).searchParams.get('relatedFields')).toBe('firm.name')
-      return route.fulfill({ json: { id, version: 1, values: { name }, relatedValues: { 'firm.name': name + ' Inc.' } } })
+      return route.fulfill({ json: { id, version: 1, values: { name }, relatedValues: { 'firm.name': name + suffix } } })
     })
   }
+  const counts: boolean[] = []
+  let metrics = 0
+  let excluded = ''
   await page.route('**/api/web/presentation/analytics', route => {
     const body = route.request().postDataJSON()
     expect(body).toMatchObject({ object: 'Person', membersOf: { object: 'Order', field: 'people', id, version: 1 }, query: { filter } })
-    const scope = { revision: 'r', acl: 2, objects: ['Order', 'Person'], cursor: 9 }
-    const rows = members.filter(item => !body.query.search || item.name === body.query.search)
-    if (body.kind === 'metric') return route.fulfill({ json: { scope, groups: [{ keys: [], values: [rows.length] }] } })
+    const scope = { revision: 'r', acl: 2, objects: ['Order', 'Person'], cursor: excluded ? 3 : 1 }
+    const rows = members.filter(item => item.name !== excluded && (!body.query.search || item.name === body.query.search))
+    if (body.kind === 'metric') {
+      metrics++
+      return route.fulfill({ json: { scope, groups: [{ keys: [], values: [rows.length] }] } })
+    }
     expect(body.kind).toBe('records')
     expect(body.query.fields).toEqual([])
     if (body.query.sort?.[0]?.desc) rows.reverse()
-    const offset = body.query.cursor === 'next' ? 1 : 0
-    return route.fulfill({ json: { scope, records: { total: rows.length, nextCursor: offset + 1 < rows.length ? 'next' : '',
+    const offset = Number(body.query.cursor ?? 0)
+    counts.push(!!body.query.includeTotal)
+    return route.fulfill({ json: { scope, records: { total: body.query.includeTotal ? rows.length : undefined,
+      nextCursor: offset + 1 < rows.length ? String(offset + 1) : '',
       items: rows.slice(offset, offset + 1).map(item => ({ id: item.id, version: 1, values: {} })) } } })
   })
   await page.goto('/crm/Order/record/' + id)
   const table = page.getByRole('table', { name: 'People' })
-  await expect(table.locator('tbody tr')).toHaveCount(2)
+  await expect(table.locator('tbody tr')).toHaveCount(5)
   await expect(table.locator('tbody tr').first()).toContainText('Boris')
+  await expect(table.locator('tfoot')).toContainText('Filled values · 5')
+  expect(counts).toEqual([true, false, false, false, false])
+  const baseline = metrics
+  await page.clock.fastForward(31000)
+  publish(['other'])
+  await page.clock.runFor(250)
+  expect(counts).toHaveLength(5)
+  expect(metrics).toBe(baseline)
+  excluded = 'Anton'
+  publish(['people'])
+  await expect(table.locator('tbody tr')).toHaveCount(4)
+  await expect(table.locator('tfoot')).toContainText('Filled values · 4')
+  expect(counts.slice(5)).toEqual([true, false, false, false])
+  expect(metrics).toBe(baseline + 1)
   await expect(table.getByText('Employer · Subject')).toHaveCount(0)
   await table.getByRole('button', { name: 'Subject', exact: true }).click()
   await expect(table.locator('tbody tr').first()).toContainText('Anna')
@@ -1654,6 +1680,9 @@ test('a related table filters, sorts, searches and reads expanded paths within o
   await expect(table.getByText('Boris Inc.')).toBeVisible()
   await expect(table.getByText('Anna Inc.')).toHaveCount(0)
   await expect(table.locator('tfoot')).toContainText('Filled values · 1')
+  suffix = ' Ltd.'
+  publish(['people'])
+  await expect(table.getByText('Boris Ltd.')).toBeVisible()
 })
 
 test('a related table edits authorized cells in place and totals the complete saved membership', async ({ page }) => {
@@ -1662,15 +1691,24 @@ test('a related table edits authorized cells in place and totals the complete sa
   const owner = { ...schema, fields: { ...fields, people: peopleField } }
   const amount = { ...fields.name, type: 'integer', settings: { label: 'Hours' },
     attributes: [{ key: 'hours', role: 'value', kind: 'integer', sortable: true, operators: ['eq'] }] }
-  const customer = { ...schema, object: 'Person', fields: { name: { ...fields.name, update: false }, hours: amount } }
+  const mentor = { type: 'relation', settings: { label: 'Mentor' }, relation: 'one', targets: ['Person'],
+    multiple: false, create: false, update: false, attributes: [
+      { key: 'mentorId', role: 'id', kind: 'reference', sortable: false },
+      { key: 'mentorName', role: 'name', kind: 'text', sortable: false },
+    ] }
+  const customer = { ...schema, object: 'Person', fields: { name: { ...fields.name, update: false }, hours: amount, mentor } }
   await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: customer }))
   const row = { id: person, version: 7, values: { name: 'Anna', hours: 2 } }
+  let acknowledge!: () => void
+  const response = new Promise<void>(resolve => { acknowledge = resolve })
+  let cursor = 1
   let patches = 0
+  let totals = 0
   await page.route('**/api/web/records/Person/capabilities', route => {
     expect(route.request().postDataJSON()).toEqual({ ids: [person] })
     return route.fulfill({ json: { revision: 'r', items: [{ id: person, version: row.version, actions }] } })
   })
-  await page.route('**/api/web/records/Person/' + person + '*', route => {
+  await page.route('**/api/web/records/Person/' + person + '*', async route => {
     if (route.request().method() === 'PATCH') {
       patches++
       expect(route.request().postDataJSON()).toEqual({ version: 7, values: { hours: patches === 1 ? 3 : 4 } })
@@ -1678,8 +1716,12 @@ test('a related table edits authorized cells in place and totals the complete sa
         issues: [{ object: 'Person', id: person, field: 'hours', code: 'max', params: { max: 2 } }] } })
       row.values.hours = 4
       row.version++
+      cursor++
+      await response
+      return route.fulfill({ json: row })
     }
-    return route.fulfill({ json: row })
+    expect(new URL(route.request().url()).searchParams.get('relatedFields')).toBe('mentor.name')
+    return route.fulfill({ json: { ...row, relatedValues: { 'mentor.name': cursor === 1 ? 'Alex' : 'Boris' } } })
   })
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
   await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
@@ -1687,22 +1729,24 @@ test('a related table edits authorized cells in place and totals the complete sa
       title: 'Details', groups: [{
         title: '', style: 'linear', labelWidth: 160, width: 'full', widget: 'relations', rows: [['people']],
         settings: { people: { relationView: 'table', tables: { Person: {
-          columns: ['name', 'hours'], totals: { hours: 'sum' },
+          columns: ['name', 'hours', 'mentor.name'], totals: { hours: 'sum' },
         } } } },
       }],
     }] },
   } }))
-  await liveCard(page, () => ({ id, version: 1, values: { name: 'First', stage: 'new', people: members } }))
+  const publish = await liveCard(page, () => ({ id, version: 1, values: { name: 'First', stage: 'new', people: members } }))
   await page.route('**/api/web/presentation/analytics', route => {
+    totals++
     expect(route.request().postDataJSON()).toEqual({ object: 'Person', kind: 'metric', query: {},
       membersOf: { object: 'Order', id, version: 1, field: 'people' }, measures: [{ field: 'hours', op: 'sum' }] })
-    return route.fulfill({ json: { scope: { revision: 'r', acl: 2, objects: ['Order', 'Person'], cursor: row.version },
+    return route.fulfill({ json: { scope: { revision: 'r', acl: 2, objects: ['Order', 'Person'], cursor },
       groups: [{ keys: [], values: [String(row.values.hours)] }] } })
   })
   await page.goto('/crm/Order/record/' + id)
   const table = page.getByRole('table', { name: 'People' })
   const edit = table.getByRole('button', { name: 'Edit Hours · Anna' })
   await expect(table.locator('tfoot')).toContainText('Sum · 2')
+  await expect(table.getByText('Alex')).toBeVisible()
   await expect(table.getByRole('button', { name: /Edit Subject|Restricted/ })).toHaveCount(0)
   await edit.click()
   const input = table.getByRole('textbox', { name: 'Hours' })
@@ -1718,10 +1762,23 @@ test('a related table edits authorized cells in place and totals the complete sa
   await expect(input).toHaveValue('3')
   await input.fill('4')
   await table.getByRole('button', { name: 'Save cell' }).click()
+  // The card event refreshes the projection before PATCH returns the same
+  // version with only local attributes. The acknowledgement must keep the path.
+  try {
+    await expect.poll(() => patches).toBe(2)
+    publish(['people'])
+    await expect(table.getByText('Boris')).toBeVisible()
+    await expect(table.locator('tfoot')).toContainText('Sum · 4')
+  } finally {
+    acknowledge()
+  }
+  await expect(edit).toBeVisible()
   await expect(input).toHaveCount(0)
   await expect(table.locator('tbody').getByText('4', { exact: true })).toBeVisible()
+  await expect(table.getByText('Boris')).toBeVisible()
   await expect(table.locator('tfoot')).toContainText('Sum · 4')
   expect(patches).toBe(2)
+  expect(totals).toBe(2)
 })
 
 test('a to-many table respects the field restriction on creation independently of linking', async ({ page }) => {

@@ -75,11 +75,13 @@ func liveSchemas(recordQuery obj) map[string]obj {
 		"page":      ref("LivePage"),
 		"cursor":    number,
 		"changes":   array(ref("LiveChange")),
-		"comments":  boolean,
-		"personal":  boolean,
-		"presence":  array(object([]string{"userId"}, obj{"userId": identity, "field": str})),
+		"relations": obj{"type": "array", "items": str, "minItems": 1, "uniqueItems": true,
+			"description": "Projected card fields with edits to readable linked records. Refresh the affected relation tables even when page is absent."},
+		"comments": boolean,
+		"personal": boolean,
+		"presence": array(object([]string{"userId"}, obj{"userId": identity, "field": str})),
 	})
-	frame["dependentRequired"] = obj{"page": []string{"selection"}}
+	frame["dependentRequired"] = obj{"page": []string{"selection"}, "relations": []string{"selection"}}
 	// Notification-only ready frames have neither a selection nor a page.
 	frame["if"] = obj{"properties": obj{"type": obj{"const": "ready"}}, "required": []string{"selection"}}
 	frame["then"] = obj{"required": []string{"page"}, "properties": obj{"page": obj{"required": []string{"order"}}}}

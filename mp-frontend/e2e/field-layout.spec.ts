@@ -138,6 +138,9 @@ for (const layout of ['tile', 'linear'] as const) {
     const row = field(page, 'short_text')
     await expect(row.locator('label')).toHaveCSS('font-size', layout === 'linear' ? '14px' : '12px')
     const hint = row.getByRole('button', { name: /Название записи/ })
+    await expect(hint).toHaveJSProperty('tabIndex', -1)
+    await expect(row.getByRole('textbox')).toHaveAccessibleDescription(/Название записи/)
+    await expect(page.locator('[data-field-help=info]:not([tabindex="-1"])')).toHaveCount(0)
     await expect(field(page, 'email').locator('[data-field-help]')).toHaveCount(0)
     for (const type of ['short_text', 'expression']) {
       const offset = await field(page, type).locator('[data-field-help]').evaluate(icon => {

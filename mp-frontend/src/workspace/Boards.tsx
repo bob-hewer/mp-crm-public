@@ -26,7 +26,7 @@ import {
 } from './board-model'
 import { paint } from './pipeline'
 import { usePresentationUpdates } from './presentation'
-import { useDatasetPages } from './DashboardSubscriptions'
+import { useDatasetPages } from './DatasetSubscriptions'
 import { quiet, type Screen, useLabels } from './runtime'
 import { useFieldDisplay } from './field-display'
 import { fieldVisible, label, type CatalogItem, type Schema } from './schema'

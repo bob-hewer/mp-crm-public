@@ -27,6 +27,8 @@ import { Actions } from './Actions'
 import { Lifecycle } from './Trash'
 import { PipelineStrip } from './PipelineStrip'
 import { CardLayout } from './CardLayout'
+import { DatasetSubscriptions } from './DatasetSubscriptions'
+import { useCardRelations } from './useCardRelations'
 import { detachedMembers, type MemberPatch } from './useMemberCreation'
 import { ResourceSchedule } from './ResourceSchedule'
 import { quiet, type Screen, useCapabilities, useLabels } from './runtime'
@@ -95,6 +97,7 @@ function CardSession(props: Props & {
   const live = useLiveRecords(draft || retry ? null : {
     object, id, csrfToken, query: { fields: Object.keys(schema.fields) }, onReset: refresh,
   })
+  useCardRelations(schema, live)
   useLayoutEffect(() => { if (retry) remount(false) }, [retry])
   const paused = live.status === 'reconnecting'
   const snapshot = paused ? last : live.rows[0]
@@ -239,7 +242,7 @@ function CardSession(props: Props & {
       })} />}
       {!failed && !row && !error && <ShellLoading>{t('loading')}</ShellLoading>}
       {projected && <div className="relative flex min-h-0 flex-1 flex-col" inert={save.isPending}>
-        {content(projected, timing)}
+        <DatasetSubscriptions csrfToken={csrfToken} mode="changes">{content(projected, timing)}</DatasetSubscriptions>
       </div>}
     </>
   }

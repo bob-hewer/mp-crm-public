@@ -60,6 +60,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Changed
 
+- Tab and Shift+Tab skip the information icon on every CRM field. Field descriptions remain available to assistive technology and on hover.
 - The application image and development stack now run Go and React in place of Python and Vue. [Browser requests](docs/architecture/AUTHENTICATION.md) use sessions under `/api/web`. External clients need [integration credentials](docs/architecture/INTEGRATIONS.md) for `/api/v1`. Review the permitted API and update integrations before switching installations.
 - Saving [one object's permissions](docs/architecture/ACL.md#managing-a-policy) reuses the unchanged schema and stored calculations. Publication verifies table identities, columns and constraints in batches.
 - The [React field editor](docs/architecture/CLIENT_RUNTIME.md#live-records-in-react) queues changes per record. Multi-relation edits now send additions and removals together in one [atomic request](docs/architecture/RECORDS.md#atomic-membership-edits), preserving members outside the visible selection.
@@ -78,6 +79,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Fixed
 
+- [Related tables](docs/architecture/LAYOUTS.md#related-tables) refresh rows and totals on changes to linked records. Idle tables no longer reread loaded pages every 15 seconds. Only the first page requests a full count.
 - A field, including the title, can appear in different card sections. Import, publishing, dragging and removing a placement preserve the other placements and their settings. The empty title control is 200 pixels wide where space allows. A filled title fits its text up to two lines. Linear card controls use the same sizing as the component gallery.
 - ZIP conversion preserves supported conditional assignments, null checks and separators in text formulas. It also retains supported filters, sorting, read-only fields one link away and separate column choices and widths for embedded and expanded to-many tables. Earlier imports are unaffected.
 - [Configuration imports](docs/architecture/RECORD_EXCHANGE.md#portable-configuration) now include creation defaults when checking for duplicates in the database and within a package. An explicit null still suppresses the default.

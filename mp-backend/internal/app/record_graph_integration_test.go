@@ -771,6 +771,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	}
 	assertLinks(t, depthTwo, "tags", map[string]string{leaf: "Review"})
 	assertLinks(t, public.get("Tag", leaf), "tickets", map[string]string{child: "Inspect"})
+	testLiveCardMemberEdit(t, web, team2, depthTwo)
 
 	// Both transports operate on the same row, revision and memberships.
 	publicURL := public.recordsPath("Ticket") + "/" + g.ticket

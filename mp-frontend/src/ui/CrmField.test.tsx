@@ -53,13 +53,16 @@ it.each(['tile', 'linear'] as const)('prioritizes an error over a warning and a 
   expect(input).toHaveAccessibleDescription('Invalid')
   expect(input).toHaveAttribute('aria-invalid', 'true')
   expect(screen.getByRole('button')).toHaveAttribute('data-field-help', 'issue')
+  expect(screen.getByRole('button').tabIndex).toBe(0)
   rerender(view('Check'))
   expect(input).not.toHaveAttribute('aria-invalid', 'true')
   expect(input).toHaveAccessibleDescription('Check')
   expect(screen.getByRole('button')).toHaveAttribute('data-field-help', 'warning')
+  expect(screen.getByRole('button').tabIndex).toBe(0)
   rerender(view())
   expect(input).toHaveAccessibleDescription('Help')
   expect(screen.getByRole('button')).toHaveAttribute('data-field-help', 'info')
+  expect(screen.getByRole('button').tabIndex).toBe(-1)
 })
 
 it('links the caption to its input and reserves the outline across focus changes', async () => {
@@ -68,7 +71,7 @@ it('links the caption to its input and reserves the outline across focus changes
     <CrmField fieldType="short_text" label="Title" required dark={false}>
       {control => <InputControl {...control} defaultValue="Nine" data-variant={control.appearance.variant} />}
     </CrmField>
-    <CrmValue fieldType="auto_number" label="Number" value="ALB-42" />
+    <CrmValue fieldType="auto_number" label="Number" value="ALB-42" description="Generated album number" />
     <button>Next</button>
   </>)
   const input = screen.getByRole('textbox', { name: 'Title' })

@@ -14,7 +14,8 @@ import { SortableViewTab, SortableViewTabs } from '../ui/SortableViewTab'
 import { ViewTab, ViewTabList, viewTabButton } from '../ui/ViewTabs'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { TabSettings, useDashboardLabels, WidgetSettings } from './DashboardSettings'
-import { DashboardSubscriptions, DashboardWidget } from './DashboardWidget'
+import { DashboardWidget } from './DashboardWidget'
+import { DatasetSubscriptions } from './DatasetSubscriptions'
 import {
   dashboard, resolveDashboard, setWidget, updateGeometry,
   type DashboardDocument, type Widget,
@@ -154,7 +155,7 @@ export function Dashboard(props: Props) {
         onClick={() => persist(editor)} />
     </div>}
     {error}
-    <DashboardSubscriptions csrfToken={csrfToken}>
+    <DatasetSubscriptions csrfToken={csrfToken} mode="periodic">
       <section className="min-h-0 flex-1 overflow-auto p-(--shell-gutter)">
         <div ref={containerRef}>
           {!widgets.length ? <p className="p-6 text-center text-muted">{d('empty')}</p> : mounted && (compact ?
@@ -179,7 +180,7 @@ export function Dashboard(props: Props) {
           <Source {...props} widget={dialog.widget} />
         </div>
       </Modal>}
-    </DashboardSubscriptions>
+    </DatasetSubscriptions>
     {reset}
     {(dialog?.kind === 'addTab' || dialog?.kind === 'rename') &&
       <TabSettings dark={dark} close={close} title={dialog.kind === 'rename' ? tab.title : undefined}

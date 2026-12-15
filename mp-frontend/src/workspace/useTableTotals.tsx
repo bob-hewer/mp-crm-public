@@ -2,7 +2,7 @@ import { skipToken, useQuery } from '@tanstack/react-query'
 import { Alert } from '../ui/feedback/Feedback'
 import { type Criteria, chart, dataset, memberMetric, quantity } from './board-model'
 import { LoadError } from './Boards'
-import { usePresentationUpdates } from './presentation'
+import { useDatasetUpdates } from './DatasetSubscriptions'
 import { maxTableMeasures, tableMeasures, type ViewSettings } from './record-view-settings'
 import { quiet, type Screen, useLabels } from './runtime'
 import type { useFieldDisplay } from './field-display'
@@ -27,11 +27,10 @@ export function useTableTotals({ schema, fields, totals, criteria, dark, csrfTok
     ...quiet, queryKey: ['crm', 'analytics', schema?.object, schema?.revision, body],
     queryFn: !screen || !plan.length || overLimit ? skipToken : async ({ signal }) =>
       membersOf ? dataset(screen, memberMetric, body, signal) : dataset(screen, chart, body, signal),
-    // A card can hold many tables. Avoid opening a set of sockets per placement.
-    refetchInterval: membersOf ? 15000 : false,
   })
   const reload = () => void result.refetch()
-  usePresentationUpdates(membersOf || result.isError ? undefined : result.data?.scope, csrfToken, reload)
+  useDatasetUpdates(result.isError ? undefined : result.data?.scope, csrfToken, reload,
+    membersOf && schema ? { source: membersOf.object, target: schema.object } : undefined)
   if (!schema || !plan.length) return {}
   const groups = result.data?.groups
   if (overLimit) return { error: <Alert dark={dark} tone="warning" title={t('totalLimit')} /> }

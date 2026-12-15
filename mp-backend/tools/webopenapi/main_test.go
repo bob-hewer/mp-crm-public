@@ -116,7 +116,7 @@ func TestWebContract(t *testing.T) {
 			"LiveSubscribe": {"csrfToken", "after", "query"},
 			"LiveQuery":     {"fields", "relatedFields", "cursor", "offset", "includeTotal"},
 			"LiveReselect":  {"query"},
-			"LiveFrame":     {"cursor", "changes", "selection", "page"},
+			"LiveFrame":     {"cursor", "changes", "relations", "selection", "page"},
 			"LivePage":      {"items", "order", "extend", "nextCursor", "total"},
 		} {
 			props, _ := schemas[name]["properties"].(obj)

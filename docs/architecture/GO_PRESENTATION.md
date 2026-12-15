@@ -12,7 +12,7 @@ Every read here returns `scope` with catalog `revision`, `acl` revision, `object
 
 The scope includes readable sources of virtual calculations used by a projection, filter, sort, group or measure. For example, changing a company's limit can change a sum over purchases without advancing any purchase version. Subscribe to both objects and repeat the aggregate on a change to either. Follow virtual inputs transitively up to a stored value, whose own object reports changes. The server applies the [program visibility rules](CALCULATIONS.md#computed-fields-in-go) before exposing dependency names. A private calculation still returns its independently authorized result. Its undisclosed sources cannot be followed through this scope.
 
-The [React presentation hook](../../mp-frontend/src/workspace/presentation.ts) follows up to four object journals per mounted projection, leaving room for other views under the connection limit. The visible page also rereads its HTTP selection every 15 seconds to cover wider dependency sets, reconnects and time-dependent criteria. A revision mismatch invalidates the response. A journal reset reloads the account and CRM queries.
+The [React presentation hook](../../mp-frontend/src/workspace/presentation.ts) follows up to four object journals per subscription group, leaving room for other views under the connection limit. Boards, calendars, dashboards and workspace totals also reread their visible HTTP selections every 15 seconds to cover wider dependency sets and time-dependent criteria. [Tables on saved cards](#totals-for-a-relation-table) use change notifications. A revision mismatch invalidates the response. A journal reset reloads the account and CRM queries.
 
 An individual row can be reused across modes under that scope only for the same object, ID, version and field projection. Reusing an entire page also requires identical criteria, sort, position, page size and count request. Include the group predicate or calendar boundaries and mappings when comparing criteria. A column's page and a records widget have the ordinary query page shape. Separate endpoints let the client refresh one widget, source or column independently.
 
@@ -85,6 +85,8 @@ Use the [ordinary table criteria](QUERY_API_GO.md) for the page. A client that a
 
 The response contains `scope` and a `records` page. Each entry in `records.items` has `id`, `version` and `values`, which is empty for the projection above. `records.total` counts all matches when requested. While `records.nextCursor` is present, pass it as `query.cursor` with the same `membersOf`, criteria, projection and sort. A cursor from another relation, card, version or unrestricted query is invalid. The server checks authorization on every page.
 
+Request `includeTotal` on the first page only. The count covers the entire selection before the cursor is applied. Sending `includeTotal: false` on continuations preserves cursor validity and avoids repeating the full count. The client keeps the first page's count, including zero, until it refreshes the selection. It discards pages with inconsistent access revisions.
+
 Send the same filter and search for the metric. Omit the projection, ordering and pagination.
 
 ```json
@@ -96,3 +98,5 @@ The server checks read access to the active card, the plural field and its ident
 PostgreSQL restricts the normal authorized target selection to stored members using the [relation binding](../../mp-backend/internal/postgres/records_read.go). This covers direct and inverse relations without loading a list of IDs into the browser or limiting the aggregate to the current page. Target search and filters further narrow that selection. Deleted and unreadable targets contribute nothing, even when the card shows their labels. The ordinary measure limits, field visibility and exact result types apply.
 
 The metric response contains one group, for example `{"keys":[],"values":[2,"12.34"]}`. It omits `drilldown` because the ordinary record query cannot replay the membership constraint. The `scope` includes both source and target objects so a change to either invalidates the selection.
+
+The [card socket](LIVE_UPDATES.md#linked-tables-on-a-saved-card) handles source and member changes. The [subscription group](../../mp-frontend/src/workspace/DatasetSubscriptions.tsx) shares journals for additional objects listed by the selection and metric, such as a rate used in a calculation. This avoids periodically fetching every loaded page of every open table. A change can still require rebuilding the cursor chain from the first page. For changes outside the four additional journals, private inputs or criteria that change with time alone, refocus or reopen the card to request a fresh snapshot.

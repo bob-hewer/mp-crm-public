@@ -85,13 +85,28 @@ The numeric frame `cursor` tracks the [commit journal](GO_HISTORY.md#live-cursor
 | `page.order` | Always present on the initial page. Replace membership and order after applying the rows. Evict missing IDs. An empty array clears the window. Omission on a later page preserves the prior order. |
 | `page.nextCursor` | Always present. Replace the continuation on every page. An empty string ends the selection. |
 | `page.total` | Replace the count, including zero. If a page omits it, clear the previous count. |
-| No `page` | Preserve the selection on presence, personal or discussion updates. Handle connection and permission failures separately. |
+| `relations` | On a saved card, refresh the linked rows, order, count and totals for each listed field. Apply any accompanying page first. |
+| No `page` | Preserve the selection on relation, presence, personal or discussion updates. Handle connection and permission failures separately. |
 
 The [page reader](../../mp-backend/internal/postgres/live_page.go) checks the committed journal against the objects read by the plan. A direct card can skip changes to unrelated rows. Links include the sources of display names. If a private dependency cannot be narrowed down safely, a commit triggers a fresh authorized query. Time-dependent filters and rules also refresh on the 15-second check. The server re-evaluates the bounded selection so that a row entering or leaving a filter can change the order, count and continuation together.
 
 For offset windows with an exact total, a socket can reuse the count and up to three seek positions from the previous page. The server validates the new projection and binds reuse to the object, principal and memberships, policy and schema revisions, compiled selection and arguments, order and journal head. Changing visible columns alone keeps the selection valid. A forward window can seek to the nearest earlier position and skip the remaining rows. A jump without an anchor uses the full offset. The server retains only accepted positions and drops oversized sort keys. A fresh query recalculates the total after invalidation. Time-sensitive queries, rules with external inputs and the User list bypass reuse. Account creation can change that list outside the record journal.
 
 The [socket comparison](../../mp-backend/internal/api/web/live_page.go) retains row fingerprints, IDs, bounded column names and pagination metadata between reads. It compares the complete projected JSON. When adding columns it can send `extend` if removing the added keys reproduces the previous fingerprint. Access changes, removals or uncertainty use full replacement rows. Several committed changes can become one display update. Use [history](GO_HISTORY.md) to inspect individual edits.
+
+#### Linked tables on a saved card
+
+Changing the price of a linked item can affect a [table and its totals](GO_PRESENTATION.md#totals-for-a-relation-table) while the card version and all link labels remain unchanged. The card socket can send this update without a page delta.
+
+```json
+{"type":"update","cursor":185,"selection":1,"presence":[],"relations":["items"]}
+```
+
+The [page reader](../../mp-backend/internal/postgres/live_page.go) checks the current authorized card against journal entries since the last snapshot on this socket. It checks all projected plural relations in one query when the journal has advanced and there are navigable links. Each affected logical field appears once. Label-only links, hidden identities and unrelated records cannot trigger a hint. The check covers members outside the current table filter or window because an edit may bring them into the result. Changing the card projection keeps the journal boundary for concurrent edits.
+
+This shares one socket across the card's tables. The hint carries no target IDs or values and covers direct member edits only. Changes to a nested projection or a time-dependent calculation may need a separate refresh. Use the current card snapshot for changes in membership and navigation rights. On a new connection reread the linked tables against the fresh snapshot.
+
+#### Reconnecting
 
 On reconnect, start with a fresh query and replace the old baseline. A new connection cannot reuse the previous socket's knowledge of earlier column selections. Use a continuation issued for the exact query, repeat the table offset or start at the first page. A projected `resync` ends the subscription. Refresh permissions and schema and check the selection, cursor and size before subscribing again. Avoid retrying a rejected projection unchanged. On `revoked`, remove inaccessible data immediately. Discard frames from retired sockets. Keep pending input separate from the server snapshot.
 

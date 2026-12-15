@@ -375,8 +375,9 @@ func TestPresentationRelationTotalsAcrossPages(t *testing.T) {
 		t.Fatal(first, err)
 	}
 	list.Query.Cursor = first.Records.NextCursor
+	list.Query.IncludeTotal = false
 	second, err := r.Analytics(ctx, p, list)
-	if err != nil || second.Records == nil || len(second.Records.Items) != 1 || second.Records.NextCursor != "" ||
+	if err != nil || second.Records == nil || second.Records.Total != nil || len(second.Records.Items) != 1 || second.Records.NextCursor != "" ||
 		slices.ContainsFunc(first.Records.Items, func(row records.Row) bool { return row.ID == second.Records.Items[0].ID }) {
 		t.Fatal(second, err)
 	}

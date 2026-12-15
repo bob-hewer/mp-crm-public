@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { ButtonControl } from '../ui/ActionControls'
 import type { RelationValue } from '../ui/RelationControl'
 import { dataset, details, type Criteria } from './board-model'
+import { useDatasetPages } from './DatasetSubscriptions'
 import { Filter, FilterTags } from './Filter'
 import { conjunction } from './filter-model'
 import { SearchDialog } from './RecordListDialogs'
@@ -40,24 +41,26 @@ export function useRelationSelection({ schema, dark, csrfToken, table, membersOf
   const sorted = !!order?.length
   const enabled = !!screen && !!(sorted || filter || criteria.search)
   const body = { kind: 'records', membersOf, query: { ...criteria, sort: sorted ? order : undefined, fields: [],
-    limit: 200, includeTotal: true, includeAvatar: false } }
+    limit: 200, includeAvatar: false } }
   const result = useInfiniteQuery({
     ...quiet,
     queryKey: ['crm', 'analytics', schema?.object, schema?.revision, body],
     initialPageParam: '',
     queryFn: !screen || !enabled ? skipToken : ({ signal, pageParam }) => dataset(screen, details,
-      { ...body, query: { ...body.query, cursor: pageParam || undefined } }, signal),
+      { ...body, query: { ...body.query, cursor: pageParam || undefined, includeTotal: !pageParam } }, signal),
     getNextPageParam: last => last.records.nextCursor || undefined,
-    refetchInterval: enabled ? 15000 : false,
   })
   const index = new Map(members.flatMap(member => member.canOpen && member.id ? [[member.id, member] as const] : []))
-  const pages = result.isError ? undefined : result.data?.pages
+  const { error, reload } = useDatasetPages(result, csrfToken,
+    membersOf && schema ? { source: membersOf.object, target: schema.object } : undefined)
+  const failed = !!error
+  const pages = failed ? undefined : result.data?.pages
   const rows = enabled ? pages?.flatMap(page =>
     page.records.items.flatMap(row => index.get(row.id) ?? [])) ?? [] : members
-  const { fetchNextPage, hasNextPage, isFetching, isError } = result
+  const { fetchNextPage, hasNextPage, isFetching } = result
   useEffect(() => {
-    if (enabled && hasNextPage && !isFetching && !isError && rows.length <= (end ?? 0)) void fetchNextPage()
-  }, [enabled, rows.length, end, hasNextPage, isFetching, isError, fetchNextPage])
+    if (enabled && hasNextPage && !isFetching && !failed && rows.length <= (end ?? 0)) void fetchNextPage()
+  }, [enabled, rows.length, end, hasNextPage, isFetching, failed, fetchNextPage])
   const sortable = new Map(Object.entries(schema?.fields ?? {}).flatMap(([name, field]) => {
     const key = field.attributes.find(attr => attr.sortable)?.key
     return key ? [[name, key] as const] : []
@@ -82,7 +85,7 @@ export function useRelationSelection({ schema, dark, csrfToken, table, membersOf
   return {
     rows, commands, controls, criteria, sort, sortable,
     count: enabled ? pages?.[0]?.records.total ?? rows.length : rows.length,
-    failed: enabled && isError, retry: result.refetch, pending: enabled && result.isPending,
+    failed: enabled && failed, retry: reload, pending: enabled && result.isPending,
     orderBy: (next: typeof sort) => change({ sort: next.flatMap(({ field, desc }) => {
       const key = sortable.get(field)
       return key ? [{ field: key, desc }] : []
