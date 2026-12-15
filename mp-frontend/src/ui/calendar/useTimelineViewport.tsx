@@ -420,7 +420,6 @@ export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, tod
           moved = true
           motion.stop()
           const previous = requested.current
-          mounted ??= measureWindow(element, motion.read())
           const next = timelineScale(start * 2 ** (-dy / 80), last.step, last.interval)
           last = next
           const frame = { scale: previous.span / next.span, pivot: base, offset: pointer - base }
@@ -436,10 +435,14 @@ export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, tod
             commit(next, shiftViewport(date, next, -pointer))
             base = pointer
           }
+          // A previous grid update may still be rendering. Its layout effect
+          // clears the projection, so include this movement in the update.
+          if (end || incoming.current) return settle()
+          mounted ??= measureWindow(element, motion.read())
           // A change of unit replaces the grid, labels and business-hour
           // segments in both panes. Keep the existing projection during a
           // quick reversal. Refill immediately if it would expose a gap.
-          if (end || !mounted.fits(frame) || (frame.scale > 2.5 && next.step !== previous.step)) {
+          if (!mounted.fits(frame) || (frame.scale > 2.5 && next.step !== previous.step)) {
             settle()
           } else {
             motion.show(frame)
