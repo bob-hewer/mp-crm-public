@@ -5,6 +5,7 @@ import { queryRecords, RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { calendarFormats } from '../ui/calendar-values'
 import { CardComments, useCommentDraft, type CardComment } from '../ui/card/CardComments'
+import { commentFormat, formattedBody, messageBody, withinFormatLimit } from '../ui/card/comment-format'
 import { frameLabels } from '../ui/card/card-frame-labels'
 import { Alert } from '../ui/feedback/Feedback'
 import { localDateTime } from './field-display'
@@ -15,25 +16,19 @@ import { Download } from './RecordFile'
 import { quiet, type Screen, useLabels, useSubject } from './runtime'
 
 const comment = z.object({
-  id: z.guid(), text: z.string(), authorId: z.guid().optional(), createdAt: z.iso.datetime({ offset: true }),
+  id: z.guid(), text: z.string(), format: commentFormat.optional(), authorId: z.guid().optional(), createdAt: z.iso.datetime({ offset: true }),
   replyTo: z.guid().optional(), mentions: z.guid().array().optional(), attachments: z.guid().array().optional(),
+}).refine(({ text, format }) => {
+  if (!format?.length) return true
+  const size = Array.from(text).length
+  return format.every(({ from, to }, i) => from >= (format[i - 1]?.to ?? 0) && from < to && to <= size)
 })
 const comments = z.object({ items: comment.array(), nextCursor: z.string().min(1).optional() })
 const receipt = z.object({ id: z.guid() })
 
-// The API stores only plain text and a set of independently authorized users.
-// A mention's display label must never become part of the persisted text.
-function messageBody(body: CardComment['body']) {
-  const mentions = new Set<string>()
-  const paragraphs = body?.content?.map(paragraph => paragraph.content?.map(node => {
-    if (node.type === 'mention' && typeof node.attrs?.id === 'string') mentions.add(node.attrs.id)
-    return node.type === 'hardBreak' ? '\n' : node.text ?? ''
-  }).join('') ?? '')
-  const text = paragraphs?.join('\n') ?? ''
-  return { text: mentions.size ? text.trim() : text, mentions: [...mentions] }
-}
-
-export function Discussion({ dark, schema, id, csrfToken, focusComments }: Screen & { id: string; focusComments?: string }) {
+export function Discussion({ dark, schema, id, csrfToken, focusComments, onDiscussionDenied }: Screen & {
+  id: string; focusComments?: string; onDiscussionDenied?: (denied: boolean) => void
+}) {
   const { t, action, problem } = useLabels(dark)
   const { t: p, locale } = usePersonalLabels(dark)
   const { timeZone } = useContext(PreferencesContext)
@@ -77,9 +72,10 @@ export function Discussion({ dark, schema, id, csrfToken, focusComments }: Scree
         }
         attachments.push(uploaded)
       }
-      const { text, mentions } = messageBody(message.body)
+      const { text, format, mentions } = messageBody(message.body)
       await request(path, { method: 'POST', csrfToken, body: {
-        id: message.id, text, replyTo: message.replyTo, mentions: mentions.length ? mentions : undefined,
+        id: message.id, text, format: format.length ? format : undefined, replyTo: message.replyTo,
+        mentions: mentions.length ? mentions : undefined,
         attachments: attachments.length ? attachments : undefined,
       } })
     },
@@ -90,12 +86,14 @@ export function Discussion({ dark, schema, id, csrfToken, focusComments }: Scree
     },
   })
   const composer = useCommentDraft(post.mutateAsync)
-  const { text, mentions } = messageBody(composer.draft.body)
+  const { text, format, mentions } = messageBody(composer.draft.body)
   const conflict = post.error instanceof RecordRequestError && post.error.status === 409
   const denied = list.error instanceof RecordRequestError && [401, 403, 404].includes(list.error.status)
+  useEffect(() => onDiscussionDenied?.(denied), [denied, onDiscussionDenied])
   const maxFiles = 20
   const overLimit = new TextEncoder().encode(text).byteLength > 16384 || composer.draft.files.length > maxFiles || mentions.length > 50
-  const disabled = conflict || overLimit || (!text.trim() && !composer.draft.files.length)
+  const formatExceeded = !withinFormatLimit(format)
+  const disabled = conflict || overLimit || formatExceeded || (!text.trim() && !composer.draft.files.length)
   const button = { ...action, size: 'md' } as const
   const messages = list.data?.pages.flatMap(page => page.items).reverse() ?? []
   return <div ref={thread} className="contents">
@@ -114,6 +112,7 @@ export function Discussion({ dark, schema, id, csrfToken, focusComments }: Scree
     {target && list.isSuccess && !list.isFetching && !list.hasNextPage &&
       !messages.some(item => item.id === target) && <Alert dark={dark} tone="error" title={p('noComment')} />}
     {overLimit && <Alert dark={dark} tone="error" title={p('commentLimit')} />}
+    {formatExceeded && <Alert dark={dark} tone="error" title={p('commentFormatLimit')} />}
     {!!lookupError && <Alert dark={dark} tone="error" title={problem(lookupError)} />}
     {list.data && !denied && <CardComments composer={composer} t={frameLabels[locale]} dark={dark}
       date={at => calendarFormats[locale].display(localDateTime(new Date(at).toISOString(), timeZone))}
@@ -134,7 +133,7 @@ export function Discussion({ dark, schema, id, csrfToken, focusComments }: Scree
       messages={messages.map(item => ({
         id: item.id, at: Date.parse(item.createdAt), replyTo: item.replyTo, own: !!subject && item.authorId === subject,
         author: <Actor dark={dark} id={item.authorId} fallback={p('person')} />, replyLabel: item.text || p('attachmentOnly'),
-        content: item.text,
+        ...(item.format?.length ? { body: formattedBody(item.text, item.format) } : { content: item.text }),
         mentions: !!item.mentions?.length && item.mentions.map(user =>
           <Actor key={user} dark={dark} id={user} fallback={p('person')} mention />),
         attachments: item.attachments?.map(file => <Download key={file} dark={dark} id={file} />),

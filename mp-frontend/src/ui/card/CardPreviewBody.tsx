@@ -144,7 +144,7 @@ export function CardPreviewBody({ task, locale, dark, tags, editor, stages, layo
   )
   return <CardBody layout={layout} dark={dark} stages={stages} tags={tagRow} editor={editor}
     label={t('cardTabs')} active={activeTab} select={setTab} commentsLabel={t('comments')}
-    comments={<CardComments composer={discussion.composer} t={t} dark={dark} date={date} people={people} formatting={t}
+    comments={<CardComments composer={discussion.composer} t={t} dark={dark} date={date} people={people}
       messages={[
         { id: 'example', at: updatedAt, own: false, content: t('commentExample'), replyLabel: anna.label,
           author: <RecordLabel record={anna} dark={dark} size="xs" /> },

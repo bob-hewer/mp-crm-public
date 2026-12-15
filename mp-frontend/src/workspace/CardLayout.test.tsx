@@ -5,14 +5,16 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import type { RecordProjection } from '../records'
+import type { RecordProjection, RecordRequestError } from '../records'
 import { FieldSet } from '../ui/field-presentation'
 import { CardLayout } from './CardLayout'
 import { LayoutDialog } from './LayoutDialog'
 import {
-  blank, moveSection, placeField, removePlacement, removeSection, setPlacement, swapFields, transferWidget,
+  CardSectionsContext, blank, cardSections, moveSection, placeField, removePlacement, removeSection, setPlacement, swapFields, transferWidget,
 } from './card-layout-model'
-import { describeLayout, layoutFields, parseLayout, translateSchema, type Layout, type Schema } from './schema'
+import { useWorkspacePreferences } from './preferences'
+import { usePersonalDocument } from './record-view-settings'
+import { describeLayout, layoutFields, parseLayout, translateSchema, type Layout, type LayoutGroup, type Schema } from './schema'
 import { detachedMembers } from './useMemberCreation'
 import { useRelationColumns } from './useRelationColumns'
 
@@ -43,7 +45,7 @@ function mount(respond: (url: string, init: RequestInit) => Response, admin = tr
   }
   const fetch = vi.fn(async (url: string, init: RequestInit) => respond(url, init))
   vi.stubGlobal('fetch', (url: string, init: RequestInit) =>
-    url === '/api/web/records/Album/' + row.id + '/comments' && init.method === 'GET'
+    url === '/api/web/records/' + model.object + '/' + record.id + '/comments' && init.method === 'GET'
       ? Promise.resolve(Response.json({ items: [] })) : fetch(url, init))
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
     <FieldSet locale="en" usage="card"><Host /></FieldSet>
@@ -53,6 +55,148 @@ function mount(respond: (url: string, init: RequestInit) => Response, admin = tr
 const click = async (name: string) => userEvent.click(await screen.findByRole('button', { name }))
 const fill = (name: string, value: string) => fireEvent.change(screen.getByRole('textbox', { name }), { target: { value } })
 afterEach(() => vi.unstubAllGlobals())
+
+const nextID = '439d64f1-2432-4453-a3ba-911d5c9ca0cd'
+type Display = {
+  id?: string; expanded?: boolean; user?: string; draft?: boolean; focusComments?: string; issues?: RecordRequestError['issues']
+}
+
+function reader(layout: Layout, discussion = () => Response.json({ items: [] }), model = schema, sample: RecordProjection = row) {
+  const client = new QueryClient()
+  const writes: Record<string, unknown>[] = []
+  const readComments = vi.fn(discussion)
+  let personal = { revision: 1, values: { cardWidth: 760 } }
+  const snapshot = () => ({ canManage: false, workspace: { revision: 2, formatVersion: 1, values: {} }, personal })
+  client.setQueryData(['web', 'workspace', 'first'], snapshot())
+  client.setQueryData(['web', 'workspace', 'second'], { ...snapshot(), personal: { revision: 0, values: {} } })
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url === '/api/web/workspace/preferences') {
+      const body = JSON.parse(String(init.body))
+      expect(init.method).toBe('PUT')
+      expect(body).toMatchObject({ workspaceRevision: 2, revision: personal.revision, values: { cardWidth: 760 } })
+      writes.push(body.values)
+      personal = { revision: personal.revision + 1, values: body.values }
+      return Response.json(snapshot())
+    }
+    if (url.endsWith('/comments')) return readComments()
+    if (url.includes('/layouts/')) return response(layout, 5, model)
+    if (url.endsWith('/history') || url.endsWith('/tasks/query')) return Response.json({ items: [] })
+    if (url.endsWith('/attachment-tree')) return Response.json({ items: [], maxDepth: 3 })
+    throw new Error(url)
+  })
+  function Host({ id = row.id, user = 'first', draft, expanded = false, focusComments, issues = [] }: Display) {
+    const prefs = useWorkspacePreferences(user, 'csrf')
+    const sections = usePersonalDocument('cardSections', cardSections, prefs)
+    return <CardSectionsContext.Provider value={sections}>
+      <CardLayout key={id + expanded + draft} dark={false} schema={model} expanded={expanded} admin={false}
+        csrfToken="csrf" version={draft ? undefined : 2} row={{ ...sample, id }} editing={false} configure={vi.fn()}
+        writable={false} issues={issues} focusComments={focusComments} />
+    </CardSectionsContext.Provider>
+  }
+  const show = (display: Display) => <I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+    <FieldSet locale="en" usage="card"><Host key={display.user} {...display} /></FieldSet>
+  </QueryClientProvider></I18nProvider>
+  const view = render(show({}))
+  return { writes, readComments, show: (display: Display) => view.rerender(show(display)) }
+}
+
+it('retains the discussion across imported v5 contact tabs and separates identically titled placements', async () => {
+  // ConvertPresentation emits a section per service. The source selects
+  // the second tab and its service list does not include comments.
+  const contact = { ...schema, object: 'Contact', titleField: 'name', fields: { name: field('name'), email: field('email') } }
+  const email: LayoutGroup = { title: '', style: 'linear', width: 'full', labelWidth: 160, widget: 'fields', rows: [['email']] }
+  const services = ['tasks', 'files', 'history'] as const
+  const { show, readComments } = reader([
+    { title: 'Other', sections: [{ title: 'Data', columns: 1, collapsed: true }], groups: [email] },
+    { title: 'General', start: true, sections: [{ title: 'Data', columns: 1 }, ...services.map(() => ({ title: '', columns: 1 }))],
+      groups: [email, ...services.map((widget, index) => ({ ...email, widget, section: index + 1, rows: [] }))] },
+  ], undefined, contact, { object: 'Contact', id: row.id, values: { name: 'Example', email: 'test@example.com' } })
+  const editor = await screen.findByRole('textbox', { name: 'Record comment' })
+  expect(screen.getByRole('tab', { name: 'General' })).toHaveAttribute('aria-selected', 'true')
+  for (const name of ['Data', 'Tasks', 'Files', 'History']) await click(name)
+  await userEvent.click(screen.getByRole('tab', { name: 'Other' }))
+  await click('Data')
+  expect(screen.getByText('test@example.com')).toBeVisible()
+  expect(screen.getByRole('textbox', { name: 'Record comment' })).toBe(editor)
+  expect(readComments).toHaveBeenCalledTimes(1)
+  show({ id: nextID })
+  await screen.findByRole('tab', { name: 'General' })
+  for (const name of ['Data', 'Tasks', 'Files', 'History']) {
+    expect(screen.getByRole('button', { name })).toHaveAttribute('aria-expanded', 'false')
+  }
+  await userEvent.click(screen.getByRole('tab', { name: 'Other' }))
+  expect(screen.getByRole('button', { name: 'Data' })).toHaveAttribute('aria-expanded', 'true')
+  expect(readComments).toHaveBeenCalledTimes(2)
+})
+
+it('remembers sibling sections, widgets and the fallback thread independently per reader and layout', async () => {
+  const widget = { ...blank(0), title: 'Inner', rows: [['author']] }
+  const { show, writes } = reader([{ title: 'Parts', sections: [
+    { title: 'Part', columns: 1 }, { title: 'Part', columns: 1, collapsed: true },
+  ], groups: [widget, { ...widget, section: 1 }] }])
+  const parts = () => screen.getAllByRole('button', { name: 'Part' })
+  await screen.findByRole('textbox', { name: 'Record comment' })
+  expect(parts()[1]).toHaveAttribute('aria-expanded', 'false')
+  await click('Inner')
+  await userEvent.click(parts()[0])
+  await userEvent.click(parts()[1])
+  await click('Comments')
+  show({ id: nextID })
+  await screen.findByRole('button', { name: 'Comments' })
+  expect(parts()[0]).toHaveAttribute('aria-expanded', 'false')
+  expect(parts()[1]).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByRole('button', { name: 'Comments' })).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.getByRole('button', { name: 'Inner' })).toHaveAttribute('aria-expanded', 'true')
+  await waitFor(() => expect(writes.at(-1)).toMatchObject({ cardSections: { 'Album.compact': {
+    version: 5, open: { '0.widget.0': false, '0.section.0': false, '0.section.1': true, comments: false },
+  } } }))
+  for (const display of [{ expanded: true }, { user: 'second' }, { draft: true }]) {
+    show(display)
+    await screen.findAllByRole('button', { name: 'Part' })
+    expect(parts()[0]).toHaveAttribute('aria-expanded', 'true')
+    expect(parts()[1]).toHaveAttribute('aria-expanded', 'false')
+    if (display.draft) expect(screen.queryByRole('button', { name: 'Comments' })).toBeNull()
+  }
+  show({})
+  await screen.findAllByRole('button', { name: 'Part' })
+  await userEvent.click(parts()[0])
+  expect(screen.getAllByRole('button', { name: 'Inner' })[0]).toHaveAttribute('aria-expanded', 'false')
+})
+
+it('hides an unavailable implicit thread and does not request it for drafts', async () => {
+  const { readComments, show } = reader([{ title: '', groups: [{ ...blank(0), rows: [['author']] }] }],
+    () => new Response(null, { status: 403 }))
+  await screen.findByText('K.')
+  await waitFor(() => expect(readComments).toHaveBeenCalledTimes(1))
+  await waitFor(() => expect(document.querySelector('[data-card-block="comments"]')).toBeNull())
+  expect(screen.queryByRole('textbox', { name: 'Record comment' })).toBeNull()
+  show({ draft: true })
+  await screen.findByRole('tab')
+  expect(readComments).toHaveBeenCalledTimes(1)
+})
+
+it('reveals a deep-linked discussion or a field error inside collapsed placements without saving the reveal', async () => {
+  const { show, writes, readComments } = reader([
+    { title: 'Intro', groups: [blank(0)] },
+    { title: 'Data', sections: [{ title: 'Bio', collapsed: true, columns: 1 }],
+      groups: [{ ...blank(0), title: 'By', collapsed: true, rows: [['author']] }] },
+    { title: 'Notes', sections: [{ title: 'Messages', collapsed: true, columns: 1 }],
+      groups: [{ ...blank(0, 'comments'), title: 'Thread', collapsed: true }] },
+  ])
+  await screen.findByRole('tab', { name: 'Intro' })
+  expect(document.querySelector('[data-card-block="comments"]')).toBeNull()
+  expect(readComments).not.toHaveBeenCalled()
+  show({ focusComments: nextID })
+  expect(await screen.findByRole('textbox', { name: 'Record comment' })).toBeVisible()
+  expect(screen.getByRole('tab', { name: 'Notes' })).toHaveAttribute('aria-selected', 'true')
+  expect(readComments).toHaveBeenCalledTimes(1)
+  show({ issues: [{ code: 'required', field: 'author', object: row.object, id: row.id }] })
+  expect(await screen.findByText('K.')).toBeVisible()
+  expect(screen.getByRole('tab', { name: 'Data' })).toHaveAttribute('aria-selected', 'true')
+  show({ issues: [] })
+  expect(screen.getByText('K.')).toBeVisible()
+  expect(writes).toEqual([])
+})
 
 it.each(['compact', 'detail'])('renders imported task placements in the %s card', async variant => {
   const many = { type: 'relation_many', multiple: true, create: true, update: true,

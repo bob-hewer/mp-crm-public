@@ -29,6 +29,7 @@ import { cardEntry, PreferencesContext, recordOpening, useWorkspacePreferences, 
 import { Profile } from './Profile'
 import { NotificationBell } from './Personal'
 import { Card } from './Card'
+import { cardSections, CardSectionsContext } from './card-layout-model'
 import { categoryName, useResourceSections } from './useResourceSections'
 import { usePlanningLabels } from './planning-labels'
 import { NewResourceCategory } from './NewResourceCategory'
@@ -106,6 +107,8 @@ export default function Workspace({ session, appearance }: Props) {
   const shell = useMemo(() => resolveShell(appearance.snapshot, accentColor), [appearance.snapshot, accentColor])
   const [menuWidth, setMenuWidth] = useState<number>()
   const calendarPreferences = usePersonalDocument('calendar', globalCalendar, preferences)
+  // Keep the write queue alive across row, layout and object changes.
+  const sectionPreferences = usePersonalDocument('cardSections', cardSections, preferences)
   const hidden = calendarPreferences.current?.hidden ?? []
   const [opening, setOpening] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -447,8 +450,10 @@ export default function Workspace({ session, appearance }: Props) {
           </Suspense> :
         directory && preferences.read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
         current && (showList || section === 'record') ?
-          <ObjectPage key={current.object + result.data.revision} {...screen} viewSource={viewSource} showList={showList}
-          preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} item={current} /> :
+          <CardSectionsContext.Provider value={sectionPreferences}>
+            <ObjectPage key={current.object + result.data.revision} {...screen} viewSource={viewSource} showList={showList}
+              preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} item={current} />
+          </CardSectionsContext.Provider> :
         <div className="m-auto grid justify-items-center gap-3 text-muted">
           <p>{object || section ? t('denied') : t('noObjects')}</p>
           {!object && canVisit('settings') && <ButtonControl label={t('builder')} appearance={action} onClick={() => selectObject()} />}

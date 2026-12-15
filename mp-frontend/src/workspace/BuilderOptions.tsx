@@ -88,7 +88,7 @@ export function CatalogDirectory({ dark, objects, open, create }: {
         { id: 'values', header: b('values'), accessorFn: row => row.names },
         { id: 'active', header: b('active'), accessorFn: row => row.active, cell: ({ row }) => row.original.active + ' / ' + row.original.total },
         { id: 'usages', header: b('listUsages'), accessorFn: row => row.usages.length, cell: ({ row }) =>
-          row.original.usages.length > 0 ? <Hint content={row.original.usages.join(', ')}
+          row.original.usages.length > 0 ? <Hint immediate content={row.original.usages.join(', ')}
             trigger={<span tabIndex={0}>{row.original.usages.length}</span>} /> : 0 },
         { id: 'id', header: b('listKey'), accessorFn: row => row.id },
       ]} />

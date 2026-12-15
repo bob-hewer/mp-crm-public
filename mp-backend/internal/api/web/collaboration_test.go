@@ -72,10 +72,25 @@ func TestCollaborationBrowserBoundary(t *testing.T) {
 	} {
 		post(prefix+bad+"}", 400)
 	}
+	for _, bad := range []string{
+		`null`, `{}`, `[null]`, `[{"to":1,"bold":true}]`, `[{"from":0,"bold":true}]`,
+		`[{"from":null,"to":1,"bold":true}]`, `[{"from":0,"to":1,"bold":true,"italic":null}]`,
+		`[{"from":0,"to":1,"Bold":true}]`, `[{"from":0,"to":1,"bold":true,"bold":true}]`,
+		`[{"from":0,"to":1,"bold":"true"}]`, `[{"from":0,"to":1.5,"bold":true}]`,
+		`[{"from":0,"to":1,"bold":true,"href":""}]`, `[{"from":0,"to":1,"bold":true,"font":"custom"}]`,
+		`[{"from":0,"to":1,"code":true,"italic":true}]`, `[{"from":0,"to":2,"bold":true}]`,
+	} {
+		post(prefix+`"text":"🙂","format":`+bad+"}", 400)
+	}
 	if store.actor.SubjectID != "" {
 		t.Fatal("invalid request reached the repository")
 	}
 	post(prefix+`"text":"hello"}`, 201)
+	format := `"format":[{"from":0,"to":1,"bold":true,"href":"https://example.test"}]`
+	if w := call(rt, "POST", path+"/comments", prefix+`"text":"🙂",`+format+"}", headers...); w.Code != 201 ||
+		!strings.Contains(w.Body.String(), format) || len(store.comment.Format) != 1 || !store.comment.Format[0].Bold {
+		t.Fatal(w.Code, w.Body.String())
+	}
 	if w := call(rt, "POST", "/notifications/read-all", `{"category":"mention"}`, headers...); w.Code != 400 {
 		t.Fatal(w.Code, w.Body.String())
 	}

@@ -19,7 +19,7 @@ import { RecordLine, type LineLayout } from '../ui/records/RecordLine'
 import { RecordList as List } from '../ui/records/RecordList'
 import { LiveRecordTable } from '../ui/records/LiveRecordTable'
 import { ShellLoading } from '../ui/shell/ShellLoading'
-import type { RowActions } from '../ui/records/RecordTable'
+import { RecordTitleLink, type RowActions } from '../ui/records/RecordTable'
 import type { ColumnLayout } from '../ui/records/table-window'
 import { type Criteria, titleKey } from './board-model'
 import { useTableTotals } from './useTableTotals'
@@ -31,6 +31,9 @@ import { label } from './schema'
 import type { ColorPlan } from './record-colors'
 
 export type RowMode = 'table' | 'list' | 'gallery'
+// An explicit selection keeps the versions reviewed by the user. Across
+// live windows the server freezes the filtered set when a bulk action opens.
+export type CheckedRows = { all?: false; items: Map<string, number> } | { all: true; excluded: Set<string> }
 export type Appearance = {
   layout: LineLayout
   image: 'avatar' | 'cover'
@@ -60,8 +63,8 @@ type Source = Screen & Appearance & {
   order: LiveQuery['sort']
   sort: (order: LiveQuery['sort']) => void
   open: (id: string) => void
-  checked?: Map<string, number>
-  check: (next: Map<string, number>) => void
+  checked?: CheckedRows
+  check: (next: CheckedRows) => void
   status: (value: LiveRecords['status']) => void
   refresh: () => void
 }
@@ -81,25 +84,50 @@ function headline(props: Props, row: RecordRow) {
 
 function selection(props: Props, row: RecordRow, title: string) {
   const { checked, check, dark } = props
-  if (!checked) return
+  if (!checked && props.mode !== 'table') return
   return {
-    dark, label: title, checked: checked.has(row.id),
+    dark, label: title, checked: checked?.all ? !checked.excluded.has(row.id) : !!checked?.items.has(row.id),
+    disabled: checked?.all && checked.excluded.size >= 200 && !checked.excluded.has(row.id),
     onChange: (enabled: boolean) => {
-      const next = new Map(checked)
+      if (checked?.all) {
+        const excluded = new Set(checked.excluded)
+        if (enabled) excluded.delete(row.id)
+        else excluded.add(row.id)
+        check({ all: true, excluded })
+        return
+      }
+      const next = new Map(checked?.items)
       if (enabled) next.set(row.id, row.version)
       else next.delete(row.id)
-      check(next)
+      check({ items: next })
     },
   }
 }
 
-function checkbox(props: Props, row: RecordRow, title: string) {
+function checkbox(props: Props, row: RecordRow, title: string, pending = false) {
   const pick = selection(props, row, title)
   if (!pick) return
-  return <div className="relative z-1 w-control-md shrink-0">
-    <CheckboxControl appearance={{ ...defaultAppearance, variant: 'none', dark: props.dark }} label={title} checked={pick.checked}
+  return <div className="relative z-1 flex w-control-md shrink-0 justify-center">
+    <CheckboxControl appearance={{ ...defaultAppearance, variant: 'none', dark: props.dark }} label={title} checked={pick.checked} disabled={pending || pick.disabled}
       onCheckedChange={pick.onChange}>{false}</CheckboxControl>
   </div>
+}
+
+function selectAll({ checked, check, dark }: Props, label: string, rows: RecordRow[], total: number, pending: boolean) {
+  const complete = rows.length === total
+  const all = checked?.all ? !checked.excluded.size : !!total && complete && rows.every(row => checked?.items.has(row.id))
+  const some = checked?.all || !!checked?.items.size
+  return <CheckboxControl appearance={{ ...defaultAppearance, variant: 'none', dark }} label={label}
+    disabled={pending || !total} checked={all} indeterminate={!all && some}
+    onCheckedChange={enabled => {
+      if (enabled && !complete) return check({ all: true, excluded: new Set() })
+      const items = new Map<string, number>()
+      if (enabled) {
+        const previous = checked?.all ? undefined : checked?.items
+        for (const row of rows) items.set(row.id, previous?.get(row.id) ?? row.version)
+      }
+      check({ items })
+    }}>{false}</CheckboxControl>
 }
 
 function Line({ row, source, branch }: { row: RecordRow; source: Props; branch?: ReactNode }) {
@@ -261,7 +289,7 @@ function useRowActions(props: Props) {
           grant && grant.version !== version ? t('conflict') : t('noRowActions')
         commands.push({ id: 'empty', label: info, disabled: true, onClick: () => {} })
       }
-      return <ActionMenu label={name} items={commands} appearance={action}
+      return <ActionMenu label={name} items={commands} appearance={action} placement={{ side: 'right', align: 'start' }}
         trigger={<MoreButton aria-label={name} disabled={!!remove} />}
         onOpenChange={open => inspect(current => open ? { id, ids: page.map(item => item.id) } :
           current?.id === id ? undefined : current)} />
@@ -270,10 +298,10 @@ function useRowActions(props: Props) {
   return { rowActions, dialog: remove && <Lifecycle {...props} row={remove} operation="delete" onDismiss={() => confirm(undefined)}
     done={() => {
       confirm(undefined)
-      if (!props.checked?.has(remove.id)) return
-      const remaining = new Map(props.checked)
+      if (props.checked?.all || !props.checked?.items.has(remove.id)) return
+      const remaining = new Map(props.checked.items)
       remaining.delete(remove.id)
-      props.check(remaining)
+      props.check({ items: remaining })
     }} /> }
 }
 
@@ -289,6 +317,7 @@ function Table(props: Props) {
     observer.observe(area.current!)
     return () => observer.disconnect()
   }, [])
+  const title = titleKey(schema)
   const columns = useMemo(() => fields.map(id => {
     const field = schema.fields[id]
     return { id, header: label(id, field), accessorFn: (row: RecordRow) => value(props, row, id),
@@ -301,6 +330,10 @@ function Table(props: Props) {
       {height > 0 && <LiveRecordTable dark={props.dark} key={JSON.stringify([...fields].sort())} object={schema.object} csrfToken={csrfToken} label={props.label}
         emptyLabel={t('empty')} query={criteria} columns={columns} initialSort={order} onOrderChange={sort} decoration={props.decoration}
         footer={footer} rowActions={rowActions}
+        renderCell={(row, id, content) => id !== title || row.ruleStates?.[id]?.visible === false ? content :
+          <RecordTitleLink href={'/crm/' + schema.object + '/record/' + row.id} onOpen={() => open(row.id)}>
+            {value(props, row, id) || row.id}
+          </RecordTitleLink>}
         editColumns={{
           resizeLabel: id => t('columnWidth') + ' · ' + label(id, schema.fields[id]),
           resize: props.locked ? undefined : (id, width) => props.applyColumns(fields, {
@@ -315,9 +348,10 @@ function Table(props: Props) {
           },
         }}
         lineCount={({ oneLine: 1, twoLines: 2, fourLines: 4 } as const)[lines]}
-        viewport={{ height, columnWidth: 216, columnLayout, rowHeight: { oneLine: 41, twoLines: 61, fourLines: 101 }[lines] }}
+        viewport={{ height, columnWidth: 320, columnLayout, rowHeight: { oneLine: 41, twoLines: 61, fourLines: 101 }[lines] }}
         onRowOpen={row => open(row.id)} onStatusChange={status} onVisibleOrder={props.onVisibleOrder}
-        selectRow={props.checked ? row => checkbox(props, row, headline(props, row).title) : undefined}
+        selectRow={(row, pending) => checkbox(props, row, headline(props, row).title, pending)}
+        selectAll={(rows, total, pending) => selectAll(props, t('selectAll'), rows, total, pending)}
         onReset={reason => { if (reason !== 'invalid') refresh() }} />}
     </div>
   </div>

@@ -259,6 +259,71 @@ async function useHeadline(page: Page) {
   return model
 }
 
+test('relation folders use the localized field and target names while keeping the tree keys', async ({ page, iam }) => {
+  iam.preferences = { locale: 'ru' }
+  const related = { type: 'relation', multiple: true, create: false, update: false, relation: 'many', attributes: [] }
+  const model = { ...schema, fields: { ...fields,
+    artistsSync: { ...related, targets: ['Artist'], settings: { translations: { ru: 'Артисты' } } },
+    orders: { ...related, targets: ['Order'] },
+  } }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Order', navigation: true, actions, translations: { ru: { label: 'Заказ', pluralLabel: 'Заказы' } } },
+  ] } }))
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: model }))
+  await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
+    schema: model, layout: { revision: 'r', version: 3, fields: ['stage'], content: [{
+      title: 'Main', groups: [
+        { title: '', style: 'linear', labelWidth: 160, width: 'full', widget: 'fields', rows: [['stage']] },
+        { title: '', style: 'linear', labelWidth: 160, width: 'full', widget: 'files', rows: [] },
+      ],
+    }] },
+  } }))
+  const visited = new Set<string>()
+  await page.route('**/api/web/records/Order/' + id + '/attachment-tree', route => {
+    const { field } = route.request().postDataJSON()
+    if (field) visited.add(field)
+    return route.fulfill({ json: { maxDepth: 3, items: field ? [] : [
+      { kind: 'relation', field: 'artistsSync', label: 'artistsSync' },
+      { kind: 'relation', field: 'orders' },
+    ] } })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  const tree = page.getByRole('treegrid', { name: 'Файлы' })
+  await tree.getByRole('row', { name: 'Артисты', exact: true }).click()
+  await expect.poll(() => [...visited]).toEqual(['artistsSync'])
+  await tree.getByRole('row', { name: 'Заказы', exact: true }).click()
+  await expect.poll(() => [...visited]).toEqual(['artistsSync', 'orders'])
+})
+
+test('imported card sections align with widgets and remember the bottom discussion per layout', async ({ page }) => {
+  const base = { title: '', style: 'linear', labelWidth: 160, width: 'full', rows: [] }
+  const layout = { revision: 'r', version: 3, fields: ['stage'], content: [{
+    title: 'Main', sections: [{ title: 'Data', columns: 1 }, { title: '', columns: 1 }],
+    groups: [{ ...base, widget: 'fields', rows: [['stage']] }, { ...base, section: 1, widget: 'history' }],
+  }] }
+  for (const variant of ['compact', 'detail']) {
+    await page.route('**/api/web/records/Order/layouts/' + variant, route => route.fulfill({ json: { schema, layout } }))
+  }
+  await page.route('**/api/web/records/Order/' + id + '/history', route => route.fulfill({ json: { items: [] } }))
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  const sections = [card.locator('[data-layout-section="0"]'), card.locator('[data-layout-section="1"]'),
+    card.locator('[data-card-block="comments"]')]
+  await expect(sections[2].getByRole('textbox', { name: 'Record comment' })).toBeVisible()
+  const headings = ['Data', 'History', 'Comments'].map(name => card.getByRole('button', { name, exact: true }))
+  const saved = page.waitForResponse(response => response.url().endsWith('/workspace/preferences') &&
+    response.request().postDataJSON().values.cardSections?.['Order.compact']?.open.comments === false)
+  for (const heading of headings) await heading.click()
+  expect((await saved).ok()).toBe(true)
+  for (const section of sections) await expect(section).toHaveCSS('height', '36px')
+  const chevrons = await Promise.all(headings.map(heading => heading.locator('svg').boundingBox()))
+  expect(chevrons.map(icon => icon!.x)).toEqual([chevrons[0]!.x, chevrons[0]!.x, chevrons[0]!.x])
+  await page.reload()
+  for (const heading of headings) await expect(heading).toHaveAttribute('aria-expanded', 'false')
+  await card.getByRole('button', { name: 'Expand', exact: true }).click()
+  for (const heading of headings) await expect(heading).toHaveAttribute('aria-expanded', 'true')
+})
+
 test('repeated placements share record edits but keep independent layout, drag targets and focus', async ({ page }) => {
   const schema = await useHeadline(page)
   const base = { title: '', style: 'linear', labelWidth: 160, width: 'full', widget: 'fields', rows: [['name'], ['stage']] }
@@ -330,15 +395,33 @@ test('a read-only heading wraps at most twice and keeps the full value accessibl
   expect(lines).toBeCloseTo(2, 1)
 })
 
+async function columnWorkspace(page: Page, defaults = {}, personal = {}) {
+  const snapshot = {
+    workspace: { formatVersion: 1, revision: 3, values: defaults },
+    personal: { revision: 2, values: personal }, canManage: true,
+  }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: snapshot }))
+  for (const [layer, path] of [['workspace', 'admin/workspace'], ['personal', 'workspace/preferences']] as const) {
+    await page.route('**/api/web/' + path, route => {
+      expect(route.request().method()).toBe('PUT')
+      expect(route.request().headers()['x-csrf-token']).toBe('fixture-session-csrf')
+      const body = route.request().postDataJSON()
+      expect(body.revision).toBe(snapshot[layer].revision)
+      if (layer === 'personal') expect(body.workspaceRevision).toBe(snapshot.workspace.revision)
+      else expect(body.formatVersion).toBe(snapshot.workspace.formatVersion)
+      snapshot[layer].revision++
+      snapshot[layer].values = body.values
+      return route.fulfill({ json: snapshot })
+    })
+  }
+  return snapshot
+}
+
 test('imported table defaults and creation form use the current schema', async ({ page }) => {
-  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
-    workspace: { formatVersion: 1, revision: 3, values: { cardWidth: 720, 'recordViews.Order': { tabs: {
-      table: { columns: [{ field: 'name', width: 250 }, { field: 'retired' }] },
-    } } } },
-    personal: { revision: 2, values: { 'recordViews.Order': { tabs: {
-      table: { sort: [{ field: 'name', desc: true }] },
-    } } } }, canManage: true,
-  } }))
+  const table = { columns: [{ field: 'name', width: 250 }, { field: 'retired' }] }
+  const mine = { sort: [{ field: 'name', desc: true }] }
+  const snapshot = await columnWorkspace(page, { cardWidth: 720, 'recordViews.Order': { tabs: { table } } },
+    { 'recordViews.Order': { tabs: { table: mine } } })
   await page.route('**/api/web/records/Order/layouts/create', route => route.fulfill({ json: {
     schema, layout: { revision: 'r', version: 1, fields: ['name', 'stage'], content: [{
       title: 'Imported form', groups: [{ title: '', titleKey: 'taskRecordInfo', style: 'linear', labelWidth: 160, width: 'full',
@@ -348,6 +431,27 @@ test('imported table defaults and creation form use the current schema', async (
   await page.goto('/crm/Order')
   await expect(page.getByRole('columnheader', { name: /Subject/ })).toHaveAttribute('aria-sort', 'descending')
   await expect(page.getByRole('columnheader', { name: /Stage/ })).toHaveCount(0)
+  await page.getByRole('tab', { name: 'Table' }).hover()
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Columns', exact: true }).click()
+  const columns = page.getByRole('dialog', { name: 'Columns' })
+  await columns.getByRole('checkbox', { name: 'Stage' }).click()
+  await columns.getByRole('button', { name: 'Move up · Stage' }).click()
+  await columns.getByRole('button', { name: 'Column settings · Stage' }).click()
+  await columns.getByRole('textbox', { name: 'Width in pixels' }).fill('329')
+  await columns.getByRole('button', { name: 'Apply' }).click()
+  await expect.poll(() => snapshot.personal.revision).toBe(3)
+  expect(snapshot.workspace.values).toEqual({ cardWidth: 720, 'recordViews.Order': { tabs: {
+    table: { ...table, visibleFields: ['name', 'stage'] },
+  } } })
+  expect(snapshot.personal.values).toEqual({ 'recordViews.Order': { tabs: { table: mine },
+    columnLayouts: { table: [{ field: 'stage', width: 329 }, { field: 'name', width: 250 }] },
+  } })
+  await page.reload()
+  const headers = page.getByRole('columnheader', { name: /Stage|Subject/ })
+  await expect(headers).toHaveText([/Stage/, /Subject/])
+  await expect(headers.first()).toHaveCSS('width', '329px')
+  await expect(headers.last()).toHaveAttribute('aria-sort', 'descending')
   await page.getByRole('button', { name: 'New record' }).click()
   const card = page.getByRole('region', { name: 'Record' })
   await expect(card.locator('[data-card-canvas]')).toHaveCSS('width', '720px')
@@ -612,6 +716,7 @@ test('transition input stays editable after failed preview and cancel is a separ
 })
 
 test('save columns, favorite and select the default view, then delete it', async ({ page }) => {
+  const snapshot = await columnWorkspace(page)
   const viewId = '95e42062-6aa6-4f4b-88be-bb32837def93'
   let stored: object | undefined
   let preferences: { version: number; favorites: string[]; defaultId?: string } = { version: 0, favorites: [] }
@@ -647,11 +752,23 @@ test('save columns, favorite and select the default view, then delete it', async
   const modal = page.getByRole('dialog')
   await modal.getByRole('checkbox', { name: 'Stage' }).click()
   await modal.getByRole('button', { name: 'Apply' }).click()
+  await expect(page.getByRole('columnheader', { name: /Stage/ })).toHaveCount(0)
+  expect(snapshot.workspace.values).toEqual({ 'recordViews.Order': { tabs: { table: { visibleFields: ['name'] } } } })
   await page.getByRole('button', { name: 'Add view' }).click()
   await modal.getByRole('textbox').fill('Short')
   await modal.getByRole('button', { name: 'Save view' }).click()
   const saved = page.getByRole('tab', { name: 'Short' })
   await expect(saved).toHaveAttribute('aria-selected', 'true')
+  // Restoring Stage on the built-in tab must leave the named view alone.
+  await page.getByRole('tab', { name: 'Table', exact: true }).click()
+  await page.getByRole('tab', { name: 'Table', exact: true }).hover()
+  await menu.click()
+  await page.getByRole('menuitem', { name: 'Columns', exact: true }).click()
+  await modal.getByRole('checkbox', { name: 'Stage' }).click()
+  await modal.getByRole('button', { name: 'Apply' }).click()
+  await expect(page.getByRole('columnheader', { name: /Stage/ })).toBeVisible()
+  await saved.click()
+  await expect(page.getByRole('columnheader', { name: /Stage/ })).toHaveCount(0)
   await saved.hover()
   await menu.click()
   await page.getByRole('menuitem', { name: 'Add to favorite views' }).click()
@@ -746,13 +863,67 @@ test('table totals use the complete filtered search and refresh outside the live
   expect(requests.at(-1)).toEqual({ ...body, query: { filter } })
 })
 
+test('the last table column fills available space and grows with the scroll position at the right edge', async ({ page }) => {
+  const viewId = '95e42062-6aa6-4f4b-88be-bb32837def93'
+  await page.route('**/api/web/records/Order/views**', route => route.fulfill({ json: {
+    items: [{ id: viewId, name: 'Sized', editable: true, scope: 'personal', version: 1,
+      columns: [{ field: 'name', width: 180 }, { field: 'stage', width: 200 }] }],
+    preferences: { version: 1, defaultId: viewId, favorites: [] }, canCreatePersonal: true, canCreateShared: false,
+  } }))
+  await page.goto('/crm/Order')
+  const table = page.getByRole('table')
+  const first = table.getByRole('columnheader', { name: /Subject/ })
+  const last = table.getByRole('columnheader', { name: /Stage/ })
+  const grip = last.getByRole('separator')
+  const width = () => last.evaluate(th => Math.round(th.getBoundingClientRect().width))
+  const overflow = () => table.evaluate(grid => grid.parentElement!.scrollWidth - grid.parentElement!.clientWidth)
+  const scroll = () => table.evaluate(grid => grid.parentElement!.scrollLeft)
+  const gap = () => last.evaluate(th => Math.round(th.closest('table')!.parentElement!.getBoundingClientRect().right -
+    th.getBoundingClientRect().right))
+  await expect(first).toHaveCSS('width', '180px')
+  await expect.poll(gap).toBe(0)
+  const initial = await width()
+  expect(initial).toBeGreaterThan(200)
+  await page.setViewportSize({ width: 1120, height: 720 })
+  await expect.poll(width).toBeLessThan(initial)
+  await expect.poll(gap).toBe(0)
+  await expect(first).toHaveCSS('width', '180px')
+  const fitted = await width()
+  await grip.press('ArrowLeft')
+  await expect.poll(width).toBe(fitted)
+  await grip.press('ArrowRight')
+  await expect.poll(overflow).toBe(10)
+  await table.evaluate(grid => { grid.parentElement!.scrollLeft = 10 })
+  await grip.click({ trial: true })
+  const edge = (await grip.boundingBox())!
+  const x = edge.x + edge.width / 2
+  const y = edge.y + edge.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x - 100, y, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(overflow).toBe(0)
+  await expect.poll(gap).toBe(0)
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + edge.width, y)
+  await expect.poll(scroll).toBeGreaterThan(36)
+  await page.mouse.up()
+  const released = await width()
+  const position = await scroll()
+  expect(released).toBeGreaterThan(fitted + 36)
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  expect(await width()).toBe(released)
+  expect(await scroll()).toBe(position)
+})
+
 test('dragging a column previews its cells, cancels and reorders without sorting or resizing', async ({ page }) => {
   await page.goto('/crm/Order')
   const table = page.getByRole('table')
   const title = table.getByRole('button', { name: 'Subject', exact: true })
   const subject = table.getByRole('columnheader', { name: /Subject/ })
   const stage = table.getByRole('columnheader', { name: /Stage/ })
-  const cell = table.getByRole('cell', { name: 'First', exact: true })
+  const cell = table.getByRole('cell').filter({ has: page.getByRole('link', { name: 'First', exact: true }) })
   await expect(cell).toBeVisible()
   await title.focus()
   const start = (await title.boundingBox())!
@@ -767,22 +938,22 @@ test('dragging a column previews its cells, cancels and reorders without sorting
     await page.mouse.down()
     await page.mouse.move(destination.x + destination.width - 14, y, { steps: 10 })
     await expect.poll(async () => (await cell.boundingBox())!.x).toBeGreaterThan(initial + 60)
-    await expect(subject).toHaveAttribute('aria-colindex', '1')
+    await expect(subject).toHaveAttribute('aria-colindex', '3')
     await expect.poll(async () => (await stage.boundingBox())!.x).toBeLessThan(destination.x - 60)
   }
   await drag()
   await page.keyboard.press('Escape')
   await page.mouse.up()
   await expect.poll(async () => (await cell.boundingBox())!.x).toBeCloseTo(initial, 0)
-  await expect(subject).toHaveAttribute('aria-colindex', '1')
+  await expect(subject).toHaveAttribute('aria-colindex', '3')
   await expect(title).toBeFocused()
   await drag()
   await page.mouse.up()
-  await expect(subject).toHaveAttribute('aria-colindex', '2')
-  await expect(cell).toHaveAttribute('aria-colindex', '2')
+  await expect(subject).toHaveAttribute('aria-colindex', '4')
+  await expect(cell).toHaveAttribute('aria-colindex', '4')
   await expect(title).toBeFocused()
   await title.press('Alt+ArrowLeft')
-  await expect(subject).toHaveAttribute('aria-colindex', '1')
+  await expect(subject).toHaveAttribute('aria-colindex', '3')
   await expect(title).toBeFocused()
   const divider = subject.getByRole('separator')
   const edge = (await divider.boundingBox())!
@@ -792,7 +963,7 @@ test('dragging a column previews its cells, cancels and reorders without sorting
   await page.mouse.move(edge.x + edge.width / 2 + 35, y, { steps: 6 })
   await page.mouse.up()
   await expect.poll(async () => Number(await divider.getAttribute('aria-valuenow'))).toBeGreaterThan(width)
-  await expect(subject).toHaveAttribute('aria-colindex', '1')
+  await expect(subject).toHaveAttribute('aria-colindex', '3')
   await expect(subject).not.toHaveAttribute('aria-sort')
   await title.click()
   await expect(subject).toHaveAttribute('aria-sort', 'ascending')
@@ -820,11 +991,11 @@ test('dragging a column keeps its source through a jump across virtual columns',
   await page.mouse.move(x + width, y, { steps: 10 })
   await expect(heading).toHaveAttribute('aria-grabbed', 'true')
   await table.evaluate((table, offset) => { table.parentElement!.scrollLeft = offset }, 8 * width)
-  await expect(table.locator('th[aria-colindex="10"]')).toBeVisible()
+  await expect(table.locator('th[aria-colindex="12"]')).toBeVisible()
   await expect(title).toBeInViewport()
   await page.mouse.move(x + width * 1.25, y)
   await page.mouse.up()
-  await expect(heading).toHaveAttribute('aria-colindex', '10')
+  await expect(heading).toHaveAttribute('aria-colindex', '12')
   await expect(title).toBeFocused()
 })
 
@@ -935,6 +1106,72 @@ test('one Shell view bar navigates saved table presets with the keyboard and res
   await expect(page.getByRole('columnheader', { name: 'Stage' })).toBeVisible()
 })
 
+test('select all covers other live windows and keeps unchecked rows out of bulk operations', async ({ page }) => {
+  const second = '07bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let selection = 0
+    socket.onMessage(message => {
+      const { query } = JSON.parse(String(message))
+      const row = { version: 1, id: query.offset ? second : id, values: { name: query.offset ? 'Second' : 'First', stage: 'new' } }
+      socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
+        page: { items: [row], order: [row.id], total: 2, nextCursor: query.offset ? '' : 'next' } }))
+    })
+  })
+  const selections: object[] = []
+  await page.route('**/api/web/records/Order/selections', route => {
+    selections.push(route.request().postDataJSON())
+    return route.fulfill({ json: { count: 1, token: second } })
+  })
+  await page.goto('/crm/Order')
+  const grid = page.getByRole('table')
+  const all = grid.getByRole('checkbox', { name: 'Select all' })
+  await all.check()
+  await expect(grid.getByRole('checkbox', { name: 'First' })).toBeChecked()
+  await page.getByRole('button', { name: 'Next page' }).click()
+  const row = grid.getByRole('checkbox', { name: 'Second' })
+  await expect(row).toBeChecked()
+  await row.uncheck()
+  await expect(all).toHaveAttribute('aria-checked', 'mixed')
+  await page.getByRole('tab', { name: 'Table' }).hover()
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Bulk operations' }).click()
+  await expect(page.getByRole('dialog')).toContainText('Selected records · 1')
+  expect(selections).toEqual([{ exclude: [second] }])
+})
+
+test('a pending search cannot select records from the previous table result', async ({ page }) => {
+  let release: (() => void) | undefined
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let selection = 0
+    socket.onMessage(message => {
+      const { query } = JSON.parse(String(message))
+      const row = { version: 1, id, values: { name: query.search || 'First', stage: 'new' } }
+      const publish = () => socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection,
+        cursor: selection, page: { items: [row], order: [id], total: 1 } }))
+      if (query.search) release = publish
+      else publish()
+    })
+  })
+  await page.goto('/crm/Order')
+  const table = page.getByRole('table')
+  const first = table.getByRole('checkbox', { name: 'First' })
+  const all = table.getByRole('checkbox', { name: 'Select all' })
+  await expect(first).toBeEnabled()
+  await page.getByRole('tab', { name: 'Table' }).hover()
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Search records' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox').fill('Updated')
+  await dialog.getByRole('button', { name: 'Apply' }).click()
+  await expect.poll(() => !!release).toBe(true)
+  await expect(first).toBeDisabled()
+  await expect(all).toBeDisabled()
+  release!()
+  await expect(table.getByRole('checkbox', { name: 'Updated' })).toBeEnabled()
+  await expect(all).toBeEnabled()
+  await expect(all).not.toBeChecked()
+})
+
 test('table actions check a window on demand and target one record independently of selection', async ({ page }) => {
   const second = 'c7361842-725b-4871-9e03-bcffb9e188ef'
   const run = '4efac0b4-a9bf-4c2b-9e5e-838bb27d3771'
@@ -987,11 +1224,42 @@ test('table actions check a window on demand and target one record independently
   const firstMenu = table.getByRole('button', { name: 'Record actions · First' })
   const otherMenu = table.getByRole('button', { name: 'Record actions · Other' })
   await expect(firstMenu).toBeVisible()
-  await page.getByRole('tab', { name: 'Table' }).hover()
-  await page.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'Select records' }).click()
+  const all = table.getByRole('checkbox', { name: 'Select all' })
+  const title = table.getByRole('link', { name: 'First' })
+  await expect(title).toHaveAttribute('href', '/crm/Order/record/' + id)
+  await expect(title).toHaveCSS('font-weight', '500')
+  await expect(title).toHaveCSS('text-decoration-line', 'none')
+  const cells = table.getByRole('row', { name: /First/ }).getByRole('cell')
+  await expect(cells.nth(0).getByRole('checkbox')).toBeVisible()
+  await expect(cells.nth(1).getByRole('button')).toBeVisible()
+  await expect(cells.nth(2).getByRole('link')).toHaveText('First')
+  await expect(cells.nth(3)).toHaveText('new')
+  const fills = () => cells.evaluateAll(items => items.map(item => getComputedStyle(item).backgroundColor))
+  await page.mouse.move(0, 0)
+  const idle = (await fills())[0]
+  await title.hover()
+  await expect.poll(async () => (await fills())[0]).not.toBe(idle)
+  await expect.poll(async () => new Set(await fills()).size).toBe(1)
+  await firstMenu.hover()
+  await expect.poll(async () => new Set(await fills()).size).toBe(1)
+  await cells.first().hover()
+  await expect(table.getByRole('row', { name: /First/ })).not.toHaveCSS('background-color', idle)
   const checked = table.getByRole('checkbox', { name: 'Other' })
   await checked.check()
+  await expect(all).toHaveAttribute('aria-checked', 'mixed')
+  await all.click()
+  await expect(all).toBeChecked()
+  await expect(table.getByRole('checkbox', { name: 'First' })).toBeChecked()
+  await all.click()
+  await expect(checked).not.toBeChecked()
+  await checked.check()
+  const started = await page.evaluate(() => performance.now())
+  await otherMenu.hover()
+  await expect(otherMenu).not.toHaveAttribute('title')
+  const hint = page.getByRole('tooltip')
+  await expect(hint).toHaveCount(0)
+  await expect(hint).toHaveText('Record actions · Other', { timeout: 2200 })
+  expect(await page.evaluate(() => performance.now()) - started).toBeGreaterThanOrEqual(950)
   expect(checks).toEqual([])
   await otherMenu.press('ArrowDown')
   const remove = page.getByRole('menuitem', { name: 'Move to trash' })
@@ -1000,6 +1268,8 @@ test('table actions check a window on demand and target one record independently
   await page.keyboard.press('Escape')
   await firstMenu.click()
   await expect(remove).toBeVisible()
+  const trigger = (await firstMenu.boundingBox())!
+  expect((await page.getByRole('menu').boundingBox())!.x).toBeGreaterThanOrEqual(trigger.x + trigger.width)
   await expect(page.getByRole('menuitem', { name: 'Process orders' })).toHaveCount(0)
   await page.getByRole('menuitem', { name: 'Ship order' }).click()
   await expect(page.getByText('Process started', { exact: true })).toBeVisible()
@@ -1097,9 +1367,10 @@ test('one live row can be selected in a table and opened from the line or galler
   const menu = tabs.getByRole('button', { name: 'View options' })
   const table = tabs.getByRole('tab', { name: 'Table' })
   await expect(page.getByRole('row', { name: /First/ })).toBeVisible()
-  await table.hover()
-  await menu.click()
-  await page.getByRole('menuitem', { name: 'Select records' }).click()
+  await page.getByRole('link', { name: 'First', exact: true }).press('Enter')
+  await expect(page).toHaveURL('/crm/Order/record/' + id)
+  await page.goBack()
+  await expect(page).toHaveURL('/crm/Order')
   await page.getByRole('row', { name: /First/ }).getByRole('checkbox').check()
   await expect(table).toHaveText('Table')
   const list = tabs.getByRole('tab', { name: 'List' })
@@ -1316,6 +1587,58 @@ test('the widget menu moves fields into a new row without duplicating placements
   await expect(summary.locator('[data-placement]').first()).toHaveAttribute('data-placement', 'name')
 })
 
+test('the docked composer grows upwards for files and text even on a full card', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 600 })
+  const sections = Array.from({ length: 10 }, (_, i) => ({ title: 'Data ' + i, columns: 1 }))
+  const groups = sections.map((_, section) => ({
+    section, title: '', style: 'linear', labelWidth: 160, width: 'full', widget: 'fields', rows: [['stage']],
+  }))
+  const layout = { revision: 'r', version: 3, fields: ['stage'], content: [{ title: 'Main', sections, groups }] }
+  await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: { schema, layout } }))
+  await page.goto('/crm/Order/record/' + id)
+  const panel = page.locator('[data-card-block="comments"]')
+  const form = panel.locator('form')
+  const editor = form.getByRole('textbox', { name: 'Record comment' })
+  const send = form.getByRole('button', { name: 'Send', exact: true })
+  const bounds = () => form.evaluate(node => {
+    const { top, bottom } = node.getBoundingClientRect()
+    return { top, bottom }
+  })
+  await expect(editor).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Data 9' })).toBeVisible()
+  const closed = await bounds()
+  const file = await page.evaluateHandle(() => {
+    const data = new DataTransfer()
+    data.items.add(new File(['a'], 'demo.zip', { type: 'application/zip' }))
+    return data
+  })
+  await editor.dispatchEvent('dragenter', { dataTransfer: file })
+  await form.locator('[data-drop-prompt]').dispatchEvent('drop', { dataTransfer: file })
+  await expect(form.getByText('demo.zip')).toBeVisible()
+  const attached = await bounds()
+  expect(attached.bottom).toBe(closed.bottom)
+  expect(attached.top).toBeLessThan(closed.top)
+  await expect(send).toBeInViewport({ ratio: 1 })
+  await editor.press('Shift+Enter')
+  const multiline = await bounds()
+  expect(multiline.bottom).toBe(closed.bottom)
+  expect(multiline.top).toBeLessThan(attached.top)
+  await form.getByRole('button', { name: 'Formatting' }).click()
+  await form.getByRole('button', { name: 'Bold' }).click()
+  await editor.pressSequentially('Ready')
+  await editor.dispatchEvent('dragenter', { dataTransfer: file })
+  await form.locator('[data-drop-prompt]').dispatchEvent('drop', { dataTransfer: file })
+  await expect(form.getByRole('group', { name: 'Formatting' })).toBeVisible()
+  await expect(editor.locator('strong')).toHaveText('Ready')
+  await expect(form.getByText('demo.zip')).toHaveCount(2)
+  expect((await bounds()).bottom).toBe(closed.bottom)
+  await page.setViewportSize({ width: 360, height: 480 })
+  for (let i = 0; i < 5; i++) await editor.dispatchEvent('drop', { dataTransfer: file })
+  await expect(form.getByText('demo.zip')).toHaveCount(7)
+  await expect(send).toBeInViewport({ ratio: 1 })
+  await expect(form.getByRole('button', { name: 'Attach files' })).toBeInViewport({ ratio: 1 })
+})
+
 test('comments retry the same submission and history shows both values in the card', async ({ page }) => {
   const submitted: { id: string; text: string }[] = []
   const path = '**/api/web/records/Order/' + id
@@ -1341,13 +1664,17 @@ test('comments retry the same submission and history shows both values in the ca
   await expect(comments.getByRole('button', { name: 'Comments' })).toHaveAttribute('aria-expanded', 'true')
   await expect(comments.getByRole('article')).toHaveCount(0)
   const editor = comments.getByRole('textbox', { name: 'Record comment' })
-  await editor.fill('Review')
-  await expect(comments.getByRole('button', { name: 'Formatting' })).toHaveCount(0)
+  await editor.click()
+  await comments.getByRole('button', { name: 'Formatting' }).click()
+  await comments.getByRole('button', { name: 'Bold' }).click()
+  await editor.pressSequentially('Review')
   await comments.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(comments.getByRole('alert')).toBeVisible()
   await expect(editor).toHaveText('Review')
   await comments.getByRole('button', { name: 'Retry sending' }).click()
   await expect(comments.getByRole('article')).toContainText('Review')
+  await expect(comments.getByRole('article').locator('[role=document] strong')).toHaveText('Review')
+  expect(submitted[0]).toMatchObject({ format: [{ from: 0, to: 6, bold: true }] })
   await expect(comments.getByText('Pat Lane')).toBeVisible()
   expect(submitted).toHaveLength(2)
   expect(submitted[1]).toEqual(submitted[0])
@@ -1728,7 +2055,7 @@ test('expanded related views keep the saved membership and filter in Kanban and 
   } }
   const filter = { field: 'name', op: 'ne', value: 'Hidden' }
   const settings = { people: { relationView: 'table', tables: { Person: {
-    columns: ['name'], expandedWidths: { name: 280 }, preference: person, filter,
+    columns: ['name'], expandedColumns: ['name', 'stage'], expandedWidths: { name: 280 }, preference: person, filter,
     views: ['calendar', 'kanban', 'table'], boardFields: ['name'], calendarFields: ['name', 'stage'],
   } } } }
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
@@ -1750,6 +2077,7 @@ test('expanded related views keep the saved membership and filter in Kanban and 
   const scope = { objects: ['Order', 'Person'], revision: 'r', acl: 1, cursor: 9 }
   const membersOf = { object: 'Order', id, version: 2, field: 'people' }
   const item = { id: person, version: 1, values: { name: 'Anna', stage: 'new' } }
+  await page.route('**/api/web/records/Person/' + person + '*', route => route.fulfill({ json: item }))
   await page.route('**/api/web/presentation/analytics', route => {
     expect(route.request().postDataJSON()).toMatchObject({ kind: 'records', object: 'Person', membersOf, query: { filter } })
     return route.fulfill({ json: { scope, records: { items: [item], total: 1 } } })

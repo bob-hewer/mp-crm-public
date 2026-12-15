@@ -104,6 +104,44 @@ it('requests older pages to focus a linked comment, stages the reply file once a
   expect(submitted[0]).toEqual({ id: expect.any(String), text: '', replyTo: parent, attachments: [fileId] })
 })
 
+it('round trips the shared formatting controls, Unicode, a mention and a dropped file in one comment', async () => {
+  const sent: object[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url.startsWith('/api/web/attachments?')) return Response.json({ id: fileId })
+    if (init.method === 'GET') return Response.json({ items: sent.map(item => ({ ...item, createdAt, mentions: [] })) })
+    sent.push(JSON.parse(String(init.body)))
+    return Response.json(sent[0], { status: 201 })
+  })
+  mount(<Activity {...props} widget="comments" />)
+  const field = await screen.findByRole('textbox', { name: 'Record comment' })
+  const editor = 'editor' in field && field.editor
+  if (!(editor instanceof Editor)) throw Error('Comment editor missing')
+  act(() => field.focus())
+  await userEvent.click(screen.getByRole('button', { name: 'Formatting' }))
+  expect(within(screen.getByRole('group', { name: 'Formatting' })).getAllByRole('button')).toHaveLength(5)
+  act(() => { editor.commands.setContent({ type: 'doc', content: [{ type: 'paragraph', content: [
+    { type: 'mention', attrs: { id: parent, label: 'Hidden label' } },
+    { type: 'text', text: ' 🟢 ' },
+    { type: 'text', text: 'Да', marks: [{ type: 'bold' }, { type: 'italic' }] },
+    { type: 'hardBreak' },
+    { type: 'text', text: 'нет', marks: [{ type: 'strike' }] },
+    { type: 'text', text: '42', marks: [{ type: 'code' }] },
+    { type: 'text', text: 'сайт', marks: [{ type: 'link', attrs: { href: 'https://example.org/' } }] },
+  ] }] }) })
+  fireEvent.drop(field, { dataTransfer: { files: [new File(['hello'], 'notes.txt')], types: ['Files'] } })
+  expect(screen.getByText('notes.txt')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+  const message = await screen.findByRole('article')
+  expect(sent).toEqual([{ id: expect.any(String), attachments: [fileId], mentions: [parent], text: '🟢 Да\nнет42сайт',
+    format: [{ from: 2, to: 4, bold: true, italic: true }, { from: 5, to: 8, strike: true },
+      { from: 8, to: 10, code: true }, { from: 10, to: 14, href: 'https://example.org/' }] }])
+  expect(message.querySelector('strong em')).toHaveTextContent('Да')
+  expect(message.querySelector('s')).toHaveTextContent('нет')
+  expect(message.querySelector('code')).toHaveTextContent('42')
+  expect(within(message).getByRole('link')).toHaveAttribute('href', 'https://example.org/')
+  expect(message).not.toHaveTextContent('Hidden label')
+})
+
 it('counts UTF-8 bytes and requires a successful reload after a conflicting comment', async () => {
   const attempts: string[] = []
   vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
@@ -190,6 +228,9 @@ it('pages a related folder on demand and drops its whole projection on a denied 
   const path = [{ field: 'artists', object: 'Artist', id: parent }]
   const requests: object[] = []
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url === '/api/web/records/Artist/schema') return Response.json({
+      ...schema, object: 'Artist', fields: { docs: { ...name, settings: { translations: { en: 'Documents' } } } },
+    })
     expect(url).toBe(root + '/attachment-tree')
     const body = JSON.parse(String(init.body))
     requests.push(body)
@@ -198,10 +239,11 @@ it('pages a related folder on demand and drops its whole projection on a denied 
     if (body.field === 'docs') return Response.json({
       maxDepth: 3, items: [{ kind: 'file', id: fileId, name: 'invoice.csv', size: 20 }], nextOffset: 1,
     })
-    return Response.json({ maxDepth: 3, items: body.path ? [{ kind: 'attachments', field: 'docs', label: 'Documents' }]
-      : [{ kind: 'relation', field: 'artists', label: 'Artists' }] })
+    return Response.json({ maxDepth: 3, items: body.path ? [{ kind: 'attachments', field: 'docs', label: 'docs' }]
+      : [{ kind: 'relation', field: 'artists', label: 'artists' }] })
   })
-  mount(<Activity {...props} widget="files" />)
+  const fields = { artists: { ...name, settings: { label: 'Artists' } }, docs: { ...name, settings: { label: 'Wrong folder' } } }
+  mount(<Activity {...props} schema={{ ...schema, fields }} widget="files" />)
   const folder = await screen.findByRole('row', { name: 'Artists' })
   expect(requests).toEqual([{ offset: 0 }])
   await userEvent.click(folder)

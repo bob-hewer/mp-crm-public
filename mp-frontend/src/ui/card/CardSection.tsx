@@ -6,13 +6,17 @@ import { defaultAppearance } from '../control-appearance'
 import type { ReactNode } from 'react'
 import { sectionHeading } from './card-layout'
 
-export function CardSection({ title, children, height, dark, expanded, thread }: {
+export type SectionDisclosure = { open: boolean; change: (open: boolean) => void }
+
+export function CardSection({ title, children, height, dark, expanded, thread, disclosure }: {
   title: string; children: ReactNode; height?: number; dark: boolean; expanded?: boolean; thread?: boolean
+  disclosure?: SectionDisclosure
 }) {
   const appearance = { ...defaultAppearance, dark, size: 'sm', fontSize: textStyles[sectionHeading].size,
     variant: 'link', tone: 'content' } as const
   return (
-    <Collapsible.Root render={<section />} defaultOpen={expanded}
+    <Collapsible.Root render={<section />} defaultOpen={disclosure ? undefined : expanded}
+      open={disclosure?.open} onOpenChange={disclosure?.change}
       className={thread ? 'flex max-h-full min-h-0 flex-col' : undefined}>
       <h3 className="shrink-0">
         <Collapsible.Trigger render={

@@ -82,6 +82,10 @@ A user must be able to combine nested conditions, compare a candidate with a sav
 
 The client must be able to discover [readable objects and available actions](architecture/QUERY_API_GO.md#object-catalog-and-row-actions) and apply [personal and shared views](architecture/QUERY_API_GO.md#saved-views). Administrators can delegate creation, editing and deletion of shared filters. Changing a shared layout or sort order requires an administrator. Browser users can [send a personal copy](architecture/QUERY_API_GO.md#sending-a-personal-copy) of a view or saved filter to another user. Each owner controls their own copy. A view must preserve its criteria and respect the current reader's permissions. Losing access to a filter input must never silently broaden the selection.
 
+[Record tables](architecture/TABLES.md) must fill the available width and retain column choices across visits. Administrators control the visible fields of built-in and shared tabs, subject to each reader's permissions. Each reader controls their own widths and column order. The default table starts with selection controls, available row actions and the accessible title field. Users can move the title column and open a record through its title link. The header checkbox selects all matches, including records outside the viewport.
+
+[Record cards](architecture/RECORD_CARDS.md) must remember the reader's last section choices across records using the same layout. Collapsed sections and widgets must align. Comments must preserve bold, italic, strikethrough, inline code and web links when sent and reopened. The docked comment input must grow upward when adding lines or attachments, keeping the attachment and send actions visible. A saved record with an accessible discussion must offer comments at the bottom when the layout has no explicit placement.
+
 ### Record views and stages in the Go backend
 
 [Boards, calendars and dashboard widgets](architecture/GO_PRESENTATION.md) must use the same accessible selection as the record table. Users must be able to page a column or calendar source independently, move a card, reschedule an event and open the records behind a chart. Counts, reductions and activity must respect row and field visibility. All-day events must preserve calendar dates across time zones.
@@ -154,7 +158,7 @@ Equivalent operations, mechanisms, and user interface elements must behave consi
 
 Only record cards use two-state fields. Filters, settings, workflow forms and other dialogs use administrative fields. Settings and administrative action buttons match the height of their fields. Complete, cancel and reopen buttons are one size smaller than ordinary interface buttons.
 
-Tab and Shift+Tab skip the information icon on every field. The hint remains available on hover and as an accessible description of the control.
+Button hints appear after one second of pointer hover. Tab and Shift+Tab skip the information icon on every field. Its hint appears immediately on hover and remains available as an accessible description of the control.
 
 An expanded card fills the work area. Administrators must be able to configure the actual rendered card in place without shifting its contents. Ellipsis menus and dialogs provide the commands to add widgets, rows and fields. The compact and expanded layouts can be configured independently. The object’s designated title field belongs exclusively to the card heading, including during creation. A visible title must appear there once, regardless of tab, layout or previous placement. Section editors must exclude it from field selection. Other fields may appear once per section across multiple sections or tabs. Each placement has its own presentation settings. All placements edit the same value. Moving or removing one must preserve the others.
 

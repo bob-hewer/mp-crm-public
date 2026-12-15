@@ -5,6 +5,7 @@ import { useContext, useLayoutEffect, useRef, useState } from 'react'
 import { RecordRequestError, request, type RecordProjection, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { ActionMenu } from '../ui/ActionMenu'
+import { Hint } from '../ui/Hint'
 import { buttonTone } from '../ui/button-preview'
 import { Modal } from '../ui/Modal'
 import { Alert } from '../ui/feedback/Feedback'
@@ -113,8 +114,10 @@ export function PipelineStrip(props: Props) {
         trigger={<ButtonControl label={t('reopen')} trailing={<IconChevronDown />} appearance={small} disabled={locked} />} /> :
         (['cancel', 'complete'] as const).map(kind => {
           const target = state.transitions.find(edge => edge.kind === kind)
-          return target && <ButtonControl key={kind} label={name(target.to)} title={t(kind === 'cancel' ? 'reject' : kind)}
-            appearance={{ ...small, tone: buttonTone(dark, kind === 'cancel' ? 'red' : 'green') }} disabled={locked} onClick={() => select(target)} />
+          return target && <Hint key={kind} content={t(kind === 'cancel' ? 'reject' : kind)} trigger={
+            <ButtonControl label={name(target.to)} appearance={{ ...small, tone: buttonTone(dark, kind === 'cancel' ? 'red' : 'green') }}
+              disabled={locked} onClick={() => select(target)} />
+          } />
         })}
     </div>
     <div className="flex min-w-0 items-center gap-1" ref={track}>
@@ -129,15 +132,15 @@ export function PipelineStrip(props: Props) {
             const end = index === slots.length - 1
             const tip = end ? '100% 0,100% 100%' : 'calc(100% - 6px) 0,100% 50%,calc(100% - 6px) 100%'
             const notch = index ? ',6px 50%' : ''
-            return <Button key={key} type="button" disabled={locked || !target} aria-current={key === state.stage ? 'step' : undefined}
-              title={name(key)} onClick={() => target && select(target)}
+            return <Hint key={key} content={name(key)} trigger={<Button type="button" disabled={locked || !target}
+              aria-current={key === state.stage ? 'step' : undefined} onClick={() => target && select(target)}
               style={{ clipPath: 'polygon(0 0,' + tip + ',0 100%' + notch + ')', ...done && paint(option(key)?.color) }}
               className={'min-h-7.5 min-w-0 flex-1 cursor-pointer truncate px-4 py-1 text-sm ' +
                 (index === 0 ? 'rounded-s-md ' : '') + (end ? 'rounded-e-md ' : '') +
                 'motion-safe:transition-colors enabled:hover:brightness-90 focus-visible:inset-ring-2 disabled:cursor-default aria-[current=step]:font-semibold ' +
                 (done ? 'bg-accent text-white' : 'bg-muted/10 text-muted enabled:hover:bg-accent/20 enabled:hover:text-content')}>
               {name(key)}
-            </Button>
+            </Button>} />
           })}
           </div>)}
         </div>}

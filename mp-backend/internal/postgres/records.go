@@ -99,7 +99,7 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if err := reconcileHistory(ctx, tx); err != nil {
 		return err
 	}
-	if err := reconcileCollaboration(ctx, tx); err != nil {
+	if err := reconcileCollaboration(ctx, tx, migrate); err != nil {
 		return err
 	}
 	if err := reconcileTasks(ctx, tx); err != nil {

@@ -15,6 +15,8 @@
   "comments": "Comments",
   "newComment": "Record comment",
   "commentHint": "+ Comment",
+  "commentLink": "Link",
+  "linkPrompt": "Enter an http:// or https:// URL",
   "attachFiles": "Attach files",
   "cancelReply": "Cancel reply",
   "reply": "Reply",

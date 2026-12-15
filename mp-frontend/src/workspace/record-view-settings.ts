@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
 import { RecordRequestError } from '../records'
-import type { useWorkspacePreferences } from './preferences'
+import type { ColumnLayout } from '../ui/records/table-window'
+import type { useWorkspacePreferences, WorkspaceSnapshot } from './preferences'
 import type { Schema } from './schema'
 import { fieldVisible, totalOperation as operation } from './schema'
 import { colorPlan, colorSettings, colorTone, type ColorView } from './record-colors'
@@ -14,11 +15,12 @@ const key = z.union([kind, z.guid()])
 const field = z.string().regex(/^[a-z][A-Za-z0-9]{0,127}$/)
 const lane = z.union([z.string(), z.boolean(), z.null()])
 export { columnTotal, maxTableMeasures }
-// Built-in table defaults can come from an imported workspace. A selected
-// saved view owns its complete column and sort definitions independently.
+const column = z.strictObject({ field, width: z.int().min(40).max(4096).optional() })
+const columnLayout = column.extend({ pinned: z.enum(['left', 'right']).optional() }).array().max(1000)
 const tab = z.strictObject({
   mode: kind.optional(),
-  columns: z.array(z.strictObject({ field, width: z.int().min(40).max(4096).optional() })).max(1000).optional(),
+  columns: column.array().max(1000).optional(),
+  visibleFields: field.array().min(1).max(1000).optional(),
   sort: z.array(z.strictObject({ field, desc: z.boolean().optional() })).max(5).optional(),
   layout: z.enum(['singleLine', 'twoLines']).optional(),
   lines: z.enum(['oneLine', 'twoLines', 'fourLines']).optional(),
@@ -47,13 +49,15 @@ const tab = z.strictObject({
 const settings = z.strictObject({
   order: key.array().optional(),
   rowOrder: z.record(key, z.guid().array()).optional(),
+  columnLayouts: z.record(key, columnLayout).optional(),
   tabs: z.record(key, tab).optional(),
   resources: z.record(key, z.guid().array().max(100)).optional(),
 })
-export const publishedViewSettings = settings.omit({ order: true, resources: true, rowOrder: true })
+export const publishedViewSettings = settings.omit({ order: true, resources: true, rowOrder: true, columnLayouts: true })
 export type ViewSettings = z.infer<typeof tab>
 export type WorkspacePreferences = ReturnType<typeof useWorkspacePreferences>
 type Settings = z.infer<typeof settings>
+type Layout = z.infer<typeof columnLayout>
 
 export function tabOrder(available: string[], favorites: string[], order: string[] = []) {
   const allowed = new Set(available)
@@ -73,6 +77,19 @@ export function mergeVisibleOrder(previous: string[], rows: string[]) {
   let index = 0
   const next = Array.from(new Set(previous), id => visible.has(id) ? rows[index++] : id)
   return next.concat(rows.slice(index))
+}
+
+// Keep positions and widths for temporarily hidden fields. At the document
+// limit, current fields take priority over entries left from an older catalog.
+export function personalColumns(previous: Layout = [], fields: string[], styles: ColumnLayout): Layout {
+  const kept = new Set(fields)
+  for (const { field } of previous) if (kept.size < 1000) kept.add(field)
+  const order = mergeVisibleOrder(previous.map(item => item.field).filter(key => kept.has(key)), fields)
+  const stored = new Map(previous.map(item => [item.field, item]))
+  return order.map(field => {
+    const { width, pinned } = styles[field] ?? stored.get(field) ?? {}
+    return { field, ...width && { width }, ...pinned && { pinned } }
+  })
 }
 
 export function parentFields(schema: Schema) {
@@ -109,6 +126,7 @@ export function shareableSettings(schema: Schema, views: ColorView[], options: V
   const visible = Object.entries(schema.fields).filter(([, field]) => fieldVisible(field, 'list'))
   const names = new Set(visible.map(([name]) => name))
   if (options.parentField && !parentFields(schema).includes(options.parentField) ||
+      options.visibleFields?.some(key => !names.has(key)) ||
       options.columns?.some(column => !names.has(column.field)) ||
       options.sort?.some(term => !visible.some(([, field]) => field.attributes.some(attr => attr.sortable && attr.key === term.field))) ||
       options.extra?.some(key => !names.has(key)) ||
@@ -122,53 +140,73 @@ export function shareableSettings(schema: Schema, views: ColorView[], options: V
   return !options.hidden?.some(key => !allowed.has(key)) && !options.laneColors?.some(item => !allowed.has(item.key))
 }
 
-export function usePersonalDocument<T extends object>(key: `recordViews.${string}` | 'calendar', model: z.ZodType<T>,
+export function usePersonalDocument<T extends object>(key: `recordViews.${string}` | 'calendar' | 'cardSections', model: z.ZodType<T>,
   preferences?: WorkspacePreferences) {
   const snapshot = preferences?.read.data
   const raw = snapshot?.personal.values[key] ?? (key === 'calendar' ? snapshot?.workspace.values[key] : undefined)
   const parsed = useMemo(() => model.safeParse(raw === undefined ? {} : raw), [model, raw])
-  const [draft, setDraft] = useState<T>()
+  const [draft, display] = useState<T>()
+  const pending = useRef<T>(undefined)
   const [failure, setFailure] = useState<unknown>()
   const writing = useRef(false)
-  const [written, setWritten] = useState<{ revision: number; submitted: T }>()
+  const [written, setWritten] = useState<{ base: WorkspaceSnapshot; submitted: T }>()
   const save = preferences?.save
-  // Multiple quick changes share the latest draft. A subsequent write starts
-  // only once the previous response has updated both document revisions.
-  useEffect(() => {
-    if (!draft || failure || !save || save.isPending || writing.current || !snapshot) return
-    // A mutation can finish before the query observer receives the new
-    // snapshot. Keep the submitted values visible across that gap.
-    if (written) {
-      if (snapshot.personal.revision < written.revision) return
-      setWritten(undefined)
-      if (draft === written.submitted) {
-        setDraft(undefined)
-        return
-      }
-    }
-    if (!parsed.success) {
-      setFailure(new RecordRequestError(409))
-      return
-    }
+  // Start writes from the edit itself. The last resize or a follow-up to
+  // publishing visibility must still reach the API if the table unmounts.
+  function setDraft(change: T | ((previous?: T) => T), base = snapshot) {
+    const next = typeof change === 'function' ? change(pending.current) : change
+    pending.current = next
+    display(next)
+    if (!save || !base || failure) return
+    if (!parsed.success) return setFailure(new RecordRequestError(409))
+    if (writing.current) return
+    if (written && written.base.personal.revision > base.personal.revision) base = written.base
+    void flush(base, save)
+  }
+  async function flush(base: WorkspaceSnapshot, mutation: WorkspacePreferences['save']) {
     writing.current = true
-    const value = z.json().parse(draft)
-    void save.mutateAsync({ base: snapshot, layer: 'personal', patch: { [key]: value } })
-      .then(result => {
-        setWritten({ revision: result.personal.revision, submitted: draft })
-      })
-      .catch(error => setFailure(error))
-      .finally(() => { writing.current = false })
-  }, [draft, failure, key, parsed.success, save, snapshot, written])
+    try {
+      while (pending.current) {
+        const submitted = pending.current
+        const value = z.json().parse(submitted)
+        base = await mutation.mutateAsync({ base, layer: 'personal', patch: { [key]: value } })
+        if (pending.current === submitted) {
+          setWritten({ base, submitted })
+          return
+        }
+      }
+    } catch (error) {
+      setFailure(error)
+    } finally {
+      writing.current = false
+    }
+  }
+  // Keep the submitted values visible until the query observes the response.
+  useEffect(() => {
+    if (!written || !snapshot || snapshot.personal.revision < written.base.personal.revision) return
+    setWritten(undefined)
+    if (pending.current === written.submitted) {
+      pending.current = undefined
+      display(undefined)
+    }
+  }, [snapshot, written])
   const busy = !!draft || !!save?.isPending || !!preferences?.read.isFetching
   async function reload() {
     const result = await preferences?.read.refetch()
     if (result?.isError) return setFailure(result.error)
-    setDraft(undefined)
+    pending.current = undefined
+    display(undefined)
     setWritten(undefined)
     setFailure(undefined)
     save?.reset()
   }
-  return { current: draft ?? parsed.data, setDraft, busy, failure, reload, setFailure, writing }
+  // The dialog can close while shared defaults are still saving. Resume any
+  // personal edits made in that interval against the acknowledged revision.
+  function finishPublication(result?: WorkspaceSnapshot) {
+    writing.current = false
+    if (result && pending.current && parsed.success && save) void flush(result, save)
+  }
+  return { current: draft ?? parsed.data, setDraft, busy, failure, reload, setFailure, writing, finishPublication }
 }
 
 export function useViewSettings(object: string, preferences?: WorkspacePreferences) {
@@ -176,7 +214,8 @@ export function useViewSettings(object: string, preferences?: WorkspacePreferenc
   const snapshot = preferences?.read.data
   const shared = snapshot?.workspace.values[key]
   const baseline = useMemo(() => publishedViewSettings.safeParse(shared === undefined ? {} : shared), [shared])
-  const { current: value, setDraft, busy, failure, reload, setFailure, writing } = usePersonalDocument(key, settings, preferences)
+  const { current: value, setDraft, busy, failure, reload, setFailure, writing, finishPublication } =
+    usePersonalDocument(key, settings, preferences)
   const current: Settings = value ?? {}
   const save = preferences?.save
   const tabs = useMemo(() => {
@@ -189,16 +228,23 @@ export function useViewSettings(object: string, preferences?: WorkspacePreferenc
     }
     return tabs
   }, [baseline.data, current.tabs])
-  function update(id: string, patch: ViewSettings) {
+  function update(id: string, patch: ViewSettings, layout?: Layout, published?: WorkspaceSnapshot) {
     const previous = current.tabs?.[id] ?? {}
     const changed = patch.groupBy && tabs[id]?.groupBy && patch.groupBy !== tabs[id].groupBy
     const merged = { ...previous, ...changed && { hidden: [], laneColors: [], laneOrder: [] }, ...patch }
     const next = Object.fromEntries(Object.entries(merged).filter(([, value]) => value !== undefined))
-    if (JSON.stringify(previous) === JSON.stringify(next)) return
-    setDraft({ ...current, tabs: { ...current.tabs, [id]: tab.parse(next) } })
+    const changedTab = JSON.stringify(previous) !== JSON.stringify(next)
+    if (!changedTab && !layout) return
+    setDraft(draft => {
+      const base = draft ?? current
+      return { ...base,
+        ...changedTab && { tabs: { ...base.tabs, [id]: tab.parse(next) } },
+        ...layout && { columnLayouts: { ...base.columnLayouts, [id]: layout } },
+      }
+    }, published)
   }
   function remove(id: string, keepPosition = false) {
-    if (!current.order?.includes(id) && !current.tabs?.[id] && !current.resources?.[id] && !current.rowOrder?.[id]) return
+    if (!current.order?.includes(id) && !current.tabs?.[id] && !current.resources?.[id] && !current.rowOrder?.[id] && !current.columnLayouts?.[id]) return
     const next = { ...current }
     if (next.order && !keepPosition) next.order = next.order.filter(key => key !== id)
     if (next.tabs) {
@@ -209,6 +255,11 @@ export function useViewSettings(object: string, preferences?: WorkspacePreferenc
       next.rowOrder = { ...next.rowOrder }
       delete next.rowOrder[id]
     }
+    if (next.columnLayouts) {
+      next.columnLayouts = { ...next.columnLayouts }
+      delete next.columnLayouts[id]
+      if (!Object.keys(next.columnLayouts).length) delete next.columnLayouts
+    }
     if (next.resources) {
       next.resources = { ...next.resources }
       delete next.resources[id]
@@ -217,22 +268,27 @@ export function useViewSettings(object: string, preferences?: WorkspacePreferenc
   }
   async function publish(id: string, options?: ViewSettings) {
     if (!save || !snapshot?.canManage || busy || writing.current || failure) return
-    if (!baseline.success) return setFailure(new RecordRequestError(409))
+    if (!baseline.success) {
+      setFailure(new RecordRequestError(409))
+      return
+    }
     const tabs = { ...baseline.data.tabs }
     if (options) tabs[id] = tab.parse(options)
     else delete tabs[id]
     writing.current = true
+    let result: WorkspaceSnapshot | undefined
     try {
       const value = Object.keys(tabs).length ? z.json().parse({ tabs }) : undefined
-      await save.mutateAsync({ base: snapshot, layer: 'workspace', patch: { [key]: value } })
+      result = await save.mutateAsync({ base: snapshot, layer: 'workspace', patch: { [key]: value } })
+      return result
     } catch (error) {
       setFailure(error)
     } finally {
-      writing.current = false
+      finishPublication(result)
     }
   }
   return { order: current.order, tabs, own: current.tabs, defaults: baseline.data?.tabs, busy, publish,
-    rowOrder: current.rowOrder,
+    rowOrder: current.rowOrder, columnLayouts: current.columnLayouts,
     reorderRows(id: string, rows: string[]) {
       setDraft(draft => {
         const base = draft ?? current

@@ -1,8 +1,6 @@
 {
   "cardTabs": "Record tabs",
   "history": "Change history",
-  "commentLink": "Link",
-  "linkPrompt": "Enter the URL",
   "commentExample": "I attached the measurements to the order. The contract is on the customer card.",
   "measurements": "Facade measurements.txt",
   "contract": "Contract.txt",

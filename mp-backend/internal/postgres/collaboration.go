@@ -56,12 +56,12 @@ func collaborationBefore(before string, limit int, column string, args *[]any) (
 	return " AND (x.created_at,x." + column + ")<(" + addArg(args, at) + "," + addArg(args, id) + ")", nil
 }
 
-const commentProjection = `x.id::text,x.author_id::text,x.created_at,x.body,coalesce(x.reply_to::text,''),x.mentions::text[],
+const commentProjection = `x.id::text,x.author_id::text,x.created_at,x.body,x.body_format,coalesce(x.reply_to::text,''),x.mentions::text[],
  ARRAY(SELECT u.file_id::text FROM ` + commentUploads + ` u WHERE u.comment_id=x.id ORDER BY u.ordinal)`
 
 func scanComment(row pgx.Row) (records.Comment, error) {
 	var c records.Comment
-	err := row.Scan(&c.ID, &c.AuthorID, &c.CreatedAt, &c.Text, &c.ReplyTo, &c.Mentions, &c.Attachments)
+	err := row.Scan(&c.ID, &c.AuthorID, &c.CreatedAt, &c.Text, &c.Format, &c.ReplyTo, &c.Mentions, &c.Attachments)
 	return c, err
 }
 
@@ -188,8 +188,13 @@ func (r *RecordRepository) PostComment(ctx context.Context, p iam.Principal, ref
 				return err
 			}
 		}
-		tag, err := t.Exec(ctx, `INSERT INTO `+recordComments+`(id,record_id,author_id,body,reply_to,mentions)
- VALUES($1,$2,$3,$4,nullif($5,'')::uuid,coalesce($6::text[]::uuid[],'{}')) ON CONFLICT(id) DO NOTHING`, in.ID, ref.ID, p.SubjectID, in.Text, in.ReplyTo, in.Mentions)
+		var format any
+		if len(in.Format) > 0 {
+			format = in.Format
+		}
+		tag, err := t.Exec(ctx, `INSERT INTO `+recordComments+`(id,record_id,author_id,body,reply_to,mentions,body_format)
+ VALUES($1,$2,$3,$4,nullif($5,'')::uuid,coalesce($6::text[]::uuid[],'{}'),$7) ON CONFLICT(id) DO NOTHING`,
+			in.ID, ref.ID, p.SubjectID, in.Text, in.ReplyTo, in.Mentions, format)
 		if err != nil {
 			return err
 		}
@@ -206,7 +211,8 @@ func (r *RecordRepository) PostComment(ctx context.Context, p iam.Principal, ref
 		if err != nil {
 			return err
 		}
-		if stored.Text != in.Text || stored.ReplyTo != in.ReplyTo || !slices.Equal(stored.Mentions, in.Mentions) || !slices.Equal(stored.Attachments, in.Attachments) {
+		if stored.Text != in.Text || !slices.Equal(stored.Format, in.Format) || stored.ReplyTo != in.ReplyTo ||
+			!slices.Equal(stored.Mentions, in.Mentions) || !slices.Equal(stored.Attachments, in.Attachments) {
 			return records.ErrConflict
 		}
 		if fresh {

@@ -156,7 +156,7 @@ for (const layout of ['tile', 'linear'] as const) {
     }
     if (layout === 'linear') await page.getByRole('radio', { name: 'Тёмная тема' }).click()
     await hint.hover()
-    await expect(page.getByRole('tooltip')).toContainText('Название записи')
+    await expect(page.getByRole('tooltip')).toContainText('Название записи', { timeout: 600 })
     const tooltip = page.getByRole('tooltip')
     await expect(hint).toHaveCSS('cursor', 'default')
     await expect(hint.locator('svg')).toHaveCSS('width', '14px')

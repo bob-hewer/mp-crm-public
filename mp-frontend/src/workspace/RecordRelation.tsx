@@ -6,7 +6,7 @@ import { IconArrowsMaximize, IconPlus, IconUnlink, IconX } from '@tabler/icons-r
 import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
-import { RecordTable, type TableWindow } from '../ui/records/RecordTable'
+import { RecordTable, RecordTitleLink, type TableWindow } from '../ui/records/RecordTable'
 import { RelationObjectSelect } from '../ui/RelationObjects'
 import type { FieldControl } from '../ui/CrmField'
 import { useFieldDraft, useRecordEditor } from '../ui/field-edit'
@@ -388,7 +388,15 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
     {showTable && <RecordTable label={control.label} emptyLabel={t(view.pending ? 'loading' : 'empty')} data={data} columns={columns}
       sort={view.sort} onSortChange={view.orderBy}
       footer={summary.footer}
-      renderCell={({ member }, column, value) => edit.cell(member, column, value)}
+      renderCell={({ member }, column, value) => {
+        const key = member.object ?? object
+        const id = member.id
+        const link = column === schema?.titleField && !edit.active && onOpen && key && id && member.canOpen &&
+          !drafts.has(id) && records.get(id)?.data?.ruleStates?.[column]?.visible !== false
+        return edit.cell(member, column, link
+          ? <RecordTitleLink href={'/crm/' + key + '/record/' + id} onOpen={() => onOpen(key, id)}>{value}</RecordTitleLink>
+          : value)
+      }}
       rowId={({ member, index }) => member.id ? (member.object ?? object) + '/' + member.id : String(index)}
       virtual={{ height: expanded ? Math.round(globalThis.innerHeight * 0.75) : (summary.footer ? 81 : 40) + Math.min(Math.max(1, data.length), 5) * 41,
         columnWidth: 180, columnLayout, onWindowChange: show, criteria: object }}

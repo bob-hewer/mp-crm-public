@@ -1,4 +1,3 @@
-import { Button } from '@base-ui/react/button'
 import { Tabs } from '@base-ui/react/tabs'
 import { setupI18n } from '@lingui/core'
 import type { Meta, StoryObj } from '@storybook/react-vite'
@@ -7,13 +6,15 @@ import { useMemo, useState } from 'react'
 import en from '../../../resources/i18n/en/record-views.json'
 import ru from '../../../resources/i18n/ru/record-views.json'
 import { ButtonControl, InputControl } from '../ActionControls'
+import { ActionMenu } from '../ActionMenu'
+import { MoreButton } from '../MoreButton'
 import { SelectControl } from '../ChoiceControls'
 import { CoverFormatControl, type CoverFormat } from '../CoverFormat'
 import { ControlAvatar } from '../ControlAvatar'
 import { Modal } from '../Modal'
 import { Showcase } from '../Showcase'
 import { Tag } from '../Tag'
-import { SwitchControl } from '../ValueControls'
+import { CheckboxControl, SwitchControl } from '../ValueControls'
 import { buttonTone } from '../button-preview'
 import { defaultAppearance } from '../control-appearance'
 import { textClasses } from '../typography'
@@ -23,7 +24,7 @@ import { GalleryCard, RecordCard, RecordDetails, RecordGrid } from './RecordCard
 import { RecordLine, lineLayouts, type LineLayout } from './RecordLine'
 import { RecordList } from './RecordList'
 import { moveVisibleRecord } from './SortableRecords'
-import { RecordTable, type RecordColumns } from './RecordTable'
+import { RecordTable, RecordTitleLink, type RecordColumns } from './RecordTable'
 
 const messages = { en, ru: ru satisfies typeof en }
 const stages = { received: 'blue', active: 'violet', review: 'amber', done: 'emerald' } as const
@@ -170,12 +171,12 @@ function Orders({ locale, dark, view, virtual }: Props & { locale: keyof typeof 
     <Tag label={t(stage)} shape="badge" appearance={{ dark, border, variant: 'soft', tone: buttonTone(dark, stages[stage]) }} />
   )
   const columns = useMemo<RecordColumns<Order>>(() => [
-    { accessorKey: 'id', header: t('number'), cell: ({ row }) => <span className="text-muted">№ {row.original.id}</span> },
     { accessorKey: 'title', header: t('name'), cell: ({ row }) => (
-      <Button type="button" className="cursor-pointer font-semibold hover:text-record-link hover:underline" onClick={() => select(row.original.id)}>
+      <RecordTitleLink href={'#order-' + row.original.id} onOpen={() => select(row.original.id)}>
         {row.original.title}
-      </Button>
+      </RecordTitleLink>
     ) },
+    { accessorKey: 'id', header: t('number'), cell: ({ row }) => <span className="text-muted">№ {row.original.id}</span> },
     { accessorKey: 'client', header: t('client') },
     { id: 'stage', header: t('stage'), accessorFn: order => stageKeys.indexOf(order.stage), cell: ({ row }) => badge(row.original.stage) },
     { accessorKey: 'owner', header: t('owner'), cell: ({ row }) => person(row.original) },
@@ -210,9 +211,33 @@ function Orders({ locale, dark, view, virtual }: Props & { locale: keyof typeof 
   function reorderVisible(row: Order, items: readonly Order[], index: number) {
     reorder(previous => moveVisibleRecord(previous, row.id, items.map(item => item.id), index, item => item[0]))
   }
+  function check(rows: Order[], enabled: boolean) {
+    setChecked(previous => {
+      const next = new Set(previous)
+      for (const row of rows) {
+        if (enabled) next.add(row.id)
+        else next.delete(row.id)
+      }
+      return next
+    })
+  }
+  const choice = { ...defaultAppearance, variant: 'none', dark } as const
   function content(mode: View) {
     if (mode === 'table') return (
       <RecordTable label={t('table')} columns={columns} data={data} rowId={row => row.id} alignEnd={['budget']} emptyLabel={t('empty')}
+        onRowOpen={row => select(row.id)}
+        selectAll={rows => {
+          const all = !!rows.length && rows.every(item => checked.has(item.id))
+          return <CheckboxControl appearance={choice} checked={all} disabled={!rows.length} label={t('selectAll')}
+            indeterminate={!all && rows.some(item => checked.has(item.id))} onCheckedChange={enabled => check(rows, enabled)}>{false}</CheckboxControl>
+        }}
+        selectRow={row => <CheckboxControl appearance={choice} label={t('select') + ' ' + row.title} checked={checked.has(row.id)}
+          onCheckedChange={enabled => check([row], enabled)}>{false}</CheckboxControl>}
+        rowActions={{ label: t('actions'), render: row => <ActionMenu label={t('actions') + ' · ' + row.title}
+          placement={{ side: 'right', align: 'start' }}
+          appearance={{ ...defaultAppearance, dark, variant: 'ghost' }}
+          trigger={<MoreButton aria-label={t('actions') + ' · ' + row.title} />}
+          items={[{ id: 'open', label: t('open'), onClick: () => select(row.id) }]} /> }}
         virtual={virtual ? { height: 560, criteria: query } : undefined} />
     )
     if (mode === 'list') return (
@@ -241,12 +266,7 @@ function Orders({ locale, dark, view, virtual }: Props & { locale: keyof typeof 
             date={date(row)} amount={amount(row.budget)} onOpen={() => select(row.id)}
             selection={{
               dark, label: t('select') + ' ' + row.title, checked: checked.has(row.id),
-              onChange: value => setChecked(previous => {
-                const next = new Set(previous)
-                if (value) next.add(row.id)
-                else next.delete(row.id)
-                return next
-              }),
+              onChange: value => check([row], value),
             }} />
         )}
       </RecordList>

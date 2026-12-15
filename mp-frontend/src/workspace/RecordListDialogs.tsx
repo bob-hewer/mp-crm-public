@@ -120,7 +120,8 @@ export function SortDialog({ dark, schema, order, available, apply, close }: Pro
   </Modal>
 }
 
-export function ColumnSettings({ dark, schema, available, fields, lines, styles, settings, list, relatedTable, apply, close }: Props & Screen & {
+export function ColumnSettings({ dark, schema, available, fields, lines, styles, settings, list, relatedTable,
+  canChoose = true, sharedVisibility, busy, apply, close }: Props & Screen & {
   available: string[]
   fields: string[]
   lines?: Appearance['lines']
@@ -128,6 +129,9 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
   settings: ViewSettings
   list: boolean
   relatedTable?: boolean
+  canChoose?: boolean
+  sharedVisibility?: boolean
+  busy?: boolean
   apply: (fields: string[], styles: ColumnLayout, patch: ViewSettings) => void
 }) {
   const { t, input, primary, action } = useLabels(dark)
@@ -155,7 +159,7 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
   const parents = list ? parentFields(schema) : []
   const [parent, changeParent] = useState(settings.parentField && parents.includes(settings.parentField) ? settings.parentField : '$none')
   const visible = new Set(draft)
-  const order = [...draft, ...available.filter(key => !visible.has(key))]
+  const order = canChoose ? [...draft, ...available.filter(key => !visible.has(key))] : draft
   const matches = order.filter(key => (key + ' ' + label(key, schema.fields[key])).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   function move(index: number, step: number) {
     const next = [...draft]
@@ -166,6 +170,7 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
     <FieldSet usage="admin">
       <div className="grid w-[30rem] max-w-full min-w-0 grid-cols-1 gap-3 p-3">
         <h2 className="font-semibold">{t('columns')}</h2>
+        {sharedVisibility && <p className="text-sm text-muted">{t('sharedColumnVisibility')}</p>}
         {height && <Choice dark={dark} label={t('rowHeight')} value={height} items={['oneLine', 'twoLines', 'fourLines']}
           display={t} change={value => resize(value === 'twoLines' || value === 'fourLines' ? value : 'oneLine')} />}
         {height && <Toggle dark={dark} label={t('lockWidths')} checked={locked} change={lock} />}
@@ -192,17 +197,17 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
         </div>}
         {overLimit && <Alert dark={dark} tone="warning" title={t('totalLimit')} />}
         <TextEntry dark={dark} label={t('findField')} required={false} value={query} change={search} />
-        <div className="flex gap-2">
+        {canChoose && <div className="flex gap-2">
           <ButtonControl label={t('selectAll')} appearance={dialogSecondary(dark)} onClick={() => choose([...new Set([...draft, ...matches])])} />
           <ButtonControl label={t('clear')} appearance={dialogSecondary(dark)} onClick={() => choose(draft.filter(key => !matches.includes(key)))} />
-        </div>
+        </div>}
         <div className="grid max-h-[40dvh] grid-cols-1 gap-1 overflow-auto">
           {matches.map(key => {
             const name = label(key, schema.fields[key])
             const index = draft.indexOf(key)
             return <div key={key} className="flex min-w-0 items-center gap-1">
               <div className="min-w-0 flex-1 truncate">
-                <CheckboxControl appearance={{ ...input, variant: 'none' }} label={name} checked={visible.has(key)}
+                <CheckboxControl disabled={!canChoose} appearance={{ ...input, variant: 'none' }} label={name} checked={visible.has(key)}
                   onCheckedChange={value => choose(value ? [...draft, key] : draft.filter(field => key !== field))} />
               </div>
               {(height || relatedTable) && <ButtonControl iconOnly label={t('columnSettings') + ' · ' + name} appearance={{ ...action, size: 'md' }}
@@ -219,7 +224,7 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
             </div>
           })}
         </div>
-        <ButtonControl label={t('apply')} appearance={{ ...primary, size: 'md' }} disabled={!valid || overLimit || !draft.length || draft.length > 1000}
+        <ButtonControl label={t('apply')} appearance={{ ...primary, size: 'md' }} disabled={busy || !valid || overLimit || !draft.length || draft.length > 1000}
           onClick={() => apply(draft, layout, {
             ...(totals && { totals }),
             ...(height && height !== lines && { lines: height }),

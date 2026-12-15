@@ -1,5 +1,7 @@
+import { createContext } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
+import type { usePersonalDocument } from './record-view-settings'
 import {
   describeLayout, fieldVisible, layoutFields, parseLayout, recordSchema,
   type Layout, type LayoutGroup, type LayoutSection, type Placement, type Schema,
@@ -9,6 +11,11 @@ export type Variant = 'compact' | 'detail' | 'create'
 export type Location = { tab: number; group: number; row?: number; field?: string }
 export type FieldLocation = Location & { field: string }
 export type WorkingCopy = { layout: Layout; version: number }
+export const cardSections = z.record(z.string(), z.object({
+  version: z.int().nonnegative(), open: z.record(z.string(), z.boolean()),
+}))
+type PersonalSections = ReturnType<typeof usePersonalDocument<z.infer<typeof cardSections>>>
+export const CardSectionsContext = createContext<Pick<PersonalSections, 'current' | 'setDraft' | 'failure' | 'reload'> | undefined>(undefined)
 export const publication = z.object({
   revision: z.string(), version: z.int().positive(), fields: z.string().array(), content: z.unknown(),
 })
@@ -18,7 +25,9 @@ export function layoutPath(schema: Schema, variant: Variant, template?: string) 
 }
 
 export async function readLayout(schema: Schema, variant: Variant, signal: AbortSignal,
-  fallback: 'compact' | 'detail' = 'compact', template?: string): Promise<{ version: number; layout?: Layout; template?: string }> {
+  fallback: 'compact' | 'detail' = 'compact', template?: string): Promise<{
+    version: number; layout?: Layout; template?: string; inheritedVersion?: number
+  }> {
   try {
     const { layout, schema: projection } = z.object({ layout: publication, schema: recordSchema })
       .parse(await request(layoutPath(schema, variant, template), { method: 'GET' }, signal))
@@ -31,8 +40,11 @@ export async function readLayout(schema: Schema, variant: Variant, signal: Abort
       if (template) return readLayout(schema, variant, signal, fallback)
       // Creation inherits the current card until its own layout is published.
       // Keep version zero so publishing never overwrites the inherited variant.
-      const layout = variant === 'create' ? (await readLayout(schema, fallback, signal)).layout : describeLayout(schema)
-      return { version: 0, layout }
+      if (variant === 'create') {
+        const inherited = await readLayout(schema, fallback, signal)
+        return { version: 0, layout: inherited.layout, inheritedVersion: inherited.version }
+      }
+      return { version: 0, layout: describeLayout(schema) }
     }
     throw reason
   }

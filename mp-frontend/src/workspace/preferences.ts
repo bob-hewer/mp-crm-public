@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
+import { replaceEqualDeep, useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
 import { isSupportedCountry } from 'libphonenumber-js'
 import { createContext } from 'react'
 import { z } from 'zod'
@@ -100,17 +100,32 @@ export function useWorkspacePreferences(subject: string, csrfToken: string) {
   const read = useQuery(query)
   const save = useMutation({
     ...quiet,
+    scope: { id: 'workspace-preferences:' + subject },
     mutationFn: async ({ layer, patch, base }: {
       layer: 'workspace' | 'personal'
       patch: Partial<PersonalSettings & PhoneDefaults> & {
         navigation?: NavigationEntry[]
         sidebarFolders?: Record<string, boolean>
+        cardSections?: WorkspaceSnapshot['personal']['values'][string]
         dashboard?: WorkspaceSnapshot['personal']['values'][string]
         calendar?: WorkspaceSnapshot['personal']['values'][string]
         [key: `recordViews.${string}`]: WorkspaceSnapshot['personal']['values'][string] | undefined
       }
       base: WorkspaceSnapshot
     }) => {
+      // The API replaces a complete layer. A queued personal edit (e.g. a
+      // card and a table) can reuse the previous response only if its own
+      // keys are unchanged in both layers. Keep conflicting edits on the
+      // original revision check, including changes to inherited defaults.
+      const latest = client.getQueryData<WorkspaceSnapshot>(queryKey)
+      if (layer === 'personal' && latest && latest !== base &&
+          latest.workspace.revision >= base.workspace.revision && latest.personal.revision >= base.personal.revision) {
+        const unchanged = (key: string, document: 'personal' | 'workspace') => {
+          const previous = base[document].values[key]
+          return replaceEqualDeep(previous, latest[document].values[key]) === previous
+        }
+        if (Object.keys(patch).every(key => unchanged(key, 'personal') && unchanged(key, 'workspace'))) base = latest
+      }
       const current = base[layer]
       const values = editThemeValues(current.values, patch)
       const revision = current.revision

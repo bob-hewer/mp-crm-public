@@ -17,7 +17,9 @@ type Props = Pick<LiveRecordsOptions, 'object' | 'csrfToken' | 'onReset'> & {
   initialSort?: LiveQuery['sort']
   onOrderChange?: (order: LiveQuery['sort']) => void
   onRowOpen?: (row: RecordRow) => void
-  selectRow?: (row: RecordRow) => ReactNode
+  selectRow?: (row: RecordRow, pending: boolean) => ReactNode
+  selectAll?: (rows: RecordRow[], total: number, pending: boolean) => ReactNode
+  renderCell?: (row: RecordRow, column: string, value: ReactNode) => ReactNode
   lineCount?: 1 | 2 | 4
   editColumns?: EditColumns
   footer?: TableFooter
@@ -44,7 +46,7 @@ function windowOffset(range: TableWindow, offset: number, limit: number) {
 // A virtual table owns one subscription regardless of how often the viewport
 // moves. The visible page keeps its own offset until the server confirms a move.
 export function LiveRecordTable({ dark = false, object, csrfToken, onReset, label, emptyLabel, columns, viewport, query,
-  initialSort, onOrderChange, onRowOpen, onStatusChange, onTotalChange, onVisibleOrder, selectRow, lineCount, editColumns, decoration, footer, rowActions }: Props) {
+  initialSort, onOrderChange, onRowOpen, onStatusChange, onTotalChange, onVisibleOrder, selectRow, selectAll, renderCell, lineCount, editColumns, decoration, footer, rowActions }: Props) {
   const limit = Math.min(200, Math.max(50, Math.ceil(viewport.height / (viewport.rowHeight ?? 41)) * 3 + 12))
   const criteria = hashKey([object, query?.search, query?.filter, query?.filterText])
   const [position, setPosition] = useState<{ criteria: string; offset: number; pages?: number[] }>({ criteria, offset: 0 })
@@ -66,12 +68,16 @@ export function LiveRecordTable({ dark = false, object, csrfToken, onReset, labe
     includeTotal: true, offset, limit,
   }
   const live = useLiveRecords(selection ? { object, csrfToken, query: selection, onReset } : null)
-  const reportStatus = useEffectEvent(() => onStatusChange?.(live.status))
+  // The stream keeps the previous page visible until the new query arrives.
+  // Selection and totals must refer to the same set of matching records.
+  const current = criteria === hashKey([object, live.query?.search, live.query?.filter, live.query?.filterText])
+  const status = live.status === 'ready' && !current ? 'connecting' : live.status
+  const reportStatus = useEffectEvent(() => onStatusChange?.(status))
   const reportTotal = useEffectEvent(() => onTotalChange?.(live.total))
-  useEffect(() => { reportStatus() }, [live.status])
+  useEffect(() => { reportStatus() }, [status])
   useEffect(() => { reportTotal() }, [live.total])
-  useLayoutEffect(() => { onVisibleOrder?.(live.status === 'ready' ? live.rows.map(row => row.id) : []) },
-    [live.rows, live.status, onVisibleOrder])
+  useLayoutEffect(() => { onVisibleOrder?.(status === 'ready' ? live.rows.map(row => row.id) : []) },
+    [live.rows, status, onVisibleOrder])
   const { locale } = useFieldPresentation()
   const labels = useMemo(() => setupI18n({ locale: locale === 'en' ? 'en' : 'ru', messages: { en, ru } }), [locale])
 
@@ -109,14 +115,15 @@ export function LiveRecordTable({ dark = false, object, csrfToken, onReset, labe
   }
 
   const pages = position.pages ?? []
-  const pending = live.status !== 'ready' || live.query?.offset !== offset
+  const pending = status !== 'ready' || live.query?.offset !== offset
   const button = { ...defaultAppearance, dark, variant: 'ghost', tone: 'content', size: 'sm' } as const
   return <><RecordTable label={label} emptyLabel={live.status === 'ready' ? emptyLabel : ''}
-    columns={tableColumns} data={live.rows} rowId={row => row.id} onRowOpen={onRowOpen} selectRow={selectRow} lineCount={lineCount}
+    columns={tableColumns} data={live.rows} rowId={row => row.id} onRowOpen={onRowOpen} lineCount={lineCount}
+    selectRow={selectRow && (row => selectRow(row, pending))}
+    selectAll={selectAll && ((rows, total) => selectAll(rows, total, pending))}
     editColumns={editColumns} rowColor={fits ? decoration?.color : undefined}
-    rowActions={rowActions}
-    footer={live.status === 'ready' && criteria === hashKey([object, live.query?.search, live.query?.filter, live.query?.filterText])
-      ? footer : undefined}
+    rowActions={rowActions} renderCell={renderCell}
+    footer={status === 'ready' ? footer : undefined}
     sort={sort?.flatMap(entry => {
       const field = columns.find(column => column.sortAttribute === entry.field)?.id
       return field ? [{ field, desc: !!entry.desc }] : []

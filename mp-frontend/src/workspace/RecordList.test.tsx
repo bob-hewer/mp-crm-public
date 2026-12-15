@@ -1,12 +1,14 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { RecordList } from './RecordList'
 import { cardEntry, recordOpening, useWorkspacePreferences, type WorkspaceSnapshot } from './preferences'
-import { columnTotal, mergeVisibleOrder, parentFields, shareableSettings, tabOrder, tableMeasures } from './record-view-settings'
+import { columnTotal, mergeVisibleOrder, parentFields, shareableSettings, tabOrder, tableMeasures,
+  usePersonalDocument, useViewSettings } from './record-view-settings'
+import { cardSections } from './card-layout-model'
 import type { Schema } from './schema'
 
 const first = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
@@ -179,6 +181,233 @@ async function option(name: string) {
   await userEvent.click(await screen.findByRole('menuitem', { name }))
 }
 
+function columnPreferences(delayed = false) {
+  let resume!: () => void
+  const delay = new Promise<void>(resolve => { resume = resolve })
+  const model = { ...schema, titleField: 'name', fields: { code: field, name: field, extra: field } }
+  const table = { columns: [{ field: 'code', width: 290 }, { field: 'retired' }] }
+  const workspace = { formatVersion: 1, revision: 3, values: { 'recordViews.Order': { tabs: { table } } } }
+  const other = { order: ['table', 'list'], tabs: { list: { layout: 'singleLine' }, table: { lines: 'twoLines' } } }
+  const people: Record<string, WorkspaceSnapshot['personal']> = {
+    admin: { revision: 9, values: { 'recordViews.Order': other, taskDayStart: '09:00' } },
+    reader: { revision: 2, values: { 'recordViews.Order': { tabs: { table: { columns: [{ field: 'code', width: 190 }] } } } } },
+  }
+  let user = 'admin'
+  const snapshot = () => ({ workspace, personal: people[user], canManage: user === 'admin' })
+  const saved = { ...data, preferences: { version: 1, favorites: [] }, items: [
+    { ...shared, columns: [{ field: 'code', width: 230, pinned: 'right' }], filter: { field: 'code', op: 'eq', value: 'private' } },
+    { ...personal, columns: [{ field: 'extra' }] },
+  ] }
+  const write = vi.fn(async (url: string, init: RequestInit) => {
+    if (delayed) await delay
+    const body = JSON.parse(String(init.body))
+    if (url === '/api/web/admin/workspace') {
+      expect(user).toBe('admin')
+      expect(body).toMatchObject({ formatVersion: 1, revision: workspace.revision })
+      workspace.revision++
+      workspace.values = body.values
+    } else {
+      expect(url).toBe('/api/web/workspace/preferences')
+      if (body.workspaceRevision !== workspace.revision || body.revision !== people[user].revision) {
+        return Response.json({ error: 'workspace_conflict' }, { status: 409 })
+      }
+      people[user] = { revision: body.revision + 1, values: body.values }
+    }
+    return Response.json(snapshot())
+  })
+  vi.stubGlobal('fetch', (url: string, init: RequestInit) => init.method === 'PUT' ? write(url, init) :
+    Response.json(url.endsWith('/workspace') ? snapshot() : url.endsWith('/actions') ? { items: [] } : saved))
+  function List() {
+    const preferences = useWorkspacePreferences(user, 'session')
+    return <RecordList dark={false} schema={model} item={{ object: model.object, navigation: true, actions: ['read'] }}
+      csrfToken="session" open={vi.fn()} refresh={vi.fn()} preferences={preferences} admin={user === 'admin'} />
+  }
+  function mount(subject = 'admin') {
+    user = subject
+    return render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+      <List />
+    </QueryClientProvider></I18nProvider>)
+  }
+  return { mount, workspace, people, write, other, table, resume }
+}
+
+it('shares column visibility and keeps separate orders and widths after revisiting an imported table', async () => {
+  const { mount, workspace, people, write, other, table } = columnPreferences()
+  const firstVisit = mount()
+  await screen.findByRole('tab', { name: 'Table', selected: true })
+  await option('Columns')
+  const form = within(await screen.findByRole('dialog', { name: 'Columns' }))
+  expect(form.getByRole('button', { name: 'Move up · name' })).toBeDisabled()
+  expect(form.queryByRole('checkbox', { name: 'retired' })).toBeNull()
+  await userEvent.click(form.getByRole('checkbox', { name: 'extra' }))
+  await userEvent.click(form.getByRole('button', { name: 'Move up · code' }))
+  await userEvent.click(form.getByRole('button', { name: 'Column settings · name' }))
+  await userEvent.type(form.getByRole('textbox', { name: 'Width in pixels' }), '310')
+  await userEvent.click(form.getByRole('button', { name: 'Apply' }))
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(2))
+  expect(workspace.values['recordViews.Order']).toEqual({ tabs: { table: { ...table, visibleFields: ['name', 'code', 'extra'] } } })
+  expect(people.admin.values).toEqual({ taskDayStart: '09:00', 'recordViews.Order': { ...other,
+    columnLayouts: { table: [{ field: 'code', width: 290 }, { field: 'name', width: 310 }, { field: 'extra' }] } } })
+  firstVisit.unmount()
+
+  const reader = mount('reader')
+  await screen.findByRole('tab', { name: 'Table', selected: true })
+  await option('Columns')
+  expect(screen.getByRole('checkbox', { name: 'name' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Move up · name' })).toBeDisabled()
+  expect(screen.getByRole('checkbox', { name: 'extra' })).toBeChecked()
+  expect(screen.queryByRole('button', { name: 'Select all' })).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Move up · extra' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Column settings · name' }))
+  const width = screen.getByRole('textbox', { name: 'Width in pixels' })
+  expect(width).toHaveValue('')
+  await userEvent.type(width, '420')
+  await userEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(3))
+  expect(people.reader.values['recordViews.Order']).toMatchObject({
+    columnLayouts: { table: [{ field: 'name', width: 420 }, { field: 'extra' }, { field: 'code', width: 190 }] },
+  })
+  expect(workspace.revision).toBe(4)
+  reader.unmount()
+
+  mount()
+  await screen.findByRole('tab', { name: 'Table', selected: true })
+  await option('Columns')
+  expect(screen.getByRole('button', { name: 'Move up · code' })).toBeDisabled()
+  expect(screen.getByRole('checkbox', { name: 'extra' })).toBeChecked()
+  await userEvent.click(screen.getByRole('button', { name: 'Column settings · name' }))
+  expect(screen.getByRole('textbox', { name: 'Width in pixels' })).toHaveValue('310')
+})
+
+it('finishes both writes when leaving the table before the administrator save responds', async () => {
+  const { mount, workspace, people, write, table, resume } = columnPreferences(true)
+  const firstVisit = mount()
+  await screen.findByRole('tab', { name: 'Table', selected: true })
+  await option('Columns')
+  await userEvent.click(screen.getByRole('checkbox', { name: 'name' }))
+  await userEvent.click(screen.getByRole('checkbox', { name: 'extra' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Move up · extra' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  await waitFor(() => expect(write).toHaveBeenCalledOnce())
+  firstVisit.unmount()
+  resume()
+  await waitFor(() => expect(people.admin.revision).toBe(10))
+  expect(workspace.values['recordViews.Order']).toEqual({ tabs: { table: { ...table, visibleFields: ['code', 'extra'] } } })
+  expect(people.admin.values['recordViews.Order']).toMatchObject({
+    columnLayouts: { table: [{ field: 'extra' }, { field: 'code', width: 290 }] },
+  })
+  mount('reader')
+  await screen.findByRole('tab', { name: 'Table', selected: true })
+  await option('Columns')
+  expect(screen.queryByRole('checkbox', { name: 'name' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Move up · code' })).toBeDisabled()
+  expect(screen.getByRole('checkbox', { name: 'extra' })).toBeChecked()
+})
+
+it.each([false, true])('drains rapid resizes alongside section preferences after leaving (clearing defaults: %s)', async clear => {
+  const { people, write, resume } = columnPreferences(true)
+  const client = new QueryClient()
+  const { result, unmount } = renderHook(() => {
+    const prefs = useWorkspacePreferences('admin', 'session')
+    return { views: useViewSettings('Order', prefs), sections: usePersonalDocument('cardSections', cardSections, prefs) }
+  }, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> })
+  await waitFor(() => expect(result.current.views.own?.table).toBeDefined())
+  const sections = { Order: { version: 1, open: { notes: true } } }
+  act(() => {
+    if (clear) void result.current.views.publish('table')
+    result.current.views.update('table', {}, [{ field: 'name', width: 300 }])
+    result.current.sections.setDraft(sections)
+    result.current.views.update('table', {}, [{ field: 'name', width: 310 }])
+    result.current.views.update('table', {}, [{ field: 'name', width: 320 }])
+  })
+  await waitFor(() => expect(write).toHaveBeenCalledOnce())
+  unmount()
+  resume()
+  await waitFor(() => expect(people.admin.revision).toBe(clear ? 11 : 12))
+  expect(people.admin.values).toMatchObject({ cardSections: sections, taskDayStart: '09:00',
+    'recordViews.Order': { columnLayouts: { table: [{ field: 'name', width: 320 }] } } })
+  expect(write.mock.calls.map(([url]) => url)).toEqual([
+    clear ? '/api/web/admin/workspace' : '/api/web/workspace/preferences',
+    '/api/web/workspace/preferences', '/api/web/workspace/preferences',
+  ])
+})
+
+it.each(['Contact', 'Order'])('uses fresh revisions only for disjoint changes after leaving Order for %s', async object => {
+  const { people, write, resume } = columnPreferences(true)
+  const client = new QueryClient()
+  function visit(name: string) {
+    return renderHook(() => useViewSettings(name, useWorkspacePreferences('admin', 'session')), {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    })
+  }
+  const firstVisit = visit('Order')
+  await waitFor(() => expect(firstVisit.result.current.defaults?.table).toBeDefined())
+  act(() => { void firstVisit.result.current.publish('table', { visibleFields: ['code'] }) })
+  await waitFor(() => expect(write).toHaveBeenCalledOnce())
+  firstVisit.unmount()
+  const next = visit(object)
+  const width = [{ field: 'name', width: 320 }]
+  act(() => next.result.current.update('table', {}, width))
+  resume()
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(2))
+  const body = JSON.parse(String(write.mock.calls[1][1].body))
+  if (object === 'Contact') {
+    expect(body.workspaceRevision).toBe(4)
+    await waitFor(() => expect(people.admin.values['recordViews.Contact']).toEqual({ columnLayouts: { table: width } }))
+  } else {
+    expect(body.workspaceRevision).toBe(3)
+    await waitFor(() => expect(next.result.current.failure).toMatchObject({ status: 409 }))
+    expect(people.admin.revision).toBe(9)
+  }
+})
+
+it('keeps shared tab visibility separate from its definition when resetting personal columns', async () => {
+  const { mount, people, workspace, write, other, table } = columnPreferences()
+  const firstVisit = mount()
+  await userEvent.click(await screen.findByRole('tab', { name: 'Team' }))
+  await option('Columns')
+  expect(screen.getByRole('checkbox', { name: 'name' })).not.toBeChecked()
+  await userEvent.click(screen.getByRole('checkbox', { name: 'name' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Move up · name' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(2))
+  expect(people.admin.values['recordViews.Order']).toEqual({ ...other, columnLayouts: {
+    [second]: [{ field: 'name' }, { field: 'code', width: 230, pinned: 'right' }] } })
+  expect(workspace.values['recordViews.Order']).toEqual({ tabs: { table, [second]: { visibleFields: ['name', 'code'] } } })
+  firstVisit.unmount()
+  mount()
+  await userEvent.click(await screen.findByRole('tab', { name: 'Team' }))
+  await option('Columns')
+  expect(screen.getByRole('button', { name: 'Move up · name' })).toBeDisabled()
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  await option('Reset my display settings')
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(3))
+  expect(people.admin.values['recordViews.Order']).toEqual(other)
+  await option('Columns')
+  expect(screen.getByRole('checkbox', { name: 'name' })).toBeChecked()
+  expect(screen.getByRole('button', { name: 'Move up · code' })).toBeDisabled()
+})
+
+it('remembers a private tab selection on Apply without publishing it', async () => {
+  const { mount, people, workspace, write } = columnPreferences()
+  const firstVisit = mount('reader')
+  await userEvent.click(await screen.findByRole('tab', { name: 'Mine' }))
+  await option('Columns')
+  await userEvent.click(screen.getByRole('checkbox', { name: 'name' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  await waitFor(() => expect(write).toHaveBeenCalledOnce())
+  expect(people.reader.values['recordViews.Order']).toMatchObject({ tabs: {
+    [first]: { visibleFields: ['name', 'extra'] }, table: { columns: [{ field: 'code', width: 190 }] },
+  } })
+  expect(workspace.revision).toBe(3)
+  firstVisit.unmount()
+  mount('reader')
+  await userEvent.click(await screen.findByRole('tab', { name: 'Mine' }))
+  await option('Columns')
+  expect(screen.getByRole('checkbox', { name: 'name' })).toBeChecked()
+  expect(screen.getByRole('checkbox', { name: 'code' })).not.toBeChecked()
+})
+
 async function delegatedFilter(extra: object) {
   const workspace = { workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
     canManage: false, adminActions: { sharedFilters: ['update'] } }
@@ -272,12 +501,27 @@ it('keeps new views personal when the shared filter delegate has no active predi
 })
 
 it('preserves the full shared view editor for administrators', async () => {
-  const item = { ...shared, editable: true, filter: { field: 'name', op: 'eq', value: 'First' }, sort: [{ field: 'name' }] }
-  await open({ ...data, canCreateShared: true, items: [item], preferences: { ...data.preferences, defaultId: second } })
+  const columns = [{ field: 'name', width: 240 }, { field: 'code' }]
+  const item = { ...shared, columns, editable: true, filter: { field: 'name', op: 'eq', value: 'First' }, sort: [{ field: 'name' }] }
+  const views = { ...data, canCreateShared: true, items: [item], preferences: { ...data.preferences, defaultId: second } }
+  const { calls } = await open(views, { ...schema, fields: { name: field, code: field } })
+  await option('Columns')
+  await userEvent.click(screen.getByRole('button', { name: 'Move up · code' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Column settings · code' }))
+  await userEvent.type(screen.getByRole('textbox', { name: 'Width in pixels' }), '308')
+  await userEvent.click(screen.getByRole('button', { name: 'Apply' }))
   await option('Update view')
   const toggle = screen.getByRole('switch', { name: 'Save only the filter' })
   expect(toggle).toBeEnabled()
   expect(toggle).not.toBeChecked()
+  const updated = { ...item, version: 3, name: 'Team A' }
+  calls.mockResolvedValueOnce(Response.json(updated)).mockResolvedValueOnce(Response.json({ ...views, items: [updated] }))
+  await userEvent.type(screen.getByRole('textbox', { name: 'View name' }), ' A')
+  await userEvent.click(screen.getByRole('button', { name: 'Update view' }))
+  await screen.findByRole('tab', { name: 'Team A', selected: true })
+  expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual({
+    name: 'Team A', version: 2, scope: 'shared', columns, sort: item.sort, filter: item.filter,
+  })
 })
 
 function adminView(manage = true, privateRule = false) {
@@ -286,7 +530,9 @@ function adminView(manage = true, privateRule = false) {
   const common = { formatVersion: 1, revision: 3, values: { accentColor: 'blue',
     [key]: { tabs: { [second]: { mode: 'table', lines: 'twoLines' }, gallery: { image: 'cover' } } } } }
   const mine = { revision: 9, values: { taskDayStart: '09:00', [key]: { order: [first, second],
-    tabs: { [second]: { tableColors: { mode: 'rules', rules: [rule] } }, [first]: { mode: 'list' } } } } }
+    columnLayouts: { [second]: [{ field: 'name', width: 308 }] },
+    tabs: { [second]: { columns: [{ field: 'name', width: 210 }], tableColors: { mode: 'rules', rules: [rule] } },
+      [first]: { mode: 'list' } } } } }
   const snapshot = { canManage: manage, workspace: common, personal: mine }
   const saved = { ...data, canCreateShared: true, preferences: { ...data.preferences, defaultId: second },
     items: [shared, personal].map(item => ({ ...item, editable: true, filter: { field: 'name', op: 'eq', value: 'secret criterion' } })) }

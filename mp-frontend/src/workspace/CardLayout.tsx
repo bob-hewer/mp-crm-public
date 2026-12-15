@@ -1,10 +1,10 @@
 import { DragDropProvider, PointerSensor } from '@dnd-kit/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { IconLayoutDashboard } from '@tabler/icons-react'
-import { lazy, Suspense, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { lazy, Suspense, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { request, RecordRequestError, type DraftNode, type RecordProjection } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
-import { CardSection } from '../ui/card/CardSection'
+import { CardSection, type SectionDisclosure } from '../ui/card/CardSection'
 import { CardBody } from '../ui/card/CardBody'
 import { frameLabels } from '../ui/card/card-frame-labels'
 import { CardTitleFrame } from '../ui/card/CardFrame'
@@ -20,7 +20,7 @@ import { useInputLabels } from './input-labels'
 import { useFieldDisplay } from './field-display'
 import { describeLayout, fieldVisible, label, layoutFields, parseLayout, taskRequests, type Layout } from './schema'
 import {
-  canSwap, eligible, layoutPath, layoutTitle, placementId, publication, readLayout, sectionGroups, sections, setPlacement, startTab,
+  CardSectionsContext, canSwap, eligible, layoutPath, layoutTitle, placementId, publication, readLayout, sectionGroups, sections, setPlacement, startTab,
   swapFields, type Location, type WorkingCopy,
 } from './card-layout-model'
 import { pointerCollisions, SlotKeyboard } from '../ui/records/SortableRecords'
@@ -56,8 +56,12 @@ export function CardLayout(props: Props) {
   const { t: pipeline } = usePipelineLabels(dark)
   const display = useFieldDisplay()
   const creation = useMemberCreation(props)
-  const [active, chooseTab] = useState<{ index: number; comment?: string }>()
-  const switchTab = (index?: number) => chooseTab(index === undefined ? undefined : { index, comment: props.focusComments })
+  const [active, switchTab] = useState<number>()
+  const preferences = useContext(CardSectionsContext)
+  const [preview, setPreview] = useState<Record<string, boolean>>({})
+  const [dismissed, dismiss] = useState<Set<string>>()
+  const [revealedFields, revealFields] = useState('')
+  const [discussionDenied, denyDiscussion] = useState(false)
   const [location, inspect] = useState<Location>()
   const [selected, select] = useState<Location>()
   const [copy, change] = useState<WorkingCopy>()
@@ -118,28 +122,7 @@ export function CardLayout(props: Props) {
     },
     onSuccess(data) { client.setQueryData(queryKey, data); end() },
   })
-  if (current.isError && !copy) return <><Alert tone="error" dark={dark} title={problem(current.error)} />
-    <ButtonControl appearance={action} label={t('retry')} onClick={() => void current.refetch()} /></>
-  if (!current.data) return <ShellLoading>{t('loading')}</ShellLoading>
-  const layout = copy?.layout ?? current.data.layout ?? describeLayout(schema)
-  const card = frameLabels[i18n.locale === 'ru' ? 'ru' : 'en']
-  // Keep the gallery's dock only for the unnamed standalone discussion. A
-  // named, grouped, collapsed or initial tab owns its published placement.
-  const dock = layout.length > 1 ? layout.findIndex(page => {
-    const [group] = page.groups
-    return !page.start && !page.sections && !layoutTitle(page, t) && page.groups.length === 1 && group.widget === 'comments' &&
-      !layoutTitle(group, t) && !group.hideTitle && !group.collapsed && !group.section && group.width === 'full'
-  }) : -1
-  const comments = props.focusComments && dock < 0 ? layout.findIndex(page => page.groups.some(group => group.widget === 'comments')) : -1
-  const selectedTab = active?.comment === props.focusComments ? active?.index : undefined
-  const preferred = Math.min(selectedTab ?? (comments >= 0 ? comments : startTab(layout)), layout.length - 1)
-  const index = preferred === dock ? layout.findIndex((_, i) => i !== dock) : preferred
-  const tab = layout[index]
   const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
-  function open(target: Location) {
-    select(target)
-    inspect(target)
-  }
   // The selector is create-only. Imported layouts can predate this
   // field and the chosen graph, not a free stage choice, supplies its start.
   const primary = !version ? schema.pipelines?.[0] : undefined
@@ -152,6 +135,72 @@ export function CardLayout(props: Props) {
     const field = schema.fields[name]
     return field && row.ruleStates?.[name]?.visible !== false && fieldVisible(field, variant)
   }
+  const errors = issues.length ? Object.keys(schema.fields).filter(name => visible(name) &&
+    fieldFeedback(issues, { object: row.object, id: row.id, field: name,
+      attributes: schema.fields[name].attributes.map(attr => attr.key) }, labels).issue).join(',') : ''
+  useLayoutEffect(() => {
+    revealFields('')
+    dismiss(undefined)
+    switchTab(undefined)
+  }, [props.focusComments])
+  useLayoutEffect(() => {
+    if (!errors) return
+    // Typing the first correction clears the error. Keep its field in view
+    // until the user leaves this record or explicitly closes the section.
+    revealFields(errors)
+    dismiss(undefined)
+    switchTab(undefined)
+  }, [errors])
+  if (current.isError && !copy) return <><Alert tone="error" dark={dark} title={problem(current.error)} />
+    <ButtonControl appearance={action} label={t('retry')} onClick={() => void current.refetch()} /></>
+  if (!current.data) return <ShellLoading>{t('loading')}</ShellLoading>
+  const layout = copy?.layout ?? current.data.layout ?? describeLayout(schema)
+  const card = frameLabels[i18n.locale === 'ru' ? 'ru' : 'en']
+  // Keep the gallery's dock only for the unnamed standalone discussion. A
+  // named, grouped, collapsed or initial tab owns its published placement.
+  const dock = layout.length > 1 ? layout.findIndex(page => {
+    const [group] = page.groups
+    return !page.start && !page.sections && !layoutTitle(page, t) && page.groups.length === 1 && group.widget === 'comments' &&
+      !layoutTitle(group, t) && !group.hideTitle && !group.collapsed && !group.section && group.width === 'full'
+  }) : -1
+  const comments = layout.findIndex(page => page.groups.some(group => group.widget === 'comments'))
+  // Older cards can omit the discussion entirely. Only provide the shared
+  // bottom thread when no published placement already owns this record.
+  const fallback = comments < 0
+  const showThread = !!version && (dock >= 0 || fallback && (!discussionDenied || !!props.focusComments))
+  function open(target: Location) {
+    select(target)
+    inspect(target)
+  }
+  const invalid = new Set(revealedFields && !editing ? revealedFields.split(',').filter(visible) : [])
+  const hasError = (group: Layout[number]['groups'][number]) => group.rows.some(keys => keys.some(key => invalid.has(key))) ||
+    group.widget === 'resources' && taskRequests.some(key => invalid.has(key))
+  const errorTab = invalid.size ? layout.findIndex(page => page.groups.some(hasError)) : -1
+  const focusTab = errorTab >= 0 ? errorTab : props.focusComments && dock < 0 ? comments : -1
+  const preferred = Math.min(active ?? (focusTab >= 0 ? focusTab : startTab(layout)), layout.length - 1)
+  const index = preferred === dock ? layout.findIndex((_, i) => i !== dock) : preferred
+  const tab = layout[index]
+  const inherited = current.data.inheritedVersion
+  const scope = schema.object + '.' + (selectedTemplate ?? (inherited === undefined ? variant : 'create.' + cardVariant))
+  const layoutVersion = inherited ?? current.data.version
+  const saved = preferences?.current?.[scope]
+  const state = editing || !preferences ? preview : saved?.version === layoutVersion ? saved.open : {}
+  function disclosure(key: string, initial: boolean, reveal = false): SectionDisclosure {
+    // A deep link or a validation error can temporarily reveal a placement.
+    // Only an explicit toggle changes the reader's saved preference.
+    const forced = !editing && reveal && !dismissed?.has(key)
+    return {
+      open: !!forced || (state[key] ?? initial),
+      change(open) {
+        if (forced) dismiss(previous => new Set(previous).add(key))
+        const next = { ...state, [key]: open }
+        if (editing || !preferences) setPreview(next)
+        else preferences.setDraft({ ...preferences.current, [scope]: { version: layoutVersion, open: next } })
+      },
+    }
+  }
+  const revealWidget = (group: Layout[number]['groups'][number]) =>
+    errorTab >= 0 ? hasError(group) : !!props.focusComments && group.widget === 'comments'
   const title = schema.titleField && visible(schema.titleField) ? schema.titleField : undefined
   const first = layout[0].groups[0]
   const main = !layoutTitle(layout[0], t) && !layout[0].sections && layout[0].groups.length === 1 &&
@@ -230,7 +279,8 @@ export function CardLayout(props: Props) {
     const widgetTitle = group.hideTitle || standalone || table && !group.collapsed ? '' : layoutTitle(group, t) ||
       (group.widget === 'fields' && !group.collapsed ? '' : t(group.widget))
     const content = main && group === first ?
-      details.length > 0 && <CardSection dark={dark} height={metrics.sectionHeight} title={card('info')} expanded={schema.object !== 'Task'}>
+      details.length > 0 && <CardSection dark={dark} height={metrics.sectionHeight} title={card('info')}
+        disclosure={disclosure('audit', schema.object !== 'Task', audit.some(key => invalid.has(key)))}>
         <div className="grid gap-2 px-1 pb-2 @min-[26rem]:grid-cols-2">{details}</div>
       </CardSection> : group.widget === 'fields' || group.widget === 'relations' ?
       <FieldSet layout={group.style} usage="card">
@@ -268,19 +318,25 @@ export function CardLayout(props: Props) {
     const span = group.width === 'full' ? 'col-span-full' :
       group.width === 'half' && count >= 3 ? (count === 4 ? '@7xl:col-span-2' : '@5xl:col-span-2') : ''
     if (!editing && main && group === first && !details.length) return null
-    return <section key={g} data-widget={group.widget} className={'@container/widget relative min-w-0 rounded-lg bg-surface p-1.25 ' +
+    const hasHeader = widgetTitle || main && group === first
+    return <section key={g} data-widget={group.widget} className={'@container/widget relative min-w-0 rounded-lg bg-surface ' +
+      (hasHeader ? '' : 'p-1.25 ') +
       span + (editing && selected?.tab === index && selected.group === g ? ' ring-accent ring-1' : '')}>
       {editing && <MoreButton aria-label={t('widget') + ' ' + (g + 1)}
         className="absolute end-1 top-0 z-10 h-control-md w-6 rounded-md bg-surface!" onClick={() => open({ tab: index, group: g })} />}
-      {widgetTitle ? <CardSection key={String(group.collapsed)} title={widgetTitle} dark={dark} height={metrics.sectionHeight}
-        expanded={!group.collapsed || (comments === index && group.widget === 'comments')}>
-        {content}
+      {widgetTitle ? <CardSection title={widgetTitle} dark={dark} height={metrics.sectionHeight}
+        disclosure={disclosure(index + '.widget.' + g, !group.collapsed, revealWidget(group))}>
+        <div className="p-1.25">{content}</div>
       </CardSection> : content}
     </section>
   }
   return <div ref={canvas} className="@container relative flex min-h-0 min-w-0 flex-1 flex-col"
     style={{ '--spacing-control-md': metrics.rowHeight + 'px' } as CSSProperties}>
     {!current.data.layout && <Alert dark={dark} tone="warning" title={t('invalidLayout')} />}
+    {!!preferences?.failure && <div className="flex items-center gap-2">
+      <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(preferences.failure)} />
+      <ButtonControl label={t('reload')} appearance={action} onClick={() => void preferences.reload()} />
+    </div>}
     <DragDropProvider sensors={sensors} onCollision={pointerCollisions} onDragEnd={({ canceled, operation: { source, target, activatorEvent } }) => {
       if (!copy || canceled || !target || !source || source.id === target.id) return
       const next = swapFields(copy.layout, source.data.location, target.data.location, schema)
@@ -298,16 +354,19 @@ export function CardLayout(props: Props) {
             change={key => props.onChange?.({ [selector]: key })} />
         </div> : props.stages} tags={tags} editor={editor}
         active={String(index)} select={id => switchTab(Number(id))} commentsLabel={card('comments')}
-        comments={dock >= 0 && !!version && <>
-          {editing && <MoreButton className="absolute end-1 top-0 z-10 h-control-md w-6 rounded-md bg-surface!"
+        commentsDisclosure={disclosure('comments', true, !!props.focusComments)}
+        comments={showThread && <>
+          {editing && dock >= 0 && <MoreButton className="absolute end-1 top-0 z-10 h-control-md w-6 rounded-md bg-surface!"
             aria-label={t('widget') + ' · ' + card('comments')} onClick={() => open({ tab: dock, group: 0 })} />}
-          <div className="flex min-h-0 flex-col" inert={editing}><Activity {...props} id={row.id} widget="comments" /></div>
+          <div className="flex min-h-0 flex-col" inert={editing}>
+            <Activity {...props} id={row.id} widget="comments" onDiscussionDenied={fallback ? denyDiscussion : undefined} />
+          </div>
         </>}
         commands={admin && current.data.layout && <div className="absolute end-0 top-0 z-10 rounded-md bg-surface">
           {editing ? <MoreButton className="h-control-md w-7" aria-label={t('layoutOptions')} onClick={() => open({ tab: index, group: 0 })} /> :
             <ButtonControl label={t('layout')} appearance={action} iconOnly leading={<IconLayoutDashboard />}
               disabled={props.disabled || current.isFetching}
-              onClick={() => { publish.reset(); change({ layout, version: current.data.version }); configure(true) }} />}
+              onClick={() => { publish.reset(); setPreview(state); change({ layout, version: current.data.version }); configure(true) }} />}
         </div>}
         tabs={layout.flatMap((item, i) => i === dock ? [] : [{
           id: String(i), name: layoutTitle(item, t) || t(item.groups[0].widget === 'fields' ? 'details' : item.groups[0].widget),
@@ -320,9 +379,9 @@ export function CardLayout(props: Props) {
               return <div key={s} data-layout-section={s} className="relative min-w-0">
                 {editing && <MoreButton className="absolute end-8 top-0 z-10 h-control-md w-6 rounded-md bg-surface!"
                   aria-label={t('section') + ' ' + (s + 1)} onClick={() => open({ tab: index, group: groups[0] })} />}
-                {layoutTitle(section, t) || section.collapsed ? <CardSection key={String(section.collapsed)} title={layoutTitle(section, t) || t('section') + ' ' + (s + 1)}
+                {layoutTitle(section, t) || section.collapsed ? <CardSection title={layoutTitle(section, t) || t('section') + ' ' + (s + 1)}
                   dark={dark} height={metrics.sectionHeight}
-                  expanded={!section.collapsed || (comments === index && groups.some(g => tab.groups[g].widget === 'comments'))}>
+                  disclosure={disclosure(index + '.section.' + s, !section.collapsed, groups.some(g => revealWidget(tab.groups[g])))}>
                   {content}
                 </CardSection> : content}
               </div>
@@ -337,7 +396,7 @@ export function CardLayout(props: Props) {
     {creation.dialog}
     {admin && editing && copy && location && <LayoutDialog {...props} variant={variant} version={copy.version} layout={layout} location={location}
       templates={selectedTemplate ? templates : undefined}
-      onApply={(layout, tab) => { change({ ...copy, layout }); switchTab(tab); inspect(undefined) }}
+      onApply={(layout, tab) => { setPreview({}); change({ ...copy, layout }); switchTab(tab); inspect(undefined) }}
       onClose={() => inspect(undefined)} onDiscard={() => {
         end()
         if (publish.isError) void current.refetch()

@@ -16,7 +16,7 @@ export type ColumnLayout = Record<string, ColumnStyle>
 export type VirtualTable = {
   height: number
   rowHeight?: number
-  /** Default width for a virtualized flat column set. */
+  /** Minimum automatic width for a virtualized flat column set. */
   columnWidth?: number
   columnLayout?: ColumnLayout
   /** A server page starts at offset. The full row count owns the scroll extent. */
@@ -64,17 +64,35 @@ function tracks(items: VirtualItem[], size: number, margin = 0) {
 
 type Entry = { id: string }
 
-function columnGeometry(columns: Entry[], layout: ColumnLayout | undefined, width: number | undefined, viewportWidth: number, endInset: number) {
-  if (!width || !layout) return
-  const styles: CSSProperties[] = []
+// Distribute whole pixels in visual order. A fully sized layout puts all
+// spare space in its last field without changing the saved width.
+function columnGeometry(columns: Entry[], layout: ColumnLayout, width: number | undefined,
+  viewportWidth: number, startInset: number) {
+  if (!width) return
+  const styles: (CSSProperties & { width: number })[] = []
   const pinned: number[] = []
-  let left = 0
-  let right = endInset
-  let explicit = false
+  let left = startInset
+  let right = 0
+  const available = viewportWidth - startInset
+  let free = available
+  let automatic = 0
+  for (const column of columns) {
+    const manual = layout[column.id]?.width
+    if (manual === undefined) automatic++
+    else free -= manual
+  }
+  const share = automatic ? Math.max(width, Math.floor(free / automatic)) : 0
+  let remainder = Math.max(0, free - share * automatic)
+  let total = 0
   for (const [index, column] of columns.entries()) {
     const item = layout[column.id]
-    const size = item?.width ?? width
-    explicit ||= item?.width !== undefined
+    let size = item?.width ?? share
+    if (item?.width === undefined && remainder > 0) {
+      const extra = Math.min(1, remainder)
+      size += extra
+      remainder -= extra
+    } else if (!automatic && index === columns.length - 1) size += remainder
+    total += size
     styles.push({ width: size })
     if (item?.pinned) {
       pinned.push(index)
@@ -85,19 +103,19 @@ function columnGeometry(columns: Entry[], layout: ColumnLayout | undefined, widt
   // Keep the middle columns reachable on narrow screens. Release both
   // edges temporarily instead of covering the entire scrollable area.
   if (left + right + 40 > viewportWidth) pinned.length = 0
-  left = 0
+  left = startInset
   for (const index of pinned) {
     const side = layout[columns[index].id].pinned!
-    const size = Number(styles[index].width)
+    const size = styles[index].width
     if (side === 'right') right -= size
     styles[index] = { width: size, position: 'sticky', zIndex: 1, [side]: side === 'left' ? left : right }
     if (side === 'left') left += size
   }
-  return { styles, pinned, explicit, signature: styles.map(item => item.width).join(',') }
+  return { styles, pinned, total, overflow: total - available, signature: styles.map(item => item.width).join(',') }
 }
 
 export function useTableWindow(
-  options: VirtualTable | undefined, rows: Entry[], columns: Entry[], flat: boolean, endInset = 0,
+  options: VirtualTable | undefined, rows: Entry[], columns: Entry[], flat: boolean, startInset = 0,
 ) {
   const viewport = useRef<HTMLDivElement>(null)
   const [viewportWidth, setViewportWidth] = useState(0)
@@ -110,16 +128,17 @@ export function useTableWindow(
       viewport.current = null
     }
   }, [])
-  const hasPinned = !!options?.columnLayout && Object.values(options.columnLayout).some(item => !!item.pinned)
+  const width = flat ? options?.columnWidth : undefined
   useLayoutEffect(() => {
     const element = viewport.current
-    if (!element || !hasPinned) return
-    const measure = () => setViewportWidth(element.clientWidth)
-    measure()
-    const observer = new ResizeObserver(measure)
+    if (!element || !width) return
+    setViewportWidth(element.clientWidth)
+    // A percentage-sized dialog can be a fraction of a CSS pixel wider
+    // than clientWidth. Give that remainder to an automatic column.
+    const observer = new ResizeObserver(([entry]) => setViewportWidth(entry.contentRect.width))
     observer.observe(element)
     return () => observer.disconnect()
-  }, [hasPinned])
+  }, [width])
   useLayoutEffect(() => {
     if (viewport.current) viewport.current.scrollTop = 0
   }, [options?.criteria])
@@ -135,10 +154,9 @@ export function useTableWindow(
   }, [])
   const offset = options?.pageOnly ? 0 : options?.offset ?? 0
   const total = options?.pageOnly ? rows.length : options?.total ?? offset + rows.length
-  const width = flat ? options?.columnWidth : undefined
   const layout = options?.columnLayout
-  const geometry = useMemo(() => columnGeometry(columns, layout, width, viewportWidth, endInset),
-    [columns, layout, width, viewportWidth, endInset])
+  const geometry = useMemo(() => columnGeometry(columns, layout ?? {}, width, viewportWidth, startInset),
+    [columns, layout, width, viewportWidth, startInset])
   const signature = geometry?.signature
   const height = options?.rowHeight ?? 41
   const rowFocus = focus?.row ? rows.findIndex(row => row.id === focus.row) : -1
@@ -155,7 +173,7 @@ export function useTableWindow(
   })
   const horizontal = useVirtualizer<HTMLDivElement, HTMLTableCellElement>({
     enabled: !!width, getScrollElement: () => viewport.current, count: columns.length,
-    horizontal: true, estimateSize: i => Number(geometry?.styles[i]?.width ?? width ?? 0), overscan: 1,
+    horizontal: true, scrollMargin: startInset, estimateSize: i => geometry?.styles[i]?.width ?? 0, overscan: 1,
     useFlushSync: false,
     onChange: axis => { if (axis.scrollDirection) directions.current.x = axis.scrollDirection },
     rangeExtractor: range => {
@@ -194,11 +212,11 @@ export function useTableWindow(
     mount, viewport, header, setFocus, offset, total, height, width,
     // Keep the table's scroll extent stable even when the virtualizer is
     // between measurements during a change of search criteria.
-    totalWidth: width ? geometry?.explicit ? geometry.styles.reduce((sum, item) => sum + Number(item.width), 0) : width * columns.length : undefined,
-    fixedWidth: geometry?.explicit,
+    totalWidth: geometry?.total,
+    overflow: geometry?.overflow ?? 0,
     styles: geometry?.styles,
     measure: vertical.measureElement,
     rows: options ? tracks(rowItems, vertical.getTotalSize(), margin) : undefined,
-    columns: width ? tracks(columnItems, horizontal.getTotalSize()) : undefined,
+    columns: width ? tracks(columnItems, horizontal.getTotalSize(), startInset) : undefined,
   }
 }

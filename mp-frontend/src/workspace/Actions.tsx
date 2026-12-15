@@ -102,8 +102,8 @@ export function useRecordAction(dark: boolean, csrfToken: string) {
   }
 }
 
-export function useListActions({ dark, csrfToken, schema, checked, ready }: Screen & {
-  checked?: ReadonlyMap<string, number>; ready: boolean
+export function useListActions({ dark, csrfToken, schema, checked, matching, ready }: Screen & {
+  checked?: ReadonlyMap<string, number>; matching?: boolean; ready: boolean
 }) {
   const { i18n, input } = useLabels(dark)
   const direct = useRecordAction(dark, csrfToken)
@@ -112,6 +112,8 @@ export function useListActions({ dark, csrfToken, schema, checked, ready }: Scre
   const available = actions.isError ? [] : actions.data?.filter(item => item.object === schema.object) ?? []
   const recordActions = available.filter(item => item.scope === 'record')
   const visible = available.filter(item => {
+    // Workflow launches require explicit IDs, never a filter or a selection token.
+    if (matching) return false
     if (!checked) return item.scope === 'object'
     return item.scope === 'selection' || (item.scope === 'record' && checked.size === 1)
   })

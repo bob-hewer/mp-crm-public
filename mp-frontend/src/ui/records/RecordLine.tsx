@@ -20,7 +20,7 @@ type LineProps = {
   date: ReactNode
   amount: ReactNode
   onOpen: () => void
-  selection?: { dark: boolean; label: string; checked: boolean; onChange: (checked: boolean) => void }
+  selection?: { dark: boolean; label: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }
 }
 
 export function RecordLine({ layout, title, reference, icon, branch, detail, status, person, date, amount, onOpen, selection }: LineProps) {
@@ -33,7 +33,7 @@ export function RecordLine({ layout, title, reference, icon, branch, detail, sta
   const checkbox = selection && (
     <div className="flex w-control-md shrink-0 justify-center">
       <CheckboxControl appearance={{ ...defaultAppearance, variant: 'none', dark: selection.dark }} label={selection.label}
-        checked={selection.checked} onCheckedChange={selection.onChange}>{false}</CheckboxControl>
+        checked={selection.checked} disabled={selection.disabled} onCheckedChange={selection.onChange}>{false}</CheckboxControl>
     </div>
   )
   if (layout === 'twoLines') return (

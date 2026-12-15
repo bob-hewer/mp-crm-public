@@ -13,7 +13,7 @@ const schema = { object: 'Album', revision: 'r1', maxHops: 1, fields: {
 const job = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', state: 'succeeded', processed: 1 }
 const preview = { headers: ['Title'], sample: [['First']], rows: 1, invalidRows: 0, errors: [],
   matches: { matched: 0, missing: 0, ambiguous: 0 }, columns: [{ column: 0, suggestedType: 'short_text' }] }
-type Options = { selected?: Map<string, number>; admin?: boolean; fields?: string[] }
+type Options = { selected?: Map<string, number>; hasExclusions?: boolean; admin?: boolean; fields?: string[] }
 function Exchange(options: Options) {
   const { command, dialog } = useExchange({ dark: false, csrfToken: 'csrf', schema, criteria: { search: 'spring' },
     fields: ['title'], canImport: true, ...options })!
@@ -40,6 +40,12 @@ it('exports the visible columns in order within the current search and exposes t
   expect(JSON.parse(String(init.body))).toEqual({
     object: 'Album', format: 'xlsx', query: { search: 'spring' }, columns: [{ field: 'title', header: 'Title' }],
   })
+})
+
+it('does not silently export excluded records from an all-matching selection', async () => {
+  await open({ hasExclusions: true })
+  expect(await screen.findByRole('button', { name: 'Start export' })).toBeDisabled()
+  expect(screen.getByRole('status')).toHaveTextContent('exclusions')
 })
 
 it('exports explicit IDs with reordered and renamed columns instead of the criteria', async () => {

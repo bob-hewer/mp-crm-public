@@ -34,13 +34,15 @@ type Preview = z.infer<typeof preview>
 type Column = { column: number; field: string; target?: string; newField?: { type: string; label: string } }
 const newTypes = ['short_text', 'long_text', 'integer', 'duration', 'decimal', 'boolean', 'date', 'datetime', 'url', 'phone', 'email', 'string_array']
 type Criteria = { filter?: object; search?: string }
-type Props = Screen & { criteria?: Criteria; fields?: string[]; canImport: boolean; admin?: boolean; selected?: Map<string, number> }
+type Props = Screen & {
+  criteria?: Criteria; fields?: string[]; canImport: boolean; admin?: boolean; selected?: Map<string, number>; hasExclusions?: boolean
+}
 
 function running(job?: Job) {
   return job?.state === 'queued' || job?.state === 'running'
 }
 
-export function useExchange({ schema, csrfToken, dark, criteria, fields, canImport, admin, selected }: Props) {
+export function useExchange({ schema, csrfToken, dark, criteria, fields, canImport, admin, selected, hasExclusions }: Props) {
   const { i18n, action, primary, t, problem } = useLabels(dark)
   const text = (name: string, values?: Record<string, number>) => i18n._('exchange.' + name, values)
   const messages = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
@@ -161,7 +163,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
     change(true)
     setFiles([])
     setJob(undefined)
-    setScope(selected?.size ? 'selected' : 'currentSelection')
+    setScope(selected?.size || hasExclusions ? 'selected' : 'currentSelection')
     setOrdering(false)
     setAliases({})
     setSkip(false)
@@ -304,10 +306,10 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
                   onClick={() => operation.mutate(!report ? 'read' : report.digest ? 'apply' : 'validate')} />
               </>}
             </> : <>
-              <Choice dark={dark} label={t('exportArea')} items={['all', 'currentSelection', ...selected?.size ? ['selected'] : []]}
-                value={scope} display={key => key === 'selected' ? t(key) + ' · ' + selected?.size : t(key)} disabled={busy}
+              <Choice dark={dark} label={t('exportArea')} items={['all', 'currentSelection', ...selected?.size || hasExclusions ? ['selected'] : []]}
+                value={scope} display={key => key === 'selected' && selected ? t(key) + ' · ' + selected.size : t(key)} disabled={busy}
                 change={value => { change(); setScope(value) }} />
-              {invalidScope && <Alert tone="warning" dark={dark} title={t('selectionLimit')} />}
+              {invalidScope && <Alert tone="warning" dark={dark} title={t(hasExclusions ? 'exportExclusions' : 'selectionLimit')} />}
               <CrmField {...field} fieldType="enum" label={text('format')}>
                 {control => <SelectControl {...control} items={['xlsx', 'csv']} value={format} emptyLabel={t('empty')}
                   itemLabels={{ xlsx: 'XLSX', csv: 'CSV' }} onValueChange={value => { change(); setFormat(value ?? 'xlsx') }} />}

@@ -27,7 +27,7 @@ export function FieldHelp({ description, issue, warning, beside, side = 'inline-
   // Fit short errors between the caption and its icon. In linear rows
   // anchor them after the control, away from the value being corrected.
   const help = (
-    <Hint content={content} tone={tone} pinned={pinned}
+    <Hint immediate content={content} tone={tone} pinned={pinned}
       placement={!pinned ? undefined : beside ? {
         anchor: beside, side, collisionAvoidance: { fallbackAxisSide: 'none' },
       } : {
