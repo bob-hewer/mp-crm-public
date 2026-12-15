@@ -6,6 +6,7 @@ import { createI18n } from '../i18n'
 import { Analytics, Board, canBoard } from './Boards'
 import { moveCard } from './board-model'
 import { colorPlan } from './record-colors'
+import { shareableSettings } from './record-view-settings'
 import { PreferencesContext, resolvePreferences } from './preferences'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -77,6 +78,31 @@ it('restores personal lanes by option key, drops inaccessible fields, and retain
   expect(JSON.parse(String(fetcher.mock.calls[0][1].body))).toMatchObject({
     columns: [{ value: 'new' }], query: { ...criteria, fields: ['name', 'phase'], sort: order },
   })
+})
+
+it('orders lanes by stable key and requests one precise total for all matching records per lane', async () => {
+  const price = { ...common, type: 'currency', settings: { currency: 'EUR' },
+    attributes: [{ ...attribute, key: 'priceValue', kind: 'decimal' }] }
+  const model = { ...schema, fields: { ...schema.fields, price } }
+  const boardTotal = { field: 'price', op: 'sum' as const }
+  const options = { groupBy: 'phase', laneOrder: ['done', null], boardTotal }
+  expect(shareableSettings(model, [], options)).toBe(true)
+  expect(shareableSettings(model, [], { ...options, laneOrder: ['missing'] })).toBe(false)
+  expect(shareableSettings(model, [], { ...options, boardTotal: { field: 'name', op: 'sum' } })).toBe(false)
+  const { fetcher } = mount(Board, body => 'kind' in body ?
+    { scope, groups: [{ keys: ['new'], values: ['9007199254740993.25'], drilldown: {} }] } :
+    { scope, columns: [{ items: [], total: 0 }, { items: [], total: 0 }, { items: [row], total: 25 }] },
+  { schema: model, options: { ...options, laneOrder: ['deleted', 'done', null, 'done'] } })
+  expect(await screen.findByRole('region', { name: 'New' })).toHaveTextContent('Acme')
+  await screen.findByText(/9,007,199,254,740,993.25 EUR/)
+  expect(screen.getByRole('region', { name: 'Done' })).toHaveTextContent('Sum · 0 EUR')
+  expect(screen.getAllByRole('region').map(region => region.getAttribute('aria-label'))).toEqual(['Kanban', 'Done', 'No value', 'New'])
+  const calls = fetcher.mock.calls.map(([, request]) => JSON.parse(String(request.body)))
+  expect(calls).toHaveLength(2)
+  expect(calls.find(call => call.kind === 'chart')).toMatchObject({
+    query: criteria, groupBy: ['phase'], measures: [{ op: 'sum', field: 'priceValue' }],
+  })
+  expect(calls.find(call => call.columns).columns).toEqual([{ value: 'done' }, { value: null }, { value: 'new' }])
 })
 
 it('projects color dependencies once without exposing them as card details, and hides rule-suppressed fields', async () => {

@@ -6,6 +6,7 @@ import ruPlanning from '../../resources/i18n/ru/planning.json'
 import enTasks from '../../resources/i18n/en/tasks.json'
 import ruTasks from '../../resources/i18n/ru/tasks.json'
 import type { RecordValues } from '../records'
+import { cardAnalytics, totalOperation } from './dashboard-source'
 
 export const objectKey = z.string().regex(/^[A-Z][A-Za-z0-9]{0,127}$/)
 export const catalog = z.object({
@@ -72,7 +73,7 @@ export function display(field: FieldInfo, values: RecordValues, name?: string): 
 const titleKey = z.enum(['main', 'details', 'taskOverview', 'taskRecordInfo']).optional()
 const fieldStyle = z.enum(['linear', 'tile'])
 const labelPixels = z.int().min(64).max(320)
-export const totalOperation = z.enum(['sum', 'avg', 'min', 'max', 'count'])
+export { totalOperation }
 const tableColumns = z.string().array().max(1000).refine(keys => new Set(keys).size === keys.length)
 const tableWidths = z.record(z.string(), z.int().min(40).max(4096))
 const relationTable = z.strictObject({
@@ -110,7 +111,8 @@ const placement = z.strictObject({
 export const group = z.strictObject({
   title: z.string(), titleKey, style: fieldStyle, labelWidth: labelPixels,
   width: z.enum(['half', 'full', 'column']),
-  widget: z.enum(['fields', 'comments', 'history', 'tasks', 'files', 'relations', 'recordActions']),
+  widget: z.enum(['fields', 'comments', 'history', 'tasks', 'files', 'relations', 'recordActions', 'analytics']),
+  analytics: cardAnalytics.safeExtend({ object: objectKey }).optional(),
   rows: z.string().array().array(), settings: z.record(z.string(), placement).optional(),
   section: z.int().nonnegative().optional(), collapsed: z.boolean().optional(), hideTitle: z.boolean().optional(),
 })
@@ -141,7 +143,7 @@ export function parseLayout(content: unknown, fields: string[], schema: Schema, 
     const placed = Array.from({ length: count }, () => new Set<string>())
     for (const item of tab.groups) {
       const section = placed[item.section ?? 0]
-      if (!section) return
+      if (!section || (item.widget === 'analytics') !== !!item.analytics) return
       if (item.widget !== 'fields' && item.widget !== 'relations' && item.rows.length) return
       if (item.widget === 'relations' && item.rows.some(row => row.some(name => !schema.fields[name]?.relation))) return
       // Older publications declared the heading as a body dependency. Validate the

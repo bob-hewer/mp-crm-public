@@ -21,8 +21,8 @@ import { changeSize } from '../ui/shell/shell-theme'
 import { resolveShell } from './appearance-model'
 import { defaultCalendarSource, globalCalendar, type CalendarSource } from './calendar-model'
 import { usePersonalDocument } from './record-view-settings'
-import { catalog, translateCatalog, type CatalogItem } from './schema'
-import { quiet, schemaQuery, useAccount, useLabels, useSessionCheck } from './runtime'
+import type { CatalogItem } from './schema'
+import { catalogQuery, schemaQuery, useAccount, useLabels, useSessionCheck } from './runtime'
 import { objectIcons } from './object-icons'
 import { AccountDialog } from './Accounts'
 import { cardEntry, PreferencesContext, recordOpening, useWorkspacePreferences, type ViewSource } from './preferences'
@@ -112,11 +112,7 @@ export default function Workspace({ session, appearance }: Props) {
     setFailed(false)
     openingKey.current = undefined
   }, [pathname, closeOverlay])
-  const result = useQuery({
-    ...quiet, queryKey: ['crm', 'catalog', subjectId],
-    select: (data: z.infer<typeof catalog>) => translateCatalog(data, locale),
-    queryFn: async ({ signal }) => catalog.parse(await request('records', { method: 'GET' }, signal)),
-  })
+  const result = useQuery(catalogQuery(subjectId, locale))
   const items = result.data?.items ?? []
   const visible = items.filter(item => item.navigation)
   const current = items.find(item => item.object === object)

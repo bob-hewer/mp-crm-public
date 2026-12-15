@@ -2,18 +2,18 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
 import { RecordRequestError } from '../records'
 import type { useWorkspacePreferences } from './preferences'
-import type { FieldInfo, Schema } from './schema'
+import type { Schema } from './schema'
 import { fieldVisible, totalOperation as operation } from './schema'
 import { colorPlan, colorSettings, colorTone, type ColorView } from './record-colors'
-import { boardFields, lanes } from './board-model'
+import { boardFields, columnTotal, lanes, maxTableMeasures } from './board-model'
+import { summary, validSummary } from './dashboard-model'
 import { calendarDisplay, calendarMapping, configuredSource } from './calendar-model'
 
 const kind = z.enum(['table', 'list', 'gallery', 'board', 'analytics', 'calendar'])
 const key = z.union([kind, z.guid()])
 const field = z.string().regex(/^[a-z][A-Za-z0-9]{0,127}$/)
-type Operation = z.infer<typeof operation>
-// Keep every displayed total in one presentation/analytics snapshot.
-export const maxTableMeasures = 16
+const lane = z.union([z.string(), z.boolean(), z.null()])
+export { columnTotal, maxTableMeasures }
 // Built-in table defaults can come from an imported workspace. A selected
 // saved view owns its complete column and sort definitions independently.
 const tab = z.strictObject({
@@ -28,14 +28,17 @@ const tab = z.strictObject({
   locked: z.boolean().optional(),
   groupBy: field.optional(),
   extra: field.array().optional(),
-  hidden: z.array(z.union([z.string(), z.boolean(), z.null()])).optional(),
+  hidden: lane.array().optional(),
+  laneOrder: lane.array().max(32).optional(),
+  boardTotal: z.strictObject({ field, op: operation }).nullable().optional(),
   colorColumns: z.boolean().optional(),
-  laneColors: z.array(z.strictObject({ key: z.union([z.string(), z.boolean(), z.null()]), tone: colorTone })).optional(),
+  laneColors: z.array(z.strictObject({ key: lane, tone: colorTone })).optional(),
   boardColors: colorSettings.optional(),
   tableColors: colorSettings.optional(),
   totals: z.record(field, operation).optional(),
   calendar: calendarMapping.optional(),
   display: calendarDisplay.optional(),
+  summary: summary.nullable().optional(),
   analyticsBy: z.union([field, z.literal('$all')]).optional(),
   measure: z.union([field, z.literal('$count')]).optional(),
 })
@@ -79,18 +82,6 @@ export function parentFields(schema: Schema) {
   })
 }
 
-export function columnTotal(field?: FieldInfo) {
-  if (!field || field.multiple || field.relation || !fieldVisible(field, 'list')) return
-  const attr = field.attributes.find(item => item.role === 'value' && item.operators?.length)
-  if (!attr || !['integer', 'decimal', 'date', 'datetime', 'text', 'boolean', 'uuid'].includes(attr.kind)) return
-  const currency = field.settings?.currency
-  const unit = field.type === 'currency' && typeof currency === 'string' && /^[A-Z]{3}$/.test(currency) ? currency : undefined
-  const numeric = (attr.kind === 'integer' || attr.kind === 'decimal') && (field.type !== 'currency' || !!unit)
-  const operations: Operation[] = numeric ? operation.options :
-    attr.kind === 'date' || attr.kind === 'datetime' ? ['min', 'max', 'count'] : ['count']
-  return { attr, operations, unit }
-}
-
 export function tableMeasures(schema: Schema, columns: string[], totals: ViewSettings['totals']) {
   const visible = new Set(columns)
   return Object.entries(totals ?? {}).flatMap(([column, op]) => {
@@ -104,6 +95,9 @@ export function tableMeasures(schema: Schema, columns: string[], totals: ViewSet
 // Shared documents can be read by every workspace user. Recheck even a
 // restored preference against the current catalog before publishing it.
 export function shareableSettings(schema: Schema, views: ColorView[], options: ViewSettings) {
+  if (options.summary && !validSummary(schema, options.summary)) return false
+  const total = options.boardTotal
+  if (total && (!Object.hasOwn(schema.fields, total.field) || !columnTotal(schema.fields[total.field])?.operations.includes(total.op))) return false
   const totals = Object.keys(options.totals ?? {})
   if (totals.length > maxTableMeasures || tableMeasures(schema, totals, options.totals).length !== totals.length) return false
   if (options.calendar && !configuredSource(schema, options.calendar)) return false
@@ -118,9 +112,10 @@ export function shareableSettings(schema: Schema, views: ColorView[], options: V
       options.analyticsBy && options.analyticsBy !== '$all' && !names.has(options.analyticsBy) ||
       options.measure && options.measure !== '$count' && !visible.some(([, field]) =>
         field.attributes.some(attr => attr.key === options.measure))) return false
-  if (!options.groupBy) return !options.hidden?.length && !options.laneColors?.length
+  if (!options.groupBy) return !options.hidden?.length && !options.laneColors?.length && !options.laneOrder?.length
   if (!boardFields(schema).includes(options.groupBy)) return false
   const allowed = new Set(lanes(schema.fields[options.groupBy], key => key).map(item => item.value))
+  if (options.laneOrder?.some(key => !allowed.has(key)) || new Set(options.laneOrder).size !== (options.laneOrder?.length ?? 0)) return false
   return !options.hidden?.some(key => !allowed.has(key)) && !options.laneColors?.some(item => !allowed.has(item.key))
 }
 
@@ -187,13 +182,15 @@ export function useViewSettings(object: string, preferences?: WorkspacePreferenc
       const base = tabs[id]
       // Lanes belong to one grouping field, even when two fields share a key.
       const changed = base?.groupBy && personal.groupBy && personal.groupBy !== base.groupBy
-      tabs[id] = { ...base, ...changed && { hidden: [], laneColors: [] }, ...personal }
+      tabs[id] = { ...base, ...changed && { hidden: [], laneColors: [], laneOrder: [] }, ...personal }
     }
     return tabs
   }, [baseline.data, current.tabs])
   function update(id: string, patch: ViewSettings) {
     const previous = current.tabs?.[id] ?? {}
-    const next = Object.fromEntries(Object.entries({ ...previous, ...patch }).filter(([, value]) => value !== undefined))
+    const changed = patch.groupBy && tabs[id]?.groupBy && patch.groupBy !== tabs[id].groupBy
+    const merged = { ...previous, ...changed && { hidden: [], laneColors: [], laneOrder: [] }, ...patch }
+    const next = Object.fromEntries(Object.entries(merged).filter(([, value]) => value !== undefined))
     if (JSON.stringify(previous) === JSON.stringify(next)) return
     setDraft({ ...current, tabs: { ...current.tabs, [id]: tab.parse(next) } })
   }

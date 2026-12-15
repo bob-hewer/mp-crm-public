@@ -25,6 +25,11 @@ const schema: Schema = {
 const row = { object: schema.object, id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', values: { title: 'Blue', author: 'K.' } }
 const compact = '/api/web/records/Album/layouts/compact'
 const detail = '/api/web/records/Album/layouts/detail'
+const analytics = {
+  id: 'tracks', object: 'Track', title: 'Tracks', kind: 'metric', op: 'count', relationField: 'album',
+  filter: { field: 'name', op: 'contains', value: 'Blue' },
+} as const
+
 function response(content: Layout, version = 5, model = schema) {
   return Response.json({ schema: model, layout: { content, version, revision: model.revision, fields: layoutFields(content) } })
 }
@@ -46,6 +51,33 @@ function mount(respond: (url: string, init: RequestInit) => Response, admin = tr
 const click = async (name: string) => userEvent.click(await screen.findByRole('button', { name }))
 const fill = (name: string, value: string) => fireEvent.change(screen.getByRole('textbox', { name }), { target: { value } })
 afterEach(() => vi.unstubAllGlobals())
+
+it('restricts a card metric to its current record and never queries a removed relation', async () => {
+  const album = { ...field('album'), type: 'relation', targets: ['Album'], relation: 'one',
+    attributes: [{ key: 'albumId', role: 'id', kind: 'uuid', sortable: true, operators: ['has'] }] }
+  const source = { ...schema, object: 'Track', fields: { name: field('name'), album } }
+  const layout: Layout = [{ title: '', groups: [
+    { ...blank(0, 'analytics'), analytics, title: 'Tracks' },
+    { ...blank(0, 'analytics'), analytics: { ...analytics, id: 'old', relationField: 'removed' }, title: 'Old' },
+  ] }]
+  const reads: unknown[] = []
+  vi.stubGlobal('WebSocket', class { close() {} })
+  mount((url, init) => {
+    if (url === compact) return response(layout)
+    if (url === '/api/web/records/Track/schema') return Response.json(source)
+    if (url === '/api/web/presentation/analytics') {
+      reads.push(JSON.parse(String(init.body)))
+      return Response.json({ scope: { revision: 'r1', acl: 1, cursor: 1, objects: ['Track'] },
+        groups: [{ keys: [], values: [27], drilldown: {} }] })
+    }
+    throw new Error(url)
+  })
+  await screen.findByText('27')
+  await screen.findByText(/source has changed/)
+  expect(reads).toEqual([{ object: 'Track', kind: 'metric', measures: [{ op: 'count' }], query: {
+    filter: { op: 'and', args: [analytics.filter, { field: 'album', op: 'has', value: row.id }] },
+  } }])
+})
 
 it('drops an unlinked new node only after the last reference in the draft disappears', () => {
   const child = { object: 'Artist', id: '8570cdd4-ec3b-41fd-92b5-48a685fd58a7', values: {} }

@@ -6,8 +6,6 @@ import (
 	"math"
 	"slices"
 	"strings"
-
-	"mpcrm/internal/core/expressions"
 )
 
 type dashboardTab struct {
@@ -22,10 +20,10 @@ type dashboardPlacement struct {
 	Y, Height       float64
 	HideTitle       bool
 	Analytics       struct {
-		Type, ObjectKey, Aggregate, Field, GroupBy, Chart, Legend, PresetID, TextColor, Alignment string
-		Columns                                                                                   []string
-		Filters                                                                                   []any
-		PipelineMetric                                                                            json.RawMessage
+		Type, ObjectKey, Aggregate, Field, GroupBy, Chart, Legend, PresetID, RelationField, TextColor, Alignment string
+		Columns                                                                                                  []string
+		Filters                                                                                                  []any
+		PipelineMetric                                                                                           json.RawMessage
 	}
 }
 
@@ -67,7 +65,7 @@ func (b *presentationBuilder) dashboard(d *display, raw any) error {
 					return bad
 				}
 			}
-			widget, warning := b.dashboardWidget(d.user, w, src.Filters[w.Analytics.ObjectKey])
+			widget, warning := b.dashboardWidget(d.user, w, src.Filters[w.Analytics.ObjectKey], false)
 			if warning != "" {
 				b.warn(warning)
 			}
@@ -85,7 +83,7 @@ func (b *presentationBuilder) dashboard(d *display, raw any) error {
 	return nil
 }
 
-func (b *presentationBuilder) dashboardWidget(user string, w dashboardPlacement, global []any) (map[string]any, string) {
+func (b *presentationBuilder) dashboardWidget(user string, w dashboardPlacement, global []any, cardScope bool) (map[string]any, string) {
 	src := w.Analytics
 	object := DestinationObject(src.ObjectKey)
 	// Dashboard widgets have no card scope in v1. A leftover relationField
@@ -138,32 +136,23 @@ func (b *presentationBuilder) dashboardWidget(user string, w dashboardPlacement,
 	if !slices.Contains([]string{"count", "sum", "avg", "min", "max"}, op) {
 		return nil, "legacy_dashboard_widget"
 	}
+	temporal := false
 	if op != "count" {
 		key := viewFieldKey(object, src.Field)
-		field, kind, ok := b.listField(object, key)
-		if !ok || kind.Collection || field.Type == "currency" && field.Settings["currency"] == nil {
+		var attribute string
+		attribute, temporal = b.aggregateField(object, key, op)
+		if attribute == "" {
 			return nil, "legacy_dashboard_widget"
 		}
-		for _, attr := range kind.Attributes {
-			if attr.Role == "value" && (attr.Kind == "integer" || attr.Kind == "decimal") {
-				name := key + attr.Suffix
-				if use := b.cat.AttributeUse(object, name); use.Visible && use.Filterable {
-					result["field"] = name
-				}
-				break
-			}
-		}
-		if result["field"] == nil {
-			return nil, "legacy_dashboard_widget"
-		}
+		result["field"] = attribute
+		field, _, _ := b.cat.RecordField(object, key)
 		if field.Type == "currency" {
 			result["unit"] = field.Settings["currency"]
 		}
 	}
-	result["kind"], result["op"] = kind, op
 	// Do not broaden an aggregate by dropping one of its filters.
 	conditions := viewFilter{presentationBuilder: b, object: object}
-	filter, valid := conditions.convert(slices.Concat(global, src.Filters))
+	filter, valid := conditions.group("and", slices.Concat(global, src.Filters))
 	if !valid || b.viewLinks[src.PresetID] {
 		return nil, "legacy_dashboard_filter"
 	}
@@ -178,9 +167,6 @@ func (b *presentationBuilder) dashboardWidget(user string, w dashboardPlacement,
 				filter = view.Spec.Filter
 			} else if len(view.Spec.Filter) > 0 {
 				filter = entityJSON(map[string]any{"op": "and", "args": []json.RawMessage{filter, view.Spec.Filter}})
-				if _, err := expressions.BindPredicate(b.cat, object, "", []json.RawMessage{filter}); err != nil {
-					return nil, "legacy_dashboard_filter"
-				}
 			}
 			break
 		}
@@ -189,10 +175,27 @@ func (b *presentationBuilder) dashboardWidget(user string, w dashboardPlacement,
 		}
 	}
 	if len(filter) > 0 {
+		if !conditions.valid(filter, cardScope) {
+			return nil, "legacy_dashboard_filter"
+		}
 		result["filter"] = filter
 	}
-	if w.HideTitle || src.Type == "metric" && (src.TextColor != "" || src.Alignment != "" && src.Alignment != "left") ||
-		src.Type == "chart" && src.Legend == "below" {
+	if temporal && src.Type == "chart" {
+		// Calendar values are not numeric heights or slice sizes. Retain the
+		// grouped query and its drilldown as a summary with one measure.
+		result["kind"] = "summary"
+		result["summary"] = map[string]any{
+			"groupBy":  []any{result["group"]},
+			"measures": []any{map[string]any{"op": op, "field": result["field"]}},
+		}
+		delete(result, "group")
+		delete(result, "field")
+		b.warn("legacy_dashboard_chart_table")
+	} else {
+		result["kind"], result["op"] = kind, op
+	}
+	// The dashboard already shows a legend below each chart.
+	if w.HideTitle || src.Type == "metric" && (src.TextColor != "" || src.Alignment != "" && src.Alignment != "left") {
 		return result, "legacy_dashboard_style"
 	}
 	return result, ""

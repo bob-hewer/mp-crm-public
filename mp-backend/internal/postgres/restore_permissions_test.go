@@ -1,0 +1,57 @@
+package postgres
+
+import (
+	"maps"
+	"slices"
+	"testing"
+
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/transfer"
+)
+
+func TestRestoreArchiveTaskFolderPermissions(t *testing.T) {
+	f := publishedFactoryFixture(t)
+	ctx := t.Context()
+	type obj = map[string]any
+	admin, common, editor := records.NewID(), records.NewID(), records.NewID()
+	row := func(id string, values obj) obj {
+		values["record_id"] = id
+		return obj{"identity": obj{"id": id, "created_by_user_id": admin}, "values": values, "relations": obj{}}
+	}
+	archive := migrationArchive(t, obj{
+		"records:User":          obj{admin: row(admin, obj{"displayName": "Owner", "isSystemAdministrator": true})},
+		"records:Role":          obj{common: row(common, obj{"name": "Everyone", "systemKey": "common"}), editor: row(editor, obj{"name": "Editor"})},
+		"entity:TaskListFolder": obj{"key": "TaskListFolder", "formatVersion": 2, "serviceManaged": true, "access": obj{"ownerField": "owner"}},
+		"access": obj{
+			"access_role_permission/1": obj{"role_id": common, "object_key": "$admin.crm", "action": "read", "scope": "all"},
+			"access_role_permission/2": obj{"role_id": common, "object_key": "*", "action": "read", "scope": "all"},
+			"access_role_permission/3": obj{"role_id": common, "object_key": "TaskListFolder", "action": "read", "scope": "denied", "field_key": "position"},
+			"access_role_permission/4": obj{"role_id": editor, "object_key": "TaskListFolder", "action": "update", "scope": "all"},
+			"access_role_permission/5": obj{"role_id": editor, "object_key": "TaskListFolder", "action": "delete", "scope": "own"},
+		},
+	})
+	process := func(digest string) (transfer.Review, error) {
+		return archive.Process(ctx, f.actor, transfer.Selection{Restore: true}, digest, f.catalog, f.repo)
+	}
+	preview, err := process("")
+	if err != nil || !slices.Equal(preview.Warnings, []string{"legacy_permission_folder", "legacy_permission_module"}) || f.catalog.Snapshot().Digest() != f.base {
+		t.Fatal(err, preview.Warnings)
+	}
+	done, err := process(preview.Digest)
+	if err != nil || done.Revision == f.base || !slices.Equal(done.Warnings, preview.Warnings) {
+		t.Fatal(err, done.Warnings)
+	}
+	f.launch(t)
+	cat := f.catalog.Snapshot()
+	// No other factory General privileges should survive a complete policy.
+	read, ok := cat.RecordACL("TaskFolder", map[string]bool{metadata.GeneralRoleID: true})
+	if !ok || len(read.Grants) != 1 || read.Grants[0].Action != "read" || read.Grants[0].Scope != "all" ||
+		!maps.Equal(read.Grants[0].FieldAccess, map[string]metadata.AccessLevel{"position": metadata.AccessNone}) {
+		t.Fatal(read)
+	}
+	write, ok := cat.RecordACL("TaskFolder", map[string]bool{editor: true})
+	if !ok || len(write.Grants) != 1 || write.Grants[0].Action != "update" || write.Grants[0].Scope != "all" {
+		t.Fatal(write)
+	}
+}

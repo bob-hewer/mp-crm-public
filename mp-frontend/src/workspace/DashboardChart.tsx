@@ -3,7 +3,7 @@ import { ButtonControl } from '../ui/ActionControls'
 import { color } from '../ui/order-theme'
 import { useBoardLabels } from './Boards'
 import { quantity, type Group } from './board-model'
-import type { Widget } from './dashboard-model'
+import type { WidgetSource } from './dashboard-source'
 import { useFieldDisplay } from './field-display'
 import { paint } from './pipeline'
 import { options, type FieldInfo } from './schema'
@@ -12,7 +12,7 @@ const palette = ['blue', 'emerald', 'amber', 'violet', 'rose', 'cyan', 'lime', '
 const axis = { stroke: 'var(--color-muted)', fontSize: 11, tickLine: false, axisLine: false }
 
 export function DashboardChart({ widget, field, groups, dark, measure, select }: {
-  widget: Widget; field: FieldInfo; groups: Group[]; dark: boolean; measure: string
+  widget: WidgetSource; field: FieldInfo; groups: Group[]; dark: boolean; measure: string
   select: (group: Group, title: string) => void
 }) {
   const { i18n, b, action } = useBoardLabels(dark)

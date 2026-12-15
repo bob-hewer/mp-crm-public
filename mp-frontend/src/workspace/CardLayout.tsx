@@ -1,7 +1,7 @@
 import { DragDropProvider, PointerSensor } from '@dnd-kit/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { IconLayoutDashboard } from '@tabler/icons-react'
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { lazy, Suspense, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { request, RecordRequestError, type DraftNode, type RecordProjection } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { CardSection } from '../ui/card/CardSection'
@@ -39,6 +39,7 @@ type Props = Screen & Pick<RecordInputProps, 'onOpen' | 'onInvalid' | 'onChange'
   disabled?: boolean; publishing?: (busy: boolean) => void; focusComments?: string; stages?: ReactNode
 }
 
+const CardAnalyticsWidget = lazy(() => import('./CardAnalyticsWidget'))
 const sensors = [PointerSensor, SlotKeyboard]
 const columns = ['', '', '@3xl:grid-cols-2', '@3xl:grid-cols-2 @5xl:grid-cols-3',
   '@3xl:grid-cols-2 @5xl:grid-cols-3 @7xl:grid-cols-4']
@@ -230,7 +231,10 @@ export function CardLayout(props: Props) {
         </FieldLayoutGroup>
       </FieldSet> :
       <div inert={editing}>{!version ? <p className="p-2 text-sm text-muted">{t('saveFirst')}</p> :
-        group.widget === 'recordActions' ? <CardActionWidget {...props} id={row.id} /> :
+        group.widget === 'analytics' ? group.analytics && <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+          <CardAnalyticsWidget widget={group.analytics} object={schema.object} id={row.id}
+            csrfToken={csrfToken} dark={dark} onOpen={props.onOpen} />
+        </Suspense> : group.widget === 'recordActions' ? <CardActionWidget {...props} id={row.id} /> :
           <Activity {...props} id={row.id} widget={group.widget} />}</div>
     const span = group.width === 'full' ? 'col-span-full' :
       group.width === 'half' && count >= 3 ? (count === 4 ? '@7xl:col-span-2' : '@5xl:col-span-2') : ''

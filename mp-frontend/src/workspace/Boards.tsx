@@ -1,5 +1,6 @@
 import { Button } from '@base-ui/react/button'
 import { useInfiniteQuery, useMutation, useQueries, useQuery } from '@tanstack/react-query'
+import { IconArrowDown, IconArrowUp } from '@tabler/icons-react'
 import { useState } from 'react'
 import type { LiveQuery } from '../record-live'
 import { RecordRequestError, type RecordRow } from '../records'
@@ -16,21 +17,24 @@ import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { CrmField } from '../ui/CrmField'
 import { CheckboxControl } from '../ui/ValueControls'
 import { RecordBoard } from '../ui/records/RecordBoard'
+import { RecordList } from '../ui/records/RecordList'
 import { RecordCard } from '../ui/records/RecordCard'
 import { RecordTable } from '../ui/records/RecordTable'
 import { ShellLoading } from '../ui/shell/ShellLoading'
-import { Choice } from './BuilderFields'
+import { Choice, Toggle } from './BuilderFields'
+import { SummarySettings, SummaryTable } from './DashboardSummary'
+import { summaryRequest, validSummary, type Summary } from './dashboard-model'
 import {
-  boardFields, chart, dataset, details, dimensions, lanes, measuresFor, moveCard, readBoard, titleKey,
-  type BoardRequest, type Criteria, type Group,
+  boardFields, chart, columnTotal, dataset, details, dimensions, formatMeasure, lanes, measuresFor, moveCard, readBoard, titleKey,
+  type BoardRequest, type Criteria, type Group, type Lane,
 } from './board-model'
 import { paint } from './pipeline'
 import { usePresentationUpdates } from './presentation'
-import { useDatasetPages } from './DatasetSubscriptions'
+import { DatasetSubscriptions, useDatasetPages, useDatasetUpdates } from './DatasetSubscriptions'
 import { quiet, type Screen, useLabels } from './runtime'
 import { useFieldDisplay } from './field-display'
 import { fieldVisible, label, type CatalogItem, type Schema } from './schema'
-import type { ViewSettings } from './record-view-settings'
+import { tableMeasures, type ViewSettings } from './record-view-settings'
 import type { ColorPlan } from './record-colors'
 
 type Props = Screen & {
@@ -59,53 +63,103 @@ export function canBoard(schema: Schema) {
   return boardFields(schema).length > 0
 }
 
-export function Board(props: Props) {
-  const { dark, schema } = props
-  const { i18n, b, t, input } = useBoardLabels(dark)
-  const fields = boardFields(schema)
-  const [draft, setDraft] = useState<ViewSettings>()
-  const settings = { ...props.options, ...draft }
-  const groupBy = settings.groupBy && fields.includes(settings.groupBy) ? settings.groupBy : fields[0]
-  if (!groupBy) return <p className="m-auto">{t('noFields')}</p>
-  const groups = lanes(schema.fields[groupBy], b)
-  // An option's position may change when the object is republished.
-  const omitted = !settings.groupBy || settings.groupBy === groupBy ? settings.hidden ?? [] : []
-  const hidden = groups.flatMap((group, index) => omitted.includes(group.value) ? [index] : [])
-  if (hidden.length === groups.length) hidden.length = 0
+function BoardSettings({ schema, dark, options, updateSettings, onCloseSettings, initialGroup }: Props & { initialGroup: string }) {
+  const { i18n, b, t, input, action } = useBoardLabels(dark)
+  const [draft, setDraft] = useState<ViewSettings>({})
+  const settings = { ...options, ...draft }
+  const groupBy = draft.groupBy ?? initialGroup
+  const groups = lanes(schema.fields[groupBy], b, draft.laneOrder ?? (options?.groupBy === groupBy ? options.laneOrder : undefined))
+  const hidden = hiddenLanes(groups, groupBy, settings)
   const items = Object.keys(schema.fields).filter(key => fieldVisible(schema.fields[key], 'list') && key !== groupBy && key !== titleKey(schema))
   const shown = (settings.extra ?? ['createdBy', 'updatedAt']).filter(key => items.includes(key))
-  function close() {
-    if (draft && props.updateSettings) {
-      props.updateSettings({ groupBy, hidden: hidden.map(index => groups[index].value), extra: shown,
-        ...props.options?.groupBy !== groupBy && { laneColors: [] } })
-      setDraft(undefined)
-    }
-    props.onCloseSettings?.()
+  const totals = Object.keys(schema.fields).filter(key => columnTotal(schema.fields[key]))
+  const total = settings.boardTotal
+  const operations = total && totals.includes(total.field) && columnTotal(schema.fields[total.field])?.operations
+  const active = operations && operations.includes(total.op) ? total : undefined
+  function move(group: Lane, to: number) {
+    const next = groups.map(item => item.value)
+    next.splice(to, 0, ...next.splice(groups.indexOf(group), 1))
+    setDraft({ ...draft, laneOrder: next })
   }
-  return <FieldSet usage="admin" locale={i18n.locale}>
-    {props.settingsOpen && props.onCloseSettings && <Modal open onClose={close} title={t('viewSettings')}>
-      <div className="grid w-[30rem] max-w-full grid-cols-1 gap-3 p-3">
-        <Choice dark={dark} label={b('group')} items={fields} display={key => label(key, schema.fields[key])}
-          value={groupBy} change={value => setDraft({ ...draft, groupBy: value, hidden: [], laneColors: [] })} />
-        {!!items.length && <CrmField dark={dark} standalone widthUnits="full" fieldType="multi_enum" label={t('fields')}>
-          {control => <MultiChoiceControl {...control} items={items} value={shown} onValueChange={extra => setDraft({ ...draft, extra })}
-            itemLabels={Object.fromEntries(items.map(key => [key, label(key, schema.fields[key])]))}
-            emptyLabel={t('empty')} removeLabel={t('remove')} />}
-        </CrmField>}
-        <h2 className="font-semibold">{t('visibleLanes')}</h2>
-        <div className="grid max-h-[35dvh] grid-cols-1 justify-items-start overflow-auto">
-          {groups.map((group, index) => <CheckboxControl key={index} appearance={{ ...input, variant: 'none' }}
-            label={group.label} checked={!hidden.includes(index)} disabled={hidden.length + 1 === groups.length && !hidden.includes(index)}
-            onCheckedChange={value => {
-              const next = value ? hidden.filter(column => column !== index) : [...hidden, index]
-              setDraft({ ...draft, groupBy, hidden: next.map(column => groups[column].value) })
-            }} />)}
-        </div>
-        <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={close} />
+  function close() {
+    if (Object.keys(draft).length) updateSettings?.({ ...draft, groupBy, hidden: [...hidden], extra: shown })
+    onCloseSettings?.()
+  }
+  return <Modal open onClose={close} title={t('viewSettings')}>
+    <div className="grid max-h-[80dvh] w-[30rem] max-w-full grid-cols-1 gap-3 overflow-auto p-3">
+      <Choice dark={dark} label={b('group')} items={boardFields(schema)} display={key => label(key, schema.fields[key])}
+        value={groupBy} change={value => setDraft({ ...draft, groupBy: value, hidden: [], laneColors: [], laneOrder: [] })} />
+      {!!items.length && <CrmField dark={dark} standalone widthUnits="full" fieldType="multi_enum" label={t('fields')}>
+        {control => <MultiChoiceControl {...control} items={items} value={shown} onValueChange={extra => setDraft({ ...draft, extra })}
+          itemLabels={Object.fromEntries(items.map(key => [key, label(key, schema.fields[key])]))}
+          emptyLabel={t('empty')} removeLabel={t('remove')} />}
+      </CrmField>}
+      {!!totals.length && <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <Choice dark={dark} label={t('columnTotal')} items={['$none', ...totals]} value={active?.field ?? '$none'}
+          display={key => key === '$none' ? t('total.none') : label(key, schema.fields[key])}
+          change={field => {
+            const source = columnTotal(schema.fields[field])
+            setDraft({ ...draft, boardTotal: source ? { field, op: source.operations[0] } : null })
+          }} />
+        {active && operations && <Choice dark={dark} label={b('measure')} items={operations} value={active.op}
+          display={op => t('total.' + op)} change={value => {
+            const op = operations.find(item => item === value)
+            if (op) setDraft({ ...draft, boardTotal: { ...active, op } })
+          }} />}
+      </div>}
+      <h2 className="font-semibold">{t('visibleLanes')}</h2>
+      <div className="max-h-[35dvh] overflow-auto">
+        <RecordList label={t('visibleLanes')} emptyLabel={t('empty')} data={groups} rowId={group => JSON.stringify(group.value)}
+          moveLabel={group => t('move') + ' · ' + group.label} onReorder={(group, _, to) => move(group, to)}>
+          {group => {
+            const index = groups.indexOf(group)
+            const visible = !hidden.has(group.value)
+            return <div className="flex min-w-0 flex-1 items-center gap-1">
+              <CheckboxControl appearance={{ ...input, variant: 'none' }} label={group.label} checked={visible}
+                disabled={visible && hidden.size + 1 === groups.length} onCheckedChange={checked => {
+                  const next = new Set(hidden)
+                  if (checked) next.delete(group.value)
+                  else next.add(group.value)
+                  setDraft({ ...draft, hidden: [...next] })
+                }} />
+              <span className="ms-auto" />
+              <ButtonControl label={i18n._('builder.moveUp') + ' · ' + group.label} appearance={action} iconOnly leading={<IconArrowUp />}
+                disabled={!index} onClick={() => move(group, index - 1)} />
+              <ButtonControl label={i18n._('builder.moveDown') + ' · ' + group.label} appearance={action} iconOnly leading={<IconArrowDown />}
+                disabled={index === groups.length - 1} onClick={() => move(group, index + 1)} />
+            </div>
+          }}
+        </RecordList>
       </div>
-    </Modal>}
-    <Columns {...props} key={JSON.stringify([schema.object, schema.revision, groupBy, props.criteria, props.order, hidden, shown, props.decoration?.fields])}
-      groupBy={groupBy} hidden={hidden} extra={shown} />
+      <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={close} />
+    </div>
+  </Modal>
+}
+
+function hiddenLanes(groups: Lane[], groupBy: string, settings?: ViewSettings) {
+  const omitted = settings?.groupBy && settings.groupBy !== groupBy ? [] : settings?.hidden
+  const hidden = new Set(groups.filter(group => omitted?.includes(group.value)).map(group => group.value))
+  if (hidden.size === groups.length) hidden.clear()
+  return hidden
+}
+
+export function Board(props: Props) {
+  const { dark, schema, options } = props
+  const { i18n, b, t } = useBoardLabels(dark)
+  const fields = boardFields(schema)
+  const groupBy = options?.groupBy && fields.includes(options.groupBy) ? options.groupBy : fields[0]
+  if (!groupBy) return <p className="m-auto">{t('noFields')}</p>
+  const all = lanes(schema.fields[groupBy], b, options?.groupBy === groupBy ? options.laneOrder : undefined)
+  const hidden = hiddenLanes(all, groupBy, options)
+  const groups = all.filter(group => !hidden.has(group.value))
+  const extra = (options?.extra ?? ['createdBy', 'updatedAt']).filter(key => key !== groupBy && key !== titleKey(schema)
+    && Object.hasOwn(schema.fields, key) && fieldVisible(schema.fields[key], 'list'))
+  const identity = [schema.object, schema.revision, groupBy, props.criteria, props.order, groups.map(g => g.value), extra, props.decoration?.fields]
+  return <FieldSet usage="admin" locale={i18n.locale}>
+    {props.settingsOpen && props.onCloseSettings && <BoardSettings key={schema.revision} {...props} initialGroup={groupBy} />}
+    <DatasetSubscriptions csrfToken={props.csrfToken} mode="periodic">
+      <Columns {...props} key={JSON.stringify(identity)} groupBy={groupBy} groups={groups} extra={extra} />
+    </DatasetSubscriptions>
   </FieldSet>
 }
 
@@ -117,12 +171,15 @@ export function LoadError({ error, dark, reload }: { error: unknown; dark: boole
   </div>
 }
 
-function Columns(props: Props & { groupBy: string; hidden: number[]; extra: string[] }) {
+function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string[] }) {
   const { schema, groupBy, open, dark, csrfToken, criteria } = props
-  const { b, t, action } = useBoardLabels(dark)
+  const { b, t, action, i18n } = useBoardLabels(dark)
   const display = useFieldDisplay()
-  const field = schema.fields[groupBy]
-  const groups = lanes(field, b).filter((_, index) => !props.hidden.includes(index))
+  const { groups } = props
+  const setting = props.options?.boardTotal
+  const total = setting && tableMeasures(schema, [setting.field], { [setting.field]: setting.op })[0]
+  // One grouped request covers the complete selection, including unloaded cards.
+  const totals = useGroups(props, criteria, groupBy, total ? [{ op: total.op, field: total.field }] : [])
   const width = Math.min(480, Math.max(240, Math.round((props.kanbanWidth ?? 300) / 20) * 20))
   const canMove = !!props.item?.actions.includes('update')
   const title = titleKey(schema)
@@ -151,17 +208,22 @@ function Columns(props: Props & { groupBy: string; hidden: number[]; extra: stri
     void result.refetch()
     for (const page of pages) void page.refetch()
   }
-  usePresentationUpdates(current?.scope, csrfToken, reload)
+  const refreshTotals = () => { if (total) void totals.refetch() }
+  useDatasetUpdates(current?.scope, csrfToken, reload)
+  useDatasetUpdates(totals.data?.scope, csrfToken, refreshTotals)
   const move = useMutation({
     ...quiet,
     mutationFn: ({ row, index }: { row: RecordRow; index: number }) => {
       if (!canMove || !groups[index].active) throw new RecordRequestError(403)
       return moveCard(props, row, groupBy, groups[index].value)
     },
-    onSettled: reload,
+    onSettled: () => { reload(); refreshTotals() },
   })
   if (result.isError) return <LoadError error={result.error} dark={dark} reload={reload} />
   if (!current) return <ShellLoading>{t('loading')}</ShellLoading>
+  const totalError = total && (totals.isError || totals.data && (totals.data.scope.acl !== current.scope.acl ||
+    totals.data.groups.some(group => group.keys.length !== 1 || group.values.length !== 1)))
+  const byLane = new Map(totals.data?.groups.map(group => [group.keys[0], group.values[0]]))
   const columns = groups.map((group, index) => {
     const first = current.columns[index]
     const records = [...first.items]
@@ -187,6 +249,12 @@ function Columns(props: Props & { groupBy: string; hidden: number[]; extra: stri
     // by the ink contrast on that color, independently of the page theme.
     const accent: ThemeTokens | undefined = stageColor && { '--color-control-accent': stageColor.backgroundColor }
     const { border } = defaultAppearance
+    // SQL emits no group for an empty lane. Keep null distinct from zero
+    // for a nonempty selection whose measured values are unavailable.
+    const emptyTotal = first.total === 0 && (total?.op === 'sum' || total?.op === 'count') ? 0 : null
+    const value = byLane.get(stage) ?? emptyTotal
+    const caption = total && !totalError && totals.data &&
+      formatMeasure(value, total.unit, i18n.locale, total.op === 'count' ? undefined : schema.fields[total.column], total.field, display)
     const command = t('columnSettings') + ' · ' + group.label
     return {
       id: 'column-' + index, label: group.label, total: first.total, records,
@@ -194,9 +262,12 @@ function Columns(props: Props & { groupBy: string; hidden: number[]; extra: stri
       heading: stageColor ? <span style={accent}>
         <Tag label={group.label} shape="badge" appearance={{ border, dark: stageColor.color === '#000', variant: 'solid', state: 'normal' }} />
       </span> : <Tag label={group.label} shape="badge" appearance={{ dark, border, variant: 'soft', tone: colored && tone || 'content' }} />,
-      summary: props.openLimit && typeof stage === 'string' && group.active && <ActionMenu
-        label={command} trigger={<MoreButton aria-label={command} />} appearance={{ ...action, size: 'xs' }}
-        items={[{ id: 'wip', label: t('laneLimit'), onClick: () => props.openLimit?.(stage) }]} />,
+      summary: <span className="inline-flex max-w-full items-center gap-1">
+        {total && caption && <span className="wrap-anywhere">{label(total.column, schema.fields[total.column])} · {t('total.' + total.op)} · {caption}</span>}
+        {props.openLimit && typeof stage === 'string' && group.active && <ActionMenu
+          label={command} trigger={<MoreButton aria-label={command} />} appearance={{ ...action, size: 'xs' }}
+          items={[{ id: 'wip', label: t('laneLimit'), onClick: () => props.openLimit?.(stage) }]} />}
+      </span>,
       footer: error ? <LoadError error={error} dark={dark} reload={() => { append([]); reload() }} /> :
         next ? <ButtonControl appearance={action} className="mt-2 w-full" label={b('more')} disabled={pending}
           onClick={() => append([...more, { index, cursor: next }])} /> : null,
@@ -205,6 +276,8 @@ function Columns(props: Props & { groupBy: string; hidden: number[]; extra: stri
   const value = (row: RecordRow, key: string) => row.ruleStates?.[key]?.visible === false ? '' : display(schema.fields[key], row.values, key)
   const name = (row: RecordRow) => title && value(row, title) || row.id
   return <>
+    {totalError && <LoadError error={totals.error ?? new RecordRequestError(409)} dark={dark}
+      reload={() => { reload(); refreshTotals() }} />}
     {move.isError && <div className="flex flex-wrap items-center gap-2 px-3">
       <Alert dark={dark} tone="error" title={move.error instanceof RecordRequestError && move.error.code === 'PIPELINE_CAPACITY'
         ? t('capacity') : b('moveFailed')} />
@@ -236,34 +309,43 @@ export function Analytics(props: Props) {
   const by = settings.analyticsBy && (settings.analyticsBy === '$all' || fields.includes(settings.analyticsBy))
     ? settings.analyticsBy : boardFields(schema)[0] ?? '$all'
   const measure = measures.find(item => item.key === settings.measure)?.key ?? '$count'
+  const summary = settings.summary
+  const valid = !summary || validSummary(schema, summary)
   function close() {
-    if (draft && props.updateSettings) {
-      props.updateSettings({ analyticsBy: by, measure })
-      setDraft(undefined)
-    }
+    if (draft && valid) props.updateSettings?.({ analyticsBy: by, measure, summary })
+    setDraft(undefined)
     props.onCloseSettings?.()
   }
   return <FieldSet usage="admin" locale={i18n.locale}>
     <section className="min-h-0 flex-1 overflow-auto p-(--shell-gutter)">
       {props.settingsOpen && props.onCloseSettings && <Modal open onClose={close} title={t('viewSettings')}>
-        <div className="grid w-96 max-w-full grid-cols-1 gap-3 p-3">
-          <Choice dark={dark} label={b('group')} items={['$all', ...fields]} value={by} change={analyticsBy => setDraft({ ...draft, analyticsBy })}
-            display={key => key === '$all' ? b('all') : label(key, schema.fields[key])} />
-          <Choice dark={dark} label={b('measure')} items={['$count', ...measures.map(item => item.key)]}
-            display={key => measures.find(item => item.key === key)?.label ?? b('count')} value={measure}
-            change={measure => setDraft({ ...draft, measure })} />
+        <div className="grid max-h-[80dvh] w-96 max-w-full grid-cols-1 gap-3 overflow-auto p-3">
+          <Toggle dark={dark} label={i18n._('dashboard.summary')} checked={!!summary} change={checked =>
+            setDraft({ ...draft, summary: checked ? {
+              groupBy: by === '$all' ? [] : [by], measures: [{ op: 'count' }, ...measure !== '$count' ?
+                [{ op: 'sum' as const, field: measure }, { op: 'avg' as const, field: measure }] : []],
+            } : null })} />
+          {summary ? <SummarySettings dark={dark} schema={schema} value={summary} change={summary => setDraft({ ...draft, summary })} /> : <>
+            <Choice dark={dark} label={b('group')} items={['$all', ...fields]} value={by} change={analyticsBy => setDraft({ ...draft, analyticsBy })}
+              display={key => key === '$all' ? b('all') : label(key, schema.fields[key])} />
+            <Choice dark={dark} label={b('measure')} items={['$count', ...measures.map(item => item.key)]}
+              display={key => measures.find(item => item.key === key)?.label ?? b('count')} value={measure}
+              change={measure => setDraft({ ...draft, measure })} />
+          </>}
+          {!valid && <Alert dark={dark} tone="warning" title={b('invalidSource')} />}
           <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={close} />
         </div>
       </Modal>}
-      <Chart {...props} key={JSON.stringify([schema.object, schema.revision, props.criteria, by, measure])}
-        by={by === '$all' ? undefined : by} measure={measure === '$count' ? undefined : measure} />
+      {!valid ? <Alert dark={dark} tone="warning" title={b('invalidSource')} /> :
+        <Chart {...props} key={JSON.stringify([schema.object, schema.revision, props.criteria, by, measure, summary])}
+          summary={summary ?? undefined} by={by === '$all' ? undefined : by} measure={measure === '$count' ? undefined : measure} />}
     </section>
   </FieldSet>
 }
 
-export function useGroups(screen: Screen, criteria: Criteria, by: string | undefined, measures: { op: string; field?: string }[]) {
+export function useGroups(screen: Screen, criteria: Criteria, by: string | string[] | undefined, measures: { op: string; field?: string }[]) {
   const body = {
-    query: criteria, kind: by ? 'chart' : 'metric', groupBy: by ? [by] : undefined, measures,
+    query: criteria, kind: by?.length ? 'chart' : 'metric', groupBy: by?.length ? (typeof by === 'string' ? [by] : by) : undefined, measures,
   }
   return useQuery({
     ...quiet, enabled: measures.length > 0, queryKey: ['crm', 'analytics', screen.schema.object, screen.schema.revision, body],
@@ -271,12 +353,12 @@ export function useGroups(screen: Screen, criteria: Criteria, by: string | undef
   })
 }
 
-function Chart(props: Props & { by?: string; measure?: string }) {
-  const { criteria, dark, schema, csrfToken, by, measure } = props
+function Chart(props: Props & { by?: string; measure?: string; summary?: Summary }) {
+  const { criteria, dark, schema, csrfToken, by, measure, summary } = props
   const { b, t } = useBoardLabels(dark)
   const display = useFieldDisplay()
-  const [detail, show] = useState<Group>()
-  const result = useGroups(props, criteria, by, [
+  const [detail, show] = useState<{ group: Group; title: string }>()
+  const result = useGroups(props, criteria, summary?.groupBy ?? by, summary ? summaryRequest(summary) : [
     { op: 'count' }, ...(measure ? [{ op: 'sum', field: measure }, { op: 'avg', field: measure }] : []),
   ])
   const reload = () => void result.refetch()
@@ -284,6 +366,17 @@ function Chart(props: Props & { by?: string; measure?: string }) {
   if (result.isError) return <LoadError error={result.error} dark={dark} reload={reload} />
   if (!result.data) return <ShellLoading>{t('loading')}</ShellLoading>
   const groups = result.data.groups
+  const drilldown = detail && <Drilldown {...props} {...detail} close={() => show(undefined)} />
+  if (summary) {
+    if (groups.some(group => group.keys.length !== summary.groupBy.length || group.values.length !== summary.measures.length)) {
+      return <LoadError error={undefined} dark={dark} reload={reload} />
+    }
+    return <>
+      <SummaryTable schema={schema} dark={dark} title={t('analytics')} summary={summary} groups={groups}
+        select={(group, title) => show({ group, title })} />
+      {drilldown}
+    </>
+  }
   const max = Math.max(1, ...groups.map(group => Number(group.values[0])))
   function caption(group: Group) {
     if (!by) return b('all')
@@ -295,7 +388,7 @@ function Chart(props: Props & { by?: string; measure?: string }) {
   return <div className="grid gap-2 rounded-lg border border-divider bg-surface p-3">
     <h2 className="font-semibold">{b('count')}</h2>
     {!groups.length && <p>{t('empty')}</p>}
-    {groups.map(group => <Button key={JSON.stringify(group.keys)} type="button" onClick={() => show(group)}
+    {groups.map(group => <Button key={JSON.stringify(group.keys)} type="button" onClick={() => show({ group, title: caption(group) })}
       className="grid cursor-pointer gap-2 rounded-md p-2 text-start hover:bg-elevated focus-visible:outline-accent">
       <span className="flex flex-wrap items-baseline gap-2">
         <span className="me-auto font-medium wrap-anywhere">{caption(group)}</span>
@@ -306,7 +399,7 @@ function Chart(props: Props & { by?: string; measure?: string }) {
         <span className="block h-full rounded bg-record-selection" style={{ width: Number(group.values[0]) / max * 100 + '%' }} />
       </span>
     </Button>)}
-    {detail && <Drilldown {...props} group={detail} title={caption(detail)} close={() => show(undefined)} />}
+    {drilldown}
   </div>
 }
 

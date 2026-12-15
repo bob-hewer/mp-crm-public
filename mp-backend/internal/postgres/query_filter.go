@@ -133,7 +133,7 @@ func (t *recordTx) queryFilter(object string, raw json.RawMessage, text string, 
 	return stmt, err
 }
 
-const maxQueryJoins = 8
+const maxQueryJoins = expressions.MaxQueryJoins
 
 type filterCompiler struct {
 	tx          *recordTx

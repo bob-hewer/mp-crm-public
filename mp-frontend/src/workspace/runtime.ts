@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { IAMError, readProfile, signOut, type BrowserSession } from '../iam'
 import { RecordRequestError, request } from '../records'
 import { defaultAppearance } from '../ui/control-appearance'
-import { recordSchema, translateSchema, type Schema } from './schema'
+import { catalog, recordSchema, translateCatalog, translateSchema, type Schema } from './schema'
 
 const authKey = ['web', 'iam', 'auth'] as const
 
@@ -40,6 +40,14 @@ export function useAccount(session: BrowserSession) {
 
 export type Screen = { dark: boolean; csrfToken: string; schema: Schema }
 export const quiet = { retry: false, gcTime: 0, networkMode: 'always' } as const
+
+export function catalogQuery(subject: string | undefined, locale: string) {
+  return {
+    ...quiet, queryKey: ['crm', 'catalog', subject],
+    select: (data: z.infer<typeof catalog>) => translateCatalog(data, locale),
+    queryFn: async ({ signal }: { signal: AbortSignal }) => catalog.parse(await request('records', { method: 'GET' }, signal)),
+  }
+}
 
 export function schemaQuery(subject: string | undefined, object: string, locale: string) {
   return {

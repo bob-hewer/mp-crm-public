@@ -540,7 +540,13 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 				hidden = append(hidden, value)
 			}
 		}
-		d.tab(object, "board")["hidden"] = hidden
+		board := d.tab(object, "board")
+		board["hidden"] = hidden
+		// Personal exclusions belong to the imported grouping, even if the
+		// workspace later switches to a field with overlapping option keys.
+		if group, ok := base.tabs[object]["board"]["groupBy"].(string); ok {
+			board["groupBy"] = group
+		}
 	}
 	if lines := map[string]string{"small": "oneLine", "medium": "twoLines", "large": "fourLines"}[src.RowHeight]; lines != "" {
 		table["lines"] = lines

@@ -15,6 +15,7 @@
   "group": "Add group",
   "remove": "Remove",
   "addValue": "Add value",
+  "insertValue": "Insert field or dynamic value",
   "actor": "Current user",
   "today": "Today",
   "now": "Current time",

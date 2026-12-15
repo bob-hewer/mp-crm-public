@@ -21,10 +21,44 @@ func (f *viewFilter) convert(list []any) (json.RawMessage, bool) {
 	if !ok || len(raw) == 0 {
 		return nil, ok
 	}
-	if _, err := expressions.BindPredicate(f.cat, f.object, "", []json.RawMessage{raw}); err != nil {
+	if !f.valid(raw, false) {
 		return nil, false
 	}
 	return raw, true
+}
+
+// V1 operands can cross one singular link. The query compiler shares that
+// prefix, but emits a separate membership check for each alternative in a
+// relation filter. The current card adds one more membership at read time.
+func (f *viewFilter) valid(raw json.RawMessage, cardScope bool) bool {
+	p, err := expressions.BindPredicate(f.cat, f.object, "", []json.RawMessage{raw})
+	if err != nil {
+		return false
+	}
+	paths := map[string]bool{}
+	for _, path := range p.Inputs {
+		if len(path.Steps) > 0 {
+			step := path.Steps[0]
+			paths[step.Link.Key+":"+step.Target] = true
+		}
+	}
+	joins := len(paths) + membershipChecks(p.Tree, p.Inputs)
+	if cardScope {
+		joins++
+	}
+	return joins <= expressions.MaxQueryJoins
+}
+
+func membershipChecks(n *expressions.Node, inputs map[string]expressions.Path) int {
+	// Binding rewrites has on a to-many link into contains on the ID list.
+	if n.Op == "has" || n.Op == "contains" && inputs[n.Field].Attribute.Role == "id" {
+		return 1
+	}
+	count := 0
+	for _, child := range n.Args {
+		count += membershipChecks(child, inputs)
+	}
+	return count
 }
 
 // Preserve the whole tree or omit it. Dropping one unsupported condition
@@ -101,14 +135,31 @@ func (f *viewFilter) condition(raw, op string, value any) map[string]any {
 	term := map[string]any{"field": field, "op": op}
 	if op != "isNull" {
 		if source, ok := value.(map[string]any); ok {
-			value = f.operand(source)
+			if expr, found := source["$expr"]; found && len(source) == 1 {
+				return f.expressionCondition(field, op, expr, negated)
+			}
+			if entityKeys(source, "$field", "$object", "$scope") {
+				if source["$scope"] != nil && source["$scope"] != "record" {
+					return nil
+				}
+				key := f.operandPath(stringValue(source, "$field"), DestinationObject(stringValue(source, "$object")))
+				return f.referenceCondition(field, op, key, negated)
+			}
+			value = contextOperand(source)
 		}
 		if value == nil {
 			return nil
 		}
 		term["value"] = value
 	}
-	return negateCondition(term, negated)
+	condition := negateCondition(term, negated)
+	// A negative scalar comparison did not match NULL in v1. The empty
+	// exclusion list is special: it excludes nothing, including NULL.
+	items, _ := value.([]any)
+	if !kind.Collection && op != "isNull" && (negated || op == "ne" || op == "notOneOf" && len(items) > 0) {
+		return requireInputs(condition, field)
+	}
+	return condition
 }
 
 func negateCondition(term map[string]any, negate bool) map[string]any {
@@ -118,58 +169,41 @@ func negateCondition(term map[string]any, negate bool) map[string]any {
 	return term
 }
 
-func (f *viewFilter) operand(source map[string]any) any {
-	if entityKeys(source, "$context", "timeZone") {
-		switch source["$context"] {
-		case "current_user":
-			return map[string]string{"context": "actor"}
-		case "current_datetime":
-			return map[string]string{"context": "now"}
-		case "current_date":
-			result := map[string]any{"context": "today"}
-			if zone, present := source["timeZone"]; present {
-				result["timeZone"] = zone
-			}
-			return result
-		}
+func contextOperand(source map[string]any) any {
+	if !entityKeys(source, "$context", "timeZone") {
 		return nil
 	}
-	// V1 reduces a direct current-record reference to the same operand
-	// as $field. Do not copy expressions that require the old evaluator.
-	if raw, ok := source["$expr"].(string); ok && len(source) == 1 {
-		path := strings.TrimSpace(raw)
-		if quoted, ok := strings.CutPrefix(path, "ref("); ok {
-			quoted, closed := strings.CutSuffix(quoted, ")")
-			if !closed || len(quoted) < 2 || quoted[0] != quoted[len(quoted)-1] || quoted[0] != '"' && quoted[0] != '\'' {
-				return nil
-			}
-			path = quoted[1 : len(quoted)-1]
+	switch source["$context"] {
+	case "current_user":
+		return map[string]string{"context": "actor"}
+	case "current_datetime":
+		return map[string]string{"context": "now"}
+	case "current_date":
+		result := map[string]any{"context": "today"}
+		if zone, present := source["timeZone"]; present {
+			result["timeZone"] = zone
 		}
-		key, ok := strings.CutPrefix(path, "currentRecord.values.")
-		if !ok {
-			return nil
-		}
-		source = map[string]any{"$field": key}
+		return result
 	}
-	if !entityKeys(source, "$field", "$object", "$scope") || source["$scope"] != nil && source["$scope"] != "record" {
-		return nil
-	}
-	path, target := stringValue(source, "$field"), DestinationObject(stringValue(source, "$object"))
+	return nil
+}
+
+func (f *viewFilter) operandPath(path, target string) string {
 	object, prefix := f.object, ""
 	if root, child, related := strings.Cut(path, "."); related {
 		link := f.link(viewFieldKey(object, root), target)
 		_, next, ok := f.cat.DisplayLink(object, link)
 		if !ok {
-			return nil
+			return ""
 		}
 		object, path, prefix = next, child, link+"."
 	} else if target != "" {
-		return nil
+		return ""
 	}
 	if key := f.tableAttribute(object, path, false); key != "" {
-		return map[string]string{"field": prefix + key}
+		return prefix + key
 	}
-	return nil
+	return ""
 }
 
 func (f *viewFilter) link(key, target string) string {
@@ -211,7 +245,7 @@ func (f *viewFilter) relation(key, op string, raw any) map[string]any {
 		var value any
 		switch {
 		case source["$context"] == "current_user" && entityKeys(source, "$context", "timeZone"):
-			target, value = "User", f.operand(source)
+			target, value = "User", contextOperand(source)
 		case f.allowLinks:
 			id := stringValue(source, "recordId")
 			if (key == "createdBy" || key == "updatedBy") && source == nil {

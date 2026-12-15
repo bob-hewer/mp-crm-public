@@ -3,12 +3,28 @@ import { RecordRequestError, page, recordRow, request, type RecordRow } from '..
 import { pipeline, transitionRecord } from './pipeline'
 import { scope } from './presentation'
 import type { Screen } from './runtime'
-import { fieldVisible, label, options, type FieldInfo, type Schema } from './schema'
+import { fieldVisible, label, options, totalOperation as operation, type display as renderField, type FieldInfo, type Schema } from './schema'
 import type { LiveQuery } from '../record-live'
 
 export type Criteria = { search?: string; filter?: object }
 type Value = string | boolean | null
 export type Lane = { value: Value; label: string; color?: string; active: boolean }
+
+type Operation = z.infer<typeof operation>
+// Keep every displayed total in one presentation/analytics snapshot.
+export { maxTableMeasures } from './dashboard-source'
+
+export function columnTotal(field?: FieldInfo) {
+  if (!field || field.multiple || field.relation || !fieldVisible(field, 'list')) return
+  const attr = field.attributes.find(item => item.role === 'value' && item.operators?.length)
+  if (!attr || !['integer', 'decimal', 'date', 'datetime', 'text', 'boolean', 'uuid'].includes(attr.kind)) return
+  const currency = field.settings?.currency
+  const unit = field.type === 'currency' && typeof currency === 'string' && /^[A-Z]{3}$/.test(currency) ? currency : undefined
+  const numeric = (attr.kind === 'integer' || attr.kind === 'decimal') && (field.type !== 'currency' || !!unit)
+  const operations: Operation[] = numeric ? operation.options :
+    attr.kind === 'date' || attr.kind === 'datetime' ? ['min', 'max', 'count'] : ['count']
+  return { attr, operations, unit }
+}
 
 export function dimensions(schema: Schema) {
   return Object.keys(schema.fields).filter(key => {
@@ -38,11 +54,20 @@ export function boardFields(schema: Schema) {
   }).sort((a, b) => Number(schema.fields[a].type === 'boolean') - Number(schema.fields[b].type === 'boolean'))
 }
 
-export function lanes(field: FieldInfo, t: (key: string) => string): Lane[] {
+export function lanes(field: FieldInfo, t: (key: string) => string, order: Value[] = []): Lane[] {
   const values = field.type === 'boolean' ?
     [true, false].map(value => ({ value, label: t(value ? 'yes' : 'no'), active: true })) :
     options(field).map(option => ({ value: option.key, label: option.label, color: option.color, active: option.active }))
-  return [...values, { value: null, label: t('emptyValue'), active: field.settings?.required !== true }]
+  const all: Lane[] = [...values, { value: null, label: t('emptyValue'), active: field.settings?.required !== true }]
+  // An option can disappear or be added after a display preference was saved.
+  const remaining = new Map(all.map(lane => [lane.value, lane]))
+  const ordered: Lane[] = []
+  for (const key of order) {
+    const lane = remaining.get(key)
+    if (lane) ordered.push(lane)
+    remaining.delete(key)
+  }
+  return [...ordered, ...remaining.values()]
 }
 
 export function titleKey(schema: Schema) {
@@ -106,6 +131,15 @@ export function quantity(value: Group['values'][number], unit: string | undefine
   const grouped = BigInt(whole).toLocaleString(locale)
   const decimal = fraction ? (locale === 'ru' ? ',' : '.') + fraction : ''
   return sign + grouped + decimal + (unit ? ' ' + unit : '')
+}
+
+export function formatMeasure(raw: Group['values'][number], unit: string | undefined, locale: string,
+  field: FieldInfo | undefined, key: string, display: typeof renderField) {
+  const kind = field?.attributes.find(attr => attr.key === key)?.kind
+  if (field && raw !== null && (kind === 'date' || kind === 'datetime')) {
+    return display({ ...field, type: kind }, { [key]: raw }, key)
+  }
+  return quantity(raw, unit, locale, '—')
 }
 
 export const chart = z.object({ scope, groups: group.array() })

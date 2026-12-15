@@ -1,21 +1,48 @@
 import { z } from 'zod'
 import type { Layout } from 'react-grid-layout'
+import { attributes } from './filter-model'
+import { columnTotal, dimensions } from './board-model'
+import { label, type Schema } from './schema'
+import { widgetSource, summary, dashboardTitle, type Summary } from './dashboard-source'
+export { isChart, maxDimensions, widgetKinds, reductions, summary, type Measure, type Summary } from './dashboard-source'
 
-export const widgetKinds = ['metric', 'bar', 'horizontal', 'line', 'donut', 'table', 'list', 'activity'] as const
-export const reductions = ['count', 'sum', 'avg', 'min', 'max'] as const
-export const isChart = (kind: typeof widgetKinds[number]) => ['bar', 'horizontal', 'line', 'donut'].includes(kind)
 const key = z.string().min(1)
-const title = z.string().trim().min(1).max(200)
-const widget = z.strictObject({
-  id: key, title, object: key, kind: z.enum(widgetKinds),
+
+export function cardLinks(source: Schema, object: string) {
+  return [...attributes(source).values()].filter(attribute =>
+    attribute.target === object && attribute.ops.includes('has'))
+}
+
+// Date extrema can be shown as calendar values in a metric or summary,
+// but cannot be plotted on the numeric axes of a dashboard chart.
+export function measureOptions(schema: Schema, chart = false) {
+  return Object.entries(schema.fields).flatMap(([name, field]) => {
+    const source = columnTotal(field)
+    if (!source || !source.operations.includes('min')) return []
+    const temporal = source.attr.kind === 'date' || source.attr.kind === 'datetime'
+    if (chart && temporal) return []
+    return [{ ...source, key: source.attr.key, label: label(name, field), field, temporal }]
+  })
+}
+
+export function validSummary(schema: Schema, value: Summary, chart = false) {
+  if (!summary.safeParse(value).success) return false
+  const available = dimensions(schema)
+  const fields = measureOptions(schema, chart)
+  return value.groupBy.every(key => available.includes(key)) && value.measures.every(({ op, field }) =>
+    op === 'count' || fields.some(item => item.key === field && item.operations.includes(op)))
+}
+
+export function summaryRequest(value: Summary) {
+  return value.measures.map(({ op, field }) => field ? { op, field } : { op })
+}
+
+const widget = widgetSource.safeExtend({
   x: z.int().nonnegative(), y: z.int().nonnegative().max(19998),
   w: z.int().positive().max(12), h: z.int().positive().max(200),
-  op: z.enum(reductions), field: key.optional(), group: key.optional(), unit: z.string().max(80).optional(),
-  fields: key.array().optional(), search: z.string().optional(), filter: z.record(z.string(), z.json()).optional(),
-}).refine(value => value.x + value.w <= 12 && (!isChart(value.kind) || value.group) &&
-  (value.op === 'count' || value.field) && (value.kind !== 'table' || value.fields?.length))
+}).refine(value => value.x + value.w <= 12)
 export type Widget = z.infer<typeof widget>
-const tab = z.strictObject({ id: key, title, widgets: widget.array().max(500) })
+const tab = z.strictObject({ id: key, title: dashboardTitle, widgets: widget.array().max(500) })
 export type DashboardTab = z.infer<typeof tab>
 export const dashboard = z.strictObject({ tabs: tab.array().min(1).max(50), startTab: key }).refine(({ tabs, startTab }) => {
   const ids = new Set<string>()

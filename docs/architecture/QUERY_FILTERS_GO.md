@@ -64,6 +64,8 @@ The same condition in text is `quantity > company.region.limit`. An unquoted pat
 
 The [path resolver](../../mp-backend/internal/core/metadata/field_path.go) checks the published relation bindings and operation settings. The SQL compiler shares repeated path prefixes and permits up to eight distinct joins in a filter to bound planning cost. Each step checks the source link ID, target object and active target rows. The last attribute receives its own grant check. An empty readable link yields null. A link to an inaccessible row cannot match either a positive or negated test of its value. Left joins retain the original record and a single-valued path cannot duplicate its ID in the count.
 
+The [browser editor](../../mp-frontend/src/workspace/filter-model.ts) keeps a saved scalar comparison with a one-hop right operand, including any associated `isNull` conditions, available as a quick filter. It shows the relation label and the original target attribute key. The root schema identifies single-valued links but does not enumerate their target attributes. The editor therefore reuses only the path supplied by the authorized saved filter. Unsupported shapes stay intact when editing another condition and cannot be combined as quick filters.
+
 ## Computed, compound and polymorphic inputs
 
 A filter can name a stored or virtual [computed field](CALCULATIONS.md#computed-fields-in-go) by key. The inferred result kind determines the operators. A query on a stored Lookup compares the captured value. A query on a virtual calculation evaluates the current inputs within the SQL statement. Reading the calculated result uses its [independent field policy](CALCULATIONS.md#reading-from-either-api). Naming an input explicitly in a query still requires access to that input. The query also checks whether the result itself is filterable. A sort can use the computed field's local key, subject to the sort setting. Hidden terms sort as null and contribute no private value to a cursor.
@@ -278,6 +280,8 @@ The text equivalent is `price oneOf $source.deals.price`. The [source reader](..
 ## Actor, instant and calendar date
 
 A right operand can request the authenticated subject UUID (`{"context":"actor"}`), the evaluation instant (`{"context":"now"}`) or a calendar date (`{"context":"today","timeZone":"Europe/Moscow"}`). Omit `timeZone` for UTC. Only `today` accepts a zone. Use an IANA name. The host setting `Local` is rejected. In a text filter use `createdBy has $context.actor` or `deadline < $context.today`. A quoted string stays literal. For a specific zone use JSON.
+
+In the [filter editor](../../mp-frontend/src/workspace/Filter.tsx), the value insertion menu offers the current user for a `has` condition targeting `User`, today's date for a date attribute and the current time for a datetime attribute. A newly selected date uses the workspace time zone. Reopening a saved condition preserves its original zone, including an omitted zone. Clearing the selection restores the literal previously entered in the same editing session.
 
 ```json
 {"op":"and","args":[

@@ -3,9 +3,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
+import { FieldSet } from '../ui/field-presentation'
 import { DashboardWidget } from './DashboardWidget'
 import { DatasetSubscriptions } from './DatasetSubscriptions'
 import type { Widget } from './dashboard-model'
+import { PreferencesContext, resolvePreferences } from './preferences'
 import type { Schema } from './schema'
 
 const id = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
@@ -21,6 +23,8 @@ const schema: Schema = {
   fields: {
     name: { ...common, type: 'short_text', attributes: [{ ...attribute, key: 'name' }] },
     amount: { ...common, type: 'decimal', attributes: [{ ...attribute, key: 'amount', kind: 'decimal' }] },
+    day: { ...common, type: 'date', attributes: [{ ...attribute, key: 'day', kind: 'date' }] },
+    finish: { ...common, type: 'datetime', attributes: [{ ...attribute, key: 'finish', kind: 'datetime' }] },
     phase: { ...common, type: 'enum', attributes: [{ ...attribute, key: 'phase' }],
       settings: { options: [{ key: 'new', label: 'New' }, { key: 'done', label: 'Done' }] } },
   },
@@ -52,9 +56,11 @@ function mount(widgets: Widget[], response: (body: Body) => object) {
   vi.stubGlobal('fetch', fetcher)
   const open = vi.fn()
   const view = render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
-    <DatasetSubscriptions csrfToken="token" mode="periodic">{widgets.map(widget =>
-      <DashboardWidget key={widget.id} widget={widget} criteria={criteria} schema={schema} open={open} csrfToken="token" dark />
-    )}</DatasetSubscriptions>
+    <PreferencesContext value={{ ...resolvePreferences(), timeZone: 'America/New_York' }}>
+      <FieldSet locale="en"><DatasetSubscriptions csrfToken="token" mode="periodic">{widgets.map(widget =>
+        <DashboardWidget key={widget.id} widget={widget} criteria={criteria} schema={schema} open={open} csrfToken="token" dark />
+      )}</DatasetSubscriptions></FieldSet>
+    </PreferencesContext>
   </QueryClientProvider></I18nProvider>)
   return { ...view, sockets, open, fetcher, bodies: () => fetcher.mock.calls.map(([, init]) => JSON.parse(String(init.body))) }
 }
@@ -69,6 +75,57 @@ it('keeps exact decimal digits, units and the server selection when opening a me
     { kind: 'metric', object: 'Deal', query: criteria, measures: [{ op: 'sum', field: 'amount' }] },
     { kind: 'records', object: 'Deal', query: { ...criteria, fields: ['name'], includeAvatar: false, limit: 50 } },
   ])
+})
+
+it.each([
+  ['min', 'day', '2026-03-16', '03/16/2026'],
+  ['max', 'finish', '2026-03-16T01:30:00Z', '03/15/2026, 21:30'],
+] as const)('shows %s of %s in the field format and opens the complete selection', async (op, field, raw, expected) => {
+  const { bodies } = mount([{ ...base, op, field }], body => body.kind === 'metric'
+    ? { groups: [{ keys: [], values: [raw], drilldown: criteria }] } : { records: { items: [row] } })
+  fireEvent.click(await screen.findByText(expected))
+  await screen.findByText('Acme')
+  expect(bodies()[0]).toEqual({ object: 'Deal', kind: 'metric', query: criteria, measures: [{ op, field }] })
+  expect(bodies()[1].query).toMatchObject(criteria)
+})
+
+it('keeps the keys, measures, formatting and drilldown of each summary row together', async () => {
+  const groupBy = ['phase', 'day']
+  const measures = [{ op: 'count' }, { op: 'sum', field: 'amount' }, { op: 'max', field: 'finish' }] as const
+  const selection = { ...criteria, filter: { op: 'and', args: [drilldown.filter, { op: 'isNull', field: 'day' }] } }
+  const { bodies } = mount([{ ...base, kind: 'summary', op: undefined, summary: { groupBy, measures: [
+    measures[0], { ...measures[1], unit: 'USD' }, measures[2],
+  ] } }], body => body.kind === 'chart' ? { groups: [
+    { keys: ['done', '2026-03-16'], values: [2, '1.50', null], drilldown },
+    { keys: ['new', null], values: [3, '9007199254740993.05', '2026-03-16T01:30:00Z'], drilldown: selection },
+  ] } : { records: { items: [row] } })
+  const table = await screen.findByRole('table', { name: 'Deals' })
+  expect(table).toHaveTextContent('03/16/2026')
+  expect(table).toHaveTextContent('9,007,199,254,740,993.05 USD')
+  expect(table).toHaveTextContent('03/15/2026, 21:30')
+  fireEvent.keyDown(screen.getByRole('row', { name: /New.*No value/ }), { key: 'Enter' })
+  await screen.findByText('Acme')
+  expect(bodies()[0]).toEqual({ object: 'Deal', kind: 'chart', query: criteria, groupBy, measures })
+  expect(bodies()[1].query).toMatchObject(selection)
+})
+
+it('requests multiple ungrouped measures as a single metric dataset', async () => {
+  const measures = [{ op: 'min', field: 'day' }, { op: 'max', field: 'day' }] as const
+  const { bodies } = mount([{ ...base, kind: 'summary', op: undefined, summary: { groupBy: [], measures: [...measures] } }],
+    () => ({ groups: [{ keys: [], values: ['2026-03-01', '2026-03-31'], drilldown: criteria }] }))
+  const table = await screen.findByRole('table')
+  expect(table).toHaveTextContent('03/01/2026')
+  expect(table).toHaveTextContent('03/31/2026')
+  expect(bodies()).toEqual([{ object: 'Deal', kind: 'metric', query: criteria, measures }])
+})
+
+it('does not drop an invalid measure or send date extrema to numeric chart axes', () => {
+  const { fetcher } = mount([
+    { ...base, kind: 'summary', op: undefined, summary: { groupBy: [], measures: [{ op: 'count' }, { op: 'avg', field: 'day' }] } },
+    { ...base, id: 'badChart', kind: 'line', group: 'phase', op: 'min', field: 'finish' },
+  ], () => ({}))
+  expect(screen.getAllByText(/widget source has changed/)).toHaveLength(2)
+  expect(fetcher).not.toHaveBeenCalled()
 })
 
 it.each(['bar', 'horizontal', 'line', 'donut'] as const)('renders %s with an operable legend and an exact server drilldown', async kind => {

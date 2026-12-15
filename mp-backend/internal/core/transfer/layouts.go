@@ -57,6 +57,7 @@ type oldWidget struct {
 	X, LabelWidth, WidthUnits                              int
 	Y, Height                                              float64
 	HideTitle                                              bool
+	Analytics                                              json.RawMessage
 	Children                                               []oldWidget
 	View                                                   *oldRelationView
 	MiniTable                                              *struct {
@@ -88,6 +89,7 @@ type cardGroup struct {
 	Section    int                      `json:"section,omitempty"`
 	HideTitle  bool                     `json:"hideTitle,omitempty"`
 	Rows       [][]string               `json:"rows"`
+	Analytics  map[string]any           `json:"analytics,omitempty"`
 	Settings   map[string]cardPlacement `json:"settings,omitempty"`
 }
 type cardPlacement struct {
@@ -221,7 +223,7 @@ func (c *sectionBuilder) fieldRows(group *cardGroup, fields []string, limit int)
 	}
 }
 
-func (b *presentationBuilder) layouts(keys []string, sections map[string][]byte, shared *display) error {
+func (b *presentationBuilder) readLayouts(keys []string, sections map[string][]byte, shared *display) ([]oldLayout, error) {
 	// A relation widget references the target's detail layout, which can occur
 	// later in the archive or refer back to the source object.
 	b.tableCatalogs = map[string]oldTableCatalog{}
@@ -232,27 +234,27 @@ func (b *presentationBuilder) layouts(keys []string, sections map[string][]byte,
 		}
 		var doc oldLayout
 		if !parsePresentation(sections[key], &doc) || doc.FormatVersion < 2 || doc.FormatVersion > 5 || key != "layout:"+doc.Entity+":"+doc.Kind || !b.cat.HasRecordObject(DestinationObject(doc.Entity)) {
-			return SectionError("legacy_layout")
+			return nil, SectionError("legacy_layout")
+		}
+		if doc.Kind == "list" || doc.Kind == "kanban" {
+			doc.Entity = DestinationObject(doc.Entity)
+			if err := b.viewLayout(doc, shared); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		if doc.Kind == "detail" && doc.FormatVersion >= 4 {
 			b.tableCatalogs[DestinationObject(doc.Entity)] = doc.oldTableCatalog
 		}
 		docs = append(docs, doc)
 	}
-	for _, doc := range docs {
-		if err := b.layout(doc, sections, shared); err != nil {
-			return err
-		}
-	}
-	return nil
+	return docs, nil
 }
 
-func (b *presentationBuilder) layout(doc oldLayout, sections map[string][]byte, shared *display) error {
+func (b *presentationBuilder) cardLayout(doc oldLayout, sections map[string][]byte) error {
 	source := doc.Entity
 	doc.Entity = DestinationObject(source)
 	switch doc.Kind {
-	case "list", "kanban":
-		return b.viewLayout(doc, shared)
 	case "mobile_create", "mobile_detail":
 		// There is no separate mobile renderer. Only use the single-column
 		// document when a dedicated desktop layout would not be displaced.
@@ -505,7 +507,7 @@ func (c *cardBuilder) taskTemplates(source *oldVariant, version int, scopes map[
 	// A preview must not declare extra fields or warnings on the real card.
 	project := func(group oldWidget) []cardGroup {
 		preview := *c.presentationBuilder
-		preview.Presentation = Presentation{}
+		preview.Presentation = Presentation{Views: c.Views}
 		card := cardBuilder{presentationBuilder: &preview, object: c.object, titleField: c.titleField, variant: c.variant, declared: map[string]bool{}}
 		return card.section().widgets([]oldWidget{group})
 	}
@@ -767,7 +769,14 @@ func (c *sectionBuilder) widgets(row []oldWidget) []cardGroup {
 			flush()
 			groups = append(groups, layoutGroup("recordActions", item.Title))
 		case "analytics":
-			c.warn("legacy_layout_analytics")
+			group, warning := c.analyticsGroup(item)
+			if warning != "" {
+				c.warn(warning)
+			}
+			if group.Widget != "" {
+				flush()
+				groups = append(groups, group)
+			}
 		default:
 			c.warn("legacy_layout_widget")
 		}

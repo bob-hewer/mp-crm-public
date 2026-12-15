@@ -13,10 +13,11 @@ import {
   acceptsWidget, blank, eligible, layoutTitle, move, moveSection, placeField, publishable, readLayout, removePlacement, removeSection,
   sectionFields, sectionGroups, sections, setPlacement, startTab, transferWidget, type Location, type Variant,
 } from './card-layout-model'
+import { WidgetSettings } from './DashboardSettings'
 import { Filter } from './Filter'
 import { ColumnSettings, SortDialog } from './RecordListDialogs'
 import { describeLayout, group, label, objectKey, type Layout, type LayoutGroup, type Placement, type RelationTable } from './schema'
-import { schemaQuery, useLabels, useSubject, type Screen } from './runtime'
+import { catalogQuery, schemaQuery, useLabels, useSubject, type Screen } from './runtime'
 import { useRelationColumns } from './useRelationColumns'
 
 type Props = Screen & {
@@ -161,7 +162,9 @@ function FieldOptions({ dark, schema, csrfToken, name, widget, change }: Screen 
 
 export function LayoutDialog(props: Props) {
   const { dark, schema, variant, onClose, onApply, onPublish, onDiscard, busy, error } = props
-  const { t, input, primary, problem } = useLabels(dark)
+  const { t, input, primary, problem, i18n } = useLabels(dark)
+  const [analytics, configure] = useState<'new' | 'edit'>()
+  const catalog = useQuery({ ...catalogQuery(useSubject(), i18n.locale), enabled: !!analytics, refetchOnMount: false })
   const [layout, setLayout] = useState(props.layout)
   const [location, go] = useState(props.location)
   const [field, choose] = useState<string>()
@@ -290,7 +293,11 @@ export function LayoutDialog(props: Props) {
         </div>}
         <div className="grid items-end gap-2 border-t border-divider pt-2 sm:grid-cols-2">
           <TextEntry dark={dark} label={t('widgetName')} required={false} value={layoutTitle(widget, t)}
-            change={title => edit((_, __, item) => { item.title = title; delete item.titleKey })} />
+            change={title => edit((_, __, item) => {
+              item.title = title
+              delete item.titleKey
+              if (item.analytics) item.analytics.title = title.trim() || t('analytics')
+            })} />
           {select('widgetWidth', group.shape.width.options, widget.width, width => edit((_, __, item) => { item.width = width }))}
           <Toggle dark={dark} label={t('hideWidgetTitle')} checked={!!widget.hideTitle}
             change={value => edit((_, __, item) => { item.hideTitle = value; if (value) delete item.collapsed })} />
@@ -314,8 +321,28 @@ export function LayoutDialog(props: Props) {
               })} />
           </div>
           {select('widget', group.shape.widget.options, kind, pick)}
-          <ButtonControl label={t('addWidget')} appearance={input}
-            onClick={() => edit((_, page) => ({ tab: index, group: page.groups.push(blank(s, kind)) - 1 }))} />
+          <ButtonControl label={t('addWidget')} appearance={input} onClick={() => {
+            if (kind === 'analytics') configure('new')
+            else edit((_, page) => ({ tab: index, group: page.groups.push(blank(s, kind)) - 1 }))
+          }} />
+          {widget.analytics && <ButtonControl label={t('analyticsEdit')} appearance={input} onClick={() => configure('edit')} />}
+          {analytics && (catalog.isError ? <>
+            <Alert dark={dark} tone="error" title={problem(catalog.error)} />
+            <ButtonControl label={t('retry')} appearance={input} onClick={() => void catalog.refetch()} />
+          </> : !catalog.data ? <p role="status">{t('loading')}</p> :
+            <WidgetSettings dark={dark} csrfToken={props.csrfToken} card={schema.object}
+              items={catalog.data.items.filter(item => item.actions.includes('read'))}
+              widget={analytics === 'edit' ? widget.analytics : undefined} close={() => configure(undefined)}
+              accept={value => {
+                edit((_, page, current) => {
+                  const dest = analytics === 'edit' ? current : blank(s, 'analytics')
+                  dest.analytics = value
+                  dest.title = value.title
+                  delete dest.titleKey
+                  if (analytics === 'new') return { tab: index, group: page.groups.push(dest) - 1 }
+                })
+                configure(undefined)
+              }} />)}
         </div>
         {fieldWidget && <>
           <div className="grid items-end gap-2 sm:grid-cols-2">

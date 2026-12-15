@@ -1,6 +1,6 @@
 import { skipToken, useQuery } from '@tanstack/react-query'
 import { Alert } from '../ui/feedback/Feedback'
-import { type Criteria, chart, dataset, memberMetric, quantity } from './board-model'
+import { type Criteria, chart, dataset, formatMeasure, memberMetric } from './board-model'
 import { LoadError } from './Boards'
 import { useDatasetUpdates } from './DatasetSubscriptions'
 import { maxTableMeasures, tableMeasures, type ViewSettings } from './record-view-settings'
@@ -38,12 +38,10 @@ export function useTableTotals({ schema, fields, totals, criteria, dark, csrfTok
     return { error: <LoadError error={result.error} dark={dark} reload={reload} /> }
   }
   const cells = new Map<string, string>()
-  for (const [index, { column, field, kind, op, unit }] of plan.entries()) {
+  for (const [index, { column, field, op, unit }] of plan.entries()) {
     const raw = groups?.[0].values[index]
-    const value = raw === undefined ? t('loading') : raw === null ? '—' :
-      op !== 'count' && (kind === 'date' || kind === 'datetime')
-        ? display({ ...schema.fields[column], type: kind }, { [field]: raw }, column)
-        : quantity(raw, unit, i18n.locale, '—')
+    const value = raw === undefined ? t('loading') :
+      formatMeasure(raw, unit, i18n.locale, op === 'count' ? undefined : schema.fields[column], field, display)
     cells.set(column, t('total.' + op) + ' · ' + value)
   }
   return { footer: { label: t('tableTotals'), cells } }

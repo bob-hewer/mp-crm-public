@@ -852,3 +852,71 @@ test('indent in the hierarchical list patches the relation with the row version 
   notify()
   await expect(rows.last()).toHaveAttribute('data-parent', id)
 })
+
+test('keeps board order, lane totals and a multi-measure summary across reloads', async ({ page }) => {
+  const price = { ...fields.name, type: 'decimal', settings: { label: 'Price' },
+    attributes: [{ ...fields.name.attributes[0], key: 'price', kind: 'decimal' }] }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object: 'Deal', fields: { ...fields, price }, titleField: 'name', revision: candidate, maxHops: 2,
+  } }))
+  const initial = { 'recordViews.Deal': { tabs: { board: { groupBy: 'phase', hidden: ['lost'], laneOrder: ['won', 'new'] } } } }
+  const state = { canManage: true, workspace: { revision: 1, formatVersion: 1, values: initial }, personal: { revision: 2, values: {} } }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: state }))
+  await page.route('**/api/web/workspace/preferences', route => {
+    const body = route.request().postDataJSON()
+    expect(body.revision).toBe(state.personal.revision)
+    state.personal = { revision: state.personal.revision + 1, values: body.values }
+    return route.fulfill({ json: state })
+  })
+  await page.route('**/api/web/presentation/kanban', route => {
+    const columns = route.request().postDataJSON().columns.map(({ value }: { value: string | null }) =>
+      ({ items: [], total: value === 'new' ? 42 : 0 }))
+    return route.fulfill({ json: { scope, columns } })
+  })
+  await page.route('**/api/web/presentation/analytics', route => {
+    const { groupBy, measures } = route.request().postDataJSON()
+    expect(groupBy).toEqual(['phase'])
+    const values = measures.map(({ op }: { op: string }) => op === 'count' ? 42 : '7823.04')
+    return route.fulfill({ json: { scope, groups: [{ keys: ['new'], values, drilldown: {} }] } })
+  })
+  const board = page.getByRole('tab', { name: 'Kanban', exact: true })
+  const analytics = page.getByRole('tab', { name: 'Analytics', exact: true })
+  const lanes = page.locator('[data-column]')
+  const settings = page.getByRole('dialog', { name: 'View settings' })
+  const edit = async (tab: typeof board) => {
+    await tab.hover()
+    await page.getByRole('button', { name: 'View options' }).click()
+    await page.getByRole('menuitem', { name: 'View settings' }).click()
+  }
+  await page.goto('/crm/Deal')
+  await board.click()
+  await expect(lanes.first()).toHaveAttribute('aria-label', 'Won')
+  await edit(board)
+  await settings.getByRole('button', { name: 'Move up · New' }).click()
+  await settings.getByRole('combobox', { name: 'Column total' }).click()
+  await page.getByRole('option', { name: 'Price', exact: true }).click()
+  await settings.getByRole('button', { name: 'Close', exact: true }).last().click()
+  await expect(lanes.first()).toHaveAttribute('aria-label', 'New')
+  await expect(lanes.first()).toContainText('Price · Sum · 7,823.04')
+  await expect.poll(() => state.personal.revision).toBe(3)
+  await analytics.click()
+  await edit(analytics)
+  await settings.getByRole('switch', { name: 'Summary table' }).click()
+  await settings.getByRole('button', { name: 'Add metric' }).click()
+  await settings.getByRole('button', { name: 'Close', exact: true }).last().click()
+  await expect.poll(() => state.personal.revision).toBe(4)
+  await page.reload()
+  await board.click()
+  await expect(lanes).toHaveCount(3)
+  await expect(lanes.first()).toHaveAttribute('aria-label', 'New')
+  await expect(lanes.first()).toContainText('Price · Sum · 7,823.04')
+  await analytics.click()
+  await expect(page.getByRole('cell', { name: '7,823.04' })).toBeVisible()
+  await expect(page.getByRole('cell', { name: '42' })).toBeVisible()
+  await edit(analytics)
+  await settings.getByRole('textbox', { name: 'Unit' }).first().fill('X'.repeat(81))
+  await settings.getByRole('button', { name: 'Close', exact: true }).last().click()
+  await expect(page.getByRole('cell', { name: '42' })).toBeVisible()
+  expect(state.personal.revision).toBe(4)
+})

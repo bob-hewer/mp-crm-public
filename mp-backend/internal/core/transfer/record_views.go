@@ -181,9 +181,19 @@ func (b *presentationBuilder) boardView(d *display, object string, src map[strin
 				visible = append(visible, choice)
 			}
 		}
-		if !slices.Equal(visible, enabled) {
-			// The current board follows the field's enum order.
+		// Keep the source order independent of the pipeline and option order.
+		// An unknown or repeated key cannot create a second column.
+		ordered := make([]string, 0, len(visible))
+		for _, column := range enabled {
+			if slices.Contains(visible, column) && !slices.Contains(ordered, column) {
+				ordered = append(ordered, column)
+			}
+		}
+		if len(ordered) != len(enabled) {
 			b.warn("legacy_board_columns")
+		}
+		if !slices.Equal(visible, ordered) {
+			board["laneOrder"] = ordered
 		}
 		board["hidden"] = omitted
 	}
@@ -199,9 +209,48 @@ func (b *presentationBuilder) boardView(d *display, object string, src map[strin
 		}
 	}
 	if aggregate := property(src, "aggregate"); aggregate["enabled"] != false && stringValue(aggregate, "field") != "" {
-		b.warn("legacy_board_aggregate")
+		field := viewFieldKey(object, stringValue(aggregate, "field"))
+		op := stringValue(aggregate, "operation")
+		if attr, _ := b.aggregateField(object, field, op); attr != "" {
+			board["boardTotal"] = map[string]string{"field": field, "op": op}
+		} else {
+			b.warn("legacy_board_aggregate")
+		}
 	}
 	return nil
+}
+
+// Boards store the logical field for the settings editor. A dashboard
+// addresses the value attribute directly, including fixed currency amounts.
+func (b *presentationBuilder) aggregateField(object, key, op string) (string, bool) {
+	field, kind, ok := b.listField(object, key)
+	if !ok || kind.Collection || kind.Relation != "" || !slices.Contains([]string{"count", "sum", "avg", "min", "max"}, op) {
+		return "", false
+	}
+	for _, attr := range kind.Attributes {
+		if attr.Role != "value" {
+			continue
+		}
+		name := key + attr.Suffix
+		if use := b.cat.AttributeUse(object, name); !use.Visible || !use.Filterable {
+			continue
+		}
+		switch attr.Kind {
+		case "integer", "decimal":
+			if op == "count" || field.Type != "currency" || field.Settings["currency"] != nil {
+				return name, false
+			}
+		case "date", "datetime":
+			if op == "min" || op == "max" || op == "count" {
+				return name, op != "count"
+			}
+		case "text", "boolean", "uuid":
+			if op == "count" {
+				return name, false
+			}
+		}
+	}
+	return "", false
 }
 
 func (b *presentationBuilder) boardOptions(object, key string) ([]string, bool) {

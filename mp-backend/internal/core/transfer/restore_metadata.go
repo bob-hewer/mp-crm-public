@@ -47,7 +47,11 @@ func (p *RestorePlan) adaptDefinitions(current *metadata.Catalog, sections map[s
 		if existing, ok := current.ObjectACL(DestinationObject(name)); ok {
 			policy.OwnerField, policy.GroupField = existing.OwnerField, existing.GroupField
 		}
-		if acl := property(doc, "access"); acl != nil {
+		if name == "TaskListFolder" {
+			// Keep the source key until named and wildcard grants have been
+			// combined. The target has no relation to the old folder owner.
+			p.Policies[name] = policy
+		} else if acl := property(doc, "access"); acl != nil {
 			if owner := stringValue(acl, "ownerField"); owner != "" {
 				policy.OwnerField = owner
 			}
@@ -196,9 +200,6 @@ func (p *RestorePlan) permissions() error {
 			}
 			continue
 		}
-		if r.Object == "TaskListFolder" {
-			r.Object = "TaskFolder"
-		}
 		if r.Action != "*" && !slices.Contains(legacyActions, r.Action) {
 			return bad
 		}
@@ -220,6 +221,12 @@ func (p *RestorePlan) permissions() error {
 		}
 		if r.Action != "read" && r.Action != "update" || scope != "all" && scope != "denied" {
 			return bad
+		}
+		if r.Object == "TaskListFolder" && (field == "owner" || field == "lists") {
+			// Neither field exists on TaskFolder. The forward TaskList.folder
+			// relation has a different policy and must not inherit this mask.
+			p.Warn("legacy_permission_folder")
+			continue
 		}
 		field = DestinationField(r.Object, field)
 		if fields[r] == nil {
@@ -261,6 +268,12 @@ func (p *RestorePlan) permissions() error {
 	}
 	for r, scope := range effective {
 		policy := p.Policies[r.Object]
+		if r.Object == "TaskListFolder" && scope != "all" {
+			// Creator and owner can differ. The destination also has no
+			// group relation, so neither restricted scope is equivalent.
+			p.Warn("legacy_permission_folder")
+			continue
+		}
 		if scope == "group" && policy.GroupField == "" || scope == "own" && policy.OwnerField == "" {
 			p.Warn("legacy_permission")
 			continue
@@ -273,6 +286,14 @@ func (p *RestorePlan) permissions() error {
 		policy.Grants = append(policy.Grants, metadata.RoleGrant{RoleID: r.Role, Action: r.Action, Scope: scope, FieldAccess: restrictions})
 		p.Policies[r.Object] = policy
 	}
+	if folder, exists := p.Policies["TaskListFolder"]; exists {
+		target := DestinationObject("TaskListFolder")
+		if _, collision := p.Policies[target]; collision {
+			return bad
+		}
+		p.Policies[target] = folder
+		delete(p.Policies, "TaskListFolder")
+	}
 	return nil
 }
 
@@ -281,6 +302,12 @@ func (p *RestorePlan) permissions() error {
 var legacyActions = []string{"read", "create", "update", "archive", "restore", "delete", "relate", "assign", "read_feed", "comment", "attach"}
 
 func (p *RestorePlan) grantAdministration(role, resource, action string) {
+	if action == "read" && (resource == "crm" || resource == "tasks") {
+		// V1 had separate module entry permissions. Neither is a grant
+		// to administer an object or to read its records.
+		p.Warn("legacy_permission_module")
+		return
+	}
 	var supported []string
 	switch resource {
 	case "jobs":

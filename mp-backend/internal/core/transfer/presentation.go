@@ -101,13 +101,9 @@ func (plan *RestorePlan) ConvertPresentation(candidate *metadata.Catalog) (Prese
 	}
 	b.readRelatedDefaults(property(shared.defaults, "records"))
 	keys := slices.Sorted(maps.Keys(sections))
-	if err := b.layouts(keys, sections, shared); err != nil {
+	cards, err := b.readLayouts(keys, sections, shared)
+	if err != nil {
 		return Presentation{}, err
-	}
-	for _, defaults := range b.relatedDefaults {
-		if !defaults.used {
-			b.warn("legacy_relation_view")
-		}
 	}
 	// V1 widgets without explicit fields use the published list, independent
 	// of the viewer's personal selection or the workspace column defaults.
@@ -130,11 +126,21 @@ func (plan *RestorePlan) ConvertPresentation(candidate *metadata.Catalog) (Prese
 			return Presentation{}, err
 		}
 	}
-	// Shared dashboards may refer to a public filter from the preferences
-	// supplement. Resolve those references before materializing the dashboard.
+	// Shared dashboards and card analytics may refer to public filters from
+	// the preferences supplement. Bind those before materializing widgets.
 	if data, ok := sections["preferences"]; ok {
 		if err := b.personal(data, sections, shared); err != nil {
 			return Presentation{}, err
+		}
+	}
+	for _, doc := range cards {
+		if err := b.cardLayout(doc, sections); err != nil {
+			return Presentation{}, err
+		}
+	}
+	for _, defaults := range b.relatedDefaults {
+		if !defaults.used {
+			b.warn("legacy_relation_view")
 		}
 	}
 	personal := b.Preferences

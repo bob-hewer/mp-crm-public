@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { Filter, FilterTags } from './Filter'
+import { PreferencesContext, resolvePreferences } from './preferences'
 import { attributes, combineFilter, encode, filterPresets, parseFilterTime, restore } from './filter-model'
 
 function field(key: string, type: string, operators = ['eq', 'gte', 'oneOf', 'notOneOf', 'isNull']) {
@@ -218,12 +219,74 @@ it('keeps dynamic operands in quick filters and preserves the zone across edits'
   render(<QueryClientProvider client={new QueryClient()}><I18nProvider i18n={createI18n(['en'])}>
     <Filter schema={model} dark={false} csrfToken="test" value={filter} presets={[pending]} onClose={vi.fn()} onApply={apply} />
   </I18nProvider></QueryClientProvider>)
-  expect(screen.getByText(/Current user/)).toBeVisible()
-  expect(screen.getByText(/Today.*Europe\/Moscow/)).toBeVisible()
+  expect(screen.getByDisplayValue('Current user')).toBeVisible()
+  expect(screen.getByDisplayValue(/Today.*Europe\/Moscow/)).toBeVisible()
   await choose('Quick filter', 'Pending orders')
   await userEvent.click(button('Add filter'))
   await userEvent.click(button('Apply'))
   expect(apply).toHaveBeenCalledWith(filter, [pending])
+})
+
+it('chooses the actor, calendar date and instant as live values without resolving them in the browser', async () => {
+  const model = { ...schema, fields: {
+    ...schema.fields, day: field('day', 'date'), owner: { ...schema.fields.owner, targets: ['User'] },
+  } }
+  const apply = vi.fn()
+  const original = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+  const value = { op: 'and', args: [
+    { field: 'owner', op: 'has', value: original },
+    { field: 'day', op: 'eq', value: '2026-03-04' },
+    { field: 'scheduled', op: 'gte', value: '2026-03-04T11:00:00Z' },
+  ] }
+  render(<QueryClientProvider client={new QueryClient()}><I18nProvider i18n={createI18n(['en'])}>
+    <PreferencesContext value={{ ...resolvePreferences(), timeZone: 'Europe/Moscow' }}>
+      <Filter schema={model} dark={false} csrfToken="test" value={value} onClose={vi.fn()} onApply={apply} />
+    </PreferencesContext>
+  </I18nProvider></QueryClientProvider>)
+  for (const [index, title] of ['Current user', 'Today · Europe/Moscow', 'Current time'].entries()) {
+    await userEvent.click(screen.getAllByRole('button', { name: 'Insert field or dynamic value' })[index])
+    await userEvent.click(await screen.findByRole('menuitem', { name: title }))
+    expect(await screen.findByDisplayValue(title)).toBeVisible()
+  }
+  await userEvent.click(button('Apply'))
+  expect(apply).toHaveBeenLastCalledWith({ op: 'and', args: [
+    { field: 'owner', op: 'has', value: { context: 'actor' } },
+    { field: 'day', op: 'eq', value: { context: 'today', timeZone: 'Europe/Moscow' } },
+    { field: 'scheduled', op: 'gte', value: { context: 'now' } },
+  ] })
+  await userEvent.clear(screen.getByDisplayValue('Current user'))
+  expect(await screen.findByDisplayValue(original)).toBeVisible()
+})
+
+it('only offers the actor for a relation targeting User, including an explicit polymorphic target', () => {
+  const value = { field: 'owner', op: 'has', value: { context: 'actor' } }
+  expect(restore(value, attributes(schema)).kind).toBe('saved')
+  const model = { ...schema, fields: {
+    ...schema.fields, owner: { ...schema.fields.owner, relation: 'parent', targets: ['Person', 'User'] },
+  } }
+  const accepted = { ...value, field: 'owner:User' }
+  const rejected = { ...value, field: 'owner:Person' }
+  expect(encode(restore(accepted, attributes(model)))).toEqual(accepted)
+  expect(filterPresets(model, [{ ...closed, filter: accepted }, { ...pending, filter: rejected }])).toEqual([{ ...closed, filter: accepted }])
+})
+
+it('keeps a saved related comparison editable alongside another condition and available as a quick filter', async () => {
+  const linked = { field: 'quantity', op: 'eq', value: { field: 'owner.limit' } }
+  const guard = { op: 'not', args: [{ field: 'owner.limit', op: 'isNull' }] }
+  const guarded = { op: 'and', args: [guard, linked] }
+  const preset = { ...closed, filter: guarded }
+  expect(filterPresets(schema, [preset])).toEqual([preset])
+  for (const path of ['missing.limit', 'stage.limit', 'owner:Person.limit', 'owner.parent.limit', 'owner.']) {
+    expect(restore({ ...linked, value: { field: path } }, attributes(schema)).kind).toBe('saved')
+  }
+  expect(restore(linked, attributes({ ...schema, maxHops: 0 })).kind).toBe('saved')
+  const apply = mount({ op: 'and', args: [first, guarded] })
+  expect(screen.getAllByDisplayValue('owner → limit')).toHaveLength(2)
+  edit('4')
+  await userEvent.click(button('Apply'))
+  expect(apply).toHaveBeenCalledWith({ op: 'and', args: [{ ...first, value: 4 }, guarded] })
+  await userEvent.clear(screen.getAllByDisplayValue('owner → limit')[1])
+  expect(button('Apply')).toBeDisabled()
 })
 
 it('never merges unsupported conditions or strips them while editing recognized groups', async () => {

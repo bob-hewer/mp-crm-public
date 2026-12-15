@@ -454,7 +454,7 @@ func TestLegacyPresentationRelationTableQuery(t *testing.T) {
 	for _, layout := range result.Layouts {
 		settings := relationGroups(t, layout, 1)[0].Settings["predecessors"]
 		table := settings.Tables["Task"]
-		want := `{"args":[{"args":[{"field":"deadline","op":"isNull"}],"op":"not"},{"args":[{"field":"name","op":"startsWith","value":"A"},{"args":[{"field":"name","op":"contains","value":"B"}],"op":"not"}],"op":"or"}],"op":"and"}`
+		want := `{"args":[{"args":[{"field":"deadline","op":"isNull"}],"op":"not"},{"args":[{"field":"name","op":"startsWith","value":"A"},{"args":[{"args":[{"field":"name","op":"isNull"}],"op":"not"},{"args":[{"field":"name","op":"contains","value":"B"}],"op":"not"}],"op":"and"}],"op":"or"}],"op":"and"}`
 		if settings.RelationView != "table" || string(table.Filter) != want || !slices.Equal(table.Sort, []records.QuerySort{{Field: "deadline", Desc: true}}) {
 			t.Fatal("filter or order", settings.RelationView, string(table.Filter), table.Sort)
 		}
@@ -558,6 +558,43 @@ func relationGroups(t *testing.T, layout ImportedLayout, count int) []cardGroup 
 	return tabs[0].Groups
 }
 
+func TestLegacyPresentationBoardOrderAndTotals(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{
+		"stage":{"type":"enum","settings":{"options":["a","b","c"]}},
+		"price":{"type":"currency","settings":{"currency":"EUR"}},"due":{"type":"date"},
+		"hidden":{"type":"integer","settings":{"presentation":{"list":false}}}}}`)}})
+	for _, tc := range []struct {
+		field, op string
+		valid     bool
+	}{
+		{"price", "sum", true}, {"due", "min", true}, {"name", "count", true},
+		{"due", "avg", false}, {"hidden", "max", false}, {"name", "sum", false},
+	} {
+		total := map[string]string{"operation": tc.op, "field": tc.field}
+		board := map[string]any{"enabled": true, "statusField": "stage", "columnOptions": []string{"c", "a"}, "aggregate": total}
+		src := entityJSON(map[string]any{"key": "Batch", "ui": map[string]any{"recordViews": map[string]any{"kanban": board}}})
+		result, err := ConvertPresentation(cat, map[string][]byte{"entity:Batch": src})
+		if err != nil || len(result.Preferences) != 1 || tc.valid && len(result.Warnings) != 0 ||
+			!tc.valid && !slices.Equal(result.Warnings, []string{"legacy_board_aggregate"}) {
+			t.Fatal(tc, err, result.Warnings)
+		}
+		var view struct {
+			Tabs map[string]struct {
+				LaneOrder, Hidden []string
+				BoardTotal        *struct{ Field, Op string }
+			}
+		}
+		if err := json.Unmarshal(result.Preferences[0].Values["recordViews.Batch"], &view); err != nil {
+			t.Fatal(err)
+		}
+		out := view.Tabs["board"]
+		if !slices.Equal(out.LaneOrder, []string{"c", "a"}) || !slices.Equal(out.Hidden, []string{"b"}) ||
+			(out.BoardTotal != nil) != tc.valid || tc.valid && (out.BoardTotal.Field != tc.field || out.BoardTotal.Op != tc.op) {
+			t.Fatal(tc, out)
+		}
+	}
+}
+
 func TestLegacyPresentationBoardVisibility(t *testing.T) {
 	cat := entityCatalog(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{"old":{"type":"boolean"},"stage":{"type":"enum","settings":{"options":["a","b","c"]}}}}`)}})
 	sections := map[string][]byte{
@@ -573,7 +610,8 @@ func TestLegacyPresentationBoardVisibility(t *testing.T) {
 		t.Fatal(err, result.Warnings)
 	}
 	shared, personal := string(result.Preferences[0].Values["recordViews.Batch"]), string(result.Preferences[1].Values["recordViews.Batch"])
-	if !strings.Contains(shared, `"groupBy":"stage"`) || !strings.Contains(shared, `"hidden":["b","a"]`) || !strings.Contains(personal, `"hidden":["b",null,"c"]`) {
+	if !strings.Contains(shared, `"groupBy":"stage"`) || !strings.Contains(shared, `"hidden":["b","a"]`) ||
+		!strings.Contains(personal, `"groupBy":"stage"`) || !strings.Contains(personal, `"hidden":["b",null,"c"]`) {
 		t.Fatal(shared, personal)
 	}
 }

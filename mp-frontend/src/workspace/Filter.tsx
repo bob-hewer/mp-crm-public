@@ -16,8 +16,8 @@ import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { SwitchControl } from '../ui/ValueControls'
 import {
-  allowFx, attributes, combineFilter, compatible, conjunction, empty, encode, fits, group, hasFormula, hasOpaque,
-  list, literalType, operand, parseFilterTime, restore, rule, terms, type Attribute, type Draft, type Preset,
+  allowFx, attributes, combineFilter, compatible, conjunction, contextChoice, empty, encode, fits, group, hasFormula, hasOpaque,
+  list, literalType, operand, parseFilterTime, restore, rule, terms, type Attribute, type ContextValue, type Draft, type Preset,
 } from './filter-model'
 import { useExpressionCatalog } from './expression-catalog'
 import { localDateTime } from './field-display'
@@ -31,9 +31,9 @@ function useFilterLabels(dark: boolean) {
   const labels = useMemo(() => setupI18n({ locale, messages: { en, ru: ru satisfies typeof en } }), [locale])
   const f = (key: keyof typeof en) => labels._(key)
   const operator = (name: string) => Object.hasOwn(en, name) ? f(name as keyof typeof en) : ui.t(name)
-  function contextLabel({ attr, op, value }: Extract<Draft, { kind: 'context' }>) {
+  function contextLabel(value: ContextValue) {
     const zone = value.context === 'today' ? value.timeZone ?? 'UTC' : undefined
-    return [attr.title, operator(op), f(value.context), zone].filter(Boolean).join(' · ')
+    return [f(value.context), zone].filter(Boolean).join(' · ')
   }
   return { ...ui, f, locale, operator, contextLabel } as const
 }
@@ -63,10 +63,10 @@ export function FilterTags({ dark, schema, value, favorites, active, search, cha
   function caption(draft: Draft): string {
     const prefix = draft.negated ? f('not') + ' ' : ''
     if (draft.kind === 'saved') return prefix + f('saved')
-    if (draft.kind === 'context') return prefix + contextLabel(draft)
     if (draft.kind === 'group') return prefix + f(draft.op) + ' · ' + draft.args.length
     const { attr, op } = draft
-    const values = op === 'isNull' ? [] : draft.rightFx ? [draft.rightExpression] : draft.rightField ? [draft.rightField.title] :
+    const values = op === 'isNull' ? [] : draft.rightFx ? [draft.rightExpression] :
+      draft.context ? [contextLabel(draft.context)] : draft.rightField ? [draft.rightField.title] :
       draft.values.map(value => Object.hasOwn(attr.items, value) ? attr.items[value] :
         attr.kind === 'boolean' ? f(value === 'true' ? 'yes' : 'no') :
         attr.kind === 'date' ? calendarFormats[locale].display(value) :
@@ -120,11 +120,12 @@ export function Filter({ dark, schema, value, presets = [], active = [], onClose
   const { timeZone } = useContext(PreferencesContext)
   const catalog = useExpressionCatalog(hasFormula(root), 'sql')
   const choices = Array.from(fields.values())
-  const entry = (attr: Attribute): ExpressionItem => ({ key: attr.key, label: attr.title, kind: 'field', palette: 'sky' })
+  const entry = (attr: Pick<Attribute, 'key' | 'title'>): ExpressionItem => ({ key: attr.key, label: attr.title, kind: 'field', palette: 'sky' })
   const references = choices.map(entry)
   const expressions = choices.filter(attr => !attr.ops.includes('has') && attr.kind !== 'objectType').map(entry)
-  const label = (caption: string, fx?: boolean) => ({
-    clearLabel: fieldText('clear') + ' · ' + caption, insertLabel: fieldText(fx ? 'insertFormula' : 'insertField'), fxLabel: fieldText('formulaMode'),
+  const label = (caption: string, fx?: boolean, dynamic?: boolean) => ({
+    clearLabel: fieldText('clear') + ' · ' + caption, fxLabel: fieldText('formulaMode'),
+    insertLabel: dynamic && !fx ? f('insertValue') : fieldText(fx ? 'insertFormula' : 'insertField'),
   })
   function select(title: string, items: Record<string, string>, selected: string, change: (key: string) => void) {
     return <CrmField widthUnits="full" standalone dark={dark} fieldType="enum" label={title}>
@@ -136,6 +137,12 @@ export function Filter({ dark, schema, value, presets = [], active = [], onClose
     const add = (child: Draft) => update(draft.kind === 'group' ? { ...draft, args: [...draft.args, child] } : group([draft, child]))
     const nestedDepth = depth + Number(draft.negated)
     const right = draft.kind === 'rule' ? choices.filter(attr => compatible(draft, attr)).map(entry) : []
+    const dynamic = draft.kind === 'rule' ? draft.context ?? contextChoice(draft, timeZone) : undefined
+    const contextKey = dynamic && '$context.' + dynamic.context
+    if (dynamic && contextKey) right.unshift(entry({ key: contextKey, title: contextLabel(dynamic) }))
+    const selected = draft.kind === 'rule' ? draft.rightField : undefined
+    if (selected?.linked) right.unshift(entry(selected))
+    const selection = draft.kind === 'rule' && draft.context ? contextKey : selected?.key
     const fx = draft.kind === 'rule' && allowFx(draft.attr, draft.op)
     const result = draft.kind === 'rule' && draft.attr.kind === 'integer' ? 'decimal' : draft.kind === 'rule' ? draft.attr.kind : ''
     const formulas = catalog.formulas(fieldText('formula'), result)
@@ -151,7 +158,6 @@ export function Filter({ dark, schema, value, presets = [], active = [], onClose
         </>}
         {remove && <ButtonControl label={f('remove')} appearance={dialogSecondary(dark)} onClick={remove} />}
       </div>
-      {draft.kind === 'context' && <p className="text-sm">{contextLabel(draft)}</p>}
       {draft.kind === 'saved' && <details><summary>{f('saved')}</summary>
         <code className="break-all">{JSON.stringify(draft.original)}</code></details>}
       {draft.kind === 'group' && draft.args.map((child, i) => render(child,
@@ -159,13 +165,14 @@ export function Filter({ dark, schema, value, presets = [], active = [], onClose
         draft.args.length > 1 ? () => update({ ...draft, args: draft.args.filter((_, j) => i !== j) }) : undefined))}
       {draft.kind === 'rule' && <div className="grid min-w-0 items-start gap-2 sm:grid-cols-3">
         <ExpressionField fieldType="dynamicFilter" widthUnits="full" dark={dark} label={t('field')} {...label(t('field'), draft.leftFx)}
-          fields={draft.leftFx ? expressions : references} formulas={formulas}
+          fields={draft.leftFx ? expressions : draft.attr.linked ? [entry(draft.attr), ...references] : references} formulas={formulas}
           value={draft.leftFx ? draft.leftExpression ?? '' : draft.unselected ? '' : '{' + draft.attr.key + '}'}
-          filter={{ fx: !!draft.leftFx, allowFx: fx, emptyLabel: fieldText('empty'),
+          filter={{ fx: !!draft.leftFx, allowFx: fx && !draft.context, emptyLabel: fieldText('empty'),
             onFxChange: leftFx => update({ ...draft, leftFx }) }}
           onValueChange={text => {
             if (draft.leftFx) return update({ ...draft, leftExpression: text })
-            const attr = fields.get(text.slice(1, -1))
+            const key = text.slice(1, -1)
+            const attr = key === draft.attr.key ? draft.attr : fields.get(key)
             if (!attr || attr === draft.attr) update({ ...draft, unselected: !attr })
             else update({ ...rule(attr), id: draft.id, negated: draft.negated })
           }} />
@@ -175,11 +182,12 @@ export function Filter({ dark, schema, value, presets = [], active = [], onClose
             const next = { ...draft, op, values: list(op) ? draft.values : draft.values.slice(0, 1) }
             if (!allowFx(draft.attr, op)) next.rightFx = false
             if (next.rightField && !compatible(next, next.rightField)) next.rightField = undefined
+            if (next.context && !contextChoice(next, timeZone)) next.context = undefined
             update(next)
           })}
         {draft.op !== 'isNull' && <div className="grid min-w-0 gap-2">
           {draft.values.map((text, i) => {
-            if (draft.rightField && i) return null
+            if (selection && i) return null
             const { kind, items } = draft.attr
             const change = (next: string) => update({ ...draft, values: draft.values.map((v, j) => j === i ? next : v) })
             const literal = (control: FieldControl, id?: string) => {
@@ -196,19 +204,23 @@ export function Filter({ dark, schema, value, presets = [], active = [], onClose
             }
             return <div key={i} className="grid min-w-0 gap-1">
               {i === 0 && (fx || !!right.length) ?
-                <ExpressionField fieldType="dynamicFilter" widthUnits="full" dark={dark} label={t('value')} {...label(t('value'), draft.rightFx)}
+                <ExpressionField fieldType="dynamicFilter" widthUnits="full" dark={dark} label={t('value')} {...label(t('value'), draft.rightFx, !!dynamic)}
                   fields={draft.rightFx ? expressions : right} formulas={formulas}
-                  value={draft.rightFx ? draft.rightExpression ?? '' : draft.rightField ? '{' + draft.rightField.key + '}' : ''}
+                  value={draft.rightFx ? draft.rightExpression ?? '' : selection ? '{' + selection + '}' : ''}
                   filter={{ fx: !!draft.rightFx, allowFx: fx, emptyLabel: fieldText('empty'),
-                    onFxChange: rightFx => update({ ...draft, rightFx }), literal: draft.rightField ? undefined : literal }}
-                  onValueChange={value => update(draft.rightFx ? { ...draft, rightExpression: value } :
-                    { ...draft, rightField: fields.get(value.slice(1, -1)) })} /> :
+                    onFxChange: rightFx => update({ ...draft, rightFx }), literal: selection ? undefined : literal }}
+                  onValueChange={value => {
+                    if (draft.rightFx) return update({ ...draft, rightExpression: value })
+                    const key = value.slice(1, -1)
+                    update({ ...draft, context: key === contextKey ? dynamic : undefined,
+                      rightField: key === selected?.key ? selected : fields.get(key) })
+                  }} /> :
                 <CrmField widthUnits="full" standalone dark={dark} fieldType={kind} label={t('value')}>{literal}</CrmField>}
               {!draft.rightField && draft.values.length > 1 && <ButtonControl label={f('remove')} appearance={dialogSecondary(dark)}
                 onClick={() => update({ ...draft, values: draft.values.filter((_, j) => i !== j) })} />}
             </div>
           })}
-          {!draft.rightFx && !draft.rightField && draft.values.some(text => text && operand(literalType(draft), text) === undefined)
+          {!draft.rightFx && !selection && draft.values.some(text => text && operand(literalType(draft), text) === undefined)
             && <Alert tone="error" dark={dark} title={f('invalid')} />}
           {list(draft.op) && !draft.rightField && <ButtonControl label={f('addValue')} appearance={dialogSecondary(dark)} disabled={draft.values.length >= 2048}
             onClick={() => update({ ...draft, values: [...draft.values, empty(draft.attr)] })} />}

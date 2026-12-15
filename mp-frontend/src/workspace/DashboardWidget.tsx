@@ -7,17 +7,19 @@ import { Alert } from '../ui/feedback/Feedback'
 import { RecordLine } from '../ui/records/RecordLine'
 import { RecordList } from '../ui/records/RecordList'
 import { RecordTable } from '../ui/records/RecordTable'
-import { activity, dataset, dimensions, measuresFor, quantity, titleKey, type Criteria, type Group } from './board-model'
+import { activity, dataset, titleKey, type Criteria, type Group } from './board-model'
 import { Drilldown, LoadError, useBoardLabels, useDatasetRecords, useGroups } from './Boards'
 import { DashboardChart } from './DashboardChart'
+import { SummaryTable, useMeasureFormat } from './DashboardSummary'
 import { useDatasetPages, useDatasetUpdates } from './DatasetSubscriptions'
-import { isChart, type Widget } from './dashboard-model'
+import { isChart, summaryRequest, validSummary, type Summary } from './dashboard-model'
+import type { WidgetSource } from './dashboard-source'
 import { useFieldDisplay } from './field-display'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen } from './runtime'
 import { fieldVisible, label } from './schema'
 
-type Props = Screen & { widget: Widget; criteria: Criteria; open: (id: string) => void }
+type Props = Screen & { widget: WidgetSource; criteria: Criteria; open: (id: string) => void }
 
 class WidgetBoundary extends Component<{ dark: boolean; children: ReactNode }, { failed: boolean }> {
   state = { failed: false }
@@ -32,49 +34,56 @@ class WidgetBoundary extends Component<{ dark: boolean; children: ReactNode }, {
 export function DashboardWidget(props: Props) {
   const { widget, criteria, schema, dark } = props
   const { b } = useBoardLabels(dark)
-  const { id, kind, object, group, op, field, fields } = widget
+  const { id, kind, object, group, op, field, fields, unit } = widget
   const rows = kind === 'table' || kind === 'list'
-  const aggregate = kind === 'metric' || isChart(kind)
+  const chart = isChart(kind)
+  const summary = kind === 'summary' ? widget.summary : op && (!chart || group) ? {
+    groupBy: chart && group ? [group] : [],
+    measures: [{ op, field: op === 'count' ? undefined : field, unit }],
+  } : undefined
   // A removed source must never silently become an unfiltered count.
-  if (object !== schema.object || isChart(kind) && !dimensions(schema).includes(group ?? '') ||
-    aggregate && op !== 'count' && !measuresFor(schema).some(item => item.key === field) ||
+  if (object !== schema.object || (!rows && kind !== 'activity' && (!summary || !validSummary(schema, summary, chart))) ||
     rows && fields?.some(name => !Object.hasOwn(schema.fields, name) || !fieldVisible(schema.fields[name], 'list'))) {
     return <Alert tone="warning" dark={dark} title={b('invalidSource')} />
   }
-  return <WidgetBoundary dark={dark} key={JSON.stringify([id, schema.revision, object, kind, group, op, field, fields, criteria])}>
-    {rows ? <Rows {...props} /> : kind === 'activity' ? <Activity {...props} /> : <Aggregate {...props} />}
+  return <WidgetBoundary dark={dark} key={JSON.stringify([id, schema.revision, object, kind, summary, fields, criteria])}>
+    {rows ? <Rows {...props} /> : kind === 'activity' ? <Activity {...props} /> :
+      summary && <Aggregate {...props} summary={summary} />}
   </WidgetBoundary>
 }
 
-function Aggregate(props: Props) {
-  const { widget, criteria, dark, csrfToken } = props
+function Aggregate(props: Props & { summary: Summary }) {
+  const { summary, criteria, dark, csrfToken } = props
   const { t } = useBoardLabels(dark)
-  const { op, field, kind } = widget
-  const by = kind === 'metric' ? undefined : widget.group
-  const result = useGroups(props, criteria, by, [op === 'count' ? { op } : { op, field }])
+  const result = useGroups(props, criteria, summary.groupBy, summaryRequest(summary))
   const reload = () => void result.refetch({ cancelRefetch: false })
   useDatasetUpdates(result.isError ? undefined : result.data?.scope, csrfToken, reload)
   if (result.isError) return <LoadError dark={dark} error={result.error} reload={reload} />
   if (!result.data) return <p role="status">{t('loading')}</p>
   const { groups } = result.data
+  if (groups.some(group => group.keys.length !== summary.groupBy.length || group.values.length !== summary.measures.length)) {
+    return <LoadError dark={dark} error={undefined} reload={reload} />
+  }
   if (!groups.length) return <p role="status" className="text-muted">{t('empty')}</p>
-  return <AggregateView {...props} key={result.data.scope.acl} by={by} groups={groups} />
+  return <AggregateView {...props} key={result.data.scope.acl} groups={groups} />
 }
 
-function AggregateView(props: Props & { by?: string; groups: Group[] }) {
-  const { widget, dark, schema, by, groups } = props
-  const { b, i18n } = useBoardLabels(dark)
-  const { op, field, unit, title } = widget
+function AggregateView(props: Props & { summary: Summary; groups: Group[] }) {
+  const { widget, dark, schema, summary, groups } = props
+  const [by] = summary.groupBy
+  const { title } = widget
   const [detail, show] = useState<{ group: Group; title: string }>()
-  const measure = op === 'count' ? b(op) : [b(op), measuresFor(schema).find(item => item.key === field)?.label].join(' · ')
+  const format = useMeasureFormat(schema, dark)
+  const measure = format(summary.measures[0])
   const [metric] = groups
+  const select = (group: Group, title: string) => show({ group, title })
   return <>
-    {by ? <DashboardChart widget={widget} field={schema.fields[by]} groups={groups} dark={dark} measure={measure}
-      select={(group, title) => show({ group, title })} /> :
+    {widget.kind === 'summary' ? <SummaryTable schema={schema} dark={dark} title={title} groups={groups} summary={summary} select={select} /> :
+      by ? <DashboardChart widget={widget} field={schema.fields[by]} groups={groups} dark={dark} measure={measure.title} select={select} /> :
       <Button type="button" className="flex h-full w-full cursor-pointer flex-col items-center justify-center gap-1 rounded-md p-2 text-center wrap-anywhere hover:bg-elevated focus-visible:outline-accent"
         onClick={() => show({ group: metric, title })}>
-        <strong className="text-3xl tabular-nums">{quantity(metric.values[0], unit, i18n.locale, b('emptyValue'))}</strong>
-        <span className="text-sm text-muted">{measure}</span>
+        <strong className="text-3xl tabular-nums">{measure.value(metric.values[0])}</strong>
+        <span className="text-sm text-muted">{measure.title}</span>
       </Button>}
     {detail && <Drilldown {...props} {...detail} close={() => show(undefined)} />}
   </>

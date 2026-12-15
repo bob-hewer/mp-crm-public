@@ -48,7 +48,7 @@ export function RecordColors({ dark, schema, views, settings, groupBy, close, ap
   const [field, selectField] = useState(initial?.mode === 'field' ? initial.field : enums[0])
   const [rules, setRules] = useState(initial?.mode === 'rules' ? initial.rules : [])
   const [columns, setColumns] = useState(settings.colorColumns !== false)
-  const groups = groupBy ? lanes(schema.fields[groupBy], b) : []
+  const groups = groupBy ? lanes(schema.fields[groupBy], b, groupBy === settings.groupBy ? settings.laneOrder : undefined) : []
   const [laneColors, update] = useState(groupBy === settings.groupBy ? settings.laneColors ?? [] : [])
   const [index, selectLane] = useState(0)
   const item = groups[index]

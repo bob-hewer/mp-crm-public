@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
+	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/records"
 )
 
@@ -31,6 +33,54 @@ func TestLegacyPresentationDynamicFilters(t *testing.T) {
 	if !strings.Contains(string(prefs["dashboard"]), string(filter)) || !strings.Contains(string(prefs["recordViews.Batch"]), `"field":"amountValue"`) {
 		t.Fatal(string(prefs["dashboard"]), string(prefs["recordViews.Batch"]))
 	}
+	c := cardBuilder{presentationBuilder: &presentationBuilder{cat: cat}}
+	raw, ok := c.tableFilter("Batch", []byte(`[{"field":"starts","op":"ne","value":{"$context":"current_date"}}]`))
+	n, err := expressions.Parse(raw, "")
+	if !ok || err != nil || !n.UsesClock() {
+		t.Fatal(err, string(raw))
+	}
+	env := expressions.Environment{Now: time.Unix(1, 0)}
+	got, err := env.Evaluate(n, func(string) (expressions.Value, error) {
+		return expressions.Value{Kind: "date"}, nil
+	})
+	if err != nil || got != expressions.False {
+		t.Fatal("empty date matched a dynamic comparison", got, err, string(raw))
+	}
+}
+
+func TestLegacyPresentationFilterJoins(t *testing.T) {
+	f := viewFilter{presentationBuilder: &presentationBuilder{cat: cardAnalyticsCatalog(t)}, object: "Order", allowLinks: true}
+	var users []any
+	for range 9 {
+		users = append(users, map[string]any{"objectKey": "User", "recordId": records.NewID()})
+	}
+	// Each generated membership check costs a join. Both references to
+	// manager.login below share a single additional path.
+	ref := map[string]any{"field": "name", "op": "eq", "value": map[string]any{"$field": "manager.username"}}
+	for _, test := range []struct {
+		count      int
+		path, want bool
+	}{{8, false, true}, {9, false, false}, {7, true, true}, {8, true, false}} {
+		filter := []any{map[string]any{"field": "manager", "op": "in", "value": users[:test.count]}}
+		if test.path {
+			filter = append(filter, ref, ref)
+		}
+		if raw, ok := f.convert(filter); ok != test.want {
+			t.Errorf("users=%d path=%v accepted=%v filter=%s", test.count, test.path, ok, raw)
+		}
+	}
+	var members []any
+	for range 9 {
+		members = append(members, map[string]any{"field": "others", "op": "has", "value": map[string]any{
+			"objectKey": "Client", "recordId": records.NewID(),
+		}})
+	}
+	if _, ok := f.convert(members[:8]); !ok {
+		t.Fatal("eight to-many checks should fit")
+	}
+	if _, ok := f.convert(members); ok {
+		t.Fatal("nine to-many checks exceed the query limit")
+	}
 }
 
 func TestLegacyPresentationViewWarnings(t *testing.T) {
@@ -51,7 +101,7 @@ func TestLegacyPresentationViewWarnings(t *testing.T) {
 	sections["entity:Batch"] = []byte(`{"key":"Batch","ui":{"recordViews":{"table":{"coloring":{"mode":"conditions","rules":[{"filters":[{"field":"name","op":"is_null"}],"color":"#abcd00"}]}},"kanban":{"enabled":true,"statusField":"stage","columnOptions":["b","a"],"aggregate":{"operation":"sum","field":"amount"},"createInOptions":["b"]}}}}`)
 	sections["instancePreferences"] = []byte(`{"records":{"Batch":{"sort":{"field":"unknown","direction":"desc"}}}}`)
 	result, err = ConvertPresentation(cat, sections)
-	if err != nil || !slices.Equal(result.Warnings, []string{"legacy_board_aggregate", "legacy_board_columns", "legacy_board_create", "legacy_board_position", "legacy_view_color", "legacy_view_sort"}) {
+	if err != nil || !slices.Equal(result.Warnings, []string{"legacy_board_aggregate", "legacy_board_create", "legacy_board_position", "legacy_view_color", "legacy_view_sort"}) {
 		t.Fatal(err, result.Warnings)
 	}
 }
@@ -135,9 +185,9 @@ func TestLegacyPresentationDashboardLimits(t *testing.T) {
 	}
 	id := records.NewID()
 	sections := map[string][]byte{
-		"preferences": entityJSON(map[string]any{"mp_filter_preset/1": map[string]any{"object_id": "Batch", "name": "Hidden", "shared": true, "id": id, "owner_id": records.NewID(), "conditions": repeat(16)}}),
+		"preferences": entityJSON(map[string]any{"mp_filter_preset/1": map[string]any{"object_id": "Batch", "name": "Hidden", "shared": true, "id": id, "owner_id": records.NewID(), "conditions": repeat(7)}}),
 		"instancePreferences": []byte(`{"dashboard":{"startTab":"main","tabs":[{"id":"main","title":"Home","widgets":[
-			{"kind":"analytics","id":"bad","x":0,"y":0,"width":6,"height":3,"analytics":{"type":"records","objectKey":"Batch","presetId":"` + id + `","filters":` + repeat(16) + `}},
+			{"kind":"analytics","id":"bad","x":0,"y":0,"width":6,"height":3,"analytics":{"type":"records","objectKey":"Batch","presetId":"` + id + `","filters":` + repeat(7) + `}},
 			{"kind":"analytics","id":"good","x":6,"y":0,"width":6,"height":3,"analytics":{"type":"metric","objectKey":"Batch","presetId":"` + id + `","filters":` + repeat(1) + `}},
 			{"kind":"analytics","id":"fraction","x":0,"y":3,"width":6,"height":3,"analytics":{"type":"metric","objectKey":"Batch","filters":[{"field":"count","op":"gt","value":9007199254740991.1}]}}
 		]}]}}`),
@@ -147,7 +197,7 @@ func TestLegacyPresentationDashboardLimits(t *testing.T) {
 		t.Fatal(err, result.Warnings)
 	}
 	data := string(result.Preferences[0].Values["dashboard"])
-	if strings.Contains(data, `"bad"`) || strings.Contains(data, `"fraction"`) || !strings.Contains(data, `"good"`) || strings.Count(data, `"contains"`) != 17 {
+	if strings.Contains(data, `"bad"`) || strings.Contains(data, `"fraction"`) || !strings.Contains(data, `"good"`) || strings.Count(data, `"contains"`) != 8 {
 		t.Fatal(data)
 	}
 }
@@ -184,6 +234,164 @@ func TestLegacyQuickFilterDefault(t *testing.T) {
 		})
 		if err != nil || len(result.Views) != 1 || slices.Contains(result.Warnings, "legacy_filter_incremental") == incremental {
 			t.Fatal(incremental, err, result.Warnings)
+		}
+	}
+}
+
+func TestLegacyPresentationArithmetic(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{"qty":{"type":"integer"},"other":{"type":"integer"},"parentBatch":{"type":"relation"},"amount":{"type":"currency","settings":{"currency":"RUB"}},"price":{"type":"currency","settings":{"currency":"USD"}},"blocked":{"type":"integer","settings":{"query":{"filter":false}}}},"relations":{"parentBatch":{"targets":["Batch"]}}}`)}})
+	for _, test := range []struct {
+		name, op, rhs, path string
+		qty, other          any
+		hidden              bool
+		want                expressions.Truth
+	}{
+		{"bare reference missing", "eq", `"currentRecord.values.other"`, "other", nil, nil, false, expressions.False},
+		{"constant", "eq", `"2 * 3"`, "", 6, nil, false, expressions.True},
+		{"constant missing input", "ne", `"2 * 3"`, "", nil, nil, false, expressions.False},
+		{"v2 constant", "eq", `{"version":2,"source":"{{ 2 * 3 }}"}`, "", 6, nil, false, expressions.True},
+		{"bare reference present", "ne", `"currentRecord.values.other"`, "other", nil, 1, false, expressions.False},
+		{"precedence", "eq", `"ref(\"currentRecord.values.other\") * 2 + 1"`, "other", 7, 3, false, expressions.True},
+		{"grouping", "eq", `"(currentRecord.values.other + 1) * 2"`, "other", 7, 3, false, expressions.False},
+		{"exact decimal", "gt", `"currentRecord.values.other * 1.5"`, "other", 5, 3, false, expressions.True},
+		{"single quoted linked", "gte", `"abs(ref('currentRecord.values.parentBatch.other')) + 1"`, "parentBatch.other", 4, -3, false, expressions.True},
+		{"legacy missing input", "ne", `"currentRecord.values.other * 2 + 1"`, "other", 9, nil, false, expressions.False},
+		{"legacy null is not zero", "eq", `"currentRecord.values.other * 2 + 1"`, "other", 1, nil, false, expressions.False},
+		{"hidden input", "ne", `"currentRecord.values.other + 1"`, "other", 9, 3, true, expressions.Unknown},
+		{"null lhs", "ne", `"currentRecord.values.other + 1"`, "other", nil, 3, false, expressions.False},
+		{"v2 missing input", "eq", `{"version":2,"source":"{{ currentRecord.values.other * 2 + 1 }}"}`, "other", 1, nil, false, expressions.True},
+		{"v2 integer decimal", "eq", `{"version":2,"source":"currentRecord.values.other + 1.0"}`, "other", 4, 3, false, expressions.True},
+		{"v2 abs preserves null", "eq", `{"version":2,"source":"abs(currentRecord.values.other)"}`, "other", 0, nil, false, expressions.False},
+		{"v2 abs inside product", "eq", `{"version":2,"source":"abs(currentRecord.values.other) * 2"}`, "other", 0, nil, false, expressions.True},
+		{"v2 unary plus", "eq", `{"version":2,"source":"+currentRecord.values.other"}`, "other", 0, nil, false, expressions.True},
+		{"v2 exact negative", "eq", `{"version":2,"source":"-currentRecord.values.other + 1"}`, "other", -2, 3, false, expressions.True},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			raw := `[{"field":"qty","op":"` + test.op + `","value":{"$expr":` + test.rhs + `}}]`
+			c := cardBuilder{presentationBuilder: &presentationBuilder{cat: cat}}
+			filter, ok := c.tableFilter("Batch", []byte(raw))
+			if !ok || len(filter) == 0 {
+				t.Fatal("filter skipped", raw)
+			}
+			n, err := expressions.Parse(filter, "")
+			if err != nil {
+				t.Fatal(err, string(filter))
+			}
+			got, err := expressions.Evaluate(n, func(path string) (expressions.Value, error) {
+				switch path {
+				case "qty":
+					return expressions.Value{Kind: "integer", Data: test.qty}, nil
+				case test.path:
+					return expressions.Value{Kind: "integer", Data: test.other, Inaccessible: test.hidden}, nil
+				default:
+					t.Fatal("unexpected input", path)
+				}
+				return expressions.Value{}, nil
+			})
+			if err != nil || got != test.want {
+				t.Fatal(got, err, string(filter))
+			}
+		})
+	}
+	for _, rhs := range []string{
+		`"currentRecord.values.name + 1"`, `"currentRecord.values.missing * 2"`,
+		`"currentRecord.values.blocked + 2"`, `"currentRecord.values.other / 3"`,
+		`"ref('trigger.values.other') + 1"`, `"2; return currentRecord.values.other"`,
+		`"ref('1') + currentRecord.values.other"`,
+		`"currentRecord.values.amount - currentRecord.values.price"`,
+		`{"version":2,"source":"currentRecord.values.amount * 2"}`,
+		`{"version":2,"source":"currentRecord.values.other + 9223372036854775808"}`,
+		`{"version":2,"source":"currentRecord.values.other + 1.01"}`,
+		`{"version":9,"source":"currentRecord.values.other + 2"}`,
+	} {
+		raw := `[{"field":"qty","op":"eq","value":7},{"field":"qty","op":"eq","value":{"$expr":` + rhs + `}}]`
+		c := cardBuilder{presentationBuilder: &presentationBuilder{cat: cat}}
+		if filter, ok := c.tableFilter("Batch", []byte(raw)); ok || len(filter) != 0 {
+			t.Fatal("partially accepted", raw, string(filter))
+		}
+	}
+}
+
+func TestLegacyPresentationFieldNulls(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{"parentBatch":{"type":"relation"}},"relations":{"parentBatch":{"targets":["Batch"]}}}`)}})
+	for _, test := range []struct {
+		op          string
+		left, right any
+		want        expressions.Truth
+	}{
+		{"eq", nil, nil, expressions.False},
+		{"ne", "A", nil, expressions.False},
+		{"ne", nil, "B", expressions.False},
+		{"ne", "A", "B", expressions.True},
+		{"not_contains", "A", nil, expressions.False},
+		{"not_starts_with", nil, "B", expressions.False},
+	} {
+		condition := `[{"field":"name","op":"` + test.op + `","value":{"$field":"parentBatch.name"}}]`
+		c := cardBuilder{presentationBuilder: &presentationBuilder{cat: cat}}
+		filter, ok := c.tableFilter("Batch", []byte(condition))
+		n, err := expressions.Parse(filter, "")
+		if !ok || err != nil {
+			t.Fatal("filter skipped", condition, err)
+		}
+		got, err := expressions.Evaluate(n, func(path string) (expressions.Value, error) {
+			if path == "name" {
+				return expressions.Value{Kind: "text", Data: test.left}, nil
+			}
+			if path != "parentBatch.name" {
+				t.Fatal("unexpected input", path)
+			}
+			return expressions.Value{Kind: "text", Data: test.right}, nil
+		})
+		if err != nil || got != test.want {
+			t.Errorf("%s: %v vs %v = %v, want %v (%v): %s", test.op, test.left, test.right, got, test.want, err, filter)
+		}
+	}
+}
+
+func TestLegacyPresentationNegativeFilters(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{"options":{"type":"string_array"}}}`)}})
+	for _, test := range []struct {
+		op, value string
+		name      any
+		options   []any
+		want      expressions.Truth
+	}{
+		{"ne", `"B"`, nil, nil, expressions.False},
+		{"ne", `"B"`, "A", nil, expressions.True},
+		{"not_contains", `"B"`, nil, nil, expressions.False},
+		{"not_contains", `"B"`, "ABC", nil, expressions.False},
+		{"not_starts_with", `"B"`, nil, nil, expressions.False},
+		{"not_starts_with", `"B"`, "ABC", nil, expressions.True},
+		{"not_in", `["B"]`, nil, nil, expressions.False},
+		{"not_in", `["B"]`, "A", nil, expressions.True},
+		{"not_in", `[]`, nil, nil, expressions.True},
+		{"not_in", `{"$field":"options"}`, nil, []any{"B"}, expressions.False},
+		{"not_in", `{"$field":"options"}`, nil, []any{}, expressions.True},
+		{"not_in", `{"$field":"options"}`, "A", []any{"B"}, expressions.True},
+		{"not_in", `{"$field":"options"}`, "A", []any{"B", nil}, expressions.False},
+		{"is_not_null", `null`, "A", nil, expressions.True},
+		{"is_not_null", `null`, nil, nil, expressions.False},
+	} {
+		raw := `[{"field":"name","op":"` + test.op + `","value":` + test.value + `}]`
+		c := cardBuilder{presentationBuilder: &presentationBuilder{cat: cat}}
+		filter, ok := c.tableFilter("Batch", []byte(raw))
+		n, err := expressions.Parse(filter, "")
+		if !ok || err != nil || n == nil {
+			t.Errorf("filter skipped %s: %v", raw, err)
+			continue
+		}
+		got, err := expressions.Evaluate(n, func(path string) (expressions.Value, error) {
+			switch path {
+			case "name":
+				return expressions.Value{Kind: "text", Data: test.name}, nil
+			case "options":
+				return expressions.Value{Kind: "text[]", Data: test.options}, nil
+			}
+			t.Fatal("unexpected input", path)
+			return expressions.Value{}, nil
+		})
+		if err != nil || got != test.want {
+			t.Errorf("%s name=%v options=%v got %v, want %v (%v): %s", raw, test.name, test.options, got, test.want, err, filter)
 		}
 	}
 }

@@ -6,6 +6,9 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
+- [Kanban](docs/architecture/RECORD_VIEWS.md) supports a custom column order and totals across all matching cards. [Summary tables](docs/architecture/GO_PRESENTATION.md#dashboard-datasets-and-table-totals) group several measures together. Record cards can show analytics for linked records.
+- The [v1 importer](docs/architecture/GO_LEGACY_IMPORT.md) restores compatible arithmetic filters, task folder permissions, board column settings and linked analytics widgets. Filters can also use the current user, today's date or the current time directly in the editor.
+
 - The [React workspace](docs/architecture/NAVIGATION.md) connects navigation, personal search, saved views, live tables and record cards to Go. Open a card beside the list or expand it. Available board, calendar, Gantt and summary views depend on the object schema.
 - Administrators can [edit compact, expanded and creation layouts](docs/architecture/LAYOUTS.md) on the card. A to-many field can show a table with separate columns, widths and totals per target. Expand the table, edit permitted cells, open a linked card, or link and unlink records. Create related records with files and links from a saved card or as part of a new card’s draft.
 - The analytics API accepts [versioned membership pages and totals](docs/architecture/GO_PRESENTATION.md#totals-for-a-relation-table). It supports filtering, ordering and searching linked rows. Metrics cover the complete matching selection and omit the drill-down filter for this scope.
