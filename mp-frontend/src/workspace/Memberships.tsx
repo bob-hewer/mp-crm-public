@@ -8,6 +8,7 @@ import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
+import { RecordList } from '../ui/records/RecordList'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { TextEntry } from './BuilderFields'
 import { catalog, recordSchema } from './schema'
@@ -159,25 +160,28 @@ function AssignmentPage(props: Screen & Binding & {
   change: (value: Change) => void
 }) {
   const { canChange, rows, id, pending, change, field } = props
-  const { text, input, t, problem } = useIntegrationLabels(props.dark)
+  const { text, input, t, problem, i18n } = useIntegrationLabels(props.dark)
   const rights = useCapabilities(props, canChange ? rows.map(row => row.id) : [])
+  if (!rows.length) return null
   return <>
     {rights.isError && <Alert tone="error" dark={props.dark} title={problem(rights.error)} />}
-    {rows.map(row => {
+    <RecordList readOnly label={i18n._('identity.memberships')} emptyLabel={text('none')} data={rows} rowId={row => row.id}>
+      {row => {
       const title = typeof row.values.name === 'string' && row.values.name || row.id
       const members = readRelationMembers(row, field, 'many', '')
       const assigned = !!members?.some(item => item.canOpen && item.id === id)
       const grant = rights.data?.find(item => item.id === row.id)
       const edit = canChange && !rights.isError && grant?.actions.includes('update') && row.ruleStates?.[field]?.editable !== false
-      return <div key={row.id} className="flex items-center justify-between gap-2 rounded-md border border-divider p-2">
-        <span className="min-w-0 truncate">{title}</span>
+      return <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2">
+        <span className="min-w-0 whitespace-normal wrap-anywhere">{title}</span>
         {edit && members && (assigned || members.every(item => item.canOpen))
           ? <ButtonControl label={text(assigned ? 'remove' : 'assign') + ' · ' + title} appearance={input}
               disabled={pending || rights.isFetching || grant?.version !== row.version}
               onClick={() => change({ source: row.id, version: row.version, target: id, remove: assigned })} />
           : <span className="text-sm text-muted">{assigned ? t('yes') : members?.every(item => item.canOpen) ? t('no') : '—'}</span>}
       </div>
-    })}
+      }}
+    </RecordList>
   </>
 }
 
@@ -216,11 +220,12 @@ function MemberList(props: Screen & Binding) {
   if (!members) return <Alert dark={dark} tone="warning" title={t('denied')} />
   const available = candidates.data?.pages.flatMap(page => page.items.filter(item => !linked.has(item.id))) ?? []
   const matching = members.filter(item => item.label.toLocaleLowerCase().includes(search.toLocaleLowerCase()))
+    .map((item, index) => ({ key: item.canOpen ? item.id : String(index), label: item.label, id: item.canOpen ? item.id : undefined }))
   const disabled = modify.isPending || current.isFetching || rights.isFetching
   const version = row.version
-  function member(title: string, key: string, remove: boolean, memberId?: string) {
-    return <div key={key} className="flex items-center justify-between gap-2 rounded-md border border-divider p-2">
-      <span className="min-w-0 truncate">{title}</span>
+  function member(title: string, remove: boolean, memberId?: string) {
+    return <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2">
+      <span className="min-w-0 whitespace-normal wrap-anywhere">{title}</span>
       {memberId && edit && <ButtonControl label={text(remove ? 'remove' : 'assign') + ' · ' + title} appearance={action}
         disabled={disabled || !remove && candidates.isFetching}
         onClick={() => modify.mutate({ source: id, version, target: memberId, remove })} />}
@@ -230,20 +235,22 @@ function MemberList(props: Screen & Binding) {
     {modify.isError && <Alert dark={dark} tone="error" title={problem(modify.error)} />}
     {rights.isError && <Alert dark={dark} tone="error" title={problem(rights.error)} />}
     <h3 className="text-sm font-semibold">{i18n._('identity.memberships')}</h3>
-    {!matching.length && <p className="text-sm text-muted">{text('none')}</p>}
-    {matching.map((item, index) => member(item.label, item.canOpen ? item.id : String(index), true,
-      item.canOpen ? item.id : undefined))}
+    <RecordList readOnly label={i18n._('identity.memberships')} emptyLabel={text('none')} data={matching} rowId={item => item.key}>
+      {item => member(item.label, true, item.id)}
+    </RecordList>
     {edit && <>
       <h3 className="text-sm font-semibold">{i18n._('identity.matches')}</h3>
       {candidates.isError ? <>
         <Alert dark={dark} tone="error" title={problem(candidates.error)} />
         <ButtonControl label={t('retry')} appearance={action} onClick={() => void candidates.refetch()} />
       </> : candidates.isPending ? <p role="status">{t('loading')}</p> : <>
-        {!available.length && !candidates.hasNextPage && <p className="text-sm text-muted">{text('none')}</p>}
-        {available.map(item => {
-          const label = Object.values(item.values)[0]
-          return member(typeof label === 'string' && label || item.id, item.id, false, item.id)
-        })}
+        {(available.length > 0 || !candidates.hasNextPage) && <RecordList readOnly label={i18n._('identity.matches')}
+          emptyLabel={text('none')} data={available} rowId={item => item.id}>
+          {item => {
+            const label = Object.values(item.values)[0]
+            return member(typeof label === 'string' && label || item.id, false, item.id)
+          }}
+        </RecordList>}
         {candidates.hasNextPage && <ButtonControl label={t('more')} appearance={action}
           disabled={disabled || candidates.isFetching} onClick={() => void candidates.fetchNextPage()} />}
       </>}

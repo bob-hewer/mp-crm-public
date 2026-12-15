@@ -1,19 +1,20 @@
-import { Popover } from '@base-ui/react/popover'
 import { IconUsers } from '@tabler/icons-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useInView } from 'motion/react'
-import { useContext, useEffect, useRef, type RefObject } from 'react'
+import { useEffect, useRef, type RefObject } from 'react'
+import { avatarInitials } from '../record-images'
 import type { LiveDiscussion } from '../record-live'
 import { getRecord } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
-import { ControlPortalContext, popupSurface } from '../ui/control-portal'
+import { RecordLabel } from '../ui/RelationPicker'
+import { MessagePopover } from '../ui/feedback/Feedback'
 import { usePersonalLabels } from './Personal'
 import { quiet, type Screen, useSubject } from './runtime'
 import { label } from './schema'
 
 // User references are optional and authorization can change independently
 // of the discussion. Never look up users hidden by the record projection.
-export function Actor({ id, fallback }: { id?: string; fallback: string }) {
+export function Actor({ id, fallback, dark, mention }: { id?: string; fallback: string; dark: boolean; mention?: boolean }) {
   const ref = useRef<HTMLSpanElement>(null)
   const visible = useInView(ref)
   const subject = useSubject()
@@ -25,7 +26,13 @@ export function Actor({ id, fallback }: { id?: string; fallback: string }) {
       return typeof values.name === 'string' ? values.name : null
     },
   })
-  return <span ref={ref} className="truncate">{!user.isError && user.data || fallback}</span>
+  const name = user.isSuccess && user.data
+  return <span ref={ref} className="inline-flex min-w-0 items-center gap-1.5">
+    {id && name ? <RecordLabel dark={dark} size="xs" record={{
+      id, canOpen: false, label: mention ? '@' + name : name,
+      avatar: mention ? undefined : { initials: avatarInitials(name) },
+    }} /> : (mention ? '@' : '') + fallback}
+  </span>
 }
 
 type Props = Screen & {
@@ -39,7 +46,6 @@ export function Presence({ dark, schema, id, panel, writable, discussion }: Prop
   const { t, action } = usePersonalLabels(dark)
   const subject = useSubject()
   const client = useQueryClient()
-  const portal = useContext(ControlPortalContext)
   const { peers, report, comments, personal } = discussion ?? {}
   useEffect(() => {
     if (!comments) return
@@ -94,18 +100,12 @@ export function Presence({ dark, schema, id, panel, writable, discussion }: Prop
     people.set(userId, fields)
   }
   const title = t('viewers') + ' · ' + people.size
-  return <Popover.Root>
-    <Popover.Trigger render={<ButtonControl label={String(people.size)} aria-label={title} appearance={action} leading={<IconUsers />} />} />
-    <Popover.Portal container={portal}>
-      <Popover.Positioner sideOffset={4} align="end" className="z-40">
-        <Popover.Popup aria-label={title} className={popupSurface + ' grid max-h-64 max-w-(--available-width) gap-2 overflow-auto rounded-md p-3 text-sm'}>
-          <Popover.Title className="font-semibold">{title}</Popover.Title>
-          {[...people].map(([user, names]) => <div key={user} className="grid gap-1">
-            <Actor id={user} fallback={t('person')} />
-            {!!names.size && <span className="text-xs text-muted">{t('editing')} · {[...names].join(', ')}</span>}
-          </div>)}
-        </Popover.Popup>
-      </Popover.Positioner>
-    </Popover.Portal>
-  </Popover.Root>
+  return <MessagePopover title={title}
+    trigger={<ButtonControl label={String(people.size)} aria-label={title} appearance={action} leading={<IconUsers />} />}
+    description={<span className="grid max-h-64 gap-2 overflow-auto">
+      {[...people].map(([user, names]) => <span key={user} className="grid min-w-0 gap-1">
+        <Actor id={user} fallback={t('person')} dark={dark} />
+        {!!names.size && <span className="text-xs text-muted">{t('editing')} · {[...names].join(', ')}</span>}
+      </span>)}
+    </span>} />
 }

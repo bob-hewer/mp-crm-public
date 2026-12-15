@@ -3,7 +3,7 @@ import {
   IconActivity, IconAdjustments, IconHome, IconSitemap, IconArchive, IconHistory, IconServer, IconBook2, IconBriefcase2, IconDatabase, IconDatabaseExport, IconKey, IconLanguage, IconPlayerPlay, IconBuilding, IconCalendarEvent, IconFolderOpen, IconListCheck,
   IconBolt, IconLogout, IconPalette, IconSettings, IconShield, IconTable, IconUser, IconUserPlus, IconUsers, IconUsersGroup, type Icon,
 } from '@tabler/icons-react'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router'
 import { z } from 'zod'
 import type { useEntryPreferences } from '../entry-preferences'
@@ -25,7 +25,7 @@ import { catalog, translateCatalog, type CatalogItem } from './schema'
 import { quiet, schemaQuery, useAccount, useLabels, useSessionCheck } from './runtime'
 import { objectIcons } from './object-icons'
 import { AccountDialog } from './Accounts'
-import { PreferencesContext, useWorkspacePreferences } from './preferences'
+import { cardEntry, PreferencesContext, recordOpening, useWorkspacePreferences, type ViewSource } from './preferences'
 import { Profile } from './Profile'
 import { NotificationBell } from './Personal'
 import { Card } from './Card'
@@ -93,7 +93,7 @@ export default function Workspace({ session, appearance }: Props) {
   const labels = useShellLabels(locale)
   const preferences = useWorkspacePreferences(subjectId, csrfToken)
   const { interfaceMode, accentColor, kanbanColumnWidth } = preferences.values
-  const menu = useShellMenu(interfaceMode)
+  const menu = useShellMenu(interfaceMode, preferences.values.sidebarCollapsed)
   const shell = useMemo(() => resolveShell(appearance.snapshot, accentColor), [appearance.snapshot, accentColor])
   const [menuWidth, setMenuWidth] = useState<number>()
   const calendarPreferences = usePersonalDocument('calendar', globalCalendar, preferences)
@@ -102,6 +102,7 @@ export default function Workspace({ session, appearance }: Props) {
   const [failed, setFailed] = useState(false)
   const [accounts, showAccounts] = useState(false)
   const openingKey = useRef<string>(undefined)
+  const viewSource = useRef<ViewSource>('table')
   const account = useAccount(session)
   useSessionCheck()
   const { closeOverlay } = menu
@@ -149,14 +150,16 @@ export default function Workspace({ session, appearance }: Props) {
   const navigation = useNavigation({ preferences, items: crm, current: object, go, iconFor, label: labels('objects'), admin })
   const first = !preferences.read.isPending && !result.error ? navigation.first : undefined
 
-  function go(path: string) {
+  function go(path: string, entry?: ReturnType<typeof cardEntry>) {
     closeOverlay()
-    if ('/crm' + path !== pathname + search + hash) void navigate('/crm' + path)
+    if ('/crm' + path !== pathname + search + hash) void navigate('/crm' + path, { state: entry })
   }
   function showSection(key: Section) {
     go(key === 'crm' ? first ? '/' + first.object : '' : '/' + key)
   }
-  function open(object: string, id: string) { go('/' + object + '/record/' + id) }
+  function open(name: string, id: string) {
+    go('/' + name + '/record/' + id, cardEntry(calendar ? 'calendar' : object === 'tasks' ? 'taskList' : 'other'))
+  }
 
   const groups: ShellMenuGroup[] = []
   if (settings) {
@@ -230,6 +233,7 @@ export default function Workspace({ session, appearance }: Props) {
   async function create() {
     if (!createItem || opening) return
     const name = createItem.object
+    const origin = object === 'tasks' ? 'taskList' : viewSource.current
     setFailed(false)
     setOpening(true)
     try {
@@ -237,7 +241,7 @@ export default function Workspace({ session, appearance }: Props) {
       const key = openingKey.current
       const { id } = recordRow.pick({ id: true }).parse(await request('records/' + name + '/drafts',
         { method: 'POST', csrfToken, idempotencyKey: key }))
-      if (openingKey.current === key) go('/' + name + '/draft/' + id)
+      if (openingKey.current === key) go('/' + name + '/draft/' + id, cardEntry(origin))
     } catch { setFailed(true) } finally { setOpening(false) }
   }
   const trail: Crumb[] = []
@@ -330,7 +334,7 @@ export default function Workspace({ session, appearance }: Props) {
                 reload={calendarPreferences.reload} />}
           </Suspense>
         </> :
-        current ? <ObjectPage key={current.object + result.data.revision} {...screen}
+        current ? <ObjectPage key={current.object + result.data.revision} {...screen} viewSource={viewSource}
           preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} item={current} /> :
         <div className="m-auto grid justify-items-center gap-3 text-muted">
           <p>{object || section ? t('denied') : t('noObjects')}</p>
@@ -340,11 +344,13 @@ export default function Workspace({ session, appearance }: Props) {
   </FieldSet></PreferencesContext.Provider>
 }
 
-function ObjectPage({ preferences, kanbanWidth, subjectId, csrfToken, item, admin, dark }: {
+function ObjectPage({ preferences, kanbanWidth, subjectId, csrfToken, item, admin, dark, viewSource }: {
   preferences: ReturnType<typeof useWorkspacePreferences>
+  viewSource: RefObject<ViewSource>
   kanbanWidth: number; subjectId: string; csrfToken: string; item: CatalogItem; admin: boolean; dark: boolean
 }) {
   const { section, key } = useParams()
+  const { state } = useLocation()
   const { object } = item
   const path = '/crm/' + object
   const navigate = useNavigate()
@@ -369,10 +375,13 @@ function ObjectPage({ preferences, kanbanWidth, subjectId, csrfToken, item, admi
   if (trash) return data.data ? <Trash dark={dark} csrfToken={csrfToken} schema={data.data} /> : <ShellLoading>{t('loading')}</ShellLoading>
   // Only a list route may start loading views before the schema arrives.
   // Opening a card from a loaded list keeps that list mounted.
-  if (card && !data.data) return <ShellLoading>{t('loading')}</ShellLoading>
+  if (card && (!data.data || preferences.read.isPending)) return <ShellLoading>{t('loading')}</ShellLoading>
+  const draft = section === 'draft'
+  const opening = card ? recordOpening(preferences.read.data, object, state, draft) : undefined
   function open(id: string) {
     if (section === 'record' && id === key) return
-    const show = () => void navigate(path + '/record/' + id, { replace: card })
+    const entry = cardEntry(viewSource.current, !card)
+    const show = () => void navigate(path + '/record/' + id, { replace: card, state: entry })
     if (requestLeave.current) requestLeave.current(show)
     else show()
   }
@@ -380,12 +389,13 @@ function ObjectPage({ preferences, kanbanWidth, subjectId, csrfToken, item, admi
     {/* Preserve the live window for card navigation but exclude a zero-width view from the tab order. */}
     <div className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden @max-[1px]/pane:*:invisible">
       <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-        <RecordList dark={dark} csrfToken={csrfToken} schema={data.data} preferences={preferences} kanbanWidth={kanbanWidth} item={item} refresh={refresh} admin={admin}
+        <RecordList dark={dark} csrfToken={csrfToken} schema={data.data} preferences={preferences} kanbanWidth={kanbanWidth} item={item} refresh={refresh} admin={admin} viewSource={viewSource}
           onConfigure={admin ? () => void navigate('/crm/settings/' + object) : undefined}
           onVisibleOrder={section === 'record' ? visibleOrder : undefined} open={open} />
       </Suspense>
     </div>
-    {card && key && data.data && <Card requestLeave={requestLeave} dark={dark} csrfToken={csrfToken} schema={data.data} id={key} admin={admin} draft={section === 'draft'}
+    {opening && key && data.data && <Card key={section + ':' + opening.origin} opening={opening}
+      requestLeave={requestLeave} dark={dark} csrfToken={csrfToken} schema={data.data} id={key} admin={admin} draft={draft}
       previous={index > 0 ? order[index - 1] : undefined} next={index >= 0 ? order[index + 1] : undefined}
       refresh={refresh} onClose={() => void navigate(path, { replace: true })} />}
   </div>

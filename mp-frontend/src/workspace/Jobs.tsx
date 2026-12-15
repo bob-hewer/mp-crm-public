@@ -6,15 +6,17 @@ import { z } from 'zod'
 import { recordRow, request, requestRaw } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { downloadFile } from '../ui/AttachmentControl'
+import { CrmValue } from '../ui/CrmField'
 import { FieldSet } from '../ui/field-presentation'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
+import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
-import { RecordTable } from '../ui/records/RecordTable'
+import { RecordTable, type RecordColumns } from '../ui/records/RecordTable'
 import { Choice, TextEntry } from './BuilderFields'
 import { JobEditor } from './JobEditor'
 import { ExportEditor, Queues, Schedules } from './JobSettings'
 import { groups, handler, run, states, useJobData, useRefreshJobs, type Run } from './jobs-model'
-import { Navigation, OperationDialog, useOperations, type OperationsProps } from './Operations'
+import { Navigation, OperationDialog, projectedText, useOperations, type OperationsProps } from './Operations'
 import { quiet } from './runtime'
 
 const tabs = { runs: IconHistory, mine: IconDatabaseExport, queues: IconListDetails, schedules: IconCalendarClock }
@@ -114,7 +116,8 @@ function Runs({ dark, csrfToken, mine }: OperationsProps & { mine: boolean }) {
 }
 
 function RunDetails({ dark, row, mine, close }: { dark: boolean; row: Run; mine: boolean; close: () => void }) {
-  const { op, t, date } = useOperations(dark)
+  const { op, t, date, i18n } = useOperations(dark)
+  const messages = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const values = {
     id: row.id, group: row.group, handler: handler(row.kind, op), state: op(row.state), createdAt: date(row.createdAt),
     runAt: row.runAt && date(row.runAt), attempts: row.attempts, processed: row.processed, queue: row.queueId,
@@ -122,21 +125,42 @@ function RunDetails({ dark, row, mine, close }: { dark: boolean; row: Run; mine:
     failureTime: row.lastFailureAt && date(row.lastFailureAt), failureRow: mine ? row.rowFailure?.row : undefined,
   }
   return <OperationDialog dark={dark} title={t('details')} close={close}>
-    <dl className="grid gap-2 text-sm">
-      {Object.entries(values).map(([key, value]) => value != null && <div key={key} className="flex flex-wrap justify-between gap-1">
-        <dt className="text-muted">{op(key)}</dt><dd className="wrap-anywhere">{value}</dd>
-      </div>)}
-    </dl>
-    {mine && row.rowFailure?.issues && <pre className="overflow-auto text-xs">{JSON.stringify(row.rowFailure.issues, null, 2)}</pre>}
+    <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+      {Object.entries(values).map(([key, value]) => value != null && <CrmValue key={key} label={op(key)}
+        widthUnits="full" fieldType={typeof value === 'number' ? 'integer' : 'text'} value={String(value)} />)}
+    </div>
+    {mine && !!row.rowFailure?.issues?.length && <RecordTable label={op('issues')} emptyLabel={op('none')}
+      data={row.rowFailure.issues.map((issue, index) => ({ issue, index }))} rowId={item => String(item.index)}
+      columns={[
+        { id: 'issue', header: op('issues'), cell: ({ row }) =>
+          <span className="block min-w-36 whitespace-normal wrap-anywhere">{describeIssue(row.original.issue, messages)}</span> },
+        { id: 'details', header: t('details'), cell: ({ row }) =>
+          <span className="block min-w-36 whitespace-pre-wrap wrap-anywhere">{projectedText(row.original.issue, i18n)}</span> },
+      ]} />}
     {mine && row.kind === 'record_export' && row.state === 'succeeded' && <ExportResult dark={dark} id={row.id} />}
   </OperationDialog>
 }
 
 function ExportResult({ dark, id }: { dark: boolean; id: string }) {
-  const { op, action, t, problem } = useOperations(dark)
+  const { op, action, t, problem, i18n } = useOperations(dark)
   const [pages, go] = useState<number[]>([])
   const result = useJobData('jobs/' + id + '/result?after=' + (pages.at(-1) ?? 0), output, !!pages.length)
   const next = result.data?.number
+  const rows = result.data?.rows.map(({ id, version, values, ...details }) => ({
+    id, version, values, details: Object.keys(details).length ? projectedText(details, i18n) : '',
+  })) ?? []
+  const columns: Array<RecordColumns<typeof rows[number]>[number]> = [
+    { id: 'id', header: op('recordId'), cell: ({ row }) => row.original.id },
+    { id: 'version', header: op('version'), cell: ({ row }) => row.original.version },
+  ]
+  for (const key of new Set(rows.flatMap(row => Object.keys(row.values)))) {
+    columns.push({ id: 'field.' + key, header: key, cell: ({ row: { original: { values } } }) =>
+      <span className="block min-w-24 max-w-80 whitespace-pre-wrap wrap-anywhere">
+        {projectedText(Object.hasOwn(values, key) ? values[key] : undefined, i18n)}
+      </span> })
+  }
+  if (rows.some(row => row.details)) columns.push({ id: 'details', header: t('details'), cell: ({ row }) =>
+    <span className="block min-w-36 max-w-80 whitespace-pre-wrap wrap-anywhere">{row.original.details}</span> })
   const file = useMutation({
     ...quiet, mutationFn: async () => {
       const response = await requestRaw('jobs/' + id + '/file', { method: 'GET' })
@@ -154,7 +178,9 @@ function ExportResult({ dark, id }: { dark: boolean; id: string }) {
     {!!pages.length && <>
       {result.isError ? <Alert dark={dark} tone="error" title={problem(result.error)} /> :
         result.isPending ? <p role="status">{t('loading')}</p> :
-          <pre className="max-h-64 overflow-auto text-xs">{JSON.stringify(result.data.rows, null, 2)}</pre>}
+          <div className="max-h-64 min-w-0 overflow-auto">
+            <RecordTable label={op('record_export')} emptyLabel={t('empty')} data={rows} rowId={row => row.id} columns={columns} />
+          </div>}
       <Navigation dark={dark} busy={result.isFetching} previous={pages.length > 1 ? () => go(pages.slice(0, -1)) : undefined}
         next={next ? () => go([...pages, next]) : undefined} />
     </>}

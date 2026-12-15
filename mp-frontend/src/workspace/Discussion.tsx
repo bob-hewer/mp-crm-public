@@ -132,14 +132,11 @@ export function Discussion({ dark, schema, id, csrfToken, focusComments }: Scree
       }}
       messages={messages.map(item => ({
         id: item.id, at: Date.parse(item.createdAt), replyTo: item.replyTo, own: !!subject && item.authorId === subject,
-        author: <Actor id={item.authorId} fallback={p('person')} />, replyLabel: item.text || p('attachmentOnly'),
-        content: <>
-          {!!item.mentions?.length && <div className="flex flex-wrap gap-1 text-muted">
-            {item.mentions.map(user => <span className="inline-flex min-w-0" key={user}>@<Actor id={user} fallback={p('person')} /></span>)}
-          </div>}
-          {item.text && <p className="whitespace-pre-wrap wrap-anywhere">{item.text}</p>}
-          {item.attachments?.map(file => <Download key={file} id={file} />)}
-        </>,
+        author: <Actor dark={dark} id={item.authorId} fallback={p('person')} />, replyLabel: item.text || p('attachmentOnly'),
+        content: item.text,
+        mentions: !!item.mentions?.length && item.mentions.map(user =>
+          <Actor key={user} dark={dark} id={user} fallback={p('person')} mention />),
+        attachments: item.attachments?.map(file => <Download key={file} dark={dark} id={file} />),
       }))} />}
   </div>
 }

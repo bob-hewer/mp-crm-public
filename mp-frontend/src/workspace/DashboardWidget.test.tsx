@@ -115,7 +115,10 @@ it('isolates a refused source, follows one object once and pages activity via a 
     return { activity: body.before
       ? { items: [{ ...event, eventId: 3, action: 'create' }] } : { items: [event], nextBefore: 10 } }
   })
-  fireEvent.click(await screen.findByText('Changed'))
+  const changed = await screen.findByRole('button', { name: 'Changed' })
+  expect(screen.getByRole('list', { name: 'Activity' })).toContainElement(changed)
+  expect(changed.closest('li')?.querySelector('time')).toHaveAttribute('datetime', event.at)
+  fireEvent.click(changed)
   expect(open).toHaveBeenCalledWith(id)
   allowed = true
   fireEvent.click(await screen.findByRole('button', { name: 'Refresh' }))

@@ -159,17 +159,17 @@ export function ShellSidebar({
 
 const narrow = '(width < 48rem)'
 
-export function useShellMenu(mode: 'auto' | 'desktop' | 'mobile' = 'auto') {
+export function useShellMenu(mode: 'auto' | 'desktop' | 'mobile' = 'auto', initiallyCollapsed = false) {
   const [small, setSmall] = useState(() => matchMedia(narrow).matches)
   const overlay = mode === 'auto' ? small : mode === 'mobile'
-  const [collapsed, setCollapsed] = useState(overlay)
+  const [collapsed, setCollapsed] = useState(overlay || initiallyCollapsed)
   useEffect(() => {
     const media = matchMedia(narrow)
     const adapt = () => setSmall(media.matches)
     media.addEventListener('change', adapt)
     return () => media.removeEventListener('change', adapt)
   }, [])
-  useEffect(() => { setCollapsed(overlay) }, [overlay])
+  useEffect(() => { setCollapsed(overlay || initiallyCollapsed) }, [overlay, initiallyCollapsed])
   const closeOverlay = useCallback(() => {
     if (overlay) setCollapsed(true)
   }, [overlay])

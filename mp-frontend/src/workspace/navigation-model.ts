@@ -8,7 +8,7 @@ const entry = z.discriminatedUnion('kind', [
   z.strictObject({ ...root, kind: z.literal('section') }),
   z.strictObject({ ...root, kind: z.literal('folder'), icon: z.string(), color: z.string().regex(/^#[0-9a-f]{6}$/i) }),
   z.strictObject({ ...root, kind: z.literal('link'), parentId, target: z.string() }),
-  z.strictObject({ id: z.string(), kind: z.literal('object'), parentId, objectKey, hidden: z.literal(true).optional() }),
+  z.strictObject({ id: z.string(), kind: z.literal('object'), parentId, objectKey, label: label.optional(), hidden: z.literal(true).optional() }),
 ])
 export type NavigationEntry = z.infer<typeof entry>
 export const canNest = (parent: NavigationEntry, child: NavigationEntry) =>

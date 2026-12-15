@@ -1,10 +1,12 @@
 import { CrmValue } from '../ui/CrmField'
+import { CardSection } from '../ui/card/CardSection'
 import { Alert } from '../ui/feedback/Feedback'
 import { RecordTable } from '../ui/records/RecordTable'
 import { useBuilderLabels } from './BuilderFields'
 import { indexes } from './BuilderIndexes'
 import { optionRecord, sharedCatalogs } from './BuilderOptions'
 import { caption, objectValue, setting, type FieldSummary, type ObjectSummary } from './builder-model'
+import { projectedText } from './Operations'
 import { readGraph } from './pipeline-editor'
 import { usePipelineLabels } from './pipeline-labels'
 
@@ -13,7 +15,7 @@ const separateTabs = new Set(['optionCatalogs', 'indexes', 'pipeline', 'translat
 // The manager projection can omit whole properties or individual values.
 // Render only values the server returned, without inferring editor defaults.
 export function PublishedProperties({ dark, item }: { dark: boolean; item: FieldSummary }) {
-  const { b, i18n } = useBuilderLabels(dark)
+  const { b, i18n, t } = useBuilderLabels(dark)
   const object = 'addFields' in item
   return <div className="grid gap-3 sm:grid-cols-2">
     {object && <CrmValue fieldType="text" widthUnits="full" label={b('key')} value={item.key} framed />}
@@ -23,10 +25,18 @@ export function PublishedProperties({ dark, item }: { dark: boolean; item: Field
       if (separateTabs.has(key) || !object && ['api', 'query', 'presentation'].includes(key)) return null
       const label = key === 'label' ? b(object ? 'name' : 'fieldName') :
         Object.hasOwn(i18n.messages, 'builder.' + key) ? b(key) : key
-      if (typeof value === 'object') return <details key={path} className="min-w-0 text-sm">
-        <summary className="cursor-pointer">{label}</summary>
-        <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words">{JSON.stringify(value, null, 2)}</pre>
-      </details>
+      if (typeof value === 'object') return <CardSection key={path} title={label} dark={dark}>
+        <div className="max-h-60 min-w-0 overflow-auto">
+          <RecordTable label={label} emptyLabel={Array.isArray(value) ? i18n._('operations.emptyList') : i18n._('operations.emptyObject')}
+            data={Object.entries(value).map(([name, item]) => ({
+              name: Array.isArray(value) ? String(Number(name) + 1) : name, item: projectedText(item, i18n),
+            }))} rowId={row => row.name} columns={[
+              { id: 'name', header: t(Array.isArray(value) ? 'row' : 'field'), cell: ({ row }) => row.original.name },
+              { id: 'item', header: t('value'), cell: ({ row }) =>
+                <span className="whitespace-pre-wrap wrap-anywhere">{row.original.item}</span> },
+            ]} />
+        </div>
+      </CardSection>
       return <CrmValue key={path} fieldType="text" widthUnits="full" label={label} framed
         value={typeof value === 'boolean' ? b(value ? 'enabled' : 'disabled') : String(value)} />
     })}
@@ -88,7 +98,7 @@ export function BuilderOverview({ dark, item, objects, tab, catalogId }: Props) 
 }
 
 function PublishedPipeline({ dark, item, objects }: Pick<Props, 'dark' | 'item' | 'objects'>) {
-  const { t } = useBuilderLabels(dark)
+  const { t, i18n } = useBuilderLabels(dark)
   const { t: p } = usePipelineLabels(dark)
   const pipeline = setting(item, 'pipeline')?.value
   const graph = pipeline && readGraph({ settings: { pipeline } })
@@ -102,7 +112,7 @@ function PublishedPipeline({ dark, item, objects }: Pick<Props, 'dark' | 'item' 
     if (row) names.set(row.key, row.label)
   }
   const label = (key: string) => names.get(key) ?? key
-  const list = (values?: readonly unknown[]) => values?.map(v => typeof v === 'string' ? v : JSON.stringify(v)).join(', ') || '—'
+  const list = (values?: readonly unknown[]) => values?.map(v => projectedText(v, i18n)).join(', ') || '—'
   return <>
     <CrmValue fieldType="text" widthUnits="full" label={p('field')} value={field ? caption(field) : graph.field} framed />
     <RecordTable data={graph.stages} rowId={row => row.key} label={p('stages')} emptyLabel={t('empty')} columns={[

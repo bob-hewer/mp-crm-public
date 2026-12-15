@@ -9,7 +9,7 @@ import { Modal } from '../ui/Modal'
 import { NumberControl } from '../ui/ValueControls'
 import { Choice, TextEntry, Toggle } from './BuilderFields'
 import {
-  blank, eligible, move, moveSection, placeField, publishable, readLayout, removePlacement, removeSection,
+  blank, eligible, layoutTitle, move, moveSection, placeField, publishable, readLayout, removePlacement, removeSection,
   sectionGroups, sections, setPlacement, startTab, transferWidget, type Location, type Variant,
 } from './card-layout-model'
 import { describeLayout, group, label, layoutFields, type Layout, type LayoutGroup, type Placement } from './schema'
@@ -117,7 +117,7 @@ export function LayoutDialog(props: Props) {
     }} />
   }
   const destinations = layout.flatMap((page, tab) => sections(page).map((part, section) => ({
-    tab, section, caption: (page.title || t('tab') + ' ' + (tab + 1)) + ' · ' + (part.title || t('section') + ' ' + (section + 1)),
+    tab, section, caption: (layoutTitle(page, t) || t('tab') + ' ' + (tab + 1)) + ' · ' + (layoutTitle(part, t) || t('section') + ' ' + (section + 1)),
   })))
   const fieldWidget = widget.widget === 'fields' || widget.widget === 'relations'
   const valid = publishable(layout, schema)
@@ -133,8 +133,8 @@ export function LayoutDialog(props: Props) {
         {copy.isError && <Alert dark={dark} tone="error"
           title={copy.error.message === t('missingVariant') ? t('missingVariant') : problem(copy.error)} />}
         <div className="grid items-end gap-2 sm:grid-cols-2">
-          <TextEntry dark={dark} label={t('tabName')} required={false} value={tab.title}
-            change={title => edit((_, page) => { page.title = title })} />
+          <TextEntry dark={dark} label={t('tabName')} required={false} value={layoutTitle(tab, t)}
+            change={title => edit((_, page) => { page.title = title; delete page.titleKey })} />
           <Toggle dark={dark} label={t('startTab')} checked={startTab(layout) === index} change={yes => edit(next => {
             next.forEach(item => { delete item.start })
             if (yes) next[index].start = true
@@ -150,8 +150,12 @@ export function LayoutDialog(props: Props) {
             onClick={() => edit(next => { next.splice(index, 1); return { tab: 0, group: 0 } })} />
         </div>
         <div className="grid items-end gap-2 border-t border-divider pt-2 sm:grid-cols-2">
-          <TextEntry dark={dark} label={t('sectionName')} required={false} value={section.title}
-            change={title => edit((_, page) => { (page.sections ??= sections(page))[s].title = title })} />
+          <TextEntry dark={dark} label={t('sectionName')} required={false} value={layoutTitle(section, t)}
+            change={title => edit((_, page) => {
+              const entry = (page.sections ??= sections(page))[s]
+              entry.title = title
+              delete entry.titleKey
+            })} />
           <Stepper dark={dark} name="layoutColumns" min={1} max={4} value={section.columns}
             set={value => edit((_, page) => { (page.sections ??= sections(page))[s].columns = value })} />
           <Toggle dark={dark} label={t('foldSection')} checked={!!section.collapsed}
@@ -167,8 +171,8 @@ export function LayoutDialog(props: Props) {
             onClick={() => edit((_, page) => { removeSection(page, s); return { tab: index, group: 0 } })} />
         </div>
         <div className="grid items-end gap-2 border-t border-divider pt-2 sm:grid-cols-2">
-          <TextEntry dark={dark} label={t('widgetName')} required={false} value={widget.title}
-            change={title => edit((_, __, item) => { item.title = title })} />
+          <TextEntry dark={dark} label={t('widgetName')} required={false} value={layoutTitle(widget, t)}
+            change={title => edit((_, __, item) => { item.title = title; delete item.titleKey })} />
           {select('widgetWidth', group.shape.width.options, widget.width, width => edit((_, __, item) => { item.width = width }))}
           <Toggle dark={dark} label={t('hideWidgetTitle')} checked={!!widget.hideTitle}
             change={value => edit((_, __, item) => { item.hideTitle = value; if (value) delete item.collapsed })} />

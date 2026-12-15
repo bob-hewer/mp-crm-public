@@ -9,6 +9,7 @@ import { buttonTone } from '../ui/button-preview'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
+import { RecordList } from '../ui/records/RecordList'
 import { CheckboxControl, TextareaControl } from '../ui/ValueControls'
 import { Choice, TextEntry } from './BuilderFields'
 import { hook, hookPath, invalidName, keyInfo, keyPageSize, keyPath, useIntegrationDirectory, useSubscriptions } from './integration-directory'
@@ -49,8 +50,8 @@ export function Integrations(props: Props & { admin?: boolean }) {
         </header>
         {result.isError ? <Alert tone="error" dark={dark} title={problem(result.error)} /> :
           result.isPending || term.trim() !== search ? !invalid && <p role="status">{t('loading')}</p> : <>
-            {!result.data.items.length && <p className="p-3 text-center text-muted">{text('empty')}</p>}
-            {result.data.items.map(item => <article key={item.id} className="grid min-w-0 grid-cols-1 gap-3 rounded-lg border-card border-divider bg-surface p-3">
+            <RecordList readOnly label={text('title')} emptyLabel={text('empty')} data={result.data.items} rowId={item => item.id}>
+              {item => <article className="grid min-w-0 flex-1 grid-cols-1 gap-3 whitespace-normal">
               <header className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-semibold wrap-anywhere">{item.name}</h2>
                 <span className="text-sm text-muted">{item.revokedAt ? text('revoked') + ' · ' + date.format(new Date(item.revokedAt)) :
@@ -69,7 +70,8 @@ export function Integrations(props: Props & { admin?: boolean }) {
                 <ButtonControl label={text('rotate')} appearance={action} onClick={() => show({ kind: 'rotate', item })} />
                 <ButtonControl label={text('revoke')} appearance={{ ...action, tone: buttonTone(dark, 'red') }} onClick={() => show({ kind: 'revoke', item })} />
               </div>}
-            </article>)}
+              </article>}
+            </RecordList>
             {(offset > 0 || result.data.more) && <footer className="flex justify-between gap-2">
               <ButtonControl label={t('back')} appearance={action} disabled={offset === 0}
                 onClick={() => select({ search, offset: offset - keyPageSize })} />
@@ -226,13 +228,15 @@ function Webhooks({ dark, csrfToken, item, close }: Props & { item: Key; close: 
             <p className="text-sm text-muted">{text('webhookHint')}</p>
           </> : <>
             {result.isPending && <p role="status">{t('loading')}</p>}
-            {result.isSuccess && !result.data.items.length && <p>{text('emptyWebhooks')}</p>}
-            {result.data?.items.map(entry => <div key={entry.id} className="grid gap-2 rounded-md border border-divider p-2">
-              <p className="wrap-anywhere">{entry.origin}</p>
-              <p>{entry.object} · {entry.actions.map(actionName).join(', ')}</p>
-              <p className="text-sm text-muted">{entry.id}</p>
-              <ButtonControl label={text('unsubscribe')} appearance={action} onClick={() => confirm(entry)} />
-            </div>)}
+            {result.data && <RecordList readOnly label={text('webhooks')} emptyLabel={text('emptyWebhooks')}
+              data={result.data.items} rowId={entry => entry.id}>
+              {entry => <div className="grid min-w-0 flex-1 gap-2 whitespace-normal wrap-anywhere">
+                <p>{entry.origin}</p>
+                <p>{entry.object} · {entry.actions.map(actionName).join(', ')}</p>
+                <p className="text-sm text-muted">{entry.id}</p>
+                <ButtonControl label={text('unsubscribe')} appearance={action} onClick={() => confirm(entry)} />
+              </div>}
+            </RecordList>}
           </>}
         <footer className="flex flex-wrap justify-end gap-2">
           <ButtonControl appearance={dialogSecondary(dark)} onClick={dismiss} label={t('close')} disabled={save.isPending} />

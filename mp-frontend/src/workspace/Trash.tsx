@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, recordRow, request, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
@@ -7,6 +7,7 @@ import { Modal } from '../ui/Modal'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { FieldSet } from '../ui/field-presentation'
+import { RecordTable, type RecordColumns } from '../ui/records/RecordTable'
 import { RecordInput } from './RecordInput'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useCapabilities, useLabels } from './runtime'
@@ -127,7 +128,7 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDis
 }
 
 export function Trash(props: Screen) {
-  const { schema, dark } = props
+  const { schema, dark, csrfToken } = props
   const { t, action, problem, i18n } = useLabels(dark)
   const { timeZone } = useContext(PreferencesContext)
   const [offset, setOffset] = useState(0)
@@ -138,17 +139,29 @@ export function Trash(props: Screen) {
   })
   const permissions = useCapabilities(props, page.data?.items.map(r => r.id) ?? [], true)
   const title = schema.titleField && schema.fields[schema.titleField]
+  const { refetch } = page
+  const { data: grants } = permissions
+  const record = t('record')
+  const deleted = t('deleted')
+  const actions = t('recordActions')
+  const locale = i18n.locale
+  // Keep the correction form mounted across parent renders. The command needs a
+  // visible column because the compact row menu only appears on focus or hover.
+  const columns = useMemo<RecordColumns<RecordRow & { deletedAt: string }>>(() => [
+    { id: 'record', header: record, enableSorting: false, accessorFn: row => title && display(title, row.values) || row.id },
+    { id: 'deleted', header: deleted, enableSorting: false, cell: ({ row: { original } }) =>
+      <time dateTime={original.deletedAt}>{new Date(original.deletedAt).toLocaleString(locale, { timeZone })}</time> },
+    { id: 'actions', header: actions, enableSorting: false, cell: ({ row: { original } }) =>
+      grants?.some(r => r.id === original.id && original.version === r.version && r.actions.includes('restore')) &&
+        <Lifecycle key={original.version} schema={schema} dark={dark} csrfToken={csrfToken} row={original} operation="restore"
+          done={() => void refetch()} /> },
+  ], [record, title, deleted, locale, timeZone, actions, grants, schema, dark, csrfToken, refetch])
   return <section className="flex-1 overflow-auto p-3">
     <h2 className="font-semibold">{t('trash')}</h2>
     <p className="my-2 text-sm text-muted">{t('retention')}</p>
     {(page.isError || permissions.isError) && <Alert dark={dark} title={problem(page.error ?? permissions.error)} tone="error" />}
-    {page.data?.items.map(row => <div key={row.id} className="flex items-center gap-2 border-b border-divider bg-surface p-2 text-sm">
-      <span className="min-w-0 flex-1 truncate">{title && display(title, row.values) || row.id}</span>
-      <time dateTime={row.deletedAt}>{new Date(row.deletedAt).toLocaleString(i18n.locale, { timeZone })}</time>
-      {permissions.data?.some(r => r.id === row.id && row.version === r.version && r.actions.includes('restore')) &&
-        <Lifecycle key={row.version} {...props} row={row} operation="restore" done={() => void page.refetch()} />}
-    </div>)}
-    {page.data?.items.length === 0 && <p>{t('empty')}</p>}
+    {page.data && <RecordTable data={page.data.items} rowId={row => row.id}
+      columns={columns} label={t('trash')} emptyLabel={t('empty')} />}
     <ButtonControl label={t('back')} appearance={{ ...action, size: 'md' }} disabled={!offset} onClick={() => setOffset(offset - 50)} />
     <ButtonControl label={t('forward')} appearance={{ ...action, size: 'md' }} disabled={page.data?.items.length !== 50} onClick={() => setOffset(offset + 50)} />
   </section>

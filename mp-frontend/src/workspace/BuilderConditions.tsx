@@ -3,7 +3,8 @@ import { useState } from 'react'
 import { z } from 'zod'
 import { ButtonControl } from '../ui/ActionControls'
 import type { Settings } from './builder-model'
-import { Filter } from './Filter'
+import { Filter, FilterTags } from './Filter'
+import { terms } from './filter-model'
 import { usePipelineLabels } from './pipeline-labels'
 import type { Schema } from './schema'
 
@@ -13,6 +14,13 @@ export function Conditions({ dark, schema, csrfToken, label, value = [], change 
 }) {
   const { t, action } = usePipelineLabels(dark)
   const [index, edit] = useState<number>()
+  function apply(position: number, condition?: object) {
+    const next = value.slice()
+    if (condition) next[position] = z.record(z.string(), z.json()).parse(condition)
+    else next.splice(position, 1)
+    change(next.length ? next : undefined)
+    edit(undefined)
+  }
   return <section className="grid min-w-0 gap-1">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="font-semibold">{label}</h3>
@@ -20,18 +28,15 @@ export function Conditions({ dark, schema, csrfToken, label, value = [], change 
         disabled={!schema || value.length >= 100} onClick={() => edit(value.length)} />
     </div>
     {value.map((rule, i) => <div key={i} className="flex items-center gap-2">
-      <code className="min-w-0 flex-1 wrap-anywhere text-xs">{JSON.stringify(rule)}</code>
+      <div className="min-w-0 flex-1">
+        {schema ? <FilterTags dark={dark} schema={schema} value={rule} active={[]} favorites={[]}
+          edit={() => edit(i)} change={({ filter }) => apply(i, filter)} /> : <span>{label} · {i + 1}</span>}
+      </div>
       <ButtonControl label={t('editCondition')} appearance={action} disabled={!schema} onClick={() => edit(i)} />
-      <ButtonControl label={t('remove')} appearance={action} iconOnly leading={<IconTrash />}
-        onClick={() => change(value.length === 1 ? undefined : value.filter((_, n) => n !== i))} />
+      {(!schema || terms(rule).length > 1) && <ButtonControl label={t('remove')} appearance={action} iconOnly
+        leading={<IconTrash />} onClick={() => apply(i)} />}
     </div>)}
     {index !== undefined && schema && <Filter dark={dark} schema={schema} csrfToken={csrfToken} value={value[index]}
-      onClose={() => edit(undefined)} onApply={condition => {
-        const next = value.slice()
-        if (condition) next[index] = z.record(z.string(), z.json()).parse(condition)
-        else next.splice(index, 1)
-        change(next.length ? next : undefined)
-        edit(undefined)
-      }} />}
+      onClose={() => edit(undefined)} onApply={condition => apply(index, condition)} />}
   </section>
 }

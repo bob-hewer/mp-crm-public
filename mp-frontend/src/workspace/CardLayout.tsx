@@ -20,7 +20,7 @@ import { useInputLabels } from './input-labels'
 import { useFieldDisplay } from './field-display'
 import { describeLayout, fieldVisible, label, layoutFields, parseLayout, type Layout, type LayoutGroup } from './schema'
 import {
-  eligible, layoutPath, publication, readLayout, sectionGroups, sections, setPlacement, startTab,
+  eligible, layoutPath, layoutTitle, publication, readLayout, sectionGroups, sections, setPlacement, startTab,
   swapFields, type Location, type WorkingCopy,
 } from './card-layout-model'
 import { pointerCollisions, SlotKeyboard } from '../ui/records/SortableRecords'
@@ -63,12 +63,13 @@ export function CardLayout(props: Props) {
     return () => cancelAnimationFrame(frame)
   }, [copy])
   const client = useQueryClient()
-  const variant = expanded ? 'detail' : 'compact'
+  const cardVariant = expanded ? 'detail' : 'compact'
+  const variant = version ? cardVariant : 'create'
   const path = layoutPath(schema, variant)
-  const queryKey = ['crm', 'layout', path, schema.revision]
+  const queryKey = ['crm', 'layout', path, schema.revision, cardVariant]
   const current = useQuery({
     ...quiet, queryKey, refetchOnWindowFocus: !editing, refetchOnReconnect: !editing,
-    queryFn: ({ signal }) => readLayout(schema, variant, signal),
+    queryFn: ({ signal }) => readLayout(schema, variant, signal, cardVariant),
   })
   function end() {
     inspect(undefined)
@@ -87,6 +88,7 @@ export function CardLayout(props: Props) {
       if (!content) {
         if (!copy.version) throw new RecordRequestError(409)
         await request(path + '?version=' + copy.version, { method: 'DELETE', csrfToken })
+        if (variant === 'create') return readLayout(schema, variant, new AbortController().signal, cardVariant)
         return { version: 0, layout: describeLayout(schema) }
       }
       const fields = layoutFields(content)
@@ -109,8 +111,8 @@ export function CardLayout(props: Props) {
   // named, grouped, collapsed or initial tab owns its published placement.
   const dock = layout.length > 1 ? layout.findIndex(page => {
     const [group] = page.groups
-    return !page.start && !page.sections && !page.title && page.groups.length === 1 && group.widget === 'comments' &&
-      !group.title && !group.hideTitle && !group.collapsed && !group.section && group.width === 'full'
+    return !page.start && !page.sections && !layoutTitle(page, t) && page.groups.length === 1 && group.widget === 'comments' &&
+      !layoutTitle(group, t) && !group.hideTitle && !group.collapsed && !group.section && group.width === 'full'
   }) : -1
   const comments = props.focusComments && dock < 0 ? layout.findIndex(page => page.groups.some(group => group.widget === 'comments')) : -1
   const selectedTab = active?.comment === props.focusComments ? active?.index : undefined
@@ -124,7 +126,7 @@ export function CardLayout(props: Props) {
   }
   function visible(name: string) {
     const field = schema.fields[name]
-    return field && row.ruleStates?.[name]?.visible !== false && fieldVisible(field, version ? variant : 'create')
+    return field && row.ruleStates?.[name]?.visible !== false && fieldVisible(field, variant)
   }
   const name = schema.titleField
   const titleField = name && visible(name) ? schema.fields[name] : undefined
@@ -133,11 +135,11 @@ export function CardLayout(props: Props) {
   // Only an ungrouped title in the default position belongs above the tabs.
   // A published move, row, section or field override owns its exact placement.
   const title = name && titleField && !titleField.multiple && (titleField.component ?? titleField.type) === 'short_text'
-    && first.widget === 'fields' && first.width === 'full' && !first.title && !first.collapsed
-    && !first.section && !section.title && !section.collapsed && !first.settings?.[name]
+    && first.widget === 'fields' && first.width === 'full' && !layoutTitle(first, t) && !first.collapsed
+    && !first.section && !layoutTitle(section, t) && !section.collapsed && !first.settings?.[name]
     && first.rows[0]?.length === 1 && first.rows[0][0] === name ? name : undefined
-  const main = !layout[0].title && !layout[0].sections && layout[0].groups.length === 1 &&
-    first.widget === 'fields' && first.width === 'full' && first.style === 'linear' && !first.title &&
+  const main = !layoutTitle(layout[0], t) && !layout[0].sections && layout[0].groups.length === 1 &&
+    first.widget === 'fields' && first.width === 'full' && first.style === 'linear' && !layoutTitle(first, t) &&
     !first.collapsed && !first.settings && first.rows.every(row => row.length === 1)
   const audit = ['createdAt', 'createdBy', 'updatedAt', 'updatedBy']
   const heading = (name && titleField && display(titleField, row.values, name)) || (version ? schema.object : t('new'))
@@ -200,8 +202,8 @@ export function CardLayout(props: Props) {
   }
   function renderWidget(g: number, count: number) {
     const group = tab.groups[g]
-    const standalone = !tab.title && !tab.sections && tab.groups.length === 1 && !group.title && !group.collapsed
-    const widgetTitle = group.hideTitle || standalone ? '' : group.title ||
+    const standalone = !layoutTitle(tab, t) && !tab.sections && tab.groups.length === 1 && !layoutTitle(group, t) && !group.collapsed
+    const widgetTitle = group.hideTitle || standalone ? '' : layoutTitle(group, t) ||
       (group.widget === 'fields' && !group.collapsed ? '' : t(group.widget))
     const content = main && group === first ?
       details.length > 0 && <CardSection dark={dark} height={metrics.sectionHeight} title={card('info')} expanded={schema.object !== 'Task'}>
@@ -270,7 +272,7 @@ export function CardLayout(props: Props) {
               onClick={() => { publish.reset(); change({ layout, version: current.data.version }); configure(true) }} />}
         </div>}
         tabs={layout.flatMap((item, i) => i === dock ? [] : [{
-          id: String(i), name: item.title || t(item.groups[0].widget === 'fields' ? 'details' : item.groups[0].widget),
+          id: String(i), name: layoutTitle(item, t) || t(item.groups[0].widget === 'fields' ? 'details' : item.groups[0].widget),
           content: i === index && <>
             {sections(tab).map((section, s) => {
               const groups = sectionGroups(tab, s)
@@ -280,7 +282,7 @@ export function CardLayout(props: Props) {
               return <div key={s} data-layout-section={s} className="relative min-w-0">
                 {editing && <MoreButton className="absolute end-8 top-0 z-10 h-control-md w-6 rounded-md bg-surface!"
                   aria-label={t('section') + ' ' + (s + 1)} onClick={() => open({ tab: index, group: groups[0] })} />}
-                {section.title || section.collapsed ? <CardSection key={String(section.collapsed)} title={section.title || t('section') + ' ' + (s + 1)}
+                {layoutTitle(section, t) || section.collapsed ? <CardSection key={String(section.collapsed)} title={layoutTitle(section, t) || t('section') + ' ' + (s + 1)}
                   dark={dark} height={metrics.sectionHeight}
                   expanded={!section.collapsed || (comments === index && groups.some(g => tab.groups[g].widget === 'comments'))}>
                   {content}

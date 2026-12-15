@@ -26,7 +26,7 @@ export function useNavigation({ preferences, items, current, go, iconFor, label,
   const stored = data?.workspace.values.navigation
   const parsed = navigationDocument.safeParse(stored === undefined ? [] : stored)
   const entries = buildEntries(parsed.data ?? [], items)
-  const folders = disclosures.safeParse(data?.personal.values.sidebarFolders ?? {}).data ?? {}
+  const folders = disclosures.safeParse(data?.personal.values.sidebarFolders ?? data?.workspace.values.sidebarFolders ?? {}).data ?? {}
   const catalog = new Map(items.filter(item => item.navigation).map(item => [item.object, item]))
   const allowed = new Set(catalog.keys())
   const children = new Map<string, NavigationEntry[]>()
@@ -45,7 +45,7 @@ export function useNavigation({ preferences, items, current, go, iconFor, label,
       const item = catalog.get(entry.objectKey)
       if (!item || entry.hidden) return []
       first ??= item
-      return [{ id: item.object, nested, label: item.pluralLabel || item.label || item.object,
+      return [{ id: item.object, nested, label: entry.label || item.pluralLabel || item.label || item.object,
         icon: iconFor(item), color: item.color, select: () => go('/' + item.object) }]
     }
     if (entry.kind !== 'link') return []

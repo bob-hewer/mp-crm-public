@@ -15,10 +15,12 @@ const operation = z.enum(['sum', 'avg', 'min', 'max', 'count'])
 type Operation = z.infer<typeof operation>
 // Keep every displayed total in one presentation/analytics snapshot.
 export const maxTableMeasures = 16
-// Only UI choices belong here. The view endpoint owns criteria, column
-// definitions, favorite order and the default selection.
+// Built-in table defaults can come from an imported workspace. A selected
+// saved view owns its complete column and sort definitions independently.
 const tab = z.strictObject({
   mode: kind.optional(),
+  columns: z.array(z.strictObject({ field, width: z.int().min(40).max(4096).optional() })).max(1000).optional(),
+  sort: z.array(z.strictObject({ field, desc: z.boolean().optional() })).max(5).optional(),
   layout: z.enum(['singleLine', 'twoLines']).optional(),
   lines: z.enum(['oneLine', 'twoLines', 'fourLines']).optional(),
   image: z.enum(['avatar', 'cover']).optional(),
@@ -111,6 +113,8 @@ export function shareableSettings(schema: Schema, views: ColorView[], options: V
   const visible = Object.entries(schema.fields).filter(([, field]) => fieldVisible(field, 'list'))
   const names = new Set(visible.map(([name]) => name))
   if (options.parentField && !parentFields(schema).includes(options.parentField) ||
+      options.columns?.some(column => !names.has(column.field)) ||
+      options.sort?.some(term => !visible.some(([, field]) => field.attributes.some(attr => attr.sortable && attr.key === term.field))) ||
       options.extra?.some(key => !names.has(key)) ||
       options.analyticsBy && options.analyticsBy !== '$all' && !names.has(options.analyticsBy) ||
       options.measure && options.measure !== '$count' && !visible.some(([, field]) =>
@@ -124,7 +128,7 @@ export function shareableSettings(schema: Schema, views: ColorView[], options: V
 export function usePersonalDocument<T extends object>(key: `recordViews.${string}` | 'calendar', model: z.ZodType<T>,
   preferences?: WorkspacePreferences) {
   const snapshot = preferences?.read.data
-  const raw = snapshot?.personal.values[key]
+  const raw = snapshot?.personal.values[key] ?? (key === 'calendar' ? snapshot?.workspace.values[key] : undefined)
   const parsed = useMemo(() => model.safeParse(raw === undefined ? {} : raw), [model, raw])
   const [draft, setDraft] = useState<T>()
   const [failure, setFailure] = useState<unknown>()

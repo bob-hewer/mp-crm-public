@@ -4,7 +4,7 @@ import {
   IconCalendarMonth, IconChartBar, IconColumns, IconFilter, IconLayoutKanban, IconList, IconPhoto,
   IconSearch, IconStarFilled, IconTable, IconUsers,
 } from '@tabler/icons-react'
-import { lazy, Suspense, useMemo, useState } from 'react'
+import { lazy, Suspense, useLayoutEffect, useMemo, useState, type RefObject } from 'react'
 import { z } from 'zod'
 import type { LiveQuery, LiveRecords } from '../record-live'
 import { RecordRequestError, request } from '../records'
@@ -18,6 +18,7 @@ import { ActionMenu, type Command } from '../ui/ActionMenu'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { describeLayout, fieldVisible, layoutFields, type CatalogItem } from './schema'
 import { quiet, type Screen, useLabels, useSubject } from './runtime'
+import type { ViewSource } from './preferences'
 import { Filter, FilterTags } from './Filter'
 import { combineFilter, filterPresets, type Preset } from './filter-model'
 import { useBulk } from './Bulk'
@@ -59,6 +60,7 @@ type Mode = keyof typeof icons
 type Dialog = 'search' | 'columns' | 'filter' | 'save' | 'update' | 'settings' | 'share' | 'sort' | 'colors' | 'publish' | 'clearDefaults'
 type Props = Screen & {
   onVisibleOrder?: (ids: string[]) => void
+  viewSource?: RefObject<ViewSource>
   item: CatalogItem
   open: (id: string) => void
   refresh: () => void
@@ -122,7 +124,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   const { preferences, canCreatePersonal, canCreateShared } = list
   const { favorites, defaultId } = preferences
   const [picked, setPicked] = useState(defaultId ?? '')
-  const [mode, setMode] = useState<Mode>('table')
+  const [chosenMode, setMode] = useState<Mode>()
   const personal = useViewSettings(item.object, props.preferences)
   const [dialog, show] = useState<Dialog>()
   const [remove, confirmRemove] = useState<Saved>()
@@ -143,7 +145,6 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   const ordered = [...favorites.filter(key => saved.has(key)), ...Array.from(saved.keys()).filter(key => !favorites.includes(key))]
   const selected = saved.get(picked)
   const unavailable = !!picked && !selected
-  const active = unavailable || mode === 'table' && picked ? picked : mode
   const modes: Mode[] = [...rowModes]
   if (canBoard(schema)) modes.push('board')
   if (canCalendar(schema)) modes.push('calendar')
@@ -152,7 +153,15 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     const preferred = personal.tabs?.[id]?.mode
     return preferred && modes.includes(preferred) ? preferred : 'table'
   }
+  const mode = chosenMode ?? (picked ? 'table' : savedMode('table'))
+  const active = unavailable || mode === 'table' && picked ? picked : mode
   const presentation = selected && active === picked ? savedMode(picked) : mode
+  const { viewSource } = props
+  useLayoutEffect(() => {
+    if (!viewSource) return
+    viewSource.current = presentation === 'table' || presentation === 'board' || presentation === 'calendar' ? presentation : 'other'
+    return () => { viewSource.current = 'table' }
+  }, [viewSource, presentation])
   const options = personal.tabs?.[active] ?? {}
   const colors = presentation === 'board' ? options.boardColors : presentation === 'table' ? options.tableColors : undefined
   const decoration = useMemo(() => colorPlan(schema, list.items, colors), [schema, list.items, colors])
@@ -170,11 +179,20 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   const rows = rowModes.find(key => key === presentation)
   const key = picked + ':' + selected?.version
   const [draft, setDraft] = useState<Selection>()
-  const initial = useMemo(() => ({
-    key, order: selected?.sort, filter: selected?.filter,
-    styles: Object.fromEntries(selected?.columns?.map(({ field, width, pinned }) => [field, { width, pinned }]) ?? []),
-    fields: selected?.columns?.filter(column => !column.hidden && available.includes(column.field)).map(column => column.field) ?? available,
-  }), [available, selected, key])
+  const defaults = personal.tabs?.table
+  const initial = useMemo(() => {
+    const visible = new Set(available)
+    const columns: Saved['columns'] = selected ? selected.columns :
+      defaults?.columns?.filter(column => visible.delete(column.field))
+    const fields = columns?.filter(column => !column.hidden && available.includes(column.field)).map(column => column.field)
+    const order = selected ? selected.sort : defaults?.sort?.filter(term =>
+      available.some(name => schema.fields[name].attributes.some(attr => attr.sortable && attr.key === term.field)))
+    return {
+      key, order: order?.length ? order : undefined, filter: selected?.filter,
+      styles: Object.fromEntries(columns?.map(({ field, width, pinned }) => [field, { width, pinned }]) ?? []),
+      fields: fields && (selected || fields.length) ? fields : available,
+    }
+  }, [available, defaults, schema, selected, key])
   const current: Selection = draft?.key === key ? draft : initial
   const { search, quick = [], order, fields, styles, checked } = current
   const presets = useMemo(() => filterPresets(schema, list.items), [schema, list.items])
@@ -220,7 +238,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     onSuccess: async result => {
       await reload()
       if (result.id !== active) {
-        personal.update(result.id, { ...options, mode: presentation === 'table' ? undefined : presentation })
+        personal.update(result.id, { ...options, columns: undefined, sort: undefined, mode: presentation === 'table' ? undefined : presentation })
       }
       select(result.id)
     },

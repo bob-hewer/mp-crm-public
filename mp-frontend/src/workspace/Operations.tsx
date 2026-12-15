@@ -1,3 +1,4 @@
+import type { I18n } from '@lingui/core'
 import { useContext, type ReactNode } from 'react'
 import { RecordRequestError } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
@@ -6,6 +7,24 @@ import { PreferencesContext } from './preferences'
 import { type Screen, useLabels } from './runtime'
 
 export type OperationsProps = Pick<Screen, 'dark' | 'csrfToken'>
+
+// These projections have no record schema. Preserve server order and decimal
+// strings, and distinguish an absent attribute from a stored empty value.
+export function projectedText(value: unknown, i18n: I18n): string {
+  if (value === undefined) return i18n._('operations.absent')
+  if (value === null) return i18n._('operations.unset')
+  if (value === '') return i18n._('operations.blank')
+  if (typeof value === 'boolean') return i18n._(value ? 'crm.yes' : 'crm.no')
+  if (typeof value !== 'object') return String(value)
+  const entries = Object.entries(value)
+  const list = Array.isArray(value)
+  if (!entries.length) return i18n._(list ? 'operations.emptyList' : 'operations.emptyObject')
+  return entries.map(([key, item]) => {
+    const name = list ? String(Number(key) + 1) : key
+    const text = projectedText(item, i18n)
+    return item && typeof item === 'object' ? name + '\n  ' + text.replaceAll('\n', '\n  ') : name + ' · ' + text
+  }).join('\n')
+}
 
 export function useOperations(dark: boolean) {
   const ui = useLabels(dark)

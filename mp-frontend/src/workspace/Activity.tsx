@@ -4,7 +4,9 @@ import { z } from 'zod'
 import { queryAttachmentTree, queryCardTasks, recordRow, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { calendarFormats } from '../ui/calendar-values'
+import { Activity as CardActivity } from '../ui/card/CardBody'
 import { CardFiles, type RenderFile } from '../ui/card/CardFiles'
+import { CardSection } from '../ui/card/CardSection'
 import { CardTasks } from '../ui/card/CardTasks'
 import { frameLabels } from '../ui/card/card-frame-labels'
 import { Alert } from '../ui/feedback/Feedback'
@@ -28,7 +30,7 @@ const eventLabels: Record<string, string> = { create: 'created', update: 'change
 const history = z.object({
   items: z.array(z.object({
     eventId: z.int(), action: z.enum(actions), actorId: z.guid().optional(),
-    before: recordRow.shape.values, after: recordRow.shape.values, at: z.string(),
+    before: recordRow.shape.values, after: recordRow.shape.values, at: z.iso.datetime({ offset: true }),
   })), nextBefore: z.int().positive().optional(),
 })
 
@@ -41,8 +43,8 @@ export function Activity(props: Props & { widget: Widget }) {
 }
 
 function History({ schema, id, dark, csrfToken }: Props) {
-  const { t, i18n, action, problem } = useLabels(dark)
-  const { t: p } = usePersonalLabels(dark)
+  const { t, action, problem } = useLabels(dark)
+  const { t: p, locale } = usePersonalLabels(dark)
   const formatValue = useFieldDisplay()
   const { timeZone } = useContext(PreferencesContext)
   const [actor, setActor] = useState<RelationRecord | null>(null)
@@ -62,9 +64,9 @@ function History({ schema, id, dark, csrfToken }: Props) {
     getNextPageParam: page => page.nextBefore,
   })
   const button = { ...action, size: 'md' } as const
-  return <div className="grid gap-2 p-2 text-sm">
-    <details>
-      <summary className="cursor-pointer">{t('filter')}</summary>
+  const items = list.isSuccess ? list.data.pages.flatMap(page => page.items) : []
+  return <div className="grid gap-2 text-sm">
+    <CardSection title={t('filter')} dark={dark}>
       <Choice dark={dark} label={p('filterField')} value={field} change={setField} items={['$all', ...Object.keys(schema.fields)]}
         display={name => name === '$all' ? p('allFields') : label(name, schema.fields[name])} />
       <Choice dark={dark} label={p('filterAction')} value={event} change={setEvent} items={['$all', ...actions]}
@@ -72,28 +74,25 @@ function History({ schema, id, dark, csrfToken }: Props) {
       <People dark={dark} csrfToken={csrfToken} label={p('author')} value={actor} change={setActor} />
       <ButtonControl label={t('clear')} appearance={button}
         onClick={() => { setActor(null); setField('$all'); setEvent('$all') }} />
-    </details>
+    </CardSection>
     {list.isError && <>
       <Alert dark={dark} tone="error" title={problem(list.error)} />
       <ButtonControl label={t('retry')} appearance={button} disabled={list.isFetching} onClick={() => void list.refetch()} />
     </>}
-    {list.data?.pages.map((page, index) => <div key={index} className="divide-y divide-divider">
-      {page.items.map(item => <article key={item.eventId} className="py-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <strong>{t(eventLabels[item.action])}</strong>
-          {item.actorId && <Actor id={item.actorId} fallback={p('person')} />}
-          <time className="text-xs text-muted" dateTime={item.at}>{new Date(item.at).toLocaleString(i18n.locale, { timeZone })}</time>
-        </div>
-        {Object.entries(schema.fields).map(([name, field]) => {
-          if (display(field, item.before, name) === display(field, item.after, name)) return null
-          const old = formatValue(field, item.before, name)
-          const next = formatValue(field, item.after, name)
-          return <p key={name} className="wrap-anywhere">{label(name, field)} · {old} → {next}</p>
-        })}
-      </article>)}
-      {!page.items.length && index === 0 && <p>{t('empty')}</p>}
-    </div>)}
-    {list.hasNextPage && <ButtonControl label={t('more')} appearance={button} disabled={list.isFetching} onClick={() => void list.fetchNextPage()} />}
+    {list.isSuccess && (!items.length ? <p>{t('empty')}</p> : <CardActivity
+      date={at => calendarFormats[locale].display(localDateTime(new Date(at).toISOString(), timeZone))}
+      items={items.map(item => {
+        const lines = [t(eventLabels[item.action])]
+        for (const [name, field] of Object.entries(schema.fields)) {
+          if (display(field, item.before, name) === display(field, item.after, name)) continue
+          lines.push(label(name, field) + ' · ' + formatValue(field, item.before, name) + ' → ' + formatValue(field, item.after, name))
+        }
+        return {
+          eventId: item.eventId, at: Date.parse(item.at), text: lines.join('\n'),
+          author: item.actorId && <Actor dark={dark} id={item.actorId} fallback={p('person')} />,
+        }
+      })} />)}
+    {list.isSuccess && list.hasNextPage && <ButtonControl label={t('more')} appearance={button} disabled={list.isFetching} onClick={() => void list.fetchNextPage()} />}
   </div>
 }
 

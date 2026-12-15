@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { ButtonControl } from '../ui/ActionControls'
+import { RecordList } from '../ui/records/RecordList'
+import { textClasses } from '../ui/typography'
 import type { RelationRecord } from '../ui/RelationControl'
 import { Choice, useBuilderLabels } from './BuilderFields'
 import { RecordPicker } from './RecordPicker'
@@ -38,15 +40,16 @@ export function BuilderMatches({ dark, csrfToken, disabled, report, pack, record
           <Choice dark={dark} disabled={disabled} label={b('decision') + ' · ' + pack.labels[source]}
             items={['skip', ...create ? ['create'] : [], ...choices]} display={target} value={decisions[source] ?? 'skip'}
             change={id => change({ replacements, decisions: changeDecision(decisions, report.matches, source, id === 'skip' ? '' : id) })} />
-          <ul className="grid gap-1 text-sm wrap-anywhere">
-            {hits.map(({ fields, groupId, id, unique, version }, index) => <li key={index}>
-              {version > 0 ? <a className="underline" target="_blank" rel="noopener noreferrer"
+          <RecordList readOnly label={b('matches') + ' · ' + pack.labels[source]} emptyLabel={t('empty')}
+            data={hits.map((hit, index) => ({ ...hit, index }))} rowId={hit => String(hit.index)}>
+            {({ fields, groupId, id, unique, version }) => <div className="min-w-0 whitespace-normal wrap-anywhere">
+              {version > 0 ? <a className={textClasses('link')} target="_blank" rel="noopener noreferrer"
                 href={'/crm/' + pack.owners[source] + '/record/' + id}>{b('liveMatch')} · {id} · {b('matchVersion')} {version}</a>
                 : b('peerMatch') + ' · ' + pack.labels[id]}
               {' · ' + [fields.length ? fields.join(', ') : b('sameId'), unique && b('unique'),
                 groupId && b('matchGroup') + ' ' + groupId, !choices.includes(id) && b('discardedPeer')].filter(Boolean).join(' · ')}
-            </li>)}
-          </ul>
+            </div>}
+          </RecordList>
         </section>
       })}
       {matches.length > shown && <ButtonControl label={t('more')} appearance={action} onClick={() => show(shown + 20)} />}

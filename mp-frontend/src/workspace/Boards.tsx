@@ -69,7 +69,7 @@ export function Board(props: Props) {
   if (!groupBy) return <p className="m-auto">{t('noFields')}</p>
   const groups = lanes(schema.fields[groupBy], b)
   // An option's position may change when the object is republished.
-  const omitted = settings.groupBy === groupBy ? settings.hidden ?? [] : []
+  const omitted = !settings.groupBy || settings.groupBy === groupBy ? settings.hidden ?? [] : []
   const hidden = groups.flatMap((group, index) => omitted.includes(group.value) ? [index] : [])
   if (hidden.length === groups.length) hidden.length = 0
   const items = Object.keys(schema.fields).filter(key => fieldVisible(schema.fields[key], 'list') && key !== groupBy && key !== titleKey(schema))

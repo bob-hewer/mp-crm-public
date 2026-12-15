@@ -69,6 +69,7 @@ export function display(field: FieldInfo, values: RecordValues, name?: string): 
   return attrs.map(a => show(values[a.key])).filter(Boolean).join(' ')
 }
 
+const titleKey = z.enum(['main', 'details', 'taskOverview', 'taskRecordInfo']).optional()
 const fieldStyle = z.enum(['linear', 'tile'])
 const labelPixels = z.int().min(64).max(320)
 const placement = z.strictObject({
@@ -76,17 +77,17 @@ const placement = z.strictObject({
   units: z.int().min(1).max(8).optional(), relationView: z.enum(['tags', 'rows']).optional(),
 })
 export const group = z.strictObject({
-  title: z.string(), style: fieldStyle, labelWidth: labelPixels,
+  title: z.string(), titleKey, style: fieldStyle, labelWidth: labelPixels,
   width: z.enum(['half', 'full', 'column']),
   widget: z.enum(['fields', 'comments', 'history', 'tasks', 'files', 'relations', 'recordActions']),
   rows: z.string().array().array(), settings: z.record(z.string(), placement).optional(),
   section: z.int().nonnegative().optional(), collapsed: z.boolean().optional(), hideTitle: z.boolean().optional(),
 })
 const section = z.strictObject({
-  title: z.string(), columns: z.int().min(1).max(4), collapsed: z.boolean().optional(),
+  title: z.string(), titleKey, columns: z.int().min(1).max(4), collapsed: z.boolean().optional(),
 })
 const document = z.array(z.strictObject({
-  title: z.string(), groups: group.array().min(1), sections: section.array().min(1).optional(), start: z.boolean().optional(),
+  title: z.string(), titleKey, groups: group.array().min(1), sections: section.array().min(1).optional(), start: z.boolean().optional(),
 })).min(1)
 export type Layout = z.infer<typeof document>
 export type LayoutGroup = z.infer<typeof group>

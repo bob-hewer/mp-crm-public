@@ -31,6 +31,39 @@ test.beforeEach(async ({ iam, page }) => {
   } }))
 })
 
+test('personal lists keep comment and record links alongside their own keyboard actions', async ({ page }) => {
+  const notice = 'ec05d73f-44a7-45bc-80e9-dbbc003b2554'
+  const favorite = { object: 'Deal', recordId: id, createdAt: '2026-03-16T08:30:00Z' }
+  const comment = { ...favorite, id: notice, category: 'mention', commentId: notice }
+  let read = false
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  await page.route('**/api/web/records/Deal/' + id + '**', route => route.fulfill({ json: {
+    id, version: 1, values: { name: 'Acme' },
+  } }))
+  await page.route('**/api/web/favorites?**', route => route.fulfill({ json: { items: [favorite] } }))
+  await page.route('**/api/web/notifications**', route => {
+    if (route.request().method() === 'POST') {
+      expect(route.request().url()).toContain('/notifications/' + notice + '/read')
+      read = true
+      return route.fulfill({ status: 204 })
+    }
+    return route.fulfill({ json: { items: [read ? { ...comment, readAt: comment.createdAt } : comment], unread: Number(!read) } })
+  })
+  await page.goto('/crm/Deal')
+  await page.getByRole('button', { name: 'Notifications' }).click()
+  const inbox = page.getByRole('list', { name: 'Notifications' })
+  await expect(inbox.getByRole('link', { name: /Acme/ })).toHaveAttribute('href', '/crm/Deal/record/' + id + '?comment=' + notice)
+  await inbox.getByRole('button', { name: 'Mark as read' }).press('Enter')
+  await expect(inbox.getByText('Read', { exact: true })).toBeVisible()
+  await page.getByRole('tab', { name: 'Favorites' }).click()
+  const favorites = page.getByRole('list', { name: 'Favorites' })
+  await expect(favorites.getByRole('link', { name: /Acme/ })).toHaveAttribute('href', '/crm/Deal/record/' + id)
+  await expect(favorites.getByRole('button', { name: 'Remove from favorites' })).toBeVisible()
+  await favorites.getByRole('link').press('Enter')
+  await expect(page).toHaveURL('/crm/Deal/record/' + id)
+  await expect(favorites).toHaveCount(0)
+})
+
 test('transfer package keeps exact values, matches existing records and maps external references before confirmation', async ({ page }) => {
   const second = 'ec05d73f-44a7-45bc-80e9-dbbc003b2554'
   const existing = '77970ce7-e9f9-43a8-88fc-4ba267adac21'
@@ -413,7 +446,10 @@ test('colors the board, shares only display keys, and previews a column WIP chan
   await menu.click()
   await page.getByRole('menuitem', { name: 'Kanban colors' }).click()
   const editor = page.getByRole('dialog', { name: 'Kanban colors' })
-  await editor.getByText('Customize column colors').click()
+  const columnColors = editor.getByRole('button', { name: 'Customize column colors' })
+  await expect(columnColors).toHaveAttribute('aria-expanded', 'false')
+  await columnColors.press('Enter')
+  await expect(columnColors).toHaveAttribute('aria-expanded', 'true')
   await editor.getByRole('button', { name: 'New · blue-600' }).click()
   await editor.getByRole('combobox', { name: 'Card color' }).click()
   await page.getByRole('option', { name: 'By rules' }).click()
@@ -579,7 +615,9 @@ test('restores a trashed record only after previewing and confirming a newly req
     return route.fulfill({ json: { id, version: 6, values: { ...row.values, ...corrected.values } } })
   })
   await page.goto('/crm/Deal/trash')
-  await expect(page.getByText('Acme')).toBeVisible()
+  const trash = page.getByRole('table', { name: 'Trash' })
+  await expect(trash.getByRole('cell', { name: 'Acme' })).toBeVisible()
+  await expect(trash.getByRole('button', { name: 'Restore' })).toHaveCSS('opacity', '1')
   await expect(page.locator('time[datetime="2026-02-02T10:10:00Z"]')).toContainText('3:40:00 PM')
   await page.getByRole('button', { name: 'Restore', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Restore' })
@@ -649,6 +687,52 @@ test('the transfer screen sends a selected ZIP to the archive reader only after 
   await page.getByRole('button', { name: 'Inspect archive' }).click()
   await expect(page.getByRole('checkbox', { name: 'Definition · Invoice' })).toBeVisible()
   expect(calls).toEqual(['sections'])
+})
+
+test('a full ZIP transfer lists all sections and keeps preview omissions visible after the write', async ({ page }) => {
+  const bytes = Buffer.from([80, 75, 3, 4, 33])
+  const calls: string[] = []
+  const selected = ['entity:Invoice', 'records:Invoice']
+  const unsupported = ['access', 'catalogs', 'collaboration', 'counters', 'credentials', 'instancePreferences',
+    'navigation', 'preferences', 'settings', 'translations', 'records:User', 'workflows', 'layout:Invoice:compact']
+  let applied = false
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [] } }))
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision: applied ? candidate : revision, objects: [], fieldTypes: [], relationTargets: [],
+  } }))
+  await page.route('**/api/web/admin/imports/legacy/**', route => {
+    const request = route.request()
+    const step = request.url().split('/').at(-1)!
+    calls.push(step)
+    expect(request.postDataBuffer()).toEqual(bytes)
+    expect(request.headers()['content-type']).toBe('application/zip')
+    if (step === 'sections') return route.fulfill({ json: { selected, unsupported, restoreAvailable: true } })
+    applied = step.startsWith('apply?')
+    return route.fulfill({ json: {
+      revision: applied ? candidate : revision, selected: [...unsupported, ...selected], unsupported: [],
+      digest: candidate, objects: ['Invoice'], records: 513, warnings: applied ? [] : ['legacy_widget'],
+    } })
+  })
+  await page.goto('/crm/settings/transfer')
+  await page.getByRole('button', { name: 'Import package' }).click()
+  await page.getByLabel('Configuration file').setInputFiles({ name: 'download', mimeType: 'application/octet-stream', buffer: bytes })
+  await page.getByRole('button', { name: 'Inspect archive' }).click()
+  await expect(page.getByRole('checkbox', { name: 'Transfer the entire system' })).toBeChecked()
+  await expect(page.getByRole('button', { name: 'Sections to transfer · 15' })).toHaveAttribute('aria-expanded', 'true')
+  const search = page.getByRole('textbox', { name: 'Find a section' })
+  await search.fill('compact card')
+  await expect(page.getByText('layout:Invoice:compact')).toBeVisible()
+  await search.fill('records:invoice')
+  await expect(page.getByText('Records · Invoice')).toBeVisible()
+  await page.getByRole('button', { name: 'Preview import' }).click()
+  await expect(page.getByText('Records · 513')).toBeVisible()
+  await expect(page.getByText('Some data will not be transferred')).toBeVisible()
+  await page.getByRole('button', { name: 'Transfer with omissions' }).click()
+  await expect(page.getByText('Catalog revision verified')).toBeVisible()
+  await expect(page.getByText('Transfer partially completed')).toBeVisible()
+  await expect(page.getByText(/widget settings have no equivalent/)).toBeVisible()
+  await expect(page.getByText('Import verified')).toHaveCount(0)
+  expect(calls).toEqual(['sections', 'preview?restore=true', 'apply?restore=true&digest=' + candidate])
 })
 
 test('dragging list rows persists a personal order without sending record values and formats audit timestamps', async ({ page }) => {

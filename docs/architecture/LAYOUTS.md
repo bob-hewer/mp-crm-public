@@ -4,11 +4,15 @@ A shared layout is a versioned renderer document for one object. The Go service 
 
 Use the [layout HTTP contract](GO_METADATA.md#editor-layouts) to publish or read a layout. [Saved views](QUERY_API_GO.md#saved-views) are separate resources for reusable list criteria and column choices.
 
-The [card renderer](../../mp-frontend/src/workspace/CardLayout.tsx) uses `compact` for the side panel and `detail` for the full work area. The two versions are independent. Each is shared by the object’s readers who can access every declared field. The layout API provides no personal or role-specific overrides.
+The [card renderer](../../mp-frontend/src/workspace/CardLayout.tsx) uses `compact` for the side panel, `detail` for the full work area and `create` for a new record in either size. Each document has its own version and is shared by the object’s readers who can access every declared field. The layout API provides no personal or role-specific overrides.
+
+If the creation layout returns 404, the draft uses the permitted card layout for the current size. The version for publishing a new creation layout remains zero. Field visibility uses the creation rules throughout the draft. Opening the saved record loads the appropriate card and applies the current row permissions. The starting panel width can come from the workspace or personal `cardWidth` preference within the [card limits](../../mp-frontend/src/ui/card/card-layout.ts). Expansion always uses the full work area.
 
 ## Card document
 
 The document is an ordered array of tabs. An optional `start` flag identifies the tab to open first. Otherwise the first tab opens. A link to a comment selects the first tab containing comments when available. Each tab has a title and one or more groups. Optional `sections` specify ordered headings, initial collapse state and one to four columns. Each group belongs to the section at its zero-based `section` index. Existing documents without sections use one unnamed two-column section. Groups within each section follow document order. The grid reduces the column count as the available width falls.
+
+Tabs, sections and groups with an empty title can carry a localized `titleKey`. The renderer recognizes `main`, `details`, `taskOverview` and `taskRecordInfo`. This lets imported headings follow the reader’s language. Editing the heading replaces the key with the text entered by the author.
 
 Each group carries a widget type, title, heading visibility, initial collapse state, width, field style, linear label width in pixels and ordered rows. A widget can span the section, one column or half the available columns rounded up. Field rows contain logical keys. An optional group `settings` map gives individual placements a local caption, style, label width, relative width of one to eight units or display of multiple relations as tags or rows. A related-records widget accepts only relation fields and uses the same [record inputs](../../mp-frontend/src/workspace/RecordInput.tsx) and access hints as ordinary fields. Comments, tasks, files, history and published record-action buttons have no field rows. Action buttons come from the caller’s [current actions](../../mp-frontend/src/workspace/Actions.tsx). Layout data cannot grant permission to execute one.
 

@@ -8,6 +8,7 @@ import { ButtonControl, InputControl } from '../ui/ActionControls'
 import { CrmField, CrmValue } from '../ui/CrmField'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
+import { RecordList } from '../ui/records/RecordList'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { Permissions } from './BuilderAccess'
 import { BuilderCatalog } from './BuilderCatalog'
@@ -241,7 +242,7 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, cata
   const planError = plan.start.error
   const code = planError instanceof RecordRequestError && planError.issues[0]?.code
   const background = candidate && item && !migration && preparationAvailable(source, candidate.body.objects[key])
-  if (candidate) return <div className="grid gap-4 rounded-lg border border-divider bg-surface p-4">
+  if (candidate) return <div className="grid min-w-0 gap-4">
     <h2 className="font-semibold">{b('review')}</h2>
     <div className="grid gap-2 sm:grid-cols-2">
       <CrmValue fieldType="text" widthUnits="full" label={b('name')} value={name.trim()} />
@@ -253,19 +254,20 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, cata
       settings[name] !== source.settings?.[name] && <div key={name}>
         {b(name === 'pipeline' ? 'pipelineTab' : name)} · {typeof settings[name] === 'string' ? settings[name] : b('modified')}
       </div>)}
-    <ul className="divide-y divide-divider">
-      {candidate.proposed.fields?.map(field => {
+    {!!candidate.proposed.fields?.length && <RecordList readOnly label={b('fields')} emptyLabel={t('empty')}
+      data={candidate.proposed.fields} rowId={field => field.key}>
+      {field => {
         const added = fields.find(f => f.key === field.key)
         const changed = draft.fields?.[field.key] !== source.fields?.[field.key] ||
           draft.relations?.[field.key] !== source.relations?.[field.key]
-        return <li key={field.key} className="flex flex-wrap justify-between gap-2 py-2">
+        return <div className="flex min-w-0 flex-1 flex-wrap justify-between gap-2 whitespace-normal">
           <span className="wrap-anywhere">{added ? added.label.trim() + ' · ' + field.key : caption(field) === field.key ? field.key : caption(field) + ' · ' + field.key}</span>
           {changed && <span>{setting(field, 'archived')?.value ? b('archived') : b('modified')}</span>}
           {field.program && <span>{b('resultType')} · {field.program.result}</span>}
           {added && <span className="text-muted">{b(added.type)}</span>}
-        </li>
-      })}
-    </ul>
+        </div>
+      }}
+    </RecordList>}
     {confirm && migration ? <MessageDialog open dark={dark} tone="warning" size="md" title={b('confirmType')}
       description={key + '.' + migration.field + ' · ' + migration.params.from + ' → ' + migration.params.to + '. ' + b('typeWarning')}
       cancelLabel={t('cancel')} onClose={() => publish.reset()}
@@ -285,6 +287,8 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, cata
   </div>
 
   const fieldTypes = tab === 'relations' ? types.filter(relationType) : types
+  const pendingFields = fields.map((field, index) => ({ field, index }))
+    .filter(({ field }) => tab === 'fields' || relationType(field.type))
   function submit() {
     check(true)
     if (preview.isPending || keyIssue || !name.trim() || problems.some(Boolean)) return
@@ -352,15 +356,17 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, cata
     </>}
     {(tab === 'fields' || tab === 'relations') && <>
       {item && <PublishedFields fieldTypes={data.fieldTypes} dark={dark} csrfToken={csrfToken} item={item} objects={data.objects} draft={draft} drafts={fields} update={setDraft} relations={tab === 'relations'} />}
-      {fields.map((field, index) => (tab === 'fields' || relationType(field.type)) &&
-        <FieldEditor key={index} dark={dark} csrfToken={csrfToken} field={field} types={fieldTypes} object={key} objects={data.objects}
+      {!!pendingFields.length && <RecordList readOnly label={b(tab)} emptyLabel={t('empty')} data={pendingFields}
+        rowId={row => String(row.index)}>
+        {({ field, index }) => <FieldEditor dark={dark} csrfToken={csrfToken} field={field} types={fieldTypes} object={key} objects={data.objects}
           catalogValues={catalogs.values}
           fieldTypes={data.fieldTypes} drafts={fields} local={['name', ...Object.keys(draft.fields ?? {}), ...fields.map(f => f.key)]}
           catalogs={catalogs.labels} targets={targets} problem={checked ? problems[index] : undefined}
           conditions={new Map([...conditions].filter(([key]) => key !== field.key))}
           allowPipeline={!item && !fields.some(f => f !== field && f.pipeline)}
           update={patch => setFields(fields.map(f => f === field ? { ...f, ...patch } : f))}
-          remove={() => setFields(fields.filter(f => f !== field))} />)}
+          remove={() => setFields(fields.filter(f => f !== field))} />}
+      </RecordList>}
       {(!item || item.addFields) && fieldTypes.length > 0 && <div>
         <ButtonControl appearance={action} leading={<IconPlus />} label={b(tab === 'relations' ? 'addRelation' : 'add')}
           onClick={() => setFields([...fields, { ...newField(), type: fieldTypes[0] }])} />

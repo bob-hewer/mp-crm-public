@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { RecordList } from './RecordList'
-import { useWorkspacePreferences } from './preferences'
+import { cardEntry, recordOpening, useWorkspacePreferences, type WorkspaceSnapshot } from './preferences'
 import { columnTotal, mergeVisibleOrder, parentFields, shareableSettings, tabOrder, tableMeasures } from './record-view-settings'
 import type { Schema } from './schema'
 
@@ -20,6 +20,29 @@ const data = { canCreatePersonal: true, canCreateShared: false, items: [personal
   preferences: { version: 2, defaultId: first, favorites: [second] } }
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('resolves published card hosts by source and operation while retaining the default link behavior', () => {
+  const settings: WorkspaceSnapshot = {
+    workspace: { formatVersion: 1, revision: 1, values: { 'recordOpening.Order': {
+      table: { view: 'expanded', create: 'dialog' }, calendar: { view: 'dialog' }, board: { view: 'panel' },
+      direct: { view: 'dialog' }, relation: { view: 'panel' }, search: { view: 'expanded' }, notification: { view: 'dialog' },
+    } } },
+    personal: { revision: 0, values: { 'recordOpening.Order': { table: { view: 'panel' } } } }, canManage: false,
+  }
+  const open = (state: unknown, draft = false) => recordOpening(settings, 'Order', state, draft)
+  expect(open(cardEntry('table')).mode).toBe('expanded')
+  expect(open(cardEntry('table'), true)).toMatchObject({ mode: 'dialog', back: true })
+  expect(open(cardEntry('calendar', false))).toMatchObject({ mode: 'dialog', back: false })
+  expect(open(cardEntry('board')).mode).toBe('panel')
+  expect(open(cardEntry('relation'))).toMatchObject({ mode: 'panel', back: true })
+  expect(open(cardEntry('search')).mode).toBe('expanded')
+  expect(open(cardEntry('notification')).mode).toBe('dialog')
+  expect(open(cardEntry('other')).mode).toBe('panel')
+  expect(open(null)).toMatchObject({ mode: 'dialog', back: false })
+  expect(recordOpening(settings, 'Invoice', cardEntry('relation'), false)).toMatchObject({ mode: 'dialog', back: true })
+  settings.workspace.values['recordOpening.Order'] = { table: { view: 'unavailable' } }
+  expect(open(cardEntry('table')).mode).toBe('panel')
+})
 
 it('offers only scalar totals permitted by the current schema and preserves the logical column key', () => {
   const amount = { ...field, type: 'currency', attributes: [

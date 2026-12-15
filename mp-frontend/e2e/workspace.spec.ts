@@ -47,6 +47,7 @@ test.beforeEach(async ({ page, iam }) => {
       case 'GET /schema': return send(schema)
       case 'GET /views': return send({ items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: false })
       case 'POST /capabilities': return send({ revision: 'r', items: [{ id, version: row.version, actions }] })
+      case 'GET /layouts/create':
       case 'GET /layouts/compact': return route.fulfill({ status: 404 })
       case 'GET /layouts/detail': return layout ? send({ layout, schema }) : route.fulfill({ status: 404 })
       case 'PUT /layouts/detail':
@@ -239,6 +240,97 @@ test('a read-only heading wraps at most twice and keeps the full value accessibl
   await expect(title).toHaveText(name)
   const lines = await title.evaluate(el => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))
   expect(lines).toBeCloseTo(2, 1)
+})
+
+test('imported table defaults and creation form use the current schema', async ({ page }) => {
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 3, values: { cardWidth: 720, 'recordViews.Order': { tabs: {
+      table: { columns: [{ field: 'name', width: 250 }, { field: 'retired' }] },
+    } } } },
+    personal: { revision: 2, values: { 'recordViews.Order': { tabs: {
+      table: { sort: [{ field: 'name', desc: true }] },
+    } } } }, canManage: true,
+  } }))
+  await page.route('**/api/web/records/Order/layouts/create', route => route.fulfill({ json: {
+    schema, layout: { revision: 'r', version: 1, fields: ['name', 'stage'], content: [{
+      title: 'Imported form', groups: [{ title: '', titleKey: 'taskRecordInfo', style: 'linear', labelWidth: 160, width: 'full',
+        widget: 'fields', rows: [['name'], ['stage']] }],
+    }] },
+  } }))
+  await page.goto('/crm/Order')
+  await expect(page.getByRole('columnheader', { name: /Subject/ })).toHaveAttribute('aria-sort', 'descending')
+  await expect(page.getByRole('columnheader', { name: /Stage/ })).toHaveCount(0)
+  await page.getByRole('button', { name: 'New record' }).click()
+  const card = page.getByRole('region', { name: 'Record' })
+  await expect(card.locator('[data-card-canvas]')).toHaveCSS('width', '720px')
+  await expect(card.getByText('Record information', { exact: true })).toBeVisible()
+  await expect(card.getByText('Stage', { exact: true })).toBeVisible()
+})
+
+test('imported opening settings distinguish table rows, new records, search and direct URLs', async ({ page }) => {
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: { 'recordOpening.Order': {
+      table: { view: 'expanded', create: 'dialog' }, search: { view: 'panel' }, direct: { view: 'dialog' },
+    } } },
+    personal: { revision: 0, values: {} }, canManage: true,
+  } }))
+  await page.route('**/api/web/search', route => route.fulfill({ json: {
+    items: [{ object: 'Order', row: { id, version: 1, values: { name: 'Second' } } }],
+  } }))
+  await page.goto('/crm/Order')
+  await page.getByRole('row', { name: /First/ }).click()
+  const panel = page.getByRole('region', { name: 'Record' })
+  const dialog = page.getByRole('dialog', { name: 'Record' })
+  await expect(panel.getByRole('button', { name: 'Collapse' })).toBeVisible()
+  expect((await panel.boundingBox())!.width).toBe((await page.getByTestId('work-area').boundingBox())!.width)
+  await panel.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.getByRole('button', { name: 'New record' }).click()
+  await dialog.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' }).fill('Second')
+  await dialog.getByRole('button', { name: 'Create record' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: 'Collapse' })).toBeVisible()
+  await expect(panel.locator('[data-card-title]').getByRole('textbox')).toHaveValue('Second')
+  await panel.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.locator('[data-shell=menu]').getByRole('combobox', { name: 'Search', exact: true }).fill('Second')
+  await page.getByRole('option', { name: /Second/ }).click()
+  await expect(panel.getByRole('separator', { name: 'Side panel width' })).toBeVisible()
+  await page.goto('about:blank')
+  await page.goto('/crm/Order/record/' + id)
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page).toHaveURL('/crm/Order')
+  await expect(page.getByRole('row', { name: /Second/ })).toBeVisible()
+})
+
+test('imported compact and expanded placements respect read-only and hidden fields', async ({ page, iam }) => {
+  iam.canManageTheme = false
+  const restricted = { ...schema, fields: {
+    ...fields,
+    stage: { ...fields.stage, settings: { ...fields.stage.settings, presentation: { compact: false } } },
+  } }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: restricted }))
+  await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: [{ id, version: 1, actions: ['read'] }],
+  } }))
+  for (const [variant, title] of [['compact', 'Compact placement'], ['detail', 'Expanded placement']]) {
+    await page.route('**/api/web/records/Order/layouts/' + variant, route => route.fulfill({ json: {
+      schema: restricted, layout: { revision: 'r', version: 1, fields: ['name', 'stage'], content: [{
+        title: '', titleKey: 'main', sections: [{ title, columns: 1 }], groups: [{
+          title: '', style: 'linear', labelWidth: 160, width: 'full', widget: 'fields', rows: [['name'], ['stage']],
+        }],
+      }] },
+    } }))
+  }
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  await expect(card.getByText('Compact placement', { exact: true })).toBeVisible()
+  await expect(card.locator('[data-placement=name]')).toContainText('First')
+  await expect(card.locator('[data-placement=stage]')).toHaveCount(0)
+  await expect(card.getByRole('button', { name: 'Card layout' })).toHaveCount(0)
+  await expect(card.locator('[data-placement=name]').getByRole('textbox')).toHaveCount(0)
+  await card.getByRole('button', { name: 'Expand' }).click()
+  await expect(card.getByText('Expanded placement', { exact: true })).toBeVisible()
+  await expect(card.locator('[data-placement=stage]')).toContainText('new')
+  await expect(card.locator('[data-placement=name]').getByRole('textbox')).toHaveCount(0)
 })
 
 test('creation uses one draft across reload and switches to the saved card', async ({ page }) => {
@@ -1074,16 +1166,20 @@ test('the widget menu moves fields into a new row without duplicating placements
 test('comments retry the same submission and history shows both values in the card', async ({ page }) => {
   const submitted: { id: string; text: string }[] = []
   const path = '**/api/web/records/Order/' + id
+  const author = 'ce9100b6-47f4-4d37-b6ee-000000000003'
+  await page.route('**/api/web/records/User/' + author + '*', route => route.fulfill({
+    json: { id: author, version: 1, values: { name: 'Pat Lane' } },
+  }))
   await page.route(path + '/comments', route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: {
-      items: submitted.length ? [{ ...submitted[0], createdAt: '2026-03-20T08:30:00Z' }] : [],
+      items: submitted.length ? [{ ...submitted[0], authorId: author, createdAt: '2026-03-20T08:30:00Z' }] : [],
     } })
     submitted.push(route.request().postDataJSON())
     if (submitted.length === 1) return route.abort()
     return route.fulfill({ status: 201, json: submitted[0] })
   })
   await page.route(path + '/history', route => route.fulfill({ json: { items: [
-    { eventId: 2, action: 'update', before: { name: 'Initial' }, after: { name: 'First' }, at: '2026-03-20T08:30:00Z' },
+    { eventId: 2, actorId: author, action: 'update', before: { name: 'Initial' }, after: { name: 'First' }, at: '2026-03-20T08:30:00Z' },
   ] } }))
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
@@ -1099,10 +1195,20 @@ test('comments retry the same submission and history shows both values in the ca
   await expect(editor).toHaveText('Review')
   await comments.getByRole('button', { name: 'Retry sending' }).click()
   await expect(comments.getByRole('article')).toContainText('Review')
+  await expect(comments.getByText('Pat Lane')).toBeVisible()
   expect(submitted).toHaveLength(2)
   expect(submitted[1]).toEqual(submitted[0])
   await card.getByRole('tab', { name: 'History' }).click()
-  await expect(card.getByRole('tabpanel', { name: 'History' }).getByRole('article')).toContainText('Subject · Initial → First')
+  const history = card.getByRole('tabpanel', { name: 'History' })
+  const change = history.getByRole('listitem')
+  await expect(change).toContainText('Subject · Initial → First')
+  await expect(change.getByText('Pat Lane')).toBeVisible()
+  await expect(change.getByText('PL', { exact: true })).toBeVisible()
+  const filter = history.getByRole('button', { name: 'Filter' })
+  await filter.press('Enter')
+  await expect(history.getByRole('combobox', { name: 'Field', exact: true })).toBeVisible()
+  await filter.press('Space')
+  await expect(filter).toHaveAttribute('aria-expanded', 'false')
   await expect(comments.getByRole('article')).toContainText('Review')
 })
 
@@ -1128,8 +1234,39 @@ test('shows live discussion viewers and sends only field focus using the open ca
   await expect.poll(() => reported).toEqual([{ field: 'name' }])
   await card.getByRole('button', { name: 'Viewing this record · 1' }).click()
   await expect.poll(() => reported).toEqual([{ field: 'name' }, { field: '' }])
-  await expect(page.getByText('Editing · Subject')).toBeVisible()
-  await expect(page.getByText('Alex', { exact: true })).toBeVisible()
+  const viewers = page.getByRole('dialog', { name: 'Viewing this record · 1' })
+  await expect(viewers.getByText('Editing · Subject')).toBeVisible()
+  await expect(viewers.getByText('Alex', { exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(viewers).toHaveCount(0)
+  await expect(card).toBeVisible()
+})
+
+test('comment downloads are keyboard accessible only for files with readable metadata', async ({ page }) => {
+  const allowed = 'ce9100b6-47f4-4d37-b6ee-000000000002'
+  const denied = 'ce9100b6-47f4-4d37-b6ee-000000000003'
+  await page.route('**/api/web/records/Order/' + id + '/comments', route => route.fulfill({ json: { items: [
+    { id, text: 'Approved', attachments: [allowed, denied], createdAt: '2026-03-20T08:30:00Z' },
+  ] } }))
+  const url = '**/api/web/attachments/'
+  await page.route(url + denied + '/info', route => route.fulfill({ status: 403, json: {} }))
+  await page.route(url + allowed + '/info', route => route.fulfill({ json: { id: allowed, name: 'review.txt' } }))
+  await page.route(url + allowed, route => route.fulfill({ body: 'ok', headers: {
+    'Content-Disposition': 'attachment; filename="review.txt"', 'Content-Type': 'text/plain',
+  } }))
+  await page.goto('/crm/Order/record/' + id)
+  const message = page.locator('[data-card-block="comments"]').getByRole('article')
+  await expect(message).toContainText('Access denied')
+  await expect(message).not.toContainText(denied)
+  await expect(message.locator('a')).toHaveCount(1)
+  const download = message.getByRole('button', { name: 'Download review.txt' })
+  await expect(download).toHaveAttribute('href', '/api/web/attachments/' + allowed)
+  await download.focus()
+  await expect(page.getByRole('tooltip')).toHaveText('Download review.txt')
+  const completed = page.waitForEvent('download')
+  await download.press('Enter')
+  expect((await completed).suggestedFilename()).toBe('review.txt')
+  await expect(message).toBeVisible()
 })
 
 test('opens a discussion link on an older page and sends a reply with a mention and attachment', async ({ page }) => {

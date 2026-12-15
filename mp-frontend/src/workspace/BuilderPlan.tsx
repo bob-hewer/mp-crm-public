@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
+import { CrmValue } from '../ui/CrmField'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { indexes } from './BuilderIndexes'
 import { computed, type Definition, type Publication } from './builder-model'
@@ -110,9 +111,9 @@ export function BuilderPlan({ id, dark, csrfToken, back, published }: {
   const error = status.error ?? (active && cancel.error)
   const busy = status.isFetching || cancel.isPending
   const gone = status.error instanceof RecordRequestError && [403, 404].includes(status.error.status)
-  return <section className="grid gap-3 rounded-lg border border-divider bg-surface p-4">
+  return <section className="grid min-w-0 gap-3">
     <h2 className="font-semibold">{op('schema_plan')}</h2>
-    <p className="text-sm break-all text-muted">{id}</p>
+    <CrmValue widthUnits="full" fieldType="text" label={op('id')} value={id} />
     {error && <Alert dark={dark} tone="error" title={problem(error)} />}
     {!job && status.isPending && <p role="status">{t('loading')}</p>}
     {job && !gone && <Alert dark={dark} tone={active ? 'info' : job.state === 'succeeded' ? 'success' : 'error'}

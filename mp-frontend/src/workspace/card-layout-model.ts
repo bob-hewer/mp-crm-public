@@ -5,7 +5,7 @@ import {
   type Layout, type LayoutGroup, type LayoutSection, type Placement, type Schema,
 } from './schema'
 
-export type Variant = 'compact' | 'detail'
+export type Variant = 'compact' | 'detail' | 'create'
 export type Location = { tab: number; group: number; row?: number; field?: string }
 export type WorkingCopy = { layout: Layout; version: number }
 export const publication = z.object({
@@ -16,7 +16,8 @@ export function layoutPath(schema: Schema, variant: Variant) {
   return 'records/' + schema.object + '/layouts/' + variant
 }
 
-export async function readLayout(schema: Schema, variant: Variant, signal: AbortSignal) {
+export async function readLayout(schema: Schema, variant: Variant, signal: AbortSignal,
+  fallback: 'compact' | 'detail' = 'compact'): Promise<{ version: number; layout?: Layout }> {
   try {
     const { layout, schema: projection } = z.object({ layout: publication, schema: recordSchema })
       .parse(await request(layoutPath(schema, variant), { method: 'GET' }, signal))
@@ -25,9 +26,18 @@ export async function readLayout(schema: Schema, variant: Variant, signal: Abort
     const parsed = parseLayout(layout.content, layout.fields, projection)
     return { version: layout.version, layout: parsed && parseLayout(parsed, layout.fields, schema) }
   } catch (reason) {
-    if (reason instanceof RecordRequestError && reason.status === 404) return { version: 0, layout: describeLayout(schema) }
+    if (reason instanceof RecordRequestError && reason.status === 404) {
+      // Creation inherits the current card until its own layout is published.
+      // Keep version zero so publishing never overwrites the inherited variant.
+      const layout = variant === 'create' ? (await readLayout(schema, fallback, signal)).layout : describeLayout(schema)
+      return { version: 0, layout }
+    }
     throw reason
   }
+}
+
+export function layoutTitle(item: Pick<LayoutGroup, 'title' | 'titleKey'>, t: (key: string) => string) {
+  return item.title || (item.titleKey ? t(item.titleKey) : '')
 }
 
 export function startTab(layout: Layout) {

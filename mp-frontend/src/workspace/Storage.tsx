@@ -6,6 +6,7 @@ import { request } from '../records'
 import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
 import { CrmField } from '../ui/CrmField'
 import { Modal } from '../ui/Modal'
+import { RecordList } from '../ui/records/RecordList'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { Choice, TextEntry, useBuilderLabels } from './BuilderFields'
 import { quiet, type Screen } from './runtime'
@@ -245,15 +246,18 @@ export function Storage(props: Props & { canManage?: boolean; canRead?: boolean 
         connections={connections} value={value} changed={changed} status={check.data?.find(item => item.purpose === value.purpose)} />)}
       {canRead && <section>
         <h2 className="font-semibold">{s('connections')}</h2>
-        {connections.map(item => <div key={item.id} className="flex flex-wrap items-center gap-2 border-b border-divider py-2">
-          <span className="min-w-0 flex-1 truncate">{item.name} · {s(item.type)}</span>
-          {canManage && item.id !== 'local' && <>
-            {item.type !== 'local' && <ButtonControl label={s('rotate')} appearance={action} onClick={() => edit(item)} />}
-            <ButtonControl label={t('remove')} appearance={action}
-              disabled={busy || assignments.some(value => value.primaryId === item.id || value.replicaId === item.id)}
-              onClick={() => confirm(item)} />
-          </>}
-        </div>)}
+        {!!connections.length && <RecordList readOnly label={s('connections')} emptyLabel={t('empty')}
+          data={connections} rowId={item => item.id}>
+          {item => <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+            <span className="min-w-0 flex-1 whitespace-normal wrap-anywhere">{item.name} · {s(item.type)}</span>
+            {canManage && item.id !== 'local' && <>
+              {item.type !== 'local' && <ButtonControl label={s('rotate')} appearance={action} onClick={() => edit(item)} />}
+              <ButtonControl label={t('remove')} appearance={action}
+                disabled={busy || assignments.some(value => value.primaryId === item.id || value.replicaId === item.id)}
+                onClick={() => confirm(item)} />
+            </>}
+          </div>}
+        </RecordList>}
       </section>}
       {canManage && editor && <ConnectionEditor {...props} current={editor === 'new' ? undefined : editor} close={() => edit(undefined)} changed={changed} />}
       <MessageDialog open={canManage && !!remove} dark={dark} size="md" tone="warning" title={s('delete') + ' ' + (remove?.name ?? '')}

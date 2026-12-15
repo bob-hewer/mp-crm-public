@@ -58,7 +58,7 @@ function MenuEditor({ dark, preferences, items, data }: Props & { data: Workspac
   const hidden = rows.flatMap(entry => entry.kind === 'object' && entry.hidden && labels.has(entry.objectKey) ? [entry.objectKey] : [])
   const visible = rows.filter(entry => entry.kind !== 'object' || !entry.hidden && labels.has(entry.objectKey))
   const unavailable = rows.some(entry => entry.kind === 'object' && !labels.has(entry.objectKey))
-  const title = (entry: NavigationEntry) => entry.kind === 'object' ? labels.get(entry.objectKey) ?? entry.objectKey : entry.label
+  const title = (entry: NavigationEntry) => entry.kind === 'object' ? entry.label ?? labels.get(entry.objectKey) ?? entry.objectKey : entry.label
   const busy = save.isPending || read.isFetching
   const conflict = !!draft && (draft.base.workspace.revision !== data.workspace.revision || preferences.conflict)
   useEffect(() => {
@@ -199,7 +199,8 @@ function MenuEntryForm({ dark, folders, labels, editor, hidden, apply, close }: 
     if (kind === 'folder') apply({ kind, id, label: name, icon, color, parentId: null })
     if (kind === 'section') apply({ kind, id, label: name, parentId: null })
     if (kind === 'link') apply({ kind, id, label: name, target: target.trim(), parentId })
-    if (kind === 'object') apply({ kind, id: 'object-' + object, objectKey: object, parentId })
+    if (kind === 'object') apply({ kind, id: 'object-' + object, objectKey: object, parentId,
+      ...(item?.kind === 'object' && item.objectKey === object && item.label ? { label: item.label } : {}) })
   }
   return <Modal title={title} open onClose={close}>
     <div className="grid w-md max-w-full grid-cols-1 gap-3 p-4">

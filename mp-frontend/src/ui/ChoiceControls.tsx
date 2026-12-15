@@ -162,8 +162,13 @@ export function ComboboxPopup({ emptyLabel, children }: { emptyLabel: string; ch
 }
 
 export function ComboboxControl({
-  appearance, label, items, width, renderItem, arrow, emptyLabel, placeholder, ref, ...root
-}: ChoiceProps & { ref?: Ref<HTMLInputElement> }) {
+  appearance, label, items, width, renderItem, itemDescription, arrow, emptyLabel, placeholder, ref, ...root
+}: ChoiceProps & {
+  ref?: Ref<HTMLInputElement>
+  itemToStringLabel?: (value: string) => string
+  itemDescription?: (value: string) => string
+  filter?: (value: string, query: string) => boolean
+}) {
   const disabled = useControlDisabled(root.disabled)
   const item = itemClasses(appearance)
   return (
@@ -171,11 +176,18 @@ export function ComboboxControl({
       <ComboboxEntry {...{ appearance, label, items, width, renderItem, arrow, emptyLabel, placeholder, ref }} />
       <ComboboxPopup emptyLabel={emptyLabel}>
         <Combobox.List>
-          {(value: string) => (
-            <Combobox.Item key={value} value={value} className={item}>
-              <span className={renderItem ? decorated : 'truncate'}>{renderItem ? renderItem(value) : value}</span>
+          {(value: string) => {
+            const name = root.itemToStringLabel?.(value) ?? value
+            const description = itemDescription?.(value)
+            const content = renderItem ? renderItem(value) : name
+            return <Combobox.Item key={value} value={value} className={description ? item + ' h-auto! py-2!' : item}
+              aria-label={description ? name : undefined} aria-description={description}>
+              {description ? <span className="grid gap-1 whitespace-normal wrap-anywhere">
+                <span>{content}</span>
+                <span className="text-xs font-normal text-muted">{description}</span>
+              </span> : <span className={renderItem ? decorated : 'truncate'}>{content}</span>}
             </Combobox.Item>
-          )}
+          }}
         </Combobox.List>
       </ComboboxPopup>
     </Combobox.Root>

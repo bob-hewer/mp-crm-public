@@ -13,6 +13,7 @@ import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { Modal } from '../ui/Modal'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { CheckboxControl } from '../ui/ValueControls'
+import { RecordList } from '../ui/records/RecordList'
 import { RecordTable } from '../ui/records/RecordTable'
 import { Choice, TextEntry } from './BuilderFields'
 import { label } from './schema'
@@ -187,10 +188,11 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
     : !writable.includes(item.field) || (schema.fields[item.field].targets?.length ?? 0) > 1 && !item.target)
   const invalidScope = scope === 'selected' && (!selected?.size || selected.size > 200)
   const invalidColumns = !columns.length || columns.length > 512 || columns.some(key => Array.from(heading(key)).length > 255)
-  function move(index: number, step: number) {
+  function move(index: number, destination: number) {
+    if (busy || index === destination || destination < 0 || destination >= columns.length) return
     change()
     const next = [...columns]
-    next.splice(index + step, 0, ...next.splice(index, 1))
+    next.splice(destination, 0, ...next.splice(index, 1))
     setColumns(next)
   }
   const command = {
@@ -248,7 +250,9 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
                       id: String(index), header, enableSorting: false,
                       cell: ({ row }) => <div className="max-w-60 truncate">{row.original.values[index]}</div>,
                     }))} />
-                  {report.headers.map((header, column) => {
+                  <RecordList readOnly label={text('file')} emptyLabel={t('empty')}
+                    data={report.headers.map((header, column) => ({ header, column }))} rowId={row => String(row.column)}>
+                    {({ header, column }) => {
                     const item = mapping.find(entry => entry.column === column)
                     const targets = item && !item.newField && schema.fields[item.field]?.targets
                     const added = admin && item?.newField
@@ -263,7 +267,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
                       update(/^[a-z][A-Za-z0-9]{0,127}$/.test(header) ? header : '', undefined,
                         { type: type && newTypes.includes(type) ? type : 'short_text', label: header })
                     }
-                    return <div key={column} className="flex flex-wrap gap-2">
+                    return <div className="flex min-w-0 flex-1 flex-wrap gap-2 whitespace-normal">
                       <CrmField {...field} fieldType="enum" label={header}>
                         {control => <SelectControl {...control} value={added ? '$new' : item?.field ?? ''} emptyLabel={t('empty')}
                           items={['', ...admin ? ['$new'] : [], ...writable.filter(key => key === item?.field || !mapping.some(entry => entry.field === key))]}
@@ -285,7 +289,8 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
                           onValueChange={value => update(item.field, value ?? undefined)} />}
                       </CrmField>}
                     </div>
-                  })}
+                    }}
+                  </RecordList>
                   <p>{text('count', { rows: report.rows, invalid: report.invalidRows })}</p>
                   {mapping.some(item => item.newField) && <Alert tone="warning" dark={dark} title={t('confirmFields')}
                     description={mapping.flatMap(item => item.newField ? [item.newField.label] : []).join(', ')} />}
@@ -316,16 +321,20 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
               <ButtonControl appearance={dialogSecondary(dark)} label={t('exportHeaders')} disabled={busy || !columns.length} aria-expanded={ordering}
                 onClick={() => setOrdering(!ordering)} />
               {ordering && <div className="grid max-h-[35dvh] grid-cols-1 gap-2 overflow-auto">
-                {columns.map((key, index) => <div key={key} className="flex items-end gap-1">
+                <RecordList label={text('columns')} emptyLabel={t('empty')} data={columns.map((key, index) => ({ key, index }))}
+                  rowId={row => row.key} moveLabel={row => t('move') + ' · ' + headers[row.key]} canMove={() => !busy}
+                  onReorder={(row, _, to) => move(row.index, to)}>
+                  {({ key, index }) => <div className="flex min-w-0 flex-1 items-end gap-1 whitespace-normal">
                   <div className="min-w-0 flex-1">
                     <TextEntry dark={dark} disabled={busy} label={headers[key]} value={aliases[key] ?? headers[key]} required={false}
                       change={value => { change(); setAliases({ ...aliases, [key]: value }) }} />
                   </div>
                   <ButtonControl iconOnly appearance={controls} label={t('up') + ' · ' + headers[key]} leading={<IconArrowUp />}
-                    disabled={busy || !index} onClick={() => move(index, -1)} />
+                    disabled={busy || !index} onClick={() => move(index, index - 1)} />
                   <ButtonControl iconOnly appearance={controls} label={t('down') + ' · ' + headers[key]} leading={<IconArrowDown />}
-                    disabled={busy || index === columns.length - 1} onClick={() => move(index, 1)} />
-                </div>)}
+                    disabled={busy || index === columns.length - 1} onClick={() => move(index, index + 1)} />
+                  </div>}
+                </RecordList>
               </div>}
               <ButtonControl appearance={main} label={text('startExport')} disabled={busy || invalidScope || invalidColumns}
                 onClick={() => operation.mutate('export')} />

@@ -1,16 +1,17 @@
 import { Field } from '@base-ui/react/field'
-import { IconArrowBackUp, IconDownload, IconSend, IconTextSize, IconX } from '@tabler/icons-react'
+import { IconArrowBackUp, IconSend, IconTextSize, IconX } from '@tabler/icons-react'
 import { EditorContent, useEditor, type JSONContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { exitSuggestion } from '@tiptap/suggestion'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useDraftGuard } from '../../unsaved'
 import { ButtonControl, ToggleControl } from '../ActionControls'
-import { AttachmentControl, downloadFile } from '../AttachmentControl'
+import { AttachmentControl } from '../AttachmentControl'
 import { MentionSchema, useMentionMenu } from '../RichTextBlocks'
 import { documentClasses, Formatting } from '../RichTextControl'
 import { defaultAppearance } from '../control-appearance'
 import { Alert } from '../feedback/Feedback'
+import { AttachmentRow } from './CardFiles'
 import type { CardLabels } from './card-labels'
 import type { FrameLabels } from './card-frame-labels'
 
@@ -91,7 +92,9 @@ type Message = Pick<CardComment, 'id' | 'at' | 'replyTo' | 'body'> & {
   author: ReactNode
   replyLabel?: ReactNode
   own: boolean
-  content?: ReactNode
+  content?: string
+  mentions?: ReactNode
+  attachments?: ReactNode
   files?: File[]
 }
 
@@ -181,13 +184,12 @@ export function CardComments({ t, dark, date, people, messages, composer, format
             </div>
             {message.replyTo && <ButtonControl label={t('replyLink')} className="justify-self-start"
               appearance={{ ...action, variant: 'link', tone: 'accent' }} onClick={() => jump(message.replyTo!)} />}
-            {message.content}
+            {message.mentions && <div className="flex flex-wrap gap-1 text-muted">{message.mentions}</div>}
+            {message.content && <p className="whitespace-pre-wrap wrap-anywhere">{message.content}</p>}
             {message.body && <CommentBody body={message.body} />}
-            {message.files?.map((file, i) => <div key={i} className="flex min-w-0 items-center gap-2">
-              <span className="wrap-anywhere">{file.name}</span>
-              <ButtonControl label={t('downloadFile') + ' ' + file.name} appearance={action}
-                iconOnly leading={<IconDownload />} onClick={() => downloadFile(file)} />
-            </div>)}
+            {message.attachments}
+            {message.files?.map((file, i) => <AttachmentRow key={i} name={file.name} dark={dark}
+              download={{ label: t('downloadFile'), source: file }} />)}
             <ButtonControl label={t('reply')} className="justify-self-start" appearance={action} disabled={busy}
               leading={<IconArrowBackUp />} onClick={() => {
                 change({ replyTo: message.id })
@@ -218,16 +220,11 @@ export function CardComments({ t, dark, date, people, messages, composer, format
           <EditorContent editor={editor} />
           {mentions.popup}
         </div>
-        {focused && draft.files.map((file, index) => (
-          <div key={index} className="flex min-w-0 items-center gap-2">
-            <span className="wrap-anywhere">{file.name}</span>
-            <ButtonControl label={t('removeAttachment')} iconOnly leading={<IconX />} appearance={action} disabled={busy}
-              onClick={() => {
-                editor?.view.focus()
-                change({ files: draft.files.filter((_, n) => n !== index) })
-              }} />
-          </div>
-        ))}
+        {focused && draft.files.map((file, index) => <AttachmentRow key={index} name={file.name} dark={dark}
+          remove={{ label: t('removeAttachment'), disabled: busy, onClick: () => {
+            editor?.view.focus()
+            change({ files: draft.files.filter((_, n) => n !== index) })
+          } }} />)}
         <div hidden={!focused} className="flex min-w-0 items-center gap-1 group-data-[settings=closed]/card:pe-12">
           <Field.Root className="contents">
             <AttachmentControl iconOnly appearance={{ ...defaultAppearance, dark }} label={t('attachFiles')}

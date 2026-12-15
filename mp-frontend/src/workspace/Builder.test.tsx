@@ -943,7 +943,7 @@ it('opens the transfer tool directly from its settings route', async () => {
 
 it('changes a validation message without losing the condition or another field rule', async () => {
   const predicate = [{ field: 'name', op: 'is_null' }]
-  const rules = { visible: predicate, validation: { invalidWhen: predicate, message: 'Enter a name' } }
+  const rules = { visible: [{ field: 'name', op: 'isNull' }], validation: { invalidWhen: predicate, message: 'Enter a name' } }
   const code = { ...custom.fields[1], properties: [...('properties' in custom.fields[1] ? custom.fields[1].properties : []), {
     path: '/settings/rules', editable: true, declaration: { shape: { properties: { visible: {}, validation: {} } } },
   }] }
@@ -955,11 +955,17 @@ it('changes a validation message without losing the condition or another field r
         code: { type: 'short_text', settings: { ...authored.fields.code.settings, rules } },
       } } }, records: [],
     })
-    if (url.endsWith('/schema')) return Response.json({ object: 'Order', revision, maxHops: 2, fields: {} })
+    if (url.endsWith('/schema')) return Response.json({ object: 'Order', revision, maxHops: 2, fields: {
+      name: { type: 'short_text', create: true, update: true, multiple: false, settings: { label: 'Customer' },
+        attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true, operators: ['isNull'] }] },
+    } })
     return Response.json({ revision, candidate, objects: [object] })
   }, 'Order')
   fireEvent.click(await screen.findByRole('row', { name: /Code/ }))
   await click('Conditions and validation')
+  expect(await screen.findByText('Customer · Empty')).toBeVisible()
+  expect(screen.getByText('Saved condition (read-only)')).toBeVisible()
+  expect(screen.getByRole('dialog')).not.toHaveTextContent('"op"')
   await input('Validation message', 'Set a name before continuing')
   await click('Apply changes')
   await click('Preview')

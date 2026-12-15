@@ -104,17 +104,30 @@ it('preserves the field filter when paging the projected history', async () => {
   const paths: string[] = []
   vi.stubGlobal('fetch', async (url: string) => {
     paths.push(url)
+    if (url.includes('before=3')) return Response.json({ items: [{
+      eventId: 2, at: createdAt, action: 'update', before: { name: 'Sunday' }, after: { name: 'Monday' },
+    }], nextBefore: 2 })
+    if (url.includes('before=2')) return Response.json({}, { status: 403 })
     return Response.json({ items: [{
       eventId: 3, at: createdAt, action: 'update', before: { name: 'Monday' }, after: { name: 'Tuesday' },
     }], nextBefore: 3 })
   })
   mount(<Activity {...props} widget="history" />)
-  expect(await screen.findByText('Subject · Monday → Tuesday')).toBeVisible()
-  await userEvent.click(screen.getByText('Filter'))
+  expect(await screen.findByRole('listitem')).toHaveTextContent('Subject · Monday → Tuesday')
+  const filter = screen.getByRole('button', { name: 'Filter' })
+  expect(filter).toHaveAttribute('aria-expanded', 'false')
+  await userEvent.click(filter)
   await userEvent.click(screen.getByRole('combobox', { name: 'Field' }))
   await userEvent.click(await screen.findByRole('option', { name: 'Subject' }))
+  await userEvent.click(filter)
+  expect(filter).toHaveAttribute('aria-expanded', 'false')
   await userEvent.click(await screen.findByRole('button', { name: 'More' }))
   await waitFor(() => expect(paths).toContain(root + '/history?field=name&before=3'))
+  expect(await screen.findByText(/Subject · Sunday → Monday/)).toBeVisible()
+  expect(screen.getAllByRole('listitem')).toHaveLength(2)
+  await userEvent.click(screen.getByRole('button', { name: 'More' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Access denied')
+  expect(screen.queryByRole('listitem')).toBeNull()
 })
 
 it('keeps the root identity when opening comment files and renders the authorized download', async () => {

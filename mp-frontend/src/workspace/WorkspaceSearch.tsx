@@ -11,6 +11,7 @@ import { textClasses } from '../ui/typography'
 import { SearchCombobox } from '../ui/shell/ShellSearch'
 import { searchLabels } from '../ui/shell/search-data'
 import { usePersonalLabels } from './Personal'
+import { cardEntry } from './preferences'
 import { quiet, useSubject, type Screen } from './runtime'
 import type { CatalogItem } from './schema'
 
@@ -62,7 +63,7 @@ export function WorkspaceSearch({ dark, csrfToken, current, compact, items }: Pr
   return <>
     <SearchCombobox locale={locale} dark={dark} compact={compact} current={current}
       query={typed} setQuery={type} records={matches} objectLabel={objectLabel} empty={empty} note={note}
-      onSelect={row => void navigate(path(row))}
+      onSelect={row => void navigate(path(row), { state: cardEntry('search') })}
       onAll={(scope, search, rows) => {
         const name = current ? scope === 'current' ? objectLabel(current) : labels('others') : labels('everywhere')
         const groups = new Map<string, Match[]>()
@@ -85,7 +86,7 @@ export function WorkspaceSearch({ dark, csrfToken, current, compact, items }: Pr
             <RecordTable key={object} label={objectLabel(object)} emptyLabel={t('noResults')} data={rows}
               rowId={row => row.id} columns={[{
                 id: 'title', header: objectLabel(object), cell: ({ row }) =>
-                  <Link to={path(row.original)} onClick={close} className={textClasses('link', 'sm')}>{row.original.title}</Link>,
+                  <Link to={path(row.original)} state={cardEntry('search')} onClick={close} className={textClasses('link', 'sm')}>{row.original.title}</Link>,
               }]} />)}
         </div>
       </div>

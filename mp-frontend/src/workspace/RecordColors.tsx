@@ -1,6 +1,7 @@
 import { IconArrowDown, IconArrowUp, IconTrash } from '@tabler/icons-react'
 import { useMemo, useState } from 'react'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
+import { CardSection } from '../ui/card/CardSection'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { buttonPalettes, type Tone } from '../ui/order-theme'
@@ -76,15 +77,14 @@ export function RecordColors({ dark, schema, views, settings, groupBy, close, ap
         <div className="grid min-h-0 grid-cols-1 gap-3 overflow-auto p-1">
           {groupBy && <>
             <Toggle dark={dark} label={t('colorColumns')} checked={columns} change={setColumns} />
-            {columns && item && <details>
-              <summary className="cursor-pointer font-semibold">{t('laneColors')}</summary>
+            {columns && item && <CardSection dark={dark} title={t('laneColors')}>
               <Choice dark={dark} label={t('lane')} value={String(index)} items={groups.map((_, i) => String(i))}
                 display={key => groups[Number(key)].label} change={key => selectLane(Number(key))} />
               <Swatch dark={dark} name={item.label} tone={selected?.tone ?? defaultTone}
                 change={tone => update([...laneColors.filter(value => value.key !== item.value), { key: item.value, tone }])} />
               <ButtonControl label={t('useStageColor')} appearance={dialogSecondary(dark)} disabled={!selected}
                 onClick={() => update(laneColors.filter(value => value !== selected))} />
-            </details>}
+            </CardSection>}
           </>}
           <Choice dark={dark} label={t(groupBy ? 'cardColor' : 'rowColor')} items={['none', 'field', 'rules']}
             value={mode} display={key => t('color.' + key)}

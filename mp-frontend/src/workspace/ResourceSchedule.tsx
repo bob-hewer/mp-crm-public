@@ -9,6 +9,7 @@ import { Modal } from '../ui/Modal'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
+import { RecordList } from '../ui/records/RecordList'
 import { BookingDialog } from './BookingDialog'
 import { Lifecycle } from './Trash'
 import { relatedRows } from './booking-model'
@@ -23,7 +24,8 @@ type Props = { row: RecordRow; dark: boolean; csrfToken: string; disabled?: bool
 type Week = { days: Date[]; zone: string }
 const hoursObject = 'ResourceWorkingHours'
 const names = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const
-const weekdays = names.map((_, index) => String(index + 1))
+const daysOfWeek = names.map((key, index) => ({ key, day: index + 1 }))
+const dayValues = daysOfWeek.map(({ day }) => String(day))
 
 export function ResourceSchedule(props: Props) {
   const { t } = usePlanningLabels(props.dark)
@@ -112,16 +114,18 @@ function Workload({ row, dark, csrfToken, week: { days, zone }, move }: Props & 
       <Alert dark={dark} tone="error" title={problem(slots.error)} />
       <ButtonControl label={t('retry')} appearance={dialogSecondary(dark)} onClick={() => void slots.refetch()} />
     </> : slots.isPending ? <p role="status">{t('loading')}</p> : <>
-      {load.map(({ date, hours, fraction }) => <div key={+date} className="flex items-center gap-2 text-sm tabular-nums">
-        <span className="w-28">{label.format(date)}</span>
-        {fraction !== undefined && <>
-          <span className="h-2 flex-1 overflow-hidden rounded bg-elevated">
-            <span className="block h-full bg-accent" style={{ width: Math.min(fraction * 100, 100) + '%' }} />
-          </span>
-          <span>{ratio.format(fraction)}</span>
-        </>}
-        <span className="min-w-20 text-end">{count.format(hours)} {t('hours')}</span>
-      </div>)}
+      <RecordList readOnly data={load} rowId={item => item.date.toISOString()} label={t('load')} emptyLabel={t('unseen')}>
+        {({ date, hours, fraction }) => <div className="flex flex-1 items-center gap-2 text-sm tabular-nums">
+          <span className="w-28">{label.format(date)}</span>
+          {fraction !== undefined && <>
+            <span className="h-2 flex-1 overflow-hidden rounded bg-elevated">
+              <span className="block h-full bg-accent" style={{ width: Math.min(fraction * 100, 100) + '%' }} />
+            </span>
+            <span>{ratio.format(fraction)}</span>
+          </>}
+          <span className="min-w-20 text-end">{count.format(hours)} {t('hours')}</span>
+        </div>}
+      </RecordList>
       {items.some(row => !loadInterval(row)) && <Alert dark={dark} tone="warning" title={t('unseen')} />}
       {slots.hasNextPage && <ButtonControl label={t('moreLoad')} appearance={dialogSecondary(dark)} disabled={slots.isFetching}
         onClick={() => void slots.fetchNextPage()} />}
@@ -212,41 +216,43 @@ function WeekEditor({ row, dark, csrfToken, actions, setBusy, shifts, grants, sc
     <h3 className="font-semibold">{t('workingHours')}</h3>
     {!shifts.length && <p className="text-sm text-muted">{t('unlimited')}</p>}
     {shifts.length > visible.length && <Alert dark={dark} tone="warning" title={t('hiddenShifts')} />}
-    {names.map((key, index) => {
-      const entries = visible.filter(entry => entry.values.weekday === index + 1)
-      return <div key={key} className="flex flex-wrap items-center gap-1 border-b border-divider py-1 text-sm">
-        <strong className="w-28">{t(key)}</strong>
-        <div className="grid min-w-0 flex-1 gap-1">
-          {entries.map(item => {
-            const start = minuteText(Number(item.values.startMinute))
-            const end = minuteText(Number(item.values.endMinute))
-            const title = String(item.values.name)
-            const ops = grants.get(item.id)
-            return <div key={item.id} className="flex flex-wrap items-center gap-1">
-              <span className="me-auto">{title} · {start}–{end === '00:00' ? '24:00' : end}</span>
-              {!draft && canEdit(item) && <ButtonControl label={t('edit')} appearance={dialogSecondary(dark)}
-                onClick={() => setDraft({ source: item, days: [String(index + 1)], name: title, start, end })} />}
-              {!draft && (ops?.includes('delete') || ops?.includes('archive')) &&
-                <Lifecycle schema={schema} dark={dark} csrfToken={csrfToken} row={item}
-                  operation={ops.includes('delete') ? 'delete' : 'archive'} done={refresh} />}
-            </div>
-          })}
+    <RecordList readOnly data={daysOfWeek} rowId={item => item.key} label={t('workingHours')} emptyLabel={t('unlimited')}>
+      {({ key, day }) => {
+        const entries = visible.filter(entry => entry.values.weekday === day)
+        return <div className="flex flex-1 flex-wrap items-center gap-1">
+          <strong className="w-28">{t(key)}</strong>
+          <div className="grid min-w-0 flex-1 gap-1">
+            {entries.map(item => {
+              const start = minuteText(Number(item.values.startMinute))
+              const end = minuteText(Number(item.values.endMinute))
+              const title = String(item.values.name)
+              const ops = grants.get(item.id)
+              return <div key={item.id} className="flex flex-wrap items-center gap-1">
+                <span className="me-auto">{title} · {start}–{end === '00:00' ? '24:00' : end}</span>
+                {!draft && canEdit(item) && <ButtonControl label={t('edit')} appearance={dialogSecondary(dark)}
+                  onClick={() => setDraft({ source: item, days: [String(day)], name: title, start, end })} />}
+                {!draft && (ops?.includes('delete') || ops?.includes('archive')) &&
+                  <Lifecycle schema={schema} dark={dark} csrfToken={csrfToken} row={item}
+                    operation={ops.includes('delete') ? 'delete' : 'archive'} done={refresh} />}
+              </div>
+            })}
+          </div>
+          {!draft && create && <ButtonControl label={t('addShift')} appearance={dialogSecondary(dark)}
+            onClick={() => setDraft({ days: [String(day)], name: t('shift'), start: '09:00', end: '18:00' })} />}
         </div>
-        {!draft && create && <ButtonControl label={t('addShift')} appearance={dialogSecondary(dark)}
-          onClick={() => setDraft({ days: [String(index + 1)], name: t('shift'), start: '09:00', end: '18:00' })} />}
-      </div>
-    })}
+      }}
+    </RecordList>
     {draft && <div className="grid grid-cols-1 gap-2" inert={commit.isPending}>
       <CrmField fieldType="short_text" widthUnits="full" dark={dark} required label={t('name')}>
         {control => <InputControl {...control} value={draft.name} onValueChange={name => setDraft({ ...draft, name })} />}
       </CrmField>
       {!draft.source && <div className="flex flex-wrap items-end gap-2">
         <CrmField fieldType="multi_enum" widthUnits="full" dark={dark} required label={t('days')}>
-          {control => <MultiChoiceControl {...control} items={weekdays} value={draft.days}
+          {control => <MultiChoiceControl {...control} items={dayValues} value={draft.days}
             itemLabels={Object.fromEntries(names.map((name, i) => [i + 1, t(name)]))}
             removeLabel={t('remove')} emptyLabel={t('days')} onValueChange={days => setDraft({ ...draft, days })} />}
         </CrmField>
-        <ButtonControl label={t('everyDay')} appearance={dialogSecondary(dark)} onClick={() => setDraft({ ...draft, days: weekdays })} />
+        <ButtonControl label={t('everyDay')} appearance={dialogSecondary(dark)} onClick={() => setDraft({ ...draft, days: dayValues })} />
         {draft.days.length > 1 && <span className="text-sm text-muted">{t('separate')}</span>}
       </div>}
       <div className="grid grid-cols-2 gap-2">

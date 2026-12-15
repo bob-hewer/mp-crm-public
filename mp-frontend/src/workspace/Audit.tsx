@@ -3,11 +3,12 @@ import { useState } from 'react'
 import { z } from 'zod'
 import { request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
+import { CrmValue } from '../ui/CrmField'
 import { FieldSet } from '../ui/field-presentation'
 import { Alert } from '../ui/feedback/Feedback'
 import { RecordTable } from '../ui/records/RecordTable'
 import { Choice, TextEntry } from './BuilderFields'
-import { Navigation, OperationDialog, useOperations, type OperationsProps } from './Operations'
+import { Navigation, OperationDialog, projectedText, useOperations, type OperationsProps } from './Operations'
 import { quiet, useSubject } from './runtime'
 import { objectKey } from './schema'
 
@@ -80,7 +81,28 @@ export function Audit({ dark }: OperationsProps) {
           next={next ? () => go([...pages, next]) : undefined} />
       </div>
       {detail && <OperationDialog dark={dark} title={t('details')} close={() => open(undefined)}>
-        <pre className="min-w-0 overflow-auto text-xs">{JSON.stringify(detail, null, 2)}</pre>
+        <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+          <CrmValue fieldType="text" widthUnits="full" label={op('eventId')} value={String(detail.eventId)} />
+          <CrmValue fieldType="text" widthUnits="full" label={op('event')} value={op(detail.action)} />
+          <CrmValue fieldType="text" widthUnits="full" label={op('object')} value={detail.object} />
+          <CrmValue fieldType="datetime" widthUnits="full" label={op('time')}
+            value={<time dateTime={detail.at}>{date(detail.at)}</time>} />
+          <CrmValue fieldType="text" widthUnits="full" label={op('recordId')} value={detail.id} />
+          <CrmValue fieldType="integer" widthUnits="full" label={op('version')} value={String(detail.version)} />
+          {detail.actorId && <CrmValue fieldType="text" widthUnits="full" label={op('actor')} value={detail.actorId} />}
+        </div>
+        <RecordTable label={op('changes')} emptyLabel={t('noFields')} rowId={row => row.key}
+          data={Array.from(new Set([...Object.keys(detail.before), ...Object.keys(detail.after)]), key => ({
+            key, before: projectedText(Object.hasOwn(detail.before, key) ? detail.before[key] : undefined, i18n),
+            after: projectedText(Object.hasOwn(detail.after, key) ? detail.after[key] : undefined, i18n),
+          }))}
+          columns={[
+            { id: 'key', header: t('field'), cell: ({ row }) => row.original.key },
+            { id: 'before', header: op('before'), cell: ({ row }) =>
+              <span className="block min-w-28 whitespace-pre-wrap wrap-anywhere">{row.original.before}</span> },
+            { id: 'after', header: op('after'), cell: ({ row }) =>
+              <span className="block min-w-28 whitespace-pre-wrap wrap-anywhere">{row.original.after}</span> },
+          ]} />
       </OperationDialog>}
     </section>
   </FieldSet>

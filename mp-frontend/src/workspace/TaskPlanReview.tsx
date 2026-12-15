@@ -1,6 +1,7 @@
 import { useLingui } from '@lingui/react'
 import type { RecordRequestError, RecordRow, RecordValues } from '../records'
 import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
+import { RecordDetails } from '../ui/records/RecordCard'
 import { useFieldDisplay } from './field-display'
 import { label, options, type FieldInfo, type Schema } from './schema'
 import { taskName, type TaskChange } from './task-model'
@@ -30,19 +31,20 @@ export function TaskPlanReview({ schema, preview, source }: {
   const text = (key: string) => i18n._('tasks.' + key)
   return <>
     <h3 className="text-sm font-semibold">{text('proposal')}</h3>
-    {preview.rows.map((row, i) => <section key={row.id} className="grid gap-1">
-      <strong>{taskName(row)}</strong>
-      {Object.entries(schema.fields).map(([name, field]) => {
-        const change = preview.changes[i].values
-        if (!Object.hasOwn(change, name) && !field.attributes.some(item => Object.hasOwn(change, item.key))) return null
+    {preview.rows.map((row, i) => {
+      const change = preview.changes[i].values
+      const previous = source(row.id)
+      const fields = Object.entries(schema.fields).flatMap(([name, field]) => {
+        if (!Object.hasOwn(change, name) && !field.attributes.some(item => Object.hasOwn(change, item.key))) return []
         const localized = taskField(name, field, text)
-        const previous = source(row.id)
         const before = previous && display(localized, previous, name)
         const after = display(localized, row.values, name)
-        return <p className="wrap-anywhere text-sm" key={name}>
-          {label(name, localized)} · {before && before + ' → '}{after || text('cleared')}
-        </p>
-      })}
-    </section>)}
+        return [{ key: name, label: label(name, localized), value: (before ? before + ' → ' : '') + (after || text('cleared')) }]
+      })
+      return <section key={row.id} className="grid gap-1">
+        <strong>{taskName(row)}</strong>
+        <RecordDetails fields={fields} />
+      </section>
+    })}
   </>
 }

@@ -5,6 +5,9 @@ import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { Alert } from '../ui/feedback/Feedback'
+import { RecordLine } from '../ui/records/RecordLine'
+import { RecordList } from '../ui/records/RecordList'
+import { RecordLabel } from '../ui/RelationPicker'
 import { Choice, TextEntry } from './BuilderFields'
 import { quiet, useLabels, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
@@ -16,6 +19,12 @@ type Props = { dark: boolean; csrfToken: string; close: () => void }
 export function contextTargets(catalog: CatalogItem[]) {
   const internal = new Set<string>([...taskObjects, 'Task', 'User', 'Role', 'Group'])
   return catalog.filter(item => !internal.has(item.object) && item.actions.includes('relate'))
+}
+
+function recordName(row: RecordRow) {
+  const entry = Object.entries(row.values).find(([key, value]) =>
+    row.ruleStates?.[key]?.visible !== false && typeof value === 'string' && value.trim())
+  return entry ? String(entry[1]) : row.id
 }
 
 function Picker({ object, dark, csrfToken, disabled, select }: Omit<Props, 'close'> & {
@@ -41,13 +50,11 @@ function Picker({ object, dark, csrfToken, disabled, select }: Omit<Props, 'clos
     {records.isError ? <>
       <Alert dark={dark} tone="error" title={problem(records.error)} />
       <ButtonControl label={t('retry')} appearance={dialogSecondary(dark)} onClick={() => void records.refetch()} />
-    </> : !records.data ? <p role="status">{t('loading')}</p> : <div className="grid gap-1">
-      {records.data.pages.flatMap(page => page.items.map(row => {
-        const name = Object.values(row.values).find(value => typeof value === 'string' && value.trim())
-        return <ButtonControl key={row.id} label={typeof name === 'string' ? name : row.id} appearance={dialogSecondary(dark)}
-          disabled={disabled} onClick={() => select(row)} />
-      }))}
-      {!records.data.pages[0].items.length && <p className="text-sm text-muted">{t('empty')}</p>}
+    </> : !records.data ? <p role="status">{t('loading')}</p> : <div className="grid min-w-0 gap-1" inert={disabled}>
+      <RecordList readOnly label={title} emptyLabel={t('empty')} data={records.data.pages.flatMap(page => page.items)} rowId={row => row.id}>
+        {row => <RecordLine title={recordName(row)} layout="twoLines" onOpen={() => select(row)}
+          status={null} amount={null} date={null} person={null} reference={null} detail={null} />}
+      </RecordList>
       {records.hasNextPage && <ButtonControl label={t('more')} appearance={dialogSecondary(dark)}
         disabled={records.isFetching} onClick={() => void records.fetchNextPage()} />}
     </div>}
@@ -111,7 +118,7 @@ export function TaskContext({ dark, csrfToken, close, row, targets }: Props & { 
         <Choice dark={dark} items={targets.map(item => item.object)} value={object} change={key => { choose(key); select(undefined) }}
           label={text('object')} display={name => targets.find(item => item.object === name)?.label || name} />
         {target ? <>
-          <p>{String(Object.values(target.values)[0] || target.id)}</p>
+          <RecordLabel dark={dark} size="xs" record={{ object, id: target.id, label: recordName(target), canOpen: false }} />
           <div className="flex flex-wrap gap-2">
             <ButtonControl label={text('revise')} appearance={dialogSecondary(dark)} onClick={() => select(undefined)} />
             <ButtonControl label={text('unlink')} appearance={dialogSecondary(dark)} onClick={() => save.mutate(true)} />

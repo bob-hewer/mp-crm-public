@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { IconDeviceFloppy, IconTrash } from '@tabler/icons-react'
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { z } from 'zod'
 import { useLiveRecords } from '../record-live'
@@ -18,6 +18,7 @@ import { useTaskHeader } from './useTaskHeader'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { initialCardLayout } from '../ui/card/card-layout'
 import { IdentityActions } from './Identity'
+import { cardEntry, PreferencesContext, type recordOpening } from './preferences'
 import { Favorite } from './Personal'
 import { Presence } from './Presence'
 import { Actions } from './Actions'
@@ -29,6 +30,7 @@ import { quiet, type Screen, useCapabilities, useLabels } from './runtime'
 import { fieldVisible, label } from './schema'
 
 type Props = Screen & {
+  opening: ReturnType<typeof recordOpening>
   requestLeave: Ref<(proceed: () => void) => void>
   id: string; draft: boolean; admin: boolean; previous?: string; next?: string; refresh: () => void; onClose: () => void
 }
@@ -41,9 +43,13 @@ const draftView = recordRow.pick({ id: true, values: true, ruleStates: true, rel
 export function Card(props: Props) {
   const { i18n } = useLabels(props.dark)
   const labels = frameLabels[i18n.locale === 'ru' ? 'ru' : 'en']
-  const [expanded, expand] = useState(false)
-  const [width, resize] = useState(initialCardLayout.width)
-  return <CardSession key={(props.draft ? 'draft' : 'record') + props.id} {...props} card={labels}
+  // Preference refetches must not remount an open editor.
+  const [opening] = useState(props.opening)
+  const [expanded, expand] = useState(opening.mode === 'expanded')
+  const { cardWidth } = useContext(PreferencesContext)
+  const [resized, resize] = useState<number>()
+  const width = resized ?? cardWidth ?? initialCardLayout.width
+  return <CardSession key={(props.draft ? 'draft' : 'record') + props.id} {...props} opening={opening} card={labels}
     expanded={expanded} expand={expand} width={width} resize={resize} />
 }
 
@@ -65,7 +71,7 @@ function CardSession(props: Props & {
   const client = useQueryClient()
   const navigate = useNavigate()
   const { search, state } = useLocation()
-  const modal = state?.cardDialog === true
+  const modal = props.opening.mode === 'dialog'
   const layout = { ...initialCardLayout, width: props.width, modal }
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
   const focusComments = z.guid().safeParse(new URLSearchParams(search).get('comment')).data
@@ -123,7 +129,7 @@ function CardSession(props: Props & {
     },
     onSuccess(row, operation) {
       if (operation === 'discard') onClose()
-      if (row) void navigate('/crm/' + object + '/record/' + row.id, { replace: true })
+      if (row) void navigate('/crm/' + object + '/record/' + row.id, { replace: true, state })
     },
   })
   const blocked = pending || save.isPending || publishing
@@ -176,15 +182,15 @@ function CardSession(props: Props & {
     </div>}
     row={{ ...projected, object }} version={snapshot?.version} revision={current?.revision}
     writable={rights.isFetching ? canEdit : grants.includes('update')} issues={inputIssues}
-    onOpen={(target, key) => requestLeave(() => void navigate('/crm/' + target + '/record/' + key, { state: { cardDialog: true } }))}
+    onOpen={(target, key) => requestLeave(() => void navigate('/crm/' + target + '/record/' + key, { state: cardEntry('relation') }))}
     onChange={change}
     onInvalid={(key, message) => setInvalid(prev => ({ ...prev, [key]: message }))} />
   function neighbor(target?: string) {
     if (!target || modal || blocked || editing || draft || paused || !snapshot) return
-    return () => requestLeave(() => void navigate('/crm/' + object + '/record/' + target, { replace: true }))
+    return () => requestLeave(() => void navigate('/crm/' + object + '/record/' + target, { replace: true, state }))
   }
   const close = () => requestLeave(() => {
-    if (modal) void navigate(-1)
+    if (props.opening.back) void navigate(-1)
     else onClose()
   })
   const actions = <>

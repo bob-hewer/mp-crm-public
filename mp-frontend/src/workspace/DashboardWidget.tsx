@@ -130,20 +130,14 @@ function Activity(props: Props) {
   if (error) return <LoadError dark={dark} error={error} reload={reload} />
   if (!pages) return <p role="status">{t('loading')}</p>
   const entries = pages.flatMap(page => page.activity.items)
-  if (!entries.length) return <p role="status" className="text-muted">{t('empty')}</p>
   return <>
-    <ol aria-label={widget.title} className="divide-y divide-divider text-sm">
-      {entries.map(item => <li key={item.eventId}>
-        <Button type="button" onClick={() => open(item.id)}
-          className="flex w-full cursor-pointer flex-wrap items-baseline gap-x-2 gap-y-1 px-2 py-1.5 hover:bg-elevated focus-visible:outline-accent">
-          <strong>{t(events[item.action])}</strong>
-          <span className="text-muted">{item.id.slice(0, 8)}</span>
-          <time dateTime={item.at} className="ms-auto text-xs text-muted tabular-nums">
-            {new Date(item.at).toLocaleString(i18n.locale, { timeZone, dateStyle: 'short', timeStyle: 'short' })}
-          </time>
-        </Button>
-      </li>)}
-    </ol>
+    <RecordList readOnly label={widget.title} emptyLabel={t('empty')} data={entries} rowId={item => String(item.eventId)}>
+      {item => <RecordLine title={t(events[item.action])} layout="twoLines" detail={item.id.slice(0, 8)}
+        reference={null} status={null} amount={null} person={null} onOpen={() => open(item.id)}
+        date={<time dateTime={item.at}>
+          {new Date(item.at).toLocaleString(i18n.locale, { timeZone, dateStyle: 'short', timeStyle: 'short' })}
+        </time>} />}
+    </RecordList>
     {result.hasNextPage && <ButtonControl label={b('more')} appearance={action}
       disabled={result.isFetching} onClick={() => void result.fetchNextPage()} />}
   </>

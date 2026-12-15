@@ -1,6 +1,6 @@
 import {
   IconChevronRight, IconDownload, IconFile, IconFileText, IconFileTypePdf, IconFolder, IconFolderOpen,
-  IconLink, IconMessage, IconPhoto, IconTable,
+  IconLink, IconMessage, IconPhoto, IconTable, IconX,
 } from '@tabler/icons-react'
 import { useState, type ReactNode } from 'react'
 import { I18nProvider } from 'react-aria-components/I18nProvider'
@@ -11,6 +11,28 @@ import { Hint } from '../Hint'
 import type { InterfaceLocale } from '../InterfaceSettings'
 import { controlProps, defaultAppearance, squareClass } from '../control-appearance'
 import type { FileEntry } from './card-files'
+
+// The same comment attachment row also displays stored record files.
+// Only the host can supply an authorized URL or allow removal.
+export function AttachmentRow({ name, dark, download, remove }: {
+  name: string
+  dark: boolean
+  download?: { label: string; source: File | string }
+  remove?: { label: string; disabled: boolean; onClick: () => void }
+}) {
+  const action = { ...defaultAppearance, dark, variant: 'ghost', tone: 'content', size: 'xs', fontSize: 'xs' } as const
+  const source = download?.source
+  const label = download && download.label + ' ' + name
+  return <div className="flex min-w-0 items-center gap-2">
+    <span className="wrap-anywhere">{name}</span>
+    {label && source && <Hint content={label} trigger={
+      <ButtonControl label={label} appearance={action} iconOnly leading={<IconDownload />}
+        {...(typeof source === 'string' ? { nativeButton: false, render: <a data-field-view="" href={source} download={name} /> }
+          : { onClick: () => downloadFile(source) })} />
+    } />}
+    {remove && <ButtonControl {...remove} iconOnly leading={<IconX />} appearance={action} />}
+  </div>
+}
 
 function fileIcon(file: File) {
   if (file.type.startsWith('image/')) return IconPhoto

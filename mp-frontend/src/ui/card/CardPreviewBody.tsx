@@ -1,4 +1,4 @@
-import { CardBody } from './CardBody'
+import { Activity, CardBody } from './CardBody'
 import { Fragment, useState, type CSSProperties, type ReactNode } from 'react'
 import { avatarInitials } from '../../record-images'
 import { ButtonControl } from '../ActionControls'
@@ -52,21 +52,6 @@ type Props = {
   tasks: RelatedTask[]
   value: CardBodyValue
   onChange: (value: CardBodyValue) => void
-}
-
-function Activity({ author, dark, date, at, text }: {
-  text: string; at: number
-  author: RelationRecord; dark: boolean; date: (instant: number) => string
-}) {
-  return <li>
-    <div className="flex flex-wrap items-center gap-x-2">
-      <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
-        <RecordLabel record={author} dark={dark} size="xs" />
-      </span>
-      <time className="text-xs text-muted" dateTime={new Date(at).toISOString()}>{date(at)}</time>
-    </div>
-    <p className="ms-7 whitespace-pre-wrap wrap-anywhere">{text}</p>
-  </li>
 }
 
 const recordHref = (record: RelationRecord) => '#preview-' + record.id
@@ -143,13 +128,11 @@ export function CardPreviewBody({ task, locale, dark, tags, editor, stages, layo
   const section = { dark, height: sectionHeight }
   const dimensions = { '--spacing-control-md': rowHeight + 'px' } as CSSProperties
   const columns = task && layout.fieldColumns === 2 ? '@min-[34rem]:grid-cols-2' : ''
-  const history = (
-    <ol className="grid gap-2 px-2 pb-3 text-sm">
-      <Activity author={anna} dark={dark} date={date} at={updatedAt}
-        text={t('attached') + ' · ' + t(task ? 'measurements' : 'contract')} />
-      <Activity author={self} dark={dark} date={date} at={createdAt} text={t('createdRecord')} />
-    </ol>
-  )
+  const history = <Activity date={date} items={[
+    { eventId: 2, at: updatedAt, author: <RecordLabel record={anna} dark={dark} size="xs" />,
+      text: t('attached') + ' · ' + t(task ? 'measurements' : 'contract') },
+    { eventId: 1, at: createdAt, author: <RecordLabel record={self} dark={dark} size="xs" />, text: t('createdRecord') },
+  ]} />
   const tagRow = tags && (
     <div className="flex items-center px-inset-md" style={{
       ...dimensions, '--spacing-control-xs': layout.tagHeight + 'px', minHeight: rowHeight, marginInline: padding,

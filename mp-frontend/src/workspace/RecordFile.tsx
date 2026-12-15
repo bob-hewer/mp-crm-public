@@ -1,24 +1,34 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useRef } from 'react'
-import { IconX } from '@tabler/icons-react'
 import { z } from 'zod'
 import { request, type RecordProjection, type RecordValues } from '../records'
-import { ButtonControl } from '../ui/ActionControls'
 import { AttachmentControl } from '../ui/AttachmentControl'
+import { AttachmentRow } from '../ui/card/CardFiles'
+import { frameLabels } from '../ui/card/card-frame-labels'
 import type { FieldControl } from '../ui/CrmField'
 import { useFieldDraft, useFieldSession } from '../ui/field-edit'
 import { Alert } from '../ui/feedback/Feedback'
 import { useFieldContent } from '../ui/field-presentation'
 import type { RecordInputProps } from './RecordInput'
-import { quiet, useLabels } from './runtime'
+import { quiet, useLabels, useSubject } from './runtime'
 
 const info = z.object({ id: z.guid(), name: z.string() })
 const receipt = info.extend({ value: z.record(z.string(), z.json()).optional() })
-export function Download({ id, name }: { id: string; name?: string }) {
+export function Download({ id, name, dark, onRemove, pending = false }: {
+  id: string; name?: string; dark: boolean; onRemove?: () => void; pending?: boolean
+}) {
+  const { t, i18n, problem } = useLabels(dark)
+  const subject = useSubject()
   const path = 'attachments/' + id
-  const result = useQuery({ ...quiet, queryKey: ['crm', 'file', id], enabled: !name,
+  const result = useQuery({ ...quiet, queryKey: ['crm', 'file', subject, id], enabled: !name,
     queryFn: async ({ signal }) => info.parse(await request(path + '/info', { method: 'GET' }, signal)) })
-  return <a className="truncate text-sm underline" href={'/api/web/' + path} download>{name ?? result.data?.name ?? id}</a>
+  // An ID alone does not grant download access. Use the upload receipt or
+  // a successful metadata lookup for this exact file.
+  const filename = name || (result.isSuccess && result.data.id === id ? result.data.name : undefined)
+  const download = frameLabels[i18n.locale === 'ru' ? 'ru' : 'en']('downloadFile')
+  return <AttachmentRow dark={dark} name={filename || (result.isPending ? t('loading') : problem(result.error))}
+    download={filename ? { label: download, source: '/api/web/' + path } : undefined}
+    remove={onRemove && { label: t('remove'), disabled: pending, onClick: onRemove }} />
 }
 
 type Value = RecordValues[string]
@@ -28,7 +38,7 @@ function ids(value: Value) {
 
 export function RecordFile(props: RecordInputProps & { control: FieldControl; editable: boolean }) {
   const { field, row, name, mode, onChange, onInvalid, control, dark, csrfToken, editable } = props
-  const { t, action, problem } = useLabels(dark)
+  const { t, problem } = useLabels(dark)
   const session = useFieldSession()
   const image = field.type === 'image'
   const key = field.attributes[0].key
@@ -65,11 +75,8 @@ export function RecordFile(props: RecordInputProps & { control: FieldControl; ed
     onSettled: () => onInvalid?.(name, undefined),
   })
   return <div className="flex flex-wrap items-center gap-1">
-    {list.map((id, i) => <div key={id} className="flex min-w-0 items-center gap-1">
-      <Download id={id} name={names.current.get(id)} />
-      {editable && <ButtonControl label={t('remove')} appearance={action} iconOnly leading={<IconX />}
-        disabled={upload.isPending} onClick={() => commit(image ? null : list.filter((_, n) => n !== i))} />}
-    </div>)}
+    {list.map((id, i) => <Download key={id} id={id} dark={dark} name={names.current.get(id)} pending={upload.isPending}
+      onRemove={editable ? () => commit(image ? null : list.filter((_, n) => n !== i)) : undefined} />)}
     {editable && <AttachmentControl {...control} iconOnly value={[]} label={t('upload')} disabled={upload.isPending}
       removeLabel={t('remove')} onValueChange={files => upload.mutate(files)} />}
     {upload.isPending && <span role="status">{t('uploading')}</span>}

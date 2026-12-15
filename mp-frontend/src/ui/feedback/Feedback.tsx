@@ -132,7 +132,7 @@ export function MessageDialog({ open, onClose, dark, size = 'md', title, descrip
   )
 }
 
-export function MessagePopover({ title, description, trigger }: Message & { trigger: ReactElement }) {
+export function MessagePopover({ title, description, trigger }: Message<ReactNode> & { trigger: ReactElement }) {
   const portal = useContext(ControlPortalContext)
   return (
     <Popover.Root>

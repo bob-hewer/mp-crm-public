@@ -5,6 +5,21 @@ import { CardMain } from './CardFrame'
 import { CardSection } from './CardSection'
 import type { CardLayout } from './card-layout'
 
+export function Activity({ items, date }: {
+  items: { eventId: number; at: number; author?: ReactNode; text: string }[]
+  date: (instant: number) => string
+}) {
+  return <ol className="grid gap-2 px-2 pb-3 text-sm">
+    {items.map(({ eventId, author, at, text }) => <li key={eventId}>
+      <div className="flex flex-wrap items-center gap-x-2">
+        {author && <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">{author}</span>}
+        <time className="text-xs text-muted" dateTime={new Date(at).toISOString()}>{date(at)}</time>
+      </div>
+      <p className="ms-7 whitespace-pre-wrap wrap-anywhere">{text}</p>
+    </li>)}
+  </ol>
+}
+
 type Tab = {
   id: string
   name: string

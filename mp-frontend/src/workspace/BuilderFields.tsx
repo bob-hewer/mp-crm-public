@@ -1,7 +1,7 @@
-import { Combobox } from '@base-ui/react/combobox'
 import { IconTrash } from '@tabler/icons-react'
 import { ButtonControl, InputControl } from '../ui/ActionControls'
-import { ComboboxEntry, ComboboxPopup, itemClasses, SelectControl } from '../ui/ChoiceControls'
+import { CardSection } from '../ui/card/CardSection'
+import { ComboboxControl, SelectControl } from '../ui/ChoiceControls'
 import { CrmField } from '../ui/CrmField'
 import { SwitchControl, TextareaControl } from '../ui/ValueControls'
 import { Alert } from '../ui/feedback/Feedback'
@@ -59,22 +59,10 @@ function FieldTypeChoice({ dark, value, items, change }: Omit<Entry, 'label'> & 
   const lower = (text: string) => text.trim().toLocaleLowerCase(i18n.locale)
   const about = (key: string) => b('about.' + key)
   return <CrmField standalone dark={dark} widthUnits="full" fieldType="enum" label={b('type')}>
-    {control => <Combobox.Root<string> items={items} autoHighlight value={value} itemToStringLabel={b}
+    {control => <ComboboxControl {...control} items={items} value={value} width="full" emptyLabel={b('noType')}
+      itemToStringLabel={b} itemDescription={about}
       filter={(key, query) => lower([b(key), key, about(key)].join(' ')).includes(lower(query))}
-      onValueChange={key => { if (key && key !== value) change(key) }}>
-      <ComboboxEntry {...control} items={items} width="full" emptyLabel={b('noType')} />
-      <ComboboxPopup emptyLabel={b('noType')}>
-        <Combobox.List>
-          {(key: string) => <Combobox.Item key={key} value={key} aria-label={b(key)} aria-description={about(key)}
-            className={itemClasses(control.appearance) + ' h-auto! py-2!'}>
-            <span className="grid gap-1 whitespace-normal">
-              <span>{b(key)}</span>
-              <span className="text-xs font-normal text-muted">{about(key)}</span>
-            </span>
-          </Combobox.Item>}
-        </Combobox.List>
-      </ComboboxPopup>
-    </Combobox.Root>}
+      onValueChange={key => { if (key && key !== value) change(key) }} />}
   </CrmField>
 }
 
@@ -111,7 +99,7 @@ export function FieldEditor({ dark, csrfToken, field, types, targets, object, ob
     const value = relation.safeParse(f.properties?.find(p => p.path === '/relation')?.value).data
     return value?.targets.includes(object) && !value.inverseOf
   }).map(f => f.key) ?? []
-  return <article className="grid min-w-0 gap-3 rounded-lg border border-divider bg-surface p-3">
+  return <article className="grid min-w-0 flex-1 gap-3 whitespace-normal">
     <div className="flex items-end gap-2">
       <div className="grid min-w-0 flex-1 gap-3 sm:grid-cols-3">
         <TextEntry dark={dark} label={b('fieldName')} value={field.label} change={label => update({ label })} />
@@ -160,8 +148,7 @@ export function FieldEditor({ dark, csrfToken, field, types, targets, object, ob
         <Toggle dark={dark} label={b('required')} checked={field.required} change={required => update({ required })} />)}
     </div>
     {field.pipeline && <p className="text-sm text-muted">{b('pipelineHint')}</p>}
-    {field.pipeline && <details>
-      <summary className="cursor-pointer text-sm font-semibold">{b('editMoves')}</summary>
+    {field.pipeline && <CardSection dark={dark} title={b('editMoves')}>
       <div className="grid gap-3 pt-2">
         {keys.length >= 3 && keys.every(Boolean) && new Set(keys).size === keys.length &&
           keys.slice(0, -2).map(from => <CrmField key={from} standalone dark={dark} widthUnits="full"
@@ -173,7 +160,7 @@ export function FieldEditor({ dark, csrfToken, field, types, targets, object, ob
         <ButtonControl label={b('resetMoves')} appearance={action} disabled={!field.moves.size}
           onClick={() => update({ moves: new Map() })} />
       </div>
-    </details>}
+    </CardSection>}
     {descriptor && <BuilderParameters dark={dark} csrfToken={csrfToken} type={field.type} field={summary} optionValues={optionValues}
       settings={field.settings} update={settings => update({ settings })} object={object} objects={objects}
       fieldTypes={fieldTypes} drafts={drafts} local={local} creating stage={field.pipeline} />}
