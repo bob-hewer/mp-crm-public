@@ -23,9 +23,9 @@ func transferEndpoints() []endpoint {
 func transferSchemas() map[string]obj {
 	list := obj{"type": "array", "items": obj{"type": "string"}}
 	schemas := map[string]obj{
-		"LegacySections": {"type": "object", "required": []string{"selected", "unsupported"}, "properties": obj{"selected": list, "unsupported": list}},
+		"LegacySections": {"type": "object", "required": []string{"selected", "unsupported"}, "properties": obj{"restoreAvailable": obj{"type": "boolean"}, "selected": list, "unsupported": list}},
 		"LegacyArchive":  {"type": "string", "format": "binary", "description": "MP_CRM v1 ZIP, up to 128 MiB compressed and 512 MiB expanded."},
-		"LegacyReview":   {"type": "object", "additionalProperties": false, "required": []string{"digest", "revision", "objects", "records", "selected", "unsupported"}, "properties": obj{"digest": obj{"type": "string"}, "revision": obj{"type": "string"}, "objects": list, "records": obj{"type": "integer"}, "selected": list, "unsupported": list}},
+		"LegacyReview":   {"type": "object", "additionalProperties": false, "required": []string{"digest", "revision", "objects", "records", "selected", "unsupported"}, "properties": obj{"warnings": list, "digest": obj{"type": "string"}, "revision": obj{"type": "string"}, "objects": list, "records": obj{"type": "integer"}, "selected": list, "unsupported": list}},
 	}
 	configurationSchemas(schemas)
 	return schemas
@@ -110,7 +110,7 @@ func transferParameters(r endpoint, params []any, success, responses obj) []any 
 		return params
 	}
 	values := obj{"type": "array", "items": obj{"type": "string"}}
-	params = append(params, obj{"name": "section", "in": "query", "description": "Repeat for each entity:name or records:name section. Explicit selection is required to apply when unsupported sections are present.", "schema": values}, obj{"name": "replace", "in": "query", "description": "Repeat sourceUUID:targetUUID for external references.", "schema": values})
+	params = append(params, obj{"name": "restore", "in": "query", "description": "Transfer the complete system to a fresh installation. Cannot be combined with section or replace.", "schema": obj{"type": "boolean", "enum": []bool{true}}}, obj{"name": "section", "in": "query", "description": "Repeat for each entity:name or records:name section. Explicit selection is required to apply when unsupported sections are present.", "schema": values}, obj{"name": "replace", "in": "query", "description": "Repeat sourceUUID:targetUUID for external references.", "schema": values})
 	if r.path == transferPath+"apply" {
 		params = append(params, obj{"name": "digest", "in": "query", "required": true, "description": "From preview of the same archive, version, actor, selection and mappings.", "schema": obj{"type": "string", "pattern": "^[a-f0-9]{64}$"}})
 	}

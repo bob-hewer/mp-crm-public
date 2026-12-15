@@ -29,6 +29,7 @@ const (
 
 type Archive struct {
 	sections map[string][]byte
+	hints    map[string]string
 	checksum [sha256.Size]byte
 }
 
@@ -59,6 +60,7 @@ func Decode(data []byte) (*Archive, error) {
 	if err != nil || manifest["format"] != "MP_CRM" || manifest["version"] != json.Number("1") {
 		return nil, records.ErrInvalid
 	}
+	ids := map[string]string{}
 	if raw, present := manifest["identityHints"]; present {
 		hints, ok := raw.(map[string]any)
 		if !ok {
@@ -66,6 +68,7 @@ func Decode(data []byte) (*Archive, error) {
 		}
 		for id, item := range hints {
 			name, _ := item.(string)
+			ids[id] = name
 			if !records.ValidID(id) || !hint.MatchString(name) {
 				return nil, records.ErrInvalid
 			}
@@ -75,7 +78,7 @@ func Decode(data []byte) (*Archive, error) {
 	if len(entries) != len(files)-1 {
 		return nil, records.ErrInvalid
 	}
-	archive := &Archive{sections: map[string][]byte{}, checksum: sha256.Sum256(data)}
+	archive := &Archive{sections: map[string][]byte{}, checksum: sha256.Sum256(data), hints: ids}
 	for i, item := range entries {
 		entry, _ := item.(map[string]any)
 		path := fmt.Sprintf("sections/%d", i)
@@ -113,6 +116,7 @@ func readMember(file *zip.File) ([]byte, error) {
 }
 
 type Review struct {
+	Warnings    []string `json:"warnings,omitempty"`
 	Digest      string   `json:"digest"`
 	Revision    string   `json:"revision"`
 	Selected    []string `json:"selected"`
@@ -136,6 +140,7 @@ func supported(key string) bool {
 }
 
 type Selection struct {
+	Restore      bool
 	Keys         []string
 	Replacements map[string]string
 }
@@ -151,6 +156,9 @@ func (a *Archive) Select(current *metadata.Catalog, actor string, choice Selecti
 	out.Unsupported = []string{}
 	out.Selected = []string{}
 	out.Objects = []string{}
+	if choice.Restore && (!a.RestoreAvailable() || len(choice.Keys) > 0 || len(choice.Replacements) > 0) {
+		return out, nil, records.ErrInvalid
+	}
 	explicit := map[string]bool{}
 	for _, k := range choice.Keys {
 		if _, exists := a.sections[k]; !exists || explicit[k] || !supported(k) {
@@ -160,7 +168,7 @@ func (a *Archive) Select(current *metadata.Catalog, actor string, choice Selecti
 	}
 	selected := map[string][]byte{}
 	for _, key := range slices.Sorted(maps.Keys(a.sections)) {
-		if !supported(key) {
+		if !choice.Restore && !supported(key) {
 			out.Unsupported = append(out.Unsupported, key)
 			continue
 		}
@@ -178,7 +186,7 @@ func (a *Archive) Select(current *metadata.Catalog, actor string, choice Selecti
 			return out, nil, records.ErrInvalid
 		}
 	}
-	raw, err := json.Marshal([]any{"legacy-v1", a.checksum, actor, out.Revision, out.Selected, choice.Replacements})
+	raw, err := json.Marshal([]any{"legacy-v1", a.checksum, choice.Restore, actor, out.Revision, out.Selected, choice.Replacements})
 	if err != nil {
 		return out, nil, err
 	}

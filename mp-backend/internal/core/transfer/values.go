@@ -170,8 +170,8 @@ func zipValue(typ string, v any) (any, bool) {
 		return zipDecimal(v)
 	case "multi_enum", "multi_email", "multi_phone", "multi_url", "string_array", "attachments":
 		list, ok := v.([]any)
-		// The configuration ZIP carries no original blobs. Binding existing
-		// uploads by an unrelated legacy identifier would change ownership.
+		// Partial transfers do not own any blobs. Only a full restore
+		// can reissue attachment IDs after verifying the original bytes.
 		if !ok || typ == "attachments" && len(list) != 0 {
 			return nil, false
 		}

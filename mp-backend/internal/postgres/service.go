@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"mpcrm/internal/config"
+	"mpcrm/internal/core/storage"
 	storagepg "mpcrm/internal/core/storage/postgres"
 	"mpcrm/internal/migrations"
 )
@@ -30,9 +31,10 @@ type pool interface {
 }
 
 type Service struct {
-	pool        pool
-	sessionPool *pgxpool.Pool
-	recordModel atomic.Pointer[recordModel]
+	restoreFiles *storage.Service
+	pool         pool
+	sessionPool  *pgxpool.Pool
+	recordModel  atomic.Pointer[recordModel]
 }
 
 // Open verifies the credentials and database before publishing the pool.

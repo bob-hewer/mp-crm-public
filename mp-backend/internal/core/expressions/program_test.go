@@ -29,6 +29,10 @@ func TestEvaluateProgram(t *testing.T) {
 		{"{{ MAX({dates}) }}", "2026-03-01T07:01:02.03Z", false},
 		{"P {{ ROUND({qty} * {price},2) }} {paid} {{ MAX({dates}) }} {notes}", "P 0.3 true 2026-03-01T07:01:02.03Z ", false},
 		{"Protected {secret}", nil, true},
+		{`{{"Visible " + {secret}}}`, nil, true},
+		{`{{"Visible " + {notes}}}`, nil, false},
+		{`{{"A \\ \" }} {ref}" + IF(COUNT({notes}) > 0, " " + {notes}, "")}}`, `A \ " }} {ref}`, false},
+		{`"quoted plain text"`, `"quoted plain text"`, false},
 	} {
 		p, err := formula.Compile(tc.source, func(key string) (string, error) { return fields[key].Kind, nil })
 		if err != nil {

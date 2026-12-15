@@ -1,0 +1,191 @@
+package postgres
+
+import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"testing"
+
+	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/schema"
+	"mpcrm/internal/core/transfer"
+	"mpcrm/internal/iam"
+)
+
+func migrationArchive(t *testing.T, sections map[string]any) *transfer.Archive {
+	t.Helper()
+	var buf bytes.Buffer
+	writer := zip.NewWriter(&buf)
+	write := func(name string, v any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		member, err := writer.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = member.Write(b); err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("%x", sha256.Sum256(b))
+	}
+	var entries []map[string]string
+	for _, key := range sortedKeys(sections) {
+		path := fmt.Sprintf("sections/%d", len(entries))
+		entries = append(entries, map[string]string{"key": key, "path": path, "sha256": write(path, sections[key])})
+	}
+	write("manifest.json", map[string]any{"format": "MP_CRM", "version": 1, "entries": entries})
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	a, err := transfer.Decode(buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func TestRestoreArchiveAtomic(t *testing.T) {
+	f := publishedFactoryFixture(t)
+	ctx := t.Context()
+	type obj = map[string]any
+	admin, human, role, record := records.NewID(), records.NewID(), records.NewID(), records.NewID()
+	task, common := records.NewID(), records.NewID()
+	old, token, err := f.db.Accounts().Credential(ctx, "planadmin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, err := iam.HashPassword(ctx, "synthetic password 1!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := func(id string, values obj) obj {
+		values["record_id"] = id
+		return obj{"identity": obj{"id": id, "version": 5, "created_at": "2020-03-01T10:00:00Z", "created_by_user_id": admin}, "values": values, "relations": obj{}}
+	}
+	trashed := records.NewID()
+	oldData := row(trashed, obj{"name": "Sample"})
+	oldData["identity"].(obj)["deleted_at"] = "2020-03-03T10:00:00Z"
+	data := row(record, obj{"name": "Sample"})
+	data["relations"] = obj{"ownerLink": []obj{{"source_id": record, "target_id": admin}}}
+	sections := obj{
+		"entity:Note":  obj{"key": "Note", "titleField": "name", "formatVersion": 2, "indexes": []obj{{"key": "uniqueName", "fields": []string{"name"}, "unique": true}}, "fields": obj{"name": obj{"type": "short_text"}, "owner": obj{"type": "relation"}}, "relations": obj{"ownerLink": obj{"sourceField": "owner", "kind": "many_to_one", "target": "User"}}, "access": obj{"ownerField": "owner"}},
+		"records:Note": obj{record: data, trashed: oldData},
+		"records:Task": obj{task: row(task, obj{"name": "Settled", "completed": true, "completedAt": "2020-03-02T10:00:00Z", "isCrmRoot": true, "workflowStatus": "completed", "rollUpDueDate": false})},
+		"counters":     obj{"Note": obj{"count": 24}},
+		"records:Role": obj{common: row(common, obj{"name": "Everyone", "systemKey": "common"}), role: row(role, obj{"name": "Custom"})},
+		"records:User": obj{admin: row(admin, obj{"isSystemAdministrator": true, "username": "oldadmin", "email": "old@example.com", "displayName": "Moved owner"}), human: row(human, obj{"isSystemAdministrator": false, "accountType": "human", "username": "otheruser", "displayName": "Person"})},
+		"credentials":  obj{"auth_credential/1": obj{"user_id": admin, "password_hash": "discard"}, "auth_credential/2": obj{"user_id": human, "password_hash": verifier}},
+		"access": obj{
+			"access_role_permission/2": obj{"role_id": common, "object_key": "$admin.jobs", "action": "read", "scope": "all"},
+			"access_role_permission/3": obj{"role_id": role, "object_key": "$admin.apiKeys", "action": "update", "scope": "all"},
+			"access_user_role/1":       obj{"source_id": human, "target_id": role}, "access_role_permission/1": obj{"role_id": role, "object_key": "Note", "action": "read", "scope": "own", "field_key": ""}},
+	}
+	choice := transfer.Selection{Restore: true}
+	process := func(a *transfer.Archive, digest string) (transfer.Review, error) {
+		return a.Process(ctx, f.actor, choice, digest, f.catalog, f.repo)
+	}
+	unchanged := func() {
+		t.Helper()
+		var count int
+		if e := f.db.sessionPool.QueryRow(ctx, "SELECT count(*) FROM "+accountIdentities+" WHERE id IN ($1,$2,$3)", role, human, record).Scan(&count); e != nil || count != 0 || f.catalog.Snapshot().Digest() != f.base {
+			t.Fatal("restore leaked across rollback", e)
+		}
+	}
+	sections["collaboration"] = obj{"mp_record_comment/bad": obj{"id": "invalid"}}
+	if _, err := process(migrationArchive(t, sections), ""); err == nil {
+		t.Fatal("invalid comment accepted")
+	}
+	unchanged()
+	delete(sections, "collaboration")
+	archive := migrationArchive(t, sections)
+	preview, err := process(archive, "")
+	if err != nil {
+		t.Fatal(err, records.ValidationIssues(err))
+	}
+	if preview.Records != 5 || len(preview.Unsupported) != 0 || len(preview.Selected) != len(sections) || len(preview.Warnings) > 0 {
+		t.Fatal(preview)
+	}
+	unchanged()
+	if _, err := process(archive, "wrong"); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("digest", err)
+	}
+	done, err := process(archive, preview.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done.Revision == f.base {
+		t.Fatal("missing publication")
+	}
+	f.launch(t)
+	if f.catalog.Snapshot().Digest() != done.Revision {
+		t.Fatal("catalog not durable")
+	}
+	if id, hash, err := f.db.Accounts().Credential(ctx, "planadmin"); err != nil || id != old || hash != token {
+		t.Fatal("installation login changed")
+	}
+	if id, hash, err := f.db.Accounts().Credential(ctx, "otheruser"); err != nil || id != human || hash != verifier {
+		t.Fatal("member not transferred")
+	}
+	check := func(id, resource, action string, want bool) {
+		t.Helper()
+		if got := f.catalog.Snapshot().AllowsResource("admin", resource, action, access.Membership{Roles: map[string]bool{id: true}}); got != want {
+			t.Fatalf("imported %s/%s = %v", resource, action, got)
+		}
+	}
+	check(metadata.GeneralRoleID, "jobs", "read", true)
+	check(metadata.GeneralRoleID, "jobs", "update", false)
+	check(role, "apiKeys", "update", true)
+	check(role, "metadata", "update", false)
+	var ok bool
+	if err := f.db.sessionPool.QueryRow(ctx, "SELECT "+schema.TrashColumn+" AND deleted_at IS NOT NULL FROM "+objectTable("Note")+" JOIN "+lifecycle+" USING(id) WHERE id=$1", trashed).Scan(&ok); err != nil || !ok {
+		t.Fatal("deleted duplicate", err)
+	}
+	if err := f.db.sessionPool.QueryRow(ctx, "SELECT "+attr("name")+"='Moved owner' AND "+attr("login")+"='planadmin' FROM "+accountUsers+" WHERE id=$1", old).Scan(&ok); err != nil || !ok {
+		t.Fatal("admin profile", err)
+	}
+	if err := f.db.sessionPool.QueryRow(ctx, "SELECT "+attr("importedCompletedAt")+"='2020-03-02T10:00:00Z' AND "+attr("importedCrmRoot")+" AND "+attr("importedWorkflowStatus")+"='completed' AND NOT "+attr("importedRollUpDueDate")+" AND "+attr("status")+"='completed' FROM "+objectTable("Task")+" WHERE id=$1", task).Scan(&ok); err != nil || !ok {
+		t.Fatal("task state", err)
+	}
+	if err := f.db.sessionPool.QueryRow(ctx, "SELECT next_value=25 FROM "+numberCounters+" WHERE object_key='Note' AND field_key='$untitled'").Scan(&ok); err != nil || !ok {
+		t.Fatal("counter position", err)
+	}
+	if err := f.db.sessionPool.QueryRow(ctx, "SELECT "+attr("ownerId")+"=$2 AND "+attr("createdById")+"=$2 AND "+attr("createdAt")+"='2020-03-01T10:00:00Z' AND version=5 FROM "+objectTable("Note")+" JOIN "+lifecycle+" USING(id) WHERE id=$1", record, old).Scan(&ok); err != nil || !ok {
+		t.Fatal("record envelope", err)
+	}
+	if _, err := process(archive, preview.Digest); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("replay", err)
+	}
+}
+
+func TestRestoreArchiveSingleUseWithoutCatalogChange(t *testing.T) {
+	f := publishedFactoryFixture(t)
+	ctx := t.Context()
+	type obj = map[string]any
+	id := records.NewID()
+	archive := migrationArchive(t, obj{"access": obj{}, "records:User": obj{id: obj{"identity": obj{"id": id}, "values": obj{"record_id": id, "accountType": "human", "displayName": "Owner", "isSystemAdministrator": true}, "relations": obj{}}}})
+	process := func(digest string) (transfer.Review, error) {
+		return archive.Process(ctx, f.actor, transfer.Selection{Restore: true}, digest, f.catalog, f.repo)
+	}
+	preview, err := process("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := process(preview.Digest)
+	if err != nil || done.Revision != f.base {
+		t.Fatal("expected data-only migration", err)
+	}
+	f.launch(t)
+	if _, err = process(preview.Digest); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("duplicate migration after restart", err)
+	}
+	if _, err = process(""); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("installation already migrated", err)
+	}
+}

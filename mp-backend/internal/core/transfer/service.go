@@ -30,6 +30,9 @@ func (a *Archive) Process(ctx context.Context, p access.Principal, choice Select
 	if err != nil {
 		return Review{}, err
 	}
+	if choice.Restore {
+		return a.restore(ctx, p, publisher, out, confirm != "")
+	}
 	definitions := map[string][]byte{}
 	for key, data := range selected {
 		if strings.HasPrefix(key, "entity:") {

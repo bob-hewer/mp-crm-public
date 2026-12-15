@@ -46,6 +46,17 @@ func ConvertEntities(current *metadata.Catalog, sections map[string][]byte) (map
 			problems = append(problems, issues...)
 			continue
 		}
+		if raw, ok := sections["pipeline:"+name]; ok {
+			owner, err := readPipeline(name, raw)
+			if err != nil {
+				return nil, err
+			}
+			graph, err := owner.graph()
+			if err != nil {
+				return nil, err
+			}
+			entity.object.Settings["pipeline"] = graph
+		}
 		batch[name] = entity
 	}
 	// Resolve dependencies only after every selected object has decoded.

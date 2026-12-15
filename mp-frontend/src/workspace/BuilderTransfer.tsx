@@ -9,7 +9,7 @@ import { Modal } from '../ui/Modal'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import type { RelationRecord } from '../ui/RelationControl'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
-import { Backup } from './Backup'
+import { Backup, selectedPackage } from './Backup'
 import { useBuilderLabels } from './BuilderFields'
 import { BuilderMatches, type Resolutions } from './BuilderMatches'
 import { RecordPicker } from './RecordPicker'
@@ -184,9 +184,7 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, close, stan
   }
   function changeFiles(next: File[]) {
     invalidate()
-    // AttachmentControl appends to its current selection. Each import owns
-    // one package and replacing it must discard even a same-named preview.
-    const added = next.length > files.length && files.every((file, i) => file === next[i]) ? next.slice(files.length) : next
+    const added = selectedPackage(files, next)
     choose(previous => ({ files: added, generation: previous.generation + 1 }))
     select([])
     preserve([])

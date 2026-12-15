@@ -6,24 +6,49 @@ import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { AttachmentControl } from '../ui/AttachmentControl'
+import { CardSection } from '../ui/card/CardSection'
 import { CrmField } from '../ui/CrmField'
 import { CheckboxControl } from '../ui/ValueControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { FieldSet } from '../ui/field-presentation'
+import { RecordList } from '../ui/records/RecordList'
+import { RecordTable } from '../ui/records/RecordTable'
+import { textClasses } from '../ui/typography'
 import { TextEntry } from './BuilderFields'
 import { quiet, useLabels, type Screen } from './runtime'
 import { objectKey } from './schema'
 
 const endpoint = 'admin/imports/legacy/'
 const maxBytes = 128 * 1024 * 1024
-const inventory = z.object({ selected: z.string().array(), unsupported: z.string().array() })
+const inventory = z.object({
+  selected: z.string().array(), unsupported: z.string().array(), restoreAvailable: z.boolean().optional(),
+})
 const catalog = z.object({ revision: z.string().min(1) })
 const review = inventory.extend({
   ...catalog.shape, digest: z.string().regex(/^[0-9a-f]{64}$/), objects: objectKey.array(), records: z.int().nonnegative(),
+  warnings: z.string().array().optional(),
 })
 const uuid = z.guid().lowercase().refine(value => value !== '00000000-0000-0000-0000-000000000000')
+const fieldKey = /^[a-z][A-Za-z0-9]{0,127}$/
 type Replacement = { source: string; target: string }
+
+// AttachmentControl appends to the existing selection, but an import has one
+// source. A second pick must also invalidate a preview of a same-named file.
+export function selectedPackage(files: File[], next: File[]) {
+  return next.length > files.length && files.every((file, i) => file === next[i]) ? next.slice(files.length) : next
+}
+
+function covers(selected: string[], expected: string[]) {
+  const keys = new Set(selected)
+  return keys.size === selected.length && selected.length === expected.length && expected.every(key => keys.has(key))
+}
+
+function matchesReview(result: z.infer<typeof review>, selected: string[], complete: boolean) {
+  const excluded = new Set(result.unsupported)
+  return covers(result.selected, selected) && (!complete || excluded.size === 0) && !selected.some(key => excluded.has(key))
+}
+
 type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
   embedded?: {
     dialog: boolean
@@ -34,10 +59,10 @@ type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
   }
 }
 
-function importProblem(error: unknown, applying: boolean) {
+function importProblem(error: unknown, applying: boolean, complete: boolean) {
   if (error instanceof RecordRequestError) {
     if (error.status === 403) return 'denied'
-    if (error.status === 409) return 'conflict'
+    if (error.status === 409) return complete ? 'restoreConflict' : 'conflict'
     if (error.status === 413) return 'invalidFile'
     if (error.status === 415 || error.code === 'invalid_archive') return 'invalidArchive'
     if (error.code === 'missing_import_dependency') return 'missing'
@@ -60,20 +85,40 @@ export function Backup({ dark, csrfToken, embedded }: Props) {
   const files = embedded ? [embedded.file] : localFiles
   const operation = { ...quiet, mutationKey: embedded?.mutationKey }
   const [selection, select] = useState<string[]>([])
+  const [restore, setRestore] = useState(false)
+  const [search, setSearch] = useState('')
   const [mappings, replace] = useState<Replacement[]>([])
   const invalidFile = files.length > 1 || files.length === 1 && (!files[0].size || files[0].size > maxBytes)
   const send = { method: 'POST', contentType: 'application/zip', csrfToken, body: files[0] } as const
   const inspect = useMutation({
     ...operation,
-    mutationFn: async () => inventory.parse(await request(endpoint + 'sections', send)),
-    onSuccess: info => select(info.unsupported.length ? [] : info.selected),
+    mutationFn: async () => {
+      const info = inventory.parse(await request(endpoint + 'sections', send))
+      const keys = [...info.selected, ...info.unsupported]
+      if (keys.some(key => !key) || new Set(keys).size !== keys.length) throw new RecordRequestError(400, 'invalid_archive')
+      return info
+    },
+    onSuccess: info => {
+      setRestore(info.restoreAvailable === true)
+      select(info.unsupported.length ? [] : info.selected)
+    },
   })
   const available = inspect.data?.selected ?? []
   const unsupported = inspect.data?.unsupported ?? []
+  const complete = restore && inspect.data?.restoreAvailable === true
+  const selected = complete ? [...available, ...unsupported] : selection
   const sectionName = (key: string) => {
-    const [kind, name] = key.split(':')
-    if (kind === 'entity' || kind === 'records') return b(kind === 'entity' ? 'entity' : 'recordsOf') + ' · ' + name
-    return key
+    const [kind, name, part, ...rest] = key.split(':')
+    const title = kind === 'entity' ? b('entity') : kind === 'records' ? b('recordsOf') :
+      Object.hasOwn(i18n.messages, 'backup.section.' + kind) ? b('section.' + kind) : kind
+    let variant = part
+    if (kind === 'layout' && part) {
+      const layout = part.replace(/^mobile_/, '')
+      if (Object.hasOwn(i18n.messages, 'backup.layout.' + layout)) {
+        variant = (part.startsWith('mobile_') ? b('mobile') + ' · ' : '') + b('layout.' + layout)
+      }
+    }
+    return [title, name, variant, ...rest].filter(Boolean).join(' · ')
   }
   const byObject = new Map<string, string[]>()
   for (const key of available) {
@@ -89,13 +134,15 @@ export function Backup({ dark, csrfToken, embedded }: Props) {
     ...operation,
     mutationFn: async () => {
       // An omitted selection means all sections on the server. Never send an empty selection.
-      if (!selection.length || invalidMapping) throw new RecordRequestError(400, 'invalid_import')
+      if (!selected.length || !complete && invalidMapping) throw new RecordRequestError(400, 'invalid_import')
       const params = new URLSearchParams()
-      const keys = [...selection].sort()
-      for (const key of keys) params.append('section', key)
-      for (const { source, target } of mappings) params.append('replace', source + ':' + target)
+      if (complete) params.set('restore', 'true')
+      else {
+        for (const key of [...selection].sort()) params.append('section', key)
+        for (const { source, target } of mappings) params.append('replace', source + ':' + target)
+      }
       const result = review.parse(await request(endpoint + 'preview?' + params, send))
-      if (result.selected.length !== keys.length || keys.some((key, index) => key !== result.selected[index])) {
+      if (!matchesReview(result, selected, complete)) {
         throw new RecordRequestError(400, 'preview_mismatch')
       }
       params.set('digest', result.digest)
@@ -116,7 +163,9 @@ export function Backup({ dark, csrfToken, embedded }: Props) {
       const confirmed = preview.data
       if (!confirmed) throw new RecordRequestError(400, 'invalid_import')
       const result = review.parse(await request(endpoint + 'apply?' + confirmed.query, send))
-      if (result.digest !== confirmed.result.digest) throw new Error('Unconfirmed import')
+      if (result.digest !== confirmed.result.digest || !matchesReview(result, confirmed.result.selected, complete)) {
+        throw new Error('Unconfirmed import')
+      }
       return result
     },
     onSuccess: result => verify.mutate(result.revision),
@@ -127,19 +176,29 @@ export function Backup({ dark, csrfToken, embedded }: Props) {
   })
   const busy = inspect.isPending || preview.isPending || apply.isPending || verify.isPending
   const error = inspect.error ?? preview.error ?? apply.error
-  const issues = error instanceof RecordRequestError ? error.issues : []
-  const reasons = new Map<string, Set<string>>()
-  for (const issue of issues) {
-    const reason = issue.code.startsWith('legacy_') && Object.hasOwn(i18n.messages, 'backup.' + issue.code)
-      ? b(issue.code) : describeIssue(issue, messages)
-    const where = [issue.object, issue.path ?? issue.field].filter(Boolean).join('.')
-    const targets = reasons.get(reason) ?? new Set<string>()
-    if (where) targets.add(where)
-    reasons.set(reason, targets)
-  }
-  const diagnostic = issues.some(issue => issue.code.startsWith('legacy_')) ? 'invalidDefinitions' : importProblem(error, apply.isError)
+  // Diagnostics can refer to an archive value. Only use validated addresses
+  // and codes with a known translation. Never echo paths or arbitrary params.
+  const issues = (error instanceof RecordRequestError ? error.issues : []).map((issue, index) => {
+    const legacy = issue.code.startsWith('legacy_') && Object.hasOwn(i18n.messages, 'backup.' + issue.code)
+    const task = issue.code.startsWith('task_') && Object.hasOwn(i18n.messages, 'tasks.' + issue.code)
+    const reason = legacy ? b(issue.code) : task ? i18n._('tasks.' + issue.code) : describeIssue({ code: issue.code }, messages)
+    const code = legacy || reason !== messages('invalid_value') ? issue.code : 'invalid_value'
+    const object = objectKey.safeParse(issue.object).data
+    const keys = [issue.field, issue.attribute].filter(key => key && fieldKey.test(key))
+    const where = [object, ...keys].filter(Boolean).join('.')
+    return { index, code, target: [where, uuid.safeParse(issue.id).data].filter(Boolean).join(' · '), reason }
+  })
+  const diagnostic = issues.some(issue => issue.code.startsWith('legacy_') || complete && issue.code.startsWith('task_'))
+    ? complete ? 'restoreIssues' : 'invalidDefinitions' : importProblem(error, apply.isError, complete)
   const receipt = apply.data
   const result = receipt ?? preview.data?.result
+  // An apply response can omit notices already reported by the preview.
+  const warnings = [...new Set([...(preview.data?.result.warnings ?? []), ...(receipt?.warnings ?? [])])]
+  const incomplete = warnings.length > 0
+  const sectionKeys = complete ? result?.selected ?? selected : unsupported
+  const needle = search.trim().toLocaleLowerCase(i18n.locale)
+  const sectionRows = sectionKeys.map(key => ({ key, name: sectionName(key) })).filter(row =>
+    !needle || (row.name + ' ' + row.key).toLocaleLowerCase(i18n.locale).includes(needle))
   function reset() {
     preview.reset()
     apply.reset()
@@ -148,9 +207,11 @@ export function Backup({ dark, csrfToken, embedded }: Props) {
   function changeFiles(next: File[]) {
     reset()
     inspect.reset()
-    choose(next)
+    choose(selectedPackage(localFiles, next))
     select([])
     replace([])
+    setRestore(false)
+    setSearch('')
   }
   function editMapping(index: number, patch: Partial<Replacement>) {
     reset()
@@ -162,19 +223,35 @@ export function Backup({ dark, csrfToken, embedded }: Props) {
         <header className="grid gap-2">
           {!embedded && <h1 className="text-xl font-semibold">{b('title')}</h1>}
           <p>{b('scope')}</p>
-          <p className="text-sm text-muted">{b('exclusions')}</p>
-          {!embedded && <Link className="w-fit max-w-full font-semibold text-content hover:underline" to="/crm/settings/transfer">{b('transfer')}</Link>}
+          {!embedded && <Link className={textClasses('link')} to="/crm/settings/transfer">{b('transfer')}</Link>}
         </header>
         {embedded && invalidFile && <Alert dark={dark} tone="error" title={b('invalidFile')} />}
         {!embedded && !receipt && <CrmField fieldType="files" standalone dark={dark} widthUnits="full" disabled={busy}
           label={b('file')} issue={invalidFile ? b('invalidFile') : undefined}>
           {control => <AttachmentControl {...control} value={files} onValueChange={changeFiles} removeLabel={t('remove')} />}
         </CrmField>}
-        {!receipt && inspect.data && <>
-          {!!unsupported.length && <details open={unsupported.length <= 3} className="text-sm">
-            <summary className="cursor-pointer font-semibold">{b('unsupported')} · {unsupported.length}</summary>
-            <p className="mt-1 max-h-36 overflow-auto text-muted wrap-anywhere">{unsupported.map(sectionName).join(', ')}</p>
-          </details>}
+        {!receipt && inspect.data?.restoreAvailable && <CheckboxControl appearance={secondary} label={b('restore')}
+          checked={complete} disabled={busy} onCheckedChange={checked => {
+            reset()
+            setSearch('')
+            setRestore(checked)
+          }} />}
+        {inspect.data && <>
+          {!receipt && <p className="text-sm text-muted">{b(complete ? 'restoreHint' : 'exclusions')}</p>}
+          {!receipt && inspect.data.restoreAvailable === false && !!unsupported.length &&
+            <Alert tone="info" dark={dark} title={b('partialOnly')} />}
+          {!!sectionKeys.length && <CardSection dark={dark} key={complete ? 'all' : 'excluded'}
+            expanded={complete || sectionKeys.length <= 3} title={b(complete ? 'included' : 'unsupported') + ' · ' + sectionKeys.length}>
+            {sectionKeys.length > 10 && <TextEntry label={b('findSection')} dark={dark} required={false} value={search} change={setSearch} />}
+            <RecordTable data={sectionRows} rowId={row => row.key} label={b(complete ? 'included' : 'unsupported')} emptyLabel={b('noMatches')}
+              virtual={sectionRows.length > 10 ? { height: 320, criteria: search } : undefined}
+              columns={[
+                { id: 'name', header: b('section'), cell: ({ row }) => <span className="whitespace-normal wrap-anywhere">{row.original.name}</span> },
+                { id: 'key', header: b('sectionKey'), cell: ({ row }) => <span className="whitespace-normal wrap-anywhere">{row.original.key}</span> },
+              ]} />
+          </CardSection>}
+        </>}
+        {!receipt && inspect.data && !complete && <>
           {!available.length ? <Alert dark={dark} tone="info" title={b('none')} /> : <>
             <section className="grid gap-2">
               <header className="flex flex-wrap items-center justify-between gap-2">
@@ -183,49 +260,66 @@ export function Backup({ dark, csrfToken, embedded }: Props) {
                   disabled={busy} appearance={secondary}
                   onClick={() => { reset(); select(selection.length === available.length ? [] : available) }} />
               </header>
-              <div className="max-h-80 divide-y divide-divider overflow-auto p-1">
-                {Array.from(byObject, ([object, keys]) => <div key={object} className="grid gap-x-3 py-1 sm:grid-cols-2">
-                  {keys.map(key => <CheckboxControl key={key} appearance={secondary} label={sectionName(key)} disabled={busy}
-                    checked={selection.includes(key)} onCheckedChange={checked => {
-                      reset()
-                      select(checked ? [...selection, key] : selection.filter(item => item !== key))
-                    }} />)}
-                </div>)}
+              <div className="max-h-80 overflow-auto">
+                <RecordList readOnly label={b('selection')} emptyLabel={b('none')} data={Array.from(byObject)}
+                  rowId={([object]) => object}>
+                  {([, keys]) => <div className="grid min-w-0 flex-1 gap-x-3 whitespace-normal sm:grid-cols-2">
+                    {keys.map(key => <CheckboxControl key={key} appearance={secondary} label={sectionName(key)} disabled={busy}
+                      checked={selection.includes(key)} onCheckedChange={checked => {
+                        reset()
+                        select(checked ? [...selection, key] : selection.filter(item => item !== key))
+                      }} />)}
+                  </div>}
+                </RecordList>
               </div>
             </section>
             <section className="grid gap-2">
               <h2 className="font-semibold">{b('mapping')}</h2>
               <p className="text-sm text-muted">{b('mappingHint')}</p>
-              {mappings.map(({ source, target }, index) => {
-                const issue = invalidSource(source, index)
-                return <div key={index} className="grid min-w-0 items-start gap-2 sm:grid-cols-[1fr_1fr_auto]">
-                  <TextEntry dark={dark} label={b('source')} disabled={busy} value={source}
-                    issue={source && issue ? b(issue) : undefined} change={value => editMapping(index, { source: value.trim().toLowerCase() })} />
-                  <TextEntry dark={dark} label={b('target')} disabled={busy} value={target}
-                    issue={target && !uuid.safeParse(target).success ? b('invalidId') : undefined}
-                    change={value => editMapping(index, { target: value.trim().toLowerCase() })} />
-                  <ButtonControl label={t('remove')} appearance={secondary} iconOnly leading={<IconTrash />} disabled={busy}
-                    onClick={() => { reset(); replace(mappings.filter((_, i) => i !== index)) }} />
-                </div>
-              })}
+              {!!mappings.length && <RecordList readOnly label={b('mapping')} emptyLabel={t('empty')}
+                data={mappings.map((pair, index) => ({ ...pair, index }))} rowId={row => String(row.index)}>
+                {({ source, target, index }) => {
+                  const issue = invalidSource(source, index)
+                  return <div className="grid min-w-0 flex-1 items-start gap-2 whitespace-normal sm:grid-cols-[1fr_1fr_auto]">
+                    <TextEntry dark={dark} label={b('source')} disabled={busy} value={source}
+                      issue={source && issue ? b(issue) : undefined} change={value => editMapping(index, { source: value.trim().toLowerCase() })} />
+                    <TextEntry dark={dark} label={b('target')} disabled={busy} value={target}
+                      issue={target && !uuid.safeParse(target).success ? b('invalidId') : undefined}
+                      change={value => editMapping(index, { target: value.trim().toLowerCase() })} />
+                    <ButtonControl label={t('remove')} appearance={secondary} iconOnly leading={<IconTrash />} disabled={busy}
+                      onClick={() => { reset(); replace(mappings.filter((_, i) => i !== index)) }} />
+                  </div>
+                }}
+              </RecordList>}
               <div><ButtonControl label={b('map')} appearance={secondary} leading={<IconPlus />} disabled={busy}
                 onClick={() => { reset(); replace([...mappings, { source: '', target: '' }]) }} /></div>
             </section>
           </>}
         </>}
-        {result && <section className="grid gap-1 rounded-lg border-card border-divider bg-surface p-3 wrap-anywhere">
-          <h2 className="font-semibold">{b(receipt ? 'accepted' : 'summary')}</h2>
-          <p>{result.selected.map(sectionName).join(', ')}</p>
-          {!!result.objects.length && <p>{b('changedObjects')} · {result.objects.join(', ')}</p>}
-          <p>{b('records')} · {result.records}</p>
-          <p className="text-sm text-muted">{b('revision')} · {result.revision}</p>
-        </section>}
-        {error && <Alert tone="error" dark={dark} title={diagnostic ? b(diagnostic) : problem(error)}
-          description={reasons.size ? <span className="grid gap-1">{Array.from(reasons, ([reason, targets]) =>
-            <span key={reason}>{reason} <strong>{Array.from(targets).join(', ')}</strong></span>)}</span> : undefined} />}
+        {result && <Alert dark={dark} tone={incomplete ? 'warning' : receipt ? 'success' : 'info'}
+          title={b(incomplete ? receipt ? 'incomplete' : 'incompletePreview' : receipt ? 'accepted' : 'summary')}
+          description={<span className="grid gap-1">
+            {warnings.map(code => <span key={code}>{Object.hasOwn(i18n.messages, 'backup.warning.' + code)
+              ? b('warning.' + code) : b('unknownWarning')}</span>)}
+            <span>{complete ? b('included') + ' · ' + result.selected.length : result.selected.map(sectionName).join(', ')}</span>
+            {!!result.objects.length && <span>{b('changedObjects')} · {result.objects.join(', ')}</span>}
+            <span>{b('records')} · {result.records}</span>
+            <span>{b('revision')} · {result.revision}</span>
+          </span>} />}
+        {error && <Alert tone="error" dark={dark} title={diagnostic ? b(diagnostic) : problem(error)} />}
+        {!!issues.length && <RecordTable data={issues} rowId={row => String(row.index)}
+          label={b('issues')} emptyLabel={t('empty')} virtual={issues.length > 10 ? { height: 320 } : undefined}
+          columns={[
+            { id: 'target', header: b('item'), cell: ({ row }) =>
+              <span className="block min-w-28 whitespace-normal wrap-anywhere">{row.original.target || '—'}</span> },
+            { id: 'reason', header: b('reason'), cell: ({ row }) =>
+              <span className="block min-w-36 whitespace-normal wrap-anywhere">{row.original.reason}</span> },
+            { id: 'code', header: b('code'), cell: ({ row }) => row.original.code },
+          ]} />}
         {receipt && verify.isError && <Alert tone="error" dark={dark} title={b(verify.error instanceof RecordRequestError &&
           verify.error.status === 409 ? 'verifyMismatch' : 'verifyFailed')} />}
-        {receipt && verify.isSuccess && <Alert tone="success" dark={dark} title={b('verified')} />}
+        {receipt && verify.isSuccess && <Alert tone={incomplete ? 'info' : 'success'} dark={dark}
+          title={b(incomplete ? 'revisionVerified' : 'verified')} />}
         <footer className="flex flex-wrap items-center justify-end gap-2">
           {busy && <span role="status">{t('loading')}</span>}
           {embedded && <ButtonControl label={t('back')} appearance={secondary} disabled={busy} onClick={embedded.onBack} />}
@@ -235,9 +329,10 @@ export function Backup({ dark, csrfToken, embedded }: Props) {
             <ButtonControl label={b('next')} appearance={secondary} disabled={busy} onClick={embedded?.onReset ?? (() => changeFiles([]))} />
           </> : !inspect.data ? <ButtonControl label={b('inspect')} appearance={submit} disabled={busy || !files.length || invalidFile}
             onClick={() => inspect.mutate()} /> :
-            preview.data ? <ButtonControl label={b('apply')} appearance={submit} disabled={busy} onClick={() => apply.mutate()} /> :
-              !!available.length && <ButtonControl label={b('preview')} appearance={submit}
-                disabled={busy || !selection.length || invalidMapping} onClick={() => { apply.reset(); preview.mutate() }} />}
+            preview.data ? <ButtonControl label={b(incomplete ? 'applyIncomplete' : complete ? 'applyRestore' : 'apply')}
+              appearance={submit} disabled={busy} onClick={() => apply.mutate()} /> :
+              (complete || !!available.length) && <ButtonControl label={b('preview')} appearance={submit}
+                disabled={busy || !selected.length || !complete && invalidMapping} onClick={() => { apply.reset(); preview.mutate() }} />}
         </footer>
       </div>
     </section>

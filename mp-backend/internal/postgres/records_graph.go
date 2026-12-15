@@ -15,9 +15,10 @@ import (
 )
 
 type plannedRecord struct {
-	ref    records.Ref
-	create bool
-	data   records.Input
+	ref     records.Ref
+	create  bool
+	trashed bool
+	data    records.Input
 }
 type endpoint struct {
 	anchor records.Ref

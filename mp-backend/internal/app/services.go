@@ -96,6 +96,7 @@ func (i installation) launch(ctx context.Context) (*services, error) {
 		log.Print("file storage: local data volume unavailable or not recognized")
 	}
 	files := storage.NewService(storageRepo, adapters, nil).WithUploadLimit(cfg.MaxUploadBytes)
+	db.SetRestoreFiles(files)
 	// The service cleanup below owns cancellation after the HTTP drain.
 	lifetime := context.WithoutCancel(ctx)
 	sessions, stopSessions := openSessions(lifetime, db, cache, cfg, filepath.Join(stateDir, "sessions"), loaded.identity)
@@ -204,6 +205,7 @@ func databaseCatalogService(directory, state string, db *postgres.Service) *publ
 		PublishObjectACL:         db.PublishObjectACL,
 		PublishRoleDefinition:    db.PublishRoleDefinition,
 		PublishObjectDefinitions: db.PublishObjectDefinitions,
+		PublishRestore:           db.PublishRestore,
 		PublishImport:            db.PublishImport,
 		PublishSheetImport:       db.PublishSheetImport,
 	}, db.PrepareRecordModel)

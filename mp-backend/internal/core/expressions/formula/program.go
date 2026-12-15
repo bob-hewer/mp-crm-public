@@ -27,6 +27,9 @@ type Instruction struct {
 
 func instruction(f *Formula) *Instruction {
 	n := &Instruction{location: f.location, Op: f.Op, Name: f.Name, Value: f.Number, Path: f.Field}
+	if f.Op == "text" {
+		n.Value = f.Text
+	}
 	if f.Op == "source" {
 		n.Path = f.Source
 	}
@@ -130,6 +133,12 @@ func compileProgram(text string, kindOf func(string) (string, error), number Num
 func blockEnd(s string) int {
 	for i := 2; i < len(s); i++ {
 		switch s[i] {
+		case '"':
+			end := quotedEnd(s[i:])
+			if end == 0 {
+				return -1
+			}
+			i += end - 1
 		case '{':
 			end := strings.IndexByte(s[i:], '}')
 			if end < 0 || !formulaTag.MatchString(s[i:i+end+1]) {

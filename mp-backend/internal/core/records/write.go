@@ -194,7 +194,13 @@ func (d *CommandDecoder) DecodeMatchValues(p access.Principal, object string, va
 }
 
 type decodeOptions struct {
-	create, checkMissing, matching bool
+	create, checkMissing, matching, restore bool
+}
+
+// DecodeRestoreValues is only for a complete installation transfer. It is
+// independent of manual editability, defaults and write-time automation.
+func (d *CommandDecoder) DecodeRestoreValues(ref Ref, values map[string]any) (Input, error) {
+	return d.decodeFields(access.Principal{}, ref, values, decodeOptions{create: true, restore: true})
 }
 
 func (d *CommandDecoder) decodeFields(p access.Principal, ref Ref, values map[string]any, options decodeOptions) (Input, error) {
@@ -229,6 +235,12 @@ func (d *CommandDecoder) decodeFields(p access.Principal, ref Ref, values map[st
 		}
 		f, t := plan.field, plan.typ
 		can := plan.policy.allows(p, options.create)
+		if options.restore {
+			// A historic value may be read-only today. The installation restore
+			// path still validates the published type and never admits credentials,
+			// derived attributes or audit columns through the value codec.
+			can = !f.IsCredential() && f.Type != "createdAt" && f.Type != "updatedAt" && f.Type != "createdBy" && f.Type != "updatedBy"
+		}
 		if options.matching {
 			if !readable(c, p, ref.Object, key, f, t) {
 				continue

@@ -143,12 +143,16 @@ func (r *RecordRepository) ReserveUpload(ctx context.Context, p access.Principal
 		if _, err := t.checkTarget(u.Target); err != nil {
 			return err
 		}
-		if _, err := t.Exec(ctx, `INSERT INTO `+recordUploads+`(id,owner_id,owner_key,object_key,field_key,requested_id,file_name,variant,original,meta,draft_id)
- VALUES ($1,$2,$3,$4,$5,NULLIF($6,'')::uuid,$7,$8,NULLIF($9,'')::uuid,$10,NULLIF($11,'')::uuid)`, u.File.ID, p.SubjectID, p.KeyID, u.Object, u.Field, u.RecordID, u.Name, u.Variant, u.Original, u.File, u.DraftID); err != nil {
-			return err
-		}
-		return pinUpload(ctx, t.Tx, u.File)
+		return reserveUploadTx(ctx, t.Tx, p, u)
 	})
+}
+
+func reserveUploadTx(ctx context.Context, tx pgx.Tx, p access.Principal, u storage.Upload) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO `+recordUploads+`(id,owner_id,owner_key,object_key,field_key,requested_id,file_name,variant,original,meta,draft_id)
+ VALUES ($1,$2,$3,$4,$5,NULLIF($6,'')::uuid,$7,$8,NULLIF($9,'')::uuid,$10,NULLIF($11,'')::uuid)`, u.File.ID, p.SubjectID, p.KeyID, u.Object, u.Field, u.RecordID, u.Name, u.Variant, u.Original, u.File, u.DraftID); err != nil {
+		return err
+	}
+	return pinUpload(ctx, tx, u.File)
 }
 
 func (r *RecordRepository) FinishUpload(ctx context.Context, p access.Principal, u storage.Upload) error {
@@ -156,24 +160,32 @@ func (r *RecordRepository) FinishUpload(ctx context.Context, p access.Principal,
 		if _, err := t.checkTarget(u.Target); err != nil {
 			return err
 		}
-		tag, err := t.Exec(ctx, `UPDATE `+recordUploads+` SET ready=true,meta=$2 WHERE id=$1 AND NOT deleting AND expires_at>statement_timestamp() AND owner_id=$3 AND owner_key=$4 AND NOT ready`, u.File.ID, u.File, p.SubjectID, p.KeyID)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() != 1 {
-			return records.ErrConflict
-		}
-		if u.Field == storage.CommentField {
-			_, err = t.Exec(ctx, "INSERT INTO "+commentUploads+"(file_id,record_id,owner_id) VALUES($1,$2,$3)", u.File.ID, u.RecordID, p.SubjectID)
-		}
-		return err
+		return finishUploadTx(ctx, t.Tx, p, u)
 	})
+}
+
+func finishUploadTx(ctx context.Context, tx pgx.Tx, p access.Principal, u storage.Upload) error {
+	tag, err := tx.Exec(ctx, `UPDATE `+recordUploads+` SET ready=true,meta=$2 WHERE id=$1 AND NOT deleting AND expires_at>statement_timestamp() AND owner_id=$3 AND owner_key=$4 AND NOT ready`, u.File.ID, u.File, p.SubjectID, p.KeyID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return records.ErrConflict
+	}
+	if u.Field == storage.CommentField {
+		_, err = tx.Exec(ctx, "INSERT INTO "+commentUploads+"(file_id,record_id,owner_id) VALUES($1,$2,$3)", u.File.ID, u.RecordID, p.SubjectID)
+	}
+	return err
 }
 
 // Preserve independent crops of the same original in different tabs. The
 // preview file identifies the exact receipt that can be consumed on save.
 func (r *RecordRepository) SetImage(ctx context.Context, p access.Principal, v storage.ImageValue) error {
-	tag, err := r.pool.Exec(ctx, `UPDATE `+recordUploads+` SET image=$1 WHERE id=$2 AND original=$3 AND owner_id=$4 AND owner_key=$5
+	return setUploadImage(ctx, r.pool, p, v)
+}
+
+func setUploadImage(ctx context.Context, conn pgConnection, p access.Principal, v storage.ImageValue) error {
+	tag, err := conn.Exec(ctx, `UPDATE `+recordUploads+` SET image=$1 WHERE id=$2 AND original=$3 AND owner_id=$4 AND owner_key=$5
  AND variant='preview' AND ready AND NOT deleting AND expires_at>statement_timestamp()`, v, v.Image.Preview.ID, v.ID, p.SubjectID, p.KeyID)
 	if err != nil {
 		return err

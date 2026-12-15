@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 2,
   "settings": {
     "titleField": "name"
   },
@@ -131,6 +131,59 @@
     },
     "predecessors": {
       "type": "relation_many"
+    },
+    "importedCompletedAt": {
+      "type": "datetime",
+      "settings": {
+        "hidden": true,
+        "editability": "read_only"
+      }
+    },
+    "importedCrmRoot": {
+      "type": "boolean",
+      "settings": {
+        "hidden": true,
+        "editability": "read_only"
+      }
+    },
+    "importedWorkflowStatus": {
+      "type": "enum",
+      "settings": {
+        "hidden": true,
+        "editability": "read_only",
+        "options": [
+          "form",
+          "approval",
+          "completed",
+          "cancelled"
+        ]
+      }
+    },
+    "importedRollUpDueDate": {
+      "type": "boolean",
+      "settings": {
+        "hidden": true,
+        "editability": "read_only"
+      }
+    },
+    "importedLocation": {
+      "type": "enum",
+      "settings": {
+        "hidden": true,
+        "editability": "read_only",
+        "options": [
+          "list",
+          "inbox",
+          "crm"
+        ]
+      }
+    },
+    "importedLocationObject": {
+      "type": "short_text",
+      "settings": {
+        "hidden": true,
+        "editability": "read_only"
+      }
     }
   },
   "relations": {

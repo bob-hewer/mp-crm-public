@@ -41,6 +41,18 @@ CREATE TABLE `+invitations+` (digest bytea PRIMARY KEY CHECK(octet_length(digest
 			return fmt.Errorf("install account repository: %w", err)
 		}
 	}
+	// Whole-system transfer is a one-time installation operation even
+	// when the archive leaves the catalog and identity count unchanged.
+	var hasTransferSeal bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_catalog.pg_attribute
+ WHERE attrelid=$1::regclass AND attname='archive_restored' AND NOT attisdropped)`, accountRegistration).Scan(&hasTransferSeal); err != nil {
+		return err
+	}
+	if !hasTransferSeal {
+		if _, err := tx.Exec(ctx, "ALTER TABLE "+accountRegistration+" ADD COLUMN archive_restored boolean NOT NULL DEFAULT false"); err != nil {
+			return err
+		}
+	}
 	return checkAccountStores(ctx, tx, true)
 }
 

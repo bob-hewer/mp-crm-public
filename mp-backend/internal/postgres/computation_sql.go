@@ -165,6 +165,9 @@ func (c *fieldSQL) compile(object, row string, n *formula.Instruction) (fieldTer
 	switch n.Op {
 	case "template":
 		return fieldTerm{sql: "(" + strings.Join(values, " || ") + ")", kind: "text", failure: anyFailure(failures)}, nil
+	case "concat":
+		// In contrast to direct template insertions, text addition retains NULL.
+		return fieldTerm{sql: "(" + values[0] + " || " + values[1] + ")", kind: "text", failure: anyFailure(failures)}, nil
 	case "+", "-", "*", "/", "eq", "ne", "lt", "lte", "gt", "gte":
 		if c.projection && n.Op == "/" {
 			// A denominator may itself contain a virtual program. Keep its

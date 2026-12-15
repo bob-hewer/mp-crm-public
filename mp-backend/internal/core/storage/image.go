@@ -67,6 +67,33 @@ func (r *renderedImage) prepare(ctx context.Context, target Target, path string)
 	return err
 }
 
+// RenderUploadImage uses the same raster checks and renderer as an ordinary
+// upload, before an imported original is readable. With no save callback the
+// caller only validates the original, crop and resulting rendition sizes.
+func (s *Service) RenderUploadImage(ctx context.Context, target Target, data []byte, crop ImageCrop, originalID string, save func(context.Context, string, io.Reader) (File, error)) (ImageInfo, error) {
+	if int64(len(data)) > min(s.UploadLimit(), maxImageBytes) {
+		return ImageInfo{}, ErrTooLarge
+	}
+	var r renderedImage
+	var err error
+	r.info, r.variants, err = renderPNGs(ctx, target, bytes.NewReader(data), &crop)
+	if err != nil {
+		return ImageInfo{}, err
+	}
+	for _, variant := range r.variants {
+		if int64(len(variant)) > s.UploadLimit() {
+			return ImageInfo{}, ErrTooLarge
+		}
+	}
+	if save == nil {
+		return r.info, nil
+	}
+	if !identity.Valid(originalID) {
+		return ImageInfo{}, ErrInvalid
+	}
+	return r.save(ctx, originalID, save)
+}
+
 // RenderImage consumes an authorized immutable original. The caller stages
 // both PNGs and publishes their IDs with the crop in one binding transaction.
 // A failed second stage leaves the first file under normal staging expiry.

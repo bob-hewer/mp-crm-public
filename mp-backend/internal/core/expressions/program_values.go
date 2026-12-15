@@ -82,6 +82,9 @@ func EvaluateProgramWithResolver(p *formula.Program, resolve func(string) (Value
 
 func instructionFormula(n *formula.Instruction) *Formula {
 	f := &Formula{Op: n.Op, Number: n.Value, Name: n.Name, Field: n.Path}
+	if n.Op == "text" {
+		f.Text = n.Value
+	}
 	if n.Op == "numerator" {
 		f.Op = "field"
 	}

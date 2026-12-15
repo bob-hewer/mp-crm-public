@@ -28,10 +28,36 @@ func (s *continuation) execute(t *recordTx) error {
 		}
 		for _, key := range n.Fields {
 			value, ok := row.Values[key]
+			path := s.Node + "." + key
+			// Project only references returned by the authorized Get above.
+			// Never query link tables to fill hidden or filtered endpoints.
+			switch workflows.ReadRelation(t.cat, n.Object, key) {
+			case "one":
+				value, ok = row.Values[key+"Id"]
+				s.frame.Put(path+".id", "uuid", value)
+			case "many":
+				if !ok {
+					return records.ErrForbidden
+				}
+				items, valid := value.([]any)
+				if !valid {
+					return records.ErrInvalid
+				}
+				ids := make([]any, 0, len(items))
+				for _, item := range items {
+					link, _ := item.(map[string]any)
+					id, _ := link["id"].(string)
+					if !records.ValidID(id) {
+						return records.ErrInvalid
+					}
+					ids = append(ids, id)
+				}
+				s.frame.Put(path+".ids", "uuid[]", ids)
+			}
 			if !ok {
 				return records.ErrForbidden
 			}
-			s.frame.Put(s.Node+"."+key, workflows.FieldKind(t.cat, n.Object, key), value)
+			s.frame.Put(path, workflows.FieldKind(t.cat, n.Object, key), value)
 		}
 		rev, err := recordACLRevision(t.ctx, t.Tx)
 		if err != nil {

@@ -131,6 +131,12 @@ func (g *recordGraph) queueScalars(batch *pgx.Batch, node *plannedRecord) error 
 	args := []any{string(raw), node.ref.ID}
 	var stmt string
 	if node.create {
+		// Partial unique indexes exclude deleted rows. The marker must be part
+		// of the insert itself when restoring an older row with a reused key.
+		if node.trashed && schema.HasTrashMarker(node.ref.Object) {
+			cols = append(cols, schema.TrashColumn)
+			values = append(values, "TRUE")
+		}
 		cols = append(cols, "id", attr("createdAt"), attr("createdById"), attr("updatedAt"), attr("updatedById"))
 		values = append(values, "$2", "transaction_timestamp()", "$3", "transaction_timestamp()", "$3")
 		stmt = "INSERT INTO " + table + "(" + strings.Join(cols, ",") + ") SELECT " + strings.Join(values, ",") + from

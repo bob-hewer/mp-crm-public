@@ -120,6 +120,28 @@ func evaluateFormula(f *Formula, resolve func(string) (Value, error)) (Value, er
 		return evaluateCall(f, resolve)
 	case "number":
 		return Value{Kind: "decimal", Data: f.Number}, nil
+	case "text":
+		return Value{Kind: "text", Data: f.Text}, nil
+	case "concat":
+		a, err := evaluateFormula(f.Left, resolve)
+		if err != nil {
+			return Value{}, err
+		}
+		b, err := evaluateFormula(f.Right, resolve)
+		if err != nil {
+			return Value{}, err
+		}
+		result := Value{Kind: "text", Inaccessible: a.Inaccessible || b.Inaccessible}
+		if result.Inaccessible || a.Data == nil || b.Data == nil {
+			return result, nil
+		}
+		left, okLeft := a.Data.(string)
+		right, okRight := b.Data.(string)
+		if !okLeft || !okRight {
+			return Value{}, records.ErrInvalid
+		}
+		result.Data = left + right
+		return result, nil
 	case "field", "source":
 		return resolveValue(f, resolve)
 	case "+", "-", "*", "/", "eq", "ne", "lt", "lte", "gt", "gte":

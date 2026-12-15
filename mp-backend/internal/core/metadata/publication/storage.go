@@ -12,6 +12,7 @@ import (
 	"mpcrm/internal/core/jobs/bulk"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/transfer"
 )
 
 // Acceptance supplies the database operations that atomically verify and accept
@@ -21,6 +22,7 @@ type Acceptance struct {
 	// publishing it. A compatible change returns ErrMigrationRequired.
 	Verify                func(context.Context, *metadata.Catalog) error
 	PublishSheetImport    func(context.Context, *metadata.Catalog, string, access.Principal, bulk.SheetJob) (jobs.Job, error)
+	PublishRestore        func(context.Context, *metadata.Catalog, string, access.Principal, *transfer.RestorePlan, bool) error
 	PublishImport         func(context.Context, *metadata.Catalog, string, access.Principal, [][]records.Node, *records.ImportCheck) error
 	Purge                 func(context.Context, *metadata.Catalog, string, metadata.PurgeTarget) error
 	SchemaPlans           SchemaPlans

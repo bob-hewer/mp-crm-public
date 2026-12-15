@@ -26,6 +26,8 @@ type taskTicket struct {
 
 type taskSchedule struct {
 	id, assignee, status         string
+	restoring                    bool
+	repeatActor                  string
 	start, end, deadline, anchor *time.Time
 	reminder                     *int
 	afterCompletion, advanced    bool
@@ -45,6 +47,12 @@ func (s taskSchedule) base() *time.Time {
 }
 
 func (t *recordTx) scheduleTasks(preview bool) error {
+	return t.scheduleTaskChanges(preview, nil)
+}
+
+// A non-nil actor map marks a restore. Imported tasks never announce an
+// assignment, replay a past alarm or generate a new daily digest.
+func (t *recordTx) scheduleTaskChanges(preview bool, restoredActors map[string]string) error {
 	for _, id := range sortedKeys(t.history) {
 		c := t.history[id]
 		if c.Object != "Task" || c.Action == "purge" {
@@ -64,6 +72,7 @@ func (t *recordTx) scheduleTasks(preview bool) error {
 		}
 		var s taskSchedule
 		s.id = id
+		s.restoring, s.repeatActor = restoredActors != nil, restoredActors[id]
 		err := t.QueryRow(t.ctx, `SELECT l.version,coalesce(o.`+attr("assigneeId")+`::text,''),o.`+attr("status")+`,
  o.`+attr("start")+`,o.`+attr("end")+`,o.`+attr("deadline")+`,o.`+attr("reminderMinutes")+`,
  coalesce(o.`+attr("repeat")+`,''),coalesce(o.`+attr("repeatEvery")+`,1),coalesce(o.`+attr("repeatZone")+`,''),
@@ -121,6 +130,14 @@ func (t *recordTx) setTaskSchedule(s taskSchedule, c *pendingChange, preview boo
 	if preview {
 		return nil
 	}
+	if s.restoring {
+		if !remind.After(t.evaluationTime) {
+			remind = time.Time{}
+		}
+		if !next.After(t.evaluationTime) || s.repeatActor == "" {
+			next = time.Time{}
+		}
+	}
 	optional := func(v time.Time) *time.Time {
 		if v.IsZero() {
 			return nil
@@ -135,7 +152,7 @@ func (t *recordTx) setTaskSchedule(s taskSchedule, c *pendingChange, preview boo
 		s.id, s.assignee, s.version, s.anchor, optional(next), optional(remind)); err != nil {
 		return err
 	}
-	if matchesTaskEvent(c, []string{"task_assigned"}) && s.assignee != "" {
+	if !s.restoring && matchesTaskEvent(c, []string{"task_assigned"}) && s.assignee != "" {
 		if err := t.deliverNotification(records.Ref{Object: "Task", ID: s.id}, s.assignee, "", records.TaskAssignment); err != nil {
 			return err
 		}
@@ -145,7 +162,7 @@ func (t *recordTx) setTaskSchedule(s taskSchedule, c *pendingChange, preview boo
 		due  time.Time
 	}
 	times := []timer{{"repeat", next}, {"reminder", remind}}
-	if s.deadline != nil && s.assignee != "" && s.status != "completed" && s.status != "cancelled" {
+	if !s.restoring && s.deadline != nil && s.assignee != "" && s.status != "completed" && s.status != "cancelled" {
 		due := s.deadline.UTC().Truncate(24 * time.Hour).Add(8 * time.Hour)
 		times = append(times, timer{"digest", due})
 	}
@@ -157,7 +174,14 @@ func (t *recordTx) setTaskSchedule(s taskSchedule, c *pendingChange, preview boo
 		if err != nil {
 			return err
 		}
-		if _, err = EnqueueJobTx(t.ctx, t.Tx, jobs.Request{Group: workflows.Group, Kind: TaskJobKind, SubjectID: t.actor.SubjectID, Payload: raw, NotBefore: v.due, DedupKey: fmt.Sprintf("%s:%d:%s", s.id, s.version, v.kind)}); err != nil {
+		actor := t.actor.SubjectID
+		if s.restoring {
+			actor = s.assignee
+			if v.kind == "repeat" {
+				actor = s.repeatActor
+			}
+		}
+		if _, err = EnqueueJobTx(t.ctx, t.Tx, jobs.Request{Group: workflows.Group, Kind: TaskJobKind, SubjectID: actor, Payload: raw, NotBefore: v.due, DedupKey: fmt.Sprintf("%s:%d:%s", s.id, s.version, v.kind)}); err != nil {
 			return err
 		}
 	}

@@ -131,6 +131,18 @@ func (s *Service) UploadPrepared(ctx context.Context, purpose string, src io.Rea
 	})
 }
 
+// UploadPreparedAttachment stages a file for a previously validated restore
+// target. The target record is created only in the final publication, so
+// the caller must reserve an unready upload and finish it in that transaction.
+func (s *Service) UploadPreparedAttachment(ctx context.Context, src io.Reader, reserve func(context.Context, File) error) (File, error) {
+	if reserve == nil {
+		return File{}, ErrInvalid
+	}
+	return s.upload(ctx, Files, src, true, func(ctx context.Context, f File, _ string) error {
+		return reserve(ctx, f)
+	})
+}
+
 // prepare may inspect the staged bytes and reserve destinations. The path
 // is private to the service and valid only for the lifetime of this call.
 func (s *Service) upload(ctx context.Context, purpose string, src io.Reader, attachment bool, prepare func(context.Context, File, string) error) (File, error) {

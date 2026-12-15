@@ -9,7 +9,7 @@ Choose the exchange operation by the data to transfer and by the point at which 
 | New rows in CSV or XLSX | [`POST /jobs/imports/preview` and `/apply`](GO_JOBS_API.md#csv-and-xlsx-exchange) | Application publishes any requested compatible fields and enqueues the job atomically. Each later page commits independently. |
 | Readable records as JSON | [`POST /jobs/exports`](GO_JOBS_API.md#bulk-imports-and-exports) | The owner retrieves completed pages through `GET /jobs/{id}/result`. |
 | Readable records as CSV or XLSX | [`POST /jobs/exports/file`](GO_JOBS_API.md#export-a-selection) | The worker checks the selected versions. Download rechecks all pages before sending the file. |
-| Compatible sections of a configuration ZIP, optionally including linked records | [`POST /admin/imports/legacy/sections`, `/preview` and `/apply`](GO_LEGACY_IMPORT.md) | The adapter submits the definitions and record graph to a single synchronous publication transaction. This archive format is accepted for import only. |
+| Selected ZIP sections or a whole-system export for a new installation | [`POST /admin/imports/legacy/sections`, `/preview` and `/apply`](GO_LEGACY_IMPORT.md) | The adapter submits the definitions and record graph to a single synchronous publication transaction. This archive format is accepted for import only. |
 
 ## Interactive exchange
 
@@ -19,7 +19,7 @@ For a worksheet export, select explicit IDs, a one-use selection, query criteria
 
 Follow the returned `Location` for a queued command. Report the committed count if the job fails or is canceled. An earlier committed page remains in the database. Use [versioned record commands](RECORDS.md#saving-a-draft-graph) or [integration upsert](RECORDS.md#integration-intake) for updates to existing records.
 
-The [configuration adapter](../../mp-backend/internal/core/transfer) translates compatible archive rows into the [ordinary graph writer](../../mp-backend/internal/postgres/transfer.go). It can preserve source UUIDs and resolve explicit replacements. An exchange file carries no installation recovery guarantee. Use [operations](../OPERATIONS.md) for backups.
+The [configuration adapter](../../mp-backend/internal/core/transfer) translates compatible archive rows into the [ordinary graph writer](../../mp-backend/internal/postgres/transfer.go). Selective import can preserve source UUIDs and resolve explicit replacements. [Whole-system migration](GO_LEGACY_IMPORT.md#whole-system-migration) handles identity, historical records and settings through the metadata publisher. An exchange file carries no installation recovery guarantee. Use [operations](../OPERATIONS.md) for backups.
 
 ## Portable configuration
 

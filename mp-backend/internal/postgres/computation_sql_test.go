@@ -15,6 +15,8 @@ func TestComputationSQL(t *testing.T) {
   "price":{"type":"decimal","settings":{"formula":{"enabled":true,"expression":"99"}}},
   "received":{"type":"datetime"},
   "due":{"type":"date"},
+  "conditionalLabel":{"type":"expression","settings":{"expressionTemplate":{"source":"{{{name} + IF(COUNT({parent.name}) > 0, \" ' \\\\ }} \" + {parent.name}, \"\")}}"}}},
+  "missingLabel":{"type":"expression","settings":{"expressionTemplate":{"source":"{{{parent.name} + \"!\"}}"}}},
   "priceStats":{"type":"expression","settings":{"expressionTemplate":{"source":"{{ AVG({parent.price}, {parent.parent.price}, 0.125) }} / {{ COUNT_DISTINCT({parent.name}, {parent.parent.name}) }}"}}},
   "detail":{"type":"expression","settings":{"expressionTemplate":{"source":"{received} / {due} / {price} / {{ COUNT({parent.children}) }}"}}},
   "parentPrice":{"type":"lookup","settings":{"calculation":{"path":"parent.price"}}},
@@ -68,6 +70,9 @@ func TestComputationSQL(t *testing.T) {
 		}
 	}
 	check("priceStats", card, "7.125 / 2", "<null>")
+	check("conditionalLabel", card, `card ' \ }} first`, "<null>")
+	check("conditionalLabel", root, "root", "<null>")
+	check("missingLabel", root, "<null>", "<null>")
 	check("caption", card, `A'\; -- 16.35 / 2 / 1 / 2`, "<null>")
 	check("detail", card, "2026-02-11T09:00:00.1234Z / 2026-03-01 /  / 1", "<null>")
 	check("original", card, "root", fmt.Sprintf("[%q, %q]", first, root))

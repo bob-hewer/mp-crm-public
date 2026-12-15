@@ -56,6 +56,16 @@ func FieldKind(c *metadata.Catalog, obj, key string) string {
 	return k
 }
 
+// ReadRelation exposes only unambiguous endpoints already selected by a
+// read step. Polymorphic references cannot safely be reduced to bare UUIDs.
+func ReadRelation(c *metadata.Catalog, object, key string) string {
+	_, typ, ok := c.RecordField(object, key)
+	if !ok || (typ.Relation != "one" && typ.Relation != "many") || !records.ReadableField(c, access.Principal{}, object, key) {
+		return ""
+	}
+	return typ.Relation
+}
+
 func (cmd Command) Kinds(c *metadata.Catalog) map[string]string {
 	kinds := map[string]string{}
 	for k := range cmd.Values {
@@ -280,6 +290,12 @@ func (n Node) validate(c *metadata.Catalog, children map[string]Definition, f Fr
 				return "fields"
 			}
 			f.Put(id+"."+key, k, nil)
+			switch ReadRelation(c, n.Object, key) {
+			case "one":
+				f.Put(id+"."+key+".id", "uuid", nil)
+			case "many":
+				f.Put(id+"."+key+".ids", "uuid[]", nil)
+			}
 		}
 		f.Put(id+".id", "uuid", nil)
 		f.Put(id+".version", "integer", nil)
@@ -334,6 +350,10 @@ func (n Node) validate(c *metadata.Catalog, children map[string]Definition, f Fr
 				return "form"
 			}
 			n.Form.declare(f, id)
+		} else {
+			// RespondWorkflow validates the signed-in assignee's answer
+			// and binds it into the frame before resuming either branch.
+			f.Put(id+".approved", "boolean", nil)
 		}
 	case "end":
 	default:

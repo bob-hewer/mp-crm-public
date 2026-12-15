@@ -1,6 +1,7 @@
 package formula
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -14,9 +15,11 @@ type Formula struct {
 	Op                    string
 	Left, Right           *Formula
 	Field, Source, Number string
+	Text                  string
 	Name                  string
 	Args                  []*Formula
 	location              span
+	textBlock             bool
 }
 
 // Calls can fan out, so bound leaves separately from nodes. Each input
@@ -32,6 +35,7 @@ var formulaToken = regexp.MustCompile(`^(?:\{` + PathToken + `\}|\[` + PathToken
 type formulaParser struct {
 	rest, token   string
 	editor        bool
+	textBlock     bool
 	count, leaves int
 	limit         int
 }
@@ -59,7 +63,9 @@ func ParseOperand(text string, nodes *int) (*Formula, error) {
 }
 
 func parseBody(text string, nodes *int, editor bool, offset int) (*Formula, error) {
-	p := formulaParser{rest: text, editor: editor, limit: offset + len(text)}
+	// Only explicit {{ ... }} blocks opt in to text expressions. Bare
+	// templates already use literal quotes and plus signs as punctuation.
+	p := formulaParser{rest: text, editor: editor, textBlock: editor && offset > 0, limit: offset + len(text)}
 	p.advance()
 	root, err := p.parse(0, 1)
 	*nodes += p.count
@@ -85,8 +91,26 @@ func formulaDepth(f *Formula) int {
 
 func (p *formulaParser) advance() {
 	p.rest = strings.TrimLeft(p.rest, " \r\n\t")
-	p.token = formulaToken.FindString(p.rest)
+	if p.textBlock && strings.HasPrefix(p.rest, `"`) {
+		p.token = p.rest[:quotedEnd(p.rest)]
+	} else {
+		p.token = formulaToken.FindString(p.rest)
+	}
 	p.rest = p.rest[len(p.token):]
+}
+
+// Skip escaped quotes and braces when finding the containing block. The
+// token itself is validated as a JSON string when the parser consumes it.
+func quotedEnd(s string) int {
+	for i := 1; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case '"':
+			return i + 1
+		}
+	}
+	return 0
 }
 
 func (p *formulaParser) location() span {
@@ -125,7 +149,7 @@ func (p *formulaParser) parse(level, depth int) (*Formula, error) {
 			if err != nil {
 				return nil, err
 			}
-			left = &Formula{Op: op, Left: left, Right: right, location: loc}
+			left = &Formula{Op: op, Left: left, Right: right, location: loc, textBlock: p.textBlock}
 			if level == 0 {
 				break
 			}
@@ -183,6 +207,13 @@ func (p *formulaParser) parse(level, depth int) (*Formula, error) {
 		return nil, ErrInvalid
 	}
 	// Tags are consumed as a single token, so a tag cannot name a function.
+	if p.textBlock && strings.HasPrefix(token, `"`) {
+		var value string
+		if json.Unmarshal([]byte(token), &value) != nil || strings.ContainsRune(value, 0) {
+			return nil, loc.issue("token", ErrInvalid)
+		}
+		return &Formula{Op: "text", location: loc, Text: value}, nil
+	}
 	if fieldtypes.ValidDecimal(token) {
 		return &Formula{Op: "number", location: loc, Number: token}, nil
 	}
@@ -234,11 +265,26 @@ func (f *Formula) resultKind(kindOf func(path string) (string, error)) (string, 
 		return kind, nil
 	case "number":
 		return "decimal", nil
+	case "text", "concat":
+		return "text", nil
 	case "+", "-", "*", "/", "eq", "ne", "lt", "lte", "gt", "gte":
 		for _, operand := range []*Formula{f.Left, f.Right} {
 			kind, err := operand.ResultKind(kindOf)
 			if err != nil {
 				return "", err
+			}
+			if f.textBlock && f.Op == "+" && operand == f.Left && kind == "text" {
+				right, err := f.Right.ResultKind(kindOf)
+				if err != nil {
+					return "", err
+				}
+				if right != "text" {
+					return "", f.Right.wrongKind(right, "text")
+				}
+				// This tree is local to the compiler. Freeze the overload
+				// before projecting an instruction for either executor.
+				f.Op = "concat"
+				return "text", nil
 			}
 			if !NumericKind(kind) {
 				return "", operand.wrongKind(kind, "integer", "decimal")

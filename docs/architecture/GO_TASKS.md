@@ -2,6 +2,8 @@
 
 [Task](../../mp-backend/resources/metadata/definition/objects/Task.json), TaskList, TaskFolder, TaskBoard, TaskType and TaskTag are factory objects. Use the ordinary [record API](RECORDS.md#go-record-api) for cards, lists, metadata, comments, files, history and versioned writes on either transport. Use [presentation queries](GO_PRESENTATION.md) for the board and calendar. The browser has additional workspace and planning operations below. All examples use the `/api/web` prefix.
 
+[Whole-system migration](GO_LEGACY_IMPORT.md#whole-system-migration) retains source-only state in hidden, read-only Task fields. These include the source completion time, root flag, workflow state, deadline rollup flag and original workspace placement. They describe the task at transfer time. Scheduling and list membership use the current typed fields and edges. Native edits never refresh historical fields.
+
 ## Visibility and assignments
 
 A list may belong to a folder. A task has one list or none, one optional board, one optional type, an optional assignee and a collection of tags. Set `position` to order tasks or sidebar entries. Equal positions sort by UUID in the workspace. A board selected on the list or type constrains the task's board. Include that board in the same change.

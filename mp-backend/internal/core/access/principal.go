@@ -3,6 +3,9 @@ package access
 
 import "errors"
 
+// SystemUserID is reserved for the installation actor.
+const SystemUserID = "00000000-0000-4000-8000-000000000001"
+
 // ErrInvalidCredential covers unknown, expired and revoked credentials.
 var ErrInvalidCredential = errors.New("invalid credential")
 

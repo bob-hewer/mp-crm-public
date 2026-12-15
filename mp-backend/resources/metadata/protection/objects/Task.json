@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 2,
   "visible": true,
   "open": false,
   "objectUse": {
@@ -110,6 +110,30 @@
     },
     "predecessors": {
       "visible": true,
+      "open": false
+    },
+    "importedCompletedAt": {
+      "visible": false,
+      "open": false
+    },
+    "importedCrmRoot": {
+      "visible": false,
+      "open": false
+    },
+    "importedWorkflowStatus": {
+      "visible": false,
+      "open": false
+    },
+    "importedRollUpDueDate": {
+      "visible": false,
+      "open": false
+    },
+    "importedLocation": {
+      "visible": false,
+      "open": false
+    },
+    "importedLocationObject": {
+      "visible": false,
       "open": false
     }
   }

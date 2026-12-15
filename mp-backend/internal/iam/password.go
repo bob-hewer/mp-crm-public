@@ -104,22 +104,37 @@ func HashPassword(ctx context.Context, password string) (string, error) {
 	}
 	return passwordHeader + b64.EncodeToString(salt[:]) + "$" + b64.EncodeToString(hash), nil
 }
-func VerifyPassword(ctx context.Context, password, encoded string) (bool, error) {
-	if !usablePassword(password, 1) || len(encoded) > 160 {
-		return false, nil
+
+// SupportedVerifier checks the stored format without attempting a login.
+func SupportedVerifier(encoded string) bool {
+	_, _, ok := parseVerifier(encoded)
+	return ok
+}
+
+func parseVerifier(encoded string) ([]byte, []byte, bool) {
+	if len(encoded) > 160 {
+		return nil, nil, false
 	}
 	parts, ok := strings.CutPrefix(encoded, passwordHeader)
 	if !ok {
-		return false, nil
+		return nil, nil, false
 	}
 	a, b, ok := strings.Cut(parts, "$")
 	if !ok {
-		return false, nil
+		return nil, nil, false
 	}
 	decode := base64.RawStdEncoding.Strict()
 	salt, e1 := decode.DecodeString(a)
 	expected, e2 := decode.DecodeString(b)
 	if e1 != nil || e2 != nil || len(salt) != 16 || len(expected) != 32 || decode.EncodeToString(salt) != a || decode.EncodeToString(expected) != b {
+		return nil, nil, false
+	}
+	return salt, expected, true
+}
+
+func VerifyPassword(ctx context.Context, password, encoded string) (bool, error) {
+	salt, expected, ok := parseVerifier(encoded)
+	if !usablePassword(password, 1) || !ok {
 		return false, nil
 	}
 	hash, err := computePassword(ctx, password, salt)

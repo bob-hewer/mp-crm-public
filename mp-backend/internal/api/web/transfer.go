@@ -89,9 +89,10 @@ func (rt *Router) legacyImport(w http.ResponseWriter, r *http.Request, p iam.Pri
 			return
 		}
 		reply(w, 200, struct {
-			Selected    []string `json:"selected"`
-			Unsupported []string `json:"unsupported"`
-		}{inventory.Selected, inventory.Unsupported})
+			RestoreAvailable bool     `json:"restoreAvailable"`
+			Selected         []string `json:"selected"`
+			Unsupported      []string `json:"unsupported"`
+		}{archive.RestoreAvailable(), inventory.Selected, inventory.Unsupported})
 		return
 	}
 	result, err := archive.Process(ctx, p, choice, digest, publisher, repo)
@@ -125,9 +126,15 @@ func archiveOptions(query string, apply bool) (transfer.Selection, string, bool)
 		return selection, "", false
 	}
 	for k := range q {
-		if k != "digest" && k != "section" && k != "replace" {
+		if k != "restore" && k != "digest" && k != "section" && k != "replace" {
 			return selection, "", false
 		}
+	}
+	if flags, ok := q["restore"]; ok {
+		if len(flags) != 1 || flags[0] != "true" || q.Has("section") || q.Has("replace") {
+			return selection, "", false
+		}
+		selection.Restore = true
 	}
 	selection.Keys = q["section"]
 	selection.Replacements = map[string]string{}
