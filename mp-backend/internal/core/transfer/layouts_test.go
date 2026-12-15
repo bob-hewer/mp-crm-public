@@ -61,14 +61,9 @@ func TestLegacyTaskBuiltinLayout(t *testing.T) {
 			t.Fatal(kind, layout.Layout.Fields, groups)
 		}
 	}
-	for _, field := range []string{"subtasks", "successors", "isCrmRoot", "completedAt"} {
+	for _, field := range []string{"subtasks", "successors", "isCrmRoot", "completedAt", "importedCompletedAt", "importedCrmRoot"} {
 		if !records.ReadableField(cat, access.Principal{}, "Task", field) || records.WritableField(cat, access.Principal{}, "Task", field, false) {
 			t.Fatal("expected read-only task field", field)
-		}
-	}
-	for _, field := range []string{"importedCompletedAt", "importedCrmRoot"} {
-		if records.ReadableField(cat, access.Principal{}, "Task", field) {
-			t.Fatal("old private snapshot became readable", field)
 		}
 	}
 }

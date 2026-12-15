@@ -5,8 +5,9 @@ import userEvent from '@testing-library/user-event'
 import type { PropsWithChildren } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import type { RecordValues } from '../records'
+import type { RecordRow, RecordValues } from '../records'
 import { Tasks, useTaskLists } from './Tasks'
+import { taskLineCompletion } from './task-completion'
 import { useTaskPlan } from './task-plan'
 
 const first = '00000000-0000-4000-8000-000000000001'
@@ -122,9 +123,13 @@ it('nests visible tasks across pages and changes hierarchy through the list tab 
   expect(item()).toHaveAttribute('data-parent', second)
   expect(item()).not.toHaveAttribute('tabindex')
   expect(screen.queryByRole('checkbox')).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'List options' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Single line' }))
+  expect(item()).toHaveAttribute('data-parent', second)
   fireEvent.click(screen.getByRole('button', { name: /Collapse subtasks Conference/ }))
   expect(screen.queryByText('Prepare notes')).toBeNull()
   await userEvent.click(screen.getByRole('button', { name: 'List options' }))
+  expect(await screen.findByRole('menuitem', { name: 'Two lines' })).toBeVisible()
   await userEvent.click(await screen.findByRole('menuitem', { name: 'Show flat list' }))
   expect(item()).not.toHaveAttribute('data-parent')
   expect(screen.queryByRole('button', { name: /Expand subtasks/ })).toBeNull()
@@ -172,14 +177,14 @@ const catalog = ['Task', 'TaskList', 'TaskFolder'].map(object => ({
   object, navigation: object === 'Task', actions: ['read', 'create', 'update', 'relate'],
 }))
 function loadTasks(other: (path: string, body: Record<string, unknown>, init: RequestInit) => Response | Promise<Response>,
-  scope = 'all', schema = descriptor) {
+  scope = 'all', schema = descriptor, record: RecordRow = task) {
   const { wrapper, fetch } = setup()
   fetch.mockImplementation(async (url, init) => {
     const path = init.method + ' ' + url.slice('/api/web/'.length)
     const body = init.body ? JSON.parse(String(init.body)) : undefined
     if (init.method !== 'GET') expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('session')
     if (path === 'GET records/Task/schema') return Response.json(schema)
-    if (path === 'POST tasks/query') return Response.json({ items: [task], unseen: [first] })
+    if (path === 'POST tasks/query') return Response.json({ items: [record], unseen: [first] })
     if (path === 'POST records/Task/capabilities') return Response.json({
       revision: 'r', items: [{ id: first, version: 3, actions: ['read', 'update', 'relate'] }],
     })
@@ -328,6 +333,66 @@ it.each([
     await click(label, 'combobox')
     await click('Urgent', 'option')
   } else await click(label, 'checkbox')
+  await click('Preview changes')
+  await screen.findByText('Proposed changes')
+  await click('Apply changes')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(commands).toEqual(['POST tasks/preview', 'POST tasks/apply'])
+})
+
+it('shows task summary fields without explicit list presentation flags', async () => {
+  const projection = { ...descriptor, fields: { ...descriptor.fields, deadline: field('deadline', 'datetime') } }
+  const record = { ...task, values: { ...task.values, assigneeId: member, assigneeName: 'Alex Reid',
+    listId: list, listName: 'Production', priority: 'urgent' } }
+  loadTasks(() => failures(), 'all', projection, record)
+  const checkbox = await screen.findByRole('checkbox', { name: 'Complete task · Prepare notes' })
+  await waitFor(() => expect(checkbox).toBeEnabled())
+  for (const name of ['In progress', 'Urgent', 'Alex Reid', 'Production']) expect(screen.getByText(name)).toBeVisible()
+  expect(document.querySelector('time')).toHaveAttribute('datetime', task.values.deadline)
+})
+
+it('only enables task row completion for readable, writable targets and matching row grants', () => {
+  const show = vi.fn()
+  const controls = { dark: false, text: (action: string) => action, show, busy: false }
+  const grant = { version: task.version, actions: ['update'] }
+  expect(taskLineCompletion({ ...descriptor, object: 'Order' }, task, grant, controls)).toBeUndefined()
+  expect(taskLineCompletion(descriptor, { ...task, values: { name: 'Hidden' } }, grant, controls)).toBeUndefined()
+  expect(taskLineCompletion(descriptor, { ...task, values: { status: 'unrecognized' } }, grant, controls)).toBeUndefined()
+  expect(taskLineCompletion(descriptor, { ...task, ruleStates: { status: { visible: false } } }, grant, controls)).toBeUndefined()
+  const closed = { ...descriptor.fields.status, settings: { options: ['open', { key: 'completed', active: false }] } }
+  for (const control of [
+    taskLineCompletion({ ...descriptor, fields: { status: closed } }, task, grant, controls),
+    taskLineCompletion(descriptor, task, { ...grant, version: 2 }, controls),
+    taskLineCompletion(descriptor, task, { ...grant, actions: ['read'] }, controls),
+    taskLineCompletion(descriptor, task, grant, { ...controls, busy: true }),
+    taskLineCompletion(descriptor, { ...task, ruleStates: { status: { editable: false } } }, grant, controls),
+    taskLineCompletion(descriptor, { ...task, ruleStates: { status: { optionKeys: ['open'] } } }, grant, controls),
+  ]) {
+    expect(control?.disabled).toBe(true)
+    control?.onChange(true)
+  }
+  expect(show).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['in_progress', 'Complete task', 'completed'],
+  ['completed', 'Reopen task', 'open'],
+  ['cancelled', 'Reopen task', 'open'],
+])('uses the task row checkbox to review and confirm a change from %s', async (status, action, next) => {
+  const commands: string[] = []
+  const current = { ...task, values: { ...task.values, status } }
+  const values = next === 'completed' ? { status: next, outcome: 'Submitted' } : { status: next }
+  loadTasks((path, body) => {
+    commands.push(path)
+    expect(body).toEqual({ changes: [{ id: first, version: 3, values }] })
+    return Response.json({ items: [{ ...task, version: 4, values: { ...task.values, ...values } }] })
+  }, 'all', descriptor, current)
+  const checkbox = await screen.findByRole('checkbox', { name: action + ' · Prepare notes' })
+  await waitFor(() => expect(checkbox).toBeEnabled())
+  if (next === 'open') expect(checkbox).toBeChecked()
+  else expect(checkbox).not.toBeChecked()
+  await userEvent.click(checkbox)
+  if (next === 'completed') fireEvent.change(await screen.findByRole('textbox', { name: 'Result' }), { target: { value: 'Submitted' } })
   await click('Preview changes')
   await screen.findByText('Proposed changes')
   await click('Apply changes')

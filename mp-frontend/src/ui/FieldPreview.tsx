@@ -113,7 +113,8 @@ export function Fields({ locale: initialLocale, restricted = false, relationsOnl
                   <ExpressionSamples t={t} dark={dark} disabled={disabled} showTypes={showTypes} />
                 </div>
               </section>}
-              {!attachmentsOnly && <RelationSamples key={String(restricted)} restricted={restricted} locale={locale} t={t} dark={dark} disabled={disabled} showTypes={showTypes} />}
+              {!attachmentsOnly && <RelationSamples key={String(restricted)} restricted={restricted} table={relationsOnly}
+                locale={locale} t={t} dark={dark} disabled={disabled} showTypes={showTypes} />}
               {groups.map(([section, types]) => (
                 <section key={section} className={block}>
                   <h2 className={heading}>{t(section as keyof typeof sections)}</h2>

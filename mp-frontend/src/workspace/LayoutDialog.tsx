@@ -125,7 +125,7 @@ function FieldOptions({ dark, schema, csrfToken, name, widget, change }: Screen 
           available={columns.available.filter(key => !key.includes('.'))} order={settings?.sort}
           close={close} apply={sort => applyTable({ ...settings, sort: sort && [...sort] })} />}
         {editing === 'columns' && <ColumnSettings dark={dark} csrfToken={csrfToken} schema={{ ...source.data, fields: columns.fields }}
-          available={columns.available} fields={columns.columns} list={false} relatedTable settings={{ totals: settings?.totals }} close={close}
+          available={columns.available} fields={columns.columns} relatedTable settings={{ totals: settings?.totals }} close={close}
           styles={Object.fromEntries(Object.entries(columns.widths).map(([key, width]) => [key, { width }]))}
           apply={(fields, styles, patch) => {
             // An inaccessible imported column is not an explicit removal.

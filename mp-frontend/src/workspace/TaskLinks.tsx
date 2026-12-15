@@ -7,8 +7,10 @@ import { contextTargets, TaskContext } from './TaskCatalog'
 import { catalogQuery, quiet, useLabels, useSubject } from './runtime'
 import { updateTaskContext, type useTaskContexts } from './task-context-model'
 
-export default function TaskLinks({ dark, csrfToken, query, row, writable, onOpen }: {
+export default function TaskLinks({ dark, csrfToken, query, pages, row, writable, pending, onOpen }: {
   dark: boolean; csrfToken: string; query: ReturnType<typeof useTaskContexts>; row: RecordRow; writable: boolean
+  pages?: NonNullable<ReturnType<typeof useTaskContexts>['data']>['pages']
+  pending?: boolean
   onOpen?: (object: string, id: string) => void
 }) {
   const { t, i18n, action, problem } = useLabels(dark)
@@ -25,11 +27,12 @@ export default function TaskLinks({ dark, csrfToken, query, row, writable, onOpe
     <Alert dark={dark} tone="error" title={problem(query.error)} />
     <ButtonControl appearance={action} label={t('retry')} onClick={() => void query.refetch()} />
   </>
-  if (!query.data) return <p role="status">{t('loading')}</p>
-  const first = query.data.pages[0]
-  return <div className="grid gap-1">
+  if (!pages) return <p role="status">{t('loading')}</p>
+  const first = pages[0]
+  const locked = pending || query.isPending
+  return <div className="grid gap-1" inert={locked}>
     {!first.items.length && <p className="p-1 text-sm text-muted">{t('empty')}</p>}
-    {query.data.pages.flatMap(page => page.items).map(item => {
+    {pages.flatMap(page => page.items).map(item => {
       const caption = catalog.data?.items.find(entry => entry.object === item.object)?.label || item.object
       const label = item.title ? caption + ' · ' + item.title : caption
       return <div className="flex min-w-0 items-center justify-between gap-1" key={item.id}>
@@ -43,7 +46,7 @@ export default function TaskLinks({ dark, csrfToken, query, row, writable, onOpe
       onClick={() => void query.fetchNextPage()} />}
     {writable && first.canAttach && targets.length > 0 && <>
       <ButtonControl appearance={action} label={i18n._('tasks.context')} disabled={detach.isPending} onClick={() => add(true)} />
-      {adding && <TaskContext dark={dark} csrfToken={csrfToken} row={row} targets={targets} attachOnly close={() => add(false)} />}
+      {adding && !locked && <TaskContext dark={dark} csrfToken={csrfToken} row={row} targets={targets} attachOnly close={() => add(false)} />}
     </>}
   </div>
 }

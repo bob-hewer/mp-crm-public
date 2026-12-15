@@ -1,9 +1,13 @@
-import { IconX } from '@tabler/icons-react'
+import { IconUnlink, IconX } from '@tabler/icons-react'
 import { useEffect, useState } from 'react'
 import { avatarInitials } from '../record-images'
 import { readRelation, readRelationMembers, relationBinding } from '../relations'
 import { ButtonControl, InputControl } from './ActionControls'
-import { EditableRelation, EditableRelationCollection, type RelationRecord, type RelationValue } from './RelationControl'
+import {
+  EditableRelation, EditableRelationCollection, RelationCollection, RelationTableActions, type RelationRecord, type RelationValue,
+} from './RelationControl'
+import { CardSection } from './card/CardSection'
+import { RecordTable } from './records/RecordTable'
 import { RelationObjectSelect, type RelationObjects } from './RelationObjects'
 import type { CreateForm } from './RelationPicker'
 import { textClasses } from './typography'
@@ -175,9 +179,47 @@ function Sample(props: SampleProps & SampleOptions) {
   )
 }
 
-export function RelationSamples({ locale, restricted, mode = 'all', ...props }: SampleProps & {
+function TableSample({ t, dark, disabled, records, onCreate }: SampleProps & {
+  records: RelationRecord[]; onCreate: (record: RelationRecord) => void
+}) {
+  const [values, change] = useState<RelationValue[]>(() => records.slice(0, 2))
+  const [open, toggle] = useState(true)
+  const [creating, create] = useState(false)
+  const options = sampleOptions({ t, records, target: 'Artist', onCreate, presentation: 'rows' }, dark)
+  const action = { ...defaultAppearance, dark, variant: 'ghost', size: 'sm', tone: 'content' } as const
+  const title = t('relation_many')
+  return <div data-presentation="table" className="rounded-lg bg-surface">
+    <CrmField fieldType="relation_many" label={title} hideLabel widthUnits="full" dark={dark} disabled={disabled}>
+      {control => <RelationCollection {...control} {...options} presentation="rows" values={values} onValuesChange={change}
+        removeLabel={t('remove')} renderTable={({ pick, remove }) => (
+          <CardSection dark={dark} disclosure={{ open, change: toggle }} title={title}
+            actions={<div className="flex items-center gap-1">
+              <span className="text-sm text-muted">{values.length}</span>
+              {pick && <RelationTableActions appearance={action} pick={pick} addLabel={t('addRelationHint')} createLabel={t('create')}
+                create={{ open: () => create(true), pending: false }} />}
+            </div>}>
+            <RecordTable data={values} rowId={record => record.id ?? record.label} label={title} emptyLabel={t('empty')}
+              columns={[{ accessorKey: 'label', header: t('fullName') }]}
+              rowActions={remove ? { label: t('unlink'), render: record => record.id && (
+                <ButtonControl label={t('unlink') + ' ' + record.label} appearance={action} iconOnly leading={<IconUnlink />}
+                  onClick={() => remove(record)} />
+              ) } : undefined} />
+          </CardSection>
+        )} />}
+    </CrmField>
+    <Modal open={creating} title={t('create')} onClose={() => create(false)}>
+      {options.renderCreate({ initialName: '', onCancel: () => create(false), onCreated(record) {
+        change(previous => [...previous, record])
+        create(false)
+      } })}
+    </Modal>
+  </div>
+}
+
+export function RelationSamples({ locale, restricted, table, mode = 'all', ...props }: SampleProps & {
   locale: string
   restricted?: boolean
+  table?: boolean
   mode?: 'all' | 'single' | 'basic'
 }) {
   const { t, dark } = props
@@ -229,6 +271,7 @@ export function RelationSamples({ locale, restricted, mode = 'all', ...props }: 
     <>
       {mode === 'all' ? (
         <div className="grid w-full min-w-0 grid-cols-1 gap-3">
+          {table && !linear && !restricted && <TableSample {...props} records={artists} onCreate={record => setArtists([record, ...artists])} />}
           {presentations.map(presentation => (
             <section key={presentation} className="rounded-lg border-card border-outline bg-surface p-2 sm:p-3">
               <h2 className={`${textClasses('h6')} px-3 py-1`}>{t(headings[presentation])}</h2>

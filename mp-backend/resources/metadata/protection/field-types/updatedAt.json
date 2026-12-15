@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 2,
   "composition": {
     "visible": true,
     "editable": false
@@ -24,6 +24,12 @@
     "default": {
       "visible": false,
       "editable": false
+    },
+    "properties": {
+      "/key": {
+        "visible": true,
+        "editable": false
+      }
     }
   }
 }

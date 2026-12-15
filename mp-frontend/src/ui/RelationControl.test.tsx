@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 import { RelationCollection, RelationControl } from './RelationControl'
+import { RelationSamples } from './RelationSamples'
 import { defaultAppearance } from './control-appearance'
 
 const labels = {
@@ -21,6 +22,27 @@ function expectStaticFrames(container: HTMLElement) {
     if (frame.matches('.control-frame')) expect(frame.style.getPropertyValue('--opacity-action-normal-stroke')).toBe('0%')
   }
 }
+
+it('keeps link and create distinct in the single heading of a related table', async () => {
+  const user = userEvent.setup()
+  render(<RelationSamples table locale="en" dark={false} showTypes={false} disabled={false} t={key => key} />)
+  const heading = screen.getByRole('heading', { name: 'relation_many' })
+  const toolbar = within(heading.parentElement!)
+  const table = within(screen.getByRole('table', { name: 'relation_many' }))
+  await user.click(toolbar.getByRole('button', { name: 'addRelationHint' }))
+  const picker = within(await screen.findByRole('dialog'))
+  await user.click(picker.getByRole('checkbox', { name: 'artist' }))
+  await user.click(picker.getByRole('button', { name: 'apply' }))
+  expect(table.getByText('artist')).toBeVisible()
+  await user.click(toolbar.getByRole('button', { name: 'create' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'create' }))
+  await user.type(dialog.getByRole('textbox'), 'New member')
+  await user.click(dialog.getByRole('button', { name: 'create' }))
+  expect(table.getByText('New member')).toBeVisible()
+  await user.click(table.getByRole('button', { name: 'unlink artist' }))
+  expect(table.queryByText('artist')).toBeNull()
+  expect(table.getByText('New member')).toBeVisible()
+})
 
 it('uses record identity for duplicate titles in the list and the single-choice picker', async () => {
   const user = userEvent.setup()

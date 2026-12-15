@@ -55,7 +55,9 @@ function examples(t: CardLabels) {
   })
 }
 
-export function CardPreview({ modal = false, initialIndex = 0 }: { modal?: boolean; initialIndex?: 0 | 1 | 2 }) {
+export function CardPreview({ modal = false, initialIndex = 0, priorityEnabled = false }: {
+  modal?: boolean; initialIndex?: 0 | 1 | 2; priorityEnabled?: boolean
+}) {
   const [locale, setLocale] = useState<InterfaceLocale>('ru')
   const [dark, setDark] = useState(false)
   const { style } = usePreviewTheme(dark)
@@ -133,7 +135,7 @@ export function CardPreview({ modal = false, initialIndex = 0 }: { modal?: boole
     }
   })
   const context = { layout, dark, t }
-  const priority = task && (
+  const priority = (task || priorityEnabled) && (
     <div className="shrink-0" style={{
       '--spacing-control-xs': layout.priorityHeight + 'px', transform: 'translateY(' + layout.priorityOffset + 'px)',
     } as CSSProperties}>

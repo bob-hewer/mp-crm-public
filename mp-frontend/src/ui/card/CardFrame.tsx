@@ -164,20 +164,22 @@ export function CardTitleControl({ control, value, onChange }: {
     autoRows={2} placeholder={control.label} value={value} onValueChange={text => onChange(text.replace(/[\r\n]+/g, ' '))} />
 }
 
-export function CardHeaderButton({ dark, label, icon, onClick }: {
-  dark: boolean; label: string; icon: ReactNode; onClick?: () => void
+export function CardHeaderButton({ dark, label, icon, onClick, pending }: {
+  dark: boolean; label: string; icon: ReactNode; onClick?: () => void; pending?: boolean
 }) {
   const appearance = { ...defaultAppearance, dark, size: 'sm', fontSize: 'sm', variant: 'ghost', tone: 'content' } as const
   return <Hint content={label} placement={{ side: 'bottom' }} trigger={
-    <ButtonControl label={label} appearance={appearance} iconOnly leading={icon} focusableWhenDisabled disabled={!onClick} onClick={onClick} />
+    <ButtonControl label={label} appearance={appearance} iconOnly leading={icon} focusableWhenDisabled disabled={!onClick || pending}
+      className={pending && onClick ? 'data-disabled:opacity-100!' : undefined} onClick={onClick} />
   } />
 }
 
-export function CardToolbar({ layout, t, dark, expanded, expand, previous, next, close, children, timing, zoomLabel, closeLabel }: {
+export function CardToolbar({ layout, t, dark, expanded, pending, expand, previous, next, close, children, timing, zoomLabel, closeLabel }: {
   layout: CardLayout
   t: FrameLabels
   dark: boolean
   expanded: boolean
+  pending?: boolean
   expand?: () => void
   previous?: () => void
   next?: () => void
@@ -196,12 +198,12 @@ export function CardToolbar({ layout, t, dark, expanded, expand, previous, next,
     return () => observer.disconnect()
   }, [!!timing])
   const extra = timing?.(compact)
-  const zoom = <CardHeaderButton dark={dark} label={zoomLabel ?? t(expanded ? 'restoreCard' : 'expandCard')}
+  const zoom = <CardHeaderButton dark={dark} pending={pending} label={zoomLabel ?? t(expanded ? 'restoreCard' : 'expandCard')}
     icon={expanded ? <IconArrowsMinimize /> : <IconArrowsMaximize />} onClick={expand} />
   const navigation = <>
-    <CardHeaderButton dark={dark} label={t('prevRecord')} onClick={previous}
+    <CardHeaderButton dark={dark} pending={pending} label={t('prevRecord')} onClick={previous}
       icon={layout.horizontal ? <IconChevronLeft /> : <IconChevronUp />} />
-    <CardHeaderButton dark={dark} label={t('nextRecord')} onClick={next}
+    <CardHeaderButton dark={dark} pending={pending} label={t('nextRecord')} onClick={next}
       icon={layout.horizontal ? <IconChevronRight /> : <IconChevronDown />} />
   </>
   return (
@@ -219,7 +221,7 @@ export function CardToolbar({ layout, t, dark, expanded, expand, previous, next,
             style={{ gap: layout.actionGap }}>
             {children}
           </div>
-          <CardHeaderButton dark={dark} label={closeLabel ?? t('closeCard')} icon={<IconX />} onClick={close} />
+          <CardHeaderButton dark={dark} pending={pending} label={closeLabel ?? t('closeCard')} icon={<IconX />} onClick={close} />
         </div>
       </div>
       {layout.scheduleBelow && extra}

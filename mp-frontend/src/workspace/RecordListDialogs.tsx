@@ -8,7 +8,7 @@ import { Modal } from '../ui/Modal'
 import { CheckboxControl } from '../ui/ValueControls'
 import type { ColumnLayout } from '../ui/records/table-window'
 import { Choice, TextEntry, Toggle } from './BuilderFields'
-import { columnTotal, maxTableMeasures, parentFields, tableMeasures, type ViewSettings } from './record-view-settings'
+import { columnTotal, maxTableMeasures, tableMeasures, type ViewSettings } from './record-view-settings'
 import type { Appearance } from './RecordListRows'
 import { useLabels, type Screen } from './runtime'
 import { label } from './schema'
@@ -120,14 +120,13 @@ export function SortDialog({ dark, schema, order, available, apply, close }: Pro
   </Modal>
 }
 
-export function ColumnSettings({ dark, schema, available, fields, lines, styles, settings, list, relatedTable,
+export function ColumnSettings({ dark, schema, available, fields, lines, styles, settings, relatedTable,
   canChoose = true, sharedVisibility, busy, apply, close }: Props & Screen & {
   available: string[]
   fields: string[]
   lines?: Appearance['lines']
   styles: ColumnLayout
   settings: ViewSettings
-  list: boolean
   relatedTable?: boolean
   canChoose?: boolean
   sharedVisibility?: boolean
@@ -156,8 +155,6 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
   }
   const [width, setWidth] = useState('')
   const valid = !width || /^\d+$/.test(width) && Number(width) >= 40 && Number(width) <= 4096
-  const parents = list ? parentFields(schema) : []
-  const [parent, changeParent] = useState(settings.parentField && parents.includes(settings.parentField) ? settings.parentField : '$none')
   const visible = new Set(draft)
   const order = canChoose ? [...draft, ...available.filter(key => !visible.has(key))] : draft
   const matches = order.filter(key => (key + ' ' + label(key, schema.fields[key])).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
@@ -174,11 +171,6 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
         {height && <Choice dark={dark} label={t('rowHeight')} value={height} items={['oneLine', 'twoLines', 'fourLines']}
           display={t} change={value => resize(value === 'twoLines' || value === 'fourLines' ? value : 'oneLine')} />}
         {height && <Toggle dark={dark} label={t('lockWidths')} checked={locked} change={lock} />}
-        {!!parents.length && <>
-          <Choice dark={dark} label={t('hierarchy')} items={['$none', ...parents]} value={parent} change={changeParent}
-            display={key => key === '$none' ? t('flatList') : label(key, schema.fields[key])} />
-          {parent !== '$none' && <p className="text-sm text-muted">{t('hierarchyHint')}</p>}
-        </>}
         {selected && <div className="grid gap-2 rounded-lg border border-divider p-2">
           <h3 className="font-semibold">{label(selected, schema.fields[selected])}</h3>
           <TextEntry dark={dark} label={t('columnWidth')} description={t('widthHint')} required={false} value={width}
@@ -229,7 +221,6 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
             ...(totals && { totals }),
             ...(height && height !== lines && { lines: height }),
             ...(height && locked !== !!settings.locked && { locked }),
-            ...(parents.length && (parent !== '$none' || settings.parentField) && { parentField: parent === '$none' ? null : parent }),
           })} />
         <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
       </div>

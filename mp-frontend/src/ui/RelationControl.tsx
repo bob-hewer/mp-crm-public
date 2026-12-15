@@ -48,6 +48,22 @@ export type RelationTableSlot = (props: {
   remove?: (record: RelationRecord) => void
 }) => ReactNode
 
+export function RelationTableActions({ appearance, pick, create, addLabel, createLabel }: {
+  appearance: FieldControl['appearance']
+  pick: () => void
+  create?: { pending: boolean; open: () => void }
+  addLabel: string
+  createLabel: string
+}) {
+  return <>
+    <Hint content={addLabel} trigger={
+      <ButtonControl appearance={appearance} iconOnly leading={<IconPlus />} label={addLabel} onClick={pick} />
+    } />
+    {create && <ButtonControl appearance={appearance} label={createLabel} onClick={create.open}
+      disabled={create.pending} className="data-disabled:opacity-100!" />}
+  </>
+}
+
 type PickerCollection = Options & {
   renderTable?: RelationTableSlot
   presentation: 'rows' | 'tags'
@@ -57,6 +73,7 @@ type PickerCollection = Options & {
 
 type PillCollection = FieldControl & Pick<Options, 'records' | 'readOnly' | 'palette'> & {
   presentation: 'pills'
+  compact?: boolean
   polymorphic?: never
   recordHref?: Options['recordHref']
   memberIcon?: (key: string) => ReactNode
@@ -127,6 +144,7 @@ function ReferenceTag({ value, options, remove, shape = 'badge' }: {
     leading={'memberIcon' in options && value.id ? options.memberIcon?.(value.id) : undefined}
     accent={'memberAccent' in options && value.id ? options.memberAccent?.(value.id) : undefined}
     appearance={{ dark, variant: 'soft', tone, border: defaultAppearance.border,
+      size: 'compact' in options && options.compact ? '2xs' : undefined,
       state: options.readOnly || !hasTarget(value, polymorphic) ? 'normal' : 'auto' }} trailingAction={remove} />
 }
 
@@ -301,16 +319,17 @@ function RelationEditor(props: Single | Multiple) {
     // The host supplies only the inline entry. Selecting and removing still
     // reconcile the readable members against the entire saved collection.
     const writable = !disabled && !readOnly
+    const members = selected.map((member, index) => {
+      const canRemove = writable && hasTarget(member, polymorphic) && (!required || selected.length > 1)
+      return <ReferenceTag key={recordKey(member) || index} shape="pill" options={props} value={member}
+        remove={canRemove ? {
+          label: props.removeLabel(member.label), icon: <IconX />,
+          onClick: () => accept(editable.filter(item => recordKey(item) !== recordKey(member))),
+        } : undefined} />
+    })
     return (
-      <div role="group" aria-label={label} className="flex min-w-0 flex-wrap items-center gap-1">
-        {selected.map((member, index) => {
-          const canRemove = writable && hasTarget(member, polymorphic) && (!required || selected.length > 1)
-          return <ReferenceTag key={recordKey(member) || index} shape="pill" options={props} value={member}
-            remove={canRemove ? {
-              label: props.removeLabel(member.label), icon: <IconX />,
-              onClick: () => accept(editable.filter(item => recordKey(item) !== recordKey(member))),
-            } : undefined} />
-        })}
+      <div role="group" aria-label={label} className={`flex min-w-0 items-center gap-1 ${props.compact ? 'h-control-2xs' : 'flex-wrap'}`}>
+        {props.compact ? <div className={`flex min-w-0 items-center empty:hidden ${singleLineTags}`}>{members}</div> : members}
         {writable && props.renderAdd(candidates, add)}
       </div>
     )

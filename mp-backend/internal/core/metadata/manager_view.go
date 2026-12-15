@@ -84,14 +84,14 @@ func (c *Catalog) ManagerView() ManagerView {
 		v.OptionCatalogs = map[string]ManagerOptionCatalog{}
 		for id, list := range c.definitions.OptionCatalogs {
 			source, fixed := c.factoryCatalogs[id]
-			if fixed && !c.FieldAccess(source.object, source.field).Visible {
+			if fixed && !c.listedFieldAccess(source.object, source.field).Visible {
 				continue
 			}
 			list.Names = maps.Clone(list.Names)
 			list.Options = slices.Clone(list.Options)
 			v.OptionCatalogs[id] = ManagerOptionCatalog{
 				OptionCatalog: list, MultiUse: uses[id] > 1, PipelineBound: c.pipelineCatalogs[id],
-				ReadOnly: fixed, FactoryObject: source.object, FactoryField: source.field,
+				ReadOnly: c.readOnlyCatalog(id), FactoryObject: source.object, FactoryField: source.field,
 			}
 		}
 	}
@@ -127,8 +127,8 @@ func (c *Catalog) ManagerView() ManagerView {
 		}
 		for _, field := range slices.Sorted(maps.Keys(obj.Fields)) {
 			f := obj.Fields[field]
-			a := c.FieldAccess(key, field)
-			if !a.Visible || !fieldKeyVisible(policy.Fields[field], c.definitions.Protection["field-types/"+f.Type]) {
+			a := c.listedFieldAccess(key, field)
+			if !a.Visible {
 				continue
 			}
 			entry := ManagerFieldView{Key: field, Open: a.Open, Attributes: byField[field]}

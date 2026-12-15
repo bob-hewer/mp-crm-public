@@ -10,6 +10,8 @@ The [factory User definition](../../mp-backend/resources/metadata/definition/obj
 | `api` | Each [API key](INTEGRATIONS.md#api-key-lifecycle) has a dedicated API User. Integration requests exercise that User's current rights within the key's scopes. It has no password login. |
 | `system` | [System](../../mp-backend/internal/iam/system.go) is the installed actor for system operations. It has a stable UUID, self-referencing initial audit links and no login credential. |
 
+The system sets `User.userType`. The manager lists the field with its settings closed. The [factory policy](GO_METADATA.md#factory-protection) permits readers with the corresponding record and field grants to see the account type. The value carries no administrator or membership grant.
+
 Generic record commands cannot create or edit User accounts. [Registration and invitations](../../mp-backend/internal/postgres/accounts.go), profile operations, credential changes and API key management enforce their own rules. A display name can change independently of the login. The [credential store](../../mp-backend/internal/postgres/account_credentials.go) keeps password verifiers separate from visible User values.
 
 A human administrator maintains `Role.users`, `Group.users` and `Group.roles`. A subject receives the union of current direct and group grants. The General role applies only through assignment. A role called Administrator does not confer the separate administrator grant. See [subjects and grants](ACL.md#subjects-and-grants) for membership and resource permissions.

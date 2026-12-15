@@ -2,11 +2,10 @@ import { ButtonControl } from '../ui/ActionControls'
 import { ColorIconField } from '../ui/ColorIconField'
 import { CrmField, CrmValue } from '../ui/CrmField'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
-import { Alert } from '../ui/feedback/Feedback'
 import { Choice, Description, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import {
   boardFieldAvailable, boardTotalOperations, canGroupBoard, caption, compileFields, newField, objectValue,
-  scheduleFieldMatches, setting, withSetting,
+  priorityCatalog, scheduleFieldMatches, setting, withSetting,
   type Definition, type DraftField, type Manager, type ObjectSummary, type Settings,
 } from './builder-model'
 import { stageOptions } from './pipeline-editor'
@@ -88,6 +87,23 @@ export function BuilderSettings({ dark, item, draft, fields, catalogs, allowed, 
   }
   const pipeline = objectValue(definition.settings.pipeline)
   const stage = typeof pipeline.field === 'string' ? pipeline.field : undefined
+  const priorityId = Object.keys(catalogs).find(id => priorityCatalog(catalogs[id]))
+  const priority = active.find(([key, field]) =>
+    (key === (text('priorityField') || 'priority')) && key !== stage && key !== pipeline.selector &&
+    field.type === 'enum' && priorityId && objectValue(field.settings?.optionSource).catalogId === priorityId)
+  function togglePriority(enabled: boolean) {
+    if (!enabled) return set({ priorityEnabled: false })
+    if (priority) return set({ priorityEnabled: true, priorityField: priority[0] })
+    if (!priorityId || !canCreate || !allowed.has('enum')) return
+    // An unrelated field named priority can have a different catalog or
+    // even be a pipeline. Never retype it or replace its stored selections.
+    const taken = new Set([...Object.keys(definition.fields), ...item?.fields?.map(field => field.key) ?? []])
+    let key = 'priority'
+    for (let n = 2; taken.has(key); n++) key = 'priority' + n
+    addFields([...fields, { ...newField(), type: 'enum', key, label: b('priorityEnabled'),
+      catalog: priorityId, settings: { defaultValue: 'normal' } }])
+    set({ priorityEnabled: true, priorityField: key })
+  }
   const eligible = setting(item, 'kanbanField')?.declaration?.choices
   const boards = active.flatMap(([key, field]) => {
     if (eligible && item?.fields?.some(f => f.key === key) && !eligible.includes(key)) return []
@@ -137,6 +153,12 @@ export function BuilderSettings({ dark, item, draft, fields, catalogs, allowed, 
       {can('tasksEnabled') && <Toggle dark={dark} label={b('tasksEnabled')} checked={tasks} change={value => toggleSchedule(true, value)} />}
       {can('calendarEnabled') && <Toggle dark={dark} label={b('calendarEnabled')} checked={calendar}
         disabled={tasks} change={value => toggleSchedule(false, value)} />}
+      {can('priorityEnabled') && can('priorityField') && <Toggle dark={dark} label={b('priorityEnabled')}
+        checked={settings.priorityEnabled === true}
+        disabled={!settings.priorityEnabled && !priority && (!priorityId || !canCreate || !allowed.has('enum'))}
+        change={togglePriority} />}
+      {can('historyEnabled') && <Toggle dark={dark} label={b('historyEnabled')} checked={settings.historyEnabled !== false}
+        change={historyEnabled => set({ historyEnabled })} />}
       {tasks && can('bookingEnabled') && <Toggle dark={dark} label={b('bookingEnabled')}
         checked={settings.bookingEnabled === true} change={bookingEnabled => set({ bookingEnabled })} />}
     </div>
@@ -167,11 +189,6 @@ export function BuilderSettings({ dark, item, draft, fields, catalogs, allowed, 
           else delete next.name
           update({ ...draft, fields: next })
         }} />
-    </div>}
-    {item && can('archived') && <div>
-      <ButtonControl label={b(settings.archived ? 'restoreObject' : 'archiveObject')} appearance={action}
-        onClick={() => set({ archived: !settings.archived })} />
-      {settings.archived === true && <Alert dark={dark} tone="info" title={b('archiveHint')} />}
     </div>}
     {can('kanbanEnabled') && <section className="grid min-w-0 gap-2 border-t border-divider pt-3">
       <h2 className="text-sm font-semibold">{b('boardSettings')}</h2>

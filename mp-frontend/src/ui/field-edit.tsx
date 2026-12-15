@@ -14,6 +14,7 @@ type RecordEditor = {
   save: ReturnType<typeof createRecordPatcher>
   snapshot?: RecordRow & { object: string }
   paused?: boolean
+  checkingAccess?: boolean
   preview: (change: RelationPreview) => () => void
   error: string
   conflict: string
@@ -34,6 +35,7 @@ type FieldProps = Pick<RecordEditor, 'error' | 'conflict'> & {
   object: string
   csrfToken: string
   paused?: boolean
+  access?: 'checking' | 'granted' | 'denied'
   onPendingChange?: (pending: boolean) => void
   onSaved?: () => void
   onFailure?: (reason: unknown) => void
@@ -87,8 +89,8 @@ export function RecordFields(props: FieldProps) {
   useLayoutEffect(() => {
     if (snapshot) session.save.observe(snapshot)
     else session.save.observeVersion(version)
-    session.save.setPaused(!!props.paused)
-  }, [session, snapshot, version, props.paused])
+    session.save.setPaused(!!props.paused || props.access === 'checking', props.access !== 'denied')
+  }, [session, snapshot, version, props.paused, props.access])
   let display = props.snapshot
   if (display && detail?.id === display.id && detail.version === display.version && !display.warnings) {
     display = { ...display, warnings: detail.warnings }
@@ -99,7 +101,8 @@ export function RecordFields(props: FieldProps) {
   return (
     <RecordContext.Provider key={session.key} value={{ save: session.save, snapshot, error, conflict, preview,
       address: { object, id, fieldLabel: props.fieldLabel },
-      diagnostics, track, failure, paused: props.paused }}>
+      diagnostics, track, failure, paused: props.paused || props.access === 'checking',
+      checkingAccess: !props.paused && props.access === 'checking' }}>
       {typeof children === 'function' ? display && children(display) : children}
     </RecordContext.Provider>
   )
@@ -252,7 +255,9 @@ export function useFieldDraft<T>(
           accepted.current = baseline.current = draft
           return
         }
-        if (record.paused) throw new RecordRequestError(503)
+        // A second blur may arrive while the first write's live version is
+        // being authorized. Queue it behind that check, not a disconnection.
+        if (record.paused && !record.checkingAccess) throw new RecordRequestError(503)
         if (!writer) throw new Error('A record field needs a writable attribute mapping')
         let operation
         if (typeof writer === 'function') {

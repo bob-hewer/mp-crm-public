@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 5,
+  "RevisionVersion": 7,
   "settings": {
     "titleField": "name"
   },
@@ -30,11 +30,13 @@
     "priority": {
       "type": "enum",
       "settings": {
+        "defaultValue": "normal",
         "options": [
-          {"key": "low", "label": "low", "color": "#64748b"},
-          {"key": "normal", "label": "normal", "color": "#2563eb"},
-          {"key": "high", "label": "high", "color": "#c2410c"},
-          {"key": "urgent", "label": "urgent", "color": "#dc2626"}
+          {"key": "normal", "label": "Normal", "labels": {"ru": "Обычный", "en": "Normal"}, "color": "neutral", "icon": "flag-filled"},
+          {"key": "medium", "label": "Medium", "labels": {"ru": "Средний", "en": "Medium"}, "color": "amber", "icon": "flag-filled"},
+          {"key": "high", "label": "High", "labels": {"ru": "Высокий", "en": "High"}, "color": "red", "icon": "flag-filled"},
+          {"key": "low", "label": "Low", "labels": {"ru": "Низкий", "en": "Low"}, "color": "#64748b", "icon": "flag-filled", "active": false},
+          {"key": "urgent", "label": "Urgent", "labels": {"ru": "Срочный", "en": "Urgent"}, "color": "#dc2626", "icon": "flag-filled", "active": false}
         ]
       }
     },
@@ -203,21 +205,18 @@
     "importedCompletedAt": {
       "type": "datetime",
       "settings": {
-        "hidden": true,
         "editability": "read_only"
       }
     },
     "importedCrmRoot": {
       "type": "boolean",
       "settings": {
-        "hidden": true,
         "editability": "read_only"
       }
     },
     "importedWorkflowStatus": {
       "type": "enum",
       "settings": {
-        "hidden": true,
         "editability": "read_only",
         "options": [
           "form",
@@ -230,14 +229,12 @@
     "importedRollUpDueDate": {
       "type": "boolean",
       "settings": {
-        "hidden": true,
         "editability": "read_only"
       }
     },
     "importedLocation": {
       "type": "enum",
       "settings": {
-        "hidden": true,
         "editability": "read_only",
         "options": [
           "list",
@@ -249,7 +246,6 @@
     "importedLocationObject": {
       "type": "short_text",
       "settings": {
-        "hidden": true,
         "editability": "read_only"
       }
     }

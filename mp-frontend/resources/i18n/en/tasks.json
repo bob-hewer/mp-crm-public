@@ -9,6 +9,7 @@
   "tasks.completed": "Completed",
   "tasks.cancelled": "Cancelled",
   "tasks.low": "Low",
+  "tasks.medium": "Medium",
   "tasks.normal": "Normal",
   "tasks.high": "High",
   "tasks.urgent": "Urgent",

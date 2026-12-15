@@ -917,6 +917,12 @@ test('a full ZIP transfer lists all sections and keeps preview omissions visible
 
 test('dragging list rows persists a personal order without sending record values and formats audit timestamps', async ({ page }) => {
   const second = '09d8cc4f-db6e-498f-a4ba-07086045fecc'
+  const table = { sort: [{ field: 'name' }] }
+  const settings = { listFields: { top: ['createdAt'], bottom: [] } }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 0, values: {} }, canManage: false,
+    personal: { revision: 0, values: { 'recordViews.Deal': { tabs: { table, list: settings } } } },
+  } }), { times: 1 })
   const stamp = '2026-12-14T22:25:59.677007Z'
   const items = [id, second].map((id, i) => ({ id, version: 1, values: { name: i ? 'Beta' : 'Alpha', createdAt: stamp } }))
   const audit = { type: 'createdAt', component: 'datetime', multiple: false, create: false, update: false,
@@ -951,7 +957,9 @@ test('dragging list rows persists a personal order without sending record values
   await page.mouse.move(b.x + 24, b.y + b.height * 0.8, { steps: 10 })
   await page.mouse.up()
   const body = (await saved).request().postDataJSON()
-  expect(body.values['recordViews.Deal']).toEqual({ rowOrder: { list: [second, id] } })
+  expect(body.values['recordViews.Deal']).toEqual({
+    rowOrder: { list: [second, id] }, tabs: { table, list: { ...settings, listOrder: 'manual' } },
+  })
   await expect(rows.first()).toContainText('Beta')
   await page.reload()
   await list.click()

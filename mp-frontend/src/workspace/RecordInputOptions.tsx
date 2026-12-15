@@ -80,7 +80,6 @@ export function RecordInputOptions(props: RecordInputProps & { control: FieldCon
     <RecordScalar {...props} field={latest ? { ...field, settings: { ...field.settings, options: latest } } : field}
       control={{ ...props.control, disabled: props.control.disabled || create.isPending }}
       onCreateOption={(label, select) => create.mutate({ label, select })} />
-    {create.isPending && <span role="status">{t('loading')}</span>}
     {create.isError && <Alert tone="error" dark={dark} title={t('createOptionError')}
       dismiss={{ label: t('close'), onClick: create.reset }} />}
   </>

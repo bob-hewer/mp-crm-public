@@ -9,6 +9,7 @@ import { Filter, FilterTags } from './Filter'
 import { conjunction } from './filter-model'
 import { SearchDialog } from './RecordListDialogs'
 import { quiet, type Screen, useLabels } from './runtime'
+import { useCardDisplay } from './useCardRelations'
 import type { RelationTable } from './schema'
 import type { Membership } from './presentation'
 
@@ -55,7 +56,14 @@ export function useRelationSelection({ schema, dark, csrfToken, table, membersOf
   const { error, reload } = useDatasetPages(result, csrfToken,
     membersOf && schema ? { source: membersOf.object, target: schema.object } : undefined)
   const failed = !!error
-  const pages = failed ? undefined : result.data?.pages
+  // Keep the order and total across an unrelated card edit. A different
+  // membership, grant, filter, sort or object must start with its own result.
+  const memberScope = showTable && membersOf && schema ? [
+    schema.object, schema.revision, membersOf.object, membersOf.id, membersOf.field,
+    criteria, order, members.map(member => member.canOpen ? member.id : null),
+  ] : undefined
+  const pages = useCardDisplay(enabled ? memberScope : undefined, failed ? undefined : result.data?.pages,
+    enabled && !failed && result.isPending)
   const rows = enabled ? pages?.flatMap(page =>
     page.records.items.flatMap(row => index.get(row.id) ?? [])) ?? [] : members
   const { fetchNextPage, hasNextPage, isFetching } = result
@@ -84,9 +92,9 @@ export function useRelationSelection({ schema, dark, csrfToken, table, membersOf
       onApply={filter => change({ filter })} />}
   </>
   return {
-    rows, commands, controls, criteria, order, sort, sortable,
+    rows, commands, controls, criteria, order, sort, sortable, memberScope,
     count: enabled ? pages?.[0]?.records.total ?? rows.length : rows.length,
-    failed: enabled && failed, retry: reload, pending: enabled && result.isPending,
+    failed: enabled && failed, retry: reload, pending: enabled && result.isPending && !pages,
     orderBy: (next: typeof sort) => change({ sort: next.flatMap(({ field, desc }) => {
       const key = sortable.get(field)
       return key ? [{ field: key, desc }] : []

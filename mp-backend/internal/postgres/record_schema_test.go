@@ -16,7 +16,7 @@ func TestObjectViewDefaultsMatchReadableFields(t *testing.T) {
 		"definition/objects/Deal.json": {Data: []byte(`{"fields":{
 			"phase":{"type":"enum","settings":{"options":["a","b"]}},
 			"cost":{"type":"integer"},"from":{"type":"datetime"},"until":{"type":"datetime"}
-		},"settings":{"tasksEnabled":true,"calendarEnabled":false,"scheduleStartField":"from","scheduleEndField":"until",
+		},"settings":{"historyEnabled":false,"tasksEnabled":true,"calendarEnabled":false,"scheduleStartField":"from","scheduleEndField":"until",
 			"kanbanEnabled":false,"kanbanField":"phase","kanbanColorColumns":false,"kanbanCreateInOptions":["b"],
 			"kanbanTotalField":"cost","kanbanTotalOperation":"sum"}}`)},
 		"definition/objects/Legacy.json": {Data: []byte(`{}`)},
@@ -33,7 +33,7 @@ func TestObjectViewDefaultsMatchReadableFields(t *testing.T) {
 	partial := records.RecordSchema{Object: "Deal", Fields: map[string]records.FieldDescription{"from": {}}}
 	tx.describeObjectViews(&partial)
 	p := partial.Views
-	if p == nil || p.CalendarEnabled == nil || !*p.CalendarEnabled || p.ScheduleStartField != "from" || p.ScheduleEndField != "" ||
+	if p == nil || p.HistoryEnabled == nil || *p.HistoryEnabled || p.CalendarEnabled == nil || !*p.CalendarEnabled || p.ScheduleStartField != "from" || p.ScheduleEndField != "" ||
 		p.KanbanEnabled == nil || *p.KanbanEnabled || p.KanbanField != "" || p.KanbanTotalField != "" || p.KanbanTotalOperation != "" || len(p.KanbanCreateInOptions) != 0 {
 		t.Fatalf("unexpected restricted defaults: %+v", p)
 	}
@@ -52,6 +52,75 @@ func TestObjectViewDefaultsMatchReadableFields(t *testing.T) {
 	v = full.Views
 	if v.KanbanEnabled == nil || !*v.KanbanEnabled || v.KanbanField != "status" || len(v.KanbanCreateInOptions) != 0 {
 		t.Fatalf("pipeline did not override the board: %+v", v)
+	}
+}
+
+func TestPriorityViewDefaultsAndTaskChoices(t *testing.T) {
+	id := metadata.FieldCatalogID("Task", "priority")
+	doc := func(enabled string) *fstest.MapFile {
+		return &fstest.MapFile{Data: []byte(`{"settings":{"priorityEnabled":` + enabled + `,"priorityField":"rank"},"fields":{
+			"rank":{"type":"enum","settings":{"optionSource":{"kind":"catalog","catalogId":"` + id + `"}}}}}`)}
+	}
+	c, err := metadata.Load(resources.Factory(), fstest.MapFS{
+		"definition/objects/Deal.json":                 doc("true"),
+		"definition/objects/Lead.json":                 doc("false"),
+		metadata.CatalogDirectory + "/" + id + ".json": {Data: []byte(`{"key":"taskPriority","name":"Task · priority","options":["normal","later"]}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := &recordTx{recordModel: newRecordModel(c), decisions: map[string]metadata.RecordAccess{"Task": {Admin: true}, "Deal": {Admin: true}}}
+	for object, enabled := range map[string]bool{"Deal": true, "Lead": false} {
+		view := records.RecordSchema{Object: object}
+		tx.describeObjectViews(&view)
+		if v := view.Views; v == nil || v.PriorityEnabled == nil || *v.PriorityEnabled != enabled || v.PriorityField != "" {
+			t.Fatalf("restricted priority field exposed: %+v", v)
+		}
+		view.Fields = map[string]records.FieldDescription{"rank": {Type: "enum"}}
+		tx.describeObjectViews(&view)
+		if v := view.Views; v.PriorityField != "rank" || *v.PriorityEnabled != enabled {
+			t.Fatalf("missing priority binding: %+v", v)
+		}
+	}
+	for object, field := range map[string]string{"Task": "priority", "Deal": "rank"} {
+		out, err := tx.describeRecordField(object, field, tx.editorFields[object][field], true)
+		if err != nil || string(out.Settings["options"]) != `["normal","later"]` {
+			t.Fatal("priority picker did not receive shared choices", object, out.Settings, err)
+		}
+		delete(tx.decisions, object)
+		out, err = tx.describeRecordField(object, field, tx.editorFields[object][field], false)
+		if err != nil || len(out.Settings) > 0 {
+			t.Fatal("unauthorized priority choices", object, out.Settings, err)
+		}
+	}
+}
+
+func TestTaskRepeatPriority(t *testing.T) {
+	c, err := metadata.Load(resources.Factory(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := &recordTx{recordModel: newRecordModel(c)}
+	// All columns are supplied, so the template needs no query for masked values.
+	row := records.Row{Values: map[string]any{"tags": []any{}}}
+	for _, field := range c.Attributes("Task") {
+		if field.Field != "tags" {
+			row.Values[field.Key] = "present"
+		}
+	}
+	for _, key := range []string{"normal", "medium", "high", "urgent", "low"} {
+		row.Values["priority"] = key
+		template, err := tx.repeatTemplate(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if key == "urgent" || key == "low" {
+			if _, assigned := template["priority"]; assigned {
+				t.Fatal("retired key overrode the successor's default", key)
+			}
+		} else if template["priority"] != key {
+			t.Fatal("active priority did not carry over", key)
+		}
 	}
 }
 

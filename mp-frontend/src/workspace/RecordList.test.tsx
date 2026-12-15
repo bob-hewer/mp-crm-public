@@ -4,7 +4,10 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@te
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
+import { LiveRecordTable } from '../ui/records/LiveRecordTable'
 import { RecordList } from './RecordList'
+import { listModel, listProjection } from './list-model'
+import { ListLine } from './ListLine'
 import { cardEntry, recordOpening, useWorkspacePreferences, type WorkspaceSnapshot } from './preferences'
 import { columnTotal, mergeVisibleOrder, parentFields, shareableSettings, tabOrder, tableMeasures,
   usePersonalDocument, useViewSettings } from './record-view-settings'
@@ -698,6 +701,109 @@ function live() {
     return socket
   }
 }
+
+it('pages the live table at actual response boundaries without changing the displayed count while waiting', async () => {
+  const connect = live()
+  render(<LiveRecordTable object="Order" csrfToken="session" label="Orders" emptyLabel="Empty"
+    columns={[{ id: 'name', header: 'Name', accessorFn: row => row.values.name, sortAttribute: 'name' }]}
+    viewport={{ height: 500 }} pageSize={50} />)
+  const table = connect()
+  expect(table.sent[0]).toMatchObject({ query: { offset: 0, limit: 50, includeTotal: true } })
+  table.page(1, 'First', 'next')
+  const pager = await screen.findByRole('navigation', { name: 'Страницы записей' })
+  const next = within(pager).getByRole('button', { name: 'Следующая страница' })
+  expect(pager).toHaveTextContent('Всего записей 2')
+  await userEvent.click(next)
+  expect(next).toBeDisabled()
+  expect(pager).toHaveTextContent('1–1')
+  expect(table.sent.at(-1)).toMatchObject({ query: { offset: 1, limit: 50, includeTotal: true } })
+  table.page(2, 'Second')
+  expect(pager).toHaveTextContent('2–2')
+  expect(next).toBeDisabled()
+  await userEvent.click(within(pager).getByRole('button', { name: 'Предыдущая страница' }))
+  expect(table.sent.at(-1)).toMatchObject({ query: { offset: 0 } })
+  table.page(3, 'First', 'next')
+  expect(pager).toHaveTextContent('1–1')
+  expect(next).toBeEnabled()
+})
+
+it('uses fixed list slots and selectable pairs independently of table columns and unrelated enums', async () => {
+  const phase = { ...field, type: 'enum', attributes: [{ ...field.attributes[0], key: 'phase' }] }
+  const hidden = { ...field, settings: { presentation: { list: false } } }
+  const tags = { ...hidden, type: 'multi_enum', multiple: true }
+  const model = { ...schema, tagField: 'tags', views: { priorityEnabled: true, priorityField: 'priority' },
+    fields: { phase, priority: { ...phase, attributes: [{ ...field.attributes[0], key: 'priority' }] }, name: field, tags, hidden, owner: field } }
+  expect(listProjection({ ...model, views: { ...model.views, priorityEnabled: false } }, {})).toEqual(['name', 'tags'])
+  expect(listProjection(model, {})).toEqual(['name', 'priority', 'tags'])
+  const pipeline = { ...model, pipelines: [{ field: 'phase', key: 'orders', start: 'new', stages: ['new'], label: 'Orders' }] }
+  expect(listModel(pipeline)).toMatchObject({ title: 'name', status: 'phase', tags: 'tags', choices: ['priority', 'owner'] })
+  expect(listProjection(pipeline, { layout: 'singleLine', listFields: { top: ['owner'], bottom: ['priority'] } }))
+    .toEqual(['name', 'phase', 'owner'])
+  expect(listProjection(pipeline, { listFields: { top: ['hidden', 'phase'], bottom: ['owner'] } }))
+    .toEqual(['name', 'phase', 'tags', 'owner'])
+  expect(shareableSettings(model, [], { listFields: { top: ['owner'], bottom: ['hidden'] } })).toBe(false)
+  const connect = live()
+  const { tabs } = await open({ ...data, items: [{ ...personal, sort: [{ field: 'name' }] }] }, pipeline)
+  await userEvent.click(tabs.getByRole('tab', { name: 'List' }))
+  const list = connect()
+  expect(list.sent[0]).toMatchObject({ query: { fields: ['name', 'phase', 'priority', 'tags'] } })
+  list.page(1, 'First')
+  expect(await screen.findByRole('listitem', { name: 'Move record First' })).toHaveAttribute('tabindex', '0')
+  expect(screen.queryByText('Normal')).toBeNull()
+  await option('View settings')
+  const dialog = within(await screen.findByRole('dialog', { name: 'View settings' }))
+  expect(dialog.getAllByRole('combobox')).toHaveLength(4)
+  await userEvent.click(dialog.getAllByRole('combobox')[0])
+  await userEvent.click(await screen.findByRole('option', { name: 'owner' }))
+  await userEvent.click(dialog.getByRole('button', { name: 'Apply' }))
+  await waitFor(() => expect(list.sent.at(-1)).toMatchObject({ query: { fields: ['name', 'phase', 'priority', 'owner', 'tags'] } }))
+})
+
+it('edits tags in a list with the current row grant and sends only the tag keys at the accepted version', async () => {
+  const tags = { ...field, type: 'multi_enum', multiple: true, attributes: [{ ...field.attributes[0], key: 'tags' }] }
+  const model = { ...schema, tagField: 'tags', fields: { ...schema.fields, tags } }
+  const row = { id: first, version: 3, values: { name: 'Order', tags: [] } }
+  const client = new QueryClient()
+  const i18n = createI18n(['en'])
+  const patch = vi.fn()
+  const onOpen = vi.fn()
+  const items = [{ key: 'red', label: 'Red', color: '#ff0000', active: true }]
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url === '/api/web/tags' && init.method === 'GET') return Response.json({ version: 1, items })
+    if (url === '/api/web/tags' && init.method === 'POST') {
+      const body = JSON.parse(String(init.body))
+      expect(body).toEqual({ label: 'Blue', locale: 'en', object: 'Order', id: first })
+      items.push({ key: 'blue', label: 'Blue', color: '#0000ff', active: true })
+      return Response.json({ key: 'blue', version: 2, items })
+    }
+    expect(init.method).toBe('PATCH')
+    expect(url).toBe('/api/web/records/Order/' + first)
+    const body = JSON.parse(String(init.body))
+    patch(body)
+    return Response.json({ ...row, version: body.version + 1, values: body.values })
+  })
+  function line(access: 'granted' | 'denied', visible = true) {
+    return <I18nProvider i18n={i18n}><QueryClientProvider client={client}>
+      <ListLine row={{ ...row, ruleStates: { tags: { visible } } }} dark={false} title="Order" schema={model} layout="twoLines"
+        onOpen={onOpen} csrfToken="session" access={access} />
+    </QueryClientProvider></I18nProvider>
+  }
+  const { rerender } = render(line('granted'))
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Add tag' }))
+  await user.keyboard('Red{Enter}')
+  await waitFor(() => expect(patch).toHaveBeenLastCalledWith({ version: 3, values: { tags: ['red'] } }))
+  await user.click(screen.getByRole('button', { name: 'Add tag' }))
+  await user.keyboard('Blue{Enter}')
+  await waitFor(() => expect(patch).toHaveBeenLastCalledWith({ version: 4, values: { tags: ['red', 'blue'] } }))
+  await user.click(screen.getByRole('button', { name: 'Remove tag Red' }))
+  await waitFor(() => expect(patch).toHaveBeenLastCalledWith({ version: 5, values: { tags: ['blue'] } }))
+  expect(onOpen).not.toHaveBeenCalled()
+  rerender(line('denied'))
+  expect(screen.queryByRole('button', { name: /Add tag|Remove tag/ })).toBeNull()
+  rerender(line('granted', false))
+  expect(screen.queryByRole('group', { name: 'Tags' })).toBeNull()
+})
 
 it('uses live selection and actual short-page offsets in the list, then opens a gallery record', async () => {
   const connect = live()

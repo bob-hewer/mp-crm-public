@@ -468,7 +468,7 @@ export default function Workspace({ session, appearance }: Props) {
         directory && preferences.read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
         current && (showList || section === 'record') ?
           <CardSectionsContext.Provider value={sectionPreferences}>
-            <ObjectPage key={current.object} catalogRevision={result.data.revision} {...screen} viewSource={viewSource} showList={showList}
+            <ObjectPage key={current.object} tasksEnabled={!!tasks && (current.object === 'Task' || !!current.tasksEnabled)} catalogRevision={result.data.revision} {...screen} viewSource={viewSource} showList={showList}
               createAction={createAction} requestLeave={requestLeave}
               createInLane={canCreate && !opening ? startCreate : undefined}
               preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} item={current} />
@@ -481,7 +481,8 @@ export default function Workspace({ session, appearance }: Props) {
   </FieldSet></PreferencesContext.Provider>
 }
 
-function ObjectPage({ catalogRevision, preferences, kanbanWidth, subjectId, csrfToken, item, admin, dark, viewSource, showList, createAction, createInLane, requestLeave }: {
+function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, subjectId, csrfToken, item, admin, dark, viewSource, showList, createAction, createInLane, requestLeave }: {
+  tasksEnabled: boolean
   catalogRevision: string
   createAction?: React.ReactNode
   createInLane?: (preset: RecordValues) => void
@@ -543,7 +544,7 @@ function ObjectPage({ catalogRevision, preferences, kanbanWidth, subjectId, csrf
           onVisibleOrder={section === 'record' ? visibleOrder : undefined} open={open} />
       </Suspense>
     </div>}
-    {opening && key && data.data && <Card key={section + ':' + opening.origin}
+    {opening && key && data.data && <Card key={section + ':' + opening.origin} tasksEnabled={tasksEnabled}
       canReadRoles={!!preferences.read.data?.adminActions?.roles?.includes('read')} opening={opening}
       requestLeave={requestLeave} dark={dark} csrfToken={csrfToken} schema={data.data} id={key} admin={admin} draft={draft}
       previous={index > 0 ? order[index - 1] : undefined} next={index >= 0 ? order[index + 1] : undefined}

@@ -7,14 +7,17 @@ import (
 	"slices"
 )
 
-// Factory choices are part of the shipped service contract (for example,
-// Task.status). Derive their lists from the protected fields after applying
-// the normal field policies. Never stage them as editable installation files.
+var priorityCatalogID = FieldCatalogID("Task", "priority")
+
+// Factory choices come from protected fields. Only the shared priority
+// catalog accepts installation options while retaining its factory identity.
 func installFactoryCatalogs(defs *Definitions, factory map[string]document) (map[string]relationKey, error) {
 	bindings := map[string]relationKey{}
 	used := map[string]bool{}
-	for _, list := range defs.OptionCatalogs {
-		used[list.Key] = true
+	for id, list := range defs.OptionCatalogs {
+		if id != priorityCatalogID {
+			used[list.Key] = true
+		}
 	}
 	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {
 		shipped, _ := factory["objects/"+object+".json"]["fields"].(document)
@@ -28,8 +31,11 @@ func installFactoryCatalogs(defs *Definitions, factory map[string]document) (map
 				continue
 			}
 			id, list := NewFieldCatalog(object, field, obj, used)
-			if _, duplicate := defs.OptionCatalogs[id]; duplicate {
-				return nil, fmt.Errorf("%w: reserved factory catalog %s", ErrChangeForbidden, id)
+			if override, duplicate := defs.OptionCatalogs[id]; duplicate {
+				if id != priorityCatalogID || !list.sameIdentity(override) {
+					return nil, fmt.Errorf("%w: reserved factory catalog %s", ErrChangeForbidden, id)
+				}
+				list.Options = override.Options
 			}
 			if defs.OptionCatalogs == nil {
 				defs.OptionCatalogs = map[string]OptionCatalog{}
@@ -50,4 +56,36 @@ func installFactoryCatalogs(defs *Definitions, factory map[string]document) (map
 func (c *Catalog) IsFactoryCatalog(id string) bool {
 	_, found := c.factoryCatalogs[id]
 	return found
+}
+
+func (c *Catalog) readOnlyCatalog(id string) bool {
+	return id != priorityCatalogID && c.IsFactoryCatalog(id)
+}
+
+func (list OptionCatalog) sameIdentity(other OptionCatalog) bool {
+	return list.Name == other.Name && list.Key == other.Key && maps.Equal(list.Names, other.Names)
+}
+
+func (list OptionCatalog) HasActiveOption(key string) bool {
+	var options []json.RawMessage
+	if json.Unmarshal(list.Options, &options) != nil {
+		return false
+	}
+	for _, raw := range options {
+		var short string
+		if json.Unmarshal(raw, &short) == nil {
+			if key == short {
+				return true
+			}
+			continue
+		}
+		var item struct {
+			Key    string
+			Active *bool
+		}
+		if json.Unmarshal(raw, &item) == nil && item.Key == key {
+			return item.Active == nil || *item.Active
+		}
+	}
+	return false
 }

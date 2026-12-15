@@ -6,9 +6,10 @@ import { useDatasetUpdates } from './DatasetSubscriptions'
 import { maxTableMeasures, tableMeasures, type ViewSettings } from './record-view-settings'
 import type { Membership } from './presentation'
 import { quiet, type Screen, useLabels } from './runtime'
+import { useCardDisplay } from './useCardRelations'
 import type { useFieldDisplay } from './field-display'
 
-export function useTableTotals({ schema, fields, totals, criteria, dark, csrfToken, display, membersOf }:
+export function useTableTotals({ schema, fields, totals, criteria, dark, csrfToken, display, membersOf, memberScope }:
   Omit<Screen, 'schema'> & {
     schema?: Screen['schema']
     fields: string[]
@@ -16,6 +17,7 @@ export function useTableTotals({ schema, fields, totals, criteria, dark, csrfTok
     criteria: Criteria
     display: ReturnType<typeof useFieldDisplay>
     membersOf?: Membership
+    memberScope?: unknown[]
   }) {
   const { i18n, t } = useLabels(dark)
   const plan = schema ? tableMeasures(schema, fields, totals) : []
@@ -30,8 +32,9 @@ export function useTableTotals({ schema, fields, totals, criteria, dark, csrfTok
   const reload = () => void result.refetch()
   useDatasetUpdates(result.isError ? undefined : result.data?.scope, csrfToken, reload,
     membersOf && schema ? { source: membersOf.object, target: schema.object } : undefined)
+  const groups = useCardDisplay(memberScope && plan.length && !overLimit ? [...memberScope, body.measures] : undefined,
+    result.isSuccess ? result.data.groups : undefined, result.isPending)
   if (!schema || !plan.length) return {}
-  const groups = result.data?.groups
   if (overLimit) return { error: <Alert dark={dark} tone="warning" title={t('totalLimit')} /> }
   if (result.isError || groups && (groups.length !== 1 || groups[0].values.length !== plan.length)) {
     return { error: <LoadError error={result.error} dark={dark} reload={reload} /> }

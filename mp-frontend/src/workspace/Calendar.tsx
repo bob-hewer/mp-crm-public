@@ -139,7 +139,7 @@ export function WorkspaceCalendar({ dark, csrfToken, available, open, settings, 
   usePresentationUpdates(pages.at(-1)?.scope, csrfToken, () => { void result.refetch() })
   const moves = useCalendarMoves(sources, active.map(item => item.schema), pages, timeZone, csrfToken, result.refetch)
   const error = result.error ?? moves.error
-  return <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-auto bg-surface p-3">
+  return <div className="shell-inset flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-auto">
     {dialog && <CalendarSettings dark={dark} global sources={available} initial={settings} close={() => show(false)} apply={update} />}
     {!!failure && <div className="flex flex-wrap items-center gap-2">
       <Alert dark={dark} tone="error" title={t('saveFailed')} />
@@ -172,7 +172,7 @@ export function Calendar(props: Props) {
   const canPlan = !props.membersOf && planningObjects.has(schema.object) && !props.criteria?.filter && !props.criteria?.search
   const [planning, setPlanning] = useState(!mapping || schema.object === 'PlanningResource' && !props.options?.calendar)
   return <FieldSet usage="admin" stretch>
-    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto bg-surface p-3">
+    <div className={`flex min-h-0 flex-1 flex-col gap-2 overflow-auto ${props.membersOf ? 'bg-surface p-3' : ''}`}>
       {props.settingsOpen && props.onCloseSettings && mapping && <CalendarSettings dark={dark}
         sources={[{ schema, label: schema.object }]} initial={{ display: props.options?.display, objects: { [schema.object]: mapping } }}
         close={props.onCloseSettings} apply={next => {

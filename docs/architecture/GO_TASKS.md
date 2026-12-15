@@ -4,9 +4,17 @@
 
 The read-only fields `completedAt` and `isCrmRoot` show the completion time and whether a task represents a CRM record. A native write entering `completed` records the transaction time. Sending the same status again preserves the original instant. Leaving `completed` clears it. These changes participate in ordinary task history.
 
-[Whole-system migration](GO_LEGACY_IMPORT.md#whole-system-migration) restores the original values and history of both fields. Source workflow state, deadline rollup and original workspace placement remain hidden and read-only.
+## Imported task fields
 
-On installations that previously restored an archive, the first publication adding these fields copies explicit values from the hidden `importedCompletedAt` and `importedCrmRoot` snapshots into empty columns. The task must still be completed and its history must show no later status change for the completion time to carry over. The root flag alone creates no CRM link and triggers no synchronization. The upgrade keeps the old snapshots and history unchanged. Subsequent publications leave the native values alone, including cleared completion times.
+[Whole-system migration](GO_LEGACY_IMPORT.md#whole-system-migration) restores the original completion time and CRM root flag in the native fields. The [factory policy](GO_METADATA.md#factory-protection) also lists six read-only fields for source values. Record and field permissions apply to their values. Reading their history also requires feed access.
+
+| Field | Source value |
+| --- | --- |
+| `importedWorkflowStatus`, `importedRollUpDueDate` | Historical workflow status and deadline rollup flag |
+| `importedLocation`, `importedLocationObject` | Original task workspace and its CRM object key, when present. Access to linked records is checked separately. |
+| `importedCompletedAt`, `importedCrmRoot` | Snapshots retained from installations restored before the native fields were introduced |
+
+On those earlier installations, the first publication adding the native fields copies explicit snapshot values into empty columns. The task must still be completed and its history must show no later status change for the completion time to carry over. The root flag alone creates no CRM link and triggers no synchronization. The upgrade keeps the old snapshots and history unchanged. Subsequent publications leave the native values alone, including cleared completion times.
 
 ## Visibility and assignments
 
@@ -14,7 +22,7 @@ A list may belong to a folder. `TaskFolder.lists` is the inverse of `TaskList.fo
 
 Tasks use the same [system tag catalog](FIELD_VALUES_GO.md#system-tags) as other records. The quick editor and recurring tasks use the ordered keys in `tags`. The [v1 importer](GO_LEGACY_IMPORT.md#archive-checks) skips previous tag links.
 
-Tasks can store an optional `priority` (low, normal, high or urgent) and an `allDay` flag. They are ordinary fields subject to the same visibility and edit rules as other task fields. Repeated tasks inherit them. A [calendar mapping](GO_PRESENTATION.md#object-and-global-calendars) can use the priority colors and show whole-day events. The flag alone does not move the scheduled instants.
+Tasks use the [shared priority catalog](GO_METADATA.md#object-priority) and an `allDay` flag. Both follow the ordinary field access rules. Existing low and urgent keys remain readable as retired options. Repeated tasks keep active priorities and fall back to Normal for a retired choice. A [calendar mapping](GO_PRESENTATION.md#object-and-global-calendars) can use the priority colors and show whole-day events. The flag alone does not move the scheduled instants.
 
 The ordinary ACL applies first. The factory ownership setting includes the task's `assignee` alongside the creator. A private list restricts visibility of the list and its tasks to the list owner, its `members` and human administrators. Assignment in that list requires the owner or a member. The [visibility and assignment checks](../../mp-backend/internal/postgres/task_checks.go) use the explicit `owner` restored from v1, falling back to the creator for native lists. The read-only owner relation on lists and folders keeps the original owner distinct from members and authorship. An inaccessible private list or task supplies no display label through another record. An unseen assignment belongs to the current assignee. Reassignment resets it. Acknowledgment requires the current version and the same assignee.
 

@@ -5,6 +5,34 @@ import { bufferedRange } from './table-window'
 
 afterEach(() => vi.restoreAllMocks())
 
+it('pages after sorting, showing the total and controls even for a single page or no matches', () => {
+  const data = Array.from({ length: 51 }, (_, n) => ({ id: n + 1 }))
+  const table = (rows: typeof data) => <RecordTable data={rows} rowId={row => String(row.id)} label="Orders"
+    emptyLabel="Empty" columns={[{ accessorKey: 'id', header: 'ID' }]} pagination={{ dark: false, locale: 'en' }} />
+  const { rerender } = render(table(data))
+  const pager = screen.getByRole('navigation', { name: 'Record pages' })
+  expect(pager.previousElementSibling).toBe(screen.getByRole('table'))
+  expect(pager).toHaveTextContent('Total records 51')
+  expect(pager).toHaveTextContent('1–50')
+  const previous = screen.getByRole('button', { name: 'Previous page' })
+  const next = screen.getByRole('button', { name: 'Next page' })
+  expect(previous).toBeDisabled()
+  fireEvent.click(next)
+  expect(pager).toHaveTextContent('51–51')
+  expect(screen.getByRole('cell')).toHaveTextContent('51')
+  expect(next).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: 'ID' }))
+  fireEvent.click(screen.getByRole('button', { name: 'ID' }))
+  expect(screen.getAllByRole('cell')[0]).toHaveTextContent('51')
+  expect(previous).toBeDisabled()
+  rerender(table(data.slice(0, 3)))
+  expect(pager).toHaveTextContent('Total records 3')
+  expect(next).toBeDisabled()
+  rerender(table([]))
+  expect(pager).toHaveTextContent('Total records 0')
+  expect(screen.getByRole('cell')).toHaveTextContent('Empty')
+})
+
 it('keeps row commands outside the data projection and independent from opening or checking the row', () => {
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(480)

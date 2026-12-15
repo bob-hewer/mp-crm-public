@@ -25,7 +25,7 @@ export function TrashOverview({ dark, items, labels }: { dark: boolean; items: C
   const totals = new Map(result.data.items.map(entry => [entry.object, entry.total]))
   const nonempty = items.filter(item => totals.has(item.object))
   if (!nonempty.length) return <p className="m-auto text-muted">{labels('emptyTrash')}</p>
-  return <section aria-label={labels('trash')} className="flex-1 overflow-auto p-(--shell-gutter)">
+  return <section aria-label={labels('trash')} className="flex-1 overflow-auto shell-inset">
     <ul className="max-w-3xl divide-y divide-divider rounded-lg border border-divider bg-surface">
       {nonempty.map(item => <li key={item.object}>
         <Link to={'/crm/trash/' + item.object} className="flex items-center justify-between gap-3 px-3 py-2 text-content hover:underline">

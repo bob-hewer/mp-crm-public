@@ -1,19 +1,18 @@
 import { I18nProvider } from '@lingui/react'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useMemo, useRef, useState } from 'react'
+import en from '../../resources/i18n/en/card-choices.json'
+import ru from '../../resources/i18n/ru/card-choices.json'
 import { createI18n } from '../i18n'
+import { defaultPriorities } from './card/CardPriority'
 import { ButtonControl, dialogSecondary } from './ActionControls'
 import { CatalogDialog, type CatalogValue } from './CatalogDialog'
 import { ControlPortalContext } from './control-portal'
 import { usePreviewTheme } from './preview-theme'
 
 const sample: CatalogValue = {
-  key: 'priority', name: 'Приоритет',
-  options: [
-    { key: 'urgent', label: 'Срочно', color: 'rose', icon: 'flame', labels: { en: 'Urgent' } },
-    { key: 'normal', label: 'Обычный', color: 'primary', labels: { en: 'Normal' } },
-    { key: 'later', label: 'Позже', color: 'teal', icon: 'clock', labels: { en: 'Later' } },
-  ],
+  key: 'priority', name: ru.priority,
+  options: defaultPriorities.map(item => ({ ...item, label: ru[item.key], labels: { en: en[item.key] } })),
 }
 
 function Example({ dark, locale, empty }: { dark: boolean; locale: 'ru' | 'en'; empty: boolean }) {
@@ -28,7 +27,7 @@ function Example({ dark, locale, empty }: { dark: boolean; locale: 'ru' | 'en'; 
       <div ref={portal} />
       <ControlPortalContext.Provider value={portal}>
         <ButtonControl label={value.name || i18n._('builder.addCatalog')} appearance={dialogSecondary(dark)} onClick={() => show(true)} />
-        {open && <CatalogDialog dark={dark} source={value} creating={!value.name}
+        {open && <CatalogDialog dark={dark} system={empty ? undefined : 'priority'} source={value} creating={!value.name}
           usages={['Order.priority', 'Task.priority']} onClose={() => show(false)}
           onSave={next => { setValue(next); show(false) }} />}
       </ControlPortalContext.Provider>

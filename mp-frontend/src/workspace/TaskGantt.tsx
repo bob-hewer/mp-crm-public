@@ -99,7 +99,7 @@ export function TaskGantt(props: Props) {
   const partial = !!more || project.incomplete
   const editable = project.tasks.some(task => grants.get(task.id)?.actions.includes('update'))
   return <>
-    <div className="flex flex-wrap items-center gap-2 px-2 text-sm text-muted">
+    <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
       {more && <span role="status">{text('partial')} · {rows.length}{total !== undefined && ' / ' + total}</span>}
       {more && <ButtonControl label={t('more')} appearance={action} disabled={busy} onClick={more} />}
       {project.tasks.length !== rows.length && <span>{text('unscheduled')} · {rows.length - project.tasks.length}</span>}
@@ -117,7 +117,7 @@ export function TaskGantt(props: Props) {
     {feedback}
     {resourceError && failure(resourceError)}
     {!project.tasks.length && !combined ? <p role="status" className="p-3">{text('noScheduled')}</p> :
-      <div className="flex min-h-0 flex-1 flex-col overflow-auto p-2">
+      <div className="flex min-h-0 flex-1 flex-col overflow-auto">
         <GanttView context={context} today={today} tasks={data.tasks} assigneeName={assigneeName} text={labels}
           open={open} onPropose={next => propose(changesForPlan(schema, { ...project, tasks: data.tasks }, next, grants, data.users))}
           canAuto={editable && !partial}

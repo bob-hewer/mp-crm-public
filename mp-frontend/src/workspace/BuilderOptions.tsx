@@ -4,11 +4,11 @@ import { useState } from 'react'
 import { RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { CatalogChoices, CatalogDialog } from '../ui/CatalogDialog'
-import { optionLabel, type CatalogOption, type CatalogValue } from '../ui/catalog-model'
+import { legacyPriority, optionLabel, type CatalogOption, type CatalogValue } from '../ui/catalog-model'
 import { Hint } from '../ui/Hint'
 import { RecordTable } from '../ui/records/RecordTable'
 import { Choice, TextEntry, useBuilderLabels } from './BuilderFields'
-import { catalogLabels, objectValue, receipt, setting, type Manager, type Settings } from './builder-model'
+import { catalogLabels, objectValue, priorityCatalog, receipt, setting, type Manager, type Settings } from './builder-model'
 import { quiet, useSubject } from './runtime'
 import { storeTagCatalog, tagCatalog, type TagCatalog } from './tag-catalog'
 
@@ -30,11 +30,11 @@ export function catalogOptions(entries: Value[]): CatalogOption[] {
   })
 }
 
-function catalogSummary(entries: Value[], locale: string) {
-  const options = catalogOptions(entries)
+function catalogSummary(entries: Value[], locale: string, priority = false) {
+  const options = catalogOptions(entries).filter(option => !priority || !legacyPriority(option))
   return {
     names: options.map(entry => optionLabel(entry, locale)).join(', '), keys: options.map(entry => entry.key),
-    active: options.filter(entry => entry.active !== false).length, total: entries.length,
+    active: options.filter(entry => entry.active !== false).length, total: options.length,
   }
 }
 
@@ -63,7 +63,7 @@ export function CatalogDirectory({ dark, data, open, canManage, tags }: {
   const usages = catalogUsages(data)
   const lists = Object.entries(data.optionCatalogs).map(([id, catalog]) => ({
     id, key: catalog.key ?? '', label: catalog.displayName || catalog.name, usages: usages.get(id) ?? [],
-    ...catalogSummary(catalog.options, i18n.locale),
+    ...catalogSummary(catalog.options, i18n.locale, priorityCatalog(catalog)),
   }))
   if (tags) lists.unshift({ id: 'tags', key: 'tags', label: b('tagCatalog'), usages: [b('allObjects')], ...catalogSummary(tags.items, i18n.locale) })
   const rows = lists.filter(row => [row.label, row.id, row.key, row.names, ...row.keys, ...row.usages].join(' ').toLocaleLowerCase(i18n.locale)
@@ -126,6 +126,7 @@ export function SharedOptions({ dark, csrfToken, data, selected, editable, onDir
   const status = useCatalogStatus(dark, !save.isPending && source.revision !== data.revision, save.error, reload)
   const keys = Object.entries(data.optionCatalogs).flatMap(([id, entry]) => id !== selected && entry.key ? [entry.key] : [])
   return <CatalogDialog {...status} dark={dark} creating={selected === 'new'} readOnly={!editable || list?.readOnly}
+    system={priorityCatalog(list) ? 'priority' : undefined}
     source={source.value} keys={keys} multiUse={list?.multiUse} usages={catalogUsages(data).get(selected) ?? []}
     onClose={cancel} onDirty={onDirty} saving={save.isPending} onSave={value => save.mutate(value, { onSuccess: saved })} />
 }
@@ -148,7 +149,7 @@ export function TagOptions({ dark, csrfToken, data, editable, onDirty, cancel, s
     },
   })
   const status = useCatalogStatus(dark, !save.isPending && source.version !== data.version, save.error, reload)
-  return <CatalogDialog {...status} dark={dark} tags readOnly={!editable} usages={[b('allObjects')]}
+  return <CatalogDialog {...status} dark={dark} system="tags" readOnly={!editable} usages={[b('allObjects')]}
     source={{ name: b('tagCatalog'), key: 'tags', options: source.items }} onClose={cancel} onDirty={onDirty}
     saving={save.isPending} onSave={value => save.mutate(value, { onSuccess: saved })} />
 }
@@ -183,6 +184,7 @@ export function FieldCatalog({ dark, catalogs, objects, id, options, select, upd
   const usages = id ? catalogUsages({ objects }).get(id) ?? [] : []
   return <>
     <CatalogChoices key={id} dark={dark} options={options} usages={usages} multiUse={list?.multiUse}
+      system={priorityCatalog(list) ? 'priority' : undefined}
       readOnly={readOnly || Boolean(id && (!list || list.readOnly))} onChange={update} onBlocked={onBlocked}
       sourcePicker={<Choice dark={dark} label={b('optionSource')} disabled={!select}
         value={id || '$local'} items={['$local', ...lists.keys()]} display={key => lists.get(key) ?? b('localOptions')}

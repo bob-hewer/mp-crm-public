@@ -292,6 +292,7 @@ test('relation folders use the localized field and target names while keeping th
     ] } })
   })
   await page.goto('/crm/Order/record/' + id)
+  await page.getByRole('tab', { name: 'Файлы', exact: true }).click()
   const tree = page.getByRole('treegrid', { name: 'Файлы' })
   await tree.getByRole('row', { name: 'Артисты', exact: true }).click()
   await expect.poll(() => [...visited]).toEqual(['artistsSync'])
@@ -302,8 +303,10 @@ test('relation folders use the localized field and target names while keeping th
 test('imported card sections align with widgets and remember the bottom discussion per layout', async ({ page }) => {
   const base = { title: '', style: 'linear', labelWidth: 160, width: 'full', rows: [] }
   const layout = { revision: 'r', version: 3, fields: ['stage'], content: [{
-    title: 'Main', sections: [{ title: 'Data', columns: 1 }, { title: '', columns: 1 }],
-    groups: [{ ...base, widget: 'fields', rows: [['stage']] }, { ...base, section: 1, widget: 'history' }],
+    title: 'Main', sections: [{ title: 'Data', columns: 1 }, { title: '', columns: 1 }, { title: '', columns: 1 }],
+    groups: [{ ...base, widget: 'fields', rows: [['stage']] },
+      { ...base, section: 1, widget: 'fields', title: 'More', rows: [['stage']] },
+      { ...base, section: 2, widget: 'history' }],
   }] }
   for (const variant of ['compact', 'detail']) {
     await page.route('**/api/web/records/Order/layouts/' + variant, route => route.fulfill({ json: { schema, layout } }))
@@ -314,7 +317,18 @@ test('imported card sections align with widgets and remember the bottom discussi
   const sections = [card.locator('[data-layout-section="0"]'), card.locator('[data-layout-section="1"]'),
     card.locator('[data-card-block="comments"]')]
   await expect(sections[2].getByRole('textbox', { name: 'Record comment' })).toBeVisible()
-  const headings = ['Data', 'History', 'Comments'].map(name => card.getByRole('button', { name, exact: true }))
+  const editor = sections[2].getByRole('textbox', { name: 'Record comment' })
+  await editor.click()
+  await editor.pressSequentially('Keep this draft')
+  await expect(card.locator('[data-layout-section="2"]')).toHaveCount(0)
+  await card.getByRole('tab', { name: 'History' }).click()
+  await expect(card.getByRole('tabpanel', { name: 'History' })).toBeVisible()
+  await expect(editor).toHaveText('Keep this draft')
+  await card.getByRole('tab', { name: 'Main' }).click()
+  await expect(editor).toHaveText('Keep this draft')
+  await editor.press('ControlOrMeta+a')
+  await editor.press('Backspace')
+  const headings = ['Data', 'More', 'Comments'].map(name => card.getByRole('button', { name, exact: true }))
   const saved = page.waitForResponse(response => response.url().endsWith('/workspace/preferences') &&
     response.request().postDataJSON().values.cardSections?.['Order.compact']?.open.comments === false)
   for (const heading of headings) await heading.click()
@@ -435,6 +449,21 @@ test('imported table defaults and creation form use the current schema', async (
   await page.goto('/crm/Order')
   await expect(page.getByRole('columnheader', { name: /Subject/ })).toHaveAttribute('aria-sort', 'descending')
   await expect(page.getByRole('columnheader', { name: /Stage/ })).toHaveCount(0)
+  const pager = page.getByRole('navigation', { name: 'Record pages' })
+  await expect(pager).toContainText('Total records 1')
+  await expect(pager.getByRole('button', { name: 'Next page' })).toBeDisabled()
+  await expect(pager.getByRole('button', { name: 'Previous page' })).toBeDisabled()
+  const area = page.getByTestId('work-area')
+  const box = (await area.boundingBox())!
+  const viewport = (await page.getByRole('table').locator('..').boundingBox())!
+  expect(viewport.x).toBeCloseTo(box.x + 5, 0)
+  expect(viewport.width).toBeCloseTo(box.width - 10, 0)
+  expect(viewport.y + viewport.height).toBeCloseTo(box.y + box.height - 5, 0)
+  const grid = (await page.getByRole('table').boundingBox())!
+  expect((await pager.boundingBox())!.y).toBeCloseTo(grid.y + grid.height, 0)
+  expect(grid.height).toBeLessThan(viewport.height)
+  await expect(area.locator('.shell-inset')).toHaveCSS('background-color',
+    await page.locator('[data-shell=header]').evaluate(node => getComputedStyle(node).backgroundColor))
   await page.getByRole('tab', { name: 'Table' }).hover()
   await page.getByRole('button', { name: 'View options' }).click()
   await page.getByRole('menuitem', { name: 'Columns', exact: true }).click()
@@ -1112,6 +1141,42 @@ test('one Shell view bar navigates saved table presets with the keyboard and res
   await expect(page.getByRole('columnheader', { name: 'Stage' })).toBeVisible()
 })
 
+test('a long table scrolls to the record count and pages without skipping rows', async ({ page }) => {
+  const requests: { offset: number; limit: number; includeTotal: boolean }[] = []
+  await page.routeWebSocket('**/api/web/live', socket => {
+    socket.onMessage(message => {
+      const { query } = JSON.parse(String(message))
+      requests.push(query)
+      const items = Array.from({ length: Math.min(query.limit, 51 - query.offset) }, (_, index) => {
+        const n = index + query.offset + 1
+        return { version: 1, id: '439d64f1-2432-4453-a3ba-' + String(n).padStart(12, '0'), values: { name: 'Order ' + n } }
+      })
+      socket.send(JSON.stringify({ type: requests.length === 1 ? 'ready' : 'update',
+        selection: requests.length, cursor: requests.length,
+        page: { items, order: items.map(row => row.id), total: 51, nextCursor: query.offset ? '' : 'next' } }))
+    })
+  })
+  await page.goto('/crm/Order')
+  const grid = page.getByRole('table')
+  const viewport = grid.locator('..')
+  const pages = page.getByRole('navigation', { name: 'Record pages' })
+  await expect(pages).toContainText('Total records 51')
+  expect(requests[0]).toMatchObject({ offset: 0, limit: 50, includeTotal: true })
+  await expect(pages).not.toBeInViewport()
+  await viewport.evaluate(el => { el.scrollTop = el.scrollHeight })
+  await expect(pages).toBeInViewport()
+  await expect(pages).toContainText('1–50')
+  await expect(grid.getByRole('link', { name: 'Order 50' })).toBeVisible()
+  await pages.getByRole('button', { name: 'Next page' }).click()
+  await expect(grid.getByRole('link', { name: 'Order 51' })).toBeVisible()
+  await expect(pages).toContainText('51–51')
+  expect(requests.at(-1)).toMatchObject({ offset: 50, limit: 50, includeTotal: true })
+  expect(await viewport.evaluate(el => el.scrollTop)).toBe(0)
+  await pages.getByRole('button', { name: 'Previous page' }).click()
+  await expect(grid.getByRole('link', { name: 'Order 1', exact: true })).toBeVisible()
+  await expect(pages).not.toBeInViewport()
+})
+
 test('select all covers other live windows and keeps unchecked rows out of bulk operations', async ({ page }) => {
   const second = '07bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
   await page.routeWebSocket('**/api/web/live', socket => {
@@ -1131,11 +1196,16 @@ test('select all covers other live windows and keeps unchecked rows out of bulk 
   await page.goto('/crm/Order')
   const grid = page.getByRole('table')
   const all = grid.getByRole('checkbox', { name: 'Select all' })
+  const pages = page.getByRole('navigation', { name: 'Record pages' })
+  await expect(pages).toContainText('Total records 2')
+  await expect(pages).toContainText('1–1')
   await all.check()
   await expect(grid.getByRole('checkbox', { name: 'First' })).toBeChecked()
   await page.getByRole('button', { name: 'Next page' }).click()
   const row = grid.getByRole('checkbox', { name: 'Second' })
   await expect(row).toBeChecked()
+  await expect(pages).toContainText('2–2')
+  await expect(pages.getByRole('button', { name: 'Next page' })).toBeDisabled()
   await row.uncheck()
   await expect(all).toHaveAttribute('aria-checked', 'mixed')
   await page.getByRole('tab', { name: 'Table' }).hover()

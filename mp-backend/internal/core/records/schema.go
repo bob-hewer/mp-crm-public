@@ -30,6 +30,9 @@ type RecordSchema struct {
 // ViewDefaults contains browser presentation settings for the readable fields
 // of this object. A missing switch keeps automatic view discovery.
 type ViewDefaults struct {
+	HistoryEnabled        *bool    `json:"historyEnabled,omitempty"`
+	PriorityEnabled       *bool    `json:"priorityEnabled,omitempty"`
+	PriorityField         string   `json:"priorityField,omitempty"`
 	CalendarEnabled       *bool    `json:"calendarEnabled,omitempty"`
 	ScheduleStartField    string   `json:"scheduleStartField,omitempty"`
 	ScheduleEndField      string   `json:"scheduleEndField,omitempty"`

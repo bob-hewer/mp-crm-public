@@ -368,6 +368,12 @@ func (t *recordTx) repeatTemplate(row records.Row) (map[string]any, error) {
 	if values["repeat"] == nil || values["name"] == nil {
 		return nil, records.ErrForbidden
 	}
+	// A new occurrence uses the default if the old priority was retired.
+	if priority, ok := values["priority"].(string); ok {
+		if id := t.cat.OptionSource("Task", "priority"); id != "" && !t.defs.OptionCatalogs[id].HasActiveOption(priority) {
+			delete(values, "priority")
+		}
+	}
 	// Copy only the system multi_enum keys. A masked collection is safe
 	// to omit only when it was never assigned or was explicitly cleared.
 	if key := t.cat.TagField("Task"); key != "" {

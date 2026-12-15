@@ -1,6 +1,7 @@
 import { Fragment } from 'react'
 import type { RecordProjection, RecordValues } from '../records'
 import { CrmField, CrmValue } from '../ui/CrmField'
+import type { SectionDisclosure } from '../ui/card/CardSection'
 import { contactList, displayContact, displayUrl } from '../ui/contact-value'
 import { fieldFeedback } from '../ui/feedback/messages'
 import { FieldSet } from '../ui/field-presentation'
@@ -24,13 +25,14 @@ export type RecordInputProps = {
   dark: boolean
   mode: 'saved' | 'create' | 'transition' | 'admin' | 'createMember'
   cardTitle?: boolean
-  cardTags?: boolean
+  cardTags?: boolean | 'compact'
   publishing?: (busy: boolean) => void
   hideLabel?: boolean
   relationView?: Placement['relationView']
+  relationSection?: { title: string; height: number; disclosure: SectionDisclosure }
   tables?: Placement['tables']
   allowAdd?: boolean
-  createMember?: (target: Schema) => (() => void) | undefined
+  createMember?: (target: Schema) => { pending: boolean; open: () => void } | undefined
   relatedDrafts?: readonly RecordProjection[]
   onEditMember?: (target: Schema, id: string) => void
   candidateSource?: { object: string; id: string; draftRevision: number }

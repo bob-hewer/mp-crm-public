@@ -1,4 +1,4 @@
-import { Activity, CardBody } from './CardBody'
+import { Activity, activityTabs, CardBody } from './CardBody'
 import { Fragment, useState, type CSSProperties, type ReactNode } from 'react'
 import { avatarInitials } from '../../record-images'
 import { ButtonControl } from '../ActionControls'
@@ -23,7 +23,7 @@ import { useCardLabels, type CardLabels } from './card-labels'
 import type { CardLayout } from './card-layout'
 import { CardSection as Section } from './CardSection'
 
-type Layout = Pick<CardLayout, 'padding' | 'gap' | 'labelWidth' | 'sectionHeight' | 'rowHeight' | 'fieldColumns' | 'commentsBottom' | 'tabTone' | 'historyTab' | 'tagHeight'>
+type Layout = Pick<CardLayout, 'padding' | 'gap' | 'labelWidth' | 'sectionHeight' | 'rowHeight' | 'fieldColumns' | 'commentsBottom' | 'tabTone' | 'tasksTab' | 'historyTab' | 'tagHeight'>
 
 export type CardBodyValue = {
   owner: string | null
@@ -117,7 +117,6 @@ export function CardPreviewBody({ task, locale, dark, tags, editor, stages, layo
   const date = calendarFormats[locale].format
   const { copy } = useFieldPresentation()
   const [tab, setTab] = useState('details')
-  const activeTab = tab === 'history' && !layout.historyTab ? 'details' : tab
   const people = cardPeople(t)
   const [anna, self] = people
   const boards = (['design', 'production'] as const).map(id => ({ id, canOpen: true, label: t(id) }))
@@ -134,6 +133,17 @@ export function CardPreviewBody({ task, locale, dark, tags, editor, stages, layo
       text: t('attached') + ' · ' + t(task ? 'measurements' : 'contract') },
     { eventId: 1, at: createdAt, author: <RecordLabel record={self} dark={dark} size="xs" />, text: t('createdRecord') },
   ]} />
+  const views = {
+    tasks: layout.tasksTab && { name: t('tasks'), count: tasks.length, content: <CardTasks tasks={tasks} t={t} dark={dark} /> },
+    files: { name: t('attachments'), count: graph.count, keepMounted: true,
+      content: <CardFiles entries={graph.entries} t={t} dark={dark} locale={locale} /> },
+    history: layout.historyTab && { name: t('history'), content: <div className="pt-3">{history}</div> },
+  }
+  const services = activityTabs.flatMap(id => {
+    const view = views[id]
+    return view ? [{ id, surface: true, ...view }] : []
+  })
+  const activeTab = services.some(view => view.id === tab) ? tab : 'details'
   const tagRow = tags && (
     <CrmField fieldType="multi_enum" widthUnits="full" dark={dark} label={choices('tags')} hideLabel>
       {tags}
@@ -167,13 +177,8 @@ export function CardPreviewBody({ task, locale, dark, tags, editor, stages, layo
                 </div>
               </FieldSet>
             </Section>
-            {!layout.historyTab && <Section {...section} title={t('history')}>{history}</Section>}
       </> },
-      { id: 'files', name: t('attachments'), count: graph.count, keepMounted: true, surface: true,
-        content: <CardFiles entries={graph.entries} t={t} dark={dark} locale={locale} /> },
-      { id: 'tasks', name: t('tasks'), count: tasks.length, surface: true,
-        content: <CardTasks tasks={tasks} t={t} dark={dark} /> },
-      ...layout.historyTab ? [{ id: 'history', name: t('history'), surface: true, content: <div className="pt-3">{history}</div> }] : [],
+      ...services,
     ]}>
           <FieldSet layout="linear" locale={locale}>
             <div className={`grid min-w-0 ${columns}`} style={dimensions}>

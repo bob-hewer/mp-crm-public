@@ -123,6 +123,7 @@ func extendEditorSchemas(s map[string]obj) {
 	limits := object(obj{"integer": bounds, "duration": bounds, "decimal": object(obj{"maxLength": integer}, "maxLength"), "collection": object(obj{"maxItems": integer}, "maxItems")}, "integer", "duration", "decimal", "collection")
 	s["RecordSchema"]["properties"].(obj)["validation"] = object(obj{"version": obj{"const": 1}, "limits": limits}, "version", "limits")
 	s["RecordSchema"]["properties"].(obj)["views"] = obj{"type": "object", "additionalProperties": false, "properties": obj{
+		"historyEnabled": boolean, "priorityEnabled": boolean, "priorityField": text,
 		"calendarEnabled": boolean, "scheduleStartField": text, "scheduleEndField": text,
 		"scheduleAllDayField": text, "scheduleDurationField": text, "kanbanEnabled": boolean,
 		"kanbanField": text, "kanbanColorColumns": boolean, "kanbanCreateInOptions": array(text),

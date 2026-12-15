@@ -1,7 +1,7 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { setupI18n } from '@lingui/core'
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { IconCalendar, IconLayoutGrid, IconLayoutKanban, IconList, IconMusic, IconSearch, IconTable, IconX } from '@tabler/icons-react'
+import { IconCalendar, IconLayoutGrid, IconLayoutKanban, IconList, IconSearch, IconTable, IconX } from '@tabler/icons-react'
 import { useMemo, useState } from 'react'
 import en from '../../../resources/i18n/en/record-views.json'
 import ru from '../../../resources/i18n/ru/record-views.json'
@@ -16,6 +16,9 @@ import { Showcase } from '../Showcase'
 import { Tag } from '../Tag'
 import { CheckboxControl, SwitchControl } from '../ValueControls'
 import { buttonTone } from '../button-preview'
+import { CardTags, type CardTag } from '../card/CardTags'
+import { PriorityTag, type Priority } from '../card/CardPriority'
+import { frameLabels } from '../card/card-frame-labels'
 import { defaultAppearance } from '../control-appearance'
 import { textClasses } from '../typography'
 import { RecordBoard } from './RecordBoard'
@@ -28,13 +31,14 @@ import { RecordTable, RecordTitleLink, type RecordColumns } from './RecordTable'
 
 const messages = { en, ru: ru satisfies typeof en }
 const stages = { received: 'blue', active: 'violet', review: 'amber', done: 'emerald' } as const
+const tags = { music: 'violet', studio: 'blue', voice: 'teal', live: 'rose', cinema: 'amber' } as const
 const owners = { ownerA: 'text-blue-500', ownerB: 'text-violet-500', ownerC: 'text-rose-500', ownerD: 'text-teal-500' }
 const views = { table: IconTable, list: IconList, kanban: IconLayoutKanban, gallery: IconLayoutGrid }
 type View = keyof typeof views
 const groupOptions = ['ungrouped', 'stage', 'client', 'owner'] as const
 const imageModes = ['cover', 'avatar'] as const
 type GroupOption = typeof groupOptions[number]
-type Props = { view?: View; virtual?: boolean }
+type Props = { view?: View; virtual?: boolean; completion?: boolean }
 type Stage = keyof typeof stages
 type Message = keyof typeof en
 type Translate = (key: Message) => string
@@ -43,18 +47,18 @@ const viewKeys = Object.keys(views) as View[]
 
 // Stable keys keep local edits independent of the language and active view.
 const orders = [
-  ['2048', 'album', 'clientA', 'ownerA', '2026-12-22', 245000, 'active'],
-  ['2047', 'podcast', 'clientC', 'ownerB', '2026-12-19', 32000, 'received'],
-  ['2046', 'book', 'clientE', 'ownerD', '2026-12-16', 168000, 'review'],
-  ['2045', 'commercial', 'clientB', 'ownerC', '2026-12-15', 18000, 'received'],
-  ['2044', 'concert', 'clientA', 'ownerB', '2026-12-18', 89000, 'active'],
-  ['2043', 'film', 'clientD', 'ownerA', '2026-12-26', 124000, 'received'],
-  ['2042', 'vocals', 'clientA', 'ownerC', '2026-12-12', 46000, 'done'],
-  ['2041', 'trailer', 'clientD', 'ownerD', '2026-12-15', 54000, 'review'],
-  ['2040', 'sample', 'clientF', 'ownerC', '2026-12-21', 97000, 'active'],
-  ['2039', 'interview', 'clientB', 'ownerB', '2026-12-10', 16000, 'done'],
-  ['2038', 'master', 'clientC', 'ownerD', '2026-12-14', 63000, 'review'],
-  ['2037', 'series', 'clientF', 'ownerA', '2026-12-09', 81000, 'done'],
+  ['2048', 'album', 'clientA', 'ownerA', '2026-12-22', 245000, 'active', 'high', ['music', 'studio']],
+  ['2047', 'podcast', 'clientC', 'ownerB', '2026-12-19', 32000, 'received', 'normal', ['voice']],
+  ['2046', 'book', 'clientE', 'ownerD', '2026-12-16', 168000, 'review', 'medium', ['studio', 'voice']],
+  ['2045', 'commercial', 'clientB', 'ownerC', '2026-12-15', 18000, 'received', 'normal', []],
+  ['2044', 'concert', 'clientA', 'ownerB', '2026-12-18', 89000, 'active', 'high', ['music', 'live']],
+  ['2043', 'film', 'clientD', 'ownerA', '2026-12-26', 124000, 'received', 'normal', ['cinema', 'music']],
+  ['2042', 'vocals', 'clientA', 'ownerC', '2026-12-12', 46000, 'done', 'normal', ['voice', 'music']],
+  ['2041', 'trailer', 'clientD', 'ownerD', '2026-12-15', 54000, 'review', 'medium', ['cinema', 'voice']],
+  ['2040', 'sample', 'clientF', 'ownerC', '2026-12-21', 97000, 'active', 'normal', []],
+  ['2039', 'interview', 'clientB', 'ownerB', '2026-12-10', 16000, 'done', 'normal', ['voice']],
+  ['2038', 'master', 'clientC', 'ownerD', '2026-12-14', 63000, 'review', 'high', ['studio']],
+  ['2037', 'series', 'clientF', 'ownerA', '2026-12-09', 81000, 'done', 'normal', ['cinema']],
 ] as const
 
 const orderParents: Record<string, string | undefined> = {
@@ -71,6 +75,8 @@ type Order = Assignment & {
   deadline: string
   budget: number
   stage: Stage
+  priority: Priority
+  tags: readonly (keyof typeof tags)[]
 }
 
 function person(row: Order) {
@@ -127,10 +133,10 @@ function OrderDialog({ order, t, dark, onClose, apply, amount, date }: {
   )
 }
 
-function Orders({ locale, dark, view, virtual }: Props & { locale: keyof typeof messages; dark: boolean }) {
+function Orders({ locale, dark, view, virtual, completion }: Props & { locale: keyof typeof messages; dark: boolean }) {
   const [groupBy, group] = useState<GroupOption>('ungrouped')
   const [hierarchical, setHierarchical] = useState(false)
-  const [lineLayout, setLineLayout] = useState<LineLayout>('singleLine')
+  const [lineLayout, setLineLayout] = useState<LineLayout>(completion ? 'twoLines' : 'singleLine')
   const [parents, setParents] = useState(orderParents)
   const [showDone, setShowDone] = useState(true)
   const [checked, setChecked] = useState<Set<string>>(new Set())
@@ -139,6 +145,8 @@ function Orders({ locale, dark, view, virtual }: Props & { locale: keyof typeof 
   const [changes, change] = useState<Record<string, Partial<Assignment>>>({})
   const [ordered, reorder] = useState<readonly (typeof orders)[number][]>(orders)
   const [assignments, assign] = useState<Record<string, Stage>>({})
+  const [extraTags, addTags] = useState<CardTag[]>([])
+  const [rowTags, setRowTags] = useState<Record<string, string[]>>({})
   const [query, search] = useState('')
   const [selected, select] = useState<string>()
   const [current, setView] = useState<View>(view ?? 'table')
@@ -146,6 +154,15 @@ function Orders({ locale, dark, view, virtual }: Props & { locale: keyof typeof 
     const i18n = setupI18n({ locale, messages })
     return key => i18n._(key)
   }, [locale])
+  const tagOptions = [
+    ...(Object.keys(tags) as (keyof typeof tags)[]).map(id => ({ id, name: t(id), color: tags[id] })),
+    ...extraTags,
+  ]
+  function createTag(name: string) {
+    const tag = { id: crypto.randomUUID(), name }
+    addTags(previous => [...previous, tag])
+    return tag
+  }
   const amount = useMemo(() => new Intl.NumberFormat(locale, {
     style: 'currency', currency: 'RUB', maximumFractionDigits: 0,
   }).format, [locale])
@@ -153,13 +170,13 @@ function Orders({ locale, dark, view, virtual }: Props & { locale: keyof typeof 
   const date = (row: Order) => <time dateTime={row.deadline}>{format.format(new Date(row.deadline))}</time>
   const count = virtual && view === 'table' ? 25000 : ordered.length
   const allRecords = useMemo<Order[]>(() => Array.from({ length: count }, (_, index) => {
-    const [reference, title, client, owner, deadline, budget, stage] = ordered[index % ordered.length]
+    const [reference, title, client, owner, deadline, budget, stage, priority, tags] = ordered[index % ordered.length]
     const id = count > ordered.length ? String(10000 + index) : reference
     const clientKey = changes[id]?.clientKey ?? client
     const ownerKey = changes[id]?.ownerKey ?? owner
     return {
       id, title: t(title), clientKey, client: t(clientKey), ownerKey, owner: t(ownerKey),
-      avatarColor: owners[ownerKey], deadline, budget, stage: assignments[id] ?? stage,
+      avatarColor: owners[ownerKey], deadline, budget, stage: assignments[id] ?? stage, priority, tags,
     }
   }), [t, ordered, assignments, changes, count])
   const data = useMemo(() => {
@@ -170,6 +187,7 @@ function Orders({ locale, dark, view, virtual }: Props & { locale: keyof typeof 
   const badge = (stage: Stage) => (
     <Tag label={t(stage)} shape="badge" appearance={{ dark, border, variant: 'soft', tone: buttonTone(dark, stages[stage]) }} />
   )
+  const priority = (row: Order) => <PriorityTag value={row.priority} dark={dark} locale={locale} />
   const columns = useMemo<RecordColumns<Order>>(() => [
     { accessorKey: 'title', header: t('name'), cell: ({ row }) => (
       <RecordTitleLink href={'#order-' + row.original.id} onOpen={() => select(row.original.id)}>
@@ -225,6 +243,7 @@ function Orders({ locale, dark, view, virtual }: Props & { locale: keyof typeof 
   function content(mode: View) {
     if (mode === 'table') return (
       <RecordTable label={t('table')} columns={columns} data={data} rowId={row => row.id} alignEnd={['budget']} emptyLabel={t('empty')}
+        pagination={{ dark, locale }}
         onRowOpen={row => select(row.id)}
         selectAll={rows => {
           const all = !!rows.length && rows.every(item => checked.has(item.id))
@@ -261,10 +280,18 @@ function Orders({ locale, dark, view, virtual }: Props & { locale: keyof typeof 
           summary: subtotal, onMove: moveToGroup, collapseAllLabel: t('collapseAll'), expandAllLabel: t('expandAll'),
         }}>
         {(row, branch) => (
-          <RecordLine layout={lineLayout} branch={branch} title={row.title} reference={<>№ {row.id}</>} icon={<IconMusic aria-hidden className="size-icon-sm" />}
-            detail={row.client} status={badge(row.stage)} person={lineLayout === 'singleLine' ? person(row) : row.owner}
-            date={date(row)} amount={amount(row.budget)} onOpen={() => select(row.id)}
-            selection={{
+          <RecordLine layout={lineLayout} branch={branch} title={row.title} status={badge(row.stage)} onOpen={() => select(row.id)}
+            tags={<CardTags compact dark={dark} locale={locale} options={tagOptions}
+              value={rowTags[row.id] ?? [...row.tags]} onCreate={createTag}
+              onChange={value => setRowTags(previous => ({ ...previous, [row.id]: value }))} />}
+            topRight={lineLayout === 'twoLines' ? [priority(row), person(row)] :
+              [completion ? priority(row) : <>№ {row.id}</>, date(row)]}
+            bottomRight={[date(row), row.client]}
+            completion={completion ? {
+              dark, label: frameLabels[locale]('completeRecord') + ' ' + row.title, checked: row.stage === 'done',
+              onChange: checked => move(row, checked ? 'done' : 'active'),
+            } : undefined}
+            selection={completion ? undefined : {
               dark, label: t('select') + ' ' + row.title, checked: checked.has(row.id),
               onChange: value => check([row], value),
             }} />
@@ -385,5 +412,6 @@ export const Default: Story = {}
 export const Table: Story = { args: { view: 'table' } }
 export const VirtualTable: Story = { args: { view: 'table', virtual: true } }
 export const List: Story = { args: { view: 'list' } }
+export const ListWithCompletion: Story = { args: { view: 'list', completion: true } }
 export const Kanban: Story = { args: { view: 'kanban' } }
 export const Gallery: Story = { args: { view: 'gallery' } }

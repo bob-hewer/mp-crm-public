@@ -187,19 +187,23 @@ export function useMemberCreation(props: Props) {
     return { version: editor.snapshot.version, members, polymorphic }
   }
   function command(field: string, target: Schema, existing?: string) {
-    if (editing || disabled || editor?.paused) return
+    if (editing) return
     const links = membership(field, target, existing)
     if (!links) return
     const same = (node: DraftNode | RecordProjection) => node.id === existing && node.object === target.object
     const child = relatedDrafts?.find(same)
     if (existing && !child) return
     const filters = Object.values(target.fields).some(field => field.create && field.relation && fieldVisible(field, 'create'))
-    return () => {
+    // Keep an authorized command in place during an unrelated autosave.
+    // Always use the current membership and version when the guard lifts.
+    const pending = !!(disabled || editor?.paused)
+    return { pending, open() {
+      if (pending) return
       save.reset()
       setDraft({ field, ...links, target, invalid: {}, existing: !!child, changes: {},
         candidates: filters ? candidateDraft(target.object, csrfToken, props.relatedInputs?.find(same)?.values) : undefined,
         child: child ?? { object: target.object, id: crypto.randomUUID(), values: {} } })
-    }
+    } }
   }
 
   if (!draft) return { command }

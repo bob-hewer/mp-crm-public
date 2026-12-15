@@ -120,7 +120,7 @@ func Compile(input Definitions) (*Catalog, error) {
 	}
 	catalog.indexActiveMembers()
 	for _, name := range slices.Sorted(maps.Keys(defs.Objects)) {
-		if err := catalog.validateBoard(name); err != nil {
+		if err := catalog.validateObjectViews(name); err != nil {
 			return nil, AtObjectSource(name, err)
 		}
 	}

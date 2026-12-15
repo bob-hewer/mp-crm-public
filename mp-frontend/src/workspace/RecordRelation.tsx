@@ -2,8 +2,9 @@ import { skipToken, useQueries, useQuery } from '@tanstack/react-query'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { queryRecords, RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
 import { readRelation, readRelationMembers, relationBinding, relationCandidate } from '../relations'
-import { IconArrowsMaximize, IconPlus, IconUnlink, IconX } from '@tabler/icons-react'
+import { IconArrowsMaximize, IconUnlink, IconX } from '@tabler/icons-react'
 import { ButtonControl } from '../ui/ActionControls'
+import { CardSection } from '../ui/card/CardSection'
 import { Alert } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
 import { RecordTable, RecordTitleLink, type TableWindow } from '../ui/records/RecordTable'
@@ -11,7 +12,8 @@ import { RelationObjectSelect } from '../ui/RelationObjects'
 import type { FieldControl } from '../ui/CrmField'
 import { useFieldDraft, useRecordEditor } from '../ui/field-edit'
 import {
-  EditableRelation, EditableRelationCollection, RelationCollection, RelationControl, type RelationRecord, type RelationTableSlot, type RelationValue,
+  EditableRelation, EditableRelationCollection, RelationCollection, RelationControl, RelationTableActions,
+  type RelationRecord, type RelationTableSlot, type RelationValue,
 } from '../ui/RelationControl'
 import { useInputLabels } from './input-labels'
 import type { RecordInputProps } from './RecordInput'
@@ -25,6 +27,7 @@ import { publishedViewSettings } from './record-view-settings'
 import { workspaceQuery } from './preferences'
 import { resourceName, sectionIdOf, useResourceSections } from './useResourceSections'
 import { useRelationColumns } from './useRelationColumns'
+import { useCardDisplay } from './useCardRelations'
 import { useRelationSelection } from './useRelationSelection'
 import { editableColumn, useRelationCell } from './useRelationCell'
 import { useTableTotals } from './useTableTotals'
@@ -117,7 +120,8 @@ function ResourceRelation(props: Props) {
       return byId
     },
   })
-  const saved = membership && linked.isSuccess ? linked.data : undefined
+  const saved = useCardDisplay(membership && [row.id, name, schema?.revision, members.map(member => member.id)],
+    linked.isSuccess ? linked.data : undefined, linked.isPending)
   const canShowName = (item: RecordRow) => (!schema || !!schema.fields.name) && item.ruleStates?.name?.visible !== false
   const needsCategory = schema?.fields.section && (candidates.some(item => canShowName(item) && sectionIdOf(item)) ||
     members.some(member => {
@@ -306,7 +310,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
   const { records, failed } = edit
   const totals = table?.totals
   const summary = useTableTotals({ dark, csrfToken, schema, fields: selection?.columns ?? [], display,
-    criteria: view.criteria, totals: version && showTable ? totals : undefined, membersOf })
+    criteria: view.criteria, totals: version && showTable ? totals : undefined, membersOf, memberScope: view.memberScope })
   const action = { ...control.appearance, variant: 'ghost', size: 'sm', tone: 'content' } as const
   const data = view.rows.map((member, index) => ({ member, index }))
   type Row = typeof data[number]
@@ -331,7 +335,6 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
   }
   const columnLayout = Object.fromEntries(Object.entries(selection?.widths ?? {}).map(([id, width]) => [id, { width }]))
   if (edit.column) columnLayout[edit.column] = { width: Math.max(columnLayout[edit.column]?.width ?? 0, 320) }
-  const create = !edit.active && pick && schema && createMember?.(schema)
   function close() {
     if (edit.active) return
     select('table')
@@ -357,21 +360,22 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
     }
     return <Alert dark={dark} tone="warning" title={t('relationLoadFailed')} />
   }
+  const section = !expanded && props.relationSection
   const heading = <div className="flex min-w-0 flex-wrap items-center gap-1">
-    <strong className="truncate">{control.label}</strong>
+    {!section && <strong className="truncate">{control.label}</strong>}
     <span className="me-auto text-sm text-muted">{showTable && (view.pending ? '…' : view.count)}</span>
     {modes.length > 1 && modes.map(key => <ButtonControl key={key} label={labels.t(key === 'kanban' ? 'board' : key)} disabled={edit.active}
       appearance={mode === key ? labels.primary : labels.action} aria-pressed={mode === key} onClick={() => select(key)} />)}
     {!edit.active && view.commands}
     {edit.cancelButton}
     {!edit.active && polymorphic && <RelationObjectSelect config={polymorphic} value={filter} appearance={action} onChange={key => { select('table'); choose(key) }} />}
-    {!edit.active && pick && <ButtonControl appearance={action} iconOnly leading={<IconPlus />} label={t('addRelationHint')} onClick={pick} />}
-    {create && <ButtonControl appearance={action} label={t('create')} onClick={create} />}
+    {!edit.active && pick && <RelationTableActions appearance={action} pick={pick} create={schema && createMember?.(schema)}
+      addLabel={t('addRelationHint')} createLabel={t('create')} />}
     <ButtonControl appearance={action} iconOnly leading={expanded ? <IconX /> : <IconArrowsMaximize />}
       disabled={edit.active} label={expanded ? t('close') : t('expandRelation') + ' ' + control.label} onClick={expanded ? close : () => expand(true)} />
   </div>
   const content = <>
-    {heading}
+    {!section && heading}
     {!edit.active && view.controls}
     {edit.error}
     {summary.error}
@@ -415,7 +419,9 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
         <ButtonControl appearance={action} label={t('unlink') + ' ' + memberLabel(member)} iconOnly leading={<IconUnlink />}
           onClick={() => remove(member)} /> } : undefined} />}
   </>
-  return expanded ? <Modal open onClose={close} title={control.label}>
+  if (expanded) return <Modal open onClose={close} title={control.label}>
     <div className="grid w-[94vw] min-w-0 grid-cols-1 gap-1">{content}</div>
-  </Modal> : <div className="grid min-w-0 grid-cols-1 gap-1">{content}</div>
+  </Modal>
+  const panel = <div className="grid min-w-0 grid-cols-1 gap-1">{content}</div>
+  return section ? <CardSection {...section} dark={dark} actions={heading}>{panel}</CardSection> : panel
 }

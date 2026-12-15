@@ -33,7 +33,7 @@ export type TaskEdit = {
   object: TaskObject; mode: TaskMode; initial?: RecordValues
 } & ({ draft: TaskDraft; row?: never } | { row: RecordRow; draft?: never })
 export type TaskChange = { id: string; version: number; values: RecordValues }
-type TaskGrant = { version: number; actions: readonly string[] }
+export type TaskGrant = { version: number; actions: readonly string[] }
 export type TaskRights = ReadonlyMap<string, TaskGrant>
 
 export function taskName(row: RecordRow) {

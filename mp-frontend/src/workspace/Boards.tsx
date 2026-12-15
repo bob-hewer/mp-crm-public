@@ -347,7 +347,7 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
         ? t('capacity') : b('moveFailed')} />
       {move.variables && <ButtonControl appearance={action} label={b('open')} onClick={() => open(move.variables.row.id)} />}
     </div>}
-    <div className="min-h-0 flex-1 overflow-auto p-(--shell-gutter)">
+    <div className="min-h-0 flex-1 overflow-auto">
       <RecordBoard<RecordRow> columns={columns} label={b('board')} emptyLabel={t('empty')} columnWidth={width} readOnly={!canMove}
         moveLabel={row => t('move') + ' · ' + name(row)} rowId={row => row.id}
         pending={move.isPending || prompt?.drop.acl === current.scope.acl}
@@ -387,7 +387,7 @@ export function Analytics(props: Props) {
     props.onCloseSettings?.()
   }
   return <FieldSet usage="admin" locale={i18n.locale}>
-    <section className="min-h-0 flex-1 overflow-auto p-(--shell-gutter)">
+    <section className="min-h-0 flex-1 overflow-auto">
       {props.settingsOpen && props.onCloseSettings && <Modal open onClose={close} title={t('viewSettings')}>
         <div className="grid max-h-[80dvh] w-96 max-w-full grid-cols-1 gap-3 overflow-auto p-3">
           <Toggle dark={dark} label={i18n._('dashboard.summary')} checked={!!summary} change={checked =>

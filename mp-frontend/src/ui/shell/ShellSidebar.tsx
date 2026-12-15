@@ -199,8 +199,7 @@ export function ShellLayout({ locale, settings, dark, menu, rail, sidebar, tools
             collapsed={menu.collapsed} setCollapsed={menu.setCollapsed} />
         </div>
         {/* The flush table shares its top border with the bar above it. */}
-        <main data-testid="work-area" className="@container relative flex min-w-0 flex-1 flex-col data-flush:[&_table]:border-t-0"
-          data-flush={settings.sizes.gutter === 0 || undefined}>
+        <main data-testid="work-area" className="@container relative flex min-w-0 flex-1 flex-col [&_table]:border-t-0">
           {children}
         </main>
         {tools}

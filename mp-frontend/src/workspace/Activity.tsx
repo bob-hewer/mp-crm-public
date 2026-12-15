@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { useContext, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { z } from 'zod'
-import { queryAttachmentTree, queryCardTasks, recordRow, request } from '../records'
+import { queryAttachmentTree, queryCardTasks, RecordRequestError, recordRow, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { calendarFormats } from '../ui/calendar-values'
 import { Activity as CardActivity } from '../ui/card/CardBody'
@@ -25,6 +25,7 @@ import { localDateTime, useFieldDisplay } from './field-display'
 type Props = Screen & {
   id: string; focusComments?: string; onOpen?: (object: string, id: string) => void
   onDiscussionDenied?: (denied: boolean) => void
+  onFilesDenied?: (id: string) => void
 }
 type Widget = 'comments' | 'tasks' | 'history' | 'files'
 
@@ -138,7 +139,7 @@ function Tasks({ schema, id, csrfToken, dark, onOpen }: Props) {
 
 type Folder = { object: string; id: string; field: string }
 type FileBranch = { path: Folder[]; field?: string; prefix: string; render: RenderFile }
-function Files({ schema, id, csrfToken, dark, branch }: Props & { branch?: FileBranch }) {
+function Files({ schema, id, csrfToken, dark, branch, onFilesDenied }: Props & { branch?: FileBranch }) {
   const { t, action, problem, i18n } = useLabels(dark)
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
   const labels = frameLabels[locale]
@@ -164,6 +165,11 @@ function Files({ schema, id, csrfToken, dark, branch }: Props & { branch?: FileB
       { field, path: path.length ? path : undefined, offset: pageParam }, signal),
     getNextPageParam: page => page.nextOffset,
   })
+  // Only a denial at the root applies to the whole tab. A linked record may
+  // be inaccessible without affecting the other folders in the graph.
+  useEffect(() => {
+    if (!branch && files.error instanceof RecordRequestError && files.error.status === 403) onFilesDenied?.(id)
+  }, [branch, files.error, id, onFilesDenied])
   function entries(render: RenderFile) {
     const feedback = (name: string, content: React.ReactNode) =>
       render({ kind: 'feedback', id: prefix + '/$feedback', name, content })

@@ -29,6 +29,10 @@ async function begin(item: Locator) {
   const preview = page.locator('[data-row-preview]')
   await expect(preview).toBeVisible()
   await expect(preview).toHaveText((await item.textContent())!)
+  // The grouped row has one divider and the preview has its own frame.
+  // Their contents must take up exactly the same height while dragging.
+  const contentHeight = await item.locator(':scope > div').evaluate(node => node.clientHeight)
+  expect(await preview.locator(':scope > div').evaluate(node => node.clientHeight)).toBe(contentHeight)
   await expect(preview.locator('time')).toBeVisible()
   await expect(preview.locator('button[role=checkbox]')).toHaveCount(1)
   await expect(item).toHaveAttribute('data-drop-slot', 'true')

@@ -120,14 +120,20 @@ export function setting(item: FieldSummary | undefined, key: string) {
   return item?.properties?.find(p => p.path === '/settings/' + key)
 }
 
+export function priorityCatalog(list?: Manager['optionCatalogs'][string]) {
+  return list?.factoryObject === 'Task' && list.factoryField === 'priority'
+}
+
 // These captions only decorate the visible manager summary. Never insert a
 // translated default into the authored definition sent for publication.
 export function managerCaptions(data: Manager, locale: string): Manager {
   const optionCatalogs = Object.fromEntries(Object.entries(data.optionCatalogs).map(([id, list]) => {
     const { factoryObject: object, factoryField: key } = list
-    const displayName = object && key
-      ? [factoryCaptions(object, locale)?.label ?? object, factoryFieldCaption(object, key, locale) ?? key].join(' · ')
-      : list.names?.[locale === 'ru' ? 'ru' : 'en']
+    let displayName = list.names?.[locale === 'ru' ? 'ru' : 'en']
+    if (object && key) {
+      const field = factoryFieldCaption(object, key, locale) ?? key
+      displayName = priorityCatalog(list) ? field : [factoryCaptions(object, locale)?.label ?? object, field].join(' · ')
+    }
     return [id, { ...list, displayName }]
   }))
   return { ...data, optionCatalogs, objects: data.objects.map(item => ({

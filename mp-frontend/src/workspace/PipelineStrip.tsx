@@ -15,6 +15,7 @@ import { arrows, elapsed, paint, pipeline, transitionRecord, type Edge } from '.
 import { usePipelineLabels } from './pipeline-labels'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useLabels } from './runtime'
+import { useCardDisplay } from './useCardRelations'
 import { TransitionDialog, TransitionFailure } from './TransitionDialog'
 
 type Props = Screen & { row: RecordProjection; version: number; paused: boolean; refresh: () => void }
@@ -44,7 +45,9 @@ export function PipelineStrip(props: Props) {
     },
     getNextPageParam: page => page?.nextBefore,
   })
-  const state = stages.data?.pages[0]
+  const pages = useCardDisplay([path, schema.revision], stages.isError && !stages.isFetchNextPageError
+    ? undefined : stages.data?.pages, stages.isPending)
+  const state = pages?.[0]
   useLayoutEffect(() => {
     if (!track.current) return
     const resize = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width))
@@ -65,17 +68,25 @@ export function PipelineStrip(props: Props) {
       if (reason instanceof RecordRequestError && reason.status === 409 && reason.code !== 'PIPELINE_CAPACITY') props.refresh()
     },
   })
+  // Dialogs and retry keys belong to a specific transition source version.
+  useLayoutEffect(() => {
+    setHistory(false)
+    choose(undefined)
+    previous.current = undefined
+    send.reset()
+  }, [path, version, schema.revision, send.reset])
   const reload = <ButtonControl label={t('reload')} appearance={{ ...action, size: 'md' }} disabled={stages.isFetching}
     onClick={() => { props.refresh(); void stages.refetch() }} />
   if (stages.isError && !state) return <div className="flex items-center gap-2">
     <Alert dark={dark} tone="error" title={problem(stages.error)} />{reload}
   </div>
-  if (!stages.data || !state || !schema.fields[state.field]) return null
+  if (!pages || !state || !schema.fields[state.field] || row.ruleStates?.[state.field]?.visible === false) return null
+  if (stages.isPending && (state.modelRevision !== schema.revision || row.values[state.field] !== state.stage)) return null
   const field = schema.fields[state.field]
   const choices = options(field)
   const option = (key: string) => choices.find(item => item.key === key)
   const name = (key: string) => option(key)?.label || key
-  const visits = stages.data.pages.flatMap(page => page?.history ?? [])
+  const visits = pages.flatMap(page => page?.history ?? [])
   const order = arrows(state.stage, visits, state.transitions)
   // Incoming history is linear. Unvisited alternatives share one position
   // after the current stage, so no sequence is implied between siblings.
@@ -84,12 +95,12 @@ export function PipelineStrip(props: Props) {
     .map(key => order.indexOf(key) <= current ? [key] : order.slice(current + 1, current + 4))
   const visible = slots.flat()
   const ended = state.kind === 'success' || state.kind === 'failure'
-  const stale = state.version !== version || state.modelRevision !== schema.revision
+  const stale = !stages.isPending && (state.version !== version || state.modelRevision !== schema.revision)
   const latest = state.history[0]
   const visit = !stale && latest?.stage === state.stage && !latest.exitedAt ? latest : undefined
   const locked = paused || send.isPending || stale
   function select(target: Edge) {
-    if (locked) return
+    if (locked || stages.isPending) return
     send.reset()
     if (!target.required?.length) { send.mutate({ target }); return }
     choose(target)
@@ -100,7 +111,7 @@ export function PipelineStrip(props: Props) {
   const reopen = commands(state.transitions.filter(e => e.kind === 'reopen'))
   const extra = commands(state.transitions.filter(e => e.kind === 'move' && !visible.includes(e.to)))
   const date = new Intl.DateTimeFormat(i18n.locale, { timeZone, dateStyle: 'medium', timeStyle: 'medium' })
-  return <section aria-label={t('stages')} className="grid gap-2 border-b border-divider p-3">
+  return <section aria-label={t('stages')} className="grid gap-2 border-b border-divider p-3" inert={stages.isPending}>
     {stale && <div className="flex items-center gap-2"><Alert dark={dark} tone="warning" title={p('stale')} />{reload}</div>}
     <div className="flex flex-wrap items-center gap-2">
       <div className="me-auto flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">

@@ -8,34 +8,88 @@ import { textClasses } from '../typography'
 export const lineLayouts = ['singleLine', 'twoLines'] as const
 export type LineLayout = typeof lineLayouts[number]
 
+type LineCheck = { dark: boolean; label: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }
+
 type LineProps = {
   layout: LineLayout
   title: string
-  reference: ReactNode
+  reference?: ReactNode
   icon?: ReactNode
   branch?: ReactNode
-  detail: ReactNode
-  status: ReactNode
-  person: ReactNode
-  date: ReactNode
-  amount: ReactNode
+  detail?: ReactNode
+  status?: ReactNode
+  person?: ReactNode
+  date?: ReactNode
+  amount?: ReactNode
+  tags?: ReactNode
+  /** Field slots are supplied from the right edge towards the title. */
+  topRight?: readonly ReactNode[]
+  bottomRight?: readonly ReactNode[]
   onOpen: () => void
-  selection?: { dark: boolean; label: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }
+  selection?: LineCheck
+  completion?: LineCheck
 }
 
-export function RecordLine({ layout, title, reference, icon, branch, detail, status, person, date, amount, onOpen, selection }: LineProps) {
+function lineCheck(control?: LineCheck) {
+  return control && (
+    <div className="flex w-control-md shrink-0 justify-center">
+      <CheckboxControl appearance={{ ...defaultAppearance, variant: 'none', dark: control.dark }} label={control.label}
+        checked={control.checked} disabled={control.disabled} onCheckedChange={control.onChange}>{false}</CheckboxControl>
+    </div>
+  )
+}
+
+function rightFields(fields?: readonly ReactNode[]) {
+  if (!fields?.length) return null
+  // Keep the DOM in reading order. Give the outermost field first claim on
+  // the available space, but reserve most of a narrow line for the title.
+  const [edge, inner] = fields
+  return <div className="ms-auto flex min-w-0 max-w-2/5 shrink-0 items-center justify-end gap-3 overflow-x-clip text-end tabular-nums @md/line:max-w-1/2">
+    <span className="min-w-0 truncate empty:hidden">{inner}</span>
+    <span className="max-w-full shrink-0 truncate empty:hidden">{edge}</span>
+  </div>
+}
+
+export function RecordLine({ layout, title, reference, icon, branch, detail, status, person, date, amount,
+  tags, topRight, bottomRight, onOpen, selection, completion }: LineProps) {
   const name = (
     <Hint onlyOverflow content={title} trigger={
       <Button type="button" data-record-title="" className="min-w-0 cursor-pointer truncate text-start font-semibold hover:text-record-link hover:underline"
         onClick={onOpen}>{title}</Button>
     } />
   )
-  const checkbox = selection && (
-    <div className="flex w-control-md shrink-0 justify-center">
-      <CheckboxControl appearance={{ ...defaultAppearance, variant: 'none', dark: selection.dark }} label={selection.label}
-        checked={selection.checked} disabled={selection.disabled} onCheckedChange={selection.onChange}>{false}</CheckboxControl>
-    </div>
-  )
+  const checkbox = lineCheck(selection)
+  const fixedFields = reference !== undefined || detail !== undefined || person !== undefined || date !== undefined || amount !== undefined
+  if (!fixedFields || tags !== undefined || topRight || bottomRight || completion) {
+    const controls = selection || completion
+    // The branch arrow aligns under the selection mark in an outline.
+    // Completion owns its full column, including the space below the mark.
+    const lower = selection && !completion && branch
+      ? 'col-span-2 ps-[calc((var(--spacing-control-md)-var(--spacing-icon-2xs))/2)]'
+      : controls ? 'col-start-2' : ''
+    return (
+      <div className={`@container/line grid min-w-0 flex-1 items-center gap-1 whitespace-nowrap ${controls ? 'grid-cols-[auto_minmax(0,1fr)]' : 'grid-cols-1'}`}>
+        {controls && <div className="flex gap-1">{checkbox}{lineCheck(completion)}</div>}
+        <div className="flex h-control-md min-w-0 items-center gap-2">
+          {layout === 'singleLine' && branch}
+          {icon && <span className="hidden shrink-0 text-muted @md/line:inline-flex">{icon}</span>}
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              {name}
+              {status && <span className="max-w-1/3 shrink-0 truncate">{status}</span>}
+            </div>
+            {rightFields(topRight)}
+          </div>
+        </div>
+        {layout === 'twoLines' && <div className={`flex h-[1lh] min-w-0 items-center gap-2 text-muted
+          [&_.tag-frame]:max-h-control-2xs [&>div]:max-h-control-2xs [&>div]:overflow-hidden ${textClasses('small')} ${lower}`}>
+          {branch}
+          <div className="flex min-w-0 flex-1 items-center gap-1">{tags}</div>
+          {rightFields(bottomRight)}
+        </div>}
+      </div>
+    )
+  }
   if (layout === 'twoLines') return (
     <div className={`grid min-w-0 flex-1 items-center gap-1 ${selection ? 'grid-cols-[auto_minmax(0,1fr)]' : 'grid-cols-1'}`}>
       {checkbox}

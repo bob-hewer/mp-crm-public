@@ -241,8 +241,10 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
   let pendingKey: string | undefined
   let paused: Promise<void> | undefined
   let resume: (() => void) | undefined
+  let writable = true
 
-  function setPaused(value: boolean) {
+  function setPaused(value: boolean, allowed = true) {
+    writable = allowed
     if (value && !paused && !signal?.aborted) {
       paused = new Promise<void>(resolve => { resume = resolve })
       signal?.addEventListener('abort', resume!, { once: true })
@@ -277,6 +279,7 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
       // the replacement snapshot before dispatching any queued edits.
       while (paused && !signal?.aborted) await paused
       signal?.throwIfAborted()
+      if (!writable) throw new RecordRequestError(403)
       if (expectedVersion !== undefined && currentVersion !== expectedVersion) throw new RecordRequestError(409)
       if (live && unchanged && !unchanged({ ...live, object })) throw new RecordRequestError(409)
       // Capture values at submission but use the version at the head of the queue.

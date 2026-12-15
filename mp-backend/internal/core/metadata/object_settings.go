@@ -13,6 +13,9 @@ import (
 // factory-defined settings retain their own values and manager protections.
 var baseObjectSettings = map[string]SettingDefinition{
 	"tasksEnabled":          {Kind: "boolean"},
+	"historyEnabled":        {Kind: "boolean"},
+	"priorityEnabled":       {Kind: "boolean"},
+	"priorityField":         {Kind: "text"},
 	"bookingEnabled":        {Kind: "boolean"},
 	"calendarEnabled":       {Kind: "boolean"},
 	"kanbanEnabled":         {Kind: "boolean"},
@@ -195,10 +198,8 @@ func (c *Catalog) AvailableObjectSettings(object string) (map[string]SettingDesc
 			continue
 		}
 		if objectFieldSetting(name) {
-			policy := c.definitions.Protection["objects/"+object]
 			for _, key := range slices.Sorted(maps.Keys(o.Fields)) {
-				f := o.Fields[key]
-				if c.FieldAccess(object, key).Visible && fieldKeyVisible(policy.Fields[key], c.definitions.Protection["field-types/"+f.Type]) && c.canBindObjectField(object, name, key, "") {
+				if c.listedFieldAccess(object, key).Visible && c.canBindObjectField(object, name, key, "") {
 					decl.Choices = append(decl.Choices, key)
 				}
 			}

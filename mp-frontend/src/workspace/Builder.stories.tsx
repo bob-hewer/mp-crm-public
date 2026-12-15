@@ -3,6 +3,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useMemo, useRef, useState } from 'react'
 import { createI18n } from '../i18n'
+import { defaultPriorities } from '../ui/card/CardPriority'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { ControlPortalContext } from '../ui/control-portal'
 import { FieldSet } from '../ui/field-presentation'
@@ -11,7 +12,8 @@ import { FieldEditor } from './BuilderFields'
 import { BuilderSettings } from './BuilderSettings'
 import { creationTypes, fieldProblem, newField, type Definition, type DraftField, type Manager } from './builder-model'
 
-const priority = '93150104-6193-4f82-9161-211792306466'
+const stage = '93150104-6193-4f82-9161-211792306466'
+const systemPriority = '32560892-a992-4ae3-96d2-5e7745fa0788'
 const fieldTypes: Manager['fieldTypes'] = ['short_text', 'string_array', 'enum', 'multi_enum', 'boolean', 'datetime', 'duration'].map(key => ({
   key, instanceOpen: true,
   properties: ['description', 'required', 'protected', 'hidden', 'showInFeed', 'editability',
@@ -21,8 +23,8 @@ const fieldTypes: Manager['fieldTypes'] = ['short_text', 'string_array', 'enum',
 }))
 const allowed = new Set(fieldTypes.map(type => type.key))
 const object: Definition = {
-  settings: { color: 'teal', icon: 'shopping-cart', kanbanEnabled: true, kanbanField: 'priority' },
-  fields: { priority: { type: 'enum', settings: { optionSource: { kind: 'catalog', catalogId: priority } } } },
+  settings: { color: 'teal', icon: 'shopping-cart', kanbanEnabled: true, kanbanField: 'stage' },
+  fields: { stage: { type: 'enum', settings: { optionSource: { kind: 'catalog', catalogId: stage } } } },
 }
 
 function Example({ dark, locale, screen }: { dark: boolean; locale: 'ru' | 'en'; screen: 'settings' | 'enum' | 'multi_enum' }) {
@@ -37,9 +39,11 @@ function Example({ dark, locale, screen }: { dark: boolean; locale: 'ru' | 'en';
   const [open, show] = useState(true)
   const [field, save] = useState<DraftField>()
   const [catalogs, setCatalogs] = useState<Manager['optionCatalogs']>(() => ({
-    [priority]: { name: locale === 'ru' ? 'Приоритет' : 'Priority', options: [
-      { key: 'urgent', label: 'Срочно', icon: 'flame', color: 'rose', labels: { en: 'Urgent' } },
-      { key: 'normal', label: 'Обычный', icon: 'circle', color: 'teal', labels: { en: 'Normal' } },
+    [systemPriority]: { name: i18n._('builder.priorityEnabled'), factoryObject: 'Task', factoryField: 'priority',
+      options: defaultPriorities.map(item => ({ ...item, label: i18n._('tasks.' + item.key) })) },
+    [stage]: { name: locale === 'ru' ? 'Этап' : 'Stage', options: [
+      { key: 'new', label: 'Новый', icon: 'circle', color: 'teal', labels: { en: 'New' } },
+      { key: 'closed', label: 'Закрыт', icon: 'check', color: 'blue', labels: { en: 'Closed' } },
     ] },
   }))
   const title = i18n._('builder.add')
@@ -56,7 +60,7 @@ function Example({ dark, locale, screen }: { dark: boolean; locale: 'ru' | 'en';
             objects={[]} object={key} local={[]} catalogs={catalogs} targets={[]} allowPipeline={false} conditions={new Map()}
             problem={next => fieldProblem(next, [], new Set(), new Map())} close={() => show(false)}
             apply={(next, options) => {
-              if (options) setCatalogs({ ...catalogs, [priority]: { ...catalogs[priority], options } })
+              if (options && next.catalog) setCatalogs({ ...catalogs, [next.catalog]: { ...catalogs[next.catalog], options } })
               save(next)
               show(false)
             }} />}

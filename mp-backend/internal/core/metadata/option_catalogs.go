@@ -28,7 +28,7 @@ func installTags(object *Object, types map[string]FieldType) error {
 	object.Fields["tags"] = Field{Type: "multi_enum", Settings: map[string]json.RawMessage{
 		"optionSource":       json.RawMessage(`{"kind":"catalog","catalogId":"` + TagCatalogID + `"}`),
 		"allowCustomOptions": json.RawMessage("true"),
-		"presentation":       json.RawMessage(`{"list":false,"layoutEditor":false,"copyable":false}`),
+		"presentation":       json.RawMessage(`{"copyable":false}`),
 	}}
 	return nil
 }
@@ -99,13 +99,21 @@ func decodeCatalog(id string, raw []byte) (OptionCatalog, error) {
 // color spellings predating the palette. A manager can preserve such values
 // on the same option, but cannot introduce them on a new one.
 func (c *Catalog) ValidateCatalogEdit(id string, raw json.RawMessage) error {
-	if c.IsFactoryCatalog(id) {
+	if c.readOnlyCatalog(id) {
 		return ErrChangeForbidden
 	}
 	list, err := decodeCatalog(id, raw)
 	prior, exists := c.definitions.OptionCatalogs[id]
 	if err != nil || list.Key == "" && (!exists || prior.Key != "") {
 		return ErrInvalidChange
+	}
+	if id == priorityCatalogID {
+		if !prior.sameIdentity(list) {
+			return ErrChangeForbidden
+		}
+		if !list.HasActiveOption("normal") {
+			return ErrInvalidChange
+		}
 	}
 	type appearance struct{ Key, Color, Icon string }
 	var items []json.RawMessage
@@ -145,6 +153,9 @@ func (c *Catalog) bindOptionCatalogs() error {
 	keys := map[string]bool{"tags": true}
 	for _, id := range slices.Sorted(maps.Keys(c.definitions.OptionCatalogs)) {
 		list := c.definitions.OptionCatalogs[id]
+		if id == priorityCatalogID && !list.HasActiveOption("normal") {
+			return fmt.Errorf("%w: priority requires the active normal option", ErrInvalidChange)
+		}
 		if !ValidCatalogID(id) || strings.TrimSpace(list.Name) == "" || utf8.RuneCountInString(list.Name) > 128 || strings.ContainsRune(list.Name, 0) {
 			return fmt.Errorf("invalid catalog identifier or name for %s", id)
 		}

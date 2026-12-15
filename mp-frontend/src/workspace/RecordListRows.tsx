@@ -10,24 +10,26 @@ import { ButtonControl } from '../ui/ActionControls'
 import { ActionMenu, type Command } from '../ui/ActionMenu'
 import { MoreButton } from '../ui/MoreButton'
 import { ControlAvatar } from '../ui/ControlAvatar'
-import { Tag } from '../ui/Tag'
 import { Alert } from '../ui/feedback/Feedback'
 import { defaultAppearance } from '../ui/control-appearance'
 import { CheckboxControl } from '../ui/ValueControls'
 import { GalleryCard, RecordGrid } from '../ui/records/RecordCard'
-import { RecordLine, type LineLayout } from '../ui/records/RecordLine'
+import type { LineLayout } from '../ui/records/RecordLine'
 import { RecordList as List } from '../ui/records/RecordList'
 import { LiveRecordTable } from '../ui/records/LiveRecordTable'
 import { ShellLoading } from '../ui/shell/ShellLoading'
-import { RecordTitleLink, type RowActions } from '../ui/records/RecordTable'
+import { RecordTitleLink, tablePageSize, type RowActions } from '../ui/records/RecordTable'
 import type { ColumnLayout } from '../ui/records/table-window'
 import { type Criteria, titleKey } from './board-model'
 import { useTableTotals } from './useTableTotals'
 import type { ViewSettings } from './record-view-settings'
 import { quiet, useCapabilities, useLabels, type Screen } from './runtime'
+import { ListLine, RecordPriority } from './ListLine'
+import { useTaskEditor } from './TaskEditor'
+import { taskLineCompletion } from './task-completion'
 import { Lifecycle } from './Trash'
 import { useFieldDisplay } from './field-display'
-import { label } from './schema'
+import { label, priorityKey } from './schema'
 import type { ColorPlan } from './record-colors'
 
 export type RowMode = 'table' | 'list' | 'gallery'
@@ -51,6 +53,7 @@ type Source = Screen & Appearance & {
   rowCommands?: (id: string) => Command[]
   canDelete?: boolean
   canUpdate?: boolean
+  listFields?: ViewSettings['listFields']
   rowOrder?: string[]
   reorderRows?: (ids: string[]) => void
   reloadRows: () => void
@@ -78,6 +81,7 @@ function value({ schema, display }: Props, row: RecordRow, field: string) {
 function headline(props: Props, row: RecordRow) {
   const { schema, fields } = props
   const title = titleKey(schema)
+  if (props.mode === 'list') return { key: title ?? '', title: title && value(props, row, title) || row.id }
   const key = title && fields.includes(title) ? title : fields[0]
   return { key, title: value(props, row, key) || row.id }
 }
@@ -130,40 +134,25 @@ function selectAll({ checked, check, dark }: Props, label: string, rows: RecordR
     }}>{false}</CheckboxControl>
 }
 
-function Line({ row, source, branch }: { row: RecordRow; source: Props; branch?: ReactNode }) {
-  const { schema, fields, layout, open, dark } = source
-  const { key, title } = headline(source, row)
-  const other = fields.filter(name => name !== key && row.ruleStates?.[name]?.visible !== false)
-  const take = (matches: (name: string) => boolean) => {
-    const index = other.findIndex(matches)
-    return index === -1 ? '' : value(source, row, other.splice(index, 1)[0])
-  }
-  const status = take(key => schema.fields[key].type === 'enum')
-  const person = take(key => !!schema.fields[key].relation)
-  const amount = take(key => ['currency', 'integer', 'decimal'].includes(schema.fields[key].type))
-  const date = take(key => ['date', 'datetime'].includes(schema.fields[key].type))
-  const detail = other.map(key => value(source, row, key)).filter(Boolean).join(' · ')
-  return <RecordLine title={title} reference={row.id.slice(0, 8)} layout={layout} selection={selection(source, row, title)} branch={branch}
-    onOpen={() => open(row.id)} detail={detail} person={person && <span className="truncate">{person}</span>}
-    status={status && <Tag shape="badge" label={status} appearance={{ dark, variant: 'soft', tone: 'accent', border: defaultAppearance.border }} />}
-    amount={amount} date={date} />
-}
-
 const rowId = (row: RecordRow) => row.id
 
 function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] }) {
-  const { action, t, problem } = useLabels(source.dark)
+  const { action, t, problem, i18n } = useLabels(source.dark)
+  const editor = useTaskEditor(source)
   const { schema, parentField: key, rowOrder, reorderRows, csrfToken } = source
   const field = key && schema.fields[key]
   const binding = key && field && (field.relation === 'one' || field.relation === 'parent')
     ? relationBinding(key, { ...field, relation: field.relation }) : undefined
   const data = useMemo(() => {
-    if (!rowOrder || source.order?.length) return rows
+    if (!rowOrder) return rows
     const rank = new Map(rowOrder.map((id, index) => [id, index]))
     return [...rows].sort((a, b) => (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size))
-  }, [rows, rowOrder, source.order])
+  }, [rows, rowOrder])
   const check = !!(reorderRows && binding?.editable && source.canUpdate)
-  const grants = useCapabilities(source, check ? rows.map(rowId) : [], false, rows.map(row => row.version))
+  const tags = schema.tagField
+  const tagEdit = source.layout === 'twoLines' && tags && schema.fields[tags]?.update
+  const needGrants = check || source.canUpdate && (schema.object === 'Task' || tagEdit)
+  const grants = useCapabilities(source, needGrants ? rows.map(rowId) : [], false, rows.map(row => row.version))
   const move = useMutation({
     ...quiet,
     mutationFn: async ({ row, parent }: { row: RecordRow; parent?: RecordRow; order?: string[] }) => {
@@ -200,7 +189,17 @@ function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] 
     toggleLabel: (row: RecordRow, expanded: boolean) => t(expanded ? 'collapseBranch' : 'expandBranch') + ' ' + headline(source, row).title,
   }
   const list = { label: source.label, emptyLabel: t('empty'), data, rowId, onVisibleOrder: source.onVisibleOrder,
-    children: (row: RecordRow, branch?: ReactNode) => <Line row={row} source={source} branch={branch} /> }
+    children: (row: RecordRow, branch?: ReactNode) => {
+      const title = headline(source, row).title
+      const grant = grants.data?.find(item => item.id === row.id && item.version === row.version)
+      const access = grants.isFetching ? 'checking' : !grants.isError && grant?.actions.includes('update') ? 'granted' : 'denied'
+      const completion = schema.object === 'Task' ? taskLineCompletion(schema, row, grant, {
+        dark: source.dark, show: editor.show, busy: editor.busy || grants.isFetching, text: key => i18n._('tasks.' + key),
+      }) : undefined
+      return <ListLine row={row} schema={schema} csrfToken={csrfToken} access={access} fields={source.listFields} dark={source.dark} title={title} layout={source.layout}
+        selection={selection(source, row, title)} completion={completion} branch={branch} onOpen={() => source.open(row.id)} />
+    },
+  }
   const error = move.error ?? grants.error
   return <>
     {!!error && <div className="flex items-center gap-2">
@@ -210,6 +209,7 @@ function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] 
         else void grants.refetch()
       }} />
     </div>}
+    {editor.content}
     {!reorderRows || hierarchy && !check ? <List {...list} readOnly hierarchy={hierarchy} /> :
       <List {...list} moveLabel={row => t('moveRecord') + ' ' + headline(source, row).title} onReorder={reorder}
         hierarchy={hierarchy && { ...hierarchy, canMove, rootLabel: t('moveToRoot') }} />}
@@ -240,7 +240,7 @@ function Page(props: Props) {
   }, [current, mode, props.onVisibleOrder, live.rows])
   if (current !== 'ready') return current === 'connecting' ? <ShellLoading>{t('loading')}</ShellLoading> : null
   return <>
-    <div key={offset} className="min-h-0 flex-1 overflow-auto p-(--shell-gutter)">
+    <div key={offset} className="min-h-0 flex-1 overflow-auto">
       {!live.rows.length ? <p role="status" className="py-6 text-center text-muted">{t('empty')}</p> :
         mode === 'list' ? <ListPage source={props} rows={live.rows} /> : <RecordGrid label={props.label}>
           {live.rows.map(row => {
@@ -318,19 +318,22 @@ function Table(props: Props) {
     return () => observer.disconnect()
   }, [])
   const title = titleKey(schema)
+  const priority = priorityKey(schema)
   const columns = useMemo(() => fields.map(id => {
     const field = schema.fields[id]
     return { id, header: label(id, field), accessorFn: (row: RecordRow) => value(props, row, id),
       sortAttribute: field.attributes.find(attr => attr.sortable)?.key }
   }).sort((a, b) => pinOrder(columnLayout, a.id) - pinOrder(columnLayout, b.id)), [fields, schema, props.display, columnLayout])
-  return <div className="flex min-h-0 flex-1 flex-col p-(--shell-gutter)">
+  return <div className="flex min-h-0 flex-1 flex-col">
     {error}
     {dialog}
     <div className="flex min-h-0 flex-1 flex-col" ref={area}>
       {height > 0 && <LiveRecordTable dark={props.dark} key={JSON.stringify([...fields].sort())} object={schema.object} csrfToken={csrfToken} label={props.label}
         emptyLabel={t('empty')} query={criteria} columns={columns} initialSort={order} onOrderChange={sort} decoration={props.decoration}
-        footer={footer} rowActions={rowActions}
-        renderCell={(row, id, content) => id !== title || row.ruleStates?.[id]?.visible === false ? content :
+        footer={footer} rowActions={rowActions} pageSize={tablePageSize}
+        renderCell={(row, id, content) => row.ruleStates?.[id]?.visible === false ? content :
+          id === priority ? <RecordPriority raw={row.values[id]} dark={props.dark} field={schema.fields[id]} /> :
+          id !== title ? content :
           <RecordTitleLink href={'/crm/' + schema.object + '/record/' + row.id} onOpen={() => open(row.id)}>
             {value(props, row, id) || row.id}
           </RecordTitleLink>}

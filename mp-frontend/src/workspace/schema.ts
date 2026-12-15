@@ -38,7 +38,8 @@ export function collectionLimit({ settings }: FieldInfo) {
 export const recordSchema = z.object({
   object: objectKey, revision: z.string(), maxHops: z.int(), titleField: z.string().optional(), tagField: z.string().optional(),
   views: z.object({
-    calendarEnabled: z.boolean().optional(), scheduleStartField: z.string().optional(), scheduleEndField: z.string().optional(),
+    priorityEnabled: z.boolean().optional(), priorityField: z.string().optional(),
+    historyEnabled: z.boolean().optional(), calendarEnabled: z.boolean().optional(), scheduleStartField: z.string().optional(), scheduleEndField: z.string().optional(),
     scheduleDurationField: z.string().optional(), scheduleAllDayField: z.string().optional(),
     kanbanEnabled: z.boolean().optional(), kanbanField: z.string().optional(), kanbanColorColumns: z.boolean().optional(),
     kanbanCreateInOptions: z.string().array().optional(), kanbanTotalField: z.string().optional(), kanbanTotalOperation: totalOperation.optional(),
@@ -143,8 +144,19 @@ export function expandedTable(table: RelationTable, override: unknown): Relation
   }
 }
 
+export function disabledPriorityKey(schema: Schema) {
+  if (schema.views?.priorityEnabled === false) return schema.object === 'Task' ? 'priority' : schema.views.priorityField
+}
+
+export function priorityKey(schema: Schema) {
+  if (schema.views?.priorityEnabled === false) return
+  const key = schema.object === 'Task' ? 'priority' : schema.views?.priorityEnabled && schema.views.priorityField
+  if (key && schema.fields[key]?.type === 'enum' && !schema.fields[key].multiple) return key
+}
+
 export function listFields(schema: Schema) {
-  return Object.keys(schema.fields).filter(key => fieldVisible(schema.fields[key], 'list'))
+  const hidden = disabledPriorityKey(schema)
+  return Object.keys(schema.fields).filter(key => key !== hidden && fieldVisible(schema.fields[key], 'list'))
     .sort((a, b) => Number(b === schema.titleField) - Number(a === schema.titleField))
 }
 

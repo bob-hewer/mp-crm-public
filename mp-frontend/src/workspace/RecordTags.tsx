@@ -19,6 +19,7 @@ const created = tagCatalog.extend({ key: z.string().min(1) })
 
 export function RecordTags(props: RecordInputProps & { control: FieldControl; editable: boolean }) {
   const { field, row, name, mode, editable, control, dark, csrfToken, revision, publishing } = props
+  const compact = props.cardTags === 'compact'
   const { t, locale, feedback } = useInputLabels()
   const labels = useCardChoiceLabels(locale)
   const client = useQueryClient()
@@ -77,12 +78,18 @@ export function RecordTags(props: RecordInputProps & { control: FieldControl; ed
   const canCreate = !allowed && field.settings?.allowCustomOptions !== false &&
     (mode === 'saved' || mode === 'admin' || mode === 'create' && revision !== undefined)
   return <>
-    <CardTags control={control} locale={locale} dark={dark} value={value.filter(key => available.has(key))}
-      options={choices.map(item => ({ id: item.key, name: optionLabel(item, locale), color: item.color, icon: item.icon,
-        active: item.active && (!allowed || allowed.includes(item.key)) }))}
-      readOnly={!editable || !catalog.isSuccess || create.isPending} onCreate={canCreate ? add : undefined}
-      onChange={next => { create.reset(); change(next) }} />
-    {create.isPending && <span role="status">{t('loading')}</span>}
+    <div className="contents" inert={create.isPending}>
+      <CardTags compact={compact} control={control} locale={locale} dark={dark} value={value.filter(key => available.has(key))}
+        options={choices.map(item => ({ id: item.key, name: optionLabel(item, locale), color: item.color, icon: item.icon,
+          active: item.active && (!allowed || allowed.includes(item.key)) }))}
+        readOnly={!editable || !catalog.isSuccess} onCreate={canCreate ? add : undefined}
+        onChange={next => {
+          create.reset()
+          change(next)
+          // A list row can leave the window before a deferred field blur.
+          if (compact) session?.finish(true)
+        }} />
+    </div>
     {catalog.isError && <Alert tone="error" dark={dark} title={labels('tagLoadError')} />}
     {create.isError && <Alert tone="error" dark={dark} title={labels('tagCreateError')}
       dismiss={{ label: t('close'), onClick: create.reset }} />}

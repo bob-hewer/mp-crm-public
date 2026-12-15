@@ -121,6 +121,7 @@ export function ShellContent({ context, current, samples, enabled, selected, res
     )
     if (!active || active.kind === 'table') return (
       <RecordTable label={label} emptyLabel={emptyLabel}
+        pagination={{ dark, locale }}
         data={data} columns={columns} rowId={rowId} alignEnd={['amount']}
         sort={active?.sort} onSortChange={active ? next => views.onSort(viewSort.parse(next)) : undefined} />
     )
@@ -196,7 +197,7 @@ export function ShellContent({ context, current, samples, enabled, selected, res
     )
   }
   return (
-    <div key={current + (active?.id ?? results?.scope ?? '')} className="min-h-0 flex-1 overflow-auto p-(--shell-gutter)">
+    <div key={current + (active?.id ?? results?.scope ?? '')} className="min-h-0 flex-1 overflow-auto shell-inset">
       {content()}
     </div>
   )

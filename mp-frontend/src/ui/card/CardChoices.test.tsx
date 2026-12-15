@@ -81,7 +81,7 @@ it('supports arrows, Enter and Escape without submitting the card', async () => 
   expect(submit).not.toHaveBeenCalled()
 })
 
-it('uses the priority pill as the Select trigger and supports clearing the selection', async () => {
+it('uses the priority pill as the Select trigger and defaults to normal without a fourth empty option', async () => {
   const user = userEvent.setup()
   function PriorityField() {
     const [value, setValue] = useState<Priority>(null)
@@ -89,16 +89,18 @@ it('uses the priority pill as the Select trigger and supports clearing the selec
   }
   render(<PriorityField />)
   const trigger = screen.getByRole('combobox', { name: 'Приоритет' })
-  expect(trigger.querySelector('.tag-frame')).toHaveTextContent('Приоритет')
+  expect(trigger.querySelector('.tag-frame')).toHaveTextContent('Обычный')
+  expect(trigger.querySelector('.tag-frame svg')).toBeInTheDocument()
   await user.tab()
   await user.keyboard('{Enter}')
   const high = await screen.findByRole('option', { name: 'Высокий' })
   expect(high.querySelector('.tag-frame')).toHaveClass('rounded-full')
+  expect(screen.getAllByRole('option').map(node => node.textContent)).toEqual(['Обычный', 'Средний', 'Высокий'])
   await user.click(high)
   await waitFor(() => expect(trigger).toHaveTextContent('Высокий'))
   await user.click(trigger)
-  await user.click(await screen.findByRole('option', { name: 'Без приоритета' }))
-  await waitFor(() => expect(trigger).toHaveTextContent('Приоритет'))
+  await user.click(await screen.findByRole('option', { name: 'Обычный' }))
+  await waitFor(() => expect(trigger).toHaveTextContent('Обычный'))
 })
 
 it('keeps an empty or already assigned name from submitting a form', async () => {

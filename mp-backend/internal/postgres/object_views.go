@@ -29,11 +29,16 @@ func (t *recordTx) describeObjectViews(view *records.RecordSchema) {
 		return ""
 	}
 	v := records.ViewDefaults{
+		HistoryEnabled:     flag("historyEnabled", false),
+		PriorityEnabled:    flag("priorityEnabled", false),
 		CalendarEnabled:    flag("calendarEnabled", t.cat.TasksEnabled(object)),
 		KanbanEnabled:      flag("kanbanEnabled", len(view.Pipelines) != 0),
 		KanbanColorColumns: flag("kanbanColorColumns", false),
 		KanbanField:        field("kanbanField"),
 		ScheduleStartField: field("scheduleStartField"),
+	}
+	if key := field("priorityField"); v.PriorityEnabled != nil && key != "" && key == t.cat.PriorityField(object) {
+		v.PriorityField = key
 	}
 	if v.ScheduleStartField != "" {
 		v.ScheduleEndField = field("scheduleEndField")
@@ -53,7 +58,7 @@ func (t *recordTx) describeObjectViews(view *records.RecordSchema) {
 		v.KanbanTotalField = total
 		_ = json.Unmarshal(settings["kanbanTotalOperation"], &v.KanbanTotalOperation)
 	}
-	if v.CalendarEnabled != nil || v.ScheduleStartField != "" || v.KanbanEnabled != nil ||
+	if v.HistoryEnabled != nil || v.PriorityEnabled != nil || v.CalendarEnabled != nil || v.ScheduleStartField != "" || v.KanbanEnabled != nil ||
 		v.KanbanField != "" || v.KanbanColorColumns != nil || v.KanbanTotalField != "" {
 		view.Views = &v
 	}

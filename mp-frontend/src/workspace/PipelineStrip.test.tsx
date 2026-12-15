@@ -22,6 +22,34 @@ const base = {
   transitions: ['review', 'transfer', 'hold', 'recheck'].map(to => ({ from: 'start', to, kind: 'move' })),
 }
 
+it('keeps the same visible stage inert while refreshing a card version and clears a denied pipeline', async () => {
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const calls = vi.fn(async (_url: string, _init: RequestInit) => Response.json(base))
+  calls.mockImplementationOnce(async () => Response.json(base))
+    .mockImplementationOnce(async () => { await pending; return Response.json({ ...base, version: 4 }) })
+    .mockImplementationOnce(async () => new Response(null, { status: 403 }))
+  vi.stubGlobal('fetch', calls)
+  const client = new QueryClient()
+  const i18n = createI18n(['en'])
+  const strip = (version: number) => <I18nProvider i18n={i18n}><QueryClientProvider client={client}>
+    <PipelineStrip schema={schema} dark={false} csrfToken="token" row={row} version={version} paused={false} refresh={vi.fn()} />
+  </QueryClientProvider></I18nProvider>
+  const { rerender } = render(strip(3))
+  const move = await screen.findByRole('button', { name: 'review' })
+  rerender(strip(4))
+  expect(move).toBeVisible()
+  expect(move.closest('[inert]')).toBeTruthy()
+  expect(screen.queryByRole('alert')).toBeNull()
+  fireEvent.click(move)
+  expect(calls).toHaveBeenCalledTimes(2)
+  release()
+  await waitFor(() => expect(move.closest('[inert]')).toBeNull())
+  expect(move).toBeEnabled()
+  rerender(strip(5))
+  await waitFor(() => expect(move).not.toBeInTheDocument())
+})
+
 function mount(reply: () => Response, state: unknown = base) {
   const calls = vi.fn(async (_url: string, init: RequestInit) =>
     init.method === 'GET' ? Response.json(state) : reply())

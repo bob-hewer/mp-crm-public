@@ -8,7 +8,7 @@ const sizes = {
   header: 48, headerButton: 32, headerIcon: 18, headerGutter: 10,
   tabHeight: 40, tabGutter: 10, tabPadding: 10, tabGap: 0, tabIcon: 16, tabLine: 2,
   searchWidth: 440, searchMaxHeight: 600, popupWidth: 320,
-  gutter: 0, border: 1,
+  gutter: 5, border: 1,
 }
 
 type Sizes = typeof sizes

@@ -20,10 +20,10 @@ func TestUseOfSystemValuesAndManualRelationTargets(t *testing.T) {
 	if !u.Visible || u.Navigation || !u.Relatable || !u.ManualRelationTarget || !u.Filterable || !u.Calculable {
 		t.Fatalf("User use %+v", u)
 	}
-	if got := c.FieldUse("User", "userType"); got != (UseAccess{Filterable: true}) {
+	if got := c.FieldUse("User", "userType"); got != (UseAccess{Visible: true, Filterable: true}) {
 		t.Fatalf("userType use %+v", got)
 	}
-	if got := c.AttributeUse("User", "userType"); got != (UseAccess{Filterable: true}) {
+	if got := c.AttributeUse("User", "userType"); got != (UseAccess{Visible: true, Filterable: true}) {
 		t.Fatalf("userType attribute use %+v", got)
 	}
 	if c.FieldUse("User", "passwordHash") != (UseAccess{}) || c.AttributeUse("User", "passwordHash") != (UseAccess{}) {
@@ -41,7 +41,7 @@ func TestUseOfSystemValuesAndManualRelationTargets(t *testing.T) {
 func TestHiddenFieldRemainsConfigurableAndCalculable(t *testing.T) {
 	c, err := Load(resources.Factory(), sourceFiles(map[string]string{
 		"definition/objects/Ticket.json": `{"fields":{"stage":{"type":"enum","settings":{"options":["ready"],"hidden":true}}}}`,
-		"definition/objects/User.json":   `{"fields":{"userType":{"settings":{"hidden":false}}}}`,
+		"definition/objects/User.json":   `{"fields":{"userType":{"settings":{"hidden":true}}}}`,
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +62,7 @@ func TestHiddenFieldRemainsConfigurableAndCalculable(t *testing.T) {
 	if got := c.FieldUse("Ticket", "stage"); got.Visible || !got.Calculable || got != c.AttributeUse("Ticket", "stage") {
 		t.Fatalf("field or attribute visibility affected calculation use: %+v", got)
 	}
-	if got := c.FieldSetting("User", "userType", "/settings/hidden"); got.Visible || got.Editable || string(d.Objects["User"].Fields["userType"].Settings["hidden"]) != "true" {
+	if got := c.FieldSetting("User", "userType", "/settings/hidden"); got.Visible || got.Editable || !c.FieldUse("User", "userType").Visible {
 		t.Fatalf("factory user type is no longer protected: %+v", got)
 	}
 }

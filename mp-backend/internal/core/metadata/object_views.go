@@ -8,7 +8,7 @@ import (
 )
 
 func objectFieldSetting(name string) bool {
-	return name == "titleField" || scheduleTypes[name] != nil || name == "kanbanField" || name == "kanbanTotalField"
+	return name == "titleField" || scheduleTypes[name] != nil || name == "priorityField" || name == "kanbanField" || name == "kanbanTotalField"
 }
 
 // IsFixedEnum identifies the single-choice fields that can define Kanban
@@ -29,6 +29,15 @@ func (c *Catalog) canBindObjectField(object, setting, key, operation string) boo
 		return scheduleCandidate(setting, f)
 	}
 	ft := c.definitions.FieldTypes[f.Type]
+	if setting == "priorityField" {
+		if f.Type != "enum" || c.OptionSource(object, key) != priorityCatalogID || ft.Collection || ft.Relation != "" || string(f.Settings["systemManaged"]) == "true" ||
+			f.Settings["pipelineRole"] != nil || !c.AttributeUse(object, key).Visible {
+			return false
+		}
+		var pipeline struct{ Field, Selector string }
+		raw := c.definitions.Objects[object].Settings["pipeline"]
+		return raw == nil || json.Unmarshal(raw, &pipeline) == nil && key != pipeline.Field && key != pipeline.Selector
+	}
 	if ft.Collection || ft.Relation != "" || f.IsCredential() || !QueryEnabled(f, "filter") {
 		return false
 	}
@@ -61,8 +70,23 @@ func (c *Catalog) canBindObjectField(object, setting, key, operation string) boo
 	return false
 }
 
-func (c *Catalog) validateBoard(object string) error {
+// PriorityField returns a usable binding even when the object switch is off.
+// The browser uses that information to suppress special priority placements.
+func (c *Catalog) PriorityField(object string) string {
+	var key string
+	if json.Unmarshal(c.definitions.Objects[object].Settings["priorityField"], &key) != nil ||
+		!c.canBindObjectField(object, "priorityField", key, "") {
+		return ""
+	}
+	return key
+}
+
+func (c *Catalog) validateObjectViews(object string) error {
 	settings := c.definitions.Objects[object].Settings
+	// A disabled priority may retain a former binding until it is enabled again.
+	if string(settings["priorityEnabled"]) == "true" && c.PriorityField(object) == "" {
+		return AtSourcePath("/settings/priorityField", InvalidSetting("invalid_field", nil, fmt.Errorf("priority requires a visible enum bound to the priority catalog outside the pipeline")))
+	}
 	if raw := settings["kanbanCreateInOptions"]; raw != nil {
 		var columns []string
 		var key string

@@ -1,8 +1,23 @@
-import { useQueryClient, type QueryFilters } from '@tanstack/react-query'
-import { useEffect, useRef } from 'react'
+import { hashKey, useQueryClient, type QueryFilters } from '@tanstack/react-query'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { LiveRecords } from '../record-live'
 import { readRelationMembers } from '../relations'
+import { useSubject } from './runtime'
 import type { Schema } from './schema'
+
+// A card save changes the versioned query keys even for unchanged widgets.
+// Only bridge the pending interval within the same authorized view. The
+// retained value is for rendering only, never a cache hit or a write source.
+export function useCardDisplay<T>(scope: unknown[] | undefined, data: T | undefined, pending: boolean) {
+  const subject = useSubject()
+  const key = scope && hashKey([subject, ...scope])
+  const [last, remember] = useState<{ key: string; data: T }>()
+  useLayoutEffect(() => {
+    if (!pending || !key) remember(key && data !== undefined ? { key, data } : undefined)
+    else remember(previous => previous?.key === key ? previous : undefined)
+  }, [key, data, pending])
+  return data === undefined && pending && key && last?.key === key ? last.data : data
+}
 
 // One card subscription covers every placement, including collapsed tables.
 // Refresh each active query once, even when two placements show the same field.

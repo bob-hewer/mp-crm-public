@@ -11,9 +11,7 @@
   "tagCreateError": "Could not add the tag.",
   "noTags": "Enter a tag name",
   "priority": "Priority",
-  "none": "No priority",
-  "low": "Low",
   "normal": "Normal",
-  "high": "High",
-  "urgent": "Urgent"
+  "medium": "Medium",
+  "high": "High"
 }

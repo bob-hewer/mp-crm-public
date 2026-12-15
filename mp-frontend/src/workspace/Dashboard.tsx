@@ -160,7 +160,7 @@ export function Dashboard(props: Props) {
     </div>}
     {error}
     <DatasetSubscriptions csrfToken={csrfToken} mode="periodic">
-      <section className="min-h-0 flex-1 overflow-auto p-(--shell-gutter)">
+      <section className="min-h-0 flex-1 overflow-auto shell-inset">
         <div ref={containerRef}>
           {!widgets.length ? <>
             <p className="p-6 text-center text-muted">{d('empty')}</p>

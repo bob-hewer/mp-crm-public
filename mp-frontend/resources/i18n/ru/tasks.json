@@ -9,6 +9,7 @@
   "tasks.completed": "Выполнена",
   "tasks.cancelled": "Отменена",
   "tasks.low": "Низкий",
+  "tasks.medium": "Средний",
   "tasks.normal": "Обычный",
   "tasks.high": "Высокий",
   "tasks.urgent": "Срочный",

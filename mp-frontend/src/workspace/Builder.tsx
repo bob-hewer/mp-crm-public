@@ -6,12 +6,13 @@ import { RecordRequestError, request } from '../records'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
 import { CrmValue } from '../ui/CrmField'
+import { Modal } from '../ui/Modal'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { RecordList } from '../ui/records/RecordList'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { Permissions } from './BuilderAccess'
-import { BuilderCatalog } from './BuilderCatalog'
+import { BuilderCatalog, canArchive } from './BuilderCatalog'
 import { BuilderLocalization, TranslationDirectory } from './BuilderLocalization'
 import { BuilderMetadata } from './BuilderMetadata'
 import { BuilderSettings, scheduleFields } from './BuilderSettings'
@@ -66,6 +67,7 @@ export function Builder({ admin = true, canManage = true, ...rest }: Props) {
   const { dark, object } = props
   const { t, i18n, b, action } = useBuilderLabels(dark)
   const [selected, setSelected] = useState(object)
+  const [archiving, archive] = useState<string>()
   const select = props.onSelect ?? setSelected
   const [languageObject, translate] = useState<string>()
   const [catalog, pick] = useState<string>()
@@ -88,6 +90,7 @@ export function Builder({ admin = true, canManage = true, ...rest }: Props) {
   const directory = selected === 'catalogs'
   const tags = useTagCatalog(!!data && directory)
   const current = data?.objects.find(item => item.key === (languageObject ?? selected))
+  const target = canTransfer && !selected && data?.objects.find(item => item.key === archiving && canArchive(item))
   function closeCatalog() {
     setDirty(false)
     pick(undefined)
@@ -112,7 +115,8 @@ export function Builder({ admin = true, canManage = true, ...rest }: Props) {
           !data ? <p role="status">{t('loading')}</p> :
           denied ? <Alert dark={dark} tone="error" title={t('denied')} /> :
           creating ? <Editor {...props} key={generation} data={data} source={{}} reload={reload} onDirty={setDirty} /> :
-          !selected ? <BuilderCatalog canManage={canManage} dark={dark} objects={data.objects} select={select} /> :
+          !selected ? <BuilderCatalog canManage={canManage} dark={dark} objects={data.objects} select={select}
+            archive={canTransfer ? archive : undefined} /> :
           selected === 'metadata' ? <BuilderMetadata dark={dark} data={data} open={select} reload={reload} /> :
           selected === 'localization' && !languageObject ? <TranslationDirectory readOnly={!canTransfer} dark={dark} objects={data.objects} open={translate} /> :
           selected === 'transfer' ? <TransferDialog {...props} data={data} standalone close={() => select(undefined)} /> :
@@ -129,6 +133,8 @@ export function Builder({ admin = true, canManage = true, ...rest }: Props) {
           </> :
           !current ? <Alert dark={dark} tone="error" title={t('denied')} /> :
             <Existing {...props} leave={leave} onDirty={setDirty} key={[selected, generation, admin, canManage].join(':')} data={data} item={current} localization={Boolean(languageObject)} reload={reload} />}
+        {target && data && <ArchiveDialog key={data.revision} {...props} item={target} revision={data.revision}
+          close={() => archive(undefined)} reload={reload} />}
         {pending && <MessageDialog open dark={dark} tone="warning" size="md" title={b('discardTitle')}
           cancelLabel={t('cancel')} onClose={() => prompt(undefined)}
           confirm={{ label: b('discard'), onClick: () => {
@@ -143,19 +149,75 @@ export function Builder({ admin = true, canManage = true, ...rest }: Props) {
 
 type EditorProps = Props & { admin: boolean; canManage: boolean; data: Manager; reload: () => void; localization?: boolean; onDirty: (dirty: boolean) => void }
 
+// The manager projection can omit authored properties. Even changing a single
+// flag requires the complete definition and the separate export grant.
+function useObjectSource(key: string, revision: string, csrfToken: string, enabled: boolean) {
+  const subject = useSubject()
+  return useQuery({
+    ...editing, enabled, queryKey: ['crm', 'builder', 'source', subject, key, revision],
+    queryFn: ({ signal }) => sourceFor(key, csrfToken, signal),
+  })
+}
+
+function usePublication(key: string, csrfToken: string, onPublished: Props['onPublished']) {
+  const preview = useMutation({
+    ...quiet,
+    mutationFn: async (body: Publication) => {
+      const result = review.parse(await request(path + '/preview', { method: 'POST', csrfToken, body }))
+      const proposed = result.objects.find(obj => obj.key === key)
+      if (!proposed || result.revision !== body.revision) throw new RecordRequestError(409)
+      return { body, proposed }
+    },
+  })
+  const publish = useMutation({
+    ...quiet,
+    mutationFn: async (body: Publication) => receipt.parse(await request(path, { method: 'POST', csrfToken, body })),
+    onSuccess: (_, body) => onPublished(body.objects[key].settings?.archived === true ? '' : key),
+  })
+  return { preview, publish }
+}
+
+function ArchiveDialog({ item, revision, dark, csrfToken, close, reload, onPublished }: Props & {
+  item: ObjectSummary; revision: string; close: () => void; reload: () => void
+}) {
+  const { action, primary, t, b } = useBuilderLabels(dark)
+  const source = useObjectSource(item.key, revision, csrfToken, true)
+  const { preview, publish } = usePublication(item.key, csrfToken, key => { close(); return onPublished(key) })
+  const restore = setting(item, 'archived')?.value === true
+  const title = b(restore ? 'restoreObject' : 'archiveObject') + ' · ' + caption(item)
+  const mismatch = source.data && (source.data.settings?.archived === true) !== restore
+  const error = source.error ?? preview.error ?? publish.error ?? (mismatch && new RecordRequestError(409))
+  const busy = preview.isPending || publish.isPending
+  function submit() {
+    if (busy || !source.data || error) return
+    if (preview.data) return publish.mutate(preview.data.body)
+    const document = { ...source.data, settings: { ...source.data.settings, archived: !restore } }
+    preview.mutate({ revision, objects: { [item.key]: document } })
+  }
+  return <Modal open title={title} onClose={() => { if (!busy) close() }}>
+    <section className="grid w-96 max-w-full gap-3 p-3">
+      <h2 className="font-semibold">{title}</h2>
+      <CrmValue fieldType="text" label={b('key')} value={item.key} />
+      {!restore && <Alert dark={dark} tone="warning" title={b('archiveHint')} />}
+      {preview.data && <p>{b('review')}</p>}
+      {error && <Failure dark={dark} error={error} reload={() => { close(); reload() }} />}
+      <div className="flex justify-end gap-2">
+        <ButtonControl label={t('cancel')} appearance={action} disabled={busy} onClick={close} />
+        {!error && <ButtonControl key={preview.data ? 'publish' : 'preview'} label={b(preview.data ? 'publish' : 'preview')} appearance={primary}
+          disabled={busy || !source.data} onClick={submit} />}
+      </div>
+    </section>
+  </Modal>
+}
+
 function Existing(props: EditorProps & { item: ObjectSummary; leave: (next: () => void) => void }) {
   const { dark, item, data, csrfToken, reload, admin, canManage } = props
   const { b, t } = useBuilderLabels(dark)
   const [selectedTab, select] = useState(props.localization ? 'translations' : 'settings')
   const access = admin && selectedTab === 'permissions'
   const subject = useSubject()
-  // An authorized manager projection is never a full replacement document.
-  // Existing objects require the separate, administrator-only export grant.
   const authored = admin && canManage && item.open && item.instance !== false
-  const source = useQuery({
-    ...editing, enabled: authored, queryKey: ['crm', 'builder', 'source', subject, item.key, data.revision],
-    queryFn: ({ signal }) => sourceFor(item.key, csrfToken, signal),
-  })
+  const source = useObjectSource(item.key, data.revision, csrfToken, authored)
   const acl = useQuery({
     ...editing, enabled: access, queryKey: ['crm', 'builder', 'acl', subject, item.key, data.revision],
     queryFn: async ({ signal }) => policy.parse(await request('admin/acl/' + item.key, { method: 'GET' }, signal)),
@@ -202,7 +264,6 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, onDi
   const [key, setKey] = useState(item?.key ?? '')
   const [draft, setDraft] = useState(source)
   const [name, setName] = useState(item ? caption(item) : '')
-  const archived = draft.settings?.archived === true
   const settings = draft.settings ?? {}
   const [newTab, setNewTab] = useState('settings')
   const tab = existingTab ?? newTab
@@ -234,20 +295,7 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, onDi
   const keyIssue = !objectKey.safeParse(key).success ? 'invalidObject' :
     !item && data.objects.some(obj => obj.key === key) ? 'duplicate' : undefined
   const problems = fields.map(field => fieldProblem(field, fields, existing, conditions))
-  const preview = useMutation({
-    ...quiet,
-    mutationFn: async (body: Publication) => {
-      const result = review.parse(await request(path + '/preview', { method: 'POST', csrfToken, body }))
-      const proposed = result.objects.find(obj => obj.key === key)
-      if (!proposed || result.revision !== body.revision) throw new RecordRequestError(409)
-      return { body, proposed }
-    },
-  })
-  const publish = useMutation({
-    ...quiet,
-    mutationFn: async (body: Publication) => receipt.parse(await request(path, { method: 'POST', csrfToken, body })),
-    onSuccess: (_, body) => onPublished(body.objects[key].settings?.archived === true ? '' : key),
-  })
+  const { preview, publish } = usePublication(key, csrfToken, onPublished)
   const candidate = preview.data
   const migration = publish.error instanceof RecordRequestError && publish.error.status === 400 &&
     publish.error.code === 'invalid_metadata_change' && retype.safeParse(publish.error.issues[0]).data
@@ -271,9 +319,7 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, onDi
       <CrmValue fieldType="text" widthUnits="full" label={b('name')} value={name.trim()} />
       <CrmValue fieldType="text" widthUnits="full" label={b('key')} value={key} />
     </div>
-    {archived && <Alert dark={dark} tone="info" title={b('archiveHint')} />}
-    {source.settings?.archived === true && !archived && <p>{b('restoreObject')}</p>}
-    {['description', 'pluralLabel', 'icon', 'color', 'showNavigation', 'tasksEnabled', 'calendarEnabled', 'bookingEnabled', ...scheduleFields,
+    {['description', 'pluralLabel', 'icon', 'color', 'showNavigation', 'tasksEnabled', 'calendarEnabled', 'historyEnabled', 'priorityEnabled', 'priorityField', 'bookingEnabled', ...scheduleFields,
       'kanbanEnabled', 'kanbanField', 'kanbanColorColumns', 'kanbanCreateInOptions', 'kanbanTotalField', 'kanbanTotalOperation', 'titleField', 'translations', 'indexes', 'pipeline'].map(name =>
       settings[name] !== source.settings?.[name] && <div key={name}>
         {b(name === 'pipeline' ? 'pipelineTab' : name)} · {typeof settings[name] === 'string' ? settings[name] : b('modified')}
@@ -352,11 +398,12 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, onDi
     setFields(next)
     if (!prior || prior.key === field?.key) return
     const bindings = { ...settings }
-    for (const binding of [...scheduleFields, 'kanbanField', 'kanbanTotalField', 'titleField']) {
+    for (const binding of [...scheduleFields, 'priorityField', 'kanbanField', 'kanbanTotalField', 'titleField']) {
       if (bindings[binding] !== prior.key) continue
       if (field) bindings[binding] = field.key
       else {
         delete bindings[binding]
+        if (binding === 'priorityField') bindings.priorityEnabled = false
         if (binding === 'kanbanField') delete bindings.kanbanCreateInOptions
         if (binding === 'kanbanTotalField') delete bindings.kanbanTotalOperation
         if (binding === 'scheduleStartField') {

@@ -30,6 +30,8 @@ import { boardFields, boardSort, dimensions } from './board-model'
 import { calendarFields, canCalendar } from './calendar-model'
 import { useExchange } from './Exchange'
 import { initialAppearance, RecordListRows, type CheckedRows, type RowMode } from './RecordListRows'
+import { ListSettings } from './ListSettings'
+import { listProjection } from './list-model'
 import { ColumnSettings, SearchDialog, SortDialog, ViewDialog } from './RecordListDialogs'
 import { RecordViewShare } from './RecordViewShare'
 import { RecordColors } from './RecordColors'
@@ -213,7 +215,11 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   const current: Selection = draft?.key === key ? draft : initial
   const { search, quick = [], checked } = current
   const builtInBoard = active === 'board' && !selected
-  const order = builtInBoard ? boardSort(schema, options.sort, current.order) : current.order
+  // The list has its own server sort for page membership and a private
+  // manual order within each page. A table sort cannot lock the list.
+  const order = rows === 'list' ? boardSort(schema, options.sort, selected?.sort)
+    : builtInBoard ? boardSort(schema, options.sort, current.order) : current.order
+  const pageFields = rows === 'list' ? listProjection(schema, options) : fields
   const presets = useMemo(() => filterPresets(schema, list.items), [schema, list.items])
   const filter = combineFilter(current.filter, quick)
   const missingPreset = quick.some(item => !presets.some(next => next.id === item.id && next.version === item.version))
@@ -227,6 +233,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   // Publishing display options must leave shared membership and imported
   // column defaults intact, even if the administrator has a personal import.
   const display = { ...options }
+  delete display.listOrder
   delete display.columns
   delete display.visibleFields
   const publication = { ...personal.defaults?.[active], ...display }
@@ -346,7 +353,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   }
   function editor(update = false) { save.reset(); show(update ? 'update' : 'save') }
   // A retired or changed preset must not silently broaden the active query.
-  if (missingPreset) return <div className="flex flex-wrap items-center gap-2 p-(--shell-gutter)">
+  if (missingPreset) return <div className="flex flex-wrap items-center gap-2 shell-inset">
     <Alert dark={dark} tone="warning" title={t('missingFilter')} />
     <ButtonControl label={t('resetFilters')} appearance={{ ...action, size: 'md' }}
       onClick={() => change({ quick: undefined, checked: undefined })} />
@@ -367,8 +374,9 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       })
     }
     if (rows) {
-      commands.push({ id: 'columns', label: t('columns'), icon: <IconColumns />, onClick: () => show('columns') })
+      if (rows !== 'list') commands.push({ id: 'columns', label: t('columns'), icon: <IconColumns />, onClick: () => show('columns') })
       if (rows === 'list') {
+        commands.push({ id: 'settings', label: t('viewSettings'), onClick: () => show('settings') })
         const layout = appearance.layout === 'twoLines' ? 'singleLine' : 'twoLines'
         commands.push({ id: 'layout', label: t(layout), onClick: () => updateSettings({ layout }) })
       }
@@ -434,11 +442,11 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       {failed && <div className="flex items-center gap-2"><Alert tone="warning" dark={dark} title={status === 'revoked' ? t('denied') : t('error')} />
         <ButtonControl label={t('reload')} appearance={action} onClick={reloadRows} /></div>}
       {status === 'reconnecting' && <Alert tone="warning" dark={dark} title={t('reconnect')} />}
-      {!fields.length || fields.some(name => !Object.hasOwn(schema.fields, name))
+      {!pageFields.length || pageFields.some(name => !Object.hasOwn(schema.fields, name))
         ? <p className="m-auto">{t('noFields')}</p> : rows && <RecordListRows key={key + ':' + generation}
-          {...input} {...appearance} fields={fields} columnLayout={styles} parentField={parent} decoration={decoration}
-          canUpdate={item.actions.includes('update')} rowOrder={personal.rowOrder?.[active]} reloadRows={reloadRows}
-          reorderRows={workspace && !personal.failure && !order?.length ? ids => personal.reorderRows(active, ids) : undefined}
+          {...input} {...appearance} fields={pageFields} columnLayout={styles} parentField={parent} decoration={decoration}
+          canUpdate={item.actions.includes('update')} rowOrder={options.listOrder === 'automatic' ? undefined : personal.rowOrder?.[active]} reloadRows={reloadRows}
+          reorderRows={(!props.preferences || workspace) && !personal.failure ? ids => personal.reorderRows(active, ids) : undefined}
           rowCommands={workflows.rowCommands} canDelete={item.actions.includes('delete')}
           applyColumns={applyColumns}
           order={order} sort={order => change({ order })} mode={rows}
@@ -481,7 +489,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     {/* Keep one live page when switching between List and Gallery. A different
         preset still remounts RecordListRows through its selection key. */}
     <Tabs.Panel key={rows === 'list' || rows === 'gallery' ? 'page' : active} value={active}
-      className="flex min-h-0 min-w-0 flex-1 flex-col outline-none">{content}</Tabs.Panel>
+      className="shell-inset flex min-h-0 min-w-0 flex-1 flex-col outline-none">{content}</Tabs.Panel>
     {!unavailable && <>
       {dialog === 'colors' && (group || presentation === 'table') && <RecordColors {...props} views={list.items}
         settings={options} groupBy={group} close={close} apply={updateSettings} />}
@@ -507,15 +515,18 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
           if (presentation === 'board') {
             updateSettings({ boardOrder: 'automatic', ...builtInBoard && { sort: [...order ?? []] } })
           }
-          if (builtInBoard) close()
+          if (rows === 'list') updateSettings({ sort: [...order ?? []], listOrder: 'automatic' })
+          if (builtInBoard || rows === 'list') close()
           else change({ order })
           restart(n => n + 1)
         }} />}
       {dialog === 'share' && editable && selected?.scope === 'personal' &&
         <RecordViewShare dark={dark} csrfToken={csrfToken} path={path} source={selected} close={close} reload={reload} />}
       {dialog === 'search' && <SearchDialog dark={dark} value={search} close={close} apply={search => change({ search, checked: undefined })} />}
+      {dialog === 'settings' && rows === 'list' && <ListSettings dark={dark} schema={schema} settings={options} hierarchy
+        close={close} apply={patch => { updateSettings(patch); close() }} />}
       {dialog === 'columns' && <ColumnSettings {...props} available={available} fields={fields} close={close}
-        lines={rows === 'table' ? appearance.lines : undefined} list={rows === 'list'} styles={styles} settings={options}
+        lines={rows === 'table' ? appearance.lines : undefined} styles={styles} settings={options}
         canChoose={canChoose} sharedVisibility={canChoose && !personalView}
         busy={!!props.preferences && (personal.busy || !!personal.failure)} apply={applyColumns} />}
       {(dialog === 'save' && canCreate || dialog === 'update' && editable) && <ViewDialog dark={dark} personal={canCreatePersonal}

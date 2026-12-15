@@ -58,7 +58,7 @@ func (definitions sourceDefinitions) compileCatalog(roles RoleKeys) (*Catalog, e
 	catalog.installationObjects = definitions.installationObjects
 	catalog.factoryCatalogs = definitions.factoryCatalogs
 	for field, binding := range catalog.sharedOptions {
-		if source, ok := catalog.factoryCatalogs[binding.id]; ok && field != source && !catalog.FieldAccess(source.object, source.field).Visible {
+		if source, ok := catalog.factoryCatalogs[binding.id]; ok && field != source && !catalog.listedFieldAccess(source.object, source.field).Visible {
 			return nil, AtObjectSource(field.object, ErrChangeForbidden)
 		}
 	}

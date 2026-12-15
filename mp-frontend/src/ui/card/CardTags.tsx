@@ -19,7 +19,7 @@ function record({ id, name }: CardTag): RelationRecord {
   return { id, label: name, canOpen: true }
 }
 
-export function CardTags({ value, onChange, options, onCreate, locale, dark, control, readOnly }: {
+export function CardTags({ value, onChange, options, onCreate, locale, dark, control, readOnly, compact = false }: {
   value: string[]
   onChange: (ids: string[]) => void
   options: CardTag[]
@@ -28,6 +28,7 @@ export function CardTags({ value, onChange, options, onCreate, locale, dark, con
   dark: boolean
   control?: FieldControl
   readOnly?: boolean
+  compact?: boolean
 }) {
   const t = useCardChoiceLabels(locale)
   const byId = new Map(options.map(tag => [tag.id, tag]))
@@ -61,7 +62,7 @@ export function CardTags({ value, onChange, options, onCreate, locale, dark, con
   function entry(candidates: readonly RelationRecord[], add: (tag: RelationRecord) => void) {
     if (input === null) return <Hint content={t('addTag')} trigger={
       <ButtonControl data-field-view="" ref={addButton} appearance={{ ...appearance, tone: 'content' }} leading={<IconPlus />} iconOnly
-        label={t('addTag')} className="w-8!" onClick={() => setInput('')} />
+        label={t('addTag')} className={compact ? 'w-control-sm!' : 'w-control-md!'} onClick={() => setInput('')} />
     } />
 
     const name = input.trim()
@@ -123,12 +124,14 @@ export function CardTags({ value, onChange, options, onCreate, locale, dark, con
   }
 
   const pills = {
-    label: t('tags'), appearance, presentation: 'pills' as const,
+    label: t('tags'), appearance, presentation: 'pills' as const, compact,
     removeLabel: (name: string) => t('removeTag', { name }),
     renderAdd: (candidates: readonly RelationRecord[], add: (tag: RelationRecord) => void) => (
-      // Reserve the same flex item for the plus and the editor so opening a
-      // combobox never reflows the chips or moves the next field.
-      <div className="flex max-w-[min(100%,8rem)] min-w-0 grow basis-20 items-center">
+      // The card reserves the editor slot across wraps. On one line the
+      // chips can scroll while the plus or editor stays in reach.
+      <div className={compact
+        ? `flex max-w-full shrink-0 [--spacing-control-xs:var(--spacing-control-2xs)] ${editing ? 'w-32' : ''}`
+        : 'flex max-w-[min(100%,8rem)] min-w-0 grow basis-20 items-center'}>
         {entry(candidates, add)}
       </div>
     ),

@@ -22,7 +22,7 @@ export type VirtualTable = {
   /** A server page starts at offset. The full row count owns the scroll extent. */
   offset?: number
   total?: number
-  /** Byte-limited windows that cannot fill the viewport use explicit paging. */
+  /** Virtualize only the current page, keeping absolute row coordinates for accessibility. */
   pageOnly?: boolean
   /** Criteria changes restart the row window without losing the horizontal position. */
   criteria?: string
@@ -139,9 +139,10 @@ export function useTableWindow(
     observer.observe(element)
     return () => observer.disconnect()
   }, [width])
+  const pageOffset = options?.pageOnly ? options.offset : undefined
   useLayoutEffect(() => {
     if (viewport.current) viewport.current.scrollTop = 0
-  }, [options?.criteria])
+  }, [options?.criteria, pageOffset])
   const [focus, setFocus] = useState<{ row?: string; column: string }>()
   const [margin, setMargin] = useState(0)
   const header = useCallback((element: HTMLTableSectionElement | null) => {

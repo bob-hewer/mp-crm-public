@@ -72,6 +72,7 @@ type valueConstraints struct {
 	bounds                []numericLimit
 	options               map[string]bool
 	dynamicOptions        bool
+	restoreInactive       bool
 }
 
 type numericLimit struct {
@@ -246,7 +247,7 @@ func (c valueConstraints) check(key string, a metadata.AttributeTemplate, value 
 				return nil, issue(key, "unsupported_option_source")
 			}
 			active, exists := c.options[s]
-			if exists && !active {
+			if exists && !active && !c.restoreInactive {
 				return nil, issue(key, "option_unavailable")
 			}
 			if !exists && (!c.allowCustom || !fieldtypes.ValidOption(s)) {

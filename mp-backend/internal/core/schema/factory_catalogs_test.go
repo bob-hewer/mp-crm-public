@@ -24,6 +24,11 @@ func TestFactoryCatalogUpgradePreservesStorage(t *testing.T) {
 				continue
 			}
 			f.Settings["options"] = previous.OptionCatalogs[id].Options
+			if object == "Task" && field == "priority" {
+				// Pre-catalog tasks used four choices and had no default.
+				f.Settings["options"] = json.RawMessage(`["low","normal","high","urgent"]`)
+				delete(f.Settings, "defaultValue")
+			}
 			delete(f.Settings, "optionSource")
 			delete(previous.OptionCatalogs, id)
 		}
@@ -58,5 +63,49 @@ func TestFactoryCatalogUpgradePreservesStorage(t *testing.T) {
 	invalid, err := json.Marshal(current)
 	if err != nil || CheckTransition(before, invalid) == nil {
 		t.Fatal("lost task statuses accepted", err)
+	}
+}
+
+func TestSystemFieldVisibilityPreservesStorage(t *testing.T) {
+	c := loadCatalog(t, payment)
+	previous := c.Definitions()
+	priority := c.OptionSource("Task", "priority")
+	list := previous.OptionCatalogs[priority]
+	list.Options = json.RawMessage(`["low","normal","high","urgent"]`)
+	previous.OptionCatalogs[priority] = list
+	delete(previous.Objects["Task"].Fields["priority"].Settings, "defaultValue")
+	for object, keys := range map[string][]string{
+		"User": {"userType"},
+		"Task": {"importedCompletedAt", "importedCrmRoot", "importedWorkflowStatus", "importedRollUpDueDate", "importedLocation", "importedLocationObject"},
+	} {
+		for _, key := range keys {
+			previous.Objects[object].Fields[key].Settings["hidden"] = json.RawMessage("true")
+			previous.Protection["objects/"+object].Fields[key] = metadata.ManagerProtection{}
+		}
+	}
+	for _, key := range []string{"createdAt", "updatedAt", "createdBy", "updatedBy"} {
+		delete(previous.Protection["field-types/"+key].Settings, "/key")
+	}
+	for _, obj := range previous.Objects {
+		obj.Fields["tags"].Settings["presentation"] = json.RawMessage(`{"list":false,"layoutEditor":false,"copyable":false}`)
+	}
+	before, err := json.Marshal(previous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := json.Marshal(c.Definitions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = CheckTransition(before, after); err != nil {
+		t.Fatal(err)
+	}
+	old, err := project(c, previous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := Project(c)
+	if err != nil || !reflect.DeepEqual(old, current) {
+		t.Fatal("field visibility changed physical storage", err)
 	}
 }

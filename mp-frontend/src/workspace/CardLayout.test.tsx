@@ -3,20 +3,24 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
+import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
+import * as live from '../record-live'
 import type { RecordProjection, RecordRequestError } from '../records'
 import { FieldSet } from '../ui/field-presentation'
+import { Card } from './Card'
 import { CardLayout } from './CardLayout'
 import { LayoutDialog } from './LayoutDialog'
 import {
   CardSectionsContext, blank, cardSections, moveSection, placeField, removePlacement, removeSection, setPlacement, swapFields, transferWidget,
 } from './card-layout-model'
-import { useWorkspacePreferences } from './preferences'
+import { recordOpening, useWorkspacePreferences } from './preferences'
 import { usePersonalDocument } from './record-view-settings'
 import { describeLayout, layoutFields, parseLayout, translateSchema, type Layout, type LayoutGroup, type Schema } from './schema'
 import { detachedMembers } from './useMemberCreation'
 import { useRelationColumns } from './useRelationColumns'
+import { useTaskHeader } from './useTaskHeader'
 
 const field = (name: string) => ({
   type: 'short_text', create: true, update: true, multiple: false,
@@ -59,6 +63,7 @@ afterEach(() => vi.unstubAllGlobals())
 const nextID = '439d64f1-2432-4453-a3ba-911d5c9ca0cd'
 type Display = {
   id?: string; expanded?: boolean; user?: string; draft?: boolean; focusComments?: string; issues?: RecordRequestError['issues']
+  tasksEnabled?: boolean; historyEnabled?: boolean
 }
 
 function reader(layout: Layout, discussion = () => Response.json({ items: [] }), model = schema, sample: RecordProjection = row) {
@@ -87,13 +92,13 @@ function reader(layout: Layout, discussion = () => Response.json({ items: [] }),
     if (url.endsWith('/attachment-tree')) return Response.json({ items: [], maxDepth: 3 })
     throw new Error(url)
   })
-  function Host({ id = row.id, user = 'first', draft, expanded = false, focusComments, issues = [] }: Display) {
+  function Host({ id = row.id, user = 'first', draft, expanded = false, focusComments, issues = [], tasksEnabled, historyEnabled }: Display) {
     const prefs = useWorkspacePreferences(user, 'csrf')
     const sections = usePersonalDocument('cardSections', cardSections, prefs)
     return <CardSectionsContext.Provider value={sections}>
       <CardLayout key={id + expanded + draft} dark={false} schema={model} expanded={expanded} admin={false}
         csrfToken="csrf" version={draft ? undefined : 2} row={{ ...sample, id }} editing={false} configure={vi.fn()}
-        writable={false} issues={issues} focusComments={focusComments} />
+        writable={false} issues={issues} focusComments={focusComments} tasksEnabled={tasksEnabled} historyEnabled={historyEnabled} />
     </CardSectionsContext.Provider>
   }
   const show = (display: Display) => <I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
@@ -121,7 +126,8 @@ it('keeps the imported primary block and managed tags above every tab without an
   expect(tags.closest('[data-card-tags]')).toBeTruthy()
   expect(within(primary).queryByRole('button', { name: 'Add tag' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Data' })).toBeNull()
-  const tabsElement = screen.getByRole('tab', { name: 'Other' })
+  expect(screen.queryByRole('tab', { name: 'Other' })).toBeNull()
+  const tabsElement = screen.getByRole('tab', { name: 'History' })
   expect(primary.compareDocumentPosition(tabsElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   await userEvent.click(tabsElement)
   expect(screen.getByText('Design')).toBe(tags)
@@ -143,18 +149,27 @@ it('retains the discussion across imported v5 contact tabs and separates identic
   ], undefined, contact, { object: 'Contact', id: row.id, values: { name: 'Example', email: 'test@example.com' } })
   const editor = await screen.findByRole('textbox', { name: 'Record comment' })
   expect(screen.getByRole('tab', { name: 'General' })).toHaveAttribute('aria-selected', 'true')
-  for (const name of ['Data', 'Tasks', 'Files', 'History']) await click(name)
+  expect(screen.queryByRole('tab', { name: 'Tasks' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'History' })).toBeNull()
+  show({ tasksEnabled: true })
+  await click('Data')
+  for (const name of ['Tasks', 'Files', 'History']) {
+    await userEvent.click(screen.getByRole('tab', { name }))
+    expect(screen.getByRole('tabpanel', { name })).toBeVisible()
+    expect(screen.getByRole('textbox', { name: 'Record comment' })).toBe(editor)
+  }
   await userEvent.click(screen.getByRole('tab', { name: 'Other' }))
   await click('Data')
   expect(screen.getByText('test@example.com')).toBeVisible()
   expect(screen.getByText('test@example.com').closest('[data-field-layout]')).toHaveAttribute('data-field-layout', 'tile')
   expect(screen.getByRole('textbox', { name: 'Record comment' })).toBe(editor)
   expect(readComments).toHaveBeenCalledTimes(1)
-  show({ id: nextID })
+  show({ id: nextID, historyEnabled: false })
   await screen.findByRole('tab', { name: 'General' })
-  for (const name of ['Data', 'Tasks', 'Files', 'History']) {
-    expect(screen.getByRole('button', { name })).toHaveAttribute('aria-expanded', 'false')
-  }
+  expect(screen.getByRole('button', { name: 'Data' })).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByRole('tab', { name: 'History' })).toBeNull()
+  expect(screen.queryByRole('tab', { name: 'Tasks' })).toBeNull()
+  expect(screen.getByRole('tab', { name: 'Files' })).toBeVisible()
   await userEvent.click(screen.getByRole('tab', { name: 'Other' }))
   expect(screen.getByRole('button', { name: 'Data' })).toHaveAttribute('aria-expanded', 'true')
   expect(readComments).toHaveBeenCalledTimes(2)
@@ -206,7 +221,7 @@ it('hides an unavailable implicit thread and does not request it for drafts', as
   expect(readComments).toHaveBeenCalledTimes(1)
 })
 
-it('reveals a deep-linked discussion or a field error inside collapsed placements without saving the reveal', async () => {
+it('keeps named discussions in the dock across deep links and reveals field errors without saving the reveal', async () => {
   const { show, writes, readComments } = reader([
     { title: 'Intro', groups: [blank(0)] },
     { title: 'Data', sections: [{ title: 'Bio', collapsed: true, columns: 1 }],
@@ -215,11 +230,13 @@ it('reveals a deep-linked discussion or a field error inside collapsed placement
       groups: [{ ...blank(0, 'comments'), title: 'Thread', collapsed: true }] },
   ])
   await screen.findByRole('tab', { name: 'Intro' })
-  expect(document.querySelector('[data-card-block="comments"]')).toBeNull()
-  expect(readComments).not.toHaveBeenCalled()
+  const editor = await screen.findByRole('textbox', { name: 'Record comment' })
+  expect(editor.closest('[data-card-block="comments"]')).toBeTruthy()
+  expect(screen.queryByRole('tab', { name: 'Notes' })).toBeNull()
+  await userEvent.click(screen.getByRole('tab', { name: 'Files' }))
   show({ focusComments: nextID })
-  expect(await screen.findByRole('textbox', { name: 'Record comment' })).toBeVisible()
-  expect(screen.getByRole('tab', { name: 'Notes' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('textbox', { name: 'Record comment' })).toBe(editor)
+  expect(screen.getByRole('tab', { name: 'Files' })).toHaveAttribute('aria-selected', 'true')
   expect(readComments).toHaveBeenCalledTimes(1)
   show({ issues: [{ code: 'required', field: 'author', object: row.object, id: row.id }] })
   expect(await screen.findByText('K.')).toBeVisible()
@@ -227,6 +244,24 @@ it('reveals a deep-linked discussion or a field error inside collapsed placement
   show({ issues: [] })
   expect(screen.getByText('K.')).toBeVisible()
   expect(writes).toEqual([])
+})
+
+it('adds lazy service tabs to a field-only layout and hides a forbidden file tree without changing the editor', async () => {
+  const layout: Layout = [{ title: 'Intro', groups: [{ ...blank(0), rows: [['author']] }] }]
+  const fetch = mount(url => {
+    if (url.endsWith('/attachment-tree')) return new Response(null, { status: 403 })
+    return response(layout)
+  })
+  const editor = await screen.findByRole('textbox', { name: 'Record comment' })
+  expect(fetch).toHaveBeenCalledTimes(1)
+  expect(screen.getByRole('tab', { name: 'History' })).toBeVisible()
+  await userEvent.click(screen.getByRole('tab', { name: 'Files' }))
+  await waitFor(() => expect(screen.queryByRole('tab', { name: 'Files' })).toBeNull())
+  expect(screen.getByRole('tab', { name: 'Intro' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('textbox', { name: 'Record comment' })).toBe(editor)
+  await click('Card layout')
+  expect(screen.getAllByRole('tab')).toHaveLength(1)
+  expect(screen.getByRole('tab', { name: 'Intro' })).toBeVisible()
 })
 
 it.each(['compact', 'detail'])('renders imported task placements in the %s card', async variant => {
@@ -633,6 +668,242 @@ const tracks = { ...schema, object: 'Track', fields: {
   title: { ...field('title'), attributes: [{ key: 'title', role: 'value', kind: 'text', sortable: true, operators: ['eq'] }] },
   artist: artistLink, writer: { ...artistLink, settings: { label: 'Writer' } },
 } }
+
+it('saves a configured priority from a non-task header without duplicating it in a published layout', async () => {
+  const model: Schema = { ...schema, views: { priorityEnabled: true, priorityField: 'urgency' }, fields: {
+    ...schema.fields, urgency: { ...field('urgency'), type: 'enum', settings: { label: 'Urgency', options: [
+      { key: 'normal', label: 'Regular' }, { key: 'high', label: 'High' },
+      { key: 'asap', label: 'Express', color: '#563398', icon: 'bolt' },
+    ] } },
+    status: { ...field('status'), type: 'enum' }, deadline: { ...field('deadline'), type: 'datetime' },
+  } }
+  const layout: Layout = [{ title: 'Details', groups: [{ ...blank(0), rows: [['author'], ['urgency']] }] }]
+  const initial = { id: row.id, version: 1, values: { ...row.values, urgency: null, status: 'open', deadline: null },
+    ruleStates: { urgency: { optionKeys: ['normal', 'asap'] } } }
+  const stream = vi.spyOn(live, 'useLiveRecords').mockReturnValue({ status: 'ready', rows: [initial] })
+  const changes = vi.fn()
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (init.method === 'PATCH') {
+      changes(JSON.parse(String(init.body)))
+      return Response.json({ ...initial, version: 2, values: { ...initial.values, urgency: 'asap' } })
+    }
+    if (url.endsWith('capabilities')) return Response.json({ revision: schema.revision,
+      items: [{ id: row.id, version: 1, actions: ['update'] }] })
+    if (url === compact) return response(layout, 1, model)
+    if (url.endsWith('pipeline')) return new Response(null, { status: 404 })
+    if (url.includes('favorites') || url.endsWith('comments')) return Response.json({ items: [] })
+    throw new Error(url)
+  })
+  try {
+    render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}><MemoryRouter>
+      <Card schema={model} id={row.id} admin draft={false} dark={false} csrfToken="csrf"
+        opening={recordOpening(undefined, 'Album', undefined, false)} requestLeave={null} refresh={async () => {}} onClose={vi.fn()} />
+    </MemoryRouter></QueryClientProvider></I18nProvider>)
+    await screen.findByRole('textbox', { name: 'author' })
+    const priority = screen.getByRole('combobox', { name: 'Urgency' })
+    expect(priority).toHaveTextContent('Regular')
+    expect(priority.closest('[data-card-timing]')).toBeVisible()
+    expect(stream).toHaveBeenCalledWith(expect.objectContaining({ query: { fields: expect.arrayContaining(['urgency']) } }))
+    expect(document.querySelector('[data-placement="urgency"], [data-card-timing] [role=checkbox], [data-card-schedule]')).toBeNull()
+    expect(changes).not.toHaveBeenCalled()
+    await userEvent.click(priority)
+    const express = await screen.findByRole('option', { name: 'Express' })
+    expect(screen.queryByRole('option', { name: 'High' })).toBeNull()
+    expect(express.querySelector('.tag-frame')).toHaveStyle('--color-control-accent: #563398')
+    await userEvent.click(express)
+    await waitFor(() => expect(changes).toHaveBeenCalledExactlyOnceWith({ version: 1, values: { urgency: 'asap' } }))
+  } finally { stream.mockRestore() }
+})
+
+it('hides the disabled priority binding and preserves an unrelated ordinary field named priority', async () => {
+  const model: Schema = { ...schema, views: { priorityEnabled: false, priorityField: 'urgency' }, fields: {
+    ...schema.fields, urgency: { ...field('urgency'), type: 'enum', settings: { options: ['normal'] } }, priority: field('priority'),
+  } }
+  reader([{ title: 'Details', groups: [{ ...blank(0), rows: [['priority'], ['urgency']] }] }], undefined, model,
+    { ...row, values: { ...row.values, priority: 'Independent', urgency: 'normal' } })
+  expect(await screen.findByText('Independent')).toBeVisible()
+  expect(document.querySelector('[data-placement="urgency"]')).toBeNull()
+})
+
+it('respects priority visibility, record grants and historical choices while allowing selection on a draft', async () => {
+  const model: Schema = { ...schema, object: 'Task', fields: { priority: { ...field('priority'), type: 'enum',
+    settings: { optionSource: { kind: 'catalog' }, options: [
+      { key: 'normal', label: 'Normal' }, { key: 'medium', label: 'Medium' },
+      { key: 'urgent', label: 'Urgent', active: false },
+    ] },
+  } } }
+  const update = vi.fn()
+  function Host({ record, draft = false, pending = false }: { record: RecordProjection; draft?: boolean; pending?: boolean }) {
+    const header = useTaskHeader({ schema: model, row: record, dark: false, csrfToken: 'csrf', draft,
+      expanded: false, disabled: false, pending, locale: 'en', grants: [], onChange: update, refresh: vi.fn() })
+    return header.task?.priority
+  }
+  const task = { ...row, object: 'Task' }
+  const show = (record: RecordProjection, draft?: boolean) => <Host record={record} draft={draft} />
+  const { rerender } = render(show(task), { wrapper: ({ children }) => <I18nProvider i18n={createI18n(['en'])}>
+    <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
+  </I18nProvider> })
+  expect(screen.queryByRole('combobox')).toBeNull()
+  rerender(show({ ...task, values: { priority: 'urgent' }, ruleStates: { priority: { visible: false } } }))
+  expect(screen.queryByRole('combobox')).toBeNull()
+  rerender(show({ ...task, values: { priority: 'urgent' } }))
+  expect(screen.getByRole('combobox')).toHaveTextContent('Urgent')
+  expect(screen.getByRole('combobox')).toBeDisabled()
+  rerender(show({ ...task, values: { priority: 'removed' } }))
+  expect(screen.getByRole('combobox')).toHaveTextContent('Normal')
+  expect(update).not.toHaveBeenCalled()
+  rerender(<Host record={task} draft pending />)
+  const priority = screen.getByRole('combobox')
+  expect(priority).toBeDisabled()
+  expect(priority).toHaveClass('data-disabled:opacity-100!')
+  rerender(show(task, true))
+  expect(priority).toBeEnabled()
+  await userEvent.click(screen.getByRole('combobox'))
+  await userEvent.click(await screen.findByRole('option', { name: 'Medium' }))
+  expect(update).toHaveBeenCalledExactlyOnceWith({ priority: 'medium' })
+})
+
+it('keeps the task schedule editor through unrelated saves and resets it for new dates or records', () => {
+  const client = new QueryClient()
+  const i18n = createI18n(['en'])
+  const model = { ...schema, object: 'Task', fields: { title: field('title'), deadline: { ...field('deadline'), type: 'datetime' } } }
+  const initial = { ...row, object: 'Task', version: 1, values: { title: 'Call', deadline: '2026-02-01T10:00:00Z' } }
+  const { result, rerender } = renderHook((current: typeof initial) => useTaskHeader({
+    dark: false, csrfToken: 'csrf', schema: model, row: current, draft: false, disabled: false, pending: false,
+    expanded: false, locale: 'en', grants: ['update'], onChange: vi.fn(), refresh: vi.fn(),
+  }).task, { initialProps: initial, wrapper: ({ children }) => <I18nProvider i18n={i18n}>
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  </I18nProvider> })
+  expect(result.current?.schedule).toBeDefined()
+  const key = result.current?.recordKey
+  rerender({ ...initial, version: 2, values: { ...initial.values, title: 'Call back' } })
+  expect(result.current?.recordKey).toBe(key)
+  rerender({ ...initial, version: 3, values: { ...initial.values, deadline: '2026-02-02T10:00:00Z' } })
+  expect(result.current?.recordKey).not.toBe(key)
+  rerender({ ...initial, id: nextID })
+  expect(result.current?.recordKey).not.toBe(key)
+})
+
+it('keeps a single multi-relation field in its section without a nested disclosure', async () => {
+  const model = { ...schema, fields: { ...schema.fields, tracks: {
+    ...field('tracks'), type: 'relation_many', multiple: true, relation: 'many', targets: ['Track'], settings: { label: 'Artists' },
+    attributes: [{ key: 'id', role: 'id', kind: 'uuid', sortable: false }],
+  } } }
+  const content: Layout = [{ title: 'Details', sections: [{ title: 'Credits', columns: 1 }],
+    groups: [{ ...blank(0, 'relations'), collapsed: true, rows: [['tracks']] }] }]
+  mount(url => url === compact ? response(content, 1, model) : Response.json({ items: [] }), false,
+    { ...row, values: { ...row.values, tracks: [{ id: nextID, name: 'Anna', canOpen: true }] } }, model)
+  const credits = await screen.findByRole('button', { name: 'Credits' })
+  expect(credits).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.queryByRole('button', { name: 'Related records' })).toBeNull()
+  expect(screen.getByText('Artists')).toBeVisible()
+  expect(screen.getByText('Anna')).toBeVisible()
+  await userEvent.click(credits)
+  expect(credits).toHaveAttribute('aria-expanded', 'false')
+})
+
+it.each(['shared', 'dedicated'])('keeps card commands, relation counts and totals stable during autosave and drops revoked access in a %s section', async section => {
+  const model = { ...schema, fields: { ...schema.fields, tracks: {
+    ...field('tracks'), type: 'relation_many', multiple: true, relation: 'many', targets: ['Track'],
+    attributes: [{ key: 'id', role: 'id', kind: 'uuid', sortable: false }],
+  } } }
+  const dedicated = section === 'dedicated'
+  const widget = dedicated ? { ...blank(1, 'relations'), title: 'Tracks', collapsed: true, rows: [['tracks']] }
+    : { ...blank(0), rows: [['author'], ['tracks']] }
+  const layout: Layout = dedicated
+    ? [{ title: 'Details', sections: [{ title: '', columns: 1 }, { title: 'Tracks', columns: 1 }],
+      groups: [{ ...blank(0), rows: [['author']] }, widget] }]
+    : [{ title: 'Details', groups: [widget] }]
+  setPlacement(widget, 'tracks', { relationView: 'table', tables: { Track: {
+    columns: ['title'], sort: [{ field: 'title' }], totals: { title: 'count' },
+  } } })
+  const scope = { revision: schema.revision, acl: 1, cursor: 1, objects: ['Album', 'Track'] }
+  const initial = { id: row.id, version: 1, values: { ...row.values, tracks: [{ id: nextID, name: 'Intro', canOpen: true }] } }
+  const accepted = { ...initial, version: 2, values: { ...initial.values, author: 'K.L.' } }
+  const stream = vi.spyOn(live, 'useLiveRecords').mockReturnValue({ status: 'ready', rows: [initial] })
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(480)
+  let releasePatch!: () => void
+  let releaseRefresh!: () => void
+  const patch = new Promise<void>(resolve => { releasePatch = resolve })
+  const refresh = new Promise<void>(resolve => { releaseRefresh = resolve })
+  let version = 1
+  const changes = vi.fn()
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (init.method === 'PATCH') {
+      changes(JSON.parse(String(init.body)))
+      await patch
+      return Response.json(accepted)
+    }
+    if (url.endsWith('capabilities')) {
+      if (version === 2) await refresh
+      return Response.json({ revision: schema.revision, items: [{ id: row.id, version, actions: version === 3 ? [] : ['update', 'delete'] }] })
+    }
+    if (url === compact) return response(layout, 1, model)
+    if (url.endsWith('Track/schema')) return Response.json({ ...tracks, fields: { title: { ...tracks.fields.title, update: false } } })
+    if (url.endsWith('presentation/analytics')) {
+      if (version === 2) await refresh
+      if (version === 3) return new Response(null, { status: 403 })
+      const { kind } = JSON.parse(String(init.body))
+      return Response.json(kind === 'metric' ? { scope, groups: [{ keys: [], values: ['1'] }] }
+        : { scope, records: { items: [{ id: nextID, version: 1, values: {} }], total: 1 } })
+    }
+    if (url.endsWith('pipeline')) return new Response(null, { status: 404 })
+    if (url.includes('favorites') || url.endsWith('comments')) return Response.json({ items: [] })
+    throw new Error(url)
+  })
+  const client = new QueryClient()
+  client.setQueryData(['crm', 'catalog', undefined], { revision: schema.revision, items: [{ object: 'Track', actions: ['create'] }] })
+  const i18n = createI18n(['en'])
+  const card = () => <I18nProvider i18n={i18n}><QueryClientProvider client={client}><MemoryRouter>
+    <Card schema={model} id={row.id} admin draft={false} dark={false} csrfToken="csrf"
+      opening={recordOpening(undefined, 'Album', undefined, false)} requestLeave={null} refresh={async () => {}} onClose={vi.fn()} />
+  </MemoryRouter></QueryClientProvider></I18nProvider>
+  const { rerender } = render(card())
+  try {
+    const create = await screen.findByRole('button', { name: 'Create' })
+    if (dedicated) {
+      const heading = screen.getByRole('heading', { name: 'Tracks' })
+      const toolbar = within(heading.parentElement!)
+      expect(toolbar.getByRole('button', { name: 'Create' })).toBe(create)
+      expect(toolbar.getByRole('button', { name: 'Add a relation' })).toBeVisible()
+      expect(toolbar.getByRole('button', { name: 'Expand tracks' })).toBeVisible()
+      expect(screen.queryByText('tracks')).toBeNull()
+    } else expect(screen.getByText('tracks')).toBeVisible()
+    const close = screen.getByRole('button', { name: 'Close' })
+    await screen.findByText('Filled values · 1')
+    const author = screen.getByRole('textbox', { name: 'author' })
+    const next = screen.getByRole('textbox', { name: 'title' })
+    await userEvent.click(author)
+    fireEvent.change(author, { target: { value: 'K.L.' } })
+    await userEvent.click(next)
+    await waitFor(() => expect(changes).toHaveBeenCalledWith({ version: 1, values: { author: 'K.L.' } }))
+    expect(create).toBeDisabled()
+    expect(close).toHaveAttribute('aria-disabled', 'true')
+    expect(close).toHaveClass('data-disabled:opacity-100!')
+    version = 2
+    stream.mockReturnValue({ status: 'ready', rows: [accepted] })
+    rerender(card())
+    releasePatch()
+    await waitFor(() => expect(close).not.toHaveAttribute('aria-disabled', 'true'))
+    expect(next).toHaveFocus()
+    expect(create).toBeVisible()
+    expect(create).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Move to trash' }).closest('[inert]')).toBeTruthy()
+    expect(screen.getByText('Filled values · 1')).toBeVisible()
+    expect(screen.queryByText(/^Loading|^…$/)).toBeNull()
+    releaseRefresh()
+    await waitFor(() => expect(create).toBeEnabled())
+    version = 3
+    stream.mockReturnValue({ status: 'ready', rows: [{ ...accepted, version, values: { ...accepted.values, tracks: [] } }] })
+    rerender(card())
+    expect(screen.queryByText('Filled values · 1')).toBeNull()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Move to trash' })).toBeNull())
+    expect(screen.queryByRole('button', { name: 'Create' })).toBeNull()
+  } finally {
+    stream.mockRestore()
+    width.mockRestore()
+  }
+})
 const artists = { ...schema, object: 'Artist', fields: {
   title: { ...field('title'), settings: { translations: { en: 'Name' } } },
   balance: { ...field('balance'), type: 'currency', settings: { label: 'Fee' }, attributes: [

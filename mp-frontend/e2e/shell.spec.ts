@@ -180,12 +180,12 @@ test('header search with a compact menu supports keyboard selection and the brea
   await expect(header(page)).not.toContainText(records.deal1)
 })
 
-test('the table reaches the view tabs and both edges until its own gutter changes', async ({ page }) => {
+test('the table starts under the tabs and uses its own gutter on the sides and bottom', async ({ page }) => {
   const table = page.getByRole('table')
   const top = (await header(page).boundingBox())!
   const bar = (await page.locator('[data-shell=views]').boundingBox())!
   expect(bar).toMatchObject({ x: top.x, y: top.y + top.height, width: top.width, height: 40 })
-  const flush = { x: top.x, y: bar.y + bar.height, width: top.width }
+  const inset = { x: top.x + 5, y: bar.y + bar.height, width: top.width - 10 }
   const expectHeaderPadding = async (padding: string) => {
     await expect(header(page)).toHaveCSS('padding-left', padding)
     await expect(header(page)).toHaveCSS('padding-right', padding)
@@ -194,22 +194,29 @@ test('the table reaches the view tabs and both edges until its own gutter change
   await expectHeaderPadding('10px')
   await expect(header(page)).toHaveCSS('border-bottom-width', '1px')
   await expect(table).toHaveCSS('border-top-width', '0px')
-  await expect.poll(() => table.boundingBox()).toMatchObject(flush)
+  await expect.poll(() => table.boundingBox()).toMatchObject(inset)
+  const area = page.getByTestId('work-area').locator('.shell-inset')
+  await expect(area).toHaveCSS('padding-bottom', '5px')
+  await expect(area).toHaveCSS('background-color', await header(page).evaluate(node => getComputedStyle(node).backgroundColor))
+  const pager = page.getByRole('navigation', { name: 'Страницы записей' })
+  await expect(pager).toContainText('Всего записей')
+  await expect(pager.getByRole('button', { name: 'Следующая страница' })).toBeDisabled()
 
   await page.getByRole('button', { name: 'Открыть настройки макета' }).click()
   const panel = page.getByRole('complementary', { name: 'Настройки макета' })
   await panel.getByRole('tab', { name: 'Шапка' }).click()
   await panel.getByRole('slider', { name: 'Боковые отступы шапки' }).press('ArrowRight')
   await expectHeaderPadding('11px')
-  await expect.poll(() => table.boundingBox()).toMatchObject(flush)
+  await expect.poll(() => table.boundingBox()).toMatchObject(inset)
 
   await panel.getByRole('tab', { name: 'Общее' }).click()
   await panel.getByRole('slider', { name: 'Отступы рабочей области' }).press('ArrowRight')
   await expect.poll(() => table.boundingBox()).toMatchObject({
-    x: flush.x + 1, y: flush.y + 1, width: flush.width - 2,
+    x: inset.x + 1, y: inset.y, width: inset.width - 2,
   })
+  await expect(area).toHaveCSS('padding-bottom', '6px')
   await expectHeaderPadding('11px')
-  await expect(table).toHaveCSS('border-top-width', '1px')
+  await expect(table).toHaveCSS('border-top-width', '0px')
 })
 
 test('floating settings preserve layout, synchronize the logo and toggle updates and theme', async ({ page }) => {
@@ -253,7 +260,7 @@ test('floating settings preserve layout, synchronize the logo and toggle updates
       rail: 64, railButton: 64, railIcon: 25, railGap: 0,
       menu: 260, compact: 48, menuButton: 32, menuIcon: 18, menuGap: 4, searchHeight: 32, logo: 32,
       header: 48, headerButton: 32, headerIcon: 18, headerGutter: 10,
-      searchWidth: 440, searchMaxHeight: 600, popupWidth: 320, gutter: 0, border: 1,
+      searchWidth: 440, searchMaxHeight: 600, popupWidth: 320, gutter: 5, border: 1,
     },
     colors: {
       light: {

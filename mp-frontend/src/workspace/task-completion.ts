@@ -1,0 +1,40 @@
+import type { RecordRow } from '../records'
+import { fieldVisible, options, type Schema } from './schema'
+import { canPlanTaskField, taskName, type TaskEdit, type TaskGrant } from './task-model'
+
+// Only the factory Task has the completion contract. The source of a CRM
+// root task still uses its own authorized pipeline transitions.
+export function taskCompletion(schema: Schema, row: Pick<RecordRow, 'values' | 'ruleStates'>) {
+  const field = schema.fields.status
+  if (schema.object !== 'Task' || field?.type !== 'enum' || field.multiple ||
+    !field.attributes.some(item => item.key === 'status' && item.role === 'value') ||
+    row.ruleStates?.status?.visible === false) return
+  const status = row.values.status
+  const checked = status === 'completed' || status === 'cancelled'
+  if (status != null && !checked && status !== 'open' && status !== 'in_progress') return
+  const mode = checked ? 'reopen' : 'complete'
+  const target = checked ? 'open' : 'completed'
+  const allowed = row.ruleStates?.status?.optionKeys
+  const available = (!allowed || allowed.includes(target)) && options(field).some(item => item.key === target && item.active)
+  return { checked, mode, target, available } as const
+}
+
+export function taskLineCompletion(schema: Schema | undefined, row: RecordRow, grant: TaskGrant | undefined,
+  { dark, busy, show, text }: {
+    dark: boolean
+    busy: boolean
+    show: (edit: TaskEdit) => void
+    text: (action: 'complete' | 'reopen') => string
+  }) {
+  if (!schema || typeof row.values.status !== 'string') return
+  const state = taskCompletion(schema, row)
+  if (!state || !fieldVisible(schema.fields.status, 'list')) return
+  const disabled = busy || !state.available || !canPlanTaskField(schema, row, grant, 'status')
+  const name = row.ruleStates?.name?.visible === false ? row.id : taskName(row)
+  return {
+    dark, label: text(state.mode) + ' · ' + name, checked: state.checked, disabled,
+    onChange(checked: boolean) {
+      if (!disabled && checked !== state.checked) show({ object: 'Task', mode: state.mode, row })
+    },
+  }
+}

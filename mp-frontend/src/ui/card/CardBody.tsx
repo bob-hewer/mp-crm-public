@@ -20,6 +20,8 @@ export function Activity({ items, date }: {
   </ol>
 }
 
+export const activityTabs = ['tasks', 'files', 'history'] as const
+
 type Tab = {
   id: string
   name: string
@@ -66,7 +68,7 @@ export function CardBody({ layout, dark, label, stages, tags, editor, children, 
           } as CSSProperties}>{tags}</div>}
           {stages && <div data-card-stages="" style={{ paddingInline: padding }} className="has-[>div:only-child:empty]:hidden">{stages}</div>}
         </CardMain>
-        <Tabs.Root value={active} onValueChange={value => { if (typeof value === 'string') select(value) }}
+        {tabs.length ? <Tabs.Root value={active} onValueChange={value => { if (typeof value === 'string') select(value) }}
           className="grid grid-cols-1" style={{ gap }}>
           <div className={commands ? 'relative pe-10' : 'contents'}>
             {commands}
@@ -81,7 +83,7 @@ export function CardBody({ layout, dark, label, stages, tags, editor, children, 
               (commands ? '' : ' *:overflow-clip')} style={{ gap }}>
             {content}
           </Tabs.Panel>)}
-        </Tabs.Root>
+        </Tabs.Root> : commands && <div className="relative min-h-control-md">{commands}</div>}
       </div>
       {comments && <div data-card-block="comments" className={`relative overflow-clip rounded-lg bg-surface ${thread}`}>
         <CardSection dark={dark} height={layout.sectionHeight} title={commentsLabel} expanded thread disclosure={commentsDisclosure}>

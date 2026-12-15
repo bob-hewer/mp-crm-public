@@ -114,7 +114,9 @@ func Export(ctx context.Context, p access.Principal, request ExportRequest, publ
 		fields, _ := doc["fields"].(map[string]any)
 		for _, field := range fields {
 			id := fieldCatalogID(field)
-			if id == "" || current.IsFactoryCatalog(id) || pack.Catalogs[id] != nil {
+			// A local priority override must participate in the ordinary
+			// conflict check even though the destination has the same UUID.
+			if id == "" || pack.Catalogs[id] != nil || current.IsFactoryCatalog(id) && files[metadata.CatalogDirectory+"/"+id+".json"] == nil {
 				continue
 			}
 			if catalogs == nil {

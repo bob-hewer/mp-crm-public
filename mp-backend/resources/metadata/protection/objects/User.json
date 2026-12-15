@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 2,
   "visible": true,
   "open": false,
   "objectUse": {
@@ -21,10 +21,10 @@
       "open": false
     },
     "userType": {
-      "visible": false,
+      "visible": true,
       "open": false,
       "use": {
-        "visible": false,
+        "visible": true,
         "filterable": true,
         "calculable": false
       }

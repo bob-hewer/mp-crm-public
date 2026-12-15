@@ -11,6 +11,8 @@
   "cardFields": "Record fields",
   "previousPage": "Previous page",
   "nextPage": "Next page",
+  "recordPages": "Record pages",
+  "totalRecords": "Total records",
   "columnHeading": "Column header",
   "columnMoveHint": "Drag or press Alt and a left or right arrow to move the column.",
   "candidateError": "Could not load matching records.",

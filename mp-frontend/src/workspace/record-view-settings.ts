@@ -23,6 +23,8 @@ const tab = z.strictObject({
   visibleFields: field.array().min(1).max(1000).optional(),
   sort: z.array(z.strictObject({ field, desc: z.boolean().optional() })).max(5).optional(),
   layout: z.enum(['singleLine', 'twoLines']).optional(),
+  listFields: z.strictObject({ top: field.array().max(2), bottom: field.array().max(2) }).optional(),
+  listOrder: z.enum(['manual', 'automatic']).optional(),
   lines: z.enum(['oneLine', 'twoLines', 'fourLines']).optional(),
   image: z.enum(['avatar', 'cover']).optional(),
   format: z.enum(['portrait', 'square']).optional(),
@@ -126,6 +128,10 @@ export function shareableSettings(schema: Schema, views: ColorView[], options: V
   if ([options.boardColors, options.tableColors].some(rule => colorPlan(schema, shared, rule).invalid)) return false
   const visible = Object.entries(schema.fields).filter(([, field]) => fieldVisible(field, 'list'))
   const names = new Set(visible.map(([name]) => name))
+  if (options.listFields) {
+    const slots = [...options.listFields.top, ...options.listFields.bottom]
+    if (new Set(slots).size !== slots.length || slots.some(key => !names.has(key))) return false
+  }
   if (options.parentField && !parentFields(schema).includes(options.parentField) ||
       options.visibleFields?.some(key => !names.has(key)) ||
       options.columns?.some(column => !names.has(column.field)) ||
@@ -295,7 +301,8 @@ export function useViewSettings(object: string, preferences?: WorkspacePreferenc
       setDraft(draft => {
         const base = draft ?? current
         const order = mergeVisibleOrder(base.rowOrder?.[id] ?? [], rows)
-        return { ...base, rowOrder: { ...base.rowOrder, [id]: order } }
+        return { ...base, rowOrder: { ...base.rowOrder, [id]: order },
+          tabs: { ...base.tabs, [id]: { ...base.tabs?.[id], listOrder: 'manual' } } }
       })
     },
     resources: current.resources, pickResources: (id: string, resources: string[]) =>

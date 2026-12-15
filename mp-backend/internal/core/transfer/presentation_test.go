@@ -10,6 +10,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/records"
 )
 
@@ -140,17 +141,31 @@ func TestLegacyPresentationTaskCalendar(t *testing.T) {
 		t.Fatal(result.WarningDetails)
 	}
 	field, _, ok := cat.RecordField("Task", "priority")
-	var options []struct{ Key, Color string }
+	var options []struct{ Key, Color, Icon string }
 	if !ok || field.Type != "enum" || json.Unmarshal(field.Settings["options"], &options) != nil ||
-		!slices.Equal(options, []struct{ Key, Color string }{
-			{"low", "#64748b"}, {"normal", "#2563eb"}, {"high", "#c2410c"}, {"urgent", "#dc2626"},
+		!slices.Equal(options, []struct{ Key, Color, Icon string }{
+			{"normal", "neutral", "flag-filled"}, {"medium", "amber", "flag-filled"}, {"high", "red", "flag-filled"},
+			{"low", "#64748b", "flag-filled"}, {"urgent", "#dc2626", "flag-filled"},
 		}) {
 		t.Fatal(field)
 	}
 	plan := RestorePlan{}
-	values, err := plan.restoreValues(cat, records.Ref{Object: "Task", ID: records.NewID()}, map[string]any{"priority": "urgent", "allDay": true})
-	if err != nil || len(plan.Warnings) != 0 || values["priority"] != "urgent" || values["allDay"] != true {
-		t.Fatal(err, values, plan.Warnings)
+	ref := records.Ref{Object: "Task", ID: records.NewID()}
+	decoder := records.NewCommandDecoder(cat)
+	for _, key := range []string{"low", "urgent"} {
+		values, err := plan.restoreValues(cat, ref, map[string]any{"priority": key, "allDay": true})
+		if err != nil || len(plan.Warnings) != 0 || values["priority"] != key || values["allDay"] != true {
+			t.Fatal(err, values, plan.Warnings)
+		}
+		if restored, err := decoder.DecodeRestoreValues(ref, values); err != nil || restored.Columns["priority"] != key {
+			t.Fatal("legacy priority lost", err)
+		}
+		if _, err := decoder.DecodeDraftValues(access.Principal{}, ref, values, true); err == nil {
+			t.Fatal("new priority accepted retired key", key)
+		}
+	}
+	if _, err := decoder.DecodeRestoreValues(ref, map[string]any{"priority": "unknown"}); err == nil {
+		t.Fatal("unknown priority restored")
 	}
 }
 

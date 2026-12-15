@@ -90,6 +90,34 @@ func configurationRequest(rt *Router, op, body string) *httptest.ResponseRecorde
 	return call(rt, "POST", transferRoot+op, body, "Origin", origin, "Cookie", cookie, "X-CSRF-Token", "session-csrf", "Content-Type", "application/json")
 }
 
+func TestNativePrioritySource(t *testing.T) {
+	rt, f := configurationRouter(t)
+	id := metadata.FieldCatalogID("Task", "priority")
+	const object = "definition/objects/Deal.json"
+	catalog := metadata.CatalogDirectory + "/" + id + ".json"
+	doc := []byte(`{"settings":{"priorityEnabled":true,"priorityField":"rank"},"fields":{"qty":{"type":"integer"},
+		"rank":{"type":"enum","settings":{"defaultValue":"normal","optionSource":{"kind":"catalog","catalogId":"` + id + `"}}}}}`)
+	files := fstest.MapFS{object: {Data: doc}}
+	sources := map[string][]byte{object: doc}
+	for _, customize := range []bool{false, true} {
+		if customize {
+			sources[catalog] = []byte(`{"key":"taskPriority","name":"Task · priority","options":["normal","later"]}`)
+			files[catalog] = &fstest.MapFile{Data: sources[catalog]}
+		}
+		c, err := metadata.Load(resources.Factory(), files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.catalog = c.WithSourceFiles(sources)
+		w := configurationRequest(rt, "export", `{"objects":["Deal"],"records":{"Deal":["`+transferRecord+`"]}}`)
+		var pack transfer.Package
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &pack) != nil || !strings.Contains(string(pack.Objects["Deal"]), id) ||
+			!strings.Contains(string(pack.Objects["Deal"]), `"priorityField":"rank"`) || (pack.Catalogs[id] != nil) != customize {
+			t.Fatal("unexpected priority source", w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestNativeTransferBrowser(t *testing.T) {
 	rt, f := configurationRouter(t)
 	post := func(op, body string, status int) string {

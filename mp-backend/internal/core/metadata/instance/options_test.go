@@ -4,13 +4,89 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"slices"
 	"testing"
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/schema"
+	"mpcrm/resources"
 )
+
+func TestSharedPriorityPublication(t *testing.T) {
+	f := newSubmitRecoveryFixture(t)
+	ctx := t.Context()
+	actor := access.Principal{SubjectID: records.NewID()}
+	f.db.PublishObjectDefinitions = func(_ context.Context, next *metadata.Catalog, base string, p access.Principal, _ ...metadata.RetypeConfirmation) error {
+		if base != f.accepted || p.SubjectID != actor.SubjectID {
+			t.Fatal("wrong publication authority")
+		}
+		old, _ := json.Marshal(f.service.Snapshot().Definitions())
+		after, _ := json.Marshal(next.Definitions())
+		if err := schema.CheckTransition(old, after); err != nil {
+			return err
+		}
+		f.accepted = next.Digest()
+		return nil
+	}
+	id := metadata.FieldCatalogID("Task", "priority")
+	list := f.service.Snapshot().ManagerView().OptionCatalogs[id]
+	if list.ReadOnly || list.FactoryObject != "Task" || list.FactoryField != "priority" || !list.HasActiveOption("normal") {
+		t.Fatal("missing editable factory priority", list)
+	}
+	objects := map[string]json.RawMessage{"Deal": json.RawMessage(`{"settings":{"priorityEnabled":true,"priorityField":"rank"},"fields":{
+		"rank":{"type":"enum","settings":{"defaultValue":"normal","optionSource":{"kind":"catalog","catalogId":"` + id + `"}}}}}`)}
+	revision, err := f.service.SubmitAs(ctx, actor, f.base, objects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{`[]`, `["high"]`, `[{"key":"normal","label":"Normal","active":false}]`} {
+		if _, err := f.service.PreviewObjectCatalogs(ctx, revision, objects, map[string]json.RawMessage{id: json.RawMessage(invalid)}); err == nil {
+			t.Fatal("accepted missing or disabled default")
+		}
+	}
+	options := map[string]json.RawMessage{id: json.RawMessage(`["normal",{"key":"soon","label":"Soon","icon":"flag-filled","color":"amber"}]`)}
+	next, err := f.service.PreviewObjectCatalogs(ctx, revision, objects, options)
+	if err != nil || f.service.Snapshot().Digest() != revision || !next.ManagerView().OptionCatalogs[id].MultiUse {
+		t.Fatal("priority preview", err)
+	}
+	revision, err = f.service.SubmitObjectCatalogsAs(ctx, actor, revision, objects, options)
+	if err != nil || revision != next.Digest() {
+		t.Fatal("priority submission", err)
+	}
+	changed := list.OptionCatalog
+	changed.Name = "Changed"
+	raw, _ := json.Marshal(changed)
+	if _, err := f.service.SubmitCatalogAs(ctx, actor, revision, id, raw); !errors.Is(err, metadata.ErrChangeForbidden) {
+		t.Fatal("renaming the priority catalog accepted", err)
+	}
+	changed = list.OptionCatalog
+	changed.Options = json.RawMessage(`["normal","later"]`)
+	raw, _ = json.Marshal(changed)
+	revision, err = f.service.SubmitCatalogAs(ctx, actor, revision, id, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := metadata.Load(resources.Factory(), os.DirFS(f.files.directory))
+	if err != nil || current.Digest() != revision || current.PriorityField("Deal") != "rank" {
+		t.Fatal("priority settings did not survive reload", err)
+	}
+	defaults, err := records.CompileDefaults(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for object, field := range map[string]string{"Task": "priority", "Deal": "rank"} {
+		f, _, ok := current.RecordField(object, field)
+		if !ok || current.OptionSource(object, field) != id || string(f.Settings["options"]) != `["normal","later"]` {
+			t.Fatal("missing priority options", object, field)
+		}
+		if !slices.ContainsFunc(defaults[object], func(item records.FieldDefault) bool { return item.Columns[field] == "normal" }) {
+			t.Fatal("missing default", object, field)
+		}
+	}
+}
 
 func TestCardOptionAndFieldPublication(t *testing.T) {
 	f := newSubmitRecoveryFixture(t)

@@ -244,6 +244,10 @@ func TestTransferCollaborationTaskWorkflowCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	tx := &recordTx{recordModel: newRecordModel(catalog)}
+	view, err := tx.historyProjection(records.Ref{Object: "Task"}, metadata.RecordAccess{Admin: true}, metadata.ScopeAll)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, test := range []struct{ extra, before, after string }{
 		{"", "", `"cancelled"`},
 		{`,"completed":{"fieldId":"Task.completed","fieldType":"boolean","before":false,"after":false}`, `"open"`, `"cancelled"`},
@@ -257,6 +261,9 @@ func TestTransferCollaborationTaskWorkflowCancellation(t *testing.T) {
 		if err != nil || len(plan.Warnings) != 0 || string(e.After.Columns["importedWorkflowStatus"]) != `"cancelled"` ||
 			string(e.Before.Columns["status"]) != test.before || string(e.After.Columns["status"]) != test.after {
 			t.Errorf("%s: %v %v %s -> %s", test.extra, err, plan.Warnings, e.Before.Columns["status"], e.After.Columns["status"])
+		}
+		if got, err := view.project(e.After, nil, 1); err != nil || got["importedWorkflowStatus"] != "cancelled" {
+			t.Errorf("missing authorized workflow history: %v %v", got, err)
 		}
 	}
 }
@@ -321,12 +328,13 @@ func TestTransferCollaborationTaskHistory(t *testing.T) {
 		h.Items[0].Before["status"] != "open" || h.Items[0].After["status"] != "cancelled" {
 		t.Fatal("task outcome lost in history", h)
 	}
-	if h.Items[2].After["completedAt"] != "2026-03-04T10:00:00Z" || h.Items[2].After["isCrmRoot"] != true {
+	if h.Items[2].After["completedAt"] != "2026-03-04T10:00:00Z" || h.Items[2].After["isCrmRoot"] != true ||
+		h.Items[2].After["importedWorkflowStatus"] != "approval" || h.Items[2].After["importedRollUpDueDate"] != true {
 		t.Fatal("missing visible task history", h.Items[2].After)
 	}
-	for _, key := range []string{"importedCompletedAt", "importedWorkflowStatus", "importedRollUpDueDate", "importedCrmRoot", "name", "outcome"} {
+	for _, key := range []string{"importedCompletedAt", "importedCrmRoot", "name", "outcome"} {
 		if _, ok := h.Items[2].After[key]; ok {
-			t.Fatal("hidden or unverified history", key)
+			t.Fatal("duplicate or unverified history", key)
 		}
 	}
 }

@@ -9,7 +9,7 @@ import { Hint } from './Hint'
 import { Modal } from './Modal'
 import { Tag } from './Tag'
 import {
-  catalogKey, cleanOption, optionIssues, optionLabel,
+  catalogKey, cleanOption, legacyPriority, optionIssues, optionLabel,
   type CatalogOption, type CatalogRow, type CatalogValue, type LabelLanguage,
 } from './catalog-model'
 import { chromatic } from './catalog-colors'
@@ -22,6 +22,7 @@ export type { CatalogValue } from './catalog-model'
 const previews = ['listText', 'badgeSoft', 'badgeSubtle', 'pillSoft', 'pillSubtle'] as const
 type Preview = typeof previews[number]
 const blank: CatalogOption = { key: '', label: '', active: true, color: 'neutral' }
+const blankPriority = { ...blank, icon: 'flag-filled' }
 const optionLayout = 'relative grid min-w-0 flex-1 grid-cols-[calc(2*var(--spacing-control-md))_minmax(0,1fr)_auto] items-center gap-1'
 const valueColumns = 'grid min-w-0 grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] items-center gap-1 @min-[33rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,0.9fr)]'
 
@@ -64,7 +65,7 @@ type Props = {
   source: CatalogValue
   dark: boolean
   creating?: boolean
-  tags?: boolean
+  system?: 'tags' | 'priority'
   readOnly?: boolean
   saving?: boolean
   keys?: string[]
@@ -89,7 +90,7 @@ function savedChoices(source: CatalogOption[], rows: CatalogRow[]) {
   })
 }
 
-type ChoicesProps = Pick<Props, 'dark' | 'tags' | 'readOnly' | 'saving' | 'usages' | 'multiUse' | 'onDirty'> & {
+type ChoicesProps = Pick<Props, 'dark' | 'system' | 'readOnly' | 'saving' | 'usages' | 'multiUse' | 'onDirty'> & {
   options: CatalogOption[]
   sourcePicker?: ReactNode
   onChange: (options: CatalogOption[]) => void
@@ -98,16 +99,20 @@ type ChoicesProps = Pick<Props, 'dark' | 'tags' | 'readOnly' | 'saving' | 'usage
 
 // A different source gets a fresh editor via its catalog key. Unconfirmed input
 // stays in the entry row and never becomes part of a field definition.
-export function CatalogChoices({ options, sourcePicker, dark, tags = false, readOnly, saving, usages, multiUse,
+export function CatalogChoices({ options, sourcePicker, dark, system, readOnly, saving, usages, multiUse,
   onChange, onBlocked, onDirty }: ChoicesProps) {
   const { i18n } = useLingui()
   const b = (key: string) => i18n._('builder.' + key)
   const t = (key: string) => i18n._('crm.' + key)
+  const tags = system === 'tags'
+  const priority = system === 'priority'
   const [original] = useState(options)
-  const [rows, setRows] = useState<CatalogRow[]>(() => options.map(option => ({ option, rowId: option.key, fixed: true })))
-  const [preview, setPreview] = useState<Preview>(tags ? 'pillSoft' : 'listText')
+  const [rows, setRows] = useState<CatalogRow[]>(() => options.filter(option => !priority || !legacyPriority(option))
+    .map(option => ({ option, rowId: option.key, fixed: true })))
+  const [preview, setPreview] = useState<Preview>(system ? 'pillSoft' : 'listText')
   const language: LabelLanguage = i18n.locale === 'ru' ? 'ru' : 'en'
-  const [entry, setEntry] = useState(blank)
+  const empty = priority ? blankPriority : blank
+  const [entry, setEntry] = useState<CatalogOption>(empty)
   const draft: CatalogRow = { rowId: '$entry', option: entry, fixed: false }
   const [removing, confirm] = useState<CatalogRow>()
   const addRow = useRef<HTMLDivElement>(null)
@@ -123,12 +128,22 @@ export function CatalogChoices({ options, sourcePicker, dark, tags = false, read
   const pending = !!(entry.key.trim() || entry.label.trim())
   const complete = !!entry.label.trim() && (tags || !!entry.key.trim())
   const errors = optionIssues(complete ? [...rows, draft] : rows, tags)
-  const canAdd = complete && !readOnly && !saving && rows.length < 1000 && !errors.has(draft.rowId)
+  // Old priority keys still describe historical values. Keep them out of the
+  // picker but count them towards the limit until explicitly added again.
+  function hiddenOptions(current: CatalogRow[]) {
+    return priority ? original.filter(option => legacyPriority(option) && !current.some(row => row.option.key === option.key)) : []
+  }
+  const retained = hiddenOptions(rows)
+  const full = rows.length + retained.length >= 1000
+  const canAdd = complete && !readOnly && !saving && (!full || retained.some(option => option.key === entry.key.trim())) &&
+    !errors.has(draft.rowId)
   const blocked = pending || errors.size > 0
   useLayoutEffect(() => { onBlocked(blocked) }, [blocked, onBlocked])
   function update(next: CatalogRow[]) {
     setRows(next)
-    onChange(savedChoices(original, next))
+    const values = savedChoices(original, next)
+    for (const option of hiddenOptions(next)) values.push(cleanOption(option, values.length))
+    onChange(values)
   }
   function move(row: CatalogRow, index: number) {
     const from = rows.findIndex(item => item.rowId === row.rowId)
@@ -143,7 +158,7 @@ export function CatalogChoices({ options, sourcePicker, dark, tags = false, read
     const option = cleanOption({ ...entry, labels: { [language]: entry.label },
       ...(!tags && { id: rowId, order: rows.length }) }, rows.length)
     focusNew.current = true
-    setEntry(blank)
+    setEntry(empty)
     update([...rows, { rowId, option, fixed: false }])
   }
   function addOnEnter(event: KeyboardEvent<HTMLInputElement>) {
@@ -201,7 +216,7 @@ export function CatalogChoices({ options, sourcePicker, dark, tags = false, read
         } />}
         {adding ? <Hint content={b('addValue')} trigger={
           <ButtonControl label={b('addValue')} appearance={action} iconOnly leading={<IconPlus />} disabled={!canAdd} onClick={add} />
-        } /> : <Hint content={b('removeValue')} trigger={
+        } /> : !(priority && option.key === 'normal') && <Hint content={b('removeValue')} trigger={
           <ButtonControl label={b('removeValue') + suffix} appearance={action} iconOnly leading={<IconTrash />}
             onClick={() => fixed && (tags || multiUse || usages.length > 1) ? confirm(row) : remove(row)} />
         } />}
@@ -243,7 +258,7 @@ export function CatalogChoices({ options, sourcePicker, dark, tags = false, read
         {content(draft)}
       </div>}
     </div>
-    {rows.length >= 1000 && <p className="text-sm text-muted">{b('optionLimit')}</p>}
+    {full && <p className="text-sm text-muted">{b('optionLimit')}</p>}
     {removing && <MessageDialog open dark={dark} tone="error" title={i18n._('builder.removeChoiceTitle', {
       name: optionLabel(removing.option, language) || removing.option.key,
     })} description={[b('removeChoiceInfo'), usages.join(', ')].filter(Boolean).join(' ')}
@@ -252,7 +267,7 @@ export function CatalogChoices({ options, sourcePicker, dark, tags = false, read
   </>
 }
 
-export function CatalogDialog({ source, dark, creating, tags = false, readOnly, saving, keys, usages,
+export function CatalogDialog({ source, dark, creating, system, readOnly, saving, keys, usages,
   multiUse, error, onReload, onDirty, onClose, onSave }: Props) {
   const { i18n } = useLingui()
   const b = (key: string) => i18n._('builder.' + key)
@@ -262,13 +277,13 @@ export function CatalogDialog({ source, dark, creating, tags = false, readOnly, 
   const [options, setOptions] = useState(source.options)
   const [blocked, setBlocked] = useState(false)
   const [edited, edit] = useState(false)
-  const title = b(creating ? 'addCatalog' : tags ? 'tagCatalog' : 'editList')
+  const title = system ? source.name : b(creating ? 'addCatalog' : 'editList')
   const input = { ...defaultAppearance, dark }
   const action = { ...input, variant: 'ghost', tone: 'content' } as const
   const primary = { ...input, variant: 'solid', tone: 'accent' } as const
   const invalidName = !name.trim() || Array.from(name.trim()).length > 128 || name.includes('\0')
   const keyRequired = creating || Boolean(source.key)
-  const keyIssue = tags ? undefined : ((keyRequired || key.trim()) && !catalogKey.test(key.trim()) ? b('listKeyHint')
+  const keyIssue = system ? undefined : ((keyRequired || key.trim()) && !catalogKey.test(key.trim()) ? b('listKeyHint')
     : key.trim() && (key.trim() === 'tags' || keys?.includes(key.trim())) ? b('duplicate') : undefined)
   const cannotSave = !edited || blocked || invalidName || !!keyIssue || !!onReload || saving
   function dirty() {
@@ -288,18 +303,18 @@ export function CatalogDialog({ source, dark, creating, tags = false, readOnly, 
         </header>
         <fieldset disabled={saving} className="flex min-h-0 min-w-0 flex-col gap-2.5 overflow-y-auto overscroll-contain [&>*]:shrink-0">
           <div className={cells}>
-            <CrmField standalone dark={dark} widthUnits="full" label={b('listName')} fieldType="text" required={!tags}
+            <CrmField standalone dark={dark} widthUnits="full" label={b('listName')} fieldType="text" required={!system}
               issue={invalidName && (name || source.name) ? b('listNameHint') : undefined}>
-              {control => <InputControl {...control} value={name} readOnly={tags || readOnly}
+              {control => <InputControl {...control} value={name} readOnly={!!system || readOnly}
                 onValueChange={value => { rename(value); dirty() }} />}
             </CrmField>
-            <CrmField standalone dark={dark} widthUnits="full" label={b('listKey')} fieldType="text" required={keyRequired && !tags}
+            <CrmField standalone dark={dark} widthUnits="full" label={b('listKey')} fieldType="text" required={keyRequired && !system}
               issue={key || source.key ? keyIssue : undefined}>
-              {control => <InputControl {...control} value={key} readOnly={tags || readOnly}
+              {control => <InputControl {...control} value={key} readOnly={!!system || readOnly}
                 onValueChange={value => { setKey(value); dirty() }} />}
             </CrmField>
           </div>
-          <CatalogChoices options={source.options} dark={dark} tags={tags} readOnly={readOnly} saving={saving}
+          <CatalogChoices options={source.options} dark={dark} system={system} readOnly={readOnly} saving={saving}
             usages={usages} multiUse={multiUse} onDirty={onDirty} onBlocked={setBlocked}
             onChange={next => { setOptions(next); dirty() }} />
         </fieldset>

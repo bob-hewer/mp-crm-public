@@ -29,13 +29,9 @@ func TestFactoryOptionCatalogs(t *testing.T) {
 	if !ok || json.Unmarshal(f.Settings["options"], &options) != nil || !slices.Equal(options, []string{"open", "in_progress", "completed", "cancelled"}) {
 		t.Fatal("changed the task status contract", string(f.Settings["options"]))
 	}
-	hidden := base.OptionSource("User", "userType")
-	if _, shown := base.ManagerView().OptionCatalogs[hidden]; hidden == "" || shown {
-		t.Fatal("hidden factory field disclosed")
-	}
-	alias := json.RawMessage(`{"fields":{"kind":{"type":"enum","settings":{"optionSource":{"kind":"catalog","catalogId":"` + hidden + `"}}}}}`)
-	if _, err = LoadChanges(factory, nil, map[string]json.RawMessage{"Test": alias}, nil); !errors.Is(err, ErrChangeForbidden) {
-		t.Fatal("hidden list exposed through a new field", err)
+	userType := base.OptionSource("User", "userType")
+	if list := base.ManagerView().OptionCatalogs[userType]; !list.ReadOnly || list.FactoryField != "userType" {
+		t.Fatal("missing factory user type list", list)
 	}
 	raw := json.RawMessage(`{"name":"Replacement","options":[]}`)
 	if err = base.ValidateCatalogEdit(id, raw); !errors.Is(err, ErrChangeForbidden) {
@@ -58,5 +54,22 @@ func TestFactoryOptionCatalogs(t *testing.T) {
 	next, err := Load(factory, fstest.MapFS{CatalogDirectory + "/" + other + ".json": {Data: conflict}})
 	if err != nil || next.Digest() != proposed.Digest() || next.ManagerView().OptionCatalogs[id].Key != "taskStatus2" {
 		t.Fatal("unstable catalog key or digest", err)
+	}
+}
+
+func TestHiddenFactoryCatalog(t *testing.T) {
+	factory := factorySnapshot(t)
+	factory["protection/objects/User.json"].Data = []byte(`{"visible":true,"objectUse":{"visible":true,"relatable":true},"fields":{"userType":{"visible":true,"settings":{"/key":{"visible":false}}}}}`)
+	base, err := Load(factory, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden := base.OptionSource("User", "userType")
+	if _, shown := base.ManagerView().OptionCatalogs[hidden]; hidden == "" || shown {
+		t.Fatal("hidden factory field disclosed")
+	}
+	alias := json.RawMessage(`{"fields":{"kind":{"type":"enum","settings":{"optionSource":{"kind":"catalog","catalogId":"` + hidden + `"}}}}}`)
+	if _, err = LoadChanges(factory, nil, map[string]json.RawMessage{"Test": alias}, nil); !errors.Is(err, ErrChangeForbidden) {
+		t.Fatal("hidden list exposed through a new field", err)
 	}
 }

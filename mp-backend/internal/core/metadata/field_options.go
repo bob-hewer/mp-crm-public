@@ -26,7 +26,7 @@ func (c *Catalog) CustomOptionCatalog(object, field string) string {
 // existing catalog. Only a separate manager command may alter those.
 func (c *Catalog) CatalogOptionsEdit(id string, options json.RawMessage) (json.RawMessage, error) {
 	list, ok := c.definitions.OptionCatalogs[id]
-	if !ok || c.IsFactoryCatalog(id) {
+	if !ok || c.readOnlyCatalog(id) {
 		return nil, ErrChangeForbidden
 	}
 	list.Options = options

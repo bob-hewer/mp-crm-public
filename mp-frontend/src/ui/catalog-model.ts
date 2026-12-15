@@ -11,6 +11,10 @@ export type CatalogOption = {
 }
 
 export type CatalogValue = { name: string; key: string; options: CatalogOption[] }
+export function legacyPriority(option: CatalogOption) {
+  return option.active === false && (option.key === 'low' || option.key === 'urgent')
+}
+
 export type CatalogRow = { rowId: string; fixed: boolean; option: CatalogOption }
 export type LabelLanguage = 'en' | 'ru'
 export const catalogKey = /^[a-z][a-zA-Z0-9_]{0,127}$/

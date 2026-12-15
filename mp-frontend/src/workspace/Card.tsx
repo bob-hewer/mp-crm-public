@@ -28,13 +28,14 @@ import { Lifecycle } from './Trash'
 import { PipelineStrip } from './PipelineStrip'
 import { CardLayout } from './CardLayout'
 import { DatasetSubscriptions } from './DatasetSubscriptions'
-import { useCardRelations } from './useCardRelations'
+import { useCardDisplay, useCardRelations } from './useCardRelations'
 import { detachedMembers, type MemberPatch } from './useMemberCreation'
 import { ResourceSchedule } from './ResourceSchedule'
 import { quiet, type Screen, useCapabilities, useLabels } from './runtime'
-import { fieldVisible, label } from './schema'
+import { fieldVisible, label, priorityKey } from './schema'
 
 type Props = Screen & {
+  tasksEnabled?: boolean
   opening: ReturnType<typeof recordOpening>
   requestLeave: Ref<(proceed: () => void) => void>
   id: string; draft: boolean; admin: boolean; canReadRoles?: boolean; previous?: string; next?: string; refresh: () => Promise<void>; onClose: () => void
@@ -121,11 +122,12 @@ function CardSession(props: Props & {
     if (!snapshot && live.status === 'ready') setPending(false)
   }, [snapshot, live.status])
   const rights = useCapabilities(props, snapshot ? [id] : [], false, snapshot?.version)
-  const [canEdit, setCanEdit] = useState(false)
-  const grants = rights.data?.find(row => row.id === id && row.version === snapshot?.version)?.actions ?? []
-  useLayoutEffect(() => {
-    if (!rights.isFetching) setCanEdit(grants.includes('update'))
-  }, [rights.data, rights.isFetching, snapshot?.version])
+  const currentGrants = rights.isSuccess && snapshot
+    ? rights.data.find(row => row.id === id && row.version === snapshot.version)?.actions : undefined
+  // A new live version needs a fresh grant check. Retain the controls, never
+  // their authority: writes pause and versioned commands remain unavailable.
+  const checking = !!snapshot && rights.isFetching && !rights.isError
+  const grants = useCardDisplay(snapshot && [object, id, schema.revision], currentGrants, checking) ?? []
   const dirty = Object.keys(edits).length > 0 || Object.values(invalid).some(Boolean)
   function refreshPlanning() {
     if (object === 'ResourceSection' || object === 'PlanningResource') {
@@ -221,20 +223,20 @@ function CardSession(props: Props & {
     setEdits(prev => ({ ...prev, ...values }))
   }
   const content = (projected: NonNullable<typeof row>, timing?: Timing) => <CardLayout key={expanded ? 'detail' : 'compact'} {...props}
-    expanded={expanded} editing={editing} configure={configure} disabled={paused || blocked} publishing={setPublishing}
-    focusComments={focusComments} timingFields={timing?.fields}
+    expanded={expanded} editing={editing} configure={configure} disabled={paused || blocked || checking} publishing={setPublishing}
+    historyEnabled={schema.views?.historyEnabled !== false} focusComments={focusComments} timingFields={timing?.fields}
     stages={snapshot && !draft && <div inert={editing || pending} className="empty:hidden">
-      <PipelineStrip key={snapshot.version} {...props} paused={paused} row={{ ...snapshot, object }} version={snapshot.version} />
+      <PipelineStrip {...props} paused={paused} row={{ ...snapshot, object }} version={snapshot.version} />
     </div>}
     row={{ ...projected, object }} version={snapshot?.version} revision={current?.revision}
     relatedDrafts={current && draftMembers(current)} relatedInputs={current?.related}
     onPatchMember={draft ? async patch => { await save.mutateAsync(patch) } : undefined}
-    writable={rights.isFetching ? canEdit : grants.includes('update')} issues={inputIssues}
+    writable={grants.includes('update')} issues={inputIssues}
     onOpen={(target, key) => requestLeave(() => void navigate('/crm/' + target + '/record/' + key, { state: cardEntry('relation') }))}
     onChange={change}
     onInvalid={(key, message) => setInvalid(prev => ({ ...prev, [key]: message }))} />
   function neighbor(target?: string) {
-    if (!target || modal || blocked || editing || draft || paused || !snapshot) return
+    if (!target || modal || editing || draft || paused || !snapshot) return
     return () => requestLeave(() => void navigate('/crm/' + object + '/record/' + target, { replace: true, state }))
   }
   const close = () => requestLeave(() => {
@@ -255,19 +257,22 @@ function CardSession(props: Props & {
     {object === 'PlanningResource' && !draft && snapshot && !paused && !editing &&
       <ResourceSchedule dark={dark} csrfToken={csrfToken} row={snapshot} disabled={blocked} />}
     {!draft && snapshot && !paused && !editing && <>
-      <Presence {...props} panel={panel} discussion={live.discussion} writable={grants.includes('update')} />
+      <Presence {...props} panel={panel} discussion={live.discussion} writable={!!currentGrants?.includes('update')} />
       <Favorite {...props} /><Actions {...props} />
     </>}
     {!draft && snapshot && !paused && !editing && (grants.includes('delete') || grants.includes('archive')) &&
-      <Lifecycle {...props} row={snapshot} operation={grants.includes('delete') ? 'delete' : 'archive'} done={onClose} />}
+      <div className="contents" inert={checking || blocked}>
+        <Lifecycle key={snapshot.version} {...props} row={snapshot} operation={grants.includes('delete') ? 'delete' : 'archive'} done={onClose} />
+      </div>}
   </>
   function contents(projected?: NonNullable<typeof row>, timing?: Timing) {
     return <>
       <CardHeader layout={layout} t={card} dark={dark} locale={locale} expanded={expanded}
         zoomLabel={expanded ? t('collapse') : t('expand')} closeLabel={t('close')}
         previous={neighbor(props.previous)} next={neighbor(props.next)}
-        expand={editing || blocked || timing?.busy ? undefined : () => expand(!expanded)}
-        close={blocked || timing?.busy ? undefined : close} task={timing?.task} actions={actions} />
+        pending={!draft && (blocked || timing?.busy)}
+        expand={editing || draft && blocked ? undefined : () => expand(!expanded)}
+        close={draft && blocked ? undefined : close} task={timing?.task} actions={actions} />
       {timing?.feedback}
       {paused && <Alert dark={dark} tone="warning" title={t('reconnect')} />}
       {!!error && <Alert dark={dark} tone="error" title={problem(error)}
@@ -285,10 +290,10 @@ function CardSession(props: Props & {
     </>
   }
   function render(projected?: NonNullable<typeof row>) {
-    if (object !== 'Task' || !projected) return contents(projected)
+    if (!projected || object !== 'Task' && !priorityKey(schema)) return contents(projected)
     return <WithTaskHeader schema={schema} row={{ ...projected, object }} dark={dark} csrfToken={csrfToken}
       locale={locale} expanded={expanded} grants={grants} draft={draft} onChange={change} refresh={refresh}
-      disabled={paused || editing || blocked || rights.isFetching}>
+      disabled={paused || editing} pending={blocked || rights.isFetching}>
       {timing => contents(projected, timing)}
     </WithTaskHeader>
   }
@@ -303,7 +308,8 @@ function CardSession(props: Props & {
           if (fieldVisible(field, expanded ? 'detail' : 'compact')) return label(name, field)
         }}
         onPendingChange={setPending} onFailure={reason => { if (recordNeedsReload(reason)) setFailure(reason) }}
-        paused={!snapshot || paused || rights.isFetching} error={t('error')} conflict={t('conflict')} /> : render(row)}
+        paused={!snapshot || paused} access={checking ? 'checking' : currentGrants?.includes('update') ? 'granted' : 'denied'}
+        error={t('error')} conflict={t('conflict')} /> : render(row)}
     </FieldSet>
     {departure && <MessageDialog open tone="warning" dark={dark} title={t('unsaved')} onClose={() => confirmLeave(undefined)}
       confirm={{ label: t('leave'), onClick: () => { confirmLeave(undefined); if (!blocked) departure() } }} cancelLabel={t('cancel')} />}

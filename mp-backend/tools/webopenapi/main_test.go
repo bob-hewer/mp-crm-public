@@ -536,8 +536,14 @@ func TestWebContract(t *testing.T) {
 		t.Fatal("missing editor contract")
 	}
 	delete(editor["properties"].(obj), "validation")
-	if editor["properties"].(obj)["views"] == nil {
+	views, ok := editor["properties"].(obj)["views"].(obj)
+	if !ok {
 		t.Fatal("missing browser view defaults")
+	}
+	for name, kind := range map[string]string{"historyEnabled": "boolean", "priorityEnabled": "boolean", "priorityField": "string"} {
+		if setting, ok := views["properties"].(obj)[name].(obj); !ok || setting["type"] != kind {
+			t.Errorf("missing browser setting %s (%s)", name, kind)
+		}
 	}
 	delete(editor["properties"].(obj), "views")
 	if dump(editor) != dump(public.Components.Schemas["RecordSchema"]) {

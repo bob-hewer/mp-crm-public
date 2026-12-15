@@ -11,10 +11,11 @@ import { usePlanningLabels } from './planning-labels'
 import { PreferencesContext } from './preferences'
 import { catalogQuery, quiet, useSubject } from './runtime'
 import { taskRequests } from './schema'
+import { useCardDisplay } from './useCardRelations'
 import { usePlanningResources, useSelectedResources } from './usePlanningResources'
 import { resourceName, sectionIdOf, useResourceSections } from './useResourceSections'
 
-type Props = { dark: boolean; csrfToken: string; task: RecordProjection & RecordRow; writable: boolean }
+type Props = { dark: boolean; csrfToken: string; task: RecordProjection & RecordRow; writable: boolean; pending?: boolean }
 type Dialog = { task: Props['task']; bookingId?: string }
 
 function requested(task: Props['task']) {
@@ -79,7 +80,7 @@ function Slots({ booking, csrfToken, dark }: Pick<Props, 'csrfToken' | 'dark'> &
   </li>)}</ul>
 }
 
-export default function TaskResources({ dark, csrfToken, task, writable }: Props) {
+export default function TaskResources({ dark, csrfToken, task, writable, pending }: Props) {
   const { context, t, input, primary, problem } = usePlanningLabels(dark)
   const client = useQueryClient()
   const catalog = useQuery({ ...catalogQuery(useSubject(), context.locale), refetchOnMount: false })
@@ -91,14 +92,18 @@ export default function TaskResources({ dark, csrfToken, task, writable }: Props
     queryFn: async ({ signal }) => page.parse(await request('planning/assignments',
       { method: 'POST', csrfToken, body: { taskId: task.id } }, signal)),
   })
+  const display = useCardDisplay(read('Booking') ? [task.id, catalog.data?.revision] : undefined,
+    assignments.isSuccess ? assignments.data : undefined, assignments.isPending)
   if (catalog.error) return <Alert dark={dark} tone="error" title={problem(catalog.error)} />
   if (!read('Booking')) return null
   const canBook = writable && read('Occupancy') && read('PlanningResource')
   const closed = isClosedTask(task)
   // Booking.task is unique. An incomplete or failed read cannot establish
   // whether the user should be offered creation or the existing reservation.
-  const canCreate = canBook && !closed && assignments.isSuccess && !assignments.data.items.length && !assignments.data.nextCursor
+  const locked = pending || assignments.isPending
+  const canCreate = canBook && !closed && display && !display.items.length && !display.nextCursor
   const start = (bookingId?: string) => {
+    if (locked || !assignments.isSuccess) return
     setNotice(undefined)
     // Keep the version presented to the user even if another tab changes
     // the task while availability is being checked.
@@ -109,17 +114,19 @@ export default function TaskResources({ dark, csrfToken, task, writable }: Props
     void client.invalidateQueries({ queryKey: ['crm', 'planning'] })
   }
   return <>
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2" inert={locked}>
       {canCreate &&
-        <ButtonControl label={t('booking')} appearance={primary} disabled={!!dialog || assignments.isFetching} onClick={() => start()} />}
-      <ButtonControl label={t('refresh')} appearance={input} disabled={assignments.isFetching} onClick={refresh} />
+        <ButtonControl label={t('booking')} appearance={primary} disabled={!!dialog || assignments.isFetching}
+          className={assignments.isPending ? 'data-disabled:opacity-100!' : undefined} onClick={() => start()} />}
+      <ButtonControl label={t('refresh')} appearance={input} disabled={assignments.isFetching}
+        className={display && assignments.isPending ? 'data-disabled:opacity-100!' : undefined} onClick={refresh} />
     </div>
     {canBook && <p className="text-sm text-muted">{t('workloadHint')}</p>}
     {notice && <Alert dark={dark} tone="success" title={t(notice)} />}
-    {assignments.isPending && <p role="status">{t('loading')}</p>}
+    {assignments.isPending && !display && <p role="status">{t('loading')}</p>}
     {assignments.error && <Alert dark={dark} tone="error" title={problem(assignments.error)} />}
-    {assignments.isSuccess && !assignments.data.items.length && <p className="text-sm text-muted">{t('empty')}</p>}
-    {assignments.isSuccess && assignments.data.items.map(row => <div key={row.id} className="grid gap-1 border-t border-divider py-2">
+    {display && !display.items.length && <p className="text-sm text-muted">{t('empty')}</p>}
+    {display?.items.map(row => <div key={row.id} inert={locked} className="grid gap-1 border-t border-divider py-2">
       <div className="flex flex-wrap items-center gap-2">
         <strong>{row.ruleStates?.name?.visible !== false && typeof row.values.name === 'string' ? row.values.name : t('Booking')}</strong>
         <TimeWindow row={row} />
@@ -128,8 +135,8 @@ export default function TaskResources({ dark, csrfToken, task, writable }: Props
       </div>
       {read('Occupancy') && <Slots booking={row} csrfToken={csrfToken} dark={dark} />}
     </div>)}
-    {assignments.data?.nextCursor && <Alert dark={dark} tone="warning" title={t('unseen')} />}
-    {dialog && canBook && dialog.task.id === task.id && <Reservation dark={dark} csrfToken={csrfToken} dialog={dialog}
+    {display?.nextCursor && <Alert dark={dark} tone="warning" title={t('unseen')} />}
+    {dialog && canBook && !pending && dialog.task.id === task.id && <Reservation dark={dark} csrfToken={csrfToken} dialog={dialog}
       close={() => show(undefined)} refresh={refresh} done={result => {
         setNotice(result)
         refresh()

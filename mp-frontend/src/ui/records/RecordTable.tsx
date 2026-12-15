@@ -2,7 +2,7 @@ import { Button } from '@base-ui/react/button'
 import { DragDropProvider, DragOverlay, PointerSensor } from '@dnd-kit/react'
 import { useSortable } from '@dnd-kit/react/sortable'
 import { setupI18n } from '@lingui/core'
-import { IconArrowDown, IconArrowsSort, IconArrowUp } from '@tabler/icons-react'
+import { IconArrowDown, IconArrowsSort, IconArrowUp, IconChevronLeft, IconChevronRight } from '@tabler/icons-react'
 import {
   constructCell, createSortedRowModel, functionalUpdate, rowSortingFeature, sortFns, tableFeatures, useTable,
   type SortingState, type TableOptions,
@@ -10,6 +10,8 @@ import {
 import { useId, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
 import en from '../../../resources/i18n/en/fields.json'
 import ru from '../../../resources/i18n/ru/fields.json'
+import { ButtonControl } from '../ActionControls'
+import { defaultAppearance } from '../control-appearance'
 import { useFieldPresentation } from '../field-presentation'
 import { colorTransition } from '../button-preview'
 import { textClasses } from '../typography'
@@ -28,6 +30,32 @@ export type RecordColumns<T extends object> = TableOptions<typeof features, T>['
 
 export type TableFooter = { label: string; cells: ReadonlyMap<string, string> }
 export type RowActions<T> = { label: string; render: (row: T, page: T[]) => ReactNode }
+
+export const tablePageSize = 50
+type Page = {
+  total: number
+  offset: number
+  previous?: () => void
+  next?: () => void
+}
+
+function TablePagination({ labels, dark, page, count }: {
+  labels: ReturnType<typeof setupI18n>; dark: boolean; page: Page; count: number
+}) {
+  const action = { ...defaultAppearance, dark, variant: 'ghost', tone: 'content', size: 'sm' } as const
+  const format = useMemo(() => new Intl.NumberFormat(labels.locale).format, [labels])
+  return <nav aria-label={labels._('recordPages')}
+    className="sticky left-0 flex w-full flex-wrap items-center justify-between gap-x-2 border-b border-record-divider bg-surface px-2 py-1 text-sm tabular-nums">
+    <span aria-live="polite">{labels._('totalRecords')} <strong>{format(page.total)}</strong></span>
+    <span className="ms-auto flex items-center gap-1">
+      <ButtonControl iconOnly leading={<IconChevronLeft />} label={labels._('previousPage')}
+        appearance={action} disabled={!page.previous} onClick={page.previous} />
+      <span>{count ? format(page.offset + 1) + '–' + format(page.offset + count) : '0'}</span>
+      <ButtonControl iconOnly leading={<IconChevronRight />} label={labels._('nextPage')}
+        appearance={action} disabled={!page.next} onClick={page.next} />
+    </span>
+  </nav>
+}
 
 export function RecordTitleLink({ href, onOpen, children }: { href: string; onOpen: () => void; children: ReactNode }) {
   return <a href={href} className={textClasses('link', 'sm')} onClick={event => {
@@ -98,14 +126,18 @@ type TableProps<T extends object> = {
   rowColor?: (row: T) => string | undefined
   rowActions?: RowActions<T>
   footer?: TableFooter
+  /** Local pages follow sorting. A remote host supplies the exact page boundaries. */
+  pagination?: { dark: boolean; locale?: string; page?: Page }
 }
 
 // The scroll viewport owns overflow at narrow widths. Only horizontal rules
 // separate rows, so a table can also span a card with its own outside frame.
 export function RecordTable<T extends object>({
-  label, emptyLabel, data, columns, rowId, alignEnd, virtual, sort, onSortChange, onRowOpen, selectRow, selectAll, renderCell, lineCount, editColumns, rowColor, footer, rowActions,
+  label, emptyLabel, data, columns, rowId, alignEnd, virtual: viewport, sort, onSortChange, onRowOpen, selectRow, selectAll, renderCell, lineCount, editColumns, rowColor, footer, rowActions, pagination,
 }: TableProps<T>) {
   const [localSort, setSorting] = useState<SortingState>([])
+  const [start, setStart] = useState({ offset: 0, criteria: viewport?.criteria })
+  const go = (offset: number) => setStart({ offset, criteria: viewport?.criteria })
   const sorting = useMemo(() => sort?.map(({ field, desc }) => ({ id: field, desc })) ?? localSort, [sort, localSort])
   const table = useTable({
     features, columns, data, getRowId: rowId, enableMultiSort: false, sortDescFirst: false,
@@ -113,11 +145,22 @@ export function RecordTable<T extends object>({
     onSortingChange: update => {
       const next = functionalUpdate(update, sorting)
       if (!sort) setSorting(next)
-      if (virtual && view.viewport.current) view.viewport.current.scrollTop = 0
+      if (start.offset) go(0)
+      if (viewport && view.viewport.current) view.viewport.current.scrollTop = 0
       onSortChange?.(next.map(({ id, desc }) => ({ field: id, desc })))
     },
   })
-  const rows = table.getRowModel().rows
+  const ordered = table.getRowModel().rows
+  const local = pagination && !pagination.page
+  const offset = start.criteria === viewport?.criteria && start.offset < ordered.length ? start.offset : 0
+  if (start.offset !== offset) go(0)
+  const rows = local ? ordered.slice(offset, offset + tablePageSize) : ordered
+  const page = pagination?.page ?? {
+    total: ordered.length, offset,
+    previous: offset ? () => go(offset - tablePageSize) : undefined,
+    next: offset + rows.length < ordered.length ? () => go(offset + rows.length) : undefined,
+  }
+  const virtual = viewport && local ? { ...viewport, pageOnly: true, offset, total: page.total } : viewport
   const leaves = table.getAllLeafColumns()
   const groups = table.getHeaderGroups()
   // Leading controls never participate in the field projection, sort keys or drag positions.
@@ -128,7 +171,8 @@ export function RecordTable<T extends object>({
   const resize = useColumnResize(virtual, editColumns?.resize)
   const view = useTableWindow(resize.virtual, rows, leaves, groups.length === 1, inset)
   const hint = useId()
-  const { locale } = useFieldPresentation()
+  const { locale: fieldLocale } = useFieldPresentation()
+  const locale = pagination?.locale ?? fieldLocale
   const labels = useMemo(() => setupI18n({ locale: locale === 'en' ? 'en' : 'ru', messages: { en, ru } }), [locale])
   const gesture = useRef<ColumnDrag>(undefined)
   const [preview, show] = useState<Preview>()
@@ -185,7 +229,7 @@ export function RecordTable<T extends object>({
   const wrap = lineCount === 4 ? 'line-clamp-4' : lineCount === 2 ? 'line-clamp-2' : undefined
 
   const content = (
-    <div ref={view.mount} className="w-full min-w-0 overflow-auto bg-surface"
+    <div ref={view.mount} className={`w-full min-w-0 overflow-auto ${pagination ? 'bg-transparent' : 'bg-surface'}`}
       tabIndex={virtual ? 0 : undefined} style={virtual ? { height: virtual.height } : undefined}
       onScroll={editable ? () => {
         const current = gesture.current
@@ -195,7 +239,7 @@ export function RecordTable<T extends object>({
       <table aria-label={label} aria-rowcount={virtual ? rowCount : undefined}
         aria-colcount={view.width ? leaves.length + leading : undefined}
         style={view.totalWidth !== undefined ? { width: view.totalWidth + inset } : undefined}
-        className={`w-full min-w-full whitespace-nowrap border-y border-record-divider ${textClasses('body', 'sm')} ${view.width ? 'table-fixed' : ''}`}>
+        className={`w-full min-w-full whitespace-nowrap border-y border-record-divider bg-surface ${textClasses('body', 'sm')} ${view.width ? 'table-fixed' : ''}`}>
         <thead ref={virtual ? view.header : undefined}
           className={`text-record-header-ink ${virtual ? 'sticky top-0 z-10 bg-record-header' : 'bg-record-header/60'}`}>
           {groups.map((group, depth) => (
@@ -315,6 +359,7 @@ export function RecordTable<T extends object>({
           </tr>
         </tfoot>}
       </table>
+      {pagination && <TablePagination labels={labels} dark={pagination.dark} page={page} count={rows.length} />}
       {editable && <span hidden id={hint}>{labels._('columnMoveHint')}</span>}
     </div>
   )

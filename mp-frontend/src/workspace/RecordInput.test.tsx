@@ -362,6 +362,40 @@ it('guards the card from blur through the last queued save and notifies the owne
   expect(input).toHaveValue('13')
 })
 
+it.each(['granted', 'denied', 'changed', 'switched'])('holds the next field for the grant check and handles %s', async outcome => {
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
+    Response.json({ id, version: 6, values: { amount: '12', unit: 'EUR' } }))
+  vi.stubGlobal('fetch', fetch)
+  const failed = vi.fn()
+  const pending = vi.fn()
+  const view = (access: 'checking' | 'granted' | 'denied', snapshot = row) =>
+    <RecordFields object="Order" csrfToken="test" snapshot={snapshot} error="error" conflict="conflict"
+      access={access} onPendingChange={pending} onFailure={failed}>
+      <RecordInput {...props} row={snapshot} mode="saved" />
+    </RecordFields>
+  const { rerender } = render(view('granted'))
+  edit('12')
+  rerender(view('checking', { ...row, version: 5 }))
+  commit()
+  expect(pending).toHaveBeenLastCalledWith(true)
+  expect(failed).not.toHaveBeenCalled()
+  expect(fetch).not.toHaveBeenCalled()
+  expect(screen.getByRole('textbox')).toHaveValue('12')
+  const next = { ...row, id: outcome === 'switched' ? person : row.id, version: 5,
+    values: { ...row.values, amount: outcome === 'changed' ? '13.00' : row.values.amount } }
+  rerender(view(outcome === 'denied' ? 'denied' : 'granted', next))
+  await waitFor(() => expect(pending).toHaveBeenLastCalledWith(false))
+  if (outcome === 'granted') {
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ version: 5, values: { amount: '12', unit: 'EUR' } })
+    expect(failed).not.toHaveBeenCalled()
+  } else {
+    expect(fetch).not.toHaveBeenCalled()
+    if (outcome === 'switched') expect(screen.getByRole('textbox')).not.toHaveValue('12')
+    else expect(failed).toHaveBeenCalledWith(expect.objectContaining({ status: outcome === 'denied' ? 403 : 409 }))
+  }
+})
+
 it('keeps withheld roles out of writes and applies visibility hints to the complete field', () => {
   const { rerender } = render(<RecordInput {...props} mode="saved" row={{ ...row, values: { amount: '25.00' } }} />)
   expect(screen.queryByRole('textbox')).toBeNull()
@@ -535,12 +569,64 @@ it('creates custom choices on drafts and keeps a saved multi-selection through a
   await waitFor(() => expect(patches).toEqual([{ version: 5, values: { style: ['design', 'legacy', 'cut'] } }]))
 })
 
+it('marks a rejected title or tag on its own field, permits another edit, and reports write conflicts', async () => {
+  const user = userEvent.setup()
+  const title = { ...office, type: 'short_text', attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true }] }
+  const tags = { ...title, type: 'multi_enum', multiple: true,
+    attributes: [{ key: 'tags', role: 'value', kind: 'text', sortable: false }] }
+  const snapshot = { ...row, values: { ...row.values, name: 'Before', tags: ['red'] } }
+  const changes = vi.fn()
+  const failed = vi.fn()
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url.endsWith('/tags')) return Response.json({ version: 1, items: [
+      { key: 'red', label: 'Red', color: '#64748b', active: true },
+    ] })
+    const body = JSON.parse(String(init.body))
+    changes(body)
+    if ('amount' in body.values) return Response.json({ ...snapshot, version: 5, values: { ...snapshot.values, ...body.values } })
+    if (body.version === 5) return Response.json({ error: 'conflict' }, { status: 409 })
+    const field = Object.keys(body.values)[0]
+    return Response.json({ error: 'validation_failed', issues: [
+      { field, code: 'invalid_when', params: { message: 'Rejected ' + field } },
+    ] }, { status: 400 })
+  })
+  render(<QueryClientProvider client={new QueryClient()}><FieldSet locale="en">
+    <RecordFields object="Order" csrfToken="test" snapshot={snapshot} error="error" conflict="conflict" onFailure={failed}>
+      <RecordInput {...props} mode="saved" row={snapshot} field={title} name="name" cardTitle />
+      <RecordInput {...props} mode="saved" row={snapshot} field={tags} name="tags" cardTags hideLabel />
+      <RecordInput {...props} mode="saved" row={snapshot} />
+    </RecordFields>
+  </FieldSet></QueryClientProvider>)
+  const name = screen.getByDisplayValue('Before')
+  const save = (target: HTMLElement, value: string) => {
+    fireEvent.change(target, { target: { value } })
+    fireEvent.keyDown(target, { key: 'Enter' })
+  }
+  save(name, 'After')
+  const titleError = await screen.findByRole('button', { name: 'Rejected name' })
+  expect(titleError.closest('[data-field-type]')).toBe(name.closest('[data-field-type]'))
+  await user.click(await screen.findByRole('button', { name: 'Remove tag Red' }))
+  const tagError = await screen.findByRole('button', { name: 'Rejected tags' })
+  expect(tagError.closest('[data-field-type]')).toHaveAttribute('data-field-type', 'multi_enum')
+  expect(titleError).toBeVisible()
+  save(screen.getByRole('textbox', { name: 'Price' }), '12')
+  await waitFor(() => expect(changes).toHaveBeenCalledTimes(3))
+  save(name, 'Revised')
+  await waitFor(() => expect(failed).toHaveBeenLastCalledWith(expect.objectContaining({ status: 409 })))
+  expect(changes).toHaveBeenLastCalledWith({ version: 5, values: { name: 'Revised' } })
+  expect(await screen.findByRole('button', { name: 'conflict' })).toBeVisible()
+  expect(name).toHaveValue('Revised')
+  expect(tagError).toBeVisible()
+})
+
 it('saves tag keys on a draft and an existing record, creating only new labels on Enter', async () => {
   const user = userEvent.setup()
   const field: FieldInfo = { type: 'multi_enum', multiple: true, create: true, update: true,
     attributes: [{ key: 'tags', role: 'value', kind: 'text', sortable: false }] }
   const option = (key: string, label: string, active = true) => ({ key, label, active, color: '#64748b' })
   const items = [option('design', 'Design'), option('old', 'Retired', false)]
+  let release!: () => void
+  const publishing = new Promise<void>(resolve => { release = resolve })
   const posts: object[] = []
   const patches: object[] = []
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
@@ -549,6 +635,7 @@ it('saves tag keys on a draft and an existing record, creating only new labels o
     if (url === '/api/web/tags' && init.method === 'POST') {
       posts.push(body)
       const key = posts.length === 1 ? 'pechat' : 'ofis'
+      if (key === 'ofis') await publishing
       items.push(option(key, body.label))
       return Response.json({ key, version: items.length, items })
     }
@@ -587,6 +674,10 @@ it('saves tag keys on a draft and an existing record, creating only new labels o
   </FieldSet></QueryClientProvider>)
   await open()
   await user.keyboard('Офис{Enter}')
+  await waitFor(() => expect(posts).toHaveLength(2))
+  expect(screen.getByRole('button', { name: 'Add tag' })).toBeVisible()
+  expect(screen.queryByText('Loading')).toBeNull()
+  release()
   await waitFor(() => expect(patches).toEqual([{ version: 4, values: { tags: ['old', 'pechat', 'ofis'] } }]))
   expect(posts[1]).toEqual({ object: 'Order', id, label: 'Офис', locale: 'en' })
   expect(screen.getByText('Офис').closest<HTMLElement>('.tag-frame')?.style.getPropertyValue('--color-control-accent')).toBe('#64748b')
