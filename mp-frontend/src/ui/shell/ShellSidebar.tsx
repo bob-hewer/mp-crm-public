@@ -30,7 +30,6 @@ type Props = {
   dark: boolean
   current?: string
   groups: readonly ShellMenuGroup[]
-  search: (compact: boolean) => ReactNode
   sizes: ShellSettingsValue['sizes']
   collapsed: boolean
   setCollapsed: (collapsed: boolean) => void
@@ -38,7 +37,7 @@ type Props = {
 }
 
 export function ShellSidebar({
-  t, dark, current, groups, sizes, collapsed, setCollapsed, setWidth, search
+  t, dark, current, groups, sizes, collapsed, setCollapsed, setWidth
 }: Props) {
   const menuId = useId()
   const [drag, setDrag] = useState<number>()
@@ -101,9 +100,6 @@ export function ShellSidebar({
               <ToggleIcon aria-hidden className={menuIcon} />
             </Button>
           } />
-        </div>
-        <div className={`flex shrink-0 justify-center ${compact ? '' : 'px-3'}`}>
-          {search(compact)}
         </div>
         <nav className={`mt-5 min-h-0 flex-1 overflow-y-auto pb-5 ${compact ? 'px-1' : 'px-3'}`} aria-label={t('sidebar')}>
           {groups.map(group => <div key={group.id ?? group.label} role="group" aria-label={group.label} className="mb-5 last:mb-0">
@@ -182,7 +178,7 @@ export function ShellLayout({ locale, settings, dark, menu, rail, sidebar, tools
   dark: boolean
   menu: ReturnType<typeof useShellMenu>
   rail: ReactNode
-  sidebar: Pick<Props, 't' | 'groups' | 'current' | 'search' | 'setWidth'>
+  sidebar: Pick<Props, 't' | 'groups' | 'current' | 'setWidth'>
   tools?: ReactNode
   children: ReactNode
 }) {

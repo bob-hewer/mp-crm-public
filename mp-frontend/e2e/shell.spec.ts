@@ -29,7 +29,7 @@ async function checkEllipsis(action: Locator) {
   await expect(action).toHaveCSS('background-color', transparent)
 }
 
-test('the square section buttons and narrow account action are ordered and switch the contextual menu', async ({ page }) => {
+test('the rail and header actions are ordered with search, notifications and the viewer avatar', async ({ page }) => {
   await expect(rail(page)).toHaveCSS('width', '64px')
   await expect(page.locator('[data-shell=logo]')).toHaveCSS('height', '64px')
   await expect(menu(page)).toHaveCSS('width', '260px')
@@ -41,24 +41,21 @@ test('the square section buttons and narrow account action are ordered and switc
   await expect(title).toHaveCSS('font-weight', '700')
   const bar = (await rail(page).boundingBox())!
   for (const [region, names, axis] of [
-    [rail(page), ['CRM', 'Задачи', 'Календарь', 'Обновления', 'Чаты', 'Уведомления', 'Справка', 'Корзина', 'Настройки'], 'y'],
-    [header(page), ['Создать', 'Меню пользователя'], 'x'],
+    [rail(page), ['CRM', 'Задачи', 'Календарь', 'Обновления', 'Чаты', 'Справка', 'Корзина', 'Настройки'], 'y'],
+    [header(page), ['Поиск', 'Уведомления', 'Меню пользователя'], 'x'],
   ] as const) {
     let previous = -1
     for (const [index, name] of names.entries()) {
       const action = button(region, name)
       await expect(action).toBeVisible()
       const box = (await action.boundingBox())!
-      if (name === 'Создать') {
-        expect(box.width).toBeGreaterThan(box.height)
-        expect(box.height).toBe(28)
-      } else if (axis === 'y') {
+      if (axis === 'y') {
         expect(box.width).toBe(box.height)
         const offset = index < 3 ? index * 64 : bar.height - (names.length - index) * 64
         expect(box).toMatchObject({ x: bar.x, y: bar.y + offset, width: 64 })
         await expect(action).toHaveCSS('border-radius', '0px')
-      } else if (name === 'Меню пользователя') {
-        expect(box).toMatchObject({ width: 16, height: 32 })
+      } else {
+        expect(box).toMatchObject({ width: 32, height: 32 })
       }
       expect(box[axis]).toBeGreaterThan(previous)
       previous = box[axis]
@@ -67,11 +64,23 @@ test('the square section buttons and narrow account action are ordered and switc
 
   await expect(header(page).locator('img')).toHaveCount(0)
   const account = button(header(page), 'Меню пользователя')
-  await checkEllipsis(account)
+  await expect(account).toHaveText('АЖ')
   await account.click()
-  await expect(account).toHaveCSS('background-color', transparent)
   const profile = page.getByRole('dialog', { name: 'Меню пользователя' })
   await expect(profile.getByRole('radio', { name: 'Русский' })).toBeVisible()
+  await expect(button(profile, 'Профиль')).toBeVisible()
+  await expect(button(profile, 'Выйти')).toBeVisible()
+  for (const mode of [0, 1, 0]) {
+    const theme = profile.getByRole('radiogroup', { name: 'Тема' }).getByRole('radio').nth(mode)
+    await theme.click()
+    await expect(theme).toBeChecked()
+    const bg = await header(page).evaluate(node => getComputedStyle(node).backgroundColor)
+    await expect(profile).toHaveCSS('background-color', bg)
+    for (const track of await profile.getByRole('radiogroup').all()) {
+      await expect(track).not.toHaveCSS('background-color', bg)
+      await expect(track).not.toHaveCSS('background-color', transparent)
+    }
+  }
   await page.keyboard.press('Escape')
   await expect(profile).toBeHidden()
 
@@ -122,7 +131,9 @@ test('search previews five matches per group and opens the complete filtered set
   const list = page.getByRole('listbox')
   const rows = page.getByRole('table').locator('tbody tr')
   for (const scope of ['Сделки', 'Другие объекты']) {
-    await search(page).click()
+    await button(header(page), 'Поиск').click()
+    await expect(search(page)).toBeFocused()
+    await expect(list).toBeHidden()
     await search(page).fill('студия')
     const groups = list.getByRole('group')
     await expect(groups).toHaveCount(2)
@@ -145,16 +156,20 @@ test('search previews five matches per group and opens the complete filtered set
   }
 })
 
-test('compact menu search supports keyboard selection and the breadcrumb returns to the object', async ({ page }) => {
+test('header search with a compact menu supports keyboard selection and the breadcrumb returns to the object', async ({ page }) => {
   await button(menu(page), 'Свернуть меню').click()
   await expect(menu(page)).toHaveCSS('width', '48px')
-  const trigger = menu(page).locator('button[aria-label="Поиск"]')
+  const trigger = button(header(page), 'Поиск')
   await trigger.click()
   await expect(search(page)).toBeFocused()
   await search(page).fill('zzz-no-match')
   await expect(page.getByText(records.empty).first()).toBeVisible()
   await search(page).press('Escape')
-  await expect(search(page)).toHaveCount(0)
+  await expect(search(page)).toHaveValue('zzz-no-match')
+  await expect(page.getByRole('listbox')).toBeHidden()
+  await search(page).fill('')
+  await search(page).press('Escape')
+  await expect(trigger).toBeFocused()
   await trigger.click()
   await search(page).fill('запись девять песен')
   await expect(page.getByRole('option').filter({ hasText: records.deal1 })).toBeVisible()
@@ -335,7 +350,11 @@ test('the compact menu and header keep equal dimensions on narrow screens', asyn
   await page.setViewportSize({ width: 320, height: 680 })
   await expect(menu(page)).toHaveCSS('width', '48px')
   await expect(header(page)).toHaveCSS('height', '48px')
-  await expect.poll(() => page.getByRole('table').boundingBox()).toMatchObject({ x: 112, y: 88 })
+  const views = page.locator('[data-shell=views]')
+  await expect(button(views, 'Новая запись')).toBeInViewport({ ratio: 1 })
+  await expect.poll(() => page.getByRole('table').boundingBox()).toMatchObject({
+    x: 112, y: await views.evaluate(node => node.getBoundingClientRect().bottom),
+  })
   await button(header(page), 'Меню пользователя').click()
   await page.keyboard.press('Escape')
   await button(page.locator('[data-shell=views]'), 'Добавить представление').click()
@@ -361,8 +380,7 @@ test('small windows keep a readable title and all header controls with the large
     expect(await title.evaluate(node => node.clientWidth >= node.scrollWidth && node.clientWidth > 0)).toBe(true)
     for (const action of await header(page).getByRole('button').all()) {
       const box = (await action.boundingBox())!
-      if (await action.getAttribute('aria-label') === 'Меню пользователя') expect(box.width).toBeLessThan(box.height)
-      else expect(box.width).toBe(box.height)
+      expect(box.width).toBe(box.height)
       expect(box.x + box.width).toBeLessThanOrEqual(width)
     }
   }
@@ -556,6 +574,8 @@ test('personal views retain distinct filters, sorting and selection per object a
 
 async function switchViewer(page: Page, value: string) {
   await button(header(page), 'Меню пользователя').click()
+  const profile = button(page.getByRole('dialog'), 'Профиль')
+  if (await profile.getAttribute('aria-expanded') === 'false') await profile.click()
   await choose(page, 'Пользователь в примере', value)
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -622,9 +642,18 @@ test('a shared preset and a targeted personal view have different audiences', as
   await expect(viewTab(page, 'Для всех')).toHaveAttribute('aria-selected', 'true')
 })
 
-test('the header command creates a local record across views, separately from adding a tab', async ({ page }) => {
+test('the view bar command creates a local record across views, separately from adding a tab', async ({ page }) => {
   const dialog = page.getByRole('dialog')
-  await button(header(page), 'Создать').click()
+  const views = page.locator('[data-shell=views]')
+  const actions = [button(views, 'Импорт'), button(views, 'Экспорт'), button(views, 'Новая запись')]
+  for (const action of actions) await expect(action).toBeVisible()
+  const boxes = await Promise.all(actions.map(action => action.boundingBox()))
+  expect(boxes[0]!.x).toBeLessThan(boxes[1]!.x)
+  expect(boxes[1]!.x).toBeLessThan(boxes[2]!.x)
+  for (const action of actions.slice(0, 2)) await expect(action).toHaveText('')
+  await actions[0].hover()
+  await expect(page.getByRole('tooltip')).toHaveText('Импорт')
+  await actions[2].click()
   await dialog.getByRole('textbox', { name: 'Название' }).fill('Новая заявка')
   await button(dialog, 'Создать').click()
   await expect(header(page).getByRole('heading', { level: 1 })).toHaveText('Новая заявка')

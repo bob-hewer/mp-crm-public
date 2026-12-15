@@ -1,7 +1,7 @@
 import { Tabs } from '@base-ui/react/tabs'
-import { IconCalendar, IconChartGantt, IconList, IconPlus, IconRefresh, IconSettings } from '@tabler/icons-react'
+import { IconCalendar, IconChartGantt, IconList, IconRefresh, IconSettings } from '@tabler/icons-react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useContext, useState } from 'react'
+import { useContext, useState, type ReactNode } from 'react'
 import { page, request, type RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
@@ -17,17 +17,17 @@ import { quiet, type Screen, useLabels, useSubject } from './runtime'
 import { categoryName, resourceLimit, resourceName, sectionIdOf } from './useResourceSections'
 
 type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
-  category: RecordRow; open: (object: string, id: string) => void; create?: () => void
+  category: RecordRow; open: (object: string, id: string) => void; createAction?: ReactNode
 }
 
 // Keep one page across all three views. The WIP predicate needs one
 // membership clause per resource and the query contract allows 64 nodes.
 const pageSize = 50
 
-export default function ResourceCategoryView({ dark, csrfToken, category, open, create }: Props) {
+export default function ResourceCategoryView({ dark, csrfToken, category, open, createAction }: Props) {
   const subject = useSubject()
   const client = useQueryClient()
-  const { t, action, primary, problem } = useLabels(dark)
+  const { t, action, problem } = useLabels(dark)
   const { t: label } = usePlanningLabels(dark)
   const [view, change] = useState('list')
   const [history, navigate] = useState<string[]>([])
@@ -49,26 +49,23 @@ export default function ResourceCategoryView({ dark, csrfToken, category, open, 
     void query.refetch()
     if (wip && view !== 'list') void client.invalidateQueries({ queryKey: ['crm', 'planning', 'role-tasks', subject] })
   }
+  const tools = <>
+    {cursor && <ButtonControl label={label('previousResources')} appearance={action}
+      onClick={() => navigate(history.slice(0, -1))} />}
+    {next && !history.includes(next) && <ButtonControl label={label('nextResources')} appearance={action}
+      onClick={() => navigate([...history, next])} />}
+    {(view === 'list' || wip || query.isError || !rows.length) && <ButtonControl label={label('refresh')}
+      appearance={action} iconOnly leading={<IconRefresh />} disabled={query.isFetching} onClick={refresh} />}
+    <ButtonControl label={label('categorySettings')} appearance={action} iconOnly leading={<IconSettings />}
+      onClick={() => open('ResourceSection', category.id)} />
+  </>
   return <Tabs.Root value={view} onValueChange={value => change(String(value))}
     className="@container flex min-h-0 min-w-0 flex-1 flex-col">
-    <div className="flex flex-wrap items-center justify-between gap-1">
-      <ViewTabList label={categoryName(category)} reveal={view}>
-        <ViewTab active={view === 'list'} value="list" name={t('list')} icon={IconList} />
-        <ViewTab active={view === 'timeline'} value="timeline" name={label('timeline')} icon={IconChartGantt} />
-        <ViewTab active={view === 'calendar'} value="calendar" name={t('calendar')} icon={IconCalendar} />
-      </ViewTabList>
-      <div className="flex flex-wrap items-center gap-1">
-        {cursor && <ButtonControl label={label('previousResources')} appearance={action}
-          onClick={() => navigate(history.slice(0, -1))} />}
-        {next && !history.includes(next) && <ButtonControl label={label('nextResources')} appearance={action}
-          onClick={() => navigate([...history, next])} />}
-        {(view === 'list' || wip || query.isError || !rows.length) && <ButtonControl label={label('refresh')}
-          appearance={action} iconOnly leading={<IconRefresh />} disabled={query.isFetching} onClick={refresh} />}
-        <ButtonControl label={label('categorySettings')} appearance={action} iconOnly leading={<IconSettings />}
-          onClick={() => open('ResourceSection', category.id)} />
-        {create && <ButtonControl label={label('newResource')} appearance={primary} leading={<IconPlus />} onClick={create} />}
-      </div>
-    </div>
+    <ViewTabList data-shell="views" label={categoryName(category)} reveal={view} tools={tools} endActions={createAction}>
+      <ViewTab active={view === 'list'} value="list" name={t('list')} icon={IconList} />
+      <ViewTab active={view === 'timeline'} value="timeline" name={label('timeline')} icon={IconChartGantt} />
+      <ViewTab active={view === 'calendar'} value="calendar" name={t('calendar')} icon={IconCalendar} />
+    </ViewTabList>
     <Tabs.Panel value={view} className="flex min-h-0 flex-1 flex-col gap-2 p-2">
       {query.isError ? <Alert tone="error" title={problem(query.error)} dark={dark} /> :
         query.isPending ? <ShellLoading>{label('loading')}</ShellLoading> :

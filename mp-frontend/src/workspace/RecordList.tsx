@@ -4,7 +4,7 @@ import {
   IconCalendarMonth, IconChartBar, IconColumns, IconFilter, IconLayoutKanban, IconList, IconPhoto,
   IconSearch, IconStarFilled, IconTable, IconUsers,
 } from '@tabler/icons-react'
-import { lazy, Suspense, useLayoutEffect, useMemo, useState, type RefObject } from 'react'
+import { lazy, Suspense, useLayoutEffect, useMemo, useState, type ReactNode, type RefObject } from 'react'
 import { z } from 'zod'
 import type { LiveQuery, LiveRecords } from '../record-live'
 import { RecordRequestError, request } from '../records'
@@ -17,6 +17,8 @@ import type { ColumnLayout } from '../ui/records/table-window'
 import { ActionMenu, type Command } from '../ui/ActionMenu'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { listFields, type CatalogItem } from './schema'
+import { ExchangeActions } from '../ui/shell/ShellActions'
+import { useShellLabels } from '../ui/shell/shell-labels'
 import { quiet, type Screen, useLabels, useSubject } from './runtime'
 import type { ViewSource, WorkspaceSnapshot } from './preferences'
 import { Filter, FilterTags } from './Filter'
@@ -59,6 +61,7 @@ const identityOrder = new Map([
 type Mode = keyof typeof icons
 type Dialog = 'search' | 'columns' | 'filter' | 'save' | 'update' | 'settings' | 'share' | 'sort' | 'colors' | 'publish' | 'clearDefaults'
 type Props = Screen & {
+  createAction?: ReactNode
   onVisibleOrder?: (ids: string[]) => void
   viewSource?: RefObject<ViewSource>
   item: CatalogItem
@@ -118,7 +121,8 @@ function savedColumns(selected: Saved | undefined, fields: string[], available: 
 
 function RecordViews(props: Props & { list: Views; loading: boolean; reload: () => Promise<unknown> }) {
   const { item, schema, csrfToken, dark, list, loading, reload } = props
-  const { t, action, problem } = useLabels(dark)
+  const { t, i18n, action, problem } = useLabels(dark)
+  const labels = useShellLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const { preferences, canCreatePersonal, canCreateShared } = list
   const { favorites, defaultId } = preferences
   const [picked, setPicked] = useState(defaultId ?? '')
@@ -412,6 +416,11 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   if (props.admin && props.onConfigure) commands.push({ id: 'configure', label: t('builder'), onClick: props.onConfigure })
   const menu = !!commands.length && <ActionMenu label={t('viewOptions')} appearance={action} items={commands}
     trigger={<MoreButton {...viewTabButton} aria-label={t('viewOptions')} />} />
+  const rowExchange = !unavailable && rows && exchange
+  const viewActions = (rowExchange || props.createAction) && <>
+    {rowExchange && <ExchangeActions t={labels} dark={dark} onImport={rowExchange.onImport} onExport={rowExchange.onExport} />}
+    {props.createAction}
+  </>
   const failed = ['revoked', 'invalid', 'resync'].includes(status)
   const settings = { settingsOpen: dialog === 'settings', onCloseSettings: close, options, updateSettings }
   const content = unavailable ? <Alert tone="warning" dark={dark} title={t('missingView')} /> :
@@ -436,7 +445,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     </>
   return <Tabs.Root value={active} onValueChange={select} className="@container flex min-h-0 min-w-0 flex-1 flex-col">
     <SortableViewTabs moveTab={moveTab}>
-      <ViewTabList data-shell="views" label={t('views')} reveal={active}
+      <ViewTabList data-shell="views" label={t('views')} reveal={active} tools={!unavailable && workflows.buttons} endActions={viewActions}
         add={canCreate ? { label: t('addView'), disabled: saveDisabled, onClick: () => editor() } : undefined}>
         {tabKeys.map((key, index) => {
           const tab = saved.get(key)

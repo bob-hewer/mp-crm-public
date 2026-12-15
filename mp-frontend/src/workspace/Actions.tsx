@@ -126,24 +126,24 @@ export function useListActions({ dark, csrfToken, schema, checked, matching, rea
       return { id: 'action-' + item.key, label: title, icon: <ActionIcon button={item.button} />, disabled: !ready || direct.busy,
         onClick: () => direct.launch(item, id, () => pick({ title, action: item, ids: [id] })) }
     }) : undefined,
+    buttons: !!visible.length && <div role="group" aria-label={i18n._('workflows.actions')}
+      className="flex min-w-0 max-w-[35cqw] items-center gap-1 overflow-x-auto @max-2xl:max-w-full">
+      {visible.map(item => {
+        const title = item.button?.label || item.label || item.key
+        return <LaunchButton key={item.key} dark={dark} label={title} button={item.button} disabled={disabled || direct.busy}
+          onClick={() => {
+            const ids = checked && Array.from(checked.keys())
+            direct.launch(item, ids?.[0], () => pick({ title, action: item, ids }))
+          }} />
+      })}
+    </div>,
     controls: <>
       {direct.feedback}
       {actions.isError && <div className="px-3 py-1">
         <ButtonControl label={i18n._('workflows.retryActions')} leading={<IconRoute />} appearance={input}
           disabled={actions.isFetching} onClick={() => void actions.refetch()} />
       </div>}
-      {!!visible.length && <div role="group" aria-label={i18n._('workflows.actions')}
-        className="flex shrink-0 items-center gap-1 overflow-x-auto px-3 py-1">
-        {visible.map(item => {
-          const title = item.button?.label || item.label || item.key
-          return <LaunchButton key={item.key} dark={dark} label={title} button={item.button} disabled={disabled || direct.busy}
-            onClick={() => {
-              const ids = checked && Array.from(checked.keys())
-              direct.launch(item, ids?.[0], () => pick({ title, action: item, ids }))
-            }} />
-        })}
-        {excessive && <p role="status" className="text-sm text-muted">{i18n._('workflows.maxTargets')}</p>}
-      </div>}
+      {excessive && !!visible.length && <p role="status" className="text-sm text-muted">{i18n._('workflows.maxTargets')}</p>}
       {picked && <WorkflowDialog dark={dark} csrfToken={csrfToken} picked={picked} ids={picked.ids}
         paused={!!picked.ids && !ready} close={() => pick(undefined)} />}
     </>,

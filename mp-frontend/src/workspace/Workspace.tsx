@@ -1,7 +1,7 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   IconActivity, IconAdjustments, IconPlus, IconHome, IconSitemap, IconArchive, IconHistory, IconServer, IconBook2, IconBriefcase2, IconDatabase, IconDatabaseExport, IconKey, IconLanguage, IconPlayerPlay, IconBuilding, IconCalendarEvent, IconFolderOpen, IconListCheck,
-  IconBolt, IconLogout, IconPalette, IconSettings, IconShield, IconTable, IconUser, IconUserPlus, IconUsers, IconUsersGroup, type Icon,
+  IconBolt, IconPalette, IconSettings, IconShield, IconTable, IconUser, IconUserPlus, IconUsers, IconUsersGroup, type Icon,
 } from '@tabler/icons-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router'
@@ -13,7 +13,9 @@ import { ButtonControl } from '../ui/ActionControls'
 import { FieldSet } from '../ui/field-presentation'
 import { Alert } from '../ui/feedback/Feedback'
 import { InterfaceSettings } from '../ui/InterfaceSettings'
-import { SectionRail, ShellAction, ShellHeader, type Crumb } from '../ui/shell/ShellChrome'
+import { avatarInitials } from '../record-images'
+import { ShellActions } from '../ui/shell/ShellActions'
+import { AccountActions, profileAction, SectionRail, ShellAction, ShellHeader, type Crumb } from '../ui/shell/ShellChrome'
 import { ShellLayout, useShellMenu, type ShellMenuGroup } from '../ui/shell/ShellSidebar'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useShellLabels, type Section } from '../ui/shell/shell-labels'
@@ -26,7 +28,7 @@ import { catalogQuery, schemaQuery, useAccount, useLabels, useSessionCheck } fro
 import { objectIcons } from './object-icons'
 import { AccountDialog } from './Accounts'
 import { cardEntry, PreferencesContext, recordOpening, useWorkspacePreferences, type ViewSource } from './preferences'
-import { Profile } from './Profile'
+import { Profile, useProfileAvatar } from './Profile'
 import { NotificationBell } from './Personal'
 import { Card } from './Card'
 import { cardSections, CardSectionsContext } from './card-layout-model'
@@ -68,9 +70,10 @@ const defaultIcons = new Map<string, Icon>([
 const iconFor = (item: CatalogItem) => objectIcons.get(item.icon ?? '') ?? defaultIcons.get(item.object) ?? IconTable
 const pluralName = (item: CatalogItem) => item.pluralLabel || item.label || item.object
 
-function AccountMenu({ appearance, account }: Pick<Props, 'appearance'> & { account: ReturnType<typeof useAccount> }) {
+function AccountMenu({ appearance, account, close }: Pick<Props, 'appearance'> & { account: ReturnType<typeof useAccount>; close: () => void }) {
   const { dark } = appearance
   const { i18n, input } = useLabels(dark)
+  const labels = useShellLabels(appearance.locale)
   const { profile, failed, logout } = account
   return <>
     {failed ? <>
@@ -79,13 +82,13 @@ function AccountMenu({ appearance, account }: Pick<Props, 'appearance'> & { acco
         onClick={() => void profile.refetch()} />
     </> : profile.data ? <span className="truncate font-semibold text-content">{profile.data.name || profile.data.login}</span>
       : <span role="status">{i18n._('auth.profileLoading')}</span>}
-    <InterfaceSettings {...appearance} />
-    <Link to="/crm/profile" className="flex items-center gap-2 font-semibold text-content hover:underline">
-      <IconUser className="size-icon-md" />{i18n._('crm.profile')}
-    </Link>
-    {logout.isError && <Alert tone="error" dark={dark} title={i18n._('auth.signOutFailed')} />}
-    <ButtonControl label={i18n._('auth.signOut')} leading={<IconLogout />} onClick={() => logout.mutate()}
-      loading={logout.isPending ? 'left' : undefined} appearance={{ ...input, size: 'md', variant: 'outline' }} />
+    <AccountActions t={labels} dark={dark} profile={
+      <Link to="/crm/profile" className={profileAction} onClick={close}>
+        <IconUser className="size-icon-md" />{labels('profile')}
+      </Link>
+    } preferences={<InterfaceSettings {...appearance} />}
+      error={logout.isError && <Alert tone="error" dark={dark} title={i18n._('auth.signOutFailed')} />}
+      pending={logout.isPending} onSignOut={() => logout.mutate()} />
   </>
 }
 
@@ -116,6 +119,9 @@ export default function Workspace({ session, appearance }: Props) {
   const openingKey = useRef<string>(undefined)
   const viewSource = useRef<ViewSource>('table')
   const account = useAccount(session)
+  const profile = account.failed ? undefined : account.profile.data
+  const avatar = useProfileAvatar(subjectId, !!profile)
+  const requestLeave = useRef<(proceed: () => void) => void>(null)
   useSessionCheck()
   const { closeOverlay } = menu
   useEffect(() => {
@@ -337,10 +343,15 @@ export default function Workspace({ session, appearance }: Props) {
   trail.push({ id: 'object', label: category ? categoryName(category) : activeSetting?.label || current && pluralName(current) ||
     (object === 'dashboard' ? i18n._('dashboard.title') : object === 'settings' ? t('builder') : object === 'tasks'
       ? lists.items.find(item => item.id === taskScope)?.label ?? labels('tasks') : labels(trash ? 'trash' : selected)) })
-  const canCreate = !trash && !['record', 'draft'].includes(section ?? '') && createItem?.actions.includes('create')
+  const canCreate = !trash && createItem?.actions.includes('create')
+  const createAction = canCreate ? <ShellActions context={{ t: labels, dark }} creating={opening}
+    createLabel={category ? planning('newResource') : t('new')}
+    onCreate={() => {
+      if (requestLeave.current) requestLeave.current(create)
+      else void create()
+    }} /> : undefined
   const rail = <SectionRail t={labels} section={settings || trash ? undefined : selected} onSection={showSection}
     available={available}>
-    <NotificationBell dark={dark} csrfToken={csrfToken} labels={labels} ready={!!preferences.read.data} />
     <ShellAction action="help" t={labels}>{labels('customize')}</ShellAction>
     <ShellAction action="trash" t={labels} active={trash} onClick={() => go('/trash')} />
     <ShellAction action="settings" t={labels} active={settings} onClick={() => go('/general')} />
@@ -367,10 +378,12 @@ export default function Workspace({ session, appearance }: Props) {
       sidebar={{
         t: labels, current: category ? categoryPath(category.id) : object === 'tasks' ? taskScope : currentPage, groups,
         setWidth,
-        search: compact => <WorkspaceSearch {...screen} compact={compact} items={items} current={createItem?.object} />,
       }}>
-      <ShellHeader context={{ t: labels, dark }} trail={trail} account={<AccountMenu account={account} appearance={appearance} />}
-        onCreate={canCreate ? () => void create() : undefined} createLabel={t('new')} creating={opening} />
+      <ShellHeader context={{ t: labels, dark }} trail={trail}
+        search={<WorkspaceSearch {...screen} items={items} current={createItem?.object} />}
+        notifications={<NotificationBell {...screen} labels={labels} ready={!!preferences.read.data} />}
+        avatar={{ src: profile && avatar.data?.value?.image.small, initials: profile ? avatarInitials(profile.name || profile.login) : '' }}
+        account={close => <AccountMenu account={account} appearance={appearance} close={close} />} />
       {creatingCategory && inTasks && categoryItem?.actions.includes('create') &&
         <NewResourceCategory {...screen} close={() => setCreatingCategory(false)} done={id => {
           setCreatingCategory(false)
@@ -429,7 +442,7 @@ export default function Workspace({ session, appearance }: Props) {
         object === 'tasks' && tasks ? <>
           {lists.isError && <><Alert dark={dark} tone="error" title={problem(lists.error)} />
             <ButtonControl label={t('retry')} appearance={action} onClick={() => void lists.refetch()} /></>}
-          <Tasks key={taskScope} {...screen} scope={taskScope} open={id => open('Task', id)} catalog={items} preferences={preferences} />
+          <Tasks key={taskScope} {...screen} createAction={createAction} scope={taskScope} open={id => open('Task', id)} catalog={items} preferences={preferences} />
         </> : calendar ? <>
           {!!sourceErrors.length && <><Alert dark={dark} tone="error" title={problem(sourceErrors[0].error)} />
             <ButtonControl label={t('retry')} appearance={action} onClick={() => sourceErrors.forEach(item => void item.refetch())} /></>}
@@ -446,12 +459,13 @@ export default function Workspace({ session, appearance }: Props) {
           !category ? <Alert dark={dark} tone="warning" title={t('denied')} /> :
           <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
             <ResourceCategoryView key={category.id} {...screen} category={category} open={open}
-              create={canCreate && !opening ? () => void create() : undefined} />
+              createAction={createAction} />
           </Suspense> :
         directory && preferences.read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
         current && (showList || section === 'record') ?
           <CardSectionsContext.Provider value={sectionPreferences}>
             <ObjectPage key={current.object + result.data.revision} {...screen} viewSource={viewSource} showList={showList}
+              createAction={createAction} requestLeave={requestLeave}
               preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} item={current} />
           </CardSectionsContext.Provider> :
         <div className="m-auto grid justify-items-center gap-3 text-muted">
@@ -462,7 +476,9 @@ export default function Workspace({ session, appearance }: Props) {
   </FieldSet></PreferencesContext.Provider>
 }
 
-function ObjectPage({ preferences, kanbanWidth, subjectId, csrfToken, item, admin, dark, viewSource, showList }: {
+function ObjectPage({ preferences, kanbanWidth, subjectId, csrfToken, item, admin, dark, viewSource, showList, createAction, requestLeave }: {
+  createAction?: React.ReactNode
+  requestLeave: RefObject<((proceed: () => void) => void) | null>
   showList: boolean
   preferences: ReturnType<typeof useWorkspacePreferences>
   viewSource: RefObject<ViewSource>
@@ -476,7 +492,6 @@ function ObjectPage({ preferences, kanbanWidth, subjectId, csrfToken, item, admi
   const client = useQueryClient()
   const { t, i18n, action, problem } = useLabels(dark)
   const data = useQuery(schemaQuery(subjectId, object, i18n.locale))
-  const requestLeave = useRef<(proceed: () => void) => void>(null)
   const [order, setOrder] = useState<string[]>([])
   const visibleOrder = useCallback((ids: string[]) => {
     setOrder(current => current.length === ids.length && current.every((item, index) => ids[index] === item) ? current : ids)
@@ -508,7 +523,7 @@ function ObjectPage({ preferences, kanbanWidth, subjectId, csrfToken, item, admi
     {/* Preserve the live window for card navigation but exclude a zero-width view from the tab order. */}
     {showList && <div className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden @max-[1px]/pane:*:invisible">
       <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-        <RecordList dark={dark} csrfToken={csrfToken} schema={data.data} preferences={preferences} kanbanWidth={kanbanWidth} item={item} refresh={refresh} admin={admin} viewSource={viewSource}
+        <RecordList createAction={createAction} dark={dark} csrfToken={csrfToken} schema={data.data} preferences={preferences} kanbanWidth={kanbanWidth} item={item} refresh={refresh} admin={admin} viewSource={viewSource}
           onConfigure={admin ? () => void navigate('/crm/settings/' + object) : undefined}
           onVisibleOrder={section === 'record' ? visibleOrder : undefined} open={open} />
       </Suspense>

@@ -35,29 +35,34 @@ function PasswordEntry({ dark, current, issue }: { dark: boolean; current?: bool
 const avatarImage = z.object({ id: z.guid(), image: z.object({ small: imageVariant }).passthrough() })
 const avatar = z.object({ value: avatarImage.nullable() })
 
+const avatarPath = 'profile/avatar'
+const avatarKey = (subjectId: string) => ['web', 'profile-avatar', subjectId] as const
+
+export function useProfileAvatar(subjectId: string, enabled = true) {
+  return useQuery({
+    ...quiet, queryKey: avatarKey(subjectId), enabled, refetchOnWindowFocus: false,
+    queryFn: async ({ signal }) => avatar.parse(await request(avatarPath, { method: 'GET' }, signal)),
+  })
+}
+
 function ProfileAvatar({ session, dark }: Pick<Props, 'session' | 'dark'>) {
   const { t, i18n, action, problem } = useLabels(dark)
   const { t: field } = useInputLabels()
   const { csrfToken, subjectId } = session
-  const path = 'profile/avatar'
   const client = useQueryClient()
-  const queryKey = ['web', 'profile-avatar', subjectId]
-  const read = useQuery({
-    ...quiet, queryKey,
-    queryFn: async ({ signal }) => avatar.parse(await request(path, { method: 'GET' }, signal)),
-  })
+  const read = useProfileAvatar(subjectId)
   const save = useMutation({
     ...quiet,
     mutationFn: async (file: File | null) => {
-      if (!file) return request(path, { method: 'DELETE', csrfToken })
+      if (!file) return request(avatarPath, { method: 'DELETE', csrfToken })
       const query = new URLSearchParams({ field: '$avatar', name: file.name })
       const receipt = z.object({ id: z.guid(), value: avatarImage }).parse(await request('attachments?' + query,
         { method: 'POST', csrfToken, body: file }))
       if (receipt.value.id !== receipt.id) throw new Error('Invalid image receipt')
-      return request(path, { method: 'PUT', csrfToken, body: receipt.value })
+      return request(avatarPath, { method: 'PUT', csrfToken, body: receipt.value })
     },
     onSuccess: async () => {
-      await client.invalidateQueries({ queryKey })
+      await client.invalidateQueries({ queryKey: avatarKey(subjectId) })
       await client.invalidateQueries({ queryKey: ['crm'] })
     },
   })

@@ -2,7 +2,7 @@ import { Tabs } from '@base-ui/react/tabs'
 import { useLingui } from '@lingui/react'
 import { IconCalendar, IconChartGantt, IconLayoutKanban, IconList, IconListTree, IconPlus, IconRefresh, IconSettings, IconUsers } from '@tabler/icons-react'
 import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { lazy, Suspense, useContext, useMemo, useState } from 'react'
+import { lazy, Suspense, useContext, useMemo, useState, type ReactNode } from 'react'
 import { PreferencesContext } from './preferences'
 import { localDateTime } from './field-display'
 import { queryRecords, RecordRequestError, recordRow, request, taskPage, type RecordRow } from '../records'
@@ -87,10 +87,13 @@ export function useTaskLists(enabled: boolean, csrfToken: string, listsVisible =
   return { items, sections, isLoading: result.isLoading, isError: result.isError, error: result.error, refetch: result.refetch }
 }
 
-type Props = { dark: boolean; csrfToken: string; scope: string; open: (id: string) => void; catalog?: CatalogItem[]; preferences?: WorkspacePreferences }
+type Props = {
+  dark: boolean; csrfToken: string; scope: string; open: (id: string) => void
+  catalog?: CatalogItem[]; preferences?: WorkspacePreferences; createAction?: ReactNode
+}
 type Setup = CatalogItem & { object: typeof taskObjects[number] }
 
-export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences }: Props) {
+export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences, createAction }: Props) {
   const { t, i18n, action, problem } = useLabels(dark)
   const text = (key: string) => i18n._('tasks.' + key)
   const subject = useSubject()
@@ -233,10 +236,16 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences 
     onReorder: (row: RecordRow, siblings: readonly RecordRow[], index: number, parent?: RecordRow) =>
       plan.propose(order.change(row, siblings, index, parent)),
   } : { readOnly: true as const, hierarchy }
+  const tools = (canCreate || setup.length > 0) && <>
+    {canCreate && <ButtonControl label={text('quick')} appearance={action} leading={<IconPlus />}
+      disabled={editor.busy} onClick={() => quick()} />}
+    {!!setup.length && <ActionMenu label={text('setup')} appearance={action}
+      trigger={<ButtonControl label={text('setup')} appearance={action} iconOnly leading={<IconSettings />} />}
+      items={setup.map(entry => ({ id: entry.object, label: text(entry.object), onClick: () => manage(entry) }))} />}
+  </>
   return <Tabs.Root value={selected} onValueChange={value => switchView(String(value))}
     className="@container flex min-h-0 min-w-0 flex-1 flex-col">
-    <div className="flex flex-wrap items-center justify-between gap-1">
-    <ViewTabList label={t('tasks')} reveal={selected}>
+    <ViewTabList data-shell="views" label={t('tasks')} reveal={selected} tools={tools} endActions={createAction}>
       <ViewTab active={selected === 'list'} value="list" name={text('list')} icon={IconList}
         actions={<ActionMenu label={options} appearance={action} trigger={<MoreButton {...viewTabButton} aria-label={options} />}
           items={[
@@ -257,14 +266,6 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences 
       {gantt && <ViewTab active={selected === 'gantt'} value="gantt" name={text('gantt')} icon={IconChartGantt} />}
       {gantt && <ViewTab active={selected === 'planning'} value="planning" name={text('planning')} icon={IconUsers} />}
     </ViewTabList>
-    <div className="flex items-center gap-1 pe-2">
-      {canCreate && <ButtonControl label={text('quick')} appearance={action} leading={<IconPlus />}
-        disabled={editor.busy} onClick={() => quick()} />}
-      {!!setup.length && <ActionMenu label={text('setup')} appearance={action}
-        trigger={<ButtonControl label={text('setup')} appearance={action} iconOnly leading={<IconSettings />} />}
-        items={setup.map(entry => ({ id: entry.object, label: text(entry.object), onClick: () => manage(entry) }))} />}
-    </div>
-    </div>
     {error && <div className="flex items-center gap-1">
       <Alert dark={dark} tone="error" title={problem(error)} />
       <ButtonControl label={t('retry')} appearance={action} onClick={() => {

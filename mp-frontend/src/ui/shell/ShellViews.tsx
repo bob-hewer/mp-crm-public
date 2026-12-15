@@ -37,10 +37,11 @@ function ShellTab({ context, item, index, active, moveTab, edit }: {
   )
 }
 
-export function ShellViews({ context, object, views, children }: {
+export function ShellViews({ context, object, views, createAction, children }: {
   context: ShellContext
   object: ObjectKey
   views: ReturnType<typeof useShellViews>
+  createAction?: ReactNode
   children: ReactNode
 }) {
   const { t, viewer } = context
@@ -62,9 +63,10 @@ export function ShellViews({ context, object, views, children }: {
 
   return (
     <Tabs.Root value={view.id} onValueChange={id => { if (typeof id === 'string') select(id) }}
-      className="flex min-h-0 flex-1 flex-col">
+      className="@container flex min-h-0 min-w-0 flex-1 flex-col">
       <SortableViewTabs moveTab={views.moveTab}>
-        <ViewTabList reveal={view.id} data-shell="views" label={t('views')} add={{ label: t('addView'), onClick: add }}>
+        <ViewTabList reveal={view.id} data-shell="views" label={t('views')} endActions={createAction}
+          add={{ label: t('addView'), onClick: add }}>
           {tabs.map((item, index) => (
             <ShellTab key={item.id} context={context} item={item} index={index} active={item.id === view.id}
               moveTab={views.moveTab} edit={edit} />

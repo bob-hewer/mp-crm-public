@@ -392,6 +392,7 @@ test('card hosts share the page background, surface blocks and list tabs without
       expect(surface).not.toBe(background)
       const host = modal ? page.getByRole('dialog', { name: 'Карточка записи' }) : page.locator('[data-record-panel]')
       await expect(host).toHaveCSS('background-color', background)
+      await expect(host).toHaveCSS('border-radius', modal ? '8px' : '0px')
       await expect(list.locator('..')).toHaveCSS('background-color', background)
       await expect(list).toHaveCSS('height', '36px')
       // Compare the rendered overlay against its page, independent of the CSS color syntax.
@@ -415,7 +416,7 @@ test('card hosts share the page background, surface blocks and list tabs without
       }
       await expect(panel).toHaveCSS('row-gap', '5px')
       await expect(card.locator('[data-card-block=comments]')).toHaveCSS('background-color', surface)
-      for (const block of [host, list, card.locator('[data-card-block=comments]')]) {
+      for (const block of [list, card.locator('[data-card-block=comments]')]) {
         await expect(block).toHaveCSS('border-radius', '8px')
       }
       // The title stays pinned above the scrollable fields. They form one surface.

@@ -206,13 +206,13 @@ const groups = [
   },
   {
     label: 'sidebar',
-    sizes: ['menu', 'compact', 'menuButton', 'menuIcon', 'menuGap', 'searchHeight', 'logo'],
-    colors: ['menuBg', 'menuText', 'menuHover', 'menuActive', 'menuSelected', 'logo', 'search', 'searchText', 'searchHighlight', 'searchAll'],
+    sizes: ['menu', 'compact', 'menuButton', 'menuIcon', 'menuGap', 'logo'],
+    colors: ['menuBg', 'menuText', 'menuHover', 'menuActive', 'menuSelected', 'logo'],
   },
   {
     label: 'topbar',
-    sizes: ['header', 'headerButton', 'headerIcon', 'headerGutter', 'border'],
-    colors: ['headerBg', 'headerText', 'headerHover', 'crumb'],
+    sizes: ['header', 'headerButton', 'headerIcon', 'headerGutter', 'searchHeight', 'border'],
+    colors: ['headerBg', 'headerText', 'headerHover', 'crumb', 'search', 'searchText', 'searchHighlight', 'searchAll'],
   },
   {
     label: 'tabs',

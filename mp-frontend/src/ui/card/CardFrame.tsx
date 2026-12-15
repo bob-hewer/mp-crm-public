@@ -57,7 +57,7 @@ export function CardPanel({ label, resizeLabel, children, layout, onResize, expa
         className="absolute inset-y-0 -start-0.5 z-10 w-2 cursor-col-resize touch-none focus-visible:outline-accent" />}>
       <section ref={panel} id={panelId} aria-label={label} data-record-panel=""
         style={{ width: expanded ? '100%' : width }}
-        className="relative ms-auto h-full max-w-full shrink-0 rounded-lg bg-page p-1.25 shadow-lg ring-1 ring-divider">
+        className="relative ms-auto h-full max-w-full shrink-0 bg-page p-1.25 shadow-lg ring-1 ring-divider">
         {children}
       </section>
     </Resizable>

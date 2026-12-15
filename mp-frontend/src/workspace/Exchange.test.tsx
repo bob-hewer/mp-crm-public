@@ -13,19 +13,35 @@ const schema = { object: 'Album', revision: 'r1', maxHops: 1, fields: {
 const job = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', state: 'succeeded', processed: 1 }
 const preview = { headers: ['Title'], sample: [['First']], rows: 1, invalidRows: 0, errors: [],
   matches: { matched: 0, missing: 0, ambiguous: 0 }, columns: [{ column: 0, suggestedType: 'short_text' }] }
-type Options = { selected?: Map<string, number>; hasExclusions?: boolean; admin?: boolean; fields?: string[] }
+type Options = { selected?: Map<string, number>; hasExclusions?: boolean; admin?: boolean; canImport?: boolean; fields?: string[] }
 function Exchange(options: Options) {
-  const { command, dialog } = useExchange({ dark: false, csrfToken: 'csrf', schema, criteria: { search: 'spring' },
+  const { command, dialog, onImport, onExport } = useExchange({ dark: false, csrfToken: 'csrf', schema, criteria: { search: 'spring' },
     fields: ['title'], canImport: true, ...options })!
-  return <><button onClick={command.onClick}>{command.label}</button>{dialog}</>
+  return <>
+    <button onClick={command.onClick}>{command.label}</button>
+    {onImport && <button onClick={onImport}>Direct import</button>}
+    <button onClick={onExport}>Direct export</button>
+    {dialog}
+  </>
 }
-const open = async (options: Options = {}) => {
+const open = async (options: Options = {}, entry = 'Import and export') => {
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
     <Exchange {...options} />
   </QueryClientProvider></I18nProvider>)
-  await userEvent.click(screen.getByRole('button', { name: 'Import and export' }))
+  await userEvent.click(screen.getByRole('button', { name: entry }))
+}
+const reopen = async (entry: string) => {
+  await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+  await userEvent.click(await screen.findByRole('button', { name: entry }))
 }
 afterEach(() => vi.unstubAllGlobals())
+
+it('provides export alone when import is not allowed', async () => {
+  await open({ canImport: false }, 'Direct export')
+  expect(await screen.findByRole('button', { name: 'Start export' })).toBeEnabled()
+  expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
+  expect(screen.queryByText('Direct import')).toBeNull()
+})
 
 it('exports the visible columns in order within the current search and exposes the finished file', async () => {
   const fetcher = vi.fn(async (_url: string, _init: RequestInit) => Response.json(job, { status: 202 }))
@@ -40,6 +56,12 @@ it('exports the visible columns in order within the current search and exposes t
   expect(JSON.parse(String(init.body))).toEqual({
     object: 'Album', format: 'xlsx', query: { search: 'spring' }, columns: [{ field: 'title', header: 'Title' }],
   })
+  await reopen('Direct import')
+  expect(await screen.findByLabelText('Worksheet')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Download' })).toBeNull()
+  await reopen('Direct export')
+  expect(await screen.findByRole('button', { name: 'Download' })).toBeVisible()
+  expect(fetcher).toHaveBeenCalledTimes(1)
 })
 
 it('does not silently export excluded records from an all-matching selection', async () => {
@@ -115,6 +137,10 @@ it('validates a mapped CSV, applies its exact digest and reuses the write key af
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
     const headers = new Headers(init.headers)
     expect(headers.get('X-CSRF-Token')).toBe('csrf')
+    if (url.endsWith('exports/file')) {
+      expect(headers.get('Idempotency-Key')).not.toBe(keys[2])
+      return Response.json({ ...job, id: '439d64f1-2432-4453-a3ba-911d5c9ca0cd' }, { status: 202 })
+    }
     expect(headers.has('Content-Type')).toBe(false)
     keys.push(headers.get('Idempotency-Key'))
     const body = init.body as FormData
@@ -124,17 +150,23 @@ it('validates a mapped CSV, applies its exact digest and reuses the write key af
     return Response.json(job, { status: 202 })
   })
   vi.stubGlobal('fetch', fetcher)
-  await open()
-  await userEvent.click(await screen.findByRole('button', { name: 'Import' }))
-  await userEvent.upload(screen.getByLabelText('Worksheet'), new File(['Title\nFirst'], 'albums.csv'))
+  await open({}, 'Direct import')
+  await userEvent.upload(await screen.findByLabelText('Worksheet'), new File(['Title\nFirst'], 'albums.csv'))
   await userEvent.click(screen.getByRole('button', { name: 'Read columns' }))
   expect(await screen.findByText('First')).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Start import' })).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Validate rows' }))
   await userEvent.click(await screen.findByRole('button', { name: 'Start import' }))
   await screen.findByRole('alert')
+  await reopen('Direct export')
+  await userEvent.click(await screen.findByRole('button', { name: 'Start export' }))
+  await screen.findByRole('button', { name: 'Download' })
+  await reopen('Direct import')
+  await screen.findByRole('alert')
   await userEvent.click(screen.getByRole('button', { name: 'Start import' }))
-  await waitFor(() => expect(bodies).toHaveLength(4))
+  expect(await screen.findByText('Completed')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Download' })).toBeNull()
+  expect(bodies).toHaveLength(4)
   const options = bodies.map(body => JSON.parse(String(body.get('options'))))
   expect(options[0]).toMatchObject({ object: 'Album', format: 'csv' })
   expect(options[0].mapping).toBeUndefined()
