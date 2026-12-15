@@ -184,6 +184,7 @@ test('resumes a background publication after reload and opens the object only af
     ...job, state: complete ? 'succeeded' : 'running', attempts: 1, processed: complete ? 300 : 256,
   } }))
   await page.goto('/crm/settings/Deal')
+  await page.getByRole('tab', { name: 'Fields', exact: true }).click()
   await page.getByRole('button', { name: 'Add field' }).click()
   await page.getByRole('textbox', { name: 'Field name' }).fill('Price')
   await page.getByRole('textbox', { name: 'Field key' }).fill('price')
@@ -200,6 +201,7 @@ test('resumes a background publication after reload and opens the object only af
   await expect(editor.locator('textarea.inputarea')).toHaveValue('ABS({amount})')
   await expect(page.getByRole('combobox', { name: 'Available field' })).toHaveCount(0)
   await page.getByRole('switch', { name: 'Store result' }).click()
+  await page.getByRole('dialog', { name: 'Add field' }).getByRole('button', { name: 'Apply changes' }).click()
   await page.getByRole('button', { name: 'Preview', exact: true }).click()
   await page.getByRole('button', { name: 'Publish in background' }).click()
   expect(reviewed).toMatchObject({ objects: { Deal: { fields: { price: {
@@ -231,7 +233,10 @@ test('starts with an empty menu and publishes a reviewed pipeline with explicit 
     if (req.url().endsWith('/preview')) {
       reviewed = req.postData()
       const doc = req.postDataJSON().objects.Deal
-      expect(doc.fields.phase.settings.options).toEqual([choices[0], { key: 'review', label: 'Review' }, ...choices.slice(1)])
+      expect(doc.settings).toMatchObject({ calendarEnabled: false, kanbanEnabled: true, kanbanField: 'phase' })
+      expect(doc.fields.phase.settings.options).toEqual(['New', 'Review', 'Won', 'Lost'].map((label, order) => ({
+        id: expect.any(String), key: label.toLowerCase(), label, labels: { en: label }, active: true, color: 'neutral', order,
+      })))
       expect(doc.settings.pipeline.transitions).toEqual([
         { from: 'new', to: 'review' }, { from: 'new', to: 'lost' }, { from: 'new', to: 'won' },
         { from: 'review', to: 'won' }, { from: 'review', to: 'lost' },
@@ -247,14 +252,22 @@ test('starts with an empty menu and publishes a reviewed pipeline with explicit 
     return route.fulfill({ json: { revision: candidate } })
   })
   await page.goto('/crm/settings')
-  await page.getByRole('textbox', { name: 'Object name' }).fill('Deals')
+  await page.getByRole('textbox', { name: 'Singular name' }).fill('Deal')
+  await page.getByRole('textbox', { name: 'Plural name' }).fill('Deals')
   await page.getByRole('textbox', { name: 'Object key' }).fill('Deal')
+  await page.getByRole('tab', { name: 'Fields', exact: true }).click()
   await page.getByRole('button', { name: 'Add field' }).click()
   await page.getByRole('textbox', { name: 'Field name', exact: true }).fill('Stage')
   await page.getByRole('textbox', { name: 'Field key', exact: true }).fill('phase')
   await page.getByRole('combobox', { name: 'Field type' }).click()
-  await page.getByRole('option', { name: 'Single choice' }).click()
-  await page.getByRole('textbox', { name: /Options/ }).fill('new = New\nreview = Review\nwon = Won\nlost = Lost')
+  await page.getByRole('option', { name: 'Enum', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add field' })
+  for (const label of ['New', 'Review', 'Won', 'Lost']) {
+    await dialog.getByRole('textbox', { name: 'Option key' }).last().fill(label.toLowerCase())
+    const name = dialog.getByRole('textbox', { name: 'Value', exact: true }).last()
+    await name.fill(label)
+    await name.press('Enter')
+  }
   await page.getByRole('switch', { name: 'Use as pipeline stages' }).click()
   await page.getByRole('switch', { name: /Allow reopening/ }).click()
   await page.getByText('Allowed transitions', { exact: true }).click()
@@ -262,7 +275,8 @@ test('starts with an empty menu and publishes a reviewed pipeline with explicit 
   await page.getByRole('option', { name: 'Won' }).click()
   await page.keyboard.press('Escape')
   await expect(page.locator('[data-field-usage=card]')).toHaveCount(0)
-  await page.getByRole('button', { name: 'Preview' }).click()
+  await dialog.getByRole('button', { name: 'Apply changes' }).click()
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
   await expect(page.getByText('Stage · phase')).toBeVisible()
   expect(published).toBe(false)
   await page.getByRole('button', { name: 'Publish', exact: true }).click()
@@ -777,7 +791,7 @@ test('restores a trashed record only after previewing and confirming a newly req
   expect(restored).toBe(true)
 })
 
-test('the field editor exposes one protected value checkbox and keeps technical settings untouched', async ({ page }) => {
+test('the field editor exposes one private field switch and keeps technical settings untouched', async ({ page }) => {
   const technical = { api: { write: false }, query: { sort: false }, presentation: { inlineEditable: false } }
   const entry = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
     fields: [{ key: 'code', open: true, properties: [
@@ -799,15 +813,16 @@ test('the field editor exposes one protected value checkbox and keeps technical 
     return route.fulfill({ json: { revision, candidate, objects: [entry] } })
   })
   await page.goto('/crm/settings/Deal')
-  await page.getByRole('row', { name: /Code/ }).click()
+  await page.getByRole('tab', { name: 'Fields', exact: true }).click()
+  await page.getByRole('cell', { name: 'Code', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Code' })
-  const protection = dialog.getByRole('checkbox', { name: 'Protected value' })
+  const protection = dialog.getByRole('switch', { name: 'Private field' })
   await expect(protection).toHaveCount(1)
   await expect(protection).toHaveCSS('border-width', '0px')
   await expect(protection).toHaveCSS('--border-width-action', '0px')
   expect(await protection.evaluate(el => el.clientWidth < el.parentElement!.clientWidth)).toBe(true)
   await expect(protection).not.toBeChecked()
-  await expect(dialog.getByRole('combobox', { name: /Protected value|API writes/ })).toHaveCount(0)
+  await expect(dialog.getByRole('combobox', { name: /Private field|API writes/ })).toHaveCount(0)
   await protection.click()
   await expect(protection).toBeChecked()
   await dialog.getByRole('button', { name: 'Apply changes' }).click()
@@ -1083,15 +1098,24 @@ test('object settings expose schedule roles and tie booking sources to enabled t
   await page.route('**/api/web/admin/metadata**', route => route.fulfill({ json: {
     revision, relationTargets: [], fieldTypes: [], objects: [entry],
   } }))
+  await page.route('**/api/web/admin/metadata/preview', route => route.fulfill({ json: {
+    revision, candidate, objects: [entry],
+  } }))
   await page.goto('/crm/settings/Deal')
-  const section = page.getByRole('group', { name: 'Schedule and tasks' })
-  await expect(section).toContainText('from')
-  await expect(section).toContainText('due')
+  const section = page.getByRole('tabpanel', { name: 'Settings' })
+  await expect(section.getByRole('combobox', { name: 'Start', exact: true })).toContainText('from')
+  await expect(section.getByRole('combobox', { name: 'Deadline', exact: true })).toContainText('due')
   const booking = section.getByRole('switch', { name: 'Use as a booking source' })
-  const tasks = section.getByRole('switch', { name: 'Show object tasks in the task workspace' })
+  const tasks = section.getByRole('switch', { name: 'Tasks', exact: true })
   await expect(booking).toBeChecked()
   await tasks.click()
   await expect(booking).toHaveCount(0)
+  const review = page.waitForRequest('**/api/web/admin/metadata/preview')
+  await section.getByRole('button', { name: 'Preview', exact: true }).click()
+  expect((await review).postDataJSON().objects.Deal.settings).toMatchObject({
+    tasksEnabled: false, bookingEnabled: false, scheduleStartField: 'from', taskDeadlineField: 'due',
+  })
+  await section.getByRole('button', { name: 'Back', exact: true }).click()
   await tasks.click()
   await expect(booking).toBeChecked()
 })

@@ -36,6 +36,7 @@ const tab = z.strictObject({
   laneOrder: lane.array().max(32).optional(),
   boardTotal: z.strictObject({ field, op: operation }).nullable().optional(),
   colorColumns: z.boolean().optional(),
+  createInOptions: z.string().array().max(31).optional(),
   laneColors: z.array(z.strictObject({ key: lane, tone: colorTone })).optional(),
   boardColors: colorSettings.optional(),
   tableColors: colorSettings.optional(),
@@ -133,9 +134,10 @@ export function shareableSettings(schema: Schema, views: ColorView[], options: V
       options.analyticsBy && options.analyticsBy !== '$all' && !names.has(options.analyticsBy) ||
       options.measure && options.measure !== '$count' && !visible.some(([, field]) =>
         field.attributes.some(attr => attr.key === options.measure))) return false
-  if (!options.groupBy) return !options.hidden?.length && !options.laneColors?.length && !options.laneOrder?.length
+  if (!options.groupBy) return !options.hidden?.length && !options.laneColors?.length && !options.laneOrder?.length && !options.createInOptions?.length
   if (!boardFields(schema).includes(options.groupBy)) return false
   const allowed = new Set(lanes(schema.fields[options.groupBy], key => key).map(item => item.value))
+  if (options.createInOptions?.some(key => !allowed.has(key))) return false
   if (options.laneOrder?.some(key => !allowed.has(key)) || new Set(options.laneOrder).size !== (options.laneOrder?.length ?? 0)) return false
   return !options.hidden?.some(key => !allowed.has(key)) && !options.laneColors?.some(item => !allowed.has(item.key))
 }
@@ -224,14 +226,14 @@ export function useViewSettings(object: string, preferences?: WorkspacePreferenc
       const base = tabs[id]
       // Lanes belong to one grouping field, even when two fields share a key.
       const changed = base?.groupBy && personal.groupBy && personal.groupBy !== base.groupBy
-      tabs[id] = { ...base, ...changed && { hidden: [], laneColors: [], laneOrder: [] }, ...personal }
+      tabs[id] = { ...base, ...changed && { hidden: [], laneColors: [], laneOrder: [], createInOptions: undefined }, ...personal }
     }
     return tabs
   }, [baseline.data, current.tabs])
   function update(id: string, patch: ViewSettings, layout?: Layout, published?: WorkspaceSnapshot) {
     const previous = current.tabs?.[id] ?? {}
     const changed = patch.groupBy && tabs[id]?.groupBy && patch.groupBy !== tabs[id].groupBy
-    const merged = { ...previous, ...changed && { hidden: [], laneColors: [], laneOrder: [] }, ...patch }
+    const merged = { ...previous, ...changed && { hidden: [], laneColors: [], laneOrder: [], createInOptions: undefined }, ...patch }
     const next = Object.fromEntries(Object.entries(merged).filter(([, value]) => value !== undefined))
     const changedTab = JSON.stringify(previous) !== JSON.stringify(next)
     if (!changedTab && !layout) return

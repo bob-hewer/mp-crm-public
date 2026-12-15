@@ -8,7 +8,7 @@ import { CalendarControl } from '../ui/CalendarControl'
 import { displayUrl } from '../ui/contact-value'
 import { CardTitleControl } from '../ui/card/CardFrame'
 import { durationSeconds, temporalIssue } from '../ui/calendar-values'
-import { SelectControl } from '../ui/ChoiceControls'
+import { ComboboxControl, SelectControl } from '../ui/ChoiceControls'
 import type { FieldControl } from '../ui/CrmField'
 import { CurrencyControl } from '../ui/CurrencyControl'
 import { describeIssue } from '../ui/feedback/messages'
@@ -39,7 +39,10 @@ function duration(seconds: number) {
     .map(value => String(value).padStart(2, '0')).join(':')
 }
 
-export function RecordScalar({ control, name, field, row, mode, onChange, onInvalid, cardTitle }: RecordInputProps & { control: FieldControl }) {
+export function RecordScalar({ control, name, field, row, mode, onChange, onInvalid, cardTitle, onCreateOption }: RecordInputProps & {
+  control: FieldControl
+  onCreateOption?: (label: string, select: (key: string) => void) => void
+}) {
   const { t, locale, feedback } = useInputLabels()
   const kind = field.component ?? field.type
   const key = field.attributes.find(item => item.role === 'value')!.key
@@ -51,7 +54,8 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
   const itemLabels = Object.fromEntries(choices.map(item => [item.key, item.label]))
   const settings: NonNullable<EditorField['settings']> = { ...field.settings, options: choices,
     required: mode === 'saved' && control.required }
-  const editing = useFieldSession()?.editing
+  const session = useFieldSession()
+  const editing = session?.editing
   const { timeZone } = useContext(PreferencesContext)
   const country = usePhoneCountry(field)
   const formatPhone = usePhoneFormat(field)
@@ -122,6 +126,21 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
     </span>
   } : undefined
   const select = { ...control, items, itemLabels, emptyLabel: t('empty') }
+  const full = Array.isArray(value) && (value.length >= (settings.maxItems ?? 2048) ||
+    value.some(key => byKey.get(key)?.active === false))
+  const create = onCreateOption && !full && choices.length < 1000 ? {
+    label: t('createOption'), unavailable: choices.filter(item => !item.active).map(item => item.label),
+    onCreate(label: string) {
+      onCreateOption(label, key => {
+        change(previous => {
+          if (kind === 'enum') return { ...previous, value: key }
+          const values = Array.isArray(previous.value) ? previous.value : []
+          return { ...previous, value: values.includes(key) ? values : [...values, key] }
+        })
+        session?.finish(true)
+      })
+    },
+  } : undefined
   const view = !editing && text && (kind === 'datetime' || kind === 'date') && (field.settings?.displayFormat || field.settings?.relativeDisplay)
     ? display(field, row.values, name) : undefined
   const selected = value === null ? 'unset' : value ? 'yes' : 'no'
@@ -140,8 +159,11 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
         value={value === null ? null : value ? 'yes' : 'no'}
         onValueChange={choice => update(choice === null ? null : choice === 'yes')} />
       return field.settings?.displayMode === 'checkbox' ? <CheckboxControl {...boolean} /> : <SwitchControl {...boolean} />
-    case 'enum': return <SelectControl {...select} renderItem={renderChoice} value={text || null} onValueChange={update} />
-    case 'multi_enum': return <MultiChoiceControl {...select} leading={leading} accent={key => byKey.get(key)?.color} removeLabel={t('remove')} value={Array.isArray(value) ? value : []}
+    case 'enum': return create ? <ComboboxControl {...control} items={items} emptyLabel={t('empty')} create={create}
+      itemToStringLabel={key => itemLabels[key] ?? key} renderItem={renderChoice} clearLabel={clearLabel}
+      value={text || null} onValueChange={update} />
+      : <SelectControl {...select} renderItem={renderChoice} value={text || null} onValueChange={update} />
+    case 'multi_enum': return <MultiChoiceControl {...select} create={create} leading={leading} accent={key => byKey.get(key)?.color} removeLabel={t('remove')} value={Array.isArray(value) ? value : []}
       onValueChange={update} />
     case 'currency': return <CurrencyControl {...control} locale={locale} unitLabel={t('unit')} emptyLabel={t('empty')}
       value={{ amount: text, unit }} units={fixed ? [fixed] : unit && !currencies.includes(unit) ? [unit, ...currencies] : currencies}

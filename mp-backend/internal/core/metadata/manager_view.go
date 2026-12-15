@@ -22,6 +22,7 @@ type ManagerView struct {
 type ManagerOptionCatalog struct {
 	OptionCatalog
 	MultiUse      bool   `json:"multiUse,omitempty"`
+	PipelineBound bool   `json:"pipelineBound,omitempty"`
 	ReadOnly      bool   `json:"readOnly,omitempty"`
 	FactoryObject string `json:"factoryObject,omitempty"`
 	FactoryField  string `json:"factoryField,omitempty"`
@@ -88,7 +89,10 @@ func (c *Catalog) ManagerView() ManagerView {
 			}
 			list.Names = maps.Clone(list.Names)
 			list.Options = slices.Clone(list.Options)
-			v.OptionCatalogs[id] = ManagerOptionCatalog{OptionCatalog: list, MultiUse: uses[id] > 1, ReadOnly: fixed, FactoryObject: source.object, FactoryField: source.field}
+			v.OptionCatalogs[id] = ManagerOptionCatalog{
+				OptionCatalog: list, MultiUse: uses[id] > 1, PipelineBound: c.pipelineCatalogs[id],
+				ReadOnly: fixed, FactoryObject: source.object, FactoryField: source.field,
+			}
 		}
 	}
 	if v.RelationTargets == nil {
@@ -203,11 +207,19 @@ func (c *Catalog) objectProperties(object string, o Object, p ManagerProtection)
 				}
 			}
 		}
-		if (key == "titleField" || scheduleTypes[key] != nil) && raw != nil {
+		if objectFieldSetting(key) && raw != nil {
 			// A visible setting may reference a hidden field. Do not disclose its
 			// identifier, even when the object allows choosing a different title.
 			var title string
 			if json.Unmarshal(raw, &title) != nil || !slices.Contains(desc.Choices, title) {
+				raw = nil
+			}
+		}
+		if key == "kanbanCreateInOptions" && raw != nil {
+			var group string
+			if json.Unmarshal(o.Settings["kanbanField"], &group) != nil ||
+				!slices.Contains(declarations["kanbanField"].Choices, group) ||
+				!c.FieldSetting(object, group, "/settings/options").Visible {
 				raw = nil
 			}
 		}

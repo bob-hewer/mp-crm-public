@@ -67,6 +67,19 @@ func TestWebContract(t *testing.T) {
 		}
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	t.Run("catalog option commands", func(t *testing.T) {
+		for _, name := range []string{"Publication", "PreviewDefinitions"} {
+			if dump(schemas[name]["properties"].(obj)["catalogOptions"]) != dump(ref("CatalogOptionEdits")) {
+				t.Fatal(name)
+			}
+		}
+		route := op("/options", "post")
+		if !strings.Contains(dump(route["requestBody"]), "CreateOption") || !strings.Contains(dump(route["responses"]), "CreatedOption") ||
+			!slices.Contains(schemas["CreateOption"]["required"].([]string), "field") || schemas["CreateOption"]["properties"].(obj)["catalogId"] != nil ||
+			schemas["CreatedOption"]["properties"].(obj)["options"] == nil {
+			t.Fatal(route)
+		}
+	})
 	t.Run("shared tags", func(t *testing.T) {
 		for _, tc := range []struct{ method, body, result string }{
 			{"get", "", "TagCatalog"}, {"post", "CreateTag", "CreatedTag"}, {"put", "TagCatalogChange", "TagCatalog"},
@@ -114,7 +127,9 @@ func TestWebContract(t *testing.T) {
 		for _, name := range []string{"OptionCatalog", "OptionCatalogView", "CatalogChange"} {
 			props := schemas[name]["properties"].(obj)
 			if !strings.Contains(dump(props["key"]), "[a-zA-Z0-9_]{0,127}") || props["names"] == nil ||
-				(props["multiUse"] != nil) != (name == "OptionCatalogView") || (props["readOnly"] != nil) != (name == "OptionCatalogView") {
+				(props["multiUse"] != nil) != (name == "OptionCatalogView") ||
+				(props["pipelineBound"] != nil) != (name == "OptionCatalogView") ||
+				(props["readOnly"] != nil) != (name == "OptionCatalogView") {
 				t.Fatal("invalid catalog key or usage projection", name, props)
 			}
 		}
@@ -521,6 +536,10 @@ func TestWebContract(t *testing.T) {
 		t.Fatal("missing editor contract")
 	}
 	delete(editor["properties"].(obj), "validation")
+	if editor["properties"].(obj)["views"] == nil {
+		t.Fatal("missing browser view defaults")
+	}
+	delete(editor["properties"].(obj), "views")
 	if dump(editor) != dump(public.Components.Schemas["RecordSchema"]) {
 		t.Fatal("unrelated shared record schema changes")
 	}

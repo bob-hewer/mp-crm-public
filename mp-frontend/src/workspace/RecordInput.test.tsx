@@ -441,6 +441,100 @@ it('keeps a non-inline field readable and honors its copy preference', () => {
   expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull()
 })
 
+it('keeps option publication out of previews, restricted fields and protected catalogs', () => {
+  const source = { kind: 'catalog', catalogId: id }
+  const style: FieldInfo = { ...office, type: 'enum', attributes: [office.attributes[1]],
+    settings: { label: 'Style', options: ['plain'], optionSource: source, allowCustomOptions: true } }
+  const record = { ...row, values: { officeValue: 'plain' } }
+  const input = { ...props, field: style, row: record }
+  const { rerender } = render(<RecordInput {...input} mode="admin" row={{ ...record, id: '' }} />)
+  const select = () => expect(screen.getByRole('combobox', { name: 'Style' }).tagName).toBe('BUTTON')
+  select()
+  rerender(<RecordInput {...input} mode="admin" />)
+  select()
+  rerender(<RecordInput {...input} mode="create" />)
+  select()
+  rerender(<RecordInput {...input} mode="saved" row={{ ...record, ruleStates: { price: { optionKeys: ['plain'] } } }} />)
+  select()
+  rerender(<RecordInput {...input} mode="saved"
+    field={{ ...style, settings: { label: 'Style', options: ['plain'], optionSource: source } }} />)
+  select()
+})
+
+it('creates custom choices on drafts and keeps a saved multi-selection through a live resync', async () => {
+  const user = userEvent.setup()
+  const client = new QueryClient()
+  const catalogId = '09781dce-9372-4ecd-83ab-b65ffa0e3c9f'
+  const options = ['plain', { key: 'design', label: 'Design', active: true }, { key: 'old', label: 'Retired', active: false }]
+  const single: FieldInfo = { type: 'enum', multiple: false, create: true, update: true,
+    attributes: [{ key: 'style', role: 'value', kind: 'text', sortable: true }],
+    settings: { label: 'Style', allowCustomOptions: true, optionSource: { kind: 'catalog', catalogId }, options } }
+  const multi: FieldInfo = { ...single, type: 'multi_enum', multiple: true }
+  client.setQueryData(['crm', 'schema', undefined, 'Order'], { object: 'Order', revision: 'r1', fields: { style: single, other: multi } })
+  const posts: object[] = []
+  const patches: object[] = []
+  let release!: () => void
+  const published = new Promise<void>(resolve => { release = resolve })
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body))
+    if (url === '/api/web/options' && init.method === 'POST') {
+      posts.push(body)
+      if (body.label === 'Unavailable') return Response.json({}, { status: 403 })
+      if (!body.draftRevision) await published
+      const key = body.draftRevision ? 'print' : 'cut'
+      return Response.json({ key, catalogId, revision: 'r' + posts.length,
+        options: [...options, { key, label: key, labels: { en: body.label }, active: true }] })
+    }
+    expect(url).toBe('/api/web/records/Order/' + id)
+    expect(init.method).toBe('PATCH')
+    patches.push(body)
+    return Response.json({ id, version: 6, values: body.values })
+  })
+  const change = vi.fn()
+  const draft = { ...row, values: { style: 'plain' } }
+  const input = { ...props, field: single, name: 'style', row: draft }
+  const { rerender } = render(<QueryClientProvider client={client}><FieldSet locale="en">
+    <RecordInput {...input} mode="create" revision={3} onChange={change} />
+  </FieldSet></QueryClientProvider>)
+  const type = async (label: string) => {
+    const input = screen.getByRole('combobox', { name: 'Style' })
+    await user.click(input)
+    await user.clear(input)
+    await user.keyboard(label + '{Enter}')
+  }
+  await type('Retired')
+  expect(change).not.toHaveBeenCalled()
+  await type('dESIGN')
+  expect(change).toHaveBeenLastCalledWith({ style: 'design' })
+  expect(posts).toHaveLength(0)
+  await type('Unavailable')
+  expect(await screen.findByText(/Could not add the option/)).toBeVisible()
+  expect(change).toHaveBeenCalledOnce()
+  await type('  Print  ')
+  await waitFor(() => expect(change).toHaveBeenLastCalledWith({ style: 'print' }))
+  expect(posts[1]).toEqual({ object: 'Order', id, draftRevision: 3, field: 'style', label: 'Print', locale: 'en' })
+  expect(screen.getByRole('combobox', { name: 'Style' })).toHaveValue('Print')
+  expect(client.getQueryData(['crm', 'schema', undefined, 'Order'])).toMatchObject({
+    revision: 'r2', fields: { other: { settings: { options: expect.arrayContaining([expect.objectContaining({ key: 'print' })]) } } },
+  })
+  expect(patches).toHaveLength(0)
+  const snapshot = { ...row, values: { style: ['design', 'legacy'] } }
+  const saved = (paused: boolean, version = 4) => <QueryClientProvider client={client}><FieldSet locale="en">
+    <RecordFields object="Order" csrfToken="test" snapshot={{ ...snapshot, version }} paused={paused} error="error" conflict="conflict">
+      {!paused && <RecordInput {...input} field={multi} mode="saved" row={snapshot} />}
+    </RecordFields>
+  </FieldSet></QueryClientProvider>
+  rerender(saved(false))
+  await type('Cut')
+  expect(posts[2]).toEqual({ object: 'Order', id, field: 'style', label: 'Cut', locale: 'en' })
+  rerender(saved(true))
+  release()
+  await waitFor(() => expect(client.isMutating()).toBe(0))
+  expect(patches).toHaveLength(0)
+  rerender(saved(false, 5))
+  await waitFor(() => expect(patches).toEqual([{ version: 5, values: { style: ['design', 'legacy', 'cut'] } }]))
+})
+
 it('saves tag keys on a draft and an existing record, creating only new labels on Enter', async () => {
   const user = userEvent.setup()
   const field: FieldInfo = { type: 'multi_enum', multiple: true, create: true, update: true,

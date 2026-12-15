@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { Temporal } from 'temporal-polyfill'
 import { requestRaw, type RecordValues } from '../records'
-import { optionKey } from '../ui/catalog-model'
+import { optionKey, type CatalogOption } from '../ui/catalog-model'
 import { factoryCaptions, factoryFieldCaption, objectKey, type FieldInfo } from './schema'
 
 const property = z.object({
@@ -29,7 +29,7 @@ const optionCatalog = z.object({
   names: z.object({ ru: z.string().optional(), en: z.string().optional() }).optional(),
 })
 const optionCatalogs = z.record(z.guid(), optionCatalog.extend({
-  multiUse: z.boolean().optional(), readOnly: z.boolean().optional(),
+  multiUse: z.boolean().optional(), readOnly: z.boolean().optional(), pipelineBound: z.boolean().optional(),
   factoryObject: z.string().optional(), factoryField: z.string().optional(),
 }))
 export const manager = z.object({
@@ -69,7 +69,8 @@ export const retype = z.object({
   params: z.object({ from: z.string().min(1), to: z.string().min(1), irreversible: z.literal(true) }),
 })
 type Retype = { object: string; field: string; from: string; to: string; irreversible: true }
-export type Publication = { revision: string; objects: Record<string, Definition>; retypes?: Retype[] }
+export type CatalogEdits = Record<string, Settings[string][]>
+export type Publication = { revision: string; objects: Record<string, Definition>; catalogOptions?: CatalogEdits; retypes?: Retype[] }
 
 export function objectValue(value: Settings[string] | undefined): Settings {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
@@ -203,10 +204,16 @@ export async function sourceFor(object: string, csrfToken: string, signal: Abort
   return source
 }
 
-export const fieldKinds = ['short_text', 'long_text', 'integer', 'decimal', 'currency', 'boolean',
-  'email', 'phone', 'url', 'date', 'datetime', 'duration', 'enum', 'multi_enum', 'relation', 'relation_many',
-  'rich_text', 'contact', 'multi_contact', 'string_array', 'multi_email', 'multi_phone', 'multi_url',
-  'image', 'attachments', 'parent', 'parent_many', 'uuid', 'auto_number', 'expression', 'lookup', 'rollup'] as const
+export const fieldKinds = ['short_text', 'string_array', 'long_text', 'rich_text', 'integer', 'decimal', 'currency', 'boolean',
+  'email', 'multi_email', 'phone', 'multi_phone', 'url', 'multi_url', 'date', 'datetime', 'duration', 'enum', 'multi_enum',
+  'image', 'attachments', 'uuid', 'auto_number', 'expression', 'lookup', 'rollup', 'contact', 'multi_contact',
+  'relation', 'relation_many', 'parent', 'parent_many'] as const
+
+// Compound contact channels remain readable while their place in the authoring UI is under review.
+export function creationTypes(types: Manager['fieldTypes'], relations: boolean) {
+  const allowed = new Set(types.filter(type => type.instanceOpen).map(type => type.key))
+  return fieldKinds.filter(key => allowed.has(key) && relationType(key) === relations && key !== 'contact' && key !== 'multi_contact')
+}
 
 export const computed = new Set(['expression', 'lookup', 'rollup'])
 export const generated = new Set([...computed, 'uuid', 'auto_number'])
@@ -221,21 +228,13 @@ export const relation = z.object({
 
 export function newField() {
   return {
-    key: '', label: '', type: 'short_text', required: false, when: '', options: '', catalog: '',
+    key: '', label: '', type: 'short_text', required: false, when: '', options: [] as CatalogOption[], catalog: '',
     pipeline: false, reopen: false, moves: new Map<string, string[]>(), target: '', targets: [] as string[],
     cascade: false, inverse: '', mode: 'none',
     settings: {} as Settings,
   }
 }
 export type DraftField = ReturnType<typeof newField>
-
-export function choices(text: string) {
-  return text.split('\n').map(line => line.trim()).filter(Boolean).map(line => {
-    const delimiter = line.indexOf('=')
-    return delimiter < 0 ? { key: line, label: line } :
-      { key: line.slice(0, delimiter).trim(), label: line.slice(delimiter + 1).trim() }
-  })
-}
 
 export function conditionChoices(source: Definition, fields: DraftField[]) {
   const result = new Map<string, string>()
@@ -271,7 +270,7 @@ export function fieldProblem(field: DraftField, fields: DraftField[], existing: 
   if (missingFormula(field.settings) || field.type === 'expression' && !objectValue(field.settings.expressionTemplate).source) return 'missingExpression'
   if ((field.type === 'lookup' || field.type === 'rollup') && !objectValue(field.settings.calculation).path) return 'missingPath'
   if ((field.type === 'enum' || field.type === 'multi_enum') && !field.catalog) {
-    const options = choices(field.options)
+    const options = field.options
     if (options.length > 1000) return 'optionLimit'
     if (!options.length || new Set(options.map(item => item.key)).size !== options.length) return 'invalidOptions'
     if (options.some(item => !optionKey.test(item.key))) return 'optionKeyHint'
@@ -322,7 +321,7 @@ export function compileFields(source: Definition, label: string, added: DraftFie
     else if (field.required) config.required = true
     if (field.catalog) config.optionSource = { kind: 'catalog', catalogId: field.catalog }
     else if (field.type === 'enum' || field.type === 'multi_enum') {
-      const options = choices(field.options)
+      const options = field.options
       config.options = options
       if (field.pipeline) {
         delete config.allowCustomOptions
@@ -336,6 +335,62 @@ export function compileFields(source: Definition, label: string, added: DraftFie
     fields[field.key] = { type: field.type, settings: config }
   }
   return { ...source, settings, fields, ...(Object.keys(relations).length && { relations }) }
+}
+
+export function scheduleFieldMatches(binding: string, type: string, start?: string) {
+  if (binding === 'scheduleEndField') return type === start && (type === 'date' || type === 'datetime')
+  if (binding === 'scheduleAllDayField') return start === 'datetime' && type === 'boolean'
+  if (binding === 'scheduleDurationField') return start === 'datetime' && (type === 'integer' || type === 'duration')
+  return type === 'date' || type === 'datetime'
+}
+
+export function boardFieldAvailable({ settings }: FieldDefinition) {
+  return !settings?.deleted && !settings?.archived && objectValue(settings?.query).filter !== false &&
+    objectValue(settings?.presentation).list !== false
+}
+
+export function canGroupBoard(field: FieldDefinition) {
+  return boardFieldAvailable(field) && (field.type === 'boolean' || field.type === 'enum' && !field.settings?.allowCustomOptions)
+}
+
+export function boardTotalOperations(field?: FieldDefinition, summary?: FieldSummary) {
+  const type = summary?.program?.result ?? summary?.attributes?.find(attr => attr.role === 'value')?.kind ?? field?.type
+  if (field?.type === 'currency' && !field.settings?.currency) return ['count']
+  if (type && ['integer', 'decimal', 'duration', 'currency'].includes(type)) {
+    return ['sum', 'avg', 'min', 'max', 'count']
+  }
+  if (type === 'date' || type === 'datetime') return ['min', 'max', 'count']
+  if (summary || type && ['text', 'short_text', 'long_text', 'email', 'phone', 'url', 'enum', 'boolean', 'uuid', 'auto_number'].includes(type)) return ['count']
+  return []
+}
+
+// Only the freshly compiled settings are changed. A disabled view keeps its
+// bindings unless a field edit would now prevent publishing the object.
+export function normalizeViewBindings({ settings, fields }: Definition) {
+  if (!settings || !fields) return
+  if (settings.calendarEnabled === false && !settings.tasksEnabled) {
+    let start: string | undefined
+    for (const binding of ['scheduleStartField', 'scheduleEndField', 'scheduleDurationField', 'scheduleAllDayField', 'taskDeadlineField']) {
+      const key = settings[binding]
+      if (typeof key !== 'string') continue
+      const field = fields[key]
+      if (!field || field.settings?.deleted || field.settings?.archived || !scheduleFieldMatches(binding, field.type, start)) {
+        delete settings[binding]
+      } else if (binding === 'scheduleStartField') start = field.type
+    }
+  }
+  if (settings.kanbanEnabled !== false || objectValue(settings.pipeline).field) return
+  const group = typeof settings.kanbanField === 'string' ? fields[settings.kanbanField] : undefined
+  if (!group || !canGroupBoard(group)) delete settings.kanbanField
+  if (!settings.kanbanField || group?.type !== 'enum') delete settings.kanbanCreateInOptions
+  // Generated fields may be absent from an authored definition. The server
+  // also owns the result kind of a computed field.
+  const total = typeof settings.kanbanTotalField === 'string' ? fields[settings.kanbanTotalField] : undefined
+  if (total && (!boardFieldAvailable(total) || fieldKinds.some(kind => kind === total.type) && !computed.has(total.type) &&
+      !boardTotalOperations(total).includes(String(settings.kanbanTotalOperation)))) {
+    delete settings.kanbanTotalField
+    delete settings.kanbanTotalOperation
+  }
 }
 
 const levels = z.record(z.string(), z.enum(['all', 'own', 'group', 'none']))

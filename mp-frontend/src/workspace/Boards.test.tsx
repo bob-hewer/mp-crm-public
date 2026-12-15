@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { Analytics, Board, canBoard } from './Boards'
-import { automaticSlot, boardTerms, dropPosition, moveCard } from './board-model'
+import { automaticSlot, boardFields, boardPreset, boardTerms, dropPosition, moveCard } from './board-model'
 import { colorPlan } from './record-colors'
 import { shareableSettings } from './record-view-settings'
 import { PreferencesContext, resolvePreferences } from './preferences'
@@ -39,6 +39,48 @@ function mount(View: typeof Board, handler: (body: object) => unknown, extra: Pa
   </QueryClientProvider></I18nProvider>)
   return { fetcher, open }
 }
+
+it('inherits board defaults and creates a draft only from an active allowed column', async () => {
+  const createInLane = vi.fn()
+  const views = { kanbanEnabled: true, kanbanField: 'phase', kanbanCreateInOptions: ['new'],
+    kanbanTotalField: 'name', kanbanTotalOperation: 'count' as const }
+  const { fetcher } = mount(Board, body => 'kind' in body ? { scope, groups: [] } :
+    { scope, columns: [{ items: [], total: 0 }, { items: [], total: 0 }, { items: [], total: 0 }] },
+  { schema: { ...schema, views }, item: { object: schema.object, navigation: true, actions: ['read', 'create'] }, createInLane })
+  fireEvent.click(await screen.findByRole('button', { name: 'New record · New' }))
+  expect(createInLane).toHaveBeenCalledWith({ phase: 'new' })
+  expect(screen.queryByRole('button', { name: 'New record · Done' })).toBeNull()
+  const calls = fetcher.mock.calls.map(([, request]) => JSON.parse(String(request.body)))
+  expect(calls.find(call => call.kind === 'chart')).toMatchObject({ groupBy: ['phase'], measures: [{ op: 'count', field: 'name' }] })
+})
+
+it('prioritizes the pipeline field and permits creation at its start while respecting tab overrides', async () => {
+  const flag = { ...common, type: 'boolean', attributes: [{ ...attribute, key: 'flag', kind: 'boolean' }] }
+  const views = { kanbanEnabled: false, kanbanField: 'flag', kanbanTotalField: 'name', kanbanTotalOperation: 'count' as const }
+  const model = { ...schema, fields: { ...schema.fields, flag }, views }
+  expect(canBoard(model)).toBe(false)
+  expect(boardFields(model)[0]).toBe('flag')
+  const pipeline = { ...model, pipelines: [{ field: 'phase', start: 'new', stages: ['new', 'done'], key: 'main', label: 'Main' }] }
+  expect(canBoard(pipeline)).toBe(true)
+  expect(boardFields(pipeline)[0]).toBe('phase')
+  const lane = { value: 'new', active: true, label: 'New' }
+  expect(boardPreset(pipeline, 'phase', lane)).toEqual({ phase: 'new' })
+  expect(boardPreset(pipeline, 'phase', { ...lane, value: 'done' })).toBeUndefined()
+  expect(boardPreset(pipeline, 'phase', { ...lane, active: false })).toBeUndefined()
+  const first = { ...pipeline.pipelines[0], selector: 'route' }
+  const route = { ...common, type: 'enum', attributes: [{ ...attribute, key: 'route' }], settings: { options: ['main', 'second'] } }
+  const routes = { ...pipeline, fields: { ...model.fields, route },
+    pipelines: [first, { ...first, key: 'second', start: 'done' }] }
+  expect(boardPreset(routes, 'phase', { ...lane, value: 'done' })).toEqual({ phase: 'done', route: 'second' })
+  expect(boardPreset(routes, 'phase', lane, 'second')).toBeUndefined()
+  const restricted = { ...routes, fields: { ...routes.fields, route: { ...route, create: false } } }
+  expect(boardPreset(restricted, 'phase', { ...lane, value: 'done' })).toBeUndefined()
+  const { fetcher } = mount(Board, () => ({ scope, columns: [{ items: [], total: 0 }, { items: [], total: 0 }, { items: [], total: 0 }] }),
+    { schema: pipeline, options: { groupBy: 'flag', boardTotal: null } })
+  await screen.findByRole('region', { name: 'Kanban' })
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(JSON.parse(String(fetcher.mock.calls[0][1].body))).toMatchObject({ groupBy: 'flag' })
+})
 
 it('uses the server totals, opens records and continues one column with unchanged criteria', async () => {
   expect(canBoard(schema)).toBe(true)

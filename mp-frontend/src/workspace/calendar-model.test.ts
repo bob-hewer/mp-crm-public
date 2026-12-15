@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { Schema } from './schema'
 import { reservation } from './booking-model'
 import {
-  calendarFields, calendarEntry, calendarMove, calendarStreams, calendarTerms, defaultCalendarSource, loadCalendar,
+  calendarFields, calendarEntry, calendarMove, calendarStreams, calendarTerms, canCalendar, defaultCalendarSource, defaultMapping, loadCalendar,
   loadCalendarStreams, resourcePage, workspaceEntries, configuredSource, calendarDisplay, globalCalendar,
 } from './calendar-model'
 
@@ -42,6 +42,26 @@ it('keeps mapped datetime events on whole local days across a clock change, incl
 it('selects only sortable local dates with the required filter operators', () => {
   const hidden = { ...field('hidden'), attributes: [{ ...field('hidden').attributes[0], operators: ['eq'] }] }
   expect(calendarFields({ ...schema, fields: { ...schema.fields, hidden } })).toEqual(['starts', 'ends', 'createdAt'])
+})
+
+it('shares the object schedule with the global calendar and keeps a personal mapping separate', () => {
+  const driver = (key: string, type: string, kind = type) => ({
+    ...field(key, type), attributes: [{ ...field(key).attributes[0], kind, operators: ['eq', 'gt', 'lt', 'gte', 'isNull'] }],
+  })
+  const views = { calendarEnabled: true, scheduleStartField: 'from', scheduleEndField: 'until',
+    scheduleDurationField: 'seconds', scheduleAllDayField: 'day' }
+  const model = { ...schema, views, fields: {
+    ...schema.fields, from: driver('from', 'datetime'), until: driver('until', 'datetime'),
+    seconds: driver('seconds', 'duration', 'integer'), day: driver('day', 'boolean'),
+  } }
+  const expected = { startField: 'from', endField: 'until', titleField: 'title', durationField: 'seconds', allDayField: 'day' }
+  expect(defaultMapping(model)).toEqual(expected)
+  expect(defaultCalendarSource(model)).toMatchObject(expected)
+  expect(configuredSource(model, { startField: 'starts' })).toMatchObject({ startField: 'starts' })
+  const disabled = { ...model, views: { ...views, calendarEnabled: false } }
+  expect(canCalendar(disabled)).toBe(false)
+  expect(defaultMapping(disabled)).toBeUndefined()
+  expect(defaultCalendarSource(disabled)).toBeUndefined()
 })
 
 it('allows explicit point mappings, and rejects stale fields, invalid hours and resource IDs in global options', () => {

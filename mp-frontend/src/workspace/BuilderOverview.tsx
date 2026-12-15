@@ -23,7 +23,7 @@ export function PublishedProperties({ dark, item, catalogs }: { dark: boolean; i
     {item.properties?.map(({ path, value }) => {
       if (!path.startsWith('/settings/') || value == null) return null
       const key = path.slice('/settings/'.length)
-      if (separateTabs.has(key) || !object && ['api', 'query', 'presentation'].includes(key)) return null
+      if (separateTabs.has(key) || !object && ['label', 'api', 'query', 'presentation'].includes(key)) return null
       const label = key === 'label' ? b(object ? 'name' : 'fieldName') :
         Object.hasOwn(i18n.messages, 'builder.' + key) ? b(key) : key
       if (key === 'optionSource') {
@@ -55,7 +55,7 @@ type Props = { dark: boolean; item: ObjectSummary; catalogs: Manager['optionCata
 export function BuilderOverview({ dark, item, catalogs, tab }: Props) {
   const { b, t } = useBuilderLabels(dark)
   const flag = (value?: boolean) => b(value ? 'enabled' : 'disabled')
-  if (tab === 'fields') return <PublishedProperties dark={dark} item={item} catalogs={catalogs} />
+  if (tab === 'settings') return <PublishedProperties dark={dark} item={item} catalogs={catalogs} />
   if (tab === 'indexes') {
     const data = indexes.safeParse(setting(item, tab)?.value).data
     if (!data) return <Alert dark={dark} tone="info" title={b('noIndexes')} />

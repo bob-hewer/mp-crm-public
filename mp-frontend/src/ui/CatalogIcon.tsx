@@ -1,16 +1,16 @@
-import { IconHelpSquare, type TablerIcon } from '@tabler/icons-react'
+import { IconHelpSquare, type Icon } from '@tabler/icons-react'
 import loaders from '@tabler/icons-react/dynamic-imports'
-import { lazy, Suspense, type LazyExoticComponent } from 'react'
+import { lazy, Suspense } from 'react'
 
 export const catalogIconNames = Object.keys(loaders).sort()
-const loaded = new Map<string, LazyExoticComponent<TablerIcon>>()
+const loaded = new Map<string, Icon>()
 
 // Cache by name so recycling a virtual row never creates a new component type.
-export function CatalogIcon({ name }: { name: string }) {
-  if (!Object.hasOwn(loaders, name)) return <IconHelpSquare aria-hidden />
+export function catalogGlyph(name?: string): Icon | undefined {
+  if (!name || !Object.hasOwn(loaders, name)) return
   let Glyph = loaded.get(name)
   if (!Glyph) {
-    Glyph = lazy(async () => {
+    const Svg = lazy(async () => {
       try {
         return await loaders[name]()
       } catch {
@@ -18,9 +18,15 @@ export function CatalogIcon({ name }: { name: string }) {
         return { default: IconHelpSquare }
       }
     })
+    Glyph = props => <Suspense fallback={<span aria-hidden className={props.className ?? 'size-full rounded-sm bg-current/10 motion-safe:animate-pulse'} />}>
+      <Svg {...props} />
+    </Suspense>
     loaded.set(name, Glyph)
   }
-  return <Suspense fallback={<span aria-hidden className="size-full rounded-sm bg-current/10 motion-safe:animate-pulse" />}>
-    <Glyph aria-hidden />
-  </Suspense>
+  return Glyph
+}
+
+export function CatalogIcon({ name }: { name: string }) {
+  const Glyph = catalogGlyph(name) ?? IconHelpSquare
+  return <Glyph aria-hidden />
 }

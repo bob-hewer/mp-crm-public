@@ -1,9 +1,9 @@
-import type { ComponentProps, ReactNode } from 'react'
+import { useState, type ComponentProps, type ReactNode } from 'react'
 import type en from '../../resources/i18n/en/fields.json'
 import { InputControl, type InputControlProps } from './ActionControls'
 import { CalendarControl } from './CalendarControl'
 import { calendarFormats, temporalIssue } from './calendar-values'
-import { SelectControl } from './ChoiceControls'
+import { ComboboxControl } from './ChoiceControls'
 import { CollectionControl } from './CollectionControl'
 import { Contact } from './Contact'
 import { displayContact, displayPhone, displayUrl, emptyContact, type ContactValue } from './contact-value'
@@ -95,6 +95,28 @@ const lists = {
 const statuses = ['draft', 'progress', 'complete'] as const
 const genres = ['rock', 'folk', 'jazz', 'soul'] as const
 
+function ChoiceSample({ t, multiple, ...control }: Sample & { multiple: boolean }) {
+  const [added, setAdded] = useState<Record<string, string>>({})
+  const initial = multiple ? genres : statuses
+  const itemLabels = { ...Object.fromEntries(initial.map(key => [key, t(key)])), ...added }
+  const choice = { ...control, items: Object.keys(itemLabels), emptyLabel: t('empty') }
+  const display = (key: string) => itemLabels[key] ?? key
+  const create = (select: (key: string) => void) => ({
+    label: t('createOption'), onCreate(name: string) {
+      const key = 'choice' + Object.keys(added).length
+      setAdded(previous => ({ ...previous, [key]: name }))
+      select(key)
+    },
+  })
+  return multiple ? <Draft<string[]> initial={genres.slice(0, 2)} display={values => values.map(display).join(', ')}>
+    {draft => <MultiChoiceControl {...choice} {...draft} removeLabel={t('remove')} itemLabels={itemLabels}
+      create={create(key => draft.onValueChange([...draft.value, key]))} />}
+  </Draft> : <Draft<string | null> initial="progress" display={value => value ? display(value) : ''}>
+    {draft => <ComboboxControl {...choice} {...draft} itemToStringLabel={display} create={create(draft.onValueChange)}
+      renderItem={key => <Tag label={display(key)} shape="badge" appearance={{ dark: control.appearance.dark, border: { line: 'solid' } }} />} />}
+  </Draft>
+}
+
 export function FieldSample({ fieldType, attachment = { multiple: true }, ...props }: Sample & {
   fieldType: FieldType
   attachment?: Pick<ComponentProps<typeof AttachmentControl>, 'multiple' | 'sizeVariant'>
@@ -185,20 +207,8 @@ export function FieldSample({ fieldType, attachment = { multiple: true }, ...pro
           label={t('active')} checked={value} onCheckedChange={onValueChange} />}
       </Draft>
     )
-    case 'enum': return (
-      <Draft<string | null> initial="progress" display={value => value ? t(value as typeof statuses[number]) : ''}>
-        {draft => <SelectControl {...choice} items={statuses} {...draft}
-          renderItem={value => <Tag label={t(value as typeof statuses[number])} shape="badge" appearance={{ dark: appearance.dark, border: { line: 'solid' } }} />} />}
-      </Draft>
-    )
-    case 'multi_enum': {
-      return (
-        <Draft<string[]> initial={genres.slice(0, 2)} display={values => values.map(key => t(key as typeof genres[number])).join(', ')}>
-          {draft => <MultiChoiceControl {...choice} items={genres} {...draft} removeLabel={t('remove')}
-            itemLabels={Object.fromEntries(genres.map(key => [key, t(key)]))} />}
-        </Draft>
-      )
-    }
+    case 'enum':
+    case 'multi_enum': return <ChoiceSample {...control} t={t} multiple={fieldType === 'multi_enum'} />
     case 'multi_contact': return (
       <CollectionControl {...entry} addLabel={t('add')} removeLabel={t('remove')} placeholder={t('addContactHint')}
         initial={[contact]} blank={emptyContact} display={displayContact} prepareItem={prepareContact} filled={row => !!row.value.trim()}>

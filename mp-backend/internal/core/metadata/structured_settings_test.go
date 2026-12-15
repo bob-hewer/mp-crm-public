@@ -75,6 +75,62 @@ func TestPipelineCatalogAppendPreservesPublishedChoices(t *testing.T) {
 	}
 }
 
+func TestPipelineCatalogProjectionMatchesCardCreation(t *testing.T) {
+	const stage = "39b524ce-cd0e-4075-ac9e-081efc51cfd9"
+	const selector = "39b524ce-cd0e-4075-ac9e-081efc51cfd8"
+	const shared = "39b524ce-cd0e-4075-ac9e-081efc51cfd7"
+	const single = "39b524ce-cd0e-4075-ac9e-081efc51cfd6"
+	source := func(id string) string {
+		return `"optionSource":{"kind":"catalog","catalogId":"` + id + `"}`
+	}
+	const graph = `"stages":[{"key":"new","kind":"start"},{"key":"won","kind":"success"},{"key":"lost","kind":"failure"}],
+		"transitions":[{"from":"new","to":"won"},{"from":"new","to":"lost"}]`
+	files := fstest.MapFS{
+		"definition/objects/Proposal.json": {Data: []byte(`{"settings":{"pipeline":{
+			"field":"phase","selector":"flow","key":"sales",` + graph + `,
+			"alternatives":[{"key":"support",` + graph + `}]
+		}},"fields":{
+			"phase":{"type":"enum","settings":{` + source(stage) + `}},
+			"flow":{"type":"enum","settings":{"defaultValue":"sales",` + source(selector) + `}},
+			"channel":{"type":"enum","settings":{` + source(shared) + `}}
+		}}`)},
+	}
+	fields := map[string]json.RawMessage{}
+	ids := map[string]string{"phaseCopy": stage, "flowCopy": selector, "channelCopy": shared, "priority": single}
+	for name, id := range ids {
+		options := `["new","won","lost"]`
+		if id == selector {
+			options = `["sales","support"]`
+		}
+		files["definition/catalogs/"+id+".json"] = &fstest.MapFile{Data: []byte(`{"name":"` + name + `","options":` + options + `}`)}
+		fields[name] = json.RawMessage(`{"type":"multi_enum","settings":{"allowCustomOptions":true,` + source(id) + `}}`)
+	}
+	data, err := json.Marshal(map[string]any{"fields": fields})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files["definition/objects/Invoice.json"] = &fstest.MapFile{Data: data}
+	c, err := metadata.Load(resources.Factory(), files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := c.ManagerView()
+	for field, id := range ids {
+		bound := id == stage || id == selector
+		list, ok := view.OptionCatalogs[id]
+		if !ok || list.PipelineBound != bound || list.ReadOnly || list.MultiUse != (id != single) {
+			t.Errorf("%s: unexpected catalog flags %+v", field, list)
+		}
+		want := id
+		if bound {
+			want = ""
+		}
+		if got := c.CustomOptionCatalog("Invoice", field); got != want {
+			t.Errorf("%s: expected custom option catalog %q, got %q", field, want, got)
+		}
+	}
+}
+
 func TestMalformedStructuredMetadataIsRejected(t *testing.T) {
 	for _, settings := range []string{
 		`{"presentation":{"copiable":false}}`, `{"presentation":{"copyable":1}}`,

@@ -15,6 +15,7 @@ import (
 // row ownership, workflow and the proposed graph can narrow them further.
 type RecordSchema struct {
 	Pipelines     []PipelineDescription       `json:"pipelines,omitempty"`
+	Views         *ViewDefaults               `json:"views,omitempty"`
 	RelatedFields map[string]FieldDescription `json:"relatedFields,omitempty"`
 	Validation    *ValidationProfile          `json:"validation,omitempty"`
 	Indexes       *metadata.ObjectIndexes     `json:"indexes,omitempty"`
@@ -25,6 +26,23 @@ type RecordSchema struct {
 	Fields        map[string]FieldDescription `json:"fields"`
 	MaxHops       int                         `json:"maxHops"`
 }
+
+// ViewDefaults contains browser presentation settings for the readable fields
+// of this object. A missing switch keeps automatic view discovery.
+type ViewDefaults struct {
+	CalendarEnabled       *bool    `json:"calendarEnabled,omitempty"`
+	ScheduleStartField    string   `json:"scheduleStartField,omitempty"`
+	ScheduleEndField      string   `json:"scheduleEndField,omitempty"`
+	ScheduleDurationField string   `json:"scheduleDurationField,omitempty"`
+	ScheduleAllDayField   string   `json:"scheduleAllDayField,omitempty"`
+	KanbanEnabled         *bool    `json:"kanbanEnabled,omitempty"`
+	KanbanField           string   `json:"kanbanField,omitempty"`
+	KanbanColorColumns    *bool    `json:"kanbanColorColumns,omitempty"`
+	KanbanCreateInOptions []string `json:"kanbanCreateInOptions,omitempty"`
+	KanbanTotalField      string   `json:"kanbanTotalField,omitempty"`
+	KanbanTotalOperation  string   `json:"kanbanTotalOperation,omitempty"`
+}
+
 type PipelineDescription struct {
 	Key      string   `json:"key"`
 	Label    string   `json:"label"`

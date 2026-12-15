@@ -40,6 +40,8 @@ Start navigation with `GET /api/web/records` or `GET /api/v1/records`. Omit the 
 
 Use `object` as the stable key and as the fallback when the optional `label` is missing. Filter on `navigation` for the main menu. Objects such as User can still appear in relation controls. Load the [schema](#record-schema-for-editors) for each editor. The catalog does not contain field definitions or record counts.
 
+The optional `icon` and `color` use the same [Tabler glyphs](../../mp-frontend/src/ui/CatalogIcon.tsx) and [palette](../../mp-frontend/src/ui/catalog-colors.ts) as catalog options. A glyph key can start with a digit. Colors can be named hues, theme roles (`primary`, `secondary`, `neutral`) or six-digit `#RRGGBB` values. Resolve theme roles at display time so the same object follows the active palette. An unavailable glyph leaves the menu's default object icon in place.
+
 `actions` lists potential operations across all scopes. Use `create` for the new-record command. To render actions for visible rows, send `POST /records/{object}/capabilities` under either API prefix with `{"ids":["09aa57a3-82d0-468c-9091-95706e6c6d15"]}`. Supply 1–200 distinct record IDs and set `trash` to true only for the trash. A successful response looks like this.
 
 ```json
@@ -62,6 +64,8 @@ Active rows can advertise `read`, `update`, `assign`, `relate`, `archive` and `d
 Browser clients can request [selected fields or a shared layout](GO_METADATA.md#editor-layouts) with conditional GET. Use the [versioned validation profile](FIELD_VALUES_GO.md#browser-editor) for type limits and pre-submission checks.
 
 Use `GET /api/web/records/{object}/schema` or `GET /api/v1/records/{object}/schema` with the same identity as the subsequent record request. The [repository](../../mp-backend/internal/postgres/record_schema.go) returns the caller's readable subset of one object. No record ID, administrator access or separate formula compilation call is needed. A key with only `records:read` receives false for both write hints.
+
+The full browser schema can include `views` with [object board and calendar defaults](RECORD_VIEWS.md#object-view-defaults). The [projection](../../mp-backend/internal/postgres/object_views.go) takes field references from this reader's schema. It omits secondary schedule roles when the start is unreadable, suppresses the aggregate operation with its field, and exposes creation choices only for the matching readable grouping field with visible options. Partial editor projections and API key clients do not receive these defaults.
 
 For example, a response for Deal can include the following field. The example omits other fields and shortens the revision.
 

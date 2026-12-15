@@ -14,6 +14,8 @@
   "columnHeading": "Column header",
   "columnMoveHint": "Drag or press Alt and a left or right arrow to move the column.",
   "candidateError": "Could not load matching records.",
+  "createOption": "Add option",
+  "createOptionError": "Could not add the option. Your selection is unchanged.",
   "adminFields": "Admin fields",
   "linear": "Linear",
   "stretch": "Full width",

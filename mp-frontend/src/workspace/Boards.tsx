@@ -1,6 +1,6 @@
 import { Button } from '@base-ui/react/button'
 import { useInfiniteQuery, useMutation, useQueries, useQuery } from '@tanstack/react-query'
-import { IconArrowDown, IconArrowUp } from '@tabler/icons-react'
+import { IconArrowDown, IconArrowUp, IconPlus } from '@tabler/icons-react'
 import { useState } from 'react'
 import type { LiveQuery } from '../record-live'
 import { RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
@@ -25,7 +25,7 @@ import { Choice, Toggle } from './BuilderFields'
 import { SummarySettings, SummaryTable } from './DashboardSummary'
 import { summaryRequest, validSummary, type Summary } from './dashboard-model'
 import {
-  automaticSlot, boardFields, boardSelection, boardTerms, chart, columnTotal, dataset, details, dimensions, dropPosition, formatMeasure, lanes,
+  automaticSlot, boardFields, boardPreset, boardSelection, boardTerms, chart, columnTotal, dataset, details, dimensions, dropPosition, formatMeasure, lanes,
   measuresFor, moveCard, readBoard, titleKey, type BoardRequest, type Criteria, type Group, type Lane, type Position,
 } from './board-model'
 import { paint, type Edge } from './pipeline'
@@ -40,6 +40,7 @@ import type { ColorPlan } from './record-colors'
 
 type Props = Screen & {
   open: (id: string) => void
+  createInLane?: (preset: RecordValues) => void
   criteria: Criteria
   membersOf?: BoardRequest['membersOf']
   settingsOpen?: boolean
@@ -62,7 +63,7 @@ export function useBoardLabels(dark: boolean) {
 }
 
 export function canBoard(schema: Schema) {
-  return boardFields(schema).length > 0
+  return (schema.views?.kanbanEnabled !== false || !!schema.pipelines?.length) && boardFields(schema).length > 0
 }
 
 function BoardSettings({ schema, dark, options, updateSettings, onCloseSettings, initialGroup }: Props & { initialGroup: string }) {
@@ -152,8 +153,16 @@ function hiddenLanes(groups: Lane[], groupBy: string, settings?: ViewSettings) {
   return hidden
 }
 
-export function Board(props: Props) {
-  const { dark, schema, options } = props
+export function Board(input: Props) {
+  const { dark, schema } = input
+  const defaults = schema.views
+  const options = {
+    colorColumns: defaults?.kanbanColorColumns,
+    boardTotal: defaults?.kanbanTotalField && defaults.kanbanTotalOperation ?
+      { field: defaults.kanbanTotalField, op: defaults.kanbanTotalOperation } : undefined,
+    ...input.options,
+  }
+  const props = { ...input, options }
   const { i18n, b, t } = useBoardLabels(dark)
   const fields = boardFields(schema)
   const groupBy = options?.groupBy && fields.includes(options.groupBy) ? options.groupBy : fields[0]
@@ -288,6 +297,10 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
     }
     const next = cursor
     const stage = group.value
+    const createIn = props.options?.groupBy === groupBy ? props.options.createInOptions : undefined
+    const allowed = createIn ?? (groupBy === schema.views?.kanbanField ? schema.views.kanbanCreateInOptions : undefined)
+    const preset = props.createInLane && props.item?.actions.includes('create') &&
+      boardPreset(schema, groupBy, group, props.options?.boardPipeline, allowed)
     const tone = props.options?.groupBy === groupBy ? props.options.laneColors?.find(item => item.key === stage)?.tone : undefined
     const colored = props.options?.colorColumns !== false
     const stageColor = colored && !tone ? paint(group.color) : undefined
@@ -309,6 +322,8 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
         <Tag label={group.label} shape="badge" appearance={{ border, dark: stageColor.color === '#000', variant: 'solid', state: 'normal' }} />
       </span> : <Tag label={group.label} shape="badge" appearance={{ dark, border, variant: 'soft', tone: colored && tone || 'content' }} />,
       summary: <span className="inline-flex max-w-full items-center gap-1">
+        {preset && <ButtonControl label={t('new') + ' · ' + group.label} iconOnly leading={<IconPlus />}
+          appearance={{ ...action, size: 'xs' }} onClick={() => props.createInLane?.(preset)} />}
         {total && caption && <span className="wrap-anywhere">{label(total.column, schema.fields[total.column])} · {t('total.' + total.op)} · {caption}</span>}
         {props.openLimit && typeof stage === 'string' && group.active && <ActionMenu
           label={command} trigger={<MoreButton aria-label={command} />} appearance={{ ...action, size: 'xs' }}

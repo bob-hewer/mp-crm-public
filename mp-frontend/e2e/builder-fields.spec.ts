@@ -126,7 +126,8 @@ test('saved date and rich text defaults use the administrative calendar and docu
   await page.route('**/admin/metadata/preview', route =>
     route.fulfill({ json: { revision, candidate: 'b'.repeat(64), objects: [item] } }))
   await page.goto('/crm/settings/Deal')
-  await page.getByRole('row', { name: /Due date/ }).click()
+  await page.getByRole('tab', { name: 'Fields', exact: true }).click()
+  await page.getByRole('cell', { name: 'Due date', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Due date' })
   const date = dialog.getByRole('textbox', { name: 'Default value' })
   await expect(date).toHaveValue('12/15/2026')
@@ -138,7 +139,7 @@ test('saved date and rich text defaults use the administrative calendar and docu
   await expect(dialog.getByRole('textbox', { name: 'Due date' })).toHaveValue('12/24/2026')
   await expect(dialog.locator('[data-field-usage=card]')).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Apply changes' }).click()
-  await page.getByRole('row', { name: /Notes/ }).click()
+  await page.getByRole('cell', { name: 'Notes', exact: true }).click()
   const notes = page.getByRole('dialog', { name: 'Notes' })
   const editor = notes.getByRole('textbox', { name: 'Default value' })
   await expect(editor).toHaveText('Draft')
@@ -155,7 +156,7 @@ test('saved date and rich text defaults use the administrative calendar and docu
 test('finds a field type by its description and tries local choices without changing the default', async ({ page }) => {
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
     revision, relationTargets: [], objects: [],
-    fieldTypes: ['short_text', 'enum', 'multi_enum'].map(key => ({
+    fieldTypes: ['short_text', 'enum', 'multi_enum', 'contact', 'multi_contact'].map(key => ({
       key, instanceOpen: true,
       properties: ['description', 'defaultValue'].map(name => ({ path: '/settings/' + name, editable: true })),
       composition: { attributes: [{ kind: 'text', role: 'value', suffix: '', storage: 'column' }] },
@@ -168,20 +169,30 @@ test('finds a field type by its description and tries local choices without chan
   await page.goto('/crm/settings')
   const input = (name: string) => page.getByRole('textbox', { name, exact: true })
   const box = (name: string) => page.getByRole('combobox', { name, exact: true })
-  await input('Object name').fill('Deals')
+  await input('Singular name').fill('Deal')
+  await input('Plural name').fill('Deals')
   await input('Object key').fill('Deal')
+  await page.getByRole('tab', { name: 'Fields', exact: true }).click()
   await page.getByRole('button', { name: 'Add field' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add field' })
   await input('Field name').fill('Priority')
   await input('Field key').fill('priority')
+  await box('Field type').fill('contact')
+  await expect(page.getByRole('option')).toHaveCount(0)
   await box('Field type').fill('multi_enum')
   await expect(page.getByRole('option')).toHaveCount(1)
   await box('Field type').fill('one option')
   await expect(page.getByRole('option')).toHaveCount(1)
   await expect(page.getByRole('option')).toContainText('Choose one option')
   await box('Field type').press('Enter')
-  await expect(box('Field type')).toHaveValue('Single choice')
-  await input('Description').last().fill('Delivery priority')
-  await page.getByRole('textbox', { name: /Options/ }).fill('normal = Normal\nhigh = High')
+  await expect(box('Field type')).toHaveValue('Enum')
+  await input('Description').fill('Delivery priority')
+  for (const [key, value] of [['normal', 'Normal'], ['high', 'High']]) {
+    await dialog.getByRole('textbox', { name: 'Option key' }).last().fill(key)
+    const name = dialog.getByRole('textbox', { name: 'Value', exact: true }).last()
+    await name.fill(value)
+    await name.press('Enter')
+  }
   await box('Default value').click()
   await page.getByRole('option', { name: 'Normal' }).click()
   await page.getByRole('button', { name: 'Try field' }).click()
@@ -191,11 +202,15 @@ test('finds a field type by its description and tries local choices without chan
   await expect(box('Priority')).toContainText('High')
   await expect(box('Default value')).toContainText('Normal')
   await expect(page.locator('[data-field-usage=card]')).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Apply changes' }).click()
+  await expect(page.getByRole('button', { name: 'Priority · priority' })).toBeVisible()
   const review = page.waitForRequest('**/api/web/admin/metadata/preview')
   await page.getByRole('button', { name: 'Preview', exact: true }).click()
   expect((await review).postDataJSON().objects.Deal.fields.priority).toEqual({ type: 'enum', settings: {
     label: 'Priority', description: 'Delivery priority', defaultValue: 'normal',
-    options: [{ key: 'normal', label: 'Normal' }, { key: 'high', label: 'High' }],
+    options: ['Normal', 'High'].map((label, order) => ({
+      id: expect.any(String), key: label.toLowerCase(), label, labels: { en: label }, active: true, color: 'neutral', order,
+    })),
   } })
   await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeVisible()
 })

@@ -25,7 +25,8 @@ import { defaultCalendarSource, globalCalendar, type CalendarSource } from './ca
 import { usePersonalDocument } from './record-view-settings'
 import type { CatalogItem } from './schema'
 import { catalogQuery, schemaQuery, useAccount, useLabels, useSessionCheck } from './runtime'
-import { objectIcons } from './object-icons'
+import { catalogGlyph } from '../ui/CatalogIcon'
+import { colorAccent } from '../ui/catalog-colors'
 import { AccountDialog } from './Accounts'
 import { cardEntry, PreferencesContext, recordOpening, useWorkspacePreferences, type ViewSource } from './preferences'
 import { Profile, useProfileAvatar } from './Profile'
@@ -68,7 +69,7 @@ const defaultIcons = new Map<string, Icon>([
   ['Task', IconListCheck], ['TaskList', IconUsersGroup], ['TaskFolder', IconFolderOpen],
   ['PlanningResource', IconCalendarEvent], ['ResourceSection', IconFolderOpen],
 ])
-const iconFor = (item: CatalogItem) => objectIcons.get(item.icon ?? '') ?? defaultIcons.get(item.object) ?? IconTable
+const iconFor = (item: CatalogItem) => catalogGlyph(item.icon) ?? defaultIcons.get(item.object) ?? IconTable
 const pluralName = (item: CatalogItem) => item.pluralLabel || item.label || item.object
 
 function AccountMenu({ appearance, account, close }: Pick<Props, 'appearance'> & { account: ReturnType<typeof useAccount>; close: () => void }) {
@@ -215,7 +216,7 @@ export default function Workspace({ session, appearance }: Props) {
       [labels('settings'), trashItems.filter(item => identityObjects.has(item.object))],
     ] as const) {
       if (entries.length) groups.push({ label, items: entries.map(item => ({
-        id: item.object, label: pluralName(item), icon: iconFor(item), color: item.color, select: () => go('/trash/' + item.object),
+        id: item.object, label: pluralName(item), icon: iconFor(item), color: colorAccent(item.color), select: () => go('/trash/' + item.object),
       })) })
     }
   } else if (settings) {
@@ -290,13 +291,13 @@ export default function Workspace({ session, appearance }: Props) {
     else if (inTasks && tasksEnabled) groups.push({
       label: labels('objects'),
       items: visible.filter(item => taskMenu(item.object)).map(item => ({
-        id: item.object, label: pluralName(item), icon: iconFor(item), color: item.color,
+        id: item.object, label: pluralName(item), icon: iconFor(item), color: colorAccent(item.color),
         select: () => go('/' + item.object),
       })),
     })
   }
   const createItem = categoryRoute ? category && resourceItem : object === 'tasks' ? tasks : current
-  async function create() {
+  async function create(values?: RecordValues) {
     if (!createItem || opening) return
     const name = createItem.object
     const origin = category ? 'relation' : object === 'tasks' ? 'taskList' : viewSource.current
@@ -306,7 +307,7 @@ export default function Workspace({ session, appearance }: Props) {
       openingKey.current ??= crypto.randomUUID()
       const key = openingKey.current
       const path = 'records/' + name + '/drafts'
-      const preset: RecordValues = {}
+      const preset: RecordValues = { ...values }
       if (category) {
         const { fields } = await client.fetchQuery(schemaQuery(subjectId, name, locale))
         if (!fields.section?.create) throw new Error()
@@ -322,7 +323,7 @@ export default function Workspace({ session, appearance }: Props) {
       }
       const result = await request(path, { method: 'POST', csrfToken, idempotencyKey: key })
       const { id } = recordRow.pick({ id: true }).parse(result)
-      if (category) {
+      if (category || values) {
         const { revision } = recordDraft.parse(result)
         recordDraft.parse(await request(path + '/' + id, { method: 'PATCH', csrfToken, body: { revision, values: preset } }))
       }
@@ -345,12 +346,14 @@ export default function Workspace({ session, appearance }: Props) {
     (object === 'dashboard' ? i18n._('dashboard.title') : object === 'settings' ? t('builder') : object === 'tasks'
       ? lists.items.find(item => item.id === taskScope)?.label ?? labels('tasks') : labels(trash ? 'trash' : selected)) })
   const canCreate = !trash && createItem?.actions.includes('create')
+  function startCreate(preset?: RecordValues) {
+    const proceed = () => void create(preset)
+    if (requestLeave.current) requestLeave.current(proceed)
+    else proceed()
+  }
   const createAction = canCreate ? <ShellActions context={{ t: labels, dark }} creating={opening}
     createLabel={category ? planning('newResource') : t('new')}
-    onCreate={() => {
-      if (requestLeave.current) requestLeave.current(create)
-      else void create()
-    }} /> : undefined
+    onCreate={() => startCreate()} /> : undefined
   const rail = <SectionRail t={labels} section={settings || trash ? undefined : selected} onSection={showSection}
     available={available}>
     <ShellAction action="help" t={labels}>{labels('customize')}</ShellAction>
@@ -465,8 +468,9 @@ export default function Workspace({ session, appearance }: Props) {
         directory && preferences.read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
         current && (showList || section === 'record') ?
           <CardSectionsContext.Provider value={sectionPreferences}>
-            <ObjectPage key={current.object + result.data.revision} {...screen} viewSource={viewSource} showList={showList}
+            <ObjectPage key={current.object} catalogRevision={result.data.revision} {...screen} viewSource={viewSource} showList={showList}
               createAction={createAction} requestLeave={requestLeave}
+              createInLane={canCreate && !opening ? startCreate : undefined}
               preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} item={current} />
           </CardSectionsContext.Provider> :
         <div className="m-auto grid justify-items-center gap-3 text-muted">
@@ -477,8 +481,10 @@ export default function Workspace({ session, appearance }: Props) {
   </FieldSet></PreferencesContext.Provider>
 }
 
-function ObjectPage({ preferences, kanbanWidth, subjectId, csrfToken, item, admin, dark, viewSource, showList, createAction, requestLeave }: {
+function ObjectPage({ catalogRevision, preferences, kanbanWidth, subjectId, csrfToken, item, admin, dark, viewSource, showList, createAction, createInLane, requestLeave }: {
+  catalogRevision: string
   createAction?: React.ReactNode
+  createInLane?: (preset: RecordValues) => void
   requestLeave: RefObject<((proceed: () => void) => void) | null>
   showList: boolean
   preferences: ReturnType<typeof useWorkspacePreferences>
@@ -497,9 +503,15 @@ function ObjectPage({ preferences, kanbanWidth, subjectId, csrfToken, item, admi
   const visibleOrder = useCallback((ids: string[]) => {
     setOrder(current => current.length === ids.length && current.every((item, index) => ids[index] === item) ? current : ids)
   }, [])
+  const refreshing = useRef<Promise<void> | undefined>(undefined)
   const refresh = () => {
-    void client.invalidateQueries({ queryKey: ['web', 'iam', 'auth'] })
-    void client.invalidateQueries({ queryKey: ['crm'] })
+    // The list and the card can receive the same resync. Join their refresh
+    // so neither reader restarts on a cancelled schema request.
+    refreshing.current ??= Promise.all([
+      client.invalidateQueries({ queryKey: ['web', 'iam', 'auth'] }),
+      client.invalidateQueries({ queryKey: ['crm'] }),
+    ]).then(() => { refreshing.current = undefined })
+    return refreshing.current
   }
   if (data.isError) return <><Alert dark={dark} tone="error" title={problem(data.error)} />
     <ButtonControl label={t('reload')} appearance={action} onClick={refresh} /></>
@@ -507,7 +519,7 @@ function ObjectPage({ preferences, kanbanWidth, subjectId, csrfToken, item, admi
   const card = (section === 'record' || section === 'draft') && z.guid().safeParse(key).success
   const index = section === 'record' && key ? order.indexOf(key) : -1
   if (section && !card && !trash) return <Navigate replace to={path} />
-  if (trash) return data.data ? <Trash dark={dark} csrfToken={csrfToken} schema={data.data} item={item} admin={admin} /> : <ShellLoading>{t('loading')}</ShellLoading>
+  if (trash) return data.data ? <Trash key={catalogRevision} dark={dark} csrfToken={csrfToken} schema={data.data} item={item} admin={admin} /> : <ShellLoading>{t('loading')}</ShellLoading>
   // Only a list route may start loading views before the schema arrives.
   // Opening a card from a loaded list keeps that list mounted.
   if (card && (!data.data || preferences.read.isPending)) return <ShellLoading>{t('loading')}</ShellLoading>
@@ -524,7 +536,9 @@ function ObjectPage({ preferences, kanbanWidth, subjectId, csrfToken, item, admi
     {/* Preserve the live window for card navigation but exclude a zero-width view from the tab order. */}
     {showList && <div className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden @max-[1px]/pane:*:invisible">
       <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-        <RecordList createAction={createAction} dark={dark} csrfToken={csrfToken} schema={data.data} preferences={preferences} kanbanWidth={kanbanWidth} item={item} refresh={refresh} admin={admin} viewSource={viewSource}
+        {/* Restart the list on publication without discarding the card's local draft. */}
+        <RecordList key={catalogRevision} createAction={createAction} dark={dark} csrfToken={csrfToken} schema={data.data} preferences={preferences} kanbanWidth={kanbanWidth} item={item} refresh={refresh} admin={admin} viewSource={viewSource}
+          createInLane={createInLane}
           onConfigure={admin ? () => void navigate('/crm/settings/' + object) : undefined}
           onVisibleOrder={section === 'record' ? visibleOrder : undefined} open={open} />
       </Suspense>

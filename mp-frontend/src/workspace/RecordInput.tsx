@@ -8,6 +8,7 @@ import { urlLink } from '../ui/UrlControl'
 import { useInputLabels } from './input-labels'
 import { RecordFile } from './RecordFile'
 import { RecordScalar, scalarTypes } from './RecordScalar'
+import { RecordInputOptions, writableCatalog } from './RecordInputOptions'
 import { RecordTags } from './RecordTags'
 import { RecordRelation } from './RecordRelation'
 import { collectionTypes, RecordCollection, RecordContact } from './RecordCollection'
@@ -66,6 +67,7 @@ export function RecordInput(props: RecordInputProps) {
     field.attributes.some(attr => attr.role === role && (mode !== 'saved' || Object.hasOwn(row.values, field.multiple ? name : attr.key))))
   const files = kind === 'attachments' || kind === 'image'
   const tags = props.cardTags && kind === 'multi_enum'
+  const catalogId = (kind === 'enum' || kind === 'multi_enum') && !tags && writableCatalog(props)
   const relation = !!field.relation
   const hasIdentity = field.attributes.some(attr => attr.role === 'id') &&
     (!field.relation?.startsWith('parent') || field.attributes.some(attr => attr.role === 'type'))
@@ -103,6 +105,7 @@ export function RecordInput(props: RecordInputProps) {
           {control => tags ? <RecordTags {...props} control={control} editable={editable && complete && props.allowAdd !== false} />
             : files ? <RecordFile {...props} control={control} editable={editable && complete} /> : relation
             ? <RecordRelation {...props} control={control} editable={editable && hasIdentity} />
+            : catalogId ? <RecordInputOptions {...props} control={control} catalogId={catalogId} />
             : Editor && <Editor {...props} control={control} />}
         </CrmField>
       : readOnly()}

@@ -33,7 +33,7 @@ type TagCatalog struct {
 	Key     string      `json:"key,omitempty"` // The option selected by a card, never persisted.
 }
 
-func tagKey(label string, taken map[string]bool) string {
+func optionKey(label, prefix string, taken map[string]bool) string {
 	// Generate only on creation. A later translation or rename must not
 	// change a stored selection or an API client's filter.
 	alphabet := [...]string{"a", "b", "v", "g", "d", "e", "zh", "z", "i", "y", "k", "l", "m", "n", "o", "p", "r", "s", "t", "u", "f", "kh", "ts", "ch", "sh", "shch", "", "y", "", "e", "yu", "ya"}
@@ -63,9 +63,9 @@ func tagKey(label string, taken map[string]bool) string {
 	}
 	base := key.String()
 	if base == "" {
-		base = "tag"
+		base = prefix
 	} else if base[0] >= '0' && base[0] <= '9' {
-		base = "tag_" + base
+		base = prefix + "_" + base
 	}
 	for n := 1; ; n++ {
 		suffix := ""
@@ -152,7 +152,7 @@ func (c TagCatalog) ReplaceTags(input TagCatalog) (TagCatalog, error) {
 			return TagCatalog{}, ErrInvalid
 		}
 		if item.Key == "" {
-			item.Key = tagKey(item.Label, taken)
+			item.Key = optionKey(item.Label, "tag", taken)
 			taken[item.Key] = true
 		}
 		// POST accepts the displayed name in either language. Each nonempty

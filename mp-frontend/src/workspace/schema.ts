@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { englishOptionName } from '../ui/catalog-model'
+import { catalogColors } from '../ui/catalog-colors'
 import enIdentity from '../../resources/i18n/en/identity.json'
 import ruIdentity from '../../resources/i18n/ru/identity.json'
 import enPlanning from '../../resources/i18n/en/planning.json'
@@ -16,7 +17,7 @@ export const catalog = z.object({
     object: objectKey, label: z.string().optional(), navigation: z.boolean(), tasksEnabled: z.boolean().optional(),
     bookingEnabled: z.boolean().optional(), actions: z.string().array(),
     translations: z.record(z.string(), z.object({ label: z.string().optional(), pluralLabel: z.string().optional() })).optional(),
-    pluralLabel: z.string().optional(), icon: z.string().optional(), color: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
+    pluralLabel: z.string().optional(), icon: z.string().optional(), color: z.union([z.enum(catalogColors), z.string().regex(/^#[0-9a-f]{6}$/i)]).optional(),
   })),
 })
 export type CatalogItem = z.infer<typeof catalog>['items'][number]
@@ -36,6 +37,12 @@ export function collectionLimit({ settings }: FieldInfo) {
 }
 export const recordSchema = z.object({
   object: objectKey, revision: z.string(), maxHops: z.int(), titleField: z.string().optional(), tagField: z.string().optional(),
+  views: z.object({
+    calendarEnabled: z.boolean().optional(), scheduleStartField: z.string().optional(), scheduleEndField: z.string().optional(),
+    scheduleDurationField: z.string().optional(), scheduleAllDayField: z.string().optional(),
+    kanbanEnabled: z.boolean().optional(), kanbanField: z.string().optional(), kanbanColorColumns: z.boolean().optional(),
+    kanbanCreateInOptions: z.string().array().optional(), kanbanTotalField: z.string().optional(), kanbanTotalOperation: totalOperation.optional(),
+  }).optional(),
   pipelines: z.object({
     key: z.string(), field: z.string(), label: z.string(), selector: z.string().optional(),
     stages: z.string().array(), start: z.string(),

@@ -38,7 +38,7 @@ export function BuilderCatalog({ dark, objects, select, canManage }: {
           { id: 'key', header: b('key'), accessorFn: row => row.key },
           { id: 'title', header: b('titleField'), accessorFn: row => setting(row, 'titleField')?.value ?? '—' },
           { id: 'count', header: b('count'), accessorFn: row =>
-            row.fields?.filter(f => !setting(f, 'archived')?.value).length ?? 0 },
+            row.fields?.filter(f => !setting(f, 'archived')?.value && !setting(f, 'deleted')?.value).length ?? 0 },
           { id: 'origin', header: b('origin'), accessorFn: row => b(row.instance === false ? 'factory' : 'instance') },
         ]} />
     </Tabs.Panel>

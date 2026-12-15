@@ -11,7 +11,7 @@ function showThumb(owner: HTMLElement, vertical: boolean) {
   thumb.dataset.scrollThumb = vertical ? 'vertical' : 'horizontal'
   thumb.ariaHidden = 'true'
   thumb.className = `fixed start-0 top-0 z-1000 touch-none select-none rounded-full bg-neutral-ink/45 hover:bg-neutral-ink/70
-    pointer-events-auto cursor-grab active:cursor-grabbing ${vertical ? 'w-scroll-thumb' : 'h-scroll-thumb'}`
+    pointer-events-auto cursor-default ${vertical ? 'w-scroll-thumb' : 'h-scroll-thumb'}`
   document.body.append(thumb)
   let scale = 1
   let drag: { pointer: number; offset: number } | undefined

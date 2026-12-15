@@ -28,6 +28,11 @@ type metadataPreviewer interface {
 	PreviewObjects(context.Context, string, map[string]json.RawMessage) (*metadata.Catalog, error)
 }
 
+type metadataCatalogEditor interface {
+	PreviewObjectCatalogs(context.Context, string, map[string]json.RawMessage, map[string]json.RawMessage) (*metadata.Catalog, error)
+	SubmitObjectCatalogsAs(context.Context, iam.Principal, string, map[string]json.RawMessage, map[string]json.RawMessage, ...metadata.RetypeConfirmation) (string, error)
+}
+
 type backgroundMetadata interface {
 	QueueAs(context.Context, iam.Principal, string, map[string]json.RawMessage) (jobs.Job, error)
 }
@@ -94,6 +99,11 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	editor, editable := rt.metadataProvider.(metadataCatalogEditor)
+	if len(change.catalogOptions) != 0 && !editable {
+		reject(w, 503, "metadata_unavailable")
+		return
+	}
 	if r.URL.Path == "/admin/metadata/preview" {
 		if change.background || len(change.retypes) != 0 || r.URL.RawQuery != "" {
 			reject(w, 400, "invalid_metadata_request")
@@ -113,7 +123,12 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 			reject(w, 403, "metadata_forbidden")
 			return
 		}
-		candidate, err := provider.PreviewObjects(r.Context(), change.revision, change.objects)
+		var candidate *metadata.Catalog
+		if len(change.catalogOptions) != 0 {
+			candidate, err = editor.PreviewObjectCatalogs(r.Context(), change.revision, change.objects, change.catalogOptions)
+		} else {
+			candidate, err = provider.PreviewObjects(r.Context(), change.revision, change.objects)
+		}
 		if err != nil {
 			metadataError(w, err, change.objects)
 			return
@@ -162,7 +177,12 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 		jobAccepted(w, job)
 		return
 	}
-	revision, err := rt.metadataProvider.SubmitAs(r.Context(), session.Principal, change.revision, change.objects, change.retypes...)
+	var revision string
+	if len(change.catalogOptions) != 0 {
+		revision, err = editor.SubmitObjectCatalogsAs(r.Context(), session.Principal, change.revision, change.objects, change.catalogOptions, change.retypes...)
+	} else {
+		revision, err = rt.metadataProvider.SubmitAs(r.Context(), session.Principal, change.revision, change.objects, change.retypes...)
+	}
 	if err != nil {
 		metadataError(w, err, change.objects)
 		return
@@ -275,10 +295,11 @@ func validMetadataRevision(s string) bool {
 const maxMetadataChangeBytes = 1 << 20
 
 type metadataChange struct {
-	background bool
-	revision   string
-	objects    map[string]json.RawMessage
-	retypes    []metadata.RetypeConfirmation
+	catalogOptions map[string]json.RawMessage
+	background     bool
+	revision       string
+	objects        map[string]json.RawMessage
+	retypes        []metadata.RetypeConfirmation
 }
 
 func readMetadataChange(w http.ResponseWriter, r *http.Request) (metadataChange, bool) {
@@ -300,6 +321,10 @@ func readMetadataChange(w http.ResponseWriter, r *http.Request) (metadataChange,
 	}
 	// The envelope and its objects map add two levels to each standalone definition.
 	body, err := jsonutil.ParseObjectWithDepth(data, jsonutil.MaxDepth+2)
+	if err != nil {
+		reject(w, 400, "invalid_metadata_request")
+		return out, false
+	}
 	_, hasRetypes := body["retypes"]
 	if background, exists := body["background"]; exists {
 		enabled, ok := background.(bool)
@@ -310,7 +335,28 @@ func readMetadataChange(w http.ResponseWriter, r *http.Request) (metadataChange,
 		out.background = enabled
 		delete(body, "background")
 	}
-	if err != nil || (!hasRetypes && len(body) != 2) || (hasRetypes && len(body) != 3) {
+	if edits, present := body["catalogOptions"]; present {
+		lists, ok := edits.(map[string]any)
+		if !ok || len(lists) == 0 || out.background {
+			reject(w, 400, "invalid_metadata_request")
+			return out, false
+		}
+		out.catalogOptions = map[string]json.RawMessage{}
+		for id, raw := range lists {
+			options, ok := raw.([]any)
+			if !ok || !metadata.ValidCatalogID(id) {
+				reject(w, 400, "invalid_metadata_request")
+				return out, false
+			}
+			out.catalogOptions[id], err = json.Marshal(options)
+			if err != nil {
+				reject(w, 400, "invalid_metadata_request")
+				return out, false
+			}
+		}
+		delete(body, "catalogOptions")
+	}
+	if (!hasRetypes && len(body) != 2) || (hasRetypes && len(body) != 3) {
 		reject(w, 400, "invalid_metadata_request")
 		return out, false
 	}

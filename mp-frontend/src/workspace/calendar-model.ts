@@ -13,7 +13,7 @@ import { scope, type Membership } from './presentation'
 export const planningObjects = new Set(['Task', 'Booking', 'PlanningResource', 'Occupancy'])
 
 export function canCalendar(schema: Schema) {
-  return planningObjects.has(schema.object) || calendarFields(schema).length > 0
+  return schema.views?.calendarEnabled !== false && (planningObjects.has(schema.object) || calendarFields(schema).length > 0)
 }
 
 export type Interval = { start: Date; end: Date; timeZone?: string }
@@ -104,26 +104,37 @@ export function titleFields(schema: Schema) {
 }
 
 export function defaultCalendarSource(schema: Schema): Source | undefined {
+  if (schema.views?.calendarEnabled === false) return
   const starts = calendarFields(schema).filter(key => !auditDates.has(key) && !auditDates.has(schema.fields[key].type))
-  const startField = Array.from(intervalPairs.keys()).find(key => starts.includes(key))
+  const schedule = schema.views?.scheduleStartField && starts.includes(schema.views.scheduleStartField) ? schema.views : undefined
+  const startField = schedule?.scheduleStartField ?? Array.from(intervalPairs.keys()).find(key => starts.includes(key))
     ?? starts.find(key => schema.fields[key].update) ?? starts[0]
   if (!startField) return
-  const end = intervalPairs.get(startField)
+  const end = schedule ? schedule.scheduleEndField : intervalPairs.get(startField)
+  const duration = schedule?.scheduleDurationField
+  const allDay = schedule?.scheduleAllDayField
   const titles = titleFields(schema)
   const titleField = [schema.titleField, 'name'].find(key => key && titles.includes(key))
   return {
     object: schema.object, revision: schema.revision, startField, titleField,
     endField: end && calendarFields(schema, startField).includes(end) ? end : undefined,
+    durationField: duration && timeFields(schema, startField, 'integer').includes(duration) ? duration : undefined,
+    allDayField: allDay && timeFields(schema, startField, 'boolean').includes(allDay) ? allDay : undefined,
   }
 }
 
 export function defaultMapping(schema: Schema): Mapping | undefined {
+  if (schema.views?.calendarEnabled === false) return
   const preferred = defaultCalendarSource(schema)
   const startField = preferred?.startField ?? calendarFields(schema)[0]
   if (!startField) return
   const endField = preferred?.endField
   const titleField = preferred?.titleField ?? titleFields(schema).find(key => key === schema.titleField || key === 'name')
-  return { startField, ...endField && { endField }, ...titleField && { titleField } }
+  return {
+    startField, ...endField && { endField }, ...titleField && { titleField },
+    ...preferred?.durationField && { durationField: preferred.durationField },
+    ...preferred?.allDayField && { allDayField: preferred.allDayField },
+  }
 }
 
 export function timeFields(schema: Schema, start: string, kind: 'integer' | 'boolean') {

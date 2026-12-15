@@ -129,25 +129,7 @@ func (r *RecordRepository) CreateTag(ctx context.Context, p iam.Principal, sourc
 		return result, records.ErrForbidden
 	}
 	err := r.runMutation(ctx, p, source.Object, func(t *recordTx) error {
-		object := source.Object
-		key := t.cat.TagField(object)
-		if key == "" || object == "User" || reservationObject(object) ||
-			!records.ReadableField(t.cat, t.actor, object, key) {
-			return records.ErrForbidden
-		}
-		graph, err := t.sourceGraph(&source)
-		if err != nil {
-			return err
-		}
-		root := graph.Root()
-		mask, _, err := t.draftReadScope(graph, root)
-		if err != nil {
-			return err
-		}
-		if !t.decisions[object].Permits("read", mask, key) || !records.WritableField(t.cat, t.actor, object, key, root.IsDraft()) {
-			return records.ErrForbidden
-		}
-		if err := t.checkGraphFields(graph, root, []string{key}); err != nil {
+		if err := t.requireOptionField(source, t.cat.TagField(source.Object)); err != nil {
 			return err
 		}
 		current, err := t.tagCatalog()

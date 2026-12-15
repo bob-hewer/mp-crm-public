@@ -7,7 +7,7 @@ import {
 import { lazy, Suspense, useLayoutEffect, useMemo, useState, type ReactNode, type RefObject } from 'react'
 import { z } from 'zod'
 import type { LiveQuery, LiveRecords } from '../record-live'
-import { RecordRequestError, request } from '../records'
+import { RecordRequestError, request, type RecordValues } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { MoreButton } from '../ui/MoreButton'
 import { ViewTab, ViewTabList, viewTabButton } from '../ui/ViewTabs'
@@ -62,6 +62,7 @@ type Mode = keyof typeof icons
 type Dialog = 'search' | 'columns' | 'filter' | 'save' | 'update' | 'settings' | 'share' | 'sort' | 'colors' | 'publish' | 'clearDefaults'
 type Props = Screen & {
   createAction?: ReactNode
+  createInLane?: (preset: RecordValues) => void
   onVisibleOrder?: (ids: string[]) => void
   viewSource?: RefObject<ViewSource>
   item: CatalogItem
@@ -155,7 +156,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     const preferred = personal.tabs?.[id]?.mode
     return preferred && modes.includes(preferred) ? preferred : 'table'
   }
-  const mode = chosenMode ?? (picked ? 'table' : savedMode('table'))
+  const mode = chosenMode && modes.includes(chosenMode) ? chosenMode : picked ? 'table' : savedMode('table')
   const active = unavailable || mode === 'table' && picked ? picked : mode
   const presentation = selected && active === picked ? savedMode(picked) : mode
   const { viewSource } = props

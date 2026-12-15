@@ -168,8 +168,14 @@ func (c *Catalog) bindOptionCatalogs() error {
 		}
 		lists[id] = list.Options
 	}
+	// All consumers of a pipeline's stage or selector catalog share the
+	// same restriction, including fields on other objects.
+	c.pipelineCatalogs = map[string]bool{}
 	objects := slices.Sorted(c.RecordObjects())
 	for _, object := range objects {
+		var pipeline struct{ Field, Selector string }
+		raw := c.definitions.Objects[object].Settings["pipeline"]
+		invalidPipeline := raw != nil && json.Unmarshal(raw, &pipeline) != nil
 		fields, _ := c.RecordFields(object)
 		for _, key := range fields {
 			f := c.definitions.Objects[object].Fields[key]
@@ -193,6 +199,9 @@ func (c *Catalog) bindOptionCatalogs() error {
 				c.sharedOptions = map[relationKey]optionBinding{}
 			}
 			c.sharedOptions[relationKey{object, key}] = optionBinding{source.CatalogID, lists[source.CatalogID]}
+			if invalidPipeline || pipeline.Field == key || pipeline.Selector == key {
+				c.pipelineCatalogs[source.CatalogID] = true
+			}
 		}
 	}
 	return nil

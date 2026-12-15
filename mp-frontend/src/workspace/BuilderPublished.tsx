@@ -1,17 +1,20 @@
 import { useState } from 'react'
-import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
+import { IconArchive, IconArchiveOff, IconTrash } from '@tabler/icons-react'
+import { Hint } from '../ui/Hint'
+import { MessageDialog } from '../ui/feedback/Feedback'
+import { optionLabel, type CatalogOption } from '../ui/catalog-model'
+import { ButtonControl } from '../ui/ActionControls'
 import { CrmValue } from '../ui/CrmField'
-import { Modal } from '../ui/Modal'
 import { RecordTable } from '../ui/records/RecordTable'
 import { filterCatalog } from './BuilderCatalog'
-import { Choice, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
+import { FieldDialogFrame, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import { BuilderFieldPreview } from './BuilderFieldPreview'
-import { BuilderParameters, FileSelection } from './BuilderParameters'
+import { BuilderParameters, FieldBasics, FileSelection, type FieldParameters } from './BuilderParameters'
 import { PublishedProperties } from './BuilderOverview'
 import { BuilderRules } from './BuilderRules'
-import { BuilderOptions } from './BuilderOptions'
+import { catalogOptions, FieldCatalog } from './BuilderOptions'
 import {
-  caption, catalogLabels, fieldKinds, invalidFileLimits, missingFormula, objectValue, relation, relationType, setting, typeOf, type Definition, type DraftField, type Manager, type FieldSummary, type ObjectSummary,
+  caption, fieldKinds, invalidFileLimits, missingFormula, objectValue, relation, relationType, setting, typeOf, type Definition, type DraftField, type Manager, type FieldSummary, type ObjectSummary,
 } from './builder-model'
 
 type Props = {
@@ -24,6 +27,7 @@ type Props = {
   drafts?: DraftField[]
   draft: Definition
   update?: (next: Definition) => void
+  editCatalog?: (id: string, options: CatalogOption[]) => void
 }
 
 const typeLabels = new Set<string>(fieldKinds)
@@ -51,15 +55,45 @@ function visibleValues(field: FieldSummary, draft: Definition) {
 
 export function PublishedFields({ relations = false, ...props }: Props & { relations?: boolean }) {
   const { item, draft, dark } = props
-  const { t, i18n, b } = useBuilderLabels(dark)
+  const { t, i18n, b, action } = useBuilderLabels(dark)
   const [query, search] = useState('')
   const [archived, showArchived] = useState(false)
   const [selected, select] = useState<FieldSummary>()
-  const entries = (item.fields ?? []).filter(f => !relations || relationType(typeOf(f))).map(f => visibleValues(f, draft))
+  const [removing, confirm] = useState<FieldSummary>()
+  const entries = (item.fields ?? []).filter(f => relations === relationType(typeOf(f))).map(f => visibleValues(f, draft))
+    .filter(f => !setting(f, 'deleted')?.value && !draft.fields?.[f.key]?.settings?.deleted)
+  const pipeline = objectValue(draft.settings?.pipeline)
+  const locked = new Set([draft.settings?.titleField ?? setting(item, 'titleField')?.value ?? 'name',
+    pipeline.field, pipeline.selector, 'id', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'tags'])
+  function allowed(field: FieldSummary, property: 'archived' | 'deleted') {
+    const link = related(field, draft)
+    return props.update && field.open && !!draft.fields?.[field.key] && !locked.has(field.key) &&
+      !setting(field, 'systemManaged')?.value && !link?.inverseOf && !link?.cascadeDelete && setting(field, property)?.editable
+  }
+  function mark(field: FieldSummary, property: 'archived' | 'deleted') {
+    const original = draft.fields?.[field.key]
+    if (!original || !allowed(field, property)) return
+    const settings = { ...original.settings, [property]: !setting(field, property)?.value }
+    if (property === 'deleted') delete settings.archived
+    props.update?.({ ...draft, fields: { ...draft.fields, [field.key]: { ...original, settings } } })
+  }
+  function actions(field: FieldSummary) {
+    const archive = b(setting(field, 'archived')?.value ? 'restoreField' : 'archiveField')
+    const Archive = setting(field, 'archived')?.value ? IconArchiveOff : IconArchive
+    const appearance = { ...action, variant: 'ghost' } as const
+    return <div className="flex justify-end gap-1">
+      {allowed(field, 'archived') && <Hint content={archive} trigger={
+        <ButtonControl label={archive + ' · ' + caption(field)} iconOnly appearance={appearance} leading={<Archive />}
+          onClick={() => mark(field, 'archived')} />} />}
+      {allowed(field, 'deleted') && <Hint content={b('deleteField')} trigger={
+        <ButtonControl label={b('deleteField') + ' · ' + caption(field)} iconOnly appearance={appearance} leading={<IconTrash />}
+          onClick={() => confirm(field)} />} />}
+    </div>
+  }
   const rows = filterCatalog(entries, query, archived, i18n.locale)
   const heading = b(relations ? 'relations' : 'fields')
   return <section className="grid min-w-0 gap-3">
-    <div className="grid items-end gap-3 sm:grid-cols-[2fr_1fr]">
+    <div className="grid gap-2">
       <TextEntry dark={dark} label={b('findField')} value={query} change={search} required={false} />
       <Toggle dark={dark} label={b('archivedFields')} checked={archived} change={showArchived} />
     </div>
@@ -72,13 +106,17 @@ export function PublishedFields({ relations = false, ...props }: Props & { relat
           if (relations) return related(row, draft)?.targets.join(', ') ?? '—'
           return row.open && setting(row, 'required') ? b(setting(row, 'required')?.value ? 'always' : 'optional') : '—'
         } },
+        ...(props.update ? [{ id: 'actions', header: b('fieldActions'), cell: ({ row }: { row: { original: FieldSummary } }) => actions(row.original) }] : []),
       ]} />
+    {removing && <MessageDialog open dark={dark} tone="warning" title={b('deleteField') + ' · ' + caption(removing)}
+      description={b('deleteFieldInfo')} cancelLabel={t('cancel')} onClose={() => confirm(undefined)}
+      confirm={{ label: b('deleteField'), onClick: () => { mark(removing, 'deleted'); confirm(undefined) } }} />}
     {selected && <FieldDialog {...props} field={selected} close={() => select(undefined)} />}
   </section>
 }
 
-function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, drafts, draft, update, field, close }: Props & { field: FieldSummary; close: () => void }) {
-  const { primary, t, b } = useBuilderLabels(dark)
+function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, drafts, draft, update, editCatalog, field, close }: Props & { field: FieldSummary; close: () => void }) {
+  const { b, i18n } = useBuilderLabels(dark)
   const key = field.key
   const type = typeOf(field)
   const original = draft.fields?.[key]
@@ -89,11 +127,8 @@ function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, dra
   const editable = Boolean(update && field.open && (original || key === 'name' && type === 'short_text'))
   const allows = (name: string) => editable && setting(field, name)?.editable
   const canCascade = editable && draft.relations?.[key] && field.properties?.some(p => p.path === relationPath && p.editable)
-  const title = draft.settings?.titleField ?? setting(item, 'titleField')?.value
   const pipeline = draft.settings?.pipeline
   const stage = pipeline && typeof pipeline === 'object' && !Array.isArray(pipeline) && (pipeline.field === key || pipeline.selector === key)
-  const flags = ['required', 'hidden', 'showInFeed', 'allowCustomOptions']
-    .filter(name => allows(name) && !(name === 'required' && objectValue(settings.formula).enabled === true) && !(stage && (name === 'required' || name === 'allowCustomOptions')))
   const numbers = ['minLength', 'maxLength', 'minItems', 'maxItems'].filter(allows)
   const [limits, setLimits] = useState<Record<string, string>>({})
   const limit = (name: string) => limits[name] ?? String(settings[name] ?? '')
@@ -107,11 +142,16 @@ function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, dra
   }
   const label = typeof settings.label === 'string' ? settings.label : caption(field)
   const descriptor = fieldTypes.find(item => item.key === type)
-  const catalogId = objectValue(settings.optionSource).catalogId
-  const optionValues = typeof catalogId === 'string' ?
-    Array.isArray(settings.options) ? settings.options : catalogs[catalogId]?.options : undefined
+  const choice = type === 'enum' || type === 'multi_enum'
+  const sourceId = objectValue(settings.optionSource).catalogId
+  const catalogId = typeof sourceId === 'string' ? sourceId : ''
+  const [edits, setEdits] = useState<CatalogOption[]>()
+  const [blocked, setBlocked] = useState(false)
+  const options = edits ?? catalogOptions(Array.isArray(settings.options) ? settings.options : catalogs[catalogId]?.options ?? [])
+  const optionValues = choice ? options.map(option => ({ ...option, label: optionLabel(option, i18n.locale) })) : undefined
   const changed = (name: string, value: boolean | string) => configure({ ...settings, [name]: value })
-  const modes = setting(field, 'editability')?.declaration?.choices
+  const parameters: FieldParameters = { dark, csrfToken, type, field, settings, update: configure, optionValues,
+    stage: Boolean(stage), objects, fieldTypes, drafts, object: item.key, local: Object.keys(draft.fields ?? {}) }
   function configured() {
     const next = { ...settings }
     for (const [name, value] of Object.entries(limits)) {
@@ -124,53 +164,44 @@ function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, dra
   function save() {
     if (!editable || !update || numbers.some(badLimit) || fileLimits || missingFormula(settings)) return
     const next = configured()
+    if (edits && catalogId) editCatalog?.(catalogId, edits)
+    if (edits && !catalogId) next.options = edits
     const fields = { ...draft.fields, [key]: { ...(original ?? { type }), settings: next } }
     const relations = canCascade && endpoint ? { ...draft.relations, [key]: endpoint } : draft.relations
     update({ ...draft, fields, ...(relations && { relations }) })
     close()
   }
-  return <Modal title={caption(field)} open onClose={close}>
-    <section className="grid max-h-[85dvh] w-2xl max-w-full gap-4 overflow-auto p-4">
-      <h2 className="font-semibold">{caption(field)}</h2>
-      <div className="grid gap-3 sm:grid-cols-2">
+  return <FieldDialogFrame dark={dark} title={caption(field)} close={close} save={editable ? save : undefined}
+    blocked={blocked || !label.trim() || numbers.some(badLimit) || fileLimits || missingFormula(settings)}>
+      <FieldBasics {...parameters} readOnly={!editable}>
         <CrmValue fieldType="text" widthUnits="full" label={b('fieldKey')} value={key} framed />
+        {allows('label') ? <TextEntry dark={dark} label={b('fieldName')} value={label} change={v => changed('label', v)}
+          issue={!label.trim() ? b('missingName') : undefined} /> :
+          <CrmValue fieldType="text" widthUnits="full" label={b('fieldName')} value={label} framed />}
         <CrmValue fieldType="text" widthUnits="full" label={b('type')} value={typeCaption(type, b)} framed />
-        {editable && typeof catalogId === 'string' && optionValues &&
-          <CrmValue fieldType="text" widthUnits="full" label={b('optionSource')} value={catalogLabels(catalogs).get(catalogId) ?? catalogId} framed />}
-        {allows('label') && <TextEntry dark={dark} label={b('fieldName')} value={label} change={v => changed('label', v)}
-          issue={!label.trim() ? b('missingName') : undefined} />}
-        {allows('description') && <TextEntry dark={dark} label={b('description')} required={false}
-          value={typeof settings.description === 'string' ? settings.description : ''} change={v => changed('description', v)} />}
-        {allows('editability') && modes?.length ? <Choice dark={dark} label={b('editability')} items={modes} display={b}
-          value={typeof settings.editability === 'string' ? settings.editability : 'editable'} change={v => changed('editability', v)} /> : null}
+      </FieldBasics>
+      {choice && editable && <FieldCatalog dark={dark} objects={objects} catalogs={catalogs} id={catalogId}
+        options={options} onBlocked={setBlocked} update={setEdits}
+        readOnly={!!stage || (catalogId ? !editCatalog : !allows('options'))} />}
+      <div className="grid min-w-0 gap-2.5 empty:hidden @min-[26rem]:grid-cols-2">
         {type === 'attachments' && allows('maxItems') && <FileSelection dark={dark}
           minimum={limit('minItems')} maximum={limit('maxItems')} change={maxItems => setLimits({ ...limits, maxItems })} />}
         {numbers.map(name => <TextEntry dark={dark} key={name} label={b(name)} required={false}
           value={limit(name)} change={v => setLimits({ ...limits, [name]: v })}
           issue={badLimit(name) ? b('invalidLimit') : fileLimits ? b('fileLimits') : undefined} />)}
-        {flags.map(name => <Toggle key={name} dark={dark} label={b(name)} checked={(settings[name] ?? setting(field, name)?.value) === true}
-          change={v => changed(name, v)} />)}
+        {choice && allows('allowCustomOptions') && !stage && <Toggle label={b('allowCustomOptions')} dark={dark}
+          disabled={catalogs[catalogId]?.readOnly || catalogs[catalogId]?.pipelineBound} checked={settings.allowCustomOptions === true}
+          change={value => changed('allowCustomOptions', value)} />}
         {endpoint && <CrmValue widthUnits="full" fieldType="text" label={b('targets')} value={endpoint.targets.join(', ')} framed />}
         {endpoint?.inverseOf && <CrmValue widthUnits="full" fieldType="text" label={b('inverse')} value={endpoint.inverseOf} framed />}
         {canCascade && endpoint && <Toggle dark={dark} label={b('cascade')} checked={endpoint.cascadeDelete === true}
           change={cascadeDelete => setEndpoint({ ...endpoint, cascadeDelete })} />}
-        {allows('archived') && key !== title && !stage && <Toggle dark={dark} label={b('archivedField')}
-          checked={settings.archived === true} change={v => changed('archived', v)} />}
       </div>
       {!editable && <PublishedProperties dark={dark} item={field} catalogs={catalogs} />}
-      {editable && <BuilderParameters dark={dark} csrfToken={csrfToken} type={type} field={field} settings={settings} update={configure} optionValues={optionValues}
-        stage={Boolean(stage)} objects={objects} fieldTypes={fieldTypes} drafts={drafts} object={item.key} local={Object.keys(draft.fields ?? {})} />}
-      {allows('options') && !stage && objectValue(settings.optionSource).kind !== 'catalog' && Array.isArray(settings.options) &&
-        <BuilderOptions dark={dark} options={settings.options} update={options => configure({ ...settings, options })} />}
+      {editable && <BuilderParameters {...parameters} />}
       {editable && <BuilderRules dark={dark} csrfToken={csrfToken} object={item.key} optionValues={optionValues}
         field={field} settings={settings} update={configure} targets={endpoint?.targets} />}
       {editable && descriptor && <BuilderFieldPreview dark={dark} csrfToken={csrfToken} object={item.key} name={key}
         descriptor={descriptor} targets={endpoint?.targets} settings={{ ...configured(), label, ...(optionValues && { options: optionValues }) }} />}
-      <footer className="flex flex-wrap justify-end gap-2">
-        <ButtonControl label={t('back')} appearance={dialogSecondary(dark)} onClick={close} />
-        {editable && <ButtonControl label={b('applyField')} appearance={primary} onClick={save}
-          disabled={!label.trim() || numbers.some(badLimit) || fileLimits || missingFormula(settings)} />}
-      </footer>
-    </section>
-  </Modal>
+  </FieldDialogFrame>
 }

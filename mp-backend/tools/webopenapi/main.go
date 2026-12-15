@@ -368,8 +368,9 @@ func browserSchemas() map[string]obj {
 		"Login": object([]string{"login", "password"}, obj{"login": obj{"type": "string", "description": "Account login or email address."}, "password": obj{"type": "string", "writeOnly": true}, "rememberMe": rememberMe()}),
 		"Publication": object([]string{"revision", "objects"}, obj{
 			"revision": str, "objects": obj{"type": "object", "additionalProperties": obj{"type": "object"}},
-			"background": obj{"type": "boolean", "description": "Queue a supported schema plan. Cannot be combined with retypes."},
-			"retypes":    obj{"type": "array", "minItems": 1, "uniqueItems": true, "items": ref("RetypeConfirmation")},
+			"catalogOptions": ref("CatalogOptionEdits"),
+			"background":     obj{"type": "boolean", "description": "Queue a supported schema plan. Cannot be combined with retypes or catalogOptions."},
+			"retypes":        obj{"type": "array", "minItems": 1, "uniqueItems": true, "items": ref("RetypeConfirmation")},
 		}),
 		"RetypeConfirmation": obj{"type": "object", "additionalProperties": false,
 			"description": "Confirm an irreversible change of a stored calculation result at the submitted revision. The old column is archived. Review the old and new result types before confirming.",
@@ -505,6 +506,12 @@ func browserOperation(r endpoint) obj {
 				responses[code] = webError(code)
 			}
 		}
+	case "/options":
+		success["content"] = jsonContent(ref("CreatedOption"))
+		op["description"] = "Find or append a choice through an editable field with allowCustomOptions. The server resolves the catalog and private draft. Store the returned key with the record in a separate save."
+		for _, code := range []string{"400", "401", "403", "404", "409", "413", "415", "503"} {
+			responses[code] = webError(code)
+		}
 	case "/tags":
 		success["content"] = jsonContent(ref("TagCatalog"))
 		for _, code := range []string{"400", "401", "403", "503"} {
@@ -520,7 +527,7 @@ func browserOperation(r endpoint) obj {
 			success["content"] = jsonContent(ref("CreatedTag"))
 			responses["404"] = webError("404")
 		} else if r.method == "PUT" {
-			op["description"] = "Send the complete catalog at its observed version, up to 1 MiB. Keep every existing key and set active to false to retire a tag."
+			op["description"] = "Send the complete catalog at its observed version, up to 1 MiB. Omit a tag to remove its definition. Stored keys remain on records."
 		}
 	case "/workspace", "/admin/workspace", "/workspace/preferences":
 		success["content"] = jsonContent(ref("WorkspaceState"))

@@ -92,7 +92,9 @@ The supported kinds are `email`, `phone` and `url`. Value length constraints app
 
 Every published `enum` and `multi_enum` uses a catalog. The [metadata publisher](GO_METADATA.md) creates one when a new field supplies choices directly or has no initial choices. Existing references keep their UUID. A list can exist before its first consumer, and any number of objects can refer to it. An empty list offers no choices. A field with `allowCustomOptions` still accepts custom keys.
 
-`GET /api/web/admin/metadata` returns the `optionCatalogs` map keyed by UUID to a reader with `metadata.read`. The read-only flag `multiUse` tells the editor when more than one field uses a catalog, including hidden fields, without listing those fields. Factory catalogs carry `readOnly`. For an ordinary catalog use `PUT /api/web/admin/metadata/catalogs` with `metadata.update`, the current metadata revision and the session CSRF header. A stale revision returns a conflict.
+`GET /api/web/admin/metadata` returns the `optionCatalogs` map keyed by UUID to a reader with `metadata.read`. The read-only flag `multiUse` tells the editor when more than one field uses a catalog, including hidden fields, without listing those fields. Factory catalogs carry `readOnly`. A catalog used by a pipeline stage field or selector carries `pipelineBound`. This disables adding options from records for every field using that catalog. Administrators can still edit an ordinary catalog subject to pipeline validation. Sharing a catalog alone does not restrict option creation.
+
+For an ordinary catalog use `PUT /api/web/admin/metadata/catalogs` with `metadata.update`, the current metadata revision and the session CSRF header. A stale revision returns a conflict.
 
 ```json
 {
@@ -121,6 +123,14 @@ A field declaration keeps only a reference.
 The [catalog loader](../../mp-backend/internal/core/metadata/option_catalogs.go) rejects unresolved references, reserved identifiers and inline choices combined with a catalog reference. Readers receive the effective choices through the authorized field’s `settings.options`. The web editor also receives the visible `settings.optionSource`. Use [availability rules](#available-options) for row-specific choices.
 
 Saving replaces the entire list. Omit an option to delete it. The publisher preserves existing record keys and versions, including records in the trash. The browser hides unavailable keys on closed lists. Editing another field leaves these values untouched. Explicit assignment must satisfy the current choices and rules. Recreating the same key makes the stored selection visible with its new captions, color and icon. A default, option rule or pipeline that still requires the removed key can prevent publication. Change those dependencies first. The UUID binding of a published field and the IDs of retained options remain stable.
+
+The field editor can submit `catalogOptions` alongside `revision` and `objects` to both `POST /api/web/admin/metadata/preview` and `POST /api/web/admin/metadata`. The map takes existing catalog UUIDs as keys and complete option arrays as values. Each catalog must occur on a submitted field after protection filtering. The [publisher](../../mp-backend/internal/core/metadata/publication/options.go) keeps its UUID, key and names. The same candidate applies to every consumer. The live `metadata.update` check, transition checks, SQL transaction and recovery journal cover the field and the list together. A rejection leaves both unchanged. Background schema plans cannot include these edits.
+
+### Adding choices from a card
+
+The [browser command](../../mp-backend/internal/api/web/options.go) `POST /api/web/options` accepts `object`, `id`, `field`, `label`, optional `locale` (`ru` or `en`) and, for a private draft, its current `draftRevision`. The server loads the caller’s draft. It checks read access to the row and field and permission to edit that field in the current record or create it in the draft. Only an ordinary `enum` or `multi_enum` with `allowCustomOptions` can offer this command. Factory lists, system tags and lists used for pipeline stages or selectors are excluded. The field’s binding determines the catalog. A new choice becomes available to every field using that catalog.
+
+The [choice builder](../../mp-backend/internal/core/records/options.go) looks up an unambiguous active name in the base label and translations, ignoring case. An inactive or ambiguous match fails. Otherwise the server generates a unique key and appends the label and its supplied translation. The [publication transaction](../../mp-backend/internal/postgres/options.go) repeats the permission check against the prior revision and verifies that the append is the only change. The response includes `key`, `catalogId`, `revision` and the complete `options` array. The card saves the selected key separately under its normal validation rules. Canceling the card leaves the published choice available. A concurrent metadata edit may require refreshing the record schema and trying again.
 
 ### System tags
 

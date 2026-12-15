@@ -92,9 +92,15 @@ In view mode a phone shows its formatted number and a web address is a clickable
 
 Cards must remember the reader's last section choices across records using the same layout. Collapsed sections and widgets must align. Comments must preserve bold, italic, strikethrough, inline code and web links when sent and reopened. The docked comment input must grow upward when adding lines or attachments, keeping the attachment and send actions visible. A saved record with an accessible discussion must offer comments at the bottom when the layout has no explicit placement.
 
+Object settings must separate general properties, fields, relations, indexes, pipelines and permissions. Localization has its own directory. Enabling Tasks requires Calendar. Calendar can also be enabled independently. An active pipeline enables the board and controls its grouping field.
+
+Creating and editing a field must present shared settings in the same order before type-specific controls. Field lists must expose separate archive and delete actions where permitted. Administrators create links on the Relations tab.
+
 Shared [choice catalogs](architecture/FIELD_VALUES_GO.md#contacts-and-shared-choices) have their own identity, name and ordered options. Administrators must be able to create a catalog without any objects and edit it independently of the fields that reference it. Settings list the system tag catalog alongside ordinary catalogs. A tag rename or color change must preserve existing selections. Legacy imports skip tag objects and memberships.
 
 Every single-choice or multiple-choice field, including pipeline stages and selectors, references a catalog. Publishing a new field without a selected catalog creates one with a lower camel case key and the localized singular object and field names separated by ` · `.
+
+An administrator can choose an existing catalog or start a new one when creating a field. Both kinds of choice fields use the catalog editor in the field dialog. Changes to a shared catalog affect all its consumers. A per-field switch can allow users who may write that field to add a named option from the record card. Built-in lists and catalogs used for pipeline stages or selectors must reject this shortcut.
 
 Administrators add an option with Enter or the plus button in the empty row below the list. The key locks on addition. Administrators can reorder the options and edit their colors, icons and names in the current interface language. When a Russian option lacks an English translation, the English interface displays words derived from the key. The Appearance selector previews text and tags in the dialog only.
 

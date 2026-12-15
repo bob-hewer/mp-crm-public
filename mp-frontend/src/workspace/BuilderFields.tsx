@@ -1,15 +1,19 @@
-import { IconTrash } from '@tabler/icons-react'
-import { ButtonControl, InputControl } from '../ui/ActionControls'
+import { IconX } from '@tabler/icons-react'
+import { useState, type ReactNode } from 'react'
+import { Modal } from '../ui/Modal'
+import { optionLabel, type CatalogOption } from '../ui/catalog-model'
+import { FieldCatalog, catalogOptions } from './BuilderOptions'
+import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
 import { CardSection } from '../ui/card/CardSection'
 import { ComboboxControl, SelectControl } from '../ui/ChoiceControls'
 import { CrmField } from '../ui/CrmField'
 import { SwitchControl, TextareaControl } from '../ui/ValueControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
-import { BuilderParameters } from './BuilderParameters'
+import { BuilderParameters, commonSettings, FieldBasics, type FieldParameters } from './BuilderParameters'
 import { BuilderFieldPreview } from './BuilderFieldPreview'
 import {
-  catalogLabels, choices, destinations, generated, objectValue, relation, relationType, setting, withSetting,
+  destinations, generated, relation, relationType, setting, withSetting,
   type DraftField, type Manager, type ObjectSummary,
 } from './builder-model'
 import { useLabels } from './runtime'
@@ -67,10 +71,37 @@ function FieldTypeChoice({ dark, value, items, change }: Omit<Entry, 'label'> & 
   </CrmField>
 }
 
-export function FieldEditor({ dark, csrfToken, field, types, targets, object, objects, catalogs, fieldTypes, drafts, local, allowPipeline, problem, conditions, update, remove }: {
+export function Description({ value, change, ...props }: Entry) {
+  return <CrmField {...props} standalone widthUnits="full" fieldType="long_text">
+    {control => <TextareaControl {...control} value={value} onValueChange={change} />}
+  </CrmField>
+}
+
+export function FieldDialogFrame({ dark, title, children, close, save, blocked }: {
+  dark: boolean; title: string; children: ReactNode; close: () => void; save?: () => void; blocked?: boolean
+}) {
+  const { action, primary, t, b } = useBuilderLabels(dark)
+  return <Modal title={title} open onClose={close} initialFocus="dialog">
+    <section className="@container flex max-h-[calc(100dvh-20px)] w-[630px] max-w-full flex-col gap-2.5 p-1.25">
+      <header className="flex items-center justify-between gap-2">
+        <h2 className="truncate px-1 font-semibold">{title}</h2>
+        <ButtonControl label={t('close')} appearance={{ ...action, variant: 'ghost' }} iconOnly leading={<IconX />} onClick={close} />
+      </header>
+      <div className="flex min-h-0 min-w-0 flex-col gap-2.5 overflow-auto overscroll-contain [&>*]:shrink-0">{children}</div>
+      <footer className="flex justify-end gap-2">
+        <ButtonControl label={t(save ? 'cancel' : 'back')} appearance={dialogSecondary(dark)} onClick={close} />
+        {save && <ButtonControl label={b('applyField')} appearance={primary} disabled={blocked} onClick={save} />}
+      </footer>
+    </section>
+  </Modal>
+}
+
+export function FieldEditor({ dark, csrfToken, initial, types, targets, object, objects, catalogs, fieldTypes,
+  drafts, local, allowPipeline, problem, conditions, apply, close, title }: {
   dark: boolean
   csrfToken: string
-  field: DraftField
+  initial: DraftField
+  title: string
   types: string[]
   targets: string[]
   object: string
@@ -80,41 +111,61 @@ export function FieldEditor({ dark, csrfToken, field, types, targets, object, ob
   local: string[]
   catalogs: Manager['optionCatalogs']
   allowPipeline: boolean
-  problem?: string
+  problem: (field: DraftField) => string | undefined
   conditions: Map<string, string>
-  update: (patch: Partial<DraftField>) => void
-  remove: () => void
+  apply: (next: DraftField, changed?: CatalogOption[]) => void
+  close: () => void
 }) {
-  const { action, b } = useBuilderLabels(dark)
+  const { action, b, i18n } = useBuilderLabels(dark)
+  const [field, setField] = useState(initial)
+  const [changed, setChanged] = useState<CatalogOption[]>()
+  const [blocked, setBlocked] = useState(false)
+  const [checked, check] = useState(false)
+  const issue = problem(field)
+  function update(patch: Partial<DraftField>) {
+    setField({ ...field, ...patch })
+  }
   const options = field.type === 'enum' || field.type === 'multi_enum'
-  const lists = options && !field.pipeline ? catalogLabels(catalogs) : undefined
-  const entries = options && !field.catalog ? choices(field.options) : []
+  const entries = field.catalog ? changed ?? catalogOptions(catalogs[field.catalog]?.options ?? []) : field.options
   const stages = field.pipeline ? entries : []
   const keys = stages.map(option => option.key)
   const captions = Object.fromEntries(stages.map(item => [item.key, item.label]))
-  const optionValues = !options ? undefined : field.catalog ? catalogs[field.catalog]?.options :
-    [...new Map(entries.filter(item => item.key && item.label).map(item => [item.key, item])).values()]
+  const optionValues = options ? entries.map(item => ({ ...item, label: optionLabel(item, i18n.locale) })) : undefined
   const descriptor = fieldTypes.find(type => type.key === field.type)
   const summary = { key: field.key, open: true, properties: descriptor?.properties }
+  const parameters: FieldParameters = { dark, csrfToken, type: field.type, field: summary, optionValues, settings: field.settings,
+    update: settings => update({ settings }), object, objects, fieldTypes, drafts, local, creating: true,
+    stage: field.pipeline, required: field.required || !!field.when }
+  const catalog = catalogs[field.catalog]
+  const requiredControl = !generated.has(field.type) && field.type !== 'image' && setting(summary, 'required')?.editable !== false &&
+    (conditions.size || field.when ?
+      <Choice dark={dark} label={b('required')} items={['$no', '$yes', ...conditions.keys()]}
+        display={key => key === '$yes' ? b('always') : key === '$no' ? b('optional') : b('if') + ' ' + conditions.get(key)}
+        value={field.when || (field.required ? '$yes' : '$no')}
+        change={key => update({ required: key === '$yes', when: key.startsWith('$') ? '' : key })} /> :
+      <Toggle dark={dark} label={b('required')} checked={field.required} change={required => update({ required })} />)
   const owners = objects.find(o => o.key === field.target)?.fields?.filter(f => {
     const value = relation.safeParse(f.properties?.find(p => p.path === '/relation')?.value).data
     return value?.targets.includes(object) && !value.inverseOf
   }).map(f => f.key) ?? []
-  return <article className="grid min-w-0 flex-1 gap-3 whitespace-normal">
-    <div className="flex items-end gap-2">
-      <div className="grid min-w-0 flex-1 gap-3 sm:grid-cols-3">
-        <TextEntry dark={dark} label={b('fieldName')} value={field.label} change={label => update({ label })} />
-        <TextEntry dark={dark} label={b('fieldKey')} description={b('invalidField')} value={field.key}
-          change={key => update({ key })} />
-        <FieldTypeChoice dark={dark} items={types} value={field.type}
-          change={type => update({ type, settings: {}, target: '', targets: [], catalog: '', inverse: '', cascade: false, pipeline: false,
-            reopen: false, moves: new Map(), when: '', required: false })} />
-      </div>
-      <ButtonControl label={b('remove')} appearance={action} iconOnly leading={<IconTrash />} onClick={remove} />
-    </div>
-    {setting(summary, 'description')?.editable && <TextEntry dark={dark} label={b('description')} required={false}
-      value={typeof field.settings.description === 'string' ? field.settings.description : ''}
-      change={v => update({ settings: withSetting(field.settings, 'description', v) })} />}
+  return <FieldDialogFrame dark={dark} title={title} close={close} blocked={blocked} save={() => {
+    check(true)
+    if (!issue && !blocked) apply(field, changed)
+  }}>
+    <FieldBasics {...parameters} draftRequired={requiredControl}>
+      <TextEntry dark={dark} label={b('fieldKey')} description={b('invalidField')} value={field.key}
+        change={key => update({ key })} />
+      <TextEntry dark={dark} label={b('fieldName')} value={field.label} change={label => update({ label })} />
+      <FieldTypeChoice dark={dark} items={types} value={field.type} change={type => {
+        setChanged(undefined)
+        setBlocked(false)
+        const target = { ...summary, properties: fieldTypes.find(item => item.key === type)?.properties }
+        const required = !generated.has(type) && type !== 'image' && setting(target, 'required')?.editable !== false
+        update({ type, settings: commonSettings(field.settings, target), target: '', targets: [],
+          catalog: '', inverse: '', cascade: false, pipeline: false, reopen: false, moves: new Map(),
+          when: required ? field.when : '', required: required && field.required })
+      }} />
+    </FieldBasics>
     {field.type.startsWith('relation') && <Choice dark={dark} label={b('target')} items={targets} value={field.target}
       change={target => update({ target, inverse: '' })} />}
     {field.type.startsWith('parent') && <CrmField standalone dark={dark} widthUnits="full"
@@ -129,24 +180,22 @@ export function FieldEditor({ dark, csrfToken, field, types, targets, object, ob
       change={cascade => update({ cascade })} />}
     {field.type === 'image' && <Choice dark={dark} label={b('imageMode')} items={['none', 'avatar', 'cover']}
       display={key => b(key === 'none' ? 'plainImage' : key)} value={field.mode} change={mode => update({ mode })} />}
-    {lists && lists.size > 0 && <Choice dark={dark} label={b('optionSource')}
-      value={field.catalog || '$local'} items={['$local', ...lists.keys()]} display={id => lists.get(id) ?? b('localOptions')}
-      change={id => update({ catalog: id === '$local' ? '' : id, settings: withSetting(field.settings, 'defaultValue', undefined) })} />}
-    {options && !field.catalog && <CrmField standalone dark={dark} widthUnits="full" fieldType="long_text" label={b('options')} required>
-      {control => <TextareaControl {...control} autoRows={8} placeholder={b('example')} value={field.options}
-        onValueChange={options => update({ options })} />}
-    </CrmField>}
-    <div className="grid items-end gap-2 sm:grid-cols-2">
+    {options && <FieldCatalog dark={dark} catalogs={catalogs} objects={objects} id={field.catalog}
+      options={entries} onBlocked={setBlocked} select={field.pipeline ? undefined : catalog => {
+        setChanged(undefined)
+        const settings = withSetting(field.settings, 'defaultValue', undefined)
+        if (catalogs[catalog]?.readOnly || catalogs[catalog]?.pipelineBound) delete settings.allowCustomOptions
+        update({ catalog, settings })
+      }} update={options => field.catalog ? setChanged(options) : update({ options })} />}
+    <div className="grid items-end gap-2.5 empty:hidden @min-[26rem]:grid-cols-2">
+      {options && !field.pipeline && setting(summary, 'allowCustomOptions')?.editable &&
+        <Toggle label={b('allowCustomOptions')} dark={dark} disabled={catalog?.readOnly || catalog?.pipelineBound}
+          checked={field.settings.allowCustomOptions === true}
+          change={value => update({ settings: withSetting(field.settings, 'allowCustomOptions', value) })} />}
       {field.type === 'enum' && allowPipeline && !field.catalog && <Toggle dark={dark} label={b('pipeline')} checked={field.pipeline}
         change={pipeline => update({ pipeline, reopen: false, required: false, when: '',
-          settings: withSetting(field.settings, 'defaultValue', undefined) })} />}
+          settings: withSetting(withSetting(field.settings, 'defaultValue', undefined), 'allowCustomOptions', undefined) })} />}
       {field.pipeline && <Toggle dark={dark} label={b('reopen')} checked={field.reopen} change={reopen => update({ reopen })} />}
-      {!generated.has(field.type) && objectValue(field.settings.formula).enabled !== true && field.type !== 'image' && !field.pipeline && (conditions.size || field.when ?
-        <Choice dark={dark} label={b('required')} items={['$no', '$yes', ...conditions.keys()]}
-          display={key => key === '$yes' ? b('always') : key === '$no' ? b('optional') : b('if') + ' ' + conditions.get(key)}
-          value={field.when || (field.required ? '$yes' : '$no')}
-          change={key => update({ required: key === '$yes', when: key.startsWith('$') ? '' : key })} /> :
-        <Toggle dark={dark} label={b('required')} checked={field.required} change={required => update({ required })} />)}
     </div>
     {field.pipeline && <p className="text-sm text-muted">{b('pipelineHint')}</p>}
     {field.pipeline && <CardSection dark={dark} title={b('editMoves')}>
@@ -162,13 +211,11 @@ export function FieldEditor({ dark, csrfToken, field, types, targets, object, ob
           onClick={() => update({ moves: new Map() })} />
       </div>
     </CardSection>}
-    {descriptor && <BuilderParameters dark={dark} csrfToken={csrfToken} type={field.type} field={summary} optionValues={optionValues}
-      settings={field.settings} update={settings => update({ settings })} object={object} objects={objects}
-      fieldTypes={fieldTypes} drafts={drafts} local={local} creating stage={field.pipeline} required={field.required || !!field.when} />}
+    {descriptor && <BuilderParameters {...parameters} />}
     {descriptor && <BuilderFieldPreview dark={dark} csrfToken={csrfToken} object={object} name={field.key} descriptor={descriptor}
       settings={{ ...field.settings, label: field.label, required: field.required || field.pipeline,
         ...(optionValues && { options: optionValues }), ...(field.pipeline && keys.length && { defaultValue: keys[0] }) }}
       targets={field.target ? [field.target] : field.targets} />}
-    {problem && <Alert dark={dark} tone="error" title={b(problem)} />}
-  </article>
+    {checked && issue && <Alert dark={dark} tone="error" title={b(issue)} />}
+  </FieldDialogFrame>
 }

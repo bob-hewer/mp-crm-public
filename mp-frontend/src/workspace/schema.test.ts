@@ -1,8 +1,16 @@
 import { expect, it } from 'vitest'
 import {
-  describeLayout, display, expandedTable, parseLayout, recordSchema, relationColumns, relationModes, stageWindow,
+  catalog, describeLayout, display, expandedTable, parseLayout, recordSchema, relationColumns, relationModes, stageWindow,
   translateCatalog, translateSchema,
 } from './schema'
+
+it('keeps object palette colors and explicit RGB colors in the same readable catalog', () => {
+  const items = ['primary', 'rose', '#AbCdEf'].map((color, index) => ({
+    object: 'Order' + index, color, icon: '3d-cube-sphere', navigation: true, actions: ['read'],
+  }))
+  expect(catalog.parse({ revision: 'r', items }).items).toEqual(items)
+  expect(catalog.safeParse({ revision: 'r', items: [{ ...items[0], color: 'other' }] }).success).toBe(false)
+})
 
 it('keeps the configured order of available expanded views, even without a table', () => {
   expect(relationModes({ views: ['calendar', 'kanban'], calendarFields: [], boardFields: [] })).toEqual(['calendar', 'kanban'])

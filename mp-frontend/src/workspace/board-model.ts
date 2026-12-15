@@ -46,13 +46,40 @@ export function measuresFor(schema: Schema) {
 }
 
 export function boardFields(schema: Schema) {
+  const preferred = schema.pipelines?.[0]?.field ?? schema.views?.kanbanField
+  const priority = (key: string) => key === preferred ? -1 : Number(schema.fields[key].type === 'boolean')
   return dimensions(schema).filter(key => {
     const field = schema.fields[key]
     if (field.type === 'boolean') return true
     if (field.type !== 'enum' || field.settings?.allowCustomOptions) return false
     const count = options(field).length
     return count > 0 && count <= 31
-  }).sort((a, b) => Number(schema.fields[a].type === 'boolean') - Number(schema.fields[b].type === 'boolean'))
+  }).sort((a, b) => priority(a) - priority(b))
+}
+
+export function boardPreset(schema: Schema, groupBy: string, lane: Lane, pipelineKey?: string, allowed?: string[]): RecordValues | undefined {
+  const field = schema.fields[groupBy]
+  if (!lane.active || !field?.create || !fieldVisible(field, 'create') || lane.value === null) return
+  if (allowed?.length && (typeof lane.value !== 'string' || !allowed.includes(lane.value))) return
+  const preset: RecordValues = { [groupBy]: lane.value }
+  const primary = schema.pipelines?.[0]
+  if (!primary) return preset
+  // Only a graph's start stage is a valid initial value. An unfiltered
+  // board can show the starts of several graphs sharing the stage field.
+  const graph = schema.pipelines?.find(item =>
+    (!pipelineKey || item.key === pipelineKey) &&
+    (item.field !== groupBy || item.start === lane.value) &&
+    (item.selector !== groupBy || item.key === lane.value))
+  if (!graph) return
+  if (graph.selector && (pipelineKey || graph !== primary || groupBy === graph.selector)) {
+    if (!schema.fields[graph.selector]?.create || !fieldVisible(schema.fields[graph.selector], 'create')) return
+    preset[graph.selector] = graph.key
+    if (graph.start !== primary.start) {
+      if (!schema.fields[graph.field]?.create || !fieldVisible(schema.fields[graph.field], 'create')) return
+      preset[graph.field] = graph.start
+    }
+  }
+  return preset
 }
 
 export function lanes(field: FieldInfo, t: (key: string) => string, order: Value[] = []): Lane[] {

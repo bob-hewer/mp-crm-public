@@ -8,7 +8,52 @@ import (
 
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/resources"
 )
+
+func TestObjectViewDefaultsMatchReadableFields(t *testing.T) {
+	catalog, err := metadata.Load(resources.Factory(), fstest.MapFS{
+		"definition/objects/Deal.json": {Data: []byte(`{"fields":{
+			"phase":{"type":"enum","settings":{"options":["a","b"]}},
+			"cost":{"type":"integer"},"from":{"type":"datetime"},"until":{"type":"datetime"}
+		},"settings":{"tasksEnabled":true,"calendarEnabled":false,"scheduleStartField":"from","scheduleEndField":"until",
+			"kanbanEnabled":false,"kanbanField":"phase","kanbanColorColumns":false,"kanbanCreateInOptions":["b"],
+			"kanbanTotalField":"cost","kanbanTotalOperation":"sum"}}`)},
+		"definition/objects/Legacy.json": {Data: []byte(`{}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := &recordTx{recordModel: newRecordModel(catalog)}
+	legacy := records.RecordSchema{Object: "Legacy"}
+	tx.describeObjectViews(&legacy)
+	if legacy.Views != nil {
+		t.Fatal("automatic discovery changed for objects without view settings")
+	}
+	partial := records.RecordSchema{Object: "Deal", Fields: map[string]records.FieldDescription{"from": {}}}
+	tx.describeObjectViews(&partial)
+	p := partial.Views
+	if p == nil || p.CalendarEnabled == nil || !*p.CalendarEnabled || p.ScheduleStartField != "from" || p.ScheduleEndField != "" ||
+		p.KanbanEnabled == nil || *p.KanbanEnabled || p.KanbanField != "" || p.KanbanTotalField != "" || p.KanbanTotalOperation != "" || len(p.KanbanCreateInOptions) != 0 {
+		t.Fatalf("unexpected restricted defaults: %+v", p)
+	}
+	full := records.RecordSchema{Object: "Deal", Fields: map[string]records.FieldDescription{
+		"phase": {Settings: map[string]json.RawMessage{"options": json.RawMessage(`["a","b"]`)}}, "cost": {}, "from": {}, "until": {},
+	}}
+	tx.describeObjectViews(&full)
+	v := full.Views
+	if v == nil || v.ScheduleEndField != "until" || v.KanbanColorColumns == nil || *v.KanbanColorColumns ||
+		v.KanbanTotalField != "cost" || v.KanbanTotalOperation != "sum" || !slices.Equal(v.KanbanCreateInOptions, []string{"b"}) {
+		t.Fatalf("unexpected object defaults: %+v", v)
+	}
+	full.Fields["status"] = records.FieldDescription{Settings: map[string]json.RawMessage{"options": json.RawMessage(`["open"]`)}}
+	full.Pipelines = []records.PipelineDescription{{Field: "status"}}
+	tx.describeObjectViews(&full)
+	v = full.Views
+	if v.KanbanEnabled == nil || !*v.KanbanEnabled || v.KanbanField != "status" || len(v.KanbanCreateInOptions) != 0 {
+		t.Fatalf("pipeline did not override the board: %+v", v)
+	}
+}
 
 func TestRecordManagerCreationFromFactory(t *testing.T) {
 	ctx := t.Context()

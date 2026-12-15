@@ -19,6 +19,7 @@ import { catalogQuery, quiet, schemaQuery, useLabels, useSubject } from './runti
 import { useFieldDisplay } from './field-display'
 import { expandedTable, label, relationModes, taskRequests, type RelationMode } from './schema'
 import { Board } from './Boards'
+import { defaultMapping } from './calendar-model'
 import { boardFields, dataset, details } from './board-model'
 import { publishedViewSettings } from './record-view-settings'
 import { workspaceQuery } from './preferences'
@@ -281,7 +282,8 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
   const drafts = new Map(relatedDrafts?.filter(row => row.object === object).map(row => [row.id, row]))
   const version = props.mode === 'saved' ? editor?.snapshot?.version : undefined
   const membersOf = version ? { object: props.row.object, id: props.row.id, version, field: props.name } : undefined
-  const modes: RelationMode[] = expanded && membersOf && subject && schema ? relationModes(table) : ['table']
+  const modes: RelationMode[] = expanded && membersOf && subject && schema ? relationModes(table).filter(mode =>
+    mode === 'table' || (mode === 'kanban' ? schema.views?.kanbanEnabled : schema.views?.calendarEnabled) !== false) : ['table']
   const mode = modes.includes(selected) ? selected : modes[0]
   const showTable = mode === 'table'
   const preference = expanded && subject ? table?.preference : undefined
@@ -345,12 +347,13 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
     if (!schema || !membersOf) return null
     if (workspace.isPending) return <p role="status">{t('loading')}</p>
     const common = { dark, csrfToken, schema, open, membersOf, criteria: view.criteria, order: view.order }
-    if (mode === 'kanban' && tabs?.board?.groupBy && boardFields(schema).includes(tabs.board.groupBy)) {
+    const group = tabs?.board?.groupBy ?? schema.views?.kanbanField
+    if (mode === 'kanban' && group && boardFields(schema).includes(group)) {
       return <Board {...common} item={catalog.data?.items.find(entry => entry.object === object)}
-        options={{ ...tabs.board, extra: table?.boardFields, boardOrder: view.order?.length ? 'automatic' : tabs.board.boardOrder }} />
+        options={{ ...tabs?.board, extra: table?.boardFields, boardOrder: view.order?.length ? 'automatic' : tabs?.board?.boardOrder }} />
     }
-    if (mode === 'calendar' && tabs?.calendar?.calendar) {
-      return <Calendar {...common} options={{ ...tabs.calendar, extra: table?.calendarFields }} />
+    if (mode === 'calendar' && (tabs?.calendar?.calendar || schema.views?.scheduleStartField && defaultMapping(schema))) {
+      return <Calendar {...common} options={{ ...tabs?.calendar, extra: table?.calendarFields }} />
     }
     return <Alert dark={dark} tone="warning" title={t('relationLoadFailed')} />
   }

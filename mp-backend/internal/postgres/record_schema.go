@@ -103,6 +103,9 @@ func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (r
 		}
 	}
 	t.describePipelines(&view)
+	if !partial && t.actor.KeyID == "" {
+		t.describeObjectViews(&view)
+	}
 	t.describeIndexes(&view)
 	if err := t.describeLocalRules(view); err != nil {
 		return records.RecordSchema{}, err
@@ -267,6 +270,9 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 			}
 			out.Settings[name] = raw
 		}
+	}
+	if t.actor.KeyID == "" && out.Settings["allowCustomOptions"] != nil && t.cat.CustomOptionCatalog(object, key) == "" {
+		delete(out.Settings, "allowCustomOptions")
 	}
 	if key == t.cat.TagField(object) {
 		catalog, err := t.tagCatalog()

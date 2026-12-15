@@ -3,6 +3,7 @@ package main
 import (
 	"maps"
 
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/records"
 )
 
@@ -42,8 +43,13 @@ func extendTagSchemas(s map[string]obj) {
 	// POST identifies the same saved card or server-side draft as a candidate query.
 	source := maps.Clone(s["QuerySource"]["properties"].(obj))
 	source["label"] = label
-	source["locale"] = obj{"type": "string", "enum": []string{"ru", "en"}, "description": "Also store the submitted label as the new tag’s translation in this language."}
+	source["locale"] = obj{"type": "string", "enum": []string{"ru", "en"}, "description": "Also store the submitted label as the new option’s translation in this language."}
 	s["CreateTag"] = object(source, "object", "id", "label")
+	field := maps.Clone(source)
+	field["field"] = obj{"type": "string", "minLength": 1}
+	field["label"] = obj{"type": "string", "minLength": 1, "maxLength": fieldtypes.MaxOptionLabel}
+	s["CreateOption"] = object(field, "object", "id", "field", "label")
+	s["CreatedOption"] = object(obj{"key": key, "catalogId": ref("RecordId"), "revision": obj{"type": "string"}, "options": s["OptionCatalog"]["properties"].(obj)["options"]}, "key", "catalogId", "revision", "options")
 	selected := catalog("TagOption")
 	selected["key"] = key
 	s["CreatedTag"] = object(selected, "version", "items", "key")

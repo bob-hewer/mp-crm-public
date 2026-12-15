@@ -75,7 +75,7 @@ func extendEditorSchemas(s map[string]obj) {
 	integer := obj{"type": "integer"}
 	s["ShareView"] = object(obj{"version": ref("RecordVersion"), "recipientId": ref("RecordId")}, "version", "recipientId")
 	text := obj{"type": "string"}
-	s["PreviewDefinitions"] = object(obj{"revision": text, "objects": obj{"type": "object", "additionalProperties": obj{"type": "object"}}}, "revision", "objects")
+	s["PreviewDefinitions"] = object(obj{"catalogOptions": ref("CatalogOptionEdits"), "revision": text, "objects": obj{"type": "object", "additionalProperties": obj{"type": "object"}}}, "revision", "objects")
 	boolean := obj{"type": "boolean"}
 	array := func(items obj) obj { return obj{"type": "array", "items": items} }
 	properties := array(object(obj{
@@ -95,10 +95,12 @@ func extendEditorSchemas(s map[string]obj) {
 	catalogKey := obj{"type": "string", "pattern": "^[a-z][a-zA-Z0-9_]{0,127}$"}
 	catalogNames := obj{"type": "object", "properties": obj{"ru": catalogName, "en": catalogName}, "additionalProperties": false}
 	options := obj{"type": "array", "maxItems": 1000, "items": ref("RecordOption"), "description": "Option labels are limited to 120 characters."}
+	s["CatalogOptionEdits"] = obj{"type": "object", "minProperties": 1, "propertyNames": ref("RecordId"), "additionalProperties": options, "description": "Replacement options for existing catalogs referenced by the submitted fields. Published together with the objects at the same revision."}
 	catalog := obj{"key": catalogKey, "name": catalogName, "names": catalogNames, "options": options}
 	s["OptionCatalog"] = object(catalog, "name", "options")
 	view := maps.Clone(catalog)
 	view["multiUse"] = obj{"type": "boolean", "readOnly": true, "description": "More than one field uses this catalog, including hidden fields."}
+	view["pipelineBound"] = obj{"type": "boolean", "readOnly": true, "description": "A pipeline stage or selector uses this catalog. Record editors cannot add options through any field using it."}
 	view["readOnly"] = obj{"type": "boolean", "readOnly": true, "description": "A factory catalog whose options are fixed by the installation."}
 	view["factoryObject"] = obj{"type": "string", "readOnly": true}
 	view["factoryField"] = obj{"type": "string", "readOnly": true}
@@ -120,6 +122,12 @@ func extendEditorSchemas(s map[string]obj) {
 	bounds := object(obj{"min": integer, "max": integer}, "min", "max")
 	limits := object(obj{"integer": bounds, "duration": bounds, "decimal": object(obj{"maxLength": integer}, "maxLength"), "collection": object(obj{"maxItems": integer}, "maxItems")}, "integer", "duration", "decimal", "collection")
 	s["RecordSchema"]["properties"].(obj)["validation"] = object(obj{"version": obj{"const": 1}, "limits": limits}, "version", "limits")
+	s["RecordSchema"]["properties"].(obj)["views"] = obj{"type": "object", "additionalProperties": false, "properties": obj{
+		"calendarEnabled": boolean, "scheduleStartField": text, "scheduleEndField": text,
+		"scheduleAllDayField": text, "scheduleDurationField": text, "kanbanEnabled": boolean,
+		"kanbanField": text, "kanbanColorColumns": boolean, "kanbanCreateInOptions": array(text),
+		"kanbanTotalField": text, "kanbanTotalOperation": obj{"type": "string", "enum": []string{"sum", "avg", "min", "max", "count"}},
+	}}
 	s["EditorLayout"] = object(obj{"version": obj{"type": "integer", "minimum": 0, "description": "Zero creates a new layout."}, "revision": text, "fields": obj{"type": "array", "maxItems": 1000, "uniqueItems": true, "items": text}, "content": obj{"description": "Renderer-owned JSON. Declare all referenced fields in fields. The entire request body is limited to 1 MiB.", "not": obj{"type": "null"}}}, "version", "revision", "fields", "content")
 	s["EditorPage"] = object(obj{"layout": ref("EditorLayout"), "schema": ref("RecordSchema")}, "layout", "schema")
 	members := obj{"type": "array", "items": object(obj{"object": text, "id": ref("RecordId")}, "object", "id")}

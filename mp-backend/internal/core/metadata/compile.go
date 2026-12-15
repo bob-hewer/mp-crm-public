@@ -119,6 +119,11 @@ func Compile(input Definitions) (*Catalog, error) {
 		return nil, err
 	}
 	catalog.indexActiveMembers()
+	for _, name := range slices.Sorted(maps.Keys(defs.Objects)) {
+		if err := catalog.validateBoard(name); err != nil {
+			return nil, AtObjectSource(name, err)
+		}
+	}
 	if err := catalog.updateDigest(); err != nil {
 		return nil, err
 	}

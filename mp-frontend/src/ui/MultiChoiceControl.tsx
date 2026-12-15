@@ -9,6 +9,7 @@ import { useControlDisabled } from './ControlGroup'
 import { chipRows, editorRowVariables } from './control-size'
 import { useFieldPresentation } from './field-presentation'
 import type { TextSize } from './typography'
+import { useChoiceCreation, type ChoiceCreation } from './useChoiceCreation'
 
 type MultiChoiceProps = {
   appearance: ControlAppearance
@@ -17,6 +18,7 @@ type MultiChoiceProps = {
   leading?: (value: string) => ReactNode
   accent?: (value: string) => string | undefined
   itemLabels?: Readonly<Record<string, string>>
+  create?: ChoiceCreation
   width?: ChoiceWidth
   defaultValue?: string[]
   value?: string[]
@@ -91,22 +93,25 @@ export function MultiChoiceEntry({
 }
 
 export function MultiChoiceControl({
-  appearance, label, items, itemLabels, leading, accent, width, emptyLabel, removeLabel, placeholder, arrow = appearance.size, ref, onValueChange, ...root
+  appearance, label, items, itemLabels, leading, accent, width, emptyLabel, removeLabel, placeholder, arrow = appearance.size, ref, onValueChange, create, ...root
 }: MultiChoiceProps) {
   const badge = { dark: appearance.dark, border: { line: 'solid' } } as const
   const disabled = useControlDisabled(root.disabled)
   const item = itemClasses(appearance)
   const display = (value: string) => itemLabels?.[value] ?? value
+  const creation = useChoiceCreation(items, display, create && {
+    ...create, unavailable: [...(create.unavailable ?? []), ...(root.value?.map(display) ?? [])],
+  })
   function itemIcon(value: string) {
     const glyph = leading?.(value)
     return glyph && <span aria-hidden className="size-icon-sm shrink-0 [&_svg]:size-full">{glyph}</span>
   }
   return (
-    <Combobox.Root<string, true> multiple items={items} itemToStringLabel={display} autoHighlight {...root} disabled={disabled}
+    <Combobox.Root<string, true> multiple items={items} itemToStringLabel={display} autoHighlight {...root} {...creation?.root} disabled={disabled}
       onValueChange={(next, details) => {
         // Base UI clears a closed combobox on Escape. Leave cancellation to the field.
         if (details.reason === 'escape-key') return details.cancel()
-        onValueChange?.(next, details)
+        if (!creation?.handle(next.at(-1))) onValueChange?.(next, details)
       }}>
       <MultiChoiceEntry {...{ appearance, label, items: itemLabels ? items.map(display) : items, width, emptyLabel, placeholder, arrow, ref }}>
         <Combobox.Value>
@@ -124,7 +129,7 @@ export function MultiChoiceControl({
           {(value: string) => (
             <Combobox.Item key={value} value={value} className={item}>
               {itemIcon(value)}
-              <span className="truncate">{display(value)}</span>
+              <span className="truncate">{creation?.caption(value) ?? display(value)}</span>
               <Combobox.ItemIndicator className="ms-auto">
                 <IconCheck aria-hidden className={iconClass(appearance.size)} />
               </Combobox.ItemIndicator>

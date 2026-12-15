@@ -6,6 +6,7 @@ type endpoint struct{ method, path, summary, status, body string }
 
 var browserOperations = []endpoint{
 	{"GET", "/trash", "Count visible deleted records by object, omitting empty groups", "200", ""},
+	{"POST", "/options", "Find or append an option for an editable choice field", "200", "CreateOption"},
 	{"GET", "/tags", "Read the shared tag catalog including inactive options", "200", ""},
 	{"POST", "/tags", "Find or create a tag for an editable record or private draft", "200", "CreateTag"},
 	{"PUT", "/tags", "Replace the shared tag catalog as administrator", "200", "TagCatalogChange"},

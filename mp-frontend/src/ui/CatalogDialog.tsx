@@ -1,6 +1,6 @@
 import { useLingui } from '@lingui/react'
 import { IconGripVertical, IconPlus, IconRefresh, IconTrash, IconX } from '@tabler/icons-react'
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ButtonControl, dialogSecondary, InputControl } from './ActionControls'
 import { SelectControl } from './ChoiceControls'
 import { CatalogIcon, ColorIconField } from './ColorIconField'
@@ -77,20 +77,39 @@ type Props = {
   onSave: (value: CatalogValue) => void
 }
 
-export function CatalogDialog({ source, dark, creating, tags = false, readOnly, saving, keys, usages,
-  multiUse, error, onReload, onDirty, onClose, onSave }: Props) {
+function savedChoices(source: CatalogOption[], rows: CatalogRow[]) {
+  // Deleting and re-adding the same key before Save is an edit to the
+  // published choice. Preserve its optional external identity.
+  const originals = new Map(source.map(option => [option.key, option]))
+  return rows.map(({ option, fixed }, index) => {
+    const next = cleanOption(option, index)
+    const prior = originals.get(next.key)
+    if (!fixed && prior) next.id = prior.id
+    return next
+  })
+}
+
+type ChoicesProps = Pick<Props, 'dark' | 'tags' | 'readOnly' | 'saving' | 'usages' | 'multiUse' | 'onDirty'> & {
+  options: CatalogOption[]
+  sourcePicker?: ReactNode
+  onChange: (options: CatalogOption[]) => void
+  onBlocked: (blocked: boolean) => void
+}
+
+// A different source gets a fresh editor via its catalog key. Unconfirmed input
+// stays in the entry row and never becomes part of a field definition.
+export function CatalogChoices({ options, sourcePicker, dark, tags = false, readOnly, saving, usages, multiUse,
+  onChange, onBlocked, onDirty }: ChoicesProps) {
   const { i18n } = useLingui()
   const b = (key: string) => i18n._('builder.' + key)
   const t = (key: string) => i18n._('crm.' + key)
-  const [name, rename] = useState(source.name)
-  const [key, setKey] = useState(source.key)
-  const [rows, setRows] = useState<CatalogRow[]>(() => source.options.map(option => ({ option, rowId: option.key, fixed: true })))
+  const [original] = useState(options)
+  const [rows, setRows] = useState<CatalogRow[]>(() => options.map(option => ({ option, rowId: option.key, fixed: true })))
   const [preview, setPreview] = useState<Preview>(tags ? 'pillSoft' : 'listText')
   const language: LabelLanguage = i18n.locale === 'ru' ? 'ru' : 'en'
   const [entry, setEntry] = useState(blank)
   const draft: CatalogRow = { rowId: '$entry', option: entry, fixed: false }
   const [removing, confirm] = useState<CatalogRow>()
-  const [edited, edit] = useState(false)
   const addRow = useRef<HTMLDivElement>(null)
   const focusNew = useRef(false)
   useLayoutEffect(() => {
@@ -99,25 +118,17 @@ export function CatalogDialog({ source, dark, creating, tags = false, readOnly, 
     const inputs = addRow.current?.querySelectorAll('input')
     inputs?.[tags ? 1 : 0]?.focus()
   }, [rows, tags])
-  const title = b(creating ? 'addCatalog' : tags ? 'tagCatalog' : 'editList')
   const input = { ...defaultAppearance, dark }
   const action = { ...input, variant: 'ghost', tone: 'content' } as const
-  const primary = { ...input, variant: 'solid', tone: 'accent' } as const
   const pending = !!(entry.key.trim() || entry.label.trim())
   const complete = !!entry.label.trim() && (tags || !!entry.key.trim())
   const errors = optionIssues(complete ? [...rows, draft] : rows, tags)
   const canAdd = complete && !readOnly && !saving && rows.length < 1000 && !errors.has(draft.rowId)
-  const invalidName = !name.trim() || Array.from(name.trim()).length > 128 || name.includes('\0')
-  const keyRequired = creating || Boolean(source.key)
-  const keyIssue = tags ? undefined : ((keyRequired || key.trim()) && !catalogKey.test(key.trim()) ? b('listKeyHint')
-    : key.trim() && (key.trim() === 'tags' || keys?.includes(key.trim())) ? b('duplicate') : undefined)
-  const cannotSave = !edited || pending || invalidName || !!keyIssue || !!errors.size || !!onReload || saving
-  function dirty() {
-    if (!edited) { edit(true); onDirty?.() }
-  }
+  const blocked = pending || errors.size > 0
+  useLayoutEffect(() => { onBlocked(blocked) }, [blocked, onBlocked])
   function update(next: CatalogRow[]) {
     setRows(next)
-    dirty()
+    onChange(savedChoices(original, next))
   }
   function move(row: CatalogRow, index: number) {
     const from = rows.findIndex(item => item.rowId === row.rowId)
@@ -144,18 +155,6 @@ export function CatalogDialog({ source, dark, creating, tags = false, readOnly, 
     update(rows.filter(entry => entry.rowId !== row.rowId))
     confirm(undefined)
   }
-  function submit() {
-    // Deleting and re-adding the same key before Save is an edit to the
-    // published choice. Preserve its optional external identity.
-    const originals = new Map(source.options.map(option => [option.key, option]))
-    const options = rows.map(({ option, fixed }, index) => {
-      const next = cleanOption(option, index)
-      const prior = originals.get(next.key)
-      if (!fixed && prior) next.id = prior.id
-      return next
-    })
-    onSave({ key: key.trim(), name: name.trim(), options })
-  }
   // Reserve the same trailing column in every row, including lists with an activation action.
   const actions = rows.some(row => row.option.active === false)
     ? 'w-[calc(2*var(--spacing-control-md)+var(--spacing))]' : 'w-control-md'
@@ -166,7 +165,7 @@ export function CatalogDialog({ source, dark, creating, tags = false, readOnly, 
     const issue = errors.get(rowId)
     function change(next: CatalogOption) {
       if (adding) {
-        if (!edited && !pending && (next.key.trim() || next.label.trim())) onDirty?.()
+        if (!pending && (next.key.trim() || next.label.trim())) onDirty?.()
         setEntry(next)
         return
       }
@@ -211,6 +210,74 @@ export function CatalogDialog({ source, dark, creating, tags = false, readOnly, 
   }
   const list = { label: b('values'), emptyLabel: b('noChoices'), data: rows, rowId: (row: CatalogRow) => row.rowId }
   const cells = 'grid min-w-0 grid-cols-1 gap-2.5 @min-[26rem]:grid-cols-2'
+  return <>
+    <div className={cells}>
+      {sourcePicker}
+      <Appearance dark={dark} value={preview} select={setPreview} />
+    </div>
+    <div className="flex min-w-0 items-center justify-between gap-2 ps-1">
+      <h3 className="shrink-0 text-sm font-semibold">{b('values')}</h3>
+      <div role="status" className="min-w-0 truncate text-xs">
+        {errors.size ? <span className="text-danger">{b([...errors.values()][0])}</span>
+          : complete && <span className="text-muted">{b('pendingChoice')}</span>}
+      </div>
+    </div>
+    <div className="flex min-w-0 flex-col gap-1">
+      {(!readOnly || rows.length > 0) && <div aria-hidden className={`sticky top-0 z-10 border-card border-transparent bg-surface py-0.5! text-xs font-medium text-muted ${rowContent(true)}`}>
+        <div className={optionLayout}>
+          <span className="ps-1">{b('colorInList')}</span>
+          <div className={valueColumns}>
+            <span className="ps-1">{b('keyInList')}</span>
+            <span className="ps-1">{b('valueInList')}</span>
+            <span className="hidden ps-1 @min-[33rem]:block">{b('preview')}</span>
+          </div>
+          {!readOnly && <span className={actions} />}
+        </div>
+      </div>}
+      {readOnly ? <RecordList {...list} dragSurface readOnly>{content}</RecordList> : rows.length > 0 &&
+        <RecordList {...list} dragSurface canMove={() => !saving}
+          moveLabel={row => b('moveValue') + ' · ' + (row.option.key || row.option.label)}
+          onReorder={(row, _, to) => move(row, to)}>{content}</RecordList>}
+      {!readOnly && rows.length < 1000 && <div ref={addRow}
+        className={`sticky bottom-0 rounded-lg border-card border-record-divider bg-record-row ${rowContent(true)}`}>
+        {content(draft)}
+      </div>}
+    </div>
+    {rows.length >= 1000 && <p className="text-sm text-muted">{b('optionLimit')}</p>}
+    {removing && <MessageDialog open dark={dark} tone="error" title={i18n._('builder.removeChoiceTitle', {
+      name: optionLabel(removing.option, language) || removing.option.key,
+    })} description={[b('removeChoiceInfo'), usages.join(', ')].filter(Boolean).join(' ')}
+      cancelLabel={t('cancel')} onClose={() => confirm(undefined)}
+      confirm={{ label: b('removeChoiceConfirm'), onClick: () => remove(removing) }} />}
+  </>
+}
+
+export function CatalogDialog({ source, dark, creating, tags = false, readOnly, saving, keys, usages,
+  multiUse, error, onReload, onDirty, onClose, onSave }: Props) {
+  const { i18n } = useLingui()
+  const b = (key: string) => i18n._('builder.' + key)
+  const t = (key: string) => i18n._('crm.' + key)
+  const [name, rename] = useState(source.name)
+  const [key, setKey] = useState(source.key)
+  const [options, setOptions] = useState(source.options)
+  const [blocked, setBlocked] = useState(false)
+  const [edited, edit] = useState(false)
+  const title = b(creating ? 'addCatalog' : tags ? 'tagCatalog' : 'editList')
+  const input = { ...defaultAppearance, dark }
+  const action = { ...input, variant: 'ghost', tone: 'content' } as const
+  const primary = { ...input, variant: 'solid', tone: 'accent' } as const
+  const invalidName = !name.trim() || Array.from(name.trim()).length > 128 || name.includes('\0')
+  const keyRequired = creating || Boolean(source.key)
+  const keyIssue = tags ? undefined : ((keyRequired || key.trim()) && !catalogKey.test(key.trim()) ? b('listKeyHint')
+    : key.trim() && (key.trim() === 'tags' || keys?.includes(key.trim())) ? b('duplicate') : undefined)
+  const cannotSave = !edited || blocked || invalidName || !!keyIssue || !!onReload || saving
+  function dirty() {
+    if (!edited) { edit(true); onDirty?.() }
+  }
+  function submit() {
+    onSave({ key: key.trim(), name: name.trim(), options })
+  }
+  const cells = 'grid min-w-0 grid-cols-1 gap-2.5 @min-[26rem]:grid-cols-2'
   return <Modal open onClose={() => { if (!saving) onClose() }} title={title} initialFocus="dialog">
     <FieldSet usage="admin" locale={i18n.locale}>
       {/* Modal provides 5px insets on both sides. The outside width is two 320px field units. */}
@@ -232,49 +299,17 @@ export function CatalogDialog({ source, dark, creating, tags = false, readOnly, 
                 onValueChange={value => { setKey(value); dirty() }} />}
             </CrmField>
           </div>
-          <div className={cells}>
-            <Appearance dark={dark} value={preview} select={setPreview} />
-          </div>
-          <h3 className="ps-1 text-sm font-semibold">{b('values')}</h3>
-          <div className="flex min-w-0 flex-col gap-1">
-            {(!readOnly || rows.length > 0) && <div aria-hidden className={`sticky top-0 z-10 border-card border-transparent bg-surface py-0.5! text-xs font-medium text-muted ${rowContent(true)}`}>
-              <div className={optionLayout}>
-                <span className="ps-1">{b('colorInList')}</span>
-                <div className={valueColumns}>
-                  <span className="ps-1">{b('keyInList')}</span>
-                  <span className="ps-1">{b('valueInList')}</span>
-                  <span className="hidden ps-1 @min-[33rem]:block">{b('preview')}</span>
-                </div>
-                {!readOnly && <span className={actions} />}
-              </div>
-            </div>}
-            {readOnly ? <RecordList {...list} dragSurface readOnly>{content}</RecordList> : rows.length > 0 &&
-              <RecordList {...list} dragSurface canMove={() => !saving}
-                moveLabel={row => b('moveValue') + ' · ' + (row.option.key || row.option.label)}
-                onReorder={(row, _, to) => move(row, to)}>{content}</RecordList>}
-            {!readOnly && rows.length < 1000 && <div ref={addRow}
-              className={`sticky bottom-0 rounded-lg border-card border-record-divider bg-record-row ${rowContent(true)}`}>
-              {content(draft)}
-            </div>}
-          </div>
-          {rows.length >= 1000 && <p className="text-sm text-muted">{b('optionLimit')}</p>}
+          <CatalogChoices options={source.options} dark={dark} tags={tags} readOnly={readOnly} saving={saving}
+            usages={usages} multiUse={multiUse} onDirty={onDirty} onBlocked={setBlocked}
+            onChange={next => { setOptions(next); dirty() }} />
         </fieldset>
         {error && <Alert dark={dark} tone="error" title={error} />}
         {!readOnly && <footer className="flex flex-wrap items-center justify-end gap-2">
-          <div role="status" className="min-w-0 flex-1 text-xs">
-            {errors.size ? <span className="text-danger">{b([...errors.values()][0])}</span>
-              : complete && <span className="text-muted">{b('pendingChoice')}</span>}
-          </div>
           {onReload && <ButtonControl label={t('reload')} appearance={action} onClick={onReload} />}
           <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={saving} onClick={onClose} />
           <ButtonControl label={b('saveList')} appearance={primary} disabled={cannotSave}
             onClick={submit} />
         </footer>}
-        {removing && <MessageDialog open dark={dark} tone="error" title={i18n._('builder.removeChoiceTitle', {
-          name: optionLabel(removing.option, language) || removing.option.key,
-        })} description={[b('removeChoiceInfo'), usages.join(', ')].filter(Boolean).join(' ')}
-          cancelLabel={t('cancel')} onClose={() => confirm(undefined)}
-          confirm={{ label: b('removeChoiceConfirm'), onClick: () => remove(removing) }} />}
       </div>
     </FieldSet>
   </Modal>

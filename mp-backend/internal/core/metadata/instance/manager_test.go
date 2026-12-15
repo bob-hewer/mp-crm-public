@@ -63,6 +63,9 @@ func newSubmitRecoveryFixture(t *testing.T) *submitRecoveryFixture {
 		PublishObjectACL: func(ctx context.Context, c *metadata.Catalog, revision string, p access.Principal, object string) error {
 			return f.db.PublishObjectACL(ctx, c, revision, p, object)
 		},
+		PublishFieldOption: func(ctx context.Context, c *metadata.Catalog, revision string, p access.Principal, input records.OptionRequest) error {
+			return f.db.PublishFieldOption(ctx, c, revision, p, input)
+		},
 		PublishObjectDefinitions: func(ctx context.Context, c *metadata.Catalog, revision string, p access.Principal, retypes ...metadata.RetypeConfirmation) error {
 			return f.db.PublishObjectDefinitions(ctx, c, revision, p, retypes...)
 		},

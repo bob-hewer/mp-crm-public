@@ -205,6 +205,7 @@ func databaseCatalogService(directory, state string, db *postgres.Service) *publ
 		PublishObjectACL:         db.PublishObjectACL,
 		PublishRoleDefinition:    db.PublishRoleDefinition,
 		PublishObjectDefinitions: db.PublishObjectDefinitions,
+		PublishFieldOption:       db.PublishFieldOption,
 		PublishRestore:           db.PublishRestore,
 		PublishImport:            db.PublishImport,
 		PublishSheetImport:       db.PublishSheetImport,

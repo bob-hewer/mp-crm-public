@@ -71,8 +71,15 @@ type createTagRequest struct {
 
 func (in *createTagRequest) UnmarshalJSON(raw []byte) error {
 	body, err := jsonutil.ParseObject(raw)
+	if err != nil {
+		return records.ErrInvalid
+	}
+	return in.decode(body)
+}
+
+func (in *createTagRequest) decode(body map[string]any) error {
 	label, ok := body["label"].(string)
-	if err != nil || !ok || strings.TrimSpace(label) == "" {
+	if !ok || strings.TrimSpace(label) == "" {
 		return records.ErrInvalid
 	}
 	delete(body, "label")
@@ -92,21 +99,28 @@ func (in *createTagRequest) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-func (rt *Router) createTag(ctx context.Context, p iam.Principal, store tagStore, input createTagRequest) (records.TagCatalog, error) {
-	source := input.source
+func (rt *Router) optionSource(ctx context.Context, p iam.Principal, source records.QuerySource) (records.QuerySource, error) {
 	if source.DraftRevision > 0 {
 		// The draft graph comes only from the current user's trusted draft store.
 		if rt.records.Drafts == nil {
-			return records.TagCatalog{}, records.ErrUnavailable
+			return records.QuerySource{}, records.ErrUnavailable
 		}
 		view, err := rt.records.Drafts.QueryInput(ctx, p, records.Ref{Object: source.Object, ID: source.ID})
 		if err != nil {
-			return records.TagCatalog{}, err
+			return records.QuerySource{}, err
 		}
 		if view.Revision != source.DraftRevision || len(view.Conflicts) != 0 {
-			return records.TagCatalog{}, records.ErrVersionConflict
+			return records.QuerySource{}, records.ErrVersionConflict
 		}
 		source.Draft = &view
+	}
+	return source, nil
+}
+
+func (rt *Router) createTag(ctx context.Context, p iam.Principal, store tagStore, input createTagRequest) (records.TagCatalog, error) {
+	source, err := rt.optionSource(ctx, p, input.source)
+	if err != nil {
+		return records.TagCatalog{}, err
 	}
 	return store.CreateTag(ctx, p, source, input.label, input.locale)
 }
