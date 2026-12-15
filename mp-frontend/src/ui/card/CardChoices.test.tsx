@@ -71,6 +71,7 @@ it('supports arrows, Enter and Escape without submitting the card', async () => 
   const change = vi.fn()
   render(<form onSubmit={event => { event.preventDefault(); submit() }}><Tags change={change} /></form>)
   const add = screen.getByRole('button', { name: 'Add tag' })
+  expect(add.style.getPropertyValue('--color-action-normal-ink')).toBe('var(--color-neutral-ink)')
   add.focus()
   await user.keyboard('{Enter}xyz{Escape}')
   expect(screen.queryByRole('combobox')).not.toBeInTheDocument()

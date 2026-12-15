@@ -60,7 +60,7 @@ export function CardTags({ value, onChange, options, onCreate, locale, dark, con
 
   function entry(candidates: readonly RelationRecord[], add: (tag: RelationRecord) => void) {
     if (input === null) return <Hint content={t('addTag')} trigger={
-      <ButtonControl data-field-view="" ref={addButton} appearance={appearance} leading={<IconPlus />} iconOnly
+      <ButtonControl data-field-view="" ref={addButton} appearance={{ ...appearance, tone: 'content' }} leading={<IconPlus />} iconOnly
         label={t('addTag')} className="w-8!" onClick={() => setInput('')} />
     } />
 
