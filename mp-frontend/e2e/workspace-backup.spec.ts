@@ -67,3 +67,63 @@ test('an administrator previews a compatible subset and verifies the committed c
   await expect(page.getByText('Import completed')).toBeVisible()
   expect(requests).toEqual(['sections', 'preview', 'apply', 'verify', 'verify'])
 })
+
+test('a full transfer shows affected roles and fields before confirmation and keeps the warning counts on the receipt', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const selected = ['entity:Invoice']
+  const unsupported = ['access', 'records:User']
+  const digest = '2'.repeat(64)
+  const requests: string[] = []
+  const warningDetails = [
+    { code: 'legacy_view_color', count: 2, examples: [
+      { section: 'list', object: 'Invoice', field: 'assignee.name', setting: 'tableColoring' },
+    ] },
+    { code: 'legacy_permission_module', count: 13, examples: [
+      { section: 'permissions', role: 'sales_lead', setting: 'tasks.read' },
+    ] },
+  ]
+  await page.route('**/api/web/theme', route => route.fulfill({ json: {
+    theme: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 1, values: {} }, canManage: true,
+  } }))
+  await page.route('**/api/web/admin/imports/legacy/**', route => {
+    const { pathname, searchParams } = new URL(route.request().url())
+    const step = pathname.split('/').at(-1)!
+    requests.push(step)
+    if (step === 'sections') return route.fulfill({ json: { selected, unsupported, restoreAvailable: true } })
+    expect(searchParams.get('restore')).toBe('true')
+    expect(searchParams.get('digest')).toBe(step === 'apply' ? digest : null)
+    return route.fulfill({ json: {
+      selected: [...selected, ...unsupported], unsupported: [], digest, objects: ['Invoice'], records: 3,
+      revision: step === 'apply' ? 'accepted' : 'fixture',
+      warnings: warningDetails.map(item => item.code), warningDetails,
+    } })
+  })
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: { revision: 'accepted' } }))
+  await page.goto('/crm/backup')
+  await page.getByLabel('Configuration ZIP').setInputFiles({
+    name: 'v1.zip', mimeType: 'application/octet-stream', buffer: Buffer.from('archive fixture'),
+  })
+  await page.getByRole('button', { name: 'Inspect archive' }).click()
+  await page.getByRole('button', { name: 'Preview import' }).click()
+  await expect(page.getByText('Import preview with warnings')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Apply transfer' })).toHaveCount(0)
+  const access = page.getByRole('region', { name: 'Access and data' })
+  const toggle = access.getByRole('button', { name: /Occurrences · 13/ })
+  const role = access.getByText(/Permissions.*Role sales_lead.*Setting tasks.read/)
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await toggle.press('Enter')
+  await expect(role).toBeVisible()
+  await toggle.press('Space')
+  await expect(role).toBeHidden()
+  const appearance = page.getByRole('region', { name: 'Appearance' })
+  await appearance.getByRole('button', { name: /Occurrences · 2/ }).click()
+  await expect(appearance.getByText(/List.*Object Invoice.*Field assignee.name.*Setting tableColoring/)).toBeVisible()
+  expect(requests).toEqual(['sections', 'preview'])
+  await page.getByRole('button', { name: 'Transfer with omissions' }).click()
+  await expect(page.getByText('Catalog revision matches the import receipt')).toBeVisible()
+  await expect(page.getByText('Import completed with warnings')).toBeVisible()
+  await expect(page.getByText('Warnings · 2')).toBeVisible()
+  await toggle.click()
+  await expect(role).toBeVisible()
+  expect(requests).toEqual(['sections', 'preview', 'apply'])
+})

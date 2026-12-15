@@ -153,17 +153,19 @@ func TestLegacyPresentationCardDependencyLimit(t *testing.T) {
 func TestLegacyPresentationPlacementWarnings(t *testing.T) {
 	cat := entityCatalog(t, fstest.MapFS{})
 	for _, test := range []struct {
-		kind, data, warning string
+		kind, data, warning, field, setting string
 	}{
-		{"create", `"fields":["name","missing"]`, "legacy_placement_field"},
-		{"create", `"fields":[]`, "legacy_placement_empty"},
-		{"list", `"blocks":[{"rows":[{"columns":[{"fields":["name","name"]}]}]}]`, "legacy_placement_duplicate"},
+		{"create", `"fields":["name","missing"]`, "legacy_placement_field", "missing", "fields"},
+		{"create", `"fields":[]`, "legacy_placement_empty", "", "fields"},
+		{"list", `"blocks":[{"rows":[{"columns":[{"fields":["name","name"]}]}]}]`, "legacy_placement_duplicate", "name", "columns"},
+		{"kanban", `"fields":["name","unknown"]`, "legacy_placement_field", "unknown", "fields"},
 	} {
 		doc := []byte(`{"entity":"Task","kind":"` + test.kind + `","formatVersion":2,` + test.data + `}`)
 		result, err := ConvertPresentation(cat, map[string][]byte{"layout:Task:" + test.kind: doc})
 		if err != nil || !slices.Equal(result.Warnings, []string{test.warning}) {
 			t.Fatal(test.data, err, result.Warnings)
 		}
+		requireLayoutWarning(t, result, test.warning, WarningLocation{Object: "Task", Field: test.field, Section: test.kind, Setting: test.setting})
 	}
 	detail := []byte(`{"entity":"Task","kind":"detail","formatVersion":4,
 		"tabs":[{"id":"first","widgets":[{"kind":"field","field":"dueAt","widthUnits":9,"labelWidth":20}]}]}`)
@@ -229,6 +231,7 @@ func TestLegacyPresentationSectionDuplicates(t *testing.T) {
 	if err != nil || len(result.Layouts) != 2 || !slices.Equal(result.Warnings, []string{"legacy_placement_duplicate"}) {
 		t.Fatal(err, result.Warnings)
 	}
+	requireLayoutWarning(t, result, "legacy_placement_duplicate", WarningLocation{Object: "Task", Field: "deadline", Section: "detail", Setting: "fields"})
 	for _, layout := range result.Layouts {
 		var tabs []cardTab
 		if err := json.Unmarshal(layout.Layout.Content, &tabs); err != nil || len(tabs) != 1 || len(tabs[0].Groups) != 1 ||
@@ -541,6 +544,14 @@ func TestLegacyPresentationRelationTableWarnings(t *testing.T) {
 			if err != nil || len(result.Layouts) != 2 || !slices.Equal(result.Warnings, []string{test.warning}) {
 				t.Fatal(err, result.Warnings)
 			}
+			switch test.warning {
+			case "legacy_relation_filter":
+				requireLayoutWarning(t, result, test.warning, WarningLocation{Object: "Task", Section: "detail", Field: "predecessors", Setting: "filters"})
+			case "legacy_relation_sort":
+				requireLayoutWarning(t, result, test.warning, WarningLocation{Object: "Task", Section: "detail", Field: "predecessors", Setting: "sort"})
+			case "legacy_placement_size":
+				requireLayoutWarning(t, result, test.warning, WarningLocation{Object: "Task", Section: "detail", Field: "dueAt", Setting: "widths"})
+			}
 			table := relationGroups(t, result.Layouts[0], 1)[0].Settings["predecessors"].Tables["Task"]
 			if !slices.Equal(table.Columns, []string{"deadline"}) || len(table.Widths) != 0 || table.Filter != nil || table.Sort != nil {
 				t.Fatal(table)
@@ -664,6 +675,58 @@ func TestLegacyPresentationGlobalCalendar(t *testing.T) {
 	}
 	check(result.Preferences[0], "starts")
 	check(result.Preferences[1], "custom")
+}
+
+func TestLegacyPresentationListImplicitColumns(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{
+		"starts":{"type":"date"},"privateNote":{"type":"short_text","settings":{"presentation":{"list":false}}}
+	}}`)}})
+	for _, test := range []struct{ settings, warningSetting string }{
+		{`"widths":{"starts":170}`, ""},
+		{`"widths":{"starts":170,"privateNote":180}`, "widths"},
+		{`"columns":["starts","privateNote"],"widths":{"starts":170}`, "columns"},
+	} {
+		result, err := ConvertPresentation(cat, map[string][]byte{
+			"instancePreferences": []byte(`{"records":{"Batch":{` + test.settings + `}}}`),
+		})
+		if err != nil || len(result.Preferences) != 1 {
+			t.Fatal(test.settings, err, result.Warnings)
+		}
+		if test.warningSetting == "" {
+			if len(result.Warnings) != 0 {
+				t.Error(test.settings, result.WarningDetails)
+			}
+		} else {
+			requireLayoutWarning(t, result, "legacy_placement_field", WarningLocation{Object: "Batch", Field: "privateNote", Section: "list", Setting: test.warningSetting})
+		}
+		var view struct {
+			Tabs map[string]struct{ Columns []records.ViewColumn }
+		}
+		if err := json.Unmarshal(result.Preferences[0].Values["recordViews.Batch"], &view); err != nil {
+			t.Fatal(err)
+		}
+		columns := view.Tabs["table"].Columns
+		if !slices.Contains(columns, records.ViewColumn{Field: "starts", Width: 170}) ||
+			slices.ContainsFunc(columns, func(c records.ViewColumn) bool { return c.Field == "privateNote" }) {
+			t.Error(test.settings, columns)
+		}
+	}
+}
+
+func TestLegacyPresentationListColumnWarnings(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	for _, test := range []struct{ settings, code, field, setting string }{
+		{`"columns":["name"],"widths":{"name":10}`, "legacy_placement_size", "name", "widths"},
+		{`"columns":[]`, "legacy_placement_empty", "", "columns"},
+	} {
+		result, err := ConvertPresentation(cat, map[string][]byte{
+			"instancePreferences": []byte(`{"records":{"Task":{` + test.settings + `}}}`),
+		})
+		if err != nil || !slices.Equal(result.Warnings, []string{test.code}) {
+			t.Fatal(test.settings, err, result.Warnings)
+		}
+		requireLayoutWarning(t, result, test.code, WarningLocation{Object: "Task", Field: test.field, Section: "list", Setting: test.setting})
+	}
 }
 
 func TestLegacyPresentationSparsePreferences(t *testing.T) {

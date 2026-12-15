@@ -38,6 +38,7 @@ func (f *restoreFixture) RestoreArchive(_ context.Context, p iam.Principal, base
 		f.inspections++
 	}
 	plan.Warn("legacy_ui_palette")
+	plan.Warn("legacy_ui_palette")
 	return base, nil
 }
 
@@ -122,6 +123,16 @@ func TestLegacyImportBrowserRestore(t *testing.T) {
 	}
 	var preview transfer.Review
 	raw := post("preview?restore=true", archive, 200)
+	var summary struct {
+		Details []struct {
+			Code  string
+			Count int
+		} `json:"warningDetails"`
+	}
+	if err := json.Unmarshal([]byte(raw), &summary); err != nil || len(summary.Details) != 1 ||
+		summary.Details[0].Code != "legacy_ui_palette" || summary.Details[0].Count != 2 {
+		t.Fatal("expected one warning code with two occurrences", raw)
+	}
 	if json.Unmarshal([]byte(raw), &preview) != nil || len(preview.Digest) != 64 || len(preview.Unsupported) != 0 ||
 		!slices.Equal(preview.Selected, []string{"access", "records:Deal", "records:User"}) || !slices.Equal(preview.Warnings, []string{"legacy_ui_palette"}) {
 		t.Fatal(raw)

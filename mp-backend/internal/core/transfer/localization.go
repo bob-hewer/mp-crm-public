@@ -206,23 +206,25 @@ func (b *presentationBuilder) checkTranslations(sections map[string][]byte) erro
 	for lang, source := range locales {
 		for object, item := range source.Entities {
 			key := DestinationObject(object)
+			loc := WarningLocation{Object: object, Section: "translations", Setting: lang}
 			if !b.cat.HasRecordObject(key) {
-				b.warn("legacy_ui_translation")
+				b.WarnAt("legacy_ui_translation", loc)
 				continue
 			}
 			text := b.cat.Translations(key)[lang]
 			if item.Singular != "" && item.Singular != text.Label || item.Plural != "" && item.Plural != text.PluralLabel {
-				b.warn("legacy_ui_caption_kept")
+				b.WarnAt("legacy_ui_caption_kept", loc)
 			}
 			for field, name := range item.Fields {
 				target := DestinationField(object, field)
+				loc.Field = field
 				if name == text.Fields[target] {
 					continue
 				}
 				if _, _, ok := b.cat.RecordField(key, target); ok {
-					b.warn("legacy_ui_caption_kept")
+					b.WarnAt("legacy_ui_caption_kept", loc)
 				} else {
-					b.warn("legacy_ui_translation")
+					b.WarnAt("legacy_ui_translation", loc)
 				}
 			}
 		}

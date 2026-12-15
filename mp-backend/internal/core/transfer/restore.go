@@ -70,18 +70,12 @@ type RestorePlan struct {
 	Objects    map[string]json.RawMessage
 	Roles      metadata.RoleKeys
 	Policies   map[string]metadata.ObjectACL
-	Warnings   []string
-	Count      int
+	warningReport
+	Count int
 }
 
 type systemPublisher interface {
 	RestoreArchive(context.Context, access.Principal, string, *RestorePlan, bool) (string, error)
-}
-
-func (p *RestorePlan) Warn(code string) {
-	if !slices.Contains(p.Warnings, code) {
-		p.Warnings = append(p.Warnings, code)
-	}
 }
 
 func (a *Archive) restore(ctx context.Context, actor access.Principal, publisher Publisher, review Review, apply bool) (Review, error) {
@@ -104,7 +98,8 @@ func (a *Archive) restore(ctx context.Context, actor access.Principal, publisher
 	review.Objects = append([]string{}, slices.Sorted(maps.Keys(plan.Objects))...)
 	review.Records = plan.Count
 	slices.Sort(plan.Warnings)
-	review.Warnings = slices.Compact(plan.Warnings)
+	review.Warnings = plan.Warnings
+	review.WarningDetails = plan.WarningDetails
 	return review, nil
 }
 

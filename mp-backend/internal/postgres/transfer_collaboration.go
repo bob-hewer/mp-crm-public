@@ -318,17 +318,19 @@ func (t *recordTx) parseArchivedEvent(data []byte, plan *transfer.RestorePlan) (
 	}
 	event := archivedEvent{Sequence: raw.Sequence, Created: raw.Created, Author: cmp.Or(raw.Author, access.SystemUserID)}
 	event.Object, event.ID = transfer.DestinationObject(raw.Object), raw.Record
+	loc := transfer.WarningLocation{Object: raw.Object, Section: "history"}
 	switch raw.Type {
 	case "record.create", "record.update", "record.restore", "record.delete":
 		event.Action = strings.TrimPrefix(raw.Type, "record.")
 	case "record.calculate":
 		event.Action = "update"
 	default:
-		plan.Warn("legacy_history")
+		plan.WarnAt("legacy_history", loc)
 		return archivedEvent{}, nil
 	}
 	seen := map[string]bool{}
 	for source, value := range changes {
+		loc.Field = source
 		change, ok := value.(map[string]any)
 		identity, _ := change["fieldId"].(string)
 		if !ok || identity == "" {
@@ -342,17 +344,17 @@ func (t *recordTx) parseArchivedEvent(data []byte, plan *transfer.RestorePlan) (
 			// Earlier writers could leave a physical UUID. Only the original
 			// field registry could prove its generation, and v1 omits it.
 			if records.ValidID(identity) {
-				plan.Warn("legacy_history_identity")
+				plan.WarnAt("legacy_history_identity", loc)
 			} else if strings.HasPrefix(identity, "retired:") {
-				plan.Warn("legacy_history_retired")
+				plan.WarnAt("legacy_history_retired", loc)
 			} else {
-				plan.Warn("legacy_history")
+				plan.WarnAt("legacy_history", loc)
 			}
 			continue
 		}
 		change = maps.Clone(change)
 		if !adaptArchivedField(plan, raw.Object, source, field.Type, change) || field.IsCredential() || field.Inactive() {
-			plan.Warn("legacy_history")
+			plan.WarnAt("legacy_history", loc)
 			continue
 		}
 		if raw.Object == "Task" && source == "stageId" {
@@ -384,7 +386,7 @@ func (t *recordTx) parseArchivedEvent(data []byte, plan *transfer.RestorePlan) (
 			return t.archivedHistoryValue(plan, event.Object, key, change[side], dest)
 		}
 		if !convert("after", &after) || !convert("before", &before) {
-			plan.Warn("legacy_history")
+			plan.WarnAt("legacy_history", loc)
 			continue
 		}
 		mergeHistoryValue(&event.Before, before)

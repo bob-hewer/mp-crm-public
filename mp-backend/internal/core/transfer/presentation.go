@@ -28,7 +28,7 @@ type Presentation struct {
 	ViewFavorites  []ImportedStar
 	Seen           []ImportedAssignment
 	TaskOrder      map[string]int64
-	Warnings       []string
+	warningReport
 }
 type ImportedLayout struct {
 	Object, Kind string
@@ -66,9 +66,7 @@ type presentationBuilder struct {
 }
 
 func (b *presentationBuilder) warn(code string) {
-	if !slices.Contains(b.Warnings, code) {
-		b.Warnings = append(b.Warnings, code)
-	}
+	b.Warn(code)
 }
 
 func parsePresentation(raw []byte, target any) bool {
@@ -151,9 +149,9 @@ func (plan *RestorePlan) ConvertPresentation(candidate *metadata.Catalog) (Prese
 			return Presentation{}, err
 		}
 	}
-	for _, defaults := range b.relatedDefaults {
+	for scope, defaults := range b.relatedDefaults {
 		if !defaults.used {
-			b.warn("legacy_relation_view")
+			b.WarnAt("legacy_relation_view", WarningLocation{Object: scope.object, Section: "detail", Setting: "relatedTables"})
 		}
 	}
 	personal := b.Preferences

@@ -62,6 +62,15 @@ func TestRestoreArchivePermissionRules(t *testing.T) {
 	if !slices.Equal(plan.Warnings, []string{"legacy_permission_admin", "legacy_permission_object", "legacy_permission_scope"}) {
 		t.Fatal(plan.Warnings)
 	}
+	for index, expected := range []WarningLocation{
+		{Role: "reader", Section: "permissions", Setting: "jobs.*"},
+		{Role: "reader", Section: "permissions", Setting: "read", Object: "Removed"},
+		{Role: "reader", Section: "permissions", Setting: "delete", Object: "Book"},
+	} {
+		if !slices.Equal(plan.WarningDetails[index].Examples, []WarningLocation{expected}) {
+			t.Fatal(plan.WarningDetails)
+		}
+	}
 	seen := map[string]bool{}
 	for _, g := range plan.Policies["Note"].Grants {
 		if seen[g.Action] || g.Action == metadata.ProtectedFieldsAction {

@@ -51,7 +51,7 @@ func (c *cardBuilder) analyticsGroup(item oldWidget) (cardGroup, string) {
 	} else if object != c.object || src.ObjectKey != c.source {
 		return cardGroup{}, "legacy_layout_analytics_scope"
 	}
-	widget, warning := c.dashboardWidget("", w, nil, relation != "")
+	widget, warning := c.dashboardWidget("", w, nil, relation != "", WarningLocation{Object: c.object, Section: c.kind, Field: src.Field})
 	if warning == "legacy_dashboard_filter" {
 		return cardGroup{}, "legacy_layout_analytics_filter"
 	}

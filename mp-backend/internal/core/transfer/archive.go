@@ -116,13 +116,14 @@ func readMember(file *zip.File) ([]byte, error) {
 }
 
 type Review struct {
-	Warnings    []string `json:"warnings,omitempty"`
-	Digest      string   `json:"digest"`
-	Revision    string   `json:"revision"`
-	Selected    []string `json:"selected"`
-	Unsupported []string `json:"unsupported"`
-	Objects     []string `json:"objects"`
-	Records     int      `json:"records"`
+	WarningDetails []WarningDetail `json:"warningDetails,omitempty"`
+	Warnings       []string        `json:"warnings,omitempty"`
+	Digest         string          `json:"digest"`
+	Revision       string          `json:"revision"`
+	Selected       []string        `json:"selected"`
+	Unsupported    []string        `json:"unsupported"`
+	Objects        []string        `json:"objects"`
+	Records        int             `json:"records"`
 }
 
 func supported(key string) bool {

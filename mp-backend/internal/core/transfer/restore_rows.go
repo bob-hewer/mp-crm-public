@@ -168,10 +168,7 @@ func (p *RestorePlan) systemValues(name, id string, v map[string]any) error {
 		moveValue(v, "dueAt", "deadline")
 		moveValue(v, "taskOutcome", "outcome")
 		if v["status"] == nil {
-			v["status"] = "open"
-			if v["completed"] == true {
-				v["status"] = "completed"
-			}
+			v["status"] = backlogStatus(v)
 		}
 		delete(v, "completed")
 		if v["descriptionMarkdown"] != nil {

@@ -144,10 +144,7 @@ func (s *Service) RestoreArchive(ctx context.Context, p access.Principal, base s
 	if err != nil {
 		return "", err
 	}
-	plan.Presentation = view
-	for _, warning := range view.Warnings {
-		plan.Warn(warning)
-	}
+	plan.SetPresentation(view)
 	if !apply {
 		return base, s.db.PublishRestore(ctx, next, base, p, plan, false)
 	}

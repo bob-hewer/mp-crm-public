@@ -115,6 +115,7 @@ type cardBuilder struct {
 	source string
 	*presentationBuilder
 	object     string
+	kind       string
 	variant    string
 	titleField string
 	hasTitle   bool
@@ -150,16 +151,11 @@ func viewFieldKey(object, key string) string {
 	return key
 }
 
-func (b *presentationBuilder) fieldKey(object, key string) string {
-	key = viewFieldKey(object, key)
-	if !records.ReadableField(b.cat, access.Principal{}, object, key) {
-		b.warn("legacy_placement_field")
-		return ""
-	}
-	return key
+func (c *cardBuilder) warnLayout(code, field, setting string) {
+	c.WarnAt(code, WarningLocation{Object: c.object, Section: c.kind, Field: field, Setting: setting})
 }
 
-func (b *presentationBuilder) titleKey(title, key string) string {
+func (c *cardBuilder) titleKey(title, key string) string {
 	if title != "" || key == "" {
 		return ""
 	}
@@ -167,7 +163,7 @@ func (b *presentationBuilder) titleKey(title, key string) string {
 	case "details", "main", "taskRecordInfo", "taskOverview":
 		return key
 	default:
-		b.warn("legacy_layout_title")
+		c.warnLayout("legacy_layout_title", "", "titleKey")
 		return ""
 	}
 }
@@ -190,8 +186,9 @@ func (c *sectionBuilder) accept(raw string) string {
 	if hiddenCardField(c.object, raw) {
 		return ""
 	}
-	name := c.fieldKey(c.object, raw)
-	if name == "" {
+	name := viewFieldKey(c.object, raw)
+	if !records.ReadableField(c.cat, access.Principal{}, c.object, name) {
+		c.warnLayout("legacy_placement_field", raw, "fields")
 		return ""
 	}
 	// The renderer binds the title from the record schema, independently of
@@ -201,7 +198,7 @@ func (c *sectionBuilder) accept(raw string) string {
 		return ""
 	}
 	if c.placed[name] {
-		c.warn("legacy_placement_duplicate")
+		c.warnLayout("legacy_placement_duplicate", raw, "fields")
 		return ""
 	}
 	c.placed[name] = true
@@ -266,7 +263,7 @@ func (b *presentationBuilder) cardLayout(doc oldLayout, sections map[string][]by
 			for _, desktop := range b.Layouts {
 				if desktop.Object == doc.Entity && desktop.Kind == doc.Kind {
 					if !b.matchesMobile(doc, desktop.Layout) {
-						b.warn("legacy_layout_mobile")
+						b.WarnAt("legacy_layout_mobile", WarningLocation{Object: doc.Entity, Section: doc.Kind, Setting: "mobile"})
 					}
 					return nil
 				}
@@ -285,8 +282,7 @@ func (b *presentationBuilder) cardLayout(doc oldLayout, sections map[string][]by
 	title := b.cat.TitleField(doc.Entity)
 	for key, scope := range doc.TaskFieldScopes {
 		if scope != "all" && !hiddenCardField(doc.Entity, key) && viewFieldKey(doc.Entity, key) != title {
-			b.warn("legacy_layout_task_scope")
-			break
+			b.WarnAt("legacy_layout_task_scope", WarningLocation{Object: doc.Entity, Section: doc.Kind, Field: key, Setting: "taskFieldScopes"})
 		}
 	}
 	if sections["layout:"+source+":compact"] == nil {
@@ -330,7 +326,7 @@ func (b *presentationBuilder) matchesMobile(doc oldLayout, layout records.Layout
 
 func (b *presentationBuilder) storeLayout(source string, doc oldLayout, kind string, variant *oldVariant) error {
 	c := cardBuilder{
-		presentationBuilder: b, source: source, object: doc.Entity, titleField: b.cat.TitleField(doc.Entity),
+		presentationBuilder: b, source: source, object: doc.Entity, kind: kind, titleField: b.cat.TitleField(doc.Entity),
 		fields: []string{}, declared: map[string]bool{},
 	}
 	c.variant = "standard"
@@ -350,7 +346,7 @@ func (b *presentationBuilder) storeLayout(source string, doc oldLayout, kind str
 		}
 		for _, block := range doc.Blocks {
 			group := layoutGroup("fields", block.Title)
-			group.TitleKey = b.titleKey(block.Title, block.TitleKey)
+			group.TitleKey = c.titleKey(block.Title, block.TitleKey)
 			for _, row := range block.Rows {
 				var names []string
 				for _, col := range row.Columns {
@@ -377,7 +373,7 @@ func (b *presentationBuilder) storeLayout(source string, doc oldLayout, kind str
 		}
 	}
 	if len(tabs) == 0 || len(c.fields) == 0 && !c.hasTitle && !hasService(tabs) {
-		b.warn("legacy_placement_empty")
+		c.warnLayout("legacy_placement_empty", "", "fields")
 		return nil
 	}
 	content, err := json.Marshal(tabs)
@@ -407,7 +403,7 @@ func (b *presentationBuilder) viewLayout(doc oldLayout, shared *display) error {
 		if len(doc.Fields) == 0 {
 			return SectionError("legacy_layout")
 		}
-		extra := b.fieldList(object, doc.Fields)
+		extra := b.fieldList(object, doc.Fields, doc.Kind)
 		shared.tab(object, "board")["extra"] = extra
 		return nil
 	}
@@ -424,12 +420,12 @@ func (b *presentationBuilder) viewLayout(doc oldLayout, shared *display) error {
 					return SectionError("legacy_layout")
 				}
 				for _, name := range col.Fields {
-					key := b.listColumn(object, name)
+					key := b.listColumn(object, name, doc.Kind)
 					if key == "" {
 						continue
 					}
 					if seen[key] {
-						b.warn("legacy_placement_duplicate")
+						b.WarnAt("legacy_placement_duplicate", WarningLocation{Object: object, Section: doc.Kind, Field: name, Setting: "columns"})
 						continue
 					}
 					seen[key] = true
@@ -453,7 +449,7 @@ func (b *presentationBuilder) viewLayout(doc oldLayout, shared *display) error {
 func (c *cardBuilder) taskTemplates(source *oldVariant, version int, scopes map[string]string) {
 	var templates map[string][]oldWidget
 	if c.object != "Task" || source.Main == nil || json.Unmarshal(source.TaskListTemplates, &templates) != nil {
-		c.warn("legacy_layout_task_template")
+		c.warnLayout("legacy_layout_task_template", "", "taskListTemplates")
 		return
 	}
 	main := *source.Main
@@ -509,7 +505,7 @@ func (c *cardBuilder) taskTemplates(source *oldVariant, version int, scopes map[
 	project := func(group oldWidget) []cardGroup {
 		preview := *c.presentationBuilder
 		preview.Presentation = Presentation{Views: c.Views}
-		card := cardBuilder{presentationBuilder: &preview, source: c.source, object: c.object, titleField: c.titleField, variant: c.variant, declared: map[string]bool{}}
+		card := cardBuilder{presentationBuilder: &preview, source: c.source, object: c.object, kind: c.kind, titleField: c.titleField, variant: c.variant, declared: map[string]bool{}}
 		return card.section().widgets([]oldWidget{group})
 	}
 	base := project(main)
@@ -517,7 +513,7 @@ func (c *cardBuilder) taskTemplates(source *oldVariant, version int, scopes map[
 		alternate := main
 		alternate.Children = inherit(items)
 		if !reflect.DeepEqual(base, project(alternate)) {
-			c.warn("legacy_layout_task_template")
+			c.warnLayout("legacy_layout_task_template", "", "taskListTemplates")
 			break
 		}
 	}
@@ -624,11 +620,11 @@ func (c *cardBuilder) widgetTabs(source oldVariant, version int, scopes map[stri
 				}
 			case "resources", "resourceLoad":
 				if service == "resources" && c.object == "Task" || service != "resources" && c.object == "PlanningResource" {
-					c.warn("legacy_layout_resources")
+					c.warnLayout("legacy_layout_resources", "", service)
 				}
 				continue
 			default:
-				c.warn("legacy_layout_service")
+				c.warnLayout("legacy_layout_service", "", "services")
 				continue
 			}
 			tab.addSection(cardSection{Columns: 1}, []cardGroup{group})
@@ -684,12 +680,12 @@ func widgetOrder(section oldSection) ([][]oldWidget, bool) {
 	return rows, true
 }
 
-func (c *cardBuilder) labelWidth(width int) int {
+func (c *cardBuilder) labelWidth(field string, width int) int {
 	if width == 0 {
 		return 0
 	}
 	if width < 64 || width > 320 {
-		c.warn("legacy_placement_size")
+		c.warnLayout("legacy_placement_size", field, "labelWidth")
 	}
 	return min(max(64, width), 320)
 }
@@ -715,10 +711,10 @@ func (c *sectionBuilder) widgets(row []oldWidget) []cardGroup {
 				continue
 			}
 			_, kind, _ := c.cat.RecordField(c.object, name)
-			settings := cardPlacement{Title: item.Title, LabelWidth: c.labelWidth(item.LabelWidth), Units: item.WidthUnits}
+			settings := cardPlacement{Title: item.Title, LabelWidth: c.labelWidth(item.Field, item.LabelWidth), Units: item.WidthUnits}
 			if settings.Units < 0 || settings.Units > 8 {
 				settings.Units = 0
-				c.warn("legacy_placement_size")
+				c.warnLayout("legacy_placement_size", item.Field, "widthUnits")
 			}
 			if item.LabelPosition == "top" {
 				settings.Style = "tile"
@@ -729,7 +725,7 @@ func (c *sectionBuilder) widgets(row []oldWidget) []cardGroup {
 			if kind.Relation == "many" || kind.Relation == "parents" {
 				c.relationPlacement(name, item, &settings)
 			} else if item.View != nil || item.MiniTable != nil {
-				c.warn("legacy_layout_relation")
+				c.warnLayout("legacy_layout_relation", item.Field, "view")
 			}
 			if item.Kind == "relation" && kind.Relation != "" {
 				flush()
@@ -765,7 +761,7 @@ func (c *sectionBuilder) widgets(row []oldWidget) []cardGroup {
 						continue
 					}
 					if len(group.Rows) == 0 && item.LabelWidth != 0 {
-						group.LabelWidth = c.labelWidth(item.LabelWidth)
+						group.LabelWidth = c.labelWidth("", item.LabelWidth)
 					}
 					group.Rows = append(group.Rows, part.Rows...)
 					if len(part.Settings) > 0 {
@@ -787,14 +783,14 @@ func (c *sectionBuilder) widgets(row []oldWidget) []cardGroup {
 		case "analytics":
 			group, warning := c.analyticsGroup(item)
 			if warning != "" {
-				c.warn(warning)
+				c.warnLayout(warning, "", "analytics")
 			}
 			if group.Widget != "" {
 				flush()
 				groups = append(groups, group)
 			}
 		default:
-			c.warn("legacy_layout_widget")
+			c.warnLayout("legacy_layout_widget", "", "widgets")
 		}
 	}
 	flush()

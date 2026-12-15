@@ -26,6 +26,33 @@ type oldTaskBoard struct {
 	}
 }
 
+// Presentation is converted before the task records. Both passes must
+// resolve an old stage UUID in the context of its own board.
+func readTaskBoard(row any) (oldTaskBoard, map[string]string, bool) {
+	var src oldTaskBoard
+	if json.Unmarshal(entityJSON(row), &src) != nil || !records.ValidID(src.ID) || src.Definition.ID != src.ID ||
+		src.List == "" || src.Definition.Name == "" {
+		return src, nil, false
+	}
+	roles := map[string]string{"start": "open", "normal": "in_progress", "success": "completed", "failure": "cancelled"}
+	stages := map[string]string{}
+	for _, stage := range src.Definition.Stages {
+		status := roles[stage.Role]
+		if !records.ValidID(stage.ID) || stages[stage.ID] != "" || status == "" {
+			return src, nil, false
+		}
+		stages[stage.ID] = status
+	}
+	return src, stages, true
+}
+
+func backlogStatus(values map[string]any) string {
+	if values["completed"] == true {
+		return "completed"
+	}
+	return "open"
+}
+
 func taskCatalogueRow(id, name string) map[string]any {
 	return map[string]any{
 		"identity":  map[string]any{"id": id, "version": 1},
@@ -121,8 +148,8 @@ func PrepareTaskSettings(plan *RestorePlan) error {
 			// of a record list. The Go board is a record with its own WIP limit.
 			plan.Warn("legacy_task_settings")
 		case "mp_task_board":
-			var src oldTaskBoard
-			if json.Unmarshal(entityJSON(row), &src) != nil || !records.ValidID(src.ID) || src.Definition.ID != src.ID || boards[src.ID] != nil || src.List == "" || src.Definition.Name == "" {
+			src, statuses, ok := readTaskBoard(row)
+			if !ok || boards[src.ID] != nil {
 				return bad
 			}
 			dst := taskCatalogueRow(src.ID, src.Definition.Name)
@@ -138,18 +165,13 @@ func PrepareTaskSettings(plan *RestorePlan) error {
 			for _, typ := range src.Definition.AllowedTypeIDs {
 				bindBoard(typeBoard, typ, src.ID)
 			}
-			roles := map[string]string{"start": "open", "normal": "in_progress", "success": "completed", "failure": "cancelled"}
-			stages[src.ID] = map[string]string{}
-			for _, stage := range src.Definition.Stages {
-				if !records.ValidID(stage.ID) || stages[src.ID][stage.ID] != "" || roles[stage.Role] == "" {
-					return bad
-				}
-				stages[src.ID][stage.ID] = roles[stage.Role]
-				bindBoard(plan.taskHistory["stageId"], stage.ID, roles[stage.Role])
+			stages[src.ID] = statuses
+			for stage, status := range statuses {
+				bindBoard(plan.taskHistory["stageId"], stage, status)
 			}
 			// Stage roles survive; arbitrary transitions and automatic allocation
 			// do not exist on the new TaskBoard contract.
-			plan.Warn("legacy_task_settings")
+			plan.WarnAt("legacy_task_settings", WarningLocation{Object: "Task", Section: "kanban", Setting: "stages"})
 		}
 	}
 	for _, row := range tasks {

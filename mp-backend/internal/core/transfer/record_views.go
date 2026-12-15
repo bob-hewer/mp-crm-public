@@ -53,7 +53,16 @@ func (b *presentationBuilder) objectViews(sections map[string][]byte, d *display
 		}
 		views := property(ui, "recordViews")
 		if table := property(views, "table"); table["coloring"] != nil {
-			b.coloring(object, d.tab(object, "table"), "tableColors", property(table, "coloring"))
+			// V1 list layouts override the earlier object-level rule even
+			// when tableColoring is explicitly null. Do not convert an
+			// inactive rule or warn about it.
+			var list struct{ TableColoring json.RawMessage }
+			if data := sections["layout:"+name+":list"]; data != nil && json.Unmarshal(data, &list) != nil {
+				return SectionError("legacy_layout")
+			}
+			if list.TableColoring == nil {
+				b.coloring(object, d.tab(object, "table"), "tableColors", property(table, "coloring"))
+			}
 		}
 		if src := property(views, "kanban"); src["enabled"] == true {
 			if err := b.boardView(d, object, src); err != nil {
@@ -107,7 +116,7 @@ func (b *presentationBuilder) objectViews(sections map[string][]byte, d *display
 func (b *presentationBuilder) recordOpening(d *display, object string, raw any) {
 	var contexts map[string]map[string]string
 	if json.Unmarshal(entityJSON(raw), &contexts) != nil || contexts == nil {
-		b.warn("legacy_record_opening")
+		b.WarnAt("legacy_record_opening", WarningLocation{Object: object, Section: "settings", Setting: "recordOpening"})
 		return
 	}
 	modes := map[string]string{"standard_drawer": "panel", "full_drawer": "expanded", "standard_modal": "dialog"}
@@ -122,20 +131,20 @@ func (b *presentationBuilder) recordOpening(d *display, object string, raw any) 
 			context, canCreate = "board", true
 		case "taskList":
 			if object != "Task" {
-				b.warn("legacy_record_opening")
+				b.WarnAt("legacy_record_opening", WarningLocation{Object: object, Section: "settings", Setting: source})
 				continue
 			}
 			canCreate = true
 		case "relation", "search", "notification":
 		default:
-			b.warn("legacy_record_opening")
+			b.WarnAt("legacy_record_opening", WarningLocation{Object: object, Section: "settings", Setting: source})
 			continue
 		}
 		converted := map[string]string{}
 		for operation, rawMode := range rules {
 			mode := modes[rawMode]
 			if mode == "" || operation != "view" && !(canCreate && operation == "create") {
-				b.warn("legacy_record_opening")
+				b.WarnAt("legacy_record_opening", WarningLocation{Object: object, Section: "settings", Setting: source + "." + operation})
 				continue
 			}
 			converted[operation] = mode
@@ -158,7 +167,7 @@ func (b *presentationBuilder) boardView(d *display, object string, src map[strin
 	key := viewFieldKey(object, stringValue(src, "statusField"))
 	choices, ok := b.boardOptions(object, key)
 	if !ok {
-		b.warn("legacy_board_group")
+		b.WarnAt("legacy_board_group", WarningLocation{Object: object, Section: "kanban", Field: stringValue(src, "statusField"), Setting: "statusField"})
 		return nil
 	}
 	board := d.tab(object, "board")
@@ -190,7 +199,7 @@ func (b *presentationBuilder) boardView(d *display, object string, src map[strin
 			}
 		}
 		if len(ordered) != len(enabled) {
-			b.warn("legacy_board_columns")
+			b.WarnAt("legacy_board_columns", WarningLocation{Object: object, Section: "kanban", Field: stringValue(src, "statusField"), Setting: "columnOptions"})
 		}
 		if !slices.Equal(visible, ordered) {
 			board["laneOrder"] = ordered
@@ -203,7 +212,7 @@ func (b *presentationBuilder) boardView(d *display, object string, src map[strin
 	if options, _ := src["createInOptions"].([]any); len(options) > 0 {
 		for _, column := range visible {
 			if !slices.Contains(options, any(column)) {
-				b.warn("legacy_board_create")
+				b.WarnAt("legacy_board_create", WarningLocation{Object: object, Section: "kanban", Field: stringValue(src, "statusField"), Setting: "createInOptions"})
 				break
 			}
 		}
@@ -214,7 +223,7 @@ func (b *presentationBuilder) boardView(d *display, object string, src map[strin
 		if attr, _ := b.aggregateField(object, field, op); attr != "" {
 			board["boardTotal"] = map[string]string{"field": field, "op": op}
 		} else {
-			b.warn("legacy_board_aggregate")
+			b.WarnAt("legacy_board_aggregate", WarningLocation{Object: object, Section: "kanban", Field: field, Setting: "aggregate"})
 		}
 	}
 	return nil
@@ -283,7 +292,7 @@ func (b *presentationBuilder) boardOptions(object, key string) ([]string, bool) 
 	return keys, true
 }
 
-func (b *presentationBuilder) colorField(object, old string) string {
+func (b *presentationBuilder) colorField(object, old, section string) string {
 	name := viewFieldKey(object, old)
 	f, _, ok := b.listField(object, name)
 	if ok && f.Type == "enum" {
@@ -296,11 +305,11 @@ func (b *presentationBuilder) colorField(object, old string) string {
 			}
 		}
 	}
-	b.warn("legacy_view_color")
+	b.WarnAt("legacy_view_color", WarningLocation{Object: object, Section: section, Field: old, Setting: "colorField"})
 	return ""
 }
 
-func (b *presentationBuilder) coloringField(object string, spec map[string]any) string {
+func (b *presentationBuilder) coloringField(object, section string, spec map[string]any) string {
 	if spec["enabled"] == false {
 		return ""
 	}
@@ -308,18 +317,22 @@ func (b *presentationBuilder) coloringField(object string, spec map[string]any) 
 	case nil, "", "none":
 		return ""
 	case "field":
-		return b.colorField(object, stringValue(spec, "field"))
+		return b.colorField(object, stringValue(spec, "field"), section)
 	case "conditions":
 		if rules, _ := spec["rules"].([]any); len(rules) == 0 {
 			return ""
 		}
 	}
-	b.warn("legacy_view_color")
+	b.WarnAt("legacy_view_color", WarningLocation{Object: object, Section: section, Setting: "coloring"})
 	return ""
 }
 
 func (b *presentationBuilder) coloring(object string, tab map[string]any, name string, spec map[string]any) {
-	if key := b.coloringField(object, spec); key != "" {
+	section := "table"
+	if name == "boardColors" {
+		section = "kanban"
+	}
+	if key := b.coloringField(object, section, spec); key != "" {
 		tab[name] = map[string]string{"mode": "field", "field": key}
 	}
 }
@@ -355,7 +368,7 @@ func (b *presentationBuilder) calendarMapping(object string, src map[string]any)
 		if !ok || kind.Collection || len(kind.Attributes) != 1 ||
 			kind.Attributes[0].Kind != "date" && kind.Attributes[0].Kind != "datetime" ||
 			key == "endField" && (field == spec["startField"] || kind.Attributes[0].Kind != startKind) {
-			b.warn("legacy_calendar_mapping")
+			b.WarnAt("legacy_calendar_mapping", WarningLocation{Object: object, Section: "calendar", Field: name, Setting: key})
 			continue
 		}
 		if key == "startField" {
@@ -365,16 +378,21 @@ func (b *presentationBuilder) calendarMapping(object string, src map[string]any)
 	}
 	// The v1 renderer used the old color field only without a coloring rule.
 	if coloring := property(src, "coloring"); len(coloring) > 0 {
-		if key := b.coloringField(object, coloring); key != "" {
+		if key := b.coloringField(object, "calendar", coloring); key != "" {
 			spec["colorField"] = key
 		}
 	} else if color := stringValue(src, "colorField"); color != "" {
-		if key := b.colorField(object, color); key != "" {
+		if key := b.colorField(object, color, "calendar"); key != "" {
 			spec["colorField"] = key
 		}
 	}
-	if cards, _ := src["cardFields"].([]any); len(cards) > 0 || stringValue(src, "allDayField") != "" || stringValue(src, "durationField") != "" {
-		b.warn("legacy_calendar_mapping")
+	if cards, _ := src["cardFields"].([]any); len(cards) > 0 {
+		b.WarnAt("legacy_calendar_mapping", WarningLocation{Object: object, Section: "calendar", Setting: "cardFields"})
+	}
+	for _, key := range []string{"allDayField", "durationField"} {
+		if field := stringValue(src, key); field != "" {
+			b.WarnAt("legacy_calendar_mapping", WarningLocation{Object: object, Section: "calendar", Field: field, Setting: key})
+		}
 	}
 	return spec
 }

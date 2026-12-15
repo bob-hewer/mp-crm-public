@@ -47,7 +47,7 @@ func (b *presentationBuilder) dashboard(d *display, raw any) error {
 	ids := map[string]bool{}
 	tabs := []dashboardTab{}
 	start := false
-	for _, tab := range src.Tabs {
+	for tabIndex, tab := range src.Tabs {
 		if tab.ID == "" || ids[tab.ID] || strings.TrimSpace(tab.Title) == "" || len([]rune(tab.Title)) > 200 || len(tab.Widgets) > 100 {
 			return bad
 		}
@@ -65,9 +65,10 @@ func (b *presentationBuilder) dashboard(d *display, raw any) error {
 					return bad
 				}
 			}
-			widget, warning := b.dashboardWidget(d.user, w, src.Filters[w.Analytics.ObjectKey], false)
+			loc := WarningLocation{Object: w.Analytics.ObjectKey, Section: "dashboard", Field: w.Analytics.Field, Tab: tabIndex + 1, Widget: i + 1}
+			widget, warning := b.dashboardWidget(d.user, w, src.Filters[w.Analytics.ObjectKey], false, loc)
 			if warning != "" {
-				b.warn(warning)
+				b.WarnAt(warning, loc)
 			}
 			if widget == nil {
 				continue
@@ -83,7 +84,7 @@ func (b *presentationBuilder) dashboard(d *display, raw any) error {
 	return nil
 }
 
-func (b *presentationBuilder) dashboardWidget(user string, w dashboardPlacement, global []any, cardScope bool) (map[string]any, string) {
+func (b *presentationBuilder) dashboardWidget(user string, w dashboardPlacement, global []any, cardScope bool, loc WarningLocation) (map[string]any, string) {
 	src := w.Analytics
 	object := DestinationObject(src.ObjectKey)
 	// Dashboard widgets have no card scope in v1. A leftover relationField
@@ -132,7 +133,7 @@ func (b *presentationBuilder) dashboardWidget(user string, w dashboardPlacement,
 			}
 		}
 		if len(src.Columns) > 0 {
-			fields := b.fieldList(object, src.Columns)
+			fields := b.fieldList(object, src.Columns, loc.Section)
 			if len(fields) == 0 {
 				return nil, "legacy_dashboard_widget"
 			}
@@ -216,13 +217,25 @@ func (b *presentationBuilder) dashboardWidget(user string, w dashboardPlacement,
 		}
 		delete(result, "group")
 		delete(result, "field")
-		b.warn("legacy_dashboard_chart_table")
+		b.WarnAt("legacy_dashboard_chart_table", loc)
 	} else {
 		result["kind"], result["op"] = kind, op
 	}
 	// The dashboard already shows a legend below each chart.
-	if w.HideTitle || src.Type == "metric" && (src.TextColor != "" || src.Alignment != "" && src.Alignment != "left") {
-		return result, "legacy_dashboard_style"
+	style := func(key string) {
+		loc.Setting = key
+		b.WarnAt("legacy_dashboard_style", loc)
+	}
+	if w.HideTitle {
+		style("hideTitle")
+	}
+	if src.Type == "metric" {
+		if src.TextColor != "" {
+			style("textColor")
+		}
+		if src.Alignment != "" && src.Alignment != "left" {
+			style("alignment")
+		}
 	}
 	return result, ""
 }

@@ -55,12 +55,12 @@ func (p *RestorePlan) prepareTaskCollaboration(rows map[string]any) error {
 			switch kind {
 			case "list":
 				if !ok || list == "" {
-					p.Warn("legacy_task_location")
+					p.WarnAt("legacy_task_location", WarningLocation{Object: "Task", Section: "task", Setting: kind})
 				}
 			case "inbox", "crm":
 				// Current inbox is assignment-based and contexts are record links.
 				// Neither can pin a task to one workspace independently of its links.
-				p.Warn("legacy_task_location")
+				p.WarnAt("legacy_task_location", WarningLocation{Object: "Task", Section: "task", Setting: kind})
 			default:
 				return SectionError("legacy_collaboration")
 			}

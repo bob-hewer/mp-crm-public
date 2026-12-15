@@ -48,7 +48,7 @@ func (b *presentationBuilder) readRelatedDefaults(records map[string]any) {
 			widget, target, ok := strings.Cut(id, ":")
 			var defaults expandedDefaults
 			if !ok || widget == "" || target == "" || json.Unmarshal(entityJSON(item), &defaults) != nil {
-				b.warn("legacy_relation_view")
+				b.WarnAt("legacy_relation_view", WarningLocation{Object: name, Section: "detail", Setting: "relatedTables"})
 				continue
 			}
 			if defaults.Columns != nil || len(defaults.ColumnOrder) > 0 || len(defaults.Widths) > 0 {
@@ -74,13 +74,35 @@ func (c *cardBuilder) expandedTable(target, widget string, base tableColumns, se
 		}
 	}
 	if len(defaults.ColumnOrder) > 0 {
+		order := defaults.ColumnOrder
 		if source.Columns == nil {
-			source.Columns, _ = c.cat.RecordFields(target)
+			// A saved order does not select every field in the new catalog.
+			// Resolve old keys first (for example Task.dueAt became deadline).
+			// A hidden field can trigger a warning only when explicitly named.
+			order = nil
+			for _, raw := range defaults.ColumnOrder {
+				if key := c.tableColumn(target, raw); key != "" {
+					order = append(order, key)
+				} else {
+					c.WarnAt("legacy_placement_field", WarningLocation{Object: target, Field: raw, Section: c.kind, Setting: "columnOrder"})
+				}
+			}
+			fields, _ := c.cat.RecordFields(target)
+			for _, key := range fields {
+				if c.tableColumn(target, key) != "" {
+					source.Columns = append(source.Columns, key)
+				}
+			}
+		}
+		remaining := make(map[string]bool, len(source.Columns))
+		for _, key := range source.Columns {
+			remaining[key] = true
 		}
 		ordered := []string{}
-		for _, key := range slices.Concat(defaults.ColumnOrder, source.Columns) {
-			if slices.Contains(source.Columns, key) && !slices.Contains(ordered, key) {
+		for _, key := range slices.Concat(order, source.Columns) {
+			if remaining[key] {
 				ordered = append(ordered, key)
+				delete(remaining, key)
 			}
 		}
 		source.Columns = ordered
@@ -113,7 +135,7 @@ func (c *cardBuilder) relationPlacement(name string, item oldWidget, settings *c
 		case "list":
 			settings.RelationView = "rows"
 		default:
-			c.warn("legacy_relation_view")
+			c.warnLayout("legacy_relation_view", item.Field, "display")
 			settings.RelationView = "rows"
 		}
 	} else if item.CollectionStyle == "chips" {
@@ -128,17 +150,17 @@ func (c *cardBuilder) relationPlacement(name string, item oldWidget, settings *c
 		if len(view.Views) > 0 && !slices.Equal(view.Views, []string{"table"}) ||
 			configured(view.CardFields) || configured(view.CalendarFields) ||
 			settings.RelationView != "table" && (len(view.Columns) > 0 || len(view.Widths) > 0) {
-			c.warn("legacy_relation_view")
+			c.warnLayout("legacy_relation_view", item.Field, "view")
 		}
 		if configured(view.Colors) {
-			c.warn("legacy_view_color")
+			c.warnLayout("legacy_view_color", item.Field, "colors")
 		}
 		if settings.RelationView != "table" {
 			if configured(view.Filters) {
-				c.warn("legacy_relation_filter")
+				c.warnLayout("legacy_relation_filter", item.Field, "filters")
 			}
 			if configured(view.Sort) {
-				c.warn("legacy_relation_sort")
+				c.warnLayout("legacy_relation_sort", item.Field, "sort")
 			}
 		}
 	}
@@ -147,7 +169,7 @@ func (c *cardBuilder) relationPlacement(name string, item oldWidget, settings *c
 	} else if item.MiniTable != nil {
 		for _, id := range item.MiniTable.Presets {
 			if id != "" {
-				c.warn("legacy_relation_preset")
+				c.warnLayout("legacy_relation_preset", item.Field, "presets")
 				break
 			}
 		}
@@ -164,7 +186,7 @@ func (c *cardBuilder) relationTables(name string, item oldWidget) map[string]rel
 				continue
 			}
 			if !slices.Contains(targets, target) || presets[target] != "" {
-				c.warn("legacy_relation_preset")
+				c.warnLayout("legacy_relation_preset", item.Field, "presets")
 				continue
 			}
 			presets[target] = item.MiniTable.Presets[raw]
@@ -180,7 +202,7 @@ func (c *cardBuilder) relationTables(name string, item oldWidget) map[string]rel
 			if preset, found := catalog.MiniTablePresets[id]; found {
 				source, ok = preset, true
 			} else {
-				c.warn("legacy_relation_preset")
+				c.warnLayout("legacy_relation_preset", item.Field, "presets")
 			}
 		}
 		var table relationTable
@@ -202,7 +224,7 @@ func (c *cardBuilder) relationTables(name string, item oldWidget) map[string]rel
 				// An explicit empty map resets widths inherited from the mini table.
 				table.ExpandedWidths = expanded.Widths
 			}
-			c.tableQuery(target, view, &table)
+			c.tableQuery(target, item.Field, view, &table)
 		}
 		if table.Columns != nil || len(table.Widths) != 0 || table.ExpandedColumns != nil || table.ExpandedWidths != nil || table.Filter != nil || table.Sort != nil {
 			tables[target] = table
@@ -236,10 +258,14 @@ func (b *presentationBuilder) listField(object, key string) (metadata.Field, met
 	return field, kind, ok
 }
 
-func (b *presentationBuilder) listColumn(object, raw string) string {
+func (b *presentationBuilder) listColumn(object, raw, section string) string {
 	key := viewFieldKey(object, raw)
 	if _, _, visible := b.listField(object, key); !visible {
-		b.warn("legacy_placement_field")
+		setting := "columns"
+		if section == "kanban" {
+			setting = "fields"
+		}
+		b.WarnAt("legacy_placement_field", WarningLocation{Object: object, Field: raw, Section: section, Setting: setting})
 		return ""
 	}
 	return key
@@ -276,21 +302,24 @@ func (c *cardBuilder) tableColumn(target, raw string) string {
 
 func (c *cardBuilder) tableColumns(target string, source tableColumns) tableColumns {
 	result := tableColumns{Widths: map[string]int{}}
+	warn := func(code, field, setting string) {
+		c.WarnAt(code, WarningLocation{Object: target, Field: field, Section: c.kind, Setting: setting})
+	}
 	if source.Columns != nil && len(source.Columns) == 0 {
 		result.Columns = []string{}
 	}
 	for _, raw := range source.Columns {
 		key := c.tableColumn(target, raw)
 		if key == "" {
-			c.warn("legacy_placement_field")
+			warn("legacy_placement_field", raw, "columns")
 			continue
 		}
 		if slices.Contains(result.Columns, key) {
-			c.warn("legacy_placement_duplicate")
+			warn("legacy_placement_duplicate", raw, "columns")
 			continue
 		}
 		if len(result.Columns) == 100 {
-			c.warn("legacy_placement_limit")
+			warn("legacy_placement_limit", raw, "columns")
 			break
 		}
 		result.Columns = append(result.Columns, key)
@@ -299,19 +328,19 @@ func (c *cardBuilder) tableColumns(target string, source tableColumns) tableColu
 	for _, raw := range slices.Sorted(maps.Keys(source.Widths)) {
 		key, width := c.tableColumn(target, raw), source.Widths[raw]
 		if key == "" {
-			c.warn("legacy_placement_field")
+			warn("legacy_placement_field", raw, "widths")
 			continue
 		}
 		if width < 60 || width > 1600 {
-			c.warn("legacy_placement_size")
+			warn("legacy_placement_size", raw, "widths")
 			continue
 		}
 		if result.Widths[key] != 0 {
-			c.warn("legacy_placement_duplicate")
+			warn("legacy_placement_duplicate", raw, "widths")
 			continue
 		}
 		if len(result.Widths) == 100 {
-			c.warn("legacy_placement_limit")
+			warn("legacy_placement_limit", raw, "widths")
 			break
 		}
 		result.Widths[key] = width
@@ -338,12 +367,12 @@ func (c *presentationBuilder) tableAttribute(target, raw string, sort bool) stri
 	return key
 }
 
-func (c *cardBuilder) tableQuery(target string, view *oldRelationView, table *relationTable) {
+func (c *cardBuilder) tableQuery(target, relation string, view *oldRelationView, table *relationTable) {
 	if configured(view.Filters) {
 		if filter, ok := c.tableFilter(target, view.Filters); ok {
 			table.Filter = filter
 		} else {
-			c.warn("legacy_relation_filter")
+			c.warnLayout("legacy_relation_filter", relation, "filters")
 		}
 	}
 	if !configured(view.Sort) {
@@ -352,7 +381,7 @@ func (c *cardBuilder) tableQuery(target string, view *oldRelationView, table *re
 	sort, err := jsonutil.ParseObject(view.Sort)
 	name, direction := c.tableAttribute(target, stringValue(sort, "field"), true), stringValue(sort, "direction")
 	if err != nil || !entityKeys(sort, "field", "direction") || direction != "asc" && direction != "desc" || name == "" {
-		c.warn("legacy_relation_sort")
+		c.warnLayout("legacy_relation_sort", relation, "sort")
 		return
 	}
 	table.Sort = []records.QuerySort{{Field: name, Desc: direction == "desc"}}

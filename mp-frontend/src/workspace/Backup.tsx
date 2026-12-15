@@ -15,6 +15,7 @@ import { FieldSet } from '../ui/field-presentation'
 import { RecordList } from '../ui/records/RecordList'
 import { RecordTable } from '../ui/records/RecordTable'
 import { textClasses } from '../ui/typography'
+import { BackupWarnings, mergeWarnings, warningReport } from './BackupWarnings'
 import { TextEntry } from './BuilderFields'
 import { quiet, useLabels, type Screen } from './runtime'
 import { objectKey } from './schema'
@@ -27,7 +28,7 @@ const inventory = z.object({
 const catalog = z.object({ revision: z.string().min(1) })
 const review = inventory.extend({
   ...catalog.shape, digest: z.string().regex(/^[0-9a-f]{64}$/), objects: objectKey.array(), records: z.int().nonnegative(),
-  warnings: z.string().array().optional(),
+  ...warningReport.shape,
 })
 const uuid = z.guid().lowercase().refine(value => value !== '00000000-0000-0000-0000-000000000000')
 const fieldKey = /^[a-z][A-Za-z0-9]{0,127}$/
@@ -200,8 +201,7 @@ export function Backup({ dark, csrfToken, embedded, onRestored }: Props) {
   useEffect(() => {
     if (result) summary.current?.scrollIntoView?.({ block: 'nearest' })
   }, [result])
-  // An apply response can omit notices already reported by the preview.
-  const warnings = [...new Set([...(preview.data?.result.warnings ?? []), ...(receipt?.warnings ?? [])])]
+  const warnings = mergeWarnings(preview.data?.result, receipt)
   const incomplete = warnings.length > 0
   const summaryTitle = receipt ? incomplete ? 'incomplete' : 'accepted' : incomplete ? 'incompletePreview' : 'summary'
   const sectionKeys = complete ? result?.selected ?? selected : unsupported
@@ -325,11 +325,7 @@ export function Backup({ dark, csrfToken, embedded, onRestored }: Props) {
           <ButtonControl label={b('retry')} appearance={secondary} disabled={busy} className="justify-self-start"
             onClick={() => verify.mutate()} />
         </div>}
-        {incomplete && <Alert tone="warning" dark={dark} title={b('warnings') + ' · ' + warnings.length}
-          description={<span className="grid gap-1">
-            {warnings.map(code => <span key={code}>{Object.hasOwn(i18n.messages, 'backup.warning.' + code)
-              ? b('warning.' + code) : b('unknownWarning')}</span>)}
-          </span>} />}
+        {incomplete && <BackupWarnings dark={dark} warnings={warnings} />}
         {result && !!result.objects.length && <CardSection dark={dark} key={receipt ? 'imported' : 'preview'}
           title={b('objectList')} expanded={!receipt}>
           <p className="text-sm wrap-anywhere">{result.objects.join(', ')}</p>

@@ -1,6 +1,6 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -35,12 +35,13 @@ async function mount(...responses: (Response | Error)[]) {
   vi.stubGlobal('fetch', calls)
   const client = new QueryClient()
   client.setQueryData(['crm', 'schema', 'Invoice'], { revision: 'v1' })
-  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+  const i18n = createI18n(['en'])
+  render(<I18nProvider i18n={i18n}><QueryClientProvider client={client}>
     <MemoryRouter><Backup dark={false} csrfToken="csrf" /></MemoryRouter>
   </QueryClientProvider></I18nProvider>)
   await userEvent.upload(screen.getByLabelText('Configuration ZIP'), file)
   await click('Inspect archive')
-  return { calls, file, client }
+  return { calls, file, client, i18n }
 }
 
 it('offers a full transfer by default and submits the same ZIP, even for more than 200 records', async () => {
@@ -158,6 +159,94 @@ it('keeps omissions visible after the receipt and revision check, including arch
   expect(screen.queryByText('Import completed')).toBeNull()
 })
 
+it('groups import consequences, merging examples and counts without counting the same conversion twice', async () => {
+  const permissions = { code: 'legacy_permission_admin', count: 8, examples: [
+    { section: 'permissions', role: 'sales_lead', setting: 'jobs.*' },
+  ] }
+  const field = { object: 'Invoice', section: 'compact', field: 'assignee.name', setting: 'columnOrder' }
+  const placement = { code: 'legacy_placement_field', count: 7, examples: [field] }
+  await mount(Response.json(entire), Response.json({ ...restored,
+    warnings: ['legacy_view_color', permissions.code, placement.code],
+    warningDetails: [permissions, placement, { code: 'legacy_view_color', count: 3 }],
+  }), Response.json({ ...restored, warningDetails: [
+    permissions, { ...placement, examples: [field, { ...field, field: '$createdAt' }] },
+    { code: 'legacy_history', count: 4 },
+  ] }), Response.json({ revision: restored.revision }))
+  await click('Preview import')
+  await screen.findByText('Warnings · 3')
+  const access = screen.getByRole('region', { name: 'Access and data' })
+  expect(access).toHaveTextContent(/administrative actions/)
+  const settings = screen.getByRole('region', { name: 'Settings and behavior' })
+  expect(settings).toHaveTextContent(/unavailable field/)
+  const appearance = screen.getByRole('region', { name: 'Appearance' })
+  expect(appearance).toHaveTextContent(/color rules/)
+  expect(appearance).toHaveTextContent('Occurrences · 3')
+  expect(within(appearance).queryByRole('button')).toBeNull()
+  const toggle = within(access).getByRole('button', { name: /Occurrences · 8.*administrative actions/ })
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await userEvent.click(toggle)
+  expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  expect(access).toHaveTextContent(/Permissions.*Role.*sales_lead.*Setting.*jobs\.\*/)
+  await click('Transfer with omissions')
+  await screen.findByText('Catalog revision matches the import receipt')
+  expect(screen.getByText('Warnings · 4')).toBeVisible()
+  expect(screen.getByText('Occurrences · 8')).toBeVisible()
+  expect(screen.getByText('Occurrences · 3')).toBeVisible()
+  expect(screen.getByText('Occurrences · 4')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: /Occurrences · 7.*unavailable field/ }))
+  expect(screen.getByText(/Compact card.*Object.*Invoice.*Field.*assignee.name.*Setting.*columnOrder/)).toBeVisible()
+  expect(screen.getByText(/Compact card.*\$createdAt/)).toBeVisible()
+})
+
+it('requires confirmation even with details alone and only shows bounded schema identifiers', async () => {
+  await mount(Response.json(entire), Response.json({ ...restored, warningDetails: [
+    { code: 'private code', count: 9, examples: [{ object: 'Private', field: 'private', setting: 'private' }] },
+    { code: 'legacy_placement_field', count: 6, examples: [
+      { section: 'private', field: 'private text', object: 'private name', setting: 'private value', role: 'private name' },
+      ...Array.from({ length: 6 }, (_, index) => ({ object: 'Invoice', field: 'ref' + index, params: 'private content' })),
+    ] },
+  ] }))
+  await click('Preview import')
+  await screen.findByText('Import preview with warnings')
+  expect(button('Transfer with omissions')).toBeEnabled()
+  expect(screen.queryByRole('button', { name: 'Apply transfer' })).toBeNull()
+  expect(screen.getByText('Some archive data is unsupported')).toBeVisible()
+  expect(screen.getByText('Occurrences · 9')).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Occurrences · 9/ })).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: /Occurrences · 6.*unavailable field/ }))
+  expect(screen.getAllByText(/Invoice.*ref/)).toHaveLength(5)
+  expect(document.body).not.toHaveTextContent(/private|ref5/i)
+})
+
+it('locates a dashboard widget without exposing its contents', async () => {
+  const { i18n } = await mount(Response.json(entire), Response.json({ ...restored, warningDetails: [
+    { code: 'legacy_dashboard_style', count: 1, examples: [
+      { section: 'dashboard', object: 'Task', tab: 1, widget: 2, setting: 'alignment', title: 'Private text' },
+    ] },
+  ] }))
+  await click('Preview import')
+  await screen.findByText('Warnings · 1')
+  act(() => i18n.activate('ru'))
+  await userEvent.click(screen.getByRole('button', { name: /Срабатываний · 1/ }))
+  expect(screen.getByText(/Вкладка 1.*Виджет 2.*выравнивание/)).toBeVisible()
+  expect(document.body).not.toHaveTextContent('Private text')
+})
+
+it('distinguishes an archived schedule from a task deadline setting in Russian', async () => {
+  const { i18n } = await mount(Response.json(entire), Response.json({ ...restored, warningDetails: [
+    { code: 'legacy_object_schedule', count: 12, examples: [
+      { section: 'settings', object: 'Visit', field: 'start', setting: 'schedule.archived' },
+      { section: 'settings', object: 'Invoice', field: 'due', setting: 'taskDeadlineField' },
+    ] },
+  ] }))
+  await click('Preview import')
+  await screen.findByText('Warnings · 1')
+  act(() => i18n.activate('ru'))
+  await userEvent.click(screen.getByRole('button', { name: /Срабатываний · 12/ }))
+  expect(screen.getByText(/Настройки.*Объект Visit.*Поле start.*архивное расписание/)).toBeVisible()
+  expect(screen.getByText(/Настройки.*Объект Invoice.*Поле due.*срок задачи/)).toBeVisible()
+})
+
 it('requires explicit selection, preserves the ZIP and mapping, then verifies the accepted revision', async () => {
   const { calls, file, client } = await mount(Response.json(inventory), Response.json(review),
     Response.json(imported), Response.json({ revision: 'v2' }))
@@ -272,7 +361,7 @@ it('explains which relation setting was lost and distinguishes layout sizes from
   expect(screen.getByText(/owner other than its author/)).toBeVisible()
   expect(screen.getByText(/administrative actions/)).toBeVisible()
   expect(screen.getByText(/owner or group field/)).toBeVisible()
-  expect(screen.getByText(/without their own destination table/)).toBeVisible()
+  expect(screen.getByText(/performers.*resource permissions/)).toBeVisible()
   expect(screen.queryByText(/same section or list/)).toBeNull()
 })
 

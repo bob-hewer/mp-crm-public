@@ -88,6 +88,7 @@ func (p *RestorePlan) adaptDefinitions(current *metadata.Catalog, sections map[s
 		}
 		if ui := property(doc, "ui"); ui != nil {
 			for setting := range ui {
+				loc := WarningLocation{Object: name, Section: "settings", Setting: setting}
 				switch setting {
 				case "navigation":
 					if nav := property(ui, "navigation"); nav != nil && nav["visible"] == nil {
@@ -107,20 +108,29 @@ func (p *RestorePlan) adaptDefinitions(current *metadata.Catalog, sections map[s
 					// V1 retained this in the contract after moving all opening
 					// decisions to the per-context recordOpening document.
 					if ui[setting] != "page" && ui[setting] != "side_panel" {
-						p.Warn("legacy_record_opening")
+						p.WarnAt("legacy_record_opening", loc)
 					}
 				case "tasksEnabled":
 					if ui[setting] != false {
-						p.Warn("legacy_object_tasks")
+						p.WarnAt("legacy_object_tasks", loc)
 					}
 				case "bookingEnabled":
 					if ui[setting] != false {
-						p.Warn("legacy_object_booking")
+						p.WarnAt("legacy_object_booking", loc)
 					}
 				case "schedule", "taskDeadlineField":
-					p.Warn("legacy_object_schedule")
+					if setting == "taskDeadlineField" {
+						loc.Field = stringValue(ui, setting)
+					} else {
+						schedule := property(ui, setting)
+						loc.Field = stringValue(property(schedule, "mapping"), "startField")
+						if schedule["archived"] == true {
+							loc.Setting = "schedule.archived"
+						}
+					}
+					p.WarnAt("legacy_object_schedule", loc)
 				default:
-					p.Warn("legacy_ui_object")
+					p.WarnAt("legacy_ui_object", loc)
 				}
 				delete(ui, setting)
 			}
@@ -222,7 +232,7 @@ func (p *RestorePlan) permissions() error {
 				return bad
 			}
 			if scope == "all" {
-				p.grantAdministration(r.Role, resource, r.Action)
+				p.grantAdministration(r.Role, byID[r.Role], resource, r.Action)
 			}
 			continue
 		}
@@ -234,7 +244,7 @@ func (p *RestorePlan) permissions() error {
 		}
 		if _, ok := p.Policies[r.Object]; !ok && r.Object != "*" {
 			if scope != "denied" {
-				p.Warn("legacy_permission_object")
+				p.WarnAt("legacy_permission_object", WarningLocation{Object: r.Object, Role: byID[r.Role], Section: "permissions", Setting: r.Action, Field: field})
 			}
 			continue
 		}
@@ -299,7 +309,7 @@ func (p *RestorePlan) permissions() error {
 				ownerMatch[r.Object] = match
 			}
 			if !match {
-				p.Warn("legacy_permission_folder")
+				p.WarnAt("legacy_permission_folder", WarningLocation{Object: r.Object, Role: byID[r.Role], Section: "permissions", Setting: r.Action})
 				continue
 			}
 			// V1 group scope on these two objects had no group relation.
@@ -308,7 +318,7 @@ func (p *RestorePlan) permissions() error {
 			}
 		}
 		if scope == "group" && policy.GroupField == "" || scope == "own" && policy.OwnerField == "" {
-			p.Warn("legacy_permission_scope")
+			p.WarnAt("legacy_permission_scope", WarningLocation{Object: r.Object, Role: byID[r.Role], Section: "permissions", Setting: r.Action})
 			continue
 		}
 		restrictions := fields[r]
@@ -334,11 +344,12 @@ func (p *RestorePlan) permissions() error {
 // protected_fields. New platform permissions require a separate decision.
 var legacyActions = []string{"read", "create", "update", "archive", "restore", "delete", "relate", "assign", "read_feed", "comment", "attach"}
 
-func (p *RestorePlan) grantAdministration(role, resource, action string) {
+func (p *RestorePlan) grantAdministration(role, roleKey, resource, action string) {
+	loc := WarningLocation{Role: roleKey, Section: "permissions", Setting: resource + "." + action}
 	if action == "read" && (resource == "crm" || resource == "tasks") {
 		// V1 had separate module entry permissions. Neither is a grant
 		// to administer an object or to read its records.
-		p.Warn("legacy_permission_module")
+		p.WarnAt("legacy_permission_module", loc)
 		return
 	}
 	var supported []string
@@ -350,7 +361,7 @@ func (p *RestorePlan) grantAdministration(role, resource, action string) {
 	}
 	if action == "*" || !slices.Contains(supported, action) {
 		// The old action set also includes operations without a native match.
-		p.Warn("legacy_permission_admin")
+		p.WarnAt("legacy_permission_admin", loc)
 	}
 	for _, op := range supported {
 		if action != "*" && action != op {

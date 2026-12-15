@@ -138,12 +138,12 @@ func TestLegacyBooleanBoardPosition(t *testing.T) {
 	id := records.NewID()
 	data := map[string]any{"status_field_id": "Batch.sent", "column_key": "v:false", "record_id": id}
 	rows := map[string]any{id: map[string]any{"values": map[string]any{"sent": false}}}
-	got, ok := b.boardPosition("Batch", data, rows, 100)
+	got, ok := b.boardPosition("Batch", data, rows, 100, nil)
 	if !ok || got.Column != "v:false" {
 		t.Fatal(got)
 	}
 	data["column_key"] = "u"
-	if _, ok := b.boardPosition("Batch", data, rows, 100); ok {
+	if _, ok := b.boardPosition("Batch", data, rows, 100, nil); ok {
 		t.Fatal("false treated as unassigned")
 	}
 }
@@ -193,6 +193,45 @@ func TestLegacyPresentationExpandedTableDefaults(t *testing.T) {
 			table.ExpandedWidths["name"] != 180 || table.ExpandedWidths["owner.login"] != 250 || table.ExpandedWidths["ends"] != 220 ||
 			!strings.Contains(string(table.Filter), `"value":{"field":"starts"}`) {
 			t.Fatal(table)
+		}
+	}
+}
+
+func TestLegacyPresentationExpandedTableImplicitColumns(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{"lines":{"type":"relation_many"},"starts":{"type":"date"},"description":{"type":"rich_text"}},"relations":{"lines":{"targets":["Batch"]}}}`)}})
+	for _, test := range []struct {
+		settings, warningSetting string
+		implicit                 bool
+	}{
+		{`"columnOrder":["starts"]`, "", true},
+		{`"columnOrder":["starts","description"]`, "columnOrder", true},
+		{`"columnOrder":["starts"],"columns":["description","starts"]`, "columns", false},
+		{`"columnOrder":["starts"],"widths":{"description":230}`, "widths", true},
+	} {
+		sections := map[string][]byte{
+			"layout:Batch:detail": []byte(`{"entity":"Batch","kind":"detail","formatVersion":5,
+			"tabs":[{"id":"a","widgets":[{"kind":"relation","id":"rows","field":"lines","view":{"views":["table"]}}]}],
+			"cardTabs":[{"id":"home","sectionIds":["a"]}]}`),
+			"instancePreferences": []byte(`{"records":{"Batch":{"relatedTables":{"rows:Batch":{` + test.settings + `}}}}}`),
+		}
+		result, err := ConvertPresentation(cat, sections)
+		var want []string
+		if test.warningSetting != "" {
+			want = []string{"legacy_placement_field"}
+		}
+		if err != nil || len(result.Layouts) != 2 || !slices.Equal(result.Warnings, want) {
+			t.Errorf("%s: %v, %v", test.settings, err, result.Warnings)
+			continue
+		}
+		for _, layout := range result.Layouts {
+			table := relationGroups(t, layout, 1)[0].Settings["lines"].Tables["Batch"]
+			if len(table.ExpandedColumns) == 0 || table.ExpandedColumns[0] != "starts" ||
+				slices.Contains(table.ExpandedColumns, "name") != test.implicit || slices.Contains(table.ExpandedColumns, "description") || table.Columns != nil {
+				t.Error(test.settings, table)
+			}
+			if test.warningSetting != "" {
+				requireLayoutWarning(t, result, "legacy_placement_field", WarningLocation{Object: "Batch", Section: layout.Kind, Field: "description", Setting: test.warningSetting})
+			}
 		}
 	}
 }

@@ -7,6 +7,16 @@ import (
 	"testing/fstest"
 )
 
+func requireLayoutWarning(t *testing.T, result Presentation, code string, location WarningLocation) {
+	t.Helper()
+	for _, issue := range result.WarningDetails {
+		if issue.Code == code && slices.Contains(issue.Examples, location) {
+			return
+		}
+	}
+	t.Fatalf("missing %s at %+v in %+v", code, location, result.WarningDetails)
+}
+
 func TestLegacyMobileLayouts(t *testing.T) {
 	cat := entityCatalog(t, fstest.MapFS{})
 	const desktop = `{"entity":"Task","kind":"create","formatVersion":2,
@@ -52,6 +62,10 @@ func TestLegacyTaskTemplates(t *testing.T) {
 		if err != nil || !slices.Equal(result.Warnings, test.warnings) || len(result.Layouts) != 2 {
 			t.Fatal(test.scope, err, result.Warnings)
 		}
+		if test.scope == "inbox" {
+			requireLayoutWarning(t, result, "legacy_layout_task_scope", WarningLocation{Object: "Task", Field: "dueAt", Section: "detail", Setting: "taskFieldScopes"})
+			requireLayoutWarning(t, result, "legacy_layout_task_template", WarningLocation{Object: "Task", Section: "detail", Setting: "taskListTemplates"})
+		}
 		for _, layout := range result.Layouts {
 			if !slices.Equal(layout.Layout.Fields, test.fields) {
 				t.Fatal(test.scope, layout.Layout.Fields)
@@ -96,6 +110,9 @@ func TestLegacyLayoutWidgetWarnings(t *testing.T) {
 	if err != nil || !slices.Equal(result.Warnings, want) || len(result.Layouts) != 2 {
 		t.Fatal(err, result.Warnings)
 	}
+	requireLayoutWarning(t, result, "legacy_layout_resources", WarningLocation{Object: "Task", Section: "detail", Setting: "resources"})
+	requireLayoutWarning(t, result, "legacy_layout_relation", WarningLocation{Object: "Task", Field: "lists", Section: "detail", Setting: "view"})
+	requireLayoutWarning(t, result, "legacy_layout_analytics", WarningLocation{Object: "Task", Section: "detail", Setting: "analytics"})
 	for _, layout := range result.Layouts {
 		var tabs []cardTab
 		if err := json.Unmarshal(layout.Layout.Content, &tabs); err != nil || len(tabs) != 2 || !tabs[0].Start ||

@@ -15,7 +15,45 @@ type BoardPosition struct {
 	Rank                          int64
 }
 
-func (b *presentationBuilder) boardPosition(owner string, values, rows map[string]any, rank int64) (BoardPosition, bool) {
+type taskBoardStages map[string]map[string]string
+
+func sourceTaskStages(settings map[string]any) taskBoardStages {
+	stages := taskBoardStages{}
+	for key, row := range settings {
+		if table, _, _ := strings.Cut(key, "/"); table != "mp_task_board" {
+			continue
+		}
+		board, statuses, ok := readTaskBoard(row)
+		if _, duplicate := stages[board.ID]; !ok || duplicate {
+			// The task adapter will reject the malformed catalogue on restore.
+			// Never choose a definition based on map iteration order here.
+			statuses = nil
+		}
+		stages[board.ID] = statuses
+	}
+	return stages
+}
+
+func (stages taskBoardStages) status(values map[string]any, column string) string {
+	if values == nil {
+		return ""
+	}
+	if values["boardId"] == nil && values["stageId"] == nil && column == "u" {
+		if values["status"] != nil {
+			return stringValue(values, "status")
+		}
+		return backlogStatus(values)
+	}
+	board, stage := stringValue(values, "boardId"), stringValue(values, "stageId")
+	// Match the original stage before merging equal roles into a status.
+	// Otherwise a stale rank from another stage would become active again.
+	if board == "" || stage == "" || column != "v:"+stage {
+		return ""
+	}
+	return stages[board][stage]
+}
+
+func (b *presentationBuilder) boardPosition(owner string, values, rows map[string]any, rank int64, stages taskBoardStages) (BoardPosition, bool) {
 	key, ok := strings.CutPrefix(stringValue(values, "status_field_id"), owner+".")
 	object := DestinationObject(owner)
 	field := viewFieldKey(object, key)
@@ -25,9 +63,19 @@ func (b *presentationBuilder) boardPosition(owner string, values, rows map[strin
 		return BoardPosition{}, false
 	}
 	choices, valid := b.boardOptions(object, field)
-	value := property(row, "values")[key]
 	if !valid {
 		return BoardPosition{}, false
+	}
+	source := property(row, "values")
+	value := source[key]
+	if owner == "Task" && key == "stageId" {
+		status := stages.status(source, column)
+		if !slices.Contains(choices, status) {
+			return BoardPosition{}, false
+		}
+		// Different boards or stages may share a status. Preserve each
+		// stage's ranks and leave ties to the ordinary board ID ordering.
+		return BoardPosition{object, field, "v:" + status, id, rank}, true
 	}
 	if value == nil {
 		if column != "u" {

@@ -83,6 +83,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Fixed
 
+- [ZIP v1 import](docs/architecture/GO_LEGACY_IMPORT.md#reading-the-preview-and-receipt) preserves manual task positions across stage conversion and stops reporting skipped fields introduced by automatic column selection. Preview and receipt show how often each warning occurred and where to check the affected settings.
 - Packaged clients display processed row counts, validation parameters and tag names in translated messages. The import review and completion screens now have the same substitutions in development and release builds.
 - [Whole-system ZIP migration](docs/architecture/GO_LEGACY_IMPORT.md#whole-system-migration) restores compatible v1 appearance, captions, board settings and dynamic filters. The preview distinguishes an omitted filter from a change to sorting or colors. The workspace refreshes its theme and language after a successful transfer.
 - [Related tables](docs/architecture/LAYOUTS.md#related-tables) refresh rows and totals on changes to linked records. Idle tables no longer reread loaded pages every 15 seconds. Only the first page requests a full count.

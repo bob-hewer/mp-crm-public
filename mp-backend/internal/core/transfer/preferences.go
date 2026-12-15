@@ -54,10 +54,10 @@ func (b *presentationBuilder) addDisplay(d *display) error {
 	return nil
 }
 
-func (b *presentationBuilder) fieldList(object string, fields []string) []string {
+func (b *presentationBuilder) fieldList(object string, fields []string, section string) []string {
 	result := []string{}
 	for _, name := range fields {
-		key := b.listColumn(object, name)
+		key := b.listColumn(object, name, section)
 		if key != "" && !slices.Contains(result, key) {
 			result = append(result, key)
 		}
@@ -277,7 +277,7 @@ func (b *presentationBuilder) preferenceScope(d *display, source map[string]any)
 			for original, settings := range items {
 				object := DestinationObject(original)
 				if !b.cat.HasRecordObject(object) {
-					b.warn("legacy_view_options")
+					b.WarnAt("legacy_view_options", WarningLocation{Object: original, Section: "table", Setting: "records"})
 					continue
 				}
 				if d.base != nil {
@@ -380,7 +380,7 @@ func (b *presentationBuilder) calendarOptions(d *display, data []byte) error {
 		settings["colorByObject"] = *cal.ColorByObject
 	}
 	if cal.AllDayHeight != 0 {
-		b.warn("legacy_ui_calendar_height")
+		b.WarnAt("legacy_ui_calendar_height", WarningLocation{Section: "calendar", Setting: "allDayHeight"})
 	}
 	// Published choices are authoritative for both shared and personal
 	// calendars. An explicit false also excludes personal mappings.
@@ -404,7 +404,7 @@ func (b *presentationBuilder) calendarOptions(d *display, data []byte) error {
 			continue
 		}
 		if !b.cat.HasRecordObject(object) {
-			b.warn("legacy_ui_calendar_object")
+			b.WarnAt("legacy_ui_calendar_object", WarningLocation{Object: source.ObjectKey, Section: "calendar"})
 			continue
 		}
 		spec := published(object)
@@ -417,8 +417,9 @@ func (b *presentationBuilder) calendarOptions(d *display, data []byte) error {
 		}
 		if spec["startField"] != "" {
 			objects[object] = spec
-		} else {
-			b.warn("legacy_calendar_mapping")
+		} else if source.Mapping["enabled"] != true {
+			// Explicit mappings already reported any invalid start field.
+			b.WarnAt("legacy_calendar_mapping", WarningLocation{Object: source.ObjectKey, Section: "calendar", Setting: "startField"})
 		}
 	}
 	var hidden []string
@@ -445,32 +446,49 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 		Sort                                                    struct{ Field, Direction string }
 		RowHeight, View                                         string
 	}
+	warnOption := func(key string) {
+		b.WarnAt("legacy_view_options", WarningLocation{Object: object, Section: "table", Setting: key})
+	}
 	if json.Unmarshal(entityJSON(raw), &src) != nil {
-		b.warn("legacy_view_options")
+		warnOption("records")
 		return
 	}
-	if !entityKeys(raw, "columns", "columnOrder", "kanbanFields", "hiddenKanbanColumns", "widths", "sort", "rowHeight", "view",
-		"relatedTables", "cardRelatedFields", "favoriteOverdue", "hideTaskStageHint", "metricPresets", "allDayHeight", "paneWidth") ||
-		raw["favoriteOverdue"] == true || raw["hideTaskStageHint"] == true || raw["paneWidth"] != nil {
-		b.warn("legacy_view_options")
-	}
-	for _, id := range property(raw, "metricPresets") {
-		if id != nil && id != "" {
-			b.warn("legacy_view_options")
+	for key, value := range raw {
+		switch key {
+		case "columns", "columnOrder", "kanbanFields", "hiddenKanbanColumns", "widths", "sort", "rowHeight", "view", "relatedTables":
+			// Converted below.
+		case "favoriteOverdue", "hideTaskStageHint":
+			if value == true {
+				warnOption(key)
+			}
+		case "paneWidth":
+			if value != nil {
+				warnOption(key)
+			}
+		case "metricPresets":
+			for metric, id := range property(raw, key) {
+				if id != nil && id != "" {
+					warnOption(key + "." + metric)
+				}
+			}
+		case "allDayHeight":
+			if value != nil {
+				b.WarnAt("legacy_ui_calendar_height", WarningLocation{Object: object, Section: "calendar", Setting: key})
+			}
+		case "cardRelatedFields":
+			if fields, _ := value.([]any); len(fields) > 0 {
+				b.WarnAt("legacy_relation_view", WarningLocation{Object: object, Section: "detail", Setting: key})
+			}
+		default:
+			warnOption(key)
 		}
-	}
-	if raw["allDayHeight"] != nil {
-		b.warn("legacy_ui_calendar_height")
-	}
-	if fields, _ := raw["cardRelatedFields"].([]any); len(fields) > 0 {
-		b.warn("legacy_relation_view")
 	}
 	if d.base != nil {
 		for _, value := range property(raw, "relatedTables") {
 			settings, _ := value.(map[string]any)
 			order, _ := settings["columnOrder"].([]any)
 			if settings["columns"] != nil || len(order) > 0 || len(property(settings, "widths")) > 0 {
-				b.warn("legacy_relation_personal")
+				b.WarnAt("legacy_relation_personal", WarningLocation{Object: object, Section: "detail", Setting: "relatedTables"})
 			}
 		}
 	}
@@ -490,7 +508,16 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 				widths[col.Field] = col.Width
 			}
 			if len(keys) == 0 {
-				keys, _ = b.cat.RecordFields(object)
+				// A width override alone inherits the list's visible columns.
+				// A hidden field may still have its own saved width.
+				fields, _ := b.cat.RecordFields(object)
+				for _, field := range fields {
+					if _, _, visible := b.listField(object, field); visible {
+						keys = append(keys, field)
+					} else if _, explicit := src.Widths[field]; explicit {
+						b.WarnAt("legacy_placement_field", WarningLocation{Object: object, Field: field, Section: "list", Setting: "widths"})
+					}
+				}
 			}
 		}
 		var columns []records.ViewColumn
@@ -499,7 +526,7 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 			if src.Columns != nil && !slices.Contains(src.Columns, old) {
 				continue
 			}
-			name := b.listColumn(object, old)
+			name := b.listColumn(object, old, "list")
 			if name == "" || seen[name] {
 				continue
 			}
@@ -509,7 +536,7 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 				width = widths[name]
 			}
 			if width != 0 && (width < 40 || width > 4096) {
-				b.warn("legacy_placement_size")
+				b.WarnAt("legacy_placement_size", WarningLocation{Object: object, Field: old, Section: "list", Setting: "widths"})
 				width = 0
 			}
 			columns = append(columns, records.ViewColumn{Field: name, Width: width})
@@ -517,11 +544,11 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 		if len(columns) > 0 {
 			table["columns"] = columns
 		} else {
-			b.warn("legacy_placement_empty")
+			b.WarnAt("legacy_placement_empty", WarningLocation{Object: object, Section: "list", Setting: "columns"})
 		}
 	}
 	if src.KanbanFields != nil {
-		d.tab(object, "board")["extra"] = b.fieldList(object, src.KanbanFields)
+		d.tab(object, "board")["extra"] = b.fieldList(object, src.KanbanFields, "kanban")
 	}
 	if src.HiddenKanbanColumns != nil {
 		base := d
@@ -558,7 +585,7 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 	if src.Sort.Field != "" {
 		key := b.tableAttribute(object, src.Sort.Field, true)
 		if _, _, visible := b.listField(object, viewFieldKey(object, src.Sort.Field)); !visible || key == "" || src.Sort.Direction != "asc" && src.Sort.Direction != "desc" {
-			b.warn("legacy_view_sort")
+			b.WarnAt("legacy_view_sort", WarningLocation{Object: object, Section: "table", Setting: "sort", Field: src.Sort.Field})
 		} else {
 			table["sort"] = []records.QuerySort{{Field: key, Desc: src.Sort.Direction == "desc"}}
 		}
@@ -722,6 +749,7 @@ func (b *presentationBuilder) boardSettings(data []byte, d *display, sections ma
 	// use one as a fallback when it identifies a single unambiguous board.
 	fallback := map[string]string{}
 	rows := map[string]map[string]any{}
+	var stages taskBoardStages
 	seen := map[[3]string]bool{}
 	b.rankedBoards = map[[2]string]bool{}
 	for _, key := range slices.Sorted(maps.Keys(settings)) {
@@ -739,13 +767,14 @@ func (b *presentationBuilder) boardSettings(data []byte, d *display, sections ma
 			if d.tabs[object]["board"]["groupBy"] != nil {
 				continue
 			}
+			source := WarningLocation{Object: owner, Field: field, Section: "kanban"}
 			field = viewFieldKey(object, field)
 			if _, valid := b.boardOptions(object, field); !valid {
-				b.warn("legacy_board_group")
+				b.WarnAt("legacy_board_group", source)
 				continue
 			}
 			if previous, ok := fallback[object]; ok && previous != field {
-				b.warn("legacy_board_group")
+				b.WarnAt("legacy_board_group", source)
 				fallback[object] = ""
 				continue
 			}
@@ -761,10 +790,17 @@ func (b *presentationBuilder) boardSettings(data []byte, d *display, sections ma
 						return SectionError("legacy_record")
 					}
 				}
-				pos, ok := b.boardPosition(owner, values, rows[owner], value)
+				field, qualified := strings.CutPrefix(stringValue(values, "status_field_id"), owner+".")
+				if !qualified {
+					field = ""
+				}
+				if stages == nil && owner == "Task" && field == "stageId" {
+					stages = sourceTaskStages(settings)
+				}
+				pos, ok := b.boardPosition(owner, values, rows[owner], value, stages)
 				id := [3]string{pos.Object, pos.Field, pos.Record}
 				if !ok || seen[id] {
-					b.warn("legacy_board_position")
+					b.WarnAt("legacy_board_position", WarningLocation{Object: owner, Field: field, Section: "kanban"})
 					continue
 				}
 				seen[id] = true
@@ -772,6 +808,11 @@ func (b *presentationBuilder) boardSettings(data []byte, d *display, sections ma
 				b.rankedBoards[[2]string{pos.Object, pos.Field}] = true
 			}
 		}
+	}
+	// The dedicated v1 task workspace used stageId independently of the
+	// object's view definition. Its ranks alone identify the status board.
+	if b.rankedBoards[[2]string{"Task", "status"}] && d.tabs["Task"]["board"]["groupBy"] == nil {
+		fallback["Task"] = "status"
 	}
 	for object, field := range fallback {
 		if field != "" {

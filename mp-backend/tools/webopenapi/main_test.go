@@ -67,6 +67,16 @@ func TestWebContract(t *testing.T) {
 		}
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	t.Run("legacy warning details", func(t *testing.T) {
+		review := schemas["LegacyReview"]["properties"].(obj)
+		if review["warnings"] == nil || !strings.Contains(dump(review["warningDetails"]), "LegacyWarningDetail") {
+			t.Fatal("the legacy review must describe codes and diagnostic samples")
+		}
+		details := schemas["LegacyWarningDetail"]["properties"].(obj)
+		if details["count"].(obj)["minimum"] != 1 || details["examples"].(obj)["maxItems"] != 5 {
+			t.Fatal(details)
+		}
+	})
 	t.Run("delegated workspace actions", func(t *testing.T) {
 		if !strings.Contains(dump(schemas["WorkspaceState"]), "adminActions") || strings.Contains(dump(schemas["ThemeState"]), "adminActions") {
 			t.Fatal("missing or misplaced delegation hints")
