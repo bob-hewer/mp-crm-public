@@ -360,7 +360,7 @@ test('the compact menu and header keep equal dimensions on narrow screens', asyn
   const views = page.locator('[data-shell=views]')
   await expect(button(views, 'Новая запись')).toBeInViewport({ ratio: 1 })
   await expect.poll(() => page.getByRole('table').boundingBox()).toMatchObject({
-    x: 112, y: await views.evaluate(node => node.getBoundingClientRect().bottom),
+    x: 64 + 48 + 5, y: await views.evaluate(node => node.getBoundingClientRect().bottom),
   })
   await button(header(page), 'Меню пользователя').click()
   await page.keyboard.press('Escape')
@@ -435,7 +435,7 @@ test('the account menu switches language without losing the open record', async 
   await expect(header(page).getByRole('heading', { level: 1 })).toHaveText(english.contact3)
   await header(page).getByRole('link', { name: 'Contacts' }).click()
   await expect(button(page.getByRole('table'), english.contact3)).toBeVisible()
-  await button(rail(page), 'Notifications').click()
+  await button(header(page), 'Notifications').click()
   await expect(page.getByText('No new notifications', { exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await button(rail(page), 'Chats').click()

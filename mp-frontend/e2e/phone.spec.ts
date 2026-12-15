@@ -1,7 +1,14 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
 import feedback from '../resources/i18n/ru/feedback.json' with { type: 'json' }
 
 test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'The isolated phone fixture is only served by Vite.')
+
+async function replaceNumber(input: Locator, number: string) {
+  // Focus moves the calling code to its own segment. Select the remaining
+  // digits with fill() only after that change to the input's value.
+  await input.focus()
+  await input.fill(number)
+}
 
 test('typing and pasting an international number updates the country and keeps the caret in the phone', async ({ page }) => {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
@@ -53,14 +60,14 @@ test('phone rejects impossible lengths and unknown calling codes only on commit'
     ['+1', '', feedback.incomplete_value],
     ['+', '+', feedback.incomplete_value],
   ]) {
-    await input.fill(number)
+    await replaceNumber(input, number)
     await expect(error).toHaveCount(0)
     if (number === '+7999') await input.press('Enter')
     else await input.blur()
     await expect(error).toHaveText(message)
     await expect(input).toHaveValue(display)
     await expect(field.getByRole('combobox')).toHaveCount(0)
-    await input.fill('+79991234567')
+    await replaceNumber(input, '+79991234567')
     await expect(error).toHaveCount(0)
     await input.press('Escape')
     await expect(input).toHaveValue('+1 202 555 0129')
@@ -73,12 +80,12 @@ test('a possible phone length with an unfamiliar range is saved with a warning',
   const field = page.locator('[data-field-type=phone]')
   const input = field.getByRole('textbox')
   const warning = field.locator('[data-field-help=warning]')
-  await input.fill('+12005550123')
+  await replaceNumber(input, '+12005550123')
   await expect(warning).toHaveCount(0)
   await input.press('Enter')
   await expect(field.getByRole('alert')).toHaveCount(0)
   await expect(warning).toHaveAccessibleName(feedback.phoneRange)
-  await input.fill('+12025550129')
+  await replaceNumber(input, '+12025550129')
   await expect(warning).toHaveCount(0)
   await input.press('Escape')
   await expect(input).toHaveValue('+1 200 555 0123')
@@ -140,7 +147,9 @@ test('choosing a country with Enter continues the phone edit until the number is
   await page.goto('/e2e/relations.html')
   const field = page.locator('[data-field-type="phone"]')
   const input = field.getByRole('textbox')
+  await input.focus()
   await input.clear()
+  await expect(input).toHaveValue('')
   await field.getByRole('combobox').press('ArrowDown')
   await expect(page.getByRole('listbox')).toBeVisible()
   await page.keyboard.press('ArrowDown')
@@ -213,7 +222,7 @@ test('a prefix moved out of the input remains clearable and the caret stays with
   const field = page.locator('[data-field-type=phone]')
   const input = field.getByRole('textbox')
   const country = field.getByRole('combobox')
-  await input.fill('+33')
+  await replaceNumber(input, '+33')
   await expect(country).toHaveText('+33')
   await expect(input).toHaveValue('')
   await field.getByRole('button', { name: 'Очистить', exact: true }).click()

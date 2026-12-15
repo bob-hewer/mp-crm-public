@@ -175,7 +175,7 @@ test('dropping on a collapsed header inserts first and preserves the total, sele
   await order(received, '2040', '2047', '2045', '2043')
   await select(page, 'Макет строки', 'Двухстрочный')
   await expect(source.getByRole('checkbox')).toBeChecked()
-  await source.getByRole('button').click()
+  await source.getByRole('button', { name: 'Саунд-дизайн выставки', exact: true }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('combobox', { name: 'Этап' })).toContainText('Заявка')
   await page.keyboard.press('Escape')

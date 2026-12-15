@@ -505,8 +505,12 @@ test('a manual board rolls back a rejected reorder and collects required transit
 })
 
 test('colors live table rows and pinned cells from an explicitly projected off-screen enum', async ({ page }) => {
+  // An unpinned column takes the spare width. A single pinned field would
+  // fill the viewport and temporarily release its pin to keep it scrollable.
   const preset = { id, scope: 'personal', name: 'Short deals', version: 1, editable: true,
-    columns: [{ field: 'name', pinned: 'left', width: 140 }] }
+    columns: [{ field: 'name', pinned: 'left', width: 140 }, { field: 'city' }] }
+  const city = { ...fields.name, settings: { label: 'City' },
+    attributes: [{ key: 'city', role: 'value', kind: 'text', sortable: true }] }
   const phase = { ...fields.phase, settings: { ...fields.phase.settings,
     options: [{ ...choices[0], color: '#CC0000' }, ...choices.slice(1)] } }
   const selections: string[][] = []
@@ -515,14 +519,14 @@ test('colors live table rows and pinned cells from an explicitly projected off-s
     ws.onMessage(data => {
       const { query } = JSON.parse(String(data))
       selections.push(query.fields)
-      const row = { id, version: 1, values: { name: 'Acme', ...query.fields.includes('phase') && { phase: 'new' } } }
+      const row = { id, version: 1, values: { name: 'Acme', city: 'Rome', ...query.fields.includes('phase') && { phase: 'new' } } }
       ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
         page: { items: [row], order: [id], total: 1, nextCursor: '' } }))
     })
   })
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
-    object: 'Deal', fields: { ...fields, phase }, titleField: 'name', revision: candidate, maxHops: 2,
+    object: 'Deal', fields: { ...fields, phase, city }, titleField: 'name', revision: candidate, maxHops: 2,
   } }))
   await page.route('**/api/web/records/Deal/views', route => route.fulfill({ json: {
     items: [preset], preferences: { version: 1, defaultId: id, favorites: [] }, canCreatePersonal: true, canCreateShared: false,
@@ -531,8 +535,9 @@ test('colors live table rows and pinned cells from an explicitly projected off-s
   const cell = page.getByRole('cell').filter({ has: page.getByRole('link', { name: 'Acme' }) })
   const row = page.getByRole('row', { name: 'Acme' })
   await expect(cell).toHaveCSS('position', 'sticky')
+  await expect(row.getByRole('cell', { name: 'Rome' })).toHaveCSS('position', 'static')
   const original = await cell.evaluate(node => getComputedStyle(node).backgroundColor)
-  expect(selections.at(-1)).toEqual(['name'])
+  expect(selections.at(-1)).toEqual(['name', 'city'])
   await page.getByRole('tab', { name: 'Short deals' }).hover()
   await page.getByRole('button', { name: 'View options' }).click()
   await page.getByRole('menuitem', { name: 'Table colors' }).click()
@@ -545,7 +550,7 @@ test('colors live table rows and pinned cells from an explicitly projected off-s
   await expect(row).toHaveAttribute('style', /#CC0000/i)
   await expect.poll(() => cell.evaluate(node => getComputedStyle(node).backgroundColor ===
     getComputedStyle(node.closest('tr')!).backgroundColor)).toBe(true)
-  expect(selections.at(-1)).toEqual(['name', 'phase'])
+  expect(selections.at(-1)).toEqual(['name', 'city', 'phase'])
   await expect(page.getByRole('columnheader', { name: /Name/ })).toHaveCount(1)
   await expect(page.getByRole('columnheader', { name: /Stage/ })).toHaveCount(0)
 })
@@ -944,13 +949,22 @@ test('dragging list rows persists a personal order without sending record values
   const second = '09d8cc4f-db6e-498f-a4ba-07086045fecc'
   const table = { sort: [{ field: 'name' }] }
   await savedTab(page, 'List')
-  const settings = { mode: 'list', listFields: { top: ['createdAt'], bottom: [] } }
-  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
-    workspace: { formatVersion: 1, revision: 0, values: {} }, canManage: false,
+  const settings = { mode: 'list', layout: 'twoLines', listFields: { top: ['createdAt'], bottom: [] } }
+  const state = {
+    workspace: { formatVersion: 1, revision: 0, values: { timeZone: 'UTC' } }, canManage: false,
     personal: { revision: 0, values: { 'recordViews.Deal': { tabs: { table, [savedId]: settings } } } },
-  } }), { times: 1 })
+  }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: state }))
+  await page.route('**/api/web/workspace/preferences', route => {
+    const request = route.request()
+    expect(request.method()).toBe('PUT')
+    expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    const body = request.postDataJSON()
+    expect(body).toMatchObject({ workspaceRevision: state.workspace.revision, revision: state.personal.revision })
+    state.personal = { revision: state.personal.revision + 1, values: body.values }
+    return route.fulfill({ json: state })
+  })
   const stamp = '2026-12-14T22:25:59.677007Z'
-  const items = [id, second].map((id, i) => ({ id, version: 1, values: { name: i ? 'Beta' : 'Alpha', createdAt: stamp } }))
   const audit = { type: 'createdAt', component: 'datetime', multiple: false, create: false, update: false,
     attributes: [{ key: 'createdAt', role: 'value', kind: 'datetime', sortable: true }] }
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
@@ -959,7 +973,10 @@ test('dragging list rows persists a personal order without sending record values
   } }))
   await page.routeWebSocket('**/api/web/live', ws => {
     let selection = 0
-    ws.onMessage(() => {
+    ws.onMessage(data => {
+      const { query } = JSON.parse(String(data))
+      const items = [id, second].map((id, i) => ({ id, version: 1,
+        values: { name: i ? 'Beta' : 'Alpha', ...query.fields.includes('createdAt') && { createdAt: stamp } } }))
       selection++
       ws.send(JSON.stringify({ type: selection === 1 ? 'ready' : 'update', cursor: selection, selection,
         page: { items, order: [id, second], total: 2, nextCursor: '' } }))
@@ -969,10 +986,11 @@ test('dragging list rows persists a personal order without sending record values
   const rows = page.locator('li[data-record]')
   await page.goto('/crm/Deal')
   await list.click()
+  await expect(list).toHaveAttribute('aria-selected', 'true')
   await expect(rows).toHaveCount(2)
   await expect(rows.first()).toContainText('Alpha')
   await expect(rows.first()).not.toContainText(stamp)
-  await expect(rows.first()).toContainText(/12\/1[45]\/2026, \d\d:\d\d/)
+  await expect(rows.first()).toContainText('12/14/2026, 22:25')
   const a = (await rows.first().boundingBox())!
   const b = (await rows.last().boundingBox())!
   const saved = page.waitForResponse('**/api/web/workspace/preferences')
@@ -988,7 +1006,7 @@ test('dragging list rows persists a personal order without sending record values
   })
   await expect(rows.first()).toContainText('Beta')
   await page.reload()
-  await list.click()
+  await expect(list).toHaveAttribute('aria-selected', 'true')
   await expect(rows.first()).toContainText('Beta')
 })
 

@@ -63,7 +63,8 @@ test('header search expands to the left, preserves the query on blur and opens a
   await box.fill('Spring')
   await expect(list.getByRole('group', { name: 'Albums' }).getByRole('option', { name: 'Spring songs' })).toBeVisible()
   await expect(list.locator('..')).toHaveCSS('width', '440px')
-  await header.click({ position: { x: 2, y: 2 } })
+  // Click empty header space clear of the menu's resize handle.
+  await header.click({ position: { x: 12, y: 2 } })
   await expect(list).toBeHidden()
   await expect(box).toHaveValue('Spring')
   await box.click()

@@ -1,16 +1,23 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import feedback from '../resources/i18n/ru/feedback.json' with { type: 'json' }
 
 test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'The field gallery is only served by Vite.')
 
 const field = (page: Page, type: string) => page.locator('[data-field-type="' + type + '"]')
 
+async function replaceAddress(editor: Locator, text: string) {
+  // fill() selects before focusing. Enter edit mode first so it selects
+  // the address that replaces the link, including after a failed commit.
+  await editor.focus()
+  await editor.fill(text)
+}
+
 test('pinned messages follow language changes and keep both linear values visible', async ({ page }) => {
   await page.goto('/e2e/components.html?fields&linear')
   const email = field(page, 'email').getByRole('textbox')
   const url = field(page, 'url').getByRole('textbox')
   for (const input of [email, url]) {
-    await input.fill(input === url ? 'not valid' : 'not-valid')
+    await replaceAddress(input, input === url ? 'not valid' : 'not-valid')
     await input.press('Enter')
   }
   const popups = page.getByRole('tooltip').filter({ hasText: /email|http/ })
@@ -36,7 +43,7 @@ test('pinned messages follow language changes and keep both linear values visibl
   }
   await email.fill('me@example.org')
   await expect(popups).toHaveCount(1)
-  await url.fill('https://example.org')
+  await replaceAddress(url, 'https://example.org')
   await expect(popups).toHaveCount(0)
 })
 
@@ -59,7 +66,7 @@ for (const { type, invalid, message, input, normalized } of addresses) {
     const editor = row.getByRole('textbox')
     const alert = row.getByRole('alert')
     await expect(editor).toHaveAttribute('inputmode', type)
-    await editor.fill(invalid)
+    await replaceAddress(editor, invalid)
     await expect(alert).toHaveCount(0)
     if (type === 'email') await editor.press('Enter')
     else await editor.blur()
@@ -69,7 +76,7 @@ for (const { type, invalid, message, input, normalized } of addresses) {
     await expect(editor).toHaveAttribute('aria-invalid', 'true')
     await expect(row.locator('[data-field-help=issue]')).toHaveAccessibleName(message)
 
-    await editor.fill(input)
+    await replaceAddress(editor, input)
     await expect(alert).toHaveCount(0)
     await expect(editor).toHaveValue(visible(input))
     if (type === 'url') await expect(editor).toHaveAttribute('aria-description', 'https://')
@@ -78,7 +85,7 @@ for (const { type, invalid, message, input, normalized } of addresses) {
     else await expect(editor).toHaveValue(normalized)
     await expect(editor).not.toHaveAttribute('aria-invalid', 'true')
 
-    await editor.fill(invalid)
+    await replaceAddress(editor, invalid)
     await expect(alert).toHaveCount(0)
     await editor.blur()
     await expect(alert).toHaveText(message)
@@ -215,12 +222,12 @@ test('unknown email and URL zones warn without blocking the edit or changing the
     const row = field(page, kind)
     const input = row.getByRole('textbox')
     const warning = row.locator('[data-field-help=warning]')
-    await input.fill(text)
+    await replaceAddress(input, text)
     await expect(warning).toHaveCount(0)
     await input.press('Enter')
     await expect(row.getByRole('alert')).toHaveCount(0)
     await expect(warning).toHaveAccessibleName(new RegExp(text.split('.')[1]))
-    await input.fill(kind === 'email' ? 'studio@example.org' : 'example.org')
+    await replaceAddress(input, kind === 'email' ? 'studio@example.org' : 'example.org')
     await expect(warning).toHaveCount(0)
     await input.press('Escape')
     if (kind === 'url') await expect(row.getByRole('link')).toHaveText('https://' + text)
@@ -249,7 +256,7 @@ test('URL uses a separate, read-only protocol and preserves the complete address
   await row.getByRole('button', { name: 'Копировать значение' }).click()
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('http://example.org/Mix')
   for (const protocol of ['ftp://', 'wss://']) {
-    await input.fill(protocol + 'example.org')
+    await replaceAddress(input, protocol + 'example.org')
     await expect(input).toHaveValue('example.org')
     await expect(input).toHaveAttribute('aria-description', protocol)
     await input.blur()
