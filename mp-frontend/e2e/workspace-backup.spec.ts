@@ -65,6 +65,9 @@ test('an administrator previews a compatible subset and verifies the committed c
   await retry.click()
   await expect(page.getByText('Catalog revision matches the import receipt')).toBeVisible()
   await expect(page.getByText('Import completed')).toBeVisible()
+  await page.getByRole('button', { name: 'Choose another archive' }).click()
+  await expect(page.getByLabel('Configuration ZIP')).toBeEnabled()
+  await expect(page.getByText('Import completed')).toHaveCount(0)
   expect(requests).toEqual(['sections', 'preview', 'apply', 'verify', 'verify'])
 })
 
@@ -149,6 +152,7 @@ test('a full transfer shows affected roles and fields before confirmation and ke
   await page.getByRole('button', { name: 'Transfer with omissions' }).click()
   await expect(page.getByText('Catalog revision matches the import receipt')).toBeVisible()
   await expect(page.getByText('Import completed with warnings')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Choose another archive' })).toHaveCount(0)
   await expect(page.getByText('Warnings · 3')).toBeVisible()
   await admin.click()
   await expect(permissions.getByRole('listitem')).toHaveCount(11)

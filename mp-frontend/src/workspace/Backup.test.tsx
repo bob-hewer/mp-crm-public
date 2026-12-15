@@ -63,6 +63,8 @@ it('offers a full transfer by default and submits the same ZIP, even for more th
   await screen.findByText('Catalog revision matches the import receipt')
   expect(screen.getByText('Import completed')).toBeVisible()
   expect(screen.getByText('Records imported · 513')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Choose another archive' })).toBeNull()
+  expect(button('Check catalog revision again')).toBeEnabled()
   expect(screen.queryByText(/Warnings ·|Positions in previous columns/)).toBeNull()
   expect(screen.getByText('Object definitions · 1')).toBeVisible()
   expect(screen.getByText('Processed sections · 7')).toBeVisible()

@@ -346,10 +346,11 @@ export function Backup({ dark, csrfToken, embedded, onRestored }: Props) {
               <span className="block min-w-36 whitespace-normal wrap-anywhere">{row.original.reason}</span> },
             { id: 'code', header: b('code'), cell: ({ row }) => row.original.code },
           ]} />}
-        <footer className="flex flex-wrap items-center justify-end gap-2">
+        <footer className="flex flex-wrap items-center justify-end gap-2 empty:hidden">
           {busy && !receipt && <span role="status">{apply.isPending ? b('applying') : preview.isPending ? b('previewing') : t('loading')}</span>}
           {embedded && <ButtonControl label={t('back')} appearance={secondary} disabled={busy} onClick={embedded.onBack} />}
-          {receipt ? <ButtonControl label={b('next')} appearance={secondary} disabled={busy} onClick={embedded?.onReset ?? (() => changeFiles([]))} />
+          {receipt ? !complete && <ButtonControl label={b('next')} appearance={secondary} disabled={busy}
+            onClick={embedded?.onReset ?? (() => changeFiles([]))} />
             : !inspect.data ? <ButtonControl label={b('inspect')} appearance={submit} disabled={busy || !files.length || invalidFile}
             onClick={() => inspect.mutate()} /> :
             preview.data ? <ButtonControl label={b(incomplete ? 'applyIncomplete' : complete ? 'applyRestore' : 'apply')}
