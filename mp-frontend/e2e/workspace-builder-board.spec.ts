@@ -528,7 +528,7 @@ test('colors live table rows and pinned cells from an explicitly projected off-s
     items: [preset], preferences: { version: 1, defaultId: id, favorites: [] }, canCreatePersonal: true, canCreateShared: false,
   } }))
   await page.goto('/crm/Deal')
-  const cell = page.getByRole('cell', { name: 'Acme' })
+  const cell = page.getByRole('cell').filter({ has: page.getByRole('link', { name: 'Acme' }) })
   const row = page.getByRole('row', { name: 'Acme' })
   await expect(cell).toHaveCSS('position', 'sticky')
   const original = await cell.evaluate(node => getComputedStyle(node).backgroundColor)
@@ -546,7 +546,8 @@ test('colors live table rows and pinned cells from an explicitly projected off-s
   await expect.poll(() => cell.evaluate(node => getComputedStyle(node).backgroundColor ===
     getComputedStyle(node.closest('tr')!).backgroundColor)).toBe(true)
   expect(selections.at(-1)).toEqual(['name', 'phase'])
-  await expect(page.getByRole('columnheader')).toHaveCount(1)
+  await expect(page.getByRole('columnheader', { name: /Name/ })).toHaveCount(1)
+  await expect(page.getByRole('columnheader', { name: /Stage/ })).toHaveCount(0)
 })
 
 test('colors the board, shares only display keys, and previews a column WIP change before publishing', async ({ page }) => {
