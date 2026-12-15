@@ -108,8 +108,8 @@ func TestResourceGrantsUseLiveHumanAndPublishedMemberships(t *testing.T) {
 		t.Fatal("administrator should use canManage", snapshot, err)
 	}
 	expected := map[string][]string{}
-	for _, resource := range []string{"jobs", "metadata", "storage", "apiKeys"} {
-		for _, action := range []string{"read", "update"} {
+	for _, resource := range []string{"jobs", "metadata", "storage", "apiKeys", "crm", "tasks", "actions"} {
+		for _, action := range []string{"read", "create", "update"} {
 			allowed, err := repo.CanAccessResource(ctx, human, "admin", resource, action)
 			if err != nil {
 				t.Fatal(err)
@@ -119,7 +119,7 @@ func TestResourceGrantsUseLiveHumanAndPublishedMemberships(t *testing.T) {
 			}
 		}
 	}
-	if snapshot, err := reader.ReadPreferences(ctx, human, preferences.Workspace); err != nil || snapshot.CanManage || len(expected) != 4 || !reflect.DeepEqual(expected, snapshot.AdminActions) {
+	if snapshot, err := reader.ReadPreferences(ctx, human, preferences.Workspace); err != nil || snapshot.CanManage || len(expected) != 6 || !reflect.DeepEqual(expected, snapshot.AdminActions) {
 		t.Fatal("workspace delegation differs from resource grants", expected, snapshot, err)
 	}
 	if snapshot, err := reader.SavePersonal(ctx, human, preferences.Workspace, 0, preferences.Personal{Values: preferences.Values{}}); err != nil || !reflect.DeepEqual(expected, snapshot.AdminActions) {
@@ -138,7 +138,7 @@ func TestResourceGrantsUseLiveHumanAndPublishedMemberships(t *testing.T) {
 	check(human, "files", "delete", false, nil)
 	check(human, "logs", "read", false, nil)
 	check(human, "files", "read", true, nil)
-	if snapshot, err := reader.ReadPreferences(ctx, human, preferences.Workspace); err != nil || len(snapshot.AdminActions) != 0 {
+	if snapshot, err := reader.ReadPreferences(ctx, human, preferences.Workspace); err != nil || !reflect.DeepEqual(snapshot.AdminActions, map[string][]string{"crm": {"read"}, "tasks": {"read"}}) {
 		t.Fatal("deleted group still contributes workspace rights", snapshot, err)
 	}
 	if _, err := pool.Exec(ctx, "UPDATE "+accountUsers+" SET "+attr("userType")+"='api' WHERE id=$1", id); err != nil {

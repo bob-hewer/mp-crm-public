@@ -1067,3 +1067,31 @@ test('keeps board order, lane totals and a multi-measure summary across reloads'
   await expect(page.getByRole('cell', { name: '42' })).toBeVisible()
   expect(state.personal.revision).toBe(4)
 })
+
+test('object settings expose schedule roles and tie booking sources to enabled tasks', async ({ page }) => {
+  const settings = { label: 'Deals', tasksEnabled: true, bookingEnabled: true, scheduleStartField: 'from', taskDeadlineField: 'due' }
+  const properties = Object.entries(settings).map(([key, value]) => ({
+    path: '/settings/' + key, value, editable: true,
+    ...(key.endsWith('Field') && { declaration: { kind: 'text', choices: ['from', 'due'] } }),
+  }))
+  const entry = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true, properties }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [object] } }))
+  await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: { settings,
+      fields: { from: { type: 'datetime' }, due: { type: 'datetime' } } } }, records: [],
+  } }))
+  await page.route('**/api/web/admin/metadata**', route => route.fulfill({ json: {
+    revision, relationTargets: [], fieldTypes: [], objects: [entry],
+  } }))
+  await page.goto('/crm/settings/Deal')
+  const section = page.getByRole('group', { name: 'Schedule and tasks' })
+  await expect(section).toContainText('from')
+  await expect(section).toContainText('due')
+  const booking = section.getByRole('switch', { name: 'Use as a booking source' })
+  const tasks = section.getByRole('switch', { name: 'Show object tasks in the task workspace' })
+  await expect(booking).toBeChecked()
+  await tasks.click()
+  await expect(booking).toHaveCount(0)
+  await tasks.click()
+  await expect(booking).toBeChecked()
+})

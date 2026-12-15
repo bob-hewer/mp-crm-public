@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 2,
   "settings": {
     "titleField": "name"
   },
@@ -10,6 +10,50 @@
       "settings": {
         "required": true
       }
+    },
+    "kind": {
+      "type": "enum",
+      "settings": {
+        "options": [
+          "person",
+          "place",
+          "equipment"
+        ]
+      }
+    },
+    "requiresPresence": {
+      "type": "boolean",
+      "settings": {
+        "displayMode": "select",
+        "nullable": true,
+        "rules": {
+          "visible": [
+            {
+              "field": "kind",
+              "op": "eq",
+              "value": "person"
+            }
+          ]
+        }
+      }
+    },
+    "wipLimit": {
+      "type": "integer",
+      "settings": {
+        "min": 1,
+        "max": 1000000
+      }
+    },
+    "resources": {
+      "type": "relation_many"
+    }
+  },
+  "relations": {
+    "resources": {
+      "targets": [
+        "PlanningResource"
+      ],
+      "inverseOf": "section"
     }
   }
 }

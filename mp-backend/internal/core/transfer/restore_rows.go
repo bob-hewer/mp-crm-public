@@ -159,10 +159,8 @@ func (p *RestorePlan) systemValues(name, id string, v map[string]any) error {
 	case "TaskList":
 		moveValue(v, "isPrivate", "private")
 	case "Task":
-		// These four values describe source state. The destination scheduler
-		// has different rules and must never interpret them as commands.
-		moveValue(v, "completedAt", "importedCompletedAt")
-		moveValue(v, "isCrmRoot", "importedCrmRoot")
+		// The native completion time and root flag retain their v1 keys.
+		// The two remaining workflow flags are historical values only.
 		moveValue(v, "workflowStatus", "importedWorkflowStatus")
 		moveValue(v, "rollUpDueDate", "importedRollUpDueDate")
 		moveValue(v, "dueAt", "deadline")
@@ -325,6 +323,8 @@ func (p *RestorePlan) accessRows() error {
 // a history entry or a record link against the destination catalog.
 func DestinationField(source, field string) string {
 	switch source + "." + field {
+	case "Performer.wipLimit":
+		return "taskWipLimit"
 	case "User.displayName":
 		return "name"
 	case "User.username":
@@ -333,10 +333,6 @@ func DestinationField(source, field string) string {
 		return "userType"
 	case "Task.completed":
 		return "status"
-	case "Task.completedAt":
-		return "importedCompletedAt"
-	case "Task.isCrmRoot":
-		return "importedCrmRoot"
 	case "Task.workflowStatus":
 		return "importedWorkflowStatus"
 	case "Task.rollUpDueDate":

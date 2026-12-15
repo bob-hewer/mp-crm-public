@@ -31,6 +31,7 @@ func (t *recordTx) canSetBookingGrant(d metadata.RecordAccess, action string, ma
 // planner writes. Purging already inactive rows cannot change availability.
 func (t *recordTx) validateResourceTasks() error {
 	var tasks, boards, bookings, performers, hours []string
+	var requests, kinds, limits, types, sections []string
 	resources := map[string]bool{}
 	for id, c := range t.history {
 		if c.Action == "purge" {
@@ -52,14 +53,31 @@ func (t *recordTx) validateResourceTasks() error {
 				resources[ref.ID] = true
 			}
 			continue
+		case "ResourceSection":
+			if c.affects("kind", "requiresPresence", "wipLimit") {
+				sections = append(sections, id)
+			}
 		case "PlanningResource":
 			resources[id] = true
+			if c.affects("taskWipLimit", "kind", "section") {
+				limits = append(limits, id)
+			}
+			if c.affects("kind") {
+				kinds = append(kinds, id)
+			}
 			if c.affects("contact") {
 				performers = append(performers, id)
 			}
 		case "Task":
+			if c.affects("requestedPerformers", "requestedResources", "taskType") {
+				requests = append(requests, id)
+			}
 			if c.affects("start", "end", "status", "board", "assignee") {
 				tasks = append(tasks, id)
+			}
+		case "TaskType":
+			if c.affects("personMode") {
+				types = append(types, id)
 			}
 		case "TaskBoard":
 			if c.affects("resources") {
@@ -77,8 +95,26 @@ func (t *recordTx) validateResourceTasks() error {
 			return err
 		}
 	}
+	if _, ok := t.defs.Objects["ResourceSection"].Fields["requiresPresence"]; ok && len(sections)+len(resources) > 0 {
+		if err := t.checkResourceCategories(resources, sections); err != nil {
+			return err
+		}
+		if len(sections) > 0 {
+			limits = append(limits, sortedKeys(resources)...)
+		}
+	}
 	if len(resources) > 0 {
 		if err := t.validateCalendars(sortedKeys(resources), nil); err != nil {
+			return err
+		}
+	}
+	if len(requests)+len(kinds) > 0 {
+		if err := t.validateRequestedResources(requests, kinds); err != nil {
+			return err
+		}
+	}
+	if len(tasks)+len(requests)+len(types)+len(limits) > 0 {
+		if err := t.checkPerformerWIP(append(tasks, requests...), types, limits); err != nil {
 			return err
 		}
 	}
@@ -87,6 +123,27 @@ func (t *recordTx) validateResourceTasks() error {
 	}
 	var invalid bool
 	if err := t.QueryRow(t.ctx, resourceTaskConstraints(), tasks, boards, bookings, performers).Scan(&invalid); err != nil {
+		return err
+	}
+	if invalid {
+		return records.ErrConflict
+	}
+	return nil
+}
+
+// Candidate filters are evaluated when a link is added. Restore writes
+// the whole graph, and changing a resource's kind can invalidate old links.
+func (t *recordTx) validateRequestedResources(tasks, resources []string) error {
+	if _, ok := t.defs.Objects["Task"].Fields["requestedPerformers"]; !ok {
+		return nil
+	}
+	stmt := fmt.Sprintf(`SELECT EXISTS(SELECT FROM %[1]s e JOIN %[3]s r ON r.id=e.target_id
+ WHERE (e.source_id=ANY($1::text[]::uuid[]) OR e.target_id=ANY($2::text[]::uuid[])) AND r.%[4]s <> 'person')
+ OR EXISTS(SELECT FROM %[2]s e JOIN %[3]s r ON r.id=e.target_id
+ WHERE (e.source_id=ANY($1::text[]::uuid[]) OR e.target_id=ANY($2::text[]::uuid[])) AND r.%[4]s = 'person')`,
+		edgeTable("Task", "requestedPerformers"), edgeTable("Task", "requestedResources"), objectTable("PlanningResource"), attr("kind"))
+	var invalid bool
+	if err := t.QueryRow(t.ctx, stmt, tasks, resources).Scan(&invalid); err != nil {
 		return err
 	}
 	if invalid {
@@ -144,4 +201,90 @@ func (t *recordTx) reservationWriteAllowed(object, id string) bool {
 
 func reservationObject(object string) bool {
 	return object == "Booking" || object == "Occupancy"
+}
+
+// A performer is one profession of a user. An active WIP task counts
+// against the requested role, even without a date. A booking instead uses
+// the person's physical calendar. Assignee alone never selects a profession.
+func (t *recordTx) checkPerformerWIP(tasks, types, resources []string) error {
+	if _, ok := t.defs.Objects["PlanningResource"].Fields["taskWipLimit"]; !ok {
+		return nil
+	}
+	if _, ok := t.defs.Objects["Task"].Fields["requestedPerformers"]; !ok {
+		return nil
+	}
+	if _, ok := t.defs.Objects["ResourceSection"].Fields["requiresPresence"]; !ok {
+		return nil
+	}
+	if _, ok := t.defs.Objects["TaskType"].Fields["personMode"]; !ok {
+		return nil
+	}
+	requests := edgeTable("Task", "requestedPerformers")
+	// Only a long-work category supplies a default. Explicit zero and
+	// positive limits on individual resources both take precedence.
+	maximum := "r." + attr("taskWipLimit")
+	if _, ok := t.defs.Objects["ResourceSection"].Fields["wipLimit"]; ok {
+		maximum = "COALESCE(" + maximum + ", CASE WHEN s." + attr("requiresPresence") + " IS FALSE THEN s." + attr("wipLimit") + " END)"
+	}
+	stmt := `WITH limits AS (
+ SELECT r.id,` + maximum + ` maximum,s.` + attr("requiresPresence") + ` presence FROM ` + objectTable("PlanningResource") + ` r
+ LEFT JOIN ` + objectTable("ResourceSection") + ` s ON ` + activeKeyPredicate("ResourceSection", "s") + ` s.id=r.` + attr("sectionId") + `
+ WHERE ` + activeKeyPredicate("PlanningResource", "r") + ` r.` + attr("kind") + `='person' AND ` + maximum + ` IS NOT NULL
+ AND r.id IN (
+ SELECT unnest($3::text[]::uuid[])
+ UNION SELECT target_id FROM ` + requests + ` WHERE source_id=ANY($1::text[]::uuid[])
+ UNION SELECT e.target_id FROM ` + requests + ` e JOIN ` + objectTable("Task") + ` t ON t.id=e.source_id WHERE t.` + attr("taskTypeId") + `=ANY($2::text[]::uuid[]))
+ ORDER BY r.id FOR NO KEY UPDATE OF r)
+ SELECT EXISTS(SELECT FROM limits WHERE maximum < (
+ SELECT count(*) FROM ` + requests + ` e JOIN ` + objectTable("Task") + ` t ON e.source_id=t.id
+ LEFT JOIN ` + objectTable("TaskType") + ` y ON y.id=t.` + attr("taskTypeId") + `
+ WHERE ` + activeKeyPredicate("Task", "t") + ` t.` + attr("status") + `='in_progress'
+ AND limits.presence IS NOT TRUE AND (limits.presence IS FALSE OR coalesce(y.` + attr("personMode") + `,'wip')='wip') AND e.target_id=limits.id))`
+	var exceeded bool
+	if err := t.QueryRow(t.ctx, stmt, tasks, types, resources).Scan(&exceeded); err != nil {
+		return err
+	}
+	if exceeded {
+		return taskInvalid("task_performer_wip")
+	}
+	return nil
+}
+
+// Typed categories constrain all their members, including rows outside
+// the current user's view. A category edit rechecks existing reservations
+// and work limits in this transaction. Historical untyped categories still
+// accept mixed resources until the user chooses a kind.
+func (t *recordTx) checkResourceCategories(resources map[string]bool, sections []string) error {
+	// A category cap is per member. A lower explicit limit is valid.
+	// Reject lowering it past an existing override, even on an idle member.
+	above := "FALSE"
+	_, withLimit := t.defs.Objects["ResourceSection"].Fields["wipLimit"]
+	if _, withTasks := t.defs.Objects["PlanningResource"].Fields["taskWipLimit"]; withLimit && withTasks {
+		above = "COALESCE((CASE WHEN r." + attr("kind") + "='person' AND s." + attr("requiresPresence") +
+			" IS FALSE THEN r." + attr("taskWipLimit") + " ELSE r." + attr("wipLimit") + " END) > s." + attr("wipLimit") + ",FALSE)"
+	}
+	stmt := `SELECT r.id::text, s.` + attr("kind") + ` IS NOT NULL AND s.` + attr("kind") + `<>r.` + attr("kind") + `,` + above + `
+ FROM ` + objectTable("PlanningResource") + ` r JOIN ` + objectTable("ResourceSection") + ` s ON s.id=r.` + attr("sectionId") + `
+ WHERE ` + activeKeyPredicate("PlanningResource", "r") + activeKeyPredicate("ResourceSection", "s") + `
+ (s.id=ANY($1::text[]::uuid[]) OR r.id=ANY($2::text[]::uuid[]))`
+	rows, err := t.Query(t.ctx, stmt, sections, sortedKeys(resources))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var mismatch, overLimit bool
+		if err := rows.Scan(&id, &mismatch, &overLimit); err != nil {
+			return err
+		}
+		if mismatch {
+			return &records.FieldError{Object: "PlanningResource", Field: "section", Code: "resource_category_kind"}
+		}
+		if overLimit {
+			return &records.FieldError{Object: "PlanningResource", Field: "section", Code: "resource_category_wip"}
+		}
+		resources[id] = true
+	}
+	return rows.Err()
 }

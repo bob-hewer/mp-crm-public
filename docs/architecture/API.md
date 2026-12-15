@@ -74,7 +74,7 @@ The server checks each settings grant and any additional conditions on the targe
 | `/api-keys` and `/webhooks` | [Issue, rotate and revoke keys](INTEGRATIONS.md#api-key-lifecycle) and manage [outgoing subscriptions](GO_WEBHOOKS.md). |
 | `/jobs` and `/storage` | Inspect and administer [queues and schedules](GO_JOBS_API.md#operating-the-queues) or [connections, folders and assignments](GO_STORAGE.md#administrator-web-api). |
 | `/audit` | Human administrators can browse and filter [visible record changes](GO_HISTORY.md#administrative-audit) across objects. |
-| `/workflows`, `/workflows/{key}` | A human administrator can list drafts, edit and [publish workflows](GO_WORKFLOWS.md#publish-a-process). |
+| `/workflows`, `/workflows/{key}` | Administrators edit and [publish workflows](GO_WORKFLOWS.md#publish-a-process). Delegates manage [manual action settings](GO_WORKFLOWS.md#editing-and-running-in-the-browser) separately. |
 
 ### Integration families under /api/v1
 

@@ -211,3 +211,26 @@ func TestObjectCaptionsHonorFieldVisibility(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordScheduleBindings(t *testing.T) {
+	const prefix = `{"fields":{"from":{"type":"date"},"until":{"type":"date"},"due":{"type":"datetime"},"seconds":{"type":"duration"},"day":{"type":"boolean"}},"settings":{`
+	load := func(settings string) (*Catalog, error) {
+		return Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Deal.json": prefix + settings + "}}"}))
+	}
+	c, err := load(`"tasksEnabled":true,"bookingEnabled":true,"scheduleStartField":"from","scheduleEndField":"until","taskDeadlineField":"due"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := c.TaskSchedule("Deal")
+	if !c.TasksEnabled("Deal") || !c.BookingEnabled("Deal") || !s.DateOnly || s.Start != "from" || s.End != "until" || s.Deadline != "due" || c.TasksEnabled("Task") {
+		t.Fatal(s)
+	}
+	for _, invalid := range []string{
+		`"scheduleStartField":"name"`, `"scheduleStartField":"from","scheduleEndField":"due"`, `"taskDeadlineField":"noSuchField"`,
+		`"scheduleStartField":"from","taskDeadlineField":"from"`, `"scheduleEndField":"until"`, `"scheduleStartField":"due","scheduleDurationField":"day"`,
+	} {
+		if _, err := load(invalid); err == nil {
+			t.Errorf("accepted %s", invalid)
+		}
+	}
+}

@@ -134,7 +134,7 @@ function TemplateForm({ base, path, dark, csrfToken, onDirty, onSaving, onPublis
   })
   // The installed role can contain additional named resources. Keep its
   // complete maps, including disabled operations, when changing one flag.
-  const resourceKeys = ['apiKeys', 'jobs', 'metadata', 'storage', 'backups', 'files', 'logs']
+  const resourceKeys = ['crm', 'tasks', 'actions', 'apiKeys', 'jobs', 'metadata', 'storage', 'backups', 'files', 'logs']
   return <div className="grid gap-3">
     <p className="text-sm text-muted">{text('hint')}</p>
     <fieldset className="grid min-w-0 gap-4" disabled={save.isPending}>

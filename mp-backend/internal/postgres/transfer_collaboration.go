@@ -138,15 +138,19 @@ func (t *recordTx) restoreTaskContext(data []byte) error {
 	if !t.cat.ObjectUse(root.Object).ManualRelationTarget || root.Object == "User" || root.Object == "Role" || root.Object == "Group" {
 		return transfer.SectionError("legacy_collaboration")
 	}
-	tag, err := t.Exec(t.ctx, `INSERT INTO `+taskContexts+`(task_id,context_id)
- SELECT t.id, c.id FROM `+accountIdentities+` t, `+accountIdentities+` c
+	tag, err := t.Exec(t.ctx, `INSERT INTO `+taskContexts+`(task_id,context_id,crm_root)
+ SELECT t.id, c.id, true FROM `+accountIdentities+` t, `+accountIdentities+` c
  WHERE t.id=$1 AND t.object_key='Task' AND c.id=$2 AND c.object_key=$3
- ON CONFLICT (task_id,context_id) DO UPDATE SET context_id=excluded.context_id`, root.Task, root.Record, root.Object)
+ ON CONFLICT (task_id,context_id) DO UPDATE SET crm_root=true`, root.Task, root.Record, root.Object)
 	if err != nil {
 		return recordError(err)
 	}
 	if tag.RowsAffected() != 1 {
 		return transfer.SectionError("legacy_collaboration")
+	}
+	if _, _, ok := t.cat.RecordField("Task", "isCrmRoot"); ok {
+		_, err = t.Exec(t.ctx, "UPDATE "+objectTable("Task")+" SET "+attr("isCrmRoot")+"=true WHERE id=$1", root.Task)
+		return err
 	}
 	return nil
 }

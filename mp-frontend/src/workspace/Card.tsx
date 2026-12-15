@@ -109,27 +109,38 @@ function CardSession(props: Props & {
     if (!rights.isFetching) setCanEdit(grants.includes('update'))
   }, [rights.data, rights.isFetching, snapshot?.version])
   const dirty = Object.keys(edits).length > 0 || Object.values(invalid).some(Boolean)
+  function refreshPlanning() {
+    if (object === 'ResourceSection' || object === 'PlanningResource') {
+      void client.invalidateQueries({ queryKey: ['crm', 'planning', 'sections'] })
+      void client.invalidateQueries({ queryKey: ['crm', 'planning', 'category'] })
+      if (object === 'PlanningResource') void client.invalidateQueries({ queryKey: ['crm', 'planning', 'resources'] })
+    }
+  }
   const save = useMutation({
-    mutationFn: async (operation: 'create' | 'draft' | 'discard' | MemberPatch) => {
+    mutationFn: async (operation: 'create' | 'draft' | 'discard' | MemberPatch | Pick<MemberPatch, 'revision' | 'values'>) => {
       if (!server.data) throw new RecordRequestError(404)
       let { revision } = server.data
       if (operation === 'discard') {
         await request(draftPath + '?revision=' + revision, { method: 'DELETE', csrfToken })
         return
       }
-      const member = typeof operation === 'object' ? operation : undefined
-      if (member && member.revision !== revision) throw new RecordRequestError(409)
-      const values = member?.values ?? edits
+      const patch = typeof operation === 'object' ? operation : undefined
+      if (patch && patch.revision !== revision) throw new RecordRequestError(409)
+      const values = patch?.values ?? edits
       if (Object.keys(values).length) {
         const removeRelated = detachedMembers(schema, server.data, values)
         const accepted = recordDraft.extend({ id: z.literal(id) }).parse(await request(draftPath, {
-          method: 'PATCH', csrfToken, body: { revision, values, related: member?.related,
+          method: 'PATCH', csrfToken, body: { revision, values, related: patch && 'related' in patch ? patch.related : undefined,
             removeRelated: removeRelated.length ? removeRelated : undefined },
         }))
         revision = accepted.revision
         client.setQueryData(draftKey, accepted)
-        // Adding a child saves its collection only. Other form edits remain local.
-        setEdits(previous => member ? Object.fromEntries(Object.entries(previous).filter(([key]) => !Object.hasOwn(values, key))) : {})
+        // Partial patches keep unrelated edits local. A mode from a former
+        // category kind cannot follow it into the saved record.
+        const hideMode = object === 'ResourceSection' && Object.hasOwn(values, 'kind') &&
+          accepted.ruleStates?.requiresPresence?.visible === false
+        setEdits(previous => patch ? Object.fromEntries(Object.entries(previous).filter(([key]) =>
+          !Object.hasOwn(values, key) && !(hideMode && key === 'requiresPresence'))) : {})
       }
       if (operation === 'create') {
         return recordRow.parse(await request(draftPath + '/save', { method: 'POST', csrfToken, body: { revision } }))
@@ -137,7 +148,10 @@ function CardSession(props: Props & {
     },
     onSuccess(row, operation) {
       if (operation === 'discard') onClose()
-      if (row) void navigate('/crm/' + object + '/record/' + row.id, { replace: true, state })
+      if (row) {
+        refreshPlanning()
+        void navigate('/crm/' + object + '/record/' + row.id, { replace: true, state })
+      }
     },
   })
   const blocked = pending || save.isPending || publishing
@@ -180,6 +194,12 @@ function CardSession(props: Props & {
   const disabled = save.isPending || invalidInput || editing
   const change = (values: RecordValues) => {
     save.reset()
+    // Let the server decide whether this category offers a work mode
+    // before the user commits the draft. Keep other form edits local.
+    if (draft && current && object === 'ResourceSection' && schema.fields.requiresPresence && Object.hasOwn(values, 'kind')) {
+      save.mutate({ revision: current.revision, values })
+      return
+    }
     setEdits(prev => ({ ...prev, ...values }))
   }
   const content = (projected: NonNullable<typeof row>, timing?: Timing) => <CardLayout key={expanded ? 'detail' : 'compact'} {...props}
@@ -257,7 +277,7 @@ function CardSession(props: Props & {
   return <RecordCard label={t('record')} resizeLabel={card('resizeCard')} canvas={panel} close={close}
     layout={layout} onResize={props.resize} expanded={expanded}>
     <FieldSet usage="card" locale={locale}>
-      {!draft && snapshot ? <RecordFields object={object} csrfToken={csrfToken} snapshot={snapshot}
+      {!draft && snapshot ? <RecordFields object={object} csrfToken={csrfToken} snapshot={snapshot} onSaved={refreshPlanning}
         fieldLabel={name => {
           if (!Object.hasOwn(schema.fields, name) || snapshot.ruleStates?.[name]?.visible === false) return
           const field = schema.fields[name]

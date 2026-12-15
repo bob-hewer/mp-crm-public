@@ -1,6 +1,6 @@
-import { useQueries, useQuery } from '@tanstack/react-query'
+import { skipToken, useQueries, useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { queryRecords, type RecordProjection, type RecordValues } from '../records'
+import { queryRecords, RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
 import { readRelation, readRelationMembers, relationBinding, relationCandidate } from '../relations'
 import { IconArrowsMaximize, IconPlus, IconUnlink, IconX } from '@tabler/icons-react'
 import { ButtonControl } from '../ui/ActionControls'
@@ -17,7 +17,9 @@ import { useInputLabels } from './input-labels'
 import type { RecordInputProps } from './RecordInput'
 import { quiet, schemaQuery, useSubject } from './runtime'
 import { useFieldDisplay } from './field-display'
-import { label } from './schema'
+import { label, taskRequests } from './schema'
+import { dataset, details } from './board-model'
+import { resourceName, sectionIdOf, useResourceSections } from './useResourceSections'
 import { useRelationColumns } from './useRelationColumns'
 import { useRelationSelection } from './useRelationSelection'
 import { editableColumn, useRelationCell } from './useRelationCell'
@@ -27,7 +29,8 @@ type Props = RecordInputProps & { control: FieldControl; editable: boolean }
 
 type Search = { text: string; object: string }
 
-function useCandidates({ row, revision, csrfToken, name, field, editable, candidateIds, mode, candidateSource }: Props, fallback: string) {
+function useCandidates({ row, revision, csrfToken, name, field, editable, candidateIds, mode, candidateSource }: Props,
+  fields?: string[], pending = false) {
   const subject = useSubject()
   const [query, setQuery] = useState<Search>()
   const [search, setSearch] = useState<Search>()
@@ -40,26 +43,108 @@ function useCandidates({ row, revision, csrfToken, name, field, editable, candid
     return () => clearTimeout(timer)
   }, [query])
   const source = candidateSource ?? { object: row.object, id: row.id, draftRevision: revision }
-  const targets = !editable || mode === 'createMember' && !candidateSource || !search || query !== search ? [] :
+  const targets = pending || !editable || mode === 'createMember' && !candidateSource || !search || query !== search ? [] :
     field.targets?.filter(target => !search.object || search.object === target) ?? []
   const results = useQueries({ queries: targets.map(target => ({
     ...quiet,
-    queryKey: ['crm', 'candidates', subject, target, source, name, search?.text],
+    queryKey: ['crm', 'candidates', subject, target, source, name, search?.text, fields],
     queryFn: ({ signal }: { signal: AbortSignal }) => queryRecords(target, {
-      source, candidateField: name, search: search?.text.trim() || undefined, limit: 100,
+      source, candidateField: name, fields, search: search?.text.trim() || undefined, limit: 100,
     }, csrfToken, signal),
   })) })
-  // Candidate queries without fields project the permitted title only.
-  const records = results.flatMap(result => result.data?.items.filter(item => !candidateIds || candidateIds.has(item.id)).map(item =>
-    relationCandidate(item, Object.keys(item.values)[0], fallback)) ?? [])
-  return { onSearch, records, failed: results.some(result => result.isError) }
+  const items = results.flatMap(result => result.isError ? [] :
+    result.data?.items.filter(item => !candidateIds || candidateIds.has(item.id)) ?? [])
+  return { onSearch, items, failed: results.some(result => result.isError) }
 }
 
 export function RecordRelation(props: Props) {
-  const { row, name, field, control, editable, onOpen, mode } = props
+  return props.row.object === 'Task' && taskRequests.includes(props.name) && props.field.targets?.[0] === 'PlanningResource'
+    ? <ResourceRelation {...props} /> : <DefaultRelation {...props} />
+}
+
+function DefaultRelation(props: Props) {
+  const { t } = useInputLabels()
+  const { onSearch, items, failed } = useCandidates(props)
+  // Candidate queries without fields project the permitted title only.
+  const records = items.map(item => relationCandidate(item, Object.keys(item.values)[0], t('recordLabel')))
+  return <Relation {...props} onSearch={onSearch} records={records} failed={failed} />
+}
+
+function ResourceRelation(props: Props) {
+  const { row, name, csrfToken, mode, editable, dark } = props
+  const { locale, t } = useInputLabels()
+  const subject = useSubject()
+  const snapshot = useRecordEditor()?.snapshot
+  const members = mode === 'saved' && snapshot?.object === row.object && snapshot.id === row.id
+    ? readRelationMembers(snapshot, name, 'many', '')?.filter(member => member.canOpen) ?? [] : []
+  const source = useQuery({ ...schemaQuery(subject, 'PlanningResource', locale), enabled: editable || !!members.length })
+  const schema = source.isSuccess ? source.data : undefined
+  const fields = schema && ['name', 'kind', 'section'].filter(key => schema.fields[key])
+  const { onSearch, items, failed } = useCandidates(props, fields, source.isPending)
+  const candidates = items.filter(item => {
+    // The source-specific candidate endpoint also enforces the request filter
+    // when the resource type is unavailable to this user.
+    if (!schema?.fields.kind || item.ruleStates?.kind?.visible === false) return true
+    const kind = item.values.kind
+    return name === 'requestedPerformers' ? kind === 'person' : kind === 'place' || kind === 'equipment'
+  })
+
+  // Saved references carry their own permission to open a record. Retrieve
+  // categories for the current membership in pages instead of fetching each ID.
+  const membership = members.length && snapshot && schema?.fields.section && schema.fields.name
+    ? { object: 'Task', id: row.id, field: name, version: snapshot.version } : undefined
+  const linked = useQuery({
+    ...quiet, queryKey: ['crm', 'planning', 'requested', subject, schema?.revision, membership],
+    queryFn: !membership || !schema ? skipToken : async ({ signal }) => {
+      const openable = new Set(members.map(member => member.id))
+      const byId = new Map<string, RecordRow>()
+      const cursors = new Set<string>()
+      let cursor: string | undefined
+      do {
+        const { records } = await dataset({ schema, dark, csrfToken }, details, { kind: 'records', membersOf: membership,
+          query: { fields: ['name', 'section'], cursor, limit: 200, includeAvatar: false, includeCover: false } }, signal)
+        for (const resource of records.items) if (openable.has(resource.id)) byId.set(resource.id, resource)
+        cursor = records.nextCursor
+        if (cursor && cursors.has(cursor)) throw new RecordRequestError(409)
+        if (cursor) cursors.add(cursor)
+      } while (cursor && byId.size < openable.size)
+      return byId
+    },
+  })
+  const saved = membership && linked.isSuccess ? linked.data : undefined
+  const canShowName = (item: RecordRow) => (!schema || !!schema.fields.name) && item.ruleStates?.name?.visible !== false
+  const needsCategory = schema?.fields.section && (candidates.some(item => canShowName(item) && sectionIdOf(item)) ||
+    members.some(member => {
+      const resource = saved?.get(member.id)
+      return resource && canShowName(resource) && sectionIdOf(resource)
+    }))
+  const sections = useResourceSections(csrfToken, !!needsCategory)
+  const categories = needsCategory && sections.isSuccess ? sections.data : undefined
+  function title(resource: RecordRow, fallback: string) {
+    const id = sectionIdOf(resource)
+    const category = id && categories?.get(id)
+    if (!category || category.ruleStates?.name?.visible === false || typeof category.values.name !== 'string' ||
+        !category.values.name || !canShowName(resource) || resource.values.name !== fallback) return fallback
+    return resourceName(resource, categories)
+  }
+  const records = needsCategory && sections.isPending ? [] : candidates.map(item => {
+    const candidate = relationCandidate(item, canShowName(item) ? 'name' : '', t('recordLabel'))
+    return { ...candidate, label: title(item, candidate.label) }
+  })
+  function memberLabel(member: RelationRecord) {
+    const resource = saved?.get(member.id)
+    return resource ? title(resource, member.label) : member.label
+  }
+  return <Relation {...props} onSearch={onSearch} records={records} failed={failed} memberLabel={memberLabel} />
+}
+
+function Relation(props: Props & {
+  onSearch: (text: string, object: string) => void; records: RelationRecord[]; failed: boolean
+  memberLabel?: (member: RelationRecord) => string
+}) {
+  const { row, name, field, control, editable, onOpen, mode, records, onSearch, failed, memberLabel } = props
   const { locale, t } = useInputLabels()
   const fallback = t('recordLabel')
-  const { onSearch, records, failed } = useCandidates(props, fallback)
   const parent = field.relation === 'parent' || field.relation === 'parents'
   const multiple = field.relation === 'many' || field.relation === 'parents'
   const target = parent ? undefined : field.targets?.[0]
@@ -106,7 +191,7 @@ export function RecordRelation(props: Props) {
     ? context => <RelationTable {...context} source={props} polymorphic={option.polymorphic} />
     : undefined
   const collection = { ...option, presentation: props.relationView === 'table' ? 'rows' as const : props.relationView ?? 'tags' as const,
-    renderTable, removeLabel: t('remove'), readOnly: option.readOnly || props.allowAdd === false }
+    renderTable, memberLabel, removeLabel: t('remove'), readOnly: option.readOnly || props.allowAdd === false }
   // Existing records use the shared atomic membership delta. Draft and
   // command forms send role values with their other changes.
   const original = useRef<RelationValue[]>([])

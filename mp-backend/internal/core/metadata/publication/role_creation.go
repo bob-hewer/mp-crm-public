@@ -134,7 +134,7 @@ func (src sources) seedRoles(c *metadata.Catalog, ch *Changes, pending metadata.
 			return err
 		}
 	}
-	defs, edits, err := src.roleDefinitions(ch, pending, operator)
+	defs, edits, err := src.roleDefinitions(c, ch, pending, operator)
 	if err != nil {
 		return err
 	}

@@ -345,7 +345,7 @@ func TestResourceCalendarAndBacklog(t *testing.T) {
 	r, _, p := recordFixture(t, nil)
 	room := fCreate(t, r, p, "PlanningResource", map[string]any{"name": "Room", "capacity": 2, "wipLimit": 1, "kind": "place", "timeZone": "UTC"})
 	task := fCreate(t, r, p, "Task", map[string]any{"name": "Appointment"})
-	if page, err := r.ResourceBacklog(ctx, p, planning.Page{}); err != nil || len(page.Items) != 1 || page.Items[0].ID != task.ID {
+	if page, err := r.ResourceBacklog(ctx, p, planning.Backlog{}); err != nil || len(page.Items) != 1 || page.Items[0].ID != task.ID {
 		t.Fatal(page, err)
 	}
 	cmd := reservationFixture(room)
@@ -354,7 +354,7 @@ func TestResourceCalendarAndBacklog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if page, err := r.ResourceBacklog(ctx, p, planning.Page{}); err != nil || len(page.Items) != 0 {
+	if page, err := r.ResourceBacklog(ctx, p, planning.Backlog{}); err != nil || len(page.Items) != 0 {
 		t.Fatal(page, err)
 	}
 	if page, err := r.TaskAssignments(ctx, p, task.ID); err != nil || len(page.Items) != 1 || page.Items[0].ID != row.ID {
@@ -382,7 +382,14 @@ func TestResourceAvailabilityIncludesPrivateOccupancies(t *testing.T) {
 	repo, _, admin := aclRecordFixture(t, nil)
 	r := repo.RecordRepository
 	room := fCreate(t, r, admin, "PlanningResource", map[string]any{"name": "Room", "capacity": 1, "kind": "place", "timeZone": "UTC"})
+	person := func(name string) records.Row {
+		return fCreate(t, r, admin, "PlanningResource", map[string]any{
+			"name": name, "capacity": 1, "kind": "person", "contactId": admin.SubjectID, "timeZone": "UTC",
+		})
+	}
+	roleA, roleB := person("First"), person("Second")
 	cmd := reservationFixture(room)
+	cmd.Allocations = append(cmd.Allocations, reservationFixture(roleA).Allocations...)
 	row, err := r.Reserve(ctx, admin, cmd)
 	if err != nil {
 		t.Fatal(err)
@@ -407,6 +414,10 @@ func TestResourceAvailabilityIncludesPrivateOccupancies(t *testing.T) {
 	}
 	if err := r.Release(ctx, actor, planning.Release{ID: row.ID, Version: row.Version}); !errors.Is(err, records.ErrNotFound) {
 		t.Fatal(err)
+	}
+	q.Requirements[0].ResourceID = roleB.ID
+	if got, err := r.Availability(ctx, actor, q); err != nil || len(got) != 0 {
+		t.Fatal("private booking in another role must still block time", got, err)
 	}
 	if err := repo.publishACL(ctx, admin, "PlanningResource", records.ObjectACL{Grants: []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all", Fields: []string{"name"}}}}); err != nil {
 		t.Fatal(err)

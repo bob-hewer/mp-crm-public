@@ -3,9 +3,72 @@ package transfer
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
+
+	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/tasks"
 )
+
+func TestLegacyTaskBuiltinLayout(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	// The v1 default task detail used these work rows, followed by every
+	// remaining visible field and the task information block.
+	work := [][]string{
+		{"name"}, {"dueAt", "allDay"}, {"startAt", "scheduledEndAt", "duration"},
+		{"assignee", "priority", "completed"}, {"lists", "contexts"},
+		{"parent", "subtasks"}, {"isCrmRoot"}, {"taskOutcome"}, {"boardId"},
+		{"stageId"}, {"typeId"}, {"requestedResources"}, {"requestedPerformers"},
+		{"predecessors"}, {"successors"}, {"descriptionMarkdown"},
+	}
+	block := func(title string, groups [][]string) map[string]any {
+		var rows []map[string]any
+		for _, fields := range groups {
+			columns := make([]map[string]any, len(fields))
+			for i, field := range fields {
+				columns[i] = map[string]any{"fields": []string{field}}
+			}
+			rows = append(rows, map[string]any{"columns": columns})
+		}
+		return map[string]any{"titleKey": title, "rows": rows}
+	}
+	info := [][]string{{"completedAt"}, {"$createdAt"}, {"$createdBy"}, {"$updatedAt"}, {"$updatedBy"}}
+	want := []string{"deadline", "allDay", "start", "end", "duration", "assignee",
+		"priority", "status", "list", "parentTask", "subtasks", "isCrmRoot", "outcome", "board", "taskType",
+		"requestedResources", "requestedPerformers", "predecessors", "successors", "description",
+		"completedAt", "createdAt", "createdBy", "updatedAt", "updatedBy"}
+	for _, kind := range []string{"detail", "compact"} {
+		doc, err := json.Marshal(map[string]any{"entity": "Task", "kind": kind, "formatVersion": 2,
+			"blocks": []any{block("taskOverview", work), block("taskRecordInfo", info)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := ConvertPresentation(cat, map[string][]byte{"layout:Task:" + kind: doc})
+		if err != nil || len(result.Layouts) != 1 || len(result.Warnings) != 0 {
+			t.Fatal(kind, err, result.WarningDetails)
+		}
+		layout := result.Layouts[0]
+		groups := relationGroups(t, layout, 4)
+		if layout.Kind != kind || !slices.Equal(layout.Layout.Fields, want) || groups[1].Widget != "taskContexts" ||
+			!slices.Equal(slices.Concat(groups[0].Rows...), want[:9]) ||
+			!slices.Equal(slices.Concat(groups[2].Rows...), want[9:20]) ||
+			!slices.Equal(slices.Concat(groups[3].Rows...), want[20:]) {
+			t.Fatal(kind, layout.Layout.Fields, groups)
+		}
+	}
+	for _, field := range []string{"subtasks", "successors", "isCrmRoot", "completedAt"} {
+		if !records.ReadableField(cat, access.Principal{}, "Task", field) || records.WritableField(cat, access.Principal{}, "Task", field, false) {
+			t.Fatal("expected read-only task field", field)
+		}
+	}
+	for _, field := range []string{"importedCompletedAt", "importedCrmRoot"} {
+		if records.ReadableField(cat, access.Principal{}, "Task", field) {
+			t.Fatal("old private snapshot became readable", field)
+		}
+	}
+}
 
 func requireLayoutWarning(t *testing.T, result Presentation, code string, location WarningLocation) {
 	t.Helper()
@@ -204,7 +267,8 @@ func TestLegacyTaskTemplates(t *testing.T) {
 		fields   []string
 	}{
 		{"all", nil, []string{"deadline"}},
-		{"inbox", []string{"legacy_layout_task_scope", "legacy_layout_task_template"}, []string{}},
+		{"inbox", nil, []string{}},
+		{"board:missing", []string{"legacy_layout_task_scope"}, []string{}},
 	} {
 		doc := []byte(`{"entity":"Task","kind":"detail","formatVersion":5,
 			"taskFieldScopes":{"dueAt":"` + test.scope + `"},
@@ -212,21 +276,59 @@ func TestLegacyTaskTemplates(t *testing.T) {
 			"taskListTemplates":{"inbox":[{"kind":"field","id":"due","field":"dueAt","labelWidth":112}]},
 			"tabs":[{"id":"summary"}],"cardTabs":[{"id":"first","sectionIds":["summary"]}]}`)
 		result, err := ConvertPresentation(cat, map[string][]byte{"layout:Task:detail": doc})
-		if err != nil || !slices.Equal(result.Warnings, test.warnings) || len(result.Layouts) != 2 {
-			t.Fatal(test.scope, err, result.Warnings)
-		}
+		count := 2
 		if test.scope == "inbox" {
-			requireLayoutWarning(t, result, "legacy_layout_task_scope", WarningLocation{Object: "Task", Field: "dueAt", Section: "detail", Setting: "taskFieldScopes"})
-			requireLayoutWarning(t, result, "legacy_layout_task_template", WarningLocation{Object: "Task", Section: "detail", Setting: "taskListTemplates"})
+			count = 4
+		}
+		if err != nil || !slices.Equal(result.Warnings, test.warnings) || len(result.Layouts) != count {
+			t.Fatal(test.scope, err, result.Warnings, len(result.Layouts))
 		}
 		for _, layout := range result.Layouts {
-			if !slices.Equal(layout.Layout.Fields, test.fields) {
-				t.Fatal(test.scope, layout.Layout.Fields)
+			expected := test.fields
+			if strings.HasSuffix(layout.Kind, "Inbox") {
+				expected = []string{"deadline"}
 			}
-			if test.scope == "all" && relationGroups(t, layout, 2)[0].Settings["deadline"].LabelWidth != 112 {
+			if !slices.Equal(layout.Layout.Fields, expected) {
+				t.Fatal(test.scope, layout.Kind, layout.Layout.Fields)
+			}
+			if len(expected) != 0 && relationGroups(t, layout, 2)[0].Settings["deadline"].LabelWidth != 112 {
 				t.Fatal("lost placement inherited from a task template")
 			}
 		}
+	}
+}
+
+func TestLegacyTaskTemplateVariants(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{
+		"definition/objects/Batch.json": {Data: []byte(`{"fields":{"name":{"type":"short_text"}}}`)},
+	})
+	list := records.NewID()
+	doc := []byte(`{"entity":"Task","kind":"detail","formatVersion":5,
+		"taskFieldScopes":{"priority":"list:` + list + `","allDay":"crm:Batch","assignee":"all"},
+		"main":{"kind":"group","children":[{"kind":"field","field":"assignee"},{"kind":"field","field":"dueAt","y":2}]},
+		"taskListTemplates":{"list:` + list + `":[{"kind":"field","field":"priority","labelWidth":112}],
+			"inbox":[{"kind":"field","field":"contexts"}]},
+		"tabs":[{"id":"summary","widgets":[{"kind":"field","field":"allDay"}]}],
+		"cardTabs":[{"id":"first","sectionIds":["summary"]}],
+		"fullLayout":{"main":{"kind":"group","children":[{"kind":"field","field":"duration"}]},
+			"tabs":[{"id":"info"}],"cardTabs":[{"id":"second","sectionIds":["info"]}]}}`)
+	result, err := ConvertPresentation(cat, map[string][]byte{"layout:Task:detail": doc})
+	if err != nil || len(result.Layouts) != 5 || len(result.Warnings) != 0 {
+		t.Fatal(err, result.Warnings, len(result.Layouts))
+	}
+	want := map[string][]string{
+		"compact": {"assignee", "deadline"}, "detail": {"duration"},
+		tasks.LayoutKey("compact", "list:"+list): {"priority", "assignee"},
+		tasks.LayoutKey("compact", "crm:Batch"):  {"assignee", "deadline", "allDay"},
+		"compactInbox":                           {"assignee"},
+	}
+	for _, layout := range result.Layouts {
+		fields, ok := want[layout.Kind]
+		if !ok || !slices.Equal(fields, layout.Layout.Fields) || strings.Contains(string(layout.Layout.Content), list) ||
+			strings.Contains(string(layout.Layout.Content), `"widget":"taskContexts"`) != (layout.Kind == "compactInbox") {
+			t.Fatal(layout.Kind, layout.Layout.Fields, string(layout.Layout.Content))
+		}
+		delete(want, layout.Kind)
 	}
 }
 
@@ -253,24 +355,26 @@ func TestLegacyLayoutWidgetWarnings(t *testing.T) {
 	doc := []byte(`{"entity":"Task","kind":"detail","formatVersion":5,
 		"tabs":[{"id":"summary","titleKey":"unknown","widgets":[
 			{"kind":"field","field":"name"},
+			{"kind":"field","field":"requestedPerformers"},
+			{"kind":"field","field":"requestedResources"},
 			{"kind":"relation","field":"lists","view":{"views":["table"]}},
 			{"kind":"analytics","analytics":{"type":"metric","objectKey":"Task"}},
 			{"kind":"other"}]}],
 		"cardTabs":[{"id":"empty","title":"Empty","services":["bookingAccess","resourceLoad"]},
 			{"id":"first","sectionIds":["summary"],"services":["resources","other"]}],"startCardTab":"empty"}`)
 	result, err := ConvertPresentation(cat, map[string][]byte{"layout:Task:detail": doc})
-	want := []string{"legacy_layout_analytics", "legacy_layout_relation", "legacy_layout_resources", "legacy_layout_service", "legacy_layout_title", "legacy_layout_widget"}
+	want := []string{"legacy_layout_analytics", "legacy_layout_relation", "legacy_layout_service", "legacy_layout_title", "legacy_layout_widget"}
 	if err != nil || !slices.Equal(result.Warnings, want) || len(result.Layouts) != 2 {
 		t.Fatal(err, result.Warnings)
 	}
-	requireLayoutWarning(t, result, "legacy_layout_resources", WarningLocation{Object: "Task", Section: "detail", Setting: "resources"})
 	requireLayoutWarning(t, result, "legacy_layout_relation", WarningLocation{Object: "Task", Field: "lists", Section: "detail", Setting: "view"})
 	requireLayoutWarning(t, result, "legacy_layout_analytics", WarningLocation{Object: "Task", Section: "detail", Setting: "analytics"})
 	for _, layout := range result.Layouts {
 		var tabs []cardTab
 		if err := json.Unmarshal(layout.Layout.Content, &tabs); err != nil || len(tabs) != 2 || !tabs[0].Start ||
 			tabs[0].Title != "Empty" || len(tabs[0].Groups) != 1 || tabs[0].Groups[0].Rows == nil ||
-			!slices.Equal(layout.Layout.Fields, []string{"list"}) {
+			!slices.Equal(layout.Layout.Fields, []string{"requestedPerformers", "requestedResources", "list"}) ||
+			len(tabs[1].Groups) < 2 || tabs[1].Groups[len(tabs[1].Groups)-1].Widget != "resources" {
 			t.Fatal(err, tabs, layout.Layout.Fields)
 		}
 	}

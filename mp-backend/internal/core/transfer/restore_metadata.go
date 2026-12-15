@@ -34,6 +34,10 @@ func factoryObject(name string) bool {
 
 func (p *RestorePlan) adaptDefinitions(current *metadata.Catalog, sections map[string][]byte) error {
 	defs := current.Definitions()
+	overrides, err := p.bookingSources()
+	if err != nil {
+		return err
+	}
 	for key, raw := range sections {
 		name, ok := strings.CutPrefix(key, "entity:")
 		if !ok {
@@ -87,6 +91,9 @@ func (p *RestorePlan) adaptDefinitions(current *metadata.Catalog, sections map[s
 			delete(doc, "feedEnabled")
 		}
 		if ui := property(doc, "ui"); ui != nil {
+			if enabled, set := overrides[name]; set {
+				ui["bookingEnabled"] = enabled
+			}
 			for setting := range ui {
 				loc := WarningLocation{Object: name, Section: "settings", Setting: setting}
 				switch setting {
@@ -110,23 +117,18 @@ func (p *RestorePlan) adaptDefinitions(current *metadata.Catalog, sections map[s
 					if ui[setting] != "page" && ui[setting] != "side_panel" {
 						p.WarnAt("legacy_record_opening", loc)
 					}
-				case "tasksEnabled":
-					if ui[setting] != false {
-						p.WarnAt("legacy_object_tasks", loc)
+				case "tasksEnabled", "bookingEnabled":
+					if _, ok := ui[setting].(bool); ok {
+						continue
 					}
-				case "bookingEnabled":
-					if ui[setting] != false {
+					if setting == "tasksEnabled" {
+						p.WarnAt("legacy_object_tasks", loc)
+					} else {
 						p.WarnAt("legacy_object_booking", loc)
 					}
 				case "schedule", "taskDeadlineField":
-					if setting == "taskDeadlineField" {
-						loc.Field = stringValue(ui, setting)
-					} else {
-						schedule := property(ui, setting)
-						loc.Field = stringValue(property(schedule, "mapping"), "startField")
-						if schedule["archived"] == true {
-							loc.Setting = "schedule.archived"
-						}
+					if adaptScheduleSetting(doc, ui, setting, &loc) {
+						continue
 					}
 					p.WarnAt("legacy_object_schedule", loc)
 				default:
@@ -209,6 +211,14 @@ func (p *RestorePlan) permissions() error {
 		byID[id] = key
 	}
 	p.Admin = map[string]map[string]map[string]bool{}
+	// A mapped General role replaces the factory defaults, including
+	// absent grants. A data-only archive has no General role to replace.
+	for _, id := range p.Identities {
+		if id == metadata.GeneralRoleID {
+			p.Admin[id] = map[string]map[string]bool{"crm": {"read": false}, "tasks": {"read": false}}
+			break
+		}
+	}
 	grants := map[rule]string{}
 	fields := map[rule]map[string]metadata.AccessLevel{}
 	for _, token := range slices.Sorted(maps.Keys(rows)) {
@@ -224,6 +234,11 @@ func (p *RestorePlan) permissions() error {
 		scope, field := stringValue(row, "scope"), stringValue(row, "field_key")
 		if byID[r.Role] == "" {
 			return bad
+		}
+		// In v1 a performer had its own ACL. The unified destination uses
+		// only the resource policy, including its own wildcard grants.
+		if r.Object == "Performer" {
+			continue
 		}
 		if resource, admin := strings.CutPrefix(r.Object, "$admin."); admin {
 			// Only capabilities with the same scope in both systems can be
@@ -346,21 +361,26 @@ var legacyActions = []string{"read", "create", "update", "archive", "restore", "
 
 func (p *RestorePlan) grantAdministration(role, roleKey, resource, action string) {
 	loc := WarningLocation{Role: roleKey, Section: "permissions", Setting: resource + "." + action}
-	if action == "read" && (resource == "crm" || resource == "tasks") {
-		// V1 had separate module entry permissions. Neither is a grant
-		// to administer an object or to read its records.
-		p.WarnAt("legacy_permission_module", loc)
-		return
+	if resource == "crm" && (action == "read" || action == "*") {
+		// V1 CRM entry also admitted Tasks. Native roles can change the
+		// two module grants independently after conversion.
+		p.grantAdministration(role, roleKey, "tasks", "read")
 	}
 	var supported []string
 	switch resource {
 	case "jobs":
 		supported = []string{"read", "update"}
-	case "apiKeys":
-		supported = []string{"update"}
+	case "crm", "tasks":
+		supported = []string{"read"}
+	case "actions", "apiKeys":
+		supported = []string{"read", "create", "update"}
 	}
-	if action == "*" || !slices.Contains(supported, action) {
-		// The old action set also includes operations without a native match.
+	matched := slices.Contains(supported, action)
+	if action == "*" {
+		// Of the mapped capabilities, only v1 jobs had an extra operation (create).
+		matched = len(supported) > 0 && resource != "jobs"
+	}
+	if !matched {
 		p.WarnAt("legacy_permission_admin", loc)
 	}
 	for _, op := range supported {

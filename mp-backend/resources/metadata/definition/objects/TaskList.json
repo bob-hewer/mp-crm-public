@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 2,
+  "RevisionVersion": 3,
   "settings": {
     "titleField": "name"
   },
@@ -10,6 +10,9 @@
       "settings": {
         "required": true
       }
+    },
+    "bookingEnabled": {
+      "type": "boolean"
     },
     "private": {
       "type": "boolean"

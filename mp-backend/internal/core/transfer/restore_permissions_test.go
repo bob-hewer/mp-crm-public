@@ -109,12 +109,74 @@ func TestRestoreArchiveTaskFolderPermissions(t *testing.T) {
 }
 
 func TestRestoreArchiveModulePermissions(t *testing.T) {
-	for _, key := range []string{"$admin.crm", "$admin.tasks"} {
-		plan := RestorePlan{Sections: map[string][]byte{"access": entityJSON(map[string]any{
-			"access_role_permission/1": map[string]string{"role_id": metadata.GeneralRoleID, "object_key": key, "action": "read", "scope": "all"},
-		})}}
-		if err := plan.permissions(); err != nil || len(plan.Admin) != 0 || !slices.Equal(plan.Warnings, []string{"legacy_permission_module"}) {
-			t.Fatal(key, err, plan.Warnings, plan.Admin)
+	general, other := metadata.GeneralRoleID, records.NewID()
+	module := func(role, name, scope string) map[string]string {
+		return map[string]string{"role_id": role, "object_key": "$admin." + name, "action": "read", "scope": scope}
+	}
+	plan := RestorePlan{Sections: map[string][]byte{"access": entityJSON(map[string]any{
+		"access_role_permission/1": module(general, "crm", "all"),
+		"access_role_permission/2": module(other, "tasks", "all"),
+		"access_role_permission/3": module(other, "crm", "denied"),
+		"access_role_permission/4": module(other, "apiKeys", "all"),
+		"access_role_permission/5": module(other, "audit", "all"),
+		"access_role_permission/6": module(other, "actions", "all"),
+		"access_role_permission/7": map[string]string{"role_id": other, "object_key": "$admin.actions", "action": "create", "scope": "all"},
+		"access_role_permission/8": map[string]string{"role_id": other, "object_key": "$admin.actions", "action": "update", "scope": "all"},
+	})}, Roles: metadata.RoleKeys{"other": other}, Policies: map[string]metadata.ObjectACL{"Task": {}, "Contact": {}}}
+	if err := plan.permissions(); err != nil || len(plan.Policies["Task"].Grants) != 0 || len(plan.Policies["Contact"].Grants) != 0 {
+		t.Fatal(err, plan.Admin, plan.Policies)
+	}
+	if !plan.Admin[general]["crm"]["read"] || !plan.Admin[general]["tasks"]["read"] || plan.Admin[other]["crm"]["read"] ||
+		!plan.Admin[other]["tasks"]["read"] || !maps.Equal(plan.Admin[other]["apiKeys"], map[string]bool{"read": true}) ||
+		!maps.Equal(plan.Admin[other]["actions"], map[string]bool{"read": true, "create": true, "update": true}) ||
+		!slices.Equal(plan.Warnings, []string{"legacy_permission_admin"}) || plan.WarningDetails[0].Count != 1 ||
+		plan.WarningDetails[0].Examples[0].Setting != "audit.read" {
+		t.Fatal(plan.Admin, plan.WarningDetails)
+	}
+}
+
+func TestRestoreModuleWildcards(t *testing.T) {
+	plan := RestorePlan{Admin: map[string]map[string]map[string]bool{}}
+	for _, resource := range []string{"crm", "apiKeys", "actions"} {
+		plan.grantAdministration(metadata.GeneralRoleID, metadata.GeneralRoleKey, resource, "*")
+	}
+	grants := plan.Admin[metadata.GeneralRoleID]
+	if !grants["crm"]["read"] || !grants["tasks"]["read"] || len(grants["actions"]) != 3 ||
+		len(grants["apiKeys"]) != 3 || len(plan.Warnings) != 0 {
+		t.Fatal(grants, plan.Warnings)
+	}
+}
+
+func TestRestoreArchivePerformerPermissions(t *testing.T) {
+	catalog := entityCatalog(t, fstest.MapFS{})
+	editor := records.NewID()
+	rule := func(object, action, field, scope string) map[string]string {
+		return map[string]string{"role_id": editor, "object_key": object, "action": action, "field_key": field, "scope": scope}
+	}
+	for _, withPerformer := range []bool{false, true} {
+		rows := map[string]any{"access_role_permission/resource": rule("PlanningResource", "read", "", "all")}
+		sections := map[string][]byte{
+			"entity:PlanningResource": []byte(`{"key":"PlanningResource","formatVersion":2,"serviceManaged":true}`),
+		}
+		if withPerformer {
+			sections["entity:Performer"] = []byte(`{"key":"Performer","formatVersion":2,"serviceManaged":true}`)
+			for _, action := range legacyActions {
+				rows["access_role_permission/"+action] = rule("Performer", action, "", "all")
+			}
+			rows["access_role_permission/field"] = rule("Performer", "read", "name", "denied")
+		}
+		sections["access"] = entityJSON(rows)
+		plan := RestorePlan{Sections: sections, Policies: map[string]metadata.ObjectACL{}, Roles: metadata.RoleKeys{"editor": editor}}
+		if err := plan.adaptDefinitions(catalog, maps.Clone(sections)); err != nil {
+			t.Fatal(err)
+		}
+		if err := plan.permissions(); err != nil {
+			t.Fatal(err)
+		}
+		grants := plan.Policies["PlanningResource"].Grants
+		if len(plan.Warnings) != 0 || len(plan.Policies) != 1 || len(grants) != 1 || grants[0].RoleID != editor ||
+			grants[0].Action != "read" || grants[0].Scope != "all" || len(grants[0].FieldAccess) != 0 {
+			t.Fatal(plan.Policies, plan.WarningDetails)
 		}
 	}
 }

@@ -16,9 +16,9 @@ const props = { dark: false, csrfToken: 'csrf' }
 const booking = { ...props, day: new Date(2026, 5, 1),
   resources: [{ id, version: 3, values: { name: 'Room' } }], close: vi.fn() }
 
-function mount(child: ReactNode) {
-  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
-    <FieldSet locale="en" usage="admin">{child}</FieldSet>
+function mount(child: ReactNode, locale: 'ru' | 'en' = 'en') {
+  render(<I18nProvider i18n={createI18n([locale])}><QueryClientProvider client={new QueryClient()}>
+    <FieldSet locale={locale} usage="admin">{child}</FieldSet>
   </QueryClientProvider></I18nProvider>)
 }
 afterEach(() => vi.unstubAllGlobals())
@@ -56,6 +56,7 @@ it('keeps an unavailable saved resource out of the calendar and requires an expl
 
 it('requires a new availability check after changing units and reports invalid quantities', async () => {
   const request = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/records')) return Response.json({ revision: 'r', items: [] })
     if (url.endsWith('backlog')) return Response.json({ items: [] })
     const body = JSON.parse(String(init.body))
     return Response.json([{ start: body.start, end: body.end }])
@@ -78,6 +79,26 @@ it('requires a new availability check after changing units and reports invalid q
   fireEvent.change(units, { target: { value: '0' } })
   expect(check).toBeDisabled()
   expect(units).toHaveAttribute('aria-invalid', 'true')
+})
+
+it('draws a category timeline from its visible resources without loading the general catalog or another category', async () => {
+  const category = { id: taskId, version: 1, values: { name: 'Studio', kind: 'person', requiresPresence: true } }
+  const role = (sectionId: string, label: string) => ({
+    id: sectionId === taskId ? id : taskId, version: 3, values: { kind: 'person', name: label, sectionId },
+    relationAccess: { section: { canOpen: true } },
+  })
+  const fetcher = vi.fn(async () => Response.json({ items: [] }))
+  vi.stubGlobal('fetch', fetcher)
+  mount(<Planning {...props} timeline scope={{ category, resources: [role(taskId, 'Alex'), role(id, 'Other')] }}
+    schema={{ object: 'PlanningResource', revision: 'v1', fields: {}, maxHops: 2 }} />, 'ru')
+  await waitFor(() => expect(document.querySelector('.crm-calendar')).toHaveTextContent('Studio · Alex'))
+  expect(document.querySelector('.crm-calendar')).toHaveTextContent('Ресурсы')
+  expect(document.querySelector('.crm-calendar')).not.toHaveTextContent('Other')
+  expect(fetcher.mock.calls.length).toBeGreaterThan(0)
+  for (const [url, init] of vi.mocked(fetch).mock.calls) {
+    expect(url).toBe('/api/web/planning/calendar')
+    expect(JSON.parse(String(init?.body)).resourceIds).toEqual([id])
+  }
 })
 
 it('releases a booking against both current versions and safely repeats a lost reply', async () => {

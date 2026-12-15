@@ -4,6 +4,8 @@ const task = 'ede08886-c59e-434d-bf36-30bf12e06c07'
 const list = '95e91ce9-57c4-4858-8ff6-a30d92759293'
 const person = '70856c2e-d298-4a59-9ef7-04ca5f558b96'
 const resource = '2b69934a-41f0-40b6-bf5d-03c16bf689af'
+const role = '8d96cd7a-b66f-4514-8005-86ff85a37815'
+const section = '1c2460cc-9569-4083-8275-963c837af48f'
 const occupancy = '532c08b3-daa4-4649-8ffd-5923d309b543'
 const actions = ['read', 'update', 'relate', 'assign']
 const fields = Object.fromEntries(['name', 'start', 'end'].map(key => {
@@ -18,7 +20,7 @@ test('Gantt previews a real list move, applies the approved versions once and sh
   const noon = await page.evaluate(() => new Date().setHours(12, 0, 0, 0))
   const at = (hours: number) => new Date(noon + hours * 3600000).toISOString()
   const values = { name: 'Design review', start: at(-2), end: at(1), assigneeId: person, assigneeName: 'Anna',
-    parentTaskId: null, predecessors: [] }
+    parentTaskId: null, predecessors: [], requestedPerformers: [{ id: role, canOpen: true }] }
   const row = { id: task, version: 3, values, relationAccess: { assignee: { canOpen: true } } }
   const moved = { start: at(-1), end: at(2) }
   const expected = { changes: [{ id: task, version: 3, values: moved }] }
@@ -31,7 +33,7 @@ test('Gantt previews a real list move, applies the approved versions once and sh
     if (request.method() !== 'GET') expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
     switch (request.method() + ' ' + new URL(request.url()).pathname.slice('/api/web/'.length)) {
       case 'GET records':
-        return send({ revision: 'r', items: ['Task', 'TaskList', 'PlanningResource', 'Occupancy'].map(object =>
+        return send({ revision: 'r', items: ['Task', 'TaskList', 'PlanningResource', 'ResourceSection', 'Occupancy'].map(object =>
           ({ object, actions: object === 'Task' ? actions : ['read'], navigation: object === 'Task' })) })
       case 'GET records/Task/schema':
         return send({ object: 'Task', revision: 'r', maxHops: 2, fields })
@@ -62,7 +64,11 @@ test('Gantt previews a real list move, applies the approved versions once and sh
         return send({ items: [row] })
       case 'POST records/PlanningResource/query':
         return send({ items: [{ id: resource, version: 1, values: { name: 'Studio operator', kind: 'person',
-          capacity: 2, contactId: person, contactName: 'Anna' }, relationAccess: { contact: { canOpen: true } } }] })
+          capacity: 2, contactId: person, contactName: 'Anna' }, relationAccess: { contact: { canOpen: true } } },
+        { id: role, version: 1, values: { name: 'Sound designer', kind: 'person', sectionId: section,
+          contactId: person, contactName: 'Anna' }, relationAccess: { contact: { canOpen: true }, section: { canOpen: true } } }] })
+      case 'POST records/ResourceSection/query':
+        return send({ items: [{ id: section, version: 1, values: { name: 'Design work', kind: 'person', requiresPresence: false } }] })
       case 'POST planning/calendar': {
         const { start, end, resourceIds } = request.postDataJSON()
         expect(resourceIds).toEqual([resource])
@@ -87,8 +93,12 @@ test('Gantt previews a real list move, applies the approved versions once and sh
   const initial = (await bar.boundingBox())!
   const step = (await page.locator('.calendar-timeline-slot').first().boundingBox())!.width
   const drag = async () => {
-    const x = initial.x + initial.width / 2
-    const y = initial.y + initial.height / 2
+    // Cancelling a preview restores the timeline and focus. Wait until
+    // the restored event can receive the second pointer interaction.
+    await bar.click({ trial: true })
+    const bounds = (await bar.boundingBox())!
+    const x = bounds.x + bounds.width / 2
+    const y = bounds.y + bounds.height / 2
     await page.mouse.move(x, y)
     await page.mouse.down()
     await page.mouse.move(x + step, y, { steps: 10 })
@@ -98,6 +108,7 @@ test('Gantt previews a real list move, applies the approved versions once and sh
   const dialog = page.getByRole('dialog', { name: 'Preview changes' })
   await expect(dialog).toContainText('Design review')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toHaveCount(0)
   expect(applyKey).toBeUndefined()
   await expect.poll(async () => (await bar.boundingBox())!.x).toBeCloseTo(initial.x, 0)
   await drag()
@@ -112,6 +123,8 @@ test('Gantt previews a real list move, applies the approved versions once and sh
   await page.getByRole('tab', { name: 'Gantt and resources' }).click()
   const pane = page.getByRole('region', { name: 'Resources' })
   await expect(pane.getByText('Studio operator')).toBeVisible()
+  await expect(pane.getByText('Sound designer')).toBeVisible()
+  await expect(pane.locator('.calendar-category').filter({ hasText: 'Design work' })).toBeVisible()
   await expect(pane.locator('[data-task-id="' + task + '"]')).toContainText('Design review')
   const booked = pane.locator('[data-reserved]')
   await expect(booked).toContainText('Sound check')

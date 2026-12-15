@@ -125,13 +125,27 @@ func (d RecordAccess) AllowsObject(object, action string) bool {
 	return d.Permits(action, AnyScope, "")
 }
 
+// Module access and object grants are independent. Shared identities
+// remain subject to their own ACL in either workspace.
+func (c *Catalog) allowsObjectModule(object string, actor access.Membership) bool {
+	module := "crm"
+	switch object {
+	case "User", "Role", "Group":
+		return true
+	case "Task", "TaskFolder", "TaskList", "TaskBoard", "TaskTag", "TaskType",
+		"PlanningResource", "ResourceSection", "ResourceWorkingHours", "Booking", "Occupancy":
+		module = "tasks"
+	}
+	return c.AllowsResource("admin", module, "read", actor)
+}
+
 // RecordPermissions selects just the role grants needed to serve this actor.
 func (c *Catalog) RecordPermissions(object string, actor access.Membership) (RecordAccess, bool) {
 	if !c.HasRecordObject(object) {
 		return RecordAccess{}, false
 	}
 	roles := actor.Roles
-	if actor.Administrator {
+	if actor.Administrator || !c.allowsObjectModule(object, actor) {
 		roles = nil
 	}
 	policy, ok := c.RecordACL(object, roles)

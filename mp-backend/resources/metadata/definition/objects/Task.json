@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 3,
+  "RevisionVersion": 4,
   "settings": {
     "titleField": "name"
   },
@@ -144,11 +144,64 @@
     "assignee": {
       "type": "relation"
     },
+    "completedAt": {
+      "type": "datetime",
+      "settings": {
+        "editability": "read_only"
+      }
+    },
+    "isCrmRoot": {
+      "type": "boolean",
+      "settings": {
+        "defaultValue": false,
+        "editability": "read_only"
+      }
+    },
+    "subtasks": {
+      "type": "relation_many",
+      "settings": {
+        "editability": "read_only"
+      }
+    },
+    "successors": {
+      "type": "relation_many",
+      "settings": {
+        "editability": "read_only"
+      }
+    },
     "parentTask": {
       "type": "relation"
     },
     "predecessors": {
       "type": "relation_many"
+    },
+    "requestedPerformers": {
+      "type": "relation_many",
+      "settings": {
+        "filters": {
+          "PlanningResource": [
+            {
+              "field": "kind",
+              "op": "eq",
+              "value": "person"
+            }
+          ]
+        }
+      }
+    },
+    "requestedResources": {
+      "type": "relation_many",
+      "settings": {
+        "filters": {
+          "PlanningResource": [
+            {
+              "field": "kind",
+              "op": "ne",
+              "value": "person"
+            }
+          ]
+        }
+      }
     },
     "importedCompletedAt": {
       "type": "datetime",
@@ -230,6 +283,18 @@
         "User"
       ]
     },
+    "subtasks": {
+      "targets": [
+        "Task"
+      ],
+      "inverseOf": "parentTask"
+    },
+    "successors": {
+      "targets": [
+        "Task"
+      ],
+      "inverseOf": "predecessors"
+    },
     "parentTask": {
       "targets": [
         "Task"
@@ -238,6 +303,16 @@
     "predecessors": {
       "targets": [
         "Task"
+      ]
+    },
+    "requestedPerformers": {
+      "targets": [
+        "PlanningResource"
+      ]
+    },
+    "requestedResources": {
+      "targets": [
+        "PlanningResource"
       ]
     }
   }

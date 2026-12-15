@@ -105,12 +105,16 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
   const view = !editing && text && (kind === 'phone' ||
     ((kind === 'datetime' || kind === 'date') && (field.settings?.displayFormat || field.settings?.relativeDisplay)))
     ? display(field, row.values, name) : undefined
-  useFieldContent({ filled: !!text, copyText: view || text })
+  const selected = value === null ? 'unset' : value ? 'yes' : 'no'
+  useFieldContent({ filled: !!text, copyText: field.booleanLabels?.[selected] ?? (view || text) })
   const boolean = { label: control.label, checked: value === true, onCheckedChange: (checked: boolean) => update(checked),
     appearance: control.appearance }
   if (cardTitle && kind === 'short_text') return <CardTitleControl control={control} value={text} onChange={update} />
   switch (kind) {
     case 'boolean':
+      if (field.booleanLabels) return <SelectControl {...control} items={field.settings?.nullable && !control.required ?
+        ['yes', 'no', 'unset'] : ['yes', 'no']} emptyLabel={t('empty')} itemLabels={field.booleanLabels} value={selected}
+        onValueChange={choice => update(choice === null || choice === 'unset' ? null : choice === 'yes')} />
       if (field.settings?.displayMode === 'select') return <SelectControl {...control} items={['yes', 'no']}
         emptyLabel={t('empty')} itemLabels={{ yes: t('yes'), no: t('no') }}
         value={value === null ? null : value ? 'yes' : 'no'}

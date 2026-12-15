@@ -238,10 +238,10 @@ func matchesOwnership(current *metadata.Catalog, name string, raw any) bool {
 }
 
 // Only these UI settings have direct equivalents in the object manager.
-// Calendar, view and scheduling policies require separate conversions.
+// View preferences have their own conversion. Schedule roles are object settings.
 func (e *legacyEntity) applyPresentation(raw any) bool {
 	ui, _ := raw.(map[string]any)
-	if !entityKeys(ui, "icon", "color", "navigation") {
+	if !entityKeys(ui, "icon", "color", "navigation", "tasksEnabled", "bookingEnabled", "taskDeadlineField", "schedule") {
 		return false
 	}
 	for _, key := range []string{"icon", "color"} {
@@ -250,6 +250,22 @@ func (e *legacyEntity) applyPresentation(raw any) bool {
 				return false
 			}
 			e.object.Settings[key] = entityJSON(value)
+		}
+	}
+	for _, key := range []string{"tasksEnabled", "bookingEnabled", "taskDeadlineField"} {
+		if value, ok := ui[key]; ok {
+			e.object.Settings[key] = entityJSON(value)
+		}
+	}
+	if _, ok := ui["schedule"]; ok {
+		mapping := property(property(ui, "schedule"), "mapping")
+		if mapping == nil || stringValue(mapping, "startField") == "" {
+			return false
+		}
+		for role, key := range scheduleRoles {
+			if value := stringValue(mapping, role); value != "" {
+				e.object.Settings[key] = entityJSON(value)
+			}
 		}
 	}
 	if raw, ok := ui["navigation"]; ok {

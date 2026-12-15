@@ -13,6 +13,7 @@ import (
 
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/tasks"
 	"mpcrm/internal/iam"
 )
 
@@ -62,6 +63,20 @@ func (r *RecordRepository) EditorPage(ctx context.Context, p iam.Principal, obje
 		write, err := t.readWithWriteScope(object)
 		if err != nil {
 			return err
+		}
+		if object == "Task" {
+			target := tasks.LayoutTarget(key)
+			if target.ID != "" {
+				err = t.readableTarget(target)
+			} else if target.Object != "" {
+				err = t.allow(target.Object, "read")
+			}
+			if errors.Is(err, records.ErrForbidden) || errors.Is(err, pgx.ErrNoRows) {
+				return records.ErrNotFound
+			}
+			if err != nil {
+				return err
+			}
 		}
 		prefix := t.editorTag(object, key, fields, relatedFields)
 		var version int64

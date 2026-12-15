@@ -35,6 +35,7 @@ type FieldProps = Pick<RecordEditor, 'error' | 'conflict'> & {
   csrfToken: string
   paused?: boolean
   onPendingChange?: (pending: boolean) => void
+  onSaved?: () => void
   onFailure?: (reason: unknown) => void
 } & ({ snapshot: RecordRow; id?: never; version?: never; children: ReactNode | ((row: RecordRow) => ReactNode) }
   | { snapshot?: never; id: string; version: number; children: ReactNode })
@@ -42,14 +43,15 @@ type FieldProps = Pick<RecordEditor, 'error' | 'conflict'> & {
 // A session owns one queue. A new row revision must not remount editors or
 // turn a second edit into a concurrent write against the old version.
 export function RecordFields(props: FieldProps) {
-  const { object, csrfToken, error, conflict, children } = props
+  const { object, csrfToken, error, conflict, children, onSaved } = props
   const { id, version } = props.snapshot ?? props
   const snapshot = useMemo(() => props.snapshot && { ...props.snapshot, object }, [props.snapshot, object])
   const [previews, setPreviews] = useState<RelationPreview[]>([])
   const [detail, setDetail] = useState<Pick<RecordRow, 'id' | 'version' | 'warnings'>>()
   const diagnostics = useCallback(({ id, version, warnings }: RecordRow) => {
     setDetail({ id, version, warnings })
-  }, [])
+    onSaved?.()
+  }, [onSaved])
   const preview = useCallback((change: RelationPreview) => {
     setPreviews(previous => [...previous, change])
     return () => setPreviews(previous => previous.filter(item => item !== change))

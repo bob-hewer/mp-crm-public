@@ -201,7 +201,7 @@ export function Backup({ dark, csrfToken, embedded, onRestored }: Props) {
   useEffect(() => {
     if (result) summary.current?.scrollIntoView?.({ block: 'nearest' })
   }, [result])
-  const warnings = mergeWarnings(preview.data?.result, receipt)
+  const { warnings, automatic } = mergeWarnings(preview.data?.result, receipt)
   const incomplete = warnings.length > 0
   const summaryTitle = receipt ? incomplete ? 'incomplete' : 'accepted' : incomplete ? 'incompletePreview' : 'summary'
   const sectionKeys = complete ? result?.selected ?? selected : unsupported
@@ -326,6 +326,7 @@ export function Backup({ dark, csrfToken, embedded, onRestored }: Props) {
             onClick={() => verify.mutate()} />
         </div>}
         {incomplete && <BackupWarnings dark={dark} warnings={warnings} />}
+        {!!automatic.length && <BackupWarnings automatic dark={dark} warnings={automatic} />}
         {result && !!result.objects.length && <CardSection dark={dark} key={receipt ? 'imported' : 'preview'}
           title={b('objectList')} expanded={!receipt}>
           <p className="text-sm wrap-anywhere">{result.objects.join(', ')}</p>

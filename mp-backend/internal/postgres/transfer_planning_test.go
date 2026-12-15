@@ -270,9 +270,9 @@ func TestTransferCollaborationTaskHistory(t *testing.T) {
 	var stored bool
 	err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM `+recordChanges+`
  WHERE record_id=$1 AND values_after->'columns'->>'importedWorkflowStatus'='approval'
- AND values_after->'columns'->>'importedCrmRoot'='true'
+ AND values_after->'columns'->>'isCrmRoot'='true'
  AND values_after->'columns'->>'importedRollUpDueDate'='true'
- AND values_after->'columns'->>'importedCompletedAt'='2026-03-04T10:00:00Z'
+ AND values_after->'columns'->>'completedAt'='2026-03-04T10:00:00Z'
  AND values_after->'links'->'board' IS NOT NULL AND values_after->'links'->'taskType' IS NOT NULL
  AND values_after->'columns'->>'name' IS NULL)`, task.ID).Scan(&stored)
 	if err != nil || !stored {
@@ -281,6 +281,9 @@ func TestTransferCollaborationTaskHistory(t *testing.T) {
 	h, err := repo.History(ctx, p, records.Ref{Object: "Task", ID: task.ID}, records.HistoryQuery{Field: "status", Action: "update"})
 	if err != nil || len(h.Items) != 1 || h.Items[0].After["status"] != "cancelled" || h.Items[0].After["updatedById"] != p.SubjectID {
 		t.Fatal(h, err)
+	}
+	if h.Items[0].After["completedAt"] != "2026-03-04T10:00:00Z" || h.Items[0].After["isCrmRoot"] != true {
+		t.Fatal("missing visible task history", h.Items[0].After)
 	}
 	for _, key := range []string{"importedCompletedAt", "importedWorkflowStatus", "importedRollUpDueDate", "importedCrmRoot", "name"} {
 		if _, ok := h.Items[0].After[key]; ok {

@@ -218,6 +218,17 @@ it('requires confirmation even with details alone and only shows bounded schema 
   expect(document.body).not.toHaveTextContent(/private|ref5/i)
 })
 
+it('does not request confirmation of a loss for ranks already ignored by the source', async () => {
+  const review = { ...restored, warnings: ['legacy_board_inactive'] }
+  await mount(Response.json(entire), Response.json(review), Response.json(review), Response.json({ revision: review.revision }))
+  await click('Preview import')
+  expect(await screen.findByText('Automatic adjustments · 1')).toBeVisible()
+  expect(screen.queryByText(/Warnings ·/)).toBeNull()
+  await click('Apply transfer')
+  expect(await screen.findByText('Import completed')).toBeVisible()
+  expect(screen.getByText('Automatic adjustments · 1')).toBeVisible()
+})
+
 it('distinguishes inactive board positions from lost ranks and missing pipeline layouts', async () => {
   const { i18n } = await mount(Response.json(entire), Response.json({ ...restored, warningDetails: [
     { code: 'legacy_board_inactive', count: 4, examples: [
@@ -229,7 +240,8 @@ it('distinguishes inactive board positions from lost ranks and missing pipeline 
     { code: 'legacy_pipeline_presentation', count: 2 },
   ] }))
   await click('Preview import')
-  await screen.findByText('Warnings · 3')
+  await screen.findByText('Warnings · 2')
+  expect(screen.getByText('Automatic adjustments · 1')).toBeVisible()
   act(() => i18n.activate('ru'))
   await userEvent.click(screen.getByRole('button', { name: /Срабатываний · 4/ }))
   await userEvent.click(screen.getByRole('button', { name: /Срабатываний · 1/ }))

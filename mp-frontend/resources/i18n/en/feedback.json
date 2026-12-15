@@ -108,5 +108,8 @@
   "option_unavailable": "This option is unavailable. Choose another.",
   "duplicate_attachment": "File already attached. Remove the duplicate.",
   "not_editable": "You cannot edit this field.",
+  "resource_category_wip": "The individual limit cannot exceed the category limit. Check both limits.",
+  "resource_category_kind": "Choose a category of the same type as this resource.",
+  "task_performer_wip": "The selected person has reached their limit of tasks in progress.",
   "relation_filtered": "Choose an eligible record from the list."
 }

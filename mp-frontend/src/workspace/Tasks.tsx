@@ -14,6 +14,7 @@ import { calendarFormats } from '../ui/calendar-values'
 import { Alert } from '../ui/feedback/Feedback'
 import { RecordLine } from '../ui/records/RecordLine'
 import { RecordList } from '../ui/records/RecordList'
+import { useShellLabels } from '../ui/shell/shell-labels'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { capabilities, quiet, schemaQuery, useLabels, useSubject } from './runtime'
 import { listFields, type CatalogItem } from './schema'
@@ -63,14 +64,19 @@ async function taskLists(csrfToken: string, signal: AbortSignal, folders: boolea
     })
 }
 
-export function useTaskLists(enabled: boolean, csrfToken: string, listsVisible = true, folders = false) {
+export function useTaskLists(enabled: boolean, csrfToken: string, listsVisible = true, folders = false, catalog: CatalogItem[] = []) {
   const { i18n } = useLingui()
+  const labels = useShellLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const subject = useSubject()
   const result = useQuery({
     ...quiet, enabled: enabled && listsVisible, queryKey: ['crm', 'task-lists', subject, folders],
     queryFn: ({ signal }) => taskLists(csrfToken, signal, folders),
   })
   const items: Entry[] = enabled ? scopes.map(id => ({ id, label: i18n._('tasks.' + id) })) : []
+  if (enabled) for (const item of catalog) {
+    if (item.tasksEnabled) items.push({ id: 'crm-' + item.object, label: item.pluralLabel || item.label || item.object,
+      folder: 'crm', folderName: labels('crm') })
+  }
   if (enabled && listsVisible && result.isSuccess) items.push(...result.data)
   const sections = new Map<string, Entry[]>([['', []]])
   for (const item of items) {
@@ -92,6 +98,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences 
   const item = catalog.find(entry => entry.object === 'Task')
   const schema = useQuery({ ...schemaQuery(subject, 'Task', i18n.locale), enabled: !!item })
   const descriptor = schema.data
+  const source = catalog.find(entry => entry.tasksEnabled && scope === 'crm-' + entry.object)
   const byList = !scopes.includes(scope) && recordRow.shape.id.safeParse(scope).success
   const setup = catalog.filter((entry): entry is Setup => taskObjects.some(key => key === entry.object) &&
     (entry.actions.includes('create') || entry.actions.includes('update')))
@@ -108,9 +115,8 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences 
   const result = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'task-workspace', subject, scope], initialPageParam: 0,
     queryFn: async ({ pageParam: offset, signal }) => {
-      const byList = !scopes.includes(scope)
-      if (byList && !recordRow.shape.id.safeParse(scope).success) throw new RecordRequestError(404)
-      const selection = byList ? { scope: 'list', id: scope } : { scope }
+      if (!source && !byList && !scopes.includes(scope)) throw new RecordRequestError(404)
+      const selection = source ? { scope: 'crm', object: source.object } : byList ? { scope: 'list', id: scope } : { scope }
       const body = { ...selection, limit: 50, offset, includeTotal: timelineScope && offset === 0 || undefined }
       const page = taskPage.parse(await request('tasks/query', { method: 'POST', csrfToken, body }, signal))
       if (page.nextOffset !== undefined && page.nextOffset <= offset) throw new RecordRequestError(409)
@@ -152,7 +158,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences 
     mutationFn: (row: RecordRow) => request('tasks/seen', { method: 'POST', csrfToken, body: { id: row.id, version: row.version } }),
     onSuccess: () => client.invalidateQueries({ queryKey: ['crm', 'task-workspace'] }),
   })
-  const canCreate = item?.actions.includes('create') && descriptor && editableTaskField(descriptor, 'name', true) &&
+  const canCreate = !source && item?.actions.includes('create') && descriptor && editableTaskField(descriptor, 'name', true) &&
     (!byList || editableTaskField(descriptor, 'list', true))
   const quick = (parent?: RecordRow) => {
     const list = parent?.values.listId ?? (byList ? scope : undefined)

@@ -248,6 +248,20 @@ func (t *recordTx) lockLifecycle(object, action string, versions map[string]int6
 // second version bump or temporarily orphan a required relation in this batch.
 func (t *recordTx) applyLifecycle(p *lifecyclePlan, action string) error {
 	restoring := action == "restore"
+	// An archived root cannot accept future schedule changes. Ordinary
+	// contexts and old scalar flags do not imply this ownership.
+	if ids := sortedKeys(p.versions["Task"]); !restoring && len(ids) != 0 {
+		var orphan bool
+		err := t.QueryRow(t.ctx, "SELECT EXISTS(SELECT FROM "+taskContexts+" c JOIN "+lifecycle+
+			" l ON l.id=c.context_id WHERE c.crm_root AND c.task_id=ANY($1::text[]::uuid[]) AND l.deleted_at IS NULL AND NOT c.context_id=ANY($2::text[]::uuid[]))",
+			ids, sortedKeys(p.all)).Scan(&orphan)
+		if err != nil {
+			return err
+		}
+		if orphan {
+			return records.ErrConflict
+		}
+	}
 	objects := sortedKeys(p.versions)
 	affected := t.newGraph(records.Ref{Object: objects[0], ID: sortedKeys(p.versions[objects[0]])[0]})
 	required := map[metadata.RelationBinding][]string{}

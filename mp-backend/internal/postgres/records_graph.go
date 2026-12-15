@@ -15,10 +15,11 @@ import (
 )
 
 type plannedRecord struct {
-	ref     records.Ref
-	create  bool
-	trashed bool
-	data    records.Input
+	ref             records.Ref
+	create          bool
+	trashed         bool
+	data            records.Input
+	trackCompletion bool
 }
 type endpoint struct {
 	anchor records.Ref
@@ -33,6 +34,7 @@ type edge struct {
 // directions to the owning FK or edge table and verify each supplied endpoint
 // again against the final graph. No traversal commits intermediate rows.
 type recordGraph struct {
+	createCRMRoot   bool
 	transition      *pipelines.Transition
 	transitionGraph *pipelines.Model
 	ruleEdits       map[endpoint][]endpoint

@@ -1,15 +1,16 @@
 package transfer
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"maps"
-	"reflect"
 	"slices"
 	"strings"
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/tasks"
 )
 
 // In v2/3 each form has its own document. The v4/v5 detail document
@@ -121,6 +122,8 @@ type cardBuilder struct {
 	hasNativeField bool
 	fields         []string
 	declared       map[string]bool
+	taskScopes     map[string]string
+	taskScope      string
 }
 
 // All rows and nested widgets in one section share placement uniqueness.
@@ -189,15 +192,20 @@ func (b *presentationBuilder) placementWarning(object, field string) string {
 	return "legacy_placement_field"
 }
 
+func (c *sectionBuilder) skipField(raw string) bool {
+	scope := c.taskScopes[raw]
+	return hiddenCardField(c.object, raw) || c.object == "Task" && scope != "" && scope != "all" && scope != c.taskScope
+}
+
 func (c *sectionBuilder) accept(raw string) string {
-	if hiddenCardField(c.object, raw) {
+	if c.skipField(raw) {
 		return ""
 	}
-	// Like title-only layouts, a layout with only pipeline data should
-	// keep an empty body instead of falling back to every visible field.
+	// The single pipeline is implicit. On saved cards the strip owns
+	// entry and duration. V1 never displayed them on the create form.
+	// Preserve an intentionally empty body even for a strip-only card.
 	if c.pipelines[c.object].replacedFieldRole(raw) != "" {
 		c.hasNativeField = true
-		c.warnLayout("legacy_pipeline_presentation", raw, "fields")
 		return ""
 	}
 	name := viewFieldKey(c.object, raw)
@@ -239,6 +247,27 @@ func (c *sectionBuilder) fieldRows(group *cardGroup, fields []string, limit int)
 	for row := range slices.Chunk(names, limit) {
 		group.Rows = append(group.Rows, row)
 	}
+}
+
+// Task contexts are polymorphic CRM links maintained by the task service.
+// Keep their position without declaring a fictitious record field.
+func (c *sectionBuilder) cardRows(tab *cardTab, group *cardGroup, fields []string, limit int) {
+	if c.object == "Task" {
+		for {
+			at := slices.Index(fields, "contexts")
+			if at < 0 {
+				break
+			}
+			c.fieldRows(group, fields[:at], limit)
+			if len(group.Rows) > 0 {
+				tab.Groups = append(tab.Groups, *group)
+				*group = layoutGroup("fields", "")
+			}
+			tab.Groups = append(tab.Groups, c.widgets([]oldWidget{{Kind: "field", Field: "contexts"}})...)
+			fields = fields[at+1:]
+		}
+	}
+	c.fieldRows(group, fields, limit)
 }
 
 func (b *presentationBuilder) readLayouts(keys []string, sections map[string][]byte, shared *display) ([]oldLayout, error) {
@@ -301,7 +330,7 @@ func (b *presentationBuilder) cardLayout(doc oldLayout, sections map[string][]by
 	}
 	title := b.cat.TitleField(doc.Entity)
 	for key, scope := range doc.TaskFieldScopes {
-		if scope != "all" && !hiddenCardField(doc.Entity, key) && viewFieldKey(doc.Entity, key) != title {
+		if scope != "all" && tasks.LayoutKey("detail", scope) == "" && !hiddenCardField(doc.Entity, key) && viewFieldKey(doc.Entity, key) != title {
 			b.WarnAt("legacy_layout_task_scope", WarningLocation{Object: doc.Entity, Section: doc.Kind, Field: key, Setting: "taskFieldScopes"})
 		}
 	}
@@ -337,7 +366,6 @@ func (b *presentationBuilder) matchesMobile(doc oldLayout, layout records.Layout
 	title := b.cat.TitleField(doc.Entity)
 	for _, raw := range doc.Fields {
 		if b.pipelines[doc.Entity].replacedFieldRole(raw) != "" {
-			b.WarnAt("legacy_pipeline_presentation", WarningLocation{Object: doc.Entity, Field: raw, Section: doc.Kind, Setting: "mobile"})
 			continue
 		}
 		key := viewFieldKey(doc.Entity, raw)
@@ -349,9 +377,25 @@ func (b *presentationBuilder) matchesMobile(doc oldLayout, layout records.Layout
 }
 
 func (b *presentationBuilder) storeLayout(source string, doc oldLayout, kind string, variant *oldVariant) error {
+	if doc.Entity == "Task" && variant != nil && variant.Main != nil && (configured(variant.TaskListTemplates) || len(doc.TaskFieldScopes) > 0) {
+		return b.taskLayouts(doc, kind, *variant)
+	}
+	if variant != nil && configured(variant.TaskListTemplates) && (doc.Entity != "Task" || variant.Left == nil) {
+		b.WarnAt("legacy_layout_task_template", WarningLocation{Object: doc.Entity, Section: kind, Setting: "taskListTemplates"})
+	}
+	return b.storeCard(source, doc, kind, variant, "")
+}
+
+func (b *presentationBuilder) storeCard(source string, doc oldLayout, kind string, variant *oldVariant, scope string) error {
 	c := cardBuilder{
 		presentationBuilder: b, source: source, object: doc.Entity, kind: kind, titleField: b.cat.TitleField(doc.Entity),
-		fields: []string{}, declared: map[string]bool{},
+		fields: []string{}, declared: map[string]bool{}, taskScope: scope,
+	}
+	if variant != nil && variant.Main != nil && doc.Entity == "Task" {
+		c.taskScopes = doc.TaskFieldScopes
+		// An intentionally empty task variant must not fall through to the
+		// default renderer and reveal placements reserved for another list.
+		c.hasNativeField = scope != "" || len(doc.TaskFieldScopes) > 0
 	}
 	c.variant = "standard"
 	if kind == "detail" {
@@ -376,14 +420,14 @@ func (b *presentationBuilder) storeLayout(source string, doc oldLayout, kind str
 				for _, col := range row.Columns {
 					names = append(names, col.Fields...)
 				}
-				section.fieldRows(&group, names, limit)
+				section.cardRows(&tab, &group, names, limit)
 			}
 			tab.Groups = append(tab.Groups, group)
 		}
 		if len(doc.Fields)+len(doc.Sidebar) > 0 {
 			group := layoutGroup("fields", "")
-			section.fieldRows(&group, doc.Fields, 1)
-			section.fieldRows(&group, doc.Sidebar, 1)
+			section.cardRows(&tab, &group, doc.Fields, 1)
+			section.cardRows(&tab, &group, doc.Sidebar, 1)
 			tab.Groups = append(tab.Groups, group)
 		}
 		if len(tab.Groups) > 0 {
@@ -391,7 +435,7 @@ func (b *presentationBuilder) storeLayout(source string, doc oldLayout, kind str
 		}
 	} else {
 		var err error
-		tabs, err = c.widgetTabs(*variant, doc.FormatVersion, doc.TaskFieldScopes)
+		tabs, err = c.widgetTabs(*variant, doc.FormatVersion)
 		if err != nil {
 			return err
 		}
@@ -403,6 +447,9 @@ func (b *presentationBuilder) storeLayout(source string, doc oldLayout, kind str
 	content, err := json.Marshal(tabs)
 	if err != nil || len(content) > 1<<20 || len(c.fields) > 1000 {
 		return SectionError("legacy_layout")
+	}
+	if scope != "" {
+		kind = tasks.LayoutKey(kind, scope)
 	}
 	b.Layouts = append(b.Layouts, ImportedLayout{Object: doc.Entity, Kind: kind, Layout: records.Layout{
 		Fields: c.fields, Revision: b.cat.Digest(), Content: content,
@@ -474,23 +521,23 @@ func fixedTaskField(item oldWidget) bool {
 	return item.Field == "tags" || item.Field == "description" || item.Field == "descriptionMarkdown"
 }
 
-// A v1 task inherited placements explicitly scoped to "all" even when they
-// occurred only in a list template. Never promote a list-only field to every
-// card. Version 4 also considered fields outside the main group already used.
-func (c *cardBuilder) taskTemplates(source *oldVariant, version int, scopes map[string]string) {
-	var templates map[string][]oldWidget
-	// V1 applied templates only to main.children. The older flat left
-	// column was always projected directly, even with templates stored.
-	if c.object == "Task" && source.Main == nil && source.Left != nil {
-		return
+// Keep each distinct template in an ordinary shared document with its own
+// field manifest. Never publish list IDs or the fields of other templates in
+// the base layout. V1 only switched the main group, then applied field scopes
+// to the entire card, including the sidebar and the other tabs.
+func (b *presentationBuilder) taskLayouts(doc oldLayout, kind string, source oldVariant) error {
+	templates := map[string][]oldWidget{}
+	warn := func() {
+		b.WarnAt("legacy_layout_task_template", WarningLocation{Object: "Task", Section: kind, Setting: "taskListTemplates"})
 	}
-	if c.object != "Task" || source.Main == nil || json.Unmarshal(source.TaskListTemplates, &templates) != nil {
-		c.warnLayout("legacy_layout_task_template", "", "taskListTemplates")
-		return
+	if configured(source.TaskListTemplates) && json.Unmarshal(source.TaskListTemplates, &templates) != nil {
+		warn()
+		templates = map[string][]oldWidget{}
 	}
+	scopes := doc.TaskFieldScopes
 	main := *source.Main
 	used := map[string]bool{}
-	if version == 4 {
+	if doc.FormatVersion == 4 {
 		var mark func([]oldWidget)
 		mark = func(items []oldWidget) {
 			for _, item := range items {
@@ -507,7 +554,7 @@ func (c *cardBuilder) taskTemplates(source *oldVariant, version int, scopes map[
 	collect := func(items []oldWidget) {
 		for _, item := range items {
 			scope := scopes[item.Field]
-			commonField := scope == "all" || scope == "" && fixedTaskField(item)
+			commonField := scope != "" || fixedTaskField(item)
 			if item.Kind == "field" && commonField && !used[item.Field] {
 				used[item.Field] = true
 				common = append(common, item)
@@ -519,10 +566,10 @@ func (c *cardBuilder) taskTemplates(source *oldVariant, version int, scopes map[
 		collect(templates[key])
 	}
 	inherit := func(items []oldWidget) []oldWidget {
-		out := slices.Clone(items)
+		out := slices.DeleteFunc(slices.Clone(items), fixedTaskField)
 		have := map[string]bool{}
 		var y float64
-		for _, item := range items {
+		for _, item := range out {
 			have[item.Field] = true
 			y = max(y, item.Y+item.Height)
 		}
@@ -537,33 +584,60 @@ func (c *cardBuilder) taskTemplates(source *oldVariant, version int, scopes map[
 	}
 	main.Children = inherit(main.Children)
 	source.Main = &main
-
-	// Compare what would be rendered, ignoring old IDs and title copies.
-	// A preview must not declare extra fields or warnings on the real card.
-	project := func(group oldWidget) []cardGroup {
-		group.Children = slices.DeleteFunc(slices.Clone(group.Children), fixedTaskField)
-		preview := *c.presentationBuilder
-		preview.Presentation = Presentation{Views: c.Views}
-		card := cardBuilder{presentationBuilder: &preview, source: c.source, object: c.object, kind: c.kind, titleField: c.titleField, variant: c.variant, declared: map[string]bool{}}
-		return card.section().widgets([]oldWidget{group})
+	start := len(b.Layouts)
+	if err := b.storeCard("Task", doc, kind, &source, ""); err != nil {
+		return err
 	}
-	base := project(main)
-	for _, items := range templates {
-		alternate := main
-		alternate.Children = inherit(items)
-		if !reflect.DeepEqual(base, project(alternate)) {
-			c.warnLayout("legacy_layout_task_template", "", "taskListTemplates")
-			break
+	keys := map[string]bool{}
+	for key := range templates {
+		if tasks.LayoutKey(kind, key) == "" {
+			warn()
+			continue
+		}
+		keys[key] = true
+	}
+	for _, scope := range scopes {
+		if tasks.LayoutKey(kind, scope) != "" {
+			keys[scope] = true
 		}
 	}
+	remaining := records.MaxViewsPerScope - 3 // reserve compact, detail and create
+	for _, layout := range b.Layouts {
+		if layout.Object == "Task" && layout.Kind != "compact" && layout.Kind != "detail" && layout.Kind != "create" {
+			remaining--
+		}
+	}
+	for _, scope := range slices.Sorted(maps.Keys(keys)) {
+		if remaining <= 0 {
+			warn()
+			break
+		}
+		variant := source
+		if items, ok := templates[scope]; ok {
+			group := main
+			group.Children = inherit(items)
+			variant.Main = &group
+		}
+		before := len(b.Layouts)
+		if err := b.storeCard("Task", doc, kind, &variant, scope); err != nil {
+			return err
+		}
+		if len(b.Layouts) == before {
+			warn()
+			continue
+		}
+		if before > start && bytes.Equal(b.Layouts[start].Layout.Content, b.Layouts[before].Layout.Content) {
+			b.Layouts = b.Layouts[:before]
+			continue
+		}
+		remaining--
+	}
+	return nil
 }
 
-func (c *cardBuilder) widgetTabs(source oldVariant, version int, scopes map[string]string) ([]cardTab, error) {
+func (c *cardBuilder) widgetTabs(source oldVariant, version int) ([]cardTab, error) {
 	if len(source.Tabs) == 0 {
 		return nil, SectionError("legacy_layout")
-	}
-	if configured(source.TaskListTemplates) {
-		c.taskTemplates(&source, version, scopes)
 	}
 	byID := map[string]oldSection{}
 	var ids []string
@@ -586,9 +660,11 @@ func (c *cardBuilder) widgetTabs(source oldVariant, version int, scopes map[stri
 				main = c.section().widgets([]oldWidget{*source.Main})
 			} else if len(source.Left) > 0 {
 				group := layoutGroup("fields", "")
-				c.section().fieldRows(&group, source.Left, 1)
+				left := cardTab{}
+				c.section().cardRows(&left, &group, source.Left, 1)
+				main = left.Groups
 				if len(group.Rows) > 0 {
-					main = []cardGroup{group}
+					main = append(main, group)
 				}
 			}
 			if len(main) > 0 {
@@ -639,7 +715,7 @@ func (c *cardBuilder) widgetTabs(source oldVariant, version int, scopes map[stri
 					continue
 				}
 				group = layoutGroup("relations", "")
-				c.section().fieldRows(&group, []string{"predecessors"}, 1)
+				c.section().fieldRows(&group, []string{"predecessors", "successors"}, 1)
 			case "files", "history", "comments":
 				group = layoutGroup(service, "")
 			case "bookingAccess":
@@ -657,8 +733,13 @@ func (c *cardBuilder) widgetTabs(source oldVariant, version int, scopes map[stri
 				if len(group.Rows) == 0 {
 					continue
 				}
-			case "resources", "resourceLoad":
-				if service == "resources" && c.object == "Task" || service != "resources" && c.object == "PlanningResource" {
+			case "resources":
+				if c.object != "Task" {
+					continue
+				}
+				group = layoutGroup("resources", "")
+			case "resourceLoad":
+				if c.object == "PlanningResource" {
 					c.warnLayout("legacy_layout_resources", "", service)
 				}
 				continue
@@ -745,6 +826,24 @@ func (c *sectionBuilder) widgets(row []oldWidget) []cardGroup {
 	for _, item := range row {
 		switch item.Kind {
 		case "field", "relation":
+			if c.object == "Task" && item.Field == "contexts" {
+				if c.skipField(item.Field) {
+					continue
+				}
+				if c.placed[item.Field] != "" {
+					c.warnLayout("legacy_placement_duplicate", item.Field, "fields")
+					continue
+				}
+				c.placed[item.Field] = item.Field
+				if item.View != nil || item.MiniTable != nil {
+					c.warnLayout("legacy_layout_relation", item.Field, "view")
+				}
+				flush()
+				group := layoutGroup("taskContexts", item.Title)
+				group.HideTitle = item.HideTitle
+				groups = append(groups, group)
+				continue
+			}
 			name := c.accept(item.Field)
 			if name == "" {
 				continue

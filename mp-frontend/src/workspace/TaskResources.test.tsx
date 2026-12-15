@@ -1,0 +1,172 @@
+import { I18nProvider } from '@lingui/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, expect, it, vi } from 'vitest'
+import { createI18n } from '../i18n'
+import { BookingDialog } from './BookingDialog'
+import { describeLayout, parseLayout, type Schema } from './schema'
+import TaskResources from './TaskResources'
+import { usePlanningResources } from './usePlanningResources'
+
+const task = '280648f2-e41b-4275-9531-0098db8e50f1'
+const role = '280648f2-e41b-4275-9531-0098db8e50f2'
+const hidden = '280648f2-e41b-4275-9531-0098db8e50f3'
+
+afterEach(() => vi.unstubAllGlobals())
+
+it('skips ongoing work and hidden calendar defaults, allowing explicit selection of an off-calendar resource', async () => {
+  const department = '280648f2-e41b-4275-9531-0098db8e50f4'
+  const category = '280648f2-e41b-4275-9531-0098db8e50f5'
+  const second = '280648f2-e41b-4275-9531-0098db8e50f6'
+  const fetch = vi.fn(async (path: string) => {
+    if (path.endsWith('/ResourceSection/query')) return Response.json({ items: [
+      { id: department, version: 1, values: { name: 'Projects', requiresPresence: false } },
+      { id: category, version: 1, values: { name: 'Sessions', requiresPresence: true } },
+    ] })
+    if (path.endsWith('/PlanningResource/query')) return Response.json({ items: [
+      { id: hidden, version: 2, values: { name: 'Equipment', kind: 'equipment', showInCalendar: false } },
+      { id: role, version: 1, values: { name: 'Arranger', kind: 'person', sectionId: department }, relationAccess: { section: { canOpen: true } } },
+      { id: second, version: 3, values: { name: 'Engineer', kind: 'person', sectionId: category }, relationAccess: { section: { canOpen: true } } },
+    ] })
+    throw new Error(path)
+  })
+  vi.stubGlobal('fetch', fetch)
+  function Host({ ids }: { ids?: string[] }) {
+    const result = usePlanningResources('csrf', ids)
+    if (result.loading) return null
+    return <p>{result.selected.map(row => row.values.name).join(',')}</p>
+  }
+  const client = new QueryClient()
+  const { rerender } = render(<QueryClientProvider client={client}><Host /></QueryClientProvider>)
+  expect(await screen.findByText('Engineer')).toBeVisible()
+  rerender(<QueryClientProvider client={client}><Host ids={[role, hidden]} /></QueryClientProvider>)
+  expect(await screen.findByText('Equipment')).toBeVisible()
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/web/records/PlanningResource/query', '/api/web/records/ResourceSection/query'])
+})
+
+it('reserves the resource widget for tasks and keeps the request controls together in the default layout', () => {
+  const field = { type: 'relation_many', relation: 'many', create: true, update: true, multiple: true, attributes: [] }
+  const model: Schema = { object: 'Task', revision: 'r', maxHops: 2, fields: {
+    requestedPerformers: field, requestedResources: field,
+  } }
+  const layout = describeLayout(model)
+  expect(layout[0].groups[0].rows).toEqual([])
+  expect(layout[1].groups[0].widget).toBe('resources')
+  expect(parseLayout(layout, [], model)).toBeDefined()
+  expect(parseLayout(layout, [], { ...model, object: 'Project' })).toBeUndefined()
+})
+
+function mount(objects: string[], writable = true) {
+  const fetch = vi.fn(async (url: string, init: RequestInit) => {
+    if (url === '/api/web/records') return Response.json({ revision: 'r', items: objects.map(object => ({
+      object, navigation: true, actions: ['read'],
+    })) })
+    if (url.endsWith('planning/assignments')) {
+      expect(JSON.parse(String(init.body))).toEqual({ taskId: task })
+      return Response.json({ items: [] })
+    }
+    if (url.endsWith('/PlanningResource/query')) return Response.json({ items: [
+      { id: role, version: 3, values: { name: 'Engineer' } },
+      { id: hidden, version: 1, values: { name: 'Technician' } },
+    ] })
+    throw new Error(url)
+  })
+  vi.stubGlobal('fetch', fetch)
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <TaskResources dark={false} csrfToken="csrf" writable={writable} task={{ id: task, version: 7, object: 'Task',
+      values: { name: 'Session', status: 'open', requestedPerformers: [
+        { id: role, name: 'Engineer', canOpen: true }, { id: hidden, name: 'Technician', canOpen: false },
+      ] } }} />
+  </QueryClientProvider></I18nProvider>)
+  return fetch
+}
+
+it('preselects only openable requests, locks the task and never loads the generic backlog', async () => {
+  const fetch = mount(['Booking', 'Occupancy', 'PlanningResource'])
+  await userEvent.click(await screen.findByRole('button', { name: 'New booking' }))
+  expect(await screen.findByRole('group', { name: 'Engineer' })).toBeVisible()
+  expect(screen.queryByRole('group', { name: 'Technician' })).toBeNull()
+  expect(screen.getByText('Session')).toBeVisible()
+  expect(fetch.mock.calls.map(([url]) => url)).not.toContain('/api/web/planning/backlog')
+})
+
+it('does not request assignments or candidate resources without read access', async () => {
+  const fetch = mount([])
+  await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+  expect(fetch.mock.calls[0][0]).toBe('/api/web/records')
+  expect(screen.queryByRole('button', { name: 'New booking' })).toBeNull()
+})
+
+it('shows categories for readable occupied roles without following restricted resource links', async () => {
+  const booking = '90055140-d70a-43ca-9eac-b467d69e1ac6'
+  const category = '1871a076-f0f1-444b-ac2e-031ac0257601'
+  const fetch = vi.fn(async (url: string, init: RequestInit) => {
+    if (url === '/api/web/records') return Response.json({ revision: 'r',
+      items: ['Booking', 'Occupancy', 'PlanningResource', 'ResourceSection'].map(object => ({
+        object, actions: ['read'], navigation: false,
+      })) })
+    if (url.endsWith('planning/assignments')) return Response.json({ items: [
+      { id: booking, version: 1, values: { name: 'Session', taskId: task } },
+    ] })
+    if (url.endsWith('/Occupancy/query')) {
+      expect(JSON.parse(String(init.body)).filter).toEqual({ op: 'has', field: 'booking', value: booking })
+      return Response.json({ items: [role, hidden].map(id => ({
+        id, version: 1, values: { resourceId: id, bookingId: booking, resourceName: 'Alex' },
+        relationAccess: { resource: { canOpen: id === role } },
+      })) })
+    }
+    if (url.includes('/PlanningResource/' + role)) return Response.json({
+      id: role, version: 1, values: { name: 'Alex', kind: 'person', sectionId: category },
+      relationAccess: { section: { canOpen: true } },
+    })
+    if (url.endsWith('/ResourceSection/query')) return Response.json({ items: [
+      { id: category, version: 1, values: { name: 'Recording' } },
+    ] })
+    throw new Error(url)
+  })
+  vi.stubGlobal('fetch', fetch)
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <TaskResources dark={false} csrfToken="csrf" writable={false} task={{ id: task, object: 'Task', version: 1, values: {} }} />
+  </QueryClientProvider></I18nProvider>)
+  expect(await screen.findByText('Recording · Alex')).toBeVisible()
+  expect(screen.getByText('Alex')).toBeVisible()
+  expect(fetch.mock.calls.some(([url]) => url.includes(hidden))).toBe(false)
+  expect(screen.queryByRole('button', { name: 'New booking' })).toBeNull()
+})
+
+it('pages the general backlog separately from enabled CRM and list sources', async () => {
+  const bodies: unknown[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url === '/api/web/records') return Response.json({ revision: 'r', items: [
+      { object: 'TaskList', actions: ['read'], navigation: true },
+      { object: 'Deal', actions: ['read'], navigation: true, bookingEnabled: true, pluralLabel: 'Deals' },
+      { object: 'Order', actions: ['read'], navigation: true, tasksEnabled: true },
+    ] })
+    const body = JSON.parse(String(init.body))
+    if (url.endsWith('TaskList/query')) {
+      expect(body.filter).toEqual({ field: 'bookingEnabled', op: 'eq', value: true })
+      return Response.json({ items: [{ id: hidden, version: 1, values: { name: 'Studio' } }] })
+    }
+    if (url.endsWith('planning/backlog')) {
+      bodies.push(body)
+      return Response.json({ items: [{ id: task, version: 4, values: { name: 'Demo' } }],
+        nextCursor: body.sourceObject && !body.cursor ? 'next' : undefined })
+    }
+    throw new Error(url)
+  })
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <BookingDialog dark={false} csrfToken="csrf" resources={[]} day={new Date()} close={vi.fn()} done={vi.fn()} />
+  </QueryClientProvider></I18nProvider>)
+  const source = await screen.findByRole('combobox', { name: 'Source' })
+  await userEvent.click(source)
+  expect(screen.queryByRole('option', { name: 'Order' })).toBeNull()
+  await userEvent.click(await screen.findByRole('option', { name: 'Deals' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Load more tasks' }))
+  await userEvent.click(source)
+  await userEvent.click(await screen.findByRole('option', { name: 'List · Studio' }))
+  await waitFor(() => expect(bodies).toEqual([
+    { limit: 200 }, { limit: 200, sourceObject: 'Deal' }, { limit: 200, sourceObject: 'Deal', cursor: 'next' },
+    { limit: 200, listId: hidden },
+  ]))
+})

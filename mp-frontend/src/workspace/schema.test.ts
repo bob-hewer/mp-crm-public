@@ -2,6 +2,27 @@ import { expect, it } from 'vitest'
 import { describeLayout, display, parseLayout, recordSchema, relationColumns, stageWindow, translateCatalog, translateSchema } from './schema'
 
 const field = { type: 'short_text', create: true, update: true, multiple: false }
+it('localizes a resource category, its resources and work mode independently of user fields', () => {
+  const items = [{ object: 'ResourceSection', actions: ['read'], navigation: true }]
+  const catalog = translateCatalog({ revision: 'r', items }, 'ru')
+  expect(catalog.items.map(item => item.pluralLabel)).toEqual(['Категории ресурсов'])
+  const column = { ...field, attributes: [] }
+  const section = { revision: 'r', maxHops: 2, object: 'ResourceSection', fields: {
+    name: column, resources: column, wipLimit: { ...column, type: 'integer' }, kind: { ...column, type: 'enum', settings: { options: ['person', 'place', 'equipment'] },
+      attributes: [{ key: 'kind', role: 'value', kind: 'text', sortable: true }] },
+    requiresPresence: { ...column, type: 'boolean', settings: { displayMode: 'select', nullable: true },
+      attributes: [{ key: 'requiresPresence', role: 'value', kind: 'boolean', sortable: true }] },
+  } }
+  const ru = translateSchema(section, 'ru').fields
+  expect(ru.resources.settings?.label).toBe('Ресурсы')
+  expect(ru.wipLimit.settings?.label).toBe('Максимальный WIP категории')
+  expect(display(ru.kind, { kind: 'person' })).toBe('Человек')
+  expect(display(ru.requiresPresence, { requiresPresence: false })).toBe('Длительная работа без бронирования (WIP)')
+  expect(display(ru.requiresPresence, { requiresPresence: null })).toBe('Оба режима')
+  expect(display(ru.requiresPresence, {})).toBe('')
+  const other = translateSchema({ ...section, object: 'Other' }, 'ru').fields
+  expect(display(other.requiresPresence, { requiresPresence: false })).toBe('false')
+})
 const schema = {
   revision: 'r', object: 'Order', maxHops: 2, titleField: 'title',
   fields: {

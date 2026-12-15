@@ -2,7 +2,11 @@
 
 [Task](../../mp-backend/resources/metadata/definition/objects/Task.json), TaskList, TaskFolder, TaskBoard, TaskType and TaskTag are factory objects. Use the ordinary [record API](RECORDS.md#go-record-api) for cards, lists, metadata, comments, files, history and versioned writes on either transport. Use [presentation queries](GO_PRESENTATION.md) for the board and calendar. The browser has additional workspace and planning operations below. All examples use the `/api/web` prefix.
 
-[Whole-system migration](GO_LEGACY_IMPORT.md#whole-system-migration) retains source-only state in hidden, read-only Task fields. These include the source completion time, root flag, workflow state, deadline rollup flag and original workspace placement. They describe the task at transfer time. Scheduling and list membership use the current typed fields and edges. Native edits never refresh historical fields.
+The read-only fields `completedAt` and `isCrmRoot` show the completion time and whether a task represents a CRM record. A native write entering `completed` records the transaction time. Sending the same status again preserves the original instant. Leaving `completed` clears it. These changes participate in ordinary task history.
+
+[Whole-system migration](GO_LEGACY_IMPORT.md#whole-system-migration) restores the original values and history of both fields. Source workflow state, deadline rollup and original workspace placement remain hidden and read-only.
+
+On installations that previously restored an archive, the first publication adding these fields copies explicit values from the hidden `importedCompletedAt` and `importedCrmRoot` snapshots into empty columns. The task must still be completed and its history must show no later status change for the completion time to carry over. The root flag alone creates no CRM link and triggers no synchronization. The upgrade keeps the old snapshots and history unchanged. Subsequent publications leave the native values alone, including cleared completion times.
 
 ## Visibility and assignments
 
@@ -11,6 +15,18 @@ A list may belong to a folder. `TaskFolder.lists` is the inverse of `TaskList.fo
 Tasks can store an optional `priority` (low, normal, high or urgent) and an `allDay` flag. They are ordinary fields subject to the same visibility and edit rules as other task fields. Repeated tasks inherit them. A [calendar mapping](GO_PRESENTATION.md#object-and-global-calendars) can use the priority colors and show whole-day events. The flag alone does not move the scheduled instants.
 
 The ordinary ACL applies first. The factory ownership setting includes the task's `assignee` alongside the creator. A private list restricts visibility of the list and its tasks to the list owner, its `members` and human administrators. Assignment in that list requires the owner or a member. The [visibility and assignment checks](../../mp-backend/internal/postgres/task_checks.go) use the explicit `owner` restored from v1, falling back to the creator for native lists. The read-only owner relation on lists and folders keeps the original owner distinct from members and authorship. An inaccessible private list or task supplies no display label through another record. An unseen assignment belongs to the current assignee. Reassignment resets it. Acknowledgment requires the current version and the same assignee.
+
+The read-only collections `subtasks` and `successors` are the inverses of `parentTask` and `predecessors`. Editing the owning relation can change the version of the task on the other end. A plan checks all submitted versions in a single record graph so a change within the plan cannot invalidate a later edit to the same endpoint.
+
+## Synchronizing a CRM record and its root task
+
+The [object settings](../../mp-backend/internal/core/metadata/schedule.go) map dates on any ordinary record independently of its calendar view. Use `scheduleStartField` and an optional `scheduleEndField` of the same type. A datetime schedule can bind `scheduleDurationField` in seconds and a boolean `scheduleAllDayField`. The separate `taskDeadlineField` accepts a date or datetime. Each role requires a distinct active field. The booking backlog uses `bookingEnabled` on task-enabled sources.
+
+An object with `tasksEnabled`, a pipeline, a start binding and a deadline binding participates in [root synchronization](../../mp-backend/internal/postgres/task_crm.go). A graph save creates the owning task if missing. Changing metadata alone does not scan existing records. A unique owning context identifies each end, independently of other links. A live source prevents independent archival of its root. Ordinary context links cannot replace that ownership.
+
+The record supplies the title. Dates flow in both directions. Date-only values use UTC midnight and an inclusive source end becomes an exclusive task end. A reverse write that loses a time of day fails. A start plus duration can supply the task end when the source has no end field. Success and failure complete and cancel the task respectively. Reopening the record reopens a finished task. A task outcome change uses the source pipeline's authorized transition. Missing or ambiguous transitions fail the change.
+
+The two writes share the record transaction, caller permissions and preview rollback. The second graph cannot recursively mirror the first. A change to synchronized fields requires the corresponding access on both sides. Unrelated edits to an already linked CRM record do not resave the task. This preserves independent access checks and prevents partial updates when a private task or a transition rule blocks the command.
 
 ## Browser workspace
 
@@ -26,9 +42,18 @@ Set `"includeTotal": true` to receive `total`, the exact number of tasks visible
 | `{"scope":"list","id":"<list UUID>"}` | Tasks in the specified list |
 | `{"scope":"board","id":"<board UUID>"}` | Tasks assigned to the board |
 | `{"scope":"children","id":"<task UUID>"}` | Direct subtasks |
-| `{"scope":"context","object":"Order","id":"<order UUID>"}` | Task roots linked to a readable CRM record |
+| `{"scope":"crm","object":"Order"}` | Tasks placed in this CRM source or linked to its readable records without an explicit placement |
+| `{"scope":"context","object":"Order","id":"<order UUID>"}` | Tasks linked to a readable CRM record |
 
-Send `{"id":"<task UUID>","version":2}` to `POST /tasks/seen`. To attach the task to an ordinary CRM record, send `{"id":"<task UUID>","version":2,"object":"Order","recordId":"<order UUID>","remove":false}` to `POST /tasks/context`. Set `remove` to true to detach. These commands are idempotent and return 204. A context requires permission to relate both ends and update the task. Linking uses existing record identities. A custom field cannot target a factory task through the metadata manager.
+Send `{"id":"<task UUID>","version":2}` to `POST /tasks/seen`. To attach the task to an ordinary CRM record, send `{"id":"<task UUID>","version":2,"object":"Order","recordId":"<order UUID>","remove":false}` to `POST /tasks/context`. Set `remove` to true to detach an ordinary link. Detaching the owning CRM link of a root task returns 403. Successful commands are idempotent and return 204. A context requires permission to relate both ends and update the task. Linking uses existing record identities. A custom field cannot target a factory task through the metadata manager.
+
+### CRM links and task templates
+
+The [task card](../../mp-frontend/src/workspace/CardLayout.tsx) shares one request between the CRM links widget and layout selection. Send `{"id":"<task UUID>","offset":0}` to `POST /tasks/contexts`. The [repository](../../mp-backend/internal/postgres/task_contexts.go) requires a readable task and applies the active record and row permissions to every linked object before pagination. Each of up to 50 `items` contains `object`, `id` and a permitted `title` when available. Follow `nextOffset` while present. The optional `canAttach` flag indicates permission on the task. Each link has its own optional `removable` flag. The write command rechecks both ends.
+
+The first page can return `templates.compact` and `templates.detail`. Each names an independently versioned [card layout](LAYOUTS.md). A readable list takes priority. Without a list, an explicit imported CRM or inbox location takes precedence over links. For a task without an explicit location, one page of links to a single object type selects its CRM template. No visible links selects the inbox. Multiple types or a continuation leave the common layout in place. The server checks list access again on layout reads. A withheld or removed template returns 404 and the renderer loads the common card. Creation uses the ordinary creation layout.
+
+The [adapter](../../mp-backend/internal/core/transfer/layouts.go) applies v1 field scopes to actual placements before storing each distinct variant. Fields scoped to a list stay out of the common card. The [layout keys](../../mp-backend/internal/core/tasks/layouts.go) encode inbox, list or CRM scope separately so the shared document never contains an inventory of private lists. The adapter reserves three of the 100 task layout slots for ordinary cards and creation. Excess templates and unsupported board-specific conditions produce import warnings.
 
 ## Preview and commit
 

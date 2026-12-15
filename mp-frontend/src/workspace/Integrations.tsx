@@ -27,11 +27,11 @@ type Key = z.infer<typeof keyInfo>
 type Dialog = { kind: 'create' } | { kind: 'memberships' | 'rotate' | 'revoke' | 'webhooks'; item: Key }
 type Reveal = { kind: 'token' | 'secret'; value: string; keyId: string; userId: string }
 
-export function Integrations(props: Props & { admin?: boolean }) {
-  const { dark } = props
+export function Integrations(props: Props & { admin: boolean; canRead: boolean; canCreate: boolean; canManage: boolean }) {
+  const { dark, admin, canRead, canCreate, canManage } = props
   const { text, i18n, t, action, primary, problem } = useIntegrationLabels(dark)
   const [dialog, show] = useState<Dialog>()
-  const { term, type, select, search, offset, invalid, result } = useIntegrationDirectory()
+  const { term, type, select, search, offset, invalid, result } = useIntegrationDirectory(canRead)
   const { timeZone } = useContext(PreferencesContext)
   const date = new Intl.DateTimeFormat(i18n.locale, { timeZone, dateStyle: 'medium', timeStyle: 'short' })
   const close = () => show(undefined)
@@ -39,16 +39,18 @@ export function Integrations(props: Props & { admin?: boolean }) {
     <section className="min-h-0 flex-1 overflow-auto p-(--shell-gutter)" aria-label={text('title')}>
       <div className="mx-auto grid max-w-5xl min-w-0 grid-cols-1 gap-3">
         <header className="flex flex-wrap items-end gap-2">
-          <div className="min-w-0 flex-1 basis-56">
-            <TextEntry dark={dark} label={text('search')} required={false} value={term} change={type}
-              issue={invalid ? text('invalidName') : undefined} />
-          </div>
-          <ButtonControl label={t('reload')} iconOnly appearance={action} leading={<IconRefresh />}
-            onClick={() => void result.refetch()} disabled={result.isFetching} />
-          {result.isSuccess && <ButtonControl label={text('create')} leading={<IconPlus />} appearance={primary}
+          {canRead && <>
+            <div className="min-w-0 flex-1 basis-56">
+              <TextEntry dark={dark} label={text('search')} required={false} value={term} change={type}
+                issue={invalid ? text('invalidName') : undefined} />
+            </div>
+            <ButtonControl label={t('reload')} iconOnly appearance={action} leading={<IconRefresh />}
+              onClick={() => void result.refetch()} disabled={result.isFetching} />
+          </>}
+          {canCreate && (!canRead || result.isSuccess) && <ButtonControl label={text('create')} leading={<IconPlus />} appearance={primary}
             onClick={() => show({ kind: 'create' })} />}
         </header>
-        {result.isError ? <Alert tone="error" dark={dark} title={problem(result.error)} /> :
+        {canRead && (result.isError ? <Alert tone="error" dark={dark} title={problem(result.error)} /> :
           result.isPending || term.trim() !== search ? !invalid && <p role="status">{t('loading')}</p> : <>
             <RecordList readOnly label={text('title')} emptyLabel={text('empty')} data={result.data.items} rowId={item => item.id}>
               {item => <article className="grid min-w-0 flex-1 grid-cols-1 gap-3 whitespace-normal">
@@ -62,13 +64,13 @@ export function Integrations(props: Props & { admin?: boolean }) {
                 <CrmValue fieldType="text" label={text('keyId')} widthUnits="full" value={item.id} />
                 <CrmValue fieldType="text" label={text('userId')} widthUnits="full" value={item.userId} />
               </div>
-              {!item.revokedAt && <div className="flex flex-wrap items-center gap-2">
-                {props.admin !== false && <ButtonControl label={text('memberships')} appearance={action}
+              {!item.revokedAt && (admin || canManage) && <div className="flex flex-wrap items-center gap-2">
+                {admin && <ButtonControl label={text('memberships')} appearance={action}
                   onClick={() => show({ kind: 'memberships', item })} />}
-                {item.scopes.includes('records:read') && <ButtonControl label={text('webhooks')} appearance={action}
+                {canManage && item.scopes.includes('records:read') && <ButtonControl label={text('webhooks')} appearance={action}
                   onClick={() => show({ kind: 'webhooks', item })} />}
-                <ButtonControl label={text('rotate')} appearance={action} onClick={() => show({ kind: 'rotate', item })} />
-                <ButtonControl label={text('revoke')} appearance={{ ...action, tone: buttonTone(dark, 'red') }} onClick={() => show({ kind: 'revoke', item })} />
+                {canManage && <ButtonControl label={text('rotate')} appearance={action} onClick={() => show({ kind: 'rotate', item })} />}
+                {canManage && <ButtonControl label={text('revoke')} appearance={{ ...action, tone: buttonTone(dark, 'red') }} onClick={() => show({ kind: 'revoke', item })} />}
               </div>}
               </article>}
             </RecordList>
@@ -78,11 +80,13 @@ export function Integrations(props: Props & { admin?: boolean }) {
               <ButtonControl label={t('forward')} appearance={action} disabled={!result.data.more}
                 onClick={() => select({ search, offset: offset + keyPageSize })} />
             </footer>}
-          </>}
+          </>)}
       </div>
-      {dialog && (dialog.kind === 'memberships' ? <Memberships {...props} id={dialog.item.userId} close={close} /> :
+      {dialog && (dialog.kind === 'create' ? canCreate : canRead && (dialog.kind === 'memberships' ? admin : canManage)) &&
+        (dialog.kind === 'memberships' ? <Memberships {...props} id={dialog.item.userId} close={close} /> :
         dialog.kind === 'webhooks' ? <Webhooks {...props} item={dialog.item} close={close} /> :
           <KeyDialog {...props} dialog={dialog} close={close} reload={() => {
+            if (!canRead) return
             if (dialog.kind === 'create' && (term || offset)) { type(''); select({ search: '', offset: 0 }) }
             else void result.refetch()
           }} />)}

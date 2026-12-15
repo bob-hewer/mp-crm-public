@@ -400,7 +400,7 @@ func TestLegacyPresentationEntityDefaults(t *testing.T) {
 		}
 	}
 	for _, layout := range result.Layouts {
-		if !slices.Equal(layout.Layout.Fields, []string{"deadline", "predecessors"}) || !strings.Contains(string(layout.Layout.Content), `"titleKey":"details"`) || strings.Count(string(layout.Layout.Content), `"widget":"tasks"`) != 1 {
+		if !slices.Equal(layout.Layout.Fields, []string{"deadline", "predecessors", "successors"}) || !strings.Contains(string(layout.Layout.Content), `"titleKey":"details"`) || strings.Count(string(layout.Layout.Content), `"widget":"tasks"`) != 1 {
 			t.Fatal(layout.Layout.Fields, string(layout.Layout.Content))
 		}
 	}
@@ -460,7 +460,7 @@ func TestLegacyPresentationRelationDisplays(t *testing.T) {
 			rows.RelationView != "rows" || rows.AllowAdd == nil || *rows.AllowAdd {
 			t.Fatal(groups)
 		}
-		if groups[3].Section != 2 || !slices.Equal(slices.Concat(groups[3].Rows...), []string{"predecessors"}) {
+		if groups[3].Section != 2 || !slices.Equal(slices.Concat(groups[3].Rows...), []string{"predecessors", "successors"}) {
 			t.Fatal("dependency service missing from its own section", groups)
 		}
 	}

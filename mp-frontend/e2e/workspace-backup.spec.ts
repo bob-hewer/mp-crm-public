@@ -75,6 +75,9 @@ test('a full transfer shows affected roles and fields before confirmation and ke
   const digest = '2'.repeat(64)
   const requests: string[] = []
   const warningDetails = [
+    { code: 'legacy_board_inactive', count: 4, examples: [
+      { section: 'kanban', object: 'Deal', field: 'status', setting: 'columnMismatch' },
+    ] },
     { code: 'legacy_view_color', count: 2, examples: [
       { section: 'list', object: 'Invoice', field: 'assignee.name', setting: 'tableColoring' },
     ] },
@@ -107,6 +110,9 @@ test('a full transfer shows affected roles and fields before confirmation and ke
   await page.getByRole('button', { name: 'Preview import' }).click()
   await expect(page.getByText('Import preview with warnings')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Apply transfer' })).toHaveCount(0)
+  const adjustments = page.getByRole('region', { name: 'Automatic adjustments' })
+  await adjustments.getByRole('button', { name: /Occurrences · 4/ }).click()
+  await expect(adjustments.getByText(/Deal.*status.*columnMismatch/)).toBeVisible()
   const access = page.getByRole('region', { name: 'Access and data' })
   const toggle = access.getByRole('button', { name: /Occurrences · 13/ })
   const role = access.getByText(/Permissions.*Role sales_lead.*Setting tasks.read/)

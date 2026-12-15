@@ -80,8 +80,11 @@ func TestFactoryGeneralIsExplicitAtEveryResource(t *testing.T) {
 				}
 				slices.Sort(keys)
 				var want []string
-				if path == "acl/files/files.json" {
+				switch path {
+				case "acl/files/files.json":
 					want = []string{"create", "read"}
+				case "acl/admin/crm.json", "acl/admin/tasks.json":
+					want = []string{"read"}
 				}
 				if !slices.Equal(keys, want) {
 					t.Errorf("%s grants %v instead of %v", path, keys, want)

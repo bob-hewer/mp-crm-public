@@ -12,6 +12,7 @@ import (
 	"testing/fstest"
 
 	"mpcrm/internal/config"
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/metadata/instance"
 	"mpcrm/internal/core/metadata/publication"
@@ -79,12 +80,16 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 		return s
 	}
 	// The previously accepted role and its factory baseline predate
-	// protected field grants. Both must migrate without granting access.
+	// protected fields, module access and split API key operations.
 	prior, err := metadata.ReadGeneralRoleTemplate(original)
 	if err != nil {
 		t.Fatal(err)
 	}
 	delete(prior.Objects.Actions, metadata.ProtectedFieldsAction)
+	for _, name := range []string{"crm", "tasks", "actions"} {
+		delete(prior.Admin, name)
+	}
+	prior.Admin["apiKeys"] = map[string]bool{"update": false}
 	legacy, err := json.Marshal(map[string]any{
 		"FormatVersion": 1, "RevisionVersion": 7,
 		"objects": prior.Objects, "files": prior.Files, "admin": prior.Admin,
@@ -100,11 +105,21 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 	if err = os.WriteFile(generalPath, legacy, 0600); err != nil {
 		t.Fatal(err)
 	}
+	// A site may grant key management directly on the resource, leaving the
+	// defaults for users of future roles unchanged.
+	const keyPolicy = "acl/admin/apiKeys.json"
+	keys := []byte(`{"FormatVersion":1,"RevisionVersion":3,"general":{"update":{}}}`)
+	if err = os.MkdirAll(filepath.Join(root, "acl/admin"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(root, keyPolicy), keys, 0600); err != nil {
+		t.Fatal(err)
+	}
 	accepted, err := metadata.Load(original, os.DirFS(root))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = db.PublishCatalog(ctx, accepted.WithSourceFiles(map[string][]byte{metadata.GeneralRoleTemplatePath: legacy}), true); err != nil {
+	if err = db.PublishCatalog(ctx, accepted.WithSourceFiles(map[string][]byte{metadata.GeneralRoleTemplatePath: legacy, keyPolicy: keys}), true); err != nil {
 		t.Fatal(err)
 	}
 	s := launch(original)
@@ -123,6 +138,18 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 	if saved.RevisionVersion != 8 || saved.Objects.Actions[metadata.ProtectedFieldsAction] != "none" ||
 		saved.Baseline.Objects.Actions[metadata.ProtectedFieldsAction] != "none" {
 		t.Fatalf("role and baseline were not upgraded safely: %s", migrated)
+	}
+	general := access.Membership{Roles: map[string]bool{metadata.GeneralRoleID: true}}
+	for _, module := range []string{"crm", "tasks"} {
+		if !s.Snapshot().AllowsResource("admin", module, "read", general) {
+			t.Fatal("lost access to", module)
+		}
+	}
+	for _, op := range []string{"read", "create", "update"} {
+		if !s.Snapshot().AllowsResource("admin", "apiKeys", op, general) ||
+			s.Snapshot().AllowsResource("admin", "actions", op, general) {
+			t.Fatal("wrong delegated operations after upgrade", op)
+		}
 	}
 	accounts := db.Accounts()
 	if err := iam.NewRegistration(accounts).Register(ctx, "migrationadmin", "role migration test pass!", nil); err != nil {
@@ -148,6 +175,15 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 	sales, err := repo.Create(ctx, actor, "Role", records.Change{Values: map[string]any{"name": "Sales", "key": "sales"}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	salesMember := access.Membership{Roles: map[string]bool{sales.ID: true}}
+	if d, ok := s.Snapshot().RecordPermissions("ResourceSection", salesMember); !ok || !d.AllowsObject("ResourceSection", "read") {
+		t.Fatal("missing planning folder grant after migration")
+	}
+	for _, op := range []string{"read", "create", "update"} {
+		if s.Snapshot().AllowsResource("admin", "apiKeys", op, salesMember) {
+			t.Fatal("copied the independent override to the new role", op)
+		}
 	}
 	policy, err := s.ObjectACL(ctx, "Invoice")
 	if err != nil {

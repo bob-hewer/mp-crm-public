@@ -15,7 +15,10 @@ const definition = {
     create: 'none', read: 'all', update: 'own', delete: 'none', assign: 'all', relate: 'all',
     archive: 'none', restore: 'none', read_feed: 'own', comment: 'all', attach: 'all', protected_fields: 'none',
   } },
-  admin: { metadata: { read: true, update: false } }, files: { logs: { read: false, delete: false } },
+  admin: {
+    metadata: { read: true, update: false }, crm: { read: true }, tasks: { read: true },
+    actions: { read: true, create: false, update: false }, apiKeys: { read: true, create: false, update: false },
+  }, files: { logs: { read: false, delete: false } },
 }
 const catalog = { revision, items: ['Role', 'User', 'Group'].map(object => ({
   object, navigation: false, actions: ['read', 'update'],
@@ -55,11 +58,17 @@ it('edits the materialized template by role key, preserving unrelated resources 
   const read = await screen.findByRole('combobox', { name: 'Read' })
   await userEvent.click(read)
   await userEvent.click(await screen.findByRole('option', { name: 'Own records' }))
+  for (const name of ['Read · CRM access', 'Create · API keys', 'Edit · Workflow actions']) {
+    await userEvent.click(screen.getByRole('checkbox', { name }))
+  }
+  expect(screen.getByRole('checkbox', { name: 'Read · Task workspace access' })).toBeChecked()
   await click('Save permissions')
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   const [url, init] = calls.mock.calls.find(([, init]) => init.method === 'PUT')!
   expect(url).toBe('/api/web/admin/acl/roles/report_editor')
   expect(JSON.parse(String(init.body))).toEqual({ revision, definition: { ...definition,
+    admin: { ...definition.admin, crm: { read: false },
+      apiKeys: { ...definition.admin.apiKeys, create: true }, actions: { ...definition.admin.actions, update: true } },
     objects: { ...definition.objects, actions: { ...definition.objects.actions, read: 'own' } } } })
 })
 

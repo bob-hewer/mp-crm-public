@@ -1,13 +1,47 @@
 package metadata
 
 import (
-	"mpcrm/internal/core/access"
 	"slices"
 	"strings"
 	"testing"
 
+	"mpcrm/internal/core/access"
 	"mpcrm/resources"
 )
+
+func TestRecordPermissionsRequireModuleAndObject(t *testing.T) {
+	for _, mode := range []struct {
+		crm, tasks bool
+	}{{true, true}, {true, false}, {false, true}, {false, false}} {
+		grants := map[string]string{"acl/objects/Invoice.json": `{"general":{"read":{"all":null}}}`}
+		for key, enabled := range map[string]bool{"crm": mode.crm, "tasks": mode.tasks} {
+			if !enabled {
+				grants["acl/admin/"+key+".json"] = `{"general":{"read":null}}`
+			}
+		}
+		c, err := Load(aclFactoryFiles(t), sourceFiles(grants))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for object, want := range map[string]bool{
+			"Invoice": mode.crm, "Task": mode.tasks, "TaskFolder": mode.tasks,
+			"Booking": mode.tasks, "PlanningResource": mode.tasks, "ResourceSection": mode.tasks, "User": true,
+		} {
+			d, ok := c.RecordPermissions(object, access.Membership{Roles: map[string]bool{GeneralRoleID: true, roleKey: true}})
+			if !ok || d.AllowsObject(object, "read") != want || !want && (d.Permits("update", AnyScope, "") || d.Scopes("read") != 0) {
+				t.Fatal(mode, object, d)
+			}
+			admin, ok := c.RecordPermissions(object, access.Membership{Administrator: true})
+			if !ok || !admin.AllowsObject(object, "read") {
+				t.Fatal(mode, object, admin)
+			}
+		}
+		empty, _ := c.RecordPermissions("Invoice", access.Membership{Roles: map[string]bool{GeneralRoleID: true}})
+		if empty.AllowsObject("Invoice", "read") {
+			t.Fatal("module entry granted record access")
+		}
+	}
+}
 
 func TestResourceACLFactoryActionsAndDefaultAccess(t *testing.T) {
 	c, err := Load(resources.Factory(), nil)
@@ -29,14 +63,15 @@ func TestResourceACLFactoryActionsAndDefaultAccess(t *testing.T) {
 			}
 		}
 	}
-	for _, section := range []string{"metadata", "storage", "jobs", "apiKeys", "acl", "login-ip"} {
+	for _, section := range []string{"metadata", "storage", "jobs", "apiKeys", "actions", "crm", "tasks", "acl", "login-ip"} {
 		for _, action := range []string{"create", "read", "update", "delete"} {
 			want := (section == "metadata" || section == "storage" || section == "jobs") && (action == "read" || action == "update") ||
-				section == "apiKeys" && action == "update"
+				(section == "apiKeys" || section == "actions") && (action == "read" || action == "create" || action == "update") ||
+				(section == "crm" || section == "tasks") && action == "read"
 			if got := c.ValidResourceAction("admin", section, action); got != want {
 				t.Errorf("admin action %s/%s exists=%t, want %t", section, action, got, want)
 			}
-			if c.AllowsResource("admin", section, action, access.Membership{Roles: general}) {
+			if c.AllowsResource("admin", section, action, access.Membership{Roles: general}) != (want && (section == "crm" || section == "tasks")) {
 				t.Errorf("factory General grants admin/%s/%s", section, action)
 			}
 		}
@@ -114,7 +149,7 @@ func TestResourceACLRejectsInvalidCustom(t *testing.T) {
 		{"acl/files/files.json", `{"grants":null}`},
 		{"acl/admin/acl.json", `{"grants":{"` + roleKey + `/update":{}}}`},
 		{"acl/admin/login-ip.json", `{"grants":{"` + roleKey + `/update":{}}}`},
-		{"acl/admin/apiKeys.json", `{"grants":{"` + roleKey + `/read":{}}}`},
+		{"acl/admin/apiKeys.json", `{"grants":{"` + roleKey + `/delete":{}}}`},
 	} {
 		c, err := Load(resources.Factory(), sourceFiles(map[string]string{tc.path: tc.body}))
 		if err == nil || c != nil || !strings.Contains(err.Error(), tc.path) {

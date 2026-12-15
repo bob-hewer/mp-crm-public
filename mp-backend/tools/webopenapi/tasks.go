@@ -12,7 +12,8 @@ func taskEndpoints() []endpoint {
 		{"POST", "/tasks/preview", "Check a proposed task plan and roll back all changes", "200", "TaskPlan"},
 		{"POST", "/tasks/apply", "Apply a versioned set of task edits in one transaction", "200", "TaskPlan"},
 		{"POST", "/tasks/seen", "Acknowledge the current user's assignment", "204", "TaskVersion"},
-		{"POST", "/tasks/context", "Attach or detach a task root to an authorized CRM record", "204", "TaskContext"},
+		{"POST", "/tasks/context", "Attach or detach a task to an authorized CRM record", "204", "TaskContext"},
+		{"POST", "/tasks/contexts", "Read accessible CRM links and task layout keys", "200", "TaskContexts"},
 	}
 }
 
@@ -24,10 +25,17 @@ func taskSchemas() map[string]obj {
 	}
 	text := obj{"type": "string", "minLength": 1}
 	return map[string]obj{
-		"TaskVersion": object(obj{"id": id, "version": version}, "id", "version"),
+		"TaskVersion":  object(obj{"id": id, "version": version}, "id", "version"),
+		"TaskContexts": object(obj{"id": id, "offset": obj{"type": "integer", "minimum": 0, "maximum": 2147483647}}, "id"),
+		"TaskContextPage": object(obj{
+			"items":      obj{"type": "array", "items": object(obj{"id": id, "object": text, "title": text, "removable": obj{"type": "boolean"}}, "id", "object")},
+			"canAttach":  obj{"type": "boolean"},
+			"nextOffset": obj{"type": "integer", "minimum": 1},
+			"templates":  object(obj{"compact": text, "detail": text}),
+		}, "items"),
 		"TaskContext": object(obj{"id": id, "version": version, "object": text, "recordId": id, "remove": obj{"type": "boolean"}}, "id", "version", "object", "recordId", "remove"),
 		"TaskQuery": object(obj{
-			"scope":        obj{"type": "string", "enum": []string{"all", "inbox", "list", "board", "children", "context", "digest"}},
+			"scope":        obj{"type": "string", "enum": []string{"all", "inbox", "list", "board", "children", "crm", "context", "digest"}},
 			"id":           id,
 			"object":       text,
 			"limit":        obj{"type": "integer", "minimum": 1, "maximum": records.MaxRequestRecords, "default": records.DefaultPageSize},
@@ -48,7 +56,9 @@ func taskParameters(r endpoint, params []any, success, responses obj) []any {
 	if !strings.HasPrefix(r.path, "/tasks/") {
 		return params
 	}
-	if r.path != "/tasks/seen" && r.path != "/tasks/context" {
+	if r.path == "/tasks/contexts" {
+		success["content"] = jsonContent(ref("TaskContextPage"))
+	} else if r.path != "/tasks/seen" && r.path != "/tasks/context" {
 		success["content"] = jsonContent(ref("TaskPage"))
 	}
 	if r.path == "/tasks/apply" {

@@ -262,6 +262,7 @@ func (t *recordTx) environment() expressions.Environment {
 }
 
 type recordTx struct {
+	mirroringTask        bool
 	reservationWrites    map[string]bool
 	viewCalculations     map[calculationKey]bool
 	workflowDepth        int

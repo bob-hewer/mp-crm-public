@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 2,
-  "$actions": ["update"],
+  "RevisionVersion": 3,
+  "$actions": ["read", "create", "update"],
   "general": {}
 }

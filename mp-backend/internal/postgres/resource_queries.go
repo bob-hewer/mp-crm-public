@@ -73,13 +73,30 @@ func (r *RecordRepository) Availability(ctx context.Context, p access.Principal,
 		shared := []planning.Interval{{Start: q.Start.UTC(), End: q.End.UTC()}}
 		for _, v := range q.Requirements {
 			s := states[v.ResourceID]
+			if s.durationOnly {
+				return nil
+			}
 			free, err := s.Available(q.Interval, s.loads, v.Quantity)
 			if err != nil {
 				return err
 			}
 			shared = planning.Intersect(shared, free)
 			if len(shared) == 0 {
-				break
+				return nil
+			}
+		}
+		presence, err := t.presenceLoads(states, &q.Interval, false)
+		if err != nil {
+			return err
+		}
+		for _, loads := range presence {
+			free, err := personCalendar().Available(q.Interval, loads, 1)
+			if err != nil {
+				return err
+			}
+			shared = planning.Intersect(shared, free)
+			if len(shared) == 0 {
+				return nil
 			}
 		}
 		for _, span := range shared {
@@ -118,8 +135,59 @@ func (r *RecordRepository) ResourceCalendar(ctx context.Context, p access.Princi
 	return r.planningTargets(ctx, p, "Occupancy", "resource", q.ResourceIDs, records.Query{Filter: filter, Limit: q.Limit, Cursor: q.Cursor, Sort: []records.QuerySort{{Field: "start"}}})
 }
 
-func (r *RecordRepository) ResourceBacklog(ctx context.Context, p access.Principal, q planning.Page) (records.QueryPage, error) {
-	return r.Query(ctx, p, "Task", records.Query{Limit: q.Limit, Cursor: q.Cursor, Filter: json.RawMessage(`{"op":"and","args":[{"field":"status","op":"oneOf","value":["open","in_progress"]},{"op":"or","args":[{"field":"start","op":"isNull"},{"field":"end","op":"isNull"}]}]}`)})
+func (r *RecordRepository) ResourceBacklog(ctx context.Context, p access.Principal, source planning.Backlog) (records.QueryPage, error) {
+	q := records.Query{Limit: source.Limit, Cursor: source.Cursor, Filter: json.RawMessage(`{"op":"and","args":[{"field":"status","op":"oneOf","value":["open","in_progress"]},{"op":"or","args":[{"field":"start","op":"isNull"},{"field":"end","op":"isNull"}]}]}`)}
+	if source.SourceObject == "" && source.ListID == "" {
+		return r.Query(ctx, p, "Task", q)
+	}
+	if q.Limit == 0 {
+		q.Limit = records.DefaultPageSize
+	}
+	if !validQuery(q) || source.ListID != "" && (source.SourceObject != "" || !records.ValidID(source.ListID)) {
+		return records.QueryPage{}, records.ErrInvalid
+	}
+	var page records.QueryPage
+	err := r.run(ctx, p, func(t *recordTx) error {
+		if err := t.allow("Task", "read"); err != nil {
+			return err
+		}
+		plan, err := t.querySelection("Task", &q)
+		if err != nil {
+			return err
+		}
+		if source.SourceObject != "" {
+			if !t.cat.BookingEnabled(source.SourceObject) {
+				return records.ErrInvalid
+			}
+			if err := t.scopeCRMTasks(&plan, source.SourceObject); err != nil {
+				return err
+			}
+		} else {
+			if err := t.planningRead("TaskList", []string{source.ListID}, "bookingEnabled"); err != nil {
+				return err
+			}
+			var enabled bool
+			if err := t.QueryRow(ctx, "SELECT "+attr("bookingEnabled")+" IS TRUE FROM "+objectTable("TaskList")+" WHERE id=$1", source.ListID).Scan(&enabled); err != nil {
+				return err
+			}
+			if !enabled {
+				return records.ErrInvalid
+			}
+			link, err := t.cat.QueryLink("Task", "list")
+			if err != nil || link.Key != "listId" {
+				return records.ErrInvalid
+			}
+			guard, err := t.queryVisibility("Task", link, &plan.args)
+			if err != nil {
+				return err
+			}
+			plan.from += " AND " + guard + " AND o." + attr(link.Key) + "=" + addArg(&plan.args, source.ListID)
+		}
+		plan.cursorScope, _ = json.Marshal([]string{"backlog", source.SourceObject, source.ListID})
+		page, err = t.pageFromSelection("Task", q, plan)
+		return err
+	})
+	return page, err
 }
 
 func (r *RecordRepository) TaskAssignments(ctx context.Context, p access.Principal, id string) (records.QueryPage, error) {

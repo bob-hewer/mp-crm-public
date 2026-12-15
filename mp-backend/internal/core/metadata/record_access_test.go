@@ -56,6 +56,7 @@ func TestProtectedSettingForConfigurableFieldTypes(t *testing.T) {
 
 func TestProtectedFieldsRequireAdditionalPermission(t *testing.T) {
 	factory := aclFactoryFiles(t)
+	factory["acl/admin/crm.json"].Data = []byte(`{"actions":["read"],"grants":{"` + roleKey + `/read":{}}}`)
 	base, err := Load(factory, nil)
 	if err != nil {
 		t.Fatal(err)

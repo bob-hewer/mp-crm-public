@@ -120,6 +120,7 @@ test('object navigation, live row, expanded workspace, stage action and return',
   await expect(card.locator('[aria-current=step]')).toHaveText('new')
   await expect(card.getByRole('button', { name: 'other', exact: true })).toHaveCount(0)
   await expect(card.getByRole('button', { name: 'review', exact: true })).toBeVisible()
+  await expect(card.locator('time[datetime="2026-03-20T08:30:00Z"]')).toBeVisible()
   const size = async (name: string) => (await card.getByRole('button', { name, exact: true }).boundingBox())!
   expect((await size('work')).x).toEqual((await size('review')).x)
   expect((await size('won')).height).toBeLessThan((await size('Stage history')).height)
@@ -128,6 +129,8 @@ test('object navigation, live row, expanded workspace, stage action and return',
   await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
   await card.getByRole('button', { name: 'work', exact: true }).click()
   await expect(card.locator('[aria-current=step]')).toHaveText('work')
+  await expect(card.locator('time[datetime="2026-03-20T09:33:01Z"]')).toBeVisible()
+  await expect(card.locator('time[datetime="2026-03-20T08:30:00Z"]')).toHaveCount(0)
   await expect(card.getByRole('button', { name: 'new', exact: true })).toBeDisabled()
   await expect(card.getByRole('button', { name: 'lost', exact: true })).toBeVisible()
   await card.getByRole('button', { name: 'won', exact: true }).click()

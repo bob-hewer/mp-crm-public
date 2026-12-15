@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/planning"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
@@ -68,8 +69,10 @@ func (h *Handler) executePlanning(w http.ResponseWriter, r *http.Request, p iam.
 		page, err := repo.ResourceCalendar(ctx, p, q)
 		return Result{200, page}, err
 	case "backlog":
-		var q planning.Page
-		if !planningPage(body, &q) {
+		var q planning.Backlog
+		if !optionalText(body, "sourceObject", &q.SourceObject) || !optionalText(body, "listId", &q.ListID) ||
+			q.SourceObject != "" && (!metadata.ValidObjectKey(q.SourceObject) || q.ListID != "") ||
+			q.ListID != "" && !records.ValidID(q.ListID) || !planningPage(body, &q.Page) {
 			return Result{}, records.ErrInvalid
 		}
 		page, err := repo.ResourceBacklog(ctx, p, q)

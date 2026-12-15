@@ -1,0 +1,499 @@
+package postgres
+
+import (
+	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
+	"testing"
+	"time"
+
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/planning"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/transfer"
+	"mpcrm/internal/iam"
+	testmetadata "mpcrm/internal/testutil/metadata"
+	"mpcrm/resources"
+)
+
+func TestTaskResourceBacklogSources(t *testing.T) {
+	ctx := t.Context()
+	r, _, p := recordFixture(t, pipelineFiles(scheduledDeal))
+	type obj = map[string]any
+	l := fCreate(t, r, p, "TaskList", obj{"name": "Bookings", "bookingEnabled": true})
+	other := fCreate(t, r, p, "TaskList", obj{"name": "Other", "bookingEnabled": false})
+	fCreate(t, r, p, "Task", obj{"name": "Outside"})
+	for _, name := range []string{"First", "Second"} {
+		fCreate(t, r, p, "Task", obj{"name": name, "listId": l.ID})
+	}
+	fCreate(t, r, p, "Deal", obj{"name": "Session"})
+	catalog, err := r.ObjectCatalog(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var enabled bool
+	for _, item := range catalog.Items {
+		if item.Object == "Deal" {
+			enabled = item.BookingEnabled
+		}
+	}
+	if !enabled {
+		t.Fatal("enabled source missing")
+	}
+	all, err := r.ResourceBacklog(ctx, p, planning.Backlog{})
+	if err != nil || len(all.Items) != 4 {
+		t.Fatal("global selection", all, err)
+	}
+	crm, err := r.ResourceBacklog(ctx, p, planning.Backlog{SourceObject: "Deal"})
+	if err != nil || len(crm.Items) != 1 || crm.Items[0].Values["name"] != "Session" {
+		t.Fatal("object selection", crm, err)
+	}
+	query := planning.Backlog{Page: planning.Page{Limit: 1}, ListID: l.ID}
+	first, err := r.ResourceBacklog(ctx, p, query)
+	if err != nil || len(first.Items) != 1 || first.NextCursor == "" || first.Items[0].Values["listId"] != l.ID {
+		t.Fatal(first, err)
+	}
+	query.Cursor = first.NextCursor
+	second, err := r.ResourceBacklog(ctx, p, query)
+	if err != nil || len(second.Items) != 1 || second.NextCursor != "" || second.Items[0].ID == first.Items[0].ID {
+		t.Fatal(second, err)
+	}
+	for _, invalid := range []planning.Backlog{
+		{ListID: other.ID}, {SourceObject: "User"}, {ListID: l.ID, SourceObject: "Deal"}, {Page: query.Page},
+	} {
+		if _, err := r.ResourceBacklog(ctx, p, invalid); !errors.Is(err, records.ErrInvalid) {
+			t.Fatal(invalid, err)
+		}
+	}
+}
+
+func priorTaskFixture(t *testing.T) (*Service, *metadata.Catalog, *aclFixture, iam.Principal) {
+	t.Helper()
+	ctx := t.Context()
+	db := &Service{sessionPool: testmetadata.Database(t)}
+	next, err := metadata.Load(resources.Factory(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defs := next.Definitions()
+	defs.Objects["PlanningResource"].Settings["indexes"] = []byte(`{"fields":[{"field":"contact","unique":true}]}`)
+	for _, field := range []string{"kind", "requiresPresence", "wipLimit"} {
+		delete(defs.Objects["ResourceSection"].Fields, field)
+		delete(defs.Protection["objects/ResourceSection"].Fields, field)
+	}
+	for _, field := range []string{"requestedPerformers", "requestedResources", "completedAt", "isCrmRoot"} {
+		delete(defs.Objects["Task"].Fields, field)
+		delete(defs.Objects["Task"].Relations, field)
+		delete(defs.Protection["objects/Task"].Fields, field)
+	}
+	old, err := metadata.Compile(defs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PublishCatalog(ctx, old, true); err != nil {
+		t.Fatal(err)
+	}
+	accounts := db.Accounts()
+	if err := iam.NewRegistration(accounts).Register(ctx, "requestadmin", "test request upgrade", nil); err != nil {
+		t.Fatal(err)
+	}
+	user, _, err := accounts.Credential(ctx, "requestadmin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return db, next, newACLFixture(db, old, nil), iam.Principal{SubjectID: user}
+}
+
+func TestTaskSnapshotUpgrade(t *testing.T) {
+	ctx := t.Context()
+	db, next, prior, admin := priorTaskFixture(t)
+	makeTask := func(status string) records.Row {
+		return fCreate(t, prior, admin, "Task", map[string]any{"name": "Original", "status": status})
+	}
+	closed, blank := makeTask("completed"), makeTask("completed")
+	reopened, finishedAgain, restored := makeTask("open"), makeTask("open"), makeTask("open")
+	const when = "2021-01-03T08:30:00Z"
+	if _, err := db.sessionPool.Exec(ctx, "UPDATE "+accountRegistration+" SET archive_restored=true WHERE singleton"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.sessionPool.Exec(ctx, "UPDATE "+objectTable("Task")+" SET "+attr("importedCompletedAt")+"=$1,"+
+		attr("importedCrmRoot")+"=(id=$2) WHERE id<>$3", when, closed.ID, blank.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prior.Update(ctx, admin, "Task", finishedAgain.ID, records.Change{Version: finishedAgain.Version, Values: map[string]any{"status": "completed"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := prior.Delete(ctx, admin, "Task", restored.ID, restored.Version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prior.RestoreWithValues(ctx, admin, "Task", restored.ID, restored.Version+1, map[string]any{"status": "completed"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PublishCatalog(ctx, next, false); err != nil {
+		t.Fatal(err)
+	}
+	db.PrepareRecordModel(next)
+	r := newACLFixture(db, next, nil)
+	read := func(id string) records.Row {
+		t.Helper()
+		row, err := r.Get(ctx, admin, "Task", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	current := read(closed.ID)
+	if current.Version != closed.Version || current.Values["completedAt"] != when || current.Values["isCrmRoot"] != true {
+		t.Fatal("missing snapshot", current)
+	}
+	for _, id := range []string{reopened.ID, finishedAgain.ID, restored.ID, blank.ID} {
+		if row := read(id); row.Values["completedAt"] != nil || row.Values["isCrmRoot"] == true {
+			t.Fatal("stale or fabricated value", row)
+		}
+	}
+	if read(reopened.ID).Values["isCrmRoot"] != false || read(blank.ID).Values["isCrmRoot"] != nil {
+		t.Fatal("an explicit false must remain distinct from an absent flag")
+	}
+	var linked bool
+	if err := db.sessionPool.QueryRow(ctx, "SELECT EXISTS(SELECT FROM "+taskContexts+" WHERE task_id=$1)", closed.ID).Scan(&linked); err != nil || linked {
+		t.Fatal("a flag cannot create a link", err)
+	}
+	// A later, unrelated publication must respect both an explicit false
+	// and a cleared timestamp, even though the snapshots remain unchanged.
+	if _, err := db.sessionPool.Exec(ctx, "UPDATE "+objectTable("Task")+" SET "+attr("completedAt")+"=NULL,"+attr("isCrmRoot")+"=false WHERE id=$1", closed.ID); err != nil {
+		t.Fatal(err)
+	}
+	const laterCompletion = "2024-01-03T08:30:00Z"
+	if _, err := db.sessionPool.Exec(ctx, "UPDATE "+objectTable("Task")+" SET "+attr("completedAt")+"=$1 WHERE id=$2", laterCompletion, finishedAgain.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PublishCatalog(ctx, next, false); err != nil {
+		t.Fatal(err)
+	}
+	defs := next.Definitions()
+	defs.Objects["Task"].Fields["extraNote"] = metadata.Field{Type: "short_text"}
+	later, err := metadata.Compile(defs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PublishCatalog(ctx, later, false); err != nil {
+		t.Fatal(err)
+	}
+	var kept bool
+	if err := db.sessionPool.QueryRow(ctx, "SELECT "+attr("completedAt")+" IS NULL AND NOT "+attr("isCrmRoot")+" AND "+
+		attr("importedCrmRoot")+" AND "+attr("importedCompletedAt")+"=$1 FROM "+objectTable("Task")+" WHERE id=$2", when, closed.ID).Scan(&kept); err != nil || !kept {
+		t.Fatal("replayed or lost snapshot", err)
+	}
+	if err := db.sessionPool.QueryRow(ctx, "SELECT "+attr("completedAt")+"=$1 FROM "+objectTable("Task")+" WHERE id=$2", laterCompletion, finishedAgain.ID).Scan(&kept); err != nil || !kept {
+		t.Fatal("overwritten completion date", err)
+	}
+}
+
+func TestTaskResourceRequestsUpgrade(t *testing.T) {
+	ctx := t.Context()
+	db, next, prior, admin := priorTaskFixture(t)
+	user := admin.SubjectID
+	type obj = map[string]any
+	task := fCreate(t, prior, admin, "Task", obj{"name": "Original"})
+	person := fCreate(t, prior, admin, "PlanningResource", obj{"name": "Arranger", "capacity": 2, "wipLimit": 1, "kind": "person", "contactId": user, "timeZone": "UTC", "allBookingUsers": false})
+	if err := db.PublishCatalog(ctx, next, false); err != nil {
+		t.Fatal(err)
+	}
+	db.PrepareRecordModel(next)
+	r := newACLFixture(db, next, nil)
+	guest := discussionMember(t, r, admin, "guest@example.com")
+	room := fCreate(t, r, admin, "PlanningResource", obj{"name": "Room", "capacity": 1, "kind": "place", "timeZone": "UTC"})
+	for _, test := range []struct{ field, valid, invalid string }{
+		{"requestedPerformers", person.ID, room.ID},
+		{"requestedResources", room.ID, person.ID},
+	} {
+		q := records.Query{CandidateField: test.field, Source: &records.QuerySource{Object: "Task", ID: task.ID}}
+		page, err := r.Query(ctx, admin, "PlanningResource", q)
+		if err != nil || len(page.Items) != 1 || page.Items[0].ID != test.valid {
+			t.Fatal("candidate filter", test.field, page, err)
+		}
+		ref := records.Ref{Object: "PlanningResource", ID: test.valid}
+		if _, err := r.ChangeLink(ctx, guest, "Task", task.ID, test.field, ref, true, task.Version); err == nil {
+			t.Fatal("unauthorized request")
+		}
+		if _, err := r.ChangeLink(ctx, admin, "Task", task.ID, test.field, records.Ref{Object: "PlanningResource", ID: test.invalid}, true, task.Version); err == nil {
+			t.Fatal("wrong resource kind", test.field)
+		}
+		task, err = r.ChangeLink(ctx, admin, "Task", task.ID, test.field, ref, true, task.Version)
+		if err != nil || task.Values["name"] != "Original" {
+			t.Fatal("upgraded task", task, err)
+		}
+	}
+	fCreate(t, r, admin, "Group", obj{"name": "Readers", "roles": []any{obj{"id": metadata.GeneralRoleID}}, "users": []any{obj{"id": guest.SubjectID}}})
+	requester, err := r.Get(ctx, guest, "Task", task.ID)
+	if err != nil || len(requester.Values["requestedPerformers"].([]any)) != 1 {
+		t.Fatal("expected readable request", requester, err)
+	}
+	visible, err := r.Get(ctx, guest, "PlanningResource", person.ID)
+	if err != nil || visible.Values["allBookingUsers"] != nil || visible.Values["allManagers"] != nil {
+		t.Fatal("request must not expose protected resource grants", visible, err)
+	}
+	if _, err := r.Reserve(ctx, guest, reservationFixture(person)); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("a request alone must not grant booking access", err)
+	}
+	change := records.Change{Version: room.Version, Values: obj{"kind": "person"}}
+	if _, err := r.Update(ctx, admin, "PlanningResource", room.ID, change); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("existing request must keep its kind", err)
+	}
+	if _, err := r.ChangeLink(ctx, admin, "Task", task.ID, "requestedResources", records.Ref{Object: "PlanningResource", ID: room.ID}, false, task.Version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Update(ctx, admin, "PlanningResource", room.ID, change); err != nil {
+		t.Fatal(err)
+	}
+	engineer := fCreate(t, r, admin, "PlanningResource", obj{"name": "Engineer", "capacity": 1, "wipLimit": 2, "kind": "person", "contactId": user, "timeZone": "UTC"})
+	for i, role := range []records.Row{engineer, person} {
+		job := fCreate(t, r, admin, "Task", obj{"name": "Session"})
+		cmd := reservationFixture(role)
+		cmd.Start = cmd.Start.Add(time.Duration(i) * time.Hour)
+		cmd.End = cmd.End.Add(time.Duration(i) * time.Hour)
+		cmd.TaskID, cmd.TaskVersion, cmd.PerformerID = job.ID, job.Version, role.ID
+		reserved, err := r.Reserve(ctx, admin, cmd)
+		if err != nil || reserved.Values["performerId"] != role.ID {
+			t.Fatal("independent roles", reserved, err)
+		}
+		assigned, err := r.Get(ctx, admin, "Task", job.ID)
+		if err != nil || assigned.Values["assigneeId"] != user {
+			t.Fatal("wrong assignee", assigned, err)
+		}
+	}
+}
+
+func TestTaskResourceUserPresence(t *testing.T) {
+	ctx := t.Context()
+	r, _, p := recordFixture(t, nil)
+	type obj = map[string]any
+	role := func(name string) records.Row {
+		return fCreate(t, r, p, "PlanningResource", obj{"name": name, "capacity": 2, "kind": "person", "contactId": p.SubjectID, "timeZone": "UTC"})
+	}
+	engineer, guitarist, arranger := role("Engineer"), role("Guitarist"), role("Arranger")
+	// Requested work, including a task with a month-long schedule, does
+	// not itself occupy a minute of a person's calendar.
+	fCreate(t, r, p, "Task", obj{"name": "Album", "status": "in_progress", "start": "2026-03-01T10:00:00Z",
+		"end": "2026-04-01T10:00:00Z", "duration": 2678400, "assigneeId": p.SubjectID,
+		"requestedPerformers": []any{obj{"id": arranger.ID}}})
+	cmd := reservationFixture(engineer)
+	query := planning.Availability{Interval: cmd.Interval, DurationSeconds: 300, Requirements: []planning.Requirement{
+		{ResourceID: engineer.ID, Quantity: 1}, {ResourceID: guitarist.ID, Quantity: 1},
+	}}
+	if spans, err := r.Availability(ctx, p, query); err != nil || len(spans) != 1 {
+		t.Fatal("long-running work blocked a recording", spans, err)
+	}
+	cmd.Allocations = append(cmd.Allocations, reservationFixture(guitarist).Allocations...)
+	session, err := r.Reserve(ctx, p, cmd)
+	if err != nil {
+		t.Fatal("two roles within a single session", err)
+	}
+	query.Requirements = []planning.Requirement{{ResourceID: arranger.ID, Quantity: 1}}
+	query.End = query.End.Add(30 * time.Minute)
+	if spans, err := r.Availability(ctx, p, query); err != nil || len(spans) != 1 || !spans[0].Start.Equal(cmd.End) || !spans[0].End.Equal(query.End) {
+		t.Fatal("occupied through another role", spans, err)
+	}
+	if _, err := r.Reserve(ctx, p, reservationFixture(arranger)); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("concurrent sessions for one user", err)
+	}
+	anonymous := fCreate(t, r, p, "PlanningResource", obj{"name": "Unlinked", "capacity": 2, "kind": "person", "timeZone": "UTC"})
+	if _, err := r.Reserve(ctx, p, reservationFixture(anonymous)); err != nil {
+		t.Fatal("unlinked person", err)
+	}
+	link := records.Change{Version: anonymous.Version, Values: obj{"contactId": p.SubjectID}}
+	if _, err := r.Update(ctx, p, "PlanningResource", anonymous.ID, link); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("reassigning a busy role", err)
+	}
+	cmd.ID, cmd.Version = session.ID, session.Version
+	cmd.Start, cmd.End = cmd.End, cmd.End.Add(time.Hour)
+	// Two disjoint allocations in a session leave a real gap.
+	cmd.Allocations[0].Window = &planning.Interval{Start: cmd.Start, End: cmd.Start.Add(20 * time.Minute)}
+	cmd.Allocations[1].Window = &planning.Interval{Start: cmd.End.Add(-20 * time.Minute), End: cmd.End}
+	moved, err := r.Reserve(ctx, p, cmd)
+	if err != nil {
+		t.Fatal("replace old occupancy", err)
+	}
+	if _, err := r.Update(ctx, p, "PlanningResource", anonymous.ID, link); err != nil {
+		t.Fatal("assigning after reschedule", err)
+	}
+	query.Interval = cmd.Interval
+	if spans, err := r.Availability(ctx, p, query); err != nil || len(spans) != 1 ||
+		!spans[0].Start.Equal(cmd.Allocations[0].Window.End) || !spans[0].End.Equal(cmd.Allocations[1].Window.Start) {
+		t.Fatal("gap between roles", spans, err)
+	}
+	if err := r.Release(ctx, p, planning.Release{ID: moved.ID, Version: moved.Version}); err != nil {
+		t.Fatal(err)
+	}
+	if spans, err := r.Availability(ctx, p, query); err != nil || len(spans) != 1 || !spans[0].Start.Equal(cmd.Start) || !spans[0].End.Equal(cmd.End) {
+		t.Fatal("released role", spans, err)
+	}
+}
+
+func TestTaskResourceUserPresenceConcurrentReservations(t *testing.T) {
+	ctx := t.Context()
+	r, _, p := recordFixture(t, nil)
+	results := make(chan error, 2)
+	start := make(chan struct{})
+	for _, name := range []string{"Engineer", "Guitarist"} {
+		resource := fCreate(t, r, p, "PlanningResource", map[string]any{
+			"name": name, "kind": "person", "capacity": 2, "contactId": p.SubjectID, "timeZone": "UTC",
+		})
+		go func() {
+			<-start
+			_, err := r.Reserve(ctx, p, reservationFixture(resource))
+			results <- err
+		}()
+	}
+	close(start)
+	a, b := <-results, <-results
+	if a != nil {
+		a, b = b, a
+	}
+	if a != nil || !errors.Is(b, records.ErrConflict) {
+		t.Fatal("one user cannot attend two sessions", a, b)
+	}
+}
+
+func TestTaskResourceDurationOnlySection(t *testing.T) {
+	ctx := t.Context()
+	r, _, p := recordFixture(t, nil)
+	type obj = map[string]any
+	long := fCreate(t, r, p, "ResourceSection", obj{"name": "Studio projects", "kind": "person", "requiresPresence": false})
+	live := fCreate(t, r, p, "ResourceSection", obj{"name": "Studio sessions", "kind": "person", "requiresPresence": true})
+	arranger := fCreate(t, r, p, "PlanningResource", obj{"name": "Arranger", "capacity": 1, "kind": "person",
+		"contactId": p.SubjectID, "timeZone": "UTC", "sectionId": long.ID})
+	engineer := fCreate(t, r, p, "PlanningResource", obj{"name": "Engineer", "capacity": 1, "kind": "person",
+		"contactId": p.SubjectID, "timeZone": "UTC", "sectionId": live.ID})
+	fCreate(t, r, p, "Task", obj{"name": "Project", "status": "in_progress", "requestedPerformers": []any{obj{"id": arranger.ID}}})
+	unavailable := reservationFixture(arranger)
+	query := planning.Availability{Interval: unavailable.Interval, DurationSeconds: 300, Requirements: []planning.Requirement{{ResourceID: arranger.ID, Quantity: 1}}}
+	if spans, err := r.Availability(ctx, p, query); err != nil || len(spans) != 0 {
+		t.Fatal("only long-running tasks", spans, err)
+	}
+	if _, err := r.Reserve(ctx, p, unavailable); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("a duration-only role cannot be booked", err)
+	}
+	booking, err := r.Reserve(ctx, p, reservationFixture(engineer))
+	if err != nil {
+		t.Fatal("presence role during a project", err)
+	}
+	if _, err := r.Update(ctx, p, "PlanningResource", engineer.ID, records.Change{Version: engineer.Version, Values: obj{"sectionId": long.ID}}); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("cannot move booked resource to duration-only section", err)
+	}
+	changeMode := func() error {
+		current, err := r.Get(ctx, p, "ResourceSection", live.ID)
+		if err != nil {
+			return err
+		}
+		_, err = r.Update(ctx, p, "ResourceSection", live.ID, records.Change{Version: current.Version, Values: obj{"requiresPresence": false}})
+		return err
+	}
+	if err := changeMode(); !errors.Is(err, records.ErrConflict) || errors.Is(err, records.ErrVersionConflict) {
+		t.Fatal("cannot change section with active bookings", err)
+	}
+	if err := r.Release(ctx, p, planning.Release{ID: booking.ID, Version: booking.Version}); err != nil {
+		t.Fatal(err)
+	}
+	if err := changeMode(); err != nil {
+		t.Fatal("released booking blocked reconfiguration", err)
+	}
+}
+
+func TestRestoreArchiveTaskResources(t *testing.T) {
+	f := publishedFactoryFixture(t)
+	ctx := t.Context()
+	type obj = map[string]any
+	user, contact, people, rooms := records.NewID(), records.NewID(), records.NewID(), records.NewID()
+	performer, engineer, room, task := records.NewID(), records.NewID(), records.NewID(), records.NewID()
+	row := func(id string, values obj, links map[string]string) obj {
+		values["record_id"] = id
+		edges := obj{}
+		for key, target := range links {
+			edges[key] = []obj{{"source_id": id, "target_id": target}}
+		}
+		return obj{"identity": obj{"id": id, "version": 1, "created_by_user_id": user}, "values": values, "relations": edges}
+	}
+	empty := records.NewID()
+	unrequested := row(empty, obj{"name": "No requests"}, nil)
+	unrequested["relations"] = obj{"requestedPerformers": []obj{}, "requestedResources": []obj{}}
+	sections := obj{
+		"layout:Task:detail": json.RawMessage(`{"entity":"Task","kind":"detail","formatVersion":5,
+			"tabs":[{"id":"summary","widgets":[{"kind":"field","field":"requestedPerformers"},{"kind":"field","field":"requestedResources"}]}],
+			"cardTabs":[{"id":"start","sectionIds":["summary"],"services":["resources"]}]}`),
+		"records:User": obj{user: row(user, obj{"accountType": "human", "isSystemAdministrator": true}, map[string]string{"contact": contact})},
+		"records:ResourceSection": obj{
+			people: row(people, obj{"kind": "person", "name": "People"}, nil),
+			rooms:  row(rooms, obj{"kind": "place", "name": "Rooms"}, nil),
+		},
+		"records:Performer": obj{
+			performer: row(performer, obj{"name": "Arranger", "timeZone": "UTC"}, map[string]string{"contact": contact, "section": people}),
+			engineer:  row(engineer, obj{"name": "Engineer", "timeZone": "UTC"}, map[string]string{"contact": contact, "section": people}),
+		},
+		"records:PlanningResource": obj{room: row(room, obj{"name": "Room", "capacity": 1, "timeZone": "UTC"}, map[string]string{"section": rooms})},
+		"records:Task":             obj{task: row(task, obj{"name": "Request"}, map[string]string{"requestedPerformers": performer, "requestedResources": room}), empty: unrequested},
+		"access":                   obj{},
+	}
+	withoutResources := maps.Clone(sections)
+	for _, key := range []string{"records:ResourceSection", "records:Performer", "records:PlanningResource"} {
+		withoutResources[key] = obj{}
+	}
+	withoutResources["records:Task"] = obj{empty: unrequested}
+	first := migrationArchive(t, withoutResources)
+	if report, err := first.Process(ctx, f.actor, transfer.Selection{Restore: true}, "", f.catalog, f.repo); err != nil || len(report.Warnings) != 0 {
+		t.Fatal("empty catalog and requests", report, err)
+	}
+	archive := migrationArchive(t, sections)
+	process := func(digest string) (transfer.Review, error) {
+		return archive.Process(ctx, f.actor, transfer.Selection{Restore: true}, digest, f.catalog, f.repo)
+	}
+	preview, err := process("")
+	if err != nil || len(preview.Warnings) != 0 {
+		t.Fatal(preview, err)
+	}
+	if _, err := process(preview.Digest); err != nil {
+		t.Fatal(err)
+	}
+	f.launch(t)
+	for _, shape := range []string{"compact", "detail"} {
+		page, err := f.repo.EditorPage(ctx, f.actor, "Task", shape, nil, "")
+		if err != nil || page.Layout == nil || !slices.Equal(page.Layout.Fields, []string{"requestedPerformers", "requestedResources"}) {
+			t.Fatal(shape, page.Layout, err)
+		}
+		var tabs []struct{ Groups []struct{ Widget string } }
+		if err := json.Unmarshal(page.Layout.Content, &tabs); err != nil || len(tabs) != 1 || len(tabs[0].Groups) != 2 || tabs[0].Groups[1].Widget != "resources" {
+			t.Fatal(shape, tabs, err)
+		}
+	}
+	blank, err := f.repo.Get(ctx, f.actor, "Task", empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"requestedPerformers", "requestedResources"} {
+		refs, ok := blank.Values[field].([]any)
+		if !ok || len(refs) != 0 {
+			t.Fatal("empty list", field, blank.Values)
+		}
+	}
+	got, err := f.repo.Get(ctx, f.actor, "Task", task)
+	if err != nil || got.Values["assigneeId"] != nil {
+		t.Fatal("request must not assign", got, err)
+	}
+	for field, id := range map[string]string{"requestedPerformers": performer, "requestedResources": room} {
+		refs, _ := got.Values[field].([]any)
+		if len(refs) != 1 || refs[0].(obj)["id"] != id {
+			t.Fatal(field, got.Values)
+		}
+	}
+	for _, role := range []string{performer, engineer} {
+		resource, err := f.repo.Get(ctx, f.actor, "PlanningResource", role)
+		if err != nil || resource.Values["contactId"] != f.actor.SubjectID || resource.Values["allBookingUsers"] != false || resource.Values["allManagers"] != false {
+			t.Fatal("wrong account or widened grants", resource, err)
+		}
+	}
+	page, err := f.repo.TaskAssignments(ctx, f.actor, task)
+	if err != nil || len(page.Items) != 0 {
+		t.Fatal("request must not reserve", page, err)
+	}
+}

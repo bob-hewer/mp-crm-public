@@ -82,13 +82,66 @@ func (r *RecordRepository) WithWorkflowTransport(http workflows.Transport) *Reco
 	return &copy
 }
 
+// A manual action is presented on top of a workflow. Its editor can change
+// the launch settings, but only the workflow administrator can inspect or
+// modify the graph, automatic triggers, or the published version.
+func (t *recordTx) workflowEditor(action string) (admin bool, err error) {
+	err = lockAdministrator(t.ctx, t.Tx, t.actor, records.ErrForbidden)
+	if !errors.Is(err, records.ErrForbidden) {
+		return err == nil, err
+	}
+	return false, requirePublishedSettings(t.ctx, t.Tx, t.cat, t.actor, "actions", action, records.ErrForbidden)
+}
+
+func (t *recordTx) actionObject(object string) (bool, error) {
+	if !t.cat.HasRecordObject(object) || !t.cat.ObjectUse(object).Visible {
+		return false, nil
+	}
+	d, err := t.decision(object)
+	return d.AllowsObject(object, "read"), err
+}
+
+func (t *recordTx) checkManualAction(d workflows.Definition) error {
+	trigger := d.Trigger
+	if len(d.Placements) == 0 || len(trigger.Events) != 0 || trigger.Pipeline || trigger.Cron != "" ||
+		trigger.DateField != "" || trigger.WebhookKey != "" || trigger.Zone != "" {
+		return records.ErrForbidden
+	}
+	allowed, err := t.actionObject(d.Object)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return records.ErrForbidden
+	}
+	return nil
+}
+
+func actionSettings(d workflows.Definition) workflows.Definition {
+	return workflows.Definition{Label: d.Label, Object: d.Object, Scope: d.Scope, Placements: d.Placements,
+		Button: d.Button, Parameters: d.Parameters, Nodes: map[string]workflows.Node{}}
+}
+
 func (r *RecordRepository) WorkflowDrafts(ctx context.Context, p access.Principal, cursor string, limit int) (out workflows.Page[workflows.DraftSummary], err error) {
 	if limit < 1 || limit > records.MaxRequestRecords || cursor != "" && !workflows.ValidName(cursor) {
 		return out, records.ErrInvalid
 	}
 	err = r.run(ctx, p, func(t *recordTx) error {
-		if err := lockAdministrator(ctx, t.Tx, p, records.ErrForbidden); err != nil {
+		admin, err := t.workflowEditor("read")
+		if err != nil {
 			return err
+		}
+		var objects []string
+		if !admin {
+			for key := range t.cat.RecordObjects() {
+				allowed, err := t.actionObject(key)
+				if err != nil {
+					return err
+				}
+				if allowed {
+					objects = append(objects, key)
+				}
+			}
 		}
 		// Pipeline editors bind the active version even after the draft
 		// changes its object, label or trigger.
@@ -98,11 +151,19 @@ func (r *RecordRepository) WorkflowDrafts(ctx context.Context, p access.Principa
 			d.draft->>'scope',coalesce(d.draft->'placements','[]'::jsonb),coalesce(d.draft->'button','{}'::jsonb),
 			coalesce(v.definition->>'scope','')
 			FROM `+workflowDrafts+` d LEFT JOIN `+workflowVersions+` v ON d.key=v.key AND d.active=v.version
-			WHERE d.key>$1 ORDER BY d.key LIMIT $2`, cursor, limit+1)
+			WHERE d.key>$1 AND ($3::boolean OR (d.draft->>'object'=ANY($4::text[])
+			 AND jsonb_array_length(d.draft->'placements')>0 AND coalesce(d.draft->'trigger','{}'::jsonb)='{}'::jsonb))
+			ORDER BY d.key LIMIT $2`, cursor, limit+1, admin, objects)
 		if err != nil {
 			return err
 		}
 		out.Items, err = pgx.CollectRows(rows, pgx.RowToStructByPos[workflows.DraftSummary])
+		if !admin {
+			for i := range out.Items {
+				item := &out.Items[i]
+				item.PublishedLabel, item.PublishedObject, item.PublishedScope, item.Pipeline = "", "", "", false
+			}
+		}
 		if len(out.Items) > limit {
 			out.Items = out.Items[:limit]
 			out.NextCursor = out.Items[limit-1].Key
@@ -115,11 +176,24 @@ func (r *RecordRepository) WorkflowDrafts(ctx context.Context, p access.Principa
 func (r *RecordRepository) WorkflowDraft(ctx context.Context, p access.Principal, key string) (workflows.Draft, error) {
 	var d workflows.Draft
 	err := r.run(ctx, p, func(t *recordTx) error {
-		if err := lockAdministrator(ctx, t.Tx, p, records.ErrForbidden); err != nil {
+		admin, err := t.workflowEditor("read")
+		if err != nil {
 			return err
 		}
-		return t.QueryRow(ctx, "SELECT revision,active,draft FROM "+workflowDrafts+" WHERE key=$1", key).Scan(&d.Revision, &d.Published, &d.Definition)
+		if err := t.QueryRow(ctx, "SELECT revision,active,draft FROM "+workflowDrafts+" WHERE key=$1", key).Scan(&d.Revision, &d.Published, &d.Definition); err != nil {
+			return err
+		}
+		if !admin {
+			if err := t.checkManualAction(d.Definition); err != nil {
+				return err
+			}
+			d.Definition = actionSettings(d.Definition)
+		}
+		return nil
 	})
+	if err != nil {
+		return workflows.Draft{}, err
+	}
 	return d, err
 }
 
@@ -127,14 +201,43 @@ func (r *RecordRepository) SaveWorkflow(ctx context.Context, p access.Principal,
 	if err := d.Definition.ValidateDraft(); err != nil {
 		return workflows.Draft{}, err
 	}
-	raw, err := json.Marshal(d.Definition)
-	if err != nil || len(raw) > workflows.MaxBytes || !workflows.ValidName(key) || d.Revision < 0 {
+	if !workflows.ValidName(key) || d.Revision < 0 {
 		return workflows.Draft{}, records.ErrInvalid
 	}
 	expected := d.Revision
-	err = r.runMutation(ctx, p, "", func(t *recordTx) error {
-		if err := lockAdministrator(ctx, t.Tx, p, records.ErrForbidden); err != nil {
+	err := r.runMutation(ctx, p, "", func(t *recordTx) error {
+		action := "update"
+		if expected == 0 {
+			action = "create"
+		}
+		admin, err := t.workflowEditor(action)
+		if err != nil {
 			return err
+		}
+		def := d.Definition
+		if !admin {
+			if err := t.checkManualAction(def); err != nil {
+				return err
+			}
+			if len(def.Nodes) != 0 || def.Start != "" || def.SuppressTriggers || def.Compensation != "" {
+				return records.ErrForbidden
+			}
+			if expected > 0 {
+				var current workflows.Definition
+				err := t.QueryRow(ctx, "SELECT draft FROM "+workflowDrafts+" WHERE key=$1 FOR UPDATE", key).Scan(&current)
+				if err != nil {
+					return err
+				}
+				if err := t.checkManualAction(current); err != nil {
+					return err
+				}
+				def.Nodes, def.Start = current.Nodes, current.Start
+				def.SuppressTriggers, def.Compensation = current.SuppressTriggers, current.Compensation
+			}
+		}
+		raw, err := json.Marshal(def)
+		if err != nil || len(raw) > workflows.MaxBytes {
+			return records.ErrInvalid
 		}
 		var row pgx.Row
 		if expected == 0 {
@@ -142,7 +245,7 @@ func (r *RecordRepository) SaveWorkflow(ctx context.Context, p access.Principal,
 		} else {
 			row = t.QueryRow(ctx, "UPDATE "+workflowDrafts+" SET revision=revision+1,draft=$2 WHERE key=$1 AND revision=$3 RETURNING revision,active", key, raw, expected)
 		}
-		err := row.Scan(&d.Revision, &d.Published)
+		err = row.Scan(&d.Revision, &d.Published)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return records.ErrConflict
 		}

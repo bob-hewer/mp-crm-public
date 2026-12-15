@@ -26,6 +26,11 @@ func TestTaskGraphChecksAllMutations(t *testing.T) {
 		t.Fatalf("default status %+v", a)
 	}
 	b := fCreate(t, repo, p, "Task", map[string]any{"name": "Deliver", "start": "2026-03-01T11:00:00Z", "end": "2026-03-01T12:00:00Z", "predecessors": []any{map[string]any{"id": a.ID}}})
+	prior := a.Version
+	a, err = repo.Get(ctx, p, "Task", a.ID)
+	if err != nil || a.Version <= prior || a.Values["successors"] == nil {
+		t.Fatal("missing inverse of predecessors", err, a)
+	}
 	for _, edit := range []map[string]any{
 		{"end": "2026-03-01T11:30:00Z"},
 		{"predecessors": []any{map[string]any{"id": b.ID}}},
@@ -67,8 +72,18 @@ func TestTaskMixedPlanningCycles(t *testing.T) {
 	after := func(row records.Row) map[string]any {
 		return map[string]any{"predecessors": []any{map[string]any{"id": row.ID}}}
 	}
+	// A prior graph edit can also have changed the task's inverse endpoint.
+	refresh := func(row records.Row) records.Row {
+		t.Helper()
+		current, err := r.Get(ctx, p, "Task", row.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return current
+	}
 	edit := func(row records.Row, values map[string]any) records.Row {
 		t.Helper()
+		row = refresh(row)
 		next, err := r.Update(ctx, p, "Task", row.ID, records.Change{Version: row.Version, Values: values})
 		if err != nil {
 			t.Fatalf("valid plan rejected: %v", err)
@@ -77,6 +92,7 @@ func TestTaskMixedPlanningCycles(t *testing.T) {
 	}
 	reject := func(row records.Row, values map[string]any) {
 		t.Helper()
+		row = refresh(row)
 		_, err := r.Update(ctx, p, "Task", row.ID, records.Change{Version: row.Version, Values: values})
 		var issue *records.FieldError
 		if !errors.As(err, &issue) || issue.Code != "task_cycle" {

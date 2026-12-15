@@ -13,21 +13,22 @@ export const publication = z.object({
   revision: z.string(), version: z.int().positive(), fields: z.string().array(), content: z.unknown(),
 })
 
-export function layoutPath(schema: Schema, variant: Variant) {
-  return 'records/' + schema.object + '/layouts/' + variant
+export function layoutPath(schema: Schema, variant: Variant, template?: string) {
+  return 'records/' + schema.object + '/layouts/' + (template ?? variant)
 }
 
 export async function readLayout(schema: Schema, variant: Variant, signal: AbortSignal,
-  fallback: 'compact' | 'detail' = 'compact'): Promise<{ version: number; layout?: Layout }> {
+  fallback: 'compact' | 'detail' = 'compact', template?: string): Promise<{ version: number; layout?: Layout; template?: string }> {
   try {
     const { layout, schema: projection } = z.object({ layout: publication, schema: recordSchema })
-      .parse(await request(layoutPath(schema, variant), { method: 'GET' }, signal))
+      .parse(await request(layoutPath(schema, variant, template), { method: 'GET' }, signal))
     if (projection.object !== schema.object || layout.revision !== schema.revision ||
       projection.revision !== schema.revision) throw new RecordRequestError(409)
     const parsed = parseLayout(layout.content, layout.fields, projection, 'read')
-    return { version: layout.version, layout: parsed && parseLayout(parsed, layoutFields(parsed), schema) }
+    return { version: layout.version, layout: parsed && parseLayout(parsed, layoutFields(parsed), schema), template }
   } catch (reason) {
     if (reason instanceof RecordRequestError && reason.status === 404) {
+      if (template) return readLayout(schema, variant, signal, fallback)
       // Creation inherits the current card until its own layout is published.
       // Keep version zero so publishing never overwrites the inherited variant.
       const layout = variant === 'create' ? (await readLayout(schema, fallback, signal)).layout : describeLayout(schema)

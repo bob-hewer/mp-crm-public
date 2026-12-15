@@ -156,7 +156,7 @@ func TestRestoreArchiveAtomic(t *testing.T) {
 	if err := f.db.sessionPool.QueryRow(ctx, "SELECT "+attr("name")+"='Moved owner' AND "+attr("login")+"='planadmin' FROM "+accountUsers+" WHERE id=$1", old).Scan(&ok); err != nil || !ok {
 		t.Fatal("admin profile", err)
 	}
-	if err := f.db.sessionPool.QueryRow(ctx, "SELECT "+attr("importedCompletedAt")+"='2020-03-02T10:00:00Z' AND "+attr("importedCrmRoot")+" AND "+attr("importedWorkflowStatus")+"='completed' AND NOT "+attr("importedRollUpDueDate")+" AND "+attr("status")+"='completed' FROM "+objectTable("Task")+" WHERE id=$1", task).Scan(&ok); err != nil || !ok {
+	if err := f.db.sessionPool.QueryRow(ctx, "SELECT "+attr("completedAt")+"='2020-03-02T10:00:00Z' AND "+attr("isCrmRoot")+" AND "+attr("importedWorkflowStatus")+"='completed' AND NOT "+attr("importedRollUpDueDate")+" AND "+attr("status")+"='completed' FROM "+objectTable("Task")+" WHERE id=$1", task).Scan(&ok); err != nil || !ok {
 		t.Fatal("task state", err)
 	}
 	if err := f.db.sessionPool.QueryRow(ctx, "SELECT "+attr("priority")+"='urgent' AND "+attr("allDay")+" FROM "+objectTable("Task")+" WHERE id=$1", task).Scan(&ok); err != nil || !ok {

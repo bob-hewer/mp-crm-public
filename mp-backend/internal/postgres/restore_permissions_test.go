@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/transfer"
@@ -32,18 +33,20 @@ func TestRestoreArchiveTaskFolderPermissions(t *testing.T) {
 		"records:Role":           obj{common: row(common, obj{"name": "Everyone", "systemKey": "common"}), editor: row(editor, obj{"name": "Editor"})},
 		"entity:TaskListFolder":  obj{"key": "TaskListFolder", "formatVersion": 2, "serviceManaged": true, "access": obj{"ownerField": "owner"}},
 		"access": obj{
-			"access_role_permission/1": obj{"role_id": common, "object_key": "$admin.crm", "action": "read", "scope": "all"},
+			"access_role_permission/1": obj{"role_id": common, "object_key": "$admin.tasks", "action": "read", "scope": "all"},
 			"access_role_permission/2": obj{"role_id": common, "object_key": "*", "action": "read", "scope": "all"},
 			"access_role_permission/3": obj{"role_id": common, "object_key": "TaskListFolder", "action": "read", "scope": "denied", "field_key": "position"},
 			"access_role_permission/4": obj{"role_id": editor, "object_key": "TaskListFolder", "action": "update", "scope": "all"},
 			"access_role_permission/5": obj{"role_id": editor, "object_key": "TaskListFolder", "action": "delete", "scope": "own"},
+			"access_role_permission/6": obj{"role_id": editor, "object_key": "$admin.actions", "action": "create", "scope": "all"},
+			"access_role_permission/7": obj{"role_id": common, "object_key": "$admin.apiKeys", "action": "read", "scope": "all"},
 		},
 	})
 	process := func(digest string) (transfer.Review, error) {
 		return archive.Process(ctx, f.actor, transfer.Selection{Restore: true}, digest, f.catalog, f.repo)
 	}
 	preview, err := process("")
-	if err != nil || !slices.Equal(preview.Warnings, []string{"legacy_permission_module"}) || f.catalog.Snapshot().Digest() != f.base {
+	if err != nil || len(preview.Warnings) != 0 || f.catalog.Snapshot().Digest() != f.base {
 		t.Fatal(err, preview.Warnings)
 	}
 	done, err := process(preview.Digest)
@@ -52,6 +55,23 @@ func TestRestoreArchiveTaskFolderPermissions(t *testing.T) {
 	}
 	f.launch(t)
 	cat := f.catalog.Snapshot()
+	for role, expected := range map[string]map[string]string{
+		metadata.GeneralRoleID: {"tasks": "read", "apiKeys": "read"},
+		editor:                 {"actions": "create"},
+	} {
+		member := access.Membership{Roles: map[string]bool{role: true}}
+		for _, resource := range []string{"tasks", "crm", "apiKeys", "actions"} {
+			for _, action := range []string{"read", "create", "update"} {
+				if cat.AllowsResource("admin", resource, action, member) != (expected[resource] == action) {
+					t.Fatal(role, resource, action)
+				}
+			}
+		}
+	}
+	general, ok := cat.RoleDefinition(metadata.GeneralRoleKey)
+	if !ok || !general.Admin["tasks"]["read"] || general.Admin["crm"]["read"] || !general.Admin["apiKeys"]["read"] {
+		t.Fatal(general.Admin)
+	}
 	// No other factory General privileges should survive a complete policy.
 	read, ok := cat.RecordACL("TaskFolder", map[string]bool{metadata.GeneralRoleID: true})
 	if !ok || len(read.Grants) != 1 || read.Grants[0].Action != "read" || read.Grants[0].Scope != "all" ||

@@ -7,7 +7,7 @@ import { RecordFields } from '../ui/field-edit'
 import { FieldSet } from '../ui/field-presentation'
 import { RecordInput } from './RecordInput'
 import { PreferencesContext, resolvePreferences } from './preferences'
-import type { FieldInfo } from './schema'
+import { translateSchema, type FieldInfo } from './schema'
 
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
 const row = { object: 'Order', id, version: 4, values: { amount: '11.00', unit: 'EUR' } }
@@ -338,6 +338,23 @@ it('respects per-field boolean presentation and preserves a false selection in a
   await userEvent.click(screen.getByRole('combobox', { name: 'Enabled' }))
   await userEvent.click(screen.getByRole('option', { name: 'No' }))
   expect(change).toHaveBeenLastCalledWith({ active: false })
+})
+
+it('keeps both, presence and work-in-progress modes distinct in a resource category draft', async () => {
+  const change = vi.fn()
+  const mode = translateSchema({ revision: 'r', maxHops: 2, object: 'ResourceSection', fields: {
+    requiresPresence: { ...field, type: 'boolean', settings: { displayMode: 'select', nullable: true },
+      attributes: [{ key: 'requiresPresence', kind: 'boolean', role: 'value', sortable: true }] },
+  } }, 'en').fields.requiresPresence
+  render(<FieldSet locale="en"><RecordInput {...props} name="requiresPresence" field={mode} mode="create"
+    row={{ object: 'ResourceSection', id, values: { requiresPresence: null } }} onChange={change} /></FieldSet>)
+  const select = screen.getByRole('combobox', { name: 'Work mode' })
+  expect(select).toHaveTextContent('Both modes')
+  for (const [name, value] of [['Presence required', true], ['Long-running work without booking (WIP)', false], ['Both modes', null]] as const) {
+    await userEvent.click(select)
+    await userEvent.click(screen.getByRole('option', { name }))
+    expect(change).toHaveBeenLastCalledWith({ requiresPresence: value })
+  }
 })
 
 it('keeps a non-inline field readable and honors its copy preference', () => {

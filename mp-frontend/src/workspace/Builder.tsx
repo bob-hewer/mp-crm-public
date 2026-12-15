@@ -175,6 +175,8 @@ function Existing(props: EditorProps & { item: ObjectSummary; leave: (next: () =
   </Tabs.Root>
 }
 
+const scheduleFields = ['scheduleStartField', 'scheduleEndField', 'taskDeadlineField', 'scheduleAllDayField', 'scheduleDurationField']
+
 function Editor({ data, source, item, dark, csrfToken, onPublished, reload, catalogId, onDirty, tab = 'fields' }: EditorProps & {
   source: Definition; item?: ObjectSummary; tab?: string
 }) {
@@ -252,7 +254,7 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, cata
     </div>
     {archived && <Alert dark={dark} tone="info" title={b('archiveHint')} />}
     {source.settings?.archived === true && !archived && <p>{b('restoreObject')}</p>}
-    {['description', 'pluralLabel', 'icon', 'color', 'showNavigation', 'titleField', 'translations', 'optionCatalogs', 'indexes', 'pipeline'].map(name =>
+    {['description', 'pluralLabel', 'icon', 'color', 'showNavigation', 'tasksEnabled', 'bookingEnabled', ...scheduleFields, 'titleField', 'translations', 'optionCatalogs', 'indexes', 'pipeline'].map(name =>
       settings[name] !== source.settings?.[name] && <div key={name}>
         {b(name === 'pipeline' ? 'pipelineTab' : name)} · {typeof settings[name] === 'string' ? settings[name] : b('modified')}
       </div>)}
@@ -349,6 +351,25 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, cata
         {canEdit('showNavigation') && <Toggle dark={dark} label={b('showNavigation')} checked={settings.showNavigation !== false}
           change={value => configure('showNavigation', value)} />}
       </div>
+      {item && (canEdit('tasksEnabled') || scheduleFields.some(canEdit)) && <fieldset className="grid gap-2 sm:grid-cols-2">
+        <legend className="mb-2 font-semibold">{b('schedule')}</legend>
+        {canEdit('tasksEnabled') && <Toggle dark={dark} label={b('tasksEnabled')} checked={settings.tasksEnabled === true}
+          change={value => configure('tasksEnabled', value)} />}
+        {canEdit('bookingEnabled') && settings.tasksEnabled === true &&
+          <Toggle dark={dark} label={b('bookingEnabled')} checked={settings.bookingEnabled === true}
+            change={value => configure('bookingEnabled', value)} />}
+        {scheduleFields.map(key => {
+          const options = setting(item, key)?.declaration?.choices
+          if (!canEdit(key) || !options?.length) return null
+          return <Choice key={key} dark={dark} label={b(key)} items={['$none', ...options]}
+            value={typeof settings[key] === 'string' ? settings[key] : '$none'}
+            display={name => {
+              const field = item.fields?.find(f => f.key === name)
+              return name === '$none' ? b('unbound') : field && caption(field) !== name ? caption(field) + ' · ' + name : name
+            }} change={value => configure(key, value === '$none' ? undefined : value)} />
+        })}
+        {settings.tasksEnabled === true && <p className="text-sm text-muted sm:col-span-2">{b('scheduleHelp')}</p>}
+      </fieldset>}
       {!item && <p className="text-sm text-muted">{b('defaultFields')}</p>}
       {item && setting(item, 'archived')?.editable && <div>
         <ButtonControl label={b(archived ? 'restoreObject' : 'archiveObject')} appearance={action}

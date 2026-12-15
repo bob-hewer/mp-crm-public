@@ -18,7 +18,7 @@ const subscriptions = z.object({ items: hook.array() })
 export const invalidName = (text: string) => Array.from(text).length > 160 || /\p{Cc}/u.test(text)
 export const keyPageSize = 50
 
-export function useIntegrationDirectory() {
+export function useIntegrationDirectory(enabled = true) {
   const subject = useSubject()
   const [term, type] = useState('')
   const [selection, select] = useState({ search: '', offset: 0 })
@@ -30,7 +30,7 @@ export function useIntegrationDirectory() {
     return () => clearTimeout(timer)
   }, [term, search, invalid])
   const result = useQuery({
-    ...quiet, queryKey: ['crm', 'apiKeys', subject, search, offset],
+    ...quiet, enabled, queryKey: ['crm', 'apiKeys', subject, search, offset],
     queryFn: async ({ signal }) => {
       const query = new URLSearchParams({ limit: String(keyPageSize), offset: String(offset) })
       if (search) query.set('search', search)

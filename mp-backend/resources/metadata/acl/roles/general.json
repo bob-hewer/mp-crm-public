@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 2,
+  "RevisionVersion": 3,
   "objects": {
     "ownerField": "createdBy",
     "actions": {
@@ -19,7 +19,20 @@
     }
   },
   "admin": {
+    "crm": {
+      "read": true
+    },
+    "tasks": {
+      "read": true
+    },
+    "actions": {
+      "read": false,
+      "create": false,
+      "update": false
+    },
     "apiKeys": {
+      "read": false,
+      "create": false,
       "update": false
     },
     "jobs": {

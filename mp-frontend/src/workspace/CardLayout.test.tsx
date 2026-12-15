@@ -6,12 +6,13 @@ import { useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import type { RecordProjection } from '../records'
+import { FieldSet } from '../ui/field-presentation'
 import { CardLayout } from './CardLayout'
 import { LayoutDialog } from './LayoutDialog'
 import {
   blank, moveSection, placeField, removePlacement, removeSection, setPlacement, swapFields, transferWidget,
 } from './card-layout-model'
-import { describeLayout, layoutFields, parseLayout, type Layout, type Schema } from './schema'
+import { describeLayout, layoutFields, parseLayout, translateSchema, type Layout, type Schema } from './schema'
 import { detachedMembers } from './useMemberCreation'
 import { useRelationColumns } from './useRelationColumns'
 
@@ -33,24 +34,116 @@ const analytics = {
 function response(content: Layout, version = 5, model = schema) {
   return Response.json({ schema: model, layout: { content, version, revision: model.revision, fields: layoutFields(content) } })
 }
-function mount(respond: (url: string, init: RequestInit) => Response, admin = true, record: RecordProjection = row, model = schema) {
+function mount(respond: (url: string, init: RequestInit) => Response, admin = true, record: RecordProjection = row,
+  model = schema, onOpen?: (object: string, id: string) => void, expanded = false) {
   function Host() {
     const [editing, configure] = useState(false)
-    return <CardLayout dark={false} schema={model} expanded={false} admin={admin} csrfToken="csrf"
-      version={2} row={record} editing={editing} configure={configure} writable={false} issues={[]} />
+    return <CardLayout dark={false} schema={model} expanded={expanded} admin={admin} csrfToken="csrf"
+      version={2} row={record} editing={editing} configure={configure} writable={!!onOpen} onOpen={onOpen} issues={[]} />
   }
   const fetch = vi.fn(async (url: string, init: RequestInit) => respond(url, init))
   vi.stubGlobal('fetch', (url: string, init: RequestInit) =>
     url === '/api/web/records/Album/' + row.id + '/comments' && init.method === 'GET'
       ? Promise.resolve(Response.json({ items: [] })) : fetch(url, init))
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
-    <Host />
+    <FieldSet locale="en" usage="card"><Host /></FieldSet>
   </QueryClientProvider></I18nProvider>)
   return fetch
 }
 const click = async (name: string) => userEvent.click(await screen.findByRole('button', { name }))
 const fill = (name: string, value: string) => fireEvent.change(screen.getByRole('textbox', { name }), { target: { value } })
 afterEach(() => vi.unstubAllGlobals())
+
+it.each(['compact', 'detail'])('renders imported task placements in the %s card', async variant => {
+  const many = { type: 'relation_many', multiple: true, create: true, update: true,
+    relation: 'many', attributes: [], targets: ['PlanningResource'] }
+  const model = translateSchema({ ...schema, object: 'Task', fields: {
+    title: field('title'),
+    completedAt: { ...field('completedAt'), type: 'datetime', update: false, create: false },
+    isCrmRoot: { ...field('isCrmRoot'), type: 'boolean', update: false, create: false },
+    status: { ...field('status'), type: 'enum', settings: { options: ['open', 'in_progress', 'completed'] } },
+    requestedPerformers: many, requestedResources: many,
+  } }, 'en')
+  const layout: Layout = [{ title: '', groups: [
+    { ...blank(0), rows: [['status'], ['isCrmRoot']] }, blank(0, 'taskContexts'),
+    { ...blank(0), rows: [['requestedPerformers'], ['requestedResources'], ['completedAt']] },
+  ] }]
+  const record = { object: 'Task', id: row.id, values: { title: 'Order', completedAt: '2026-02-13T10:15:00Z',
+    isCrmRoot: true, status: 'completed',
+    requestedPerformers: [{ id: '439d64f1-2432-4453-a3ba-911d5c9ca0cd', name: 'Director', canOpen: true }],
+    requestedResources: [{ id: '439d64f1-2432-4453-a3ba-911d5c9ca0ce', name: 'Studio', canOpen: true }],
+  } }
+  mount(url => {
+    if (url === '/api/web/tasks/contexts') return Response.json({ items: [{ id: row.id, object: 'Deal', title: 'Design' }] })
+    if (url === '/api/web/records') return Response.json({ revision: model.revision, items: [] })
+    if (url.endsWith('/layouts/' + variant)) return response(layout, 3, model)
+    throw new Error(url)
+  }, false, record, model, undefined, variant === 'detail')
+  await screen.findByText('Deal · Design')
+  for (const name of ['completedAt', 'isCrmRoot', 'status', 'requestedPerformers', 'requestedResources']) {
+    expect(document.querySelector('[data-placement="' + name + '"]')).toBeVisible()
+  }
+  expect(document.querySelector('[data-placement="completedAt"]')).toHaveTextContent('2026')
+  expect(document.querySelector('[data-placement="isCrmRoot"]')).toHaveTextContent('Yes')
+  await screen.findByText('Director')
+  await screen.findByText('Studio')
+  expect(screen.getByText('Completed')).toBeVisible()
+})
+
+it('opens and edits a task list template independently from the common card and keeps the root link intact', async () => {
+  const task = { ...schema, object: 'Task' }
+  const project = '2f3dbe68-bb32-48a5-b80a-123456789ac1'
+  const note = '2f3dbe68-bb32-48a5-b80a-123456789ac2'
+  const layout: Layout = [{ title: '', groups: [blank(0, 'taskContexts')] }]
+  expect(parseLayout(layout, [], schema)).toBeUndefined()
+  expect(parseLayout(layout, [], task)).toEqual(layout)
+  let attached = true
+  const open = vi.fn()
+  const path = '/api/web/records/Task/layouts/compactList' + row.id.replaceAll('-', '')
+  const fetch = mount((url, init) => {
+    if (url === '/api/web/tasks/contexts') return Response.json({
+      items: [{ id: project, object: 'Project', title: 'Moon' },
+        ...(attached ? [{ id: note, object: 'Note', title: 'Bluebird', removable: true }] : [])],
+      templates: { compact: path.split('/').at(-1) },
+    })
+    if (url === '/api/web/records') return Response.json({ revision: task.revision, items: [] })
+    if (url === '/api/web/tasks/context') {
+      expect(JSON.parse(String(init.body))).toEqual({ id: row.id, version: 2, object: 'Note', recordId: note, remove: true })
+      attached = false
+      return new Response(null, { status: 204 })
+    }
+    if (url !== path) throw new Error(url)
+    if (init.method === 'GET') return response(layout, 8, task)
+    return Response.json({ ...JSON.parse(String(init.body)), version: 9 })
+  }, true, { ...row, object: 'Task' }, task, open)
+  await click('Project · Moon')
+  expect(open).toHaveBeenCalledWith('Project', project)
+  await click('Unlink')
+  await waitFor(() => expect(screen.queryByText('Note · Bluebird')).toBeNull())
+  expect(screen.queryByRole('button', { name: 'Unlink' })).toBeNull()
+  await click('Card layout')
+  await click('Widget 1')
+  await screen.findByText(/Task list template/)
+  fill('Widget name', 'Location')
+  await click('Publish layout')
+  await waitFor(() => expect(fetch.mock.calls.some(([url, init]) => url === path && init.method === 'PUT' &&
+    JSON.parse(String(init.body)).version === 8)).toBe(true))
+  expect(fetch.mock.calls.some(([url]) => url.endsWith('/layouts/compact'))).toBe(false)
+})
+
+it('falls back to the common task layout if the template is no longer available', async () => {
+  const model = { ...schema, object: 'Task' }
+  const layout: Layout = [{ title: '', groups: [{ ...blank(0), rows: [['author']] }] }]
+  const fetch = mount(url => {
+    if (url === '/api/web/tasks/contexts') return Response.json({ items: [], templates: { compact: 'compactInbox' } })
+    if (url.endsWith('/layouts/compactInbox')) return new Response(null, { status: 404 })
+    if (url.endsWith('/layouts/compact')) return response(layout, 3, model)
+    throw new Error(url)
+  }, false, { ...row, object: 'Task' }, model)
+  await screen.findByText('K.')
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/web/tasks/contexts', '/api/web/records/Task/layouts/compactInbox',
+    '/api/web/records/Task/layouts/compact'])
+})
 
 it('restricts a card metric to its current record and never queries a removed relation', async () => {
   const album = { ...field('album'), type: 'relation', targets: ['Album'], relation: 'one',

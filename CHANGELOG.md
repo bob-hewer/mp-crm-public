@@ -6,6 +6,9 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
+- The task menu supports [resource categories](docs/architecture/GO_RESOURCES.md#planning-views) with list, timeline and calendar views. Individual limits can be set within a category maximum. Scheduled attendance is checked across roles of the same user.
+- [CRM root tasks](docs/architecture/GO_TASKS.md#synchronizing-a-crm-record-and-its-root-task) synchronize dates and outcomes. ZIP v1 migration restores supported schedule bindings, task card fields, resource requests and list templates. The pipeline strip shows current entry time and elapsed duration.
+- [Role settings](docs/architecture/ACL.md) separate entry to CRM and Tasks and allow delegated access to manual actions and API keys.
 - [Calendars](docs/architecture/GO_PRESENTATION.md#object-and-global-calendars) can use a duration and an all-day flag and remember the all-day row height. Tasks keep priority colors and the all-day flag across repeats.
 - [Kanban](docs/architecture/RECORD_VIEWS.md) supports manual card positions, automatic ordering by saved sort rules, custom column order and per-column totals. A stage move can collect required fields on the board.
 - One object can have several [pipelines](docs/architecture/GO_PIPELINES.md). Widgets show transition counts and total or average time by stage. [Summary tables](docs/architecture/GO_PRESENTATION.md#dashboard-datasets-and-table-totals) group several measures together. Card widgets can use the open record or linked records.

@@ -41,7 +41,15 @@ export function mergeWarnings(...reports: (z.infer<typeof warningReport> | undef
       })
     }
   }
-  return [...merged.values()]
+  // These positions were already excluded by the source board. Preserve
+  // the diagnostics without presenting the conversion as a lost ordering.
+  const automatic: Warning[] = []
+  const warnings: Warning[] = []
+  for (const item of merged.values()) {
+    if (item.code === 'legacy_board_inactive') automatic.push(item)
+    else warnings.push(item)
+  }
+  return { warnings, automatic }
 }
 
 const appearance = new Set([
@@ -59,7 +67,7 @@ function warningGroup(code: string, known: boolean) {
   return appearance.has(code) ? 'appearance' : 'settings'
 }
 
-export function BackupWarnings({ warnings, dark }: { warnings: Warning[]; dark: boolean }) {
+export function BackupWarnings({ warnings, dark, automatic = false }: { warnings: Warning[]; dark: boolean; automatic?: boolean }) {
   const { i18n } = useLingui()
   const b = (key: string) => i18n._('backup.' + key)
   const known = (key: string) => Object.hasOwn(i18n.messages, 'backup.' + key)
@@ -78,14 +86,14 @@ export function BackupWarnings({ warnings, dark }: { warnings: Warning[]; dark: 
   for (const warning of warnings) groups[warningGroup(warning.code, known('warning.' + warning.code))].push(warning)
   return <section className="grid min-w-0 gap-3">
     <header>
-      <h2 className="font-semibold">{b('warnings')} · {warnings.length}</h2>
-      {warnings.some(item => item.count) && <p className="text-sm text-muted">{b('warningHint')}</p>}
+      <h2 className="font-semibold">{b(automatic ? 'automatic' : 'warnings')} · {warnings.length}</h2>
+      {!automatic && warnings.some(item => item.count) && <p className="text-sm text-muted">{b('warningHint')}</p>}
     </header>
     {Object.entries(groups).map(([group, items]) => {
       if (!items.length) return null
-      const title = b('warningGroup.' + group)
+      const title = automatic ? b('automatic') : b('warningGroup.' + group)
       return <section key={group} aria-label={title} className="grid min-w-0 gap-1 text-sm">
-        <h3 className="font-semibold">{title} · {items.length}</h3>
+        {!automatic && <h3 className="font-semibold">{title} · {items.length}</h3>}
         <ul className="divide-y divide-divider rounded-lg border border-divider bg-surface">
           {items.map(({ code, count, examples }) => {
             const supported = known('warning.' + code)

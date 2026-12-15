@@ -91,10 +91,10 @@ export function OptionalChoice({ items, value, change, display, ...props }: Prop
     display={key => key === '$none' ? w('none') : display?.(key) || key} />
 }
 
-export function useWorkflowCatalog(enabled = true) {
+export function useWorkflowCatalog(enabled = true, admin = true) {
   const subject = useSubject()
   return useInfiniteQuery({
-    ...quiet, enabled, queryKey: ['crm', 'workflows', subject], initialPageParam: '',
+    ...quiet, enabled, queryKey: ['crm', 'workflows', subject, admin], initialPageParam: '',
     queryFn: async ({ pageParam, signal }) =>
       catalog.parse(await request('admin/workflows' + (pageParam ? '?cursor=' + pageParam : ''), { method: 'GET' }, signal)),
     getNextPageParam: result => result.nextCursor,
@@ -116,7 +116,7 @@ export function ProcessChoice({ current, bindings, update, ...props }: Props & E
   const inspect = linked && list.isSuccess && (selected
     ? selected.revision === selected.published : list.hasNextPage)
   const draft = useQuery({
-    ...quiet, queryKey: ['crm', 'workflow', subject, props.value], enabled: inspect,
+    ...quiet, queryKey: ['crm', 'workflow', subject, props.value, true], enabled: inspect,
     queryFn: async ({ signal }) => draftSchema.parse(await request('admin/workflows/' + props.value, { method: 'GET' }, signal)),
   })
   const version = selected?.published ?? (inspect ? draft.data?.published : undefined)

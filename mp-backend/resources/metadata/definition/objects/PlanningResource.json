@@ -1,13 +1,12 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 2,
+  "RevisionVersion": 4,
   "settings": {
     "titleField": "name",
     "indexes": {
       "fields": [
         {
-          "field": "contact",
-          "unique": true
+          "field": "contact"
         }
       ]
     }
@@ -88,6 +87,21 @@
       "type": "relation_many",
       "settings": {
         "protected": true
+      }
+    },
+    "taskWipLimit": {
+      "type": "integer",
+      "settings": {
+        "min": 0,
+        "max": 1000000,
+        "required": false
+      }
+    },
+    "showInCalendar": {
+      "type": "boolean",
+      "settings": {
+        "defaultValue": true,
+        "displayMode": "checkbox"
       }
     }
   },

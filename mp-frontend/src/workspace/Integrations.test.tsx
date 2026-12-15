@@ -21,7 +21,7 @@ const keys = '/api/web/admin/api-keys'
 
 afterEach(() => vi.unstubAllGlobals())
 
-function mount(reply: (path: string, init: RequestInit) => Response, memberships = false) {
+function mount(reply: (path: string, init: RequestInit) => Response, memberships = false, rights = { admin: true, canCreate: true, canRead: true, canManage: true }) {
   const calls = vi.fn(async (path: string, init: RequestInit) => {
     if (init.method !== 'GET') expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf')
     return reply(path, init)
@@ -29,7 +29,7 @@ function mount(reply: (path: string, init: RequestInit) => Response, memberships
   vi.stubGlobal('fetch', calls)
   const client = new QueryClient()
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
-    {memberships ? <Memberships {...props} id={userId} close={vi.fn()} /> : <Integrations {...props} />}
+    {memberships ? <Memberships {...props} id={userId} close={vi.fn()} /> : <Integrations {...props} {...rights} />}
   </QueryClientProvider></I18nProvider>)
   return { calls, client }
 }
@@ -120,4 +120,18 @@ it('edits the specific user membership at the reviewed version without replacing
   const write = calls.mock.calls.find(([, init]) => init.method === 'PUT')
   expect(write?.[0]).toBe('/api/web/records/Role/' + id + '/relations/users/User/' + userId + '?version=3')
   expect(write?.[1].body).toBeUndefined()
+})
+
+it('keeps read-only integrations free of key mutations and memberships', async () => {
+  mount(() => Response.json(list), false, { admin: false, canRead: true, canCreate: false, canManage: false })
+  expect(await screen.findByText('Albums')).toBeVisible()
+  expect(screen.queryByRole('button', { name: /New integration|Rotate key|Revoke key|Webhooks|Roles/ })).toBeNull()
+})
+
+it('allows issuing a key without fetching the integration directory', async () => {
+  const { calls } = mount(() => Response.json(list), false, { admin: false, canRead: false, canCreate: true, canManage: false })
+  await userEvent.click(await screen.findByRole('button', { name: 'New integration' }))
+  expect(await screen.findByRole('dialog')).toBeVisible()
+  expect(screen.queryByText('Albums')).toBeNull()
+  expect(calls).not.toHaveBeenCalled()
 })

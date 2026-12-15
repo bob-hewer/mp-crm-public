@@ -195,6 +195,9 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 	if err := g.finishPipelines(); err != nil {
 		return nil, err
 	}
+	if err := g.syncCRMTasks(); err != nil {
+		return nil, err
+	}
 	t.notifyGraphCommit(root)
 	for _, id := range g.batchRoots {
 		if id != root.ID {
@@ -262,6 +265,9 @@ func (g *recordGraph) planGraphNodes(graph *records.Graph) error {
 		fields := t.writtenFields(ref.Object, data)
 		if err := t.checkGraphFields(graph, rec, fields); err != nil {
 			return err
+		}
+		if g.createCRMRoot && ref == g.root && rec.IsDraft() {
+			data.Columns["isCrmRoot"] = true
 		}
 		g.nodes[ref.ID] = &plannedRecord{ref: ref, create: rec.IsDraft(), data: data}
 		if err := g.checkStageAssignment(g.nodes[ref.ID]); err != nil {

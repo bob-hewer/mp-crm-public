@@ -101,7 +101,7 @@ func TestRestoreArchiveObjectOptions(t *testing.T) {
 		{`{"tasksEnabled":false,"bookingEnabled":false,"recordOpenMode":"page"}`, nil},
 		{`{"recordOpenMode":"side_panel","recordOpening":{"table":{"view":"standard_modal"}}}`, nil},
 		{`{"tasksEnabled":true,"bookingEnabled":true,"schedule":{"mapping":{"startField":"from"}}}`,
-			[]string{"legacy_object_booking", "legacy_object_schedule", "legacy_object_tasks"}},
+			[]string{"legacy_object_schedule"}},
 		{`{"unrecognized":true}`, []string{"legacy_ui_object"}},
 	} {
 		plan := RestorePlan{Policies: map[string]metadata.ObjectACL{}}
@@ -126,5 +126,45 @@ func TestRestoreArchiveMenuWarnings(t *testing.T) {
 	got, err := ConvertPresentation(cat, sections)
 	if err != nil || !slices.Equal(got.Warnings, []string{"legacy_menu_duplicate", "legacy_menu_link"}) {
 		t.Fatal(err, got.Warnings)
+	}
+}
+
+func TestRestoreArchiveScheduleBindings(t *testing.T) {
+	files := fstest.MapFS{}
+	cat := entityCatalog(t, files)
+	source := map[string][]byte{"entity:Order": []byte(`{"formatVersion":2,"key":"Order","titleField":"name",
+		"fields":{"name":{"type":"short_text","required":true},"begin":{"type":"datetime"},"finish":{"type":"datetime"},"due":{"type":"datetime"},"day":{"type":"boolean"},"seconds":{"type":"duration"}},
+		"ui":{"tasksEnabled":true,"bookingEnabled":true,"schedule":{"mapping":{"enabled":true,"startField":"begin","endField":"finish","durationField":"seconds","allDayField":"day"}},"taskDeadlineField":"due"}}`)}
+	plan := RestorePlan{Policies: map[string]metadata.ObjectACL{}}
+	if err := plan.adaptDefinitions(cat, source); err != nil || len(plan.Warnings) != 0 {
+		t.Fatal(err, plan.Warnings)
+	}
+	c := publishEntities(t, cat, files, source)
+	s := c.TaskSchedule("Order")
+	if s.Start != "begin" || s.End != "finish" || s.Deadline != "due" || s.Duration != "seconds" || s.AllDay != "day" || !c.TasksEnabled("Order") || !c.BookingEnabled("Order") {
+		t.Fatal(s)
+	}
+}
+
+func TestRestoreArchiveBoardSourceOverride(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	for _, tc := range []struct {
+		manual    any
+		resources []string
+		want      bool
+	}{
+		{nil, nil, true}, {false, nil, false}, {true, nil, true}, {false, []string{records.NewID()}, true},
+	} {
+		plan := RestorePlan{Policies: map[string]metadata.ObjectACL{}, Sections: map[string][]byte{"settings": entityJSON(map[string]any{
+			"mp_task_board_list/1": map[string]any{"list_id": "Order", "crm_owner": "Order", "crm_options": map[string]any{"manualBooking": tc.manual}, "resource_ids": tc.resources},
+		})}}
+		defs := map[string][]byte{"entity:Order": []byte(`{"formatVersion":2,"key":"Order","ui":{"tasksEnabled":true,"bookingEnabled":true}}`)}
+		if err := plan.adaptDefinitions(cat, defs); err != nil {
+			t.Fatal(err)
+		}
+		doc, err := sectionRows(defs, "entity:Order")
+		if err != nil || property(doc, "ui")["bookingEnabled"] != tc.want {
+			t.Fatal(tc, err, doc)
+		}
 	}
 }

@@ -102,6 +102,10 @@ Users with the corresponding permissions must be able to inspect the [trash](arc
 
 ### Tasks and resources in the Go backend
 
+Roles must allow access to CRM, Tasks or both independently of object permissions. Manual actions and API keys require separate administrative grants for reading, creating and updating. A CRM record configured for root tasks must keep its schedule, deadline and outcome consistent with the linked task.
+
+Users must be able to create a category of people, places or equipment directly in the task menu and see its resources in a list, timeline or calendar. The category maximum applies separately to each member. An individual limit can be lower. A person can have multiple roles with independent limits for ongoing work. A reservation requiring presence occupies that person's time across all roles, while concurrent ongoing work remains possible.
+
 [Tasks](architecture/GO_TASKS.md) share the CRM record model. Private lists must narrow access in every view. Scheduling must enforce hierarchy, dependency and board constraints across changes. A user can preview a coordinated edit and apply it against the original versions. Reminders, recurring occurrences and process events must survive restart without duplicating their effects.
 
 [Resource reservations](architecture/GO_RESOURCES.md) must respect working windows, time zones, occupancy and capacity. The resource calendar must keep private occupancy details confidential. Updating a reservation and its linked task is atomic. Two concurrent requests cannot both claim the last available place.

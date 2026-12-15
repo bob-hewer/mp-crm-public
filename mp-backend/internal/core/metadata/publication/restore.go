@@ -71,6 +71,14 @@ func (s *Service) RestoreArchive(ctx context.Context, p access.Principal, base s
 		if err := restoreAdminGrants(current, next, grants); err != nil {
 			return "", err
 		}
+		base, err := previousRecipe(src.prior[metadata.GeneralRoleTemplatePath])
+		if err != nil {
+			return "", err
+		}
+		changes.Roles[metadata.GeneralRoleKey], err = roleDocument(next, base)
+		if err != nil {
+			return "", err
+		}
 		admin, _, err := current.MigrateRoleResources(src.roles, metadata.GeneralRoleKey, prior, next, source, false)
 		if err != nil {
 			return "", err

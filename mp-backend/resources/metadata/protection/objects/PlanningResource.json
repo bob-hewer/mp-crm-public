@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 2,
+  "RevisionVersion": 3,
   "visible": true,
   "open": false,
   "objectUse": {
@@ -53,6 +53,14 @@
       "open": false
     },
     "managers": {
+      "visible": true,
+      "open": false
+    },
+    "taskWipLimit": {
+      "visible": true,
+      "open": false
+    },
+    "showInCalendar": {
       "visible": true,
       "open": false
     }

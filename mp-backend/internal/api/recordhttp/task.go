@@ -13,7 +13,7 @@ import (
 
 func matchTasks(op string) (Route, bool) {
 	switch op {
-	case "query", "preview", "apply", "seen", "context":
+	case "query", "preview", "apply", "seen", "context", "contexts":
 		return Route{Object: "Task", Methods: "POST", operation: "task_" + op}, true
 	}
 	return Route{}, false
@@ -117,6 +117,21 @@ func (h *Handler) executeTask(w http.ResponseWriter, r *http.Request, p iam.Prin
 			return Result{}, records.ErrInvalid
 		}
 		return Result{Status: 204}, repo.TaskSeen(ctx, p, who.ID, who.Version)
+	case "task_contexts":
+		var id string
+		if !viewText(body, "id", &id) || !records.ValidID(id) {
+			return Result{}, records.ErrInvalid
+		}
+		var offset int64
+		if value, ok := body["offset"].(json.Number); ok {
+			delete(body, "offset")
+			offset, err = value.Int64()
+		}
+		if err != nil || len(body) != 0 || offset < 0 || offset > math.MaxInt32 {
+			return Result{}, records.ErrInvalid
+		}
+		page, err := repo.TaskContexts(ctx, p, id, int(offset))
+		return Result{200, page}, err
 	case "task_context":
 		var target records.Ref
 		remove, ok := body["remove"].(bool)

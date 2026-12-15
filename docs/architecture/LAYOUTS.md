@@ -8,6 +8,8 @@ The [card renderer](../../mp-frontend/src/workspace/CardLayout.tsx) uses `compac
 
 If the creation layout returns 404, the draft uses the permitted card layout for the current size. The version for publishing a new creation layout remains zero. Field visibility uses the creation rules throughout the draft. Opening the saved record loads the appropriate card and applies the current row permissions. The starting panel width can come from the workspace or personal `cardWidth` preference within the [card limits](../../mp-frontend/src/ui/card/card-layout.ts). Expansion always uses the full work area.
 
+Saved Task cards can use separate [task list templates](GO_TASKS.md#crm-links-and-task-templates). Editing or unpublishing a selected template addresses its own key and version. The task-only `taskContexts` widget has no field rows. It projects the same authorized CRM links used by the task workspace.
+
 ## Card document
 
 The document is an ordered array of tabs. An optional `start` flag identifies the tab to open first. Otherwise the first tab opens. A link to a comment selects the first tab containing comments when available. Each tab has a title and one or more groups. Optional `sections` specify ordered headings, initial collapse state and one to four columns. Each group belongs to the section at its zero-based `section` index. Existing documents without sections use one unnamed two-column section. Groups within each section follow document order. The grid reduces the column count as the available width falls.

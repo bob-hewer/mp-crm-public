@@ -84,6 +84,8 @@ export function PipelineStrip(props: Props) {
   const visible = slots.flat()
   const ended = state.kind === 'success' || state.kind === 'failure'
   const stale = state.version !== version || state.modelRevision !== schema.revision
+  const latest = state.history[0]
+  const visit = !stale && latest?.stage === state.stage && !latest.exitedAt ? latest : undefined
   const locked = paused || send.isPending || stale
   function select(target: Edge) {
     if (locked) return
@@ -100,7 +102,13 @@ export function PipelineStrip(props: Props) {
   return <section aria-label={t('stages')} className="grid gap-2 border-b border-divider p-3">
     {stale && <div className="flex items-center gap-2"><Alert dark={dark} tone="warning" title={p('stale')} />{reload}</div>}
     <div className="flex flex-wrap items-center gap-2">
-      <strong className="me-auto truncate text-sm">{[schema.pipelines?.find(item => item.key === state.pipeline)?.label, label(state.field, field)].filter(Boolean).join(' · ')}</strong>
+      <div className="me-auto flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+        <strong className="truncate text-sm">{[schema.pipelines?.find(item => item.key === state.pipeline)?.label, label(state.field, field)].filter(Boolean).join(' · ')}</strong>
+        {visit && <div className="flex flex-wrap gap-x-3 text-xs text-muted">
+          <span>{t('entered')} <time dateTime={visit.enteredAt}>{date.format(new Date(visit.enteredAt))}</time></span>
+          <span>{t('elapsed')} <span className="tabular-nums">{elapsed(visit.durationSeconds)}</span></span>
+        </div>}
+      </div>
       {ended ? !!reopen.length && <ActionMenu label={t('reopen')} appearance={action} items={reopen}
         trigger={<ButtonControl label={t('reopen')} trailing={<IconChevronDown />} appearance={small} disabled={locked} />} /> :
         (['cancel', 'complete'] as const).map(kind => {

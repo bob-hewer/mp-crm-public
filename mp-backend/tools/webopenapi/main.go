@@ -394,7 +394,8 @@ func themeSchemas() map[string]obj {
 	}
 	delegated := obj{"type": "object", "additionalProperties": false, "minProperties": 1, "properties": obj{
 		"jobs": actions("read", "update"), "storage": actions("read", "update"),
-		"metadata": actions("read", "update"), "apiKeys": actions("update"),
+		"metadata": actions("read", "update"), "apiKeys": actions("read", "create", "update"),
+		"actions": actions("read", "create", "update"), "crm": actions("read"), "tasks": actions("read"),
 	}}
 	revision := obj{"type": "integer", "minimum": 0, "maximum": preferences.MaxRevision}
 	values := obj{"type": "object", "maxProperties": preferences.MaxKeys, "propertyNames": obj{"type": "string", "maxLength": preferences.MaxKeyLength, "pattern": preferences.KeyPattern}, "additionalProperties": true, "description": "Flat map of atomic setting keys to opaque JSON values. An empty map clears this layer."}

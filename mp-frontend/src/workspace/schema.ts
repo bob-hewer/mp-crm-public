@@ -12,7 +12,8 @@ export const objectKey = z.string().regex(/^[A-Z][A-Za-z0-9]{0,127}$/)
 export const catalog = z.object({
   revision: z.string(),
   items: z.array(z.object({
-    object: objectKey, label: z.string().optional(), navigation: z.boolean(), actions: z.string().array(),
+    object: objectKey, label: z.string().optional(), navigation: z.boolean(), tasksEnabled: z.boolean().optional(),
+    bookingEnabled: z.boolean().optional(), actions: z.string().array(),
     translations: z.record(z.string(), z.object({ label: z.string().optional(), pluralLabel: z.string().optional() })).optional(),
     pluralLabel: z.string().optional(), icon: z.string().optional(), color: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
   })),
@@ -27,7 +28,7 @@ const field = z.object({
     operators: z.string().array().optional(), filterTargets: z.string().array().optional(),
   })),
 })
-export type FieldInfo = z.infer<typeof field>
+export type FieldInfo = z.infer<typeof field> & { booleanLabels?: Record<'yes' | 'no' | 'unset', string> }
 export const recordSchema = z.object({
   object: objectKey, revision: z.string(), maxHops: z.int(), titleField: z.string().optional(),
   pipelines: z.object({
@@ -64,6 +65,10 @@ function text(value: RecordValues[string]): string {
 }
 
 export function display(field: FieldInfo, values: RecordValues, name?: string): string {
+  if (field.booleanLabels && field.type === 'boolean') {
+    const raw = values[field.attributes[0]?.key]
+    return raw === undefined ? '' : field.booleanLabels[raw === null ? 'unset' : raw ? 'yes' : 'no']
+  }
   const names = options(field)
   const show = (value: RecordValues[string]): string => {
     if (Array.isArray(value)) return value.map(show).filter(Boolean).join(', ')
@@ -115,7 +120,7 @@ const placement = z.strictObject({
 export const group = z.strictObject({
   title: z.string(), titleKey, style: fieldStyle, labelWidth: labelPixels,
   width: z.enum(['half', 'full', 'column']),
-  widget: z.enum(['fields', 'comments', 'history', 'tasks', 'files', 'relations', 'recordActions', 'analytics']),
+  widget: z.enum(['fields', 'comments', 'history', 'tasks', 'taskContexts', 'files', 'relations', 'recordActions', 'resources', 'analytics']),
   analytics: cardAnalytics.safeExtend({ object: objectKey }).optional(),
   rows: z.string().array().array(), settings: z.record(z.string(), placement).optional(),
   section: z.int().nonnegative().optional(), collapsed: z.boolean().optional(), hideTitle: z.boolean().optional(),
@@ -148,6 +153,7 @@ export function parseLayout(content: unknown, fields: string[], schema: Schema, 
     for (const item of tab.groups) {
       const section = placed[item.section ?? 0]
       if (!section || (item.widget === 'analytics') !== !!item.analytics) return
+      if ((item.widget === 'resources' || item.widget === 'taskContexts') && schema.object !== 'Task') return
       if (item.widget !== 'fields' && item.widget !== 'relations' && item.rows.length) return
       if (item.widget === 'relations' && item.rows.some(row => row.some(name => !schema.fields[name]?.relation))) return
       // Older publications declared the heading as a body dependency. Validate the
@@ -176,10 +182,15 @@ export function parseLayout(content: unknown, fields: string[], schema: Schema, 
   }
   return data
 }
+export const taskRequests = ['requestedPerformers', 'requestedResources']
+
 export function describeLayout(schema: Schema): Layout {
-  const fields = Object.keys(schema.fields).filter(name => name !== schema.titleField)
+  const resources = schema.object === 'Task' && taskRequests.some(name => schema.fields[name])
+  const fields = Object.keys(schema.fields).filter(name => name !== schema.titleField && !(resources && taskRequests.includes(name)))
   const style = { title: '', style: 'linear', labelWidth: 160, width: 'full' } as const
   return [{ title: '', groups: [{ ...style, widget: 'fields', rows: fields.map(name => [name]) }] },
+    ...(resources ? [{ title: '', groups: [{ ...style, widget: 'resources' as const, rows: [] }] }] : []),
+    ...(schema.object === 'Task' ? [{ title: '', groups: [{ ...style, widget: 'taskContexts' as const, rows: [] }] }] : []),
     ...(['files', 'tasks', 'history', 'comments'] as const).map(widget => ({ title: '', groups: [{ ...style, widget, rows: [] }] }))]
 
 }
@@ -212,9 +223,11 @@ export function factoryCaptions(object: string, locale: string) {
       field(key: string) {
         if (key === 'booking') return text.Booking
         if (key === 'quantity') return text.units
+        if (object === 'ResourceSection' && key === 'wipLimit') return text.categoryWipLimit
+        if (object === 'ResourceSection' && (key === 'resources' || key === 'requiresPresence')) return text[key]
         if (object === 'PlanningResource' && (key === 'allBookingUsers' || key === 'bookingUsers' ||
           key === 'allManagers' || key === 'managers')) return text[key]
-        if (['name', 'kind', 'timeZone', 'capacity', 'wipLimit', 'contact', 'section', 'resource', 'weekday',
+        if (['name', 'kind', 'timeZone', 'capacity', 'wipLimit', 'taskWipLimit', 'showInCalendar', 'contact', 'section', 'resource', 'weekday',
           'startMinute', 'endMinute', 'start', 'end', 'performer', 'task'].includes(key)) return text[key as keyof typeof text]
       },
     }
@@ -253,15 +266,20 @@ export function translateCatalog(data: z.infer<typeof catalog>, locale: string) 
 }
 
 export function translateSchema(data: Schema, locale: string): Schema {
-  const fields = { ...data.fields }
+  const fields: Record<string, FieldInfo> = { ...data.fields }
   for (const [key, field] of Object.entries(fields)) {
     const labels = field.settings?.translations
     const translated = labels && typeof labels === 'object' && !Array.isArray(labels) ? labels[locale] : undefined
     const label = typeof translated === 'string' ? translated : !field.settings?.label ? factoryFieldCaption(data.object, key, locale) : undefined
     if (typeof label === 'string') fields[key] = { ...field, settings: { ...field.settings, label } }
+    if (data.object === 'ResourceSection' && key === 'requiresPresence' && field.type === 'boolean') {
+      const text = locale === 'ru' ? ruPlanning : enPlanning
+      fields[key] = { ...fields[key], booleanLabels: { yes: text.presenceRequired, no: text.durationOnly, unset: text.bothModes } }
+    }
     const priority = data.object === 'Task' && key === 'priority'
-    const task = data.object === 'Task' && (key === 'status' || priority || key === 'repeat' || key === 'repeatWeekdays')
-    if ((task || data.object === 'PlanningResource' && key === 'kind') && Array.isArray(field.settings?.options)) {
+    const task = data.object === 'TaskType' && key === 'personMode' || data.object === 'Task' && (key === 'status' || priority || key === 'repeat' || key === 'repeatWeekdays')
+    const resourceKind = (data.object === 'PlanningResource' || data.object === 'ResourceSection') && key === 'kind'
+    if ((task || resourceKind) && Array.isArray(field.settings?.options)) {
       const text = locale === 'ru' ? ruPlanning : enPlanning
       const tasks = locale === 'ru' ? ruTasks : enTasks
       const options = field.settings.options.map(option => {

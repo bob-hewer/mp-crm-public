@@ -1,6 +1,6 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  IconActivity, IconAdjustments, IconHome, IconSitemap, IconArchive, IconHistory, IconServer, IconBook2, IconBriefcase2, IconDatabase, IconDatabaseExport, IconKey, IconLanguage, IconPlayerPlay, IconBuilding, IconCalendarEvent, IconFolderOpen, IconListCheck,
+  IconActivity, IconAdjustments, IconPlus, IconHome, IconSitemap, IconArchive, IconHistory, IconServer, IconBook2, IconBriefcase2, IconDatabase, IconDatabaseExport, IconKey, IconLanguage, IconPlayerPlay, IconBuilding, IconCalendarEvent, IconFolderOpen, IconListCheck,
   IconBolt, IconLogout, IconPalette, IconSettings, IconShield, IconTable, IconUser, IconUserPlus, IconUsers, IconUsersGroup, type Icon,
 } from '@tabler/icons-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
@@ -8,7 +8,7 @@ import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-route
 import { z } from 'zod'
 import type { useEntryPreferences } from '../entry-preferences'
 import type { BrowserSession } from '../iam'
-import { request, recordRow } from '../records'
+import { request, recordDraft, recordRow, type RecordValues } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { FieldSet } from '../ui/field-presentation'
 import { Alert } from '../ui/feedback/Feedback'
@@ -29,6 +29,9 @@ import { cardEntry, PreferencesContext, recordOpening, useWorkspacePreferences, 
 import { Profile } from './Profile'
 import { NotificationBell } from './Personal'
 import { Card } from './Card'
+import { categoryName, useResourceSections } from './useResourceSections'
+import { usePlanningLabels } from './planning-labels'
+import { NewResourceCategory } from './NewResourceCategory'
 import { Tasks, useTaskLists } from './Tasks'
 import { Trash } from './Trash'
 import { useNavigation } from './navigation'
@@ -36,6 +39,7 @@ import { WorkspaceSearch } from './WorkspaceSearch'
 
 const Dashboard = lazy(async () => ({ default: (await import('./Dashboard')).Dashboard }))
 const WorkspaceCalendar = lazy(async () => ({ default: (await import('./Calendar')).WorkspaceCalendar }))
+const ResourceCategoryView = lazy(() => import('./ResourceCategoryView'))
 const RecordList = lazy(async () => ({ default: (await import('./RecordList')).RecordList }))
 const Builder = lazy(async () => ({ default: (await import('./Builder')).Builder }))
 const adminScreens = {
@@ -52,6 +56,8 @@ const Workflows = lazy(async () => ({ default: (await import('./Workflows')).Wor
 type Props = { session: BrowserSession; appearance: ReturnType<typeof useEntryPreferences> }
 
 const taskObjects = new Set(['Task', 'TaskBoard', 'TaskList', 'TaskTag', 'TaskFolder', 'TaskType'])
+const planningObjects = new Set(['PlanningResource', 'ResourceSection', 'ResourceWorkingHours', 'Booking', 'Occupancy'])
+const identityObjects = new Set(['User', 'Role', 'Group'])
 const defaultIcons = new Map<string, Icon>([
   ['Deal', IconBriefcase2], ['Contact', IconUsers], ['Company', IconBuilding], ['Project', IconFolderOpen],
   ['Task', IconListCheck], ['TaskList', IconUsersGroup], ['TaskFolder', IconFolderOpen],
@@ -85,7 +91,7 @@ function AccountMenu({ appearance, account }: Pick<Props, 'appearance'> & { acco
 export default function Workspace({ session, appearance }: Props) {
   const { dark, admin, locale } = appearance
   const { csrfToken, subjectId } = session
-  const { object, section } = useParams()
+  const { object, section, key: routeKey } = useParams()
   const { pathname, search, hash } = useLocation()
   const navigate = useNavigate()
   const client = useQueryClient()
@@ -113,36 +119,59 @@ export default function Workspace({ session, appearance }: Props) {
     openingKey.current = undefined
   }, [pathname, closeOverlay])
   const result = useQuery(catalogQuery(subjectId, locale))
-  const items = result.data?.items ?? []
+  const grants = preferences.read.data?.adminActions
+  const allowed = (resource: keyof NonNullable<typeof grants>, action: 'read' | 'create' | 'update') =>
+    admin || grants?.[resource]?.includes(action) === true
+  // The server also filters the object catalog. Older workspace snapshots have
+  // no module hints, so use only modules represented in the returned catalog.
+  const crmEnabled = allowed('crm', 'read') || !grants && !!result.data?.items.some(item =>
+    !taskObjects.has(item.object) && !planningObjects.has(item.object) && !identityObjects.has(item.object))
+  const tasksEnabled = allowed('tasks', 'read') || !grants && !!result.data?.items.some(item =>
+    taskObjects.has(item.object) || planningObjects.has(item.object))
+  const items = useMemo(() => (result.data?.items ?? []).filter(({ object }) =>
+    identityObjects.has(object) || (taskObjects.has(object) || planningObjects.has(object) ? tasksEnabled : crmEnabled)),
+  [result.data, crmEnabled, tasksEnabled])
+  const taskMenu = (key: string) => taskObjects.has(key) || planningObjects.has(key)
   const visible = items.filter(item => item.navigation)
   const current = items.find(item => item.object === object)
   const tasks = items.find(item => item.object === 'Task')
-  const calendar = object === 'calendar'
+  const taskHome = tasks ? 'tasks' : visible.find(item => taskMenu(item.object))?.object
+  const available: Section[] = []
+  if (crmEnabled) available.push('crm')
+  if (taskHome) available.push('tasks')
+  if (available.length) available.push('calendar')
+  const calendar = object === 'calendar' && available.includes('calendar')
   const AdminScreen = object && Object.hasOwn(adminScreens, object) ? adminScreens[object as keyof typeof adminScreens] : undefined
-  const grants = preferences.read.data?.adminActions
-  const allowed = (resource: 'jobs' | 'metadata' | 'storage' | 'apiKeys', action: 'read' | 'update') =>
-    admin || grants?.[resource]?.includes(action) === true
   const canVisit = (id: string) => {
     switch (id) {
       case 'storage': case 'jobs': return allowed(id, 'read') || allowed(id, 'update')
-      case 'integrations': return allowed('apiKeys', 'update')
+      case 'integrations': return allowed('apiKeys', 'read') || allowed('apiKeys', 'create')
+      case 'workflow-actions': return allowed('actions', 'read') || allowed('actions', 'create')
       case 'settings': case 'catalogs': case 'metadata': case 'localization': return allowed('metadata', 'read')
       default: return admin
     }
   }
   const settings = !!AdminScreen || ['navigation', 'settings', 'general', 'profile', 'preferences', 'workflows', 'workflow-actions', 'User', 'Role', 'Group'].includes(object ?? '')
   const setting = (key: string) => i18n._('settings.' + key)
-  const inTasks = object === 'tasks' || !!object && taskObjects.has(object)
+  const inTasks = object === 'tasks' || !!object && taskMenu(object)
   const selected: Section = calendar ? 'calendar' : inTasks ? 'tasks' : 'crm'
   const taskScope = section ?? 'inbox'
   const lists = useTaskLists(!!tasks && inTasks, csrfToken, items.some(item => item.object === 'TaskList'),
-    items.some(item => item.object === 'TaskFolder'))
+    items.some(item => item.object === 'TaskFolder'), items)
+  const { t: planning } = usePlanningLabels(dark)
+  const [creatingCategory, setCreatingCategory] = useState(false)
+  const categoryItem = visible.find(item => item.object === 'ResourceSection')
+  const resourceItem = items.find(item => item.object === 'PlanningResource')
+  const categories = useResourceSections(csrfToken, inTasks && !!categoryItem && !!resourceItem)
+  const categoryRoute = object === 'ResourceSection' && section === 'category' && !!routeKey && !!resourceItem && !!categoryItem
+  const category = categoryRoute && !categories.isError ? categories.data?.get(routeKey) : undefined
+  const categoryPath = (id: string) => '/ResourceSection/category/' + id
   const sources = useQueries({ queries: calendar ? visible.map(item => schemaQuery(subjectId, item.object, locale)) : [] })
   const calendars: CalendarSource[] = sources.flatMap(({ data }, index) => {
     if (!data || !defaultCalendarSource(data)) return []
     return [{ schema: data, label: visible[index].label || data.object, color: visible[index].color }]
   })
-  const crm = visible.filter(item => !taskObjects.has(item.object))
+  const crm = crmEnabled ? visible.filter(item => !taskMenu(item.object)) : []
   const navigation = useNavigation({ preferences, items: crm, current: object, go, iconFor, label: labels('objects'), admin })
   const first = !preferences.read.isPending && !result.error ? navigation.first : undefined
 
@@ -151,10 +180,10 @@ export default function Workspace({ session, appearance }: Props) {
     if ('/crm' + path !== pathname + search + hash) void navigate('/crm' + path, { state: entry })
   }
   function showSection(key: Section) {
-    go(key === 'crm' ? first ? '/' + first.object : '' : '/' + key)
+    go(key === 'crm' ? first ? '/' + first.object : '' : '/' + (key === 'tasks' ? taskHome : key))
   }
   function open(name: string, id: string) {
-    go('/' + name + '/record/' + id, cardEntry(calendar ? 'calendar' : object === 'tasks' ? 'taskList' : 'other'))
+    go('/' + name + '/record/' + id, cardEntry(category ? 'relation' : calendar ? 'calendar' : object === 'tasks' ? 'taskList' : 'other'))
   }
 
   const groups: ShellMenuGroup[] = []
@@ -194,7 +223,7 @@ export default function Workspace({ session, appearance }: Props) {
     }
   } else if (calendar) {
     for (const isTask of [true, false]) {
-      const entries = calendars.filter(source => taskObjects.has(source.schema.object) === isTask)
+      const entries = calendars.filter(source => taskMenu(source.schema.object) === isTask)
       if (entries.length) groups.push({
         label: labels(isTask ? 'lists' : 'objects'),
         items: entries.map(({ schema: { object }, label }) => ({
@@ -212,31 +241,61 @@ export default function Workspace({ session, appearance }: Props) {
         id, label, icon: id === 'inbox' ? IconUser : IconListCheck, select: () => go('/tasks/' + id),
       })),
     })
-    if (!inTasks) groups.push({
+    if (inTasks && categoryItem && resourceItem) {
+      const entries: ShellMenuGroup['items'] = [...(categories.data?.values() ?? [])].map(row => ({
+        id: categoryPath(row.id), label: categoryName(row), icon: IconFolderOpen, select: () => go(categoryPath(row.id)),
+      }))
+      if (entries.length || categoryItem.actions.includes('create')) groups.push({
+        id: 'resourceCategories', label: planning('resources'),
+        items: categoryItem.actions.includes('create') ? [...entries, {
+          id: 'newCategory', label: planning('newCategory'), icon: IconPlus, select: () => setCreatingCategory(true),
+        }] : entries,
+      })
+    }
+    if (!inTasks && crmEnabled) groups.push({
       id: 'dashboard', label: labels('crm'),
       items: [{ id: 'dashboard', label: i18n._('dashboard.home'), icon: IconHome, select: () => go('/dashboard') }],
     }, ...navigation.groups)
-    else groups.push({
+    else if (inTasks && tasksEnabled) groups.push({
       label: labels('objects'),
-      items: visible.filter(item => taskObjects.has(item.object)).map(item => ({
+      items: visible.filter(item => taskMenu(item.object)).map(item => ({
         id: item.object, label: pluralName(item), icon: iconFor(item), color: item.color,
         select: () => go('/' + item.object),
       })),
     })
   }
   const trash = !!current && section === 'trash'
-  const createItem = object === 'tasks' ? tasks : current
+  const createItem = categoryRoute ? category && resourceItem : object === 'tasks' ? tasks : current
   async function create() {
     if (!createItem || opening) return
     const name = createItem.object
-    const origin = object === 'tasks' ? 'taskList' : viewSource.current
+    const origin = category ? 'relation' : object === 'tasks' ? 'taskList' : viewSource.current
     setFailed(false)
     setOpening(true)
     try {
       openingKey.current ??= crypto.randomUUID()
       const key = openingKey.current
-      const { id } = recordRow.pick({ id: true }).parse(await request('records/' + name + '/drafts',
-        { method: 'POST', csrfToken, idempotencyKey: key }))
+      const path = 'records/' + name + '/drafts'
+      const preset: RecordValues = {}
+      if (category) {
+        const { fields } = await client.fetchQuery(schemaQuery(subjectId, name, locale))
+        if (!fields.section?.create) throw new Error()
+        preset.sectionId = category.id
+        if (fields.kind?.create && category.ruleStates?.kind?.visible !== false && typeof category.values.kind === 'string') {
+          preset.kind = category.values.kind
+        }
+        if (fields.capacity?.create) preset.capacity = 1
+        if (fields.timeZone?.create && preferences.values.timeZone) preset.timeZone = preferences.values.timeZone
+        if (fields.showInCalendar?.create && category.ruleStates?.requiresPresence?.visible !== false) {
+          preset.showInCalendar = category.values.requiresPresence !== false
+        }
+      }
+      const result = await request(path, { method: 'POST', csrfToken, idempotencyKey: key })
+      const { id } = recordRow.pick({ id: true }).parse(result)
+      if (category) {
+        const { revision } = recordDraft.parse(result)
+        recordDraft.parse(await request(path + '/' + id, { method: 'PATCH', csrfToken, body: { revision, values: preset } }))
+      }
       if (openingKey.current === key) go('/' + name + '/draft/' + id, cardEntry(origin))
     } catch { setFailed(true) } finally { setOpening(false) }
   }
@@ -247,14 +306,14 @@ export default function Workspace({ session, appearance }: Props) {
   }
   const currentPage = object === 'settings' && ['catalogs', 'transfer', 'metadata', 'localization'].includes(section ?? '') ? section : object
   const activeSetting = settings ? groups.flatMap(group => group.items).find(entry => entry.id === currentPage) : undefined
-  trail.push({ id: 'object', label: activeSetting?.label || current && pluralName(current) ||
+  trail.push({ id: 'object', label: category ? categoryName(category) : activeSetting?.label || current && pluralName(current) ||
     (object === 'dashboard' ? i18n._('dashboard.title') : object === 'settings' ? t('builder') : object === 'tasks'
       ? lists.items.find(item => item.id === taskScope)?.label ?? labels('tasks') : labels(selected)),
     select: trash ? () => go('/' + object) : undefined })
   if (trash) trail.push({ id: 'trash', label: labels('trash') })
   const canCreate = !trash && !['record', 'draft'].includes(section ?? '') && createItem?.actions.includes('create')
   const rail = <SectionRail t={labels} section={settings ? undefined : selected} onSection={showSection}
-    available={tasks ? undefined : ['crm', 'calendar']}>
+    available={available}>
     <NotificationBell dark={dark} csrfToken={csrfToken} labels={labels} ready={!!preferences.read.data} />
     <ShellAction action="help" t={labels}>{labels('customize')}</ShellAction>
     {current && <ShellAction action="trash" t={labels} onClick={() => go('/' + current.object + (trash ? '' : '/trash'))} />}
@@ -280,12 +339,17 @@ export default function Workspace({ session, appearance }: Props) {
   return <PreferencesContext.Provider value={preferences.values}><FieldSet usage="admin" locale={locale}>
     <ShellLayout locale={locale} settings={shellSettings} dark={dark} menu={menu} rail={rail}
       sidebar={{
-        t: labels, current: object === 'tasks' ? taskScope : currentPage, groups,
+        t: labels, current: category ? categoryPath(category.id) : object === 'tasks' ? taskScope : currentPage, groups,
         setWidth,
         search: compact => <WorkspaceSearch {...screen} compact={compact} items={items} current={createItem?.object} />,
       }}>
       <ShellHeader context={{ t: labels, dark }} trail={trail} account={<AccountMenu account={account} appearance={appearance} />}
         onCreate={canCreate ? () => void create() : undefined} createLabel={t('new')} creating={opening} />
+      {creatingCategory && inTasks && categoryItem?.actions.includes('create') &&
+        <NewResourceCategory {...screen} close={() => setCreatingCategory(false)} done={id => {
+          setCreatingCategory(false)
+          go(categoryPath(id))
+        }} />}
       {accounts && admin && <AccountDialog {...screen} close={() => showAccounts(false)} />}
       {!settings && !calendar && !inTasks && navigation.error && <Alert dark={dark} tone="error" title={navigation.error} />}
       {failed && <Alert dark={dark} tone="error" title={t('error')} />}
@@ -293,7 +357,8 @@ export default function Workspace({ session, appearance }: Props) {
         <ButtonControl label={t('reload')} appearance={action} onClick={() => void result.refetch()} /></> :
         !result.data || (!object && preferences.read.isPending) ? <ShellLoading>{t('loading')}</ShellLoading> :
         !object && first ? <Navigate replace to={'/crm/' + first.object + search + hash} /> :
-        object === 'dashboard' ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+        !object && taskHome ? <Navigate replace to={'/crm/' + taskHome + search + hash} /> :
+        object === 'dashboard' && crmEnabled ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           <Dashboard {...screen} preferences={preferences} items={items} open={open} />
         </Suspense> :
         object === 'profile' ? <Profile dark={dark} account={account} session={session} /> :
@@ -304,11 +369,15 @@ export default function Workspace({ session, appearance }: Props) {
           <Navigation dark={dark} preferences={preferences} items={crm} />
         </Suspense> :
         AdminScreen && object && canVisit(object) ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-          <AdminScreen {...screen} onRestored={onRestored} admin={admin} canRead={object === 'storage' || object === 'jobs' ? allowed(object, 'read') : admin}
-            canManage={object === 'storage' || object === 'jobs' ? allowed(object, 'update') : admin} />
+          <AdminScreen {...screen} onRestored={onRestored} admin={admin} canCreate={allowed('apiKeys', 'create')}
+            canRead={object === 'storage' || object === 'jobs' ? allowed(object, 'read') :
+              object === 'integrations' ? allowed('apiKeys', 'read') : admin}
+            canManage={object === 'storage' || object === 'jobs' ? allowed(object, 'update') :
+              object === 'integrations' ? allowed('apiKeys', 'update') : admin} />
         </Suspense> :
-        object === 'workflow-actions' && admin ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-          <WorkflowActions {...screen} admin={admin} items={items} />
+        object === 'workflow-actions' && canVisit(object) ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+          <WorkflowActions {...screen} admin={admin} items={items} canRead={allowed('actions', 'read')}
+            canCreate={allowed('actions', 'create')} canUpdate={allowed('actions', 'update')} />
         </Suspense> :
         object === 'general' || object === 'preferences' ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           <Settings key={object} csrfToken={csrfToken} general={object === 'general'} appearance={appearance} preferences={preferences} />
@@ -334,6 +403,14 @@ export default function Workspace({ session, appearance }: Props) {
                 reload={calendarPreferences.reload} />}
           </Suspense>
         </> :
+        categoryRoute ? categories.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
+          categories.isError ? <><Alert dark={dark} tone="error" title={problem(categories.error)} />
+            <ButtonControl label={t('retry')} appearance={action} onClick={() => void categories.refetch()} /></> :
+          !category ? <Alert dark={dark} tone="warning" title={t('denied')} /> :
+          <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+            <ResourceCategoryView key={category.id} {...screen} category={category} open={open}
+              create={canCreate && !opening ? () => void create() : undefined} />
+          </Suspense> :
         current ? <ObjectPage key={current.object + result.data.revision} {...screen} viewSource={viewSource}
           preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} item={current} /> :
         <div className="m-auto grid justify-items-center gap-3 text-muted">

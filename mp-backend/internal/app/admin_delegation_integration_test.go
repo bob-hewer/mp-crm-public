@@ -69,7 +69,11 @@ func testDelegatedSettings(t *testing.T, admin, member browserIAMClient, publish
 	issue(403, nil)
 
 	writePolicy("metadata", grant("read")+","+grant("update"))
-	writePolicy("apiKeys", grant("update"))
+	writePolicy("apiKeys", grant("read"))
+	apply()
+	member.call("GET", keys, "", nil, 200, nil)
+	issue(403, nil)
+	writePolicy("apiKeys", grant("create")+","+grant("update"))
 	apply()
 	member.call("GET", manager, "", nil, 200, &view)
 	var saved struct{ Revision string }

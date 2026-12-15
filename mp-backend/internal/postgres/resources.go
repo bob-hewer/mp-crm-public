@@ -10,9 +10,10 @@ import (
 
 type resourceState struct {
 	planning.Resource
-	version int64
-	contact string
-	loads   []planning.Load
+	version      int64
+	contact      string
+	durationOnly bool
+	loads        []planning.Load
 }
 
 // Only pre-upgrade resources may keep an unconfigured policy. Omission on
@@ -107,12 +108,23 @@ func (t *recordTx) checkReservationGrants(plan *reservationPlan, ids []string) e
 // Capacity reads include hidden slots and run under the same serializable
 // snapshot as the graph write. A stale snapshot retries the whole command.
 func (t *recordTx) resourceStates(ids []string, lock bool) (map[string]*resourceState, error) {
-	stmt := fmt.Sprintf(`SELECT r.id::text,l.version,r.%s,coalesce(r.%s,0),r.%s,r.%s,
-     coalesce(r.%s::text,''),coalesce(u.%s,'')
- FROM %s r JOIN %s l ON l.id=r.id LEFT JOIN %s u ON u.id=r.%s
+	// Earlier catalogs and sections without a mode support both scheduling
+	// and long-running work. A person in a WIP-only section cannot be booked.
+	durationOnly, category, limit := "FALSE", "", "r."+attr("wipLimit")
+	if _, ok := t.defs.Objects["ResourceSection"].Fields["requiresPresence"]; ok {
+		category = " LEFT JOIN " + objectTable("ResourceSection") + " s ON " +
+			activeKeyPredicate("ResourceSection", "s") + "s.id=r." + attr("sectionId")
+		durationOnly = "r." + attr("kind") + "='person' AND s." + attr("requiresPresence") + " IS FALSE"
+		if _, ok := t.defs.Objects["ResourceSection"].Fields["wipLimit"]; ok {
+			limit += ",s." + attr("wipLimit")
+		}
+	}
+	stmt := fmt.Sprintf(`SELECT r.id::text,l.version,r.%s,coalesce(%s,0),r.%s,r.%s,
+     coalesce(r.%s::text,''),coalesce(u.%s,''),%s
+ FROM %s r JOIN %s l ON l.id=r.id LEFT JOIN %s u ON u.id=r.%s%s
  WHERE l.deleted_at IS NULL AND r.id=ANY($1::text[]::uuid[]) ORDER BY r.id`,
-		attr("capacity"), attr("wipLimit"), attr("timeZone"), attr("kind"), attr("contactId"),
-		attr("userType"), objectTable("PlanningResource"), lifecycle, objectTable("User"), attr("contactId"))
+		attr("capacity"), limit, attr("timeZone"), attr("kind"), attr("contactId"),
+		attr("userType"), durationOnly, objectTable("PlanningResource"), lifecycle, objectTable("User"), attr("contactId"), category)
 	if lock {
 		stmt += " FOR UPDATE OF r"
 	}
@@ -123,7 +135,7 @@ func (t *recordTx) resourceStates(ids []string, lock bool) (map[string]*resource
 	states := make(map[string]*resourceState, len(ids))
 	var id, kind, userType string
 	var state resourceState
-	_, err = pgx.ForEachRow(rows, []any{&id, &state.version, &state.Capacity, &state.WIPLimit, &state.TimeZone, &kind, &state.contact, &userType}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&id, &state.version, &state.Capacity, &state.WIPLimit, &state.TimeZone, &kind, &state.contact, &userType, &state.durationOnly}, func() error {
 		if state.contact != "" && (kind != "person" || userType != "user") {
 			return records.ErrInvalid
 		}
@@ -185,9 +197,72 @@ func (t *recordTx) validateCalendars(ids []string, period *planning.Interval) er
 		return err
 	}
 	for _, state := range states {
+		if state.durationOnly && len(state.loads) > 0 {
+			return records.ErrConflict
+		}
 		if err = state.Check(state.loads); err != nil {
 			return err
 		}
 	}
+	presence, err := t.presenceLoads(states, period, true)
+	if err != nil {
+		return err
+	}
+	for _, loads := range presence {
+		if err = personCalendar().Check(loads); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// Working hours, quantity and concurrency belong to each role. A human
+// user can attend only one physical session, even across different roles.
+func personCalendar() planning.Resource {
+	return planning.Resource{Capacity: 1, TimeZone: "UTC"}
+}
+
+func (t *recordTx) presenceLoads(states map[string]*resourceState, period *planning.Interval, lock bool) (map[string][]planning.Load, error) {
+	users := make(map[string][]planning.Load)
+	for _, state := range states {
+		if state.contact != "" {
+			users[state.contact] = nil
+		}
+	}
+	if len(users) == 0 {
+		return nil, nil
+	}
+	// Serialize writers that selected disjoint roles of the same person.
+	// Serializable retries protect against a snapshot predating a lock wait.
+	people := "SELECT id FROM " + objectTable("User") + " WHERE id=ANY($1::text[]::uuid[])"
+	if lock {
+		people += " ORDER BY id FOR NO KEY UPDATE"
+	}
+	args := []any{sortedKeys(users)}
+	where := ""
+	if period != nil {
+		where = " AND o." + attr("start") + "<$2 AND o." + attr("end") + ">$3"
+		args = append(args, period.End, period.Start)
+	}
+	// Keep gaps between partial allocations. Overlapping roles within one
+	// booking count once. Hidden sessions block time without exposing IDs.
+	query := fmt.Sprintf(`WITH people AS MATERIALIZED (%s), sessions AS (
+ SELECT p.id,range_agg(tstzrange(o.%s,o.%s,'[)')) AS spans
+ FROM people p JOIN %s r ON r.%s=p.id JOIN %s o ON o.%s=r.id
+ WHERE %s %s r.%s='person' %s GROUP BY p.id,o.%s)
+ SELECT s.id::text,lower(span),upper(span) FROM sessions s CROSS JOIN LATERAL unnest(s.spans) AS span`,
+		people, attr("start"), attr("end"), objectTable("PlanningResource"), attr("contactId"),
+		objectTable("Occupancy"), attr("resourceId"), activeKeyPredicate("PlanningResource", "r"), activeKeyPredicate("Occupancy", "o"),
+		attr("kind"), where, attr("bookingId"))
+	rows, err := t.Query(t.ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	var id string
+	load := planning.Load{Quantity: 1}
+	_, err = pgx.ForEachRow(rows, []any{&id, &load.Start, &load.End}, func() error {
+		users[id] = append(users[id], load)
+		return nil
+	})
+	return users, err
 }

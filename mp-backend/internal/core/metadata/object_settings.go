@@ -11,18 +11,25 @@ import (
 // Common object settings are available before the first field exists. Other
 // factory-defined settings retain their own values and manager protections.
 var baseObjectSettings = map[string]SettingDefinition{
-	"archived":       {Kind: "boolean"},
-	"optionCatalogs": {Kind: "optionCatalogs"},
-	"indexes":        {Kind: "indexes"},
-	"pipeline":       {Kind: "pipeline"},
-	"label":          {Kind: "text"},
-	"pluralLabel":    {Kind: "text"},
-	"translations":   {Kind: "translations"},
-	"icon":           {Kind: "text"},
-	"color":          {Kind: "text"},
-	"showNavigation": {Kind: "boolean"},
-	"description":    {Kind: "text"},
-	"titleField":     {Kind: "text"},
+	"tasksEnabled":          {Kind: "boolean"},
+	"bookingEnabled":        {Kind: "boolean"},
+	"scheduleStartField":    {Kind: "text"},
+	"scheduleEndField":      {Kind: "text"},
+	"scheduleDurationField": {Kind: "text"},
+	"scheduleAllDayField":   {Kind: "text"},
+	"taskDeadlineField":     {Kind: "text"},
+	"archived":              {Kind: "boolean"},
+	"optionCatalogs":        {Kind: "optionCatalogs"},
+	"indexes":               {Kind: "indexes"},
+	"pipeline":              {Kind: "pipeline"},
+	"label":                 {Kind: "text"},
+	"pluralLabel":           {Kind: "text"},
+	"translations":          {Kind: "translations"},
+	"icon":                  {Kind: "text"},
+	"color":                 {Kind: "text"},
+	"showNavigation":        {Kind: "boolean"},
+	"description":           {Kind: "text"},
+	"titleField":            {Kind: "text"},
 }
 
 var objectIcon = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
@@ -182,11 +189,11 @@ func (c *Catalog) AvailableObjectSettings(object string) (map[string]SettingDesc
 		if !c.ObjectSetting(object, "/settings/"+name).Visible {
 			continue
 		}
-		if name == "titleField" {
+		if name == "titleField" || scheduleTypes[name] != nil {
 			policy := c.definitions.Protection["objects/"+object]
 			for _, key := range slices.Sorted(maps.Keys(o.Fields)) {
 				f := o.Fields[key]
-				if canTitleObject(f, c.definitions.FieldTypes) && c.FieldAccess(object, key).Visible && fieldKeyVisible(policy.Fields[key], c.definitions.Protection["field-types/"+f.Type]) {
+				if (name == "titleField" && canTitleObject(f, c.definitions.FieldTypes) || scheduleCandidate(name, f)) && c.FieldAccess(object, key).Visible && fieldKeyVisible(policy.Fields[key], c.definitions.Protection["field-types/"+f.Type]) {
 					decl.Choices = append(decl.Choices, key)
 				}
 			}

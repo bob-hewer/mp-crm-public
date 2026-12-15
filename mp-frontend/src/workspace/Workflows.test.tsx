@@ -23,7 +23,8 @@ function Page({ admin }: { admin: boolean }) {
     items={[{ object: 'Album', navigation: true, label: 'Albums', actions: ['read'] }]} />
 }
 
-function mount(admin: boolean, responder: (path: string, init: RequestInit) => Response, path = '/crm/workflows') {
+function mount(admin: boolean, responder: (path: string, init: RequestInit) => Response, path = '/crm/workflows',
+  grants: { canRead?: boolean; canCreate?: boolean; canUpdate?: boolean } = {}) {
   const fetch = vi.fn(async (url: string, init: RequestInit) => {
     if (init.method !== 'GET') expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf')
     return responder(init.method + ' ' + url.slice('/api/web/'.length), init)
@@ -35,7 +36,7 @@ function mount(admin: boolean, responder: (path: string, init: RequestInit) => R
     <PreferencesContext.Provider value={{ ...resolvePreferences(), timeZone: 'Europe/Berlin' }}>
       <MemoryRouter initialEntries={[path]}><Routes>
         <Route path="/crm/workflows/:key?" element={<Page admin={admin} />} />
-        <Route path="/crm/workflow-actions" element={<WorkflowActions admin={admin} csrfToken="csrf" dark={false}
+        <Route path="/crm/workflow-actions" element={<WorkflowActions {...grants} admin={admin} csrfToken="csrf" dark={false}
           items={[{ object: 'Album', navigation: true, label: 'Albums', actions: ['read'] }]} />} />
       </Routes></MemoryRouter>
     </PreferencesContext.Provider>
@@ -243,6 +244,31 @@ it('keeps unsaved input on conflict and shows server node errors on publication'
   await click('Save draft')
   expect(await screen.findByRole('alert')).toHaveTextContent(/data has changed/)
   expect(screen.getByLabelText('Seconds')).toHaveValue('90')
+})
+
+it('lets a delegate read action settings without draft, launch or publication controls', async () => {
+  const draft = { ...definition, start: '', nodes: {}, button: { label: 'Review items' } }
+  mount(false, path => {
+    if (path === 'GET admin/workflows') return Response.json({ items: [{ ...draft, key: 'review', revision: 1, published: 1 }] })
+    expect(path).toBe('GET admin/workflows/review')
+    return Response.json({ revision: 1, published: 1, definition: draft })
+  }, '/crm/workflow-actions', { canRead: true })
+  await screen.findByRole('link', { name: 'Review items' })
+  for (const name of ['Add action', 'Deactivate']) expect(screen.queryByRole('button', { name })).toBeNull()
+  await click('Review items', 'link')
+  expect(await screen.findByLabelText('Button text')).toHaveValue('Review items')
+  for (const name of ['Save draft', 'Publish and activate', 'Deactivate', 'History', 'Launch']) {
+    expect(screen.queryByRole('button', { name })).toBeNull()
+  }
+  expect(screen.queryByRole('link')).toBeNull()
+})
+
+it('allows creation of an action without listing or reading other drafts', async () => {
+  const fetch = mount(false, () => Response.error(), '/crm/workflow-actions', { canCreate: true })
+  await click('Add action')
+  await screen.findByRole('button', { name: 'Save draft' })
+  expect(screen.queryByRole('button', { name: 'Publish and activate' })).toBeNull()
+  expect(fetch).not.toHaveBeenCalled()
 })
 
 it('edits action settings separately while keeping the graph and publishes by revision from the list', async () => {

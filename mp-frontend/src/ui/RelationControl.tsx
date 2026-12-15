@@ -63,7 +63,9 @@ type PillCollection = FieldControl & Pick<Options, 'records' | 'readOnly' | 'pal
   renderAdd: (candidates: readonly RelationRecord[], add: (record: RelationRecord) => void) => ReactNode
 }
 
-type CollectionOptions = PickerCollection | PillCollection
+type CollectionOptions = (PickerCollection | PillCollection) & {
+  memberLabel?: (record: RelationRecord) => string
+}
 type Multiple = CollectionOptions & {
   values: readonly RelationValue[]
   onValuesChange: (values: RelationValue[]) => void
@@ -170,7 +172,11 @@ export function EditableRelationCollection({
 }
 
 export function RelationCollection(props: Multiple) {
-  return <RelationEditor {...props} />
+  const { memberLabel, values } = props
+  // Additional display data must never supply an identity for a withheld link.
+  const shown = memberLabel ? values.map(member =>
+    member.canOpen ? { ...member, label: memberLabel(member) } : member) : values
+  return <RelationEditor {...props} values={shown} />
 }
 
 // Each saved row owns its clear action. The surrounding group owns a single picker.

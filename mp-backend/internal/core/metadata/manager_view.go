@@ -181,7 +181,7 @@ func (c *Catalog) objectProperties(object string, o Object, p ManagerProtection)
 				}
 			}
 		}
-		if key == "titleField" && raw != nil {
+		if (key == "titleField" || scheduleTypes[key] != nil) && raw != nil {
 			// A visible setting may reference a hidden field. Do not disclose its
 			// identifier, even when the object allows choosing a different title.
 			var title string

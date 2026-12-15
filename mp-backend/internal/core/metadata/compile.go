@@ -352,6 +352,9 @@ func compileObject(d Definitions, o Object) ([]Attribute, error) {
 			return nil, invalidRelation(key, "", "missing_relation_field", fmt.Errorf("relation %q has no corresponding field", key))
 		}
 	}
+	if err := validateSchedule(o); err != nil {
+		return nil, err
+	}
 	if err := validateObjectTitle(o, d.FieldTypes); err != nil {
 		return nil, err
 	}

@@ -19,7 +19,8 @@ import { localDateTime } from './field-display'
 import { PreferencesContext } from './preferences'
 import { useInputLabels } from './input-labels'
 import { usePlanningLabels } from './planning-labels'
-import { quiet } from './runtime'
+import { resourceName, sectionIdOf, useResourceSections } from './useResourceSections'
+import { catalogQuery, quiet, useSubject } from './runtime'
 
 type Props = {
   dark: boolean
@@ -27,6 +28,11 @@ type Props = {
   day: Date
   resources: RecordRow[]
   choices?: RecordRow[]
+  sections?: ReadonlyMap<string, RecordRow>
+  task?: RecordRow
+  moreResources?: { busy: boolean; load: () => void }
+  missingResources?: boolean
+  skippedWip?: boolean
   refresh?: () => void
   bookingId?: string
   close: () => void
@@ -69,7 +75,10 @@ function Existing(props: Props & { bookingId: string }) {
       return { row, task }
     },
   })
-  const data = booking.data
+  const mismatch = props.task && booking.data && (booking.data.task?.id !== props.task.id || booking.data.row.ruleStates?.task?.visible === false)
+  const data = mismatch ? undefined : booking.data
+  const performer = data?.row.relationAccess?.performer?.canOpen && data.row.ruleStates?.performer?.visible !== false &&
+    [...props.resources, ...props.choices ?? []].find(row => row.id === data.row.values.performerId)
   const range = data && projectedRange(data.row)
   const canEdit = data && range && typeof data.row.values.name === 'string' &&
     data.row.ruleStates?.name?.visible !== false &&
@@ -88,7 +97,9 @@ function Existing(props: Props & { bookingId: string }) {
   return <Modal open onClose={() => { if (!write.isPending) close() }} title={t('release')}>
     <div className="grid w-96 max-w-full gap-3 p-4">
       <h2 className="font-semibold">{t('confirmRelease')}</h2>
+      {mismatch && <Alert dark={dark} tone="warning" title={t('missing')} />}
       {data && <p>{String(data.row.values.name ?? data.row.id)}</p>}
+      {performer && <p>{t('performer')} · {resourceName(performer, props.sections)}</p>}
       {data?.task && <p>{t('releaseTask')}</p>}
       {canEdit && <ButtonControl label={t('changeBooking')} appearance={dialogSecondary(dark)} disabled={write.isPending || allocations.isFetching}
         onClick={() => { setEdit(true); if (allocations.isError) void allocations.refetch() }} />}
@@ -117,6 +128,39 @@ function parsed(value: Dates, zone: string, original?: Interval): Interval | und
   if (start && end && validRange({ start, end })) return { start, end }
 }
 
+function useBacklog(chooseTask: boolean, csrfToken: string, locale: string) {
+  const [source, setSource] = useState('')
+  const catalog = useQuery({ ...catalogQuery(useSubject(), locale), enabled: chooseTask, refetchOnMount: false })
+  const items = chooseTask ? catalog.data?.items.filter(item => item.actions.includes('read')) ?? [] : []
+  const objects = items.filter(item => item.bookingEnabled)
+  const lists = useInfiniteQuery({
+    ...quiet, queryKey: ['crm', 'planning', 'lists'], enabled: items.some(item => item.object === 'TaskList'),
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) => {
+      try {
+        return page.parse(await request('records/TaskList/query', {
+          method: 'POST', csrfToken, body: { limit: 200, cursor: pageParam, fields: ['name'], includeAvatar: false,
+            filter: { field: 'bookingEnabled', op: 'eq', value: true } },
+        }, signal))
+      } catch (error) {
+        // A readable list may still have restricted source settings.
+        if (error instanceof RecordRequestError && [400, 403].includes(error.status)) return { items: [], nextCursor: undefined }
+        throw error
+      }
+    },
+    getNextPageParam: page => page.nextCursor || undefined,
+  })
+  const filter = source.startsWith('list:') ? { listId: source.slice(5) } : source ? { sourceObject: source } : {}
+  const backlog = useInfiniteQuery({
+    ...quiet, queryKey: ['crm', 'planning', 'backlog', filter], enabled: chooseTask, initialPageParam: undefined as string | undefined,
+    queryFn: async ({ signal, pageParam }) => page.parse(await request('planning/backlog', {
+      method: 'POST', csrfToken, body: { limit: 200, cursor: pageParam, ...filter },
+    }, signal)),
+    getNextPageParam: page => page.nextCursor || undefined,
+  })
+  return { source, setSource, objects, lists, backlog, error: chooseTask && (catalog.error ?? lists.error ?? backlog.error) }
+}
+
 function Editor(props: Props & { existing?: ExistingBooking }) {
   const { csrfToken, dark, resources, choices, day, close, existing } = props
   const { t, primary, problem } = usePlanningLabels(dark)
@@ -128,6 +172,8 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
   const [performer, setPerformer] = useState(String(existing?.row.values.performerId ?? ''))
   const [date, setDate] = useState<Dates>(() => {
     if (existing) return dates(existing.range, timeZone)
+    const planned = props.task && projectedRange(props.task)
+    if (planned) return dates(planned, timeZone)
     const start = localDateTime(day.toISOString(), timeZone).slice(0, 10) + ' ' + taskDayStart
     const instant = bookingInstant(start, timeZone)
     return { start, end: instant ? localDateTime(new Date(+instant + 3600000).toISOString(), timeZone) : '' }
@@ -139,16 +185,17 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
   const [overLimit, warn] = useState(false)
   const availableResources = new Map([...(choices ?? []), ...resources, ...(existing?.rows.map(row => row.resource) ?? [])]
     .map(row => [row.id, row]))
-  const titles = Object.fromEntries([...availableResources].map(([id, row]) => [id, String(row.values.name ?? id)]))
-  const backlog = useInfiniteQuery({
-    ...quiet, queryKey: ['crm', 'planning', 'backlog'], enabled: !existing, initialPageParam: undefined as string | undefined,
-    queryFn: async ({ signal, pageParam }) => page.parse(await request('planning/backlog', {
-      method: 'POST', csrfToken, body: { limit: 200, cursor: pageParam },
-    }, signal)),
-    getNextPageParam: page => page.nextCursor || undefined,
-  })
-  const tasks = backlog.data?.pages.flatMap(page => page.items) ?? []
-  const task = existing?.task ?? tasks.find(item => item.id === taskId)
+  const extraSections = useResourceSections(csrfToken, !props.sections && !!existing?.rows.some(row => sectionIdOf(row.resource)))
+  const titles = Object.fromEntries([...availableResources].map(([id, row]) => [id, resourceName(row, props.sections ?? extraSections.data)]))
+  const chooseTask = !existing && !props.task
+  const { source, setSource, objects, lists, backlog, error: backlogError } = useBacklog(chooseTask, csrfToken, labels.locale)
+  const sources = Object.fromEntries([
+    ...objects.map(item => [item.object, item.pluralLabel || item.label || item.object]),
+    ...(lists.data?.pages.flatMap(page => page.items.filter(row => row.ruleStates?.name?.visible !== false &&
+      typeof row.values.name === 'string').map(row => ['list:' + row.id, t('sourceList') + ' · ' + row.values.name])) ?? []),
+  ])
+  const tasks = chooseTask ? backlog.data?.pages.flatMap(page => page.items) ?? [] : []
+  const task = existing?.task ?? props.task ?? tasks.find(item => item.id === taskId)
   const range = parsed(date, timeZone, existing?.range)
   const rows = drafts.map(draft => {
     const resource = availableResources.get(draft.id)
@@ -169,7 +216,7 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
   const checked = !!body && available.isSuccess && hashKey([available.variables]) === hashKey([body])
   const free = checked && available.data.includes(0)
   const write = useBookingWrite(props)
-  const error = write.error ?? available.error ?? backlog.error
+  const error = write.error ?? available.error ?? backlogError
   const conflict = write.error instanceof RecordRequestError && write.error.status === 409
   const denied = write.error instanceof RecordRequestError && write.error.status === 403
   const refresh = () => {
@@ -180,7 +227,7 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
     write.reset()
     available.reset()
     props.refresh?.()
-    void backlog.refetch()
+    if (chooseTask) void backlog.refetch()
   }
   const shift = (offset: number) => {
     if (!range) return
@@ -204,6 +251,17 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
   return <Modal open title={title} onClose={() => { if (!write.isPending) close() }}>
     <div className="grid w-xl max-w-full grid-cols-1 gap-3 p-4" inert={write.isPending}>
       <h2 className="font-semibold">{title} · {timeZone}</h2>
+      {chooseTask && (source || Object.keys(sources).length > 0) && <CrmField label={t('source')} fieldType="enum" dark={dark} widthUnits="full">
+        {control => <SelectControl {...control} items={['', ...Object.keys(sources)]} value={source} emptyLabel={t('sourceAll')}
+          itemLabels={{ ...sources, '': t('sourceAll') }} onValueChange={key => {
+            setSource(key ?? '')
+            setTask('')
+            setPerformer('')
+            setStatus(undefined)
+          }} />}
+      </CrmField>}
+      {chooseTask && lists.hasNextPage && <ButtonControl label={t('loadLists')} appearance={dialogSecondary(dark)} disabled={lists.isFetching}
+        onClick={() => void lists.fetchNextPage()} />}
       {!existing && !!tasks.length && <CrmField label={t('backlog')} fieldType="enum" dark={dark} widthUnits="full">
         {control => <SelectControl {...control} items={['', ...tasks.map(item => item.id)]} value={taskId} emptyLabel={t('all')}
           itemLabels={Object.fromEntries([['', t('all')], ...tasks.map(item => [item.id, String(item.values.name ?? item.id)])])}
@@ -213,9 +271,9 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
             setStatus(undefined)
           }} />}
       </CrmField>}
-      {backlog.hasNextPage && <ButtonControl label={t('loadTasks')} appearance={dialogSecondary(dark)} disabled={backlog.isFetching}
+      {chooseTask && backlog.hasNextPage && <ButtonControl label={t('loadTasks')} appearance={dialogSecondary(dark)} disabled={backlog.isFetching}
         onClick={() => void backlog.fetchNextPage()} />}
-      {existing?.task && <p>{String(existing.task.values.name ?? existing.task.id)}</p>}
+      {!chooseTask && task && <p>{task.ruleStates?.name?.visible === false ? t('task') : String(task.values.name ?? t('task'))}</p>}
       <CrmField label={t('bookingName')} dark={dark} fieldType="short_text" widthUnits="full" required
         description={task ? t('titleNotice') : undefined}>
         {control => <InputControl {...control} value={name} onValueChange={setName} />}
@@ -229,6 +287,10 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
             if (ids.length <= 100) setDrafts(ids.map(id => drafts.find(draft => draft.id === id) ?? { id, quantity: '1' }))
           }} />}
       </CrmField>
+      {props.missingResources && <Alert tone="warning" title={t('missingResource')} dark={dark} />}
+      {props.skippedWip && <p className="text-sm text-muted">{t('skippedWip')}</p>}
+      {props.moreResources && <ButtonControl label={t('loadResources')} appearance={dialogSecondary(dark)}
+        disabled={props.moreResources.busy} onClick={props.moreResources.load} />}
       {drafts.map((draft, index) => {
         const { id, quantity, dates } = draft
         return <fieldset key={id} className="grid min-w-0 items-center gap-2 rounded-md border border-divider p-2 sm:grid-cols-2">

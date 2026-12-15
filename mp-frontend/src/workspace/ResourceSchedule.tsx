@@ -16,6 +16,7 @@ import { relatedRows } from './booking-model'
 import { resourcePage } from './calendar-model'
 import { useInputLabels } from './input-labels'
 import { usePlanningLabels } from './planning-labels'
+import { isWipOnly, resourceName, sectionIdOf, useResourceSections } from './useResourceSections'
 import { dailyLoad, hourRange, loadInterval, minuteText, resourceWeek } from './resource-hours'
 import { capabilities, quiet, schemaQuery, useLabels, useSubject } from './runtime'
 import type { CatalogItem, Schema } from './schema'
@@ -34,16 +35,20 @@ export function ResourceSchedule(props: Props) {
   const catalog = useQueryClient().getQueryData<{ items: CatalogItem[] }>(['crm', 'catalog', subject])
   const hours = catalog?.items.find(item => item.object === hoursObject && item.actions.includes('read'))
   const capacity = catalog?.items.some(item => item.object === 'Occupancy' && item.actions.includes('read'))
+  const linked = !!(hours || capacity) && !!sectionIdOf(props.row)
+  const sections = useResourceSections(props.csrfToken, linked)
   const [open, show] = useState(false)
-  if (!hours && !capacity) return null
+  if (!hours && !capacity || linked && sections.isPending || isWipOnly(props.row, sections.data)) return null
   return <>
     <ButtonControl label={t('availability')} iconOnly appearance={action} leading={<IconCalendarTime />}
       onClick={() => show(true)} disabled={props.disabled} />
-    {open && <Schedule {...props} hours={hours} capacity={!!capacity} close={() => show(false)} />}
+    {open && <Schedule {...props} sections={sections.data} hours={hours} capacity={!!capacity} close={() => show(false)} />}
   </>
 }
 
-function Schedule({ hours, capacity, close, ...props }: Props & { hours?: CatalogItem; capacity: boolean; close: () => void }) {
+function Schedule({ hours, capacity, sections, close, ...props }: Props & {
+  hours?: CatalogItem; capacity: boolean; sections?: ReadonlyMap<string, RecordRow>; close: () => void
+}) {
   const { dark, row } = props
   const { t, primary } = usePlanningLabels(dark)
   const [busy, setBusy] = useState(false)
@@ -59,7 +64,7 @@ function Schedule({ hours, capacity, close, ...props }: Props & { hours?: Catalo
     }
   }, [zone, row.ruleStates?.timeZone?.visible, offset])
   const client = useQueryClient()
-  const title = t('availability') + ' · ' + String(row.values.name ?? row.id)
+  const title = t('availability') + ' · ' + resourceName(row, sections)
   return <FieldSet usage="admin" layout="tile">
     <Modal open onClose={() => { if (!busy && !booking) close() }} title={title}>
       <div className="grid w-2xl max-w-full grid-cols-1 gap-3 p-4">
@@ -68,6 +73,7 @@ function Schedule({ hours, capacity, close, ...props }: Props & { hours?: Catalo
           <div className="flex flex-wrap gap-3 text-sm text-muted">
             <span>{week.zone}</span>
             {typeof row.values.capacity === 'number' && <span>{t('capacity')} · {row.values.capacity}</span>}
+            {typeof row.values.taskWipLimit === 'number' && <span>{t('taskWipLimit')} · {row.values.taskWipLimit}</span>}
             {typeof row.values.wipLimit === 'number' && <span>{t('wipLimit')} · {row.values.wipLimit}</span>}
           </div>
           {capacity && <Workload {...props} week={week} move={delta => setOffset(value => value + delta)} />}
@@ -80,7 +86,7 @@ function Schedule({ hours, capacity, close, ...props }: Props & { hours?: Catalo
       </div>
     </Modal>
     {booking && week && <BookingDialog dark={dark} csrfToken={props.csrfToken} day={offset ? week.days[0] : new Date()}
-      resources={[row]} close={() => reserve(false)}
+      resources={[row]} sections={sections} close={() => reserve(false)}
       done={() => {
         reserve(false)
         for (const key of ['planning', 'task-workspace']) void client.invalidateQueries({ queryKey: ['crm', key] })

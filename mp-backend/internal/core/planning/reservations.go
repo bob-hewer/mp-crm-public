@@ -38,6 +38,12 @@ type Calendar struct {
 	ResourceIDs []string `json:"resourceIds"`
 }
 
+type Backlog struct {
+	Page
+	SourceObject string `json:"sourceObject,omitempty"`
+	ListID       string `json:"listId,omitempty"`
+}
+
 type Reservation struct {
 	Interval
 	ID          string       `json:"id,omitempty"`
@@ -59,7 +65,7 @@ type Release struct {
 type Repository interface {
 	Availability(context.Context, access.Principal, Availability) ([]Interval, error)
 	ResourceCalendar(context.Context, access.Principal, Calendar) (records.QueryPage, error)
-	ResourceBacklog(context.Context, access.Principal, Page) (records.QueryPage, error)
+	ResourceBacklog(context.Context, access.Principal, Backlog) (records.QueryPage, error)
 	TaskAssignments(context.Context, access.Principal, string) (records.QueryPage, error)
 	Reserve(context.Context, access.Principal, Reservation) (records.Row, error)
 	Release(context.Context, access.Principal, Release) error

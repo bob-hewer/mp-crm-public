@@ -8,7 +8,7 @@ import { taskName, type TaskChange } from './task-model'
 
 export type TaskPreview = { changes: TaskChange[]; rows: RecordRow[]; key: string }
 const taskIssues = ['task_schedule', 'task_cycle', 'task_parent', 'task_dependency', 'task_destination',
-  'task_assignment', 'task_outcome', 'task_wip', 'task_recurrence']
+  'task_assignment', 'task_outcome', 'task_wip', 'task_performer_wip', 'task_recurrence']
 
 export function taskIssueText(issues: RecordRequestError['issues'], i18n: ReturnType<typeof useLingui>['i18n']) {
   const feedback = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')

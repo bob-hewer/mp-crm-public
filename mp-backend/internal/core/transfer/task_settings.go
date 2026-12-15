@@ -137,13 +137,29 @@ func PrepareTaskSettings(plan *RestorePlan) error {
 					return bad
 				}
 				types[typ.ID] = typ
-				for _, mode := range typ.ResourceModes {
+				for kind, mode := range typ.ResourceModes {
+					if kind == "person" {
+						if mode != "none" && mode != "wip" && mode != "booking" {
+							return bad
+						}
+						continue
+					}
 					if mode != "none" {
 						plan.Warn("legacy_task_settings")
 					}
 				}
 			}
 		case "mp_task_board_list":
+			// A nonempty resource selection enabled the list as a booking
+			// source, even with its own flag unset. It was not a requirement
+			// to allocate every selected resource on every reservation.
+			settings, _ := row.(map[string]any)
+			if owner := stringValue(settings, "record_owner"); owner != "" && owner == stringValue(settings, "list_id") {
+				resources, _ := settings["resource_ids"].([]any)
+				if values := property(lists[owner], "values"); len(resources) > 0 && values != nil {
+					values["bookingEnabled"] = true
+				}
+			}
 			// The old owner could be a CRM object and carry automation, independent
 			// of a record list. The Go board is a record with its own WIP limit.
 			plan.Warn("legacy_task_settings")
@@ -225,7 +241,14 @@ func PrepareTaskSettings(plan *RestorePlan) error {
 			if defaults[key] == "" {
 				return bad
 			}
-			types[key] = oldTaskType{ID: key, Name: defaults[key]}
+			mode := "booking"
+			switch key {
+			case "task":
+				mode = "wip"
+			case "milestone":
+				mode = "none"
+			}
+			types[key] = oldTaskType{ID: key, Name: defaults[key], ResourceModes: map[string]string{"person": mode}}
 		}
 	}
 	for key := range typeBoard {
@@ -238,6 +261,11 @@ func PrepareTaskSettings(plan *RestorePlan) error {
 		id := taskTypeID(key)
 		plan.taskHistory["typeId"][key] = id
 		row := taskCatalogueRow(id, typ.Name)
+		mode := typ.ResourceModes["person"]
+		if mode == "" {
+			mode = "none"
+		}
+		property(row, "values")["personMode"] = mode
 		if board := typeBoard[key]; board != "" {
 			if err := taskLink(row, "board", board); err != nil {
 				return err

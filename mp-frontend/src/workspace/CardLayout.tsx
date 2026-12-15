@@ -18,7 +18,7 @@ import { RecordInput, type RecordInputProps } from './RecordInput'
 import { quiet, type Screen, useLabels } from './runtime'
 import { useInputLabels } from './input-labels'
 import { useFieldDisplay } from './field-display'
-import { describeLayout, fieldVisible, label, layoutFields, parseLayout, type Layout } from './schema'
+import { describeLayout, fieldVisible, label, layoutFields, parseLayout, taskRequests, type Layout } from './schema'
 import {
   canSwap, eligible, layoutPath, layoutTitle, placementId, publication, readLayout, sectionGroups, sections, setPlacement, startTab,
   swapFields, type Location, type WorkingCopy,
@@ -31,6 +31,7 @@ import { LayoutDialog } from './LayoutDialog'
 import { LayoutLayer } from './LayoutLayer'
 import { Activity } from './Activity'
 import { CardActionWidget } from './CardActionWidget'
+import { useTaskContexts } from './task-context-model'
 
 type Props = Screen & Pick<RecordInputProps, 'onOpen' | 'onInvalid' | 'onChange' | 'revision' | 'relatedDrafts'> & {
   relatedInputs?: readonly DraftNode[]
@@ -42,6 +43,8 @@ type Props = Screen & Pick<RecordInputProps, 'onOpen' | 'onInvalid' | 'onChange'
 }
 
 const CardAnalyticsWidget = lazy(() => import('./CardAnalyticsWidget'))
+const TaskLinks = lazy(() => import('./TaskLinks'))
+const TaskResources = lazy(() => import('./TaskResources'))
 const sensors = [PointerSensor, SlotKeyboard]
 const columns = ['', '', '@3xl:grid-cols-2', '@3xl:grid-cols-2 @5xl:grid-cols-3',
   '@3xl:grid-cols-2 @5xl:grid-cols-3 @7xl:grid-cols-4']
@@ -73,12 +76,17 @@ export function CardLayout(props: Props) {
   const client = useQueryClient()
   const cardVariant = expanded ? 'detail' : 'compact'
   const variant = version ? cardVariant : 'create'
-  const path = layoutPath(schema, variant)
-  const queryKey = ['crm', 'layout', path, schema.revision, cardVariant]
+  const task = schema.object === 'Task' && !!version
+  const contexts = useTaskContexts(csrfToken, row.id, task ? version : undefined, editing)
+  const templates = task ? contexts.data?.pages[0].templates : undefined
+  const template = templates?.[cardVariant]
+  const queryKey = ['crm', 'layout', layoutPath(schema, variant, template), schema.revision, cardVariant]
   const current = useQuery({
-    ...quiet, queryKey, refetchOnWindowFocus: !editing, refetchOnReconnect: !editing,
-    queryFn: ({ signal }) => readLayout(schema, variant, signal, cardVariant),
+    ...quiet, queryKey, enabled: !task || !contexts.isPending, refetchOnWindowFocus: !editing, refetchOnReconnect: !editing,
+    queryFn: ({ signal }) => readLayout(schema, variant, signal, cardVariant, template),
   })
+  const selectedTemplate = current.data?.template
+  const path = layoutPath(schema, variant, selectedTemplate)
   function end() {
     inspect(undefined)
     select(undefined)
@@ -96,7 +104,7 @@ export function CardLayout(props: Props) {
       if (!content) {
         if (!copy.version) throw new RecordRequestError(409)
         await request(path + '?version=' + copy.version, { method: 'DELETE', csrfToken })
-        if (variant === 'create') return readLayout(schema, variant, new AbortController().signal, cardVariant)
+        if (variant === 'create' || selectedTemplate) return readLayout(schema, variant, new AbortController().signal, cardVariant)
         return { version: 0, layout: describeLayout(schema) }
       }
       const fields = layoutFields(content)
@@ -106,7 +114,7 @@ export function CardLayout(props: Props) {
       }))
       const layout = parseLayout(result.content, result.fields, schema)
       if (!layout || result.revision !== schema.revision) throw new RecordRequestError(409)
-      return { version: result.version, layout }
+      return { version: result.version, layout, template: selectedTemplate }
     },
     onSuccess(data) { client.setQueryData(queryKey, data); end() },
   })
@@ -240,9 +248,19 @@ export function CardLayout(props: Props) {
             </div>
           })}
         </FieldLayoutGroup>
-      </FieldSet> :
-      <div inert={editing}>{!version ? <p className="p-2 text-sm text-muted">{t('saveFirst')}</p> :
-        group.widget === 'analytics' ? group.analytics && <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+      </FieldSet> : group.widget === 'resources' ? <div inert={editing} className="grid min-w-0 gap-2 p-1">
+        <FieldLayoutGroup labelWidth={group.labelWidth}>
+          {taskRequests.map((name, r) => visible(name) && !tab.groups.some(item => item.rows.some(row => row.includes(name))) &&
+            renderField(name, { tab: index, group: g, row: r, resizable: false }))}
+        </FieldLayoutGroup>
+        {version ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+          <TaskResources dark={dark} csrfToken={csrfToken} task={{ ...row, version }} writable={writable && !props.disabled && !editing} />
+        </Suspense> : <p className="text-sm text-muted">{t('saveFirst')}</p>}
+      </div> : <div inert={editing}>{!version ? <p className="p-2 text-sm text-muted">{t('saveFirst')}</p> :
+        group.widget === 'taskContexts' ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+          <TaskLinks dark={dark} csrfToken={csrfToken} query={contexts} row={{ ...row, version }}
+            writable={writable && !props.disabled && !editing} onOpen={props.onOpen} />
+        </Suspense> : group.widget === 'analytics' ? group.analytics && <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           <CardAnalyticsWidget widget={group.analytics} object={schema.object} id={row.id}
             csrfToken={csrfToken} dark={dark} onOpen={props.onOpen} />
         </Suspense> : group.widget === 'recordActions' ? <CardActionWidget {...props} id={row.id} /> :
@@ -318,6 +336,7 @@ export function CardLayout(props: Props) {
     </DragDropProvider>
     {creation.dialog}
     {admin && editing && copy && location && <LayoutDialog {...props} variant={variant} version={copy.version} layout={layout} location={location}
+      templates={selectedTemplate ? templates : undefined}
       onApply={(layout, tab) => { change({ ...copy, layout }); switchTab(tab); inspect(undefined) }}
       onClose={() => inspect(undefined)} onDiscard={() => {
         end()

@@ -152,9 +152,15 @@ The active metadata catalog keeps separate policies for [storage purposes](../..
 | `admin/metadata` | A role can be granted `read` for the object manager and `update` for publishing object definitions. |
 | `admin/jobs` | `read` permits inspecting queue settings, run summaries and statistics. `update` permits changing queue capacity, release policy and schedules. Owners can [inspect their own bulk runs](GO_JOBS_API.md#bulk-imports-and-exports) independently. |
 | `admin/storage` | A role can be granted `read` for connection and assignment settings and `update` to change them. Responses never include connection credentials. |
-| `admin/apiKeys` | A role can be granted `update` to issue or revoke API keys. Creating a key gives its new API user no roles. |
+| `admin/crm`, `admin/tasks` | General receives both module entry grants. Each module has an independent `read` action. |
+| `admin/actions` | `read`, `create` and `update` govern [manual action settings](GO_WORKFLOWS.md#editing-and-running-in-the-browser). Graph editing and publication require a human administrator. |
+| `admin/apiKeys` | `read` lists [keys](INTEGRATIONS.md#api-key-lifecycle), `create` issues a key and `update` rotates or revokes one and manages [outgoing subscriptions](GO_WEBHOOKS.md). |
 
-General has no factory grants in the administrative sections. Changing ACLs or memberships and resetting a blocked IP through the web API require a human administrator. An operator with private socket access can also use [the CLI](GO_CLI.md#iam-unblock-ip) for an address reset. Publishing definitions still enforces the factory protection on system objects and fields. Access to storage settings and access to stored content are independent.
+The [record authorization layer](../../mp-backend/internal/core/metadata/record_access.go) checks the module before applying object grants. Tasks covers Task, TaskFolder, TaskList, TaskBoard, TaskTag, TaskType, PlanningResource, ResourceSection, ResourceWorkingHours, Booking and Occupancy. User, Role and Group are shared identity objects with independent policies. All other record objects require CRM. A module grant and an object grant may come from different memberships. Without the module grant even an explicit object grant cannot open its records. Entering a module alone gives no access to its records.
+
+The [role publisher](../../mp-backend/internal/core/metadata/publication/role_definitions.go) upgrades previously accepted role definitions that predate these module grants. It enables both modules to preserve existing record permissions, leaves action management disabled and carries the old effective API key management grant into listing and issuance. Subsequent publications preserve explicit choices.
+
+General receives no other factory grants in the administrative sections. Changing ACLs or memberships and resetting a blocked IP through the web API require a human administrator. An operator with private socket access can also use [the CLI](GO_CLI.md#iam-unblock-ip) for an address reset. Publishing definitions still enforces the factory protection on system objects and fields. Access to storage settings and access to stored content are independent.
 
 Each factory resource declares its supported actions. Instance files under `custom/metadata/acl/files/` and `custom/metadata/acl/admin/` can override individual grants. For example, the following `acl/files/files.json` removes upload permission from General and leaves its inherited download permission in place.
 

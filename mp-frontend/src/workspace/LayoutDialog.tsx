@@ -21,7 +21,7 @@ import { catalogQuery, schemaQuery, useLabels, useSubject, type Screen } from '.
 import { useRelationColumns } from './useRelationColumns'
 
 type Props = Screen & {
-  layout: Layout; location: Location; variant: Variant; version: number
+  layout: Layout; location: Location; variant: Variant; version: number; templates?: Partial<Record<'compact' | 'detail', string>>
   onApply: (layout: Layout, tab: number) => void; onClose: () => void
   onPublish: (layout: Layout | null) => void; busy: boolean; error?: string; onDiscard: () => void
 }
@@ -198,7 +198,7 @@ export function LayoutDialog(props: Props) {
   const other = variant === 'compact' ? 'detail' : 'compact'
   const copy = useMutation({
     mutationFn: async () => {
-      const result = await readLayout(schema, other, new AbortController().signal)
+      const result = await readLayout(schema, other, new AbortController().signal, other, props.templates?.[other])
       if (!result.version || !result.layout) throw new Error(t('missingVariant'))
       return result.layout
     },
@@ -238,7 +238,8 @@ export function LayoutDialog(props: Props) {
   return <FieldSet usage="admin" layout="tile">
     <Modal open onClose={() => { if (!pending && !confirm) onClose() }} title={t('layoutOptions')}>
       <div className="grid w-xl max-w-full grid-cols-1 gap-3 p-3" inert={pending}>
-        <h2 className="font-semibold">{t('layoutOptions')} · {t('variant' + variant)}</h2>
+        <h2 className="font-semibold">{t('layoutOptions')} · {t('variant' + variant)}
+          {props.templates && ' · ' + t('taskTemplate')}</h2>
         <div className="flex flex-wrap gap-1">
           <ButtonControl label={t('baseLayout')} appearance={input} onClick={() => ask('baseLayout')} />
           <ButtonControl label={t('copyVariant') + ' · ' + t('variant' + other)} appearance={input} onClick={() => ask('copyVariant')} />
@@ -320,7 +321,8 @@ export function LayoutDialog(props: Props) {
                 return { tab: index, group: sectionGroups(page, s)[0] }
               })} />
           </div>
-          {select('widget', group.shape.widget.options, kind, pick)}
+          {select('widget', group.shape.widget.options.filter(key => schema.object === 'Task' ||
+            (key !== 'resources' && key !== 'taskContexts')), kind, pick)}
           <ButtonControl label={t('addWidget')} appearance={input} onClick={() => {
             if (kind === 'analytics') configure('new')
             else edit((_, page) => ({ tab: index, group: page.groups.push(blank(s, kind)) - 1 }))

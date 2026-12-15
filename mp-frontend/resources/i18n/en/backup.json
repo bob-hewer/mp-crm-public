@@ -118,6 +118,7 @@
   "backup.section.table": "Table",
   "backup.section.task": "Tasks",
   "backup.section.relation": "Related records",
+  "backup.automatic": "Automatic adjustments",
   "backup.warningGroup.access": "Access and data",
   "backup.warningGroup.settings": "Settings and behavior",
   "backup.warningGroup.appearance": "Appearance",
@@ -210,8 +211,8 @@
   "backup.warning.legacy_menu_link": "A navigation link was skipped because its address is unsupported.",
   "backup.warning.legacy_menu_duplicate": "A duplicate navigation entry for the same object was skipped.",
   "backup.warning.legacy_resource_calendar": "The option to hide a resource in the calendar was omitted.",
-  "backup.warning.legacy_object_tasks": "Links between records and tasks are transferred. Automatic creation and synchronization of a root task for the object are unavailable.",
-  "backup.warning.legacy_object_booking": "The object setting used to select the booking source was omitted. Existing bookings are imported separately.",
+  "backup.warning.legacy_object_tasks": "The task switch has an unknown format. Check the object settings.",
+  "backup.warning.legacy_object_booking": "The booking source switch has an unknown format. Check the object settings.",
   "backup.warning.legacy_object_schedule": "The schedule or deadline binding between the record and its task was omitted. Calendar fields and existing task dates are migrated separately.",
   "backup.warning.legacy_record_opening": "An unsupported card opening mode was skipped. Check how cards open for viewing and creation.",
   "backup.warning.legacy_view_options": "Some view options were skipped. Check the default view, columns and display settings.",
@@ -238,7 +239,7 @@
   "backup.warning.legacy_permission_folder": "A task list or folder has a missing owner or an owner other than its author. Owner-only grants were skipped to avoid giving the author additional access.",
   "backup.warning.legacy_setting": "Some system settings are unsupported.",
   "backup.warning.legacy_task_settings": "Some task board settings, stage transitions or resource assignments are unsupported.",
-  "backup.warning.legacy_task_location": "The original task location is kept for reference. Check list membership. Inbox placement follows the assignee and CRM placement follows record links.",
+  "backup.warning.legacy_task_location": "A task refers to a missing list or a disabled object. Inbox membership follows the assignee.",
   "backup.warning.legacy_task_reminder": "Some reminders cannot be transferred. Only one reminder for the assignee is supported, relative to the start, then the deadline or end if no start is set.",
   "backup.warning.legacy_task_repeat": "Some repeat rules have no exact equivalent. The affected tasks are transferred without automatic recurrence.",
   "backup.warning.legacy_task_repeat_history": "Tasks from past occurrences are preserved. Inactive repeat rules are omitted.",
@@ -266,5 +267,5 @@
   "backup.warningSetting.audit.read": "view the audit log",
   "backup.warningSetting.apiKeys.read": "view the API key list",
   "backup.warning.legacy_board_inactive": "Some positions belonged to a previous column. The original board already ignored them when sorting. The current stage is retained.",
-  "backup.warning.legacy_pipeline_presentation": "Stage history retains entry times and supplies stage durations. A single pipeline has no selector. Some placements or custom labels for these system fields were omitted."
+  "backup.warning.legacy_pipeline_presentation": "Entry and duration are available in the stage bar and history. Some standalone columns or labels have no equivalent."
 }

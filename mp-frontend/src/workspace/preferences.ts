@@ -15,11 +15,11 @@ export const widths = Array.from({ length: 13 }, (_, index) => 240 + index * 20)
 export const systemZone = Intl.DateTimeFormat().resolvedOptions().timeZone
 export const zones = [...new Set([systemZone, 'UTC', ...Intl.supportedValuesOf('timeZone')])]
 export const dayStart = /^([01]\d|2[0-3]):[0-5]\d$/
-const actions = z.array(z.enum(['read', 'update'])).optional()
+const actions = z.array(z.enum(['read', 'create', 'update'])).optional()
 const document = z.object({ revision: z.int().nonnegative(), values: z.record(z.string(), z.json()) })
 export const workspaceSnapshot = z.object({
   workspace: document.extend({ formatVersion: z.literal(1) }), personal: document, canManage: z.boolean(),
-  adminActions: z.object({ jobs: actions, metadata: actions, storage: actions, apiKeys: actions }).optional(),
+  adminActions: z.object({ jobs: actions, metadata: actions, storage: actions, apiKeys: actions, actions, crm: actions, tasks: actions }).optional(),
 })
 export type WorkspaceSnapshot = z.infer<typeof workspaceSnapshot>
 

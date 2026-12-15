@@ -203,6 +203,7 @@ func TestConcurrentRowProjectionsRespectCallerAndOwnership(t *testing.T) {
 	const trusted = secondID
 	catalog, err := metadata.LoadWithRoleKeys(resources.Factory(), fstest.MapFS{
 		"definition/objects/Order.json": {Data: []byte(`{"fields":{"amount":{"type":"currency"},"reference":{"type":"short_text","settings":{"protected":true}}}}`)},
+		"acl/admin/crm.json":            {Data: []byte(`{"sales":{"read":{}}}`)},
 		"acl/objects/Order.json": {Data: []byte(`{
             "sales":{"read":{"all":{"fieldAccess":{"amount":"own"}}}},
             "trusted":{"protected_fields":{"all":{}}}

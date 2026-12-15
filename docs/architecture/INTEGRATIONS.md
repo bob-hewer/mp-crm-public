@@ -4,7 +4,7 @@ External services use the [versioned HTTP API](API.md#route-families) under `/ap
 
 ## API key lifecycle
 
-A human administrator or a human with the [`admin/apiKeys` update grant](ACL.md#file-and-administration-permissions) can manage keys. Use the [browser session, trusted origin and CSRF header](AUTHENTICATION.md#request-protection). The [key repository](../../mp-backend/internal/postgres/record_keys.go) rechecks authority in the transaction.
+A human administrator can delegate [`admin/apiKeys` operations](ACL.md#file-and-administration-permissions) individually. Listing requires `read`, issuance requires `create`, and rotation and revocation require `update`. Use the [browser session, trusted origin and CSRF header](AUTHENTICATION.md#request-protection). The [key repository](../../mp-backend/internal/postgres/record_keys.go) rechecks authority in the transaction.
 
 | Browser request | Input | Result |
 | --- | --- | --- |
@@ -13,7 +13,7 @@ A human administrator or a human with the [`admin/apiKeys` update grant](ACL.md#
 | `POST /api/web/admin/api-keys/{id}/rotate` | Empty body, no query parameters or `Idempotency-Key`. | 200 with the same IDs and scopes and a fresh `token`. |
 | `DELETE /api/web/admin/api-keys/{id}` | The key ID from creation. | 204. Revocation keeps the API User for audit references. |
 
-The [integration list](../../mp-frontend/src/workspace/Integrations.tsx) reads administration metadata through the same grant as issuance. Each item contains `id`, `userId`, `name`, `scopes`, `createdAt` and, after revocation, `revokedAt`. Creation time belongs to the original API User and survives rotation. Items are newest first with key ID as a tie breaker. Use a case-insensitive name fragment of up to 160 characters. Pagination starts at offset 0 with 50 items. Limits range from 1 to 100 and offsets from 0 to 1,000,000. Refresh after a change because concurrent creation can move page boundaries.
+The [integration list](../../mp-frontend/src/workspace/Integrations.tsx) uses the read grant. An issuer without it sees the creation form and can retrieve the new credential once. The browser offers rotation and revocation for listed keys when the account also has update access. Each item contains `id`, `userId`, `name`, `scopes`, `createdAt` and, after revocation, `revokedAt`. Creation time belongs to the original API User and survives rotation. Items are newest first with key ID as a tie breaker. Use a case-insensitive name fragment of up to 160 characters. Pagination starts at offset 0 with 50 items. Limits range from 1 to 100 and offsets from 0 to 1,000,000. Refresh after a change because concurrent creation can move page boundaries.
 
 The React dialog owns the one-time value until it closes. It never writes the value into the key list or the mutation result cache. The [membership dialog](../../mp-frontend/src/workspace/Memberships.tsx) manages both human and API Users through [versioned membership changes](RECORDS.md#atomic-membership-edits) on Role and Group. Membership changes require their own administrative access and always use a reviewed source version. A human account block cannot suspend an API User. Key revocation is irreversible.
 

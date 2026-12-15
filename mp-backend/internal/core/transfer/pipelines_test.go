@@ -79,6 +79,24 @@ func TestLegacyPipelineCaptions(t *testing.T) {
 	requireLayoutWarning(t, result, "legacy_ui_translation", WarningLocation{Object: "Deal", Field: "removed", Section: "translations", Setting: "ru"})
 }
 
+func TestLegacyPipelineCardPlacementsUseStageStrip(t *testing.T) {
+	sections := pipelineSections()
+	cat := publishPipelinePresentation(t, sections)
+	for _, kind := range []string{"compact", "detail", "create"} {
+		sections["layout:Deal:"+kind] = []byte(`{"entity":"Deal","kind":"` + kind + `","formatVersion":3,
+			"fields":["pipeline","stageEnteredAt","stageDuration"]}`)
+	}
+	result, err := ConvertPresentation(cat, sections)
+	if err != nil || len(result.Warnings) != 0 || len(result.Layouts) != 3 {
+		t.Fatal(err, result.WarningDetails, result.Layouts)
+	}
+	for _, entry := range result.Layouts {
+		if entry.Layout.Fields == nil || len(entry.Layout.Fields) != 0 {
+			t.Fatal(entry)
+		}
+	}
+}
+
 func TestLegacyPipelinePlacementsFollowConfiguredRoles(t *testing.T) {
 	sections := pipelineSections()
 	sections["pipeline:Deal"] = bytes.Replace(sections["pipeline:Deal"], []byte(`"configuration":{`),
@@ -94,14 +112,11 @@ func TestLegacyPipelinePlacementsFollowConfiguredRoles(t *testing.T) {
 	sections["layout:Deal:create"] = []byte(`{"entity":"Deal","kind":"create","formatVersion":3,"fields":["elapsed"]}`)
 	sections["layout:Deal:mobile_detail"] = []byte(`{"entity":"Deal","kind":"mobile_detail","formatVersion":3,"fields":["stageDuration","status","flow"]}`)
 	result, err := ConvertPresentation(cat, sections)
-	if err != nil || !slices.Equal(result.Warnings, []string{"legacy_pipeline_presentation"}) || result.WarningDetails[0].Count != 4 ||
+	if err != nil || !slices.Equal(result.Warnings, []string{"legacy_pipeline_presentation"}) || result.WarningDetails[0].Count != 1 ||
 		len(result.Layouts) != 2 || len(result.Preferences) != 1 {
 		t.Fatal(err, result.WarningDetails, len(result.Layouts))
 	}
 	requireLayoutWarning(t, result, "legacy_pipeline_presentation", WarningLocation{Object: "Deal", Field: "flow", Section: "list", Setting: "columns"})
-	requireLayoutWarning(t, result, "legacy_pipeline_presentation", WarningLocation{Object: "Deal", Field: "since", Section: "detail", Setting: "fields"})
-	requireLayoutWarning(t, result, "legacy_pipeline_presentation", WarningLocation{Object: "Deal", Field: "elapsed", Section: "create", Setting: "fields"})
-	requireLayoutWarning(t, result, "legacy_pipeline_presentation", WarningLocation{Object: "Deal", Field: "flow", Section: "detail", Setting: "mobile"})
 	if cat.Translations("Deal")["en"].Fields["stageDuration"] != "Custom duration" ||
 		result.Layouts[0].Layout.Fields == nil || len(result.Layouts[0].Layout.Fields) != 0 ||
 		!slices.Equal(result.Layouts[1].Layout.Fields, []string{"stageDuration", "status"}) {

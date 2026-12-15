@@ -115,7 +115,7 @@ func (s *Service) LoadAccepted(ctx context.Context) error {
 	// A changed factory recipe can require migration even if the effective
 	// grants and the SQL model still have the same digest.
 	changes := Changes{}
-	if _, _, err := src.roleDefinitions(&changes, roles, true); err != nil {
+	if _, _, err := src.roleDefinitions(c, &changes, roles, true); err != nil {
 		return err
 	}
 	if len(roles) != 0 || changes.count() != 0 {

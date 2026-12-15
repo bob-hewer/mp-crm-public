@@ -5,6 +5,7 @@ import type { SharedBooking } from '../ui/calendar/AssignmentTimeline'
 import type { Interval } from './calendar-model'
 import { canPlanTaskField, type TaskChange, type TaskRights } from './task-model'
 import type { Schema } from './schema'
+import { categoryName, categoryOf, isWipOnly, resourceLimit, resourceName } from './useResourceSections'
 
 type Project = ReturnType<typeof ganttModel>
 const bar = color({ palette: 'blue', shade: '500' })
@@ -91,28 +92,59 @@ export function occupancyWindows(range: Interval, ids: string[]) {
 
 // The task endpoint edits assignees (User). Only rows representing a
 // readable User are valid destinations. A room or device is a reservation.
-export function resourceModel(project: Project, resources: RecordRow[], bookings: RecordRow[], text: (key: string) => string) {
+export function resourceModel(project: Project, resources: RecordRow[], bookings: RecordRow[], text: (key: string) => string,
+  sections?: ReadonlyMap<string, RecordRow>, complete = true) {
   const users = new Map(project.users)
   const limits = new Map<string, number>()
   const lanes = new Map<string, string>()
+  const titles = new Map<string, string>()
   const choices = new Set<string>()
+  const people = new Map<string, RecordRow>()
+  const count = new Map<string, number>()
+  for (const resource of resources) {
+    if (value(resource, 'kind') !== 'person') continue
+    people.set(resource.id, resource)
+    const user = related(resource, 'contact')
+    if (user) count.set(user, (count.get(user) ?? 0) + 1)
+  }
   const rows = resources.map(row => {
     const kind = value(row, 'kind')
     const person = kind === 'person' && related(row, 'contact')
-    const id = person && !choices.has(person) ? person : 'resource:' + row.id
+    // Sharing a user lane is safe only when the complete visible catalog
+    // has exactly one role for that account. Page order cannot select a role.
+    const id = person && complete && count.get(person) === 1 ? person : 'resource:' + row.id
     const title = value(row, 'name') ?? row.id
     choices.add(id)
     lanes.set(row.id, id)
-    if (person && id === person) users.set(person, value(row, 'contactName') ?? title)
-    if (visible(row, 'capacity') && typeof row.values.capacity === 'number') limits.set(id, row.values.capacity)
+    titles.set(id, resourceName(row, sections))
+    if (person && !users.has(person)) users.set(person, value(row, 'contactName') ?? person)
+    const limit = resourceLimit(row, sections)
+    if (!isWipOnly(row, sections) && visible(row, 'capacity') && typeof row.values.capacity === 'number') {
+      limits.set(id, Math.min(row.values.capacity, limit ?? row.values.capacity))
+    } else if (limit !== undefined) limits.set(id, limit)
     const section = related(row, 'section')
+    const folder = categoryOf(row, sections)
     const type = kind && ['person', 'place', 'equipment'].includes(kind) ? kind : 'resource'
-    const category = { id: section ?? type, title: section && value(row, 'sectionName') || text(type) }
+    const category = { id: section ?? type, title: folder ? categoryName(folder) : section && value(row, 'sectionName') || text(type) }
     return { id, title, category, eventColor: bar }
   })
   for (const [id, title] of users) {
-    if (!choices.has(id)) rows.push({ id, title, category: { id: 'assignee', title: text('people') }, eventColor: bar })
+    if (!choices.has(id)) {
+      titles.set(id, title)
+      rows.push({ id, title, category: { id: 'assignee', title: text('people') }, eventColor: bar })
+    }
   }
+  const tasks = project.tasks.map(task => {
+    const row = project.records.get(task.id)!
+    const requests = row.values.requestedPerformers
+    if (!visible(row, 'requestedPerformers') || !Array.isArray(requests) || requests.length !== 1) return task
+    const role = requests[0]
+    if (!role || typeof role !== 'object' || Array.isArray(role) || role.canOpen !== true || typeof role.id !== 'string') return task
+    const person = people.get(role.id)
+    const unassigned = visible(row, 'assignee') && row.values.assigneeId === null && row.values.assigneeName == null
+    if (!person || !unassigned && (!task.assignee || task.assignee !== related(person, 'contact'))) return task
+    return { ...task, assignee: lanes.get(person.id) }
+  })
   const reservations: SharedBooking[] = bookings.flatMap(row => {
     const resource = visible(row, 'resource') && value(row, 'resourceId')
     const assignee = resource && lanes.get(resource)
@@ -123,7 +155,7 @@ export function resourceModel(project: Project, resources: RecordRow[], bookings
     const title = text('reserved') + ' · ' + (value(row, 'name') ?? row.id) + units
     return [{ id: row.id, title, start, end, assignee, color: occupancy }]
   })
-  return { users, rows, reservations, limits }
+  return { users, rows, reservations, limits, tasks, titles }
 }
 
 export function changesForPlan(schema: Schema, project: Project, next: readonly GanttTask[], rights: TaskRights,

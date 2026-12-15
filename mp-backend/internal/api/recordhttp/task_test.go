@@ -37,6 +37,10 @@ func (taskWebRepo) TaskContext(context.Context, access.Principal, string, int64,
 	return nil
 }
 
+func (taskWebRepo) TaskContexts(context.Context, access.Principal, string, int) (tasks.ContextPage, error) {
+	return tasks.ContextPage{Items: []tasks.Context{}}, nil
+}
+
 func (taskWebRepo) TaskSeen(context.Context, access.Principal, string, int64) error { return nil }
 
 func TestTaskRoutesRequireExplicitTypedRequests(t *testing.T) {
@@ -54,6 +58,11 @@ func TestTaskRoutesRequireExplicitTypedRequests(t *testing.T) {
 		{"query", `{"scope":"inbox","limit":7,"includeTotal":"true"}`, false},
 		{"preview", plan, true}, {"apply", plan, false}, {"preview", `{"changes":[]}`, false},
 		{"seen", `{"id":"` + id + `","version":2}`, true},
+		{"contexts", `{"id":"` + id + `"}`, true},
+		{"contexts", `{"id":"` + id + `","offset":25}`, true},
+		{"contexts", `{"id":"` + id + `","offset":null}`, false},
+		{"contexts", `{"id":"` + id + `","offset":-1}`, false},
+		{"contexts", `{"id":"` + id + `","extra":true}`, false},
 		{"context", `{"id":"` + id + `","version":2,"object":"Note","recordId":"` + records.NewID() + `","remove":false}`, true},
 	} {
 		path := "/tasks/" + tc.op

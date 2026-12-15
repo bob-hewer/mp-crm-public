@@ -57,7 +57,7 @@ func TestDelegatedSettingsMutationsPinPriorGrantsUntilCommit(t *testing.T) {
 		for _, key := range []string{"general", "settings_manager"} {
 			files[metadata.RoleDefinitionPath(key)] = &fstest.MapFile{Data: starter}
 		}
-		for k, actions := range map[string][]string{"storage": {"read"}, "metadata": {"update"}, "apiKeys": {"update"}} {
+		for k, actions := range map[string][]string{"storage": {"read"}, "metadata": {"update"}, "apiKeys": {"create", "update"}} {
 			if k == "storage" && grantUpdate {
 				actions = append(actions, "update")
 			}
@@ -135,6 +135,9 @@ func TestDelegatedSettingsMutationsPinPriorGrantsUntilCommit(t *testing.T) {
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := accounts.ListRecordKeys(ctx, human, "", 10, 0); !errors.Is(err, iam.ErrKeyForbidden) {
+		t.Fatal("management without list permission", err)
 	}
 	key, err := accounts.IssueRecordKey(ctx, human, "Managed key", []string{iam.RecordReadScope})
 	if err != nil {
