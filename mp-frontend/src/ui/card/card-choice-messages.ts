@@ -1,10 +1,11 @@
 import { setupI18n } from '@lingui/core'
+import { compileCatalog } from '../../i18n-catalog'
 import { useMemo } from 'react'
 import en from '../../../resources/i18n/en/card-choices.json'
 import ru from '../../../resources/i18n/ru/card-choices.json'
 import type { InterfaceLocale } from '../InterfaceSettings'
 
-const messages = { en, ru: ru satisfies typeof en }
+const messages = { en: compileCatalog(en), ru: compileCatalog(ru satisfies typeof en) }
 
 export function useCardChoiceLabels(locale: InterfaceLocale) {
   return useMemo(() => {

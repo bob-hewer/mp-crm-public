@@ -76,7 +76,7 @@
   "workflows.expression": "Formula",
   "workflows.ref": "Reference",
   "workflows.literal": "Text value",
-  "workflows.expressionHelp": "Use braces around values, for example {fetch.amount} > 10.",
+  "workflows.expressionHelp": "Use braces around values, for example '{fetch.amount}' > 10.",
   "workflows.refHelp": "Use a parameter, context or earlier step, for example input.title, context.actor or fetch.version.",
   "workflows.start": "First step",
   "workflows.selected": "Selected step",

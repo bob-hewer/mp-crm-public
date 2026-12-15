@@ -1119,7 +1119,9 @@ test('one live row can be selected in a table and opened from the line or galler
   await expect(page).toHaveURL('/crm/Order/record/' + id)
 })
 
-test('CSV import offers Windows-1251 only in legacy mode and reviews the new format before applying', async ({ page }) => {
+for (const locale of ['en', 'ru']) test('CSV import offers Windows-1251 only in legacy mode and reviews the new format before applying · ' + locale, async ({ page, iam }) => {
+  iam.preferences = { locale }
+  const ru = locale === 'ru'
   const digest = '3'.repeat(64)
   const requests: string[] = []
   await page.route('**/api/web/jobs/imports/*', async route => {
@@ -1146,27 +1148,27 @@ test('CSV import offers Windows-1251 only in legacy mode and reviews the new for
       digest: options.mapping ? digest : undefined } })
   })
   await page.goto('/crm/Order')
-  await page.getByRole('tab', { name: 'Table' }).hover()
-  await page.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'Import and export' }).click()
+  await page.getByRole('tab', { name: ru ? 'Таблица' : 'Table' }).hover()
+  await page.getByRole('button', { name: ru ? 'Настройки представления' : 'View options' }).click()
+  await page.getByRole('menuitem', { name: ru ? 'Импорт и экспорт' : 'Import and export' }).click()
   const modal = page.getByRole('dialog')
-  await modal.getByRole('button', { name: 'Import', exact: true }).click()
-  await modal.getByLabel('Worksheet').setInputFiles({ name: 'test.csv', mimeType: 'text/csv', buffer: Buffer.from('Subject\nTrial') })
-  const legacy = modal.getByRole('checkbox', { name: /Legacy worksheet/ })
-  const encoding = modal.getByRole('combobox', { name: 'Encoding' })
+  await modal.getByRole('button', { name: ru ? 'Импорт' : 'Import', exact: true }).click()
+  await modal.getByLabel(ru ? 'Файл таблицы' : 'Worksheet').setInputFiles({ name: 'test.csv', mimeType: 'text/csv', buffer: Buffer.from('Subject\nTrial') })
+  const legacy = modal.getByRole('checkbox', { name: ru ? /Старый формат таблицы/ : /Legacy worksheet/ })
+  const encoding = modal.getByRole('combobox', { name: ru ? 'Кодировка' : 'Encoding' })
   await expect(encoding).toHaveCount(0)
   await legacy.click()
   await encoding.click()
   await page.getByRole('option', { name: 'windows-1251' }).click()
-  await modal.getByRole('button', { name: 'Read columns' }).click()
+  await modal.getByRole('button', { name: ru ? 'Прочитать столбцы' : 'Read columns' }).click()
   await expect(modal.getByText('Trial')).toBeVisible()
   await legacy.click()
   await expect(encoding).toHaveCount(0)
   await expect(modal.getByText('Trial')).toHaveCount(0)
-  await modal.getByRole('button', { name: 'Read columns' }).click()
-  await modal.getByRole('button', { name: 'Validate rows' }).click()
-  await modal.getByRole('button', { name: 'Start import' }).click()
-  await expect(modal.getByText('Processed rows: 1')).toBeVisible()
+  await modal.getByRole('button', { name: ru ? 'Прочитать столбцы' : 'Read columns' }).click()
+  await modal.getByRole('button', { name: ru ? 'Проверить строки' : 'Validate rows' }).click()
+  await modal.getByRole('button', { name: ru ? 'Запустить импорт' : 'Start import' }).click()
+  await expect(modal.getByText(ru ? 'Обработано строк: 1' : 'Processed rows: 1')).toBeVisible()
   expect(requests).toEqual(['read', 'read', 'validate', 'apply'])
 })
 
