@@ -9,6 +9,7 @@ import (
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/expressions"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
 
@@ -82,12 +83,20 @@ func (b Board) Pages() ([]records.Query, error) {
 }
 
 type Dataset struct {
-	Object   string        `json:"object"`
-	Kind     string        `json:"kind"`
-	Query    records.Query `json:"query"`
-	GroupBy  []string      `json:"groupBy,omitempty"`
-	Measures []Measure     `json:"measures,omitempty"`
-	Before   int64         `json:"before,omitempty"`
+	Object    string        `json:"object"`
+	Kind      string        `json:"kind"`
+	Query     records.Query `json:"query"`
+	MembersOf *Membership   `json:"membersOf,omitempty"`
+	GroupBy   []string      `json:"groupBy,omitempty"`
+	Measures  []Measure     `json:"measures,omitempty"`
+	Before    int64         `json:"before,omitempty"`
+}
+
+// Membership identifies a saved card and a plural relation on it. Dataset.Object
+// selects one target type even for a polymorphic relation.
+type Membership struct {
+	Target
+	Field string `json:"field"`
 }
 
 type Measure struct {
@@ -113,14 +122,18 @@ type ActivityPage struct {
 }
 
 type Group struct {
-	Keys      []any         `json:"keys"`
-	Values    []any         `json:"values"`
-	Drilldown records.Query `json:"drilldown"`
+	Keys      []any          `json:"keys"`
+	Values    []any          `json:"values"`
+	Drilldown *records.Query `json:"drilldown,omitempty"`
 }
 
 func (d Dataset) Validate() error {
 	q := d.Query
 	if d.Before != 0 && d.Kind != "activity" || q.CountOnly || q.CandidateField != "" || q.Source != nil {
+		return records.ErrInvalid
+	}
+	if m := d.MembersOf; m != nil && (d.Kind != "metric" && d.Kind != "records" || !metadata.ValidObjectKey(m.Object) ||
+		!records.ValidID(m.ID) || m.Version <= 0 || m.Version > records.MaxSafeInteger || m.Field == "") {
 		return records.ErrInvalid
 	}
 	switch d.Kind {
@@ -165,11 +178,20 @@ func (d Dataset) Validate() error {
 	return nil
 }
 
-func (d Dataset) Drilldown(keys []any) (records.Query, error) {
+func (d Dataset) Drilldown(keys []any) (*records.Query, error) {
+	// The table query has no membership operand. Returning an ordinary
+	// drilldown would silently include unrelated rows.
+	if d.MembersOf != nil {
+		return nil, nil
+	}
 	q := d.Query
 	// A caller opens the group in its own table and chooses columns there.
 	q.Fields = []string{}
-	return drilldown(q, d.GroupBy, keys)
+	result, err := drilldown(q, d.GroupBy, keys)
+	if err != nil {
+		return nil, err
+	}
+	return &result, nil
 }
 
 func drilldown(q records.Query, fields []string, values []any) (records.Query, error) {

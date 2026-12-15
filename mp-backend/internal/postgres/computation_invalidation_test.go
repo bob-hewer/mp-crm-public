@@ -79,6 +79,121 @@ func TestCalculationDomain(t *testing.T) {
 	}
 }
 
+func TestOrdinaryFormulaTargetCodecAndRollback(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Proposal.json": {Data: []byte(`{"fields":{
+		"base":{"type":"decimal"},
+		"qty":{"type":"integer","settings":{"formula":{"enabled":true,"expression":"{base} / 2"}}},
+		"payment":{"type":"currency","settings":{"currency":"RUB","formula":{"enabled":true,"expression":"{base}"}}},
+		"amount":{"type":"decimal","settings":{"formula":{"enabled":true,"expression":"{paymentValue}"}}},
+		"code":{"type":"short_text","settings":{"formula":{"enabled":true,"expression":"{paymentCurrency}"}}},
+		"source":{"type":"short_text"},
+		"recipient":{"type":"email","settings":{"formula":{"enabled":true,"expression":"{source}"}}},
+		"display":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"Send to {recipient}"}}},
+		"manual":{"type":"short_text","settings":{"formula":{"enabled":false,"expression":"{source}"}}}
+	}}`)}})
+	type obj = map[string]any
+	node := records.Node{Object: "Proposal", ID: records.NewID(), Values: obj{"name": "Sample", "base": "4", "source": "mail@EXAMPLE.ORG", "manual": "original"}}
+	want := obj{"qty": int64(2), "paymentValue": "4", "paymentCurrency": "RUB", "amount": "4", "code": "RUB", "recipient": "mail@example.org", "display": "Send to mail@example.org"}
+	check := func(values obj) {
+		t.Helper()
+		for key, value := range want {
+			if got, ok := values[key]; !ok || value != got {
+				t.Fatalf("want %s = %#v, got %+v", key, value, values)
+			}
+		}
+	}
+	projection, err := repo.ProjectDraft(ctx, p, node, nil, nil)
+	if err != nil || len(projection.Preview) != 1 || len(projection.Issues) != 0 {
+		t.Fatal(projection, err)
+	}
+	check(projection.Preview[0].Values)
+	row, err := repo.Create(ctx, p, node.Object, records.Change{ID: node.ID, Values: node.Values})
+	if err != nil || row.Values["manual"] != "original" {
+		t.Fatal(row, err)
+	}
+	check(row.Values)
+	for _, invalid := range []obj{{"base": "3"}, {"source": "invalid"}} {
+		node.Values, node.Version = invalid, row.Version
+		projection, err := repo.ProjectDraft(ctx, p, node, nil, nil)
+		if err != nil || len(projection.Issues) == 0 || projection.Issues[0].Code != "calculation_failed" {
+			t.Fatal("invalid draft", projection, err)
+		}
+		if _, err := repo.Update(ctx, p, node.Object, node.ID, records.Change{Version: row.Version, Values: invalid}); !errors.Is(err, records.ErrInvalid) {
+			t.Fatal("invalid formula assignment", err)
+		}
+		after, err := repo.Get(ctx, p, node.Object, node.ID)
+		if err != nil || after.Version != row.Version || after.Values["base"] != "4" {
+			t.Fatal("source changed", after, err)
+		}
+		check(after.Values)
+	}
+	row, err = repo.Update(ctx, p, node.Object, node.ID, records.Change{Version: row.Version, Values: obj{"base": nil}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Arithmetic treats a missing numerator as zero. A direct reference
+	// to a null amount clears both of the currency field's columns.
+	want["qty"] = int64(0)
+	for _, key := range []string{"paymentValue", "paymentCurrency", "amount", "code"} {
+		want[key] = nil
+	}
+	check(row.Values)
+}
+
+func TestOrdinaryFormulaPublication(t *testing.T) {
+	ctx := t.Context()
+	defs := func(source string) fstest.MapFS {
+		return fstest.MapFS{"definition/objects/Proposal.json": {Data: []byte(fmt.Sprintf(`{"fields":{
+		 "units":{"type":"integer"},
+		 "qty":{"type":"integer","settings":{"formula":{"enabled":%t,"expression":"%s"}}},
+		 "copy":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{qty}"}}}
+		}}`, source != "", source))}}
+	}
+	repo, _, p := aclRecordFixture(t, defs(""))
+	row := fCreate(t, repo.RecordRepository, p, "Proposal", map[string]any{"name": "Sample", "units": 3, "qty": 9})
+	publish := func(source string) error {
+		next, err := metadata.Load(resources.Factory(), defs(source))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.service.PublishCatalog(ctx, next, false); err != nil {
+			return err
+		}
+		repo.catalog = next
+		repo.service.PrepareRecordModel(next)
+		return nil
+	}
+	check := func(want int64) {
+		t.Helper()
+		got, err := repo.Get(ctx, p, "Proposal", row.ID)
+		if err != nil || got.Values["qty"] != want || got.Values["copy"] != want {
+			t.Fatalf("want %d, got %+v %v", want, got, err)
+		}
+	}
+	check(9)
+	if err := publish("{units} * 2"); err != nil {
+		t.Fatal(err)
+	}
+	check(6)
+	if err := publish("{units} / 2"); err != nil {
+		issue, ok := metadata.ObjectChangeIssue(err)
+		if !ok || issue.Path != "/fields/qty/settings/formula/expression" || issue.Code != "calculation_failed" {
+			t.Fatal(issue, err)
+		}
+	} else {
+		t.Fatal("fractional integer formula published")
+	}
+	check(6)
+	if err := publish(""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Update(ctx, p, "Proposal", row.ID, records.Change{Version: row.Version, Values: map[string]any{"qty": 7}}); err != nil {
+		t.Fatal(err)
+	}
+	check(7)
+}
+
 func TestCalculationScaleAtVirtualBoundary(t *testing.T) {
 	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Proposal.json": {Data: []byte(`{"fields":{
  "price":{"type":"decimal"},

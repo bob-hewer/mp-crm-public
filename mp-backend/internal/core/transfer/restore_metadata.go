@@ -123,11 +123,6 @@ func (p *RestorePlan) adaptDefinitions(current *metadata.Catalog, sections map[s
 			if !exists {
 				continue
 			}
-			// Ordinary inputs keep their historical column values. The native
-			// calculation plan only refreshes derived result attributes.
-			if property(f, "formula")["enabled"] == true && !(len(ft.Attributes) == 1 && ft.Attributes[0].Kind == "result") {
-				p.Warn("legacy_formula_stored")
-			}
 			for setting, value := range property(f, "config") {
 				if _, ok := ft.Settings[setting]; !ok && value == nil {
 					delete(property(f, "config"), setting)

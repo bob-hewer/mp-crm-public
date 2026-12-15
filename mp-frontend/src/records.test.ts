@@ -1,5 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { createRecordPatcher, getRecord, queryAttachmentTree, queryCardTasks, queryRecords, recordNeedsReload, RecordRequestError, request, requestRaw, searchRecords } from './records'
+import {
+  createRecordPatcher, draftMembers, getRecord, linkedMemberPatch, queryAttachmentTree, queryCardTasks, queryRecords,
+  recordDraft, recordNeedsReload, RecordRequestError, request, requestRaw, searchRecords,
+} from './records'
 
 const record = {
   object: 'Project', id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', version: 3, csrfToken: 'session-csrf',
@@ -417,4 +420,16 @@ it('creates and links a member in one versioned graph and rejects obsolete membe
   })
   await expect(patch.createMember('people', 3, [], child, false)).rejects.toMatchObject({ status: 409 })
   expect(fetch).toHaveBeenCalledTimes(1)
+})
+
+it('projects only matching draft preview and rule states and does not submit those values with a polymorphic child', () => {
+  const child = { object: 'Person', id: '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a', values: { name: 'Anna' } }
+  const draft = recordDraft.parse({ id: record.id, revision: 3, values: {}, related: [child],
+    preview: [{ ...child, object: 'Team', values: { code: 'Wrong' } }, { ...child, values: { code: 'P1' } }],
+    relatedRuleStates: [{ object: child.object, id: child.id, ruleStates: { name: { required: true } } }] })
+  expect(draftMembers(draft)).toEqual([{ ...child, values: { ...child.values, code: 'P1' }, ruleStates: { name: { required: true } } }])
+  const link = { id: child.id, parentType: 'Person' }
+  expect(linkedMemberPatch('contacts', [], child, true)).toEqual({ values: { contacts: [link] }, related: [child] })
+  expect(linkedMemberPatch('contacts', [link], child, true)).toEqual({ values: { contacts: [link] }, related: [child] })
+  expect(recordDraft.safeParse({ ...draft, related: [{ ...child, version: 1 }] }).success).toBe(false)
 })

@@ -37,6 +37,7 @@ type Options = FieldControl & Selection & {
 
 type Single = Options & {
   presentation?: 'link' | 'tag'
+  replaceDraftValue?: boolean
   value: RelationValue | null
   onValueChange: (value: RelationRecord | null) => void
 }
@@ -229,7 +230,7 @@ function RelationEditor(props: Single | Multiple) {
   const disabled = useControlDisabled(disabledProp)
   const field = useFieldSession()
   const missingIdentity = value && !hasTarget(value, polymorphic)
-  const staticValue = readOnly || missingIdentity
+  const staticValue = readOnly || missingIdentity && (multiple || !props.replaceDraftValue)
   const frame = controlProps(staticValue ? readOnlyAppearance(appearance) : appearance)
   const focusOnClear = useRef(false)
   const input = useRef<HTMLInputElement>(null)

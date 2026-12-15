@@ -240,3 +240,72 @@ func TestRestoreArchiveSingleUseWithoutCatalogChange(t *testing.T) {
 		t.Fatal("installation already migrated", err)
 	}
 }
+
+func TestRestoreArchiveFormulaTitle(t *testing.T) {
+	f := publishedFactoryFixture(t)
+	ctx := t.Context()
+	type obj = map[string]any
+	admin, id := records.NewID(), records.NewID()
+	const source = `let result = ""; let first = ""; let last = ""; let middle = "";
+		if (a != null) { first = a; }
+		if (b != null) { last = " " + b; }
+		if (c != null) { middle = " " + c; }
+		result = first + middle + last; return result;`
+	archive := migrationArchive(t, obj{
+		"access":       obj{},
+		"records:User": obj{admin: obj{"identity": obj{"id": admin}, "values": obj{"record_id": admin, "accountType": "human", "displayName": "Owner", "isSystemAdministrator": true}, "relations": obj{}}},
+		"entity:Client": obj{"key": "Client", "formatVersion": 2, "titleField": "name", "fields": obj{
+			"name": obj{"type": "short_text", "formula": obj{"enabled": true, "expression": source}},
+			"a":    obj{"type": "short_text"}, "b": obj{"type": "short_text"}, "c": obj{"type": "short_text"},
+			"caption": obj{"type": "short_text", "formula": obj{"enabled": true, "expression": `return name + "!";`}},
+		}},
+		"records:Client": obj{id: obj{"identity": obj{"id": id, "version": 5, "created_by_user_id": admin},
+			"values": obj{"record_id": id, "name": "Historic", "caption": "Historic!", "a": "A", "b": "B"}, "relations": obj{}}},
+	})
+	process := func(digest string) (transfer.Review, error) {
+		return archive.Process(ctx, f.actor, transfer.Selection{Restore: true}, digest, f.catalog, f.repo)
+	}
+	preview, err := process("")
+	if err != nil || len(preview.Warnings) != 0 {
+		t.Fatal(preview.Warnings, err)
+	}
+	if _, err := process(preview.Digest); err != nil {
+		t.Fatal(err)
+	}
+	f.launch(t)
+	view, err := f.repo.RecordSchema(ctx, f.actor, "Client")
+	if err != nil || view.TitleField != "name" || view.Fields["name"].Create || view.Fields["name"].Update {
+		t.Fatal(view.TitleField, view.Fields["name"], err)
+	}
+	saved, err := f.repo.Get(ctx, f.actor, "Client", id)
+	if err != nil || saved.Values["name"] != "Historic" || saved.Version != 5 {
+		t.Fatal(saved, err)
+	}
+	if _, err := f.repo.Update(ctx, f.actor, "Client", id, records.Change{Version: saved.Version, Values: obj{"name": "manual"}}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatalf("manual formula edit: %v", err)
+	}
+	check := func(n records.Node, want string) {
+		t.Helper()
+		out, err := f.repo.ProjectDraft(ctx, f.actor, n, nil, nil)
+		if err != nil || len(out.Preview) != 1 || out.Preview[0].Values["name"] != want || out.Preview[0].Values["caption"] != want+"!" {
+			t.Fatal("preview", out, err)
+		}
+		change := records.Change{Version: n.Version, Values: n.Values}
+		var row records.Row
+		if n.Version == 0 {
+			change.ID = n.ID
+			row, err = f.repo.Create(ctx, f.actor, n.Object, change)
+		} else {
+			row, err = f.repo.Update(ctx, f.actor, n.Object, n.ID, change)
+		}
+		if err != nil || row.Values["name"] != want || row.Values["caption"] != want+"!" {
+			t.Fatal("write", row, err)
+		}
+		got, err := f.repo.Get(ctx, f.actor, n.Object, n.ID)
+		if err != nil || got.Values["name"] != want || got.Values["caption"] != want+"!" {
+			t.Fatal("read", got, err)
+		}
+	}
+	check(records.Node{Object: "Client", ID: id, Version: saved.Version, Values: obj{"c": "C"}}, "A C B")
+	check(records.Node{Object: "Client", ID: records.NewID(), Values: obj{"a": nil, "b": "B", "c": ""}}, "  B")
+}

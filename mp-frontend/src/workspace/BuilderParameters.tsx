@@ -15,7 +15,7 @@ export type FieldParameters = {
   dark: boolean; csrfToken: string; type: string; field: FieldSummary; settings: Settings; update: (next: Settings) => void
   fieldTypes: Manager['fieldTypes']; drafts?: DraftField[]
   optionValues?: Settings[string][]
-  object: string; objects: ObjectSummary[]; local: string[]; stage?: boolean; creating?: boolean
+  object: string; objects: ObjectSummary[]; local: string[]; stage?: boolean; creating?: boolean; required?: boolean
 }
 
 export function declaredMembers(field: FieldSummary, key: string) {
@@ -72,13 +72,16 @@ export function BuilderParameters(props: FieldParameters) {
   const { b } = useBuilderLabels(dark)
   const can = (name: string) => setting(field, name)?.editable
   const write = (key: string, value?: Settings[string]) => update(withSetting(settings, key, value))
+  const descriptor = props.fieldTypes.find(item => item.key === type)
+  const formula = !stage && can('formula') && !computed.has(type) && !descriptor?.composition?.collection
+  const automatic = formula && objectValue(settings.formula).enabled === true
   const flags = ['nullable', 'allowCreate', 'relativeDisplay', 'preserveEmpty']
     .concat(creating ? ['showInFeed', 'hidden', ...(stage ? [] : ['allowCustomOptions'])] : []).filter(can)
   const service = objectValue(settings.workflowService)
   const ints = ['start', 'digits', 'precision', ...(creating ? ['minLength', 'maxLength', 'minItems', 'maxItems'] : [])]
   const limits = ['min', 'max', ...ints].filter(can)
   return <>
-    {computed.has(type) && <BuilderCalculation {...props} />}
+    {(computed.has(type) || formula) && <BuilderCalculation {...props} />}
     <div className="grid gap-3 empty:hidden sm:grid-cols-2">
       {limits.map(key => {
         const value = settings[key]
@@ -112,7 +115,7 @@ export function BuilderParameters(props: FieldParameters) {
       {can('workflowService') && Object.hasOwn(declaredMembers(field, 'workflowService'), 'publishExternal') &&
         <Toggle dark={dark} label={b('workflowService.publishExternal')} checked={service.publishExternal === true}
           change={publishExternal => write('workflowService', { ...service, publishExternal })} />}
-      {!stage && can('defaultValue') && defaultTypes.has(type) && <DefaultValue key={type} {...props} />}
+      {!automatic && !stage && can('defaultValue') && defaultTypes.has(type) && <DefaultValue key={type} {...props} />}
     </div>
   </>
 }

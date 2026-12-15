@@ -9,7 +9,7 @@ import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { BuilderParameters } from './BuilderParameters'
 import { BuilderFieldPreview } from './BuilderFieldPreview'
 import {
-  choices, destinations, generated, relation, relationType, setting, withSetting,
+  choices, destinations, generated, objectValue, relation, relationType, setting, withSetting,
   type DraftField, type Manager, type ObjectSummary, type Settings,
 } from './builder-model'
 import { useLabels } from './runtime'
@@ -46,7 +46,7 @@ export function Choice({ items, display, value, change, ...props }: Entry & {
 }
 
 export function Toggle({ checked, change, ...props }: {
-  dark: boolean; label: string; checked: boolean; change: (checked: boolean) => void
+  dark: boolean; label: string; disabled?: boolean; checked: boolean; change: (checked: boolean) => void
 }) {
   return <CrmField {...props} standalone hideLabel widthUnits="full" fieldType="boolean">
     {control => <SwitchControl {...control} checked={checked} onCheckedChange={change}
@@ -140,7 +140,7 @@ export function FieldEditor({ dark, csrfToken, field, types, targets, object, ob
         change={pipeline => update({ pipeline, reopen: false, required: false, when: '',
           settings: withSetting(field.settings, 'defaultValue', undefined) })} />}
       {field.pipeline && <Toggle dark={dark} label={b('reopen')} checked={field.reopen} change={reopen => update({ reopen })} />}
-      {!generated.has(field.type) && field.type !== 'image' && !field.pipeline && (conditions.size || field.when ?
+      {!generated.has(field.type) && objectValue(field.settings.formula).enabled !== true && field.type !== 'image' && !field.pipeline && (conditions.size || field.when ?
         <Choice dark={dark} label={b('required')} items={['$no', '$yes', ...conditions.keys()]}
           display={key => key === '$yes' ? b('always') : key === '$no' ? b('optional') : b('if') + ' ' + conditions.get(key)}
           value={field.when || (field.required ? '$yes' : '$no')}
@@ -163,7 +163,7 @@ export function FieldEditor({ dark, csrfToken, field, types, targets, object, ob
     </CardSection>}
     {descriptor && <BuilderParameters dark={dark} csrfToken={csrfToken} type={field.type} field={summary} optionValues={optionValues}
       settings={field.settings} update={settings => update({ settings })} object={object} objects={objects}
-      fieldTypes={fieldTypes} drafts={drafts} local={local} creating stage={field.pipeline} />}
+      fieldTypes={fieldTypes} drafts={drafts} local={local} creating stage={field.pipeline} required={field.required || !!field.when} />}
     {descriptor && <BuilderFieldPreview dark={dark} csrfToken={csrfToken} object={object} name={field.key} descriptor={descriptor}
       settings={{ ...field.settings, label: field.label, required: field.required || field.pipeline,
         ...(optionValues && { options: optionValues }), ...(field.pipeline && keys.length && { defaultValue: keys[0] }) }}

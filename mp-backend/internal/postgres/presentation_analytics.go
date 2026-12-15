@@ -7,10 +7,43 @@ import (
 	"strings"
 
 	"mpcrm/internal/core/expressions"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/presentation"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/utils/jsonutil"
 )
+
+// A label-only projection cannot authorize a target's rows or totals. Read just the
+// current source mask and version, leaving even large memberships in SQL.
+func (t *recordTx) analyticsMembers(plan *selection, target string, source presentation.Membership) error {
+	if err := t.allow(source.Object, "read"); err != nil {
+		return err
+	}
+	binding, ok := t.cat.RelationBinding(source.Object, source.Field)
+	_, ft, _ := t.cat.RecordField(source.Object, source.Field)
+	if !ok || (ft.Relation != "many" && ft.Relation != "parents") ||
+		!slices.Contains(t.cat.RelationTargets(source.Object, source.Field), target) {
+		return records.ErrInvalid
+	}
+	card := t.baseSelection(source.Object)
+	card.from += " AND o.id=" + addArg(&card.args, source.ID) + "::uuid"
+	var mask metadata.RowScopes
+	var version int64
+	stmt := "SELECT " + card.mask + ",coalesce(l.version,1)" + card.tables + card.from
+	if err := t.QueryRow(t.ctx, stmt, card.args...).Scan(&mask, &version); err != nil {
+		return err
+	}
+	if !t.relationIdentityVisible(source.Object, source.Field, mask) {
+		return records.ErrForbidden
+	}
+	if version != source.Version {
+		return records.ErrVersionConflict
+	}
+	plan.restrictMembers(binding, source.ID)
+	scope, err := json.Marshal(source)
+	plan.cursorScope = scope
+	return err
+}
 
 type analyticsColumn struct {
 	alias, kind       string

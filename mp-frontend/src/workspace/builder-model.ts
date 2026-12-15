@@ -222,11 +222,21 @@ export function conditionChoices(source: Definition, fields: DraftField[]) {
   return result
 }
 
+export function formulaSource(settings: Settings) {
+  const expression = objectValue(settings.formula).expression
+  const source = typeof expression === 'string' ? expression : objectValue(expression).source
+  return typeof source === 'string' ? source : ''
+}
+
+export function missingFormula(settings: Settings) {
+  return objectValue(settings.formula).enabled === true && !formulaSource(settings).trim()
+}
+
 export function fieldProblem(field: DraftField, fields: DraftField[], existing: Set<string>, conditions: Map<string, string>) {
   if (!/^[a-z][A-Za-z0-9]{0,127}$/.test(field.key)) return 'invalidField'
   if (existing.has(field.key) || fields.some(other => other !== field && field.key === other.key)) return 'duplicate'
   if (!field.label.trim()) return 'missingName'
-  if (field.type === 'expression' && !objectValue(field.settings.expressionTemplate).source) return 'missingExpression'
+  if (missingFormula(field.settings) || field.type === 'expression' && !objectValue(field.settings.expressionTemplate).source) return 'missingExpression'
   if ((field.type === 'lookup' || field.type === 'rollup') && !objectValue(field.settings.calculation).path) return 'missingPath'
   if ((field.type === 'enum' || field.type === 'multi_enum') && !field.catalog) {
     const options = choices(field.options)

@@ -33,6 +33,27 @@ export const recordRow = recordImages.extend({
 export type RecordRow = z.infer<typeof recordRow>
 export type RecordProjection = Omit<RecordRow, 'version'> & { object: string }
 
+const draftRef = record.pick({ object: true, id: true })
+const draftNode = draftRef.extend({ values: attributes, version: z.never().optional() })
+export const recordDraft = recordRow.pick({ id: true, values: true, ruleStates: true, relatedValues: true }).extend({
+  revision: z.int().positive(), issues: issue.array().optional(),
+  related: draftNode.array().optional(),
+  preview: draftRef.extend({ values: attributes }).array().optional(),
+  relatedRuleStates: draftRef.extend({ ruleStates: recordRow.shape.ruleStates }).array().optional(),
+})
+export type DraftNode = z.infer<typeof draftNode>
+export type MemberLink = { id: string; parentType?: string }
+
+// Keep computed values and visibility hints in the projection only. A draft
+// PATCH sends the user's changed attributes, never this merged snapshot.
+export function draftMembers(draft: z.infer<typeof recordDraft>): RecordProjection[] {
+  return (draft.related ?? []).map(node => {
+    const same = (item: z.infer<typeof draftRef>) => item.id === node.id && item.object === node.object
+    return { ...node, values: { ...draft.preview?.find(same)?.values, ...node.values },
+      ruleStates: draft.relatedRuleStates?.find(same)?.ruleStates }
+  })
+}
+
 const problem = z.object({
   error: z.string(), issues: z.array(issue).optional(), action: z.string().optional(), current: recordRow.optional(),
   issue: z.object({ node: z.string().optional(), input: z.string() }).optional(),
@@ -120,6 +141,14 @@ export async function requestRaw(path: string, options: RequestOptions, signal?:
 }
 
 const relationKey = z.string().regex(/^[a-z][A-Za-z0-9]{0,127}$/)
+
+export function linkedMemberPatch(field: string, members: MemberLink[], child: DraftNode, polymorphic: boolean) {
+  const link = record.pick({ id: true })
+  const next = members.some(member => member.id === child.id) ? members : [...members, { id: child.id, parentType: child.object }]
+  const links = polymorphic ? link.extend({ parentType: record.shape.object }).array().parse(next) : link.array().parse(next)
+  const values: RecordValues = { [relationKey.parse(field)]: links }
+  return { values, related: [draftNode.parse(child)] }
+}
 
 type ReadOptions = ImageOptions & (
   | { relation?: never; relatedFields?: readonly string[] }
@@ -306,12 +335,8 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
 
   // The graph endpoint replaces the link set. Unlike a membership delta this
   // command is safe only with the complete membership at the observed version.
-  async function createMember(field: string, expectedVersion: number, members: { id: string; parentType?: string }[],
-    child: { object: string; id: string; values: RecordValues }, polymorphic: boolean) {
-    const link = { id: record.shape.id, ...(polymorphic && { parentType: record.shape.object }) }
-    const values = { [relationKey.parse(field)]: z.object(link).array().parse([...members, { id: child.id, parentType: child.object }]) }
-    const related = [record.pick({ object: true, id: true }).extend({ values: attributes }).parse(child)]
-    return enqueue('PATCH', path, { values, related }, undefined, expectedVersion)
+  async function createMember(field: string, expectedVersion: number, members: MemberLink[], child: DraftNode, polymorphic: boolean) {
+    return enqueue('PATCH', path, linkedMemberPatch(field, members, child, polymorphic), undefined, expectedVersion)
   }
 
   return Object.assign(patch, { changeMembers, createMember, observe, observeVersion, setPaused })

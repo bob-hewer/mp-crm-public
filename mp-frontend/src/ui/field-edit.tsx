@@ -465,6 +465,8 @@ export function EditableField({ fieldType, className, disabled, issue, children 
         if (event.key !== 'Escape' && event.key !== 'Enter') return
         const target = event.target as HTMLElement
         const field = event.currentTarget
+        // An embedded form (for example a related table cell) owns its keyboard.
+        if (target.closest('[data-field-usage="admin"]')) return
         const enter = event.key === 'Enter'
         if (!field.contains(target) && target.closest('[role="dialog"]')) return
         // Some option lists continue the same edit by focusing another segment.

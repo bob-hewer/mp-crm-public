@@ -163,6 +163,11 @@ func (r *RecordRepository) Analytics(ctx context.Context, p access.Principal, d 
 		if err != nil {
 			return err
 		}
+		if d.MembersOf != nil {
+			if err := t.analyticsMembers(&plan, d.Object, *d.MembersOf); err != nil {
+				return err
+			}
+		}
 		switch d.Kind {
 		case "records":
 			var page records.QueryPage

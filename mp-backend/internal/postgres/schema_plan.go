@@ -151,6 +151,11 @@ func (p *schemaPlan) bindFields(active, next *metadata.Catalog, before, after sc
 	staging := map[calculationKey]bool{}
 	p.stage.Target = next.Digest()
 	for _, step := range changedComputations(next, active) {
+		// A declared target may have several columns and requires its field
+		// codec. Rebuild such programs during synchronous publication only.
+		if len(step.columns) != 0 {
+			return errSchemaUnsupported
+		}
 		table := schema.ObjectTable(step.object)
 		columns := []string{schema.AttributeColumn(step.field)}
 		if step.mode != "sync" {
@@ -203,7 +208,7 @@ func (p *schemaPlan) bindFields(active, next *metadata.Catalog, before, after sc
 					objects[hop.Object] = true
 					objects[hop.Target] = true
 				}
-				if part.Attribute.Storage == "derived" {
+				if next.HasComputation(part.Object, part.Attribute.Field) {
 					collect(calculationKey{part.Object, part.Attribute.Field})
 				}
 			}

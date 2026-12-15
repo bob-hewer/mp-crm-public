@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { IconArrowDown, IconArrowLeft, IconArrowRight, IconArrowUp, IconX } from '@tabler/icons-react'
 import { useState } from 'react'
+import { z } from 'zod'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { CrmField } from '../ui/CrmField'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
@@ -12,9 +13,11 @@ import {
   acceptsWidget, blank, eligible, layoutTitle, move, moveSection, placeField, publishable, readLayout, removePlacement, removeSection,
   sectionFields, sectionGroups, sections, setPlacement, startTab, transferWidget, type Location, type Variant,
 } from './card-layout-model'
-import { ColumnSettings } from './RecordListDialogs'
-import { describeLayout, group, label, objectKey, relationColumns, type Layout, type LayoutGroup, type Placement } from './schema'
+import { Filter } from './Filter'
+import { ColumnSettings, SortDialog } from './RecordListDialogs'
+import { describeLayout, group, label, objectKey, type Layout, type LayoutGroup, type Placement, type RelationTable } from './schema'
 import { schemaQuery, useLabels, useSubject, type Screen } from './runtime'
+import { useRelationColumns } from './useRelationColumns'
 
 type Props = Screen & {
   layout: Layout; location: Location; variant: Variant; version: number
@@ -58,12 +61,23 @@ function FieldOptions({ dark, schema, csrfToken, name, widget, change }: Screen 
   const view = options.relationView ?? (widget.widget === 'relations' ? 'rows' : 'tags')
   const targets = field.targets ?? []
   const [selected, select] = useState('')
-  const [editing, configure] = useState(false)
+  const [editing, configure] = useState<'columns' | 'filter' | 'sort'>()
+  const [expanded, expand] = useState(false)
   const target = targets.includes(selected) ? selected : targets[0] ?? ''
   const table = toMany(field.relation) && view === 'table'
   const available = objectKey.safeParse(target).success
   const source = useQuery({ ...schemaQuery(useSubject(), target, i18n.locale), enabled: table && available })
-  const columns = table && source.data && relationColumns(source.data, options.tables?.[target])
+  const [include, chooseLink] = useState('')
+  const settings = options.tables?.[target]
+  const columns = useRelationColumns(table && available && !source.isError ? source.data : undefined, settings, expanded, include)
+  const close = () => configure(undefined)
+  function applyTable(next: RelationTable) {
+    const tables = { ...options.tables }
+    if (Object.values(next).some(value => value !== undefined)) tables[target] = next
+    else delete tables[target]
+    change({ ...options, tables: Object.keys(tables).length ? tables : undefined })
+    close()
+  }
   return <div className="grid gap-2 sm:grid-cols-2">
     <TextEntry dark={dark} label={t('placementTitle')} required={false} value={options.title ?? ''}
       change={title => change({ ...options, title: title || undefined })} />
@@ -84,28 +98,62 @@ function FieldOptions({ dark, schema, csrfToken, name, widget, change }: Screen 
         change={allowAdd => change({ ...options, allowAdd })} />
     </>}
     {table && <>
-      {targets.length > 1 && <Choice dark={dark} label={t('relatedObject')} items={targets} value={target} change={select} />}
+      {targets.length > 1 && <Choice dark={dark} label={t('relatedObject')} items={targets} value={target}
+        change={target => { select(target); expand(false); chooseLink('') }} />}
+      <Toggle dark={dark} label={t('expandedTable')} checked={expanded} change={expand} />
       {!available ? <p>{t('noFields')}</p> : source.isError ? <>
         <Alert dark={dark} tone="error" title={problem(source.error)} />
         <ButtonControl label={t('retry')} appearance={input} onClick={() => void source.refetch()} />
-      </> : !columns ? <p role="status">{t('loading')}</p> :
+      </> : !columns || columns.loading ? <p role="status">{t('loading')}</p> :
         <ButtonControl label={t(columns.available.length ? 'columns' : 'noFields')} appearance={input}
-          disabled={!columns.available.length} onClick={() => configure(true)} />}
-      {editing && columns && source.data && !source.isError &&
-        <ColumnSettings dark={dark} csrfToken={csrfToken} schema={source.data} available={columns.available} fields={columns.columns}
-          list={false} widthsOnly settings={{}} close={() => configure(false)}
+          disabled={!columns.available.length} onClick={() => configure('columns')} />}
+      {!!columns?.links.length && source.data &&
+        <Choice dark={dark} label={t('relatedColumnSource')} items={['$local', ...columns.links]}
+          value={columns.links.includes(include) ? include : '$local'}
+          display={key => key === '$local' ? t('localColumns') : label(key, columns.fields[key])} change={chooseLink} />}
+      {columns?.failed && <>
+        <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} />
+        <ButtonControl label={t('retry')} appearance={input} onClick={columns.retry} />
+      </>}
+      {columns && source.data && <>
+        <ButtonControl label={t('filter')} appearance={input} onClick={() => configure('filter')} />
+        <ButtonControl label={t('sortOrder')} appearance={input} onClick={() => configure('sort')} />
+        {editing === 'filter' && <Filter dark={dark} csrfToken={csrfToken} schema={source.data} value={settings?.filter}
+          onClose={close} onApply={filter => applyTable({ ...settings, filter: filter && z.record(z.string(), z.json()).parse(filter) })} />}
+        {editing === 'sort' && <SortDialog dark={dark} csrfToken={csrfToken} schema={source.data}
+          available={columns.available.filter(key => !key.includes('.'))} order={settings?.sort}
+          close={close} apply={sort => applyTable({ ...settings, sort: sort && [...sort] })} />}
+        {editing === 'columns' && <ColumnSettings dark={dark} csrfToken={csrfToken} schema={{ ...source.data, fields: columns.fields }}
+          available={columns.available} fields={columns.columns} list={false} relatedTable settings={{ totals: settings?.totals }} close={close}
           styles={Object.fromEntries(Object.entries(columns.widths).map(([key, width]) => [key, { width }]))}
-          apply={(fields, styles) => {
-            const widths: Record<string, number> = {}
+          apply={(fields, styles, patch) => {
+            // An inaccessible imported column is not an explicit removal.
+            // Keep its slot and width even if a linked schema is unavailable.
+            const visible = new Set(columns.available)
+            const previous = expanded ? settings?.expandedColumns ?? settings?.columns : settings?.columns
+            const sizes = expanded ? settings?.expandedWidths ?? settings?.widths : settings?.widths
+            const retained = [...fields]
+            previous?.forEach((key, index) => { if (!visible.has(key)) retained.splice(index, 0, key) })
+            const widths = Object.fromEntries(Object.entries(sizes ?? {}).filter(([key]) => !visible.has(key)))
             for (const key of fields) {
               const width = styles[key]?.width
               if (width !== undefined) widths[key] = width
             }
-            change({ ...options, tables: { ...options.tables, [target]: {
-              columns: fields, widths: Object.keys(widths).length ? widths : undefined,
-            } } })
-            configure(false)
+            const totals = { ...settings?.totals }
+            if (patch.totals) {
+              for (const key of visible) delete totals[key]
+              Object.assign(totals, patch.totals)
+            }
+            const other = expanded ? settings?.columns : settings?.expandedColumns
+            for (const key of columns.columns) {
+              if (!fields.includes(key) && !other?.includes(key)) delete totals[key]
+            }
+            applyTable({ ...settings, totals: Object.keys(totals).length ? totals : undefined,
+              ...(expanded ? { expandedColumns: retained, expandedWidths: widths }
+                : { columns: retained, widths: Object.keys(widths).length ? widths : undefined }),
+            })
           }} />}
+      </>}
     </>}
     <ButtonControl label={t('resetPlacement')} appearance={input} disabled={!widget.settings?.[name]} onClick={() => change()} />
   </div>

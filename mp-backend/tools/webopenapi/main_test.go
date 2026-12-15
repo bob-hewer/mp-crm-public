@@ -174,6 +174,38 @@ func TestWebContract(t *testing.T) {
 			t.Errorf("%s must exclude relatedFields on each embedded query", name)
 		}
 	}
+	for _, branch := range schemas["DatasetQuery"]["oneOf"].([]any) {
+		props := branch.(obj)["properties"].(obj)
+		source, ok := props["membersOf"].(obj)
+		kind := props["kind"].(obj)["const"]
+		if ok != (kind == "metric" || kind == "records") {
+			t.Fatal("only metric and records accept membersOf", props)
+		}
+		if ok {
+			for _, name := range []string{"object", "id", "version", "field"} {
+				if source["additionalProperties"] != false || !slices.Contains(source["required"].([]string), name) {
+					t.Fatal("incomplete membership constraint", source)
+				}
+			}
+		}
+	}
+	foundTotal := false
+	for _, branch := range schemas["DatasetPage"]["oneOf"].([]any) {
+		groups, ok := branch.(obj)["properties"].(obj)["groups"].(obj)
+		if !ok {
+			continue
+		}
+		group := groups["items"].(obj)["properties"].(obj)
+		if group["drilldown"] == nil {
+			foundTotal = true
+			if groups["minItems"] != 1 || groups["maxItems"] != 1 || group["keys"].(obj)["maxItems"] != 0 {
+				t.Fatal("a relation total has one group without keys", groups)
+			}
+		}
+	}
+	if !foundTotal {
+		t.Fatal("missing relation total response")
+	}
 	for name, field := range map[string]string{"ImportInput": "rows", "ExportInput": "ids", "JobResultPage": "rows"} {
 		props := schemas[name]["properties"].(obj)
 		if props[field].(obj)["maxItems"] != 200 {

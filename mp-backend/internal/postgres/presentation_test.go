@@ -84,7 +84,10 @@ func TestPresentationBoardAndAnalytics(t *testing.T) {
 		t.Fatal(data, err)
 	}
 	for _, g := range data.Groups {
-		detail, err := r.Query(ctx, p, "Deal", g.Drilldown)
+		if g.Drilldown == nil {
+			t.Fatal("missing chart drilldown", g)
+		}
+		detail, err := r.Query(ctx, p, "Deal", *g.Drilldown)
 		if err != nil || int64(len(detail.Items)) != g.Values[0] {
 			t.Fatalf("drilldown %+v page %+v err %v", g, detail, err)
 		}
@@ -219,6 +222,196 @@ func TestPresentationSharesVirtualRollup(t *testing.T) {
 	}
 	d.Kind, d.GroupBy = "chart", []string{"budgetCurrency"}
 	check(d, 0, int64(3), "10")
+}
+
+func TestPresentationRelationTotals(t *testing.T) {
+	ctx := t.Context()
+	r, _, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Order.json":   {Data: []byte(`{"fields":{"members":{"type":"parent_many"}},"relations":{"members":{"targets":["Contact","Order"]}}}`)},
+		"definition/objects/Contact.json": {Data: []byte(`{"fields":{"price":{"type":"decimal"},"owner":{"type":"relation"}},"relations":{"owner":{"targets":["User"]}}}`)},
+	})
+	p := discussionMember(t, r, admin, "metric.reader")
+	role := fCreate(t, r, admin, "Role", map[string]any{"name": "Viewer", "key": "viewer", "users": []any{map[string]any{"id": p.SubjectID}}})
+	contact := func(price, owner string) records.Row {
+		return fCreate(t, r, admin, "Contact", map[string]any{"name": "Name", "ownerId": owner, "price": price})
+	}
+	closed, open := contact("420", admin.SubjectID), contact("0.001", p.SubjectID)
+	contact("1500", p.SubjectID)
+	other := fCreate(t, r, admin, "Order", map[string]any{"name": "Second"})
+	order := fCreate(t, r, admin, "Order", map[string]any{"name": "First", "members": []any{
+		map[string]any{"id": closed.ID, "parentType": "Contact"}, map[string]any{"id": open.ID, "parentType": "Contact"},
+		map[string]any{"id": other.ID, "parentType": "Order"},
+	}})
+	grant := func(object, scope, owner string, fields, attrs map[string]metadata.AccessLevel) {
+		t.Helper()
+		policy := records.ObjectACL{OwnerField: owner, Grants: []records.RoleGrant{
+			{RoleID: role.ID, Action: "read", Scope: scope, FieldAccess: fields, AttributeAccess: attrs},
+		}}
+		if err := r.publishACL(ctx, admin, object, policy); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant("Order", "all", "", nil, nil)
+	grant("Contact", "own", "owner", nil, nil)
+	base := `{"object":"Contact","membersOf":{"object":"Order","id":"` + order.ID + `","field":"members","version":1},`
+	body := base + `"kind":"metric","measures":[{"op":"count"},{"op":"sum","field":"price"},{"op":"count","field":"price"}]}`
+	page := base + `"kind":"records","query":{"fields":[],"includeAvatar":false,"includeTotal":true,"limit":200}}`
+	route, ok := recordhttp.Match("/presentation/analytics")
+	if !ok {
+		t.Fatal("analytics route")
+	}
+	handler := recordhttp.Handler{Repository: r, Snapshot: r.snapshot}
+	run := func(raw string, wantErr error) presentation.DatasetPage {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/presentation/analytics", strings.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		result, err := handler.Execute(httptest.NewRecorder(), req, p, route)
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("relation dataset returned %v, want %v", err, wantErr)
+		}
+		if wantErr != nil {
+			return presentation.DatasetPage{}
+		}
+		got := result.Body.(presentation.DatasetPage)
+		if result.Status != 200 || !slices.Equal(got.Scope.Objects, []string{"Contact", "Order"}) {
+			t.Fatal(result)
+		}
+		return got
+	}
+	request := func(raw string, wantErr error, want ...any) {
+		t.Helper()
+		got := run(raw, wantErr)
+		if wantErr != nil {
+			return
+		}
+		if len(got.Groups) != 1 || !reflect.DeepEqual(got.Groups[0].Values, want) {
+			t.Fatal(got)
+		}
+		wire, err := json.Marshal(got)
+		if err != nil || strings.Contains(string(wire), "drilldown") || !strings.Contains(string(wire), `"keys":[]`) {
+			t.Fatal("a record query cannot replay a membership restriction", string(wire), err)
+		}
+	}
+	request(body, nil, int64(1), "0.001", int64(1))
+	rows := run(page, nil).Records
+	if rows == nil || rows.Total == nil || *rows.Total != 1 || rows.NextCursor != "" || len(rows.Items) != 1 ||
+		rows.Items[0].ID != open.ID || rows.Items[0].Version != open.Version || rows.Items[0].Values == nil || len(rows.Items[0].Values) != 0 {
+		t.Fatal("only readable member identities", rows)
+	}
+	run(strings.Replace(page, `"version":1`, `"version":2`, 1), records.ErrVersionConflict)
+	run(strings.Replace(page, `"fields":[],`, "", 1), records.ErrInvalid)
+	run(strings.Replace(page, `"fields":[]`, `"fields":[],"filter":{"field":"missing","op":"isNull"}`, 1), records.ErrInvalid)
+	request(strings.Replace(body, `"version":1`, `"version":2`, 1), records.ErrVersionConflict)
+	request(strings.Replace(body, `"kind":"metric"`, `"kind":"metric","query":{"filterText":"price > 5"}`, 1), nil, int64(0), "0", int64(0))
+	grant("Contact", "all", "owner", map[string]metadata.AccessLevel{"price": metadata.AccessOwn}, nil)
+	request(body, nil, int64(2), "0.001", int64(1))
+	prices := strings.Replace(page, `"fields":[]`, `"fields":["price"],"sort":[{"field":"price","desc":true}]`, 1)
+	rows = run(prices, nil).Records
+	if len(rows.Items) != 2 || rows.Items[0].ID != open.ID || rows.Items[0].Values["price"] != "0.001" ||
+		rows.Items[1].ID != closed.ID || len(rows.Items[1].Values) != 0 {
+		t.Fatal("sort and projection must mask restricted values", rows)
+	}
+	grant("Contact", "all", "owner", map[string]metadata.AccessLevel{"price": metadata.AccessNone}, nil)
+	request(body, records.ErrInvalid)
+	run(prices, records.ErrInvalid)
+	grant("Contact", "all", "owner", nil, nil)
+	filtered := strings.Replace(page, `"fields":[]`, `"fields":[],"search":"Nam","filter":{"field":"price","op":"gt","value":"5"}`, 1)
+	rows = run(filtered, nil).Records
+	if *rows.Total != 1 || len(rows.Items) != 1 || rows.Items[0].ID != closed.ID {
+		t.Fatal("filter must narrow membership", rows)
+	}
+	rows = run(strings.Replace(filtered, `"Nam"`, `"Unmatched"`, 1), nil).Records
+	if *rows.Total != 0 || len(rows.Items) != 0 {
+		t.Fatal("search must narrow filtered members", rows)
+	}
+	for _, key := range []string{"membersIds", "membersParentTypes"} {
+		grant("Order", "all", "", nil, map[string]metadata.AccessLevel{key: metadata.AccessNone})
+		request(body, records.ErrForbidden)
+		run(page, records.ErrForbidden)
+	}
+	grant("Order", "all", "", map[string]metadata.AccessLevel{"members": metadata.AccessNone}, nil)
+	request(body, records.ErrForbidden)
+	run(page, records.ErrForbidden)
+	grant("Order", "own", "", nil, nil)
+	request(body, records.ErrNotFound)
+	run(page, records.ErrNotFound)
+}
+
+func TestPresentationRelationTotalsAcrossPages(t *testing.T) {
+	ctx := t.Context()
+	r, _, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Project.json": {Data: []byte(`{"fields":{"items":{"type":"relation_many"},"extras":{"type":"relation_many"}},"relations":{"items":{"targets":["Item"],"inverseOf":"project"},"extras":{"targets":["Item"]}}}`)},
+		"definition/objects/Item.json":    {Data: []byte(`{"fields":{"project":{"type":"relation"},"amount":{"type":"decimal"}},"relations":{"project":{"targets":["Project"]}}}`)},
+	})
+	project := fCreate(t, r, p, "Project", map[string]any{"name": "Project"})
+	item := func(amount string) records.Row {
+		return fCreate(t, r, p, "Item", map[string]any{"name": "Line", "projectId": project.ID, "amount": amount})
+	}
+	for range records.MaxRequestRecords {
+		item("0.001")
+	}
+	extra := item("1.234")
+	deleted := item("100")
+	if err := r.Delete(ctx, p, "Item", deleted.ID, deleted.Version); err != nil {
+		t.Fatal(err)
+	}
+	project, err := r.Get(ctx, p, "Project", project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := presentation.Membership{Target: presentation.Target{Object: "Project", ID: project.ID, Version: project.Version}, Field: "items"}
+	d := presentation.Dataset{Object: "Item", Kind: "metric", MembersOf: &source,
+		Measures: []presentation.Measure{{Op: "count"}, {Op: "sum", Field: "amount"}, {Op: "max", Field: "amount"}}}
+	result, err := r.Analytics(ctx, p, d)
+	if err != nil || len(result.Groups) != 1 || !reflect.DeepEqual(result.Groups[0].Values, []any{int64(201), "1.434", "1.234"}) {
+		t.Fatal(result, err)
+	}
+	list := presentation.Dataset{Object: "Item", Kind: "records", MembersOf: &source, Query: records.Query{
+		Fields: []string{}, Sort: []records.QuerySort{{Field: "amount", Desc: true}}, Limit: 200, IncludeTotal: true,
+	}}
+	first, err := r.Analytics(ctx, p, list)
+	if err != nil || first.Records == nil || first.Records.Total == nil || *first.Records.Total != 201 ||
+		len(first.Records.Items) != 200 || first.Records.Items[0].ID != extra.ID || first.Records.NextCursor == "" {
+		t.Fatal(first, err)
+	}
+	list.Query.Cursor = first.Records.NextCursor
+	second, err := r.Analytics(ctx, p, list)
+	if err != nil || second.Records == nil || len(second.Records.Items) != 1 || second.Records.NextCursor != "" ||
+		slices.ContainsFunc(first.Records.Items, func(row records.Row) bool { return row.ID == second.Records.Items[0].ID }) {
+		t.Fatal(second, err)
+	}
+	other := fCreate(t, r, p, "Project", map[string]any{"name": "Other"})
+	for _, alt := range []*presentation.Membership{
+		nil,
+		{Target: source.Target, Field: "extras"},
+		{Target: presentation.Target{Object: "Project", ID: other.ID, Version: other.Version}, Field: "items"},
+	} {
+		mismatch := list
+		mismatch.MembersOf = alt
+		if _, err := r.Analytics(ctx, p, mismatch); !errors.Is(err, records.ErrInvalid) {
+			t.Fatal("cursor reused outside its original relation", alt, err)
+		}
+	}
+	renamed, err := r.Update(ctx, p, "Project", project.ID, records.Change{Version: project.Version, Values: map[string]any{"name": "Revised"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Analytics(ctx, p, list); !errors.Is(err, records.ErrVersionConflict) {
+		t.Fatal("source changed between pages", err)
+	}
+	source.Version = renamed.Version
+	if _, err := r.Analytics(ctx, p, list); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("cursor reused across source versions", err)
+	}
+	d.Object = "Project"
+	d.Measures = []presentation.Measure{{Op: "count"}}
+	if _, err := r.Analytics(ctx, p, d); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("wrong target type", err)
+	}
+	source = presentation.Membership{Target: presentation.Target{Object: "Item", ID: extra.ID, Version: extra.Version}, Field: "project"}
+	if _, err := r.Analytics(ctx, p, d); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("singular endpoint", err)
+	}
 }
 
 func viewMove(t *testing.T, r *RecordRepository, p iam.Principal, mode, body, key string, want error) records.Row {

@@ -181,8 +181,25 @@ func TestOrdinaryFormulaDoesNotRetypeColumn(t *testing.T) {
 	}
 	rule, _ := c.Computation("Item", "qty")
 	mirror, _ := c.Computation("Item", "mirror")
-	if rule.Program.Result != "decimal" || mirror.Program.Result != "integer" {
+	if !rule.Stored || rule.Program.Result != "decimal" || mirror.Program.Result != "integer" {
 		t.Fatal("the input column was retyped by its formula")
+	}
+}
+
+func TestOrdinaryFormulaTargetValidation(t *testing.T) {
+	for _, field := range []string{
+		`"x":{"type":"short_text","settings":{"formula":{"enabled":true,"expression":"{x}"}}}`,
+		`"x":{"type":"integer","settings":{"formula":{"enabled":true,"expression":"{y}"}}},
+		 "y":{"type":"expression","settings":{"expressionTemplate":{"source":"{x}"}}}`,
+		`"x":{"type":"short_text","settings":{"formula":{"enabled":true,"expression":"2 + 1"}}}`,
+		`"x":{"type":"integer","settings":{"formula":{"enabled":true,"expression":"2"},"defaultValue":3}}`,
+		`"x":{"type":"integer","settings":{"formula":{"enabled":true,"expression":"2"},"required":true}}`,
+		`"x":{"type":"multi_email","settings":{"formula":{"enabled":true,"expression":"{name}"}}}`,
+		`"x":{"type":"currency","settings":{"formula":{"enabled":true,"expression":"2"}}}`,
+	} {
+		if _, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Item.json": `{"fields":{` + field + `}}`})); err == nil {
+			t.Errorf("accepted incompatible formula: %s", field)
+		}
 	}
 }
 

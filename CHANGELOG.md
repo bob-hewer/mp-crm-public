@@ -7,7 +7,9 @@ Published sections describe their respective releases. For current installation 
 ### Added
 
 - The [React workspace](docs/architecture/NAVIGATION.md) connects navigation, personal search, saved views, live tables and record cards to Go. Open a card beside the list or expand it. Available board, calendar, Gantt and summary views depend on the object schema.
-- Administrators can [edit compact, expanded and creation layouts](docs/architecture/LAYOUTS.md) on the card. A to-many field can show a table with separate columns and widths per target. Expand the table, open a linked card, link or unlink records, or create a permitted record together with its link.
+- Administrators can [edit compact, expanded and creation layouts](docs/architecture/LAYOUTS.md) on the card. A to-many field can show a table with separate columns, widths and totals per target. Expand the table, edit permitted cells, open a linked card, or link and unlink records. Create related records with files and links from a saved card or as part of a new card’s draft.
+- The analytics API accepts [versioned membership pages and totals](docs/architecture/GO_PRESENTATION.md#totals-for-a-relation-table). It supports filtering, ordering and searching linked rows. Metrics cover the complete matching selection and omit the drill-down filter for this scope.
+- Enabled [formulas on ordinary fields](docs/architecture/CALCULATIONS.md#computed-fields-in-go) now recalculate when inputs change. The original type and title placement are preserved. Use object settings to edit a formula. Clients must omit calculated fields from manual writes.
 - The [object editor](docs/architecture/GO_METADATA.md#browser-object-builder) supports creating objects and publishing field changes. The workflow editor shows settings for the selected trigger or step. The editors cover a subset of the administration API.
 - Administrators can preview a [whole-system migration from ZIP v1](docs/architecture/GO_LEGACY_IMPORT.md#whole-system-migration), review warnings and apply it once to a new installation. The import summary remains visible while the browser checks the catalog revision. Retrying this check does not resubmit the ZIP.
 - The [dashboard](docs/architecture/GO_PRESENTATION.md#dashboard-datasets-and-table-totals) supports personal and shared tabs, movable and resizable metrics, charts, lists, tables and activity feeds. Select a metric or chart group to open the matching records.
@@ -77,7 +79,7 @@ Published sections describe their respective releases. For current installation 
 ### Fixed
 
 - A field, including the title, can appear in different card sections. Import, publishing, dragging and removing a placement preserve the other placements and their settings. The empty title control is 200 pixels wide where space allows. A filled title fits its text up to two lines. Linear card controls use the same sizing as the component gallery.
-- ZIP conversion preserves supported conditional assignments, null checks and separators in text formulas. It also retains the selected direct columns and widths of compatible to-many tables. Earlier imports are unaffected.
+- ZIP conversion preserves supported conditional assignments, null checks and separators in text formulas. It also retains supported filters, sorting, read-only fields one link away and separate column choices and widths for embedded and expanded to-many tables. Earlier imports are unaffected.
 - [Configuration imports](docs/architecture/RECORD_EXCHANGE.md#portable-configuration) now include creation defaults when checking for duplicates in the database and within a package. An explicit null still suppresses the default.
 - In hierarchical lists and Gantt, holding a dragged row over an empty slot no longer nests it under the neighbour that just moved away.
 - In the [Gantt preview](docs/architecture/RECORD_VIEWS.md#gantt-planning), dragging a long task by one step no longer jumps to its deadline or fails when its start is offscreen. Timeline zoom now limits style updates to elements with time coordinates.
@@ -103,7 +105,7 @@ Published sections describe their respective releases. For current installation 
 
 1. Keep the old installation and a verified [backup](docs/OPERATIONS.md#backup-and-recovery). Export a configuration ZIP v1 on the source. There is no qualified in-place upgrade or cross-version rollback. Use a [fresh installation](README.md#development-setup) with separate data, configuration and volumes.
 2. Register the first administrator and open `/crm/backup` before adding users or custom objects. Preview the whole archive and review the [conversion limits](docs/architecture/GO_LEGACY_IMPORT.md#whole-system-migration). Selective import has a narrower scope. The destination administrator keeps the local login, email and password.
-3. Apply once. If the response is lost, inspect the destination before retrying. A matching catalog revision only confirms publication. Check permissions, workflows, history, files, views and representative records before switching users. Ordinary fields with formulas retain their values without automatic recalculation. Some legacy settings require manual configuration.
+3. Apply once. If the response is lost, inspect the destination before retrying. A matching catalog revision only confirms publication. Check permissions, workflows, history, files, views and representative records before switching users. Full migration preserves the historical values of ordinary fields with formulas. Test recalculation by changing an input. An enabled formula requires a compatible optional field without a creation default. Some legacy settings require manual configuration.
 
 ## 0.1.0-alpha.2
 

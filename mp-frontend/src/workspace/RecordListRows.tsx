@@ -21,10 +21,9 @@ import { LiveRecordTable } from '../ui/records/LiveRecordTable'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { RowActions } from '../ui/records/RecordTable'
 import type { ColumnLayout } from '../ui/records/table-window'
-import { type Criteria, quantity, titleKey } from './board-model'
-import { LoadError, useGroups } from './Boards'
-import { usePresentationUpdates } from './presentation'
-import { maxTableMeasures, tableMeasures, type ViewSettings } from './record-view-settings'
+import { type Criteria, titleKey } from './board-model'
+import { useTableTotals } from './useTableTotals'
+import type { ViewSettings } from './record-view-settings'
 import { quiet, useCapabilities, useLabels, type Screen } from './runtime'
 import { Lifecycle } from './Trash'
 import { useFieldDisplay } from './field-display'
@@ -235,32 +234,6 @@ function Page(props: Props) {
         onClick={() => setHistory({ key, offsets: [...offsets, offset + live.rows.length] })} />
     </div>}
   </>
-}
-
-function useTableTotals(props: Props) {
-  const { schema, fields, totals, criteria, dark, csrfToken, display } = props
-  const { i18n, t } = useLabels(dark)
-  const plan = useMemo(() => tableMeasures(schema, fields, totals), [schema, fields, totals])
-  const overLimit = plan.length > maxTableMeasures
-  const result = useGroups(props, criteria, undefined, overLimit ? [] : plan.map(({ field, op }) => ({ field, op })))
-  const reload = () => void result.refetch()
-  usePresentationUpdates(result.isError ? undefined : result.data?.scope, csrfToken, reload)
-  if (!plan.length) return {}
-  const groups = result.data?.groups
-  if (overLimit) return { error: <Alert dark={dark} tone="warning" title={t('totalLimit')} /> }
-  if (result.isError || groups && (groups.length !== 1 || groups[0].values.length !== plan.length)) {
-    return { error: <LoadError error={result.error} dark={dark} reload={reload} /> }
-  }
-  const cells = new Map<string, string>()
-  for (const [index, { column, field, kind, op, unit }] of plan.entries()) {
-    const raw = groups?.[0].values[index]
-    const value = raw === undefined ? t('loading') : raw === null ? '—' :
-      op !== 'count' && (kind === 'date' || kind === 'datetime')
-        ? display({ ...schema.fields[column], type: kind }, { [field]: raw }, column)
-        : quantity(raw, unit, i18n.locale, '—')
-    cells.set(column, t('total.' + op) + ' · ' + value)
-  }
-  return { footer: { label: t('tableTotals'), cells } }
 }
 
 function useRowActions(props: Props) {

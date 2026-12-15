@@ -99,7 +99,7 @@ func project(c *metadata.Catalog, d metadata.Definitions) (Model, error) {
 			if b, ok := c.RelationBinding(key, name); ok && b.Reversed {
 				continue
 			}
-			if calc, ok := c.Computation(key, name); ok && calc.Stored {
+			if calc, ok := c.Computation(key, name); ok && calc.Stored && calc.SettingKind != metadata.FieldFormula {
 				col := AttributeColumn(name)
 				typ := sqlTypes[calc.Program.Result]
 				if typ == "" || m.Tables[table][col] != "" {

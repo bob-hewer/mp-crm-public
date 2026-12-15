@@ -106,6 +106,7 @@ type TableProps<T extends object> = {
   onSortChange?: (sort: { field: string; desc: boolean }[]) => void
   onRowOpen?: (row: T) => void
   selectRow?: (row: T) => ReactNode
+  renderCell?: (row: T, column: string, value: ReactNode) => ReactNode
   lineCount?: 1 | 2 | 4
   editColumns?: EditColumns
   rowColor?: (row: T) => string | undefined
@@ -116,7 +117,7 @@ type TableProps<T extends object> = {
 // The scroll viewport owns overflow at narrow widths. Only horizontal rules
 // separate rows, so a table can also span a card with its own outside frame.
 export function RecordTable<T extends object>({
-  label, emptyLabel, data, columns, rowId, alignEnd, virtual, sort, onSortChange, onRowOpen, selectRow, lineCount, editColumns, rowColor, footer, rowActions,
+  label, emptyLabel, data, columns, rowId, alignEnd, virtual, sort, onSortChange, onRowOpen, selectRow, renderCell, lineCount, editColumns, rowColor, footer, rowActions,
 }: TableProps<T>) {
   const [localSort, setSorting] = useState<SortingState>([])
   const sorting = useMemo(() => sort?.map(({ field, desc }) => ({ id: field, desc })) ?? localSort, [sort, localSort])
@@ -274,6 +275,8 @@ export function RecordTable<T extends object>({
                 {columnTracks.map((col, index) => {
                   if (typeof col !== 'number') return <td key={'gap-' + index} aria-hidden />
                   const cell = cells?.[col] ?? constructCell(leaves[col], row, table)
+                  const value = <table.FlexRender cell={cell} />
+                  const content = renderCell ? renderCell(row.original, cell.column.id, value) : value
                   return (
                     <td key={cell.id} aria-colindex={view.width ? col + 1 : undefined}
                       style={cellStyle(col)}
@@ -282,9 +285,9 @@ export function RecordTable<T extends object>({
                       {wrap || selectRow && col === 0 ? <div className="flex items-center gap-1">
                         {col === 0 && selectRow?.(row.original)}
                         <div className={wrap ? wrap + ' min-w-0 whitespace-normal wrap-anywhere' : 'min-w-0 truncate'}>
-                          <table.FlexRender cell={cell} />
+                          {content}
                         </div>
-                      </div> : <table.FlexRender cell={cell} />}
+                      </div> : content}
                     </td>
                   )
                 })}

@@ -72,3 +72,27 @@ Up to sixteen measures can share a query. `count` counts matching rows, or prese
 The [analytics compiler](../../mp-backend/internal/postgres/presentation_analytics.go) projects each group or measure attribute once per query. A measure can reuse a group key because its read scope already restricts row membership. Other measures share the same masked input for that attribute. Each Rollup still reduces its own collection independently.
 
 PostgreSQL can inline a projected value at each use. When a virtual input feeds multiple reductions, serves as both key and measure, or supplies both the sum and count for [exact averaging](QUERY_FILTERS_GO.md#functions-and-aggregation), the compiler materializes the filtered projection in a common table expression. This trades temporary storage for a single evaluation per matching row. Queries over stored columns or single-use virtual inputs leave the projection available for inlining.
+
+### Totals for a relation table
+
+For a table inside a saved card, send `membersOf` with both the `records` page and its `metric`. Identify the source card by its object, ID and current version and supply its logical relation field. The dataset's `object` selects one declared target type. When a polymorphic table switches types, restart the selection with the new type's columns and measures.
+
+Use the [ordinary table criteria](QUERY_API_GO.md) for the page. A client that already has the card's labels can request just the matching IDs and versions in server order.
+
+```json
+{"kind":"records","object":"Item","membersOf":{"object":"Order","id":"f30bf683-20ab-407a-b45d-b220cd9852b7","version":3,"field":"items"},"query":{"fields":[],"includeAvatar":false,"includeTotal":true,"filterText":"amount > 0","sort":[{"field":"amount","desc":true}],"limit":200}}
+```
+
+The response contains `scope` and a `records` page. Each entry in `records.items` has `id`, `version` and `values`, which is empty for the projection above. `records.total` counts all matches when requested. While `records.nextCursor` is present, pass it as `query.cursor` with the same `membersOf`, criteria, projection and sort. A cursor from another relation, card, version or unrestricted query is invalid. The server checks authorization on every page.
+
+Send the same filter and search for the metric. Omit the projection, ordering and pagination.
+
+```json
+{"kind":"metric","object":"Item","membersOf":{"object":"Order","id":"f30bf683-20ab-407a-b45d-b220cd9852b7","version":3,"field":"items"},"query":{"filterText":"amount > 0"},"measures":[{"op":"count"},{"op":"sum","field":"amount"}]}
+```
+
+The server checks read access to the active card, the plural field and its identity attributes, including the target type for a polymorphic field. A changed card version returns 409. Reload the card and restart the selection. Only saved membership is available. Each request uses its own snapshot, so changes to a target can invalidate both rows and totals independently of the card version.
+
+PostgreSQL restricts the normal authorized target selection to stored members using the [relation binding](../../mp-backend/internal/postgres/records_read.go). This covers direct and inverse relations without loading a list of IDs into the browser or limiting the aggregate to the current page. Target search and filters further narrow that selection. Deleted and unreadable targets contribute nothing, even when the card shows their labels. The ordinary measure limits, field visibility and exact result types apply.
+
+The metric response contains one group, for example `{"keys":[],"values":[2,"12.34"]}`. It omits `drilldown` because the ordinary record query cannot replay the membership constraint. The `scope` includes both source and target objects so a change to either invalidates the selection.

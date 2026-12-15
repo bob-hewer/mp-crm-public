@@ -66,6 +66,16 @@ func TestPresentationBrowserRoutes(t *testing.T) {
 	request("kanban", `{"object":"Deal","groupBy":"phase","query":{"fields":[],"limit":2,"limit":2},"columns":[{"value":"new"}]}`, "session-csrf", 400)
 	request("calendar", `{"from":"2026-03-01","to":"2026-04-01","timeZone":"UTC","sources":[{"object":"Deal","startField":"start","query":{"Filter":{}}}]}`, "session-csrf", 400)
 	request("analytics", `{"object":"Deal","kind":"metric","measures":[{"op":"sum"}]}`, "session-csrf", 400)
+	for _, invalid := range []string{
+		`null`,
+		`{"object":"Order","id":"f30bf683-20ab-407a-b45d-b220cd9852b7","field":"items"}`,
+		`{"object":"Order","id":"f30bf683-20ab-407a-b45d-b220cd9852b7","field":"items","version":1,"draft":true}`,
+		`{"object":"Order","id":"invalid","field":"items","version":1}`,
+	} {
+		request("analytics", `{"object":"Deal","kind":"metric","membersOf":`+invalid+`,"measures":[{"op":"count"}]}`, "session-csrf", 400)
+	}
+	request("analytics", `{"object":"Deal","kind":"chart","groupBy":["phase"],"measures":[{"op":"count"}],
+		"membersOf":{"object":"Order","id":"f30bf683-20ab-407a-b45d-b220cd9852b7","field":"items","version":1}}`, "session-csrf", 400)
 	for _, op := range []string{"kanban/move", "calendar/move"} {
 		request(op, "{}", "bad", 403)
 		request(op, "{}", "session-csrf", 400)

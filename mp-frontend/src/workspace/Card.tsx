@@ -4,7 +4,9 @@ import { useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, us
 import { useLocation, useNavigate } from 'react-router'
 import { z } from 'zod'
 import { useLiveRecords } from '../record-live'
-import { issue, recordRow, recordNeedsReload, RecordRequestError, request, type RecordRow, type RecordValues } from '../records'
+import {
+  draftMembers, recordDraft, recordRow, recordNeedsReload, RecordRequestError, request, type RecordRow, type RecordValues,
+} from '../records'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
 import { RecordFields } from '../ui/field-edit'
@@ -25,6 +27,7 @@ import { Actions } from './Actions'
 import { Lifecycle } from './Trash'
 import { PipelineStrip } from './PipelineStrip'
 import { CardLayout } from './CardLayout'
+import { detachedMembers, type MemberPatch } from './useMemberCreation'
 import { ResourceSchedule } from './ResourceSchedule'
 import { quiet, type Screen, useCapabilities, useLabels } from './runtime'
 import { fieldVisible, label } from './schema'
@@ -34,10 +37,6 @@ type Props = Screen & {
   requestLeave: Ref<(proceed: () => void) => void>
   id: string; draft: boolean; admin: boolean; previous?: string; next?: string; refresh: () => void; onClose: () => void
 }
-const draftView = recordRow.pick({ id: true, values: true, ruleStates: true, relatedValues: true }).extend({
-  revision: z.int().positive(), issues: issue.array().optional(),
-  preview: z.array(z.object({ id: z.guid(), object: z.string(), values: recordRow.shape.values })).optional(),
-})
 
 // Keep the panel size while paging. Each address owns a fresh edit session.
 export function Card(props: Props) {
@@ -91,7 +90,7 @@ function CardSession(props: Props & {
   const draftKey = ['crm', 'draft', draftPath]
   const server = useQuery({
     ...quiet, queryKey: draftKey, enabled: draft, refetchOnWindowFocus: false, refetchOnReconnect: false,
-    queryFn: async ({ signal }) => draftView.extend({ id: z.literal(id) }).parse(await request(draftPath, { method: 'GET' }, signal)),
+    queryFn: async ({ signal }) => recordDraft.extend({ id: z.literal(id) }).parse(await request(draftPath, { method: 'GET' }, signal)),
   })
   const live = useLiveRecords(draft || retry ? null : {
     object, id, csrfToken, query: { fields: Object.keys(schema.fields) }, onReset: refresh,
@@ -108,20 +107,26 @@ function CardSession(props: Props & {
   }, [rights.data, rights.isFetching, snapshot?.version])
   const dirty = Object.keys(edits).length > 0 || Object.values(invalid).some(Boolean)
   const save = useMutation({
-    mutationFn: async (operation: 'create' | 'draft' | 'discard') => {
+    mutationFn: async (operation: 'create' | 'draft' | 'discard' | MemberPatch) => {
       if (!server.data) throw new RecordRequestError(404)
       let { revision } = server.data
       if (operation === 'discard') {
         await request(draftPath + '?revision=' + revision, { method: 'DELETE', csrfToken })
         return
       }
-      if (Object.keys(edits).length) {
-        const accepted = draftView.extend({ id: z.literal(id) }).parse(await request(draftPath, {
-          method: 'PATCH', csrfToken, body: { revision, values: edits },
+      const member = typeof operation === 'object' ? operation : undefined
+      if (member && member.revision !== revision) throw new RecordRequestError(409)
+      const values = member?.values ?? edits
+      if (Object.keys(values).length) {
+        const removeRelated = detachedMembers(schema, server.data, values)
+        const accepted = recordDraft.extend({ id: z.literal(id) }).parse(await request(draftPath, {
+          method: 'PATCH', csrfToken, body: { revision, values, related: member?.related,
+            removeRelated: removeRelated.length ? removeRelated : undefined },
         }))
         revision = accepted.revision
         client.setQueryData(draftKey, accepted)
-        setEdits({})
+        // Adding a child saves its collection only. Other form edits remain local.
+        setEdits(previous => member ? Object.fromEntries(Object.entries(previous).filter(([key]) => !Object.hasOwn(values, key))) : {})
       }
       if (operation === 'create') {
         return recordRow.parse(await request(draftPath + '/save', { method: 'POST', csrfToken, body: { revision } }))
@@ -181,6 +186,8 @@ function CardSession(props: Props & {
       <PipelineStrip key={snapshot.version} {...props} paused={paused} row={{ ...snapshot, object }} version={snapshot.version} />
     </div>}
     row={{ ...projected, object }} version={snapshot?.version} revision={current?.revision}
+    relatedDrafts={current && draftMembers(current)} relatedInputs={current?.related}
+    onPatchMember={draft ? async patch => { await save.mutateAsync(patch) } : undefined}
     writable={rights.isFetching ? canEdit : grants.includes('update')} issues={inputIssues}
     onOpen={(target, key) => requestLeave(() => void navigate('/crm/' + target + '/record/' + key, { state: cardEntry('relation') }))}
     onChange={change}

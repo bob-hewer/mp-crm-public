@@ -92,16 +92,24 @@ func presentationSchemas() map[string]obj {
 	grouping := list(text, 1, presentation.MaxDimensions)
 	grouping["uniqueItems"] = true
 	criteria := query(false, "cursor", "sort", "limit", "fields", "includeTotal")
+	membersOf := object(obj{
+		"object": obj{"type": "string", "pattern": "^[A-Z][A-Za-z0-9]{0,127}$"},
+		"id":     ref("RecordId"), "version": obj{"type": "integer", "minimum": 1, "maximum": records.MaxSafeInteger},
+		"field": obj{"type": "string", "pattern": "^[a-z][A-Za-z0-9]{0,127}$"},
+	}, "object", "id", "version", "field")
+	membersOf["description"] = "Restrict records or a metric to readable members of this saved card's plural relation. The dataset object selects one target type. A stale card version returns 409. Repeat membersOf unchanged with each cursor."
 	dataset := obj{"oneOf": []any{
 		object(obj{"object": text, "kind": obj{"const": "chart"}, "query": criteria, "measures": measures, "groupBy": grouping}, "object", "kind", "groupBy", "measures"),
-		object(obj{"object": text, "kind": obj{"const": "metric"}, "query": criteria, "measures": measures}, "object", "kind", "measures"),
-		object(obj{"object": text, "kind": obj{"const": "records"}, "query": query(true)}, "object", "kind", "query"),
+		object(obj{"object": text, "kind": obj{"const": "metric"}, "query": criteria, "measures": measures, "membersOf": membersOf}, "object", "kind", "measures"),
+		object(obj{"object": text, "kind": obj{"const": "records"}, "query": query(true), "membersOf": membersOf}, "object", "kind", "query"),
 		object(obj{"object": text, "kind": obj{"const": "activity"}, "query": query(false, "cursor", "sort", "fields", "includeTotal"), "before": obj{"type": "integer", "minimum": 1, "maximum": records.MaxSafeInteger}}, "object", "kind"),
 	}}
 	change := object(obj{"eventId": id, "id": ref("RecordId"), "object": text, "version": ref("RecordVersion"), "action": text, "at": obj{"type": "string", "format": "date-time"}}, "eventId", "id", "object", "version", "action", "at")
 	activity := object(obj{"items": list(change, 0, records.MaxRequestRecords), "nextBefore": id}, "items")
 	group := object(obj{"keys": list(scalar, 0, presentation.MaxDimensions), "values": list(scalar, 1, presentation.MaxMeasures), "drilldown": ref("RecordQuery")}, "keys", "values", "drilldown")
 	group["description"] = "Keys and measures follow the supplied order. Counts are integers. Numeric totals, averages and extrema are exact decimal strings. Pass drilldown with the desired fields to the table query."
+	total := object(obj{"keys": list(scalar, 0, 0), "values": list(scalar, 1, presentation.MaxMeasures)}, "keys", "values")
+	total["description"] = "A metric with membersOf returns one group in measure order without a drilldown."
 	return map[string]obj{
 		"PresentationScope": scope, "BoardQuery": board, "CalendarQuery": calendar, "DatasetQuery": dataset, "CalendarMove": calendarMove, "BoardMove": boardMove,
 		"BoardPage":    object(obj{"scope": ref("PresentationScope"), "columns": list(ref("QueryPage"), 1, presentation.MaxColumns)}, "scope", "columns"),
@@ -110,6 +118,7 @@ func presentationSchemas() map[string]obj {
 			object(obj{"scope": ref("PresentationScope"), "records": ref("QueryPage")}, "scope", "records"),
 			object(obj{"scope": ref("PresentationScope"), "activity": activity}, "scope", "activity"),
 			object(obj{"scope": ref("PresentationScope"), "groups": list(group, 0, records.MaxRequestRecords)}, "scope", "groups"),
+			object(obj{"scope": ref("PresentationScope"), "groups": list(total, 1, 1)}, "scope", "groups"),
 		}},
 	}
 }

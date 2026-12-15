@@ -6,7 +6,7 @@ import { Alert } from '../ui/feedback/Feedback'
 import { aggregateChoices, calculationPaths } from './builder-calculation'
 import type { FieldParameters } from './BuilderParameters'
 import { Choice, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
-import { objectValue, setting, withSetting, type Settings } from './builder-model'
+import { computed, formulaSource, objectValue, setting, withSetting, type Settings } from './builder-model'
 import { useExpressionCatalog } from './expression-catalog'
 import { useInputLabels } from './input-labels'
 
@@ -14,9 +14,12 @@ export function BuilderCalculation(props: FieldParameters) {
   const { dark, type, field, settings, update } = props
   const { action, b, i18n, problem } = useBuilderLabels(dark)
   const { t } = useInputLabels(i18n.locale === 'en' ? 'en' : 'ru')
-  const expression = type === 'expression'
-  const editable = setting(field, expression ? 'expressionTemplate' : 'calculation')?.editable
-  const catalog = useExpressionCatalog(expression && !!editable, 'sql')
+  const ordinary = !computed.has(type)
+  const formula = objectValue(settings.formula)
+  const expression = type === 'expression' || ordinary
+  const editable = setting(field, ordinary ? 'formula' : expression ? 'expressionTemplate' : 'calculation')?.editable
+  const active = !ordinary || formula.enabled === true
+  const catalog = useExpressionCatalog(expression && active && !!editable, 'sql')
   const calculation = objectValue(settings.calculation)
   const current = String(calculation.path ?? '')
   const [picked, pick] = useState('')
@@ -25,7 +28,15 @@ export function BuilderCalculation(props: FieldParameters) {
   const aggregates = aggregateChoices(kinds.get(current))
   const aggregate = String(calculation.aggregate ?? 'count')
   const template = objectValue(settings.expressionTemplate)
-  const source = typeof template.source === 'string' ? template.source : ''
+  const tagged = objectValue(formula.expression)
+  const source = ordinary ? formulaSource(settings) : typeof template.source === 'string' ? template.source : ''
+  const blocked = !active && (props.required || settings.required === true || settings.defaultValue != null ||
+    type === 'currency' && !settings.currency)
+  function changeFormula(enabled: boolean, source: string) {
+    // Preserve the encoding supplied by the manager when editing imported programs.
+    const expression = typeof tagged.version === 'number' ? { ...tagged, source } : source
+    update({ ...settings, formula: { ...formula, enabled, expression } })
+  }
   const tags = Array.isArray(template.tags) ? template.tags : []
   const serial = tags.findIndex(tag => objectValue(tag).kind === 'number')
   const number = objectValue(tags[serial])
@@ -42,12 +53,17 @@ export function BuilderCalculation(props: FieldParameters) {
   return <section className="grid gap-3">
     {setting(field, 'materialized')?.editable && !capture && <Toggle dark={dark} label={b('storeResult')}
       checked={settings.materialized === true} change={materialized => update({ ...settings, materialized })} />}
-    {editable && <>
+    {editable && ordinary && <>
+      <Toggle dark={dark} label={b('automaticFormula')} checked={active} disabled={blocked}
+        change={enabled => changeFormula(enabled, source)} />
+      {blocked && <p className="text-sm text-muted">{b('automaticFormulaHint')}</p>}
+    </>}
+    {editable && active && <>
       {expression ? <>
-        <ExpressionField dark={dark} widthUnits="full" fieldType="formulaEditor" label={b('expressionSource')} required
+        <ExpressionField dark={dark} widthUnits="full" fieldType="formulaEditor" label={b(ordinary ? 'formula' : 'expressionSource')} required
           clearLabel={t('clear')} fxLabel={t('formulaMode')} insertLabel={t('insertFormula')}
           fields={fields} formulas={catalog.formulas(t('formula'))}
-          value={source} onValueChange={source => setTemplate({ ...template, source })} />
+          value={source} onValueChange={source => ordinary ? changeFormula(true, source) : setTemplate({ ...template, source })} />
         {!!catalog.error && <Alert tone="error" dark={dark} title={problem(catalog.error)} />}
       </> : <TextEntry dark={dark} label={b('path')} value={current} change={value => {
         bind(value)
@@ -73,7 +89,7 @@ export function BuilderCalculation(props: FieldParameters) {
       {type === 'rollup' && <Choice dark={dark} label={b('aggregate')} items={aggregates}
         value={aggregate} display={name => b('aggregate.' + name)}
         change={aggregate => update({ ...settings, calculation: { ...calculation, aggregate } })} />}
-      {expression && <>
+      {expression && !ordinary && <>
         <Toggle dark={dark} label={b('serial')} checked={serial >= 0} change={enabled => {
           if (enabled) setTemplate({ ...template, tags: [...tags, { kind: 'number', id: 'serial', digits: 6 }] })
           else setTemplate(withSetting({ ...template, tags: tags.filter((_, i) => i !== serial) }, 'start', undefined))

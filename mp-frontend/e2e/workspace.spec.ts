@@ -1530,6 +1530,11 @@ test('imported to-many table shows allowed columns, expands and changes only the
   const customer = { ...schema, object: 'Person', fields: { name: fields.name, code: { ...fields.name,
     settings: { label: 'Code' }, attributes: [{ key: 'code', role: 'value', kind: 'text', sortable: true }] } } }
   await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: customer }))
+  await page.route('**/api/web/records/Person/capabilities', route => {
+    const ids: string[] = route.request().postDataJSON().ids
+    expect(ids.every(id => id === anna || id === bob)).toBe(true)
+    return route.fulfill({ json: { revision: 'r', items: ids.map(id => ({ id, version: 1, actions: ['read'] })) } })
+  })
   await page.route('**/api/web/records/Person/query', route => {
     expect(route.request().postDataJSON()).toMatchObject({ source: { object: 'Order', id }, candidateField: 'people' })
     return route.fulfill({ json: { items: [{ id: bob, version: 1, values: { name: 'Bob' } }] } })
@@ -1563,6 +1568,7 @@ test('imported to-many table shows allowed columns, expands and changes only the
   const card = page.getByRole('region', { name: 'Record' })
   const table = page.getByRole('table', { name: 'People' })
   await expect(table.getByText('Anna-42')).toBeVisible()
+  await expect(table.getByRole('button', { name: /^Edit / })).toHaveCount(0)
   await expect(table.getByRole('columnheader', { name: 'Code' })).toHaveCSS('width', '175px')
   await expect(card.getByRole('button', { name: 'Related records' })).toHaveCount(0)
   await expect(table.getByText('Restricted')).toBeVisible()
@@ -1579,6 +1585,143 @@ test('imported to-many table shows allowed columns, expands and changes only the
   await expect.poll(() => version).toBe(3)
   await expect(table.getByText('Bob-42')).toHaveCount(0)
   await expect(table.getByText('Restricted')).toBeVisible()
+})
+
+test('a related table filters, sorts, searches and reads expanded paths within one membership', async ({ page }) => {
+  const members = ['Anna', 'Boris'].map((name, i) => ({
+    name, id: (i + 1) + '7bd98a1-2db0-4b54-a757-b7afbc4eeb0a', canOpen: true,
+  }))
+  const owner = { ...schema, fields: { ...fields, people: peopleField } }
+  const customer = { ...schema, object: 'Person', fields: {
+    name: { ...fields.name, update: false },
+    firm: { type: 'relation', settings: { label: 'Employer' }, relation: 'one', targets: ['Firm'],
+      multiple: false, create: false, update: false, attributes: [
+        { key: 'firmId', role: 'id', kind: 'reference', sortable: false },
+        { key: 'firmName', role: 'name', kind: 'text', sortable: false },
+      ] },
+  } }
+  await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: customer }))
+  await page.route('**/api/web/records/Firm/schema', route => route.fulfill({ json: {
+    ...schema, object: 'Firm', fields: { name: fields.name },
+  } }))
+  const filter = { field: 'name', op: 'ne', value: 'Hidden' }
+  const settings = { people: { relationView: 'table', tables: { Person: {
+    columns: ['name'], expandedColumns: ['name', 'firm.name'], expandedWidths: { 'firm.name': 184 },
+    filter, sort: [{ field: 'name', desc: true }], totals: { name: 'count' },
+  } } } }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
+  await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
+    schema: owner, layout: { revision: 'r', version: 1, fields: ['people'], content: [{
+      title: 'Details', groups: [{
+        title: '', style: 'linear', labelWidth: 160, width: 'full', widget: 'relations', rows: [['people']], settings,
+      }],
+    }] },
+  } }))
+  await liveCard(page, () => ({ id, version: 1, values: { name: 'First', stage: 'new', people: members } }))
+  for (const { id, name } of members) {
+    await page.route('**/api/web/records/Person/' + id + '*', route => {
+      expect(new URL(route.request().url()).searchParams.get('relatedFields')).toBe('firm.name')
+      return route.fulfill({ json: { id, version: 1, values: { name }, relatedValues: { 'firm.name': name + ' Inc.' } } })
+    })
+  }
+  await page.route('**/api/web/presentation/analytics', route => {
+    const body = route.request().postDataJSON()
+    expect(body).toMatchObject({ object: 'Person', membersOf: { object: 'Order', field: 'people', id, version: 1 }, query: { filter } })
+    const scope = { revision: 'r', acl: 2, objects: ['Order', 'Person'], cursor: 9 }
+    const rows = members.filter(item => !body.query.search || item.name === body.query.search)
+    if (body.kind === 'metric') return route.fulfill({ json: { scope, groups: [{ keys: [], values: [rows.length] }] } })
+    expect(body.kind).toBe('records')
+    expect(body.query.fields).toEqual([])
+    if (body.query.sort?.[0]?.desc) rows.reverse()
+    const offset = body.query.cursor === 'next' ? 1 : 0
+    return route.fulfill({ json: { scope, records: { total: rows.length, nextCursor: offset + 1 < rows.length ? 'next' : '',
+      items: rows.slice(offset, offset + 1).map(item => ({ id: item.id, version: 1, values: {} })) } } })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  const table = page.getByRole('table', { name: 'People' })
+  await expect(table.locator('tbody tr')).toHaveCount(2)
+  await expect(table.locator('tbody tr').first()).toContainText('Boris')
+  await expect(table.getByText('Employer · Subject')).toHaveCount(0)
+  await table.getByRole('button', { name: 'Subject', exact: true }).click()
+  await expect(table.locator('tbody tr').first()).toContainText('Anna')
+  await page.getByRole('button', { name: 'Expand People' }).click()
+  await expect(table.getByRole('columnheader', { name: 'Employer · Subject' })).toHaveCSS('width', '184px')
+  await expect(table.getByText('Anna Inc.')).toBeVisible()
+  await expect(table.getByRole('button', { name: /Edit Employer/ })).toHaveCount(0)
+  await page.getByRole('dialog', { name: 'People' }).getByRole('button', { name: 'Search records' }).click()
+  await page.getByRole('textbox', { name: 'Search records' }).fill('Boris')
+  await page.getByRole('dialog', { name: 'Search records' }).getByRole('button', { name: 'Apply' }).click()
+  await expect(table.getByText('Boris Inc.')).toBeVisible()
+  await expect(table.getByText('Anna Inc.')).toHaveCount(0)
+  await expect(table.locator('tfoot')).toContainText('Filled values · 1')
+})
+
+test('a related table edits authorized cells in place and totals the complete saved membership', async ({ page }) => {
+  const person = '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
+  const members = [{ id: person, name: 'Anna', canOpen: true }, { name: 'Restricted', canOpen: false }]
+  const owner = { ...schema, fields: { ...fields, people: peopleField } }
+  const amount = { ...fields.name, type: 'integer', settings: { label: 'Hours' },
+    attributes: [{ key: 'hours', role: 'value', kind: 'integer', sortable: true, operators: ['eq'] }] }
+  const customer = { ...schema, object: 'Person', fields: { name: { ...fields.name, update: false }, hours: amount } }
+  await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: customer }))
+  const row = { id: person, version: 7, values: { name: 'Anna', hours: 2 } }
+  let patches = 0
+  await page.route('**/api/web/records/Person/capabilities', route => {
+    expect(route.request().postDataJSON()).toEqual({ ids: [person] })
+    return route.fulfill({ json: { revision: 'r', items: [{ id: person, version: row.version, actions }] } })
+  })
+  await page.route('**/api/web/records/Person/' + person + '*', route => {
+    if (route.request().method() === 'PATCH') {
+      patches++
+      expect(route.request().postDataJSON()).toEqual({ version: 7, values: { hours: patches === 1 ? 3 : 4 } })
+      if (patches === 1) return route.fulfill({ status: 400, json: { error: 'invalid_record',
+        issues: [{ object: 'Person', id: person, field: 'hours', code: 'max', params: { max: 2 } }] } })
+      row.values.hours = 4
+      row.version++
+    }
+    return route.fulfill({ json: row })
+  })
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
+  await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
+    schema: owner, layout: { revision: 'r', version: 1, fields: ['people'], content: [{
+      title: 'Details', groups: [{
+        title: '', style: 'linear', labelWidth: 160, width: 'full', widget: 'relations', rows: [['people']],
+        settings: { people: { relationView: 'table', tables: { Person: {
+          columns: ['name', 'hours'], totals: { hours: 'sum' },
+        } } } },
+      }],
+    }] },
+  } }))
+  await liveCard(page, () => ({ id, version: 1, values: { name: 'First', stage: 'new', people: members } }))
+  await page.route('**/api/web/presentation/analytics', route => {
+    expect(route.request().postDataJSON()).toEqual({ object: 'Person', kind: 'metric', query: {},
+      membersOf: { object: 'Order', id, version: 1, field: 'people' }, measures: [{ field: 'hours', op: 'sum' }] })
+    return route.fulfill({ json: { scope: { revision: 'r', acl: 2, objects: ['Order', 'Person'], cursor: row.version },
+      groups: [{ keys: [], values: [String(row.values.hours)] }] } })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  const table = page.getByRole('table', { name: 'People' })
+  const edit = table.getByRole('button', { name: 'Edit Hours · Anna' })
+  await expect(table.locator('tfoot')).toContainText('Sum · 2')
+  await expect(table.getByRole('button', { name: /Edit Subject|Restricted/ })).toHaveCount(0)
+  await edit.click()
+  const input = table.getByRole('textbox', { name: 'Hours' })
+  await expect(input).toBeFocused()
+  await input.fill('7')
+  await input.press('Escape')
+  await expect(input).toHaveCount(0)
+  expect(patches).toBe(0)
+  await edit.click()
+  await input.fill('3')
+  await input.press('Enter')
+  await expect.poll(() => patches).toBe(1)
+  await expect(input).toHaveValue('3')
+  await input.fill('4')
+  await table.getByRole('button', { name: 'Save cell' }).click()
+  await expect(input).toHaveCount(0)
+  await expect(table.locator('tbody').getByText('4', { exact: true })).toBeVisible()
+  await expect(table.locator('tfoot')).toContainText('Sum · 4')
+  expect(patches).toBe(2)
 })
 
 test('a to-many table respects the field restriction on creation independently of linking', async ({ page }) => {
@@ -1649,4 +1792,180 @@ test('adds a to-many table and creates a linked record with the version of the o
   await expect(modal.getByRole('button', { name: 'Create record' })).toBeDisabled()
   await modal.getByRole('button', { name: 'Cancel' }).click()
   await expect(card.locator('[data-widget=relations]').getByRole('button', { name: 'Create', exact: true })).toHaveCount(0)
+})
+
+async function memberForm(page: Page, draft: boolean) {
+  const owner = { ...schema, fields: { ...fields, people: peopleField } }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Order', navigation: true, label: 'Orders', actions }, { object: 'Person', navigation: false, actions },
+  ] } }))
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
+  await page.route('**/api/web/records/Order/layouts/' + (draft ? 'create' : 'compact'), route => route.fulfill({ json: {
+    schema: owner, layout: { revision: 'r', version: 1, fields: ['name', 'people'], content: [{
+      title: 'Details', groups: [{
+        title: '', style: 'linear', labelWidth: 160, width: 'full', widget: 'fields', rows: [['name']],
+      }, {
+        title: '', style: 'linear', labelWidth: 160, width: 'full', widget: 'relations', rows: [['people']],
+        settings: { people: { relationView: 'table', tables: { Person: { columns: ['name'] } } } },
+      }],
+    }] },
+  } }))
+  const card = page.getByRole('region', { name: 'Record' })
+  return { card, table: card.getByRole('table', { name: 'People' }),
+    create: card.locator('[data-widget=relations]').getByRole('button', { name: 'Create', exact: true }) }
+}
+
+test('a related draft node can be edited after reload and unlinked before committing the root', async ({ page }) => {
+  const { card, table, create } = await memberForm(page, true)
+  await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
+    ...schema, object: 'Person', fields: { name: fields.name },
+  } }))
+  let revision = 1
+  let related: { object: string; id: string; values: { name: string } }[] = []
+  let removed = false
+  await page.route('**/api/web/records/Order/drafts/' + id, route => {
+    const req = route.request()
+    if (req.method() === 'PATCH') {
+      const body = req.postDataJSON()
+      expect(body.revision).toBe(revision)
+      if (revision < 3) {
+        const child = body.related[0]
+        if (revision === 2) expect(child.id).toBe(related[0].id)
+        expect(body).toEqual({ revision, values: { people: [{ id: child.id }] },
+          related: [{ id: expect.any(String), object: 'Person', values: { name: revision === 1 ? 'New member' : 'Edited member' } }] })
+        related = body.related
+      } else {
+        expect(body).toEqual({ revision, values: { people: [] }, removeRelated: [related[0].id] })
+        related = []
+        removed = true
+      }
+      revision++
+    }
+    return route.fulfill({ json: { id, revision, related, values: { people: related.map(({ id }) => ({ id })) } } })
+  })
+  await page.goto('/crm/Order/draft/' + id)
+  await create.click()
+  const modal = page.getByRole('dialog')
+  await modal.getByRole('textbox', { name: 'Subject' }).fill('New member')
+  await modal.getByRole('button', { name: 'Add to draft' }).click()
+  await expect(table.getByText('New member')).toBeVisible()
+  await page.reload()
+  await table.getByText('New member').click()
+  await expect(modal.getByRole('textbox', { name: 'Subject' })).toHaveValue('New member')
+  await modal.getByRole('textbox', { name: 'Subject' }).fill('Edited member')
+  await modal.getByRole('button', { name: 'Apply' }).click()
+  await expect(table.getByText('Edited member')).toBeVisible()
+  await table.getByRole('button', { name: 'Unlink Edited member' }).click()
+  await card.getByRole('button', { name: 'Save draft' }).click()
+  await expect.poll(() => removed).toBe(true)
+  await expect(table.getByText('Edited member')).toHaveCount(0)
+})
+
+async function memberCandidates(page: Page) {
+  const source = '92841ef0-781b-492c-ac03-11aa73433b60'
+  const company = '485520a0-e1f0-47c2-9fb5-fef5c4ad4b29'
+  const file = 'c72222f6-d4a7-4671-a9c3-a1f4a0f87c4d'
+  await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
+    ...schema, object: 'Person', fields: { name: fields.name, company: {
+      type: 'relation', multiple: false, create: true, update: false, relation: 'one', targets: ['Company'],
+      settings: { label: 'Company', required: true }, attributes: [
+        { key: 'companyId', role: 'id', kind: 'uuid', sortable: false },
+        { key: 'companyName', role: 'name', kind: 'text', sortable: false },
+      ],
+    }, files: { type: 'attachments', create: true, update: false, multiple: false, settings: { label: 'Files' },
+      attributes: [{ key: 'files', role: 'value', kind: 'attachments', sortable: false }] } },
+  } }))
+  let revision = 1
+  let discarded = false
+  const values = {}
+  await page.route('**/api/web/records/Person/drafts**', route => {
+    const req = route.request()
+    const url = new URL(req.url())
+    if (req.method() === 'DELETE') {
+      expect(url.pathname).toBe('/api/web/records/Person/drafts/' + source)
+      expect(url.searchParams.get('revision')).toBe(String(revision))
+      discarded = true
+      return route.fulfill({ status: 204 })
+    }
+    if (req.method() === 'PATCH') {
+      expect(req.postDataJSON().revision).toBe(revision)
+      Object.assign(values, req.postDataJSON().values)
+      revision++
+    } else {
+      expect(req.method()).toBe('POST')
+      expect(url.pathname).toBe('/api/web/records/Person/drafts')
+    }
+    return route.fulfill({ json: { id: source, revision, values } })
+  })
+  await page.route('**/api/web/records/Company/query', route => {
+    expect(route.request().postDataJSON()).toMatchObject({
+      source: { object: 'Person', id: source, draftRevision: revision }, candidateField: 'company',
+    })
+    return route.fulfill({ json: { items: [{ id: company, version: 1, values: { name: 'Big Company' } }] } })
+  })
+  await page.route('**/api/web/attachments?*', route => {
+    expect(Object.fromEntries(new URL(route.request().url()).searchParams)).toEqual({ name: 'sample.txt', field: 'files', object: 'Person' })
+    return route.fulfill({ json: { id: file, name: 'sample.txt' } })
+  })
+  return { company, file, values, disposed: () => discarded }
+}
+
+test('creating a linked member on a saved card stages files and uses an owned draft for required candidates', async ({ page }) => {
+  const { create } = await memberForm(page, false)
+  const { company, file, disposed } = await memberCandidates(page)
+  let committed = false
+  await liveCard(page, () => ({ id, version: 1, values: { name: 'First', stage: 'new', people: [] } }))
+  await page.route('**/api/web/records/Order/' + id, route => {
+    const body = route.request().postDataJSON()
+    const child = body.related[0]
+    expect(body).toEqual({ version: 1, values: { people: [{ id: child.id }] },
+      related: [{ object: 'Person', id: child.id, values: { name: 'Person A', companyId: company, files: [file] } }] })
+    committed = true
+    return route.fulfill({ json: { id, version: 2, values: { people: [{ id: child.id, name: 'Person A', canOpen: true }] } } })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  await create.click()
+  const modal = page.getByRole('dialog')
+  await modal.getByRole('textbox', { name: 'Subject' }).fill('Person A')
+  await modal.getByRole('combobox', { name: /Company/ }).click()
+  await page.getByRole('option', { name: 'Big Company' }).click()
+  await modal.locator('input[type=file]').setInputFiles({ name: 'sample.txt', mimeType: 'text/plain', buffer: Buffer.from('sample') })
+  await expect(modal.getByLabel('Download sample.txt')).toBeVisible()
+  await modal.getByRole('button', { name: 'Create record' }).click()
+  await expect.poll(() => committed && disposed()).toBe(true)
+  await expect(modal).toHaveCount(0)
+})
+
+test('editing a reopened related node replaces a required link and preserves unsaved fields on the root', async ({ page }) => {
+  const { card, table } = await memberForm(page, true)
+  const { company, values, disposed } = await memberCandidates(page)
+  const child = '90749bce-acbe-4c50-a1fd-25792df27d3d'
+  const original = { name: 'Draft member', companyId: 'aa5ced5e-8769-4c89-9316-b97a0cd917c9' }
+  const people = [{ id: child }]
+  let revision = 4
+  await page.route('**/api/web/records/Order/drafts/' + id, route => {
+    const req = route.request()
+    if (req.method() === 'PATCH') {
+      expect(req.postDataJSON()).toEqual({ revision, values: { people },
+        related: [{ object: 'Person', id: child, values: { companyId: company } }] })
+      revision++
+    }
+    return route.fulfill({ json: { id, revision, values: { people },
+      related: [{ object: 'Person', id: child, values: revision === 4 ? original : { ...original, companyId: company } }] } })
+  })
+  await page.goto('/crm/Order/draft/' + id)
+  const subject = card.locator('[data-placement=name]').getByRole('textbox')
+  await subject.fill('Local change')
+  await table.getByText('Draft member').click()
+  const modal = page.getByRole('dialog', { name: 'Edit', exact: true })
+  await expect(modal.getByRole('link')).toHaveCount(0)
+  await modal.getByRole('button', { name: 'Search' }).click()
+  const picker = page.getByRole('dialog', { name: 'Company' })
+  await picker.getByRole('checkbox', { name: 'Big Company' }).click()
+  expect(values).toEqual(original)
+  await picker.getByRole('button', { name: 'Apply' }).click()
+  await modal.getByRole('button', { name: 'Apply' }).click()
+  await expect.poll(() => revision === 5 && disposed()).toBe(true)
+  await expect(subject).toHaveValue('Local change')
+  await expect(card.getByRole('button', { name: 'Save draft' })).toBeEnabled()
 })

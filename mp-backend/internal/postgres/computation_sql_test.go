@@ -12,7 +12,8 @@ func TestComputationSQL(t *testing.T) {
 	ctx := t.Context()
 	repo, pool, admin := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{
  "fields":{
-  "price":{"type":"decimal","settings":{"formula":{"enabled":true,"expression":"99"}}},
+  "basePrice":{"type":"decimal"},
+  "price":{"type":"decimal","settings":{"formula":{"enabled":true,"expression":"{basePrice}"}}},
   "received":{"type":"datetime"},
   "due":{"type":"date"},
   "conditionalLabel":{"type":"expression","settings":{"expressionTemplate":{"source":"{{{name} + IF(COUNT({parent.name}) > 0, \" ' \\\\ }} \" + {parent.name}, \"\")}}"}}},
@@ -40,7 +41,7 @@ func TestComputationSQL(t *testing.T) {
 		}
 		return row.ID
 	}
-	root := add(map[string]any{"name": "root", "price": "14.125"})
+	root := add(map[string]any{"name": "root", "basePrice": "14.125"})
 	first := add(map[string]any{"name": "first", "parentId": root})
 	card := add(map[string]any{
 		"name": "card", "parentId": first,
@@ -48,7 +49,7 @@ func TestComputationSQL(t *testing.T) {
 		"tags":   []any{map[string]any{"id": first}, map[string]any{"id": root}},
 		"labels": []any{"a", "b"},
 	})
-	add(map[string]any{"name": "child", "price": "-1.11", "parentId": card})
+	add(map[string]any{"name": "child", "basePrice": "-1.11", "parentId": card})
 	check := func(key, id, want, wantState string) {
 		t.Helper()
 		sql, fingerprint, err := computationSQL(repo.snapshot(), "Note", key, "o")

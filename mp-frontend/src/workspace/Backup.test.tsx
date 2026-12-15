@@ -261,14 +261,14 @@ it('never echoes arbitrary diagnostic strings, untrusted paths or unknown warnin
     { code: 'legacy_formula', object: 'Invoice', field: 'total', params: { message: 'private formula' } },
     { code: 'legacy_private', object: 'private object', field: 'private field', attribute: 'private value', path: 'private path', id: 'private id' },
     { code: 'invalid_when', params: { message: 'private validation' } },
-  ] }, { status: 400 }), Response.json({ ...restored, warnings: ['private warning', 'legacy_comment_format', 'legacy_formula_stored'] }))
+  ] }, { status: 400 }), Response.json({ ...restored, warnings: ['private warning', 'legacy_comment_format', 'legacy_placement'] }))
   await click('Preview import')
   const errors = await screen.findByRole('table', { name: 'Import errors' })
   expect(errors).toHaveTextContent(/Invoice.total.*field formula.*legacy_formula/)
   expect(document.body).not.toHaveTextContent('private')
   await click('Preview import')
   await screen.findByText(/Comment formatting is omitted/)
-  expect(screen.getByText(/Formulas and values of ordinary fields are preserved/)).toBeVisible()
+  expect(screen.getByText(/Review the layouts/)).toBeVisible()
   expect(screen.getByText('Some archive data is unsupported')).toBeVisible()
   expect(document.body).not.toHaveTextContent('private')
 })

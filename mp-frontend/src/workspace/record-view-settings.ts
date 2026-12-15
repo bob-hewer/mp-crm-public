@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { RecordRequestError } from '../records'
 import type { useWorkspacePreferences } from './preferences'
 import type { FieldInfo, Schema } from './schema'
-import { fieldVisible } from './schema'
+import { fieldVisible, totalOperation as operation } from './schema'
 import { colorPlan, colorSettings, colorTone, type ColorView } from './record-colors'
 import { boardFields, lanes } from './board-model'
 import { calendarDisplay, calendarMapping, configuredSource } from './calendar-model'
@@ -11,7 +11,6 @@ import { calendarDisplay, calendarMapping, configuredSource } from './calendar-m
 const kind = z.enum(['table', 'list', 'gallery', 'board', 'analytics', 'calendar'])
 const key = z.union([kind, z.guid()])
 const field = z.string().regex(/^[a-z][A-Za-z0-9]{0,127}$/)
-const operation = z.enum(['sum', 'avg', 'min', 'max', 'count'])
 type Operation = z.infer<typeof operation>
 // Keep every displayed total in one presentation/analytics snapshot.
 export const maxTableMeasures = 16

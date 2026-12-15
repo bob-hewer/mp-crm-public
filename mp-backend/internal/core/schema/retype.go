@@ -58,7 +58,7 @@ func prepareColumns(previous Model, prior []byte, next Model, c *metadata.Catalo
 				continue
 			}
 			calc, ok := c.Computation(object, key)
-			if !ok || !calc.Stored {
+			if !ok || !calc.Stored || calc.SettingKind == metadata.FieldFormula {
 				return nil, migrationRequired(object, fmt.Errorf("cannot discard stored computation"), "fields", key, "settings", "materialized")
 			}
 			col := AttributeColumn(key)

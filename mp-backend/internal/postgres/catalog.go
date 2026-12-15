@@ -171,7 +171,7 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 					return err
 				}
 			}
-			if err := rebuildComputations(ctx, tx, c, old); err != nil {
+			if err := rebuildComputations(ctx, tx, c, changedComputations(c, old)); err != nil {
 				return err
 			}
 		}

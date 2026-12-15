@@ -11,7 +11,7 @@ import { PublishedProperties } from './BuilderOverview'
 import { BuilderRules } from './BuilderRules'
 import { BuilderOptions, sharedCatalogs } from './BuilderOptions'
 import {
-  caption, fieldKinds, objectValue, relation, relationType, setting, typeOf, type Definition, type DraftField, type Manager, type FieldSummary, type ObjectSummary,
+  caption, fieldKinds, missingFormula, objectValue, relation, relationType, setting, typeOf, type Definition, type DraftField, type Manager, type FieldSummary, type ObjectSummary,
 } from './builder-model'
 
 type Props = {
@@ -92,7 +92,7 @@ function FieldDialog({ dark, csrfToken, item, objects, fieldTypes, drafts, draft
   const pipeline = draft.settings?.pipeline
   const stage = pipeline && typeof pipeline === 'object' && !Array.isArray(pipeline) && pipeline.field === key
   const flags = ['required', 'hidden', 'showInFeed', 'allowCustomOptions']
-    .filter(name => allows(name) && !(stage && (name === 'required' || name === 'allowCustomOptions')))
+    .filter(name => allows(name) && !(name === 'required' && objectValue(settings.formula).enabled === true) && !(stage && (name === 'required' || name === 'allowCustomOptions')))
   const numbers = ['minLength', 'maxLength', 'minItems', 'maxItems'].filter(allows)
   const [limits, setLimits] = useState<Record<string, string>>({})
   const badLimit = (name: string) => {
@@ -118,7 +118,7 @@ function FieldDialog({ dark, csrfToken, item, objects, fieldTypes, drafts, draft
     return next
   }
   function save() {
-    if (!editable || !update || numbers.some(badLimit)) return
+    if (!editable || !update || numbers.some(badLimit) || missingFormula(settings)) return
     const next = configured()
     const fields = { ...draft.fields, [key]: { ...(original ?? { type }), settings: next } }
     const relations = canCascade && endpoint ? { ...draft.relations, [key]: endpoint } : draft.relations
@@ -161,7 +161,7 @@ function FieldDialog({ dark, csrfToken, item, objects, fieldTypes, drafts, draft
       <footer className="flex flex-wrap justify-end gap-2">
         <ButtonControl label={t('back')} appearance={dialogSecondary(dark)} onClick={close} />
         {editable && <ButtonControl label={b('applyField')} appearance={primary} onClick={save}
-          disabled={!label.trim() || numbers.some(badLimit)} />}
+          disabled={!label.trim() || numbers.some(badLimit) || missingFormula(settings)} />}
       </footer>
     </section>
   </Modal>

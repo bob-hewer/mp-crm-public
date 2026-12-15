@@ -25,6 +25,9 @@ export type RecordInputProps = {
   tables?: Placement['tables']
   allowAdd?: boolean
   createMember?: (target: Schema) => (() => void) | undefined
+  relatedDrafts?: readonly RecordProjection[]
+  onEditMember?: (target: Schema, id: string) => void
+  candidateSource?: { object: string; id: string; draftRevision: number }
   candidateIds?: ReadonlySet<string>
   onChange?: (values: RecordValues) => void
   onInvalid?: (name: string, issue?: string) => void

@@ -610,6 +610,10 @@ func (b *presentationBuilder) personal(data []byte, sections map[string][]byte, 
 }
 
 func oldConditions(object, logic string, list []any) (json.RawMessage, bool) {
+	return mappedConditions(logic, list, func(key string) string { return DestinationField(object, key) })
+}
+
+func mappedConditions(logic string, list []any, attribute func(string) string) (json.RawMessage, bool) {
 	if logic != "and" && logic != "or" {
 		return nil, false
 	}
@@ -620,23 +624,26 @@ func oldConditions(object, logic string, list []any) (json.RawMessage, bool) {
 			return nil, false
 		}
 		if group, ok := item["filters"].([]any); ok {
-			child, valid := oldConditions(object, stringValue(item, "logic"), group)
+			if !entityKeys(item, "logic", "filters") {
+				return nil, false
+			}
+			child, valid := mappedConditions(stringValue(item, "logic"), group, attribute)
 			if !valid || child == nil {
 				return nil, false
 			}
 			args = append(args, child)
 			continue
 		}
-		field, op := DestinationField(object, stringValue(item, "field")), stringValue(item, "op")
-		if !metadata.ValidResourceKey(field) {
+		field, op := attribute(stringValue(item, "field")), stringValue(item, "op")
+		if !metadata.ValidResourceKey(field) || !entityKeys(item, "field", "op", "value") {
 			return nil, false
 		}
-		negated := op == "is_not_null"
+		negated := op == "is_not_null" || op == "not_contains" || op == "not_starts_with"
 		switch op {
 		case "eq", "ne", "gt", "gte", "lt", "lte", "contains":
 		case "not_contains":
-			op = "notContains"
-		case "starts_with":
+			op = "contains"
+		case "starts_with", "not_starts_with":
 			op = "startsWith"
 		case "in":
 			op = "oneOf"

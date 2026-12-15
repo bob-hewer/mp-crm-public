@@ -109,6 +109,8 @@ export function quantity(value: Group['values'][number], unit: string | undefine
 }
 
 export const chart = z.object({ scope, groups: group.array() })
+// A membership metric has no valid drilldown through the ordinary list query.
+export const memberMetric = z.object({ scope, groups: group.omit({ drilldown: true }).extend({ keys: z.tuple([]) }).array().length(1) })
 export const details = z.object({ scope, records: page })
 export const activity = z.object({ scope, activity: z.object({
   items: z.array(z.object({

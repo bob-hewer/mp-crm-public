@@ -59,8 +59,10 @@ export function RecordFile(props: RecordInputProps & { control: FieldControl; ed
       if (image && files.length !== 1) throw new RangeError()
       const receipts = []
       for (const file of files) {
-        const query = new URLSearchParams({ object: row.object, field: name, name: file.name,
-          [mode === 'create' ? 'draftId' : 'recordId']: row.id })
+        const query = new URLSearchParams({ object: row.object, field: name, name: file.name })
+        // A related node is a new record in the root's graph. Only the root
+        // of a private draft can claim a receipt with draftId.
+        if (mode !== 'createMember') query.set(mode === 'create' ? 'draftId' : 'recordId', row.id)
         const result = receipt.parse(await request('attachments?' + query, { method: 'POST', body: file, csrfToken }))
         names.current.set(result.id, result.name)
         receipts.push(result)

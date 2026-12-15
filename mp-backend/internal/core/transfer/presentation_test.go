@@ -326,6 +326,9 @@ func TestLegacyPresentationRelationTables(t *testing.T) {
 		}
 		if len(summary.Tables) != 2 || !slices.Equal(summary.Tables["User"].Columns, []string{"login", "name"}) ||
 			!maps.Equal(summary.Tables["User"].Widths, map[string]int{"login": 120}) ||
+			!slices.Equal(summary.Tables["User"].ExpandedColumns, []string{"name"}) ||
+			!maps.Equal(summary.Tables["User"].ExpandedWidths, map[string]int{"name": 160}) ||
+			summary.Tables["Batch"].ExpandedColumns != nil || summary.Tables["Batch"].ExpandedWidths != nil ||
 			!slices.Equal(summary.Tables["Batch"].Columns, []string{"name"}) || summary.Tables["Batch"].Widths["name"] != 160 {
 			t.Fatal("preset or fallback changed", summary.Tables)
 		}
@@ -339,15 +342,100 @@ func TestLegacyPresentationRelationTables(t *testing.T) {
 	}
 }
 
+func TestLegacyPresentationRelationTableQuery(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	detail := []byte(`{"entity":"Task","kind":"detail","formatVersion":5,
+		"tabs":[{"id":"first","widgets":[
+			{"kind":"relation","field":"predecessors","view":{"views":["table"],
+			 "columns":["name","assignee.username"],"sort":{"field":"dueAt","direction":"desc"},
+			 "filters":[{"field":"dueAt","op":"is_not_null"},{"logic":"or","filters":[
+				  {"field":"name","op":"starts_with","value":"A"},{"field":"name","op":"not_contains","value":"B"}]}]}}
+		]}],"cardTabs":[{"id":"page","sectionIds":["first"]}],
+		"miniTableDefaults":{"standard":{"columns":["assignee.displayName","dueAt"],"widths":{"assignee.displayName":170,"assignee.username":130}}}}`)
+	result, err := ConvertPresentation(cat, map[string][]byte{"layout:Task:detail": detail})
+	if err != nil || len(result.Layouts) != 2 || len(result.Warnings) != 0 {
+		t.Fatal(err, result.Warnings)
+	}
+	for _, layout := range result.Layouts {
+		settings := relationGroups(t, layout, 1)[0].Settings["predecessors"]
+		table := settings.Tables["Task"]
+		want := `{"args":[{"args":[{"field":"deadline","op":"isNull"}],"op":"not"},{"args":[{"field":"name","op":"startsWith","value":"A"},{"args":[{"field":"name","op":"contains","value":"B"}],"op":"not"}],"op":"or"}],"op":"and"}`
+		if settings.RelationView != "table" || string(table.Filter) != want || !slices.Equal(table.Sort, []records.QuerySort{{Field: "deadline", Desc: true}}) {
+			t.Fatal("filter or order", settings.RelationView, string(table.Filter), table.Sort)
+		}
+		if layout.Kind == "compact" {
+			if !slices.Equal(table.Columns, []string{"assignee.name", "deadline"}) || !maps.Equal(table.Widths, map[string]int{"assignee.name": 170, "assignee.login": 130}) ||
+				!slices.Equal(table.ExpandedColumns, []string{"name", "assignee.login"}) || table.ExpandedWidths == nil || len(table.ExpandedWidths) != 0 {
+				t.Fatal("mini and expanded", table)
+			}
+		} else if !slices.Equal(table.Columns, []string{"name", "assignee.login"}) || table.ExpandedColumns != nil || table.ExpandedWidths != nil {
+			t.Fatal("no mini-table preset", table)
+		}
+	}
+}
+
+func TestLegacyPresentationRelationTableAutomaticColumns(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	for _, columns := range []string{"", `"columns":[],`} {
+		detail := []byte(`{"entity":"Task","kind":"detail","formatVersion":5,
+			"tabs":[{"id":"first","widgets":[{"kind":"relation","field":"predecessors","view":{` + columns + `
+			 "filters":[{"field":"name","op":"is_null"}],"sort":{"field":"name","direction":"asc"}}}]}],
+			"cardTabs":[{"id":"page","sectionIds":["first"]}]}`)
+		result, err := ConvertPresentation(cat, map[string][]byte{"layout:Task:detail": detail})
+		if err != nil || len(result.Layouts) != 2 || len(result.Warnings) != 0 {
+			t.Fatal(err, result.Warnings)
+		}
+		table := relationGroups(t, result.Layouts[0], 1)[0].Settings["predecessors"].Tables["Task"]
+		if (table.Columns == nil) != (columns == "") || len(table.Columns) != 0 || !slices.Equal(table.Sort, []records.QuerySort{{Field: "name"}}) ||
+			string(table.Filter) != `{"field":"name","op":"isNull"}` {
+			t.Fatal(columns, table, string(table.Filter))
+		}
+	}
+}
+
+func TestLegacyPresentationRelationTableTargetContract(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{
+		"definition/objects/Batch.json": {Data: []byte(`{"fields":{
+			"lines":{"type":"relation_many"},"parent":{"type":"relation"},"blocked":{"type":"relation","settings":{"api":{"read":false}}},
+			"mixed":{"type":"parent"},"internal":{"type":"short_text","settings":{"hidden":true}},
+			"local":{"type":"short_text","settings":{"api":{"read":false}}},
+			"excluded":{"type":"short_text","settings":{"presentation":{"list":false,"detail":false}}},
+			"privateNote":{"type":"short_text","settings":{"presentation":{"list":false,"detail":true}}},
+			"amount":{"type":"currency","settings":{"currency":"RUB"}}
+		},"relations":{"lines":{"targets":["Batch"]},"parent":{"targets":["Batch"]},"mixed":{"targets":["Batch","User"]},"blocked":{"targets":["Batch"]}}}`)},
+	})
+	detail := []byte(`{"entity":"Batch","kind":"detail","formatVersion":5,
+		"tabs":[{"id":"first","widgets":[{"kind":"relation","field":"lines","view":{
+		"columns":["name","parent.name","mixed.name","parent.internal","blocked.name","parent.local","parent.excluded","parent.privateNote"],
+		"widths":{"parent.name":121,"parent.internal":400,"mixed.name":120,"parent.privateNote":200},
+		"sort":{"field":"amount","direction":"desc"},"filters":[{"field":"amount","op":"gt","value":"20.25"}]}}]}],
+		"cardTabs":[{"id":"page","sectionIds":["first"]}]}`)
+	result, err := ConvertPresentation(cat, map[string][]byte{"layout:Batch:detail": detail})
+	if err != nil || len(result.Layouts) != 2 || !slices.Equal(result.Warnings, []string{"legacy_placement"}) {
+		t.Fatal(err, result.Warnings)
+	}
+	table := relationGroups(t, result.Layouts[0], 1)[0].Settings["lines"].Tables["Batch"]
+	if !slices.Equal(table.Columns, []string{"name", "parent.name", "parent.privateNote"}) || !maps.Equal(table.Widths, map[string]int{"parent.name": 121, "parent.privateNote": 200}) ||
+		!slices.Equal(table.Sort, []records.QuerySort{{Field: "amountValue", Desc: true}}) || string(table.Filter) != `{"field":"amountValue","op":"gt","value":"20.25"}` {
+		t.Fatal(table, string(table.Filter))
+	}
+}
+
 func TestLegacyPresentationRelationTableWarnings(t *testing.T) {
 	cat := entityCatalog(t, fstest.MapFS{})
 	for _, test := range []struct {
 		name, options, warning string
 	}{
-		{"filter", `"view":{"columns":["dueAt"],"filters":[{"field":"name","op":"is_null"}]}`, "legacy_widget"},
+		{"filter", `"view":{"columns":["dueAt"],"filters":[{"field":"name","op":"is_null"},{"field":"missing","op":"eq","value":"A"}]}`, "legacy_widget"},
+		{"unknown filter operand", `"view":{"columns":["dueAt"],"filters":[{"field":"name","op":"eq","value":{"field":"name"}}]}`, "legacy_widget"},
+		{"related group", `"view":{"columns":["dueAt"],"filters":[{"field":"name","op":"is_null","relatedGroup":true}]}`, "legacy_widget"},
+		{"wrong literal", `"view":{"columns":["dueAt"],"filters":[{"field":"dueAt","op":"eq","value":false}]}`, "legacy_widget"},
+		{"invalid sort", `"view":{"columns":["dueAt"],"sort":{"field":"assignee","direction":"desc"}}`, "legacy_widget"},
+		{"invalid direction", `"view":{"columns":["dueAt"],"sort":{"field":"name","direction":"reverse"}}`, "legacy_widget"},
 		{"other views", `"view":{"columns":["dueAt"],"views":["table","kanban"]}`, "legacy_widget"},
 		{"missing preset", `"miniTable":{"presets":{"Task":"missing"}},"view":{"columns":["dueAt"]}`, "legacy_widget"},
-		{"unknown column", `"view":{"columns":["removed","dueAt","assignee.name"]}`, "legacy_placement"},
+		{"unknown column", `"view":{"columns":["removed","dueAt","assignee.missing"]}`, "legacy_placement"},
+		{"invalid paths", `"view":{"columns":["predecessors.name","dueAt","parent.parent","parent.assignee.name"],"widths":{"predecessors.name":160}}`, "legacy_placement"},
 		{"invalid width", `"view":{"columns":["dueAt"],"widths":{"dueAt":20}}`, "legacy_placement"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -359,7 +447,7 @@ func TestLegacyPresentationRelationTableWarnings(t *testing.T) {
 				t.Fatal(err, result.Warnings)
 			}
 			table := relationGroups(t, result.Layouts[0], 1)[0].Settings["predecessors"].Tables["Task"]
-			if !slices.Equal(table.Columns, []string{"deadline"}) || len(table.Widths) != 0 {
+			if !slices.Equal(table.Columns, []string{"deadline"}) || len(table.Widths) != 0 || table.Filter != nil || table.Sort != nil {
 				t.Fatal(table)
 			}
 		})

@@ -11,7 +11,7 @@ import (
 )
 
 // Computation describes the validated result independently of its storage.
-// The generated attribute remains derived even when backed by a SQL column.
+// Derived results infer their type. Formulas write existing typed attributes.
 type Computation struct {
 	Program   *formula.Program
 	Numerator formula.NumberTag
@@ -81,7 +81,36 @@ func (c *Catalog) calculationPath(object, path string, bind func(string, string)
 const (
 	LookupCalculation = "lookupCalculation"
 	RollupCalculation = "rollupCalculation"
+	FieldFormula      = "formula"
 )
+
+// An enabled formula owns its field's existing columns. The result codec can
+// convert numeric kinds exactly, but never chooses a denomination or invents
+// a collection from a scalar program.
+func checkFormulaTarget(f Field, ft FieldType, kind, currency string) error {
+	if f.IsCredential() || ft.Collection || ft.Relation != "" || string(f.Settings["required"]) == "true" ||
+		(f.Settings["defaultValue"] != nil && string(f.Settings["defaultValue"]) != "null") {
+		return formula.ErrInvalid
+	}
+	if f.Type == "currency" {
+		var code string
+		if json.Unmarshal(f.Settings["currency"], &code) != nil || code == "" || currency != "" && currency != code {
+			return formula.ErrCurrencyMismatch
+		}
+		if !formula.NumericKind(kind) {
+			return formula.ErrInvalid
+		}
+		return nil
+	}
+	if len(ft.Attributes) != 1 || ft.Attributes[0].Storage != "column" || ft.Attributes[0].Suffix != "" {
+		return formula.ErrInvalid
+	}
+	target := ft.Attributes[0].Kind
+	if target == kind || formula.NumericKind(target) && formula.NumericKind(kind) {
+		return nil
+	}
+	return formula.ErrInvalid
+}
 
 // Lookup and Rollup are restricted forms of an expression. Validate the entire
 // path before inserting it into a formula so it cannot introduce other nodes.
@@ -184,6 +213,9 @@ func (c *Catalog) compileExpressions() error {
 			result.SettingKind = c.definitions.FieldTypes[f.Type].Settings["calculation"].Kind
 		}
 		text, path, err := calculationSource(f, &result)
+		if strings.HasPrefix(path, "/settings/formula/") {
+			result.SettingKind, result.Stored = FieldFormula, true
+		}
 		if err == nil && f.Settings["expressionTemplate"] != nil {
 			result.Numerator, err = c.numberTag(object, key, f)
 			if err != nil {
@@ -223,6 +255,9 @@ func (c *Catalog) compileExpressions() error {
 			}, result.Numerator)
 			if err == nil {
 				currency, err = result.Program.Root.FixedCurrency(func(path string) string { return units[path] })
+				if err == nil && result.SettingKind == FieldFormula {
+					err = checkFormulaTarget(f, c.definitions.FieldTypes[f.Type], result.Program.Result, currency)
+				}
 				size = expandedNodes(result.Program.Root, costs)
 				if size > MaxExpandedNodes {
 					err = fmt.Errorf("expanded program exceeds %d nodes", MaxExpandedNodes)

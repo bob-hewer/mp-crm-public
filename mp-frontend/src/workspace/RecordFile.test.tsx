@@ -8,6 +8,25 @@ import { RecordInput } from './RecordInput'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('stages a related node upload for a new record without claiming the root draft or a saved UUID', async () => {
+  const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+  const file = 'ce9100b6-47f4-4d37-b6ee-000000000003'
+  const upload = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ id: file, name: 'child.txt' }))
+  vi.stubGlobal('fetch', upload)
+  const onChange = vi.fn()
+  const { container } = render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <RecordInput row={{ id, object: 'Entry', values: {} }} mode="createMember" csrfToken="test" name="files" dark={false}
+      field={{ type: 'attachments', create: true, update: false, multiple: false,
+        attributes: [{ key: 'files', role: 'value', kind: 'attachments', sortable: false }] }} onChange={onChange} />
+  </QueryClientProvider></I18nProvider>)
+  const bytes = new File(['bytes'], 'child.txt')
+  fireEvent.change(container.querySelector('input[type=file]')!, { target: { files: [bytes] } })
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith({ files: [file] }))
+  const [url, init] = upload.mock.calls[0]
+  expect(Object.fromEntries(new URL(url, location.origin).searchParams)).toEqual({ object: 'Entry', field: 'files', name: 'child.txt' })
+  expect(init.body).toBe(bytes)
+})
+
 it('stages the original bytes against the draft and keeps the complete image receipt', async () => {
   const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
   const value = { id, image: { width: 23, height: 45 } }

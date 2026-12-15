@@ -179,7 +179,7 @@ func TestLegacyFormulaBranchScopeAndNullChecks(t *testing.T) {
 	}
 }
 
-func TestLegacyFormulaWarnsOnlyForEnabledOrdinaryFields(t *testing.T) {
+func TestLegacyFormulaEnabledAndDisabledColumns(t *testing.T) {
 	catalog := entityCatalog(t, fstest.MapFS{})
 	for _, enabled := range []bool{false, true} {
 		plan := RestorePlan{Policies: map[string]metadata.ObjectACL{}}
@@ -192,8 +192,15 @@ func TestLegacyFormulaWarnsOnlyForEnabledOrdinaryFields(t *testing.T) {
 		if err := plan.adaptDefinitions(catalog, sections); err != nil {
 			t.Fatal(err)
 		}
-		if enabled && (len(plan.Warnings) != 1 || plan.Warnings[0] != "legacy_formula_stored") || !enabled && len(plan.Warnings) != 0 {
+		if len(plan.Warnings) != 0 {
 			t.Fatal(enabled, plan.Warnings)
+		}
+		c := publishEntities(t, catalog, fstest.MapFS{}, sections)
+		for _, key := range []string{"name", "caption"} {
+			calc, ok := c.Computation("Customer", key)
+			if ok != enabled || enabled && (!calc.Stored || calc.SettingKind != metadata.FieldFormula) {
+				t.Fatal(enabled, key, calc)
+			}
 		}
 	}
 }

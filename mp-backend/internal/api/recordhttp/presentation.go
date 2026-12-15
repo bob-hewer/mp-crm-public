@@ -134,6 +134,18 @@ func decodeDataset(m map[string]any) (presentation.Dataset, error) {
 	}
 	for key, value := range m {
 		switch key {
+		case "membersOf":
+			source, _ := value.(map[string]any)
+			var members presentation.Membership
+			if !viewText(source, "object", &members.Object) || !viewText(source, "field", &members.Field) || !fieldKey.MatchString(members.Field) {
+				return d, records.ErrInvalid
+			}
+			row, ok := decodeVersionedID(source)
+			if !ok {
+				return d, records.ErrInvalid
+			}
+			members.ID, members.Version = row.ID, row.Version
+			d.MembersOf = &members
 		case "before":
 			n, ok := parseVersion(value)
 			if !ok {

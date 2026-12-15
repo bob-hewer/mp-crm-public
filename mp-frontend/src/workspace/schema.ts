@@ -72,9 +72,17 @@ export function display(field: FieldInfo, values: RecordValues, name?: string): 
 const titleKey = z.enum(['main', 'details', 'taskOverview', 'taskRecordInfo']).optional()
 const fieldStyle = z.enum(['linear', 'tile'])
 const labelPixels = z.int().min(64).max(320)
+export const totalOperation = z.enum(['sum', 'avg', 'min', 'max', 'count'])
+const tableColumns = z.string().array().max(1000).refine(keys => new Set(keys).size === keys.length)
+const tableWidths = z.record(z.string(), z.int().min(40).max(4096))
 const relationTable = z.strictObject({
-  columns: z.string().array().max(1000).refine(keys => new Set(keys).size === keys.length),
-  widths: z.record(z.string(), z.int().min(40).max(4096)).optional(),
+  columns: tableColumns.optional(),
+  widths: tableWidths.optional(),
+  expandedColumns: tableColumns.optional(),
+  expandedWidths: tableWidths.optional(),
+  filter: z.record(z.string(), z.json()).optional(),
+  sort: z.array(z.strictObject({ field: z.string(), desc: z.boolean().optional() })).max(5).optional(),
+  totals: z.record(z.string().regex(/^[a-z][A-Za-z0-9]{0,127}$/), totalOperation).optional(),
 })
 export type RelationTable = z.infer<typeof relationTable>
 
@@ -84,7 +92,7 @@ export function relationColumns(schema: Schema, table?: RelationTable) {
     return (field.component ?? field.type) !== 'rich_text' && fieldVisible(field, 'list')
   }).sort((a, b) => Number(b === schema.titleField) - Number(a === schema.titleField))
   const allowed = new Set(available)
-  const columns = table ? table.columns.filter(key => allowed.has(key)) : available.slice(0, 3)
+  const columns = table?.columns?.filter(key => allowed.has(key)) ?? available.slice(0, 3)
   const widths = Object.fromEntries(Object.entries(table?.widths ?? {}).filter(([key]) => allowed.has(key)))
   return { available, columns, widths }
 }

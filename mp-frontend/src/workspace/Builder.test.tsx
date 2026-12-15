@@ -291,6 +291,37 @@ it('searches active and archived objects separately and opens factory details wi
   expect(calls).toHaveBeenCalledTimes(1)
 })
 
+it('edits an imported formula without changing the original field type or its expression encoding', async () => {
+  const code = custom.fields[1]
+  const formula = { enabled: true, expression: { version: 2, source: '{name} + "!"' } }
+  const item = { ...custom, fields: [entry.fields[0], { ...code, properties: [...('properties' in code ? code.properties : []),
+    { path: '/settings/formula', editable: true, value: formula }] }] }
+  const definition = { ...authored, fields: { code: { type: 'short_text', settings: { label: 'Code', formula } } } }
+  const { calls } = mount((url, init) => {
+    if (url.endsWith('/expressions/functions')) return Response.json({ functions: [] })
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [item] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: definition }, records: [],
+    })
+    return Response.json({ revision, candidate, objects: [item] })
+  }, 'Order')
+  fireEvent.click(await screen.findByRole('row', { name: /Code/ }))
+  const enabled = await screen.findByRole('switch', { name: 'Calculate automatically' })
+  expect(enabled).toBeChecked()
+  expect(screen.queryByRole('switch', { name: 'Required' })).toBeNull()
+  expect(await screen.findByRole('textbox', { name: 'Formula' })).toHaveValue(formula.expression.source)
+  fireEvent.click(enabled)
+  expect(screen.queryByRole('textbox', { name: 'Formula' })).toBeNull()
+  fireEvent.click(enabled)
+  await input('Formula', '{name} + "?"')
+  await click('Apply changes')
+  await click('Preview')
+  await screen.findByRole('button', { name: 'Publish' })
+  const preview = calls.mock.calls.find(([url]) => url === path + '/preview')
+  expect(JSON.parse(String(preview?.[1].body)).objects.Order.fields.code).toEqual({ type: 'short_text',
+    settings: { label: 'Code', formula: { enabled: true, expression: { version: 2, source: '{name} + "?"' } } } })
+})
+
 it('changes an existing field and title while keeping unrelated settings and hidden properties intact', async () => {
   const { calls } = manage()
   await input('Description', 'Revised')

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"slices"
+	"strconv"
+	"strings"
 
 	"mpcrm/internal/core/metadata"
 )
@@ -48,6 +50,41 @@ func defaultColumns(key string, f metadata.Field, ft metadata.FieldType, raw jso
 	if err := decoder.Decode(&value); err != nil {
 		return nil, err
 	}
+	return generatedColumns(key, f, ft, value)
+}
+
+// FormulaColumns checks a computed value with the same field codec as a
+// submitted value. Numeric programs can produce decimals for integer columns.
+// PostgreSQL would round a fraction during that assignment, so reject it first.
+func FormulaColumns(key string, f metadata.Field, ft metadata.FieldType, value any) (map[string]any, error) {
+	if len(ft.Attributes) == 0 || ft.Collection || ft.Relation != "" || f.IsCredential() {
+		return nil, ErrInvalid
+	}
+	if n, ok := value.(json.Number); ok {
+		value = n.String()
+	}
+	if ft.Attributes[0].Kind == "integer" {
+		if text, ok := value.(string); ok {
+			whole, fraction, _ := strings.Cut(text, ".")
+			if strings.Trim(fraction, "0") != "" {
+				return nil, ErrInvalid
+			}
+			value = json.Number(whole)
+		}
+	} else if n, ok := value.(int64); ok {
+		value = strconv.FormatInt(n, 10)
+	}
+	if f.Type == "currency" {
+		var code any
+		if value != nil && json.Unmarshal(f.Settings["currency"], &code) != nil {
+			return nil, ErrInvalid
+		}
+		value = map[string]any{"value": value, "currency": code}
+	}
+	return generatedColumns(key, f, ft, value)
+}
+
+func generatedColumns(key string, f metadata.Field, ft metadata.FieldType, value any) (map[string]any, error) {
 	attrs := map[string]any{}
 	switch {
 	case ft.Collection:

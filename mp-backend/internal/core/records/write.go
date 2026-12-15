@@ -106,7 +106,7 @@ func (policy writePolicy) allows(p access.Principal, create bool) bool {
 }
 
 func compileWritePolicy(c *metadata.Catalog, object, key string, f metadata.Field, t metadata.FieldType) writePolicy {
-	if !hasValueCodec(t) || !c.FieldUse(object, key).Visible || flag(f, "systemManaged") || string(f.Settings["editability"]) == `"read_only"` {
+	if !hasValueCodec(t) || c.HasComputation(object, key) || !c.FieldUse(object, key).Visible || flag(f, "systemManaged") || string(f.Settings["editability"]) == `"read_only"` {
 		return writePolicy{}
 	}
 	switch f.Type {

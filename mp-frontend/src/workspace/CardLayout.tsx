@@ -2,7 +2,7 @@ import { DragDropProvider, PointerSensor } from '@dnd-kit/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { IconLayoutDashboard } from '@tabler/icons-react'
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { request, RecordRequestError, type RecordProjection } from '../records'
+import { request, RecordRequestError, type DraftNode, type RecordProjection } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { CardSection } from '../ui/card/CardSection'
 import { CardBody } from '../ui/card/CardBody'
@@ -24,13 +24,15 @@ import {
   swapFields, type Location, type WorkingCopy,
 } from './card-layout-model'
 import { pointerCollisions, SlotKeyboard } from '../ui/records/SortableRecords'
-import { useMemberCreation } from './useMemberCreation'
+import { useMemberCreation, type MemberPatch } from './useMemberCreation'
 import { LayoutDialog } from './LayoutDialog'
 import { LayoutLayer } from './LayoutLayer'
 import { Activity } from './Activity'
 import { CardActionWidget } from './CardActionWidget'
 
-type Props = Screen & Pick<RecordInputProps, 'onOpen' | 'onInvalid' | 'onChange' | 'revision'> & {
+type Props = Screen & Pick<RecordInputProps, 'onOpen' | 'onInvalid' | 'onChange' | 'revision' | 'relatedDrafts'> & {
+  relatedInputs?: readonly DraftNode[]
+  onPatchMember?: (patch: MemberPatch) => Promise<void>
   row: RecordProjection; admin: boolean; expanded: boolean; version?: number; writable: boolean
   issues: RecordRequestError['issues']; editing: boolean; configure: (active: boolean) => void
   timingFields?: ReadonlySet<string>
@@ -165,6 +167,7 @@ export function CardLayout(props: Props) {
           <RecordInput {...props} name={name} cardTitle={cardTitle} hideLabel={slot === 'tags' || slot === 'editor'} mode={version ? 'saved' : 'create'}
             tables={options?.tables} allowAdd={options?.allowAdd}
             createMember={options?.relationView === 'table' ? target => creation.command(name, target) : undefined}
+            onEditMember={props.onPatchMember ? (target, id) => creation.command(name, target, id)?.() : undefined}
             relationView={options?.relationView ?? (group.widget === 'relations' ? 'rows' : undefined)}
             field={writable || !version ? field : { ...field, update: false }} {...feedback} />
         </FieldSet>

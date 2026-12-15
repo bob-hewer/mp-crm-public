@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -72,7 +73,10 @@ func (s *Service) PublishRestore(ctx context.Context, c *metadata.Catalog, base 
 		if err := restore.restoreRows(plan, rows); err != nil {
 			return err
 		}
-		if err := rebuildComputations(ctx, tx, c, nil); err != nil {
+		// Ordinary formulas already have validated source columns. Restore
+		// their historical values and rebuild only inferred result caches.
+		steps := slices.DeleteFunc(changedComputations(c, nil), func(s calculationStep) bool { return len(s.columns) != 0 })
+		if err := rebuildComputations(ctx, tx, c, steps); err != nil {
 			return err
 		}
 		if err := restore.restorePresentation(plan.Presentation); err != nil {

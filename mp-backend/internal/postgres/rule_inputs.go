@@ -23,7 +23,7 @@ type ruleInputs struct {
 	values   map[records.Ref]map[string]any
 	members  map[endpoint][]records.Ref
 	masks    map[records.Ref]metadata.RowScopes
-	computed map[endpoint]any
+	computed map[endpoint]map[string]any
 	numbers  map[endpoint]int64
 }
 
@@ -294,8 +294,8 @@ func (in *ruleInputs) resolve(ref records.Ref, path expressions.Path) (any, erro
 	if !in.available(ref, a.Field, a.Key) {
 		return nil, records.ErrForbidden
 	}
-	if a.Storage == "derived" && in.draft != nil {
-		return in.draftComputed(ref, a.Field)
+	if in.draft != nil && in.t.cat.HasComputation(ref.Object, a.Field) {
+		return in.computedAttribute(ref, a.Field, a.Key)
 	}
 	value, found := in.values[ref][a.Key]
 	_, ft, _ := in.t.cat.RecordField(ref.Object, a.Field)

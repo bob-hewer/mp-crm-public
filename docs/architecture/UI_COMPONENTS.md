@@ -135,7 +135,7 @@ Display [generated values](GO_GENERATED_VALUES.md) from the server's saved recor
 | `lookup` | Choose the permitted relationship path, terminal field and supported storage or capture mode. |
 | `rollup` | Choose a collection path and compatible aggregation. Offer only the operations supported by the result type. |
 
-Render results through their own type and [read policy](CALCULATIONS.md#reading-from-either-api). On accepted changes refresh any [private draft results](CALCULATIONS.md#private-draft-results). An ordinary field's formula setting does not currently execute as a record calculation. Follow the [computed field contract](CALCULATIONS.md#computed-fields-in-go).
+Render results through their own type and [read policy](CALCULATIONS.md#reading-from-either-api). On accepted changes refresh any [private draft results](CALCULATIONS.md#private-draft-results). An ordinary field with an enabled formula displays the calculated value using the declared field type. Honour the schema's create and update flags. Follow the [computed field contract](CALCULATIONS.md#computed-fields-in-go).
 
 ## Expression fields
 

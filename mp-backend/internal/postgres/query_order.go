@@ -84,6 +84,11 @@ func (t *recordTx) queryOrder(object string, q records.Query, plan *selection) (
 	if err != nil {
 		return queryOrder{}, err
 	}
+	// A relation table adds the source object, ID, field and version outside
+	// records.Query. Preserve existing cursors for ordinary table reads.
+	if len(plan.cursorScope) > 0 {
+		fingerprint = sha256.Sum256(append(fingerprint[:], plan.cursorScope...))
+	}
 	order := queryOrder{fingerprint: fingerprint}
 	seen := map[string]bool{}
 	for _, sort := range q.Sort {
