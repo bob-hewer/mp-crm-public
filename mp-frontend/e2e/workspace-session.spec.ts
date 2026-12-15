@@ -218,7 +218,7 @@ test('offers a client update without stealing focus and preserves unsaved input 
   await expect(title).toHaveCount(0)
 })
 
-test('the inbox is attached to the rail, follows the dark shell and closes without blocking the workspace', async ({ page, iam }) => {
+test('the inbox opens below the header bell, follows the dark shell and closes without blocking the workspace', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.preferences = { mode: 'dark', locale: 'ru' }
   const item = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', category: 'mention',
@@ -246,7 +246,9 @@ test('the inbox is attached to the rail, follows the dark shell and closes witho
   await expect(popup).toHaveCSS('color-scheme', 'dark')
   await expect(popup).toHaveCSS('background-color', await page.locator('[data-shell=menu]').evaluate(menu => getComputedStyle(menu).backgroundColor))
   const button = (await bell.boundingBox())!
-  expect(Math.abs((await popup.boundingBox())!.x - button.x - button.width)).toBeLessThan(16)
+  const panel = (await popup.boundingBox())!
+  expect(panel.x + panel.width).toBeCloseTo(button.x + button.width, 0)
+  expect(panel.y - button.y - button.height).toBeCloseTo(8, 0)
   await expect(popup.getByText('Не прочитано', { exact: true })).toBeVisible()
   await popup.getByRole('button', { name: 'Отметить прочитанным' }).click()
   await expect(popup.getByText('Прочитано', { exact: true })).toBeVisible()

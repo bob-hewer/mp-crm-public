@@ -1,7 +1,7 @@
 import { Button } from '@base-ui/react/button'
 import { useInfiniteQuery, useMutation } from '@tanstack/react-query'
 import { IconClock, IconChevronDown } from '@tabler/icons-react'
-import { useContext, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react'
 import { RecordRequestError, request, type RecordProjection, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { ActionMenu } from '../ui/ActionMenu'
@@ -29,7 +29,6 @@ export function PipelineStrip(props: Props) {
   const path = 'records/' + schema.object + '/' + row.id
   const [history, setHistory] = useState(false)
   const [edge, choose] = useState<Edge>()
-  const track = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(640)
   const stages = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'pipeline', path, version, schema.revision], initialPageParam: 0,
@@ -48,12 +47,16 @@ export function PipelineStrip(props: Props) {
   const pages = useCardDisplay([path, schema.revision], stages.isError && !stages.isFetchNextPageError
     ? undefined : stages.data?.pages, stages.isPending)
   const state = pages?.[0]
-  useLayoutEffect(() => {
-    if (!track.current) return
-    const resize = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width))
-    resize.observe(track.current)
+  // A transition can temporarily remove the strip while the previous
+  // response is still cached. Follow the mounted track across that gap.
+  const track = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return
+    const resize = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width > 0) setWidth(entry.contentRect.width)
+    })
+    resize.observe(node)
     return () => resize.disconnect()
-  }, [!!state])
+  }, [])
   const previous = useRef<{ command: string; key: string }>(undefined)
   const send = useMutation({
     mutationFn: async ({ target, values = {} }: { target: Edge; values?: RecordValues }) => {

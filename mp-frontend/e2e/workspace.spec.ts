@@ -1244,7 +1244,7 @@ test('a pending search cannot select records from the previous table result', as
       const { query } = JSON.parse(String(message))
       const row = { version: 1, id, values: { name: query.search || 'First', stage: 'new' } }
       const publish = () => socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection,
-        cursor: selection, page: { items: [row], order: [id], total: 1 } }))
+        cursor: selection, page: { items: [row], order: [id], total: 1, nextCursor: '' } }))
       if (query.search) release = publish
       else publish()
     })
