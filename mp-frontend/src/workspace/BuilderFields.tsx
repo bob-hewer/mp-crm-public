@@ -37,6 +37,7 @@ export function TextEntry({ value, change, required = true, ...props }: Entry & 
 export function Choice({ items, display, value, change, ...props }: Entry & {
   items: readonly string[]
   display?: (key: string) => string
+  description?: string
 }) {
   return <CrmField {...props} standalone widthUnits="full" fieldType="enum">
     {control => <SelectControl {...control} items={items} width="full" emptyLabel={props.label}

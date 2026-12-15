@@ -29,6 +29,10 @@ const field = z.object({
   })),
 })
 export type FieldInfo = z.infer<typeof field> & { booleanLabels?: Record<'yes' | 'no' | 'unset', string> }
+
+export function collectionLimit({ settings }: FieldInfo) {
+  return typeof settings?.maxItems === 'number' ? Math.min(2048, settings.maxItems) : 2048
+}
 export const recordSchema = z.object({
   object: objectKey, revision: z.string(), maxHops: z.int(), titleField: z.string().optional(),
   pipelines: z.object({

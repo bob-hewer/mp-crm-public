@@ -8,7 +8,7 @@ import { BuilderCalculation } from './BuilderCalculation'
 import { Choice, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import { optionRecord } from './BuilderOptions'
 import {
-  computed, initialValues, localField, objectValue, setting, withSetting, type DraftField, type FieldSummary, type Manager, type ObjectSummary, type Settings,
+  computed, initialValues, invalidFileLimits, localField, objectValue, setting, withSetting, type DraftField, type FieldSummary, type Manager, type ObjectSummary, type Settings,
 } from './builder-model'
 
 export type FieldParameters = {
@@ -28,6 +28,26 @@ const defaultTypes = new Set(['short_text', 'long_text', 'rich_text', 'email', '
 function exactInteger(value: string) {
   const num = Number(value)
   return /^-?\d+$/.test(value) && Number.isSafeInteger(num) ? num : value
+}
+
+// Both editors store only maxItems. Keep the previous bound locally so
+// switching back to multiple files does not silently remove a custom limit.
+export function FileSelection({ dark, minimum, maximum, change }: {
+  dark: boolean; minimum: string; maximum: string; change: (value: string) => void
+}) {
+  const { b } = useBuilderLabels(dark)
+  const single = Number(maximum) === 1
+  const [previous, remember] = useState(single ? '' : maximum)
+  const blocked = !single && Number(minimum) > 1
+  return <Choice dark={dark} label={b('fileSelection')} items={['singleFile', 'multipleFiles']} display={b}
+    value={single ? 'singleFile' : 'multipleFiles'} disabled={blocked}
+    description={blocked ? b('singleFileMinimum') : undefined}
+    change={mode => {
+      if (mode === 'singleFile') {
+        remember(maximum)
+        change('1')
+      } else change(previous)
+    }} />
 }
 
 function DefaultValue({ dark, csrfToken, object, settings, update, type, optionValues, fieldTypes }: FieldParameters) {
@@ -80,17 +100,22 @@ export function BuilderParameters(props: FieldParameters) {
   const service = objectValue(settings.workflowService)
   const ints = ['start', 'digits', 'precision', ...(creating ? ['minLength', 'maxLength', 'minItems', 'maxItems'] : [])]
   const limits = ['min', 'max', ...ints].filter(can)
+  const fileLimits = invalidFileLimits(type, settings)
   return <>
     {(computed.has(type) || formula) && <BuilderCalculation {...props} />}
     <div className="grid gap-3 empty:hidden sm:grid-cols-2">
+      {creating && type === 'attachments' && can('maxItems') && <FileSelection dark={dark}
+        minimum={String(settings.minItems ?? '')} maximum={String(settings.maxItems ?? '')}
+        change={value => write('maxItems', exactInteger(value))} />}
       {limits.map(key => {
         const value = settings[key]
         const declaration = setting(field, key)?.declaration
         const integer = declaration?.kind === 'integer' || ints.includes(key) || type === 'integer' || type === 'duration'
         const invalid = integer && value != null && (typeof value !== 'number' ||
           value < (declaration?.minimum ?? Number.MIN_SAFE_INTEGER) || value > (declaration?.maximum ?? Number.MAX_SAFE_INTEGER))
+        const conflict = fileLimits && (key === 'minItems' || key === 'maxItems')
         return <TextEntry key={key} dark={dark} label={b(key)} required={false} value={String(value ?? '')}
-          issue={invalid ? b('invalidLimit') : undefined} change={v => write(key, integer ? exactInteger(v) : v)} />
+          issue={invalid ? b('invalidLimit') : conflict ? b('fileLimits') : undefined} change={v => write(key, integer ? exactInteger(v) : v)} />
       })}
       {['prefix', 'suffix', 'displayFormat', 'defaultCountry', 'currency', 'format']
         .filter(key => can(key) && !setting(field, key)?.declaration?.choices?.length)

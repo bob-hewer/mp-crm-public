@@ -228,6 +228,93 @@ it('makes reopening explicit and keeps the configured image mode and attachment 
   expect(object.fields.files).toEqual({ type: 'attachments', settings: { label: 'Files' } })
 })
 
+const fileLimits = ['minItems', 'maxItems'].map(name => ({
+  path: '/settings/' + name, editable: true, declaration: { kind: 'integer', minimum: 0, maximum: 1000 },
+}))
+
+it('sets one file through maxItems and remembers the multiple-file limit in a new field', async () => {
+  const user = userEvent.setup()
+  const { calls } = mount((_, init) => init.method === 'GET' ? Response.json({
+    ...metadata, fieldTypes: [{ key: 'attachments', instanceOpen: true, properties: fileLimits }],
+  }) : Response.json({ revision, candidate, objects: [entry] }), 'new')
+  await input('Object key', 'Order')
+  await input('Object name', 'Orders')
+  await click('Add field')
+  await input('Field name', 'Invoice')
+  await input('Field key', 'invoice')
+  const mode = await screen.findByRole('combobox', { name: 'File selection' })
+  expect(mode).toHaveTextContent('Multiple files')
+  const maximum = screen.getByRole('textbox', { name: 'Maximum items' })
+  await user.type(maximum, '12')
+  await user.click(mode)
+  await user.click(await screen.findByRole('option', { name: 'One file' }))
+  expect(maximum).toHaveValue('1')
+  await user.click(mode)
+  await user.click(await screen.findByRole('option', { name: 'Multiple files' }))
+  expect(maximum).toHaveValue('12')
+  await input('Minimum items', '2')
+  expect(mode).toBeDisabled()
+  await input('Minimum items', '1')
+  await user.click(mode)
+  await user.click(await screen.findByRole('option', { name: 'One file' }))
+  await click('Preview')
+  await screen.findByRole('button', { name: 'Publish' })
+  expect(JSON.parse(String(calls.mock.calls[1][1].body)).objects.Order.fields.invoice).toEqual({
+    type: 'attachments', settings: { label: 'Invoice', minItems: 1, maxItems: 1 },
+  })
+})
+
+it('uses the editable limits of each published file field and preserves unrelated settings', async () => {
+  const user = userEvent.setup()
+  const fields = {
+    invoice: { type: 'attachments', settings: { label: 'Invoice', maxItems: 1, required: true } },
+    scans: { type: 'attachments', settings: { label: 'Scans', maxItems: 7 } },
+    locked: { type: 'attachments', settings: { label: 'Locked', maxItems: 4 } },
+  }
+  const item = { ...entry, instance: true, fields: Object.entries(fields).map(([key, field]) => ({
+    key, open: true, properties: [
+      { path: '/type', editable: false, value: field.type },
+      { path: '/settings/label', editable: true, value: field.settings.label },
+      fileLimits[0], { ...fileLimits[1], value: field.settings.maxItems, editable: key !== 'locked' },
+    ],
+  })) }
+  const { calls } = mount(url => {
+    if (url === path) return Response.json({ ...metadata, objects: [item] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: { fields } }, records: [],
+    })
+    return Response.json({ revision, candidate, objects: [item] })
+  }, 'Order')
+  fireEvent.click(await screen.findByRole('row', { name: /Locked/ }))
+  expect(await screen.findByRole('textbox', { name: 'Field name' })).toHaveValue('Locked')
+  expect(screen.queryByRole('combobox', { name: 'File selection' })).toBeNull()
+  expect(screen.queryByRole('textbox', { name: 'Maximum items' })).toBeNull()
+  await click('Apply changes')
+  fireEvent.click(await screen.findByRole('row', { name: /Invoice/ }))
+  const mode = await screen.findByRole('combobox', { name: 'File selection' })
+  expect(mode).toHaveTextContent('One file')
+  await user.click(mode)
+  await user.click(await screen.findByRole('option', { name: 'Multiple files' }))
+  await click('Apply changes')
+  fireEvent.click(await screen.findByRole('row', { name: /Scans/ }))
+  const scans = await screen.findByRole('combobox', { name: 'File selection' })
+  expect(scans).toHaveTextContent('Multiple files')
+  await input('Maximum items', '15')
+  await user.click(scans)
+  await user.click(await screen.findByRole('option', { name: 'One file' }))
+  await input('Minimum items', '2')
+  expect(screen.getByRole('button', { name: 'Apply changes' })).toBeDisabled()
+  await input('Minimum items', '')
+  await click('Apply changes')
+  await click('Preview')
+  await screen.findByRole('button', { name: 'Publish' })
+  expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order.fields).toEqual({
+    invoice: { type: 'attachments', settings: { label: 'Invoice', required: true } },
+    scans: { type: 'attachments', settings: { label: 'Scans', maxItems: 1 } },
+    locked: fields.locked,
+  })
+})
+
 it('publishes parallel alternatives and return edges without connecting the siblings', () => {
   const phase = {
     ...newField(), type: 'enum', key: 'phase', label: 'Stage', pipeline: true, reopen: true,

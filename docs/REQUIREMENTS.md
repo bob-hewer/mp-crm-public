@@ -134,6 +134,8 @@ Files, backups and logs must each have a primary destination and may have one pa
 
 Both record APIs must support [file and image fields](architecture/GO_ATTACHMENTS.md). The browser must also support draft uploads, discussion files and personal avatars. Saving the owning resource binds its files atomically. An abandoned upload must expire without removing a saved file or a live draft attachment.
 
+Users must be able to choose or drop files. An attachment field can accept one file or several. Reject an excessive selection in full before uploading any bytes and keep the previous value. Show drop feedback only for a file drag. The comment editor must keep its paperclip and accept files in place without losing the text, reply or previous attachments.
+
 New bound files must be discoverable in [named provider folders](architecture/GO_STORAGE.md#record-file-layout) by object, record and attachment field. A record folder must follow CRM title changes. Keep the full record UUID in a private marker and append a short hexadecimal suffix to the title only when its folder name is occupied. The original image and its prepared sizes share a directory.
 
 The browser API must support [expanding one attachment folder at a time](architecture/GO_ATTACHMENTS.md#expand-the-attachment-tree). Show image and file fields as folders, followed by accessible discussion files and relations. Enforce a finite depth, exclude cycles and recheck access along the selected path without walking unrelated branches. On request the server must count distinct accessible original files in the graph and visible tasks in the selected scope independently of pagination.

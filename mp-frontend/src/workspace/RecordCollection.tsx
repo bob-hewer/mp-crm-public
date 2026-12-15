@@ -14,6 +14,7 @@ import { UrlControl } from '../ui/UrlControl'
 import { readContact, usePhoneCountry } from './field-display'
 import { useInputLabels } from './input-labels'
 import type { RecordInputProps } from './RecordInput'
+import { collectionLimit } from './schema'
 
 export const collectionTypes = new Set(['string_array', 'multi_email', 'multi_phone', 'multi_url', 'multi_contact'])
 
@@ -39,7 +40,7 @@ export function RecordCollection(props: Props) {
     const settings = field.settings
     if (mode === 'saved' && control.required && !count) return feedback('required')
     const minItems = settings?.minItems
-    const maxItems = typeof settings?.maxItems === 'number' ? Math.min(2048, settings.maxItems) : 2048
+    const maxItems = collectionLimit(field)
     if (count > maxItems) return feedback('max_items', { maxItems })
     if (typeof minItems === 'number' && count < minItems) return feedback('min_items', { minItems })
   }

@@ -224,7 +224,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
             {importing ? <>
               <p className="text-sm text-muted">{text('hint')}</p>
               <CrmField {...field} fieldType="files" label={text('file')} issue={invalidFile ? text('wrongFile') : undefined}>
-                {control => <AttachmentControl {...control} value={files} removeLabel={text('remove')}
+                {control => <AttachmentControl {...control} multiple={false} value={files} removeLabel={text('remove')}
                   onValueChange={files => { change(true); setFiles(files) }} />}
               </CrmField>
               {file && !invalidFile && <>

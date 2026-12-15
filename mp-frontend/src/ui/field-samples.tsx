@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import type en from '../../resources/i18n/en/fields.json'
 import { InputControl, type InputControlProps } from './ActionControls'
 import { CalendarControl } from './CalendarControl'
@@ -95,7 +95,10 @@ const lists = {
 const statuses = ['draft', 'progress', 'complete'] as const
 const genres = ['rock', 'folk', 'jazz', 'soul'] as const
 
-export function FieldSample({ fieldType, ...props }: Sample & { fieldType: FieldType }) {
+export function FieldSample({ fieldType, attachment = { multiple: true }, ...props }: Sample & {
+  fieldType: FieldType
+  attachment?: Pick<ComponentProps<typeof AttachmentControl>, 'multiple' | 'sizeVariant'>
+}) {
   const { t, label, appearance, disabled } = props
   const editing = useFieldSession()?.editing
   const clearLabel = editing && !disabled ? t('clear') : undefined
@@ -224,7 +227,7 @@ export function FieldSample({ fieldType, ...props }: Sample & { fieldType: Field
     )
     case 'attachments': return (
       <Draft<File[]> initial={[]} display={files => files.map(file => file.name).join('\n')}>
-        {draft => <AttachmentControl {...control} {...draft} removeLabel={t('remove')} />}
+        {draft => <AttachmentControl {...control} {...draft} {...attachment} removeLabel={t('remove')} />}
       </Draft>
     )
   }

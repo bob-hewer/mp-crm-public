@@ -1,12 +1,12 @@
 import { Field } from '@base-ui/react/field'
-import { IconArrowBackUp, IconSend, IconTextSize, IconX } from '@tabler/icons-react'
+import { IconArrowBackUp, IconFileUpload, IconFileX, IconPaperclip, IconSend, IconTextSize, IconX } from '@tabler/icons-react'
 import { EditorContent, useEditor, type JSONContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { exitSuggestion } from '@tiptap/suggestion'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useDraftGuard } from '../../unsaved'
 import { ButtonControl, ToggleControl } from '../ActionControls'
-import { AttachmentControl } from '../AttachmentControl'
+import { useFileSelection } from '../useFileSelection'
 import { MentionSchema, useMentionMenu } from '../RichTextBlocks'
 import { documentClasses, Formatting } from '../RichTextControl'
 import { defaultAppearance } from '../control-appearance'
@@ -107,14 +107,15 @@ type Props = {
   people: Parameters<typeof useMentionMenu>[1]
   formatting?: CardLabels
   onJump?: (id: string) => void
-  disabled?: boolean
+  sendDisabled?: boolean
+  maxFiles?: number
   sendError?: string
   earlier?: ReactNode
 }
 
-export function CardComments({ t, dark, date, people, messages, composer, formatting, onJump, disabled, sendError, earlier }: Props) {
+export function CardComments({ t, dark, date, people, messages, composer, formatting, onJump, sendDisabled, maxFiles, sendError, earlier }: Props) {
   const { draft, change, busy, error } = composer
-  const canSend = composer.canSend && !disabled
+  const canSend = composer.canSend && !sendDisabled
   const send = () => { if (canSend) void composer.send() }
   const [focused, setFocused] = useState(false)
   const [format, setFormat] = useState(false)
@@ -146,6 +147,15 @@ export function CardComments({ t, dark, date, people, messages, composer, format
     onUpdate: ({ editor }) => change({ body: editor.getJSON() }),
     onBlur: ({ editor }) => {
       if (editor.view.dom.hasAttribute('aria-activedescendant')) exitSuggestion(editor.view)
+    },
+  })
+
+  const fileInput = useRef<HTMLInputElement>(null)
+  const files = useFileSelection({
+    multiple: true, disabled: busy, count: draft.files.length, maxItems: maxFiles,
+    onSelect(batch) {
+      change({ files: [...draft.files, ...batch] })
+      editor?.view.focus()
     },
   })
 
@@ -198,46 +208,67 @@ export function CardComments({ t, dark, date, people, messages, composer, format
           </article>
         ))}
       </div>
-      <form className="grid max-h-[28dvh] shrink-0 grid-cols-1 gap-1 overflow-auto rounded-lg bg-elevated/50 px-2 py-1 focus-within:inset-ring focus-within:inset-ring-accent/60"
+      <form data-file-drag={files.drag ? '' : undefined}
+        onDragEnterCapture={files.zone.onDragEnter} onDragOverCapture={files.zone.onDragOver}
+        onDragLeave={files.zone.onDragLeave} onDropCapture={files.zone.onDrop}
+        className="relative shrink-0 rounded-lg bg-elevated/50 focus-within:inset-ring focus-within:inset-ring-accent/60"
+        onKeyDown={files.error ? files.clearError : undefined} onPointerDown={files.error ? files.clearError : undefined}
         onFocus={() => setFocused(true)} onBlur={event => {
           if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
           setFocused(false)
           setFormat(false)
         }} onSubmit={event => { event.preventDefault(); send() }}>
-        {parent && focused && (
-          <div className="flex min-w-0 items-center justify-between rounded bg-elevated p-2">
-            <span className="truncate">{t('replyHelp')} {parent.replyLabel ?? parent.author}</span>
-            <ButtonControl label={t('cancelReply')} appearance={action} iconOnly leading={<IconX />} disabled={busy}
-              onClick={() => { editor?.view.focus(); change({ replyTo: undefined }) }} />
+        {files.error && <span id={files.errorId} role="alert"
+          className={files.drag ? 'sr-only' : 'pointer-events-none absolute bottom-full start-0 z-10 mb-1 rounded-md bg-danger-surface px-2 py-1 text-sm text-danger shadow-sm'}>
+          {files.error}
+        </span>}
+        <div className={`grid max-h-[28dvh] grid-cols-1 gap-1 overflow-auto px-2 py-1 ${files.drag ? 'opacity-0' : ''}`}>
+          {parent && focused && (
+            <div className="flex min-w-0 items-center justify-between rounded bg-elevated p-2">
+              <span className="truncate">{t('replyHelp')} {parent.replyLabel ?? parent.author}</span>
+              <ButtonControl label={t('cancelReply')} appearance={action} iconOnly leading={<IconX />} disabled={busy}
+                onClick={() => { editor?.view.focus(); change({ replyTo: undefined }) }} />
+            </div>
+          )}
+          {editor && formatting && format && focused && <Formatting editor={editor} dark={dark} t={formatting}
+            commentLink={{ label: formatting('commentLink'), prompt: formatting('linkPrompt') }} />}
+          <div className="relative min-w-0">
+            {(!draft.body || editor?.isEmpty) && <span aria-hidden className="pointer-events-none absolute top-0 start-0 leading-6 text-muted/70">
+              {t('commentHint')}
+            </span>}
+            <EditorContent editor={editor} />
+            {mentions.popup}
           </div>
-        )}
-        {editor && formatting && format && focused && <Formatting editor={editor} dark={dark} t={formatting}
-          commentLink={{ label: formatting('commentLink'), prompt: formatting('linkPrompt') }} />}
-        <div className="relative min-w-0">
-          {(!draft.body || editor?.isEmpty) && <span aria-hidden className="pointer-events-none absolute top-0 start-0 leading-6 text-muted/70">
-            {t('commentHint')}
-          </span>}
-          <EditorContent editor={editor} />
-          {mentions.popup}
+          {focused && draft.files.map((file, index) => <AttachmentRow key={index} name={file.name} dark={dark}
+            remove={{ label: t('removeAttachment'), disabled: busy, onClick: () => {
+              files.clearError()
+              editor?.view.focus()
+              change({ files: draft.files.filter((_, n) => n !== index) })
+            } }} />)}
+          <div hidden={!focused} className="flex min-w-0 items-center gap-1 group-data-[settings=closed]/card:pe-12">
+            <Field.Root className="contents">
+              <Field.Control ref={fileInput} type="file" className="hidden" aria-label={t('attachFiles')} {...files.picker} />
+              <ButtonControl label={t('attachFiles')} disabled={busy} iconOnly leading={<IconPaperclip />}
+                appearance={{ ...defaultAppearance, dark, variant: 'ghost', tone: 'content' }} onClick={() => fileInput.current?.click()} />
+            </Field.Root>
+            {formatting && <ToggleControl label={formatting('formatting')} iconOnly leading={<IconTextSize />} appearance={action}
+              pressed={format} onPressedChange={setFormat} disabled={busy} />}
+            <ButtonControl type="submit" className="ms-auto" label={t('send')} iconOnly leading={<IconSend />}
+              disabled={!canSend} loading={busy ? 'left' : undefined} appearance={{ ...action, variant: 'soft', tone: 'accent' }} />
+          </div>
+          {error && !sendDisabled && <Alert tone="error" dark={dark} title={sendError ?? t('sendFailed')} description={
+            <ButtonControl label={t('retryComment')} appearance={action} disabled={!canSend} onClick={send} />
+          } />}
         </div>
-        {focused && draft.files.map((file, index) => <AttachmentRow key={index} name={file.name} dark={dark}
-          remove={{ label: t('removeAttachment'), disabled: busy, onClick: () => {
-            editor?.view.focus()
-            change({ files: draft.files.filter((_, n) => n !== index) })
-          } }} />)}
-        <div hidden={!focused} className="flex min-w-0 items-center gap-1 group-data-[settings=closed]/card:pe-12">
-          <Field.Root className="contents">
-            <AttachmentControl iconOnly appearance={{ ...defaultAppearance, dark }} label={t('attachFiles')}
-              value={draft.files} removeLabel={t('removeAttachment')} disabled={busy} onValueChange={files => change({ files })} />
-          </Field.Root>
-          {formatting && <ToggleControl label={formatting('formatting')} iconOnly leading={<IconTextSize />} appearance={action}
-            pressed={format} onPressedChange={setFormat} disabled={busy} />}
-          <ButtonControl type="submit" className="ms-auto" label={t('send')} iconOnly leading={<IconSend />}
-            disabled={!canSend} loading={busy ? 'left' : undefined} appearance={{ ...action, variant: 'soft', tone: 'accent' }} />
-        </div>
-        {error && !disabled && <Alert tone="error" dark={dark} title={sendError ?? t('sendFailed')} description={
-          <ButtonControl label={t('retryComment')} appearance={action} disabled={!canSend} onClick={send} />
-        } />}
+        {/* Keep the bottom edge fixed. A closed composer gains the height of
+            its toolbar and the row gap without moving the message list. */}
+        {files.drag && <div data-drop-prompt="" role="status"
+          className={`absolute inset-x-0 bottom-0 z-10 grid h-full max-h-[28dvh] place-items-center rounded-lg outline outline-dashed
+            ${focused ? '' : 'min-h-[min(28dvh,calc(100%+var(--spacing-control-md)+--spacing(1)))]'}
+            ${files.drag.issue ? 'bg-danger-surface text-danger outline-danger' : 'bg-accented text-accent outline-accent'}`}>
+          {files.drag.issue ? <IconFileX aria-hidden className="size-7" /> : <IconFileUpload aria-hidden className="size-7" />}
+          <span className="sr-only">{files.drag.issue ?? files.t('fileDropMany')}</span>
+        </div>}
       </form>
     </div>
   )

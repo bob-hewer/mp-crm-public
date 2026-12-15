@@ -34,12 +34,6 @@ const uuid = z.guid().lowercase().refine(value => value !== '00000000-0000-0000-
 const fieldKey = /^[a-z][A-Za-z0-9]{0,127}$/
 type Replacement = { source: string; target: string }
 
-// AttachmentControl appends to the existing selection, but an import has one
-// source. A second pick must also invalidate a preview of a same-named file.
-export function selectedPackage(files: File[], next: File[]) {
-  return next.length > files.length && files.every((file, i) => file === next[i]) ? next.slice(files.length) : next
-}
-
 function covers(selected: string[], expected: string[]) {
   const keys = new Set(selected)
   return keys.size === selected.length && selected.length === expected.length && expected.every(key => keys.has(key))
@@ -226,7 +220,7 @@ export function Backup({ dark, csrfToken, embedded, onRestored }: Props) {
   function changeFiles(next: File[]) {
     reset()
     inspect.reset()
-    choose(selectedPackage(localFiles, next))
+    choose(next)
     select([])
     replace([])
     setRestore(false)
@@ -247,7 +241,7 @@ export function Backup({ dark, csrfToken, embedded, onRestored }: Props) {
         {embedded && invalidFile && <Alert dark={dark} tone="error" title={b('invalidFile')} />}
         {!embedded && !receipt && <CrmField fieldType="files" standalone dark={dark} widthUnits="full" disabled={busy}
           label={b('file')} issue={invalidFile ? b('invalidFile') : undefined}>
-          {control => <AttachmentControl {...control} value={files} onValueChange={changeFiles} removeLabel={t('remove')} />}
+          {control => <AttachmentControl {...control} multiple={false} value={files} onValueChange={changeFiles} removeLabel={t('remove')} />}
         </CrmField>}
         {!receipt && inspect.data?.restoreAvailable && <CheckboxControl appearance={secondary} label={b('restore')}
           checked={complete} disabled={busy} onCheckedChange={checked => {

@@ -98,7 +98,7 @@ function Materials({ control, files, change, t }: {
   control: FieldControl; files: File[]; change: (files: File[]) => void; t: CardLabels
 }) {
   const update = useCardEdit(files, change)
-  return <AttachmentControl {...control} value={files} onValueChange={update} removeLabel={t('remove')} />
+  return <AttachmentControl {...control} multiple value={files} onValueChange={update} removeLabel={t('remove')} />
 }
 
 const createdAt = Date.parse('2026-12-11T09:18:00+03:00')

@@ -27,6 +27,37 @@ function mount(content: ReactNode) {
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('accepts a drop on an empty unfocused comment and waits for Send before staging', async () => {
+  const file = new File(['hello'], 'test.txt')
+  const writes: string[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (init.method === 'GET') return Response.json({ items: [] })
+    writes.push(url)
+    if (url.startsWith('/api/web/attachments?')) {
+      expect(init.body).toBe(file)
+      return Response.json({ id: fileId })
+    }
+    const body = JSON.parse(String(init.body))
+    expect(body).toEqual({ id: expect.any(String), text: '', attachments: [fileId] })
+    return Response.json(body, { status: 201 })
+  })
+  mount(<Activity {...props} widget="comments" />)
+  const editor = await screen.findByRole('textbox', { name: 'Record comment' })
+  expect(editor).not.toHaveFocus()
+  const dataTransfer = { files: [file], types: ['Files'] }
+  fireEvent.dragEnter(editor, { dataTransfer })
+  expect(screen.getByText('Drop files here')).toBeVisible()
+  expect(editor).not.toHaveFocus()
+  fireEvent.drop(editor, { dataTransfer })
+  expect(screen.queryByText('Drop files here')).toBeNull()
+  expect(editor).toHaveFocus()
+  expect(screen.getByText(file.name)).toBeVisible()
+  expect(writes).toHaveLength(0)
+  await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+  await waitFor(() => expect(writes).toEqual([expect.stringMatching(/^\/api\/web\/attachments\?/), root + '/comments']))
+  await waitFor(() => expect(screen.queryByText(file.name)).toBeNull())
+})
+
 it('requests older pages to focus a linked comment, stages the reply file once and keeps the entire command on retry', async () => {
   const submitted: object[] = []
   const uploads: Blob[] = []
@@ -57,7 +88,12 @@ it('requests older pages to focus a linked comment, stages the reply file once a
   const text = screen.getByRole('textbox', { name: 'Record comment' })
   expect(text).toHaveFocus()
   const file = new File(['hello'], 'test.txt')
+  fireEvent.drop(text, { dataTransfer: { files: Array(21).fill(file), types: ['Files'] } })
+  expect(screen.getByRole('alert')).toHaveTextContent('20')
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+  expect(uploads).toHaveLength(0)
   await userEvent.upload(container.querySelector<HTMLInputElement>('input[type=file]')!, file)
+  expect(screen.queryByRole('alert')).toBeNull()
   await userEvent.click(screen.getByRole('button', { name: 'Send' }))
   expect(await screen.findByRole('alert')).toBeVisible()
   await userEvent.click(screen.getByRole('button', { name: 'Retry sending' }))

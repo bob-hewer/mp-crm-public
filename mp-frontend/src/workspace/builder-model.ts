@@ -232,10 +232,15 @@ export function missingFormula(settings: Settings) {
   return objectValue(settings.formula).enabled === true && !formulaSource(settings).trim()
 }
 
+export function invalidFileLimits(type: string, { minItems, maxItems }: Settings) {
+  return type === 'attachments' && maxItems != null && maxItems !== '' && Number(minItems) > Number(maxItems)
+}
+
 export function fieldProblem(field: DraftField, fields: DraftField[], existing: Set<string>, conditions: Map<string, string>) {
   if (!/^[a-z][A-Za-z0-9]{0,127}$/.test(field.key)) return 'invalidField'
   if (existing.has(field.key) || fields.some(other => other !== field && field.key === other.key)) return 'duplicate'
   if (!field.label.trim()) return 'missingName'
+  if (invalidFileLimits(field.type, field.settings)) return 'fileLimits'
   if (missingFormula(field.settings) || field.type === 'expression' && !objectValue(field.settings.expressionTemplate).source) return 'missingExpression'
   if ((field.type === 'lookup' || field.type === 'rollup') && !objectValue(field.settings.calculation).path) return 'missingPath'
   if ((field.type === 'enum' || field.type === 'multi_enum') && !field.catalog) {

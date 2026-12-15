@@ -6,12 +6,12 @@ import { RecordTable } from '../ui/records/RecordTable'
 import { filterCatalog } from './BuilderCatalog'
 import { Choice, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import { BuilderFieldPreview } from './BuilderFieldPreview'
-import { BuilderParameters } from './BuilderParameters'
+import { BuilderParameters, FileSelection } from './BuilderParameters'
 import { PublishedProperties } from './BuilderOverview'
 import { BuilderRules } from './BuilderRules'
 import { BuilderOptions, sharedCatalogs } from './BuilderOptions'
 import {
-  caption, fieldKinds, missingFormula, objectValue, relation, relationType, setting, typeOf, type Definition, type DraftField, type Manager, type FieldSummary, type ObjectSummary,
+  caption, fieldKinds, invalidFileLimits, missingFormula, objectValue, relation, relationType, setting, typeOf, type Definition, type DraftField, type Manager, type FieldSummary, type ObjectSummary,
 } from './builder-model'
 
 type Props = {
@@ -95,6 +95,8 @@ function FieldDialog({ dark, csrfToken, item, objects, fieldTypes, drafts, draft
     .filter(name => allows(name) && !(name === 'required' && objectValue(settings.formula).enabled === true) && !(stage && (name === 'required' || name === 'allowCustomOptions')))
   const numbers = ['minLength', 'maxLength', 'minItems', 'maxItems'].filter(allows)
   const [limits, setLimits] = useState<Record<string, string>>({})
+  const limit = (name: string) => limits[name] ?? String(settings[name] ?? '')
+  const fileLimits = invalidFileLimits(type, { minItems: limit('minItems'), maxItems: limit('maxItems') })
   const badLimit = (name: string) => {
     if (!limits[name]) return false
     const constraints = setting(field, name)?.declaration
@@ -118,7 +120,7 @@ function FieldDialog({ dark, csrfToken, item, objects, fieldTypes, drafts, draft
     return next
   }
   function save() {
-    if (!editable || !update || numbers.some(badLimit) || missingFormula(settings)) return
+    if (!editable || !update || numbers.some(badLimit) || fileLimits || missingFormula(settings)) return
     const next = configured()
     const fields = { ...draft.fields, [key]: { ...(original ?? { type }), settings: next } }
     const relations = canCascade && endpoint ? { ...draft.relations, [key]: endpoint } : draft.relations
@@ -137,9 +139,11 @@ function FieldDialog({ dark, csrfToken, item, objects, fieldTypes, drafts, draft
           value={typeof settings.description === 'string' ? settings.description : ''} change={v => changed('description', v)} />}
         {allows('editability') && modes?.length ? <Choice dark={dark} label={b('editability')} items={modes} display={b}
           value={typeof settings.editability === 'string' ? settings.editability : 'editable'} change={v => changed('editability', v)} /> : null}
+        {type === 'attachments' && allows('maxItems') && <FileSelection dark={dark}
+          minimum={limit('minItems')} maximum={limit('maxItems')} change={maxItems => setLimits({ ...limits, maxItems })} />}
         {numbers.map(name => <TextEntry dark={dark} key={name} label={b(name)} required={false}
-          value={limits[name] ?? String(settings[name] ?? '')} change={v => setLimits({ ...limits, [name]: v })}
-          issue={badLimit(name) ? b('invalidLimit') : undefined} />)}
+          value={limit(name)} change={v => setLimits({ ...limits, [name]: v })}
+          issue={badLimit(name) ? b('invalidLimit') : fileLimits ? b('fileLimits') : undefined} />)}
         {flags.map(name => <Toggle key={name} dark={dark} label={b(name)} checked={(settings[name] ?? setting(field, name)?.value) === true}
           change={v => changed(name, v)} />)}
         {endpoint && <CrmValue widthUnits="full" fieldType="text" label={b('targets')} value={endpoint.targets.join(', ')} framed />}
@@ -161,7 +165,7 @@ function FieldDialog({ dark, csrfToken, item, objects, fieldTypes, drafts, draft
       <footer className="flex flex-wrap justify-end gap-2">
         <ButtonControl label={t('back')} appearance={dialogSecondary(dark)} onClick={close} />
         {editable && <ButtonControl label={b('applyField')} appearance={primary} onClick={save}
-          disabled={!label.trim() || numbers.some(badLimit) || missingFormula(settings)} />}
+          disabled={!label.trim() || numbers.some(badLimit) || fileLimits || missingFormula(settings)} />}
       </footer>
     </section>
   </Modal>

@@ -30,11 +30,13 @@ export type FieldPreviewOptions = {
   locale: 'ru' | 'en'
   restricted?: boolean
   relationsOnly?: boolean
+  attachmentsOnly?: boolean
   linear?: boolean
   admin?: boolean
 }
 
-export function Fields({ locale: initialLocale, restricted = false, relationsOnly = false, linear: initialLinear = false, admin = false }: FieldPreviewOptions) {
+export function Fields({ locale: initialLocale, restricted = false, relationsOnly = false, attachmentsOnly = false,
+  linear: initialLinear = false, admin = false }: FieldPreviewOptions) {
   const [linear, setLinear] = useState(initialLinear)
   const [stretch, setStretch] = useState(false)
   const [segmentBorders, setSegmentBorders] = useState(false)
@@ -52,6 +54,9 @@ export function Fields({ locale: initialLocale, restricted = false, relationsOnl
   const portal = useRef<HTMLDivElement>(null)
   const toggle = { ...defaultAppearance, dark, variant: 'none', size: 'sm', fontSize: 'sm' } as const
   const label = (type: keyof typeof en) => showTypes ? type : t(type)
+  const allFields = !attachmentsOnly && !relationsOnly
+  const groups = attachmentsOnly ? [] : Object.entries(sections)
+    .filter(([section]) => (!relationsOnly || section === 'collections') && (!linear || section !== 'collections'))
 
   function describe(type: string) {
     const key = ('about_' + type) as keyof typeof en
@@ -65,21 +70,21 @@ export function Fields({ locale: initialLocale, restricted = false, relationsOnl
         <div ref={portal} />
         <div className="mx-auto max-w-340">
           <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <h1 className={textClasses('h3')}>{t(relationsOnly ? 'relationsAndCollections' : admin ? 'adminFields' : 'cardFields')}</h1>
+            <h1 className={textClasses('h3')}>{t(attachmentsOnly ? 'attachments' : relationsOnly ? 'relationsAndCollections' : admin ? 'adminFields' : 'cardFields')}</h1>
             <InterfaceSettings locale={locale} dark={dark} onLocaleChange={setLocale} onDarkChange={setDark} />
           </header>
           <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1">
             <div><SwitchControl label={t('linear')} checked={linear} onCheckedChange={setLinear} appearance={toggle} /></div>
             {linear && <div><SwitchControl label={t('stretch')} checked={stretch} onCheckedChange={setStretch} appearance={toggle} /></div>}
-            <div><SwitchControl label={t('segmentBorders')} checked={segmentBorders} onCheckedChange={setSegmentBorders} appearance={toggle} /></div>
-            <div><SwitchControl label={t('fieldHelp')} checked={help} onCheckedChange={setHelp} appearance={toggle} /></div>
+            {!attachmentsOnly && <div><SwitchControl label={t('segmentBorders')} checked={segmentBorders} onCheckedChange={setSegmentBorders} appearance={toggle} /></div>}
+            {!attachmentsOnly && <div><SwitchControl label={t('fieldHelp')} checked={help} onCheckedChange={setHelp} appearance={toggle} /></div>}
             {!admin && <div><SwitchControl label={t('fieldCopy')} checked={copy} onCheckedChange={setCopy} appearance={toggle} /></div>}
             <div>
               <SwitchControl label={t('disabled')} checked={disabled} onCheckedChange={setDisabled} appearance={toggle} />
             </div>
-            <div>
+            {!attachmentsOnly && <div>
               <SwitchControl label={t('types')} checked={showTypes} onCheckedChange={setTypes} appearance={toggle} />
-            </div>
+            </div>}
             <Button className={previewTool} onClick={() => reset(revision + 1)}>
               <IconRefresh className="size-4" />{t('reset')}
             </Button>
@@ -88,14 +93,28 @@ export function Fields({ locale: initialLocale, restricted = false, relationsOnl
             describe={help ? describe : undefined}
             copy={copy && !admin ? { copy: t('copyField'), copied: t('fieldCopied'), failed: t('fieldCopyFailed') } : undefined}>
             <div className="grid grid-cols-1 gap-3" key={revision}>
-              {admin && !linear && !relationsOnly && <section className={block}>
+              {attachmentsOnly && (['large', 'compact'] as const).map(sizeVariant => (
+                <section key={sizeVariant} className={block}>
+                  <h2 className={heading}>{t(sizeVariant === 'large' ? 'largeDropArea' : 'compactDropArea')}</h2>
+                  <FieldLayoutGroup>
+                    {[false, true].map(multiple => (
+                      <CrmField key={String(multiple)} fieldType="attachments" outline="always" dark={dark} disabled={disabled}
+                        label={t(multiple ? 'multipleFiles' : 'singleFile')}>
+                        {control => <FieldSample {...control} fieldType="attachments" locale={locale} t={t}
+                          attachment={{ multiple, sizeVariant }} />}
+                      </CrmField>
+                    ))}
+                  </FieldLayoutGroup>
+                </section>
+              ))}
+              {admin && !linear && allFields && <section className={block}>
                 <h2 className={heading}>{t('expressions')}</h2>
                 <div className="flex flex-wrap items-start">
                   <ExpressionSamples t={t} dark={dark} disabled={disabled} showTypes={showTypes} />
                 </div>
               </section>}
-              <RelationSamples key={String(restricted)} restricted={restricted} locale={locale} t={t} dark={dark} disabled={disabled} showTypes={showTypes} />
-              {Object.entries(sections).filter(([section]) => (!relationsOnly || section === 'collections') && (!linear || section !== 'collections')).map(([section, types]) => (
+              {!attachmentsOnly && <RelationSamples key={String(restricted)} restricted={restricted} locale={locale} t={t} dark={dark} disabled={disabled} showTypes={showTypes} />}
+              {groups.map(([section, types]) => (
                 <section key={section} className={block}>
                   <h2 className={heading}>{t(section as keyof typeof sections)}</h2>
                   <FieldLayoutGroup>
@@ -108,11 +127,11 @@ export function Fields({ locale: initialLocale, restricted = false, relationsOnl
                   </FieldLayoutGroup>
                 </section>
               ))}
-              {!linear && !relationsOnly && <section className={block}>
+              {!linear && allFields && <section className={block}>
                 <h2 className={heading}>{t('specialFields')}</h2>
                 <SpecialFields t={t} dark={dark} disabled={disabled} showTypes={showTypes} />
               </section>}
-              {!relationsOnly && <section className={block}>
+              {allFields && <section className={block}>
                 <h2 className={heading}>{t('calculated')}</h2>
                 <FieldLayoutGroup>
                   {Object.entries(staticValues(t, locale)).map(([fieldType, value]) => (

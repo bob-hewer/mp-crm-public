@@ -9,7 +9,7 @@ import { Modal } from '../ui/Modal'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import type { RelationRecord } from '../ui/RelationControl'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
-import { Backup, selectedPackage } from './Backup'
+import { Backup } from './Backup'
 import { useBuilderLabels } from './BuilderFields'
 import { BuilderMatches, type Resolutions } from './BuilderMatches'
 import { RecordPicker } from './RecordPicker'
@@ -185,14 +185,13 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, onRestored,
   }
   function changeFiles(next: File[]) {
     invalidate()
-    const added = selectedPackage(files, next)
-    choose(previous => ({ files: added, generation: previous.generation + 1 }))
+    choose(previous => ({ files: next, generation: previous.generation + 1 }))
     select([])
     preserve([])
     chooseRecords([])
     chooseSources({})
     load.reset()
-    if (added.length) load.mutate(added)
+    if (next.length) load.mutate(next)
   }
   const field = { dark, disabled: busy }
   const blocked = busy || overLimit || !objects.length && !count
@@ -205,7 +204,7 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, onRestored,
         onClick={() => { if (value !== importing) { changeFiles([]); mode(value) } }} />)}
     </div>
     {importing && <CrmField {...field} standalone widthUnits="full" fieldType="files" label={b('packageFile')}>
-      {control => <AttachmentControl {...control} value={files} onValueChange={changeFiles} removeLabel={b('removeFile')} />}
+      {control => <AttachmentControl {...control} multiple={false} value={files} onValueChange={changeFiles} removeLabel={b('removeFile')} />}
     </CrmField>}
     {load.isPending && <p role="status">{t('loading')}</p>}
     {archive && <Backup key={generation} dark={dark} csrfToken={csrfToken} onRestored={onRestored}

@@ -191,7 +191,11 @@ test('the schedule places unmodified admin fields in a four-column grid', async 
   })
   const types = ['dateRange', 'duration', 'time', 'datetime']
   await page.goto('/e2e/components.html?fields&admin')
-  const admin = await Promise.all(types.map(type => appearance(page.locator('[data-field-type="' + type + '"]'))))
+  const admin = await Promise.all(types.map(async type => {
+    const field = page.locator('[data-field-type="' + type + '"]')
+    await expect(field.locator('.control-frame').first()).toBeVisible()
+    return appearance(field)
+  }))
   await page.goto('/e2e/components.html?card')
   const trigger = page.getByRole('button', { name: 'Даты и напоминания' })
   const popup = page.getByRole('dialog', { name: 'Даты и напоминания' })
@@ -295,6 +299,8 @@ test('keeps entered text across locales and offers manual settings export when c
 })
 
 test('opening the tag editor in place preserves the chip and field positions without a visible caption', async ({ page }) => {
+  // The floating Storybook settings panel covers the tag trigger at 280px.
+  await page.getByRole('button', { name: 'Свернуть панель' }).click()
   const field = page.locator('[data-field-type="relation_many"]')
   const add = field.getByRole('button', { name: 'Добавить тег' })
   const input = field.getByRole('combobox', { name: 'Название тега' })
@@ -379,6 +385,8 @@ test('card hosts share the page background, surface blocks and list tabs without
     if (modal) await page.getByRole('switch', { name: 'Открывать в модалке' }).click()
     for (const name of ['Светлая тема', 'Тёмная тема']) {
       await page.getByRole('radio', { name }).click()
+      // The taller upload control brings the dialog tabs behind the preview settings.
+      if (modal) await page.getByRole('button', { name: 'Свернуть панель' }).click()
       const background = await page.locator('main[lang]').evaluate(node => getComputedStyle(node).backgroundColor)
       const surface = await card.locator('[data-card-title]').evaluate(node => getComputedStyle(node).backgroundColor)
       expect(surface).not.toBe(background)
@@ -432,6 +440,7 @@ test('card hosts share the page background, surface blocks and list tabs without
       await expect(panel).toBeHidden()
       await expect.poll(alignment).toBeLessThan(1)
       await tab.click()
+      if (modal) await page.getByRole('button', { name: 'Настроить карточку' }).click()
     }
   }
 })
@@ -679,4 +688,55 @@ test('task tab counts context tasks and direct children and opens the same edita
   await list.getByRole('button', { name: 'Согласовать макет вывески' }).click()
   await expect(page.getByRole('checkbox', { name: 'Завершить' })).toBeChecked()
   await expect(tasks).toHaveAccessibleDescription('1')
+})
+
+test('a file drag temporarily replaces the message editor and keeps the text, reply and paperclip', async ({ page }) => {
+  const panel = page.locator('[data-card-block="comments"]')
+  const composer = panel.locator('form')
+  const editor = composer.getByRole('textbox')
+  const file = await page.evaluateHandle(() => {
+    const data = new DataTransfer()
+    data.items.add(new File(['a'], 'demo.txt', { type: 'text/plain' }))
+    return data
+  })
+  const prompt = composer.locator('[data-drop-prompt]')
+  const clip = composer.getByRole('button', { name: 'Прикрепить файлы' })
+  await expect(editor).not.toBeFocused()
+  await expect(clip).not.toBeVisible()
+  await editor.hover()
+  await expect(prompt).not.toBeVisible()
+  const collapsed = (await composer.boundingBox())!
+  const previous = panel.getByRole('article').first()
+  const message = await previous.boundingBox()
+  await editor.dispatchEvent('dragenter', { dataTransfer: file })
+  await expect(prompt).toBeVisible()
+  await expect(prompt.locator('svg')).toHaveCount(1)
+  const expanded = (await prompt.boundingBox())!
+  expect(expanded.height).toBeGreaterThan(collapsed.height)
+  expect(expanded.y + expanded.height).toBe(collapsed.y + collapsed.height)
+  expect(await previous.boundingBox()).toEqual(message)
+  expect(await composer.boundingBox()).toEqual(collapsed)
+  await expect(editor).not.toBeFocused()
+  await expect(clip).not.toBeVisible()
+  await composer.dispatchEvent('dragleave', { dataTransfer: file })
+  await expect(prompt).not.toBeVisible()
+  await composer.dispatchEvent('dragenter', { dataTransfer: file })
+  await prompt.dispatchEvent('drop', { dataTransfer: file })
+  await expect(editor).toBeFocused()
+  await expect(clip).toBeVisible()
+  await expect(composer.getByText('demo.txt')).toBeVisible()
+  await composer.getByRole('button', { name: 'Убрать вложение' }).click()
+  expect(await composer.boundingBox()).toEqual(expanded)
+  await editor.dispatchEvent('drop', { dataTransfer: file })
+  await panel.getByRole('button', { name: 'Ответить' }).first().click()
+  await editor.fill('Проверка')
+  await editor.dispatchEvent('dragover', { dataTransfer: file })
+  await expect(prompt).toBeVisible()
+  await editor.dispatchEvent('drop', { dataTransfer: file })
+  await expect(prompt).not.toBeVisible()
+  await expect(editor).toHaveText('Проверка')
+  await expect(composer.getByText('demo.txt')).toHaveCount(2)
+  await expect(composer.getByText('Ответ Анна Котова')).toBeVisible()
+  await expect(clip).toBeVisible()
+  await expect(composer.locator('[data-file-zone]')).toHaveCount(0)
 })

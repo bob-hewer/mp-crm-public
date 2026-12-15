@@ -93,7 +93,8 @@ export function Discussion({ dark, schema, id, csrfToken, focusComments }: Scree
   const { text, mentions } = messageBody(composer.draft.body)
   const conflict = post.error instanceof RecordRequestError && post.error.status === 409
   const denied = list.error instanceof RecordRequestError && [401, 403, 404].includes(list.error.status)
-  const overLimit = new TextEncoder().encode(text).byteLength > 16384 || composer.draft.files.length > 20 || mentions.length > 50
+  const maxFiles = 20
+  const overLimit = new TextEncoder().encode(text).byteLength > 16384 || composer.draft.files.length > maxFiles || mentions.length > 50
   const disabled = conflict || overLimit || (!text.trim() && !composer.draft.files.length)
   const button = { ...action, size: 'md' } as const
   const messages = list.data?.pages.flatMap(page => page.items).reverse() ?? []
@@ -116,7 +117,7 @@ export function Discussion({ dark, schema, id, csrfToken, focusComments }: Scree
     {!!lookupError && <Alert dark={dark} tone="error" title={problem(lookupError)} />}
     {list.data && !denied && <CardComments composer={composer} t={frameLabels[locale]} dark={dark}
       date={at => calendarFormats[locale].display(localDateTime(new Date(at).toISOString(), timeZone))}
-      disabled={disabled} sendError={post.error ? problem(post.error) : undefined}
+      sendDisabled={disabled} maxFiles={maxFiles} sendError={post.error ? problem(post.error) : undefined}
       onJump={seek} earlier={list.hasNextPage && <ButtonControl label={t('more')} appearance={button}
         disabled={list.isFetching} onClick={() => void list.fetchNextPage()} />}
       people={async (query, signal) => {

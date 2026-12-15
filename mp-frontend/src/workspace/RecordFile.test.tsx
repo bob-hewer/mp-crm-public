@@ -76,3 +76,53 @@ it('allows authorized downloads without editing and omits the link and file ID a
   link.focus()
   expect(link.closest('[data-field-type=attachments]')).toHaveAttribute('data-field-mode', 'view')
 })
+
+it('rejects a multi-file drop before sending bytes and replaces the previous single attachment after a valid drop', async () => {
+  const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+  const previous = 'ce9100b6-47f4-4d37-b6ee-000000000003'
+  const next = 'ce9100b6-47f4-4d37-b6ee-000000000004'
+  const upload = vi.fn(async () => Response.json({ id: next, name: 'new.txt' }))
+  vi.stubGlobal('fetch', (url: string) => url.endsWith('/info') ? Response.json({ id: previous, name: 'old.txt' }) : upload())
+  const onChange = vi.fn()
+  const { container } = render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <RecordInput row={{ id, object: 'Entry', values: { files: [previous] } }} mode="createMember" csrfToken="test" name="files" dark={false}
+      field={{ type: 'attachments', settings: { maxItems: 1 }, create: true, update: true, multiple: true,
+        attributes: [{ key: 'files', role: 'value', kind: 'uuid', sortable: false }] }} onChange={onChange} />
+  </QueryClientProvider></I18nProvider>)
+  const input = container.querySelector<HTMLInputElement>('input[type=file]')!
+  expect(input.multiple).toBe(false)
+  const bytes = new File(['bytes'], 'new.txt')
+  fireEvent.drop(input, { dataTransfer: { files: [bytes, bytes], types: ['Files'] } })
+  expect(screen.getByRole('alert')).toHaveTextContent('one file')
+  expect(upload).not.toHaveBeenCalled()
+  expect(onChange).not.toHaveBeenCalled()
+  fireEvent.drop(input, { dataTransfer: { files: [bytes], types: ['Files'] } })
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith({ files: [next] }))
+  expect(upload).toHaveBeenCalledTimes(1)
+})
+
+it('counts existing attachments against the limit and appends only an accepted batch', async () => {
+  const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+  const previous = 'ce9100b6-47f4-4d37-b6ee-000000000003'
+  const next = 'ce9100b6-47f4-4d37-b6ee-000000000004'
+  const upload = vi.fn(async () => Response.json({ id: next, name: 'new.txt' }))
+  vi.stubGlobal('fetch', (url: string) => url.endsWith('/info') ? Response.json({ id: previous, name: 'old.txt' }) : upload())
+  const onChange = vi.fn()
+  const { container } = render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <RecordInput row={{ id, object: 'Entry', values: { files: [previous] } }} mode="createMember" csrfToken="test" name="files" dark={false}
+      field={{ type: 'attachments', settings: { maxItems: 2 }, create: true, update: true, multiple: true,
+        attributes: [{ key: 'files', role: 'value', kind: 'uuid', sortable: false }] }} onChange={onChange} />
+  </QueryClientProvider></I18nProvider>)
+  const input = container.querySelector<HTMLInputElement>('input[type=file]')!
+  expect(input.multiple).toBe(true)
+  const file = new File(['bytes'], 'new.txt')
+  fireEvent.change(input, { target: { files: [file, file] } })
+  expect(screen.getByRole('alert')).toHaveTextContent('2')
+  fireEvent.drop(input, { dataTransfer: { files: [file, file] } })
+  expect(screen.getByRole('alert')).toHaveTextContent('2')
+  expect(upload).not.toHaveBeenCalled()
+  expect(onChange).not.toHaveBeenCalled()
+  fireEvent.drop(input, { dataTransfer: { files: [file] } })
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith({ files: [previous, next] }))
+  expect(upload).toHaveBeenCalledTimes(1)
+})
