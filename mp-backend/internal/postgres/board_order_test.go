@@ -16,7 +16,8 @@ import (
 func TestPresentationBoardPositions(t *testing.T) {
 	ctx := t.Context()
 	r, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{
-		"fields":{"phase":{"type":"enum","settings":{"options":["a","b"]}},"flag":{"type":"boolean"}}}`)}})
+		"fields":{"phase":{"type":"enum","settings":{"options":["a","b"]}},
+			"tier":{"type":"enum","settings":{"options":["first","second"]}},"flag":{"type":"boolean"}}}`)}})
 	var rows []records.Row
 	for _, name := range []string{"First", "Second", "Third", "Fourth", "Other"} {
 		stage := "a"
@@ -109,11 +110,19 @@ func TestPresentationBoardPositions(t *testing.T) {
 	}
 	selected.Manual = false
 	read(selected, 0, "First", "Fourth", "Other", "Second", "Third")
-	// Boolean and null are distinct, and changing another grouping field
-	// does not advance this board's revision.
-	firstFlag := `{"object":"Deal","groupBy":"flag","id":"` + rows[0].ID + `","version":1,"value":true,"position":{"boardVersion":1}}`
-	viewMove(t, r, p, "kanban", firstFlag, "flag", nil)
-	empty := `{"object":"Deal","groupBy":"flag","id":"` + rows[0].ID + `","version":2,"value":null,"position":{"boardVersion":2}}`
+	// Even the unassigned column must bind to a fixed enum.
+	invalid := presentation.Board{Object: "Deal", GroupBy: "flag", Query: records.Query{Fields: []string{}}, Columns: []presentation.Column{{Value: nil}}}
+	for _, manual := range []bool{false, true} {
+		invalid.Manual = manual
+		if _, err := r.Kanban(ctx, p, invalid); !errors.Is(err, records.ErrInvalid) {
+			t.Fatal("checkbox board", manual, err)
+		}
+	}
+	// A choice and null are distinct. Changing the other board's grouping
+	// field must leave this board's revision alone.
+	firstTier := `{"object":"Deal","groupBy":"tier","id":"` + rows[0].ID + `","version":1,"value":"first","position":{"boardVersion":1}}`
+	viewMove(t, r, p, "kanban", firstTier, "tier", nil)
+	empty := `{"object":"Deal","groupBy":"tier","id":"` + rows[0].ID + `","version":2,"value":null,"position":{"boardVersion":2}}`
 	viewMove(t, r, p, "kanban", empty, "empty", nil)
 	selected.Manual, selected.Query.Sort = true, nil
 	// Writing the same grouping value must keep the active rank.

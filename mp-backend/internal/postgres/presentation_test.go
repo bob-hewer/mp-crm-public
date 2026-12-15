@@ -251,12 +251,12 @@ func TestPresentationRelationTotals(t *testing.T) {
 	ctx := t.Context()
 	r, _, admin := aclRecordFixture(t, fstest.MapFS{
 		"definition/objects/Order.json":   {Data: []byte(`{"fields":{"members":{"type":"parent_many"}},"relations":{"members":{"targets":["Contact","Order"]}}}`)},
-		"definition/objects/Contact.json": {Data: []byte(`{"fields":{"price":{"type":"decimal"},"active":{"type":"boolean"},"day":{"type":"date"},"owner":{"type":"relation"}},"relations":{"owner":{"targets":["User"]}}}`)},
+		"definition/objects/Contact.json": {Data: []byte(`{"fields":{"price":{"type":"decimal"},"active":{"type":"boolean"},"phase":{"type":"enum","settings":{"options":["new","done"]}},"day":{"type":"date"},"owner":{"type":"relation"}},"relations":{"owner":{"targets":["User"]}}}`)},
 	})
 	p := discussionMember(t, r, admin, "metric.reader")
 	role := fCreate(t, r, admin, "Role", map[string]any{"name": "Viewer", "key": "viewer", "users": []any{map[string]any{"id": p.SubjectID}}})
 	contact := func(price, owner string) records.Row {
-		return fCreate(t, r, admin, "Contact", map[string]any{"name": "Name", "ownerId": owner, "price": price, "day": "2026-03-11", "active": true})
+		return fCreate(t, r, admin, "Contact", map[string]any{"name": "Name", "ownerId": owner, "price": price, "day": "2026-03-11", "active": true, "phase": "new"})
 	}
 	closed, open := contact("420", admin.SubjectID), contact("0.001", p.SubjectID)
 	contact("1500", p.SubjectID)
@@ -278,7 +278,7 @@ func TestPresentationRelationTotals(t *testing.T) {
 	grant("Contact", "own", "owner", nil, nil)
 	// A linked row can be unreadable, and a readable row can be unrelated.
 	source := &presentation.Membership{Target: presentation.Target{Object: "Order", ID: order.ID, Version: order.Version}, Field: "members"}
-	board := presentation.Board{Object: "Contact", GroupBy: "active", MembersOf: source, Query: records.Query{Fields: []string{}}, Columns: []presentation.Column{{Value: true}, {Value: false}}}
+	board := presentation.Board{Object: "Contact", GroupBy: "phase", MembersOf: source, Query: records.Query{Fields: []string{}, FilterText: "active = true"}, Columns: []presentation.Column{{Value: "new"}, {Value: "done"}}}
 	calendar := presentation.Calendar{From: "2026-03-01", To: "2026-04-01", TimeZone: "UTC", Sources: []presentation.Source{{
 		Object: "Contact", StartField: "day", MembersOf: source, Query: records.Query{IncludeTotal: true},
 	}}}
@@ -627,6 +627,7 @@ func TestPresentationPermissions(t *testing.T) {
 	ctx := t.Context()
 	r, pool, p := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{
         "fields":{"owner":{"type":"relation"},"price":{"type":"decimal"},"due":{"type":"date","settings":{"presentation":{"detail":false}}},"secret":{"type":"short_text"},
+        "phase":{"type":"enum","settings":{"options":["new","done"],"presentation":{"detail":false}}},
         "doubled":{"type":"expression","settings":{"expressionTemplate":{"source":"{price} * 2"}}}},
         "relations":{"owner":{"targets":["User"]}}
     }`)}})
@@ -646,7 +647,7 @@ func TestPresentationPermissions(t *testing.T) {
 	var ownDeal string
 	for i, id := range []string{actor.SubjectID, p.SubjectID} {
 		deal, err := r.Create(ctx, p, "Deal", records.Change{Values: map[string]any{
-			"name": "Name", "ownerId": id, "price": []string{"1.23", "999.99"}[i], "due": "2026-10-10", "secret": "private",
+			"name": "Name", "ownerId": id, "price": []string{"1.23", "999.99"}[i], "due": "2026-10-10", "phase": "new", "secret": "private",
 		}})
 		if err != nil {
 			t.Fatal(err)
@@ -655,7 +656,7 @@ func TestPresentationPermissions(t *testing.T) {
 			ownDeal = deal.ID
 		}
 	}
-	rights := map[string]metadata.AccessLevel{"price": metadata.AccessOwn, "doubled": metadata.AccessOwn, "secret": metadata.AccessNone, "due": metadata.AccessOwn}
+	rights := map[string]metadata.AccessLevel{"price": metadata.AccessOwn, "doubled": metadata.AccessOwn, "secret": metadata.AccessNone, "due": metadata.AccessOwn, "phase": metadata.AccessOwn}
 	grant := records.RoleGrant{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: rights}
 	publish := func(extra ...records.RoleGrant) {
 		t.Helper()
@@ -712,7 +713,7 @@ func TestPresentationPermissions(t *testing.T) {
 	if _, err := r.Analytics(ctx, actor, d); !errors.Is(err, records.ErrInvalid) {
 		t.Fatal("denied group", err)
 	}
-	board := presentation.Board{Object: "Deal", Query: records.Query{Fields: []string{}}, GroupBy: "due", Columns: []presentation.Column{{Value: "2026-10-10"}, {Value: nil}}}
+	board := presentation.Board{Object: "Deal", Query: records.Query{Fields: []string{}}, GroupBy: "phase", Columns: []presentation.Column{{Value: "new"}, {Value: nil}}}
 	page, err := r.Kanban(ctx, actor, board)
 	if err != nil || len(page.Columns) != 2 || *page.Columns[0].Total != 1 || *page.Columns[1].Total != 0 {
 		t.Fatal(page, err)
@@ -722,7 +723,7 @@ func TestPresentationPermissions(t *testing.T) {
 	if err != nil || len(events.Items) != 1 {
 		t.Fatal(events, err)
 	}
-	rights["due"], rights["price"] = metadata.AccessNone, metadata.AccessNone
+	rights["due"], rights["price"], rights["phase"] = metadata.AccessNone, metadata.AccessNone, metadata.AccessNone
 	publish()
 	detail, err := r.Get(ctx, actor, "Deal", ownDeal)
 	if err != nil {
@@ -758,14 +759,14 @@ func TestPresentationScopeFollowsReadableVirtualInputs(t *testing.T) {
 	repo, _, admin := aclRecordFixture(t, fstest.MapFS{
 		"definition/objects/Company.json": {Data: []byte(`{"fields":{"limit":{"type":"integer"}}}`)},
 		"definition/objects/Purchase.json": {Data: []byte(`{"fields":{
-			"day":{"type":"date"},"customer":{"type":"relation"},
+			"day":{"type":"date"},"customer":{"type":"relation"},"phase":{"type":"enum","settings":{"options":["new","done"]}},
 			"customerLimit":{"type":"lookup","settings":{"calculation":{"path":"customer.limit","mode":"sync"}}},
 			"doubled":{"type":"expression","settings":{"expressionTemplate":{"source":"{customerLimit} * 2"}}},
 			"captured":{"type":"lookup","settings":{"materialized":true,"calculation":{"path":"customer.limit","mode":"copy_once"}}}
 		},"relations":{"customer":{"targets":["Company"]}}}`)},
 	})
 	customer := fCreate(t, repo, admin, "Company", map[string]any{"name": "Supplier", "limit": 2})
-	purchase := fCreate(t, repo, admin, "Purchase", map[string]any{"name": "Order", "day": "2026-03-01", "customerId": customer.ID})
+	purchase := fCreate(t, repo, admin, "Purchase", map[string]any{"name": "Order", "day": "2026-03-01", "customerId": customer.ID, "phase": "new"})
 	reader, role := costActor(t, repo, admin)
 	grant := records.RoleGrant{RoleID: role, Action: "read", Scope: "all"}
 	publish := func(object string, g records.RoleGrant) {
@@ -821,11 +822,11 @@ func TestPresentationScopeFollowsReadableVirtualInputs(t *testing.T) {
 	read(rows, "Company", "Purchase")
 
 	board, err := repo.Kanban(ctx, reader, presentation.Board{
-		Object: "Purchase", GroupBy: "customerLimit", Columns: []presentation.Column{{Value: int64(3)}},
-		Query: records.Query{Fields: []string{"name"}},
+		Object: "Purchase", GroupBy: "phase", Columns: []presentation.Column{{Value: "new"}},
+		Query: records.Query{Fields: []string{"name"}, FilterText: "customerLimit > 2"},
 	})
 	if err != nil || len(board.Columns[0].Items) != 1 || !slices.Equal(board.Scope.Objects, []string{"Company", "Purchase"}) {
-		t.Fatal("board group input", board, err)
+		t.Fatal("board filter input", board, err)
 	}
 	calendar, err := repo.Calendar(ctx, reader, presentation.Calendar{
 		From: "2026-03-01", To: "2026-03-02", TimeZone: "UTC",

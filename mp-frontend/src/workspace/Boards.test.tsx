@@ -54,12 +54,24 @@ it('inherits board defaults and creates a draft only from an active allowed colu
   expect(calls.find(call => call.kind === 'chart')).toMatchObject({ groupBy: ['phase'], measures: [{ op: 'count', field: 'name' }] })
 })
 
-it('prioritizes the pipeline field and permits creation at its start while respecting tab overrides', async () => {
+it('offers only fixed single-choice fields for board columns', () => {
   const flag = { ...common, type: 'boolean', attributes: [{ ...attribute, key: 'flag', kind: 'boolean' }] }
-  const views = { kanbanEnabled: false, kanbanField: 'flag', kanbanTotalField: 'name', kanbanTotalOperation: 'count' as const }
-  const model = { ...schema, fields: { ...schema.fields, flag }, views }
+  const tags = { ...schema.fields.phase, type: 'multi_enum', multiple: true, attributes: [{ ...attribute, key: 'tags' }] }
+  const custom = { ...schema.fields.phase, attributes: [{ ...attribute, key: 'custom' }],
+    settings: { ...schema.fields.phase.settings, allowCustomOptions: true } }
+  const model = { ...schema, fields: { name: schema.fields.name, flag, tags, custom }, views: { kanbanEnabled: true } }
+  expect(boardFields(model)).toEqual([])
   expect(canBoard(model)).toBe(false)
-  expect(boardFields(model)[0]).toBe('flag')
+  expect(shareableSettings(model, [], { groupBy: 'flag' })).toBe(false)
+  expect(boardFields({ ...model, fields: { ...model.fields, phase: schema.fields.phase } })).toEqual(['phase'])
+})
+
+it('prioritizes the pipeline field and permits creation at its start while respecting tab overrides', async () => {
+  const priority = { ...schema.fields.phase, attributes: [{ ...attribute, key: 'priority' }], settings: { options: ['low', 'high'] } }
+  const views = { kanbanEnabled: false, kanbanField: 'priority', kanbanTotalField: 'name', kanbanTotalOperation: 'count' as const }
+  const model = { ...schema, fields: { ...schema.fields, priority }, views }
+  expect(canBoard(model)).toBe(false)
+  expect(boardFields(model)[0]).toBe('priority')
   const pipeline = { ...model, pipelines: [{ field: 'phase', start: 'new', stages: ['new', 'done'], key: 'main', label: 'Main' }] }
   expect(canBoard(pipeline)).toBe(true)
   expect(boardFields(pipeline)[0]).toBe('phase')
@@ -76,10 +88,10 @@ it('prioritizes the pipeline field and permits creation at its start while respe
   const restricted = { ...routes, fields: { ...routes.fields, route: { ...route, create: false } } }
   expect(boardPreset(restricted, 'phase', { ...lane, value: 'done' })).toBeUndefined()
   const { fetcher } = mount(Board, () => ({ scope, columns: [{ items: [], total: 0 }, { items: [], total: 0 }, { items: [], total: 0 }] }),
-    { schema: pipeline, options: { groupBy: 'flag', boardTotal: null } })
+    { schema: pipeline, options: { groupBy: 'priority', boardTotal: null } })
   await screen.findByRole('region', { name: 'Kanban' })
   expect(fetcher).toHaveBeenCalledTimes(1)
-  expect(JSON.parse(String(fetcher.mock.calls[0][1].body))).toMatchObject({ groupBy: 'flag' })
+  expect(JSON.parse(String(fetcher.mock.calls[0][1].body))).toMatchObject({ groupBy: 'priority' })
 })
 
 it('uses the server totals, opens records and continues one column with unchanged criteria', async () => {

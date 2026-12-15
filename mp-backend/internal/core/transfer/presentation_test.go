@@ -46,7 +46,7 @@ func TestLegacyPresentation(t *testing.T) {
 		t.Fatal("translation changed on retry", err, changes)
 	}
 	result, err := ConvertPresentation(candidate, sections)
-	if err != nil || len(result.Warnings) > 0 || len(result.Layouts) != 3 || len(result.Favorites) != 1 || len(result.Preferences) != 3 {
+	if err != nil || !slices.Equal(result.Warnings, []string{"legacy_board_group"}) || len(result.Layouts) != 3 || len(result.Favorites) != 1 || len(result.Preferences) != 3 {
 		t.Fatal(err, result.Warnings, len(result.Layouts), len(result.Favorites), len(result.Preferences))
 	}
 	if !slices.Equal(result.Layouts[0].Layout.Fields, []string{"email"}) || !slices.Equal(result.Layouts[1].Layout.Fields, []string{"email"}) || !slices.Equal(result.Layouts[2].Layout.Fields, []string{"active"}) {
@@ -57,7 +57,7 @@ func TestLegacyPresentation(t *testing.T) {
 		t.Fatal(tabs)
 	}
 	global := result.Preferences[1].Values
-	if !strings.Contains(string(global["navigation"]), menuID("work")) || !strings.Contains(string(global["sidebarFolders"]), menuID("work")) || !strings.Contains(string(global["recordViews.ExampleContact"]), `"width":250`) || !strings.Contains(string(global["recordViews.ExampleContact"]), `"field":"name"`) || !strings.Contains(string(global["recordViews.ExampleContact"]), `"groupBy":"active"`) {
+	if !strings.Contains(string(global["navigation"]), menuID("work")) || !strings.Contains(string(global["sidebarFolders"]), menuID("work")) || !strings.Contains(string(global["recordViews.ExampleContact"]), `"width":250`) || !strings.Contains(string(global["recordViews.ExampleContact"]), `"field":"name"`) || strings.Contains(string(global["recordViews.ExampleContact"]), `"groupBy"`) {
 		t.Fatal(global)
 	}
 	if !strings.Contains(string(result.Preferences[2].Values["recordViews.ExampleContact"]), `"mode":"board"`) {

@@ -196,10 +196,11 @@ func TestLegacyLayoutRelatedViewAvailability(t *testing.T) {
 	cat := entityCatalog(t, fstest.MapFS{
 		"definition/objects/Artist.json": {Data: []byte(`{"fields":{"contacts":{"type":"relation_many"},"other":{"type":"relation_many"}},
 			"relations":{"contacts":{"targets":["Contact"]},"other":{"targets":["Contact"]}}}`)},
-		"definition/objects/Contact.json": {Data: []byte(`{"fields":{"artists":{"type":"relation_many"},"active":{"type":"boolean"},"starts":{"type":"date"}},
+		"definition/objects/Contact.json": {Data: []byte(`{"fields":{"artists":{"type":"relation_many"},"active":{"type":"boolean"},"starts":{"type":"date"},
+			"stage":{"type":"enum","settings":{"options":["open","closed"]}}},
 			"relations":{"artists":{"targets":["Artist"],"inverseOf":"contacts"}}}`)},
 	})
-	const board = `"kanban":{"enabled":true,"statusField":"active"}`
+	const board = `"kanban":{"enabled":true,"statusField":"stage"}`
 	const calendar = `"calendar":{"enabled":true,"startField":"starts"}`
 	const both = board + "," + calendar
 	const all = `["table","kanban","calendar"]`
@@ -216,7 +217,8 @@ func TestLegacyLayoutRelatedViewAvailability(t *testing.T) {
 		{"contacts", both, `["calendar","kanban","calendar"]`, []string{"calendar", "kanban"}, nil},
 		{"contacts", both, `["calendar"]`, []string{"calendar"}, nil},
 		{"contacts", both, `["table"]`, nil, nil},
-		{"contacts", strings.Replace(both, "active", "missing", 1), all, []string{"table", "calendar"}, []string{"legacy_board_group"}},
+		{"contacts", strings.Replace(both, "stage", "missing", 1), all, []string{"table", "calendar"}, []string{"legacy_board_group"}},
+		{"contacts", strings.Replace(both, "stage", "active", 1), all, []string{"table", "calendar"}, []string{"legacy_board_group"}},
 		{"contacts", strings.Replace(both, "starts", "missing", 1), all, []string{"table", "kanban"}, []string{"legacy_calendar_mapping"}},
 	} {
 		result, err := ConvertPresentation(cat, map[string][]byte{
@@ -270,7 +272,7 @@ func TestLegacyLayoutRelatedViewAvailability(t *testing.T) {
 func TestLegacyLayoutRelatedViewFieldLimit(t *testing.T) {
 	fields := map[string]any{
 		"artists": map[string]string{"type": "relation_many"},
-		"active":  map[string]string{"type": "boolean"},
+		"stage":   map[string]any{"type": "enum", "settings": map[string]any{"options": []string{"open", "closed"}}},
 		"starts":  map[string]string{"type": "date"},
 	}
 	keys := make([]string, 1001)
@@ -286,7 +288,7 @@ func TestLegacyLayoutRelatedViewFieldLimit(t *testing.T) {
 	})
 	result, err := ConvertPresentation(cat, map[string][]byte{
 		"entity:Contact": []byte(`{"key":"Contact","ui":{"recordViews":{
-			"kanban":{"enabled":true,"statusField":"active"},"calendar":{"enabled":true,"startField":"starts"}}}}`),
+			"kanban":{"enabled":true,"statusField":"stage"},"calendar":{"enabled":true,"startField":"starts"}}}}`),
 		"layout:Artist:detail": []byte(`{"entity":"Artist","kind":"detail","formatVersion":5,
 			"tabs":[{"id":"details","widgets":[{"kind":"relation","id":"a","field":"contacts",
 				"view":{"views":["kanban","calendar"],"cardFields":` + string(entityJSON(keys)) + `}}]}],

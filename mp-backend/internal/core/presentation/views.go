@@ -72,6 +72,9 @@ func (b Board) Pages() ([]records.Query, error) {
 	out := make([]records.Query, len(b.Columns))
 	seen := map[string]bool{}
 	for i, col := range b.Columns {
+		if _, text := col.Value.(string); col.Value != nil && !text {
+			return nil, records.ErrInvalid
+		}
 		q, err := drilldown(b.Query, []string{b.GroupBy}, []any{col.Value})
 		if err != nil || seen[string(q.Filter)] {
 			return nil, records.ErrInvalid

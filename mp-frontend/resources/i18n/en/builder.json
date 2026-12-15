@@ -530,7 +530,7 @@
   "builder.allColumns": "All columns",
   "builder.kanbanTotalField": "Column total field",
   "builder.kanbanTotalOperation": "Operation",
-  "builder.noBoardFields": "Add an enum or checkbox field.",
+  "builder.noBoardFields": "Add an Enum field with fixed options to use Kanban.",
   "builder.createSchedule": "Add schedule fields",
   "builder.noSchedule": "Select a start field or add a date field.",
   "builder.deleteField": "Delete field",

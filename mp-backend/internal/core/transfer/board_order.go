@@ -5,7 +5,6 @@ import (
 	"maps"
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -51,14 +50,11 @@ func (stages taskBoardStages) status(values map[string]any) string {
 
 const inactiveBoardPosition = "columnMismatch"
 
-func sourceBoardColumn(value any, choices []string, boolean, taskStage bool) (string, bool) {
+func sourceBoardColumn(value any, choices []string, taskStage bool) (string, bool) {
 	if value == nil {
 		return "u", true
 	}
 	status, ok := value.(string)
-	if checked, flag := value.(bool); flag && boolean {
-		status, ok = strconv.FormatBool(checked), true
-	}
 	if !ok || !taskStage && !slices.Contains(choices, status) {
 		return "", false
 	}
@@ -83,7 +79,6 @@ func (b *presentationBuilder) boardPosition(owner, key string, values, rows map[
 	value, present := source[key]
 	taskStage := owner == "Task" && key == "stageId"
 	taskOutcome := owner == "Task" && key == "taskOutcome"
-	kind, _, _ := b.cat.RecordField(object, field)
 	if column != "u" {
 		saved, prefixed := strings.CutPrefix(column, "v:")
 		switch {
@@ -91,8 +86,6 @@ func (b *presentationBuilder) boardPosition(owner, key string, values, rows map[
 			valid = records.ValidID(saved)
 		case taskOutcome:
 			valid = TaskOutcomeStatus(saved) != ""
-		case kind.Type == "boolean":
-			valid = slices.Contains(choices, saved)
 		default:
 			// A former enum option may have been removed from the catalogue.
 			valid = fieldtypes.ValidOption(saved)
@@ -101,7 +94,7 @@ func (b *presentationBuilder) boardPosition(owner, key string, values, rows map[
 			return BoardPosition{}, "unknownOption"
 		}
 	}
-	current, ok := sourceBoardColumn(value, choices, kind.Type == "boolean", taskStage || taskOutcome)
+	current, ok := sourceBoardColumn(value, choices, taskStage || taskOutcome)
 	if taskOutcome && value != nil && TaskOutcomeStatus(stringValue(source, key)) == "" {
 		return BoardPosition{}, "unknownOption"
 	}
@@ -137,7 +130,6 @@ func (b *presentationBuilder) completeBoardOrder(object, field string, rows map[
 	if !valid || len(rows) == 0 {
 		return
 	}
-	kind, _, _ := b.cat.RecordField(object, field)
 	type card struct {
 		id      string
 		created time.Time
@@ -150,7 +142,7 @@ func (b *presentationBuilder) completeBoardOrder(object, field string, rows map[
 		if !present || identity["deleted_at"] != nil || !records.ValidID(id) {
 			continue
 		}
-		column, ok := sourceBoardColumn(value, choices, kind.Type == "boolean", false)
+		column, ok := sourceBoardColumn(value, choices, false)
 		if !ok {
 			continue
 		}

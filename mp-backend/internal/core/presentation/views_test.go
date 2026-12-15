@@ -2,10 +2,14 @@ package presentation
 
 import (
 	"errors"
+	"slices"
 	"testing"
+	"testing/fstest"
 	"time"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/resources"
 )
 
 func TestCalendarDayBoundaries(t *testing.T) {
@@ -48,6 +52,61 @@ func TestPresentationRootBudget(t *testing.T) {
 	cal.TimeZone = "Local"
 	if _, err := cal.Location(); !errors.Is(err, records.ErrInvalid) {
 		t.Fatal("ambient timezone", err)
+	}
+}
+
+func TestKanbanRequiresFixedEnum(t *testing.T) {
+	load := func(group string) (*metadata.Catalog, error) {
+		return metadata.Load(resources.Factory(), fstest.MapFS{
+			"definition/objects/Deal.json": {Data: []byte(`{"fields":{
+				"phase":{"type":"enum","settings":{"options":["a","b"]}},
+				"free":{"type":"enum","settings":{"allowCustomOptions":true,"options":["a","b"]}},
+				"flag":{"type":"boolean"},"tagsList":{"type":"multi_enum","settings":{"options":["a","b"]}}
+			},"settings":{"kanbanField":"` + group + `","kanbanTotalField":"flag","kanbanTotalOperation":"count"}}`)},
+		})
+	}
+	cat, err := load("phase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, ok := cat.AvailableObjectSettings("Deal")
+	if !ok || !slices.Equal(settings["kanbanField"].Choices, []string{"phase"}) ||
+		!slices.Contains(settings["kanbanTotalField"].Choices, "flag") {
+		t.Fatal("grouping and total candidates", settings)
+	}
+	for _, field := range []string{"flag", "free", "tagsList", "name"} {
+		if _, err := load(field); err == nil || BoardField(cat, "Deal", field) {
+			t.Errorf("accepted Kanban grouping %q", field)
+		}
+	}
+	for _, manual := range []bool{false, true} {
+		board := Board{Object: "Deal", GroupBy: "phase", Manual: manual,
+			Query: records.Query{Fields: []string{}, FilterText: "flag = true"}, Columns: []Column{{Value: "a"}, {Value: nil}}}
+		if _, err := board.Pages(); err != nil {
+			t.Fatal("boolean filter", manual, err)
+		}
+		board.Columns[0].Value = true
+		if _, err := board.Pages(); !errors.Is(err, records.ErrInvalid) {
+			t.Fatal("boolean column", manual, err)
+		}
+		move := BoardMove{Target: Target{Object: "Deal", Version: 1}, GroupBy: "phase", Value: "a"}
+		if manual {
+			move.Position = &BoardPosition{BoardVersion: 1}
+		}
+		if _, err := move.Change(cat); err != nil {
+			t.Fatal("fixed enum move", manual, err)
+		}
+		move.GroupBy, move.Value = "flag", true
+		if _, err := move.Change(cat); !errors.Is(err, records.ErrInvalid) {
+			t.Fatal("checkbox move", manual, err)
+		}
+	}
+	d := Dataset{Object: "Deal", Kind: "chart", GroupBy: []string{"flag"}, Measures: []Measure{{Op: "count"}}}
+	if err := d.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Drilldown([]any{true}); err != nil {
+		t.Fatal("boolean chart drilldown", err)
 	}
 }
 

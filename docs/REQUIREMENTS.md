@@ -92,7 +92,7 @@ In view mode a phone shows its formatted number and a web address is a clickable
 
 Cards must remember the reader's last section choices across records using the same layout. Collapsed sections and widgets must align. Comments must preserve bold, italic, strikethrough, inline code and web links when sent and reopened. The docked comment input must grow upward when adding lines or attachments, keeping the attachment and send actions visible. A saved record with an accessible discussion must offer comments at the bottom when the layout has no explicit placement.
 
-Object settings must separate general properties, fields, relations, indexes, pipelines and permissions. Localization has its own directory. Enabling Tasks requires Calendar. Calendar can also be enabled independently. An active pipeline enables the board and controls its grouping field.
+Object settings must separate general properties, fields, relations, indexes, pipelines and permissions. Localization has its own directory. Enabling Tasks requires Calendar. Calendar can also be enabled independently. Only a single-choice field with fixed options can define Kanban columns. An active pipeline enables the board and controls its grouping field.
 
 Creating and editing a field must present shared settings in the same order before type-specific controls. Field lists must expose separate archive and delete actions where permitted. Administrators create links on the Relations tab.
 

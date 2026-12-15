@@ -153,23 +153,33 @@ func TestLegacyPresentationBoardPositions(t *testing.T) {
 	}
 }
 
-func TestLegacyBooleanBoardPosition(t *testing.T) {
-	cat := entityCatalog(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{"sent":{"type":"boolean"}}}`)}})
+func TestLegacyBoardPositionRequiresFixedEnum(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{
+		"sent":{"type":"boolean"},
+		"channels":{"type":"multi_enum","settings":{"options":["a","b"]}},
+		"category":{"type":"enum","settings":{"options":["a","b"],"allowCustomOptions":true}},
+		"stage":{"type":"enum","settings":{"options":["true","false"]}}
+	}}`)}})
 	b := presentationBuilder{cat: cat}
 	id := records.NewID()
-	data := map[string]any{"status_field_id": "Batch.sent", "column_key": "v:false", "record_id": id}
-	rows := map[string]any{id: map[string]any{"values": map[string]any{"sent": false}}}
-	got, reason := b.boardPosition("Batch", "sent", data, rows, 100, nil)
-	if reason != "" || got.Column != "v:false" {
-		t.Fatal(got)
-	}
-	data["column_key"] = "u"
-	if _, reason := b.boardPosition("Batch", "sent", data, rows, 100, nil); reason != "columnMismatch" {
-		t.Fatal("false treated as unassigned")
-	}
-	data["column_key"] = "v:other"
-	if _, reason := b.boardPosition("Batch", "sent", data, rows, 100, nil); reason != "unknownOption" {
-		t.Fatal("invalid boolean column treated as inactive")
+	for _, test := range []struct {
+		field, column string
+		value         any
+		reason        string
+	}{
+		{"sent", "v:false", false, "unsupportedField"},
+		{"sent", "u", nil, "unsupportedField"},
+		{"channels", "v:a", []string{"a"}, "unsupportedField"},
+		{"category", "v:a", "a", "unsupportedField"},
+		{"stage", "v:false", false, "unknownOption"},
+		{"stage", "v:false", "false", ""},
+	} {
+		data := map[string]any{"column_key": test.column, "record_id": id}
+		rows := map[string]any{id: map[string]any{"values": map[string]any{test.field: test.value}}}
+		got, reason := b.boardPosition("Batch", test.field, data, rows, 100, nil)
+		if reason != test.reason || reason == "" && got.Column != test.column {
+			t.Errorf("%+v: got %+v, %q", test, got, reason)
+		}
 	}
 }
 
@@ -351,7 +361,7 @@ func TestLegacyPresentationDashboardLimits(t *testing.T) {
 }
 
 func TestLegacyPresentationHiddenListFields(t *testing.T) {
-	cat := entityCatalog(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{"qty":{"type":"integer","settings":{"presentation":{"list":false}}},"active":{"type":"boolean","settings":{"presentation":{"list":false}}}}}`)}})
+	cat := entityCatalog(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{"qty":{"type":"integer","settings":{"presentation":{"list":false}}},"active":{"type":"enum","settings":{"options":["yes","no"],"presentation":{"list":false}}}}}`)}})
 	sections := map[string][]byte{
 		"entity:Batch":      []byte(`{"key":"Batch","ui":{"recordViews":{"kanban":{"enabled":true,"statusField":"active"}}}}`),
 		"layout:Batch:list": []byte(`{"entity":"Batch","kind":"list","formatVersion":3,"blocks":[{"rows":[{"columns":[{"fields":["name","qty"]}]}]}]}`),

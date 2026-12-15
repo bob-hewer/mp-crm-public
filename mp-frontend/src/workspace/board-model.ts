@@ -8,7 +8,7 @@ import { fieldVisible, label, listFields, options, totalOperation as operation, 
 import type { LiveQuery } from '../record-live'
 
 export type Criteria = { search?: string; filter?: object }
-type Value = string | boolean | null
+type Value = string | null
 export type Lane = { value: Value; label: string; color?: string; active: boolean }
 
 type Operation = z.infer<typeof operation>
@@ -47,20 +47,19 @@ export function measuresFor(schema: Schema) {
 
 export function boardFields(schema: Schema) {
   const preferred = schema.pipelines?.[0]?.field ?? schema.views?.kanbanField
-  const priority = (key: string) => key === preferred ? -1 : Number(schema.fields[key].type === 'boolean')
+  const priority = (key: string) => Number(key === preferred)
   return dimensions(schema).filter(key => {
     const field = schema.fields[key]
-    if (field.type === 'boolean') return true
     if (field.type !== 'enum' || field.settings?.allowCustomOptions) return false
     const count = options(field).length
     return count > 0 && count <= 31
-  }).sort((a, b) => priority(a) - priority(b))
+  }).sort((a, b) => priority(b) - priority(a))
 }
 
 export function boardPreset(schema: Schema, groupBy: string, lane: Lane, pipelineKey?: string, allowed?: string[]): RecordValues | undefined {
   const field = schema.fields[groupBy]
   if (!lane.active || !field?.create || !fieldVisible(field, 'create') || lane.value === null) return
-  if (allowed?.length && (typeof lane.value !== 'string' || !allowed.includes(lane.value))) return
+  if (allowed?.length && !allowed.includes(lane.value)) return
   const preset: RecordValues = { [groupBy]: lane.value }
   const primary = schema.pipelines?.[0]
   if (!primary) return preset
@@ -83,9 +82,7 @@ export function boardPreset(schema: Schema, groupBy: string, lane: Lane, pipelin
 }
 
 export function lanes(field: FieldInfo, t: (key: string) => string, order: Value[] = []): Lane[] {
-  const values = field.type === 'boolean' ?
-    [true, false].map(value => ({ value, label: t(value ? 'yes' : 'no'), active: true })) :
-    options(field).map(option => ({ value: option.key, label: option.label, color: option.color, active: option.active }))
+  const values = options(field).map(option => ({ value: option.key, label: option.label, color: option.color, active: option.active }))
   const all: Lane[] = [...values, { value: null, label: t('emptyValue'), active: field.settings?.required !== true }]
   // An option can disappear or be added after a display preference was saved.
   const remaining = new Map(all.map(lane => [lane.value, lane]))

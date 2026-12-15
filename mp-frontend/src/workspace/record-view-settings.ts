@@ -13,7 +13,7 @@ import { calendarDisplay, calendarMapping, configuredSource } from './calendar-m
 const kind = z.enum(['table', 'list', 'gallery', 'board', 'analytics', 'calendar'])
 const key = z.union([kind, z.guid()])
 const field = z.string().regex(/^[a-z][A-Za-z0-9]{0,127}$/)
-const lane = z.union([z.string(), z.boolean(), z.null()])
+const lane = z.string().nullable()
 export { columnTotal, maxTableMeasures }
 const column = z.strictObject({ field, width: z.int().min(40).max(4096).optional() })
 const columnLayout = column.extend({ pinned: z.enum(['left', 'right']).optional() }).array().max(1000)

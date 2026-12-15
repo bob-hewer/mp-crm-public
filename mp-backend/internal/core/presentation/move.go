@@ -116,12 +116,15 @@ type BoardWriter interface {
 
 func BoardField(cat *metadata.Catalog, object, group string) bool {
 	f, _, ok := cat.RecordField(object, group)
-	return ok && metadata.QueryEnabled(f, "filter") && (f.Type == "boolean" || f.Type == "enum" && string(f.Settings["allowCustomOptions"]) != "true")
+	return ok && f.IsFixedEnum() && metadata.QueryEnabled(f, "filter")
 }
 
 func (m BoardMove) Change(cat *metadata.Catalog) (records.Change, error) {
+	if !BoardField(cat, m.Object, m.GroupBy) {
+		return records.Change{}, records.ErrInvalid
+	}
 	if p := m.Position; p != nil {
-		if !BoardField(cat, m.Object, m.GroupBy) || m.OrderField != "" || p.BoardVersion < 1 || p.BoardVersion >= records.MaxSafeInteger ||
+		if m.OrderField != "" || p.BoardVersion < 1 || p.BoardVersion >= records.MaxSafeInteger ||
 			p.Before != "" && p.After != "" || p.Before != "" && (!records.ValidID(p.Before) || p.Before == m.ID) ||
 			p.After != "" && (!records.ValidID(p.After) || p.After == m.ID) || (p.Values == nil) != (p.ModelRevision == "") {
 			return records.Change{}, records.ErrInvalid

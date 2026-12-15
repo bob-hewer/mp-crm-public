@@ -2,9 +2,16 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it } from 'vitest'
 import builder from './Builder.stories'
-import { creationTypes, normalizeViewBindings } from './builder-model'
+import { canGroupBoard, creationTypes, normalizeViewBindings } from './builder-model'
 
 const Example = builder.component
+
+it('requires a fixed list for Kanban even when a schedule creates a checkbox', () => {
+  expect(canGroupBoard({ type: 'boolean' })).toBe(false)
+  expect(canGroupBoard({ type: 'multi_enum' })).toBe(false)
+  expect(canGroupBoard({ type: 'enum', settings: { allowCustomOptions: true } })).toBe(false)
+  expect(canGroupBoard({ type: 'enum' })).toBe(true)
+})
 
 it('drops incompatible field bindings on disabled views and keeps the remaining dates', () => {
   const fields = { phase: { type: 'enum', settings: { allowCustomOptions: true } },
@@ -28,6 +35,10 @@ it('offers standalone calendar dates and locks Calendar while Tasks is enabled',
   render(<Example {...builder.args} />)
   const calendar = screen.getByRole('switch', { name: 'Календарь' })
   const tasks = screen.getByRole('switch', { name: 'Задачи' })
+  const appearance = screen.getByRole('group', { name: 'Цвет и значок' })
+  expect(appearance.parentElement).toHaveClass('w-fit')
+  expect(appearance.children).toHaveLength(2)
+  for (const segment of appearance.children) expect(segment).toHaveClass('w-control-md')
   expect(screen.getByRole('textbox', { name: 'Описание' }).tagName).toBe('TEXTAREA')
   expect(screen.getByRole('combobox', { name: 'Поле канбана' })).toHaveTextContent('priority')
   expect(calendar).not.toBeChecked()

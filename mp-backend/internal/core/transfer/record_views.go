@@ -296,10 +296,7 @@ func (b *presentationBuilder) boardOptions(object, key string) ([]string, bool) 
 	if !ok || b.tableAttribute(object, key, false) == "" {
 		return nil, false
 	}
-	if f.Type == "boolean" {
-		return []string{"true", "false"}, true
-	}
-	if f.Type != "enum" || string(f.Settings["allowCustomOptions"]) == "true" {
+	if !f.IsFixedEnum() {
 		return nil, false
 	}
 	options, err := jsonutil.ParseValue(f.Settings["options"])

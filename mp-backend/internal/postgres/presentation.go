@@ -129,6 +129,12 @@ func (r *RecordRepository) Kanban(ctx context.Context, p access.Principal, b pre
 	}
 	out := presentation.BoardPage{}
 	err = r.run(ctx, p, func(t *recordTx) error {
+		if err := t.allow(b.Object, "read"); err != nil {
+			return err
+		}
+		if !presentation.BoardField(t.cat, b.Object, b.GroupBy) {
+			return records.ErrInvalid
+		}
 		remaining := queryPageBytes
 		if b.Manual {
 			version, err := t.boardVersion(b.Object, b.GroupBy)

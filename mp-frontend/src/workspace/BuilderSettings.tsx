@@ -92,10 +92,9 @@ export function BuilderSettings({ dark, item, draft, fields, catalogs, allowed, 
   const boards = active.flatMap(([key, field]) => {
     if (eligible && item?.fields?.some(f => f.key === key) && !eligible.includes(key)) return []
     if (!canGroupBoard(field)) return []
-    if (field.type === 'boolean') return [key]
     const count = stageOptions(definition, key, catalogs).length
     return count > 0 && count <= 31 ? [key] : []
-  }).sort((a, b) => Number(definition.fields[a].type === 'boolean') - Number(definition.fields[b].type === 'boolean'))
+  })
   const selectedBoard = stage || text('kanbanField')
   const board = selectedBoard || boards[0]
   const kanban = !!stage || (settings.kanbanEnabled ?? (!!item && !!board)) === true
@@ -123,8 +122,10 @@ export function BuilderSettings({ dark, item, draft, fields, catalogs, allowed, 
       {can('description') && <Description dark={dark} label={b('description')} value={text('description')}
         change={description => set({ description })} />}
       {(can('color') || can('icon')) && <CrmField dark={dark} standalone widthUnits="full" fieldType="text" label={b('colorIcon')}>
-        {control => <ColorIconField label={control.label} dark={dark} icon={text('icon') || undefined} color={text('color') || undefined}
-          onChange={({ color, icon }) => set({ ...(can('color') && { color }), ...(can('icon') && { icon }) })} />}
+        {control => <div className="flex w-fit">
+          <ColorIconField label={control.label} dark={dark} icon={text('icon') || undefined} color={text('color') || undefined}
+            onChange={({ color, icon }) => set({ ...(can('color') && { color }), ...(can('icon') && { icon }) })} />
+        </div>}
       </CrmField>}
       {can('titleField') && <Choice dark={dark} label={b('titleField')} items={[...new Set([...titles, title,
         ...fields.filter(field => ['short_text', 'long_text', 'email', 'phone'].includes(field.type)).map(field => field.key)])]} value={title}

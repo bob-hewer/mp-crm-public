@@ -350,7 +350,7 @@ export function boardFieldAvailable({ settings }: FieldDefinition) {
 }
 
 export function canGroupBoard(field: FieldDefinition) {
-  return boardFieldAvailable(field) && (field.type === 'boolean' || field.type === 'enum' && !field.settings?.allowCustomOptions)
+  return boardFieldAvailable(field) && field.type === 'enum' && !field.settings?.allowCustomOptions
 }
 
 export function boardTotalOperations(field?: FieldDefinition, summary?: FieldSummary) {
@@ -382,7 +382,7 @@ export function normalizeViewBindings({ settings, fields }: Definition) {
   if (settings.kanbanEnabled !== false || objectValue(settings.pipeline).field) return
   const group = typeof settings.kanbanField === 'string' ? fields[settings.kanbanField] : undefined
   if (!group || !canGroupBoard(group)) delete settings.kanbanField
-  if (!settings.kanbanField || group?.type !== 'enum') delete settings.kanbanCreateInOptions
+  if (!settings.kanbanField) delete settings.kanbanCreateInOptions
   // Generated fields may be absent from an authored definition. The server
   // also owns the result kind of a computed field.
   const total = typeof settings.kanbanTotalField === 'string' ? fields[settings.kanbanTotalField] : undefined

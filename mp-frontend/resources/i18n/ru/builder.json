@@ -530,7 +530,7 @@
   "builder.allColumns": "Все колонки",
   "builder.kanbanTotalField": "Итог по полю",
   "builder.kanbanTotalOperation": "Операция",
-  "builder.noBoardFields": "Добавьте поле типа «Список» или «Флажок».",
+  "builder.noBoardFields": "Для канбана добавьте поле «Список» с фиксированными вариантами.",
   "builder.createSchedule": "Добавить поля сроков",
   "builder.noSchedule": "Выберите поле начала или добавьте поле даты.",
   "builder.deleteField": "Удалить поле",

@@ -56,9 +56,6 @@ func reconcileBoardOrder(ctx context.Context, tx pgx.Tx) error {
 }
 
 func (t *recordTx) boardVersion(object, field string) (int64, error) {
-	if !presentation.BoardField(t.cat, object, field) {
-		return 0, records.ErrInvalid
-	}
 	var version int64
 	err := t.QueryRow(t.ctx, "SELECT COALESCE((SELECT version FROM "+boardVersions+" WHERE object_key=$1 AND field_key=$2),1)", object, field).Scan(&version)
 	return version, err
