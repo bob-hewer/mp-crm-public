@@ -259,6 +259,7 @@ func (g *recordGraph) planGraphNodes(graph *records.Graph) error {
 		// Reuse the collected details, never a partial input.
 		return validation
 	}
+	var tags tagEdits
 	for _, rec := range graph.Records() {
 		ref := rec.Ref()
 		data := values[ref]
@@ -266,6 +267,7 @@ func (g *recordGraph) planGraphNodes(graph *records.Graph) error {
 		if err := t.checkGraphFields(graph, rec, fields); err != nil {
 			return err
 		}
+		tags.add(rec, t.cat.TagField(ref.Object))
 		if g.createCRMRoot && ref == g.root && rec.IsDraft() {
 			data.Columns["isCrmRoot"] = true
 		}
@@ -277,7 +279,7 @@ func (g *recordGraph) planGraphNodes(graph *records.Graph) error {
 			g.changed[ref] = true
 		}
 	}
-	return nil
+	return t.validateTags(tags)
 }
 
 func (t *recordTx) readGraph(graph *records.Graph) (map[records.Ref]records.Row, error) {

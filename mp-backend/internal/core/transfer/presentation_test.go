@@ -11,7 +11,6 @@ import (
 	"testing/fstest"
 
 	"mpcrm/internal/core/records"
-	"mpcrm/resources"
 )
 
 func TestLegacyPresentation(t *testing.T) {
@@ -38,22 +37,12 @@ func TestLegacyPresentation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = TranslateObjects(old, changes, sections); err != nil {
-		t.Fatal(err)
-	}
-	accepted, err := old.ManagerOverrides(resources.Factory(), files, changes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, doc := range accepted {
-		files["definition/objects/"+name+".json"] = &fstest.MapFile{Data: doc}
-	}
-	candidate := entityCatalog(t, files)
+	candidate := publishLegacyCaptions(t, old, files, changes, sections)
 	if candidate.Translations("ExampleContact")["ru"].Fields["name"] != "Имя" {
 		t.Fatal(candidate.Translations("ExampleContact"))
 	}
-	changes = map[string]json.RawMessage{}
-	if err := TranslateObjects(candidate, changes, sections); err != nil || len(changes) != 0 {
+	changes.Objects = map[string]json.RawMessage{}
+	if err := TranslateObjects(candidate, changes.Objects, sections); err != nil || len(changes.Objects) != 0 {
 		t.Fatal("translation changed on retry", err, changes)
 	}
 	result, err := ConvertPresentation(candidate, sections)
@@ -447,7 +436,7 @@ func TestLegacyPresentationRelationDisplays(t *testing.T) {
 	cat := entityCatalog(t, fstest.MapFS{})
 	detail := []byte(`{"entity":"Task","kind":"detail","formatVersion":5,
 		"taskFieldScopes":{"dueAt":"all"},"left":["name","dueAt"],"tabs":[{"id":"first","widgets":[
-			{"kind":"relation","id":"a","field":"tags","view":{"views":["table"],"allowAdd":false},"miniTable":{"display":"tags"}},
+			{"kind":"relation","id":"a","field":"successors","view":{"views":["table"],"allowAdd":false},"miniTable":{"display":"tags"}},
 			{"kind":"relation","id":"b","field":"predecessors","view":{"views":["table"],"allowAdd":false},"miniTable":{"display":"list"}}]}],
 		"cardTabs":[{"id":"page","sectionIds":["first"],"services":["dependencies","bookingAccess","resourceLoad"]}]}`)
 	result, err := ConvertPresentation(cat, map[string][]byte{"layout:Task:detail": detail})
@@ -456,7 +445,7 @@ func TestLegacyPresentationRelationDisplays(t *testing.T) {
 	}
 	for _, layout := range result.Layouts {
 		groups := relationGroups(t, layout, 4)
-		tags, rows := groups[1].Settings["tags"], groups[2].Settings["predecessors"]
+		tags, rows := groups[1].Settings["successors"], groups[2].Settings["predecessors"]
 		if tags.RelationView != "tags" || tags.AllowAdd == nil || *tags.AllowAdd ||
 			rows.RelationView != "rows" || rows.AllowAdd == nil || *rows.AllowAdd {
 			t.Fatal(groups)

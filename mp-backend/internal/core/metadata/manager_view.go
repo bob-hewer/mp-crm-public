@@ -13,10 +13,11 @@ import (
 // ManagerView is the public read model of the configuration manager. It
 // contains metadata and no record values. Caller authorization is separate.
 type ManagerView struct {
-	Revision        string              `json:"revision"`
-	Objects         []ManagerObjectView `json:"objects"`
-	FieldTypes      []ManagerTypeView   `json:"fieldTypes"`
-	RelationTargets []string            `json:"relationTargets"`
+	OptionCatalogs  map[string]OptionCatalog `json:"optionCatalogs,omitempty"`
+	Revision        string                   `json:"revision"`
+	Objects         []ManagerObjectView      `json:"objects"`
+	FieldTypes      []ManagerTypeView        `json:"fieldTypes"`
+	RelationTargets []string                 `json:"relationTargets"`
 }
 type ManagerObjectView struct {
 	Key          string             `json:"key"`
@@ -68,7 +69,7 @@ type ManagerProperty struct {
 func ValidObjectKey(key string) bool { return validIdentifier(key, objectName) }
 
 func (c *Catalog) ManagerView() ManagerView {
-	v := ManagerView{Revision: c.Digest(), Objects: []ManagerObjectView{}, FieldTypes: []ManagerTypeView{}, RelationTargets: c.RelationTargetCandidates()}
+	v := ManagerView{OptionCatalogs: cloneCatalogs(c.definitions.OptionCatalogs), Revision: c.Digest(), Objects: []ManagerObjectView{}, FieldTypes: []ManagerTypeView{}, RelationTargets: c.RelationTargetCandidates()}
 	if v.RelationTargets == nil {
 		v.RelationTargets = []string{}
 	}

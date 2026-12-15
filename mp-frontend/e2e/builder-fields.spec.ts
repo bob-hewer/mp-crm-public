@@ -14,21 +14,23 @@ test.beforeEach(async ({ iam, page }) => {
 test('shared options support keyboard and pointer reordering and retain option metadata', async ({ page }) => {
   const id = 'eeb11b42-42e5-4db4-b254-c9faf388e537'
   const review = { id: '60c91187-57d2-48c5-a91d-5d06f8731013', key: 'review', label: 'Review', order: 1, color: '#808080' }
-  const lists = { [id]: ['draft', review] }
+  const optionCatalogs: Record<string, { name: string; options: unknown[] }> = { [id]: { name: 'Statuses', options: ['draft', review] } }
   const item = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
     fields: [{ key: 'status', open: true, properties: [
       { path: '/settings/optionSource', editable: false, value: { kind: 'catalog', catalogId: id } },
-    ] }],
-    properties: [{ path: '/settings/optionCatalogs', editable: true, value: lists }] }
+    ] }] }
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
-    revision, relationTargets: [], objects: [item], fieldTypes: [],
+    revision, relationTargets: [], objects: [item], fieldTypes: [], optionCatalogs,
   } }))
-  await page.route('**/configuration/export', route => route.fulfill({ json: {
-    format: 'mpcrm.configuration', version: 1, objects: { Deal: { settings: { label: 'Deals', optionCatalogs: lists } } }, records: [],
-  } }))
-  await page.route('**/admin/metadata/preview', route =>
-    route.fulfill({ json: { revision, candidate: 'b'.repeat(64), objects: [item] } }))
+  await page.route('**/api/web/admin/metadata/catalogs', route => {
+    const { id, name, options } = route.request().postDataJSON()
+    optionCatalogs[id] = { name, options }
+    return route.fulfill({ json: { revision: 'b'.repeat(64) } })
+  })
+  await page.route('**/api/web/tags', route => route.fulfill({ json: { version: 0, items: [] } }))
   await page.goto('/crm/settings/catalogs')
+  await expect(page.getByRole('row', { name: /Tags.*0 \/ 0.*All objects/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Object manager', exact: true })).toHaveCount(0)
   const catalog = page.getByRole('row', { name: /Review/ })
   await catalog.focus()
   await page.keyboard.press('Tab')
@@ -39,6 +41,7 @@ test('shared options support keyboard and pointer reordering and retain option m
   await page.keyboard.press('Escape')
   await expect(page.getByRole('tooltip')).toBeHidden()
   await catalog.click()
+  await page.getByRole('textbox', { name: 'List name' }).fill('Order statuses')
   const list = page.getByRole('list', { name: 'Choices' })
   const moving = list.getByRole('listitem', { name: 'Move option · review' })
   const first = list.getByRole('listitem').first()
@@ -56,10 +59,14 @@ test('shared options support keyboard and pointer reordering and retain option m
   await dialog.getByRole('textbox', { name: 'Description' }).fill('Awaiting review')
   await dialog.getByRole('button', { name: 'Apply' }).click()
   await expect(dialog).toBeHidden()
-  const request = page.waitForRequest('**/api/web/admin/metadata/preview')
-  await page.getByRole('button', { name: 'Preview', exact: true }).click()
-  expect((await request).postDataJSON().objects.Deal.settings.optionCatalogs)
-    .toEqual({ [id]: [{ ...review, order: 0, active: false, description: 'Awaiting review' }, 'draft'] })
+  const request = page.waitForRequest('**/api/web/admin/metadata/catalogs')
+  await page.getByRole('button', { name: 'Save list' }).click()
+  const put = await request
+  expect(put.method()).toBe('PUT')
+  expect(put.postDataJSON()).toEqual({ revision, id, name: 'Order statuses',
+    options: [{ ...review, order: 0, active: false, description: 'Awaiting review' }, 'draft'] })
+  await expect(page.getByRole('row', { name: /Order statuses.*1 \/ 2/ })).toBeVisible()
+  await expect(page).toHaveURL(/\/crm\/settings\/catalogs$/)
 })
 
 test('saved date and rich text defaults use the administrative calendar and document editor', async ({ page }) => {

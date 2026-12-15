@@ -38,7 +38,7 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 		iamError(w, err)
 		return
 	}
-	if r.Method == http.MethodPost && !csrfOK(r, session.CSRFToken) {
+	if r.Method != http.MethodGet && !csrfOK(r, session.CSRFToken) {
 		reject(w, 403, "invalid_csrf")
 		return
 	}
@@ -84,6 +84,10 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 			view.RestrictProtectedSetting()
 		}
 		reply(w, http.StatusOK, view)
+		return
+	}
+	if r.Method == http.MethodPut {
+		rt.saveOptionCatalog(w, r, session.Principal)
 		return
 	}
 	change, ok := readMetadataChange(w, r)
@@ -170,6 +174,46 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, struct {
 		Revision string `json:"revision"`
 	}{revision})
+}
+
+type catalogPublisher interface {
+	SubmitCatalogAs(context.Context, iam.Principal, string, string, json.RawMessage) (string, error)
+}
+
+func (rt *Router) saveOptionCatalog(w http.ResponseWriter, r *http.Request, principal iam.Principal) {
+	provider, ok := rt.metadataProvider.(catalogPublisher)
+	if !ok {
+		reject(w, 503, "metadata_unavailable")
+		return
+	}
+	var raw json.RawMessage
+	if !decodeLimitedBody(w, r, &raw, "invalid_metadata_request", maxMetadataChangeBytes) {
+		return
+	}
+	body, err := jsonutil.ParseObject(raw)
+	revision, _ := body["revision"].(string)
+	id, _ := body["id"].(string)
+	name, _ := body["name"].(string)
+	items, ok := body["options"].([]any)
+	if err != nil || r.URL.RawQuery != "" || len(body) != 4 || !validMetadataRevision(revision) || !metadata.ValidCatalogID(id) || name == "" || !ok {
+		reject(w, 400, "invalid_metadata_request")
+		return
+	}
+	input, err := json.Marshal(map[string]any{"name": name, "options": items})
+	if err != nil {
+		reject(w, 400, "invalid_metadata_request")
+		return
+	}
+	published, err := provider.SubmitCatalogAs(r.Context(), principal, revision, id, input)
+	if err != nil {
+		metadataError(w, err, nil)
+		return
+	}
+	if !validMetadataRevision(published) {
+		reject(w, 503, "metadata_unavailable")
+		return
+	}
+	reply(w, http.StatusOK, map[string]string{"revision": published})
 }
 
 func settingsAction(method string) string {

@@ -5,17 +5,17 @@ import { Alert } from '../ui/feedback/Feedback'
 import { RecordTable } from '../ui/records/RecordTable'
 import { Choice, useBuilderLabels } from './BuilderFields'
 import { indexes } from './BuilderIndexes'
-import { optionRecord, sharedCatalogs } from './BuilderOptions'
-import { caption, objectValue, setting, type FieldSummary, type ObjectSummary } from './builder-model'
+import { optionRecord } from './BuilderOptions'
+import { caption, catalogLabels, objectValue, setting, type FieldSummary, type Manager, type ObjectSummary } from './builder-model'
 import { projectedText } from './Operations'
 import { readGraph } from './pipeline-editor'
 import { usePipelineLabels } from './pipeline-labels'
 
-const separateTabs = new Set(['optionCatalogs', 'indexes', 'pipeline', 'translations'])
+const separateTabs = new Set(['indexes', 'pipeline', 'translations'])
 
 // The manager projection can omit whole properties or individual values.
 // Render only values the server returned, without inferring editor defaults.
-export function PublishedProperties({ dark, item }: { dark: boolean; item: FieldSummary }) {
+export function PublishedProperties({ dark, item, catalogs }: { dark: boolean; item: FieldSummary; catalogs: Manager['optionCatalogs'] }) {
   const { b, i18n, t } = useBuilderLabels(dark)
   const object = 'addFields' in item
   return <div className="grid gap-3 sm:grid-cols-2">
@@ -26,6 +26,12 @@ export function PublishedProperties({ dark, item }: { dark: boolean; item: Field
       if (separateTabs.has(key) || !object && ['api', 'query', 'presentation'].includes(key)) return null
       const label = key === 'label' ? b(object ? 'name' : 'fieldName') :
         Object.hasOwn(i18n.messages, 'builder.' + key) ? b(key) : key
+      if (key === 'optionSource') {
+        const { catalogId } = objectValue(value)
+        if (typeof catalogId === 'string' && catalogs[catalogId]) {
+          return <CrmValue key={path} fieldType="text" widthUnits="full" label={label} framed value={catalogLabels(catalogs).get(catalogId) ?? catalogId} />
+        }
+      }
       if (typeof value === 'object') return <CardSection key={path} title={label} dark={dark}>
         <div className="max-h-60 min-w-0 overflow-auto">
           <RecordTable label={label} emptyLabel={Array.isArray(value) ? i18n._('operations.emptyList') : i18n._('operations.emptyObject')}
@@ -44,12 +50,12 @@ export function PublishedProperties({ dark, item }: { dark: boolean; item: Field
   </div>
 }
 
-type Props = { dark: boolean; item: ObjectSummary; objects: ObjectSummary[]; tab: string; catalogId?: string }
+type Props = { dark: boolean; item: ObjectSummary; catalogs: Manager['optionCatalogs']; tab: string }
 
-export function BuilderOverview({ dark, item, objects, tab, catalogId }: Props) {
+export function BuilderOverview({ dark, item, catalogs, tab }: Props) {
   const { b, t } = useBuilderLabels(dark)
   const flag = (value?: boolean) => b(value ? 'enabled' : 'disabled')
-  if (tab === 'fields') return <PublishedProperties dark={dark} item={item} />
+  if (tab === 'fields') return <PublishedProperties dark={dark} item={item} catalogs={catalogs} />
   if (tab === 'indexes') {
     const data = indexes.safeParse(setting(item, tab)?.value).data
     if (!data) return <Alert dark={dark} tone="info" title={b('noIndexes')} />
@@ -78,27 +84,11 @@ export function BuilderOverview({ dark, item, objects, tab, catalogId }: Props) 
         })),
       ]} />
   }
-  if (tab === 'optionCatalogs') {
-    const catalogs = objectValue(setting(item, tab)?.value)
-    const rows = Object.entries(catalogs).flatMap(([id, entries]) => {
-      if (catalogId && id !== catalogId || !Array.isArray(entries)) return []
-      return entries.flatMap(entry => {
-        const row = optionRecord(entry)
-        return row ? [{ ...row, id }] : []
-      })
-    })
-    return <RecordTable data={rows} rowId={row => row.id + ':' + row.key} label={b(tab)} emptyLabel={t('empty')} columns={[
-      { id: 'label', header: b('valueName'), accessorFn: row => row.label },
-      { id: 'key', header: b('valueKey'), accessorFn: row => row.key },
-      { id: 'active', header: b('active'), accessorFn: row => flag(row.active) },
-      { id: 'id', header: b('listKey'), accessorFn: row => row.id },
-    ]} />
-  }
-  if (tab === 'pipelineTab') return <PublishedPipeline dark={dark} item={item} objects={objects} />
+  if (tab === 'pipelineTab') return <PublishedPipeline dark={dark} item={item} catalogs={catalogs} />
   return null
 }
 
-function PublishedPipeline({ dark, item, objects }: Pick<Props, 'dark' | 'item' | 'objects'>) {
+function PublishedPipeline({ dark, item, catalogs }: Omit<Props, 'tab'>) {
   const { t, i18n } = useBuilderLabels(dark)
   const { t: p } = usePipelineLabels(dark)
   const pipeline = setting(item, 'pipeline')?.value
@@ -106,9 +96,12 @@ function PublishedPipeline({ dark, item, objects }: Pick<Props, 'dark' | 'item' 
   const root = pipeline ? readGraph({ settings: { pipeline } }) : undefined
   const graph = pipeline && (readGraph({ settings: { pipeline } }, selected) ?? root)
   if (!graph) return <Alert dark={dark} tone="info" title={p('unsupported')} />
+  function choices(field?: FieldSummary) {
+    const { catalogId } = objectValue(setting(field, 'optionSource')?.value)
+    return typeof catalogId === 'string' ? catalogs[catalogId]?.options : setting(field, 'options')?.value
+  }
   const field = item.fields?.find(f => f.key === graph.field)
-  const { catalogId } = objectValue(setting(field, 'optionSource')?.value)
-  const options = typeof catalogId === 'string' ? sharedCatalogs(objects, '', {}).values[catalogId] : setting(field, 'options')?.value
+  const options = choices(field)
   const names = new Map<string, string>()
   if (Array.isArray(options)) for (const option of options) {
     const row = optionRecord(option)
@@ -117,8 +110,7 @@ function PublishedPipeline({ dark, item, objects }: Pick<Props, 'dark' | 'item' 
   const label = (key: string) => names.get(key) ?? key
   const pipelines = new Map<string, string>()
   if (root?.key && root.selector) {
-    const selector = item.fields?.find(f => f.key === root.selector)
-    const labels = setting(selector, 'options')?.value
+    const labels = choices(item.fields?.find(f => f.key === root.selector))
     for (const entry of [root, ...(root.alternatives ?? [])]) {
       if (!entry.key) continue
       const choice = Array.isArray(labels) && labels.map(optionRecord).find(o => o?.key === entry.key)

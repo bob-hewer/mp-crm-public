@@ -79,6 +79,9 @@ function reader(layout: Layout, discussion = () => Response.json({ items: [] }),
       return Response.json(snapshot())
     }
     if (url.endsWith('/comments')) return readComments()
+    if (url === '/api/web/tags') return Response.json({ version: 1, items: [
+      { key: 'design', label: 'Design', color: '#64748b', active: true },
+    ] })
     if (url.includes('/layouts/')) return response(layout, 5, model)
     if (url.endsWith('/history') || url.endsWith('/tasks/query')) return Response.json({ items: [] })
     if (url.endsWith('/attachment-tree')) return Response.json({ items: [], maxDepth: 3 })
@@ -101,22 +104,22 @@ function reader(layout: Layout, discussion = () => Response.json({ items: [] }),
 }
 
 it('keeps the imported primary block and managed tags above every tab without an empty Data section', async () => {
-  const model: Schema = { ...schema, tagField: 'crmTags2', fields: { ...schema.fields,
-    crmTags2: { type: 'relation_many', relation: 'many', multiple: true, create: true, update: true,
-      targets: ['Tag'], settings: { presentation: { list: false, layoutEditor: false, compact: false, detail: false, create: false } },
-      attributes: [{ key: 'crmTags2Names', role: 'name', kind: 'text', sortable: false },
-        { key: 'crmTags2Ids', role: 'id', kind: 'uuid', sortable: false }] },
+  const model: Schema = { ...schema, tagField: 'tags', fields: { ...schema.fields,
+    tags: { type: 'multi_enum', multiple: true, create: true, update: true,
+      settings: { presentation: { list: false, layoutEditor: false, compact: false, detail: false, create: false } },
+      attributes: [{ key: 'tags', role: 'value', kind: 'text', sortable: false }] },
   } }
   const first: LayoutGroup = { title: '', style: 'linear', width: 'full', labelWidth: 160, widget: 'fields',
     rows: [['author']], settings: { author: { labelWidth: 150 } } }
   const main: Layout[number] = { title: '', titleKey: 'main', sections: [
     { title: '', columns: 1 }, { title: 'Data', columns: 1, collapsed: true },
-  ], groups: [first, { ...first, section: 1, settings: undefined, rows: [['crmTags2']] }] }
+  ], groups: [first, { ...first, section: 1, settings: undefined, rows: [['tags']] }] }
   const tabs: Layout = [main, { title: 'Other', groups: [{ ...first, settings: undefined, widget: 'history', rows: [] }] }]
-  const { show } = reader(tabs, undefined, model, { ...row, values: { ...row.values, crmTags2: [{ name: 'Design', canOpen: false }] } })
+  const { show } = reader(tabs, undefined, model, { ...row, values: { ...row.values, tags: ['design'] } })
   const primary = (await screen.findByText('K.')).closest<HTMLElement>('[data-card-block="main"]')!
-  const tags = within(primary).getByText('Design')
+  const tags = await within(primary).findByText('Design')
   expect(tags.closest('[data-card-tags]')).toBeTruthy()
+  expect(within(primary).queryByRole('button', { name: 'Add tag' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Data' })).toBeNull()
   const tabsElement = screen.getByRole('tab', { name: 'Other' })
   expect(primary.compareDocumentPosition(tabsElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()

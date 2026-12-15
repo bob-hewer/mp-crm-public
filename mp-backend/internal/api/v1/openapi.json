@@ -5020,6 +5020,10 @@
           "titleField": {
             "type": "string"
           },
+          "tagField": {
+            "type": "string",
+            "description": "When present, the logical multi_enum field for shared tags. Its value is an array of option keys."
+          },
           "pipelines": {
             "type": "array",
             "description": "Visible stage choices in configuration order. The first entry is the default. Use selector only at creation.",

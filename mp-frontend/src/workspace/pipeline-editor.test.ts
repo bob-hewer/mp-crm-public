@@ -89,14 +89,15 @@ it('prepares a standalone enum before activation on populated objects, with no b
 })
 
 it('preserves the shared catalog binding without writing labels back to the enum', () => {
+  const id = 'cfc047b3-2284-47de-be2a-86757f959940'
+  const catalogs = { [id]: { name: 'Stages', options: ['open', 'done', 'cancelled'] } }
   const source: Definition = {
-    settings: { optionCatalogs: { entries: ['open', 'done', 'cancelled'] } },
-    fields: { phase: { type: 'enum', settings: { optionSource: { kind: 'catalog', catalogId: 'entries' } } } },
+    fields: { phase: { type: 'enum', settings: { optionSource: { kind: 'catalog', catalogId: id } } } },
   }
-  expect(stageOptions(source, 'phase')).toHaveLength(3)
-  const draft = activatePipeline(source, 'phase', labels)
+  expect(stageOptions(source, 'phase', catalogs)).toHaveLength(3)
+  const draft = activatePipeline(source, 'phase', labels, false, catalogs)
   const graph = readGraph(draft)!
   const next = saveStage(draft, graph, { ...graph.stages[0], wip: 3 }, 'unchanged', '', 0)
   expect(next.fields).toEqual(source.fields)
-  expect(next.settings?.optionCatalogs).toEqual(source.settings?.optionCatalogs)
+  expect(next.settings).not.toHaveProperty('optionCatalogs')
 })

@@ -10,7 +10,6 @@ import (
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/preferences"
 	"mpcrm/internal/core/records"
-	"mpcrm/resources"
 )
 
 func TestLegacyTheme(t *testing.T) {
@@ -72,19 +71,12 @@ func TestLegacyAccentPalette(t *testing.T) {
 	}
 }
 
-func publishLegacyCaptions(t *testing.T, old *metadata.Catalog, files fstest.MapFS, changes map[string]json.RawMessage, sections map[string][]byte) *metadata.Catalog {
+func publishLegacyCaptions(t *testing.T, old *metadata.Catalog, files fstest.MapFS, changes ImportDefinitions, sections map[string][]byte) *metadata.Catalog {
 	t.Helper()
-	if err := TranslateObjects(old, changes, sections); err != nil {
+	if err := TranslateObjects(old, changes.Objects, sections); err != nil {
 		t.Fatal(err)
 	}
-	accepted, err := old.ManagerOverrides(resources.Factory(), files, changes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, doc := range accepted {
-		files["definition/objects/"+name+".json"] = &fstest.MapFile{Data: doc}
-	}
-	return entityCatalog(t, files)
+	return publishDefinitions(t, old, files, changes)
 }
 
 func TestLegacyLocalizedCaptions(t *testing.T) {
@@ -118,8 +110,8 @@ func TestLegacyLocalizedCaptions(t *testing.T) {
 	if err != nil || !slices.Equal(result.Warnings, []string{"legacy_ui_language_conflict"}) {
 		t.Fatal(err, result.Warnings)
 	}
-	changes = map[string]json.RawMessage{}
-	if err = TranslateObjects(candidate, changes, sections); err != nil || len(changes) != 0 {
+	changes.Objects = map[string]json.RawMessage{}
+	if err = TranslateObjects(candidate, changes.Objects, sections); err != nil || len(changes.Objects) != 0 {
 		t.Fatal(err, changes)
 	}
 	sections["translations"] = []byte(`{"fr":{"common":{"ui.other":"Test"}},"ru":{"common":{"ui.other":"Текст"},"entities":{"Contact":{"fields":{"deleted":"Старое"}},"Task":{"singular":"Работа"}}}}`)
@@ -134,7 +126,6 @@ func TestLegacyCalendarCaptions(t *testing.T) {
 	old := entityCatalog(t, files)
 	changes, err := ConvertEntities(old, map[string][]byte{
 		"entity:Visit": []byte(`{"key":"Visit","formatVersion":2,"titleField":"name","fields":{"name":{"type":"short_text"},"hours":{"type":"duration"},"allDay":{"type":"boolean"},"scheduleStart":{"type":"datetime"}}}`),
-		"entity:Tag":   []byte(`{"key":"Tag","formatVersion":2,"titleField":"name","fields":{"name":{"type":"short_text"},"color":{"type":"short_text"}}}`),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -142,15 +133,12 @@ func TestLegacyCalendarCaptions(t *testing.T) {
 	sections := map[string][]byte{
 		"entity:Visit": []byte(`{"key":"Visit","fields":{"hours":{},"allDay":{},"scheduleStart":{}},
 			"ui":{"recordViews":{"calendar":{"enabled":true,"durationField":"hours","allDayField":"allDay"}}}}`),
-		"entity:Tag": []byte(`{"key":"Tag","serviceManaged":true,"fields":{"name":{},"color":{}}}`),
 	}
 	// Shipped captions are independent of the optional overrides section.
 	candidate := publishLegacyCaptions(t, old, files, changes, sections)
 	visit := candidate.Translations("Visit")["ru"].Fields
-	tag := candidate.Translations("Tag")["en"]
-	if visit["hours"] != "Длительность" || visit["allDay"] != "Весь день" || visit["scheduleStart"] != "" ||
-		tag.PluralLabel != "Tags" || tag.Fields["color"] != "Color" || tag.Fields["owner"] != "" {
-		t.Fatal(visit, tag)
+	if visit["hours"] != "Длительность" || visit["allDay"] != "Весь день" || visit["scheduleStart"] != "" {
+		t.Fatal(visit)
 	}
 	// A v1 field caption could have up to 2000 characters. An oversized
 	// caption must neither truncate nor prevent other captions from migrating.

@@ -53,6 +53,7 @@ func (a *Archive) rows(c *metadata.Catalog, selected map[string][]byte, replacem
 			if err != nil {
 				return nil, nil, records.ErrInvalid
 			}
+			a.tags.removeBindings(object, item)
 			row, err := plan.row(c, object, id, item, replacements, used)
 			if err != nil {
 				return nil, nil, err

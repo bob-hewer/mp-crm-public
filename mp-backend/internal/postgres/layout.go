@@ -79,6 +79,13 @@ func (r *RecordRepository) EditorPage(ctx context.Context, p iam.Principal, obje
 			}
 		}
 		prefix := t.editorTag(object, key, fields, relatedFields)
+		if name := t.cat.TagField(object); name != "" && (fields == nil || key != "" || slices.Contains(fields, name)) {
+			list, err := t.tagCatalog()
+			if err != nil {
+				return err
+			}
+			prefix += strconv.FormatInt(list.Version, 10) + "-"
+		}
 		var version int64
 		if key != "" {
 			var known int64

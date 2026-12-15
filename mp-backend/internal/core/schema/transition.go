@@ -22,6 +22,9 @@ func CheckTransition(previous, next []byte) error {
 	if err != nil {
 		return fmt.Errorf("decode proposed metadata: %w", err)
 	}
+	if err := checkCatalogTransition(before, after); err != nil {
+		return err
+	}
 	// User's protected inverse is introduced with its factory membership object.
 	// Older business objects could use the same name and even the same edge
 	// shape. Adopting their existing user links would silently grant authority.
@@ -84,6 +87,33 @@ func CheckTransition(previous, next []byte) error {
 	return nil
 }
 
+// Once published, a catalog and its option keys outlive each consuming
+// object. Check the same invariant when detaching lists from older sources.
+func checkCatalogTransition(before, after metadata.Definitions) error {
+	for id, prior := range before.OptionCatalogs {
+		if !retainsOptions(prior.Options, after.OptionCatalogs[id].Options, true) {
+			return fmt.Errorf("catalog %s cannot lose published keys", id)
+		}
+	}
+	for key, object := range before.Objects {
+		raw := object.Settings["optionCatalogs"]
+		if raw == nil || after.Objects[key].Settings["optionCatalogs"] != nil {
+			continue
+		}
+		var catalogs map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &catalogs); err != nil {
+			return err
+		}
+		for id, options := range catalogs {
+			if !retainsOptions(options, after.OptionCatalogs[id].Options, true) {
+				return migrationRequired(key, fmt.Errorf("missing options in catalog %s", id), "settings", "optionCatalogs", id)
+			}
+		}
+		delete(object.Settings, "optionCatalogs")
+	}
+	return nil
+}
+
 func migrationRequired(object string, err error, path ...string) error {
 	reason := metadata.InvalidSetting("migration_required", nil, err)
 	return metadata.AtObjectSource(object, metadata.AtSourcePath(metadata.SourcePointer(path...), reason))
@@ -103,24 +133,6 @@ func stableSettings(object, field string, before, after map[string]json.RawMessa
 		old, next := before[key], after[key]
 		if string(old) == string(next) || key == "label" || key == "description" {
 			continue
-		}
-		if ft == nil && key == "optionCatalogs" {
-			var prev, candidate map[string]json.RawMessage
-			if len(old) == 0 {
-				continue
-			}
-			if json.Unmarshal(old, &prev) == nil && json.Unmarshal(next, &candidate) == nil {
-				keep := true
-				for id, items := range prev {
-					if !retainsOptions(items, candidate[id], true) {
-						keep = false
-						break
-					}
-				}
-				if keep {
-					continue
-				}
-			}
 		}
 		if ft != nil && key == "optionSource" {
 			var previous, proposed struct{ CatalogID string }

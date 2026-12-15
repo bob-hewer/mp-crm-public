@@ -67,8 +67,8 @@ func TestQueryFilterStoredValuesAndVisibleMembership(t *testing.T) {
 	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{
  "fields":{"name":{"type":"short_text"},"age":{"type":"integer"},"active":{"type":"boolean"},
  "day":{"type":"date"},"price":{"type":"decimal"},"previous":{"type":"relation"},
- "children":{"type":"relation_many"},"tags":{"type":"relation_many"}},
- "relations":{"previous":{"targets":["Note"]},"children":{"targets":["Note"],"inverseOf":"previous"},"tags":{"targets":["Note"]}}
+ "children":{"type":"relation_many"},"markers":{"type":"relation_many"}},
+ "relations":{"previous":{"targets":["Note"]},"children":{"targets":["Note"],"inverseOf":"previous"},"markers":{"targets":["Note"]}}
  }`)}})
 	ctx := t.Context()
 	a, err := repo.Create(ctx, p, "Note", records.Change{Values: map[string]any{"name": "first"}})
@@ -77,7 +77,7 @@ func TestQueryFilterStoredValuesAndVisibleMembership(t *testing.T) {
 	}
 	b, err := repo.Create(ctx, p, "Note", records.Change{Values: map[string]any{
 		"name": "Root_%ЁЖИК", "age": 42, "day": "2025-01-30", "price": "101.01", "active": true, "previousId": a.ID,
-		"tags": []any{map[string]any{"id": a.ID}},
+		"markers": []any{map[string]any{"id": a.ID}},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -92,7 +92,7 @@ func TestQueryFilterStoredValuesAndVisibleMembership(t *testing.T) {
 		{`day < $context.today and createdAt <= $context.now and createdBy has $context.actor`, b.ID},
 		{`previous has "` + a.ID + `"`, b.ID},
 		{`children has "` + b.ID + `"`, a.ID},
-		{`tags has "` + a.ID + `"`, b.ID},
+		{`markers has "` + a.ID + `"`, b.ID},
 	} {
 		page, err := repo.Query(ctx, p, "Note", records.Query{FilterText: tc.expr, IncludeTotal: true, Fields: []string{"name"}})
 		if err != nil || len(page.Items) != 1 || page.Items[0].ID != tc.want || page.Total == nil || *page.Total != 1 {

@@ -185,7 +185,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
     if (update && descriptor) {
       const writable = (name: string) => editableTaskField(descriptor, name, false)
       if (writable('status')) edit(['completed', 'cancelled'].includes(String(row.values.status)) ? 'reopen' : 'complete')
-      if (writable('name') || writable('assignee') || writable('priority')) edit('organize')
+      if (writable('name') || writable('assignee') || writable('priority') || descriptor.tagField && writable(descriptor.tagField)) edit('organize')
       if (writable('start') || writable('deadline') || writable('allDay')) edit('schedule')
       if (relate && writable('predecessors')) edit('dependencies')
       if (relate && writable('list')) edit('move')

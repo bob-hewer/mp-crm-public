@@ -68,13 +68,13 @@ var structuredSettings = func() map[string]SettingShape {
 			"fields": keyedArrayShape(objectShape(members{"field": nonempty, "unique": boolean, "dedup": boolean}, "field"), 0, 0, "field"),
 			"groups": keyedArrayShape(objectShape(members{"id": {Kind: "integer", Minimum: &minID, Maximum: &maxID}, "fields": arrayShape(nonempty, 2, MaxUniqueFields), "unique": fixedBool(true), "dedup": fixedBool(false)}, "fields", "unique"), 0, MaxUniqueSets, "id"),
 		}),
-		"apiAccess":          flagShape("read", "write"),
-		"queryAccess":        flagShape("filter", "sort", "search"),
-		"fieldPresentation":  flagShape("create", "detail", "compact", "list", "layoutEditor", "copyable", "inlineEditable"),
-		"workflowService":    flagShape("publishExternal"),
-		"fieldDefault":       {Kind: "value"},
-		"optionList":         list,
-		"optionCatalogs":     {Kind: "map", Values: &list},
+		"apiAccess":         flagShape("read", "write"),
+		"queryAccess":       flagShape("filter", "sort", "search"),
+		"fieldPresentation": flagShape("create", "detail", "compact", "list", "layoutEditor", "copyable", "inlineEditable"),
+		"workflowService":   flagShape("publishExternal"),
+		"fieldDefault":      {Kind: "value"},
+		"optionList":        list,
+
 		"optionSource":       eitherShape(objectShape(members{"kind": choiceShape("local")}, "kind"), objectShape(members{"kind": choiceShape("catalog"), "catalogId": nonempty}, "kind", "catalogId")),
 		"optionRules":        arrayShape(rule, 0, 20),
 		"relationFilters":    {Kind: "map", Values: &filters},
@@ -110,12 +110,6 @@ func validateStructuredSetting(decl SettingDefinition, value any) error {
 		props, _ := value.(map[string]any)["validation"].(map[string]any)
 		if _, ok := props["onEnter"]; ok && props["relatedObject"] == nil {
 			return InvalidSetting("missing_member", nil, fmt.Errorf("%w: validation.onEnter requires relatedObject", ambiguousSource))
-		}
-	case "optionCatalogs":
-		for id, list := range value.(map[string]any) {
-			if err := validateStructuredSetting(SettingDefinition{Kind: "optionList"}, list); err != nil {
-				return prefixSourcePath("/"+escapePointer(id), err)
-			}
 		}
 	case "optionList":
 		// Referencing an option by key is ambiguous when two items share it.

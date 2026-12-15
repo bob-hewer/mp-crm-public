@@ -11,45 +11,29 @@ import { Tag } from '../Tag'
 import { defaultAppearance } from '../control-appearance'
 import { useCardChoiceLabels } from './card-choice-messages'
 
-export type CardTag = { id: string; name: string }
+export type CardTag = { id: string; name: string; color?: string; active?: boolean }
 type Choice = RelationRecord | { id: null; label: string }
 
 function record({ id, name }: CardTag): RelationRecord {
   return { id, label: name, canOpen: true }
 }
 
-export function CardTags({ value, onChange, options, onCreate, locale, dark, control }: {
+export function CardTags({ value, onChange, options, onCreate, locale, dark, control, readOnly }: {
   value: string[]
   onChange: (ids: string[]) => void
   options: CardTag[]
-  onCreate: (name: string) => CardTag
+  onCreate?: (name: string) => CardTag | void
   locale: InterfaceLocale
   dark: boolean
   control?: FieldControl
-}) {
-  const records = options.map(record)
-  const byId = new Map(records.map(tag => [tag.id, tag]))
-  const values = [...new Set(value)].flatMap(id => byId.get(id) ?? [])
-  const { pills, addButton } = useCardTagOptions({
-    locale, dark, records, create: name => record(onCreate(name)),
-  })
-  return <RelationCollection {...pills} {...control} records={records} values={values}
-    onValuesChange={next => {
-      onChange(next.flatMap(tag => tag.id ?? []))
-      addButton.current?.focus()
-    }} />
-}
-
-// The preview returns a local choice immediately. The workspace can instead
-// open a linked-record dialog, which saves the new tag and membership together.
-export function useCardTagOptions({ locale, dark, records, create, search }: {
-  locale: InterfaceLocale
-  dark: boolean
-  records: readonly RelationRecord[]
-  create?: (name: string) => RelationRecord | void
-  search?: { request: (text: string, object: string) => void; status?: string; empty: string }
+  readOnly?: boolean
 }) {
   const t = useCardChoiceLabels(locale)
+  const byId = new Map(options.map(tag => [tag.id, tag]))
+  const records = options.filter(tag => tag.active !== false).map(record)
+  // Keep historical keys when changing other tags, even while the catalog reloads.
+  const values = [...new Set(value)].map(id => record(byId.get(id) ?? { id, name: id }))
+  const accent = (id: string) => byId.get(id)?.color
   const [input, setInput] = useState<string | null>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   const editor = useRef<HTMLInputElement>(null)
@@ -69,15 +53,10 @@ export function useCardTagOptions({ locale, dark, records, create, search }: {
     setInput(null)
   }
 
-  function edit(text: string) {
-    setInput(text)
-    search?.request(text, '')
-  }
-
   function entry(candidates: readonly RelationRecord[], add: (tag: RelationRecord) => void) {
     if (input === null) return <Hint content={t('addTag')} trigger={
       <ButtonControl data-field-view="" ref={addButton} appearance={appearance} leading={<IconPlus />} iconOnly
-        label={t('addTag')} className="w-8!" onClick={() => edit('')} />
+        label={t('addTag')} className="w-8!" onClick={() => setInput('')} />
     } />
 
     const name = input.trim()
@@ -85,16 +64,21 @@ export function useCardTagOptions({ locale, dark, records, create, search }: {
     const query = normalize(name)
     const exact = records.find(tag => normalize(tag.label) === query)
     const linked = exact && !candidates.includes(exact)
+    const unavailable = !exact && options.some(tag => normalize(tag.name) === query)
     // Enter links an exact match or creates the typed name. Partial matches
     // remain available by arrow key or click below the first option.
-    const choices: Choice[] = search?.status ? [] : candidates.filter(tag => tag !== exact && (search || normalize(tag.label).includes(query)))
-    if (!search?.status && name && !exact && create) choices.unshift({ id: null, label: name })
-    if (!search?.status && exact && !linked) choices.unshift(exact)
+    const choices: Choice[] = candidates.filter(tag => tag !== exact && normalize(tag.label).includes(query))
+    if (name && !exact && !unavailable && onCreate) choices.unshift({ id: null, label: name })
+    if (exact && !linked) choices.unshift(exact)
 
     function choose(choice: Choice | null) {
       if (!choice) return
-      const selected = choice.id === null ? create?.(choice.label) : choice
-      if (selected) add(selected)
+      if (choice.id === null) {
+        // The preview owns local options. The workspace selects the key only
+        // after the shared catalog has accepted the name.
+        const created = onCreate?.(choice.label)
+        if (created) add(record(created))
+      } else add(choice)
       close(true)
     }
 
@@ -108,9 +92,9 @@ export function useCardTagOptions({ locale, dark, records, create, search }: {
           event.stopPropagation()
         }
       }}>
-        <Combobox.Root<Choice> defaultOpen autoHighlight={!linked} items={choices} filter={null}
+        <Combobox.Root<Choice> defaultOpen autoHighlight={!linked && !unavailable} items={choices} filter={null}
           inputValue={input} itemToStringLabel={item => item.label}
-          onInputValueChange={(next, details) => { if (details.reason === 'input-change') edit(next) }}
+          onInputValueChange={(next, details) => { if (details.reason === 'input-change') setInput(next) }}
           onValueChange={choose} onOpenChange={(open, details) => {
             if (open) return
             if (details.reason === 'escape-key') close(true)
@@ -118,12 +102,12 @@ export function useCardTagOptions({ locale, dark, records, create, search }: {
           }}>
           <ComboboxEntry ref={editor} appearance={appearance} label={t('tagName')} items={[]} arrow="none"
             placeholder={t('tagName')} emptyLabel={t('noTags')} />
-          <ComboboxPopup emptyLabel={search?.status ?? (linked ? t('alreadyLinked') : query && search ? search.empty : t('noTags'))}>
+          <ComboboxPopup emptyLabel={linked ? t('alreadyLinked') : unavailable ? t('unavailableTag') : query ? t('noMatchingTags') : t('noTags')}>
             <Combobox.List>
               {(item: Choice) => (
                 <Combobox.Item key={item.id ?? ''} value={item} className={itemClasses({ ...defaultAppearance, size: 'sm', fontSize: 'sm' })}>
                   {item.id === null ? <span className="truncate">{t('createTag', { name: item.label })}</span>
-                    : <Tag shape="pill" label={item.label} appearance={pill} />}
+                    : <Tag shape="pill" label={item.label} accent={accent(item.id)} appearance={pill} />}
                 </Combobox.Item>
               )}
             </Combobox.List>
@@ -144,5 +128,9 @@ export function useCardTagOptions({ locale, dark, records, create, search }: {
       </div>
     ),
   }
-  return { pills, addButton }
+  return <RelationCollection {...pills} {...control} records={records} values={values} memberAccent={accent} readOnly={readOnly}
+    onValuesChange={next => {
+      onChange(next.flatMap(tag => tag.id ?? []))
+      addButton.current?.focus()
+    }} />
 }

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { relation, type Definition } from './builder-model'
+import { relation, type Definition, type Manager } from './builder-model'
 import { options } from './schema'
 
 export const kinds = ['start', 'normal', 'success', 'failure'] as const
@@ -73,16 +73,12 @@ export function addPipeline(source: Definition, key: string, label: string, prim
   })
 }
 
-export type Catalogs = Record<string, NonNullable<Definition['settings']>[string][]>
+export type Catalogs = Manager['optionCatalogs']
 
 export function stageOptions(source: Definition, key: string, available?: Catalogs) {
   const settings = { ...source.fields?.[key]?.settings }
   const catalog = z.object({ kind: z.literal('catalog'), catalogId: z.string() }).safeParse(settings.optionSource).data
-  const lists = source.settings?.optionCatalogs
-  if (catalog) {
-    const local = lists && typeof lists === 'object' && !Array.isArray(lists) ? lists[catalog.catalogId] : undefined
-    settings.options = local ?? available?.[catalog.catalogId] ?? []
-  }
+  if (catalog) settings.options = available?.[catalog.catalogId]?.options ?? []
   return options({ type: 'enum', settings, create: false, update: false, multiple: false, attributes: [] })
 }
 

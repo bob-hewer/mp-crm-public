@@ -29,6 +29,7 @@ type Action = { label: string; icon: ReactNode } & (
 export type TagProps = {
   shape: TagShape
   label: string
+  accent?: string
   appearance: TagAppearance
   avatar?: AvatarValue
   leading?: ReactNode
@@ -43,11 +44,12 @@ export type TagProps = {
 )
 
 export function Tag({
-  shape, label, appearance, avatar, leading, trailing, leadingAction, trailingAction, iconSize, onClick, href, disabled: disabledProp,
+  shape, label, accent, appearance, avatar, leading, trailing, leadingAction, trailingAction, iconSize, onClick, href, disabled: disabledProp,
 }: TagProps) {
   const disabled = useControlDisabled(disabledProp)
   const { size = tagDefaults.size, fontSize = size, radius = tagDefaults.radius, variant = tagDefaults.variant } = appearance
   const frame = controlFrame({ ...appearance, variant, radius: shape === 'pill' ? 'rounded-full' : radius }, 'button', appearance.state)
+  if (accent && /^#[a-f0-9]{6}$/i.test(accent)) frame.style['--color-control-accent'] = accent
   const icon = iconClass(iconSize ?? tagSizes[Math.max(0, tagSizes.indexOf(size) - 1)])
 
   function action(item: Action) {

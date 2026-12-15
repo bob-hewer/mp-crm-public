@@ -61,6 +61,9 @@ func newSubmitRecoveryFixture(t *testing.T) *submitRecoveryFixture {
 		PublishObjectACL: func(ctx context.Context, c *metadata.Catalog, revision string, p access.Principal, object string) error {
 			return f.db.PublishObjectACL(ctx, c, revision, p, object)
 		},
+		PublishObjectDefinitions: func(ctx context.Context, c *metadata.Catalog, revision string, p access.Principal, retypes ...metadata.RetypeConfirmation) error {
+			return f.db.PublishObjectDefinitions(ctx, c, revision, p, retypes...)
+		},
 	}, func(c *metadata.Catalog) { f.preparedRecords = c.Digest() })
 	if err := f.service.Publish(t.Context()); err != nil {
 		t.Fatal(err)
@@ -81,6 +84,61 @@ func newSubmitRecoveryFixture(t *testing.T) *submitRecoveryFixture {
 		t.Fatal("expected distinct initial and candidate revisions")
 	}
 	return f
+}
+
+func TestSubmitCatalogAsUsesIndependentVersionedSource(t *testing.T) {
+	f := newSubmitRecoveryFixture(t)
+	ctx := t.Context()
+	const id = "a4326ff0-310a-4fdb-ab1d-c6d3ab8d29a6"
+	const file = "definition/catalogs/" + id + ".json"
+	user := access.Principal{SubjectID: records.NewID()}
+	doc := json.RawMessage(`{"name":"Regions","options":[{"key":"north","label":"North"}]}`)
+	reject := true
+	f.db.PublishObjectDefinitions = func(_ context.Context, next *metadata.Catalog, expected string, p access.Principal, retypes ...metadata.RetypeConfirmation) error {
+		if expected != f.accepted || p.SubjectID != user.SubjectID || len(retypes) != 0 {
+			t.Fatal("wrong catalog publication preconditions")
+		}
+		if reject {
+			return records.ErrForbidden
+		}
+		f.accepted = next.Digest()
+		return nil
+	}
+	submit := func(expected string) (string, error) {
+		return f.service.SubmitCatalogAs(ctx, user, expected, id, doc)
+	}
+	if _, err := submit(f.base); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal(err)
+	}
+	f.checkJournal(t, false)
+	if raw, err := f.files.ReadOverride(publication.CatalogDefinitions, id); err != nil || raw != nil {
+		t.Fatal("rejected publication wrote a catalog", err)
+	}
+	reject = false
+	revision, err := submit(f.base)
+	if err != nil || revision == f.base || revision != f.accepted {
+		t.Fatal(revision, err)
+	}
+	testmetadata.AssertSource(t, f.service.Snapshot().SourceFiles()[file], 1, doc)
+	if _, err := submit(f.base); !errors.Is(err, metadata.ErrRevisionConflict) {
+		t.Fatal("stale revision accepted", err)
+	}
+	reject = true
+	if _, err := submit(revision); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("unchanged catalog skipped authorization", err)
+	}
+	reject = false
+	doc = json.RawMessage(`{"name":"Regions","options":[{"key":"north","label":"Northern"}]}`)
+	if next, err := submit(revision); err != nil || next == revision {
+		t.Fatal(next, err)
+	}
+	raw, err := os.ReadFile(filepath.Join(f.files.directory, file))
+	if err != nil || !bytes.Equal(raw, f.service.Snapshot().SourceFiles()[file]) {
+		t.Fatal("accepted snapshot differs from disk", err)
+	}
+	testmetadata.AssertSource(t, raw, 2, doc)
+	f.checkJournal(t, false)
+	f.checkFiles(t, false)
 }
 
 func (f *submitRecoveryFixture) checkFiles(t *testing.T, committed bool) {

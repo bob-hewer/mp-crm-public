@@ -54,6 +54,7 @@ type ImportedStar struct{ User, View string }
 type ImportedAssignment struct{ User, Task string }
 
 type presentationBuilder struct {
+	tags      legacyTags
 	pipelines map[string]*pipelineOwner
 	Presentation
 	cat              *metadata.Catalog
@@ -87,7 +88,7 @@ func (plan *RestorePlan) ConvertPresentation(candidate *metadata.Catalog) (Prese
 		return Presentation{}, SectionError("legacy_presentation")
 	}
 	sections := plan.Sections
-	b := presentationBuilder{cat: candidate, identities: plan.Identities, viewLinks: map[string]bool{}}
+	b := presentationBuilder{cat: candidate, tags: plan.tags, identities: plan.Identities, viewLinks: map[string]bool{}}
 	b.pipelines = map[string]*pipelineOwner{}
 	for section, raw := range sections {
 		if object, ok := strings.CutPrefix(section, "pipeline:"); ok {
@@ -248,6 +249,9 @@ func (b *presentationBuilder) menu(raw []byte, prefs *display, sections map[stri
 		}
 		switch item.Kind {
 		case "object":
+			if legacyTagObject(item.Object) {
+				continue
+			}
 			item.Object = DestinationObject(item.Object)
 			if !b.cat.HasRecordObject(item.Object) {
 				return SectionError("legacy_presentation")

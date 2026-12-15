@@ -35,8 +35,8 @@ func (s *Service) RestoreArchive(ctx context.Context, p access.Principal, base s
 	var src sources
 	var changes Changes
 	var err error
-	if len(plan.Objects) > 0 {
-		src, changes, err = s.prepareObjects(ctx, base, plan.Objects)
+	if len(plan.Objects)+len(plan.Catalogs) > 0 {
+		src, changes, err = s.prepareDefinitions(ctx, base, plan.Objects, plan.Catalogs)
 	} else {
 		src, err = s.sources(ctx)
 	}

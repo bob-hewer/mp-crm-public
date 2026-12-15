@@ -198,6 +198,10 @@ func (p *RestorePlan) restoreValues(c *metadata.Catalog, ref records.Ref, values
 	attachments := map[string]any{}
 	bad := SectionError("legacy_record")
 	for key, v := range values {
+		if key == "tags" {
+			delete(values, key)
+			continue
+		}
 		f, t, ok := c.RecordField(ref.Object, key)
 		if !ok {
 			if !factoryObject(ref.Object) {

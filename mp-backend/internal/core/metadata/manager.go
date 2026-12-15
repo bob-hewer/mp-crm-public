@@ -170,6 +170,9 @@ func (c *Catalog) FieldAccess(object, field string) ManagerAccess {
 		return ManagerAccess{}
 	}
 	p := c.definitions.Protection["objects/"+object]
+	if c.TagField(object) == field {
+		return ManagerAccess{Visible: p.Visible}
+	}
 	local, ok := p.Fields[field]
 	if !ok && isAuditField(field) {
 		local.Visible = true

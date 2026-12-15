@@ -317,7 +317,7 @@ func TestLegacyLayoutTaskFixedTemplateFields(t *testing.T) {
 			t.Fatal(err, result.WarningDetails)
 		}
 		for _, layout := range result.Layouts {
-			if !slices.Equal(layout.Layout.Fields, []string{"deadline", "description", "tags"}) {
+			if !slices.Equal(layout.Layout.Fields, []string{"deadline", "description"}) {
 				t.Fatal(layout.Layout.Fields)
 			}
 		}
@@ -357,22 +357,23 @@ func TestLegacyLayoutUnusedTaskOpening(t *testing.T) {
 
 func TestLegacyLayoutHiddenTagMembership(t *testing.T) {
 	files := fstest.MapFS{}
-	cat := publishEntities(t, entityCatalog(t, files), files, map[string][]byte{
+	archive := Archive{sections: map[string][]byte{
 		"entity:Tag": []byte(`{"formatVersion":2,"key":"Tag","titleField":"name","fields":{"name":{"type":"short_text"}}}`),
 		"entity:Contact": []byte(`{"formatVersion":2,"key":"Contact","titleField":"name","fields":{
 			"name":{"type":"short_text"},
 			"tags":{"type":"relation_many","presentation":{"list":false,"create":false,"detail":false,"compact":false,"layoutEditor":false,"copyable":false}},
 			"privateNote":{"type":"short_text","presentation":{"list":false}}
 		},"relations":{"tags":{"kind":"many_to_many","sourceField":"tags","target":"Tag"}}}`),
-	})
-	if !cat.IsTagMembership("Contact", "tags") || !cat.IsTagMembership("Task", "tags") ||
-		cat.IsTagMembership("Contact", "privateNote") || cat.IsTagMembership("Task", "subtasks") {
-		t.Fatal("only managed card relations should be identified as tag fields")
-	}
-	result, err := ConvertPresentation(cat, map[string][]byte{
 		"layout:Contact:list": []byte(`{"entity":"Contact","kind":"list","formatVersion":3,
 			"blocks":[{"rows":[{"columns":[{"fields":["name","tags","privateNote"]}]}]}]}`),
-	})
+	}}
+	archive.omitLegacyTags()
+	cat := publishEntities(t, entityCatalog(t, files), files, archive.sections)
+	if cat.HasRecordObject("Tag") || !archive.tags.field("Contact", "tags") || archive.tags.field("Contact", "privateNote") {
+		t.Fatal("tag fields should be omitted independently of other hidden fields")
+	}
+	plan := RestorePlan{Sections: archive.sections, tags: archive.tags}
+	result, err := plan.ConvertPresentation(cat)
 	if err != nil || len(result.Preferences) != 1 || len(result.WarningDetails) != 1 || result.WarningDetails[0].Count != 1 {
 		t.Fatal(err, result.WarningDetails)
 	}

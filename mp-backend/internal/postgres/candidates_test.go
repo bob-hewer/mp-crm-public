@@ -119,14 +119,14 @@ func TestCandidateInverseFiltersAndOneToOne(t *testing.T) {
 func TestContactTupleQueryAndSharedChoices(t *testing.T) {
 	ctx := t.Context()
 	catalog := func(choices string) *fstest.MapFile {
-		return &fstest.MapFile{Data: []byte(`{"settings":{"optionCatalogs":{"7fe7314b-e496-45d2-8b2f-b60e445db0d1":` + choices + `}}}`)}
+		return &fstest.MapFile{Data: []byte(`{"name":"Channels","options":` + choices + `}`)}
 	}
 	files := fstest.MapFS{
-		"definition/objects/Lead.json": catalog("[]"),
-		"definition/objects/Deal.json": {Data: []byte(`{"fields":{"channel":{"type":"enum","settings":{"optionSource":{"kind":"catalog","catalogId":"7fe7314b-e496-45d2-8b2f-b60e445db0d1"}}},"office":{"type":"contact"},"contacts":{"type":"multi_contact"}}}`)},
+		"definition/catalogs/7fe7314b-e496-45d2-8b2f-b60e445db0d1.json": catalog("[]"),
+		"definition/objects/Deal.json":                                  {Data: []byte(`{"fields":{"channel":{"type":"enum","settings":{"optionSource":{"kind":"catalog","catalogId":"7fe7314b-e496-45d2-8b2f-b60e445db0d1"}}},"office":{"type":"contact"},"contacts":{"type":"multi_contact"}}}`)},
 	}
 	repo, _, p := aclRecordFixture(t, files)
-	files["definition/objects/Lead.json"] = catalog(`["direct",{"key":"legacy","label":"Legacy","active":false}]`)
+	files["definition/catalogs/7fe7314b-e496-45d2-8b2f-b60e445db0d1.json"] = catalog(`["direct",{"key":"legacy","label":"Legacy","active":false}]`)
 	next, err := metadata.Load(resources.Factory(), files)
 	if err != nil {
 		t.Fatal(err)

@@ -1,0 +1,84 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { z } from 'zod'
+import { request, RecordRequestError, type RecordProjection } from '../records'
+import type { FieldControl } from '../ui/CrmField'
+import { CardTags } from '../ui/card/CardTags'
+import { useCardChoiceLabels } from '../ui/card/card-choice-messages'
+import { useFieldDraft, useFieldSession } from '../ui/field-edit'
+import { Alert } from '../ui/feedback/Feedback'
+import { describeIssue } from '../ui/feedback/messages'
+import { checkInput } from '../ui/feedback/validation'
+import { useInputLabels } from './input-labels'
+import type { RecordInputProps } from './RecordInput'
+import { quiet, useSubject } from './runtime'
+import { options } from './schema'
+import { storeTagCatalog, tagCatalog, tagCatalogKey, useTagCatalog, type TagCatalog } from './tag-catalog'
+
+const created = tagCatalog.extend({ key: z.string().min(1) })
+
+export function RecordTags(props: RecordInputProps & { control: FieldControl; editable: boolean }) {
+  const { field, row, name, mode, editable, control, dark, csrfToken, revision, publishing } = props
+  const { t, locale, feedback } = useInputLabels()
+  const labels = useCardChoiceLabels(locale)
+  const client = useQueryClient()
+  const subject = useSubject()
+  const catalog = useTagCatalog()
+  const session = useFieldSession()
+  const allowed = row.ruleStates?.[name]?.optionKeys
+  const read = (item: RecordProjection) => {
+    const saved = item.values[name]
+    return Array.isArray(saved) ? saved.filter(key => typeof key === 'string') : []
+  }
+  const write = (keys: string[]) => ({ [name]: keys })
+  const current = () => client.getQueryData<TagCatalog>(tagCatalogKey(subject))?.items
+  function prepare(keys: string[]) {
+    // The catalog write may have completed in this very event. Validate
+    // against its accepted keys and preserve previously selected inactive tags.
+    const existing = new Set(read(row))
+    const choices = (current() ?? options(field)).map(item => ({ key: item.key, active: item.active || existing.has(item.key) }))
+    const result = checkInput({ type: 'multi_enum', settings: { ...field.settings, options: choices,
+      allowCustomOptions: false, required: mode === 'saved' && control.required } }, keys)
+    return result.status === 'invalid' || result.status === 'incomplete'
+      ? { issue: describeIssue(result, feedback) } : { value: keys }
+  }
+  const [value, change] = useFieldDraft(() => read(row), write, read, prepare, {
+    field: name, local: mode !== 'saved' ? { row, onChange(keys) {
+      props.onInvalid?.(name, prepare(keys).issue)
+      props.onChange?.(write(keys))
+    } } : undefined,
+  })
+  const create = useMutation({
+    ...quiet,
+    onMutate: () => publishing?.(true),
+    onSettled: () => publishing?.(false),
+    mutationFn: async (label: string) => {
+      // The quick task editor uses admin mode for both drafts and existing tasks.
+      const body = { object: row.object, id: row.id, draftRevision: mode === 'saved' ? undefined : revision, label }
+      const result = created.parse(await request('tags', { method: 'POST', csrfToken, body }))
+      await storeTagCatalog(client, subject, result)
+      if (!current()?.some(item => item.key === result.key && item.active)) throw new RecordRequestError(409)
+      return result.key
+    },
+  })
+  function add(label: string) {
+    create.mutate(label, { onSuccess(key) {
+      // Rebase on the most recent selection if the record changed during POST.
+      change(previous => previous.includes(key) ? previous : [...previous, key])
+      session?.finish(true)
+    } })
+  }
+  const choices = catalog.data?.items ?? options(field)
+  const canCreate = !allowed && field.settings?.allowCustomOptions !== false &&
+    (mode === 'saved' || mode === 'admin' || mode === 'create' && revision !== undefined)
+  return <>
+    <CardTags control={control} locale={locale} dark={dark} value={value}
+      options={choices.map(item => ({ id: item.key, name: item.label, color: item.color,
+        active: item.active && (!allowed || allowed.includes(item.key)) }))}
+      readOnly={!editable || !catalog.isSuccess || create.isPending} onCreate={canCreate ? add : undefined}
+      onChange={next => { create.reset(); change(next) }} />
+    {create.isPending && <span role="status">{t('loading')}</span>}
+    {catalog.isError && <Alert tone="error" dark={dark} title={labels('tagLoadError')} />}
+    {create.isError && <Alert tone="error" dark={dark} title={labels('tagCreateError')}
+      dismiss={{ label: t('close'), onClick: create.reset }} />}
+  </>
+}

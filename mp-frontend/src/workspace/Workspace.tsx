@@ -36,6 +36,7 @@ import { categoryName, useResourceSections } from './useResourceSections'
 import { usePlanningLabels } from './planning-labels'
 import { NewResourceCategory } from './NewResourceCategory'
 import { Tasks, useTaskLists } from './Tasks'
+import { taskObjects as taskCatalogs } from './task-model'
 import { Trash } from './Trash'
 import { TrashOverview } from './TrashOverview'
 import { useNavigation } from './navigation'
@@ -59,7 +60,7 @@ const WorkflowActions = lazy(async () => ({ default: (await import('./Workflows'
 const Workflows = lazy(async () => ({ default: (await import('./Workflows')).Workflows }))
 type Props = { session: BrowserSession; appearance: ReturnType<typeof useEntryPreferences> }
 
-const taskObjects = new Set(['Task', 'TaskBoard', 'TaskList', 'TaskTag', 'TaskFolder', 'TaskType'])
+const taskObjects = new Set<string>(['Task', ...taskCatalogs])
 const planningObjects = new Set(['PlanningResource', 'ResourceSection', 'ResourceWorkingHours', 'Booking', 'Occupancy'])
 const identityObjects = new Set(['User', 'Role', 'Group'])
 const defaultIcons = new Map<string, Icon>([

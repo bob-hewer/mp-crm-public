@@ -8,6 +8,7 @@ import { urlLink } from '../ui/UrlControl'
 import { useInputLabels } from './input-labels'
 import { RecordFile } from './RecordFile'
 import { RecordScalar, scalarTypes } from './RecordScalar'
+import { RecordTags } from './RecordTags'
 import { RecordRelation } from './RecordRelation'
 import { collectionTypes, RecordCollection, RecordContact } from './RecordCollection'
 import { editableDocument, RecordDocument } from './RecordDocument'
@@ -22,11 +23,13 @@ export type RecordInputProps = {
   dark: boolean
   mode: 'saved' | 'create' | 'transition' | 'admin' | 'createMember'
   cardTitle?: boolean
+  cardTags?: boolean
+  publishing?: (busy: boolean) => void
   hideLabel?: boolean
-  relationView?: Placement['relationView'] | 'pills'
+  relationView?: Placement['relationView']
   tables?: Placement['tables']
   allowAdd?: boolean
-  createMember?: (target: Schema) => ((initialName?: string) => void) | undefined
+  createMember?: (target: Schema) => (() => void) | undefined
   relatedDrafts?: readonly RecordProjection[]
   onEditMember?: (target: Schema, id: string) => void
   candidateSource?: { object: string; id: string; draftRevision: number }
@@ -62,6 +65,7 @@ export function RecordInput(props: RecordInputProps) {
   const complete = roles.length === field.attributes.length && roles.every(role =>
     field.attributes.some(attr => attr.role === role && (mode !== 'saved' || Object.hasOwn(row.values, field.multiple ? name : attr.key))))
   const files = kind === 'attachments' || kind === 'image'
+  const tags = props.cardTags && kind === 'multi_enum'
   const relation = !!field.relation
   const hasIdentity = field.attributes.some(attr => attr.role === 'id') &&
     (!field.relation?.startsWith('parent') || field.attributes.some(attr => attr.role === 'type'))
@@ -94,9 +98,10 @@ export function RecordInput(props: RecordInputProps) {
     return <CrmValue {...shared} value={text} />
   }
   return <FieldSet {...vertical && { layout: 'tile' as const }} usage={admin ? 'admin' : 'card'}>
-    {files || relation || (editable && complete && validItems && Editor)
+    {files || tags || relation || (editable && complete && validItems && Editor)
       ? <CrmField {...shared} dark={props.dark} required={required}>
-          {control => files ? <RecordFile {...props} control={control} editable={editable && complete} /> : relation
+          {control => tags ? <RecordTags {...props} control={control} editable={editable && complete && props.allowAdd !== false} />
+            : files ? <RecordFile {...props} control={control} editable={editable && complete} /> : relation
             ? <RecordRelation {...props} control={control} editable={editable && hasIdentity} />
             : Editor && <Editor {...props} control={control} />}
         </CrmField>

@@ -242,6 +242,10 @@ func (e Executor) Apply(ctx context.Context, p schema.Publication) (string, erro
 				return err
 			}
 		}
+		tags, err := previous.prepareTagUpgrade(p, digest)
+		if err != nil {
+			return err
+		}
 		if err := previous.checkProjection(&model, p.Definition, digest, check); err != nil {
 			return err
 		}
@@ -280,12 +284,17 @@ func (e Executor) Apply(ctx context.Context, p schema.Publication) (string, erro
 				return errors.New("unchanged metadata produced a different storage model")
 			}
 		}
+		for _, table := range tags.Drop {
+			if err := dropEmpty(ctx, tx, table, ""); err != nil {
+				return err
+			}
+		}
 		// Move the entire old column, including NULLs, before adding its
 		// replacement. Reconciliation and the new receipt commit with both.
-		for _, rename := range renames {
+		for _, rename := range append(renames, tags.Renames...) {
 			sql := "ALTER TABLE " + qualified(rename.Table) + " RENAME COLUMN " + quoted(rename.From) + " TO " + quoted(rename.To)
 			if _, err := tx.Exec(ctx, sql); err != nil {
-				return fmt.Errorf("archive computed column: %w", err)
+				return fmt.Errorf("rename stored column: %w", err)
 			}
 		}
 		var hasLifecycle bool

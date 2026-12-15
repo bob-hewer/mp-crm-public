@@ -54,6 +54,9 @@ type expandedDefaults struct {
 func (b *presentationBuilder) readRelatedTables(object string, settings map[string]any, personal *display) {
 	for id, item := range property(settings, "relatedTables") {
 		widget, target, ok := strings.Cut(id, ":")
+		if legacyTagObject(target) {
+			continue
+		}
 		var defaults expandedDefaults
 		if !ok || widget == "" || target == "" || json.Unmarshal(entityJSON(item), &defaults) != nil {
 			code := "legacy_relation_view"
@@ -133,6 +136,9 @@ func (c *cardBuilder) resolveExpanded(target string, settings tableColumns, defa
 			// A hidden field can trigger a warning only when explicitly named.
 			order = nil
 			for _, raw := range defaults.ColumnOrder {
+				if c.tags.field(target, raw) {
+					continue
+				}
 				if key, warning := c.tableColumn(target, raw); key != "" {
 					order = append(order, key)
 				} else {
@@ -387,7 +393,7 @@ func (c *cardBuilder) relationTables(name string, item oldWidget) map[string]rel
 
 func (c *presentationBuilder) tableField(object, key string) (metadata.Field, metadata.FieldType, bool) {
 	field, kind, ok := c.cat.RecordField(object, key)
-	if !ok || field.Inactive() || !records.ReadableField(c.cat, access.Principal{}, object, key) {
+	if !ok || c.tags.field(object, key) || field.Inactive() || !records.ReadableField(c.cat, access.Principal{}, object, key) {
 		return field, kind, false
 	}
 	var api struct{ Read *bool }
@@ -411,11 +417,11 @@ func (b *presentationBuilder) listField(object, key string) (metadata.Field, met
 }
 
 func (b *presentationBuilder) listColumn(object, raw, section string) string {
+	if b.tags.field(object, raw) {
+		return ""
+	}
 	key := viewFieldKey(object, raw)
 	if _, _, visible := b.listField(object, key); !visible {
-		if section == "list" && b.cat.IsTagMembership(object, key) {
-			return ""
-		}
 		setting := "columns"
 		if section == "kanban" {
 			setting = "fields"
@@ -464,6 +470,9 @@ func (c *cardBuilder) tableColumns(target string, source tableColumns) tableColu
 		result.Columns = []string{}
 	}
 	for _, raw := range source.Columns {
+		if c.tags.field(target, raw) {
+			continue
+		}
 		key, warning := c.tableColumn(target, raw)
 		if key == "" {
 			warn(warning, raw, "columns")
@@ -481,6 +490,9 @@ func (c *cardBuilder) tableColumns(target string, source tableColumns) tableColu
 	}
 	// A user can resize a column and hide it without resetting its width.
 	for _, raw := range slices.Sorted(maps.Keys(source.Widths)) {
+		if c.tags.field(target, raw) {
+			continue
+		}
 		key, warning := c.tableColumn(target, raw)
 		if key == "" {
 			warn(warning, raw, "widths")

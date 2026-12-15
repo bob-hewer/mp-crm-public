@@ -26,7 +26,7 @@ func DestinationObject(name string) string {
 func factoryObject(name string) bool {
 	name = DestinationObject(name)
 	switch name {
-	case "User", "Role", "Group", "Task", "TaskList", "TaskBoard", "TaskFolder", "TaskTag", "TaskType", "PlanningResource", "ResourceSection", "ResourceWorkingHours", "Booking", "Occupancy":
+	case "User", "Role", "Group", "Task", "TaskList", "TaskBoard", "TaskFolder", "TaskType", "PlanningResource", "ResourceSection", "ResourceWorkingHours", "Booking", "Occupancy":
 		return true
 	}
 	return false
@@ -75,15 +75,6 @@ func (p *RestorePlan) adaptDefinitions(current *metadata.Catalog, sections map[s
 			delete(r, "targetKey") // v1 storage alias, independent of the inverse field
 			if dst := stringValue(r, "target"); dst != "" {
 				r["target"] = DestinationObject(dst)
-			}
-		}
-		// V1 CRM tags carry a private owner and a color. A task tag has
-		// neither and is not an allowed manager target for business objects.
-		if name == "Tag" {
-			delete(doc, "serviceManaged")
-			if property(doc, "fields")["owner"] != nil {
-				policy.OwnerField = "owner"
-				p.Policies[name] = policy
 			}
 		}
 		// Go records collect history on every object.
@@ -246,6 +237,9 @@ func (p *RestorePlan) permissions() error {
 		row, _ := rows[token].(map[string]any)
 		r := rule{stringValue(row, "role_id"), stringValue(row, "object_key"), stringValue(row, "action")}
 		scope, field := stringValue(row, "scope"), stringValue(row, "field_key")
+		if legacyTagObject(r.Object) || p.tags.field(r.Object, field) {
+			continue
+		}
 		if byID[r.Role] == "" {
 			return bad
 		}

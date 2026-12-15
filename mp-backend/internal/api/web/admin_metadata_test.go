@@ -245,3 +245,43 @@ func TestAdminMetadataBackgroundPublication(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }
+
+type optionCatalogSpy struct {
+	metadataSpy
+	id   string
+	data json.RawMessage
+}
+
+func (s *optionCatalogSpy) SubmitCatalogAs(_ context.Context, actor iam.Principal, expected, id string, raw json.RawMessage) (string, error) {
+	s.id, s.data, s.expected = id, raw, expected
+	return savedRevision, s.err
+}
+
+func TestIndependentCatalogSave(t *testing.T) {
+	service := new(optionCatalogSpy)
+	allowed := true
+	h := NewRouter(origin, Providers{Sessions: new(testIAM), Metadata: service, CanAccessResource: func(_ context.Context, p iam.Principal, namespace, resource, action string) (bool, error) {
+		return allowed && p.SubjectID == "account" && namespace == "admin" && resource == "metadata" && action == "update", nil
+	}})
+	const id = "0e12881a-f3c5-4982-9bbc-a3502c2ae46b"
+	save := func(token, body string) int {
+		return call(h, "PUT", adminPath+"/catalogs", body, "Origin", origin, "Cookie", h.cookie(sessionCookie, "").Name+"=signed-in", "X-CSRF-Token", token, "Content-Type", "application/json").Code
+	}
+	const token = "session-csrf"
+	input := fmt.Sprintf(`{"revision":%q,"id":%q,"name":"Region","options":[]}`, previousRevision, id)
+	if save("", input) != 403 || save(token, strings.Replace(input, id, metadata.TagCatalogID, 1)) != 400 || save(token, strings.Replace(input, `"id":`, `"owner":"Deal","id":`, 1)) != 400 {
+		t.Fatal("invalid catalog request accepted")
+	}
+	allowed = false
+	if save(token, input) != 403 || service.id != "" {
+		t.Fatal("missing metadata.update grant")
+	}
+	allowed = true
+	if save(token, input) != 200 || service.expected != previousRevision || service.id != id || string(service.data) != `{"name":"Region","options":[]}` || service.submits != 0 {
+		t.Fatal(service)
+	}
+	service.err = metadata.ErrRevisionConflict
+	if save(token, input) != 409 {
+		t.Fatal("missing edit conflict")
+	}
+}

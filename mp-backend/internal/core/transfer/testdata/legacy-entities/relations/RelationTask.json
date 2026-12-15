@@ -27,7 +27,7 @@
     "detail": {
       "type": "relation"
     },
-    "tags": {
+    "labels": {
       "type": "relation_many"
     },
     "items": {
@@ -59,9 +59,9 @@
       "sourceField": "detail",
       "target": "RelationDetail"
     },
-    "tags": {
+    "labels": {
       "kind": "many_to_many",
-      "sourceField": "tags",
+      "sourceField": "labels",
       "target": "RelationTag",
       "targetField": "tasks"
     },

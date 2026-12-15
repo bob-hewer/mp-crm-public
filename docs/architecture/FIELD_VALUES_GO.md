@@ -48,7 +48,7 @@ Scalar types use one typed PostgreSQL column for each stored role. Ordinary coll
 | `email`, `multi_email` | One mailbox string or an ordered string array | `text` or JSONB. Outer whitespace removed. A plain address is required. Domain is lowercased. No DNS check. Text limits apply to each normalized address. |
 | `phone`, `multi_phone` | One international number string or an ordered array | `text` or JSONB. Apply the [international phone check](#international-phone-numbers) and text limits to each number. |
 | `url`, `multi_url` | One URL string or an ordered array | `text` or JSONB. Outer whitespace removed. Each URL requires HTTP or HTTPS and a host. A single host label such as `https://intranet` is allowed. No request is sent. Declared length limits apply. |
-| `enum`, `multi_enum` | One stable option key or an ordered array of keys | `text` or JSONB. Local string options and object options use their keys. Inactive keys cannot be assigned. `allowCustomOptions` accepts a new key matching `[a-z][a-z0-9_]{0,62}` without changing the catalog. Multi-enum keeps the first occurrence of each key. A shared catalog resolves at publication. [Option rules](#dynamic-rules) narrow the active choices for a record. |
+| `enum`, `multi_enum` | One stable option key or an ordered array of keys | `text` or JSONB. Local string options and object options use their keys. Inactive keys cannot be assigned. `allowCustomOptions` accepts a new key matching `[a-z][a-z0-9_]{0,62}` without changing the catalog. Multi-enum keeps the first occurrence of each key. Ordinary shared catalogs resolve at publication. [System tags](#system-tags) use live choices. [Option rules](#dynamic-rules) narrow the active choices for a record. |
 | `contact`, `multi_contact` | A `kind`, `value`, `label` tuple or an ordered array of these tuples | Three text columns or JSONB. Each item uses the corresponding email, phone or URL codec. |
 | `string_array` | Ordered string array | JSONB, item count bounds. Free-text suggestions do not restrict stored strings. |
 | `attachments` | Ordered array of distinct canonical UUID strings | JSONB, item count bounds. The [attachment service](GO_ATTACHMENTS.md) checks receipts in the graph transaction. A stored identifier is never an authorization to download a file. |
@@ -92,27 +92,37 @@ The supported kinds are `email`, `phone` and `url`. Value length constraints app
 
 A shared list can start empty and receive its first key in a later publication under the same UUID. An empty shared list offers no choices. Adding an initial inline restriction to a previously unrestricted field follows the separate schema transition checks.
 
-A shared choice list has one authoring object and one installation-wide UUID. Define it once in the object's settings. A field in the same or another object can reference it. Here the defining object also uses it.
+Every ordinary shared catalog has a UUID and a separate [metadata source](GO_METADATA.md). It can exist without consumers. Fields on any number of objects can refer to it. `GET /api/web/admin/metadata` returns the `optionCatalogs` map keyed by UUID to a reader with `metadata.read`. Use `PUT /api/web/admin/metadata/catalogs` with `metadata.update`, the current metadata revision and the session CSRF header. Supply a new UUID on creation. A stale revision returns a conflict. The name is trimmed and limited to 128 characters.
 
 ```json
 {
-  "settings": {
-    "optionCatalogs": {
-      "7fe7314b-e496-45d2-8b2f-b60e445db0d1": [
-        "direct", {"key":"legacy","label":"Legacy","active":false}
-      ]
-    }
-  },
-  "fields": {
-    "channel": {
-      "type":"enum",
-      "settings":{"optionSource":{"kind":"catalog","catalogId":"7fe7314b-e496-45d2-8b2f-b60e445db0d1"}}
-    }
+  "revision": "<current metadata digest>",
+  "id": "7fe7314b-e496-45d2-8b2f-b60e445db0d1",
+  "name": "Channels",
+  "options": ["direct", {"key":"legacy","label":"Legacy","active":false}]
+}
+```
+
+A field declaration keeps only a reference.
+
+```json
+{
+  "channel": {
+    "type": "enum",
+    "settings": {"optionSource":{"kind":"catalog","catalogId":"7fe7314b-e496-45d2-8b2f-b60e445db0d1"}}
   }
 }
 ```
 
-The [catalog loader](../../mp-backend/internal/core/metadata/option_catalogs.go) rejects duplicate UUIDs, unresolved references and an inline list combined with a catalog reference. Each reference receives the same effective options. Only the reference is saved at the field. The editor reads `settings.options` on its authorized field. It needs no access to the defining object. Use [availability rules](#available-options) for row-specific choices. Existing keys and their option IDs must remain stable. Reorder, relabel or deactivate a key to preserve historical values. Replacing the source or deleting a stored key requires data conversion.
+The [catalog loader](../../mp-backend/internal/core/metadata/option_catalogs.go) rejects unresolved references, reserved identifiers and inline choices combined with a catalog reference. Readers receive the effective choices through the authorized field’s `settings.options`. Use [availability rules](#available-options) for row-specific choices. Published keys and option IDs stay stable. Reorder, relabel or deactivate an option to preserve historical values. Replacing the source or deleting a stored key requires data conversion.
+
+### System tags
+
+The reserved `tags` field uses an ordered array of keys. The [record store](../../mp-backend/internal/postgres/tags.go) keeps one versioned list in `mpcrm_records.tag_catalog`. This lets a card add an option without republishing the schema, changing an object definition or granting access to the metadata editor. The system list is limited to 1,000 items and a 1 MiB settings document. Concurrent edits share one version. A larger or frequently edited directory would require a different write strategy.
+
+The [session API](../../mp-backend/internal/api/web/tags.go) exposes `/api/web/tags`. GET returns the version and items to users who can read the field or the metadata directory. POST accepts `object`, `id`, a `label` and, for drafts, `draftRevision`. It checks the source row or draft and field permissions. A matching active name returns its existing key. A new name receives the default color `#64748b`. [Key generation](../../mp-backend/internal/core/records/tags.go) transliterates Russian letters, folds separators to underscores, adds numeric suffixes for collisions and keeps keys within 63 ASCII characters. A card saves the returned key separately. Administrators can PUT a complete list with the current version to rename, recolor, reorder or deactivate items. An empty key requests generation.
+
+The [write validator](../../mp-backend/internal/postgres/tag_validation.go) checks the current directory inside the record transaction. Duplicate and unknown keys fail. A previously selected inactive option can be retained or removed. New assignments require an active option. The [v1 importer](GO_LEGACY_IMPORT.md#archive-checks) ignores old tag objects and links.
 
 ## Numbers and operations
 

@@ -67,6 +67,36 @@ func TestWebContract(t *testing.T) {
 		}
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	t.Run("shared tags", func(t *testing.T) {
+		for _, tc := range []struct{ method, body, result string }{
+			{"get", "", "TagCatalog"}, {"post", "CreateTag", "CreatedTag"}, {"put", "TagCatalogChange", "TagCatalog"},
+		} {
+			route := op("/tags", tc.method)
+			responses := route["responses"].(obj)
+			security := route["security"].([]obj)[0]
+			if security["session"] == nil || responses["403"] == nil ||
+				dump(responses["200"].(obj)["content"]) != dump(jsonContent(ref(tc.result))) {
+				t.Fatal(tc, route)
+			}
+			if tc.body == "" {
+				if route["requestBody"] != nil || security["csrf"] != nil {
+					t.Fatal(tc, route)
+				}
+			} else if security["csrf"] == nil || responses["409"] == nil ||
+				dump(route["requestBody"].(obj)["content"]) != dump(jsonContent(ref(tc.body))) {
+				t.Fatal(tc, route)
+			}
+		}
+		input := schemas["CreateTag"]
+		properties := input["properties"].(obj)
+		if input["additionalProperties"] != false || properties["draftRevision"] == nil || properties["draft"] != nil ||
+			slices.Contains(input["required"].([]string), "draftRevision") ||
+			!slices.Contains(schemas["CreatedTag"]["required"].([]string), "key") ||
+			schemas["TagCatalogChange"]["properties"].(obj)["key"] != nil ||
+			schemas["RecordSchema"]["properties"].(obj)["tagField"] == nil {
+			t.Fatal("inconsistent tag creation or catalog schema")
+		}
+	})
 	t.Run("legacy restore conflicts", func(t *testing.T) {
 		for _, action := range []string{"preview", "apply"} {
 			response := op("/admin/imports/legacy/"+action, "post")["responses"].(obj)["409"]

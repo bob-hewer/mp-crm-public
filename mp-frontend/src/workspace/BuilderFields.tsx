@@ -9,8 +9,8 @@ import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { BuilderParameters } from './BuilderParameters'
 import { BuilderFieldPreview } from './BuilderFieldPreview'
 import {
-  choices, destinations, generated, objectValue, relation, relationType, setting, withSetting,
-  type DraftField, type Manager, type ObjectSummary, type Settings,
+  catalogLabels, choices, destinations, generated, objectValue, relation, relationType, setting, withSetting,
+  type DraftField, type Manager, type ObjectSummary,
 } from './builder-model'
 import { useLabels } from './runtime'
 
@@ -67,7 +67,7 @@ function FieldTypeChoice({ dark, value, items, change }: Omit<Entry, 'label'> & 
   </CrmField>
 }
 
-export function FieldEditor({ dark, csrfToken, field, types, targets, object, objects, catalogs, catalogValues, fieldTypes, drafts, local, allowPipeline, problem, conditions, update, remove }: {
+export function FieldEditor({ dark, csrfToken, field, types, targets, object, objects, catalogs, fieldTypes, drafts, local, allowPipeline, problem, conditions, update, remove }: {
   dark: boolean
   csrfToken: string
   field: DraftField
@@ -78,8 +78,7 @@ export function FieldEditor({ dark, csrfToken, field, types, targets, object, ob
   fieldTypes: Manager['fieldTypes']
   drafts?: DraftField[]
   local: string[]
-  catalogs: Map<string, string>
-  catalogValues: Record<string, Settings[string][]>
+  catalogs: Manager['optionCatalogs']
   allowPipeline: boolean
   problem?: string
   conditions: Map<string, string>
@@ -88,11 +87,12 @@ export function FieldEditor({ dark, csrfToken, field, types, targets, object, ob
 }) {
   const { action, b } = useBuilderLabels(dark)
   const options = field.type === 'enum' || field.type === 'multi_enum'
+  const lists = options && !field.pipeline ? catalogLabels(catalogs) : undefined
   const entries = options && !field.catalog ? choices(field.options) : []
   const stages = field.pipeline ? entries : []
   const keys = stages.map(option => option.key)
   const captions = Object.fromEntries(stages.map(item => [item.key, item.label]))
-  const optionValues = !options ? undefined : field.catalog ? catalogValues[field.catalog] :
+  const optionValues = !options ? undefined : field.catalog ? catalogs[field.catalog]?.options :
     [...new Map(entries.filter(item => item.key && item.label).map(item => [item.key, item])).values()]
   const descriptor = fieldTypes.find(type => type.key === field.type)
   const summary = { key: field.key, open: true, properties: descriptor?.properties }
@@ -129,8 +129,8 @@ export function FieldEditor({ dark, csrfToken, field, types, targets, object, ob
       change={cascade => update({ cascade })} />}
     {field.type === 'image' && <Choice dark={dark} label={b('imageMode')} items={['none', 'avatar', 'cover']}
       display={key => b(key === 'none' ? 'plainImage' : key)} value={field.mode} change={mode => update({ mode })} />}
-    {options && catalogs.size > 0 && !field.pipeline && <Choice dark={dark} label={b('optionSource')}
-      value={field.catalog || '$local'} items={['$local', ...catalogs.keys()]} display={id => catalogs.get(id) ?? b('localOptions')}
+    {lists && lists.size > 0 && <Choice dark={dark} label={b('optionSource')}
+      value={field.catalog || '$local'} items={['$local', ...lists.keys()]} display={id => lists.get(id) ?? b('localOptions')}
       change={id => update({ catalog: id === '$local' ? '' : id, settings: withSetting(field.settings, 'defaultValue', undefined) })} />}
     {options && !field.catalog && <CrmField standalone dark={dark} widthUnits="full" fieldType="long_text" label={b('options')} required>
       {control => <TextareaControl {...control} autoRows={8} placeholder={b('example')} value={field.options}

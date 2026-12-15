@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -242,11 +243,32 @@ func TestTaskRecurrenceReminderAndRecovery(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Second)
 	due := now.Add(-25 * time.Hour)
-	tag := fCreate(t, f.RecordRepository, f.admin, "TaskTag", map[string]any{"name": "Sales"})
+	catalog, err := f.SaveTagCatalog(ctx, f.admin, records.TagCatalog{Items: []records.TagOption{
+		{Label: "Sales", Active: true}, {Label: "Urgent", Active: true},
+	}})
+	if err != nil || len(catalog.Items) != 2 {
+		t.Fatal("expected two system tags", err)
+	}
+	tagField := f.snapshot().TagField("Task")
+	selected := []any{catalog.Items[1].Key, catalog.Items[0].Key}
 	note := fCreate(t, f.RecordRepository, f.admin, "Note", map[string]any{"name": "A"})
-	base := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{"name": "Check", "tags": []any{map[string]any{"id": tag.ID}}, "deadline": due.Format(time.RFC3339), "assigneeId": f.admin.SubjectID,
+	base := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{"name": "Check", tagField: selected, "deadline": due.Format(time.RFC3339), "assigneeId": f.admin.SubjectID,
 		"priority": "high", "allDay": true,
 		"repeat": "day", "repeatZone": "UTC", "repeatUntil": now.Format(time.RFC3339), "reminderMinutes": 5})
+	err = f.RecordRepository.run(ctx, f.admin, func(tx *recordTx) error {
+		projection, err := tx.read(records.Ref{Object: "Task", ID: base.ID})
+		if err != nil {
+			return err
+		}
+		delete(projection.Values, tagField)
+		if _, err = tx.repeatTemplate(projection); !errors.Is(err, records.ErrForbidden) {
+			t.Errorf("a masked, nonempty system tag field must block recurrence, got %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := f.TaskContext(ctx, f.admin, base.ID, base.Version, records.Ref{Object: "Note", ID: note.ID}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -284,9 +306,9 @@ func TestTaskRecurrenceReminderAndRecovery(t *testing.T) {
 		t.Fatal("missing repeated context", err)
 	}
 	for _, item := range page.Items {
-		tags, _ := item.Values["tags"].([]any)
-		if len(tags) != 1 || tags[0].(map[string]any)["id"] != tag.ID {
-			t.Fatal("missing repeated tag", item.ID)
+		tags, _ := item.Values[tagField].([]any)
+		if !slices.Equal(tags, selected) {
+			t.Fatal("did not preserve the selected tag keys in order", item.ID)
 		}
 	}
 	var reminders int

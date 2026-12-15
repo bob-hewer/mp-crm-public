@@ -78,16 +78,18 @@ function Selection({ dark, disabled, label, items, labels, value, change }: {
   </CrmField>
 }
 
-function Summary({ dark, result }: { dark: boolean; result: Review }) {
+function Summary({ dark, result, catalogs }: { dark: boolean; result: Review; catalogs: Package['catalogs'] }) {
   const { b } = useBuilderLabels(dark)
   return <>
     {!!result.objects.length && <p className="wrap-anywhere">{b('modified')} · {result.objects.join(', ')}</p>}
+    {!!result.catalogs?.length && <p className="wrap-anywhere">{b('optionCatalogs')} · {result.catalogs.map(id => catalogs[id] ?? id).join(', ')}</p>}
     {Object.entries(result.dependencies).map(([key, dependencies]) =>
       <p key={key} className="wrap-anywhere">{b('depends')} · {key} → {dependencies.join(', ')}</p>)}
     {result.records > 0 && <p>{b('importCount')} · {result.records}</p>}
     {result.conflicts.map(({ object, code, path }, index) =>
       <Alert key={index} dark={dark} tone="error" title={[object, path, b('conflict.' + code)].filter(Boolean).join(' · ')} />)}
-    {!result.conflicts.length && !result.objects.length && !result.records && <Alert dark={dark} tone="info" title={b('unchanged')} />}
+    {!result.conflicts.length && !result.objects.length && !result.catalogs?.length && !result.records &&
+      <Alert dark={dark} tone="info" title={b('unchanged')} />}
   </>
 }
 
@@ -162,7 +164,7 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, onRestored,
   })
   const preview = check.data
   const result = preview?.result.revision === data.revision ? preview.result : undefined
-  const ready = !!result?.digest && !result.conflicts.length && result.objects.length + result.records > 0
+  const ready = !!result?.digest && !result.conflicts.length && result.objects.length + result.records + (result.catalogs?.length ?? 0) > 0
   const apply = useMutation({
     ...quiet,
     mutationFn: async () => {
@@ -230,7 +232,7 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, onRestored,
     </>}
     {count > 0 && <p className="text-sm text-muted">{b('selectedRecords')} · {count} / {selectionLimit}</p>}
     {overLimit && <Alert dark={dark} tone="error" title={b('selectionLimit')} />}
-    {result && <Summary dark={dark} result={result} />}
+    {pack && result && <Summary dark={dark} result={result} catalogs={pack.catalogs} />}
     {pack && report && <>
       {!result && !busy && !error && <Alert dark={dark} tone="info" title={b('reviewAgain')} />}
       <BuilderMatches {...field} csrfToken={csrfToken} report={report} pack={pack} records={records} value={resolutions} change={invalidate} />

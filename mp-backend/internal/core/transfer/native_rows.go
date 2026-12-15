@@ -13,7 +13,7 @@ import (
 // memberships on an existing row when a duplicate was resolved by reuse.
 func portableField(c *metadata.Catalog, p access.Principal, object, key string) bool {
 	f, _, ok := c.RecordField(object, key)
-	if !ok || f.IsCredential() || f.Type == "attachments" || f.Type == "image" || !records.WritableField(c, p, object, key, true) {
+	if !ok || key == c.TagField(object) || f.IsCredential() || f.Type == "attachments" || f.Type == "image" || !records.WritableField(c, p, object, key, true) {
 		return false
 	}
 	b, relation := c.RelationBinding(object, key)
@@ -75,6 +75,13 @@ func (in NativeImport) resolve(c *metadata.Catalog, rows []records.Node, out *Na
 	usedReplacements := map[string]bool{}
 	for _, n := range rows {
 		reuse := in.Decisions[n.ID] != "" && in.Decisions[n.ID] != "create"
+		// Tag values belong to the installation. Keep the original package
+		// unchanged for the confirmation digest.
+		key := c.TagField(n.Object)
+		if _, ok := n.Values[key]; key != "" && ok {
+			n.Values = maps.Clone(n.Values)
+			delete(n.Values, key)
+		}
 		graph, err := records.CommandGraph(c, n, nil)
 		if err != nil {
 			return nil, nil, err

@@ -4,7 +4,7 @@ import {
 } from '../records'
 import { fieldVisible, type Schema } from './schema'
 
-export const taskObjects = ['TaskFolder', 'TaskList', 'TaskBoard', 'TaskType', 'TaskTag'] as const
+export const taskObjects = ['TaskFolder', 'TaskList', 'TaskBoard', 'TaskType'] as const
 export type TaskObject = 'Task' | typeof taskObjects[number]
 export const taskScopes = ['inbox', 'all', 'digest']
 
@@ -22,7 +22,6 @@ export const taskSections = {
   TaskFolder: ['name', 'position'],
   TaskBoard: ['name', 'wipLimit', 'requireOutcome', 'resources'],
   TaskType: ['name', 'board', 'personMode', 'requireOutcome'],
-  TaskTag: ['name'],
 }
 export type TaskMode = keyof typeof taskSections
 export const taskDraft = recordRow.pick({ id: true, values: true, ruleStates: true, relatedValues: true }).extend({

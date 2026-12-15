@@ -441,74 +441,63 @@ it('keeps a non-inline field readable and honors its copy preference', () => {
   expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull()
 })
 
-const tagField: FieldInfo = { type: 'relation_many', relation: 'many', multiple: true, create: true, update: true,
-  targets: ['Tag'], attributes: [
-    { key: 'crmTags2Ids', role: 'id', kind: 'uuid', sortable: false },
-    { key: 'crmTags2Names', role: 'name', kind: 'text', sortable: false },
-  ] }
-
-it('searches and changes tag pills by membership delta while preserving a closed member', async () => {
+it('saves tag keys on a draft and an existing record, creating only new labels on Enter', async () => {
   const user = userEvent.setup()
-  const closed = { name: 'Closed', canOpen: false }
-  const tag = { name: 'Design', id: person, canOpen: true }
-  const snapshot = { ...row, values: { crmTags2: [closed] } }
-  const writes: object[] = []
-  const fetch = vi.fn(async (url: string, init: RequestInit) => {
+  const field: FieldInfo = { type: 'multi_enum', multiple: true, create: true, update: true,
+    attributes: [{ key: 'tags', role: 'value', kind: 'text', sortable: false }] }
+  const option = (key: string, label: string, active = true) => ({ key, label, active, color: '#64748b' })
+  const items = [option('design', 'Design'), option('old', 'Retired', false)]
+  const posts: object[] = []
+  const patches: object[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url === '/api/web/tags' && init.method === 'GET') return Response.json({ version: items.length, items })
     const body = JSON.parse(String(init.body))
-    if (url === '/api/web/records/Tag/query') {
-      expect(body).toMatchObject({ source: { object: 'Order', id }, candidateField: 'crmTags2' })
-      return Response.json({ items: body.search ? [{ id: person, version: 1, values: { name: tag.name } }] : [] })
+    if (url === '/api/web/tags' && init.method === 'POST') {
+      posts.push(body)
+      const key = posts.length === 1 ? 'pechat' : 'ofis'
+      items.push(option(key, body.label))
+      return Response.json({ key, version: items.length, items })
     }
-    expect(url).toBe('/api/web/records/Order/' + id + '/relations/crmTags2/delta')
-    writes.push(body)
-    return Response.json({ id, version: row.version + writes.length, values: { crmTags2: body.add.length ? [closed, tag] : [closed] } })
+    expect(url).toBe('/api/web/records/Order/' + id)
+    expect(init.method).toBe('PATCH')
+    patches.push(body)
+    return Response.json({ id, version: row.version + patches.length, values: body.values })
   })
-  vi.stubGlobal('fetch', fetch)
-  render(<QueryClientProvider client={new QueryClient()}><FieldSet locale="en" layout="linear">
+  const client = new QueryClient()
+  const change = vi.fn()
+  const input = { ...props, field, name: 'tags', hideLabel: true, cardTags: true }
+  const { rerender } = render(<QueryClientProvider client={client}><FieldSet locale="en">
+    <RecordInput {...input} mode="create" row={{ object: 'Order', id, values: {} }} revision={3} onChange={change} />
+  </FieldSet></QueryClientProvider>)
+  const open = async () => user.click(await screen.findByRole('button', { name: 'Add tag' }))
+  await open()
+  await user.keyboard('Retired{Enter}')
+  expect(screen.getByText('This tag is unavailable')).toBeVisible()
+  expect(change).not.toHaveBeenCalled()
+  await user.clear(screen.getByRole('combobox'))
+  await user.keyboard('dESIGN{Enter}')
+  expect(change).toHaveBeenLastCalledWith({ tags: ['design'] })
+  expect(posts).toHaveLength(0)
+  await open()
+  await user.keyboard('  Печать  {Enter}')
+  await waitFor(() => expect(change).toHaveBeenLastCalledWith({ tags: ['design', 'pechat'] }))
+  expect(posts).toEqual([{ object: 'Order', id, draftRevision: 3, label: 'Печать' }])
+  expect(screen.getByText('Печать')).toBeVisible()
+  expect(patches).toHaveLength(0)
+
+  const snapshot = { ...row, values: { tags: ['old', 'pechat'] } }
+  rerender(<QueryClientProvider client={client}><FieldSet locale="en">
     <RecordFields object="Order" csrfToken="test" snapshot={snapshot} error="error" conflict="conflict">
-      <RecordInput {...props} name="crmTags2" field={tagField} row={snapshot} mode="saved" hideLabel relationView="pills" />
+      <RecordInput {...input} mode="saved" row={snapshot} />
     </RecordFields>
   </FieldSet></QueryClientProvider>)
-  expect(screen.getByText('Closed')).toBeVisible()
-  expect(screen.queryByRole('button', { name: 'Remove tag Closed' })).toBeNull()
-  expect(fetch).not.toHaveBeenCalled()
-  await user.click(screen.getByRole('button', { name: 'Add tag' }))
-  await user.keyboard('Design')
-  const option = await screen.findByRole('option', { name: 'Design' })
-  await waitFor(() => expect(option).toHaveAttribute('data-highlighted'))
-  await user.keyboard('{Enter}')
-  const link = { object: 'Tag', id: person }
-  await waitFor(() => expect(writes).toEqual([{ version: 4, add: [link], remove: [] }]))
-  expect(screen.getByRole('link', { name: 'Design' })).toHaveAttribute('href', '/crm/Tag/record/' + person)
-  await user.click(screen.getByRole('button', { name: 'Remove tag Design' }))
-  await waitFor(() => expect(writes[1]).toEqual({ version: 5, add: [], remove: [link] }))
-  expect(screen.getByText('Closed')).toBeVisible()
-})
-
-it('offers a linked task tag dialog only when authorized and leaves membership to the dialog', async () => {
-  const user = userEvent.setup()
-  const create = vi.fn()
-  const change = vi.fn()
-  const client = new QueryClient()
-  const schema = { object: 'TaskTag', revision: 'r', maxHops: 2, fields: {} }
-  const query = vi.fn(async (url: string, init: RequestInit) => {
-    if (url.endsWith('/schema')) return Response.json(schema)
-    expect(JSON.parse(String(init.body))).toMatchObject({ source: { object: 'Task', id, draftRevision: 3 }, candidateField: 'tags' })
-    return Response.json({ items: [] })
-  })
-  vi.stubGlobal('fetch', query)
-  const view = (allowed: boolean) => <QueryClientProvider client={client}><FieldSet locale="en">
-    <RecordInput {...props} name="tags" field={{ ...tagField, targets: ['TaskTag'] }} mode="create" hideLabel relationView="pills"
-      row={{ object: 'Task', id, values: { tags: [] } }} revision={3} onChange={change}
-      createMember={target => allowed && target.object === 'TaskTag' ? create : undefined} />
-  </FieldSet></QueryClientProvider>
-  const { rerender } = render(view(false))
-  await user.click(screen.getByRole('button', { name: 'Add tag' }))
-  await user.keyboard('  Print  ')
-  await screen.findByText('No results')
-  expect(screen.queryByRole('option', { name: /Create/ })).toBeNull()
-  rerender(view(true))
-  await user.click(await screen.findByRole('option', { name: 'Create “Print”' }))
-  expect(create).toHaveBeenCalledExactlyOnceWith('Print')
-  expect(change).not.toHaveBeenCalled()
+  await open()
+  await user.keyboard('Офис{Enter}')
+  await waitFor(() => expect(patches).toEqual([{ version: 4, values: { tags: ['old', 'pechat', 'ofis'] } }]))
+  expect(posts[1]).toEqual({ object: 'Order', id, label: 'Офис' })
+  expect(screen.getByText('Офис').closest<HTMLElement>('.tag-frame')?.style.getPropertyValue('--color-control-accent')).toBe('#64748b')
+  await user.click(screen.getByRole('button', { name: 'Remove tag Печать' }))
+  await waitFor(() => expect(patches[1]).toEqual({ version: 5, values: { tags: ['old', 'ofis'] } }))
+  expect(screen.getByText('Retired')).toBeVisible()
+  expect(posts).toHaveLength(2)
 })

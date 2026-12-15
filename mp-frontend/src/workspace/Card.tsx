@@ -191,7 +191,7 @@ function CardSession(props: Props & {
   const inputIssues = save.error instanceof RecordRequestError ? save.error.issues : current?.issues ?? []
   const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const invalidInput = Object.values(invalid).some(Boolean)
-  const disabled = save.isPending || invalidInput || editing
+  const disabled = blocked || invalidInput || editing
   const change = (values: RecordValues) => {
     save.reset()
     // Let the server decide whether this category offers a work mode
@@ -227,7 +227,7 @@ function CardSession(props: Props & {
     {draft && current && <>
       {save.isSuccess && save.variables === 'draft' && <span role="status" className="text-sm text-muted">{t('saved')}</span>}
       <CardHeaderButton dark={dark} label={t('discard')} icon={<IconTrash />}
-        onClick={save.isPending || editing ? undefined : () => confirmDiscard(true)} />
+        onClick={blocked || editing ? undefined : () => confirmDiscard(true)} />
       <CardHeaderButton dark={dark} label={t('draft')} icon={<IconDeviceFloppy />}
         onClick={disabled || !dirty ? undefined : () => save.mutate('draft')} />
       <ButtonControl label={t('create')} appearance={primary} disabled={disabled} onClick={() => save.mutate('create')} />

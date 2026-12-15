@@ -178,9 +178,9 @@ func TestCollaborationVisibilityAndDelivery(t *testing.T) {
 	if _, err := repo.Update(ctx, admin, other.Object, other.ID, records.Change{Version: 1, Values: map[string]any{"name": "confidential update"}}); err != nil {
 		t.Fatal(err)
 	}
-	changed := inbox(member, records.FavoriteChange, 1, 1)[0]
-	if changed.RecordID != other.ID || changed.CommentID != "" {
-		t.Fatal(changed)
+	favoriteChange := inbox(member, records.FavoriteChange, 1, 1)[0]
+	if favoriteChange.RecordID != other.ID || favoriteChange.CommentID != "" {
+		t.Fatal(favoriteChange)
 	}
 	check(repo.ReadAllNotifications(ctx, member, records.Mention))
 	inbox(member, "", 3, 1)

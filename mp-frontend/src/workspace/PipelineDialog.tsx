@@ -19,7 +19,7 @@ import {
 } from './pipeline-editor'
 import { usePipelineLabels } from './pipeline-labels'
 import { quiet, useSubject } from './runtime'
-import { options, recordSchema, type Schema } from './schema'
+import { recordSchema, type Schema } from './schema'
 import { catalog } from './workflow-model'
 
 export type Selection = { type: 'settings' } | { type: 'stage'; key?: string } |
@@ -127,12 +127,10 @@ function Multiple({ dark, label, value = [], names, change, limit, placeholder }
 type FormProps = Props & { schema?: Schema; error: ReactNode }
 
 function StageDialog({ stageKey, ...props }: FormProps & { stageKey?: string }) {
-  const { dark, definition, graph, onChange, close, schema } = props
+  const { dark, definition, graph, onChange, close } = props
   const { t, action } = usePipelineLabels(dark)
-  const local = stageOptions(definition, graph.field, props.catalogs)
+  const choices = stageOptions(definition, graph.field, props.catalogs)
   const shared = !Array.isArray(definition.fields?.[graph.field]?.settings?.options)
-  const field = schema?.fields[graph.field]
-  const choices = shared && !local.length && field ? options(field) : local
   const available = choices.filter(option => option.active && !graph.stages.some(item => item.key === option.key))
   const existing = graph.stages.find(item => item.key === stageKey)
   const before = choices.find(option => option.key === stageKey)

@@ -9,6 +9,7 @@ const shareViewPath = "/records/{object}/views/{id}/share"
 func editorEndpoints() []endpoint {
 	return []endpoint{
 		{"POST", shareViewPath, "Send an independent copy of a personal view to another active user", "204", "ShareView"},
+		{"PUT", "/admin/metadata/catalogs", "Publish a standalone option catalog at the observed metadata revision", "200", "CatalogChange"},
 		{"POST", "/admin/metadata/preview", "Compile an object batch and inspect protected manager views before publication", "200", "PreviewDefinitions"},
 		{"GET", layoutPath, "Read a shared layout and its authorized field dependencies", "200", ""},
 		{"PUT", layoutPath, "Publish a layout against the displayed layout version and catalog revision", "200", "EditorLayout"},
@@ -38,6 +39,8 @@ func editorParameters(r endpoint, params []any, success, responses obj) []any {
 			success["content"] = jsonContent(ref("MetadataManager"))
 		}
 		return params
+	case "/admin/metadata/catalogs":
+		success["content"] = jsonContent(obj{"type": "object", "properties": obj{"revision": obj{"type": "string"}}, "required": []string{"revision"}})
 	case "/admin/metadata/preview":
 		success["content"] = jsonContent(ref("MetadataPreview"))
 	case layoutPath:
@@ -88,8 +91,13 @@ func extendEditorSchemas(s map[string]obj) {
 		"instance": obj{"type": "boolean", "description": "True for an installation-defined object. Factory objects retain their origin even with local overrides."},
 	}, "key", "instance", "open", "addFields", "addRelations")
 	objects := array(ref("ManagerObject"))
+	catalogName := obj{"type": "string", "minLength": 1, "maxLength": 128}
+	options := obj{"type": "array", "maxItems": 1000, "items": obj{"oneOf": []obj{text, {"type": "object", "required": []string{"key", "label"}}}}}
+	s["OptionCatalog"] = object(obj{"name": catalogName, "options": options}, "name", "options")
+	s["CatalogChange"] = object(obj{"revision": text, "id": ref("RecordId"), "name": catalogName, "options": options}, "revision", "id", "name", "options")
 	s["MetadataManager"] = object(obj{
-		"revision": text, "objects": objects, "relationTargets": array(text),
+		"optionCatalogs": obj{"type": "object", "propertyNames": ref("RecordId"), "additionalProperties": ref("OptionCatalog")},
+		"revision":       text, "objects": objects, "relationTargets": array(text),
 		"fieldTypes": array(object(obj{
 			"key": text, "instanceVisible": boolean, "instanceOpen": boolean, "properties": properties, "composition": obj{"type": "object"},
 		}, "key", "instanceVisible", "instanceOpen")),

@@ -299,8 +299,8 @@ func TestRestoreArchiveTargetConflicts(t *testing.T) {
 		t.Fatal(err)
 	}
 	blocked("", transfer.ErrRestoreTaskTrash)
-	tag := fCreate(t, f.repo, f.actor, "TaskTag", obj{"name": "Trial"})
-	if err = f.repo.Delete(ctx, f.actor, "TaskTag", tag.ID, tag.Version); err != nil {
+	taskType := fCreate(t, f.repo, f.actor, "TaskType", obj{"name": "Trial"})
+	if err = f.repo.Delete(ctx, f.actor, "TaskType", taskType.ID, taskType.Version); err != nil {
 		t.Fatal(err)
 	}
 	blocked("", transfer.ErrRestoreNotEmpty)

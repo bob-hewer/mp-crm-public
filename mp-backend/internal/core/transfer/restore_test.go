@@ -20,6 +20,93 @@ func TestRestoreArchiveSelection(t *testing.T) {
 	}
 }
 
+func TestLegacyManagedTags(t *testing.T) {
+	type obj = map[string]any
+	admin, owner, task, entry, tag := records.NewID(), records.NewID(), records.NewID(), records.NewID(), records.NewID()
+	row := func(id string, values, relations obj) []byte {
+		values["record_id"] = id
+		return entityJSON(obj{id: obj{"identity": obj{"id": id}, "values": values, "relations": relations}})
+	}
+	archive := Archive{sections: map[string][]byte{
+		"entity:Tag":      []byte(`{"key":"Tag","formatVersion":2,"titleField":"name","fields":{"name":{"type":"short_text"}}}`),
+		"records:Tag":     row(tag, obj{"name": "Private", "isPrivate": true}, obj{}),
+		"layout:Tag:list": []byte(`{"entity":"Tag","kind":"list","formatVersion":2,"blocks":[]}`),
+		"entity:TaskTag":  []byte(`{"key":"TaskTag","formatVersion":2}`),
+		"records:TaskTag": row(records.NewID(), obj{"name": "Legacy"}, obj{}),
+		"entity:Task": []byte(`{"key":"Task","formatVersion":2,"fields":{"tags":{"type":"relation_many"}},
+			"relations":{"taskLabels":{"sourceField":"tags","kind":"many_to_many","target":"TaskTag"}}}`),
+		"records:Task": row(task, obj{"name": "Task"}, obj{"taskLabels": []obj{{"source_id": task, "target_id": tag}}}),
+		"entity:Entry": []byte(`{"key":"Entry","formatVersion":2,"titleField":"tags","fields":{
+			"name":{"type":"short_text"},"tags":{"type":"short_text"},"note":{"type":"short_text"},
+			"labels":{"type":"relation_many"},"related":{"type":"relation"}},"indexes":[{"key":"old","fields":["tags"]}],
+			"relations":{"hidden":{"sourceField":"labels","kind":"many_to_many","target":"Tag"},
+				"related":{"sourceField":"related","kind":"polymorphic_to_one","allowedTargets":["Tag","TaskTag","Entry"]}}}`),
+		"records:Entry": row(entry, obj{"name": "Sample", "tags": "Discard", "note": "Keep"}, obj{
+			"hidden":  []obj{{"source_id": entry, "target_id": tag}},
+			"related": []obj{{"source_id": entry, "target_id": tag, "target_object_id": "Tag"}},
+		}),
+		"records:User": row(owner, obj{"isSystemAdministrator": true}, obj{}),
+		"access": entityJSON(obj{
+			"access_role_permission/1": obj{"role_id": metadata.GeneralRoleID, "object_key": "Tag", "action": "read", "scope": "all"},
+			"access_role_permission/2": obj{"role_id": metadata.GeneralRoleID, "object_key": "Entry", "field_key": "tags", "action": "read", "scope": "denied"},
+			"access_role_permission/3": obj{"role_id": metadata.GeneralRoleID, "object_key": "Entry", "action": "read", "scope": "all"},
+			"access_role_permission/4": obj{"role_id": metadata.GeneralRoleID, "object_key": "Entry", "field_key": "labels", "action": "read", "scope": "all"},
+		}),
+		"layout:Entry:detail": []byte(`{"entity":"Entry","kind":"detail","formatVersion":3,"fields":["tags","labels","note"]}`),
+		"navigation":          []byte(`[{"kind":"object","id":"a","objectKey":"Tag"},{"kind":"object","id":"b","objectKey":"Entry"}]`),
+		"counters":            []byte(`{"Tag":{"count":5},"TaskTag":{"count":2},"Entry":{"count":1,"tags":{"last_value":2}}}`),
+		"translations":        []byte(`{"en":{"entities":{"Tag":{"singular":"Old"},"Entry":{"fields":{"tags":"Old","labels":"Old","note":"Keep"}}}}}`),
+		"collaboration": []byte(`{"mp_record_feed/a":{"object_id":"Entry","changes":{"tags":{},"labels":{},"note":{}}},
+			"mp_record_feed/b":{"object_id":"Tag","changes":{"name":{}}}}`),
+	}}
+	archive.omitLegacyTags()
+	for _, ignored := range []string{"entity:Tag", "records:Tag", "layout:Tag:list", "entity:TaskTag", "records:TaskTag"} {
+		if _, ok := archive.sections[ignored]; ok {
+			t.Fatal("tag section still selectable", ignored)
+		}
+	}
+	files := fstest.MapFS{}
+	current := entityCatalog(t, files)
+	plan, err := archive.prepareRestore(current, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grants := plan.Policies["Entry"].Grants
+	if len(plan.Warnings) != 0 || len(grants) != 1 || len(grants[0].FieldAccess) != 0 {
+		t.Fatal(plan.Warnings, grants)
+	}
+	if string(plan.Sections["counters"]) != `{"Entry":{"count":1}}` {
+		t.Fatal("only ordinary record counters should remain")
+	}
+	history, err := sectionRows(plan.Sections, "collaboration")
+	if err != nil || len(history) != 1 || len(property(history["mp_record_feed/a"], "changes")) != 1 ||
+		property(history["mp_record_feed/a"], "changes")["note"] == nil {
+		t.Fatal(err, history)
+	}
+	candidate := publishLegacyCaptions(t, current, files, plan.ImportDefinitions, plan.Sections)
+	if candidate.TitleField("Entry") != "name" || !slices.Equal(candidate.RelationTargets("Entry", "related"), []string{"Entry"}) {
+		t.Fatal("only the ordinary title and relation target should remain")
+	}
+	text := candidate.Translations("Entry")["en"]
+	if candidate.TagField("Entry") != "tags" || text.Fields["note"] != "Keep" || text.Fields["tags"] != "" || text.Fields["labels"] != "" {
+		t.Fatal(text)
+	}
+	pages, refs, err := archive.rows(candidate, map[string][]byte{"records:Entry": archive.sections["records:Entry"]}, nil)
+	if err != nil || len(refs) != 0 || len(pages) != 1 || pages[0][0].Values["note"] != "Keep" || pages[0][0].Values["tags"] != nil {
+		t.Fatal(err, refs, pages)
+	}
+	rows, err := plan.RecordRows(candidate)
+	if err != nil || len(rows) != 2 || len(rows[0].Data.Relations) != 0 || len(rows[1].Data.Relations) != 0 ||
+		rows[0].Data.Columns["note"] != "Keep" || rows[0].Data.Columns["tags"] != nil {
+		t.Fatal(err, rows)
+	}
+	display, err := plan.ConvertPresentation(candidate)
+	if err != nil || len(display.Warnings) != 0 || len(display.Layouts) != 1 ||
+		!slices.Equal(display.Layouts[0].Layout.Fields, []string{"note"}) {
+		t.Fatal(err, display)
+	}
+}
+
 func TestRestoreAccountIdentities(t *testing.T) {
 	admin, local, system, role := records.NewID(), records.NewID(), records.NewID(), records.NewID()
 	sections := map[string][]byte{"records:User": entityJSON(map[string]any{

@@ -1,6 +1,7 @@
 package migrations
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -57,7 +58,16 @@ func TestUpgradeUnchangedCBBAEDCPhysicalModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	definition, err := json.Marshal(prior.Definitions())
+	// The modern compiler installs system tags on every object. The old
+	// digest and its projection must agree before the subsequent publication.
+	historical = prior.Definitions()
+	for object, spec := range historical.Objects {
+		field := prior.TagField(object)
+		delete(spec.Fields, field)
+		delete(historical.Protection["objects/"+object].Fields, field)
+		delete(next.Tables[schema.ObjectTable(object)], schema.AttributeColumn(field))
+	}
+	definition, err := json.Marshal(historical)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,6 +146,80 @@ func checkSQL(t *testing.T, pool *pgxpool.Pool, query string, args ...any) {
 	if err := pool.QueryRow(t.Context(), query, args...).Scan(&ok); err != nil || !ok {
 		t.Fatalf("%s: %v, %v", query, ok, err)
 	}
+}
+
+func TestUpgradeManagedTags(t *testing.T) {
+	ctx := t.Context()
+	pool := fixture.Database(t)
+	executor := Executor{Pool: pool}
+	catalog := upgradedCatalog(t, `{}`)
+	prior := catalog.Definitions()
+	model, err := schema.Project(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Reconstruct both released shapes. Task has only its relation, while
+	// Payment received the interim multi_enum alongside the CRM relation.
+	for object, target := range map[string]string{"Task": "TaskTag", "Payment": "Tag"} {
+		owner, edge, table := schema.ObjectTable(object), schema.RelationTable(object, "tags"), schema.ObjectTable(target)
+		o := prior.Objects[object]
+		member := metadata.Field{Type: "relation_many"}
+		name := metadata.Field{Type: "short_text", Settings: map[string]json.RawMessage{"required": []byte("true")}}
+		settings := map[string]json.RawMessage{"titleField": []byte(`"name"`)}
+		if object == "Payment" {
+			settings["showNavigation"] = []byte("false")
+			member.Settings = map[string]json.RawMessage{"presentation": []byte(`{"compact":false,"copyable":false,"create":false,"detail":false,"layoutEditor":false,"list":false}`)}
+			o.Fields["crmTags"] = o.Fields["tags"]
+			model.Tables[owner]["a_crm_tags"] = "jsonb"
+		}
+		delete(model.Tables[owner], "a_tags")
+		o.Fields["tags"] = member
+		o.Relations["tags"] = metadata.Relation{Targets: []string{target}}
+		prior.Objects[target] = metadata.Object{Settings: settings, Fields: map[string]metadata.Field{"name": name}}
+		model.Tables[table] = map[string]string{"a_name": "text", "in_trash": "boolean"}
+		model.Tables[edge] = map[string]string{"source_id": "uuid", "target_id": "uuid"}
+		model.References[edge] = map[string]string{"source_id": owner, "target_id": table}
+	}
+	definition, err := json.Marshal(prior)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted, err := executor.Apply(ctx, schema.Publication{Definition: definition, Model: model})
+	if err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, pool, `INSERT INTO mpcrm_data.record_identity(id,object_key) VALUES(gen_random_uuid(),'User'),(gen_random_uuid(),'Payment');
+ INSERT INTO mpcrm_data.obj_user(id,a_name,a_user_type,a_created_at,a_updated_at,a_created_by_id,a_updated_by_id)
+ SELECT id,'example','user',now(),now(),id,id FROM mpcrm_data.record_identity WHERE object_key='User';
+ INSERT INTO mpcrm_data.obj_payment(id,a_crm_tags,a_created_at,a_updated_at,a_created_by_id,a_updated_by_id)
+ SELECT i.id,'["kept"]',now(),now(),u.id,u.id FROM mpcrm_data.record_identity i,mpcrm_data.obj_user u WHERE i.object_key='Payment';
+ INSERT INTO mpcrm_data.obj_tag(id,a_name) VALUES(gen_random_uuid(),'occupied');
+ INSERT INTO mpcrm_data.rel_payment__tags(id,source_id,target_id)
+ SELECT gen_random_uuid(),p.id,t.id FROM mpcrm_data.obj_payment p,mpcrm_data.obj_tag t`)
+	verify := func(ctx context.Context, p schema.Publication) (string, error) {
+		return Verify(ctx, pool, p, nil)
+	}
+	if err := schema.Publish(ctx, catalog, accepted, verify); !errors.Is(err, ErrMigrationRequired) {
+		t.Fatal("expected supported migration", err)
+	}
+	if err := schema.Publish(ctx, catalog, accepted, executor.Apply); !errors.Is(err, ErrInvalidModel) {
+		t.Fatal("accepted occupied tag membership", err)
+	}
+	checkSQL(t, pool, `SELECT EXISTS (SELECT FROM mpcrm_data.rel_payment__tags)`)
+	execSQL(t, pool, `DELETE FROM mpcrm_data.rel_payment__tags`)
+	if err := schema.Publish(ctx, catalog, accepted, executor.Apply); !errors.Is(err, ErrInvalidModel) {
+		t.Fatal("accepted occupied tag storage", err)
+	}
+	checkSQL(t, pool, `SELECT to_regclass('mpcrm_data.rel_payment__tags') IS NOT NULL AND EXISTS (SELECT FROM mpcrm_data.obj_tag)`)
+	execSQL(t, pool, `DELETE FROM mpcrm_data.obj_tag`)
+	if err := schema.Publish(ctx, catalog, accepted, executor.Apply); err != nil {
+		t.Fatal(err)
+	}
+	if err := schema.Publish(ctx, catalog, "", verify); err != nil {
+		t.Fatal(err)
+	}
+	checkSQL(t, pool, `SELECT a_tags='["kept"]'::jsonb FROM mpcrm_data.obj_payment`)
+	checkSQL(t, pool, `SELECT to_regclass('mpcrm_data.obj_task_tag') IS NULL AND to_regclass('mpcrm_data.obj_tag') IS NULL`)
 }
 
 func TestRequiredChangePreservesLegacyNullAndIndexCoverage(t *testing.T) {

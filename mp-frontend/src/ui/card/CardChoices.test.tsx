@@ -125,12 +125,12 @@ it('accepts a tag inside a card field and lets Escape dismiss only the next entr
   const change = vi.fn()
   const { container } = render(
     <FieldSet layout="linear" stretch>
-      <CrmField label="Tags" fieldType="relation_many" dark={false}>
+      <CrmField label="Tags" fieldType="multi_enum" dark={false}>
         {control => <Tags create={create} change={change} control={control} />}
       </CrmField>
     </FieldSet>,
   )
-  const field = container.querySelector('[data-field-type="relation_many"]')
+  const field = container.querySelector('[data-field-type="multi_enum"]')
   const add = () => screen.getByRole('button', { name: 'Add tag' })
   await user.click(add())
   expect(field).toHaveAttribute('data-field-mode', 'edit')

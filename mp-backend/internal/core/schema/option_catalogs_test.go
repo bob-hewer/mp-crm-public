@@ -7,10 +7,21 @@ import (
 	"mpcrm/internal/core/metadata"
 )
 
-func TestSharedOptionTransitionsRetainStoredKeys(t *testing.T) {
-	catalog := func(items string) map[string]json.RawMessage {
-		return map[string]json.RawMessage{"optionCatalogs": json.RawMessage(`{"catalog":` + items + `}`)}
+func catalogsWithOptions(t *testing.T, data string) metadata.Definitions {
+	t.Helper()
+	var lists map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(data), &lists); err != nil {
+		t.Fatal(err)
 	}
+	d := metadata.Definitions{OptionCatalogs: map[string]metadata.OptionCatalog{}}
+	for id, options := range lists {
+		d.OptionCatalogs[id] = metadata.OptionCatalog{Name: id, Options: options}
+	}
+	return d
+}
+
+func TestSharedOptionTransitionsRetainStoredKeys(t *testing.T) {
+	catalog := func(items string) metadata.Definitions { return catalogsWithOptions(t, `{"catalog":`+items+`}`) }
 	old := catalog(`["open","closed"]`)
 	for _, pair := range []struct {
 		list    string
@@ -20,7 +31,7 @@ func TestSharedOptionTransitionsRetainStoredKeys(t *testing.T) {
 		{`["open"]`, false},
 		{`["open",{"key":"closed","id":"new"}]`, false},
 	} {
-		if err := stableSettings("Deal", "", old, catalog(pair.list), nil); (err == nil) != pair.allowed {
+		if err := checkCatalogTransition(old, catalog(pair.list)); (err == nil) != pair.allowed {
 			t.Errorf("%s: %v", pair.list, err)
 		}
 	}
@@ -36,9 +47,7 @@ func TestSharedOptionTransitionsRetainStoredKeys(t *testing.T) {
 }
 
 func TestEmptySharedCatalogTransitions(t *testing.T) {
-	catalogs := func(raw string) map[string]json.RawMessage {
-		return map[string]json.RawMessage{"optionCatalogs": json.RawMessage(raw)}
-	}
+	catalogs := func(raw string) metadata.Definitions { return catalogsWithOptions(t, raw) }
 	old := catalogs(`{"stage":[],"color":["red"]}`)
 	for _, tc := range []struct {
 		next    string
@@ -50,7 +59,7 @@ func TestEmptySharedCatalogTransitions(t *testing.T) {
 		{`{"color":["red"]}`, false},
 		{`{"stage":["won"],"color":[]}`, false},
 	} {
-		if err := stableSettings("Deal", "", old, catalogs(tc.next), nil); (err == nil) != tc.allowed {
+		if err := checkCatalogTransition(old, catalogs(tc.next)); (err == nil) != tc.allowed {
 			t.Errorf("%s: %v", tc.next, err)
 		}
 	}

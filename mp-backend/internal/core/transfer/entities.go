@@ -17,9 +17,13 @@ import (
 // ConvertEntities adapts only the selected physical definitions. The caller
 // publishes the resulting complete instance documents together through the
 // metadata manager. Unrelated archive sections have independent owners.
-func ConvertEntities(current *metadata.Catalog, sections map[string][]byte) (map[string]json.RawMessage, error) {
+func ConvertEntities(current *metadata.Catalog, sections map[string][]byte) (ImportDefinitions, error) {
+	return convertEntities(current, sections, false)
+}
+
+func convertEntities(current *metadata.Catalog, sections map[string][]byte, allCatalogs bool) (ImportDefinitions, error) {
 	if current == nil {
-		return nil, badEntity
+		return ImportDefinitions{}, badEntity
 	}
 	source := current.Definitions()
 	batch := map[string]*legacyEntity{}
@@ -30,7 +34,7 @@ func ConvertEntities(current *metadata.Catalog, sections map[string][]byte) (map
 			continue
 		}
 		if !metadata.ValidObjectKey(name) {
-			return nil, badEntity
+			return ImportDefinitions{}, badEntity
 		}
 		if _, exists := source.Objects[name]; exists && !current.ObjectAccess(name).Open {
 			problems.add(name, "", "legacy_managed")
@@ -49,11 +53,11 @@ func ConvertEntities(current *metadata.Catalog, sections map[string][]byte) (map
 		if raw, ok := sections["pipeline:"+name]; ok {
 			owner, err := readPipeline(name, raw)
 			if err != nil {
-				return nil, err
+				return ImportDefinitions{}, err
 			}
 			graph, err := owner.graph()
 			if err != nil {
-				return nil, err
+				return ImportDefinitions{}, err
 			}
 			entity.object.Settings["pipeline"] = graph
 		}
@@ -62,10 +66,7 @@ func ConvertEntities(current *metadata.Catalog, sections map[string][]byte) (map
 	// Resolve dependencies only after every selected object has decoded.
 	// An invalid target must not generate misleading errors on its peers.
 	if len(problems) > 0 {
-		return nil, problems
-	}
-	if len(batch) == 0 {
-		return map[string]json.RawMessage{}, nil
+		return ImportDefinitions{}, problems
 	}
 	names := slices.Sorted(maps.Keys(batch))
 	for _, name := range names {
@@ -74,10 +75,11 @@ func ConvertEntities(current *metadata.Catalog, sections map[string][]byte) (map
 		}
 	}
 	if len(problems) > 0 {
-		return nil, problems
+		return ImportDefinitions{}, problems
 	}
-	if err := bindEntityCatalogs(source, batch, sections["catalogs"]); err != nil {
-		return nil, err
+	catalogs, err := convertCatalogs(source, batch, sections["catalogs"], allCatalogs)
+	if err != nil {
+		return ImportDefinitions{}, err
 	}
 	changes := map[string]json.RawMessage{}
 	for _, name := range names {
@@ -91,15 +93,15 @@ func ConvertEntities(current *metadata.Catalog, sections map[string][]byte) (map
 		if changed {
 			raw, err := json.Marshal(doc)
 			if err != nil {
-				return nil, badEntity
+				return ImportDefinitions{}, badEntity
 			}
 			changes[name] = raw
 		}
 	}
 	if len(problems) > 0 {
-		return nil, problems
+		return ImportDefinitions{}, problems
 	}
-	return changes, nil
+	return ImportDefinitions{Objects: changes, Catalogs: catalogs}, nil
 }
 
 // Archive values may be sensitive. Never wrap parser or compiler messages
@@ -535,11 +537,6 @@ func (e *legacyEntity) merge(current *metadata.Catalog, prior metadata.Object, e
 	indexes := current.Indexes(e.name)
 	added := map[string]bool{}
 	for name, setting := range obj.Settings {
-		if name == "optionCatalogs" {
-			// bindEntityCatalogs only adds previously unknown IDs.
-			prior.Settings[name] = setting
-			continue
-		}
 		if !bytes.Equal(prior.Settings[name], setting) {
 			return obj, false, badEntity
 		}
@@ -581,7 +578,8 @@ func (e *legacyEntity) merge(current *metadata.Catalog, prior metadata.Object, e
 	if indexed {
 		prior.Settings["indexes"] = entityJSON(indexes)
 	}
-	for _, key := range []string{"createdAt", "updatedAt", "createdBy", "updatedBy"} {
+	// Generated fields do not belong in an instance override.
+	for _, key := range []string{"createdAt", "updatedAt", "createdBy", "updatedBy", "tags"} {
 		delete(prior.Fields, key)
 		delete(prior.Relations, key)
 	}
@@ -630,55 +628,48 @@ func entityOptions(raw any, active bool) ([]map[string]any, error) {
 	return result, nil
 }
 
-// A shared catalog must be authored once. Reuse an existing owner when
-// importing additional consumers, checking the source items on a retry.
-func bindEntityCatalogs(defs metadata.Definitions, batch map[string]*legacyEntity, raw []byte) error {
-	consumers := map[string]*legacyEntity{}
+// A full restore includes standalone catalogs. An explicit subset brings
+// along only references from the selected definitions, once per UUID.
+func convertCatalogs(defs metadata.Definitions, batch map[string]*legacyEntity, raw []byte, all bool) (map[string]json.RawMessage, error) {
+	consumers := map[string]string{}
 	for _, name := range slices.Sorted(maps.Keys(batch)) {
 		for id := range batch[name].catalogs {
-			if consumers[id] == nil {
-				consumers[id] = batch[name]
+			if consumers[id] == "" {
+				consumers[id] = name
 			}
 		}
 	}
-	if len(consumers) == 0 {
-		return nil
-	}
-	installed := map[string]json.RawMessage{}
-	for _, o := range defs.Objects {
-		if lists := o.Settings["optionCatalogs"]; lists != nil && json.Unmarshal(lists, &installed) != nil {
-			return badEntity
-		}
+	if !all && len(consumers) == 0 {
+		return nil, nil
 	}
 	var catalogs []any
 	if raw != nil {
 		value, err := jsonutil.ParseValue(raw)
-		if err != nil {
-			return badEntity
-		}
 		var ok bool
-		catalogs, ok = value.([]any)
-		if !ok {
-			return badEntity
+		if catalogs, ok = value.([]any); err != nil || !ok {
+			return nil, badEntity
 		}
 	}
 	used := map[string]bool{}
-	additions := map[*legacyEntity]map[string]json.RawMessage{}
+	additions := map[string]json.RawMessage{}
 	for _, item := range catalogs {
 		m, _ := item.(map[string]any)
-		id, _ := m["id"].(string)
+		id := stringValue(m, "id")
 		target := consumers[id]
-		if target == nil {
+		if target == "" && !all {
 			continue
 		}
-		if used[id] || !entityKeys(m, "id", "key", "label", "active", "items") {
+		if used[id] || !metadata.ValidCatalogID(id) || !entityKeys(m, "id", "key", "label", "active", "items") {
+			if target == "" {
+				return nil, badEntity
+			}
 			var issues entityIssues
 			code := "legacy_definition"
-			if owner, ok := m["owner"].(map[string]any); ok && owner["kind"] == "pipeline" {
+			if stringValue(property(m, "owner"), "kind") == "pipeline" {
 				code = "legacy_pipeline"
 			}
-			issues.add(target.name, "", code)
-			return issues
+			issues.add(target, "", code)
+			return nil, issues
 		}
 		used[id] = true
 		active := true
@@ -686,35 +677,33 @@ func bindEntityCatalogs(defs metadata.Definitions, batch map[string]*legacyEntit
 			var ok bool
 			active, ok = v.(bool)
 			if !ok {
-				return badEntity
+				return nil, badEntity
 			}
 		}
 		options, err := entityOptions(m["items"], active)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if current := installed[id]; current != nil {
-			if !bytes.Equal(current, entityJSON(options)) {
-				return badEntity
+		name := strings.TrimSpace(stringValue(m, "label"))
+		if name == "" {
+			name = strings.TrimSpace(stringValue(m, "key"))
+		}
+		if name == "" {
+			return nil, badEntity
+		}
+		doc := entityJSON(metadata.OptionCatalog{Name: name, Options: entityJSON(options)})
+		if current, exists := defs.OptionCatalogs[id]; exists {
+			if !sameCatalog(current, doc) {
+				return nil, badEntity
 			}
-			continue
+		} else {
+			additions[id] = doc
 		}
-		if additions[target] == nil {
-			lists := map[string]json.RawMessage{}
-			if raw := defs.Objects[target.name].Settings["optionCatalogs"]; raw != nil && json.Unmarshal(raw, &lists) != nil {
-				return badEntity
-			}
-			additions[target] = lists
-		}
-		additions[target][id] = entityJSON(options)
 	}
 	for id := range consumers {
-		if !used[id] && installed[id] == nil {
-			return badEntity
+		if _, installed := defs.OptionCatalogs[id]; !used[id] && !installed {
+			return nil, badEntity
 		}
 	}
-	for target, items := range additions {
-		target.object.Settings["optionCatalogs"] = entityJSON(items)
-	}
-	return nil
+	return additions, nil
 }

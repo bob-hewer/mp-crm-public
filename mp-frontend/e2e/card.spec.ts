@@ -139,7 +139,7 @@ test('keeps edits and favorites per record, including a two-line title and separ
   await expect(title).toHaveValue('Новое имя')
 })
 
-test('shows enum pills, many-to-many tags, editor tools and stage controls', async ({ page }) => {
+test('shows enum pills, multi-select tags, editor tools and stage controls', async ({ page }) => {
   const priority = page.getByRole('combobox', { name: 'Приоритет' })
   await expect(priority.locator('.tag-frame svg')).toHaveCount(1)
   await priority.hover()
@@ -304,10 +304,10 @@ test('keeps entered text across locales and offers manual settings export when c
 test('opening the tag editor in place preserves the chip and field positions without a visible caption', async ({ page }) => {
   // The floating Storybook settings panel covers the tag trigger at 280px.
   await page.getByRole('button', { name: 'Свернуть панель' }).click()
-  const field = page.locator('[data-field-type="relation_many"]')
+  const field = page.locator('[data-card-tags] [data-field-type="multi_enum"]')
   const add = field.getByRole('button', { name: 'Добавить тег' })
   const input = field.getByRole('combobox', { name: 'Название тега' })
-  const geometry = () => page.locator('[data-field-type="relation_many"] .tag-frame, [data-field-type="rich_text"]')
+  const geometry = () => page.locator('[data-card-tags] .tag-frame, [data-field-type="rich_text"]')
     .evaluateAll(nodes => nodes.map(node => {
       const { x, y, width, height } = node.getBoundingClientRect()
       return { x, y, width, height }

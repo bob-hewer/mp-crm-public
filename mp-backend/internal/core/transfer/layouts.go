@@ -266,6 +266,10 @@ func (c *sectionBuilder) skipField(raw string) bool {
 }
 
 func (c *sectionBuilder) accept(raw string) string {
+	if c.tags.field(c.object, raw) {
+		c.hasNativeField = true
+		return ""
+	}
 	if c.skipField(raw) {
 		return ""
 	}
@@ -401,6 +405,9 @@ func (b *presentationBuilder) cardLayout(doc oldLayout, sections map[string][]by
 		return SectionError("legacy_layout")
 	}
 	title := b.cat.TitleField(doc.Entity)
+	if doc.Entity == "Task" {
+		delete(doc.TaskFieldScopes, "tags")
+	}
 	for key, scope := range doc.TaskFieldScopes {
 		if scope != "all" && tasks.LayoutKey("detail", scope) == "" && !hiddenCardField(doc.Entity, key) && viewFieldKey(doc.Entity, key) != title {
 			b.WarnAt("legacy_layout_task_scope", WarningLocation{Object: doc.Entity, Section: doc.Kind, Field: key, Setting: "taskFieldScopes"})
@@ -441,7 +448,7 @@ func (b *presentationBuilder) matchesMobile(doc oldLayout, layout records.Layout
 	}
 	title := b.cat.TitleField(doc.Entity)
 	for _, raw := range doc.Fields {
-		if b.pipelines[doc.Entity].replacedFieldRole(raw) != "" {
+		if b.tags.field(doc.Entity, raw) || b.pipelines[doc.Entity].replacedFieldRole(raw) != "" {
 			continue
 		}
 		key := viewFieldKey(doc.Entity, raw)
@@ -614,9 +621,8 @@ func (b *presentationBuilder) viewLayout(doc oldLayout, shared *display) error {
 	return nil
 }
 
-// V1 always rendered tags and the description outside the task template.
-// Preserve a placement exported only in a template, without treating its
-// position as a difference between the list and the main layout.
+// V1 rendered both outside the task template. Only the description carries
+// over. Remove the old tag link before comparing the two layouts.
 func fixedTaskField(item oldWidget) bool {
 	return item.Field == "tags" || item.Field == "description" || item.Field == "descriptionMarkdown"
 }
@@ -655,7 +661,7 @@ func (b *presentationBuilder) taskLayouts(doc oldLayout, kind string, source old
 		for _, item := range items {
 			scope := scopes[item.Field]
 			commonField := scope != "" || fixedTaskField(item)
-			if item.Kind == "field" && commonField && !used[item.Field] {
+			if item.Kind == "field" && commonField && item.Field != "tags" && !used[item.Field] {
 				used[item.Field] = true
 				common = append(common, item)
 			}

@@ -180,7 +180,8 @@ func TestDynamicDraftStates(t *testing.T) {
 func TestDynamicRuleSnapshotsAndDraftLinks(t *testing.T) {
 	ctx := t.Context()
 	repo, _, p := recordFixture(t, fstest.MapFS{
-		"definition/objects/Quote.json": {Data: []byte(`{"settings":{"optionCatalogs":{"f47ac10b-58cc-4372-a567-0e02b2c3d479":["a","b"]}},"fields":{
+		"definition/catalogs/f47ac10b-58cc-4372-a567-0e02b2c3d479.json": {Data: []byte(`{"name":"Code","options":["a","b"]}`)},
+		"definition/objects/Quote.json": {Data: []byte(`{"fields":{
  "active":{"type":"boolean"},
  "note":{"type":"short_text","settings":{"required":true,"rules":{"required":[{"field":"active","op":"eq","value":false}]}}},
  "code":{"type":"enum","settings":{"optionSource":{"kind":"catalog","catalogId":"f47ac10b-58cc-4372-a567-0e02b2c3d479"},"optionRules":[{"input":"persisted","conditions":[{"field":"active","op":"eq","value":true}],"optionKeys":["b"]}]}},

@@ -171,13 +171,14 @@ const descriptor = { object: 'Task', revision: 'r', maxHops: 1, titleField: 'nam
 const catalog = ['Task', 'TaskList', 'TaskFolder'].map(object => ({
   object, navigation: object === 'Task', actions: ['read', 'create', 'update', 'relate'],
 }))
-function loadTasks(other: (path: string, body: Record<string, unknown>, init: RequestInit) => Response, scope = 'all') {
+function loadTasks(other: (path: string, body: Record<string, unknown>, init: RequestInit) => Response | Promise<Response>,
+  scope = 'all', schema = descriptor) {
   const { wrapper, fetch } = setup()
   fetch.mockImplementation(async (url, init) => {
     const path = init.method + ' ' + url.slice('/api/web/'.length)
     const body = init.body ? JSON.parse(String(init.body)) : undefined
     if (init.method !== 'GET') expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('session')
-    if (path === 'GET records/Task/schema') return Response.json(descriptor)
+    if (path === 'GET records/Task/schema') return Response.json(schema)
     if (path === 'POST tasks/query') return Response.json({ items: [task], unseen: [first] })
     if (path === 'POST records/Task/capabilities') return Response.json({
       revision: 'r', items: [{ id: first, version: 3, actions: ['read', 'update', 'relate'] }],
@@ -215,6 +216,64 @@ it.each<{ field: string; values: RecordValues; allowed: string; revoked: string 
   await click('Refresh')
   expect(reload).toHaveBeenCalledOnce()
   expect(calls().map(call => call.url)).toEqual(['/api/web/tasks/preview'])
+})
+
+it.each(['draft', 'saved'])('uses the shared tag catalog while editing a %s task', async mode => {
+  const schema = { ...descriptor, tagField: 'tags', fields: { ...descriptor.fields,
+    tags: { ...field('tags', 'multi_enum'), multiple: true },
+  } }
+  const draft = mode === 'draft'
+  const option = { key: 'pechat', label: 'Печать', active: true, color: '#64748b' }
+  const items: typeof option[] = []
+  let accept!: (response: Response) => void
+  const creating = new Promise<Response>(resolve => { accept = resolve })
+  const requests: object[] = []
+  const writes: string[] = []
+  loadTasks((path, body) => {
+    if (path === 'GET tags') return Response.json({ version: items.length, items })
+    if (path === 'POST tags') {
+      requests.push(body)
+      return creating
+    }
+    if (path === 'POST records/Task/drafts') return Response.json({ id: second, revision: 3, values: {} })
+    writes.push(path)
+    if (path === 'PATCH records/Task/drafts/' + second) {
+      expect(body).toEqual({ revision: 3, values: { name: 'Print', tags: ['pechat'] } })
+      return Response.json({ id: second, revision: 4, values: body.values })
+    }
+    if (path === 'POST records/Task/drafts/' + second + '/save') {
+      expect(body).toEqual({ revision: 4 })
+      return Response.json({ ...task, id: second })
+    }
+    expect(body).toEqual({ changes: [{ id: first, version: 3, values: { tags: ['pechat'] } }] })
+    return Response.json({ items: [{ ...task, version: 4, values: { ...task.values, tags: ['pechat'] } }] })
+  }, 'all', schema)
+  if (draft) {
+    await click('Quick task')
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: 'Print' } })
+  } else {
+    await click('Task actions · Prepare notes')
+    await click('Edit and assign', 'menuitem')
+  }
+  await click('Add tag')
+  await userEvent.keyboard('Печать{Enter}')
+  const submit = draft ? 'Create' : 'Preview changes'
+  await waitFor(() => expect(requests).toEqual([{ object: 'Task', id: draft ? second : first,
+    ...(draft && { draftRevision: 3 }), label: 'Печать' }]))
+  expect(screen.getByRole('button', { name: submit })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+  items.push(option)
+  accept(Response.json({ key: option.key, version: 1, items }))
+  await screen.findByRole('button', { name: 'Remove tag Печать' })
+  await click(submit)
+  if (!draft) {
+    await screen.findByText('Proposed changes')
+    expect(await screen.findByText('Печать')).toBeVisible()
+    await click('Apply changes')
+  }
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(writes).toEqual(draft ? ['PATCH records/Task/drafts/' + second, 'POST records/Task/drafts/' + second + '/save'] :
+    ['POST tasks/preview', 'POST tasks/apply'])
 })
 
 it.each(['member', 'owner'])('creates a private task for the list %s with a versioned draft', async mode => {

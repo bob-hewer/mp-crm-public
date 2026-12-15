@@ -419,8 +419,8 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		"BatchItem": batchItemDefinition(t, 0, "memo"),
 		"BatchLink": json.RawMessage(`{"settings":{"indexes":{"groups":[{"fields":["item","name"],"unique":true}]}},"fields":{"item":{"type":"relation"}},"relations":{"item":{"targets":["BatchItem"]}}}`),
 		"Team":      json.RawMessage(`{"fields":{"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"team"}}}`),
-		"Ticket":    json.RawMessage(`{"fields":{"budget":{"type":"currency"},"team":{"type":"relation"},"tags":{"type":"relation_many"}},"relations":{"team":{"targets":["Team"]},"tags":{"targets":["Tag"]}}}`),
-		"Tag":       json.RawMessage(`{"settings":{"indexes":{"fields":[{"field":"code","unique":true,"dedup":true}]}},"fields":{"code":{"type":"short_text"},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),
+		"Ticket":    json.RawMessage(`{"fields":{"budget":{"type":"currency"},"team":{"type":"relation"},"markers":{"type":"relation_many"}},"relations":{"team":{"targets":["Team"]},"markers":{"targets":["Tag"]}}}`),
+		"Tag":       json.RawMessage(`{"settings":{"indexes":{"fields":[{"field":"code","unique":true,"dedup":true}]}},"fields":{"code":{"type":"short_text"},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"markers"}}}`),
 	}}, 200, nil)
 	groupID, revision := checkIndexManager(t, web, "memo")
 	// The server owns the ID. An edit changes the group's members while
@@ -697,7 +697,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		return []records.Node{{Object: "Team", ID: g.team, Values: objectMap{"name": "Engineering"}}, {Object: "Tag", ID: g.first, Values: objectMap{"name": "Priority", "code": "early-" + g.first}}, {Object: "Tag", ID: g.last, Values: objectMap{"name": "Urgent", "code": "late-" + g.last}}}
 	}
 	rootValues := func(g graphIDs) objectMap {
-		return objectMap{"name": "Deploy", "budgetValue": "2345.67", "budgetCurrency": "RUB", "teamId": g.team, "tags": []objectMap{{"id": g.first}, {"id": g.last}}}
+		return objectMap{"name": "Deploy", "budgetValue": "2345.67", "budgetCurrency": "RUB", "teamId": g.team, "markers": []objectMap{{"id": g.first}, {"id": g.last}}}
 	}
 	graph := func(g graphIDs, raw objectMap, related []records.Node) objectMap {
 		return objectMap{"id": g.ticket, "values": raw, "related": related}
@@ -747,7 +747,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	if _, nested := loaded.Values["budget"]; nested {
 		t.Fatal("singular compound is nested")
 	}
-	assertLinks(t, loaded, "tags", map[string]string{g.first: "Priority", g.last: "Urgent"})
+	assertLinks(t, loaded, "markers", map[string]string{g.first: "Priority", g.last: "Urgent"})
 	for _, ref := range []struct{ object, id string }{{"Team", g.team}, {"Tag", g.first}, {"Tag", g.last}} {
 		assertLinks(t, web.get(ref.object, ref.id), "tickets", map[string]string{g.ticket: "Deploy"})
 	}
@@ -762,14 +762,14 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	// A real three-level path traverses the inverse FK and then the forward edge table.
 	team2, child, leaf := web.draft("Team"), web.draft("Ticket"), web.draft("Tag")
 	web.call("POST", web.recordsPath("Team"), objectMap{"id": team2, "values": objectMap{"name": "Quality", "tickets": []objectMap{{"id": child}}}, "related": []records.Node{
-		{Object: "Ticket", ID: child, Values: objectMap{"name": "Inspect", "tags": []objectMap{{"id": leaf}}}},
+		{Object: "Ticket", ID: child, Values: objectMap{"name": "Inspect", "markers": []objectMap{{"id": leaf}}}},
 		{Object: "Tag", ID: leaf, Values: objectMap{"name": "Review"}},
 	}}, 201, nil)
 	depthTwo := public.get("Ticket", child)
 	if depthTwo.Values["teamId"] != team2 || depthTwo.Values["teamName"] != "Quality" {
 		t.Fatal("inverse FK was not saved")
 	}
-	assertLinks(t, depthTwo, "tags", map[string]string{leaf: "Review"})
+	assertLinks(t, depthTwo, "markers", map[string]string{leaf: "Review"})
 	assertLinks(t, public.get("Tag", leaf), "tickets", map[string]string{child: "Inspect"})
 	testLiveCardMemberEdit(t, web, team2, depthTwo)
 
@@ -781,19 +781,19 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	if latest.Values["name"] != "Shipped" || latest.Version <= loaded.Version {
 		t.Fatal("stale update changed record")
 	}
-	public.call("PUT", publicURL+"/relations/tags", objectMap{"version": latest.Version, "values": objectMap{"tags": []objectMap{{"id": g.last}}}}, 200, nil)
+	public.call("PUT", publicURL+"/relations/markers", objectMap{"version": latest.Version, "values": objectMap{"markers": []objectMap{{"id": g.last}}}}, 200, nil)
 	var links records.Row
-	public.call("GET", publicURL+"/relations/tags", nil, 200, &links)
+	public.call("GET", publicURL+"/relations/markers", nil, 200, &links)
 	if links.ID != g.ticket || len(links.RelationAccess) != 0 || len(links.Values) != 1 {
 		t.Fatal("relation read did not return a scoped record")
 	}
-	assertLinks(t, links, "tags", map[string]string{g.last: "Urgent"})
-	assertLinks(t, web.get("Ticket", g.ticket), "tags", map[string]string{g.last: "Urgent"})
+	assertLinks(t, links, "markers", map[string]string{g.last: "Urgent"})
+	assertLinks(t, web.get("Ticket", g.ticket), "markers", map[string]string{g.last: "Urgent"})
 	assertLinks(t, web.get("Tag", g.first), "tickets", map[string]string{})
 	// Mutating one membership preserves other links. Retrying an achieved
 	// mutation with the current version does not advance either endpoint.
 	targetURL := func(client recordHTTPFixture, version int64) string {
-		return fmt.Sprintf("%s/%s/relations/tags/Tag/%s?version=%d", client.recordsPath("Ticket"), g.ticket, g.first, version)
+		return fmt.Sprintf("%s/%s/relations/markers/Tag/%s?version=%d", client.recordsPath("Ticket"), g.ticket, g.first, version)
 	}
 	before := web.get("Ticket", g.ticket)
 	var linked records.Row
@@ -801,7 +801,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	if linked.ID != g.ticket || len(linked.Values) != 1 || linked.Version <= before.Version {
 		t.Fatalf("invalid membership creation result: %+v", linked)
 	}
-	assertLinks(t, linked, "tags", map[string]string{g.first: "Priority", g.last: "Urgent"})
+	assertLinks(t, linked, "markers", map[string]string{g.first: "Priority", g.last: "Urgent"})
 	targetLinked := web.get("Tag", g.first)
 	assertLinks(t, targetLinked, "tickets", map[string]string{g.ticket: "Shipped"})
 	var repeated records.Row
@@ -809,13 +809,13 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	if repeated.Version != linked.Version || public.get("Tag", g.first).Version != targetLinked.Version {
 		t.Fatal("repeated membership creation advanced a version")
 	}
-	assertLinks(t, repeated, "tags", map[string]string{g.first: "Priority", g.last: "Urgent"})
+	assertLinks(t, repeated, "markers", map[string]string{g.first: "Priority", g.last: "Urgent"})
 	web.call("DELETE", targetURL(web, repeated.Version), nil, 204, nil)
 	unlinked := public.get("Ticket", g.ticket)
 	if unlinked.Version <= repeated.Version {
 		t.Fatal("membership removal left source version unchanged")
 	}
-	assertLinks(t, unlinked, "tags", map[string]string{g.last: "Urgent"})
+	assertLinks(t, unlinked, "markers", map[string]string{g.last: "Urgent"})
 	targetCleared := web.get("Tag", g.first)
 	assertLinks(t, targetCleared, "tickets", map[string]string{})
 	public.call("DELETE", targetURL(public, unlinked.Version), nil, 204, nil)
@@ -823,8 +823,8 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	if latest.Version != unlinked.Version || public.get("Tag", g.first).Version != targetCleared.Version {
 		t.Fatal("repeated membership removal advanced a version")
 	}
-	assertLinks(t, latest, "tags", map[string]string{g.last: "Urgent"})
-	web.call("DELETE", web.recordsPath("Ticket")+"/"+g.ticket+"/relations/tags?version="+fmt.Sprint(latest.Version), nil, 204, nil)
+	assertLinks(t, latest, "markers", map[string]string{g.last: "Urgent"})
+	web.call("DELETE", web.recordsPath("Ticket")+"/"+g.ticket+"/relations/markers?version="+fmt.Sprint(latest.Version), nil, 204, nil)
 	assertLinks(t, public.get("Tag", g.last), "tickets", map[string]string{})
 	var list struct {
 		Items         []records.Row
@@ -847,7 +847,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	}
 	web.call("GET", manager, nil, 200, &catalog)
 	web.call("POST", manager, objectMap{"revision": catalog.Revision, "objects": map[string]json.RawMessage{
-		"Tag": json.RawMessage(`{"settings":{"indexes":{"fields":[{"field":"code","unique":true,"dedup":true}]}},"fields":{"reference":{"type":"short_text","settings":{"required":true}},"code":{"type":"short_text"},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),
+		"Tag": json.RawMessage(`{"settings":{"indexes":{"fields":[{"field":"code","unique":true,"dedup":true}]}},"fields":{"reference":{"type":"short_text","settings":{"required":true}},"code":{"type":"short_text"},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"markers"}}}`),
 	}}, 200, nil)
 	if afterField, err := os.ReadFile(aclFile); err != nil || !bytes.Equal(afterField, beforeField) {
 		t.Fatalf("adding a field rewrote the object's ACL: %v, %s", err, afterField)

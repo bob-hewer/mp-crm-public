@@ -81,10 +81,10 @@ func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (r
 			}
 			field.Settings["translations"], _ = json.Marshal(captions)
 		}
-		view.Fields[key] = field
-		if t.actor.KeyID == "" && len(field.Targets) == 1 && t.cat.IsTagMembership(object, key) {
+		if key == t.cat.TagField(object) {
 			view.TagField = key
 		}
+		view.Fields[key] = field
 		if partial {
 			if field.Program != nil {
 				for _, path := range field.Program.Dependencies {
@@ -265,6 +265,20 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 			}
 			out.Settings[name] = raw
 		}
+	}
+	if key == t.cat.TagField(object) {
+		catalog, err := t.tagCatalog()
+		if err != nil {
+			return out, err
+		}
+		out.Settings["options"], err = json.Marshal(catalog.Items)
+		if err != nil {
+			return out, err
+		}
+		out.Settings["presentation"] = f.Settings["presentation"]
+		// The key codec is extensible only inside the server. Submitted choices
+		// are always checked against the live catalog before a write.
+		delete(out.Settings, "allowCustomOptions")
 	}
 	can := func(action string) bool {
 		if object == "User" || !canWrite || !d.AllowsObject(object, action) || !records.WritableField(t.cat, t.actor, object, key, action == "create") {

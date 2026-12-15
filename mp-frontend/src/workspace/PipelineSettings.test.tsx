@@ -180,7 +180,7 @@ it('requires confirmation to disable a pipeline and keeps the original stage fie
   expect(screen.getByRole('button', { name: 'Enable pipeline' })).toBeVisible()
 })
 
-it('allows activating stages from a shared list defined on another object without copying it locally', async () => {
+it('allows activating stages from a shared list without copying it locally', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ object: 'Order', revision: 'one', maxHops: 2, fields: {} })))
   const change = vi.fn<(next: Definition) => void>()
   const id = 'cfc047b3-2284-47de-be2a-86757f959940'
@@ -188,7 +188,7 @@ it('allows activating stages from a shared list defined on another object withou
   function Editor() {
     const [definition, set] = useState<Definition>(source)
     return <PipelineSettings dark={false} object="Order" definition={definition} csrfToken="session" allowNewField={false}
-      catalogs={{ [id]: [{ key: 'start', label: 'Received' }, 'accepted', 'rejected'] }}
+      catalogs={{ [id]: { name: 'Stages', options: [{ key: 'start', label: 'Received' }, 'accepted', 'rejected'] } }}
       onChange={next => { set(next); change(next) }} />
   }
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>

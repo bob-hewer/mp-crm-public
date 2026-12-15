@@ -10,7 +10,7 @@ import { preparationAvailable } from './BuilderPlan'
 import { changeDecision, parsePackage } from './builder-transfer'
 import { aggregateChoices, calculationPaths } from './builder-calculation'
 import { catalog, recordSchema, translateCatalog, translateSchema } from './schema'
-import { compileFields, fieldProblem, ImpreciseSource, newField, newObjectDefinitions, sourceFor } from './builder-model'
+import { catalogLabels, compileFields, fieldProblem, ImpreciseSource, newField, sourceFor } from './builder-model'
 
 // JSDOM cannot measure Monaco. Chromium exercises the real editor, caret and insertion menu.
 vi.mock('../ui/MonacoEditor', () => ({
@@ -26,6 +26,8 @@ const entry = { key: 'Order', open: true, addFields: true, addRelations: true,
   fields: [{ key: 'name', open: true }], properties: [{ path: '/settings/label', editable: true, value: 'Orders' }] }
 const metadata = { revision, relationTargets: [], fieldTypes: [{ key: 'short_text', instanceOpen: true }], objects: [] }
 const path = '/api/web/admin/metadata'
+const tagsPath = '/api/web/tags'
+const emptyTags = { version: 0, items: [] }
 
 function mount(handler: (url: string, init: RequestInit) => Response, object?: string, rights: { admin?: boolean; canManage?: boolean } = {}) {
   const calls = vi.fn(async (url: string, init: RequestInit) => handler(url, init))
@@ -55,9 +57,7 @@ it('resolves a shared catalog default in the live field without copying the opti
   const options = [{ key: 'std', label: 'Standard' }, { key: 'fast', label: 'Express' }]
   const { calls } = mount((_, init) => init.method === 'GET' ? Response.json({
     ...metadata,
-    objects: [{ ...entry, properties: [...entry.properties, {
-      path: '/settings/optionCatalogs', editable: true, value: { [catalogId]: options },
-    }] }],
+    optionCatalogs: { [catalogId]: { name: 'Delivery methods', options } },
     fieldTypes: [{ key: 'enum', instanceOpen: true,
       properties: [{ path: '/settings/defaultValue', editable: true }],
       composition: { attributes: [{ suffix: '', storage: 'column', role: 'value', kind: 'text' }] },
@@ -69,7 +69,7 @@ it('resolves a shared catalog default in the live field without copying the opti
   await input('Field name', 'Delivery')
   await input('Field key', 'delivery')
   await user.click(screen.getByRole('combobox', { name: 'Choice source' }))
-  await user.click(await screen.findByRole('option', { name: /Standard/ }))
+  await user.click(await screen.findByRole('option', { name: 'Delivery methods' }))
   await user.click(screen.getByRole('combobox', { name: 'Default value' }))
   await user.click(await screen.findByRole('option', { name: 'Standard' }))
   await click('Try field')
@@ -86,27 +86,10 @@ it('resolves a shared catalog default in the live field without copying the opti
   })
 })
 
-it('proposes a tag catalog once and keeps existing field names and restricted catalogs intact', () => {
-  const first = { ...metadata, fieldTypes: [...metadata.fieldTypes, { key: 'relation_many', instanceOpen: true }] }
-  const initial = newObjectDefinitions(first, 'Order', {})
-  expect(initial.Tag.settings?.showNavigation).toBe(false)
-  expect(initial.Order.relations?.tags).toEqual({ targets: ['Tag'] })
-  expect(initial.Order.fields?.tags.settings?.presentation).toMatchObject({ list: false, layoutEditor: false })
-  const catalog = { ...entry, key: 'Tag', fields: [{ key: 'name', open: true,
-    properties: [{ path: '/type', value: 'short_text', editable: true }] }] }
-  const manager = { ...first, objects: [catalog], relationTargets: ['Tag'] }
-  const doc = { fields: { tags: { type: 'short_text' }, crmTagsIds: { type: 'integer' } } }
-  const next = newObjectDefinitions(manager, 'Contact', doc)
-  expect(next.Tag).toBeUndefined()
-  expect(next.Contact.fields).toMatchObject(doc.fields)
-  expect(next.Contact.relations).toEqual({ crmTags2: { targets: ['Tag'] } })
-  expect(newObjectDefinitions({ ...manager, relationTargets: [] }, 'Contact', doc)).toEqual({ Contact: doc })
-  expect(newObjectDefinitions(first, 'Tag', doc)).toEqual({ Tag: doc })
-})
-
 it('previews a new object and publishes the exact reviewed request only after confirmation', async () => {
   const { calls, published } = mount((url, init) => {
-    if (init.method === 'GET') return Response.json(metadata)
+    if (init.method === 'GET') return Response.json({ ...metadata,
+      fieldTypes: [...metadata.fieldTypes, { key: 'relation_many', instanceOpen: true }] })
     if (url === path + '/preview') return Response.json({ revision, candidate, objects: [entry] })
     return Response.json({ revision: candidate })
   })
@@ -525,6 +508,9 @@ it('keeps option keys, colors and inactive status when renaming an existing choi
 
 it('assigns a shared catalog without duplicating its options on the field', () => {
   const catalog = '943bc2b1-7060-4264-8e47-305ed4f492f4'
+  const other = '8d4541b6-6b88-4a55-b4fa-3067dea576f4'
+  const lists = catalogLabels({ [catalog]: { name: 'Kinds', options: [] }, [other]: { name: 'Kinds', options: [] } })
+  expect([...lists.values()]).toEqual(['Kinds · ' + catalog, 'Kinds · ' + other])
   const field = { ...newField(), type: 'enum', key: 'kind', label: 'Kind', options: 'ignored', catalog }
   expect(fieldProblem(field, [field], new Set(), new Map())).toBeUndefined()
   expect(compileFields({}, 'Deals', [field]).fields.kind.settings).toEqual({
@@ -625,13 +611,16 @@ it('distinguishes unsupported files and JSON limits from the separate ZIP limit 
 it('previews a schema-only JSON import, preserves numeric tokens and confirms the same package and digest', async () => {
   const { calls, published } = mount((url, init) => {
     if (init.method === 'GET') return Response.json({ ...metadata, objects: [custom] })
-    const review = { revision, objects: ['Invoice'], records: 0, dependencies: { Invoice: ['Order'] }, conflicts: [], matches: {}, external: {} }
+    const review = { revision, objects: ['Invoice'], catalogs: [first], records: 0, dependencies: { Invoice: ['Order'] }, conflicts: [], matches: {}, external: {} }
     if (url.endsWith('/configuration/preview')) return Response.json({ ...review, digest: candidate })
     return Response.json(review)
   })
   await click('Transfer configuration')
   await click('Import package')
-  const original = '{"format":"mpcrm.configuration","version":1,"objects":{"Invoice":{"settings":{"amount":123456789012345678.90}}},"records":[]}'
+  const catalogs = { [first]: { name: 'Payment methods', options: ['cash'] } }
+  const fields = { method: { type: 'enum', settings: { optionSource: { kind: 'catalog', catalogId: first } } } }
+  const original = '{"format":"mpcrm.configuration","version":1,"objects":{"Invoice":{"settings":{"amount":123456789012345678.90},"fields":' +
+    JSON.stringify(fields) + '}},"catalogs":' + JSON.stringify(catalogs) + ',"records":[]}'
   const file = new File([original], 'input.json', { type: 'application/json' })
   Object.defineProperty(file, 'text', { value: async () => original })
   fireEvent.change(await screen.findByLabelText('Configuration file'), { target: { files: [file] } })
@@ -640,6 +629,7 @@ it('previews a schema-only JSON import, preserves numeric tokens and confirms th
   expect(calls).toHaveBeenCalledTimes(2)
   expect(calls.mock.calls[1][0]).toBe('/api/web/admin/configuration/preview')
   expect(calls.mock.calls[1][1].body).toContain(original)
+  expect(screen.getByText('Shared lists · Payment methods')).toBeVisible()
   await click('Apply configuration')
   await waitFor(() => expect(published).toHaveBeenCalledWith(''))
   expect(calls.mock.calls[2][0]).toBe('/api/web/admin/configuration/apply')
@@ -1005,22 +995,92 @@ it('edits stored currency and collection defaults through the same administrativ
   expect(draft.recipients.settings.defaultValue).toEqual(['a@example.org', 'new@example.org'])
 })
 
+it('saves the system tags list without an owner, with stable keys, names, order, colors and descriptions', async () => {
+  const first = { key: 'tag_first', label: 'First', active: true, color: '#808080' }
+  const second = { key: 'tag_second', label: 'Second', active: true, color: '#64748b' }
+  const { calls, published } = mount((url, init) => {
+    if (url === path) return Response.json(metadata)
+    if (init.method === 'GET') return Response.json({ version: 4, items: [first, second] })
+    const body = JSON.parse(String(init.body))
+    return Response.json({ version: 5, items: [...body.items.slice(0, 2), { ...second, key: 'tag_third', label: 'Третий' }] })
+  }, 'catalogs')
+  const row = await screen.findByRole('row', { name: /Tags.*First, Second.*All objects/ })
+  expect(screen.queryByRole('combobox')).toBeNull()
+  fireEvent.click(row)
+  expect(screen.queryByRole('textbox', { name: 'Option key' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Remove option/ })).toBeNull()
+  const original = await screen.findByDisplayValue('First')
+  fireEvent.change(original, { target: { value: ' second ' } })
+  expect(screen.getByRole('button', { name: 'Save list' })).toBeDisabled()
+  fireEvent.change(original, { target: { value: ' Priority ' } })
+  await click('Color and description · tag_first')
+  fireEvent.change(await screen.findByLabelText('Option color'), { target: { value: '#123456' } })
+  await input('Description', 'First in line')
+  await click('Apply')
+  fireEvent.click(screen.getAllByRole('switch', { name: 'Available for selection' })[0])
+  await click('Move down · tag_first')
+  const entry = screen.getAllByRole('textbox', { name: 'Option name' }).at(-1)!
+  for (const value of [' priority ', 'a'.repeat(129)]) {
+    fireEvent.change(entry, { target: { value } })
+    expect(screen.getByRole('button', { name: 'Add option' })).toBeDisabled()
+  }
+  fireEvent.change(entry, { target: { value: 'Третий' } })
+  await click('Add option')
+  expect(screen.getByText('Assigned on save')).toBeVisible()
+  await click('Save list')
+  fireEvent.click(await screen.findByRole('row', { name: /Tags.*Second, Priority, Третий/ }))
+  expect(await screen.findByText('tag_third')).toBeVisible()
+  expect(calls.mock.calls.map(([url, init]) => [url, init.method])).toEqual([[path, 'GET'], [tagsPath, 'GET'], [tagsPath, 'PUT']])
+  const put = calls.mock.calls[2][1]
+  expect(put.headers).toMatchObject({ 'X-CSRF-Token': 'session' })
+  expect(JSON.parse(String(put.body))).toEqual({ version: 4, items: [
+    second, { ...first, label: 'Priority', active: false, color: '#123456', description: 'First in line' },
+    { key: '', label: 'Третий', active: true, color: '' },
+  ] })
+  expect(published).not.toHaveBeenCalled()
+})
+
+it('keeps unsaved system tags after a version conflict and discards them only on confirmation', async () => {
+  const { calls } = mount((url, init) => {
+    if (url === path) return Response.json(metadata)
+    if (init.method === 'GET') return Response.json(emptyTags)
+    return Response.json({ error: 'conflict' }, { status: 409 })
+  }, 'catalogs')
+  fireEvent.click(await screen.findByRole('row', { name: /Tags.*0 \/ 0/ }))
+  await input('Option name', 'First tag')
+  await click('Add option')
+  await click('Save list')
+  expect(await screen.findByRole('alert')).toHaveTextContent('The data has changed')
+  expect(screen.getByDisplayValue('First tag')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Save list' })).toBeDisabled()
+  await click('Cancel')
+  fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }))
+  expect(await screen.findByRole('row', { name: /Tags.*0 \/ 0/ })).toBeVisible()
+  expect(calls.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(1)
+})
+
+it('shows system tags read-only to a delegated metadata manager', async () => {
+  const tag = { key: 'tag_1', label: 'Priority', active: true, color: '#64748b' }
+  const { calls } = mount(url => Response.json(url === path ? metadata : { version: 1, items: [tag] }),
+    'catalogs', { admin: false, canManage: true })
+  fireEvent.click(await screen.findByRole('row', { name: /Tags.*Priority/ }))
+  expect(await screen.findByRole('row', { name: /Priority.*#64748b.*tag_1/ })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Save list' })).toBeNull()
+  expect(screen.queryByRole('textbox')).toBeNull()
+  expect(calls.mock.calls.map(([url]) => url)).toEqual([path, tagsPath])
+})
+
 it('opens a shared catalog by a visible field and preserves published identities when editing options', async () => {
   const id = 'cfc047b3-2284-47de-be2a-86757f959940'
   const started = { key: 'started', label: 'Started', id: revision.slice(0, 16), order: 0, color: '#808080', icon: 'sun' }
-  const lists = { [id]: [started, 'done'] }
+  const optionCatalogs = { [id]: { name: 'Statuses', options: [started, 'done'] } }
   const properties = [{ path: '/settings/optionSource', editable: false, value: { kind: 'catalog', catalogId: id } }]
   const consumer = { ...entry, key: 'Shipment', fields: [{ key: 'state', open: true, properties }, { key: 'secret', open: false, properties }] }
-  const item = { ...custom, properties: [...custom.properties,
-    { path: '/settings/optionCatalogs', editable: true, value: lists }] }
-  const { calls } = mount((url, init) => {
-    if (init.method === 'GET') return Response.json({ ...metadata, objects: [item, consumer] })
-    if (url.endsWith('/configuration/export')) return Response.json({
-      format: 'mpcrm.configuration', version: 1, objects: { Order: { settings: { ...authored.settings, optionCatalogs: lists } } },
-      records: [],
-    })
-    return Response.json({ revision, candidate, objects: [item] })
-  }, 'catalogs')
+  const { calls, published } = mount((url, init) => {
+    if (url === tagsPath) return Response.json(emptyTags)
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [consumer], optionCatalogs })
+    return Response.json({ revision: candidate })
+  }, 'catalogs', { admin: false, canManage: true })
   await input('Search lists', 'shipment.secret')
   expect(screen.queryByRole('row', { name: /Started/ })).toBeNull()
   await input('Search lists', 'Shipment.state')
@@ -1030,6 +1090,7 @@ it('opens a shared catalog by a visible field and preserves published identities
   await userEvent.unhover(usage)
   await input('Search lists', 'done')
   fireEvent.click(await screen.findByRole('row', { name: /Started.*2 \/ 2/ }))
+  await input('List name', 'Order statuses')
   fireEvent.change(await screen.findByDisplayValue('Started'), { target: { value: 'In progress' } })
   expect(screen.queryByRole('button', { name: /Remove option/ })).toBeNull()
   fireEvent.click(screen.getAllByRole('switch', { name: 'Available for selection' })[0])
@@ -1040,43 +1101,64 @@ it('opens a shared catalog by a visible field and preserves published identities
   expect(screen.getByRole('button', { name: 'Add option' })).toBeDisabled()
   await input('Option key', 'review')
   await click('Add option')
-  fireEvent.click(screen.getByRole('tab', { name: 'Object and fields' }))
-  fireEvent.click(screen.getByRole('tab', { name: 'Shared lists' }))
   await click('Remove option · review')
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
-  expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order.settings.optionCatalogs)
-    .toEqual({ [id]: ['done', { ...started, label: 'In progress', order: 1, active: false }] })
+  await click('Save list')
+  await screen.findByRole('button', { name: 'Create list' })
+  const updates = calls.mock.calls.filter(([, init]) => init.method !== 'GET')
+  expect(updates).toHaveLength(1)
+  expect(updates[0][0]).toBe(path + '/catalogs')
+  expect(updates[0][1].method).toBe('PUT')
+  expect(updates[0][1].headers).toMatchObject({ 'X-CSRF-Token': 'session' })
+  expect(JSON.parse(String(updates[0][1].body))).toEqual({
+    revision, id, name: 'Order statuses', options: ['done', { ...started, label: 'In progress', order: 1, active: false }],
+  })
+  expect(published).not.toHaveBeenCalled()
 })
 
-it('preserves a new empty catalog across editor tabs and never replaces an existing catalog', async () => {
-  const id = 'cfc047b3-2284-47de-be2a-86757f959940'
-  const original = { [id]: ['done'] }
-  const item = { ...custom, properties: [...custom.properties,
-    { path: '/settings/optionCatalogs', editable: true, value: original }] }
-  const { calls } = mount((url, init) => {
-    if (init.method === 'GET') return Response.json({ ...metadata, objects: [item] })
-    if (url.endsWith('/configuration/export')) return Response.json({
-      format: 'mpcrm.configuration', version: 1, objects: { Order: { settings: { ...authored.settings, optionCatalogs: original } } },
-      records: [],
-    })
-    return Response.json({ revision, candidate, objects: [item] })
-  }, 'catalogs')
-  const user = userEvent.setup()
-  await user.click(await screen.findByRole('combobox', { name: 'Owner object' }))
-  await user.click(await screen.findByRole('option', { name: 'Orders' }))
+it('creates an independent empty list and returns to the directory even with no objects', async () => {
+  const optionCatalogs: Record<string, { name: string; options: string[] }> = { [first]: { name: 'Existing', options: ['done'] } }
+  const { calls, published } = mount((url, init) => {
+    if (url === tagsPath) return Response.json(emptyTags)
+    if (init.method === 'GET') return Response.json({ ...metadata, optionCatalogs })
+    const { id, name, options } = JSON.parse(String(init.body))
+    optionCatalogs[id] = { name, options }
+    return Response.json({ revision: candidate })
+  }, 'catalogs', { admin: false, canManage: true })
+  await screen.findByRole('row', { name: /Existing/ })
+  expect(screen.queryByRole('button', { name: 'Object manager' })).toBeNull()
+  expect(screen.queryByRole('combobox')).toBeNull()
   await click('Create list')
-  await click('Create empty list')
-  const selected = screen.getByRole('combobox', { name: 'Shared list' }).textContent!
-  expect(selected).toMatch(/^[a-f0-9-]{36}$/)
-  expect(selected).not.toBe(id)
-  await user.click(screen.getByRole('tab', { name: 'Object and fields' }))
-  await user.click(screen.getByRole('tab', { name: 'Shared lists' }))
-  expect(screen.getByRole('combobox', { name: 'Shared list' })).toHaveTextContent(selected)
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
-  expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order.settings.optionCatalogs)
-    .toEqual({ ...original, [selected]: [] })
+  for (const value of ['   ', 'a'.repeat(129)]) {
+    await input('List name', value)
+    expect(screen.getByRole('button', { name: 'Save list' })).toBeDisabled()
+  }
+  await input('List name', '  New list  ')
+  await click('Save list')
+  await screen.findByRole('row', { name: /New list.*0 \/ 0/ })
+  expect(screen.getByRole('row', { name: /Existing/ })).toBeVisible()
+  const put = calls.mock.calls.find(([url]) => url === path + '/catalogs')![1]
+  const body = JSON.parse(String(put.body))
+  expect(body).toEqual({ revision, id: expect.stringMatching(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/), name: 'New list', options: [] })
+  expect(body.id).not.toBe(first)
+  expect(published).not.toHaveBeenCalled()
+})
+
+it('preserves the list draft on a concurrent update until the user confirms discarding it', async () => {
+  const { calls } = mount((url, init) => {
+    if (url === tagsPath) return Response.json(emptyTags)
+    if (init.method === 'GET') return Response.json(metadata)
+    return Response.json({ error: 'conflict' }, { status: 409 })
+  }, 'catalogs')
+  await click('Create list')
+  await input('List name', 'Priority')
+  await click('Save list')
+  expect(await screen.findByRole('alert')).toHaveTextContent('The data has changed')
+  expect(screen.getByDisplayValue('Priority')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Save list' })).toBeDisabled()
+  await click('Shared lists')
+  fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }))
+  expect(await screen.findByRole('button', { name: 'Create list' })).toBeEnabled()
+  expect(calls.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(1)
 })
 
 it('opens the transfer tool directly from its settings route', async () => {
@@ -1262,23 +1344,37 @@ it('shows only manager values to a metadata reader and never requests the admini
   expect(calls).toHaveBeenCalledTimes(1)
 })
 
-it('shows published lists and pipeline transitions without requesting editor-only data for a delegate', async () => {
+it('opens a list read-only without any object definition or update grant', async () => {
+  const optionCatalogs = { [first]: { name: 'Statuses', options: [{ key: 'todo', label: 'In progress', color: '#808080' }] } }
+  const { calls } = mount(url => Response.json(url === tagsPath ? emptyTags : { ...metadata, optionCatalogs }),
+    'catalogs', { admin: false, canManage: false })
+  fireEvent.click(await screen.findByRole('row', { name: /Statuses.*In progress/ }))
+  expect(await screen.findByRole('row', { name: /In progress.*#808080.*todo/ })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Save list' })).toBeNull()
+  expect(screen.queryByRole('textbox')).toBeNull()
+  await click('Shared lists')
+  expect(screen.queryByRole('button', { name: 'Create list' })).toBeNull()
+  expect(calls.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true)
+})
+
+it('shows published pipeline transitions using the shared catalog without requesting editor-only data for a delegate', async () => {
   const id = 'cfc047b3-2284-47de-be2a-86757f959940'
   const pipeline = { field: 'stage', stages: [{ key: 'todo', kind: 'start' }, { key: 'done', kind: 'success' }],
     transitions: [{ from: 'todo', to: 'done', required: ['code'] }] }
+  const optionCatalogs = { [id]: { name: 'Stages', options: [{ key: 'todo', label: 'In progress' }, { key: 'done', label: 'Completed' }] } }
   const item = { ...custom, properties: [...custom.properties,
-    { path: '/settings/optionCatalogs', editable: true, value: { [id]: [{ key: 'todo', label: 'In progress' }, { key: 'done', label: 'Completed' }] } },
     { path: '/settings/pipeline', editable: true, value: pipeline },
   ], fields: [...custom.fields, { key: 'stage', open: true, properties: [
     { path: '/settings/optionSource', editable: true, value: { kind: 'catalog', catalogId: id } },
   ] }] }
-  const { calls } = mount(() => Response.json({ ...metadata, objects: [item] }), 'catalogs', { admin: false, canManage: true })
-  fireEvent.click(await screen.findByRole('row', { name: /In progress/ }))
-  expect(await screen.findByText('todo')).toBeInTheDocument()
-  fireEvent.click(await screen.findByRole('tab', { name: 'Pipeline' }))
+  const { calls } = mount(() => Response.json({ ...metadata, objects: [item], optionCatalogs }),
+    'Order', { admin: false, canManage: true })
+  const tab = await screen.findByRole('tab', { name: 'Pipeline' })
+  expect(screen.queryByRole('tab', { name: 'Shared lists' })).toBeNull()
+  fireEvent.click(tab)
   expect(await screen.findByRole('row', { name: /In progress.*Completed.*code/ })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull()
-  expect(calls).toHaveBeenCalledTimes(1)
+  expect(calls.mock.calls.map(([url]) => url)).toEqual([path])
 })
 
 it.each(['new', 'transfer'])('rejects direct read-only entry to %s even with an empty catalog', async object => {

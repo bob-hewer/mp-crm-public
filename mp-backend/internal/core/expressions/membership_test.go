@@ -96,11 +96,11 @@ func TestEvaluateMembership(t *testing.T) {
 }
 
 func TestResolveCollection(t *testing.T) {
-	c, err := metadata.Load(resources.Factory(), fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"tags":{"type":"string_array"},"previous":{"type":"relation"},"peers":{"type":"relation_many"}},"relations":{"previous":{"targets":["Note"]},"peers":{"targets":["Note"]}}}`)}})
+	c, err := metadata.Load(resources.Factory(), fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"markers":{"type":"string_array"},"previous":{"type":"relation"},"peers":{"type":"relation_many"}},"relations":{"previous":{"targets":["Note"]},"peers":{"targets":["Note"]}}}`)}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for key, kind := range map[string]string{"tags": "text[]", "previous.peers": "uuid[]", "previous.previous.tags": "text[]"} {
+	for key, kind := range map[string]string{"markers": "text[]", "previous.peers": "uuid[]", "previous.previous.markers": "text[]"} {
 		p, err := ResolveCollection(c, "Note", key)
 		if err != nil || p.Kind != kind {
 			t.Error(key, p, err)
@@ -109,7 +109,7 @@ func TestResolveCollection(t *testing.T) {
 			t.Error("allowed collection as scalar", key)
 		}
 	}
-	for _, key := range []string{"previous", "name", "peers.tags", "previous.previous.previous.tags", "peersIds", "previous.previous.peers"} {
+	for _, key := range []string{"previous", "name", "peers.markers", "previous.previous.previous.markers", "peersIds", "previous.previous.peers"} {
 		if _, err := ResolveCollection(c, "Note", key); !errors.Is(err, records.ErrInvalid) {
 			t.Error("allowed", key)
 		}

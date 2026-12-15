@@ -89,6 +89,13 @@ func (s *Service) LoadAccepted(ctx context.Context) error {
 			return errMissingInstallation
 		}
 	}
+	upgrades, err := src.sourceUpgrades()
+	if err != nil {
+		return err
+	}
+	if upgrades.count() != 0 {
+		return fmt.Errorf("%w: metadata source upgrade", ErrMigrationRequired)
+	}
 	c, err := src.candidate(Changes{})
 	if err != nil {
 		return fmt.Errorf("load CRM definitions: %w", err)
@@ -155,20 +162,13 @@ func (s *Service) PublishCatalog(ctx context.Context) (*metadata.Catalog, error)
 	if !firstAllowed && s.db.SourceFiles != nil && src.accepted == "" {
 		return nil, errMissingInstallation
 	}
-	if err := src.repair(); err != nil {
-		return nil, fmt.Errorf("read metadata for publication: %w", err)
-	}
-	c, err := src.candidate(Changes{})
+	c, changes, err := src.publicationInputs()
 	if err != nil {
 		return nil, fmt.Errorf("load CRM definitions: %w", err)
 	}
 	var expected string
 	if active := s.active.Load(); active != nil {
 		expected = active.Digest()
-	}
-	changes, err := src.normalizeSource()
-	if err != nil {
-		return nil, err
 	}
 	legacy, legacyBase, err := s.importLegacyACL(ctx, c)
 	if err != nil {

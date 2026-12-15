@@ -58,7 +58,7 @@ func transferSchemas() map[string]obj {
 		"LegacyReview": {
 			"type": "object", "additionalProperties": false, "required": []string{"digest", "revision", "objects", "records", "selected", "unsupported"},
 			"properties": obj{
-				"warnings": list, "warningDetails": obj{"type": "array", "items": ref("LegacyWarningDetail")},
+				"catalogs": list, "warnings": list, "warningDetails": obj{"type": "array", "items": ref("LegacyWarningDetail")},
 				"digest": obj{"type": "string"}, "revision": obj{"type": "string"}, "objects": list, "records": obj{"type": "integer"}, "selected": list, "unsupported": list,
 			},
 		},
@@ -94,7 +94,7 @@ func configurationSchemas(s map[string]obj) {
 	definitions["maxProperties"] = records.MaxRequestRecords
 	s["ConfigurationPackage"] = object(obj{
 		"format": obj{"const": "mpcrm.configuration"}, "version": obj{"const": 1},
-		"objects": definitions, "records": obj{"type": "array", "maxItems": records.MaxRequestRecords, "items": ref("ConfigurationRow")},
+		"catalogs": dictionary(id, ref("OptionCatalog")), "objects": definitions, "records": obj{"type": "array", "maxItems": records.MaxRequestRecords, "items": ref("ConfigurationRow")},
 	}, "format", "version", "objects", "records")
 	s["ConfigurationPackage"]["description"] = "Portable logical definitions and writable record values, up to 16 MiB."
 	preview := obj{
@@ -117,7 +117,7 @@ func configurationSchemas(s map[string]obj) {
 		"unique": obj{"type": "boolean"}, "groupId": ref("IndexGroupId"),
 	}, "id", "version", "fields", "unique")
 	s["ConfigurationReview"] = object(obj{
-		"revision": digest, "digest": digest, "objects": list(key), "records": obj{"type": "integer", "minimum": 0},
+		"revision": digest, "digest": digest, "objects": list(key), "catalogs": list(id), "records": obj{"type": "integer", "minimum": 0},
 		"dependencies": dictionary(key, list(key)), "external": dictionary(id, key),
 		"matches": dictionary(id, list(ref("ConfigurationMatch"))), "conflicts": list(ref("ConfigurationConflict")),
 	}, "revision", "objects", "dependencies", "external", "records", "matches", "conflicts")

@@ -20,10 +20,11 @@ const NativeMaxBytes = 16 << 20
 // Package describes logical objects and writable inputs. The source server's
 // private file paths, ACLs, database identities and revision headers stay there.
 type Package struct {
-	Format  string                     `json:"format"`
-	Version int                        `json:"version"`
-	Objects map[string]json.RawMessage `json:"objects"`
-	Records []records.Node             `json:"records"`
+	Format   string                     `json:"format"`
+	Version  int                        `json:"version"`
+	Objects  map[string]json.RawMessage `json:"objects"`
+	Catalogs map[string]json.RawMessage `json:"catalogs,omitempty"`
+	Records  []records.Node             `json:"records"`
 }
 
 type ExportRequest struct {
@@ -51,6 +52,7 @@ type NativeReview struct {
 	Revision     string                              `json:"revision"`
 	Digest       string                              `json:"digest,omitempty"`
 	Objects      []string                            `json:"objects"`
+	Catalogs     []string                            `json:"catalogs,omitempty"`
 	Dependencies map[string][]string                 `json:"dependencies"`
 	External     map[string]string                   `json:"external"`
 	Conflicts    []Conflict                          `json:"conflicts"`
@@ -92,6 +94,7 @@ func Export(ctx context.Context, p access.Principal, request ExportRequest, publ
 	}
 	pack := Package{Format: nativeFormat, Version: 1, Objects: map[string]json.RawMessage{}, Records: []records.Node{}}
 	files := current.SourceFiles()
+	var catalogs map[string]metadata.OptionCatalog
 	for _, key := range request.Objects {
 		if !current.InstanceObject(key) || !current.ObjectAccess(key).Open {
 			return Package{}, metadata.ErrChangeForbidden
@@ -108,6 +111,22 @@ func Export(ctx context.Context, p access.Principal, request ExportRequest, publ
 			return Package{}, err
 		}
 		pack.Objects[key] = raw
+		fields, _ := doc["fields"].(map[string]any)
+		for _, field := range fields {
+			id := fieldCatalogID(field)
+			if id == "" || pack.Catalogs[id] != nil {
+				continue
+			}
+			if catalogs == nil {
+				catalogs = current.Definitions().OptionCatalogs
+				pack.Catalogs = map[string]json.RawMessage{}
+			}
+			catalog, ok := catalogs[id]
+			if !ok {
+				return Package{}, records.ErrUnavailable
+			}
+			pack.Catalogs[id] = entityJSON(catalog)
+		}
 	}
 	for _, object := range slices.Sorted(maps.Keys(request.Records)) {
 		if len(rows[object]) != len(request.Records[object]) {
@@ -182,7 +201,7 @@ func (in NativeImport) Process(ctx context.Context, p access.Principal, publishe
 		return empty, err
 	}
 	out := NativeReview{Revision: c.Digest(), Objects: []string{}, Conflicts: []Conflict{}, Dependencies: map[string][]string{}, External: map[string]string{}, Matches: map[string][]records.DuplicateMatch{}}
-	changes, err := out.mergeObjects(c, objects, in.KeepExisting, in.Package.Objects)
+	changes, err := out.mergeObjects(c, objects, in.KeepExisting, in.Package.Catalogs)
 	if err != nil {
 		return empty, err
 	}
@@ -190,15 +209,16 @@ func (in NativeImport) Process(ctx context.Context, p access.Principal, publishe
 		return in.unresolved(out)
 	}
 	candidate := c
-	if len(changes) > 0 {
-		candidate, err = publisher.PreviewObjects(ctx, out.Revision, changes)
+	if !changes.empty() {
+		candidate, err = publisher.PreviewImport(ctx, out.Revision, changes)
 		if err != nil {
 			return empty, err
 		}
 		if candidate.Digest() == out.Revision {
-			changes = nil
+			changes = ImportDefinitions{}
 		} else {
-			out.Objects = slices.Sorted(maps.Keys(changes))
+			out.Objects = slices.Sorted(maps.Keys(changes.Objects))
+			out.Catalogs = slices.Sorted(maps.Keys(changes.Catalogs))
 		}
 	}
 	importedRows, external, err := in.resolve(candidate, rows, &out)
@@ -299,7 +319,7 @@ func (in NativeImport) Process(ctx context.Context, p access.Principal, publishe
 	if confirm != out.Digest {
 		return empty, records.ErrConflict
 	}
-	if len(changes) > 0 {
+	if !changes.empty() {
 		out.Revision, err = publisher.SubmitImport(ctx, p, out.Revision, changes, pages, check)
 	} else {
 		err = repo.ImportRecords(ctx, p, out.Revision, pages, check)

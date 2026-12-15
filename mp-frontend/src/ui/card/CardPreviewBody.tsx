@@ -135,7 +135,7 @@ export function CardPreviewBody({ task, locale, dark, tags, editor, stages, layo
     { eventId: 1, at: createdAt, author: <RecordLabel record={self} dark={dark} size="xs" />, text: t('createdRecord') },
   ]} />
   const tagRow = tags && (
-    <CrmField fieldType="relation_many" widthUnits="full" dark={dark} label={choices('tags')} hideLabel>
+    <CrmField fieldType="multi_enum" widthUnits="full" dark={dark} label={choices('tags')} hideLabel>
       {tags}
     </CrmField>
   )

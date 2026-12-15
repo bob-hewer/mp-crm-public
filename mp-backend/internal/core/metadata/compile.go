@@ -57,6 +57,9 @@ func Compile(input Definitions) (*Catalog, error) {
 		if err := installAudit(&object); err != nil {
 			return nil, AtObjectSource(name, err)
 		}
+		if err := installTags(&object, defs.FieldTypes); err != nil {
+			return nil, AtObjectSource(name, err)
+		}
 		attrs, err := compileObject(defs, object)
 		if err != nil {
 			return nil, AtObjectSource(name, err)

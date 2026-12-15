@@ -33,7 +33,7 @@ For JSON, review the selected entries. The browser selects all definitions and r
 
 Changing the selection or retention settings clears the previous review and choices. After changing a match or a replacement, preview again. The browser submits the [same source JSON](../../mp-frontend/src/workspace/builder-transfer.ts) with the reviewed selectors and choices, preserving numeric tokens. Only a conflict-free preview at the current revision with a digest and changes can be applied. An import that includes records requires a final confirmation. After a conflict or lost response preview the package again before applying.
 
-The [native package](../../mp-backend/internal/core/transfer/native.go) contains logical definitions, source record UUIDs and writable values. The supported scope excludes factory objects and their overrides, accounts, ACLs, field type definitions, processes, saved views, page layouts, history, file contents and file fields. Generated and calculated outputs are recomputed by the destination. All field types and other platform facilities used by a definition must already exist there. New objects follow the destination's ordinary [role initialization](ACL.md#role-templates-creation-and-migration).
+The [native package](../../mp-backend/internal/core/transfer/native.go) contains logical definitions, source record UUIDs and writable values. The supported scope excludes factory objects and their overrides, accounts, ACLs, field type definitions, processes, saved views, page layouts, history, file contents and file fields. The [record adapter](../../mp-backend/internal/core/transfer/native_rows.go) leaves system tags and their dictionary local to each installation. It omits tags on export and ignores incoming tag values before matching records. Generated and calculated outputs are recomputed by the destination. All field types and other platform facilities used by a definition must already exist there. New objects follow the destination's ordinary [role initialization](ACL.md#role-templates-creation-and-migration).
 
 ### Export a selection
 
@@ -51,7 +51,7 @@ Send the definition keys and the record IDs independently to `/export`. This exa
 
 The server reads the accepted definitions and projects the requested records under current permissions. Links travel as typed inputs on the owning endpoint. Sending the reverse collection as well could replace unrelated memberships when the importer reuses an existing customer. Select the records that own the links to transfer. Exporting one object does not recursively include other objects or linked rows.
 
-Save the response as a JSON document. A package has `format: "mpcrm.configuration"`, `version: 1`, an `objects` map and a `records` array. The package version is independent of the legacy ZIP format. Each record has `object`, `id` and `values`. Keep numeric tokens exact. The export request and the extra envelope around an imported package are limited to 1 MiB each. A package can contain up to 200 definitions and 200 records in total, within 16 MiB. For larger independent data transfers use the paged jobs above.
+Save the response as a JSON document. A package has `format: "mpcrm.configuration"`, `version: 1`, an `objects` map and a `records` array. The optional `catalogs` map contains the [shared choice lists](FIELD_VALUES_GO.md#contacts-and-shared-choices) referenced by exported definitions. Each UUID maps to a document with `name` and `options`. Multiple fields can refer to the same entry through `optionSource.catalogId`. Exporting only records leaves the lists on the source. The package version is independent of the legacy ZIP format. Each record has `object`, `id` and `values`. Keep numeric tokens exact. The export request and the extra envelope around an imported package are limited to 1 MiB each. A package can contain up to 200 definitions and 200 records in total, within 16 MiB. For larger independent data transfers use the paged jobs above.
 
 ### Preview and resolve conflicts
 
@@ -71,15 +71,15 @@ Send the response as the `package` property of a POST to `/preview`. For example
 }
 ```
 
-Omit both outer selectors for the entire package. Once either selector is present, only the explicitly selected definition keys in `objects` and source UUIDs in `records` participate. An empty list selects none of that kind. Include at least one definition or record.
+Omit both outer selectors for the entire package. Once either selector is present, only the explicitly selected definition keys in `objects` and source UUIDs in `records` participate. An empty list selects none of that kind. Include at least one definition or record. The [definition adapter](../../mp-backend/internal/core/transfer/native_objects.go) includes only lists needed by the selected fields. Fields retained through `keepExisting` keep their local references. The publisher checks all new lists and definitions in one candidate before accepting records.
 
-The review reports `revision`, changed `objects`, record count, direct object `dependencies`, outside record references in `external`, `matches` by source UUID and `conflicts`. A successful HTTP 200 can still require decisions. Only a review with a `digest` can be applied. Preview never changes the installation.
+The review reports `revision`, changed `objects`, new list UUIDs in `catalogs` when present, record count, direct object `dependencies`, outside record references in `external`, `matches` by source UUID and `conflicts`. A successful HTTP 200 can still require decisions. Only a review with a `digest` can be applied. Preview never changes the installation.
 
 | Finding | Resolution in the next preview |
 | --- | --- |
-| `missing_object` | Include the referenced definition or install it first. Inspect the relation or shared option catalog path and the object's dependency list. |
-| `missing_option_catalog` | Neither the package nor the destination defines this catalog UUID. Export the object that owns the list and include it in the next preview, or correct `optionSource.catalogId`. |
-| `different_definition` | Preserve existing settings by listing the object in `keepExisting`. Compatible new fields are added. Different field types or relationship definitions still block the import. Exclude an incompatible definition or correct it explicitly. |
+| `missing_object` | Include the referenced definition or install it first. Inspect the relation path and the object's dependency list. |
+| `missing_option_catalog` | Neither the package nor the destination defines this catalog UUID. Export a definition that uses the list, include the missing entry in `package.catalogs` or correct `optionSource.catalogId`. |
+| `different_definition` | Preserve existing settings by listing the object in `keepExisting`. Compatible new fields are added. Different field types or relationship definitions still block the import. A shared list with the same UUID must match the installed name and options, including their order. The import cannot overwrite it. Exclude an incompatible definition or correct it explicitly. |
 | `missing_reference` | Supply a `replacements` map from external UUID to an existing readable target UUID of the correct type, or include the missing record in the selection. |
 | `duplicate` | For each source UUID, supply a matching UUID in `decisions` to reuse that record. For a suggestion alone, the value `"create"` permits a distinct record. |
 | `unique_conflict` | A unique key or an occupied UUID prevents creation. Select the existing record or change the selection. |

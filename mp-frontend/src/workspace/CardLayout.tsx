@@ -210,7 +210,7 @@ export function CardLayout(props: Props) {
   const main = first.widget === 'fields' && first.width === 'full' && !layoutTitle(first, t) && !first.collapsed &&
     (firstSection ? !first.section && !layoutTitle(firstSection, t) && !firstSection.collapsed :
       !layoutTitle(layout[0], t) && layout[0].groups.length === 1 && first.style === 'linear')
-  const tagField = schema.tagField
+  const tagField = schema.tagField && schema.fields[schema.tagField]?.type === 'multi_enum' ? schema.tagField : undefined
   const tagAdd = tagField && layout.some(page => page.groups.some(group => group.settings?.[tagField]?.allowAdd === false))
     ? false : undefined
   function visibleBodyField(name: string) {
@@ -235,11 +235,12 @@ export function CardLayout(props: Props) {
     return <div key={name} data-placement={name} data-placement-id={placement && placementId(placement)} className="relative min-w-0" style={style}>
       <CardFieldSlot inert={editing} layout={!cell && !slot ? 'title' : linear ? 'linear' : 'tile'}>
         <FieldSet copy={copyLabels}>
-          <RecordInput {...props} name={name} cardTitle={!cell && !slot} hideLabel={slot === 'tags' || slot === 'editor'} mode={version ? 'saved' : 'create'}
+          <RecordInput {...props} name={name} cardTitle={!cell && !slot} cardTags={slot === 'tags'}
+            hideLabel={slot === 'tags' || slot === 'editor'} mode={version ? 'saved' : 'create'}
             tables={options?.tables} allowAdd={slot === 'tags' ? tagAdd : options?.allowAdd}
-            createMember={slot === 'tags' || options?.relationView === 'table' ? target => creation.command(name, target) : undefined}
+            createMember={options?.relationView === 'table' ? target => creation.command(name, target) : undefined}
             onEditMember={props.onPatchMember ? (target, id) => creation.command(name, target, id)?.() : undefined}
-            relationView={slot === 'tags' ? 'pills' : options?.relationView ?? (group?.widget === 'relations' ? 'rows' : undefined)}
+            relationView={options?.relationView ?? (group?.widget === 'relations' ? 'rows' : undefined)}
             field={writable || !version ? field : { ...field, update: false }} {...feedback} />
         </FieldSet>
       </CardFieldSlot>
@@ -262,7 +263,7 @@ export function CardLayout(props: Props) {
   const fields: ReactNode[] = []
   const details: ReactNode[] = []
   let editor: ReactNode
-  const tags = tagField && schema.fields[tagField]?.relation === 'many' && row.ruleStates?.[tagField]?.visible !== false &&
+  const tags = tagField && row.ruleStates?.[tagField]?.visible !== false &&
     renderField(tagField, undefined, 'tags')
   function specialRow(key: string, r: number, slot: 'editor' | 'audit') {
     return <div key={key} className="relative min-w-0">

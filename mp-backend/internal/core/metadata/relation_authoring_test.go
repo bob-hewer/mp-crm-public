@@ -92,25 +92,22 @@ func TestRelationTargetCandidatesExcludeUnusableObjects(t *testing.T) {
 	}
 }
 
-func TestCardTagCatalogAndFirstObject(t *testing.T) {
-	custom := sourceFiles(map[string]string{
-		"definition/objects/Tag.json": `{"settings":{"showNavigation":false,"translations":{
-			"en":{"label":"Tag","pluralLabel":"Tags","fields":{"name":"Name"}}}},
-			"fields":{"name":{"type":"short_text"}}}`,
-		"definition/objects/Contact.json": `{"fields":{"tags":{"type":"short_text"},
-			"other":{"type":"relation_many"},"crmTags2":{"type":"relation_many","settings":{
-				"presentation":{"list":false,"detail":false,"compact":false,"create":false,"copyable":false,"layoutEditor":false}}}},
-			"relations":{"other":{"targets":["Tag"]},"crmTags2":{"targets":["Tag"]}}}`,
-	})
-	c, err := Load(resources.Factory(), custom)
+func TestSystemTagField(t *testing.T) {
+	c, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Contact.json": `{}`}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.ObjectUse("Tag").Navigation || !slices.Contains(c.RelationTargetCandidates(), "Tag") || c.TitleField("Tag") != "name" {
-		t.Fatal("the shared tag catalog must be a named relation target outside navigation")
+	for _, object := range []string{"Contact", "Task", "User"} {
+		f, _, ok := c.RecordField(object, "tags")
+		if !ok || !tagSource(f) || c.TagField(object) != "tags" || c.FieldAccess(object, "tags").Open || !c.FieldUse(object, "tags").Visible {
+			t.Fatalf("%s: expected one managed tag list", object)
+		}
 	}
-	if !c.IsTagMembership("Contact", "crmTags2") || c.IsTagMembership("Contact", "tags") || c.IsTagMembership("Contact", "other") {
-		t.Fatal("ordinary fields and relations must retain their own placement")
+	if c.HasRecordObject("TaskTag") || c.HasRecordObject("Tag") {
+		t.Fatal("obsolete tag objects")
+	}
+	if _, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Contact.json": `{"fields":{"tags":{"type":"short_text"}}}`})); err == nil {
+		t.Fatal("overrode system field")
 	}
 }
 

@@ -19,17 +19,17 @@ var baseObjectSettings = map[string]SettingDefinition{
 	"scheduleAllDayField":   {Kind: "text"},
 	"taskDeadlineField":     {Kind: "text"},
 	"archived":              {Kind: "boolean"},
-	"optionCatalogs":        {Kind: "optionCatalogs"},
-	"indexes":               {Kind: "indexes"},
-	"pipeline":              {Kind: "pipeline"},
-	"label":                 {Kind: "text"},
-	"pluralLabel":           {Kind: "text"},
-	"translations":          {Kind: "translations"},
-	"icon":                  {Kind: "text"},
-	"color":                 {Kind: "text"},
-	"showNavigation":        {Kind: "boolean"},
-	"description":           {Kind: "text"},
-	"titleField":            {Kind: "text"},
+
+	"indexes":        {Kind: "indexes"},
+	"pipeline":       {Kind: "pipeline"},
+	"label":          {Kind: "text"},
+	"pluralLabel":    {Kind: "text"},
+	"translations":   {Kind: "translations"},
+	"icon":           {Kind: "text"},
+	"color":          {Kind: "text"},
+	"showNavigation": {Kind: "boolean"},
+	"description":    {Kind: "text"},
+	"titleField":     {Kind: "text"},
 }
 
 var objectIcon = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)

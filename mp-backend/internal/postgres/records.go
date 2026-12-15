@@ -84,6 +84,9 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if err := reconcileLayouts(ctx, tx); err != nil {
 		return err
 	}
+	if err := reconcileTagCatalog(ctx, tx); err != nil {
+		return err
+	}
 	if err := reconcileViews(ctx, tx); err != nil {
 		return err
 	}
@@ -262,6 +265,7 @@ func (t *recordTx) environment() expressions.Environment {
 }
 
 type recordTx struct {
+	tags                 *records.TagCatalog
 	mirroringTask        bool
 	reservationWrites    map[string]bool
 	viewCalculations     map[calculationKey]bool

@@ -241,11 +241,9 @@ func (b *presentationBuilder) checkTranslations(sections map[string][]byte) erro
 var legacyObjectCaptions = map[string]map[string]entityCaptions{
 	"en": {
 		"Contact": {"Contact", "Contacts", map[string]string{"name": "Name"}},
-		"Tag":     {"Tag", "Tags", map[string]string{"name": "Name", "color": "Color", "isPrivate": "Private", "owner": "Owner"}},
 	},
 	"ru": {
 		"Contact": {"Контакт", "Контакты", map[string]string{"name": "Имя"}},
-		"Tag":     {"Тег", "Теги", map[string]string{"name": "Название", "color": "Цвет", "isPrivate": "Приватный", "owner": "Владелец"}},
 	},
 }
 

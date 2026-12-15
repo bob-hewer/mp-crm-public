@@ -9,9 +9,9 @@ import { BuilderFieldPreview } from './BuilderFieldPreview'
 import { BuilderParameters, FileSelection } from './BuilderParameters'
 import { PublishedProperties } from './BuilderOverview'
 import { BuilderRules } from './BuilderRules'
-import { BuilderOptions, sharedCatalogs } from './BuilderOptions'
+import { BuilderOptions } from './BuilderOptions'
 import {
-  caption, fieldKinds, invalidFileLimits, missingFormula, objectValue, relation, relationType, setting, typeOf, type Definition, type DraftField, type Manager, type FieldSummary, type ObjectSummary,
+  caption, catalogLabels, fieldKinds, invalidFileLimits, missingFormula, objectValue, relation, relationType, setting, typeOf, type Definition, type DraftField, type Manager, type FieldSummary, type ObjectSummary,
 } from './builder-model'
 
 type Props = {
@@ -20,6 +20,7 @@ type Props = {
   item: ObjectSummary
   objects: ObjectSummary[]
   fieldTypes: Manager['fieldTypes']
+  catalogs: Manager['optionCatalogs']
   drafts?: DraftField[]
   draft: Definition
   update?: (next: Definition) => void
@@ -76,7 +77,7 @@ export function PublishedFields({ relations = false, ...props }: Props & { relat
   </section>
 }
 
-function FieldDialog({ dark, csrfToken, item, objects, fieldTypes, drafts, draft, update, field, close }: Props & { field: FieldSummary; close: () => void }) {
+function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, drafts, draft, update, field, close }: Props & { field: FieldSummary; close: () => void }) {
   const { primary, t, b } = useBuilderLabels(dark)
   const key = field.key
   const type = typeOf(field)
@@ -107,7 +108,7 @@ function FieldDialog({ dark, csrfToken, item, objects, fieldTypes, drafts, draft
   const label = typeof settings.label === 'string' ? settings.label : caption(field)
   const descriptor = fieldTypes.find(item => item.key === type)
   const catalogId = objectValue(settings.optionSource).catalogId
-  const optionValues = typeof catalogId === 'string' ? sharedCatalogs(objects, item.key, draft).values[catalogId] : undefined
+  const optionValues = typeof catalogId === 'string' ? catalogs[catalogId]?.options : undefined
   const changed = (name: string, value: boolean | string) => configure({ ...settings, [name]: value })
   const modes = setting(field, 'editability')?.declaration?.choices
   function configured() {
@@ -133,6 +134,8 @@ function FieldDialog({ dark, csrfToken, item, objects, fieldTypes, drafts, draft
       <div className="grid gap-3 sm:grid-cols-2">
         <CrmValue fieldType="text" widthUnits="full" label={b('fieldKey')} value={key} framed />
         <CrmValue fieldType="text" widthUnits="full" label={b('type')} value={typeCaption(type, b)} framed />
+        {editable && typeof catalogId === 'string' && optionValues &&
+          <CrmValue fieldType="text" widthUnits="full" label={b('optionSource')} value={catalogLabels(catalogs).get(catalogId) ?? catalogId} framed />}
         {allows('label') && <TextEntry dark={dark} label={b('fieldName')} value={label} change={v => changed('label', v)}
           issue={!label.trim() ? b('missingName') : undefined} />}
         {allows('description') && <TextEntry dark={dark} label={b('description')} required={false}
@@ -153,13 +156,13 @@ function FieldDialog({ dark, csrfToken, item, objects, fieldTypes, drafts, draft
         {allows('archived') && key !== title && !stage && <Toggle dark={dark} label={b('archivedField')}
           checked={settings.archived === true} change={v => changed('archived', v)} />}
       </div>
-      {!editable && <PublishedProperties dark={dark} item={field} />}
+      {!editable && <PublishedProperties dark={dark} item={field} catalogs={catalogs} />}
       {editable && <BuilderParameters dark={dark} csrfToken={csrfToken} type={type} field={field} settings={settings} update={configure} optionValues={optionValues}
         stage={Boolean(stage)} objects={objects} fieldTypes={fieldTypes} drafts={drafts} object={item.key} local={Object.keys(draft.fields ?? {})} />}
       {allows('options') && !stage && objectValue(settings.optionSource).kind !== 'catalog' && Array.isArray(settings.options) &&
         <BuilderOptions dark={dark} options={settings.options} update={options => configure({ ...settings, options })} />}
-      {editable && <BuilderRules dark={dark} csrfToken={csrfToken} object={item.key} objects={objects}
-        field={field} settings={settings} update={configure} targets={endpoint?.targets} draft={draft} />}
+      {editable && <BuilderRules dark={dark} csrfToken={csrfToken} object={item.key} optionValues={optionValues}
+        field={field} settings={settings} update={configure} targets={endpoint?.targets} />}
       {editable && descriptor && <BuilderFieldPreview dark={dark} csrfToken={csrfToken} object={item.key} name={key}
         descriptor={descriptor} targets={endpoint?.targets} settings={{ ...configured(), label, ...(optionValues && { options: optionValues }) }} />}
       <footer className="flex flex-wrap justify-end gap-2">

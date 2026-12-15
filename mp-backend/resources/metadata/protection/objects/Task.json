@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 4,
+  "RevisionVersion": 5,
   "visible": true,
   "open": false,
   "objectUse": {
@@ -101,10 +101,6 @@
       "open": false
     },
     "taskType": {
-      "visible": true,
-      "open": false
-    },
-    "tags": {
       "visible": true,
       "open": false
     },

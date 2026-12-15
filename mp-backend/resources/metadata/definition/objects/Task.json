@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 4,
+  "RevisionVersion": 5,
   "settings": {
     "titleField": "name"
   },
@@ -138,9 +138,6 @@
     "taskType": {
       "type": "relation"
     },
-    "tags": {
-      "type": "relation_many"
-    },
     "assignee": {
       "type": "relation"
     },
@@ -271,11 +268,6 @@
     "taskType": {
       "targets": [
         "TaskType"
-      ]
-    },
-    "tags": {
-      "targets": [
-        "TaskTag"
       ]
     },
     "assignee": {

@@ -275,6 +275,9 @@ func (b *presentationBuilder) preferenceScope(d *display, source map[string]any)
 				return SectionError("legacy_preference")
 			}
 			for original, settings := range items {
+				if legacyTagObject(original) {
+					continue
+				}
 				object := DestinationObject(original)
 				if !b.cat.HasRecordObject(object) {
 					b.WarnAt("legacy_view_options", WarningLocation{Object: original, Section: "table", Setting: "records"})
@@ -535,7 +538,7 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 				for _, field := range fields {
 					if _, _, visible := b.listField(object, field); visible {
 						keys = append(keys, field)
-					} else if _, explicit := src.Widths[field]; explicit {
+					} else if _, explicit := src.Widths[field]; explicit && !b.tags.field(object, field) {
 						b.WarnAt("legacy_placement_field", WarningLocation{Object: object, Field: field, Section: "list", Setting: "widths"})
 					}
 				}
@@ -615,7 +618,7 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 	if mode := map[string]string{"table": "table", "kanban": "board", "calendar": "calendar"}[src.View]; mode != "" {
 		table["mode"] = mode
 	}
-	if src.Sort.Field != "" {
+	if src.Sort.Field != "" && !b.tags.field(object, src.Sort.Field) {
 		key := b.tableAttribute(object, src.Sort.Field, true)
 		if _, _, visible := b.listField(object, viewFieldKey(object, src.Sort.Field)); !visible || key == "" || src.Sort.Direction != "asc" && src.Sort.Direction != "desc" {
 			b.WarnAt("legacy_view_sort", WarningLocation{Object: object, Section: "table", Setting: "sort", Field: src.Sort.Field})
@@ -652,6 +655,7 @@ func (b *presentationBuilder) personal(data []byte, sections map[string][]byte, 
 	}
 	bad := SectionError("legacy_preference")
 	views := map[string]bool{}
+	skipped := map[string]bool{}
 	var tasks map[string]json.RawMessage
 	for _, key := range slices.Sorted(maps.Keys(rows)) {
 		row := rows[key]
@@ -676,6 +680,9 @@ func (b *presentationBuilder) personal(data []byte, sections map[string][]byte, 
 			// before validating and emitting this account's documents.
 			b.personalDisplays = append(b.personalDisplays, d)
 		case "mp_record_favorite":
+			if legacyTagObject(row.Object) {
+				continue
+			}
 			if !records.ValidID(row.Recipient) || !records.ValidID(row.Record) || !b.cat.HasRecordObject(row.Object) {
 				return bad
 			}
@@ -684,6 +691,9 @@ func (b *presentationBuilder) personal(data []byte, sections map[string][]byte, 
 			object, record, kind := row.Payload.ObjectKey, row.Payload.RecordID, row.Kind
 			switch kind {
 			case "record_feed":
+				if legacyTagObject(object) {
+					continue
+				}
 				kind = "favorite"
 			case "task_reminder", "workflow_request":
 				object, record = "Task", row.Payload.TaskID
@@ -722,6 +732,10 @@ func (b *presentationBuilder) personal(data []byte, sections map[string][]byte, 
 			}
 			b.TaskOrder[row.Task] = row.Rank
 		case "mp_filter_preset":
+			if legacyTagObject(row.Object) {
+				skipped[row.ID] = true
+				continue
+			}
 			if !records.ValidID(row.ID) || !records.ValidID(row.Owner) || !b.cat.HasRecordObject(row.Object) {
 				return bad
 			}
@@ -764,6 +778,9 @@ func (b *presentationBuilder) personal(data []byte, sections map[string][]byte, 
 		}
 	}
 	b.ViewFavorites = slices.DeleteFunc(b.ViewFavorites, func(s ImportedStar) bool {
+		if skipped[s.View] {
+			return true
+		}
 		if views[s.View] {
 			return false
 		}

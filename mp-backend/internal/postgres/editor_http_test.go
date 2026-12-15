@@ -113,10 +113,10 @@ func TestEditorLayoutNarrowReadAndRevocation(t *testing.T) {
 
 func TestEditorDeltaAndValidationDoNotChangeTheRecord(t *testing.T) {
 	ctx := t.Context()
-	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{"tags":{"type":"relation_many"},"closed":{"type":"boolean"},"reason":{"type":"short_text","settings":{"rules":{"required":[{"field":"closed","op":"eq","value":true}]}}}},"relations":{"tags":{"targets":["Tag"]}}}`)}, "definition/objects/Tag.json": {Data: []byte(`{"fields":{"title":{"type":"short_text"}}}`)}})
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{"markers":{"type":"relation_many"},"closed":{"type":"boolean"},"reason":{"type":"short_text","settings":{"rules":{"required":[{"field":"closed","op":"eq","value":true}]}}}},"relations":{"markers":{"targets":["Tag"]}}}`)}, "definition/objects/Tag.json": {Data: []byte(`{"fields":{"title":{"type":"short_text"}}}`)}})
 	a := fCreate(t, repo, p, "Tag", map[string]any{"name": "old"})
 	b := fCreate(t, repo, p, "Tag", map[string]any{"name": "new"})
-	root := fCreate(t, repo, p, "Batch", map[string]any{"name": "root", "tags": []any{map[string]any{"id": a.ID}}})
+	root := fCreate(t, repo, p, "Batch", map[string]any{"name": "root", "markers": []any{map[string]any{"id": a.ID}}})
 	base := "/records/Batch/" + root.ID
 	status, body, _ := editorRequest(t, repo, p, "POST", base+"/validate", `{"version":1,"values":{"closed":true}}`, "")
 	if status != 400 || !strings.Contains(body, "required") {
@@ -127,7 +127,7 @@ func TestEditorDeltaAndValidationDoNotChangeTheRecord(t *testing.T) {
 		t.Fatal(status, body)
 	}
 	delta := `{"version":1,"remove":[{"object":"Tag","id":"` + a.ID + `"}],"add":[{"object":"Tag","id":"` + b.ID + `"}]}`
-	path := base + "/relations/tags"
+	path := base + "/relations/markers"
 	status, body, _ = editorRequest(t, repo, p, "POST", path+"/validate", delta, "")
 	if status != 200 {
 		t.Fatal(status, body)

@@ -259,8 +259,7 @@ export function fieldVisible(field: FieldInfo, mode: 'list' | 'create' | 'compac
 }
 
 export function factoryCaptions(object: string, locale: string) {
-  if (object === 'Task' || object === 'TaskBoard' || object === 'TaskList' || object === 'TaskType' ||
-    object === 'TaskTag' || object === 'TaskFolder') {
+  if (object === 'Task' || object === 'TaskBoard' || object === 'TaskList' || object === 'TaskType' || object === 'TaskFolder') {
     const text = locale === 'ru' ? ruTasks : enTasks
     return {
       label: text[`tasks.${object}Label`], pluralLabel: text[`tasks.${object}`],
@@ -322,7 +321,9 @@ export function translateSchema(data: Schema, locale: string): Schema {
   for (const [key, field] of Object.entries(fields)) {
     const labels = field.settings?.translations
     const translated = labels && typeof labels === 'object' && !Array.isArray(labels) ? labels[locale] : undefined
-    const label = typeof translated === 'string' ? translated : !field.settings?.label ? factoryFieldCaption(data.object, key, locale) : undefined
+    const label = typeof translated === 'string' ? translated :
+      key === data.tagField ? (locale === 'ru' ? ruTasks : enTasks)['tasks.field.tags'] :
+        !field.settings?.label ? factoryFieldCaption(data.object, key, locale) : undefined
     if (typeof label === 'string') fields[key] = { ...field, settings: { ...field.settings, label } }
     if (data.object === 'ResourceSection' && key === 'requiresPresence' && field.type === 'boolean') {
       const text = locale === 'ru' ? ruPlanning : enPlanning

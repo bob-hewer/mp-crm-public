@@ -115,6 +115,7 @@ func generate(origin string, raw []byte) (obj, error) {
 		shared.Components["schemas"][name] = schema
 	}
 	extendEditorSchemas(shared.Components["schemas"])
+	extendTagSchemas(shared.Components["schemas"])
 	shared.Components["responses"]["RecordSchema"]["headers"] = editorHeaders()
 	for name, schema := range planningSchemas() {
 		shared.Components["schemas"][name] = schema
@@ -469,7 +470,7 @@ func browserOperation(r endpoint) obj {
 		}
 	}
 
-	if (r.path == "/admin/acl/{object}" || r.path == "/admin/metadata" || r.path == "/admin/acl/roles/{key}") && r.method != "GET" {
+	if (r.path == "/admin/acl/{object}" || r.path == "/admin/metadata" || r.path == "/admin/metadata/catalogs" || r.path == "/admin/acl/roles/{key}") && r.method != "GET" {
 		responses["409"] = webError("409")
 	}
 	if r.path == "/admin/metadata" && r.method == http.MethodPost {
@@ -503,6 +504,23 @@ func browserOperation(r endpoint) obj {
 			for _, code := range []string{"400", "401", "403", "503"} {
 				responses[code] = webError(code)
 			}
+		}
+	case "/tags":
+		success["content"] = jsonContent(ref("TagCatalog"))
+		for _, code := range []string{"400", "401", "403", "503"} {
+			responses[code] = webError(code)
+		}
+		if r.method != "GET" {
+			for _, code := range []string{"409", "413", "415"} {
+				responses[code] = webError(code)
+			}
+		}
+		if r.method == "POST" {
+			op["description"] = "Send up to 16 KiB. Supply draftRevision for a private draft. The response key identifies the active option. Save it separately in the record's tagField array."
+			success["content"] = jsonContent(ref("CreatedTag"))
+			responses["404"] = webError("404")
+		} else if r.method == "PUT" {
+			op["description"] = "Send the complete catalog at its observed version, up to 1 MiB. Keep every existing key and set active to false to retire a tag."
 		}
 	case "/workspace", "/admin/workspace", "/workspace/preferences":
 		success["content"] = jsonContent(ref("WorkspaceState"))
