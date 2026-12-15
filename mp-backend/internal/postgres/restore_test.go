@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"testing"
 
 	"mpcrm/internal/core/access"
@@ -172,14 +171,18 @@ func TestRestoreArchiveAtomic(t *testing.T) {
 
 func checkRestoredLayout(t *testing.T, f *planFixture) {
 	t.Helper()
+	schema, err := f.repo.RecordSchema(t.Context(), f.actor, "Note")
+	if err != nil || schema.TitleField != "name" {
+		t.Fatal("missing card title", err, schema.TitleField)
+	}
 	const path = "/records/Note/layouts/detail"
 	read := func() records.Layout {
 		t.Helper()
 		status, body, _ := editorRequest(t, f.repo, f.actor, "GET", path, "", "")
 		var page records.EditorPage
 		if err := json.Unmarshal([]byte(body), &page); err != nil || status != 200 || page.Layout == nil ||
-			!slices.Equal(page.Layout.Fields, []string{"name"}) || len(page.Schema.Fields) != 1 {
-			t.Fatal("expected one title dependency", status, err, body)
+			page.Layout.Fields == nil || len(page.Layout.Fields) != 0 || len(page.Schema.Fields) != 0 || page.Schema.TitleField != "" {
+			t.Fatal("title must not be a body dependency", status, err, body)
 		}
 		var tabs []struct {
 			Groups []struct {
@@ -188,14 +191,12 @@ func checkRestoredLayout(t *testing.T, f *planFixture) {
 				Settings map[string]struct{ Title string }
 			}
 		}
-		if err := json.Unmarshal(page.Layout.Content, &tabs); err != nil || len(tabs) != 1 || len(tabs[0].Groups) != 2 {
-			t.Fatal("missing title placements", err, tabs)
+		if err := json.Unmarshal(page.Layout.Content, &tabs); err != nil || len(tabs) != 1 || len(tabs[0].Groups) != 1 {
+			t.Fatal("missing title-only layout", err, tabs)
 		}
-		for i, group := range tabs[0].Groups {
-			if group.Section != i || !slices.Equal(slices.Concat(group.Rows...), []string{"name"}) ||
-				group.Settings["name"].Title != []string{"", "Summary"}[i] {
-				t.Fatal("incorrect title placement", group)
-			}
+		group := tabs[0].Groups[0]
+		if group.Section != 0 || group.Rows == nil || len(group.Rows) != 0 || len(group.Settings) != 0 {
+			t.Fatal("title must not appear in body rows or settings", group)
 		}
 		return *page.Layout
 	}

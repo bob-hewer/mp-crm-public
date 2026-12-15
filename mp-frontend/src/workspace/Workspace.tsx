@@ -266,6 +266,10 @@ export default function Workspace({ session, appearance }: Props) {
   </SectionRail>
   function selectObject(key?: string) { go('/settings' + (key ? '/' + key : '')) }
   const screen = { dark, csrfToken }
+  function onRestored() {
+    void preferences.read.refetch()
+    void appearance.refresh()
+  }
   const sourceErrors = sources.filter(item => item.isError)
   const shellSettings = appearance.preview?.shell ?? (menuWidth === undefined ? shell :
     { ...shell, sizes: changeSize(shell.sizes, 'menu', menuWidth) })
@@ -304,7 +308,7 @@ export default function Workspace({ session, appearance }: Props) {
           <Navigation dark={dark} preferences={preferences} items={crm} />
         </Suspense> :
         AdminScreen && object && canVisit(object) ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-          <AdminScreen {...screen} admin={admin} canRead={object === 'storage' || object === 'jobs' ? allowed(object, 'read') : admin}
+          <AdminScreen {...screen} onRestored={onRestored} admin={admin} canRead={object === 'storage' || object === 'jobs' ? allowed(object, 'read') : admin}
             canManage={object === 'storage' || object === 'jobs' ? allowed(object, 'update') : admin} />
         </Suspense> :
         object === 'workflow-actions' && admin ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
@@ -314,7 +318,7 @@ export default function Workspace({ session, appearance }: Props) {
           <Settings key={object} csrfToken={csrfToken} general={object === 'general'} appearance={appearance} preferences={preferences} />
         </Suspense> :
         object === 'settings' && canVisit(currentPage ?? 'settings') ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}><div className="flex-1 overflow-auto p-3">
-          <Builder key={section} {...screen} admin={admin} canManage={allowed('metadata', 'update')} object={section} onSelect={selectObject}
+          <Builder key={section} {...screen} onRestored={onRestored} admin={admin} canManage={allowed('metadata', 'update')} object={section} onSelect={selectObject}
             onPublished={async key => {
               await client.invalidateQueries({ queryKey: ['crm'] })
               if (key) go('/' + key)

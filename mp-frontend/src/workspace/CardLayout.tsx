@@ -18,7 +18,7 @@ import { RecordInput, type RecordInputProps } from './RecordInput'
 import { quiet, type Screen, useLabels } from './runtime'
 import { useInputLabels } from './input-labels'
 import { useFieldDisplay } from './field-display'
-import { describeLayout, fieldVisible, label, layoutFields, parseLayout, type Layout, type LayoutGroup } from './schema'
+import { describeLayout, fieldVisible, label, layoutFields, parseLayout, type Layout } from './schema'
 import {
   canSwap, eligible, layoutPath, layoutTitle, placementId, publication, readLayout, sectionGroups, sections, setPlacement, startTab,
   swapFields, type Location, type WorkingCopy,
@@ -132,53 +132,45 @@ export function CardLayout(props: Props) {
     const field = schema.fields[name]
     return field && row.ruleStates?.[name]?.visible !== false && fieldVisible(field, variant)
   }
-  const name = schema.titleField
-  const titleField = name && visible(name) ? schema.fields[name] : undefined
+  const title = schema.titleField && visible(schema.titleField) ? schema.titleField : undefined
   const first = layout[0].groups[0]
-  const section = sections(layout[0])[0]
-  // Only an ungrouped title in the default position belongs above the tabs.
-  // A published move, row, section or field override owns its exact placement.
-  const title = name && titleField && !titleField.multiple && (titleField.component ?? titleField.type) === 'short_text'
-    && first.widget === 'fields' && first.width === 'full' && !layoutTitle(first, t) && !first.collapsed
-    && !first.section && !layoutTitle(section, t) && !section.collapsed && !first.settings?.[name]
-    && first.rows[0]?.length === 1 && first.rows[0][0] === name ? name : undefined
   const main = !layoutTitle(layout[0], t) && !layout[0].sections && layout[0].groups.length === 1 &&
     first.widget === 'fields' && first.width === 'full' && first.style === 'linear' && !layoutTitle(first, t) &&
     !first.collapsed && !first.settings && first.rows.every(row => row.length === 1)
   const audit = ['createdAt', 'createdBy', 'updatedAt', 'updatedBy']
-  const heading = (name && titleField && display(titleField, row.values, name)) || (version ? schema.object : t('new'))
+  const heading = (title && display(schema.fields[title], row.values, title)) || (version ? schema.object : t('new'))
   const copyLabels = { copy: input('copyField'), copied: input('fieldCopied'), failed: input('fieldCopyFailed') }
-  function renderField(name: string, group: LayoutGroup, g: number, r: number, resizable: boolean, slot?: 'title' | 'tags' | 'editor' | 'audit') {
-    const cardTitle = slot === 'title'
+  function renderField(name: string, cell?: { tab: number; group: number; row: number; resizable: boolean }, slot?: 'tags' | 'editor' | 'audit') {
+    const group = cell && layout[cell.tab].groups[cell.group]
     const definition = schema.fields[name]
-    const options = group.settings?.[name]
-    const caption = options?.title || (options?.relationView === 'table' && !group.hideTitle && !group.collapsed && layoutTitle(group, t))
+    const options = group?.settings?.[name]
+    const caption = options?.title || (options?.relationView === 'table' && group && !group.hideTitle && !group.collapsed && layoutTitle(group, t))
     const field = caption ? { ...definition, settings: { ...definition.settings, label: caption } } : definition
     const feedback = fieldFeedback(issues, {
       object: row.object, id: row.id, field: name, attributes: field.attributes.map(attr => attr.key),
       fieldLabel: key => Object.hasOwn(schema.fields, key) && visible(key) ? label(key, schema.fields[key]) : undefined,
     }, labels)
-    const style = options?.labelWidth || options?.style === 'linear' ?
+    const style = group && (options?.labelWidth || options?.style === 'linear') ?
       { '--spacing-field-label': (options.labelWidth ?? group.labelWidth) + 'px' } as CSSProperties : undefined
-    const placement = { tab: group === first ? 0 : index, group: g, row: r, field: name }
-    return <div key={name} data-placement={name} data-placement-id={placementId(placement)} className="relative min-w-0" style={style}>
+    const placement = cell && { tab: cell.tab, group: cell.group, row: cell.row, field: name }
+    return <div key={name} data-placement={name} data-placement-id={placement && placementId(placement)} className="relative min-w-0" style={style}>
       <div inert={editing}>
-        <FieldSet layout={slot === 'audit' ? 'tile' : cardTitle ? 'linear' : options?.style ?? group.style} usage="card" copy={copyLabels}>
-          <RecordInput {...props} name={name} cardTitle={cardTitle} hideLabel={slot === 'tags' || slot === 'editor'} mode={version ? 'saved' : 'create'}
+        <FieldSet layout={slot === 'audit' ? 'tile' : options?.style ?? group?.style ?? 'linear'} usage="card" copy={copyLabels}>
+          <RecordInput {...props} name={name} cardTitle={!cell} hideLabel={slot === 'tags' || slot === 'editor'} mode={version ? 'saved' : 'create'}
             tables={options?.tables} allowAdd={options?.allowAdd}
             createMember={options?.relationView === 'table' ? target => creation.command(name, target) : undefined}
             onEditMember={props.onPatchMember ? (target, id) => creation.command(name, target, id)?.() : undefined}
-            relationView={options?.relationView ?? (group.widget === 'relations' ? 'rows' : undefined)}
+            relationView={options?.relationView ?? (group?.widget === 'relations' ? 'rows' : undefined)}
             field={writable || !version ? field : { ...field, update: false }} {...feedback} />
         </FieldSet>
       </div>
-      {editing && copy && (group !== first || index === 0) && eligible(schema, group, name) &&
+      {editing && copy && placement && group && placement.tab === index && eligible(schema, group, name) &&
         <LayoutLayer dark={dark} caption={label(name, field)} accepts={source => canSwap(layout, source, placement, schema)}
-          selected={selected?.tab === index && selected.group === g && selected.field === name}
+          selected={selected?.tab === index && selected.group === placement.group && selected.field === name}
           location={placement} inspect={open} units={options?.units ?? 1}
-          resize={resizable ? units => {
+          resize={cell?.resizable ? units => {
             const next = structuredClone(layout)
-            setPlacement(next[index].groups[g], name, { ...options, units })
+            setPlacement(next[index].groups[placement.group], name, { ...options, units })
             change({ ...copy, layout: next })
           } : undefined} />}
     </div>
@@ -190,7 +182,7 @@ export function CardLayout(props: Props) {
   }
   function primaryRow(name: string, r: number, slot?: 'tags' | 'editor' | 'audit') {
     return <div key={name} className="relative min-w-0">
-      {renderField(name, first, 0, r, false, slot)}
+      {renderField(name, { tab: 0, group: 0, row: r, resizable: false }, slot)}
       {index === 0 && rowOptions(0, r, [name])}
     </div>
   }
@@ -200,7 +192,7 @@ export function CardLayout(props: Props) {
   let editor: ReactNode
   if (main) {
     for (const [r, [key]] of first.rows.entries()) {
-      if (key === title || !visible(key) || !current.data.version && props.timingFields?.has(key)) continue
+      if (!visible(key) || !current.data.version && props.timingFields?.has(key)) continue
       const field = schema.fields[key]
       if (audit.includes(key)) details.push(primaryRow(key, r, 'audit'))
       else if (key === 'tags' && field.relation?.endsWith('many')) {
@@ -224,14 +216,13 @@ export function CardLayout(props: Props) {
       <FieldSet layout={group.style} usage="card">
         <FieldLayoutGroup labelWidth={group.labelWidth}>
           {group.rows.map((keys, r) => {
-            if (title && group === first && r === 0) return null
             const fields = keys.filter(visible)
             if (!fields.length) return null
             const tracks = fields.map(name => 'minmax(0,' + (group.settings?.[name]?.units ?? 1) + 'fr)').join(' ')
             return <div key={r} className="relative w-full min-w-0">
               <div className="grid min-w-0 grid-cols-1 items-start @lg/widget:grid-cols-(--field-columns)"
                 style={{ '--field-columns': tracks } as CSSProperties}>
-                {fields.map(name => renderField(name, group, g, r, fields.length > 1))}
+                {fields.map(name => renderField(name, { tab: index, group: g, row: r, resizable: fields.length > 1 }))}
               </div>
               {rowOptions(g, r, fields)}
             </div>
@@ -265,10 +256,7 @@ export function CardLayout(props: Props) {
       change({ ...copy, layout: next })
     }}>
       {title && <CardTitleFrame layout={metrics} heading={heading}>
-        <div className="relative">
-          {renderField(title, first, 0, 0, false, 'title')}
-          {index === 0 && rowOptions(0, 0, [title])}
-        </div>
+        {renderField(title)}
       </CardTitleFrame>}
       <CardBody layout={metrics} dark={dark} label={t('tabs')} stages={props.stages} tags={tags} editor={editor}
         active={String(index)} select={id => switchTab(Number(id))} commentsLabel={card('comments')}

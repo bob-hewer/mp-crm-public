@@ -16,7 +16,7 @@ import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { ColumnLayout } from '../ui/records/table-window'
 import { ActionMenu, type Command } from '../ui/ActionMenu'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
-import { describeLayout, fieldVisible, layoutFields, type CatalogItem } from './schema'
+import { listFields, type CatalogItem } from './schema'
 import { quiet, type Screen, useLabels, useSubject } from './runtime'
 import type { ViewSource } from './preferences'
 import { Filter, FilterTags } from './Filter'
@@ -136,7 +136,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     restart(n => n + 1)
   }
   const available = useMemo(() => {
-    const fields = layoutFields(describeLayout(schema)).filter(name => fieldVisible(schema.fields[name], 'list'))
+    const fields = listFields(schema)
     const first = identityOrder.get(schema.object)
     if (!first) return fields
     return [...first.filter(key => fields.includes(key)), ...fields.filter(key => !first.includes(key))]

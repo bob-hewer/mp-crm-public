@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/preferences"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/utils/jsonutil"
@@ -57,7 +56,7 @@ func (b *presentationBuilder) addDisplay(d *display) error {
 func (b *presentationBuilder) fieldList(object string, fields []string) []string {
 	result := []string{}
 	for _, name := range fields {
-		key := b.fieldKey(object, name)
+		key := b.listColumn(object, name)
 		if key != "" && !slices.Contains(result, key) {
 			result = append(result, key)
 		}
@@ -76,6 +75,56 @@ var snapshotDefaults = map[string]any{
 	"cardWidths":     map[string]any{"standard": json.Number("640"), "full": json.Number("1280")},
 	"sidebarFolders": map[string]any{}, "records": map[string]any{},
 	"calendar": map[string]any{"objects": []any{}, "defaultView": "week", "startHour": json.Number("8"), "endHour": json.Number("24"), "colorByObject": true},
+}
+
+// V1 exported only differences from installation defaults. A whole restore
+// must preserve those defaults even if the new browser would choose differently.
+func restoreAppearanceDefaults(values map[string]any) {
+	for _, key := range []string{"theme", "language", "timeZone"} {
+		if _, supplied := values[key]; !supplied {
+			values[key] = snapshotDefaults[key]
+		}
+	}
+}
+
+// Each v1 column was a single palette, with one base swatch and three
+// alternatives. The current shell owns the shade in light and dark mode.
+var legacyAccentColumns = []struct {
+	palette, base, pale, light, dark string
+}{
+	{"red", "#fb2c36", "#fee2e2", "#fca5a5", "#9f0712"},
+	{"orange", "#f97316", "#ffedd5", "#fdba74", "#9a3412"},
+	{"yellow", "#efb100", "#fef9c3", "#fde047", "#894b00"},
+	{"lime", "#84cc16", "#ecfccb", "#bef264", "#3f6212"},
+	{"green", "#00c950", "#dcfce7", "#86efac", "#016630"},
+	{"teal", "#14b8a6", "#ccfbf1", "#5eead4", "#115e59"},
+	{"cyan", "#00cddd", "#cffafe", "#67e8f9", "#155e75"},
+	{"sky", "#0ea5e9", "#e0f2fe", "#7dd3fc", "#075985"},
+	{"blue", "#3b82f6", "#dbeafe", "#93c5fd", "#1e40af"},
+	{"indigo", "#6366f1", "#e0e7ff", "#a5b4fc", "#3730a3"},
+	{"purple", "#a855f7", "#f3e8ff", "#d8b4fe", "#6b21a8"},
+	{"zinc", "#52525b", "#e4e4e7", "#a1a1aa", "#000000"},
+}
+
+func (b *presentationBuilder) accent(d *display, color string) {
+	if color == snapshotDefaults["accentColor"] {
+		d.workspace["accentColor"] = entityJSON("blue")
+		return
+	}
+	// Vue inverted both black and white to the same monochrome accent.
+	if color == "#ffffff" {
+		color = "#000000"
+	}
+	for _, column := range legacyAccentColumns {
+		if color == column.pale || color == column.light || color == column.dark {
+			b.warn("legacy_ui_palette")
+		} else if color != column.base {
+			continue
+		}
+		d.workspace["accentColor"] = entityJSON(column.palette)
+		return
+	}
+	b.warn("legacy_ui_accent")
 }
 
 func removeCopiedDefaults(raw, defaults map[string]any) {
@@ -157,13 +206,14 @@ func (b *presentationBuilder) preferenceScope(d *display, source map[string]any)
 				return SectionError("legacy_preference")
 			}
 			if size.Standard != nil && *size.Standard > 1280 || size.Full != nil && *size.Full != 1280 {
-				b.warn("legacy_ui_preference")
+				b.warn("legacy_ui_card_width")
 			}
 			continue
 		case "density":
-			if text == "comfortable" {
-				continue
+			if text != "comfortable" {
+				b.warn("legacy_ui_density")
 			}
+			continue
 		case "dashboard":
 			if err := b.dashboard(d, value); err != nil {
 				return err
@@ -175,26 +225,33 @@ func (b *presentationBuilder) preferenceScope(d *display, source map[string]any)
 				continue
 			}
 		case "language":
-			lang, _, _ := strings.Cut(text, "-")
-			if lang == "ru" || lang == "en" {
+			if lang := legacyLocale(text); lang != "" {
 				d.theme["locale"] = entityJSON(lang)
-				continue
+			} else {
+				b.warn("legacy_ui_language")
 			}
+			continue
 		case "timeZone":
 			if _, err := time.LoadLocation(text); text != "" && err == nil {
 				d.workspace[key] = entityJSON(text)
-				continue
+			} else {
+				b.warn("legacy_ui_time_zone")
 			}
+			continue
 		case "taskDayStart":
 			if dayStart.MatchString(text) {
 				d.workspace[key] = entityJSON(text)
-				continue
+			} else {
+				b.warn("legacy_ui_day_start")
 			}
+			continue
 		case "kanbanColumnWidth":
 			if n, err := strconv.Atoi(string(entityJSON(value))); err == nil && n >= 240 && n <= 480 && n%20 == 0 {
 				d.workspace[key] = entityJSON(n)
-				continue
+			} else {
+				b.warn("legacy_ui_column_width")
 			}
+			continue
 		case "interfaceMode":
 			if text == "auto" || text == "desktop" || text == "mobile" {
 				d.workspace[key] = entityJSON(text)
@@ -219,7 +276,7 @@ func (b *presentationBuilder) preferenceScope(d *display, source map[string]any)
 			for original, settings := range items {
 				object := DestinationObject(original)
 				if !b.cat.HasRecordObject(object) {
-					b.warn("legacy_ui_preference")
+					b.warn("legacy_view_options")
 					continue
 				}
 				if d.base != nil {
@@ -273,24 +330,29 @@ func (b *presentationBuilder) preferenceScope(d *display, source map[string]any)
 					channels["mention"] = v
 					channels["reply"] = v
 				default:
-					b.warn("legacy_ui_preference")
+					b.warn("legacy_ui_notification")
 				}
 			}
 			next["categories"] = channels
 			d.workspace[key] = entityJSON(next)
 			continue
 		case "accentColor":
-			if strings.EqualFold(text, "#2563eb") {
-				d.workspace[key] = entityJSON("blue")
-				continue
-			}
+			b.accent(d, strings.ToLower(text))
+			continue
 		case "calendar":
 			if err := b.calendarOptions(d, entityJSON(value)); err != nil {
 				return err
 			}
 			continue
+		case "taskCalendar":
+			// The separate task calendar has no preference consumer. Applying
+			// its hours to the global calendar would change a different view.
+			if settings, ok := value.(map[string]any); !ok || len(settings) > 0 {
+				b.warn("legacy_ui_task_calendar")
+			}
+			continue
 		}
-		b.warn("legacy_ui_preference")
+		b.warn("legacy_ui_appearance")
 	}
 	return nil
 }
@@ -317,7 +379,7 @@ func (b *presentationBuilder) calendarOptions(d *display, data []byte) error {
 		settings["colorByObject"] = *cal.ColorByObject
 	}
 	if cal.AllDayHeight != 0 {
-		b.warn("legacy_ui_preference")
+		b.warn("legacy_ui_calendar_height")
 	}
 	// Published choices are authoritative for both shared and personal
 	// calendars. An explicit false also excludes personal mappings.
@@ -341,7 +403,7 @@ func (b *presentationBuilder) calendarOptions(d *display, data []byte) error {
 			continue
 		}
 		if !b.cat.HasRecordObject(object) {
-			b.warn("legacy_ui_preference")
+			b.warn("legacy_ui_calendar_object")
 			continue
 		}
 		spec := published(object)
@@ -355,7 +417,7 @@ func (b *presentationBuilder) calendarOptions(d *display, data []byte) error {
 		if spec["startField"] != "" {
 			objects[object] = spec
 		} else {
-			b.warn("legacy_view")
+			b.warn("legacy_calendar_mapping")
 		}
 	}
 	var hidden []string
@@ -383,11 +445,33 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 		RowHeight, View                                         string
 	}
 	if json.Unmarshal(entityJSON(raw), &src) != nil {
-		b.warn("legacy_ui_preference")
+		b.warn("legacy_view_options")
 		return
 	}
-	if !entityKeys(raw, "columns", "columnOrder", "kanbanFields", "hiddenKanbanColumns", "widths", "sort", "rowHeight", "view") {
-		b.warn("legacy_ui_preference")
+	if !entityKeys(raw, "columns", "columnOrder", "kanbanFields", "hiddenKanbanColumns", "widths", "sort", "rowHeight", "view",
+		"relatedTables", "cardRelatedFields", "favoriteOverdue", "hideTaskStageHint", "metricPresets", "allDayHeight", "paneWidth") ||
+		raw["favoriteOverdue"] == true || raw["hideTaskStageHint"] == true || raw["paneWidth"] != nil {
+		b.warn("legacy_view_options")
+	}
+	for _, id := range property(raw, "metricPresets") {
+		if id != nil && id != "" {
+			b.warn("legacy_view_options")
+		}
+	}
+	if raw["allDayHeight"] != nil {
+		b.warn("legacy_ui_calendar_height")
+	}
+	if fields, _ := raw["cardRelatedFields"].([]any); len(fields) > 0 {
+		b.warn("legacy_relation_view")
+	}
+	if d.base != nil {
+		for _, value := range property(raw, "relatedTables") {
+			settings, _ := value.(map[string]any)
+			order, _ := settings["columnOrder"].([]any)
+			if settings["columns"] != nil || len(order) > 0 || len(property(settings, "widths")) > 0 {
+				b.warn("legacy_relation_personal")
+			}
+		}
 	}
 	table := d.tab(object, "table")
 	if src.Columns != nil || src.ColumnOrder != nil || src.Widths != nil {
@@ -414,7 +498,7 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 			if src.Columns != nil && !slices.Contains(src.Columns, old) {
 				continue
 			}
-			name := b.fieldKey(object, old)
+			name := b.listColumn(object, old)
 			if name == "" || seen[name] {
 				continue
 			}
@@ -424,7 +508,7 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 				width = widths[name]
 			}
 			if width != 0 && (width < 40 || width > 4096) {
-				b.warn("legacy_ui_preference")
+				b.warn("legacy_placement_size")
 				width = 0
 			}
 			columns = append(columns, records.ViewColumn{Field: name, Width: width})
@@ -432,7 +516,7 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 		if len(columns) > 0 {
 			table["columns"] = columns
 		} else {
-			b.warn("legacy_ui_preference")
+			b.warn("legacy_placement_empty")
 		}
 	}
 	if src.KanbanFields != nil {
@@ -464,8 +548,13 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 	if mode := map[string]string{"table": "table", "kanban": "board", "calendar": "calendar"}[src.View]; mode != "" {
 		table["mode"] = mode
 	}
-	if src.Sort.Field != "" && b.fieldKey(object, src.Sort.Field) != "" {
-		table["sort"] = []records.QuerySort{{Field: DestinationField(object, src.Sort.Field), Desc: src.Sort.Direction == "desc"}}
+	if src.Sort.Field != "" {
+		key := b.tableAttribute(object, src.Sort.Field, true)
+		if _, _, visible := b.listField(object, viewFieldKey(object, src.Sort.Field)); !visible || key == "" || src.Sort.Direction != "asc" && src.Sort.Direction != "desc" {
+			b.warn("legacy_view_sort")
+		} else {
+			table["sort"] = []records.QuerySort{{Field: key, Desc: src.Sort.Direction == "desc"}}
+		}
 	}
 }
 
@@ -481,7 +570,8 @@ type oldPreference struct {
 	ID, Name, Conditions, Kind string
 	Owner                      string `json:"owner_id"`
 	Preset                     string `json:"preset_id"`
-	Shared, Incremental        bool
+	Shared                     bool
+	Incremental                *bool
 	Created                    time.Time  `json:"created_at"`
 	Read                       *time.Time `json:"read_at"`
 	Dismissed                  *time.Time `json:"dismissed_at"`
@@ -573,12 +663,19 @@ func (b *presentationBuilder) personal(data []byte, sections map[string][]byte, 
 			if err != nil || !ok {
 				return bad
 			}
-			filter, valid := oldConditions(row.Object, "and", list)
-			if !valid || row.Incremental {
-				b.warn("legacy_view")
-			}
+			conditions := viewFilter{presentationBuilder: b, object: row.Object, allowLinks: true}
+			filter, valid := conditions.convert(list)
 			if !valid {
+				b.warn("legacy_filter_preset")
 				continue
+			}
+			// V1's default and the quick-filter bar both append conditions.
+			// A preset that replaced the selection now needs an explicit action.
+			if row.Incremental != nil && !*row.Incremental {
+				b.warn("legacy_filter_incremental")
+			}
+			if conditions.linked {
+				b.viewLinks[row.ID] = true
 			}
 			spec := records.ViewSpec{Name: row.Name, Scope: records.PersonalView, Filter: filter}
 			if row.Shared {
@@ -603,78 +700,10 @@ func (b *presentationBuilder) personal(data []byte, sections map[string][]byte, 
 		if views[s.View] {
 			return false
 		}
-		b.warn("legacy_view")
+		b.warn("legacy_filter_preset")
 		return true
 	})
 	return nil
-}
-
-func oldConditions(object, logic string, list []any) (json.RawMessage, bool) {
-	return mappedConditions(logic, list, func(key string) string { return DestinationField(object, key) })
-}
-
-func mappedConditions(logic string, list []any, attribute func(string) string) (json.RawMessage, bool) {
-	if logic != "and" && logic != "or" {
-		return nil, false
-	}
-	var args []json.RawMessage
-	for _, raw := range list {
-		item, ok := raw.(map[string]any)
-		if !ok {
-			return nil, false
-		}
-		if group, ok := item["filters"].([]any); ok {
-			if !entityKeys(item, "logic", "filters") {
-				return nil, false
-			}
-			child, valid := mappedConditions(stringValue(item, "logic"), group, attribute)
-			if !valid || child == nil {
-				return nil, false
-			}
-			args = append(args, child)
-			continue
-		}
-		field, op := attribute(stringValue(item, "field")), stringValue(item, "op")
-		if !metadata.ValidResourceKey(field) || !entityKeys(item, "field", "op", "value") {
-			return nil, false
-		}
-		negated := op == "is_not_null" || op == "not_contains" || op == "not_starts_with"
-		switch op {
-		case "eq", "ne", "gt", "gte", "lt", "lte", "contains":
-		case "not_contains":
-			op = "contains"
-		case "starts_with", "not_starts_with":
-			op = "startsWith"
-		case "in":
-			op = "oneOf"
-		case "not_in":
-			op = "notOneOf"
-		case "is_null", "is_not_null":
-			op = "isNull"
-		default:
-			return nil, false
-		}
-		term := map[string]any{"field": field, "op": op}
-		if op != "isNull" {
-			value, exists := item["value"]
-			if _, complex := value.(map[string]any); complex || !exists {
-				return nil, false
-			}
-			term["value"] = value
-		}
-		if negated {
-			term = map[string]any{"op": "not", "args": []any{term}}
-		}
-		args = append(args, entityJSON(term))
-	}
-	switch len(args) {
-	case 0:
-		return nil, true
-	case 1:
-		return args[0], true
-	default:
-		return entityJSON(map[string]any{"op": logic, "args": args}), true
-	}
 }
 
 func (b *presentationBuilder) boardSettings(data []byte, d *display) error {
@@ -700,13 +729,13 @@ func (b *presentationBuilder) boardSettings(data []byte, d *display) error {
 			if d.tabs[object]["board"]["groupBy"] != nil {
 				continue
 			}
-			field = b.fieldKey(object, field)
-			if field == "" {
-				b.warn("legacy_view")
+			field = viewFieldKey(object, field)
+			if _, valid := b.boardOptions(object, field); !valid {
+				b.warn("legacy_board_group")
 				continue
 			}
 			if previous, ok := fallback[object]; ok && previous != field {
-				b.warn("legacy_view")
+				b.warn("legacy_board_group")
 				fallback[object] = ""
 				continue
 			}
@@ -714,7 +743,11 @@ func (b *presentationBuilder) boardSettings(data []byte, d *display) error {
 		case "mp_kanban_position":
 			// A shared workspace document is visible even to readers denied
 			// access to the records. Never publish record UUIDs there.
-			b.warn("legacy_view")
+			values, _ := row.(map[string]any)
+			rank, _ := values["rank_value"].(json.Number)
+			if value, err := rank.Int64(); err == nil && value > 0 {
+				b.warn("legacy_board_position")
+			}
 		}
 	}
 	for object, field := range fallback {

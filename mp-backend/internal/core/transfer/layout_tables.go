@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"mpcrm/internal/core/access"
-	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/utils/jsonutil"
@@ -29,6 +28,67 @@ type relationTable struct {
 type oldTableCatalog struct {
 	MiniTableDefaults map[string]tableColumns
 	MiniTablePresets  map[string]tableColumns
+}
+
+type relationScope struct{ object, widget, target string }
+
+type expandedDefaults struct {
+	tableColumns
+	ColumnOrder []string
+	used        bool
+}
+
+// Expanded tables in v1 could inherit installation-wide overrides for one
+// widget and target. Personal overrides must never enter a shared card.
+func (b *presentationBuilder) readRelatedDefaults(records map[string]any) {
+	b.relatedDefaults = map[relationScope]*expandedDefaults{}
+	for name, raw := range records {
+		object, _ := raw.(map[string]any)
+		for id, item := range property(object, "relatedTables") {
+			widget, target, ok := strings.Cut(id, ":")
+			var defaults expandedDefaults
+			if !ok || widget == "" || target == "" || json.Unmarshal(entityJSON(item), &defaults) != nil {
+				b.warn("legacy_relation_view")
+				continue
+			}
+			if defaults.Columns != nil || len(defaults.ColumnOrder) > 0 || len(defaults.Widths) > 0 {
+				b.relatedDefaults[relationScope{DestinationObject(name), widget, DestinationObject(target)}] = &defaults
+			}
+		}
+	}
+}
+
+func (c *cardBuilder) expandedTable(target, widget string, base tableColumns, settings tableColumns) tableColumns {
+	defaults := c.relatedDefaults[relationScope{c.object, widget, target}]
+	if defaults == nil {
+		return base
+	}
+	defaults.used = true
+	source := settings
+	if defaults.Columns != nil {
+		source.Columns = slices.Clone(defaults.Columns)
+		if settings.Columns != nil {
+			source.Columns = slices.DeleteFunc(source.Columns, func(key string) bool {
+				return !strings.Contains(key, ".") && !slices.Contains(settings.Columns, key)
+			})
+		}
+	}
+	if len(defaults.ColumnOrder) > 0 {
+		if source.Columns == nil {
+			source.Columns, _ = c.cat.RecordFields(target)
+		}
+		ordered := []string{}
+		for _, key := range slices.Concat(defaults.ColumnOrder, source.Columns) {
+			if slices.Contains(source.Columns, key) && !slices.Contains(ordered, key) {
+				ordered = append(ordered, key)
+			}
+		}
+		source.Columns = ordered
+	}
+	source.Widths = map[string]int{}
+	maps.Copy(source.Widths, settings.Widths)
+	maps.Copy(source.Widths, defaults.Widths)
+	return c.tableColumns(target, source)
 }
 
 type oldRelationView struct {
@@ -53,7 +113,7 @@ func (c *cardBuilder) relationPlacement(name string, item oldWidget, settings *c
 		case "list":
 			settings.RelationView = "rows"
 		default:
-			c.warn("legacy_widget")
+			c.warn("legacy_relation_view")
 			settings.RelationView = "rows"
 		}
 	} else if item.CollectionStyle == "chips" {
@@ -65,15 +125,32 @@ func (c *cardBuilder) relationPlacement(name string, item oldWidget, settings *c
 		if view.AllowAdd != nil && !*view.AllowAdd {
 			settings.AllowAdd = view.AllowAdd
 		}
-		if settings.RelationView != "table" || len(view.Views) > 0 && !slices.Equal(view.Views, []string{"table"}) ||
-			configured(view.CardFields) || configured(view.CalendarFields) || configured(view.Colors) {
-			c.warn("legacy_widget")
+		if len(view.Views) > 0 && !slices.Equal(view.Views, []string{"table"}) ||
+			configured(view.CardFields) || configured(view.CalendarFields) ||
+			settings.RelationView != "table" && (len(view.Columns) > 0 || len(view.Widths) > 0) {
+			c.warn("legacy_relation_view")
+		}
+		if configured(view.Colors) {
+			c.warn("legacy_view_color")
+		}
+		if settings.RelationView != "table" {
+			if configured(view.Filters) {
+				c.warn("legacy_relation_filter")
+			}
+			if configured(view.Sort) {
+				c.warn("legacy_relation_sort")
+			}
 		}
 	}
 	if settings.RelationView == "table" {
 		settings.Tables = c.relationTables(name, item)
-	} else if item.MiniTable != nil && len(item.MiniTable.Presets) > 0 {
-		c.warn("legacy_widget")
+	} else if item.MiniTable != nil {
+		for _, id := range item.MiniTable.Presets {
+			if id != "" {
+				c.warn("legacy_relation_preset")
+				break
+			}
+		}
 	}
 }
 
@@ -83,8 +160,11 @@ func (c *cardBuilder) relationTables(name string, item oldWidget) map[string]rel
 	if item.MiniTable != nil {
 		for _, raw := range slices.Sorted(maps.Keys(item.MiniTable.Presets)) {
 			target := DestinationObject(raw)
-			if !slices.Contains(targets, target) || presets[target] != "" || item.MiniTable.Presets[raw] == "" {
-				c.warn("legacy_widget")
+			if item.MiniTable.Presets[raw] == "" {
+				continue
+			}
+			if !slices.Contains(targets, target) || presets[target] != "" {
+				c.warn("legacy_relation_preset")
 				continue
 			}
 			presets[target] = item.MiniTable.Presets[raw]
@@ -100,7 +180,7 @@ func (c *cardBuilder) relationTables(name string, item oldWidget) map[string]rel
 			if preset, found := catalog.MiniTablePresets[id]; found {
 				source, ok = preset, true
 			} else {
-				c.warn("legacy_widget")
+				c.warn("legacy_relation_preset")
 			}
 		}
 		var table relationTable
@@ -110,17 +190,17 @@ func (c *cardBuilder) relationTables(name string, item oldWidget) map[string]rel
 		if view := item.View; view != nil {
 			// A preset controls the embedded table. The widget's own view
 			// controls the expanded table and both share the row selection.
-			expanded := c.tableColumns(target, view.tableColumns)
+			base := c.tableColumns(target, view.tableColumns)
 			if !ok {
-				table.tableColumns = expanded
-			} else {
-				if expanded.Columns != nil && (table.Columns == nil || !slices.Equal(expanded.Columns, table.Columns)) {
-					table.ExpandedColumns = expanded.Columns
-				}
-				if (view.Columns != nil || view.Widths != nil) && !maps.Equal(expanded.Widths, table.Widths) {
-					// An explicit empty map resets widths inherited from the mini table.
-					table.ExpandedWidths = expanded.Widths
-				}
+				table.tableColumns = base
+			}
+			expanded := c.expandedTable(target, item.ID, base, view.tableColumns)
+			if expanded.Columns != nil && (table.Columns == nil || !slices.Equal(expanded.Columns, table.Columns)) {
+				table.ExpandedColumns = expanded.Columns
+			}
+			if (expanded.Columns != nil || view.Widths != nil || len(expanded.Widths) > 0) && !maps.Equal(expanded.Widths, table.Widths) {
+				// An explicit empty map resets widths inherited from the mini table.
+				table.ExpandedWidths = expanded.Widths
 			}
 			c.tableQuery(target, view, &table)
 		}
@@ -131,7 +211,7 @@ func (c *cardBuilder) relationTables(name string, item oldWidget) map[string]rel
 	return tables
 }
 
-func (c *cardBuilder) tableField(object, key string) (metadata.Field, metadata.FieldType, bool) {
+func (c *presentationBuilder) tableField(object, key string) (metadata.Field, metadata.FieldType, bool) {
 	field, kind, ok := c.cat.RecordField(object, key)
 	if !ok || field.Inactive() || !records.ReadableField(c.cat, access.Principal{}, object, key) {
 		return field, kind, false
@@ -145,13 +225,33 @@ func (c *cardBuilder) tableField(object, key string) (metadata.Field, metadata.F
 	return field, kind, true
 }
 
+// Board dimensions, dashboard widgets and published list columns share
+// the list projection. A field may still be readable on a detail card.
+func (b *presentationBuilder) listField(object, key string) (metadata.Field, metadata.FieldType, bool) {
+	field, kind, ok := b.tableField(object, key)
+	var flags struct{ List *bool }
+	if raw := field.Settings["presentation"]; raw != nil && (json.Unmarshal(raw, &flags) != nil || flags.List != nil && !*flags.List) {
+		return field, kind, false
+	}
+	return field, kind, ok
+}
+
+func (b *presentationBuilder) listColumn(object, raw string) string {
+	key := viewFieldKey(object, raw)
+	if _, _, visible := b.listField(object, key); !visible {
+		b.warn("legacy_placement_field")
+		return ""
+	}
+	return key
+}
+
 // Legacy display paths start at the member object. They cross exactly one
 // non-polymorphic to-one relation and end at a readable non-relation field.
 func (c *cardBuilder) tableColumn(target, raw string) string {
 	link, child, related := strings.Cut(raw, ".")
 	prefix := ""
 	if related {
-		link = DestinationField(target, link)
+		link = viewFieldKey(target, link)
 		_, kind, readable := c.tableField(target, link)
 		_, object, ok := c.cat.DisplayLink(target, link)
 		if !readable || kind.Relation != "one" || !ok || !c.cat.ObjectUse(object).Visible {
@@ -159,7 +259,7 @@ func (c *cardBuilder) tableColumn(target, raw string) string {
 		}
 		target, raw, prefix = object, child, link+"."
 	}
-	key := c.fieldKey(target, raw)
+	key := viewFieldKey(target, raw)
 	field, kind, ok := c.tableField(target, key)
 	if !ok || field.Type == "rich_text" || kind.Component == "rich_text" || related && kind.Relation != "" {
 		return ""
@@ -181,12 +281,16 @@ func (c *cardBuilder) tableColumns(target string, source tableColumns) tableColu
 	}
 	for _, raw := range source.Columns {
 		key := c.tableColumn(target, raw)
-		if key == "" || slices.Contains(result.Columns, key) {
-			c.warn("legacy_placement")
+		if key == "" {
+			c.warn("legacy_placement_field")
+			continue
+		}
+		if slices.Contains(result.Columns, key) {
+			c.warn("legacy_placement_duplicate")
 			continue
 		}
 		if len(result.Columns) == 100 {
-			c.warn("legacy_placement")
+			c.warn("legacy_placement_limit")
 			break
 		}
 		result.Columns = append(result.Columns, key)
@@ -194,12 +298,20 @@ func (c *cardBuilder) tableColumns(target string, source tableColumns) tableColu
 	// A user can resize a column and hide it without resetting its width.
 	for _, raw := range slices.Sorted(maps.Keys(source.Widths)) {
 		key, width := c.tableColumn(target, raw), source.Widths[raw]
-		if key == "" || width < 60 || width > 1600 || result.Widths[key] != 0 {
-			c.warn("legacy_placement")
+		if key == "" {
+			c.warn("legacy_placement_field")
+			continue
+		}
+		if width < 60 || width > 1600 {
+			c.warn("legacy_placement_size")
+			continue
+		}
+		if result.Widths[key] != 0 {
+			c.warn("legacy_placement_duplicate")
 			continue
 		}
 		if len(result.Widths) == 100 {
-			c.warn("legacy_placement")
+			c.warn("legacy_placement_limit")
 			break
 		}
 		result.Widths[key] = width
@@ -209,10 +321,10 @@ func (c *cardBuilder) tableColumns(target string, source tableColumns) tableColu
 
 // A legacy money field stored one amount in the configured currency. The
 // destination uses separate attributes for the amount and its denomination.
-func (c *cardBuilder) tableAttribute(target, raw string, sort bool) string {
-	key := DestinationField(target, raw)
+func (c *presentationBuilder) tableAttribute(target, raw string, sort bool) string {
+	key := viewFieldKey(target, raw)
 	field, kind, readable := c.tableField(target, key)
-	if !readable || kind.Relation != "" || sort && (kind.Collection || !metadata.QueryEnabled(field, "sort")) {
+	if !readable || kind.Relation != "" || sort && (kind.Collection || !metadata.QueryEnabled(field, "sort")) || !sort && !metadata.QueryEnabled(field, "filter") {
 		return ""
 	}
 	if field.Type == "currency" && field.Settings["currency"] != nil {
@@ -231,7 +343,7 @@ func (c *cardBuilder) tableQuery(target string, view *oldRelationView, table *re
 		if filter, ok := c.tableFilter(target, view.Filters); ok {
 			table.Filter = filter
 		} else {
-			c.warn("legacy_widget")
+			c.warn("legacy_relation_filter")
 		}
 	}
 	if !configured(view.Sort) {
@@ -240,7 +352,7 @@ func (c *cardBuilder) tableQuery(target string, view *oldRelationView, table *re
 	sort, err := jsonutil.ParseObject(view.Sort)
 	name, direction := c.tableAttribute(target, stringValue(sort, "field"), true), stringValue(sort, "direction")
 	if err != nil || !entityKeys(sort, "field", "direction") || direction != "asc" && direction != "desc" || name == "" {
-		c.warn("legacy_widget")
+		c.warn("legacy_relation_sort")
 		return
 	}
 	table.Sort = []records.QuerySort{{Field: name, Desc: direction == "desc"}}
@@ -254,12 +366,6 @@ func (c *cardBuilder) tableFilter(target string, raw json.RawMessage) (json.RawM
 	if err != nil || !ok || len(items) > 20 {
 		return nil, false
 	}
-	filter, ok := mappedConditions("and", items, func(key string) string { return c.tableAttribute(target, key, false) })
-	if !ok || len(filter) == 0 {
-		return nil, ok
-	}
-	if _, err := expressions.BindPredicate(c.cat, target, "", []json.RawMessage{filter}); err != nil {
-		return nil, false
-	}
-	return filter, true
+	filter := viewFilter{presentationBuilder: c.presentationBuilder, object: target}
+	return filter.convert(items)
 }

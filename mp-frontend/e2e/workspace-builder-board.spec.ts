@@ -696,6 +696,18 @@ test('a full ZIP transfer lists all sections and keeps preview omissions visible
   const unsupported = ['access', 'catalogs', 'collaboration', 'counters', 'credentials', 'instancePreferences',
     'navigation', 'preferences', 'settings', 'translations', 'records:User', 'workflows', 'layout:Invoice:compact']
   let applied = false
+  let refreshed = false
+  await page.route('**/api/web/workspace', route => {
+    if (applied) refreshed = true
+    return route.fallback()
+  })
+  await page.route('**/api/web/theme', route => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: {
+      theme: { formatVersion: 1, revision: applied ? 2 : 1, values: applied ? { locale: 'ru', mode: 'dark' } : {} },
+      personal: { revision: 1, values: {} }, canManage: true,
+    } })
+  })
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [] } }))
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
     revision: applied ? candidate : revision, objects: [], fieldTypes: [], relationTargets: [],
@@ -710,7 +722,7 @@ test('a full ZIP transfer lists all sections and keeps preview omissions visible
     applied = step.startsWith('apply?')
     return route.fulfill({ json: {
       revision: applied ? candidate : revision, selected: [...unsupported, ...selected], unsupported: [],
-      digest: candidate, objects: ['Invoice'], records: 513, warnings: applied ? [] : ['legacy_widget'],
+      digest: candidate, objects: ['Invoice'], records: 513, warnings: applied ? [] : ['legacy_relation_filter'],
     } })
   })
   await page.goto('/crm/settings/transfer')
@@ -727,14 +739,17 @@ test('a full ZIP transfer lists all sections and keeps preview omissions visible
   await page.getByRole('button', { name: 'Preview import' }).click()
   await expect(page.getByText('Records · 513')).toBeVisible()
   await expect(page.getByText('Import preview with warnings')).toBeVisible()
+  await expect(page.getByText(/more rows/)).toBeVisible()
   await page.getByRole('button', { name: 'Transfer with omissions' }).click()
-  await expect(page.getByText('Catalog revision matches the import receipt')).toBeVisible()
-  await expect(page.getByText('Import completed with warnings')).toBeInViewport()
-  await expect(page.getByText('Records imported · 513')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Processed sections · 15' })).toHaveAttribute('aria-expanded', 'false')
-  await expect(page.getByText('Warnings · 1')).toBeVisible()
-  await expect(page.getByText(/widget settings have no equivalent/)).toBeVisible()
-  await expect(page.getByText('Import verified')).toHaveCount(0)
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ru')
+  await expect.poll(() => refreshed).toBe(true)
+  await expect(page.getByText('Ревизия каталога совпадает с полученной при импорте')).toBeVisible()
+  await expect(page.getByText('Импорт завершён с предупреждениями')).toBeInViewport()
+  await expect(page.getByText('Импортировано записей · 513')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Обработано разделов · 15' })).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByText('Предупреждения · 1')).toBeVisible()
+  await expect(page.getByText(/строк может стать больше/)).toBeVisible()
+  await expect(page.getByText(/Import verified|Импорт проверен/)).toHaveCount(0)
   expect(calls).toEqual(['sections', 'preview?restore=true', 'apply?restore=true&digest=' + candidate])
 })
 

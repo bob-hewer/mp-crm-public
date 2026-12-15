@@ -49,7 +49,8 @@ test.beforeEach(async ({ page, iam }) => {
       case 'POST /capabilities': return send({ revision: 'r', items: [{ id, version: row.version, actions }] })
       case 'GET /layouts/create':
       case 'GET /layouts/compact': return route.fulfill({ status: 404 })
-      case 'GET /layouts/detail': return layout ? send({ layout, schema }) : route.fulfill({ status: 404 })
+      case 'GET /layouts/detail': return layout
+        ? send({ layout, schema: { ...schema, titleField: undefined } }) : route.fulfill({ status: 404 })
       case 'PUT /layouts/detail':
         expect(req.postDataJSON()).toMatchObject({ version: 0, revision: 'r' })
         layout = { ...req.postDataJSON(), version: 1 }
@@ -246,7 +247,17 @@ test('title and linear fields fit their content in a card and the title stops at
   expect((await title.boundingBox())!.height).toBe(height)
 })
 
+// Keep Subject editable in the body and designate a separate heading via metadata.
+async function useHeadline(page: Page) {
+  const headline = { ...fields.name, settings: { label: 'Headline' },
+    attributes: [{ ...fields.name.attributes[0], key: 'headline' }] }
+  const model = { ...schema, titleField: 'headline', fields: { ...fields, headline } }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: model }))
+  return model
+}
+
 test('repeated placements share record edits but keep independent layout, drag targets and focus', async ({ page }) => {
+  const schema = await useHeadline(page)
   const base = { title: '', style: 'linear', labelWidth: 160, width: 'full', widget: 'fields', rows: [['name'], ['stage']] }
   let layout = { revision: 'r', version: 3, fields: ['name', 'stage'], content: [{
     title: '', sections: [{ title: '', columns: 1 }, { title: 'More', columns: 1 }],
@@ -262,14 +273,14 @@ test('repeated placements share record edits but keep independent layout, drag t
   })
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
-  const title = card.locator('[data-card-title] textarea')
+  const subject = card.getByRole('textbox', { name: 'Subject', exact: true })
   const second = card.locator('[data-layout-section="1"]')
   const alias = second.getByRole('textbox', { name: 'Alias' })
   await expect(alias).toHaveValue('First')
   expect((await second.locator('[data-placement=name] [data-field-controls]').boundingBox())!.width).toBeLessThan(200)
   await alias.fill('Updated')
   await alias.press('Enter')
-  await expect(title).toHaveValue('Updated')
+  await expect(subject).toHaveValue('Updated')
   await card.getByRole('button', { name: 'Card layout' }).click()
   const handle = second.getByRole('button', { name: 'Alias', exact: true })
   await handle.press('Space')
@@ -284,7 +295,7 @@ test('repeated placements share record edits but keep independent layout, drag t
   await publish()
   await expect(alias).toHaveValue('Updated')
   await page.reload()
-  await expect(title).toHaveValue('Updated')
+  await expect(subject).toHaveValue('Updated')
   await expect(alias).toHaveValue('Updated')
   await expect(second.locator('[data-placement]').first()).toHaveAttribute('data-placement', 'stage')
   await card.getByRole('button', { name: 'Card layout' }).click()
@@ -292,7 +303,7 @@ test('repeated placements share record edits but keep independent layout, drag t
   await page.getByRole('button', { name: 'Remove name', exact: true }).click()
   await publish()
   await expect(card.locator('[data-placement=name]')).toHaveCount(1)
-  await expect(title).toHaveValue('Updated')
+  await expect(subject).toHaveValue('Updated')
 })
 
 test('a read-only heading wraps at most twice and keeps the full value accessible', async ({ page }) => {
@@ -328,7 +339,7 @@ test('imported table defaults and creation form use the current schema', async (
   await page.route('**/api/web/records/Order/layouts/create', route => route.fulfill({ json: {
     schema, layout: { revision: 'r', version: 1, fields: ['name', 'stage'], content: [{
       title: 'Imported form', groups: [{ title: '', titleKey: 'taskRecordInfo', style: 'linear', labelWidth: 160, width: 'full',
-        widget: 'fields', rows: [['name'], ['stage']] }],
+        widget: 'fields', rows: [['stage', 'name'], ['name']], settings: { name: { title: 'Legacy caption' } } }],
     }] },
   } }))
   await page.goto('/crm/Order')
@@ -339,6 +350,10 @@ test('imported table defaults and creation form use the current schema', async (
   await expect(card.locator('[data-card-canvas]')).toHaveCSS('width', '720px')
   await expect(card.getByText('Record information', { exact: true })).toBeVisible()
   await expect(card.getByText('Stage', { exact: true })).toBeVisible()
+  await expect(card.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' })).toBeVisible()
+  await expect(card.locator('[data-placement=name]')).toHaveCount(1)
+  await expect(card.locator('[data-widget] [data-placement=name]')).toHaveCount(0)
+  await expect(card.getByText('Legacy caption')).toHaveCount(0)
 })
 
 test('imported opening settings distinguish table rows, new records, search and direct URLs', async ({ page }) => {
@@ -483,10 +498,13 @@ test('edits an authorized field and sees the new version in the list', async ({ 
 })
 
 test('layout mode swaps two live fields and can discard the preview without a write', async ({ page }) => {
+  await useHeadline(page)
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
   await card.getByRole('button', { name: 'Card layout' }).click()
-  const placements = card.locator('[data-placement]')
+  await expect(card.getByRole('button', { name: 'Field options Headline' })).toHaveCount(0)
+  await expect(card.locator('[data-card-title] [data-placement-handle]')).toHaveCount(0)
+  const placements = card.locator('[data-placement-id]')
   await expect(placements.first()).toHaveAttribute('data-placement', 'name')
   const handle = placements.first().getByRole('button', { name: 'Subject', exact: true })
   await handle.focus()
@@ -534,6 +552,7 @@ test('layout mode swaps two live fields and can discard the preview without a wr
 })
 
 test('compact and full card layouts publish independently without shifting controls in edit mode', async ({ page }) => {
+  const schema = await useHeadline(page)
   let compact: object | undefined
   await page.route('**/api/web/records/Order/layouts/compact', route => {
     const request = route.request()
@@ -562,6 +581,7 @@ test('compact and full card layouts publish independently without shifting contr
   await expect(input).toContainText('Compact subject')
   await card.getByRole('button', { name: 'Summary', exact: true }).click()
   await expect(input).toBeHidden()
+  await expect(card.locator('[data-card-title]')).toBeVisible()
   await card.getByRole('button', { name: 'Expand' }).click()
   await expect(input.getByRole('textbox', { name: 'Subject' })).toBeVisible()
   await expect(card.getByRole('button', { name: 'Summary' })).toHaveCount(0)
@@ -1151,7 +1171,15 @@ test('CSV import offers Windows-1251 only in legacy mode and reviews the new for
 })
 
 test('quick filters combine saved conditions without changing columns and save only the reviewed filter', async ({ page }) => {
-  const first = { field: 'name', op: 'eq', value: 'First' }
+  const due = { ...fields.name, type: 'date', settings: { label: 'Due' },
+    attributes: [{ ...fields.name.attributes[0], key: 'due', kind: 'date' }] }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    ...schema, fields: { ...fields, due },
+  } }))
+  const first = { op: 'and', args: [
+    { field: 'name', op: 'eq', value: 'First' },
+    { field: 'due', op: 'eq', value: { context: 'today', timeZone: 'Europe/Moscow' } },
+  ] }
   const second = { field: 'stage', op: 'eq', value: 'new' }
   const favorites = ['95e42062-6aa6-4f4b-88be-bb32837def93', '95e42062-6aa6-4f4b-88be-bb32837def94']
   const items: object[] = [
@@ -1202,6 +1230,7 @@ test('quick filters combine saved conditions without changing columns and save o
 })
 
 test('the widget menu moves fields into a new row without duplicating placements', async ({ page }) => {
+  await useHeadline(page)
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
   await card.getByRole('button', { name: 'Expand' }).click()
@@ -1212,6 +1241,7 @@ test('the widget menu moves fields into a new row without duplicating placements
   await modal.getByRole('textbox', { name: 'Widget name' }).fill('Summary')
   for (const [name, action] of [['Subject', 'Add row'], ['Stage', 'Add field']]) {
     await modal.getByRole('combobox', { name: 'Field', exact: true }).click()
+    await expect(page.getByRole('option', { name: /Headline/ })).toHaveCount(0)
     await page.getByRole('option', { name: new RegExp(name) }).click()
     await modal.getByRole('button', { name: action }).click()
   }
@@ -1221,7 +1251,7 @@ test('the widget menu moves fields into a new row without duplicating placements
   await card.getByRole('button', { name: 'Expand' }).click()
   const summary = card.locator('[data-widget]').filter({ hasText: 'Summary' })
   await expect(summary.locator('[data-placement]')).toHaveCount(2)
-  await expect(card.locator('[data-placement]')).toHaveCount(2)
+  await expect(card.locator('[data-placement-id]')).toHaveCount(2)
   await card.getByRole('button', { name: 'Card layout' }).click()
   const grip = summary.getByRole('separator', { name: 'Resize field Subject' })
   const box = (await grip.boundingBox())!

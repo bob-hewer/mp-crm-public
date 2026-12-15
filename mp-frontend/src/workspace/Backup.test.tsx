@@ -137,20 +137,22 @@ it('blocks incomplete or duplicate section lists and reports individual conflict
 it('keeps omissions visible after the receipt and revision check, including archives without partial sections', async () => {
   const full = { ...restored, records: 1, objects: [], selected: ['access', 'records:User', 'layout:Invoice:detail'] }
   await mount(Response.json({ selected: [], unsupported: full.selected, restoreAvailable: true }),
-    Response.json({ ...full, warnings: ['legacy_widget', 'legacy_permission'] }),
+    Response.json({ ...full, warnings: ['legacy_view_color', 'legacy_permission'] }),
     Response.json({ ...full, warnings: ['legacy_permission', 'legacy_notification'] }),
     Response.json({ revision: full.revision }))
   await click('Preview import')
   await screen.findByText('Import preview with warnings')
   expect(screen.getByText('Warnings · 2')).toBeVisible()
-  expect(screen.getByText(/widget settings/)).toBeVisible()
+  expect(screen.getByText(/color rules/)).toBeVisible()
+  expect(screen.queryByText(/more rows/)).toBeNull()
   expect(screen.queryByRole('button', { name: 'Apply transfer' })).toBeNull()
   await click('Transfer with omissions')
   await screen.findByText('Catalog revision matches the import receipt')
   expect(screen.getByText('Import completed with warnings')).toBeVisible()
   expect(screen.getByText('Warnings · 3')).toBeVisible()
   expect(screen.getByText('Object definitions · 0')).toBeVisible()
-  expect(screen.getByText(/widget settings/)).toBeVisible()
+  expect(screen.getByText(/color rules/)).toBeVisible()
+  expect(screen.queryByText(/more rows/)).toBeNull()
   expect(screen.getByText(/access rights have no equivalent/)).toBeVisible()
   expect(screen.getByText(/notification data/)).toBeVisible()
   expect(screen.queryByText('Import completed')).toBeNull()
@@ -256,19 +258,32 @@ it('rejects overlapping section lists and explains when full transfer is unavail
   expect(calls).toHaveBeenCalledTimes(3)
 })
 
+it('explains which relation setting was lost and distinguishes layout sizes from duplicates', async () => {
+  await mount(Response.json(entire), Response.json({ ...restored, warnings: [
+    'legacy_relation_filter', 'legacy_relation_sort', 'legacy_placement_size', 'legacy_ui_palette', 'legacy_board_position',
+  ] }))
+  await click('Preview import')
+  expect(await screen.findByText(/more rows/)).toBeVisible()
+  expect(screen.getByText(/related table sort order/)).toBeVisible()
+  expect(screen.getByText(/field or column size/)).toBeVisible()
+  expect(screen.getByText(/accent palette/)).toBeVisible()
+  expect(screen.getByText(/Manual card order/)).toBeVisible()
+  expect(screen.queryByText(/same section or list/)).toBeNull()
+})
+
 it('never echoes arbitrary diagnostic strings, untrusted paths or unknown warning codes', async () => {
   await mount(Response.json(entire), Response.json({ error: 'invalid_import', issues: [
     { code: 'legacy_formula', object: 'Invoice', field: 'total', params: { message: 'private formula' } },
     { code: 'legacy_private', object: 'private object', field: 'private field', attribute: 'private value', path: 'private path', id: 'private id' },
     { code: 'invalid_when', params: { message: 'private validation' } },
-  ] }, { status: 400 }), Response.json({ ...restored, warnings: ['private warning', 'legacy_comment_format', 'legacy_placement'] }))
+  ] }, { status: 400 }), Response.json({ ...restored, warnings: ['private warning', 'legacy_comment_format', 'legacy_placement_duplicate'] }))
   await click('Preview import')
   const errors = await screen.findByRole('table', { name: 'Import errors' })
   expect(errors).toHaveTextContent(/Invoice.total.*field formula.*legacy_formula/)
   expect(document.body).not.toHaveTextContent('private')
   await click('Preview import')
   await screen.findByText(/Comment formatting is omitted/)
-  expect(screen.getByText(/Review the layouts/)).toBeVisible()
+  expect(screen.getByText(/same section or list/)).toBeVisible()
   expect(screen.getByText('Some archive data is unsupported')).toBeVisible()
   expect(document.body).not.toHaveTextContent('private')
 })

@@ -86,11 +86,16 @@ const relationTable = z.strictObject({
 })
 export type RelationTable = z.infer<typeof relationTable>
 
+export function listFields(schema: Schema) {
+  return Object.keys(schema.fields).filter(key => fieldVisible(schema.fields[key], 'list'))
+    .sort((a, b) => Number(b === schema.titleField) - Number(a === schema.titleField))
+}
+
 export function relationColumns(schema: Schema, table?: RelationTable) {
-  const available = Object.keys(schema.fields).filter(key => {
+  const available = listFields(schema).filter(key => {
     const field = schema.fields[key]
-    return (field.component ?? field.type) !== 'rich_text' && fieldVisible(field, 'list')
-  }).sort((a, b) => Number(b === schema.titleField) - Number(a === schema.titleField))
+    return (field.component ?? field.type) !== 'rich_text'
+  })
   const allowed = new Set(available)
   const columns = table?.columns?.filter(key => allowed.has(key)) ?? available.slice(0, 3)
   const widths = Object.fromEntries(Object.entries(table?.widths ?? {}).filter(([key]) => allowed.has(key)))
@@ -122,10 +127,15 @@ export type LayoutSection = z.infer<typeof section>
 export function layoutFields(layout: Layout) {
   return [...new Set(layout.flatMap(tab => tab.groups.flatMap(group => group.rows.flat())))]
 }
-export function parseLayout(content: unknown, fields: string[], schema: Schema) {
+export function parseLayout(content: unknown, fields: string[], schema: Schema, mode: 'read' | 'publish' = 'publish') {
   const { data } = document.safeParse(content)
   if (!data) return
   if (data.filter(tab => tab.start).length > 1) return
+  const actual = layoutFields(data)
+  const declared = new Set(fields)
+  if (declared.size !== actual.length || fields.length !== actual.length ||
+    actual.some(key => !declared.has(key) || !Object.hasOwn(schema.fields, key))) return
+  const title = schema.titleField
   for (const tab of data) {
     const count = tab.sections?.length ?? 1
     const placed = Array.from({ length: count }, () => new Set<string>())
@@ -134,6 +144,16 @@ export function parseLayout(content: unknown, fields: string[], schema: Schema) 
       if (!section) return
       if (item.widget !== 'fields' && item.widget !== 'relations' && item.rows.length) return
       if (item.widget === 'relations' && item.rows.some(row => row.some(name => !schema.fields[name]?.relation))) return
+      // Older publications declared the heading as a body dependency. Validate the
+      // original projection first, then retire only its own placements on read.
+      if (title && item.rows.some(row => row.includes(title))) {
+        if (mode !== 'read' || item.widget !== 'fields') return
+        item.rows = item.rows.map(row => row.filter(name => name !== title)).filter(row => row.length)
+        if (item.settings) {
+          delete item.settings[title]
+          if (!Object.keys(item.settings).length) delete item.settings
+        }
+      }
       const local = new Set<string>()
       for (const row of item.rows) for (const name of row) {
         if (section.has(name)) return
@@ -148,14 +168,10 @@ export function parseLayout(content: unknown, fields: string[], schema: Schema) 
     }
     if (new Set(tab.groups.map(item => item.section ?? 0)).size !== count) return
   }
-  const actual = layoutFields(data)
-  const declared = new Set(fields)
-  if (declared.size !== actual.length || fields.length !== actual.length ||
-    actual.some(key => !declared.has(key) || !Object.hasOwn(schema.fields, key))) return
   return data
 }
 export function describeLayout(schema: Schema): Layout {
-  const fields = Object.keys(schema.fields).sort((a, b) => Number(b === schema.titleField) - Number(a === schema.titleField))
+  const fields = Object.keys(schema.fields).filter(name => name !== schema.titleField)
   const style = { title: '', style: 'linear', labelWidth: 160, width: 'full' } as const
   return [{ title: '', groups: [{ ...style, widget: 'fields', rows: fields.map(name => [name]) }] },
     ...(['files', 'tasks', 'history', 'comments'] as const).map(widget => ({ title: '', groups: [{ ...style, widget, rows: [] }] }))]

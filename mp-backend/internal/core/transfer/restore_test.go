@@ -1,7 +1,9 @@
 package transfer
 
 import (
+	"slices"
 	"testing"
+	"testing/fstest"
 
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
@@ -72,5 +74,42 @@ func TestRestoreArchivePermissionRules(t *testing.T) {
 	}
 	if len(plan.Policies["Book"].Grants) != 1 {
 		t.Fatal("unrelated grants added")
+	}
+}
+
+func TestRestoreArchiveObjectOptions(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	for _, tc := range []struct {
+		ui       string
+		warnings []string
+	}{
+		{`{"tasksEnabled":false,"bookingEnabled":false,"recordOpenMode":"page"}`, nil},
+		{`{"recordOpenMode":"side_panel","recordOpening":{"table":{"view":"standard_modal"}}}`, nil},
+		{`{"tasksEnabled":true,"bookingEnabled":true,"schedule":{"mapping":{"startField":"from"}}}`,
+			[]string{"legacy_object_booking", "legacy_object_schedule", "legacy_object_tasks"}},
+		{`{"unrecognized":true}`, []string{"legacy_ui_object"}},
+	} {
+		plan := RestorePlan{Policies: map[string]metadata.ObjectACL{}}
+		sections := map[string][]byte{"entity:Order": []byte(`{"formatVersion":2,"key":"Order","ui":` + tc.ui + `}`)}
+		if err := plan.adaptDefinitions(cat, sections); err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(plan.Warnings)
+		if !slices.Equal(plan.Warnings, tc.warnings) {
+			t.Fatal(tc.ui, plan.Warnings)
+		}
+	}
+}
+
+func TestRestoreArchiveMenuWarnings(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	sections := map[string][]byte{"navigation": []byte(`[
+		{"id":"one","kind":"object","objectKey":"Task"},
+		{"id":"two","kind":"object","objectKey":"Task"},
+		{"id":"old","kind":"link","label":"Legacy","target":"/retired"}
+	]`)}
+	got, err := ConvertPresentation(cat, sections)
+	if err != nil || !slices.Equal(got.Warnings, []string{"legacy_menu_duplicate", "legacy_menu_link"}) {
+		t.Fatal(err, got.Warnings)
 	}
 }

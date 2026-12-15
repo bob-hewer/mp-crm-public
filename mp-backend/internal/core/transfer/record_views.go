@@ -64,11 +64,8 @@ func (b *presentationBuilder) objectViews(sections map[string][]byte, d *display
 			current := d.tab(object, "calendar")
 			spec := b.calendarMapping(object, src)
 			if spec["startField"] != "" {
-				title := DestinationField(name, stringValue(row, "titleField"))
-				if title == "" {
-					title = "name"
-				}
-				if _, t, ok := b.cat.RecordField(object, title); ok && len(t.Attributes) == 1 && t.Attributes[0].Kind == "text" && t.Attributes[0].Suffix == "" && b.fieldKey(object, title) != "" {
+				title := b.cat.TitleField(object)
+				if _, t, ok := b.tableField(object, title); ok && !t.Collection && len(t.Attributes) == 1 && t.Attributes[0].Kind == "text" && t.Attributes[0].Suffix == "" {
 					spec["titleField"] = title
 				}
 				current["calendar"] = spec
@@ -110,7 +107,7 @@ func (b *presentationBuilder) objectViews(sections map[string][]byte, d *display
 func (b *presentationBuilder) recordOpening(d *display, object string, raw any) {
 	var contexts map[string]map[string]string
 	if json.Unmarshal(entityJSON(raw), &contexts) != nil || contexts == nil {
-		b.warn("legacy_ui_preference")
+		b.warn("legacy_record_opening")
 		return
 	}
 	modes := map[string]string{"standard_drawer": "panel", "full_drawer": "expanded", "standard_modal": "dialog"}
@@ -125,20 +122,20 @@ func (b *presentationBuilder) recordOpening(d *display, object string, raw any) 
 			context, canCreate = "board", true
 		case "taskList":
 			if object != "Task" {
-				b.warn("legacy_ui_preference")
+				b.warn("legacy_record_opening")
 				continue
 			}
 			canCreate = true
 		case "relation", "search", "notification":
 		default:
-			b.warn("legacy_ui_preference")
+			b.warn("legacy_record_opening")
 			continue
 		}
 		converted := map[string]string{}
 		for operation, rawMode := range rules {
 			mode := modes[rawMode]
 			if mode == "" || operation != "view" && !(canCreate && operation == "create") {
-				b.warn("legacy_ui_preference")
+				b.warn("legacy_record_opening")
 				continue
 			}
 			converted[operation] = mode
@@ -158,27 +155,25 @@ func (b *presentationBuilder) recordOpening(d *display, object string, raw any) 
 }
 
 func (b *presentationBuilder) boardView(d *display, object string, src map[string]any) error {
-	board := d.tab(object, "board")
-	key := b.fieldKey(object, stringValue(src, "statusField"))
-	if key == "" {
-		return nil
-	}
+	key := viewFieldKey(object, stringValue(src, "statusField"))
 	choices, ok := b.boardOptions(object, key)
-	if !ok || len(choices) > 31 {
-		b.warn("legacy_view")
+	if !ok {
+		b.warn("legacy_board_group")
 		return nil
 	}
+	board := d.tab(object, "board")
 	board["groupBy"] = key
 	if flag, ok := src["colorColumns"].(bool); ok {
 		board["colorColumns"] = flag
 	}
-	if cols, ok := src["columnOptions"]; ok {
+	visible := choices
+	if cols := src["columnOptions"]; cols != nil {
 		var enabled []string
 		if json.Unmarshal(entityJSON(cols), &enabled) != nil {
 			return SectionError("legacy_presentation")
 		}
 		omitted := []string{}
-		visible := []string{}
+		visible = []string{}
 		for _, choice := range choices {
 			if !slices.Contains(enabled, choice) {
 				omitted = append(omitted, choice)
@@ -188,27 +183,41 @@ func (b *presentationBuilder) boardView(d *display, object string, src map[strin
 		}
 		if !slices.Equal(visible, enabled) {
 			// The current board follows the field's enum order.
-			b.warn("legacy_view")
+			b.warn("legacy_board_columns")
 		}
 		board["hidden"] = omitted
 	}
 	if src["coloring"] != nil {
 		b.coloring(object, board, "boardColors", property(src, "coloring"))
 	}
-	if options, _ := src["createInOptions"].([]any); len(options) > 0 || src["aggregate"] != nil {
-		b.warn("legacy_view")
+	if options, _ := src["createInOptions"].([]any); len(options) > 0 {
+		for _, column := range visible {
+			if !slices.Contains(options, any(column)) {
+				b.warn("legacy_board_create")
+				break
+			}
+		}
+	}
+	if aggregate := property(src, "aggregate"); aggregate["enabled"] != false && stringValue(aggregate, "field") != "" {
+		b.warn("legacy_board_aggregate")
 	}
 	return nil
 }
 
 func (b *presentationBuilder) boardOptions(object, key string) ([]string, bool) {
-	f, _, ok := b.cat.RecordField(object, key)
-	if !ok || f.Type != "enum" || string(f.Settings["allowCustomOptions"]) == "true" {
+	f, _, ok := b.listField(object, key)
+	if !ok || b.tableAttribute(object, key, false) == "" {
+		return nil, false
+	}
+	if f.Type == "boolean" {
+		return []string{"true", "false"}, true
+	}
+	if f.Type != "enum" || string(f.Settings["allowCustomOptions"]) == "true" {
 		return nil, false
 	}
 	options, err := jsonutil.ParseValue(f.Settings["options"])
 	values, _ := options.([]any)
-	if err != nil || len(values) == 0 {
+	if err != nil || len(values) == 0 || len(values) > 31 {
 		return nil, false
 	}
 	keys := []string{}
@@ -226,30 +235,44 @@ func (b *presentationBuilder) boardOptions(object, key string) ([]string, bool) 
 }
 
 func (b *presentationBuilder) colorField(object, old string) string {
-	name := b.fieldKey(object, old)
-	f, _, ok := b.cat.RecordField(object, name)
+	name := viewFieldKey(object, old)
+	f, _, ok := b.listField(object, name)
 	if ok && f.Type == "enum" {
-		var options []struct{ Color string }
-		if json.Unmarshal(f.Settings["options"], &options) == nil {
-			for _, choice := range options {
-				if menuColor.MatchString(choice.Color) {
-					return name
-				}
+		options, _ := jsonutil.ParseValue(f.Settings["options"])
+		values, _ := options.([]any)
+		for _, raw := range values {
+			choice, _ := raw.(map[string]any)
+			if menuColor.MatchString(stringValue(choice, "color")) {
+				return name
 			}
 		}
 	}
-	b.warn("legacy_view")
+	b.warn("legacy_view_color")
+	return ""
+}
+
+func (b *presentationBuilder) coloringField(object string, spec map[string]any) string {
+	if spec["enabled"] == false {
+		return ""
+	}
+	switch spec["mode"] {
+	case nil, "", "none":
+		return ""
+	case "field":
+		return b.colorField(object, stringValue(spec, "field"))
+	case "conditions":
+		if rules, _ := spec["rules"].([]any); len(rules) == 0 {
+			return ""
+		}
+	}
+	b.warn("legacy_view_color")
 	return ""
 }
 
 func (b *presentationBuilder) coloring(object string, tab map[string]any, name string, spec map[string]any) {
-	if spec["mode"] == "field" {
-		if key := b.colorField(object, stringValue(spec, "field")); key != "" {
-			tab[name] = map[string]string{"mode": "field", "field": key}
-		}
-		return
+	if key := b.coloringField(object, spec); key != "" {
+		tab[name] = map[string]string{"mode": "field", "field": key}
 	}
-	b.warn("legacy_view")
 }
 
 func calendarDisplay(data map[string]any) (map[string]any, error) {
@@ -272,22 +295,37 @@ func calendarDisplay(data map[string]any) (map[string]any, error) {
 
 func (b *presentationBuilder) calendarMapping(object string, src map[string]any) map[string]string {
 	spec := map[string]string{}
+	startKind := ""
 	for _, key := range []string{"startField", "endField"} {
 		name := stringValue(src, key)
-		if name == "" {
+		if name == "" && key == "endField" {
 			continue
 		}
-		if field := b.fieldKey(object, name); field != "" {
-			spec[key] = field
+		field := b.tableAttribute(object, name, key == "startField")
+		_, kind, ok := b.tableField(object, field)
+		if !ok || kind.Collection || len(kind.Attributes) != 1 ||
+			kind.Attributes[0].Kind != "date" && kind.Attributes[0].Kind != "datetime" ||
+			key == "endField" && (field == spec["startField"] || kind.Attributes[0].Kind != startKind) {
+			b.warn("legacy_calendar_mapping")
+			continue
 		}
+		if key == "startField" {
+			startKind = kind.Attributes[0].Kind
+		}
+		spec[key] = field
 	}
-	if color := stringValue(src, "colorField"); color != "" {
+	// The v1 renderer used the old color field only without a coloring rule.
+	if coloring := property(src, "coloring"); len(coloring) > 0 {
+		if key := b.coloringField(object, coloring); key != "" {
+			spec["colorField"] = key
+		}
+	} else if color := stringValue(src, "colorField"); color != "" {
 		if key := b.colorField(object, color); key != "" {
 			spec["colorField"] = key
 		}
 	}
-	if cards, _ := src["cardFields"].([]any); len(cards) > 0 || src["coloring"] != nil || src["allDayField"] != nil || src["durationField"] != nil {
-		b.warn("legacy_view")
+	if cards, _ := src["cardFields"].([]any); len(cards) > 0 || stringValue(src, "allDayField") != "" || stringValue(src, "durationField") != "" {
+		b.warn("legacy_calendar_mapping")
 	}
 	return spec
 }

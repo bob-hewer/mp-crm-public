@@ -24,8 +24,8 @@ export async function readLayout(schema: Schema, variant: Variant, signal: Abort
       .parse(await request(layoutPath(schema, variant), { method: 'GET' }, signal))
     if (projection.object !== schema.object || layout.revision !== schema.revision ||
       projection.revision !== schema.revision) throw new RecordRequestError(409)
-    const parsed = parseLayout(layout.content, layout.fields, projection)
-    return { version: layout.version, layout: parsed && parseLayout(parsed, layout.fields, schema) }
+    const parsed = parseLayout(layout.content, layout.fields, projection, 'read')
+    return { version: layout.version, layout: parsed && parseLayout(parsed, layoutFields(parsed), schema) }
   } catch (reason) {
     if (reason instanceof RecordRequestError && reason.status === 404) {
       // Creation inherits the current card until its own layout is published.
@@ -98,7 +98,7 @@ export function transferWidget(layout: Layout, from: Location, tab: number, sect
 
 export function eligible(schema: Schema, widget: LayoutGroup, name: string) {
   const field = schema.fields[name]
-  return !!field && fieldVisible(field, 'layoutEditor') &&
+  return name !== schema.titleField && !!field && fieldVisible(field, 'layoutEditor') &&
     (widget.widget === 'fields' || widget.widget === 'relations' && !!field.relation)
 }
 

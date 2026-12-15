@@ -25,13 +25,13 @@ const schema: Schema = {
 const row = { object: schema.object, id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', values: { title: 'Blue', author: 'K.' } }
 const compact = '/api/web/records/Album/layouts/compact'
 const detail = '/api/web/records/Album/layouts/detail'
-function response(content: Layout, version = 5) {
-  return Response.json({ schema, layout: { content, version, revision: schema.revision, fields: layoutFields(content) } })
+function response(content: Layout, version = 5, model = schema) {
+  return Response.json({ schema: model, layout: { content, version, revision: model.revision, fields: layoutFields(content) } })
 }
-function mount(respond: (url: string, init: RequestInit) => Response, admin = true, record: RecordProjection = row) {
+function mount(respond: (url: string, init: RequestInit) => Response, admin = true, record: RecordProjection = row, model = schema) {
   function Host() {
     const [editing, configure] = useState(false)
-    return <CardLayout dark={false} schema={schema} expanded={false} admin={admin} csrfToken="csrf"
+    return <CardLayout dark={false} schema={model} expanded={false} admin={admin} csrfToken="csrf"
       version={2} row={record} editing={editing} configure={configure} writable={false} issues={[]} />
   }
   const fetch = vi.fn(async (url: string, init: RequestInit) => respond(url, init))
@@ -65,7 +65,8 @@ it('drops an unlinked new node only after the last reference in the draft disapp
 })
 
 it('keeps section order, field overrides and dependencies consistent across tab moves', () => {
-  const layout = describeLayout(schema)
+  const model = { ...schema, titleField: undefined }
+  const layout = describeLayout(model)
   const tab = layout[0]
   tab.sections = [{ title: 'A', columns: 1 }, { title: 'B', columns: 3 }]
   tab.groups.push(blank(1))
@@ -75,14 +76,14 @@ it('keeps section order, field overrides and dependencies consistent across tab 
   expect(tab.groups[1].settings).toBeUndefined()
   setPlacement(tab.groups[1], 'title', { title: 'Alias', units: 3 })
   expect(layoutFields(layout)).toEqual(['title', 'author'])
-  expect(parseLayout(layout, ['title', 'author'], schema)).toEqual(layout)
-  expect(parseLayout(layout, ['title', 'author', 'title'], schema)).toBeUndefined()
+  expect(parseLayout(layout, ['title', 'author'], model)).toEqual(layout)
+  expect(parseLayout(layout, ['title', 'author', 'title'], model)).toBeUndefined()
   const alias = { tab: 0, group: 1, field: 'title' }
   const author = { tab: 0, group: 0, field: 'author' }
-  expect(swapFields(layout, alias, author, schema)).toBeUndefined()
+  expect(swapFields(layout, alias, author, model)).toBeUndefined()
   expect(transferWidget(layout, alias, 0, 0)).toEqual(alias)
   removePlacement(tab.groups[0], 'title')
-  const swapped = swapFields(layout, alias, author, schema)!
+  const swapped = swapFields(layout, alias, author, model)!
   expect(swapped[0].groups[0].settings).toEqual({ title: { title: 'Alias', units: 3 } })
   expect(swapped[0].groups[1].settings).toBeUndefined()
   expect(swapped[0].groups[0].rows).toEqual([['title']])
@@ -95,11 +96,12 @@ it('keeps section order, field overrides and dependencies consistent across tab 
   expect(layout[1].groups[1].settings?.title?.units).toBe(3)
   placeField(layout, { tab: 0, group: 0 }, 'title', false)
   expect(layout[1].groups[1].rows).toEqual([['title']])
-  expect(parseLayout(layout, ['title', 'author'], schema)).toEqual(layout)
+  expect(parseLayout(layout, ['title', 'author'], model)).toEqual(layout)
 })
 
 it('moves the local placement between widgets of the same section and rejects duplicate rows there', () => {
-  const layout = describeLayout(schema)
+  const model = { ...schema, titleField: undefined }
+  const layout = describeLayout(model)
   const { groups } = layout[0]
   groups.push(blank(0))
   setPlacement(groups[0], 'title', { title: 'Local' })
@@ -108,13 +110,13 @@ it('moves the local placement between widgets of the same section and rejects du
   expect(groups[0].settings).toBeUndefined()
   expect(groups[1].settings?.title).toEqual({ title: 'Local' })
   groups[0].rows.push(['title'])
-  expect(parseLayout(layout, ['title', 'author'], schema)).toBeUndefined()
+  expect(parseLayout(layout, ['title', 'author'], model)).toBeUndefined()
 })
 
 it('rejects invalid section references, detached overrides, duplicate starts and non-relations in a relation widget', () => {
   const layout = describeLayout(schema)
   const item = layout[0].groups[0]
-  const valid = () => parseLayout(layout, ['title', 'author'], schema)
+  const valid = () => parseLayout(layout, ['author'], schema)
   item.section = 2
   expect(valid()).toBeUndefined()
   delete item.section
@@ -151,7 +153,8 @@ it('renders the same placements in edit mode, previews a new section and publish
   fill('Widget name', 'Customer')
   const dialog = within(screen.getByRole('dialog'))
   await userEvent.click(dialog.getByRole('combobox', { name: 'Field' }))
-  await userEvent.click(await screen.findByRole('option', { name: /title/ }))
+  expect(screen.queryByRole('option', { name: /title/ })).toBeNull()
+  await userEvent.click(await screen.findByRole('option', { name: /author/ }))
   await click('Add row')
   fill('Field label on this card', 'Recipient')
   await click('Apply')
@@ -168,10 +171,10 @@ it('renders the same placements in edit mode, previews a new section and publish
   expect(init.method).toBe('PUT')
   expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf')
   const body = JSON.parse(String(init.body))
-  expect(body).toMatchObject({ version: 5, revision: 'r1', fields: ['title', 'author'] })
-  expect(body.content[0].groups[0].rows).toEqual([['title'], ['author']])
-  expect(body.content[0].groups[1].rows).toEqual([['title']])
-  expect(body.content[0].groups[1].settings.title.title).toBe('Recipient')
+  expect(body).toMatchObject({ version: 5, revision: 'r1', fields: ['author'] })
+  expect(body.content[0].groups[0].rows).toEqual([['author']])
+  expect(body.content[0].groups[1].rows).toEqual([['author']])
+  expect(body.content[0].groups[1].settings.author.title).toBe('Recipient')
   expect(body.content[0].sections[1].title).toBe('Shipping')
 })
 
@@ -214,21 +217,27 @@ it('keeps unsaved layout options after cancelling a replacement or failing to lo
 })
 
 it('resizes a placement by keyboard, retains the edit on conflict and only deletes by the saved version', async () => {
-  const layout = describeLayout(schema)
-  layout[0].groups[0].rows = [['title', 'author']]
+  const model = { ...schema, fields: { ...schema.fields, publisher: field('publisher') } }
+  const layout = describeLayout(model)
+  layout[0].groups[0].rows = [['author', 'title', 'publisher'], ['title']]
+  layout[0].groups[0].settings = { title: { title: 'Old name', units: 3 } }
   const fetch = mount((_, init) => {
-    if (init.method === 'GET') return response(layout)
+    if (init.method === 'GET') return response(layout, 5, model)
     return new Response(null, { status: init.method === 'PUT' ? 409 : 204 })
-  })
+  }, true, row, model)
   await click('Card layout')
-  expect(screen.getByText('Blue').closest('[data-card-title]')).toBeNull()
-  const grip = await screen.findByRole('separator', { name: 'Resize field title' })
+  expect(screen.getByText('Blue').closest('[data-card-title]')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Field options title' })).toBeNull()
+  const grip = await screen.findByRole('separator', { name: 'Resize field author' })
   fireEvent.keyDown(grip, { key: 'ArrowRight' })
   expect(grip).toHaveAttribute('aria-valuenow', '2')
   await click('Layout options')
   await click('Publish layout')
   await screen.findByRole('alert')
-  expect(JSON.parse(String(fetch.mock.calls[1][1].body)).content[0].groups[0].settings.title.units).toBe(2)
+  const body = JSON.parse(String(fetch.mock.calls[1][1].body))
+  expect(body.fields).toEqual(['author', 'publisher'])
+  expect(body.content[0].groups[0].rows).toEqual([['author', 'publisher']])
+  expect(body.content[0].groups[0].settings).toEqual({ author: { units: 2 } })
   expect(screen.getByRole('dialog')).toBeInTheDocument()
   await click('Unpublish layout')
   expect(await screen.findByRole('dialog', { name: 'Unpublish layout' })).toHaveAccessibleDescription(/Restore the default layout for everyone/)
@@ -236,6 +245,16 @@ it('resizes a placement by keyboard, retains the edit on conflict and only delet
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   expect(fetch.mock.calls[2][0]).toBe(compact + '?version=5')
   expect(fetch.mock.calls[2][1].method).toBe('DELETE')
+})
+
+it('uses the full authorized schema for a title-only card with an empty published projection', async () => {
+  const layout = [{ title: 'Overview', groups: [blank(0)] }]
+  mount(() => response(layout, 3, { ...schema, titleField: undefined, fields: {} }))
+  expect((await screen.findByText('Blue')).closest('[data-card-title]')).toBeTruthy()
+  expect(screen.queryByText('K.')).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
+  await click('Card layout')
+  expect(screen.queryByRole('button', { name: 'Field options title' })).toBeNull()
 })
 
 it('omits a rule-hidden title in the pinned heading and the layout editor', async () => {
@@ -452,7 +471,7 @@ it('adds an independent to-many table and keeps columns and widths per target th
   const existing = { ...blank(0), rows: [['tracks']] }
   setPlacement(existing, 'tracks', { title: 'Featured', relationView: 'tags' })
   const apply = editRelations([{ title: 'Music', sections: [{ title: 'Info', columns: 1 }, { title: 'Tracks', columns: 1 }],
-    groups: [existing, { ...blank(1), rows: [['title']] }] }], 1, 'parents', ['Track', 'Recording'])
+    groups: [existing, { ...blank(1), rows: [['author']] }] }], 1, 'parents', ['Track', 'Recording'])
   await click('Add to-many relation')
   const view = screen.getByRole('combobox', { name: 'Show related records as' })
   expect(view).toHaveTextContent('Table')
@@ -496,7 +515,7 @@ it('moves a local relation into a table and retries loading columns without losi
   const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
     .mockResolvedValueOnce(Response.json({ ...schema, object: 'Track' }))
   vi.stubGlobal('fetch', fetch)
-  const existing = { ...blank(0), rows: [['tracks'], ['title']] }
+  const existing = { ...blank(0), rows: [['tracks'], ['author']] }
   setPlacement(existing, 'tracks', { title: 'Favorites', allowAdd: false })
   const apply = editRelations([{ title: 'Music', groups: [existing] }], 0, 'many', ['Track'])
   await userEvent.click(await screen.findByRole('combobox', { name: 'To-many relation' }))
@@ -508,14 +527,14 @@ it('moves a local relation into a table and retries loading columns without losi
   await userEvent.click(within(await screen.findByRole('dialog', { name: 'Columns' })).getByRole('button', { name: 'Cancel' }))
   await click('Apply')
   const { groups } = apply.mock.calls[0][0][0]
-  expect(groups[0].rows).toEqual([['title']])
+  expect(groups[0].rows).toEqual([['author']])
   expect(groups[1].settings?.tracks).toEqual({ title: 'Favorites', allowAdd: false, relationView: 'table' })
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/web/records/Track/schema', '/api/web/records/Track/schema'])
 })
 
 it('uses the empty group of a new section for a to-many table without adding an empty row above it', async () => {
   vi.stubGlobal('fetch', async () => Response.json({ ...schema, object: 'Track' }))
-  const apply = editRelations([{ title: 'Music', groups: [{ ...blank(0), rows: [['title']] }] }], 0, 'many', ['Track'])
+  const apply = editRelations([{ title: 'Music', groups: [{ ...blank(0), rows: [['author']] }] }], 0, 'many', ['Track'])
   await click('Add section')
   await click('Add to-many relation')
   await screen.findByRole('button', { name: 'Columns' })

@@ -200,6 +200,32 @@ it('adds or replaces an existing predicate inside the same editor without changi
   expect(combineFilter(undefined, [pending])).toEqual(pending.filter)
 })
 
+it('keeps dynamic operands in quick filters and preserves the zone across edits', async () => {
+  const model = { ...schema, fields: {
+    ...schema.fields, day: field('day', 'date'), owner: { ...schema.fields.owner, targets: ['User'] },
+  } }
+  const actor = { field: 'owner', op: 'has', value: { context: 'actor' } }
+  const now = { field: 'scheduled', op: 'gte', value: { context: 'now' } }
+  const today = { field: 'day', op: 'eq', value: { context: 'today', timeZone: 'Europe/Moscow' } }
+  const filter = { op: 'and', args: [actor, { op: 'not', args: [now] }, today] }
+  const preset = { ...closed, filter }
+  expect(filterPresets(model, [preset])).toEqual([preset])
+  for (const invalid of [{ ...actor, value: { context: 'now' } }, { ...now, value: today.value },
+    { ...today, value: { context: 'today', timeZone: 'Local' } }, { ...today, value: { ...today.value, extra: true } }]) {
+    expect(filterPresets(model, [{ ...closed, filter: invalid }])).toEqual([])
+  }
+  const apply = vi.fn()
+  render(<QueryClientProvider client={new QueryClient()}><I18nProvider i18n={createI18n(['en'])}>
+    <Filter schema={model} dark={false} csrfToken="test" value={filter} presets={[pending]} onClose={vi.fn()} onApply={apply} />
+  </I18nProvider></QueryClientProvider>)
+  expect(screen.getByText(/Current user/)).toBeVisible()
+  expect(screen.getByText(/Today.*Europe\/Moscow/)).toBeVisible()
+  await choose('Quick filter', 'Pending orders')
+  await userEvent.click(button('Add filter'))
+  await userEvent.click(button('Apply'))
+  expect(apply).toHaveBeenCalledWith(filter, [pending])
+})
+
 it('never merges unsupported conditions or strips them while editing recognized groups', async () => {
   const fx = { field: 'quantity', op: 'advanced', expression: '{quantity} * 2' }
   const value = { op: 'and', args: [first, fx] }

@@ -95,6 +95,16 @@ func installTitle(o *Object, types map[string]FieldType) {
 	o.Settings["titleField"] = json.RawMessage(`"name"`)
 }
 
+// TitleField returns the compiled title, including the default installed for
+// compatible name fields. A schema may expose it only if the field is readable.
+func (c *Catalog) TitleField(object string) string {
+	var field string
+	if json.Unmarshal(c.definitions.Objects[object].Settings["titleField"], &field) != nil {
+		return ""
+	}
+	return field
+}
+
 type Translation struct {
 	Label       string            `json:"label,omitempty"`
 	PluralLabel string            `json:"pluralLabel,omitempty"`

@@ -30,7 +30,12 @@ function useFilterLabels(dark: boolean) {
   const locale: 'ru' | 'en' = ui.i18n.locale === 'ru' ? 'ru' : 'en'
   const labels = useMemo(() => setupI18n({ locale, messages: { en, ru: ru satisfies typeof en } }), [locale])
   const f = (key: keyof typeof en) => labels._(key)
-  return { ...ui, f, locale, operator: (name: string) => Object.hasOwn(en, name) ? f(name as keyof typeof en) : ui.t(name) } as const
+  const operator = (name: string) => Object.hasOwn(en, name) ? f(name as keyof typeof en) : ui.t(name)
+  function contextLabel({ attr, op, value }: Extract<Draft, { kind: 'context' }>) {
+    const zone = value.context === 'today' ? value.timeZone ?? 'UTC' : undefined
+    return [attr.title, operator(op), f(value.context), zone].filter(Boolean).join(' · ')
+  }
+  return { ...ui, f, locale, operator, contextLabel } as const
 }
 
 function AppliedTags({ dark, active, change }: { dark: boolean; active: Preset[]; change: (next: Preset[]) => void }) {
@@ -47,7 +52,7 @@ export function FilterTags({ dark, schema, value, favorites, active, search, cha
   value?: object; favorites: Preset[]; active: Preset[]; search?: string
   change: (patch: Changes) => void; edit: () => void
 }) {
-  const { t, f, operator, input, locale } = useFilterLabels(dark)
+  const { t, f, operator, input, locale, contextLabel } = useFilterLabels(dark)
   const { timeZone } = useContext(PreferencesContext)
   const fields = useMemo(() => attributes(schema), [schema])
   const manual = useMemo(() => terms(value).map(term => restore(term, fields)), [fields, value])
@@ -58,6 +63,7 @@ export function FilterTags({ dark, schema, value, favorites, active, search, cha
   function caption(draft: Draft): string {
     const prefix = draft.negated ? f('not') + ' ' : ''
     if (draft.kind === 'saved') return prefix + f('saved')
+    if (draft.kind === 'context') return prefix + contextLabel(draft)
     if (draft.kind === 'group') return prefix + f(draft.op) + ' · ' + draft.args.length
     const { attr, op } = draft
     const values = op === 'isNull' ? [] : draft.rightFx ? [draft.rightExpression] : draft.rightField ? [draft.rightField.title] :
@@ -91,7 +97,7 @@ export function Filter({ dark, schema, value, presets = [], active = [], onClose
   value?: object; presets?: Preset[]; active?: Preset[]
   onClose: () => void; onApply: (filter?: object, quick?: Preset[]) => void
 }) {
-  const { t, input, primary, f, locale, operator } = useFilterLabels(dark)
+  const { t, input, primary, f, locale, operator, contextLabel } = useFilterLabels(dark)
   const fields = useMemo(() => attributes(schema), [schema])
   const first = fields.values().next().value
   const [root, setRoot] = useState(() => value ? restore(value, fields) : !active.length && first ? rule(first) : undefined)
@@ -145,6 +151,7 @@ export function Filter({ dark, schema, value, presets = [], active = [], onClose
         </>}
         {remove && <ButtonControl label={f('remove')} appearance={dialogSecondary(dark)} onClick={remove} />}
       </div>
+      {draft.kind === 'context' && <p className="text-sm">{contextLabel(draft)}</p>}
       {draft.kind === 'saved' && <details><summary>{f('saved')}</summary>
         <code className="break-all">{JSON.stringify(draft.original)}</code></details>}
       {draft.kind === 'group' && draft.args.map((child, i) => render(child,

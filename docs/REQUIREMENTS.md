@@ -146,7 +146,7 @@ Only record cards use two-state fields. Filters, settings, workflow forms and ot
 
 Tab and Shift+Tab skip the information icon on every field. The hint remains available on hover and as an accessible description of the control.
 
-An expanded card fills the work area. Administrators must be able to configure the actual rendered card in place without shifting its contents. Ellipsis menus and dialogs provide the commands to add widgets, rows and fields. The compact and expanded layouts can be configured independently. A field, including the record title, may appear once per section across multiple sections or tabs. Each placement has its own presentation settings. All placements edit the same value. Moving or removing one must preserve the others.
+An expanded card fills the work area. Administrators must be able to configure the actual rendered card in place without shifting its contents. Ellipsis menus and dialogs provide the commands to add widgets, rows and fields. The compact and expanded layouts can be configured independently. The object’s designated title field belongs exclusively to the card heading, including during creation. A visible title must appear there once, regardless of tab, layout or previous placement. Section editors must exclude it from field selection. Other fields may appear once per section across multiple sections or tabs. Each placement has its own presentation settings. All placements edit the same value. Moving or removing one must preserve the others.
 
 A pipeline strip must show prior stages, the current stage and allowed transitions, preserving branches. Terminal actions and reopening are separate. A clock opens the transition log with time spent at each stage.
 

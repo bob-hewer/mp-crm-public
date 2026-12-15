@@ -22,13 +22,26 @@ it('decodes all returned roles and keeps the original decimal precision', () => 
 it('round trips a renderer document, rejecting missing, duplicate and undeclared fields', () => {
   const source = recordSchema.parse(schema)
   const layout = describeLayout(source)
-  expect(layout[0].groups[0].rows).toEqual([['title'], ['price']])
-  expect(parseLayout(layout, ['price', 'title'], source)).toEqual(layout)
+  expect(layout[0].groups[0].rows).toEqual([['price']])
+  expect(parseLayout(layout, ['price'], source)).toEqual(layout)
   expect(parseLayout(layout, ['title'], source)).toBeUndefined()
-  layout[0].groups[0].rows = [['title'], ['title']]
+  layout[0].groups[0].rows = [['price'], ['price']]
+  expect(parseLayout(layout, ['price'], source)).toBeUndefined()
+  layout[0].groups[0].rows = [['title']]
   expect(parseLayout(layout, ['title'], source)).toBeUndefined()
   layout[0].groups[0].rows = [['lost']]
   expect(parseLayout(layout, ['lost'], source)).toBeUndefined()
+})
+
+it('validates original layout dependencies before retiring old title placements', () => {
+  const source = recordSchema.parse(schema)
+  const layout = describeLayout(source)
+  layout[0].groups[0].rows = [['title'], ['price', 'title']]
+  expect(parseLayout(layout, ['price'], source, 'read')).toBeUndefined()
+  expect(parseLayout(layout, ['price', 'title'], source, 'read')).toEqual(describeLayout(source))
+  expect(parseLayout(layout, ['price', 'title'], source)).toBeUndefined()
+  layout[0].groups[0].rows.push(['price'])
+  expect(parseLayout(layout, ['price', 'title'], source, 'read')).toBeUndefined()
 })
 
 it('centres active arrows without losing reachable stages at the edges', () => {
@@ -82,14 +95,15 @@ it('localizes factory task and audit fields even on custom objects without overw
 
 it('keeps table settings on multiple relations and projects only readable list columns', () => {
   const source = recordSchema.parse(schema)
+  source.fields.items = { ...source.fields.title }
   const layout = describeLayout(source)
   const table = { columns: ['price', 'secret'], widths: { price: 250, secret: 140 } }
-  layout[0].groups[0].settings = { title: { relationView: 'table', tables: { Order: table }, allowAdd: false } }
-  expect(parseLayout(layout, ['title', 'price'], source)).toBeUndefined()
-  source.fields.title = { ...source.fields.title, relation: 'many', multiple: true, targets: ['Order'] }
-  expect(parseLayout(layout, ['title', 'price'], source)).toEqual(layout)
+  layout[0].groups[0].settings = { items: { relationView: 'table', tables: { Order: table }, allowAdd: false } }
+  expect(parseLayout(layout, ['items', 'price'], source)).toBeUndefined()
+  source.fields.items = { ...source.fields.items, relation: 'many', multiple: true, targets: ['Order'] }
+  expect(parseLayout(layout, ['items', 'price'], source)).toEqual(layout)
   expect(relationColumns(source, table)).toMatchObject({ columns: ['price'], widths: { price: 250 } })
-  expect(relationColumns(source).columns).toEqual(['title', 'price'])
+  expect(relationColumns(source).columns).toEqual(['title', 'price', 'items'])
   table.columns = ['price', 'price']
-  expect(parseLayout(layout, ['title', 'price'], source)).toBeUndefined()
+  expect(parseLayout(layout, ['items', 'price'], source)).toBeUndefined()
 })

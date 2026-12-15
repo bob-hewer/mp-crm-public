@@ -103,11 +103,9 @@ func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (r
 	if err := t.describeLocalRules(view); err != nil {
 		return records.RecordSchema{}, err
 	}
-	var title string
-	if json.Unmarshal(t.defs.Objects[object].Settings["titleField"], &title) == nil {
-		if _, visible := view.Fields[title]; visible {
-			view.TitleField = title
-		}
+	title := t.cat.TitleField(object)
+	if _, visible := view.Fields[title]; visible {
+		view.TitleField = title
 	}
 	return view, nil
 }

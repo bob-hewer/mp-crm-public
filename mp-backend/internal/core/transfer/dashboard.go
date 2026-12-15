@@ -1,10 +1,13 @@
 package transfer
 
 import (
+	"bytes"
 	"encoding/json"
 	"math"
 	"slices"
 	"strings"
+
+	"mpcrm/internal/core/expressions"
 )
 
 type dashboardTab struct {
@@ -19,10 +22,10 @@ type dashboardPlacement struct {
 	Y, Height       float64
 	HideTitle       bool
 	Analytics       struct {
-		Type, ObjectKey, Aggregate, Field, GroupBy, Chart, Legend, PresetID, RelationField, TextColor, Alignment string
-		Columns                                                                                                  []string
-		Filters                                                                                                  []any
-		PipelineMetric                                                                                           json.RawMessage
+		Type, ObjectKey, Aggregate, Field, GroupBy, Chart, Legend, PresetID, TextColor, Alignment string
+		Columns                                                                                   []string
+		Filters                                                                                   []any
+		PipelineMetric                                                                            json.RawMessage
 	}
 }
 
@@ -38,7 +41,9 @@ func (b *presentationBuilder) dashboard(d *display, raw any) error {
 		}
 	}
 	bad := SectionError("legacy_preference")
-	if json.Unmarshal(entityJSON(raw), &src) != nil || len(src.Tabs) < 1 || len(src.Tabs) > 50 {
+	decoder := json.NewDecoder(bytes.NewReader(entityJSON(raw)))
+	decoder.UseNumber()
+	if decoder.Decode(&src) != nil || len(src.Tabs) < 1 || len(src.Tabs) > 50 {
 		return bad
 	}
 	ids := map[string]bool{}
@@ -62,9 +67,11 @@ func (b *presentationBuilder) dashboard(d *display, raw any) error {
 					return bad
 				}
 			}
-			widget := b.dashboardWidget(d.user, w, src.Filters[w.Analytics.ObjectKey])
+			widget, warning := b.dashboardWidget(d.user, w, src.Filters[w.Analytics.ObjectKey])
+			if warning != "" {
+				b.warn(warning)
+			}
 			if widget == nil {
-				b.warn("legacy_view")
 				continue
 			}
 			next.Widgets = append(next.Widgets, widget)
@@ -78,75 +85,88 @@ func (b *presentationBuilder) dashboard(d *display, raw any) error {
 	return nil
 }
 
-func (b *presentationBuilder) dashboardWidget(user string, w dashboardPlacement, global []any) map[string]any {
+func (b *presentationBuilder) dashboardWidget(user string, w dashboardPlacement, global []any) (map[string]any, string) {
 	src := w.Analytics
 	object := DestinationObject(src.ObjectKey)
-	if !b.cat.HasRecordObject(object) || configured(src.PipelineMetric) || src.RelationField != "" {
-		return nil
+	// Dashboard widgets have no card scope in v1. A leftover relationField
+	// only affected card widgets, and pipeline measures only affected charts and metrics.
+	if !b.cat.HasRecordObject(object) || (src.Type == "chart" || src.Type == "metric") && configured(src.PipelineMetric) {
+		return nil, "legacy_dashboard_widget"
 	}
 	title := strings.TrimSpace(w.Title)
 	if title == "" {
 		title = object
-		b.warn("legacy_widget")
 	}
 	if len([]rune(title)) > 200 {
-		return nil
-	}
-	if w.HideTitle || src.TextColor != "" || src.Alignment != "" || src.Legend == "below" {
-		b.warn("legacy_widget")
+		return nil, "legacy_dashboard_widget"
 	}
 	result := map[string]any{"id": w.ID, "title": title, "object": object, "x": w.X, "y": int(w.Y * 2), "w": w.Width, "h": int(w.Height * 2)}
 	kind := src.Type
 	switch kind {
 	case "chart":
 		kind = map[string]string{"": "horizontal", "column": "bar", "bar": "horizontal", "donut": "donut", "line": "line"}[src.Chart]
-		group := b.fieldKey(object, src.GroupBy)
-		if kind == "" || group == "" {
-			return nil
+		group := b.tableAttribute(object, src.GroupBy, false)
+		_, field, ok := b.listField(object, group)
+		if kind == "" || !ok || field.Collection || len(field.Attributes) != 1 ||
+			!slices.Contains([]string{"boolean", "text", "integer", "decimal", "date", "datetime"}, field.Attributes[0].Kind) {
+			return nil, "legacy_dashboard_widget"
 		}
 		result["group"] = group
 	case "records":
 		kind = "list"
+		if src.Columns == nil {
+			for _, column := range b.listColumns[object] {
+				src.Columns = append(src.Columns, column.Field)
+			}
+		}
 		if len(src.Columns) > 0 {
 			fields := b.fieldList(object, src.Columns)
 			if len(fields) == 0 {
-				return nil
+				return nil, "legacy_dashboard_widget"
 			}
 			kind = "table"
 			result["fields"] = fields
 		}
 	case "metric", "activity":
 	default:
-		return nil
+		return nil, "legacy_dashboard_widget"
 	}
 	op := src.Aggregate
-	if op == "" {
+	if op == "" || src.Type == "records" || src.Type == "activity" {
 		op = "count"
 	}
 	if !slices.Contains([]string{"count", "sum", "avg", "min", "max"}, op) {
-		return nil
+		return nil, "legacy_dashboard_widget"
 	}
 	if op != "count" {
-		key := b.fieldKey(object, src.Field)
-		_, t, ok := b.cat.RecordField(object, key)
-		if !ok {
-			return nil
+		key := viewFieldKey(object, src.Field)
+		field, kind, ok := b.listField(object, key)
+		if !ok || kind.Collection || field.Type == "currency" && field.Settings["currency"] == nil {
+			return nil, "legacy_dashboard_widget"
 		}
-		for _, attr := range t.Attributes {
+		for _, attr := range kind.Attributes {
 			if attr.Role == "value" && (attr.Kind == "integer" || attr.Kind == "decimal") {
-				result["field"] = key + attr.Suffix
+				name := key + attr.Suffix
+				if use := b.cat.AttributeUse(object, name); use.Visible && use.Filterable {
+					result["field"] = name
+				}
 				break
 			}
 		}
 		if result["field"] == nil {
-			return nil
+			return nil, "legacy_dashboard_widget"
+		}
+		if field.Type == "currency" {
+			result["unit"] = field.Settings["currency"]
 		}
 	}
 	result["kind"], result["op"] = kind, op
-	filter, valid := oldConditions(object, "and", slices.Concat(global, src.Filters))
-	if !valid {
-		return nil
-	} // Never broaden a dashboard query by ignoring its filter.
+	// Do not broaden an aggregate by dropping one of its filters.
+	conditions := viewFilter{presentationBuilder: b, object: object}
+	filter, valid := conditions.convert(slices.Concat(global, src.Filters))
+	if !valid || b.viewLinks[src.PresetID] {
+		return nil, "legacy_dashboard_filter"
+	}
 	if src.PresetID != "" {
 		found := false
 		for _, view := range b.Views {
@@ -158,15 +178,22 @@ func (b *presentationBuilder) dashboardWidget(user string, w dashboardPlacement,
 				filter = view.Spec.Filter
 			} else if len(view.Spec.Filter) > 0 {
 				filter = entityJSON(map[string]any{"op": "and", "args": []json.RawMessage{filter, view.Spec.Filter}})
+				if _, err := expressions.BindPredicate(b.cat, object, "", []json.RawMessage{filter}); err != nil {
+					return nil, "legacy_dashboard_filter"
+				}
 			}
 			break
 		}
 		if !found {
-			return nil
+			return nil, "legacy_dashboard_filter"
 		}
 	}
 	if len(filter) > 0 {
 		result["filter"] = filter
 	}
-	return result
+	if w.HideTitle || src.Type == "metric" && (src.TextColor != "" || src.Alignment != "" && src.Alignment != "left") ||
+		src.Type == "chart" && src.Legend == "below" {
+		return result, "legacy_dashboard_style"
+	}
+	return result, ""
 }

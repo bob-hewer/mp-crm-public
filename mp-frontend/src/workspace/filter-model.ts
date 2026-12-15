@@ -12,9 +12,21 @@ type Rule = {
   unselected?: boolean; leftFx?: boolean; leftExpression?: string
   rightField?: Attribute; rightFx?: boolean; rightExpression?: string
 }
+const parameter = z.discriminatedUnion('context', [
+  z.strictObject({ context: z.literal('actor') }),
+  z.strictObject({ context: z.literal('now') }),
+  z.strictObject({ context: z.literal('today'), timeZone: z.string().min(1).max(96).refine(zone => {
+    try {
+      return !!new Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone
+    } catch { return false }
+  }).optional() }),
+])
+const parameterKind = { actor: 'uuid', now: 'datetime', today: 'date' }
+
 export type Draft = { id: string; negated: boolean } & (
   | Rule
   | { kind: 'group'; op: 'and' | 'or'; args: Draft[] }
+  | { kind: 'context'; attr: Attribute; op: string; value: z.infer<typeof parameter> }
   | { kind: 'saved'; original: object }
 )
 const supported = new Set(['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'contains', 'startsWith', 'notContains', 'oneOf', 'notOneOf', 'isNull'])
@@ -126,6 +138,13 @@ export function restore(value: object, fields: Map<string, Attribute>): Draft {
   if (op === 'isNull') return draft
   if (!('value' in value)) return saved
   if (isObject(value.value)) {
+    // Keep dynamic comparisons intact. The query service supplies the reader
+    // and clock at evaluation time, including on a later use of this preset.
+    if ('context' in value.value && !left && !attr.collection && !list(op)) {
+      const { data } = parameter.safeParse(value.value)
+      if (data && attr.kind === parameterKind[data.context]) return { ...node(), kind: 'context', attr, op, value: data }
+      return saved
+    }
     if (Object.keys(value.value).length !== 1) return saved
     const { field, expr } = value.value
     const target = typeof field === 'string' && fields.get(field)
@@ -142,6 +161,7 @@ export function restore(value: object, fields: Map<string, Attribute>): Draft {
 export function encode(draft: Draft): object | undefined {
   let condition: object
   if (draft.kind === 'saved') condition = draft.original
+  else if (draft.kind === 'context') condition = { field: draft.attr.key, op: draft.op, value: draft.value }
   else if (draft.kind === 'group') {
     const args = draft.args.map(encode)
     if (args.includes(undefined)) return

@@ -31,7 +31,7 @@ func TestPreparePlanningRestoresHoursAndContact(t *testing.T) {
 		"records:User":             entityJSON(row{source: item(source, "Administrator", row{"accountType": "human"}, map[string]string{"contact": contact})}),
 		"records:ResourceSection":  entityJSON(row{people: item(people, "Artists", row{"kind": "person"}, nil), places: item(places, "Rooms", row{"kind": "place"}, nil)}),
 		"records:Performer":        entityJSON(row{person: item(person, "Singer", row{"timeZone": "UTC", "workingHours": []string{"7 23:00-01:00"}, "wipLimit": 2}, map[string]string{"contact": contact, "section": people})}),
-		"records:PlanningResource": entityJSON(row{room: item(room, "Studio", row{"timeZone": "UTC", "capacity": 3, "allBookingUsers": false}, map[string]string{"section": places})}),
+		"records:PlanningResource": entityJSON(row{room: item(room, "Studio", row{"timeZone": "UTC", "capacity": 3, "showInCalendar": false, "allBookingUsers": false}, map[string]string{"section": places})}),
 		"records:Task":             entityJSON(row{task: item(task, "Session", row{"startAt": start, "scheduledEndAt": end}, map[string]string{"assignee": source})}),
 		"records:Booking":          entityJSON(row{booking: item(booking, "Session", row{"startAt": start, "scheduledEndAt": end}, map[string]string{"responsible": source})}),
 		"collaboration":            entityJSON(row{"mp_board_booking_session/1": row{"task_id": task, "booking_id": booking}}),
@@ -78,7 +78,7 @@ func TestPreparePlanningRestoresHoursAndContact(t *testing.T) {
 	if len(generated) != 1 || generated[0].ID == booking || byID[generated[0].ID].Data.Columns["start"] != start {
 		t.Fatal(generated)
 	}
-	if !slices.Contains(plan.Warnings, "legacy_permission") || !slices.Contains(plan.Warnings, "legacy_planning") {
+	if !slices.Contains(plan.Warnings, "legacy_permission") || !slices.Contains(plan.Warnings, "legacy_planning") || !slices.Contains(plan.Warnings, "legacy_resource_calendar") {
 		t.Fatal(plan.Warnings)
 	}
 }

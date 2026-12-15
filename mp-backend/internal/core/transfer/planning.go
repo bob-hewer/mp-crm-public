@@ -253,7 +253,7 @@ func (s *archiveSchedule) calendar(id string, row any) error {
 		}
 	}
 	if legacy.ShowInCalendar != nil && !*legacy.ShowInCalendar || legacy.ShowInCalendar == nil && values["kind"] == "equipment" {
-		s.plan.Warn("legacy_ui_preference")
+		s.plan.Warn("legacy_resource_calendar")
 	}
 	delete(values, "showInCalendar")
 	delete(values, "workingHours")

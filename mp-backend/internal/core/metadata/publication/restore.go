@@ -140,7 +140,7 @@ func (s *Service) RestoreArchive(ctx context.Context, p access.Principal, base s
 	if err != nil {
 		return "", err
 	}
-	view, err := transfer.ConvertPresentation(next, plan.Sections)
+	view, err := plan.ConvertPresentation(next)
 	if err != nil {
 		return "", err
 	}

@@ -101,13 +101,31 @@ func (p *RestorePlan) adaptDefinitions(current *metadata.Catalog, sections map[s
 							delete(property(ui, "navigation"), k)
 						}
 					}
-				case "recordViews", "globalCalendar", "recordOpening":
-					delete(ui, setting)
+					continue
 				case "icon", "color":
+					continue
+				case "recordViews", "globalCalendar", "recordOpening":
+					// The presentation adapter reads these from the original section.
+				case "recordOpenMode":
+					// V1 retained this in the contract after moving all opening
+					// decisions to the per-context recordOpening document.
+					if ui[setting] != "page" && ui[setting] != "side_panel" {
+						p.Warn("legacy_record_opening")
+					}
+				case "tasksEnabled":
+					if ui[setting] != false {
+						p.Warn("legacy_object_tasks")
+					}
+				case "bookingEnabled":
+					if ui[setting] != false {
+						p.Warn("legacy_object_booking")
+					}
+				case "schedule", "taskDeadlineField":
+					p.Warn("legacy_object_schedule")
 				default:
-					p.Warn("legacy_ui_preference")
-					delete(ui, setting)
+					p.Warn("legacy_ui_object")
 				}
+				delete(ui, setting)
 			}
 		}
 		for field, info := range property(doc, "fields") {

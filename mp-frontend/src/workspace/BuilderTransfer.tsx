@@ -20,6 +20,7 @@ import {
 import { quiet } from './runtime'
 
 type Props = {
+  onRestored?: () => void
   dark: boolean; data: Manager; csrfToken: string; onPublished: (key: string) => void
 }
 
@@ -99,7 +100,7 @@ export function BuilderTransfer(props: Props) {
   </>
 }
 
-export function TransferDialog({ dark, data, csrfToken, onPublished, close, standalone }: Props & { close: () => void; standalone?: boolean }) {
+export function TransferDialog({ dark, data, csrfToken, onPublished, onRestored, close, standalone }: Props & { close: () => void; standalone?: boolean }) {
   const { action, primary, b, t } = useBuilderLabels(dark)
   const client = useQueryClient()
   const [importing, mode] = useState(false)
@@ -207,7 +208,7 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, close, stan
       {control => <AttachmentControl {...control} value={files} onValueChange={changeFiles} removeLabel={b('removeFile')} />}
     </CrmField>}
     {load.isPending && <p role="status">{t('loading')}</p>}
-    {archive && <Backup key={generation} dark={dark} csrfToken={csrfToken}
+    {archive && <Backup key={generation} dark={dark} csrfToken={csrfToken} onRestored={onRestored}
       embedded={{ file: archive, dialog: !standalone, mutationKey: archiveKey, onReset: () => changeFiles([]), onBack: close }} />}
     {(!importing || pack) && <Selection {...field} label={b('transferObjects')} items={pack?.objects ?? definitions}
       labels={labels} value={objects} change={values => { invalidate(); select(values); preserve(keep.filter(key => values.includes(key))) }} />}

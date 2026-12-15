@@ -39,6 +39,7 @@ type Props = {
   canManage?: boolean
   onSelect?: (key?: string) => void
   onPublished: (object: string) => void
+  onRestored?: () => void
 }
 
 const path = 'admin/metadata'
@@ -93,7 +94,8 @@ export function Builder({ admin = true, canManage = true, ...rest }: Props) {
             selected === 'metadata' ? b('metadata') : selected === 'localization' ? b('translations') :
             selected === 'transfer' ? b('transfer') : data && creating ? b('newObject') : t('builder')}</h1>
           {data && !selected && canTransfer && <div className="ms-auto">
-            <BuilderTransfer data={data} dark={dark} csrfToken={props.csrfToken} onPublished={props.onPublished} />
+            <BuilderTransfer data={data} dark={dark} csrfToken={props.csrfToken} onPublished={props.onPublished}
+              onRestored={props.onRestored} />
           </div>}
         </header>
         {result.isError ? <Failure error={result.error} dark={dark} reload={reload} /> :

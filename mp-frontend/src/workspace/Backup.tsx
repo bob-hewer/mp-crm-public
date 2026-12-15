@@ -50,6 +50,7 @@ function matchesReview(result: z.infer<typeof review>, selected: string[], compl
 }
 
 type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
+  onRestored?: () => void
   embedded?: {
     dialog: boolean
     file: File
@@ -74,7 +75,7 @@ function importProblem(error: unknown, applying: boolean, complete: boolean) {
   if (applying) return 'uncertain'
 }
 
-export function Backup({ dark, csrfToken, embedded }: Props) {
+export function Backup({ dark, csrfToken, embedded, onRestored }: Props) {
   const { i18n, t, action, primary, problem } = useLabels(dark)
   const b = (key: string) => i18n._('backup.' + key)
   const secondary = embedded?.dialog ? dialogSecondary(dark) : { ...action, size: 'md' } as const
@@ -169,6 +170,7 @@ export function Backup({ dark, csrfToken, embedded }: Props) {
     },
     onSuccess: () => {
       setSearch('')
+      if (complete) onRestored?.()
       verify.mutate()
     },
     onError: () => {

@@ -79,8 +79,9 @@ Published sections describe their respective releases. For current installation 
 
 ### Fixed
 
+- [Whole-system ZIP migration](docs/architecture/GO_LEGACY_IMPORT.md#whole-system-migration) restores compatible v1 appearance, captions, board settings and dynamic filters. The preview distinguishes an omitted filter from a change to sorting or colors. The workspace refreshes its theme and language after a successful transfer.
 - [Related tables](docs/architecture/LAYOUTS.md#related-tables) refresh rows and totals on changes to linked records. Idle tables no longer reread loaded pages every 15 seconds. Only the first page requests a full count.
-- A field, including the title, can appear in different card sections. Import, publishing, dragging and removing a placement preserve the other placements and their settings. The empty title control is 200 pixels wide where space allows. A filled title fits its text up to two lines. Linear card controls use the same sizing as the component gallery.
+- The record title stays in the heading, even when an older layout repeats it in a section. Other fields can appear in different card sections. Import, publishing, dragging and removing a placement preserve the other placements and their settings. The empty title control is 200 pixels wide where space allows. A filled title fits its text up to two lines. Linear card controls use the same sizing as the component gallery.
 - ZIP conversion preserves supported conditional assignments, null checks and separators in text formulas. It also retains supported filters, sorting, read-only fields one link away and separate column choices and widths for embedded and expanded to-many tables. Earlier imports are unaffected.
 - [Configuration imports](docs/architecture/RECORD_EXCHANGE.md#portable-configuration) now include creation defaults when checking for duplicates in the database and within a package. An explicit null still suppresses the default.
 - In hierarchical lists and Gantt, holding a dragged row over an empty slot no longer nests it under the neighbour that just moved away.

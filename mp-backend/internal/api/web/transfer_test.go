@@ -37,7 +37,7 @@ func (f *restoreFixture) RestoreArchive(_ context.Context, p iam.Principal, base
 	} else {
 		f.inspections++
 	}
-	plan.Warn("legacy_ui_preference")
+	plan.Warn("legacy_ui_palette")
 	return base, nil
 }
 
@@ -123,7 +123,7 @@ func TestLegacyImportBrowserRestore(t *testing.T) {
 	var preview transfer.Review
 	raw := post("preview?restore=true", archive, 200)
 	if json.Unmarshal([]byte(raw), &preview) != nil || len(preview.Digest) != 64 || len(preview.Unsupported) != 0 ||
-		!slices.Equal(preview.Selected, []string{"access", "records:Deal", "records:User"}) || !slices.Equal(preview.Warnings, []string{"legacy_ui_preference"}) {
+		!slices.Equal(preview.Selected, []string{"access", "records:Deal", "records:User"}) || !slices.Equal(preview.Warnings, []string{"legacy_ui_palette"}) {
 		t.Fatal(raw)
 	}
 	apply := "apply?restore=true&digest=" + preview.Digest
