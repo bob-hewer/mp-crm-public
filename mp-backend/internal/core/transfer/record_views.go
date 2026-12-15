@@ -239,11 +239,17 @@ func (b *presentationBuilder) boardView(d *display, object string, src map[strin
 		if taskOutcome {
 			options, _ = taskOutcomeOptions(options)
 		}
-		for _, column := range visible {
-			if !slices.Contains(options, any(column)) {
-				b.WarnAt("legacy_board_create", WarningLocation{Object: object, Section: "kanban", Field: stringValue(src, "statusField"), Setting: "createInOptions"})
-				break
+		var create []string
+		for _, column := range choices {
+			if slices.Contains(options, any(column)) {
+				create = append(create, column)
 			}
+		}
+		if len(create) != len(options) || len(create) == 0 {
+			b.WarnAt("legacy_board_create", WarningLocation{Object: object, Section: "kanban", Field: stringValue(src, "statusField"), Setting: "createInOptions"})
+		}
+		if len(create) != 0 {
+			board["createInOptions"] = create
 		}
 	}
 	if aggregate := property(src, "aggregate"); aggregate["enabled"] != false && stringValue(aggregate, "field") != "" {
@@ -296,12 +302,12 @@ func (b *presentationBuilder) boardOptions(object, key string) ([]string, bool) 
 	if !ok || b.tableAttribute(object, key, false) == "" {
 		return nil, false
 	}
-	if !f.IsFixedEnum() {
+	if f.Type != "enum" {
 		return nil, false
 	}
 	options, err := jsonutil.ParseValue(f.Settings["options"])
 	values, _ := options.([]any)
-	if err != nil || len(values) == 0 || len(values) > 31 {
+	if err != nil || values == nil {
 		return nil, false
 	}
 	keys := []string{}

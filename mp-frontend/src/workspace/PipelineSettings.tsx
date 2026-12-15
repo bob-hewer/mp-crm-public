@@ -4,6 +4,8 @@ import {
   IconPlus, IconSettings,
 } from '@tabler/icons-react'
 import { lazy, Suspense, useState } from 'react'
+import { z } from 'zod'
+import { useWorkspaceState } from './workspace-state'
 import { Modal } from '../ui/Modal'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
@@ -36,7 +38,7 @@ export const stageIcons = { start: IconPlayerPlay, normal: IconCircle, success: 
 export function PipelineSettings(props: PipelineProps) {
   const { object, definition, dark } = props
   const { t, locale, input } = usePipelineLabels(dark)
-  const [selected, select] = useState<string>()
+  const [selected, select] = useWorkspaceState('settings.pipeline.' + object, z.string().optional(), undefined)
   const [creating, create] = useState(false)
   const root = readGraph(definition)
   const graph = selected && root?.alternatives?.some(item => item.key === selected) ? readGraph(definition, selected) : root
@@ -133,7 +135,7 @@ function Activate({ definition, onChange, dark, catalogs, allowNewField = true }
 function Editor({ graph, ...props }: PipelineProps & { graph: Graph }) {
   const { dark, definition } = props
   const { t, input, action, primary } = usePipelineLabels(dark)
-  const [tab, select] = useState('graph')
+  const [tab, select] = useWorkspaceState('settings.pipelineTab.' + props.object, z.enum(['graph', 'stages', 'transitions']), 'graph')
   const [editing, edit] = useState<Selection>()
   const [disabling, confirm] = useState(false)
   const disableLabel = t(graph.selector ? 'disableAll' : 'disable')

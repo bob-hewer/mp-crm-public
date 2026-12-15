@@ -74,10 +74,10 @@ func presentationSchemas() map[string]obj {
 		"field": obj{"type": "string", "pattern": "^[a-z][A-Za-z0-9]{0,127}$"},
 	}, "object", "id", "version", "field")
 	membersOf["description"] = "Restrict this selection to readable members of this saved card's plural relation. The requested object selects one target type. A stale card version returns 409. Repeat membersOf unchanged with each cursor."
-	option := obj{"type": []string{"string", "null"}, "description": "A fixed enum option key or null for the unassigned column."}
+	option := obj{"type": []string{"string", "null"}, "description": "An enum option key or null for the unassigned column."}
 	col := object(obj{"value": option, "cursor": position}, "value")
 	board := object(obj{"object": text, "membersOf": membersOf, "groupBy": text, "manual": obj{"type": "boolean"}, "query": query(true, "cursor"), "columns": list(col, 1, presentation.MaxColumns)}, "object", "groupBy", "query", "columns")
-	board["description"] = "groupBy must be a fixed enum field. Send columns in display order. Limit applies to each column, with 200 rows in all. Manual order replaces query.sort and returns a boardVersion."
+	board["description"] = "groupBy must be a filterable single-choice enum, including fields that allow new options. Send columns in display order. Limit applies to each column, with 200 rows in all. Manual order replaces query.sort and returns a boardVersion."
 	source := object(obj{"object": text, "membersOf": membersOf, "query": query(false, "sort"), "startField": text, "endField": text, "titleField": text, "colorField": text,
 		"allDayField": text, "durationField": text}, "object", "startField")
 	calendar := object(obj{"from": date, "to": date, "timeZone": text, "sources": list(source, 1, presentation.MaxSources)}, "from", "to", "timeZone", "sources")
@@ -89,7 +89,7 @@ func presentationSchemas() map[string]obj {
 	placement["dependentRequired"] = obj{"modelRevision": []string{"values"}, "values": []string{"modelRevision"}}
 	placement["description"] = "Use one visible neighbor in the destination column, or omit both to append. Include modelRevision and values only when changing pipeline stages."
 	boardMove := object(obj{"object": text, "id": ref("RecordId"), "version": ref("RecordVersion"), "groupBy": text, "value": option, "orderField": text, "order": obj{"type": []string{"string", "integer"}}, "position": placement}, "object", "id", "version", "groupBy", "value")
-	boardMove["description"] = "groupBy must be a fixed enum field in both automatic and manual order."
+	boardMove["description"] = "groupBy must be a filterable single-choice enum in both automatic and manual order."
 	boardMove["not"] = obj{"required": []string{"position", "orderField"}}
 	boardMove["dependentRequired"] = obj{"orderField": []string{"order"}, "order": []string{"orderField"}}
 	// Some JSON Schema validators treat format only as an annotation. Keep

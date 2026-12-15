@@ -239,6 +239,13 @@ function measureWindow(element: HTMLElement, current: Frame) {
 type Scale = ReturnType<typeof timelineScale>
 type CanvasHost = RefObject<HTMLDivElement | null>
 
+// Both panes share the initial viewport, even if only one is mounted.
+// Scrolling must not re-render the scheduler just to store a new centre.
+export const TimelineNavigation = createContext<{
+  initial?: { scale: Scale; date: Date }
+  remember: (scale: Scale, date: Date) => void
+} | null>(null)
+
 // The page owns one width preference, including when a linked pane is absent.
 export const defaultColumnsPercent = 38
 export const TimelineColumns = createContext<{
@@ -306,12 +313,13 @@ export function createTimelineLink() {
 export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, today: Date, locale: string,
   initial: string, family?: 'gantt' | 'mpTimeline', link?: ReturnType<typeof createTimelineLink>, hideHeader = false) {
   const columns = useContext(TimelineColumns)
+  const navigation = useContext(TimelineNavigation)
   const resizeColumns = columns?.resize
-  const [center] = useState(() => createCenter(link?.read()?.date ?? setHours(today, 12)))
+  const [center] = useState(() => createCenter(link?.read()?.date ?? navigation?.initial?.date ?? setHours(today, 12)))
   const [target, setTarget] = useState(center.read)
   const host = useRef<HTMLDivElement>(null)
   const [motion] = useState(() => link?.motion ?? createMotion(() => [host]))
-  const [scale, setScale] = useState(() => link?.read()?.scale ?? timelineScale(presetFor(initial)))
+  const [scale, setScale] = useState(() => link?.read()?.scale ?? navigation?.initial?.scale ?? timelineScale(presetFor(initial)))
   const requested = useRef(scale)
   const wheelGoal = useRef(scale.span)
   const incoming = useRef<Frame | undefined>(undefined)
@@ -338,9 +346,10 @@ export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, tod
   const commit = useCallback((next: Scale, date: Date, enter?: Frame, navigate = false) => {
     motion.stop()
     incoming.current = enter ?? resting
+    navigation?.remember(next, date)
     link?.publish(host, next, date, navigate)
     apply(next, date, navigate)
-  }, [apply, link, motion])
+  }, [apply, link, motion, navigation])
 
   useLayoutEffect(() => {
     const enter = incoming.current
@@ -455,10 +464,11 @@ export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, tod
         commit(scale, date, undefined, true)
       } else {
         center.set(date)
+        navigation?.remember(scale, date)
         link?.scroll(host, scale, date)
       }
     },
-  }), [target, scale, center, commit, link, locale, resizeColumns, hideHeader])
+  }), [target, scale, center, commit, link, locale, resizeColumns, hideHeader, navigation])
 
   const visibleYears = scale.step === 'Year' ? scale.count : 0
   const slotHeaderContent = useCallback((info: SlotHeaderInfo) =>

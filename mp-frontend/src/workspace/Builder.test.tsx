@@ -138,7 +138,7 @@ it('previews a new object and publishes the exact reviewed request only after co
   expect(submit[1].headers).toMatchObject({ 'X-CSRF-Token': 'session' })
   expect(submit[1].body).toBe(preview[1].body)
   expect(JSON.parse(String(submit[1].body))).toEqual({ revision, objects: { Order: {
-    settings: { label: 'Orders', calendarEnabled: false, kanbanEnabled: false },
+    settings: { label: 'Orders', calendarEnabled: false },
     fields: { reference: { type: 'short_text', settings: { label: 'Reference' } } },
   } } })
 })
@@ -856,15 +856,17 @@ it('reviews the pipeline and the object from a single draft, including edits mad
   fireEvent.click(screen.getByRole('tab', { name: 'Pipeline' }))
   await click('Enable pipeline')
   fireEvent.click(screen.getByRole('tab', { name: 'Settings' }))
-  expect(screen.getByRole('switch', { name: 'Kanban' })).toBeChecked()
-  expect(screen.getByRole('switch', { name: 'Kanban' })).toBeDisabled()
-  expect(screen.getByRole('combobox', { name: 'Kanban field' })).toHaveTextContent('stage')
+  expect(screen.queryByRole('switch', { name: 'Kanban' })).toBeNull()
+  expect(screen.queryByRole('combobox', { name: 'Kanban field' })).toBeNull()
   expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue('Updated')
   await click('Preview')
   await screen.findByRole('button', { name: 'Publish' })
   const body = calls.mock.calls.find(([url]) => url.endsWith('/metadata/preview'))![1].body
-  expect(JSON.parse(String(body)).objects.Order).toMatchObject({
-    settings: { ...authored.settings, description: 'Updated', pipeline: { field: 'stage' }, kanbanField: 'stage', kanbanEnabled: true },
+  const order = JSON.parse(String(body)).objects.Order
+  expect(order.settings).not.toHaveProperty('kanbanField')
+  expect(order.settings).not.toHaveProperty('kanbanEnabled')
+  expect(order).toMatchObject({
+    settings: { ...authored.settings, description: 'Updated', pipeline: { field: 'stage' } },
     fields: { ...authored.fields, stage: { type: 'enum' } },
   })
 })
@@ -978,7 +980,7 @@ it('includes the plural label, chosen menu icon, color and visibility in the rev
   await screen.findByRole('button', { name: 'Publish' })
   expect(JSON.parse(String(calls.mock.calls[1][1].body)).objects.Order.settings).toEqual({
     label: 'Order', pluralLabel: 'Orders', icon: 'shopping-cart', color: 'rose', showNavigation: false,
-    calendarEnabled: false, kanbanEnabled: false,
+    calendarEnabled: false,
   })
 })
 

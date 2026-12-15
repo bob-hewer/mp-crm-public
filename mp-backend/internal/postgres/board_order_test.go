@@ -110,7 +110,7 @@ func TestPresentationBoardPositions(t *testing.T) {
 	}
 	selected.Manual = false
 	read(selected, 0, "First", "Fourth", "Other", "Second", "Third")
-	// Even the unassigned column must bind to a fixed enum.
+	// Even the unassigned column must bind to a single-choice enum.
 	invalid := presentation.Board{Object: "Deal", GroupBy: "flag", Query: records.Query{Fields: []string{}}, Columns: []presentation.Column{{Value: nil}}}
 	for _, manual := range []bool{false, true} {
 		invalid.Manual = manual

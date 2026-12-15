@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useCallback, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { z } from 'zod'
+import { useWorkspaceState } from './workspace-state'
 import { RecordRequestError, request } from '../records'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
@@ -92,7 +93,7 @@ function Library(props: Props) {
   const { dark, admin } = props
   const { w } = useWorkflowLabels(dark)
   const drafts = admin || props.canRead || props.canCreate
-  const [picked, select] = useState<string>()
+  const [picked, select] = useWorkspaceState('settings.workflows', z.enum(['drafts', 'actions', 'inbox', 'history']).optional(), undefined)
   const tab = picked && (drafts || picked !== 'drafts') ? picked : drafts ? 'drafts' : 'actions'
   return <Tabs.Root value={tab} onValueChange={select} className="mx-auto grid max-w-6xl gap-3">
     <h1 className="text-xl font-semibold">{w('title')}</h1>

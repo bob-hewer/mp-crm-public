@@ -4,11 +4,13 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { FieldSet } from '../ui/field-presentation'
+import { Dashboard } from './Dashboard'
 import { WidgetSettings } from './DashboardSettings'
 import { DashboardWidget } from './DashboardWidget'
 import { DatasetSubscriptions } from './DatasetSubscriptions'
 import type { Widget } from './dashboard-model'
-import { PreferencesContext, resolvePreferences } from './preferences'
+import { PreferencesContext, resolvePreferences, useWorkspacePreferences } from './preferences'
+import { WorkspaceStorageContext, workspaceStorage } from './workspace-state'
 import type { Schema } from './schema'
 
 const id = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
@@ -36,8 +38,34 @@ const drilldown = { ...criteria, filter: { op: 'and', args: [criteria.filter, { 
 const group = { keys: ['new'], values: ['12.57'], drilldown }
 
 afterEach(() => {
+  sessionStorage.clear()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+it('restores a dashboard tab by ID and falls back to the start tab when it is removed', async () => {
+  function show(names: string[]) {
+    const client = new QueryClient()
+    const tabs = names.map(title => ({ id: title, title, widgets: [] }))
+    client.setQueryData(['web', 'workspace', id], { canManage: false, personal: { revision: 1, values: {} },
+      workspace: { revision: 1, formatVersion: 1, values: { dashboard: { tabs, startTab: 'Overview' } } } })
+    function Host() {
+      const preferences = useWorkspacePreferences(id, 'csrf')
+      return <Dashboard dark={false} csrfToken="csrf" items={[]} open={vi.fn()} preferences={preferences} />
+    }
+    return render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+      <WorkspaceStorageContext value={workspaceStorage(id)}><Host /></WorkspaceStorageContext>
+    </QueryClientProvider></I18nProvider>)
+  }
+  const first = show(['Overview', 'Studio'])
+  fireEvent.click(await screen.findByRole('tab', { name: 'Studio' }))
+  expect(screen.getByRole('tab', { name: 'Studio' })).toHaveAttribute('aria-selected', 'true')
+  first.unmount()
+  const reordered = show(['Studio', 'Overview'])
+  expect(screen.getByRole('tab', { name: 'Studio' })).toHaveAttribute('aria-selected', 'true')
+  reordered.unmount()
+  show(['New', 'Overview'])
+  expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
 })
 
 it('selects historic visits independently of current stage, flags incomplete totals and blocks removed stages', async () => {

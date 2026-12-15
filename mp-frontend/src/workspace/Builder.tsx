@@ -2,6 +2,8 @@ import { Tabs } from '@base-ui/react/tabs'
 import { IconArrowLeft, IconCheck, IconPlus, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
+import { z } from 'zod'
+import { useWorkspaceState } from './workspace-state'
 import { RecordRequestError, request } from '../records'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
@@ -69,8 +71,8 @@ export function Builder({ admin = true, canManage = true, ...rest }: Props) {
   const [selected, setSelected] = useState(object)
   const [archiving, archive] = useState<string>()
   const select = props.onSelect ?? setSelected
-  const [languageObject, translate] = useState<string>()
-  const [catalog, pick] = useState<string>()
+  const [translated, translate] = useWorkspaceState('settings.localization', z.string().optional(), undefined)
+  const [picked, pick] = useWorkspaceState('settings.catalog', z.string().optional(), undefined)
   const [generation, reset] = useState(0)
   const [dirty, setDirty] = useState(false)
   const [pending, prompt] = useState<() => void>()
@@ -86,8 +88,10 @@ export function Builder({ admin = true, canManage = true, ...rest }: Props) {
     select: (data: Manager) => managerCaptions(data, i18n.locale),
   })
   const data = result.data
-  const tagList = catalog === 'tags'
   const directory = selected === 'catalogs'
+  const languageObject = selected === 'localization' && data?.objects.some(item => item.key === translated) ? translated : undefined
+  const catalog = directory && picked && (picked === 'tags' || Object.hasOwn(data?.optionCatalogs ?? {}, picked)) ? picked : undefined
+  const tagList = catalog === 'tags'
   const tags = useTagCatalog(!!data && directory)
   const current = data?.objects.find(item => item.key === (languageObject ?? selected))
   const target = canTransfer && !selected && data?.objects.find(item => item.key === archiving && canArchive(item))
@@ -213,8 +217,8 @@ function ArchiveDialog({ item, revision, dark, csrfToken, close, reload, onPubli
 function Existing(props: EditorProps & { item: ObjectSummary; leave: (next: () => void) => void }) {
   const { dark, item, data, csrfToken, reload, admin, canManage } = props
   const { b, t } = useBuilderLabels(dark)
-  const [selectedTab, select] = useState(props.localization ? 'translations' : 'settings')
-  const access = admin && selectedTab === 'permissions'
+  const [selectedTab, select] = useWorkspaceState('settings.object.' + item.key, z.string(), 'settings')
+  const access = admin && !props.localization && selectedTab === 'permissions'
   const subject = useSubject()
   const authored = admin && canManage && item.open && item.instance !== false
   const source = useObjectSource(item.key, data.revision, csrfToken, authored)
@@ -320,7 +324,7 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, onDi
       <CrmValue fieldType="text" widthUnits="full" label={b('key')} value={key} />
     </div>
     {['description', 'pluralLabel', 'icon', 'color', 'showNavigation', 'tasksEnabled', 'calendarEnabled', 'historyEnabled', 'priorityEnabled', 'priorityField', 'bookingEnabled', ...scheduleFields,
-      'kanbanEnabled', 'kanbanField', 'kanbanColorColumns', 'kanbanCreateInOptions', 'kanbanTotalField', 'kanbanTotalOperation', 'titleField', 'translations', 'indexes', 'pipeline'].map(name =>
+      'titleField', 'translations', 'indexes', 'pipeline'].map(name =>
       settings[name] !== source.settings?.[name] && <div key={name}>
         {b(name === 'pipeline' ? 'pipelineTab' : name)} · {typeof settings[name] === 'string' ? settings[name] : b('modified')}
       </div>)}
@@ -382,12 +386,6 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, onDi
     }
     setFields([...pending.values()])
     const settings = withSetting(draft.settings ?? {}, 'pipeline', next.settings?.pipeline)
-    const stage = objectValue(next.settings?.pipeline).field
-    if (typeof stage === 'string' && stage !== pipeline.field) {
-      delete settings.kanbanCreateInOptions
-      settings.kanbanEnabled = true
-      settings.kanbanField = stage
-    }
     setDraft({ ...draft, fields: existing, settings })
   }
   function replacePending(index: number, field?: DraftField) {
@@ -419,17 +417,7 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, onDi
     check(true)
     if (preview.isPending || keyIssue || !name.trim() || problems.some(Boolean)) return
     const doc: Definition = compileFields(draft, name, fields)
-    if (!item && doc.settings) {
-      // Absent flags preserve automatic view discovery for existing definitions only.
-      doc.settings.calendarEnabled ??= false
-      doc.settings.kanbanEnabled ??= false
-      const stage = objectValue(doc.settings.pipeline).field
-      if (typeof stage === 'string') {
-        doc.settings.kanbanEnabled = true
-        doc.settings.kanbanField = stage
-        delete doc.settings.kanbanCreateInOptions
-      }
-    }
+    if (!item && doc.settings) doc.settings.calendarEnabled ??= false
     normalizeViewBindings(doc)
     if (item && name === caption(item)) {
       if (settings.label === undefined) delete doc.settings?.label

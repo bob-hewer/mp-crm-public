@@ -8,10 +8,10 @@ import { Modal } from '../ui/Modal'
 import { CheckboxControl } from '../ui/ValueControls'
 import type { ColumnLayout } from '../ui/records/table-window'
 import { Choice, TextEntry, Toggle } from './BuilderFields'
-import { columnTotal, maxTableMeasures, tableMeasures, type ViewSettings } from './record-view-settings'
+import { columnTotal, maxTableMeasures, tableMeasures, type ViewKind, type ViewSettings } from './record-view-settings'
 import type { Appearance } from './RecordListRows'
 import { useLabels, type Screen } from './runtime'
-import { label } from './schema'
+import { label, type Schema } from './schema'
 
 type Props = { dark: boolean; close: () => void }
 
@@ -29,7 +29,10 @@ export function SearchDialog({ dark, value, close, apply }: Props & { value?: st
   </Modal>
 }
 
-export function ViewDialog({ dark, active, save, close, personal, shared, sharedFilter, pending, disabled, error, hasFilter, preset }: Props & {
+export type ViewSubmission = { name: string; scope: string; filterOnly: boolean; mode: ViewKind; groupBy?: string }
+
+export function ViewDialog({ dark, active, save, close, personal, shared, sharedFilter, pending, disabled, error, hasFilter, preset,
+  schema, modes, presentation, groups, group }: Props & {
   active?: { name: string; scope: string }
   personal: boolean
   shared: boolean
@@ -39,11 +42,18 @@ export function ViewDialog({ dark, active, save, close, personal, shared, shared
   error: unknown
   hasFilter: boolean
   preset: boolean
-  save: (name: string, scope: string, filterOnly: boolean) => void
+  schema: Schema
+  modes: ViewKind[]
+  presentation: ViewKind
+  groups: string[]
+  group?: string
+  save: (value: ViewSubmission) => void
 }) {
-  const { t, primary, problem } = useLabels(dark)
+  const { t, i18n, primary, problem } = useLabels(dark)
   const [name, setName] = useState(active?.name ?? '')
   const [scope, setScope] = useState(active?.scope ?? (personal ? 'personal' : 'shared'))
+  const [mode, setMode] = useState(presentation)
+  const [groupBy, setGroup] = useState(group ?? groups[0])
   const [chosenFilterOnly, setFilterOnly] = useState(hasFilter && preset)
   const canShare = shared || sharedFilter && hasFilter
   const requireFilter = scope === 'shared' && !shared
@@ -54,14 +64,21 @@ export function ViewDialog({ dark, active, save, close, personal, shared, shared
     <FieldSet usage="admin">
       <div className="grid w-96 max-w-full gap-3 p-3">
         <TextEntry dark={dark} label={t('viewName')} value={name} change={setName} disabled={pending} />
+        {!active && !filterOnly && <>
+          <Choice dark={dark} label={t('viewType')} items={modes} display={t} value={mode}
+            change={key => setMode(modes.find(mode => mode === key) ?? 'table')} disabled={pending} />
+          {mode === 'board' && <Choice dark={dark} label={i18n._('board.group')} items={groups}
+            display={key => label(key, schema.fields[key])} value={groupBy} change={setGroup} disabled={pending} />}
+        </>}
         {!active && personal && canShare && <Choice dark={dark} label={t('visibility')} items={['personal', 'shared']}
           value={scope} display={key => t(key + 'View')} change={setScope} disabled={pending} />}
         {hasFilter && <Toggle dark={dark} label={t('filterOnly')} checked={filterOnly} disabled={pending || requireFilter} change={setFilterOnly} />}
         <p className="text-sm text-muted">{t(filterOnly ? 'filterStorage' : 'viewStorage')}</p>
         {!!error && <Alert tone="error" dark={dark} title={problem(error)} />}
         <ButtonControl label={title} appearance={{ ...primary, size: 'md' }}
-          disabled={disabled || pending || !allowed || !name.trim() || Array.from(name.trim()).length > 128}
-          onClick={() => save(name.trim(), scope, filterOnly)} />
+          disabled={disabled || pending || !allowed || !name.trim() || Array.from(name.trim()).length > 128 ||
+            !filterOnly && (!modes.includes(mode) || mode === 'board' && !groups.includes(groupBy))}
+          onClick={() => save({ name: name.trim(), scope, filterOnly, mode, groupBy: mode === 'board' ? groupBy : undefined })} />
         <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} disabled={pending} />
       </div>
     </FieldSet>

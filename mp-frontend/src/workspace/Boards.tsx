@@ -25,7 +25,7 @@ import { Choice, Toggle } from './BuilderFields'
 import { SummarySettings, SummaryTable } from './DashboardSummary'
 import { summaryRequest, validSummary, type Summary } from './dashboard-model'
 import {
-  automaticSlot, boardFields, boardPreset, boardSelection, boardTerms, chart, columnTotal, dataset, details, dimensions, dropPosition, formatMeasure, lanes,
+  automaticSlot, boardFields, boardLanes, boardPreset, boardSelection, boardTerms, chart, columnTotal, dataset, details, dimensions, dropPosition, formatMeasure,
   measuresFor, moveCard, readBoard, titleKey, type BoardRequest, type Criteria, type Group, type Lane, type Position,
 } from './board-model'
 import { paint, type Edge } from './pipeline'
@@ -49,6 +49,7 @@ type Props = Screen & {
   item?: CatalogItem
   order?: LiveQuery['sort']
   options?: ViewSettings
+  fixedPipeline?: boolean
   updateSettings?: (patch: ViewSettings) => void
   openLimit?: (stage?: string) => void
   decoration?: ColorPlan
@@ -62,18 +63,21 @@ export function useBoardLabels(dark: boolean) {
   }
 }
 
-export function canBoard(schema: Schema) {
-  return (schema.views?.kanbanEnabled !== false || !!schema.pipelines?.length) && boardFields(schema).length > 0
+function creationColumns(schema: Schema, groupBy: string, settings?: ViewSettings) {
+  const selected = settings?.groupBy === groupBy ? settings.createInOptions : undefined
+  return selected ?? (groupBy === schema.views?.kanbanField ? schema.views.kanbanCreateInOptions : undefined)
 }
 
-function BoardSettings({ schema, dark, options, updateSettings, onCloseSettings, initialGroup }: Props & { initialGroup: string }) {
+function BoardSettings({ schema, dark, options, fixedPipeline = false, updateSettings, onCloseSettings, initialGroup }: Props & { initialGroup: string }) {
   const { i18n, b, t, input, action } = useBoardLabels(dark)
   const [draft, setDraft] = useState<ViewSettings>({})
   const settings = { ...options, ...draft }
   const pipelines = schema.pipelines?.filter(graph => graph.selector && graph.key) ?? []
   const groupBy = draft.groupBy ?? initialGroup
-  const groups = lanes(schema.fields[groupBy], b, draft.laneOrder ?? (options?.groupBy === groupBy ? options.laneOrder : undefined))
+  const groups = boardLanes(schema, groupBy, settings, fixedPipeline, b)
   const hidden = hiddenLanes(groups, groupBy, settings)
+  const selected = creationColumns(schema, groupBy, settings) ?? []
+  const creation = groups.flatMap(group => group.value !== null && boardPreset(schema, groupBy, group, settings.boardPipeline) ? [group.value] : [])
   const items = Object.keys(schema.fields).filter(key => fieldVisible(schema.fields[key], 'list') && key !== groupBy && key !== titleKey(schema))
   const shown = (settings.extra ?? ['createdBy', 'updatedAt']).filter(key => items.includes(key))
   const totals = Object.keys(schema.fields).filter(key => columnTotal(schema.fields[key]))
@@ -91,14 +95,23 @@ function BoardSettings({ schema, dark, options, updateSettings, onCloseSettings,
   }
   return <Modal open onClose={close} title={t('viewSettings')}>
     <div className="grid max-h-[80dvh] w-[30rem] max-w-full grid-cols-1 gap-3 overflow-auto p-3">
-      <Choice dark={dark} label={b('group')} items={boardFields(schema)} display={key => label(key, schema.fields[key])}
-        value={groupBy} change={value => setDraft({ ...draft, groupBy: value, hidden: [], laneColors: [], laneOrder: [] })} />
+      {!fixedPipeline && <Choice dark={dark} label={b('group')} items={boardFields(schema)} display={key => label(key, schema.fields[key])}
+        value={groupBy} change={value => setDraft({ ...draft, groupBy: value, hidden: [], laneColors: [], laneOrder: [],
+          createInOptions: [], ...(settings.boardPipeline && { boardPipeline: '' }) })} />}
       <Choice dark={dark} label={b('order')} items={['automatic', 'manual']} display={b}
         value={settings.boardOrder ?? 'automatic'} change={value => setDraft({ ...draft, boardOrder: value === 'manual' ? 'manual' : 'automatic' })} />
-      {(pipelines.length > 1 || settings.boardPipeline) && <Choice dark={dark} label={b('pipeline')}
+      {!fixedPipeline && !!settings.boardPipeline && <Choice dark={dark} label={b('pipeline')}
         items={['$all', ...pipelines.map(graph => graph.key)]} value={settings.boardPipeline || '$all'}
         display={key => key === '$all' ? b('allPipelines') : pipelines.find(graph => graph.key === key)?.label ?? key}
         change={value => setDraft({ ...draft, boardPipeline: value === '$all' ? '' : value })} />}
+      {creation.length > 0 && <CrmField dark={dark} standalone widthUnits="full" fieldType="multi_enum"
+        label={i18n._('builder.kanbanCreateInOptions')}>
+        {control => <MultiChoiceControl {...control} items={creation}
+          itemLabels={Object.fromEntries(groups.flatMap(group => group.value === null ? [] : [[group.value, group.label]]))}
+          value={selected} placeholder={selected.length ? undefined : i18n._('builder.allColumns')}
+          emptyLabel={t('empty')} removeLabel={t('remove')}
+          onValueChange={createInOptions => setDraft({ ...draft, groupBy, createInOptions })} />}
+      </CrmField>}
       {!!items.length && <CrmField dark={dark} standalone widthUnits="full" fieldType="multi_enum" label={t('fields')}>
         {control => <MultiChoiceControl {...control} items={items} value={shown} onValueChange={extra => setDraft({ ...draft, extra })}
           itemLabels={Object.fromEntries(items.map(key => [key, label(key, schema.fields[key])]))}
@@ -168,9 +181,7 @@ export function Board(input: Props) {
   const groupBy = options?.groupBy && fields.includes(options.groupBy) ? options.groupBy : fields[0]
   if (!groupBy) return <p className="m-auto">{t('noFields')}</p>
   const criteria = boardSelection(schema, props.criteria, options?.boardPipeline)
-  const graph = options?.boardPipeline ? schema.pipelines?.find(item => item.key === options.boardPipeline) : undefined
-  const all = lanes(schema.fields[groupBy], b, options?.groupBy === groupBy ? options.laneOrder : undefined)
-    .filter(group => graph?.field !== groupBy || typeof group.value === 'string' && graph.stages.includes(group.value))
+  const all = boardLanes(schema, groupBy, options, !!input.fixedPipeline, b)
   const hidden = hiddenLanes(all, groupBy, options)
   const groups = all.filter(group => !hidden.has(group.value))
   const extra = (options?.extra ?? ['createdBy', 'updatedAt']).filter(key => key !== groupBy && key !== titleKey(schema)
@@ -217,7 +228,7 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
   const base: BoardRequest = {
     object: schema.object, groupBy, manual: manual || undefined, membersOf: props.membersOf,
     query: { ...criteria, sort: manual ? undefined : props.order, fields: fits ? projection : [...new Set(included)],
-      includeAvatar: false, limit: Math.min(20, Math.floor(200 / groups.length)) },
+      includeAvatar: false, limit: Math.max(1, Math.min(20, Math.floor(200 / groups.length))) },
   }
   const queryKey = ['crm', 'kanban', schema.revision, base, groups.map(group => group.value)]
   const result = useQuery({
@@ -297,10 +308,8 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
     }
     const next = cursor
     const stage = group.value
-    const createIn = props.options?.groupBy === groupBy ? props.options.createInOptions : undefined
-    const allowed = createIn ?? (groupBy === schema.views?.kanbanField ? schema.views.kanbanCreateInOptions : undefined)
     const preset = props.createInLane && props.item?.actions.includes('create') &&
-      boardPreset(schema, groupBy, group, props.options?.boardPipeline, allowed)
+      boardPreset(schema, groupBy, group, props.options?.boardPipeline, creationColumns(schema, groupBy, props.options))
     const tone = props.options?.groupBy === groupBy ? props.options.laneColors?.find(item => item.key === stage)?.tone : undefined
     const colored = props.options?.colorColumns !== false
     const stageColor = colored && !tone ? paint(group.color) : undefined

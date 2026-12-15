@@ -32,7 +32,7 @@ func (t *recordTx) describeObjectViews(view *records.RecordSchema) {
 		HistoryEnabled:     flag("historyEnabled", false),
 		PriorityEnabled:    flag("priorityEnabled", false),
 		CalendarEnabled:    flag("calendarEnabled", t.cat.TasksEnabled(object)),
-		KanbanEnabled:      flag("kanbanEnabled", len(view.Pipelines) != 0),
+		KanbanEnabled:      flag("kanbanEnabled", false),
 		KanbanColorColumns: flag("kanbanColorColumns", false),
 		KanbanField:        field("kanbanField"),
 		ScheduleStartField: field("scheduleStartField"),
@@ -45,12 +45,9 @@ func (t *recordTx) describeObjectViews(view *records.RecordSchema) {
 		v.ScheduleAllDayField = field("scheduleAllDayField")
 		v.ScheduleDurationField = field("scheduleDurationField")
 	}
-	if len(view.Pipelines) != 0 {
-		v.KanbanField = view.Pipelines[0].Field
-	}
-	// A choice key is scoped to its own catalog. Never forward another
-	// field's restrictions when the pipeline overrides the grouping.
-	if raw := settings["kanbanCreateInOptions"]; raw != nil && v.KanbanField == field("kanbanField") &&
+	// Legacy creation restrictions belong only to the original grouping.
+	// Pipeline tabs use their own graph field.
+	if raw := settings["kanbanCreateInOptions"]; raw != nil && v.KanbanField != "" &&
 		view.Fields[v.KanbanField].Settings["options"] != nil && visible("kanbanCreateInOptions") {
 		_ = json.Unmarshal(raw, &v.KanbanCreateInOptions)
 	}

@@ -24,20 +24,21 @@ import type { WorkspaceSnapshot } from './preferences'
 import type { WorkspacePreferences } from './record-view-settings'
 import { schemaQuery, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
+import { useWorkspaceState } from './workspace-state'
 
 type Props = {
   csrfToken: string; dark: boolean; items: CatalogItem[]; preferences: WorkspacePreferences
   open: (object: string, id: string) => void
   emptyActions?: ReactNode
 }
-type Editor = { layer: 'personal' | 'workspace'; base: WorkspaceSnapshot; value: DashboardDocument }
+type Editor = { layer: 'personal' | 'workspace'; base: WorkspaceSnapshot; value: DashboardDocument; picked?: string }
 type Dialog = { kind: 'addTab' | 'rename' | 'removeTab' | 'reset' } |
   { kind: 'editWidget' | 'removeWidget' | 'expand'; widget: Widget } | { kind: 'addWidget' }
 
 export function Dashboard(props: Props) {
   const { dark, preferences: { read, save, conflict }, items, csrfToken } = props
   const { d, t, action, problem, input, primary, i18n } = useDashboardLabels(dark)
-  const [picked, pick] = useState('')
+  const [savedTab, rememberTab] = useWorkspaceState('dashboard.tab', z.string(), '')
   const [editor, edit] = useState<Editor>()
   const [dialog, show] = useState<Dialog>()
   const { containerRef, width, mounted } = useContainerWidth()
@@ -53,6 +54,12 @@ export function Dashboard(props: Props) {
   const stored = resolveDashboard(shared, personal, d('main'))
   const defaults = resolveDashboard(shared, undefined, d('main'))
   const value = editor?.value ?? stored
+  const picked = editor?.picked ?? savedTab
+  // A new or removed tab exists only in the editor until the save succeeds.
+  function pick(id: string) {
+    if (editor) edit(current => current && { ...current, picked: id })
+    else rememberTab(id)
+  }
   const pending = save.isPending || read.isFetching
   const failed = save.isError && Object.hasOwn(save.variables.patch, 'dashboard')
   const persist = (draft?: Editor, base = draft?.base ?? data) => {
@@ -60,7 +67,11 @@ export function Dashboard(props: Props) {
     const next = draft && dashboard.parse(draft.value)
     save.mutate({ base, layer: draft?.layer ?? 'personal',
       patch: { dashboard: next && z.json().parse(next) } }, {
-      onSuccess: () => { edit(undefined); close() },
+      onSuccess: () => {
+        if (draft?.picked && (draft.layer === 'personal' || personal === undefined)) rememberTab(draft.picked)
+        edit(undefined)
+        close()
+      },
     })
   }
   async function reload(reapply: boolean) {

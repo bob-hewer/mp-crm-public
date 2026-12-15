@@ -6,15 +6,15 @@ import { canGroupBoard, creationTypes, normalizeViewBindings } from './builder-m
 
 const Example = builder.component
 
-it('requires a fixed list for Kanban even when a schedule creates a checkbox', () => {
+it('preserves saved single-choice Kanban bindings, including extensible catalogs', () => {
   expect(canGroupBoard({ type: 'boolean' })).toBe(false)
   expect(canGroupBoard({ type: 'multi_enum' })).toBe(false)
-  expect(canGroupBoard({ type: 'enum', settings: { allowCustomOptions: true } })).toBe(false)
+  expect(canGroupBoard({ type: 'enum', settings: { allowCustomOptions: true } })).toBe(true)
   expect(canGroupBoard({ type: 'enum' })).toBe(true)
 })
 
 it('drops incompatible field bindings on disabled views and keeps the remaining dates', () => {
-  const fields = { phase: { type: 'enum', settings: { allowCustomOptions: true } },
+  const fields = { phase: { type: 'multi_enum' },
     from: { type: 'datetime', settings: { archived: true } }, due: { type: 'datetime' } }
   const settings = { kanbanEnabled: false, kanbanField: 'phase', kanbanCreateInOptions: ['a'],
     calendarEnabled: false, scheduleStartField: 'from', taskDeadlineField: 'due' }
@@ -50,7 +50,8 @@ it('offers standalone calendar dates and locks Calendar while Tasks is enabled',
   expect(appearance.children).toHaveLength(2)
   for (const segment of appearance.children) expect(segment).toHaveClass('w-control-md')
   expect(screen.getByRole('textbox', { name: 'Описание' }).tagName).toBe('TEXTAREA')
-  expect(screen.getByRole('combobox', { name: 'Поле канбана' })).toHaveTextContent('stage')
+  expect(screen.queryByRole('combobox', { name: 'Поле канбана' })).toBeNull()
+  expect(screen.queryByRole('switch', { name: 'Канбан' })).toBeNull()
   expect(calendar).not.toBeChecked()
   fireEvent.click(tasks)
   expect(calendar).toBeChecked()

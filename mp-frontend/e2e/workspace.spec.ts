@@ -1070,17 +1070,29 @@ test('a saved table restores sticky columns and a keyboard-adjusted width', asyn
   await expect(name).toHaveCSS('width', '170px')
 })
 
-test('tab order and list layout survive a reload without persisting search or row values', async ({ page, iam }) => {
+const listId = 'c5739b93-a4c6-40c9-9822-331b7a56da5a'
+const galleryId = '13c5e1f4-bbda-4c25-907e-cb7614c9f710'
+async function savedRowViews(page: Page) {
+  await page.route('**/api/web/records/Order/views', route => route.fulfill({ json: {
+    items: [{ id: listId, name: 'List' }, { id: galleryId, name: 'Gallery' }].map(view =>
+      ({ ...view, scope: 'personal', version: 1, editable: true })),
+    preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: false,
+  } }))
+  return columnWorkspace(page, {}, { 'recordViews.Order': { tabs: {
+    [listId]: { mode: 'list' }, [galleryId]: { mode: 'gallery' },
+  } } })
+}
+
+test('tab order and list layout survive a reload without persisting search or row values', async ({ page }) => {
+  const snapshot = await savedRowViews(page)
   const tabs = page.getByRole('tablist', { name: 'Views' })
   const list = tabs.getByRole('tab', { name: 'List' })
-  const values = () => iam.requests.filter(req => req.method() === 'PUT' && req.url().endsWith('/workspace/preferences'))
-    .map(req => req.postDataJSON().values)
   await page.goto('/crm/Order')
   await list.click()
   await list.focus()
   await page.keyboard.press('Shift+ArrowLeft')
   await expect(tabs.getByRole('tab').first()).toHaveAccessibleName('List')
-  await expect.poll(values).toHaveLength(1)
+  await expect.poll(() => snapshot.personal.revision).toBe(3)
   await list.hover()
   await tabs.getByRole('button', { name: 'View options' }).click()
   await page.getByRole('menuitem', { name: 'Search records' }).click()
@@ -1089,17 +1101,29 @@ test('tab order and list layout survive a reload without persisting search or ro
   await list.hover()
   await tabs.getByRole('button', { name: 'View options' }).click()
   await page.getByRole('menuitem', { name: 'Single line' }).click()
-  await expect.poll(values).toHaveLength(2)
-  expect(values()[1]).toEqual({ 'recordViews.Order': {
-    order: ['list', 'table', 'gallery'], tabs: { list: { layout: 'singleLine' } },
+  await expect.poll(() => snapshot.personal.revision).toBe(4)
+  expect(snapshot.personal.values).toEqual({ 'recordViews.Order': {
+    order: [listId, 'table', galleryId], tabs: { [listId]: { mode: 'list', layout: 'singleLine' }, [galleryId]: { mode: 'gallery' } },
   } })
+  expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain('Sensitive text')
   await page.reload()
   await expect(tabs.getByRole('tab').first()).toHaveAccessibleName('List')
-  await list.click()
+  await expect(list).toHaveAttribute('aria-selected', 'true')
   await list.hover()
   await tabs.getByRole('button', { name: 'View options' }).click()
   await expect(page.getByRole('menuitem', { name: 'Two lines' })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: 'Clear search' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  const rail = page.locator('[data-shell=rail]')
+  await rail.getByRole('button', { name: 'Settings' }).click()
+  await expect(page).toHaveURL('/crm/general')
+  await page.getByRole('button', { name: 'Profile', exact: true }).click()
+  await expect(page).toHaveURL('/crm/profile')
+  await rail.getByRole('button', { name: 'CRM', exact: true }).click()
+  await expect(page).toHaveURL('/crm/Order')
+  await expect(list).toHaveAttribute('aria-selected', 'true')
+  await rail.getByRole('button', { name: 'Settings' }).click()
+  await expect(page).toHaveURL('/crm/profile')
 })
 
 test('one Shell view bar navigates saved table presets with the keyboard and respects read-only access', async ({ page }) => {
@@ -1118,10 +1142,7 @@ test('one Shell view bar navigates saved table presets with the keyboard and res
   await expect(table).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('columnheader', { name: 'Stage' })).toBeVisible()
   await table.focus()
-  await page.keyboard.press('ArrowRight')
-  await expect(tabs.getByRole('tab', { name: 'List' })).toBeFocused()
-  await page.keyboard.press('ArrowRight')
-  await expect(tabs.getByRole('tab', { name: 'Gallery' })).toBeFocused()
+  await expect(tabs.getByRole('tab')).toHaveCount(2)
   await page.keyboard.press('ArrowRight')
   await expect(team).toBeFocused()
   await expect(team).toHaveAttribute('aria-selected', 'true')
@@ -1394,7 +1415,8 @@ test('opens authorized views in parallel with a slow schema and keeps the shell 
   expect(reads).toBe(1)
 })
 
-test('switches row presentations without flashing loading or reconnecting the list for gallery images', async ({ page }) => {
+test('switches named views without flashing loading or showing rows from another view', async ({ page }) => {
+  await savedRowViews(page)
   let pageConnections = 0
   let sendGallery: (() => void) | undefined
   await page.routeWebSocket('**/api/web/live', socket => {
@@ -1430,7 +1452,7 @@ test('switches row presentations without flashing loading or reconnecting the li
   const panel = page.getByRole('tabpanel', { name: 'Gallery' })
   await expect(panel.getByRole('status')).toHaveCSS('opacity', '1')
   await expect(panel).not.toContainText('List row')
-  expect(pageConnections).toBe(1)
+  expect(pageConnections).toBe(2)
   sendGallery!()
   await expect(panel.getByRole('article')).toContainText('Gallery row')
   await expect(panel.getByRole('status')).toHaveCount(0)
@@ -1438,6 +1460,7 @@ test('switches row presentations without flashing loading or reconnecting the li
 })
 
 test('one live row can be selected in a table and opened from the line or gallery presentation', async ({ page }) => {
+  await savedRowViews(page)
   await page.goto('/crm/Order')
   const tabs = page.getByRole('tablist', { name: 'Views' })
   const menu = tabs.getByRole('button', { name: 'View options' })
@@ -1452,7 +1475,8 @@ test('one live row can be selected in a table and opened from the line or galler
   const list = tabs.getByRole('tab', { name: 'List' })
   await list.click()
   const row = page.getByRole('listitem').filter({ hasText: 'First' })
-  await expect(row.getByRole('checkbox')).toBeChecked()
+  await expect(row.getByRole('checkbox')).not.toBeChecked()
+  await row.getByRole('checkbox').check()
   await expect(list).toHaveText('List')
   await list.hover()
   await menu.click()
@@ -1460,7 +1484,8 @@ test('one live row can be selected in a table and opened from the line or galler
   await expect(row.getByRole('button', { name: 'First' })).toBeVisible()
   await tabs.getByRole('tab', { name: 'Gallery' }).click()
   const card = page.getByRole('article').filter({ hasText: 'First' })
-  await expect(card.getByRole('checkbox')).toBeChecked()
+  await expect(card.getByRole('checkbox')).not.toBeChecked()
+  await card.getByRole('checkbox').check()
   await expect(tabs.getByRole('tab', { name: 'Gallery' })).toHaveText('Gallery')
   await card.getByRole('checkbox').uncheck()
   await card.getByRole('button', { name: 'First' }).click()

@@ -6,6 +6,7 @@ const actions = ['read', 'update']
 const scope = { revision: 'r', acl: 1, cursor: 1, objects: ['Task'] }
 const schema = {
   revision: 'r', maxHops: 2, object: 'Task', titleField: 'name',
+  views: { calendarEnabled: true, scheduleStartField: 'start', scheduleEndField: 'end' },
   fields: Object.fromEntries(['name', 'start', 'end'].map(key => [key, {
     type: key === 'name' ? 'short_text' : 'datetime', multiple: false, create: true, update: true,
     attributes: [{ key, role: 'value', kind: key === 'name' ? 'text' : 'datetime', sortable: true,
@@ -188,7 +189,7 @@ test('a calendar restored with a duration and an all-day flag shows the event in
   await expect(form.getByRole('combobox', { name: 'All-day flag' })).toBeVisible()
 })
 
-test('global source visibility and field choices survive a reload', async ({ page }) => {
+test('global source visibility, field choices, layout and selected week survive a reload', async ({ page }) => {
   const calls: object[] = []
   await page.route('**/api/web/presentation/calendar', route => {
     calls.push(route.request().postDataJSON().sources[0])
@@ -207,7 +208,21 @@ test('global source visibility and field choices survive a reload', async ({ pag
   const hidden = page.waitForResponse('**/api/web/workspace/preferences')
   await toggle.click()
   await hidden
+  const calendar = page.getByRole('region', { name: 'Calendar', exact: true })
+  const week = calendar.getByRole('button', { name: 'Week', exact: true })
+  const schedule = calendar.getByRole('button', { name: 'Schedule', exact: true })
+  const heading = calendar.getByRole('heading', { level: 2 })
+  await week.click()
+  await schedule.click()
+  await expect(schedule).toHaveAttribute('aria-pressed', 'true')
+  const previous = await heading.innerText()
+  await calendar.getByRole('button', { name: 'Next week' }).click()
+  await expect(heading).not.toHaveText(previous)
+  const next = await heading.innerText()
   await page.reload()
+  await expect(week).toHaveAttribute('aria-pressed', 'true')
+  await expect(schedule).toHaveAttribute('aria-pressed', 'true')
+  await expect(heading).toHaveText(next)
   await expect(toggle).not.toBeChecked()
   const before = calls.length
   await toggle.click()
@@ -246,8 +261,8 @@ test('restores a reviewed selection of two resources using fresh resource rows',
   expect(queries.slice(queries.findIndex(selection => selection.length === 2)).every(selection => selection.length === 2)).toBe(true)
   queries.length = 0
   await page.reload()
-  await calendar.click()
-  await planning.click()
+  await expect(calendar).toHaveAttribute('aria-selected', 'true')
+  await expect(planning).toHaveAttribute('aria-pressed', 'true')
   await expect.poll(() => queries[0]).toEqual(ids)
 })
 

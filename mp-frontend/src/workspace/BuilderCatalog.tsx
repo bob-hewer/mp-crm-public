@@ -1,6 +1,8 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { IconArchive, IconArchiveRestore, IconPlus } from '@tabler/icons-react'
 import { useState } from 'react'
+import { z } from 'zod'
+import { useWorkspaceState } from './workspace-state'
 import { ButtonControl } from '../ui/ActionControls'
 import { Hint } from '../ui/Hint'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
@@ -25,7 +27,7 @@ export function BuilderCatalog({ dark, objects, select, canManage, archive }: {
 }) {
   const { b, t, i18n, primary, action } = useBuilderLabels(dark)
   const [query, search] = useState('')
-  const [tab, selectTab] = useState('active')
+  const [tab, selectTab] = useWorkspaceState('settings.objects', z.enum(['active', 'archived']), 'active')
   const rows = filterCatalog(objects, query, tab === 'archived', i18n.locale)
   const command = b(tab === 'archived' ? 'restoreObject' : 'archiveObject')
   return <Tabs.Root value={tab} onValueChange={selectTab} className="grid min-w-0 gap-3">

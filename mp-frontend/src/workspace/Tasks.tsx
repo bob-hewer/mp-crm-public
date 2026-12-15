@@ -3,6 +3,7 @@ import { useLingui } from '@lingui/react'
 import { IconCalendar, IconChartGantt, IconLayoutKanban, IconList, IconListTree, IconPlus, IconRefresh, IconSettings, IconUsers } from '@tabler/icons-react'
 import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
+import { z } from 'zod'
 import { queryRecords, RecordRequestError, recordRow, request, taskPage, type RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { ActionMenu, type Command } from '../ui/ActionMenu'
@@ -25,6 +26,9 @@ import { taskCompletion, taskLineCompletion } from './task-completion'
 import { editableTaskField, taskName as title, taskObjects, taskScopes as scopes, type TaskMode } from './task-model'
 import { taskOrder } from './task-order'
 import { useTaskPlan } from './task-plan'
+import { useWorkspaceState } from './workspace-state'
+
+const taskView = z.enum(['list', 'board', 'calendar', 'gantt', 'planning'])
 
 const Board = lazy(() => import('./Boards').then(module => ({ default: module.Board })))
 const SortDialog = lazy(() => import('./RecordListDialogs').then(module => ({ default: module.SortDialog })))
@@ -107,7 +111,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
   const [manager, manage] = useState<Setup>()
   const [context, link] = useState<RecordRow>()
   const targets = contextTargets(catalog)
-  const [view, switchView] = useState('list')
+  const [view, switchView] = useWorkspaceState('tasks.view.' + scope, taskView, 'list')
   const [sortOpen, showSort] = useState(false)
   const [listOpen, showListSettings] = useState(false)
   const personal = useViewSettings('Task', preferences)
@@ -115,7 +119,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
   const layout = listSettings.layout ?? 'twoLines'
   const nextLayout = layout === 'twoLines' ? 'singleLine' : 'twoLines'
   const editor = useTaskEditor({ dark, csrfToken })
-  const [hierarchical, setHierarchical] = useState(true)
+  const [hierarchical, setHierarchical] = useWorkspaceState('tasks.hierarchy.' + scope, z.boolean(), true)
   // Gantt and resource planning reuse these pages for their loading progress.
   const timelineScope = !!item && (scope === 'all' || byList)
   const result = useInfiniteQuery({
@@ -246,7 +250,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
       trigger={<ButtonControl label={text('setup')} appearance={action} iconOnly leading={<IconSettings />} />}
       items={setup.map(entry => ({ id: entry.object, label: text(entry.object), onClick: () => manage(entry) }))} />}
   </>
-  return <Tabs.Root value={selected} onValueChange={value => switchView(String(value))}
+  return <Tabs.Root value={selected} onValueChange={value => switchView(taskView.parse(value))}
     className="@container flex min-h-0 min-w-0 flex-1 flex-col">
     <ViewTabList data-shell="views" label={t('tasks')} reveal={selected} tools={tools} endActions={createAction}>
       <ViewTab active={selected === 'list'} value="list" name={text('list')} icon={IconList}
@@ -302,9 +306,10 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
           <Board dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} item={item}
             options={{ groupBy: 'status', boardOrder }} order={sort || undefined} criteria={criteria} kanbanWidth={preferences?.values.kanbanColumnWidth} />
         </> :
-          selected === 'calendar' ? <Calendar dark={dark} csrfToken={csrfToken} schema={descriptor} open={open}
-            criteria={criteria} options={personal.tabs.calendar} /> :
-          loadState ?? <TaskGantt key={scope} dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} combined={selected === 'planning'}
+          selected === 'calendar' ? preferences?.read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
+            <Calendar dark={dark} csrfToken={csrfToken} schema={descriptor} open={open}
+              calendarKey={'tasks.' + scope} criteria={criteria} options={personal.tabs.calendar} /> :
+          loadState ?? <TaskGantt key={scope + selected} scope={scope} dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} combined={selected === 'planning'}
             catalog={catalog} rows={rows} grants={grants} reload={reload} loading={result.isFetching}
             total={pages[0]?.total} more={result.hasNextPage ? more : undefined} />}
       </Suspense>

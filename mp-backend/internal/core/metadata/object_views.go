@@ -11,12 +11,6 @@ func objectFieldSetting(name string) bool {
 	return name == "titleField" || scheduleTypes[name] != nil || name == "priorityField" || name == "kanbanField" || name == "kanbanTotalField"
 }
 
-// IsFixedEnum identifies the single-choice fields that can define Kanban
-// columns. Ordinary grouped reads and column totals also support other types.
-func (f Field) IsFixedEnum() bool {
-	return f.Type == "enum" && string(f.Settings["allowCustomOptions"]) != "true"
-}
-
 func (c *Catalog) canBindObjectField(object, setting, key, operation string) bool {
 	f, ok := c.definitions.Objects[object].Fields[key]
 	if !ok {
@@ -50,7 +44,7 @@ func (c *Catalog) canBindObjectField(object, setting, key, operation string) boo
 			continue
 		}
 		if setting == "kanbanField" {
-			return f.IsFixedEnum()
+			return f.Type == "enum"
 		}
 		kind := attr.Kind
 		if kind == "result" {
@@ -91,7 +85,7 @@ func (c *Catalog) validateObjectViews(object string) error {
 		var columns []string
 		var key string
 		_ = json.Unmarshal(raw, &columns)
-		if len(columns) > 0 && (json.Unmarshal(settings["kanbanField"], &key) != nil || !c.definitions.Objects[object].Fields[key].IsFixedEnum()) {
+		if len(columns) > 0 && (json.Unmarshal(settings["kanbanField"], &key) != nil || c.definitions.Objects[object].Fields[key].Type != "enum") {
 			return AtSourcePath("/settings/kanbanCreateInOptions", InvalidSetting("invalid_field", nil, fmt.Errorf("creation columns require an enum grouping field")))
 		}
 		// A referenced option can later be retired in its own catalog. Keep

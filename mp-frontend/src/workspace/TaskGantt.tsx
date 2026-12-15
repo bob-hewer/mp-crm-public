@@ -1,20 +1,33 @@
+import { timelineSteps } from '@mp-crm/fullcalendar-gantt'
 import { IconRefresh } from '@tabler/icons-react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
+import { z } from 'zod'
 import { queryRecords, RecordRequestError, type RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { GanttView } from '../ui/calendar/GanttView'
+import { timelineScale } from '../ui/calendar/timeline-scale'
+import { TimelineNavigation } from '../ui/calendar/useTimelineViewport'
 import { useCalendarLabels } from '../ui/calendar/calendar-labels'
 import { resourcePage, type Interval } from './calendar-model'
-import { useCalendarDates, usePlanningLabels } from './planning-labels'
+import { calendarAnchor, useCalendarDates, usePlanningLabels } from './planning-labels'
 import { quiet, useLabels, useSubject, type Screen } from './runtime'
 import type { CatalogItem } from './schema'
 import { changesForPlan, ganttModel, occupancyWindows, resourceModel } from './task-gantt'
 import type { TaskRights } from './task-model'
 import { useTaskPlan } from './task-plan'
 import { isWipOnly, sectionIdOf, useResourceSections } from './useResourceSections'
+import { useWorkspaceState, useWorkspaceStorage } from './workspace-state'
+
+const panesSchema = z.strictObject({
+  treeOpen: z.boolean(), resourcesOpen: z.boolean(), hidden: z.array(z.string().min(1).max(64)),
+})
+const viewportSchema = z.strictObject({
+  date: calendarAnchor, span: z.number().positive(), step: z.enum(timelineSteps), interval: z.number().positive(),
+})
 
 type Props = Screen & {
+  scope: string
   open: (id: string) => void
   rows: RecordRow[]
   grants: TaskRights
@@ -79,6 +92,19 @@ export function TaskGantt(props: Props) {
   const labels = useCalendarLabels(context.locale)
   const text = useCallback((key: string) => i18n._('tasks.' + key), [i18n])
   const { today, range, rangeOptions } = useCalendarDates()
+  const [panes, setPanes] = useWorkspaceState('tasks.panes.' + props.scope, panesSchema,
+    { treeOpen: true, resourcesOpen: true, hidden: [] })
+  const storage = useWorkspaceStorage()
+  const positionKey = (combined ? 'tasks.planning.' : 'tasks.gantt.') + props.scope
+  const navigation = useMemo(() => {
+    const saved = storage.read(positionKey, viewportSchema)
+    return {
+      initial: saved && { date: new Date(saved.date), scale: timelineScale(saved.span, saved.step, saved.interval) },
+      remember({ step, span, interval }: ReturnType<typeof timelineScale>, date: Date) {
+        storage.write(positionKey, { step, span, interval, date: date.getTime() })
+      },
+    }
+  }, [storage, positionKey])
   const project = useMemo(() => ganttModel(rows), [rows])
   const lanes = useResourceRows(props, range)
   const { resources, bookings, sections } = lanes
@@ -118,10 +144,12 @@ export function TaskGantt(props: Props) {
     {resourceError && failure(resourceError)}
     {!project.tasks.length && !combined ? <p role="status" className="p-3">{text('noScheduled')}</p> :
       <div className="flex min-h-0 flex-1 flex-col overflow-auto">
-        <GanttView context={context} today={today} tasks={data.tasks} assigneeName={assigneeName} text={labels}
-          open={open} onPropose={next => propose(changesForPlan(schema, { ...project, tasks: data.tasks }, next, grants, data.users))}
-          canAuto={editable && !partial}
-          catalog={combined ? data : undefined} reservations={data.reservations} onResourceDates={rangeOptions.datesSet} />
+        <TimelineNavigation value={navigation}>
+          <GanttView context={context} today={today} tasks={data.tasks} assigneeName={assigneeName} text={labels}
+            open={open} onPropose={next => propose(changesForPlan(schema, { ...project, tasks: data.tasks }, next, grants, data.users))}
+            canAuto={editable && !partial} panes={panes} onPanesChange={setPanes}
+            catalog={combined ? data : undefined} reservations={data.reservations} onResourceDates={rangeOptions.datesSet} />
+        </TimelineNavigation>
       </div>}
   </>
 }

@@ -1,14 +1,12 @@
 import { ButtonControl } from '../ui/ActionControls'
 import { ColorIconField } from '../ui/ColorIconField'
 import { CrmField, CrmValue } from '../ui/CrmField'
-import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { Choice, Description, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import {
-  boardFieldAvailable, boardTotalOperations, canGroupBoard, caption, compileFields, newField, objectValue,
+  caption, compileFields, newField, objectValue,
   priorityCatalog, scheduleFieldMatches, setting, withSetting,
   type Definition, type DraftField, type Manager, type ObjectSummary, type Settings,
 } from './builder-model'
-import { stageOptions } from './pipeline-editor'
 
 const schedule = [
   ['scheduleStartField', 'scheduleStart', 'datetime'],
@@ -61,7 +59,7 @@ export function BuilderSettings({ dark, item, draft, fields, catalogs, allowed, 
   const title = text('titleField') || String(setting(item, 'titleField')?.value ?? 'name')
   const tasks = settings.tasksEnabled === true
   const hasDates = active.some(([, field]) => field.type === 'date' || field.type === 'datetime')
-  const calendar = tasks || (settings.calendarEnabled ?? (!!settings.scheduleStartField || !!item && hasDates)) === true
+  const calendar = tasks || (settings.calendarEnabled ?? !!settings.scheduleStartField) === true
   const start = definition.fields[text('scheduleStartField')]?.type
   const canCreate = !item || item.addFields
   function toggleSchedule(task: boolean, enabled: boolean) {
@@ -104,26 +102,6 @@ export function BuilderSettings({ dark, item, draft, fields, catalogs, allowed, 
       catalog: priorityId, settings: { defaultValue: 'normal' } }])
     set({ priorityEnabled: true, priorityField: key })
   }
-  const eligible = setting(item, 'kanbanField')?.declaration?.choices
-  const boards = active.flatMap(([key, field]) => {
-    if (eligible && item?.fields?.some(f => f.key === key) && !eligible.includes(key)) return []
-    if (!canGroupBoard(field)) return []
-    const count = stageOptions(definition, key, catalogs).length
-    return count > 0 && count <= 31 ? [key] : []
-  })
-  const selectedBoard = stage || text('kanbanField')
-  const board = selectedBoard || boards[0]
-  const kanban = !!stage || (settings.kanbanEnabled ?? (!!item && !!board)) === true
-  const lanes = board ? stageOptions(definition, board, catalogs).filter(option => option.active) : []
-  const total = text('kanbanTotalField')
-  const operations = (key: string) => boardTotalOperations(definition.fields[key], item?.fields?.find(entry => entry.key === key))
-  const published = setting(item, 'kanbanTotalField')?.declaration?.choices ?? []
-  const totals = published.filter(key => !definition.fields[key] || boardFieldAvailable(definition.fields[key]))
-  const added = new Set(fields.map(field => field.key))
-  for (const [key, field] of active) {
-    if ((!item || added.has(key)) && boardFieldAvailable(field) && operations(key).length) totals.push(key)
-  }
-  const creation = settings.kanbanCreateInOptions
   return <section className="@container grid min-w-0 gap-4">
     <div className={columns}>
       {item ? <CrmValue fieldType="text" widthUnits="full" label={b('key')} value={object} framed /> :
@@ -190,35 +168,5 @@ export function BuilderSettings({ dark, item, draft, fields, catalogs, allowed, 
           update({ ...draft, fields: next })
         }} />
     </div>}
-    {can('kanbanEnabled') && <section className="grid min-w-0 gap-2 border-t border-divider pt-3">
-      <h2 className="text-sm font-semibold">{b('boardSettings')}</h2>
-      <div className={columns}>
-        <Toggle dark={dark} label={b('kanbanEnabled')} checked={kanban} disabled={!!stage}
-          change={kanbanEnabled => set({ kanbanEnabled, ...(kanbanEnabled && board && { kanbanField: board }) })} />
-        {kanban && board && <Choice dark={dark} label={b('kanbanField')} value={selectedBoard || '$none'}
-          items={stage ? [stage] : ['$none', ...boards]}
-          display={fieldLabel} disabled={!!stage || !can('kanbanField')}
-          change={key => set({ kanbanField: key === '$none' ? undefined : key, kanbanCreateInOptions: undefined })} />}
-        {kanban && can('kanbanColorColumns') && <Toggle dark={dark} label={b('kanbanColorColumns')} checked={settings.kanbanColorColumns !== false}
-          change={kanbanColorColumns => set({ kanbanColorColumns })} />}
-      </div>
-      {stage && <p className="text-sm text-muted">{b('pipelineLinked')}</p>}
-      {kanban && !board && <p className="text-sm text-muted">{b('noBoardFields')}</p>}
-      {kanban && (board || total) && <div className={columns}>
-        {lanes.length > 0 && !stage && can('kanbanCreateInOptions') && <CrmField dark={dark} standalone widthUnits="full"
-          label={b('kanbanCreateInOptions')} fieldType="multi_enum">
-          {control => <MultiChoiceControl {...control} items={lanes.map(lane => lane.key)}
-            itemLabels={Object.fromEntries(lanes.map(lane => [lane.key, lane.label]))}
-            value={Array.isArray(creation) ? creation.filter(item => typeof item === 'string') : []}
-            emptyLabel={b('allColumns')} removeLabel={b('removeValue')}
-            onValueChange={keys => set({ kanbanField: board, kanbanCreateInOptions: keys.length ? keys : undefined })} />}
-        </CrmField>}
-        {can('kanbanTotalField') && <Choice dark={dark} label={b('kanbanTotalField')} value={total || '$none'}
-          items={['$none', ...totals]} display={fieldLabel} change={key => set({ kanbanTotalField: key === '$none' ? undefined : key,
-            kanbanTotalOperation: key === '$none' ? undefined : operations(key)[0] })} />}
-        {total && <Choice dark={dark} label={b('kanbanTotalOperation')} items={operations(total)} display={key => b('total.' + key)}
-          value={text('kanbanTotalOperation') || operations(total)[0]} change={kanbanTotalOperation => set({ kanbanTotalOperation })} />}
-      </div>}
-    </section>}
   </section>
 }

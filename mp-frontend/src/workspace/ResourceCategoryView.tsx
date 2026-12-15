@@ -2,6 +2,7 @@ import { Tabs } from '@base-ui/react/tabs'
 import { IconCalendar, IconChartGantt, IconList, IconRefresh, IconSettings } from '@tabler/icons-react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useContext, useState, type ReactNode } from 'react'
+import { z } from 'zod'
 import { page, request, type RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
@@ -11,9 +12,10 @@ import { RecordList } from '../ui/records/RecordList'
 import { ShellCalendar } from '../ui/shell/ShellCalendar'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Planning, planningSetup } from './Planning'
-import { useCalendarDates, usePlanningLabels } from './planning-labels'
+import { useCalendarPosition, usePlanningLabels } from './planning-labels'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useLabels, useSubject } from './runtime'
+import { useWorkspaceState } from './workspace-state'
 import { categoryName, resourceLimit, resourceName, sectionIdOf } from './useResourceSections'
 
 type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
@@ -23,13 +25,15 @@ type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
 // Keep one page across all three views. The WIP predicate needs one
 // membership clause per resource and the query contract allows 64 nodes.
 const pageSize = 50
+const categoryView = z.enum(['list', 'timeline', 'calendar'])
 
 export default function ResourceCategoryView({ dark, csrfToken, category, open, createAction }: Props) {
   const subject = useSubject()
   const client = useQueryClient()
   const { t, action, problem } = useLabels(dark)
   const { t: label } = usePlanningLabels(dark)
-  const [view, change] = useState('list')
+  const [view, change] = useWorkspaceState('resources.view.' + category.id, categoryView, 'list')
+  const calendarKey = 'resources.' + category.id + '.' + view
   const [history, navigate] = useState<string[]>([])
   const cursor = history.at(-1)
   const query = useQuery({
@@ -59,7 +63,7 @@ export default function ResourceCategoryView({ dark, csrfToken, category, open, 
     <ButtonControl label={label('categorySettings')} appearance={action} iconOnly leading={<IconSettings />}
       onClick={() => open('ResourceSection', category.id)} />
   </>
-  return <Tabs.Root value={view} onValueChange={value => change(String(value))}
+  return <Tabs.Root value={view} onValueChange={value => change(categoryView.parse(value))}
     className="@container flex min-h-0 min-w-0 flex-1 flex-col">
     <ViewTabList data-shell="views" label={categoryName(category)} reveal={view} tools={tools} endActions={createAction}>
       <ViewTab active={view === 'list'} value="list" name={t('list')} icon={IconList} />
@@ -81,19 +85,20 @@ export default function ResourceCategoryView({ dark, csrfToken, category, open, 
                 status={(kind === 'person' || kind === 'place' || kind === 'equipment') && label(kind)} />
             }}
           </RecordList> : wip ?
-          <RoleTasks key={view} dark={dark} csrfToken={csrfToken} open={open} rows={rows} timeline={view === 'timeline'} /> :
-          <Planning key={view + history.length} dark={dark} csrfToken={csrfToken}
+          <RoleTasks key={view} calendarKey={calendarKey} dark={dark} csrfToken={csrfToken} open={open} rows={rows} timeline={view === 'timeline'} /> :
+          <Planning key={view + history.length} calendarKey={calendarKey} dark={dark} csrfToken={csrfToken}
             scope={{ category, resources: rows, refresh }} timeline={view === 'timeline'} />}
     </Tabs.Panel>
   </Tabs.Root>
 }
 
-function RoleTasks({ dark, csrfToken, rows, timeline, open }: Pick<Props, 'dark' | 'csrfToken' | 'open'> & {
-  rows: RecordRow[]; timeline: boolean
+function RoleTasks({ dark, csrfToken, rows, timeline, open, calendarKey }: Pick<Props, 'dark' | 'csrfToken' | 'open'> & {
+  rows: RecordRow[]; timeline: boolean; calendarKey: string
 }) {
   const subject = useSubject()
   const { t, context, input, problem } = usePlanningLabels(dark)
-  const { range, rangeOptions, today } = useCalendarDates()
+  const setup = planningSetup(timeline, t('resources'))
+  const { range, rangeOptions, today, initialView } = useCalendarPosition(calendarKey, setup)
   const { timeZone } = useContext(PreferencesContext)
   const ids = rows.map(row => row.id)
   const tasks = useInfiniteQuery({
@@ -121,14 +126,13 @@ function RoleTasks({ dark, csrfToken, rows, timeline, open }: Pick<Props, 'dark'
     const title = row.ruleStates?.name?.visible !== false && typeof row.values.name === 'string' && row.values.name || row.id
     return [{ id: row.id, resourceIds, title, date: new Date(start), end: new Date(end), allDay: false }]
   })) ?? []
-  const setup = planningSetup(timeline, t('resources'))
   return <>
     <p className="text-sm text-muted">{t('categoryWip')}</p>
     {tasks.isError && <Alert tone="error" dark={dark} title={problem(tasks.error)} />}
     {tasks.hasNextPage && <ButtonControl label={t('loadTasks')} appearance={input}
       disabled={tasks.isFetching} onClick={() => void tasks.fetchNextPage()} />}
     <ShellCalendar today={today} context={context} records={events} open={event => open('Task', event.id)}
-      setup={{ ...setup, options: { ...setup.options, ...rangeOptions, timeZone,
+      setup={{ ...setup, initialView, options: { ...setup.options, ...rangeOptions, timeZone,
         resources: rows.map(row => ({ id: row.id, title: resourceName(row) })) } }} />
   </>
 }

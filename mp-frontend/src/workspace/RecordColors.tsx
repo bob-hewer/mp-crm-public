@@ -7,7 +7,7 @@ import { Modal } from '../ui/Modal'
 import { buttonPalettes, type Tone } from '../ui/order-theme'
 import { ToneRow } from '../ui/TonePicker'
 import { Choice, Toggle } from './BuilderFields'
-import { lanes } from './board-model'
+import { boardLanes } from './board-model'
 import { colorPlan, enumColors, type ColorSettings, type ColorView } from './record-colors'
 import type { ViewSettings } from './record-view-settings'
 import type { Screen } from './runtime'
@@ -18,6 +18,7 @@ type Props = Screen & {
   views: ColorView[]
   settings: ViewSettings
   groupBy?: string
+  fixedPipeline?: boolean
   close: () => void
   apply: (patch: ViewSettings) => void
 }
@@ -38,7 +39,7 @@ function Swatch({ dark, tone, name, change }: {
   </ToneRow>
 }
 
-export function RecordColors({ dark, schema, views, settings, groupBy, close, apply }: Props) {
+export function RecordColors({ dark, schema, views, settings, groupBy, fixedPipeline = false, close, apply }: Props) {
   const { t, i18n, action, primary } = useLabels(dark)
   const b = (id: string) => i18n._('board.' + id)
   const button = { ...action, size: 'md' } as const
@@ -48,7 +49,7 @@ export function RecordColors({ dark, schema, views, settings, groupBy, close, ap
   const [field, selectField] = useState(initial?.mode === 'field' ? initial.field : enums[0])
   const [rules, setRules] = useState(initial?.mode === 'rules' ? initial.rules : [])
   const [columns, setColumns] = useState(settings.colorColumns ?? schema.views?.kanbanColorColumns ?? true)
-  const groups = groupBy ? lanes(schema.fields[groupBy], b, groupBy === settings.groupBy ? settings.laneOrder : undefined) : []
+  const groups = groupBy ? boardLanes(schema, groupBy, settings, fixedPipeline, b) : []
   const [laneColors, update] = useState(groupBy === settings.groupBy ? settings.laneColors ?? [] : [])
   const [index, selectLane] = useState(0)
   const item = groups[index]

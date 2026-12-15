@@ -1,7 +1,7 @@
-import type { CalendarOptions } from '@fullcalendar/react'
 import { IconSettings } from '@tabler/icons-react'
 import { useInfiniteQuery, useMutation, useQueries } from '@tanstack/react-query'
 import { useContext, useState } from 'react'
+import { z } from 'zod'
 import { useFieldDisplay } from './field-display'
 import { fieldVisible, type RelationTable } from './schema'
 import { PreferencesContext } from './preferences'
@@ -19,14 +19,16 @@ import {
 } from './calendar-model'
 import { CalendarSettings } from './CalendarSettings'
 import { Planning } from './Planning'
-import { useCalendarDates, usePlanningLabels } from './planning-labels'
+import { useCalendarPosition, usePlanningLabels } from './planning-labels'
 import { usePresentationUpdates } from './presentation'
 import { quiet, capabilities, type Screen } from './runtime'
 import type { Criteria } from './board-model'
 import type { ViewSettings } from './record-view-settings'
+import { useWorkspaceState } from './workspace-state'
 
 type Props = Screen & {
   open: (id: string) => void
+  calendarKey?: string
   criteria?: Criteria
   membersOf?: Source['membersOf']
   order?: RelationTable['sort']
@@ -38,12 +40,12 @@ type Props = Screen & {
   pickResources?: (ids: string[]) => void
 }
 
-function calendarSetup(rangeOptions: CalendarOptions, display = initialDisplay) {
+function calendarSetup(display = initialDisplay) {
   const { period, startHour, endHour } = display
   const initialView = { month: 'dayGridMonth', week: 'timeGridWeek', day: 'timeGridDay',
     schedule: 'listMonth', year: 'multiMonthYear' }[period]
   const time = (hour: number) => String(hour).padStart(2, '0') + ':00:00'
-  return { ...standard, initialView, allDayHeight: display.allDayHeight, options: { ...standard.options, ...rangeOptions, editable: false,
+  return { ...standard, initialView, allDayHeight: display.allDayHeight, options: { ...standard.options, editable: false,
     views: { ...standard.options.views, timeGrid: { ...timeSlots, slotMinTime: time(startHour), slotMaxTime: time(endHour) } } } }
 }
 
@@ -118,7 +120,8 @@ export function WorkspaceCalendar({ dark, csrfToken, available, open, settings, 
   settings: GlobalCalendar; update: (next: GlobalCalendar) => void; failure: unknown; reload: () => void
 }) {
   const { context, input, t, problem } = usePlanningLabels(dark)
-  const { today, range, rangeOptions } = useCalendarDates()
+  const setup = calendarSetup(settings.display)
+  const { today, range, rangeOptions, initialView } = useCalendarPosition('main', setup)
   const { timeZone, taskDayStart } = useContext(PreferencesContext)
   const [dialog, show] = useState(false)
   const active = available.filter(item => !settings.hidden?.includes(item.schema.object))
@@ -155,7 +158,7 @@ export function WorkspaceCalendar({ dark, csrfToken, available, open, settings, 
       className="self-start" disabled={result.isFetching} onClick={() => void result.fetchNextPage()} />}
     <ShellCalendar key={settings.display?.period ?? initialDisplay.period} today={today} context={context} records={moves.records} onReschedule={moves.reschedule}
       sourceLabel={item => item.sourceLabel} open={item => open(item.object, item.recordId)}
-      setup={{ ...calendarSetup({ ...rangeOptions, timeZone, scrollTime: taskDayStart + ':00' }, settings.display),
+      setup={{ ...setup, initialView, options: { ...setup.options, ...rangeOptions, timeZone, scrollTime: taskDayStart + ':00' },
         toolbar: <ButtonControl label={t('calendarSettings')} appearance={{ ...input, size: 'sm' }} iconOnly
           leading={<IconSettings />} onClick={() => show(true)} /> }} />
   </div>
@@ -170,7 +173,10 @@ export function Calendar(props: Props) {
     Object.hasOwn(schema.fields, key) && fieldVisible(schema.fields[key], 'list'))
   const order = props.membersOf && props.order && calendarTerms(schema, props.order)
   const canPlan = !props.membersOf && planningObjects.has(schema.object) && !props.criteria?.filter && !props.criteria?.search
-  const [planning, setPlanning] = useState(!mapping || schema.object === 'PlanningResource' && !props.options?.calendar)
+  const member = props.membersOf
+  const calendarKey = props.calendarKey ?? (member ? ['relation', member.object, member.id, member.field, schema.object].join('.') : schema.object)
+  const [planning, setPlanning] = useWorkspaceState('calendar.planning.' + calendarKey, z.boolean(),
+    !mapping || schema.object === 'PlanningResource' && !props.options?.calendar)
   return <FieldSet usage="admin" stretch>
     <div className={`flex min-h-0 flex-1 flex-col gap-2 overflow-auto ${props.membersOf ? 'bg-surface p-3' : ''}`}>
       {props.settingsOpen && props.onCloseSettings && mapping && <CalendarSettings dark={dark}
@@ -185,16 +191,17 @@ export function Calendar(props: Props) {
         <ButtonControl label={t('planning')} appearance={planning ? primary : input} aria-pressed={planning}
           onClick={() => setPlanning(true)} />
       </div>}
-      {canPlan && planning ? <Planning {...props} /> : source
-        ? <ObjectCalendar {...props} source={{ ...source, criteria: props.criteria, membersOf: props.membersOf, extra, order }} />
+      {canPlan && (planning || !mapping) ? <Planning {...props} calendarKey={calendarKey + '.planning'} /> : source
+        ? <ObjectCalendar {...props} calendarKey={calendarKey} source={{ ...source, criteria: props.criteria, membersOf: props.membersOf, extra, order }} />
         : <Alert dark={dark} tone="warning" title={t('missingField')} />}
     </div>
   </FieldSet>
 }
 
-function ObjectCalendar({ dark, schema, csrfToken, open, source, options }: Props & { source: Source }) {
+function ObjectCalendar({ dark, schema, csrfToken, open, source, options, calendarKey }: Props & { source: Source; calendarKey: string }) {
   const { input, t, context, problem } = usePlanningLabels(dark)
-  const { range, rangeOptions, today } = useCalendarDates()
+  const setup = calendarSetup(options?.display)
+  const { range, rangeOptions, today, initialView } = useCalendarPosition(calendarKey, setup)
   const { timeZone, taskDayStart } = useContext(PreferencesContext)
   const result = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'calendar', schema.revision, source, range, timeZone], enabled: !!range,
@@ -220,6 +227,6 @@ function ObjectCalendar({ dark, schema, csrfToken, open, source, options }: Prop
     </div>}
     <ShellCalendar key={options?.display?.period ?? initialDisplay.period} today={today} context={context} records={moves.records} onReschedule={moves.reschedule}
       open={item => open(item.recordId)}
-      setup={calendarSetup({ ...rangeOptions, timeZone, scrollTime: taskDayStart + ':00' }, options?.display)} />
+      setup={{ ...setup, initialView, options: { ...setup.options, ...rangeOptions, timeZone, scrollTime: taskDayStart + ':00' } }} />
   </>
 }

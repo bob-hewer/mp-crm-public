@@ -55,7 +55,7 @@ func TestPresentationRootBudget(t *testing.T) {
 	}
 }
 
-func TestKanbanRequiresFixedEnum(t *testing.T) {
+func TestKanbanRequiresSingleEnum(t *testing.T) {
 	load := func(group string) (*metadata.Catalog, error) {
 		return metadata.Load(resources.Factory(), fstest.MapFS{
 			"definition/objects/Deal.json": {Data: []byte(`{"fields":{
@@ -70,11 +70,14 @@ func TestKanbanRequiresFixedEnum(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings, ok := cat.AvailableObjectSettings("Deal")
-	if !ok || !slices.Equal(settings["kanbanField"].Choices, []string{"phase"}) ||
+	if !ok || !slices.Equal(settings["kanbanField"].Choices, []string{"free", "phase"}) ||
 		!slices.Contains(settings["kanbanTotalField"].Choices, "flag") {
 		t.Fatal("grouping and total candidates", settings)
 	}
-	for _, field := range []string{"flag", "free", "tagsList", "name"} {
+	if _, err := load("free"); err != nil || !BoardField(cat, "Deal", "free") {
+		t.Fatal("extensible catalog", err)
+	}
+	for _, field := range []string{"flag", "tagsList", "name"} {
 		if _, err := load(field); err == nil || BoardField(cat, "Deal", field) {
 			t.Errorf("accepted Kanban grouping %q", field)
 		}
@@ -95,6 +98,10 @@ func TestKanbanRequiresFixedEnum(t *testing.T) {
 		}
 		if _, err := move.Change(cat); err != nil {
 			t.Fatal("fixed enum move", manual, err)
+		}
+		move.GroupBy = "free"
+		if _, err := move.Change(cat); err != nil {
+			t.Fatal("extensible enum move", manual, err)
 		}
 		move.GroupBy, move.Value = "flag", true
 		if _, err := move.Change(cat); !errors.Is(err, records.ErrInvalid) {

@@ -1,14 +1,17 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { FieldSet } from '../ui/field-presentation'
 import { BookingDialog } from './BookingDialog'
-import { Calendar } from './Calendar'
+import { Calendar, WorkspaceCalendar } from './Calendar'
 import { Planning } from './Planning'
+import { useWorkspacePreferences } from './preferences'
+import { useCalendarFilters } from './useCalendarFilters'
+import { workspaceStorage, WorkspaceStorageContext } from './workspace-state'
 
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
 const taskId = 'ce9100b6-47f4-4d37-b6ee-000000000001'
@@ -17,11 +20,66 @@ const booking = { ...props, day: new Date(2026, 5, 1),
   resources: [{ id, version: 3, values: { name: 'Room' } }], close: vi.fn() }
 
 function mount(child: ReactNode, locale: 'ru' | 'en' = 'en') {
-  render(<I18nProvider i18n={createI18n([locale])}><QueryClientProvider client={new QueryClient()}>
+  return render(<I18nProvider i18n={createI18n([locale])}><QueryClientProvider client={new QueryClient()}>
     <FieldSet locale={locale} usage="admin">{child}</FieldSet>
   </QueryClientProvider></I18nProvider>)
 }
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  sessionStorage.clear()
+})
+
+it('restores the global calendar week, layout and date without carrying it to another user', async () => {
+  const show = (subject: string) => mount(<WorkspaceStorageContext value={workspaceStorage(subject)}>
+    <WorkspaceCalendar {...props} settings={{}} available={[]} open={vi.fn()} update={vi.fn()} failure={null} reload={vi.fn()} />
+  </WorkspaceStorageContext>)
+  const first = show(id)
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Week' }))
+  await user.click(screen.getByRole('button', { name: 'Schedule' }))
+  const title = () => screen.getByRole('heading', { level: 2 }).textContent
+  const previous = title()
+  await user.click(screen.getByRole('button', { name: 'Next week' }))
+  await waitFor(() => expect(title()).not.toBe(previous))
+  const next = title()
+  first.unmount()
+  const restored = show(id)
+  expect(screen.getByRole('button', { name: 'Week' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('button', { name: 'Schedule' })).toHaveAttribute('aria-pressed', 'true')
+  await waitFor(() => expect(title()).toBe(next))
+  restored.unmount()
+  show(taskId)
+  expect(screen.getByRole('button', { name: 'Month' })).toHaveAttribute('aria-pressed', 'true')
+})
+
+it('restores queued calendar filters over a partial save but leaves a different server selection intact', async () => {
+  function show(hidden: string[]) {
+    const client = new QueryClient()
+    client.setQueryData(['web', 'workspace', id], { canManage: false,
+      workspace: { revision: 1, formatVersion: 1, values: {} },
+      personal: { revision: 1, values: { calendar: { hidden, colorByObject: false } } },
+    })
+    const storage = workspaceStorage(id)
+    return renderHook(() => useCalendarFilters(useWorkspacePreferences(id, 'csrf')), {
+      wrapper: ({ children }) => <WorkspaceStorageContext value={storage}>
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      </WorkspaceStorageContext>,
+    })
+  }
+  const send = vi.fn(() => new Promise<Response>(() => {}))
+  vi.stubGlobal('fetch', send)
+  const selected = show([])
+  act(() => selected.result.current.setDraft({ hidden: ['Task'] }))
+  act(() => selected.result.current.setDraft({ hidden: ['Task', 'Order'] }))
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+  selected.unmount()
+  const partial = show(['Task'])
+  expect(partial.result.current.current).toEqual({ hidden: ['Task', 'Order'], colorByObject: false })
+  partial.unmount()
+  const changed = show(['Contact'])
+  expect(changed.result.current.current?.hidden).toEqual(['Contact'])
+  expect(send).toHaveBeenCalledTimes(1)
+})
 
 it('keeps early hours available when opening the day view for a timed field', async () => {
   const start = { type: 'datetime', multiple: false, create: true, update: false,

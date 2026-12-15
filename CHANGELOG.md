@@ -6,6 +6,8 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
+- [Workspace navigation](docs/architecture/NAVIGATION.md#returning-to-a-section) restores the last destination within each section, including record views, calendar sources and task timelines, across reloads in the same browser tab.
+- New objects start with a table. Scheduling and pipelines add [automatic tabs](docs/architecture/RECORD_VIEWS.md#connected-workspace). Use the plus button to add named views, including independent boards grouped by single-select fields.
 - [File fields](docs/architecture/CLIENT_RUNTIME.md) accept drops and keyboard selection. The object editor supports single and multiple attachments. Drop files directly into a comment or use its paperclip.
 - Administrators can delegate access to the user directory, roles and groups, and shared filters. ZIP v1 migration maps ordinary settings to read-only metadata access. Review imported [job permissions](docs/architecture/GO_LEGACY_IMPORT.md#administrative-permissions) because `jobs.update` now controls queues and schedules.
 - Administrators can delegate [audit, automation and scheduling permissions](docs/architecture/ACL.md#file-and-administration-permissions). Published record buttons without inputs run in one click. The [queue screen](docs/architecture/GO_JOBS_API.md#operating-the-queues) shows capacity changes before confirmation and supports record lookup by name for deferred edits.

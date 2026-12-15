@@ -50,8 +50,8 @@ func TestObjectViewDefaultsMatchReadableFields(t *testing.T) {
 	full.Pipelines = []records.PipelineDescription{{Field: "status"}}
 	tx.describeObjectViews(&full)
 	v = full.Views
-	if v.KanbanEnabled == nil || !*v.KanbanEnabled || v.KanbanField != "status" || len(v.KanbanCreateInOptions) != 0 {
-		t.Fatalf("pipeline did not override the board: %+v", v)
+	if v.KanbanEnabled == nil || *v.KanbanEnabled || v.KanbanField != "phase" || !slices.Equal(v.KanbanCreateInOptions, []string{"b"}) {
+		t.Fatalf("pipeline overwrote the saved board: %+v", v)
 	}
 }
 

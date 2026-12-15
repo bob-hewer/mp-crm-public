@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test'
 import { expect, test } from './iam'
 
 const revision = 'a'.repeat(64)
@@ -5,6 +6,15 @@ const candidate = 'b'.repeat(64)
 const scope = { revision: candidate, acl: 1, cursor: 1, objects: ['Deal'] }
 const id = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
 const choices = ['new', 'won', 'lost'].map(key => ({ key, label: key[0].toUpperCase() + key.slice(1) }))
+const stages = [{ key: '', label: 'Kanban', field: 'phase', start: 'new', stages: choices.map(({ key }) => key) }]
+const savedId = 'c63ec913-74cf-44d8-818e-70126f2ba7e1'
+async function savedTab(page: Page, name: string) {
+  await page.route('**/api/web/records/Deal/views', route => route.fulfill({ json: {
+    items: [{ id: savedId, scope: 'personal', name, version: 1, editable: true }],
+    preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: false,
+  } }))
+}
+
 const object = { object: 'Deal', navigation: true, label: 'Deals', actions: ['read', 'create', 'update'] }
 const fields = Object.fromEntries(['name', 'phase'].map(key => [key, {
   type: key === 'name' ? 'short_text' : 'enum', multiple: false, create: true, update: key === 'name',
@@ -233,7 +243,9 @@ test('starts with an empty menu and publishes a reviewed pipeline with explicit 
     if (req.url().endsWith('/preview')) {
       reviewed = req.postData()
       const doc = req.postDataJSON().objects.Deal
-      expect(doc.settings).toMatchObject({ calendarEnabled: false, kanbanEnabled: true, kanbanField: 'phase' })
+      expect(doc.settings).toMatchObject({ calendarEnabled: false, pipeline: { field: 'phase' } })
+      expect(doc.settings).not.toHaveProperty('kanbanEnabled')
+      expect(doc.settings).not.toHaveProperty('kanbanField')
       expect(doc.fields.phase.settings.options).toEqual(['New', 'Review', 'Won', 'Lost'].map((label, order) => ({
         id: expect.any(String), key: label.toLowerCase(), label, labels: { en: label }, active: true, color: 'neutral', order,
       })))
@@ -288,6 +300,14 @@ test('starts with an empty menu and publishes a reviewed pipeline with explicit 
 test('drags a pipeline card through preview and opens the corresponding analytics group', async ({ page }) => {
   const row = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
   let preview: string | null = null
+  await savedTab(page, 'Analytics')
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { revision: 1, formatVersion: 1, values: {} }, canManage: false,
+    personal: { revision: 1, values: { 'recordViews.Deal': { tabs: { [savedId]: { mode: 'analytics' } } } } },
+  } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object: 'Deal', fields, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
+  } }))
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
   await page.route('**/api/web/records/Deal/' + id + '/*', route => {
     const req = route.request()
@@ -336,7 +356,7 @@ test('drags a pipeline card through preview and opens the corresponding analytic
 
 test('an automatic board places a drop by its decimal sort before the server replies', async ({ page }) => {
   const sort = [{ field: 'fee', desc: true }]
-  const values = { 'recordViews.Deal': { tabs: { board: { sort } } } }
+  const values = { 'recordViews.Deal': { tabs: { board: { groupBy: 'phase', sort } } } }
   const workspace = { workspace: { revision: 1, formatVersion: 1, values }, personal: { revision: 1, values: {} }, canManage: false }
   const fee = { type: 'decimal', multiple: false, create: true, update: true,
     attributes: [{ key: 'fee', role: 'value', kind: 'decimal', sortable: true, operators: ['eq', 'isNull'] }] }
@@ -395,13 +415,16 @@ test('a manual board rolls back a rejected reorder and collects required transit
   let version = 1
   let attempts = 0
   let previewed = false
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object: 'Deal', fields, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
+  } }))
   let reject!: () => void
   const wait = new Promise<void>(resolve => { reject = resolve })
   const state = { canManage: true, workspace: { revision: 1, formatVersion: 1, values: {} }, personal: { revision: 2, values: {} } }
   await page.route('**/api/web/workspace', route => route.fulfill({ json: state }))
   await page.route('**/api/web/workspace/preferences', route => {
     const body = route.request().postDataJSON()
-    expect(body.values['recordViews.Deal'].tabs.board.boardOrder).toBe('manual')
+    expect(body.values['recordViews.Deal'].tabs['pipeline:'].boardOrder).toBe('manual')
     state.personal = { revision: state.personal.revision + 1, values: body.values }
     return route.fulfill({ json: state })
   })
@@ -453,6 +476,7 @@ test('a manual board rolls back a rejected reorder and collects required transit
   await page.getByRole('button', { name: 'View options' }).click()
   await page.getByRole('menuitem', { name: 'View settings' }).click()
   const settings = page.getByRole('dialog', { name: 'View settings' })
+  await expect(settings.getByRole('combobox', { name: 'Group by' })).toHaveCount(0)
   await settings.getByRole('combobox', { name: 'Card order' }).click()
   await page.getByRole('option', { name: /Manual/ }).click()
   await settings.getByRole('button', { name: 'Close', exact: true }).last().click()
@@ -531,7 +555,7 @@ test('colors the board, shares only display keys, and previews a column WIP chan
   const phase = { ...fields.phase, settings: { ...fields.phase.settings,
     options: choices.map((choice, index) => ({ ...choice, color: colors[index] })) } }
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
-    object: 'Deal', fields: { ...fields, phase }, titleField: 'name', revision: candidate, maxHops: 2,
+    object: 'Deal', fields: { ...fields, phase }, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
   } }))
   const preset = { id, scope: 'shared', name: 'Current deals', version: 1, editable: false,
     filter: { field: 'name', op: 'eq', value: 'Acme' } }
@@ -545,8 +569,8 @@ test('colors the board, shares only display keys, and previews a column WIP chan
   })
   await page.route('**/api/web/admin/workspace', route => {
     const body = route.request().postDataJSON()
-    expect(body).toEqual({ revision: 1, formatVersion: 1, values: { 'recordViews.Deal': { tabs: { board: {
-      groupBy: 'phase', colorColumns: true, laneColors: [{ key: 'new', tone: { palette: 'blue', shade: '600' } }],
+    expect(body).toEqual({ revision: 1, formatVersion: 1, values: { 'recordViews.Deal': { tabs: { 'pipeline:': {
+      groupBy: 'phase', boardPipeline: '', colorColumns: true, laneColors: [{ key: 'new', tone: { palette: 'blue', shade: '600' } }],
       boardColors: { mode: 'rules', rules: [{ view: id, tone: { palette: 'blue', shade: '700' } }] },
     } } } } })
     state.workspace = { ...body, revision: 2 }
@@ -557,7 +581,7 @@ test('colors the board, shares only display keys, and previews a column WIP chan
     items: [preset], preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: false,
   } }))
   await page.route('**/api/web/presentation/kanban', route => route.fulfill({ json: {
-    scope, columns: [row, null, null, null].map(item => item ? { items: [item], total: 1 } : { items: [], total: 0 }),
+    scope, columns: [row, null, null].map(item => item ? { items: [item], total: 1 } : { items: [], total: 0 }),
   } }))
   const graph = { field: 'phase', wip: 8,
     stages: [{ key: 'new', kind: 'start' }, { key: 'won', kind: 'success' }, { key: 'lost', kind: 'failure' }],
@@ -918,10 +942,11 @@ test('a full ZIP transfer lists all sections and keeps preview omissions visible
 test('dragging list rows persists a personal order without sending record values and formats audit timestamps', async ({ page }) => {
   const second = '09d8cc4f-db6e-498f-a4ba-07086045fecc'
   const table = { sort: [{ field: 'name' }] }
-  const settings = { listFields: { top: ['createdAt'], bottom: [] } }
+  await savedTab(page, 'List')
+  const settings = { mode: 'list', listFields: { top: ['createdAt'], bottom: [] } }
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 0, values: {} }, canManage: false,
-    personal: { revision: 0, values: { 'recordViews.Deal': { tabs: { table, list: settings } } } },
+    personal: { revision: 0, values: { 'recordViews.Deal': { tabs: { table, [savedId]: settings } } } },
   } }), { times: 1 })
   const stamp = '2026-12-14T22:25:59.677007Z'
   const items = [id, second].map((id, i) => ({ id, version: 1, values: { name: i ? 'Beta' : 'Alpha', createdAt: stamp } }))
@@ -958,7 +983,7 @@ test('dragging list rows persists a personal order without sending record values
   await page.mouse.up()
   const body = (await saved).request().postDataJSON()
   expect(body.values['recordViews.Deal']).toEqual({
-    rowOrder: { list: [second, id] }, tabs: { table, list: { ...settings, listOrder: 'manual' } },
+    rowOrder: { [savedId]: [second, id] }, tabs: { table, [savedId]: { ...settings, listOrder: 'manual' } },
   })
   await expect(rows.first()).toContainText('Beta')
   await page.reload()
@@ -967,6 +992,7 @@ test('dragging list rows persists a personal order without sending record values
 })
 
 test('indent in the hierarchical list patches the relation with the row version and waits for live confirmation', async ({ page }) => {
+  await savedTab(page, 'List')
   const child = '09d8cc4f-db6e-498f-a4ba-07086045fecc'
   const parent = { type: 'relation', relation: 'one', targets: ['Deal'], multiple: false, create: true, update: true,
     attributes: [{ key: 'parentId', role: 'id', kind: 'uuid', sortable: true }] }
@@ -975,7 +1001,7 @@ test('indent in the hierarchical list patches the relation with the row version 
   const updated = { id: child, version: 5, values: { name: 'Beta', parentId: id }, relationAccess: { parent: { canOpen: true } } }
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 0, values: {} }, canManage: false,
-    personal: { revision: 0, values: { 'recordViews.Deal': { tabs: { list: { parentField: 'parent' } } } } },
+    personal: { revision: 0, values: { 'recordViews.Deal': { tabs: { [savedId]: { mode: 'list', parentField: 'parent' } } } } },
   } }))
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
@@ -1030,7 +1056,10 @@ test('keeps board order, lane totals and a multi-measure summary across reloads'
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
     object: 'Deal', fields: { ...fields, price }, titleField: 'name', revision: candidate, maxHops: 2,
   } }))
-  const initial = { 'recordViews.Deal': { tabs: { board: { groupBy: 'phase', hidden: ['lost'], laneOrder: ['won', 'new'] } } } }
+  await savedTab(page, 'Analytics')
+  const initial = { 'recordViews.Deal': { tabs: {
+    board: { groupBy: 'phase', hidden: ['lost'], laneOrder: ['won', 'new'] }, [savedId]: { mode: 'analytics' },
+  } } }
   const state = { canManage: true, workspace: { revision: 1, formatVersion: 1, values: initial }, personal: { revision: 2, values: {} } }
   await page.route('**/api/web/workspace', route => route.fulfill({ json: state }))
   await page.route('**/api/web/workspace/preferences', route => {

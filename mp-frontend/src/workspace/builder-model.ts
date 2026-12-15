@@ -350,16 +350,16 @@ export function scheduleFieldMatches(binding: string, type: string, start?: stri
   return type === 'date' || type === 'datetime'
 }
 
-export function boardFieldAvailable({ settings }: FieldDefinition) {
+function boardFieldAvailable({ settings }: FieldDefinition) {
   return !settings?.deleted && !settings?.archived && objectValue(settings?.query).filter !== false &&
     objectValue(settings?.presentation).list !== false
 }
 
 export function canGroupBoard(field: FieldDefinition) {
-  return boardFieldAvailable(field) && field.type === 'enum' && !field.settings?.allowCustomOptions
+  return boardFieldAvailable(field) && field.type === 'enum'
 }
 
-export function boardTotalOperations(field?: FieldDefinition, summary?: FieldSummary) {
+function boardTotalOperations(field?: FieldDefinition, summary?: FieldSummary) {
   const type = summary?.program?.result ?? summary?.attributes?.find(attr => attr.role === 'value')?.kind ?? field?.type
   if (field?.type === 'currency' && !field.settings?.currency) return ['count']
   if (type && ['integer', 'decimal', 'duration', 'currency'].includes(type)) {
@@ -385,9 +385,10 @@ export function normalizeViewBindings({ settings, fields }: Definition) {
       } else if (binding === 'scheduleStartField') start = field.type
     }
   }
-  if (settings.kanbanEnabled !== false || objectValue(settings.pipeline).field) return
+  // Existing object defaults are preserved independently of the pipeline.
+  // New boards store their grouping and creation choices on the tab.
   const group = typeof settings.kanbanField === 'string' ? fields[settings.kanbanField] : undefined
-  if (!group || !canGroupBoard(group)) delete settings.kanbanField
+  if (group && !canGroupBoard(group)) delete settings.kanbanField
   if (!settings.kanbanField) delete settings.kanbanCreateInOptions
   // Generated fields may be absent from an authored definition. The server
   // also owns the result kind of a computed field.

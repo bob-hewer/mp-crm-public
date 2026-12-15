@@ -36,7 +36,8 @@ test('Gantt previews a real list move, applies the approved versions once and sh
         return send({ revision: 'r', items: ['Task', 'TaskList', 'PlanningResource', 'ResourceSection', 'Occupancy'].map(object =>
           ({ object, actions: object === 'Task' ? actions : ['read'], navigation: object === 'Task' })) })
       case 'GET records/Task/schema':
-        return send({ object: 'Task', revision: 'r', maxHops: 2, fields })
+        return send({ object: 'Task', revision: 'r', maxHops: 2, fields,
+          views: { calendarEnabled: true, scheduleStartField: 'start', scheduleEndField: 'end' } })
       case 'POST records/TaskList/query':
         return send({ items: [{ id: list, version: 1, values: { name: 'Production' } }] })
       case 'POST records/Task/capabilities':
@@ -120,7 +121,8 @@ test('Gantt previews a real list move, applies the approved versions once and sh
   await expect.poll(async () => (await bar.boundingBox())!.x).toBeCloseTo(initial.x + step, 0)
   expect(previews).toBe(2)
   expect(row.version).toBe(4)
-  await page.getByRole('tab', { name: 'Gantt and resources' }).click()
+  const combined = page.getByRole('tab', { name: 'Gantt and resources' })
+  await combined.click()
   const pane = page.getByRole('region', { name: 'Resources' })
   await expect(pane.getByText('Studio operator')).toBeVisible()
   await expect(pane.getByText('Sound designer')).toBeVisible()
@@ -129,4 +131,10 @@ test('Gantt previews a real list move, applies the approved versions once and sh
   const booked = pane.locator('[data-reserved]')
   await expect(booked).toContainText('Sound check')
   await expect(booked).toHaveAttribute('aria-disabled', 'true')
+  await page.reload()
+  await expect(combined).toHaveAttribute('aria-selected', 'true')
+  await expect(booked).toContainText('Sound check')
+  await expect(dialog).toHaveCount(0)
+  expect(previews).toBe(2)
+  expect(row.version).toBe(4)
 })

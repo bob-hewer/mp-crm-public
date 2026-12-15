@@ -19,6 +19,8 @@ type Props = Pick<LiveRecordsOptions, 'object' | 'csrfToken' | 'onReset'> & {
   footer?: TableFooter
   /** Use explicit server pages instead of moving a window over the entire selection. */
   pageSize?: number
+  initialPages?: number[]
+  onPagesChange?: (starts: number[]) => void
   rowActions?: RowActions<RecordRow>
   decoration?: { fields: string[]; color: (row: RecordRow) => string | undefined }
   onStatusChange?: (status: LiveRecords['status']) => void
@@ -41,12 +43,15 @@ function windowOffset(range: TableWindow, offset: number, limit: number) {
 
 // A virtual table owns one subscription regardless of how often the viewport
 // moves. The visible page keeps its own offset until the server confirms a move.
-export function LiveRecordTable({ dark = false, object, csrfToken, onReset, label, emptyLabel, columns, viewport, query,
+export function LiveRecordTable({ dark = false, object, csrfToken, onReset, label, emptyLabel, columns, viewport, query, initialPages, onPagesChange,
   initialSort, onOrderChange, onRowOpen, onStatusChange, onTotalChange, onVisibleOrder, selectRow, selectAll, renderCell, lineCount, editColumns, decoration, footer, rowActions, pageSize }: Props) {
   const pageLimit = pageSize === undefined ? undefined : Math.min(200, Math.max(1, Math.floor(pageSize)))
   const limit = pageLimit ?? Math.min(200, Math.max(50, Math.ceil(viewport.height / (viewport.rowHeight ?? 41)) * 3 + 12))
   const criteria = hashKey([object, query?.search, query?.filter, query?.filterText, pageLimit])
-  const [position, setPosition] = useState<{ criteria: string; offset: number; pages?: number[] }>({ criteria, offset: 0 })
+  const [position, setPosition] = useState<{ criteria: string; offset: number; pages?: number[] }>(() =>
+    pageLimit && initialPages?.length
+      ? { criteria, offset: initialPages.at(-1)!, pages: initialPages.slice(0, -1) }
+      : { criteria, offset: 0 })
   const offset = position.criteria === criteria ? position.offset : 0
   if (position.criteria !== criteria) setPosition({ criteria, offset })
   const [visible, setVisible] = useState<string[]>()
@@ -111,6 +116,15 @@ export function LiveRecordTable({ dark = false, object, csrfToken, onReset, labe
 
   const pages = position.pages ?? []
   const pending = status !== 'ready' || live.query?.offset !== offset || hashKey([live.query?.sort]) !== hashKey([sort])
+  const reportPage = useEffectEvent(() => onPagesChange?.([...pages, offset]))
+  useLayoutEffect(() => {
+    if (!pageLimit || pending) return
+    // The last page may have disappeared while another section was open.
+    if (offset > 0 && live.total !== undefined && offset >= live.total) {
+      const previous = position.pages?.filter(start => start < live.total!) ?? []
+      setPosition({ criteria, offset: previous.at(-1) ?? 0, pages: previous.slice(0, -1) })
+    } else reportPage()
+  }, [pageLimit, pending, offset, live.total, position.pages, criteria])
   // The byte cap can cut a page short. Retain the actual starts for back
   // navigation, and show only the range acknowledged by this snapshot.
   const pagination = pageOnly && live.status === 'ready' && live.total !== undefined ? { dark, page: {

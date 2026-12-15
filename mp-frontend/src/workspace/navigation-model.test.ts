@@ -1,8 +1,35 @@
 import { expect, it } from 'vitest'
+import { z } from 'zod'
+import { destination, sectionPath } from './section-destinations'
+import { workspaceStorage } from './workspace-state'
 import { buildEntries, canNest, linkTarget, moveEntry, navigationDocument, removeEntry, type NavigationEntry } from './navigation-model'
 
 const items = ['Order', 'Invoice', 'User'].map(object => ({ object, navigation: object !== 'User', actions: ['read'] }))
 const id = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
+
+it('keeps destinations separate by subject and checks routes against the current catalog', () => {
+  const store = workspaceStorage('first')
+  const access = {
+    objectArea: (key: string) => key === 'Order' ? 'crm' as const : undefined,
+    tasks: true, taskSource: (key: string) => key === 'Order', trash: (key: string) => key === 'Order',
+    setting: (key: string) => key === 'settings',
+  }
+  store.write('section.crm', { object: 'Order', section: 'record', key: id })
+  store.write('section.settings', { object: 'settings', section: 'Order' })
+  const restored = workspaceStorage('first')
+  const record = restored.read('section.crm', destination)!
+  expect(workspaceStorage('second').read('section.crm', destination)).toBeUndefined()
+  expect(sectionPath('crm', record, access)).toBe('/Order/record/' + id)
+  expect(sectionPath('settings', restored.read('section.settings', destination)!, access)).toBe('/settings/Order')
+  expect(sectionPath('tasks', { object: 'tasks', section: 'crm-Order' }, access)).toBe('/tasks/crm-Order')
+  expect(sectionPath('tasks', { object: 'tasks', section: 'crm-Unknown' }, access)).toBeUndefined()
+  expect(sectionPath('crm', record, { ...access, objectArea: () => undefined })).toBeUndefined()
+  expect(sectionPath('crm', { object: '../admin' }, access)).toBeUndefined()
+  expect(sectionPath('settings', record, access)).toBeUndefined()
+  expect(restored.read('section.settings', z.number())).toBeUndefined()
+  store.write('section.settings', undefined)
+  store.write('section.crm', undefined)
+})
 const folder: NavigationEntry = { id, kind: 'folder', parentId: null, label: 'Sales', icon: 'folder', color: '#cccccc' }
 const link: NavigationEntry = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', kind: 'link',
   label: 'News', target: 'https://example.org/news', parentId: id }

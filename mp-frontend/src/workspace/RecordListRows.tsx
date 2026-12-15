@@ -1,6 +1,8 @@
 import { hashKey, useMutation } from '@tanstack/react-query'
 import { IconTrash } from '@tabler/icons-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { z } from 'zod'
+import { useWorkspaceStorage } from './workspace-state'
 import { avatarInitials } from '../record-images'
 import { useLiveRecords, type LiveQuery, type LiveRecords } from '../record-live'
 import { createRecordPatcher, type RecordRow } from '../records'
@@ -45,6 +47,7 @@ export type Appearance = {
 export const initialAppearance: Appearance = { layout: 'twoLines', image: 'avatar', format: 'portrait', lines: 'oneLine' }
 
 type Source = Screen & Appearance & {
+  pageKey?: string
   onVisibleOrder?: (ids: string[]) => void
   mode: RowMode
   fields: string[]
@@ -216,6 +219,19 @@ function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] 
   </>
 }
 
+const pageStarts = z.array(z.int().nonnegative().max(2147483647)).min(1)
+  .refine(starts => starts.every((n, i) => i ? n > starts[i - 1] : n === 0))
+
+function usePageMemory({ mode, schema, pageKey }: Props) {
+  const storage = useWorkspaceStorage()
+  const name = 'pages.' + schema.object + '.' + mode + '.' + pageKey
+  const initialPages = useMemo(() => pageKey ? storage.read(name, pageStarts) : undefined, [storage, name, pageKey])
+  function onPagesChange(starts: number[]) {
+    if (pageKey) storage.write(name, starts.length > 1 ? starts : undefined)
+  }
+  return { initialPages, onPagesChange }
+}
+
 function Page(props: Props) {
   const { mode, csrfToken, schema, fields, image, format, criteria, order, open, status, refresh } = props
   const { action, t } = useLabels(props.dark)
@@ -224,7 +240,8 @@ function Page(props: Props) {
     sort: order, limit: 50,
     includeAvatar: mode === 'gallery' && image === 'avatar', includeCover: mode === 'gallery' && image === 'cover' }
   const key = hashKey([query])
-  const [history, setHistory] = useState({ key, offsets: [0] })
+  const { initialPages, onPagesChange } = usePageMemory(props)
+  const [history, setHistory] = useState({ key, offsets: initialPages ?? [0] })
   const offsets = history.key === key ? history.offsets : [0]
   if (history.key !== key) setHistory({ key, offsets })
   const offset = offsets.at(-1)!
@@ -233,6 +250,11 @@ function Page(props: Props) {
     onReset: reason => { if (reason !== 'invalid') refresh() } })
   // A new query can leave the old live snapshot available until its replacement arrives.
   const current = live.status === 'ready' && hashKey([live.query]) !== hashKey([request]) ? 'connecting' : live.status
+  useLayoutEffect(() => {
+    if (current !== 'ready') return
+    if (offset && !live.rows.length) setHistory({ key, offsets: [0] })
+    else onPagesChange(offsets)
+  }, [key, current, offsets, live.rows.length, props.pageKey])
   useEffect(() => { status(current) }, [current, status, mode])
   useLayoutEffect(() => {
     if (current !== 'ready' || !live.rows.length) props.onVisibleOrder?.([])
@@ -306,6 +328,7 @@ function useRowActions(props: Props) {
 }
 
 function Table(props: Props) {
+  const memory = usePageMemory(props)
   const { fields, columnLayout, csrfToken, schema, criteria, order, lines, status, refresh, open, sort } = props
   const { t } = useLabels(props.dark)
   const { footer, error } = useTableTotals(props)
@@ -330,7 +353,7 @@ function Table(props: Props) {
     <div className="flex min-h-0 flex-1 flex-col" ref={area}>
       {height > 0 && <LiveRecordTable dark={props.dark} key={JSON.stringify([...fields].sort())} object={schema.object} csrfToken={csrfToken} label={props.label}
         emptyLabel={t('empty')} query={criteria} columns={columns} initialSort={order} onOrderChange={sort} decoration={props.decoration}
-        footer={footer} rowActions={rowActions} pageSize={tablePageSize}
+        footer={footer} rowActions={rowActions} pageSize={tablePageSize} {...memory}
         renderCell={(row, id, content) => row.ruleStates?.[id]?.visible === false ? content :
           id === priority ? <RecordPriority raw={row.values[id]} dark={props.dark} field={schema.fields[id]} /> :
           id !== title ? content :

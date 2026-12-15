@@ -23,7 +23,7 @@ const fieldTypes: Manager['fieldTypes'] = ['short_text', 'string_array', 'enum',
 }))
 const allowed = new Set(fieldTypes.map(type => type.key))
 const object: Definition = {
-  settings: { color: 'teal', icon: 'shopping-cart', kanbanEnabled: true, kanbanField: 'stage' },
+  settings: { color: 'teal', icon: 'shopping-cart' },
   fields: { stage: { type: 'enum', settings: { optionSource: { kind: 'catalog', catalogId: stage } } } },
 }
 

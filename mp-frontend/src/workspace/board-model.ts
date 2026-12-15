@@ -28,10 +28,10 @@ export function columnTotal(field?: FieldInfo) {
 }
 
 export function dimensions(schema: Schema) {
-  return Object.keys(schema.fields).filter(key => {
+  return listFields(schema).filter(key => {
     const field = schema.fields[key]
     const [attr] = field.attributes
-    return fieldVisible(field, 'list') && !field.multiple && field.attributes.length === 1 && attr.key === key &&
+    return !field.multiple && field.attributes.length === 1 && attr.key === key &&
       attr.operators?.includes('eq') && attr.operators.includes('isNull') &&
       ['boolean', 'text', 'integer', 'decimal', 'date', 'datetime'].includes(attr.kind)
   })
@@ -46,14 +46,12 @@ export function measuresFor(schema: Schema) {
 }
 
 export function boardFields(schema: Schema) {
-  const preferred = schema.pipelines?.[0]?.field ?? schema.views?.kanbanField
-  const priority = (key: string) => Number(key === preferred)
+  // The catalog can be empty today or grow beyond a single board request.
+  // Withheld options, in contrast, cannot describe the user's columns.
   return dimensions(schema).filter(key => {
     const field = schema.fields[key]
-    if (field.type !== 'enum' || field.settings?.allowCustomOptions) return false
-    const count = options(field).length
-    return count > 0 && count <= 31
-  }).sort((a, b) => priority(b) - priority(a))
+    return field.type === 'enum' && Array.isArray(field.settings?.options)
+  })
 }
 
 export function boardPreset(schema: Schema, groupBy: string, lane: Lane, pipelineKey?: string, allowed?: string[]): RecordValues | undefined {
@@ -95,6 +93,16 @@ export function lanes(field: FieldInfo, t: (key: string) => string, order: Value
   return [...ordered, ...remaining.values()]
 }
 
+export function boardLanes(schema: Schema, groupBy: string,
+  settings: { groupBy?: string; boardPipeline?: string; laneOrder?: Value[] }, fixedPipeline: boolean, b: (key: string) => string) {
+  const graph = fixedPipeline || settings.boardPipeline ?
+    schema.pipelines?.find(item => item.key === (settings.boardPipeline ?? '')) : undefined
+  const order = settings.groupBy === groupBy ? settings.laneOrder : undefined
+  const groups = lanes(schema.fields[groupBy], b, order?.length ? order : graph?.field === groupBy ? graph.stages : undefined)
+  if (graph?.field === groupBy) return groups.filter(group => group.value !== null && graph.stages.includes(group.value))
+  return fixedPipeline ? [] : groups
+}
+
 export function titleKey(schema: Schema) {
   const key = schema.titleField ?? 'name'
   return Object.hasOwn(schema.fields, key) && fieldVisible(schema.fields[key], 'list') ? key : undefined
@@ -104,6 +112,7 @@ export function boardSelection(schema: Schema, criteria: Criteria, key?: string)
   if (!key) return criteria
   const selected = schema.pipelines?.find(item => item.key === key)
   const field = selected?.selector
+  if (selected && !field && schema.pipelines?.length === 1) return criteria
   if (!field || !Object.hasOwn(schema.fields, field)) return
   const match = { field, op: 'eq', value: key }
   // Records created before the selector was introduced belong to the default graph.
@@ -182,15 +191,28 @@ export type BoardRequest = {
   query: Criteria & { fields: string[]; limit: number; includeAvatar: false; sort?: LiveQuery['sort'] }
 }
 
+const maxBoardColumns = 32
+
 export async function readBoard(screen: Screen, base: BoardRequest, columns: { value: Value; cursor?: string }[], signal?: AbortSignal) {
-  const response = boardPage.parse(await request('presentation/kanban', {
-    method: 'POST', csrfToken: screen.csrfToken, body: { ...base, columns },
-  }, signal))
-  if (response.scope.revision !== screen.schema.revision || response.columns.length !== columns.length ||
-    (base.manual === true) !== (response.boardVersion !== undefined)) {
-    throw new RecordRequestError(409)
+  // The API caps a request at 32 columns and 200 rows. Keep the same query
+  // limit for continuations. A later journal update can affect an earlier
+  // batch, so subscribe from the first cursor and reject mixed permissions.
+  let board: BoardPage | undefined
+  for (let offset = 0; offset < columns.length; offset += maxBoardColumns) {
+    const batch = columns.slice(offset, offset + maxBoardColumns)
+    const response = boardPage.parse(await request('presentation/kanban', {
+      method: 'POST', csrfToken: screen.csrfToken, body: { ...base, columns: batch },
+    }, signal))
+    if (response.scope.revision !== screen.schema.revision || response.columns.length !== batch.length ||
+      (base.manual === true) !== (response.boardVersion !== undefined) ||
+      board && (response.scope.acl !== board.scope.acl || response.boardVersion !== board.boardVersion)) {
+      throw new RecordRequestError(409)
+    }
+    if (!board) board = response
+    else board.columns.push(...response.columns)
   }
-  return response
+  if (!board) throw new RecordRequestError(400)
+  return board
 }
 
 export type Position = { boardVersion: number; before?: string; after?: string }

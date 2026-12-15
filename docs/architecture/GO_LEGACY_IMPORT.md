@@ -118,7 +118,7 @@ The [history reader for archives](../../mp-backend/internal/postgres/transfer_co
 
 ### Kanban positions
 
-The [view adapter](../../mp-backend/internal/core/transfer/record_views.go) restores supported grouping and hidden lanes. Only fixed single-choice enumerations with 1–31 options can group a board. Unsupported grouping fields and their positions are skipped. An explicit object mapping takes precedence over old board revision rows. In its absence the adapter uses a single unambiguous supported grouping. Personal hidden columns extend the published exclusions.
+The [view adapter](../../mp-backend/internal/core/transfer/record_views.go) restores supported grouping and hidden lanes. Single-choice enumerations can group a board. The importer keeps recognized creation column keys in the tab settings and reports unsupported choices. Unsupported grouping fields and their positions are skipped. An explicit object mapping takes precedence over old board revision rows. In its absence the adapter uses a single unambiguous supported grouping. Personal hidden columns extend the published exclusions.
 
 The board retains the configured order of visible columns by option key. Missing or repeated keys raise `legacy_board_columns`. The [board total](GO_PRESENTATION.md#kanban) stores the original calculation and its logical field when supported. A text minimum, for example, has no matching reduction.
 

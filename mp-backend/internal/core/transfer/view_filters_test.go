@@ -120,8 +120,11 @@ func TestLegacyPresentationViewWarnings(t *testing.T) {
 	sections["entity:Batch"] = []byte(`{"key":"Batch","ui":{"recordViews":{"table":{"coloring":{"mode":"conditions","rules":[{"filters":[{"field":"name","op":"is_null"}],"color":"#abcd00"}]}},"kanban":{"enabled":true,"statusField":"stage","columnOptions":["b","a"],"aggregate":{"operation":"sum","field":"amount"},"createInOptions":["b"]}}}}`)
 	sections["instancePreferences"] = []byte(`{"records":{"Batch":{"sort":{"field":"unknown","direction":"desc"}}}}`)
 	result, err = ConvertPresentation(cat, sections)
-	if err != nil || !slices.Equal(result.Warnings, []string{"legacy_board_aggregate", "legacy_board_create", "legacy_board_position", "legacy_view_color", "legacy_view_sort"}) {
+	if err != nil || !slices.Equal(result.Warnings, []string{"legacy_board_aggregate", "legacy_board_position", "legacy_view_color", "legacy_view_sort"}) {
 		t.Fatal(err, result.Warnings)
+	}
+	if prefs := string(result.Preferences[0].Values["recordViews.Batch"]); !strings.Contains(prefs, `"createInOptions":["b"]`) {
+		t.Fatal(prefs)
 	}
 }
 
@@ -153,7 +156,7 @@ func TestLegacyPresentationBoardPositions(t *testing.T) {
 	}
 }
 
-func TestLegacyBoardPositionRequiresFixedEnum(t *testing.T) {
+func TestLegacyBoardPositionRequiresSingleEnum(t *testing.T) {
 	cat := entityCatalog(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{
 		"sent":{"type":"boolean"},
 		"channels":{"type":"multi_enum","settings":{"options":["a","b"]}},
@@ -170,7 +173,7 @@ func TestLegacyBoardPositionRequiresFixedEnum(t *testing.T) {
 		{"sent", "v:false", false, "unsupportedField"},
 		{"sent", "u", nil, "unsupportedField"},
 		{"channels", "v:a", []string{"a"}, "unsupportedField"},
-		{"category", "v:a", "a", "unsupportedField"},
+		{"category", "v:a", "a", ""},
 		{"stage", "v:false", false, "unknownOption"},
 		{"stage", "v:false", "false", ""},
 	} {

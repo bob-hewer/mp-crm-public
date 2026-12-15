@@ -116,7 +116,7 @@ type BoardWriter interface {
 
 func BoardField(cat *metadata.Catalog, object, group string) bool {
 	f, _, ok := cat.RecordField(object, group)
-	return ok && f.IsFixedEnum() && metadata.QueryEnabled(f, "filter")
+	return ok && f.Type == "enum" && metadata.QueryEnabled(f, "filter")
 }
 
 func (m BoardMove) Change(cat *metadata.Catalog) (records.Change, error) {

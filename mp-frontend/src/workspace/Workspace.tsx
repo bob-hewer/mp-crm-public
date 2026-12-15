@@ -21,7 +21,10 @@ import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useShellLabels, type Section } from '../ui/shell/shell-labels'
 import { changeSize } from '../ui/shell/shell-theme'
 import { resolveShell } from './appearance-model'
-import { defaultCalendarSource, globalCalendar, type CalendarSource } from './calendar-model'
+import { defaultCalendarSource, type CalendarSource } from './calendar-model'
+import { useCalendarFilters } from './useCalendarFilters'
+import { WorkspaceStorageContext, useWorkspaceStorage, workspaceStorage } from './workspace-state'
+import { destination, sectionPath, type Area } from './section-destinations'
 import { usePersonalDocument } from './record-view-settings'
 import type { CatalogItem } from './schema'
 import { catalogQuery, schemaQuery, useAccount, useLabels, useSessionCheck } from './runtime'
@@ -94,12 +97,19 @@ function AccountMenu({ appearance, account, close }: Pick<Props, 'appearance'> &
   </>
 }
 
+export default function Workspace(props: Props) {
+  const { subjectId } = props.session
+  const storage = useMemo(() => workspaceStorage(subjectId), [subjectId])
+  return <WorkspaceStorageContext.Provider value={storage}><WorkspaceContent {...props} /></WorkspaceStorageContext.Provider>
+}
+
 // Keep all query data, mutations and open sockets inside the authenticated route.
-export default function Workspace({ session, appearance }: Props) {
+function WorkspaceContent({ session, appearance }: Props) {
   const { dark, locale } = appearance
   const { csrfToken, subjectId } = session
   const { object, section, key: routeKey } = useParams()
-  const { pathname, search, hash } = useLocation()
+  const { pathname, search, hash, state } = useLocation()
+  const storage = useWorkspaceStorage()
   const navigate = useNavigate()
   const client = useQueryClient()
   const { i18n, t, action, problem } = useLabels(dark)
@@ -111,7 +121,7 @@ export default function Workspace({ session, appearance }: Props) {
   const menu = useShellMenu(interfaceMode, preferences.values.sidebarCollapsed)
   const shell = useMemo(() => resolveShell(appearance.snapshot, accentColor), [appearance.snapshot, accentColor])
   const [menuWidth, setMenuWidth] = useState<number>()
-  const calendarPreferences = usePersonalDocument('calendar', globalCalendar, preferences)
+  const calendarPreferences = useCalendarFilters(preferences)
   // Keep the write queue alive across row, layout and object changes.
   const sectionPreferences = usePersonalDocument('cardSections', cardSections, preferences)
   const hidden = calendarPreferences.current?.hidden ?? []
@@ -171,7 +181,9 @@ export default function Workspace({ session, appearance }: Props) {
       default: return admin
     }
   }
-  const settings = !!AdminScreen || ['navigation', 'settings', 'general', 'profile', 'preferences', 'workflows', 'workflow-actions', 'User', 'Role', 'Group'].includes(object ?? '')
+  const isSetting = (key: string) => Object.hasOwn(adminScreens, key) ||
+    ['navigation', 'settings', 'general', 'profile', 'preferences', 'workflows', 'workflow-actions', 'User', 'Role', 'Group'].includes(key)
+  const settings = isSetting(object ?? '')
   const setting = (key: string) => i18n._('settings.' + key)
   const inTasks = object === 'tasks' || !!object && taskMenu(object)
   const selected: Section = calendar ? 'calendar' : inTasks ? 'tasks' : 'crm'
@@ -200,9 +212,37 @@ export default function Workspace({ session, appearance }: Props) {
     closeOverlay()
     if ('/crm' + path !== pathname + search + hash) void navigate('/crm' + path, { state: entry })
   }
-  function showSection(key: Section) {
-    const target = key === 'crm' ? home : key === 'tasks' ? taskHome : key
-    if (target) go('/' + target)
+  const area: Area = settings ? 'settings' : trash ? 'trash' : selected
+  function resolve(area: Area, target: z.infer<typeof destination>) {
+    return sectionPath(area, target, {
+      objectArea: name => {
+        if (!items.some(item => item.object === name)) return
+        if (identityObjects.has(name)) return canVisit(name) ? 'settings' : undefined
+        return taskMenu(name) ? 'tasks' : 'crm'
+      },
+      setting: id => isSetting(id) && (['general', 'preferences', 'profile', 'workflows'].includes(id) || canVisit(id)),
+      trash: id => id !== 'User' && items.some(item => item.object === id && item.actions.includes('read')),
+      tasks: !!tasks, taskSource: id => items.some(item => item.object === id && item.tasksEnabled),
+    })
+  }
+  const ready = !!result.data && !!preferences.read.data
+  useEffect(() => {
+    if (!object || !ready || section === 'draft' || section === 'trash') return
+    // A card reached from a calendar, task inbox or related record must not
+    // replace the last independently visited screen in another section.
+    if (section === 'record' && ['taskList', 'calendar', 'relation', 'notification', 'search'].includes(state?.cardSource)) return
+    const params = new URLSearchParams(search)
+    const target = destination.safeParse({ object, section, key: routeKey,
+      edit: object === 'workflow-actions' ? params.get('edit') ?? undefined : undefined,
+      pipelineObject: object === 'workflows' ? params.get('pipelineObject') ?? undefined : undefined })
+    if (target.success && resolve(area, target.data)) storage.write('section.' + area, target.data)
+  }, [storage, area, object, section, routeKey, search, state, ready, result.data, grants, admin])
+  function showSection(key: Area) {
+    const target = key === 'crm' ? home : key === 'tasks' ? taskHome : key === 'settings' ? 'general' : key
+    const previous = key !== area && storage.read('section.' + key, destination)
+    const path = previous && resolve(key, previous)
+    if (path) go(path)
+    else if (target) go('/' + target)
   }
   function open(name: string, id: string) {
     go('/' + name + '/record/' + id, cardEntry(category ? 'relation' : calendar ? 'calendar' : object === 'tasks' ? 'taskList' : 'other'))
@@ -255,7 +295,7 @@ export default function Workspace({ session, appearance }: Props) {
     }
   } else if (calendar) {
     for (const isTask of [true, false]) {
-      const entries = calendars.filter(source => taskMenu(source.schema.object) === isTask)
+      const entries = preferences.read.isPending ? [] : calendars.filter(source => taskMenu(source.schema.object) === isTask)
       if (entries.length) groups.push({
         label: labels(isTask ? 'lists' : 'objects'),
         items: entries.map(({ schema: { object }, label }) => ({
@@ -357,8 +397,8 @@ export default function Workspace({ session, appearance }: Props) {
   const rail = <SectionRail t={labels} section={settings || trash ? undefined : selected} onSection={showSection}
     available={available}>
     <ShellAction action="help" t={labels}>{labels('customize')}</ShellAction>
-    <ShellAction action="trash" t={labels} active={trash} onClick={() => go('/trash')} />
-    <ShellAction action="settings" t={labels} active={settings} onClick={() => go('/general')} />
+    <ShellAction action="trash" t={labels} active={trash} onClick={() => showSection('trash')} />
+    <ShellAction action="settings" t={labels} active={settings} onClick={() => showSection('settings')} />
   </SectionRail>
   function selectObject(key?: string) { go('/settings' + (key ? '/' + key : '')) }
   const screen = { dark, csrfToken }

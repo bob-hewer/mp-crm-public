@@ -53,6 +53,7 @@
   "crm.all": "All records",
   "crm.saveView": "Save view",
   "crm.viewName": "View name",
+  "crm.viewType": "View type",
   "crm.columns": "Columns",
   "crm.sharedColumnVisibility": "Column visibility applies to everyone. Column order and widths are saved only for you.",
   "crm.compact": "Side card",

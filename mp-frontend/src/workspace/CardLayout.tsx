@@ -1,6 +1,8 @@
 import { DragDropProvider, PointerSensor } from '@dnd-kit/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { IconLayoutDashboard } from '@tabler/icons-react'
+import { z } from 'zod'
+import { useWorkspaceState } from './workspace-state'
 import { lazy, Suspense, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { request, RecordRequestError, type DraftNode, type RecordProjection } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -64,7 +66,14 @@ export function CardLayout(props: Props) {
   const { t: pipeline } = usePipelineLabels(dark)
   const display = useFieldDisplay()
   const creation = useMemberCreation(props)
-  const [active, switchTab] = useState<string>()
+  const [lastTab, rememberTab] = useWorkspaceState('card.tab.' + schema.object,
+    z.object({ record: z.string(), tab: z.string() }).optional(), undefined)
+  const [previewTab, previewPage] = useState<string>()
+  const active = editing ? previewTab : lastTab?.record === row.id ? lastTab.tab : undefined
+  function switchTab(tab?: string) {
+    if (editing) previewPage(tab)
+    else rememberTab(tab === undefined ? undefined : { record: row.id, tab })
+  }
   const preferences = useContext(CardSectionsContext)
   const [preview, setPreview] = useState<Record<string, boolean>>({})
   const [dismissed, dismiss] = useState<Set<string>>()

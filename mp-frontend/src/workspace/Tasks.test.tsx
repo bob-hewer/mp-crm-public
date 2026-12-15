@@ -7,8 +7,10 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import type { RecordRow, RecordValues } from '../records'
 import { Tasks, useTaskLists } from './Tasks'
+import { TaskGantt } from './TaskGantt'
 import { taskLineCompletion } from './task-completion'
 import { useTaskPlan } from './task-plan'
+import { workspaceStorage, WorkspaceStorageContext } from './workspace-state'
 
 const first = '00000000-0000-4000-8000-000000000001'
 const second = '00000000-0000-4000-8000-000000000002'
@@ -32,7 +34,10 @@ function setup(language = 'en') {
   return { wrapper, fetch, calls }
 }
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  sessionStorage.clear()
+})
 
 it('only loads lists with task access, follows every cursor and orders by position then ID', async () => {
   const { wrapper, fetch, calls } = setup()
@@ -176,6 +181,61 @@ const descriptor = { object: 'Task', revision: 'r', maxHops: 1, titleField: 'nam
 const catalog = ['Task', 'TaskList', 'TaskFolder'].map(object => ({
   object, navigation: object === 'Task', actions: ['read', 'create', 'update', 'relate'],
 }))
+
+it('remembers the Gantt scale and center date independently for each task scope', async () => {
+  const rows = [{ ...task, values: { ...task.values, start: '2026-03-08T11:00:00Z', end: '2026-03-08T12:00:00Z', predecessors: [] } }]
+  function show(scope: string) {
+    const { wrapper } = setup()
+    return render(<WorkspaceStorageContext value={workspaceStorage(first)}>
+      <TaskGantt {...props} scope={scope} rows={rows} grants={new Map()} catalog={[]} combined={false}
+        schema={descriptor} open={vi.fn()} reload={vi.fn()} loading={false} />
+    </WorkspaceStorageContext>, { wrapper })
+  }
+  const title = () => screen.getByRole('heading', { level: 2 }).textContent
+  const all = show('all')
+  fireEvent.click(await screen.findByRole('button', { name: 'Week' }))
+  const previous = title()
+  fireEvent.click(await screen.findByRole('button', { name: 'Next day' }))
+  await waitFor(() => expect(title()).not.toBe(previous))
+  const next = title()
+  all.unmount()
+  const separate = show(list)
+  expect(screen.getByRole('button', { name: 'Next hour' })).toBeVisible()
+  separate.unmount()
+  show('all')
+  expect(screen.getByRole('button', { name: 'Next day' })).toBeVisible()
+  expect(title()).toBe(next)
+})
+
+it('restores a task tab only after its schema is available and keeps the inbox on its own list', async () => {
+  function show(scope: string, schedule = true) {
+    const { wrapper, fetch } = setup()
+    fetch.mockImplementation(async url => {
+      if (url.endsWith('schema')) return Response.json({ ...descriptor, fields: {
+        ...descriptor.fields, ...schedule && { start: field('start', 'datetime'), end: field('end', 'datetime') },
+      } })
+      if (url.endsWith('tasks/query')) return Response.json({ items: [] })
+      throw new Error(url)
+    })
+    return render(<WorkspaceStorageContext value={workspaceStorage(first)}>
+      <Tasks {...props} catalog={catalog} scope={scope} open={vi.fn()} />
+    </WorkspaceStorageContext>, { wrapper })
+  }
+  const all = show('all')
+  fireEvent.click(await screen.findByRole('tab', { name: 'Gantt' }))
+  expect(screen.getByRole('tab', { name: 'Gantt' })).toHaveAttribute('aria-selected', 'true')
+  all.unmount()
+  const inbox = show('inbox')
+  expect(screen.getByRole('tab', { name: 'List' })).toHaveAttribute('aria-selected', 'true')
+  inbox.unmount()
+  const denied = show('all', false)
+  await screen.findByRole('button', { name: 'Quick task' })
+  expect(screen.queryByRole('tab', { name: 'Gantt' })).toBeNull()
+  expect(screen.getByRole('tab', { name: 'List' })).toHaveAttribute('aria-selected', 'true')
+  denied.unmount()
+  show('all')
+  expect(await screen.findByRole('tab', { name: 'Gantt' })).toHaveAttribute('aria-selected', 'true')
+})
 function loadTasks(other: (path: string, body: Record<string, unknown>, init: RequestInit) => Response | Promise<Response>,
   scope = 'all', schema = descriptor, record: RecordRow = task) {
   const { wrapper, fetch } = setup()

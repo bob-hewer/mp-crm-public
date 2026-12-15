@@ -3,6 +3,7 @@ import { IconCalendarClock, IconDatabaseExport, IconHistory, IconListDetails, Ic
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { z } from 'zod'
+import { useWorkspaceState } from './workspace-state'
 import { recordRow, request, requestRaw } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { downloadFile } from '../ui/AttachmentControl'
@@ -27,7 +28,7 @@ export function Jobs({ canManage = true, canRead = true, canCreate = true, ...pr
 }) {
   const { dark } = props
   const { op, i18n, action } = useOperations(dark)
-  const [selected, select] = useState('runs')
+  const [selected, select] = useWorkspaceState('settings.jobs', z.string(), 'runs')
   const [editing, edit] = useState(false)
   const allowed = Object.entries(tabs).filter(([key]) =>
     key === 'mine' || canRead || (key === 'schedules' && canManage))

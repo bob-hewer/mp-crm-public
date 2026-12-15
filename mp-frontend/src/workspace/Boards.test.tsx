@@ -1,10 +1,11 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import { Analytics, Board, canBoard } from './Boards'
-import { automaticSlot, boardFields, boardPreset, boardTerms, dropPosition, moveCard } from './board-model'
+import { Analytics, Board } from './Boards'
+import { automaticSlot, boardFields, boardPreset, boardTerms, dropPosition, moveCard, readBoard } from './board-model'
 import { colorPlan } from './record-colors'
 import { shareableSettings } from './record-view-settings'
 import { PreferencesContext, resolvePreferences } from './preferences'
@@ -54,27 +55,28 @@ it('inherits board defaults and creates a draft only from an active allowed colu
   expect(calls.find(call => call.kind === 'chart')).toMatchObject({ groupBy: ['phase'], measures: [{ op: 'count', field: 'name' }] })
 })
 
-it('offers only fixed single-choice fields for board columns', () => {
+it('offers readable filterable single-choice fields, including empty and extensible catalogs', () => {
   const flag = { ...common, type: 'boolean', attributes: [{ ...attribute, key: 'flag', kind: 'boolean' }] }
   const tags = { ...schema.fields.phase, type: 'multi_enum', multiple: true, attributes: [{ ...attribute, key: 'tags' }] }
   const custom = { ...schema.fields.phase, attributes: [{ ...attribute, key: 'custom' }],
     settings: { ...schema.fields.phase.settings, allowCustomOptions: true } }
-  const model = { ...schema, fields: { name: schema.fields.name, flag, tags, custom }, views: { kanbanEnabled: true } }
-  expect(boardFields(model)).toEqual([])
-  expect(canBoard(model)).toBe(false)
+  const empty = { ...custom, attributes: [{ ...attribute, key: 'empty' }], settings: { options: [] } }
+  const hidden = { ...custom, attributes: [{ ...attribute, key: 'hidden' }], settings: { ...custom.settings, presentation: { list: false } } }
+  const withheld = { ...custom, attributes: [{ ...attribute, key: 'withheld' }], settings: {} }
+  const model = { ...schema, fields: { name: schema.fields.name, flag, tags, custom, hidden, withheld, empty }, views: { kanbanEnabled: false } }
+  expect(boardFields(model)).toEqual(['custom', 'empty'])
+  expect(shareableSettings(model, [], { groupBy: 'custom' })).toBe(true)
   expect(shareableSettings(model, [], { groupBy: 'flag' })).toBe(false)
-  expect(boardFields({ ...model, fields: { ...model.fields, phase: schema.fields.phase } })).toEqual(['phase'])
+  expect(boardFields({ ...model, fields: { ...model.fields, phase: schema.fields.phase } })).toEqual(['custom', 'empty', 'phase'])
 })
 
-it('prioritizes the pipeline field and permits creation at its start while respecting tab overrides', async () => {
+it('keeps the tab grouping independent from the pipeline and permits creation at its start', async () => {
   const priority = { ...schema.fields.phase, attributes: [{ ...attribute, key: 'priority' }], settings: { options: ['low', 'high'] } }
   const views = { kanbanEnabled: false, kanbanField: 'priority', kanbanTotalField: 'name', kanbanTotalOperation: 'count' as const }
-  const model = { ...schema, fields: { ...schema.fields, priority }, views }
-  expect(canBoard(model)).toBe(false)
+  const model = { ...schema, fields: { priority, ...schema.fields }, views }
   expect(boardFields(model)[0]).toBe('priority')
   const pipeline = { ...model, pipelines: [{ field: 'phase', start: 'new', stages: ['new', 'done'], key: 'main', label: 'Main' }] }
-  expect(canBoard(pipeline)).toBe(true)
-  expect(boardFields(pipeline)[0]).toBe('phase')
+  expect(boardFields(pipeline)).toEqual(['priority', 'phase'])
   const lane = { value: 'new', active: true, label: 'New' }
   expect(boardPreset(pipeline, 'phase', lane)).toEqual({ phase: 'new' })
   expect(boardPreset(pipeline, 'phase', { ...lane, value: 'done' })).toBeUndefined()
@@ -94,9 +96,68 @@ it('prioritizes the pipeline field and permits creation at its start while respe
   expect(JSON.parse(String(fetcher.mock.calls[0][1].body))).toMatchObject({ groupBy: 'priority' })
 })
 
+it('clears field-specific settings when choosing an extensible catalog and saves its creation columns', async () => {
+  const user = userEvent.setup()
+  const updateSettings = vi.fn()
+  const channel = { ...common, type: 'enum', attributes: [{ ...attribute, key: 'channel' }],
+    settings: { label: 'Channel', options: ['Online', 'Offline'], allowCustomOptions: true } }
+  mount(Board, () => ({ scope, columns: [{ items: [], total: 0 }, { items: [], total: 0 }] }), {
+    schema: { ...schema, fields: { ...schema.fields, channel } }, settingsOpen: true, updateSettings, onCloseSettings: vi.fn(),
+    options: { groupBy: 'phase', hidden: ['new'], laneOrder: ['done'], createInOptions: ['done'] },
+  })
+  await user.click(await screen.findByRole('combobox', { name: 'Group by' }))
+  await user.click(await screen.findByRole('option', { name: 'Channel' }))
+  await user.click(screen.getByRole('combobox', { name: 'Create in columns' }))
+  await user.click(await screen.findByRole('option', { name: 'Online' }))
+  await user.keyboard('{Escape}')
+  await user.click(screen.getAllByRole('button', { name: 'Close' }).at(-1)!)
+  expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
+    groupBy: 'channel', hidden: [], laneOrder: [], laneColors: [], createInOptions: ['Online'],
+  }))
+})
+
+it.each(['', 'main'])('limits automatic pipeline %j to its own stages in the view and settings', async key => {
+  const pipelines = [{ field: 'phase', start: 'new', stages: ['new'], key, label: 'Main' }]
+  const { fetcher } = mount(Board, () => ({ scope, columns: [{ items: [], total: 0 }] }), {
+    schema: { ...schema, pipelines }, fixedPipeline: true, settingsOpen: true, onCloseSettings: vi.fn(),
+    options: { groupBy: 'phase', boardPipeline: key },
+  })
+  expect(await screen.findByRole('dialog')).toBeVisible()
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1))
+  expect(JSON.parse(String(fetcher.mock.calls[0][1].body))).toMatchObject({ query: criteria, columns: [{ value: 'new' }] })
+  expect(screen.queryByRole('combobox', { name: 'Group by' })).toBeNull()
+  expect(screen.queryByRole('checkbox', { name: 'Done' })).toBeNull()
+  expect(screen.getByRole('checkbox', { name: 'New' })).toBeChecked()
+})
+
+it('loads a large catalog in order without merging different permission or manual order revisions', async () => {
+  const values = Array.from({ length: 34 }, (_, index) => ({ value: 'key' + index }))
+  const model = { ...schema, fields: { phase: { ...schema.fields.phase, settings: { options: values.map(column => column.value) } } } }
+  expect(boardFields(model)).toEqual(['phase'])
+  const base = { object: 'Deal', groupBy: 'phase', manual: true, query: { fields: ['phase'], includeAvatar: false as const, limit: 6 } }
+  let acl = scope.acl
+  let version = 5
+  const fetcher = vi.fn(async (_: string, init: RequestInit) => {
+    const { columns } = JSON.parse(String(init.body)) as { columns: typeof values }
+    const first = columns[0].value === 'key0'
+    return Response.json({ scope: first ? scope : { ...scope, acl, cursor: 15 }, boardVersion: first ? 5 : version,
+      columns: columns.map(({ value }) => ({ items: [], total: Number(value.slice(3)) })) })
+  })
+  vi.stubGlobal('fetch', fetcher)
+  const result = await readBoard(props, base, values)
+  expect(fetcher.mock.calls.map(([, request]) => JSON.parse(String(request.body)).columns.length)).toEqual([32, 2])
+  expect(result.columns.map(item => item.total)).toEqual(values.map((_, index) => index))
+  expect(result.scope.cursor).toBe(scope.cursor)
+  acl++
+  await expect(readBoard(props, base, values)).rejects.toMatchObject({ status: 409 })
+  acl--
+  version++
+  await expect(readBoard(props, base, values)).rejects.toMatchObject({ status: 409 })
+})
+
 it('uses the server totals, opens records and continues one column with unchanged criteria', async () => {
-  expect(canBoard(schema)).toBe(true)
-  expect(canBoard({ ...schema, fields: { name: schema.fields.name } })).toBe(false)
+  expect(boardFields(schema)).toEqual(['phase'])
+  expect(boardFields({ ...schema, fields: { name: schema.fields.name } })).toEqual([])
   const { fetcher, open } = mount(Board, body => JSON.stringify(body).includes('cursor') ?
     { scope, columns: [{ items: [{ ...row, id: '98f585b1-f172-4d4a-8678-5aae34108f96', values: { name: 'Second' } }], total: 25 }] } :
     { scope, columns: [{ items: [row], nextCursor: 'next', total: 25 }, { items: [], total: 0 }, { items: [], total: 0 }] })

@@ -4,14 +4,16 @@ import { RecordRequestError } from '../records'
 import type { ColumnLayout } from '../ui/records/table-window'
 import type { useWorkspacePreferences, WorkspaceSnapshot } from './preferences'
 import type { Schema } from './schema'
-import { fieldVisible, totalOperation as operation } from './schema'
+import { fieldVisible, options, totalOperation as operation } from './schema'
 import { colorPlan, colorSettings, colorTone, type ColorView } from './record-colors'
 import { boardFields, boardSelection, columnTotal, lanes, maxTableMeasures } from './board-model'
 import { summary, validSummary } from './dashboard-model'
-import { calendarDisplay, calendarMapping, configuredSource } from './calendar-model'
+import { calendarDisplay, calendarMapping, canCalendar, configuredSource } from './calendar-model'
 
 const kind = z.enum(['table', 'list', 'gallery', 'board', 'analytics', 'calendar'])
-const key = z.union([kind, z.guid()])
+export type ViewKind = z.infer<typeof kind>
+// A single pipeline has an empty key. A selector key is unique within its object.
+const key = z.union([kind, z.guid(), z.string().regex(/^pipeline:[A-Za-z0-9_-]{0,128}$/)])
 const field = z.string().regex(/^[a-z][A-Za-z0-9]{0,127}$/)
 const lane = z.string().nullable()
 export { columnTotal, maxTableMeasures }
@@ -35,10 +37,10 @@ const tab = z.strictObject({
   boardPipeline: z.string().max(128).optional(),
   extra: field.array().optional(),
   hidden: lane.array().optional(),
-  laneOrder: lane.array().max(32).optional(),
+  laneOrder: lane.array().max(1001).optional(),
   boardTotal: z.strictObject({ field, op: operation }).nullable().optional(),
   colorColumns: z.boolean().optional(),
-  createInOptions: z.string().array().max(31).optional(),
+  createInOptions: z.string().array().max(1000).optional(),
   laneColors: z.array(z.strictObject({ key: lane, tone: colorTone })).optional(),
   boardColors: colorSettings.optional(),
   tableColors: colorSettings.optional(),
@@ -61,6 +63,40 @@ export type ViewSettings = z.infer<typeof tab>
 export type WorkspacePreferences = ReturnType<typeof useWorkspacePreferences>
 type Settings = z.infer<typeof settings>
 type Layout = z.infer<typeof columnLayout>
+
+type AutomaticTab = {
+  mode: ViewKind
+  name?: string
+  pipeline?: NonNullable<Schema['pipelines']>[number]
+  inheritBoard?: boolean
+}
+
+export function automaticTabs(schema: Schema, groups: string[], board?: ViewSettings) {
+  const tabs = new Map<string, AutomaticTab>([['table', { mode: 'table' }]])
+  const defaults = schema.views
+  // A resource calendar displays bookings even when the resource itself has no dates.
+  if ((defaults?.calendarEnabled || defaults?.scheduleStartField || schema.object === 'PlanningResource') && canCalendar(schema)) {
+    tabs.set('calendar', { mode: 'calendar' })
+  }
+  // All variants share the stage and selector fields. Preserve an explicitly
+  // configured legacy board without adding a duplicate of its pipeline.
+  const selector = schema.pipelines?.[0]?.selector
+  const labels = new Map(selector && schema.fields[selector]
+    ? options(schema.fields[selector]).map(item => [item.key, item.label]) : [])
+  if (board?.groupBy && groups.includes(board.groupBy) && board.groupBy !== schema.pipelines?.[0]?.field) {
+    tabs.set('board', { mode: 'board' })
+  }
+  for (const graph of schema.pipelines ?? []) {
+    if (!groups.includes(graph.field)) continue
+    const translated = labels.get(graph.key)
+    tabs.set('pipeline:' + graph.key, {
+      mode: 'board', pipeline: graph,
+      inheritBoard: board?.groupBy === graph.field && (!board.boardPipeline || board.boardPipeline === graph.key),
+      name: translated && translated !== graph.key ? translated : graph.label || graph.key,
+    })
+  }
+  return tabs
+}
 
 export function tabOrder(available: string[], favorites: string[], order: string[] = []) {
   const allowed = new Set(available)

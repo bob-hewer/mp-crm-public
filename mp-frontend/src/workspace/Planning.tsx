@@ -3,6 +3,7 @@ import resourceTimeline from '@fullcalendar/react-scheduler/resource-timeline'
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
 import { parseISO } from 'date-fns'
 import { useContext, useState } from 'react'
+import { z } from 'zod'
 import type { RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { CrmField } from '../ui/CrmField'
@@ -13,9 +14,12 @@ import { BookingDialog } from './BookingDialog'
 import { usePlanningResources, type ResourceScope } from './usePlanningResources'
 import { categoryOf, resourceName } from './useResourceSections'
 import { resourcePage } from './calendar-model'
-import { useCalendarDates, usePlanningLabels } from './planning-labels'
+import { useCalendarPosition, usePlanningLabels } from './planning-labels'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen } from './runtime'
+import { useWorkspaceState } from './workspace-state'
+
+const resourceSelection = z.guid().array().max(100).nullable()
 
 function title(row: RecordRow) {
   return typeof row.values.name === 'string' && row.values.name || row.id
@@ -45,21 +49,24 @@ export function planningSetup(timeline: boolean, resourceTitle: string): Calenda
   return { ...timelineSetup, options: { ...timelineSetup.options, resourceColumnHeaderContent: resourceTitle } }
 }
 
-export function Planning({ dark, csrfToken, resources: restored, pickResources, scope, timeline = false }: Pick<Screen, 'dark' | 'csrfToken'> & {
+export function Planning({ dark, csrfToken, resources: restored, pickResources, scope, timeline = false, calendarKey }: Pick<Screen, 'dark' | 'csrfToken'> & {
   schema?: Screen['schema']
   resources?: string[]; pickResources?: (ids: string[]) => void
-  scope?: ResourceScope; timeline?: boolean
+  scope?: ResourceScope; timeline?: boolean; calendarKey?: string
 }) {
   const { t, context, input, primary, problem } = usePlanningLabels(dark)
   const view = planningSetup(timeline, t('resources'))
-  const { range, rangeOptions, today } = useCalendarDates()
+  const { range, rangeOptions, today, initialView } = useCalendarPosition(calendarKey ?? 'planning', view)
   const { timeZone } = useContext(PreferencesContext)
   const client = useQueryClient()
-  const [local, setLocal] = useState<string[]>()
+  // An object calendar already stores resource IDs with its view settings.
+  // A category picker is local to the resources on the current page.
+  const [local, setLocal] = useWorkspaceState('calendar.resources.' + (calendarKey ?? 'planning') +
+    '.' + (scope?.resources[0]?.id ?? ''), resourceSelection, null)
   const [overLimit, warn] = useState(false)
   const [dialog, show] = useState<'new' | RecordRow>()
   const [notice, setNotice] = useState<'releaseDone' | 'saved' | 'missing'>()
-  const selection = pickResources ? restored : local
+  const selection = pickResources ? restored : local ?? undefined
   const { resources, additional, loading, selected, ids, byId, pendingReview, sections, reload } =
     usePlanningResources(csrfToken, selection, scope)
   const valid = !loading && !pendingReview && ids.length > 0 && ids.length <= 100
@@ -114,7 +121,7 @@ export function Planning({ dark, csrfToken, resources: restored, pickResources, 
     {loading ? <p role="status">{t('loading')}</p> : !valid
       ? <p role="status">{t(ids.length > 100 ? 'limit' : byId.size ? 'choose' : 'none')}</p>
       : <ShellCalendar key={view.initialView} today={today} context={context} records={events}
-          setup={{ ...view, options: { ...view.options, ...rangeOptions, timeZone,
+          setup={{ ...view, initialView, options: { ...view.options, ...rangeOptions, timeZone,
             resources: selected.map(row => ({ id: row.id, title: resourceName(row, sections) })) } }}
           open={({ row }) => {
             if (row.relationAccess?.booking?.canOpen && row.values.bookingId) {

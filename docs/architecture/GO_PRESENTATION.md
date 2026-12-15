@@ -20,7 +20,7 @@ The [root limit](RECORDS.md#root-record-limit) applies across all streams in the
 
 ## Kanban
 
-Both `POST /kanban` and `POST /kanban/move` require a filterable, fixed-choice `enum` as `groupBy`. Column values are option keys or null. Boolean fields remain available for filtering and analytics. Send `POST /kanban` with columns in display order. Each entry in `columns` in the response is a table page with its own `total` and optional `nextCursor`. To load more for one column send just that column with `cursor` and the unchanged base query. A null value selects readable empty values. Use the record schema for configured options.
+Both `POST /kanban` and `POST /kanban/move` require a filterable single-select `enum` as `groupBy`. Catalogs can be fixed or extensible. Column values are option keys or null. Boolean fields remain available for filtering and analytics. Send `POST /kanban` with columns in display order. Each entry in `columns` in the response is a table page with its own `total` and optional `nextCursor`. To load more for one column send just that column with `cursor` and the unchanged base query. A null value selects readable empty values. Use the record schema for configured options.
 
 ```json
 {"object":"Deal","groupBy":"phase","columns":[{"value":"new"},{"value":"done"},{"value":null}],"query":{"fields":["name","rank"],"sort":[{"field":"rank"}],"limit":10}}
