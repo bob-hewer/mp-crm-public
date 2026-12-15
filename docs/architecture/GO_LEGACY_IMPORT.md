@@ -38,6 +38,16 @@ Use `/preview?restore=true` and `/apply?restore=true&digest=…`. Both calls req
 
 The [planner](../../mp-backend/internal/core/transfer/restore.go) resolves identities and validates definitions. The [publisher](../../mp-backend/internal/core/metadata/publication/restore.go) holds the metadata publication lock and compiles the installation overrides. [PostgreSQL](../../mp-backend/internal/postgres/restore.go) rechecks the revision and the human administrator's authority within the publication transaction. Use a fresh installation with its initial administrator, built-in system user and General role. Existing custom record objects, additional identities, layouts and workflow drafts cause a conflict. The transaction marks the installation as migrated on its registration row. A rollback clears the claim. A second whole-system migration conflicts even when the first changed only a profile or its history and left the catalog revision unchanged. An existing preference value, such as the language chosen during setup, takes precedence over a competing value. See [metadata recovery](GO_METADATA.md#file-versions-and-manual-recovery) for the source journal.
 
+Whole-system preview and apply distinguish HTTP 409 responses by code. The transfer never empties the trash automatically.
+
+| Code | Meaning and recovery |
+| --- | --- |
+| `restore_task_trash` | Only deleted tasks block the transfer. The browser links to task trash in a new tab to preserve the selected ZIP. If the administrator confirms [permanent removal](RECORDS.md#emptying-the-trash), wait for completion and preview again. |
+| `restore_not_empty` | Existing data or configuration blocks a complete transfer. Choose an unused destination or review individual sections. |
+| `restore_already_applied` | A full transfer already committed. Repeating it is blocked. |
+| `restore_preview_stale` | The submitted archive or catalog no longer matches the preview. Preview again. |
+| `restore_conflict` | Another collision occurred while preparing or writing the data. This alone does not establish that the destination was in use. |
+
 Preview exercises the database writes, including constraints, workflow publication and the schema change, then rolls the transaction back. Apply repeats the checks and commits the catalog and records together. The reader keeps the archive and decoded sections in memory. Processing is synchronous and may require several times the expanded size. A timeout or lost response requires checking the destination before retrying.
 
 | Source | Destination and limits |

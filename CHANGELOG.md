@@ -89,6 +89,8 @@ Published sections describe their respective releases. For current installation 
 
 ### Fixed
 
+- [Trash](docs/architecture/RECORDS.md#trash-and-restoration) is accessible from every workspace page. Administrators can permanently delete a record or empty one object’s trash after confirmation. A full ZIP transfer blocked by deleted tasks links directly to the affected trash.
+
 - CRM opens Home when the menu has no visible objects, including on a new installation with Tasks enabled.
 - [ZIP v1 migration](docs/architecture/GO_LEGACY_IMPORT.md) restores supported administrative permissions, button definitions and the active board order. The report lists all distinct warning locations and identifies obsolete board positions by record and column.
 

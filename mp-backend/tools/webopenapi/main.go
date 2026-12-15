@@ -319,6 +319,12 @@ func browserSchemas() map[string]obj {
 	grant["then"] = obj{"properties": obj{"scope": obj{"const": "all"}}, "maxProperties": 3, "description": "Unlock protected fields for ordinary authorized operations on this object. Omit the grant to disable it."}
 	roleActions := obj{"type": "object", "additionalProperties": str, "properties": obj{metadata.ProtectedFieldsAction: obj{"type": "string", "enum": []string{"none", "all"}, "default": "none"}}}
 	return map[string]obj{
+		"TrashCount": object([]string{"object", "total"}, obj{
+			"object": str, "total": obj{"type": "integer", "minimum": 1},
+		}),
+		"TrashSummary": object([]string{"items"}, obj{
+			"items": obj{"type": "array", "items": ref("TrashCount")},
+		}),
 		"UpsertConflict": {
 			"type": "object", "additionalProperties": false,
 			"required": []string{"id", "createdAt", "values", "actorId", "reason"},
@@ -473,6 +479,11 @@ func browserOperation(r endpoint) obj {
 		return obj{"name": name, "in": location, "description": desc, "schema": obj{"type": kind}}
 	}
 	switch r.path {
+	case "/trash":
+		success["content"] = jsonContent(ref("TrashSummary"))
+		for _, code := range []string{"400", "401", "403", "503"} {
+			responses[code] = webError(code)
+		}
 	case "/admin/api-keys":
 		if r.method == http.MethodGet {
 			success["content"] = jsonContent(ref("KeyPage"))

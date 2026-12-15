@@ -31,7 +31,7 @@ func (a *Archive) Process(ctx context.Context, p access.Principal, choice Select
 		return Review{}, err
 	}
 	if choice.Restore {
-		return a.restore(ctx, p, publisher, out, confirm != "")
+		return a.restore(ctx, p, publisher, repo, out, confirm != "")
 	}
 	definitions := map[string][]byte{}
 	for key, data := range selected {

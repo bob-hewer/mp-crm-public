@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/transfer"
 	"mpcrm/internal/iam"
@@ -26,11 +27,24 @@ func (s *restoreSession) AuthenticateSession(ctx context.Context, token string) 
 	return session, err
 }
 
-type restoreFixture struct{ *configurationFixture }
+type restoreFixture struct {
+	*configurationFixture
+	failure error
+}
+
+func (f *configurationFixture) InspectRestore(_ context.Context, p iam.Principal, base string) error {
+	if p.SubjectID != transferRecord || base != f.catalog.Digest() {
+		return records.ErrInvalid
+	}
+	return nil
+}
 
 func (f *restoreFixture) RestoreArchive(_ context.Context, p iam.Principal, base string, plan *transfer.RestorePlan, apply bool) (string, error) {
 	if p.SubjectID != transferRecord || base != f.catalog.Digest() || len(plan.Sections) != 3 {
 		return "", records.ErrInvalid
+	}
+	if f.failure != nil {
+		return "", f.failure
 	}
 	if apply {
 		f.writes++
@@ -80,7 +94,8 @@ func browserArchive(t *testing.T, extra string) string {
 func TestLegacyImportBrowserRestore(t *testing.T) {
 	rt, fixture := configurationRouter(t)
 	rt.sessions = new(restoreSession)
-	rt.metadataProvider = &restoreFixture{fixture}
+	restore := &restoreFixture{configurationFixture: fixture}
+	rt.metadataProvider = restore
 	rt.isAdministrator = func(_ context.Context, p iam.Principal) (bool, error) {
 		return fixture.admin && p.SubjectID == transferRecord, nil
 	}
@@ -140,8 +155,26 @@ func TestLegacyImportBrowserRestore(t *testing.T) {
 	apply := "apply?restore=true&digest=" + preview.Digest
 	post(apply+"&digest="+preview.Digest, archive, 400)
 	post(apply+"&section=records:Deal", archive, 400)
-	post("apply?section=records:Deal&digest="+preview.Digest, archive, 409)
-	post(apply, browserArchive(t, "settings"), 409)
+	conflict := func(op, data, code string) {
+		t.Helper()
+		if got := strings.TrimSpace(post(op, data, 409)); got != `{"error":"`+code+`"}` {
+			t.Fatalf("want %s, got %s", code, got)
+		}
+	}
+	conflict("apply?section=records:Deal&digest="+preview.Digest, archive, "import_conflict")
+	conflict(apply, browserArchive(t, "settings"), "restore_preview_stale")
+	for failure, code := range map[error]string{
+		transfer.ErrRestoreTaskTrash:      "restore_task_trash",
+		transfer.ErrRestoreNotEmpty:       "restore_not_empty",
+		transfer.ErrRestoreAlreadyApplied: "restore_already_applied",
+		metadata.ErrRevisionConflict:      "restore_preview_stale",
+		records.ErrConflict:               "restore_conflict",
+	} {
+		restore.failure = fmt.Errorf("private source: %w", failure)
+		conflict("preview?restore=true", archive, code)
+		conflict(apply, archive, code)
+	}
+	restore.failure = nil
 	if fixture.writes != 0 || fixture.inspections != 1 {
 		t.Fatal("unconfirmed restore")
 	}

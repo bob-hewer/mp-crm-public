@@ -14,6 +14,8 @@ The workspace and entry theme responses both identify the administrator. The wor
 
 Each API operation checks its own [access policy](ACL.md). The settings route offers object configuration even when the catalog has no visible entries. The [object manager](GO_METADATA.md#browser-object-builder) uses `/crm/settings` for the directory, `/crm/settings/new` for creation and `/crm/settings/:object` for editing. A successful publication invalidates cached projections and opens the object. Archiving an object or transferring definitions returns to the directory.
 
+The trash button always opens `/crm/trash`, independently of the current list, record, dashboard or settings page. The [overview](../../mp-frontend/src/workspace/TrashOverview.tsx) shows the [counts of deleted records](RECORDS.md#trash-and-restoration) by object. The sidebar lists readable objects from the authorized catalog, grouped by module, including empty destinations. User accounts have no trash. Choose an object to open `/crm/trash/:object`. The earlier `/crm/:object/trash` address redirects to the same destination.
+
 ## Building the workspace
 
 1. Load the [authorized object catalog](QUERY_API_GO.md#object-catalog-and-row-actions) through `GET /api/web/records`. Build the ordinary object menu from `items` with `navigation:true`. Key entries by `object` and use the label where present. Skip field schemas and counts until a destination needs them.

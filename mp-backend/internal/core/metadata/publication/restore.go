@@ -29,7 +29,7 @@ func (s *Service) RestoreArchive(ctx context.Context, p access.Principal, base s
 	}
 	for key := range current.RecordObjects() {
 		if current.InstanceObject(key) {
-			return "", records.ErrConflict
+			return "", transfer.ErrRestoreNotEmpty
 		}
 	}
 	var src sources
@@ -48,7 +48,7 @@ func (s *Service) RestoreArchive(ctx context.Context, p access.Principal, base s
 	}
 	for role := range plan.Roles {
 		if src.roles[role] != "" {
-			return "", records.ErrConflict
+			return "", transfer.ErrRestoreNotEmpty
 		}
 	}
 	maps.Copy(src.roles, plan.Roles)

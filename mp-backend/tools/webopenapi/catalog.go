@@ -5,6 +5,7 @@ package main
 type endpoint struct{ method, path, summary, status, body string }
 
 var browserOperations = []endpoint{
+	{"GET", "/trash", "Count visible deleted records by object, omitting empty groups", "200", ""},
 	{"GET", "/workspace", "Read workspace defaults and personal preferences", "200", ""},
 	{"PUT", "/admin/workspace", "Replace instance workspace defaults as administrator", "200", "WorkspaceDefaults"},
 	{"PUT", "/workspace/preferences", "Replace personal workspace preferences at observed revisions", "200", "WorkspaceChange"},

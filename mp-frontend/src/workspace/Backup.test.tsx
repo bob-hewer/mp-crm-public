@@ -130,9 +130,36 @@ it('blocks incomplete or duplicate section lists and reports individual conflict
   expect(document.body).not.toHaveTextContent('private value')
   await click('Preview import')
   await click('Apply transfer')
-  expect(await screen.findByRole('alert')).toHaveTextContent(/requires a new installation/)
+  expect(await screen.findByRole('alert')).toHaveTextContent(/conflict/i)
   expect(screen.queryByRole('button', { name: 'Apply transfer' })).toBeNull()
   expect(calls).toHaveBeenCalledTimes(7)
+})
+
+it('links to task trash without losing the ZIP or applying it on retry', async () => {
+  const { calls, file } = await mount(Response.json(entire),
+    Response.json({ error: 'restore_task_trash' }, { status: 409 }), Response.json(restored))
+  await click('Preview import')
+  expect(await screen.findByRole('alert')).toHaveTextContent(/deleted tasks/i)
+  const link = screen.getByRole('link', { name: /task trash/i })
+  expect(link).toHaveAttribute('href', '/crm/trash/Task')
+  expect(link).toHaveAttribute('target', '_blank')
+  await click('Preview import')
+  expect(await screen.findByRole('button', { name: 'Apply transfer' })).toBeVisible()
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(calls.mock.calls[2][1].body).toBe(file)
+  expect(calls).toHaveBeenCalledTimes(3)
+})
+
+it.each([
+  ['restore_preview_stale', /preview again/i],
+  ['restore_already_applied', /already completed/i],
+  ['restore_not_empty', /existing data/i],
+  ['restore_conflict', /conflict/i],
+])('distinguishes full transfer conflict %s', async (error, description) => {
+  await mount(Response.json(entire), Response.json({ error }, { status: 409 }))
+  await click('Preview import')
+  expect(await screen.findByRole('alert')).toHaveTextContent(description)
+  expect(screen.queryByRole('link', { name: /task trash/i })).toBeNull()
 })
 
 it('keeps omissions visible after the receipt and revision check, including archives without partial sections', async () => {

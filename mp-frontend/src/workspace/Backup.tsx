@@ -64,7 +64,16 @@ type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
 function importProblem(error: unknown, applying: boolean, complete: boolean) {
   if (error instanceof RecordRequestError) {
     if (error.status === 403) return 'denied'
-    if (error.status === 409) return complete ? 'restoreConflict' : 'conflict'
+    if (error.status === 409) {
+      if (!complete) return 'conflict'
+      switch (error.code) {
+        case 'restore_task_trash': return 'restoreTaskTrash'
+        case 'restore_not_empty': return 'restoreNotEmpty'
+        case 'restore_already_applied': return 'restoreAlreadyApplied'
+        case 'restore_preview_stale': return 'restorePreviewStale'
+        default: return 'restoreConflict'
+      }
+    }
     if (error.status === 413) return 'invalidFile'
     if (error.status === 415 || error.code === 'invalid_archive') return 'invalidArchive'
     if (error.code === 'missing_import_dependency') return 'missing'
@@ -332,6 +341,8 @@ export function Backup({ dark, csrfToken, embedded, onRestored }: Props) {
           <p className="text-sm wrap-anywhere">{result.objects.join(', ')}</p>
         </CardSection>}
         {error && <Alert tone="error" dark={dark} title={diagnostic ? b(diagnostic) : problem(error)} />}
+        {diagnostic === 'restoreTaskTrash' && <Link className={textClasses('link')} to="/crm/trash/Task"
+          target="_blank" rel="noopener noreferrer">{b('openTaskTrash')}</Link>}
         {!!issues.length && <RecordTable data={issues} rowId={row => String(row.index)}
           label={b('issues')} emptyLabel={t('empty')} virtual={issues.length > 10 ? { height: 320 } : undefined}
           columns={[

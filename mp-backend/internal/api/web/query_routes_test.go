@@ -13,7 +13,41 @@ import (
 type webQueryStore struct {
 	records.Repository
 	records.QueryRepository
+	records.TrashRepository
 	actor iam.Principal
+}
+
+func (s *webQueryStore) TrashSummary(_ context.Context, p iam.Principal) (records.TrashSummary, error) {
+	s.actor = p
+	return records.TrashSummary{Items: []records.TrashCount{{Object: "Task", Total: 3}}}, nil
+}
+
+func TestTrashSummaryRequiresBrowserSession(t *testing.T) {
+	const path = "/trash"
+	route, ok := recordhttp.Match(path)
+	if !ok || !route.BrowserOnly() || route.Methods != "GET" {
+		t.Fatal("trash summary must be browser-only", route)
+	}
+	store := new(webQueryStore)
+	rt := NewRouter(origin, Providers{Sessions: new(testIAM), RecordAPI: &recordhttp.Handler{Repository: store}})
+	cookie := rt.cookie(sessionCookie, "signed-in").Name + "=signed-in"
+	if w := call(rt, "GET", path, ""); w.Code != 401 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	for _, tc := range []struct{ path, body string }{{path + "?object=Task", ""}, {path, "{}"}} {
+		if w := call(rt, "GET", tc.path, tc.body, "Cookie", cookie); w.Code != 400 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	if store.actor.SubjectID != "" {
+		t.Fatal("invalid request reached the repository")
+	}
+	w := call(rt, "GET", path, "", "Cookie", cookie)
+	var summary records.TrashSummary
+	if w.Code != 200 || store.actor.SubjectID != "account" || w.Header().Get("Cache-Control") != "no-store" ||
+		json.Unmarshal(w.Body.Bytes(), &summary) != nil || len(summary.Items) != 1 || summary.Items[0] != (records.TrashCount{Object: "Task", Total: 3}) {
+		t.Fatal(w.Code, w.Body.String())
+	}
 }
 
 func (s *webQueryStore) Search(_ context.Context, p iam.Principal, q records.Search) (records.SearchPage, error) {

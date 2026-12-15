@@ -34,6 +34,7 @@ import { usePlanningLabels } from './planning-labels'
 import { NewResourceCategory } from './NewResourceCategory'
 import { Tasks, useTaskLists } from './Tasks'
 import { Trash } from './Trash'
+import { TrashOverview } from './TrashOverview'
 import { useNavigation } from './navigation'
 import { WorkspaceSearch } from './WorkspaceSearch'
 
@@ -135,7 +136,9 @@ export default function Workspace({ session, appearance }: Props) {
   [result.data, crmEnabled, tasksEnabled])
   const taskMenu = (key: string) => taskObjects.has(key) || planningObjects.has(key)
   const visible = items.filter(item => item.navigation)
-  const current = items.find(item => item.object === object)
+  const trash = object === 'trash'
+  const trashItems = trash ? items.filter(item => item.object !== 'User' && item.actions.includes('read')) : []
+  const current = trash ? trashItems.find(item => item.object === section) : items.find(item => item.object === object)
   const tasks = items.find(item => item.object === 'Task')
   const taskHome = tasks ? 'tasks' : visible.find(item => taskMenu(item.object))?.object
   const available: Section[] = []
@@ -193,7 +196,17 @@ export default function Workspace({ session, appearance }: Props) {
   }
 
   const groups: ShellMenuGroup[] = []
-  if (settings) {
+  if (trash) {
+    for (const [label, entries] of [
+      [labels('crm'), trashItems.filter(item => !taskMenu(item.object) && !identityObjects.has(item.object))],
+      [labels('tasks'), trashItems.filter(item => taskMenu(item.object))],
+      [labels('settings'), trashItems.filter(item => identityObjects.has(item.object))],
+    ] as const) {
+      if (entries.length) groups.push({ label, items: entries.map(item => ({
+        id: item.object, label: pluralName(item), icon: iconFor(item), color: item.color, select: () => go('/trash/' + item.object),
+      })) })
+    }
+  } else if (settings) {
     groups.push({ label: labels('settings'), items: [
       { id: 'general', label: setting('general'), icon: IconSettings, select: () => go('/general') },
       { id: 'profile', label: t('profile'), icon: IconUser, select: () => go('/profile') },
@@ -270,7 +283,6 @@ export default function Workspace({ session, appearance }: Props) {
       })),
     })
   }
-  const trash = !!current && section === 'trash'
   const createItem = categoryRoute ? category && resourceItem : object === 'tasks' ? tasks : current
   async function create() {
     if (!createItem || opening) return
@@ -306,23 +318,24 @@ export default function Workspace({ session, appearance }: Props) {
     } catch { setFailed(true) } finally { setOpening(false) }
   }
   const trail: Crumb[] = []
-  if (current || object === 'tasks' || settings) {
+  if (trash) {
+    if (section) trail.push({ id: 'section', label: labels('trash'), select: () => go('/trash') })
+  } else if (current || object === 'tasks' || settings) {
     trail.push({ id: 'section', label: labels(settings ? 'settings' : selected),
       select: () => settings ? go('/general') : showSection(selected) })
   }
-  const currentPage = object === 'settings' && ['catalogs', 'transfer', 'metadata', 'localization'].includes(section ?? '') ? section : object
+  const nestedSetting = object === 'settings' && ['catalogs', 'transfer', 'metadata', 'localization'].includes(section ?? '')
+  const currentPage = trash || nestedSetting ? section : object
   const activeSetting = settings ? groups.flatMap(group => group.items).find(entry => entry.id === currentPage) : undefined
   trail.push({ id: 'object', label: category ? categoryName(category) : activeSetting?.label || current && pluralName(current) ||
     (object === 'dashboard' ? i18n._('dashboard.title') : object === 'settings' ? t('builder') : object === 'tasks'
-      ? lists.items.find(item => item.id === taskScope)?.label ?? labels('tasks') : labels(selected)),
-    select: trash ? () => go('/' + object) : undefined })
-  if (trash) trail.push({ id: 'trash', label: labels('trash') })
+      ? lists.items.find(item => item.id === taskScope)?.label ?? labels('tasks') : labels(trash ? 'trash' : selected)) })
   const canCreate = !trash && !['record', 'draft'].includes(section ?? '') && createItem?.actions.includes('create')
-  const rail = <SectionRail t={labels} section={settings ? undefined : selected} onSection={showSection}
+  const rail = <SectionRail t={labels} section={settings || trash ? undefined : selected} onSection={showSection}
     available={available}>
     <NotificationBell dark={dark} csrfToken={csrfToken} labels={labels} ready={!!preferences.read.data} />
     <ShellAction action="help" t={labels}>{labels('customize')}</ShellAction>
-    {current && <ShellAction action="trash" t={labels} onClick={() => go('/' + current.object + (trash ? '' : '/trash'))} />}
+    <ShellAction action="trash" t={labels} active={trash} onClick={() => go('/trash')} />
     <ShellAction action="settings" t={labels} active={settings} onClick={() => go('/general')} />
   </SectionRail>
   function selectObject(key?: string) { go('/settings' + (key ? '/' + key : '')) }
@@ -357,12 +370,14 @@ export default function Workspace({ session, appearance }: Props) {
           go(categoryPath(id))
         }} />}
       {accounts && admin && <AccountDialog {...screen} close={() => showAccounts(false)} />}
-      {!settings && !calendar && !inTasks && navigation.error && <Alert dark={dark} tone="error" title={navigation.error} />}
+      {!settings && !calendar && !inTasks && !trash && navigation.error && <Alert dark={dark} tone="error" title={navigation.error} />}
       {failed && <Alert dark={dark} tone="error" title={t('error')} />}
       {result.isError ? <><Alert dark={dark} tone="error" title={problem(result.error)} />
         <ButtonControl label={t('reload')} appearance={action} onClick={() => void result.refetch()} /></> :
         !result.data || (!object && preferences.read.isPending) ? <ShellLoading>{t('loading')}</ShellLoading> :
         !object && home ? <Navigate replace to={'/crm/' + home + search + hash} /> :
+        current && !trash && section === 'trash' ? <Navigate replace to={'/crm/trash/' + current.object + search + hash} /> :
+        trash && !section ? <TrashOverview dark={dark} items={trashItems} labels={labels} /> :
         object === 'dashboard' && crmEnabled ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           <Dashboard {...screen} preferences={preferences} items={items} open={open}
             emptyActions={!first && canVisit('settings') && <div className="flex flex-wrap justify-center gap-2">
@@ -441,7 +456,7 @@ function ObjectPage({ preferences, kanbanWidth, subjectId, csrfToken, item, admi
   viewSource: RefObject<ViewSource>
   kanbanWidth: number; subjectId: string; csrfToken: string; item: CatalogItem; admin: boolean; dark: boolean
 }) {
-  const { section, key } = useParams()
+  const { object: route, section, key } = useParams()
   const { state } = useLocation()
   const { object } = item
   const path = '/crm/' + object
@@ -460,11 +475,11 @@ function ObjectPage({ preferences, kanbanWidth, subjectId, csrfToken, item, admi
   }
   if (data.isError) return <><Alert dark={dark} tone="error" title={problem(data.error)} />
     <ButtonControl label={t('reload')} appearance={action} onClick={refresh} /></>
-  const trash = section === 'trash'
+  const trash = route === 'trash'
   const card = (section === 'record' || section === 'draft') && z.guid().safeParse(key).success
   const index = section === 'record' && key ? order.indexOf(key) : -1
   if (section && !card && !trash) return <Navigate replace to={path} />
-  if (trash) return data.data ? <Trash dark={dark} csrfToken={csrfToken} schema={data.data} /> : <ShellLoading>{t('loading')}</ShellLoading>
+  if (trash) return data.data ? <Trash dark={dark} csrfToken={csrfToken} schema={data.data} item={item} admin={admin} /> : <ShellLoading>{t('loading')}</ShellLoading>
   // Only a list route may start loading views before the schema arrives.
   // Opening a card from a loaded list keeps that list mounted.
   if (card && (!data.data || preferences.read.isPending)) return <ShellLoading>{t('loading')}</ShellLoading>

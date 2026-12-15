@@ -67,6 +67,19 @@ func TestWebContract(t *testing.T) {
 		}
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	t.Run("legacy restore conflicts", func(t *testing.T) {
+		for _, action := range []string{"preview", "apply"} {
+			response := op("/admin/imports/legacy/"+action, "post")["responses"].(obj)["409"]
+			if !strings.Contains(dump(response), "LegacyConflict") {
+				t.Fatal(action, response)
+			}
+		}
+		for _, code := range []string{"import_conflict", "restore_already_applied", "restore_task_trash", "restore_not_empty", "restore_preview_stale", "restore_conflict"} {
+			if !strings.Contains(dump(schemas["LegacyConflict"]), code) {
+				t.Fatal(code, schemas["LegacyConflict"])
+			}
+		}
+	})
 	t.Run("legacy warning details", func(t *testing.T) {
 		review := schemas["LegacyReview"]["properties"].(obj)
 		if review["warnings"] == nil || !strings.Contains(dump(review["warningDetails"]), "LegacyWarningDetail") {
@@ -81,6 +94,14 @@ func TestWebContract(t *testing.T) {
 	t.Run("delegated workspace actions", func(t *testing.T) {
 		if !strings.Contains(dump(schemas["WorkspaceState"]), "adminActions") || strings.Contains(dump(schemas["ThemeState"]), "adminActions") {
 			t.Fatal("missing or misplaced delegation hints")
+		}
+	})
+	t.Run("trash summary", func(t *testing.T) {
+		trash := op("/trash", "get")
+		if dump(trash["security"]) != `[{"session":[]}]` || !strings.Contains(dump(trash["responses"]), "TrashSummary") ||
+			!strings.Contains(dump(schemas["TrashSummary"]), "TrashCount") ||
+			schemas["TrashCount"]["properties"].(obj)["total"].(obj)["minimum"] != 1 || strings.Contains(string(raw), `"/api/v1/trash"`) {
+			t.Fatal("expected browser-only positive trash counts")
 		}
 	})
 	t.Run("deferred browser update", func(t *testing.T) {

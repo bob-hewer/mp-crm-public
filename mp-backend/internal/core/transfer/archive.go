@@ -193,6 +193,9 @@ func (a *Archive) Select(current *metadata.Catalog, actor string, choice Selecti
 	}
 	out.Digest = fmt.Sprintf("%x", sha256.Sum256(raw))
 	if confirm != "" && confirm != out.Digest {
+		if choice.Restore {
+			return out, nil, ErrRestorePreviewStale
+		}
 		return out, nil, records.ErrConflict
 	}
 	return out, selected, nil

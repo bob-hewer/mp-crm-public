@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import { Lifecycle } from './Trash'
+import { Lifecycle, Trash } from './Trash'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -34,6 +34,154 @@ function mount(handler: (path: string, init: RequestInit) => Response) {
 async function click(name: string) {
   fireEvent.click(await screen.findByRole('button', { name }))
 }
+
+const trashed = { ...row, deletedAt: '2026-03-04T10:00:00Z' }
+const prefix = '/api/web/records/Deal/'
+const jobId = 'c012ab44-cbd6-4059-9f48-652fa5490ff4'
+const purgeJob = { action: 'purge', mode: 'chunked', total: 51, processed: 0, state: 'queued', jobId }
+
+function openTrash({
+  admin = true, catalog = true, version = row.version, canPurge = true,
+  page = () => [trashed], respond = () => { throw Error('unexpected command') },
+}: {
+  admin?: boolean; catalog?: boolean; version?: number; canPurge?: boolean
+  page?: (offset: number) => typeof trashed[]
+  respond?: (path: string, init: RequestInit) => Response
+} = {}) {
+  const calls = vi.fn(async (url: string, init: RequestInit) => {
+    const path = url.slice(prefix.length)
+    if (path.startsWith('trash?')) {
+      const offset = Number(new URLSearchParams(path.split('?')[1]).get('offset'))
+      return Response.json({ items: page(offset), limit: 50, offset })
+    }
+    if (path === 'capabilities') {
+      const body = JSON.parse(String(init.body))
+      expect(body.trash).toBe(true)
+      return Response.json({ revision: schema.revision, items: body.ids.map((id: string) =>
+        ({ id, version, actions: canPurge ? ['restore', 'purge'] : ['restore'] })) })
+    }
+    return respond(path, init)
+  })
+  vi.stubGlobal('fetch', calls)
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <Trash dark={false} csrfToken="session" admin={admin} item={{ object: 'Deal', label: 'Deal', navigation: true, actions: catalog ? ['purge'] : [] }}
+      schema={{ ...schema, titleField: 'name', fields: { name: field('name') } }} />
+  </QueryClientProvider></I18nProvider>)
+  return calls
+}
+
+it.each([{ admin: false }, { catalog: false }])('does not expose administrator commands without both grants %o', async options => {
+  openTrash(options)
+  await screen.findByRole('button', { name: 'Restore' })
+  expect(screen.queryByRole('button', { name: 'Delete permanently' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Empty trash' })).toBeNull()
+})
+
+it.each([{ canPurge: false }, { version: 4 }])('requires a matching purge capability on the current record version %o', async options => {
+  const calls = openTrash(options)
+  await screen.findByText('Acme')
+  await waitFor(() => expect(calls).toHaveBeenCalledTimes(2))
+  expect(screen.queryByRole('button', { name: 'Delete permanently' })).toBeNull()
+})
+
+it('confirms one irreversible purge, sends its trash version once and reloads the first page', async () => {
+  let removed = false
+  const calls = openTrash({
+    page: () => removed ? [] : [trashed],
+    respond: () => { removed = true; return new Response(null, { status: 204 }) },
+  })
+  await click('Delete permanently')
+  expect(await screen.findByRole('dialog')).toHaveTextContent(/Acme.*cannot be undone/i)
+  await click('Cancel')
+  expect(removed).toBe(false)
+  await click('Delete permanently')
+  await click('Confirm')
+  await waitFor(() => expect(screen.queryByText('Acme')).toBeNull())
+  const writes = calls.mock.calls.filter(([url]) => url.endsWith('/purge'))
+  expect(writes).toHaveLength(1)
+  const [[url, init]] = writes
+  expect(url).toBe(prefix + 'trash/' + id + '/purge')
+  expect(init.method).toBe('POST')
+  expect(init.headers).toMatchObject({ 'X-CSRF-Token': 'session', 'Idempotency-Key': expect.any(String) })
+  expect(JSON.parse(String(init.body))).toEqual({ version: 5, confirm: true })
+  expect(calls.mock.calls.at(-1)?.[0]).toBe(prefix + 'trash?limit=50&offset=0')
+})
+
+it('keeps a record with required links and refreshes the list on conflict', async () => {
+  const calls = openTrash({ respond: () => Response.json({ error: 'record_in_use' }, { status: 409 }) })
+  await click('Delete permanently')
+  await click('Confirm')
+  expect(await screen.findByRole('alert')).toHaveTextContent(/requires this record/)
+  expect(screen.getByText('Acme')).toBeVisible()
+  expect(calls.mock.calls.filter(([url]) => url.endsWith('offset=0'))).toHaveLength(2)
+})
+
+it('accepts a concurrently emptied trash without polling or deleting later additions', async () => {
+  let submitted = false
+  const calls = openTrash({
+    page: () => submitted ? [] : [trashed],
+    respond() {
+      submitted = true
+      return Response.json({ action: 'purge', mode: 'chunked', total: 0, processed: 0, state: 'succeeded' })
+    },
+  })
+  await screen.findByText('Acme')
+  await click('Empty trash')
+  await click('Confirm')
+  await screen.findByText('No records')
+  expect(screen.getByRole('status')).toHaveTextContent('Trash was already empty')
+  expect(screen.getByRole('button', { name: 'Empty trash' })).toBeDisabled()
+  expect(calls.mock.calls.some(([url]) => url.includes('/bulk/'))).toBe(false)
+})
+
+it('can retry status without queuing a duplicate job after a network failure', async () => {
+  let attempt = 0
+  const calls = openTrash({
+    respond(path) {
+      if (path === 'trash/empty') return Response.json(purgeJob, { status: 201 })
+      if (!attempt++) return new Response(null, { status: 503 })
+      return Response.json({ ...purgeJob, processed: 51, state: 'succeeded' })
+    },
+  })
+  await screen.findByText('Acme')
+  await click('Empty trash')
+  await click('Confirm')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not check the job status')
+  expect(screen.getByRole('button', { name: 'Empty trash' })).toBeDisabled()
+  await click('Retry')
+  await screen.findByText(/51 \/ 51/)
+  expect(calls.mock.calls.filter(([url]) => url === prefix + 'trash/empty')).toHaveLength(1)
+  expect(calls.mock.calls.filter(([url]) => url === prefix + 'bulk/' + jobId)).toHaveLength(2)
+})
+
+it.each(['succeeded', 'failed'])('empties the whole object from the second page and refreshes after %s', async state => {
+  let polls = 0
+  const first = Array.from({ length: 50 }, (_, index) => ({ ...trashed, id: crypto.randomUUID(), values: { ...row.values, name: 'First ' + index } }))
+  const calls = openTrash({
+    page: offset => polls === 2 ? [{ ...trashed, values: { ...row.values, name: 'Later' } }] : offset ? [trashed] : first,
+    respond(path) {
+      if (path === 'trash/empty') return Response.json(purgeJob, { status: 201 })
+      if (path !== 'bulk/' + jobId) throw Error(path)
+      return Response.json({ ...purgeJob, state: ++polls === 1 ? 'running' : state, processed: polls === 2 && state === 'succeeded' ? 51 : 50 })
+    },
+  })
+  await screen.findByText('First 0')
+  await click('Next')
+  await screen.findByText('Acme')
+  await click('Empty trash')
+  expect(await screen.findByRole('dialog')).toHaveTextContent(/Deal.*all pages.*cannot be undone/i)
+  expect(calls.mock.calls.some(([url]) => url.endsWith('/empty'))).toBe(false)
+  await click('Confirm')
+  expect(await screen.findByText(/50 \/ 51/)).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Empty trash' })).toBeDisabled()
+  await screen.findByText('Later', {}, { timeout: 3500 })
+  expect(await screen.findByRole(state === 'failed' ? 'alert' : 'status')).toHaveTextContent(state === 'failed' ? /50 \/ 51/ : /51 \/ 51/)
+  const writes = calls.mock.calls.filter(([url]) => url === prefix + 'trash/empty')
+  expect(writes).toHaveLength(1)
+  expect(writes[0][1].headers).toMatchObject({ 'X-CSRF-Token': 'session', 'Idempotency-Key': expect.any(String) })
+  expect(JSON.parse(String(writes[0][1].body))).toEqual({ confirm: true })
+  expect(calls.mock.calls.filter(([url]) => url.endsWith('offset=0'))).toHaveLength(2)
+})
 
 it('keeps entered values through more validation errors, previews the correction and confirms once', async () => {
   const { calls, done } = mount((path, init) => {

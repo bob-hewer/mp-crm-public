@@ -118,7 +118,7 @@ func TestRestoreArchiveAtomic(t *testing.T) {
 		t.Fatal(preview)
 	}
 	unchanged()
-	if _, err := process(archive, "wrong"); !errors.Is(err, records.ErrConflict) {
+	if _, err := process(archive, "wrong"); !errors.Is(err, records.ErrConflict) || !errors.Is(err, transfer.ErrRestorePreviewStale) {
 		t.Fatal("digest", err)
 	}
 	done, err := process(archive, preview.Digest)
@@ -170,6 +170,9 @@ func TestRestoreArchiveAtomic(t *testing.T) {
 	}
 	if _, err := process(archive, preview.Digest); !errors.Is(err, records.ErrConflict) {
 		t.Fatal("replay", err)
+	}
+	if _, err := process(archive, ""); !errors.Is(err, transfer.ErrRestoreAlreadyApplied) {
+		t.Fatal("completed migration with custom objects", err)
 	}
 }
 
@@ -238,12 +241,74 @@ func TestRestoreArchiveSingleUseWithoutCatalogChange(t *testing.T) {
 		t.Fatal("expected data-only migration", err)
 	}
 	f.launch(t)
-	if _, err = process(preview.Digest); !errors.Is(err, records.ErrConflict) {
+	if _, err = process(preview.Digest); !errors.Is(err, records.ErrConflict) || !errors.Is(err, transfer.ErrRestoreAlreadyApplied) {
 		t.Fatal("duplicate migration after restart", err)
 	}
-	if _, err = process(""); !errors.Is(err, records.ErrConflict) {
+	if _, err = process(""); !errors.Is(err, records.ErrConflict) || !errors.Is(err, transfer.ErrRestoreAlreadyApplied) {
 		t.Fatal("installation already migrated", err)
 	}
+}
+
+func TestRestoreArchiveTargetConflicts(t *testing.T) {
+	f := publishedFactoryFixture(t)
+	ctx := t.Context()
+	type obj = map[string]any
+	admin := records.NewID()
+	archive := migrationArchive(t, obj{
+		"access":       obj{},
+		"records:User": obj{admin: obj{"identity": obj{"id": admin}, "values": obj{"record_id": admin, "isSystemAdministrator": true}, "relations": obj{}}},
+	})
+	process := func(digest string) (transfer.Review, error) {
+		return archive.Process(ctx, f.actor, transfer.Selection{Restore: true}, digest, f.catalog, f.repo)
+	}
+	preview, err := process("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked := func(digest string, want error) {
+		t.Helper()
+		if _, err := process(digest); !errors.Is(err, records.ErrConflict) || !errors.Is(err, want) {
+			t.Fatalf("want %v, got %v", want, err)
+		}
+	}
+	createTask := func() records.Row {
+		return fCreate(t, f.repo, f.actor, "Task", obj{"name": "Trial", "status": "open"})
+	}
+	trash := func(task records.Row) {
+		t.Helper()
+		if err := f.repo.Delete(ctx, f.actor, "Task", task.ID, task.Version); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := createTask()
+	blocked(preview.Digest, transfer.ErrRestoreNotEmpty)
+	trash(first)
+	blocked(preview.Digest, transfer.ErrRestoreTaskTrash)
+	second := createTask()
+	blocked("", transfer.ErrRestoreNotEmpty)
+	trash(second)
+	blocked("", transfer.ErrRestoreTaskTrash)
+	layout, err := f.repo.PutLayout(ctx, f.actor, "Task", "detail", records.Layout{
+		Revision: f.base, Fields: []string{"name"}, Content: []byte(`[]`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked("", transfer.ErrRestoreNotEmpty)
+	if err = f.repo.DeleteLayout(ctx, f.actor, "Task", "detail", layout.Version); err != nil {
+		t.Fatal(err)
+	}
+	blocked("", transfer.ErrRestoreTaskTrash)
+	tag := fCreate(t, f.repo, f.actor, "TaskTag", obj{"name": "Trial"})
+	if err = f.repo.Delete(ctx, f.actor, "TaskTag", tag.ID, tag.Version); err != nil {
+		t.Fatal(err)
+	}
+	blocked("", transfer.ErrRestoreNotEmpty)
+	if _, err := f.catalog.SubmitAs(ctx, f.actor, f.base, schemaDocument(initialPlanObject)); err != nil {
+		t.Fatal(err)
+	}
+	blocked(preview.Digest, transfer.ErrRestorePreviewStale)
+	blocked("", transfer.ErrRestoreNotEmpty)
 }
 
 func TestRestoreArchiveFormulaTitle(t *testing.T) {

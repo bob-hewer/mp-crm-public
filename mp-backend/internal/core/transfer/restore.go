@@ -3,6 +3,7 @@ package transfer
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -11,6 +12,15 @@ import (
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/utils/jsonutil"
+)
+
+// Keep the ordinary conflict category for callers that do not distinguish
+// reasons for refusing a whole-system restore.
+var (
+	ErrRestoreTaskTrash      = fmt.Errorf("%w: only trashed tasks remain", records.ErrConflict)
+	ErrRestoreNotEmpty       = fmt.Errorf("%w: restore target is not empty", records.ErrConflict)
+	ErrRestoreAlreadyApplied = fmt.Errorf("%w: whole-system restore already applied", records.ErrConflict)
+	ErrRestorePreviewStale   = fmt.Errorf("%w: restore preview no longer matches", records.ErrConflict)
 )
 
 // System transfers and additive imports have separate authority and conflict
@@ -78,15 +88,27 @@ type systemPublisher interface {
 	RestoreArchive(context.Context, access.Principal, string, *RestorePlan, bool) (string, error)
 }
 
-func (a *Archive) restore(ctx context.Context, actor access.Principal, publisher Publisher, review Review, apply bool) (Review, error) {
+type systemRepository interface {
+	InspectRestore(context.Context, access.Principal, string) error
+}
+
+func (a *Archive) restore(ctx context.Context, actor access.Principal, publisher Publisher, repo Repository, review Review, apply bool) (Review, error) {
 	service, ok := publisher.(systemPublisher)
-	if !ok {
+	destination, canInspect := repo.(systemRepository)
+	if !ok || !canInspect {
 		return Review{}, records.ErrUnavailable
 	}
 	if actor.KeyID != "" || !records.ValidID(actor.SubjectID) || actor.SubjectID == access.SystemUserID {
 		return Review{}, records.ErrForbidden
 	}
-	plan, err := a.prepareRestore(publisher.Snapshot(), actor.SubjectID)
+	if err := destination.InspectRestore(ctx, actor, review.Revision); err != nil {
+		return Review{}, err
+	}
+	current := publisher.Snapshot()
+	if current == nil || current.Digest() != review.Revision {
+		return Review{}, ErrRestorePreviewStale
+	}
+	plan, err := a.prepareRestore(current, actor.SubjectID)
 	if err != nil {
 		return Review{}, err
 	}

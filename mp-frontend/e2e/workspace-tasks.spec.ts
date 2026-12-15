@@ -26,6 +26,78 @@ const schema = { ...shared, object: 'Task', fields: {
   outcome: field('outcome', 'long_text'), predecessors: relation('predecessors', 'Task', true),
 } }
 
+test('Trash opens independently from Home, Tasks and settings and confirms both purge scopes', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const rail = page.locator('[data-shell=rail]')
+  const trash = rail.getByRole('button', { name: 'Trash', exact: true })
+  const items = [task, previous].map((id, index) => ({
+    id, version: 5, values: { name: 'Deleted task ' + index }, deletedAt: '2026-02-02T10:10:00Z',
+  }))
+  const purges: string[] = []
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: true, actions: [...actions, 'purge'] },
+    { object: 'Deal', navigation: true, actions: ['read'] },
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/trash', route => route.fulfill({ json: {
+    items: items.length ? [{ object: 'Task', total: items.length }] : [],
+  } }))
+  await page.route('**/api/web/records/Task/trash?*', route => route.fulfill({ json: { items } }))
+  await page.route('**/api/web/records/Task/capabilities', route => {
+    expect(route.request().postDataJSON()).toEqual({ ids: items.map(row => row.id), trash: true })
+    return route.fulfill({ json: { revision: 'r', items: items.map(({ id, version }) => ({ id, version, actions: ['purge'] })) } })
+  })
+  await page.route('**/api/web/records/Task/trash/' + task + '/purge', route => {
+    expect(route.request().method()).toBe('POST')
+    expect(route.request().postDataJSON()).toEqual({ version: 5, confirm: true })
+    expect(route.request().headers()['idempotency-key']).toBeTruthy()
+    purges.push('one')
+    items.shift()
+    return route.fulfill({ status: 204 })
+  })
+  const job = 'bcf53bd8-9349-4bf1-9ab1-e3998997d35e'
+  const queued = { mode: 'chunked', action: 'purge', state: 'queued', total: 1, processed: 0, jobId: job }
+  await page.route('**/api/web/records/Task/trash/empty', route => {
+    expect(route.request().method()).toBe('POST')
+    expect(route.request().postDataJSON()).toEqual({ confirm: true })
+    expect(route.request().headers()['idempotency-key']).toBeTruthy()
+    purges.push('all')
+    return route.fulfill({ status: 201, json: queued })
+  })
+  await page.route('**/api/web/records/Task/bulk/' + job, route => {
+    items.length = 0
+    return route.fulfill({ json: { ...queued, state: 'succeeded', processed: 1 } })
+  })
+  for (const path of ['/crm/dashboard', '/crm/tasks', '/crm/general']) {
+    await page.goto(path)
+    await trash.click()
+    await expect(page).toHaveURL('/crm/trash')
+    await expect(trash).toHaveAttribute('aria-current', 'page')
+    await expect(page.getByTestId('work-area').getByRole('link', { name: /Tasks/ })).toBeVisible()
+  }
+  await page.getByTestId('work-area').getByRole('link', { name: /Tasks/ }).click()
+  await expect(page).toHaveURL('/crm/trash/Task')
+  const row = page.getByRole('row', { name: /Deleted task 0/ })
+  const remove = row.getByRole('button', { name: 'Delete permanently' })
+  const dialog = page.getByRole('dialog')
+  await remove.click()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  expect(purges).toEqual([])
+  await remove.click()
+  await dialog.getByRole('button', { name: 'Confirm' }).click()
+  await expect(row).toHaveCount(0)
+  await expect(page.getByText('Deleted task 1')).toBeVisible()
+  await page.getByRole('button', { name: 'Empty trash' }).click()
+  expect(purges).toEqual(['one'])
+  await dialog.getByRole('button', { name: 'Confirm' }).click()
+  await expect(page.getByText('No records', { exact: true })).toBeVisible()
+  expect(purges).toEqual(['one', 'all'])
+  await trash.click()
+  await expect(page.getByText('Trash is empty', { exact: true })).toBeVisible()
+})
+
 test('the task board inherits manual order and can return to the saved automatic sort', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const record = { id: task, version: 1, values: { name: 'Send designs', status: 'open' } }

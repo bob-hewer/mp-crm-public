@@ -25,6 +25,12 @@ func transferSchemas() map[string]obj {
 	schemas := map[string]obj{
 		"LegacySections": {"type": "object", "required": []string{"selected", "unsupported"}, "properties": obj{"restoreAvailable": obj{"type": "boolean"}, "selected": list, "unsupported": list}},
 		"LegacyArchive":  {"type": "string", "format": "binary", "description": "MP_CRM v1 ZIP, up to 128 MiB compressed and 512 MiB expanded."},
+		"LegacyConflict": {
+			"type": "object", "additionalProperties": false, "required": []string{"error"},
+			"properties": obj{"error": obj{"type": "string", "enum": []string{
+				"import_conflict", "restore_already_applied", "restore_not_empty", "restore_task_trash", "restore_preview_stale", "restore_conflict",
+			}}},
+		},
 		"LegacyWarningLocation": {
 			"type": "object", "additionalProperties": false,
 			"description": "Distinct configuration keys and affected Kanban record identifiers. Locations exclude free-form values, labels and expressions.",
@@ -138,6 +144,10 @@ func transferParameters(r endpoint, params []any, success, responses obj) []any 
 	if r.path == transferPath+"sections" {
 		success["content"] = jsonContent(ref("LegacySections"))
 		return params
+	}
+	responses["409"] = obj{
+		"description": "Selective imports return import_conflict. A full restore distinguishes a completed migration, an occupied destination, tasks in the trash as the sole blocker, a stale preview and other data conflicts.",
+		"content":     jsonContent(ref("LegacyConflict")),
 	}
 	values := obj{"type": "array", "items": obj{"type": "string"}}
 	params = append(params, obj{"name": "restore", "in": "query", "description": "Transfer the complete system to a fresh installation. Cannot be combined with section or replace.", "schema": obj{"type": "boolean", "enum": []bool{true}}}, obj{"name": "section", "in": "query", "description": "Repeat for each entity:name or records:name section. Explicit selection is required to apply when unsupported sections are present.", "schema": values}, obj{"name": "replace", "in": "query", "description": "Repeat sourceUUID:targetUUID for external references.", "schema": values})

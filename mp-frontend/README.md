@@ -39,7 +39,7 @@ Compose mounts the source, translations, public assets, HTML entry and Vite conf
 | `/crm/audit` | Administrators and delegated audit readers can browse record history by event, object and record ID. |
 | `/crm/:object` | Load permitted [view tabs](../docs/architecture/RECORD_VIEWS.md#connected-workspace), fields and records. This also applies to `/crm/Task`. Choose New record to allocate a private draft. |
 | `/crm/:object/record/:id`, `/crm/:object/draft/:id` | Open a saved card or resume a draft in the object workspace. Expand the card to fill the work area. |
-| `/crm/:object/trash` | Review archived records and available lifecycle actions. |
+| `/crm/trash`, `/crm/trash/:object` | Open [Trash](../docs/architecture/NAVIGATION.md#entry-and-route-ownership) from any workspace page. Select an object to review, restore or permanently delete records with the required permissions. |
 | `/crm/settings`, `/crm/settings/new`, `/crm/settings/:object` | Open the [object manager](../docs/architecture/GO_METADATA.md#browser-object-builder), create an object, edit its definition or change supported permissions for General. Use the manager to [transfer definitions](../docs/architecture/RECORD_EXCHANGE.md#portable-configuration) between installations. |
 
 Drag the right edge of the main menu to resize it. On narrow screens the expanded menu overlays the workspace. [Search](../docs/architecture/CLIENT_RUNTIME.md#search-favorites-and-notifications) groups matches for the current object and other objects. **All results** shows all matches in that group from the first 200 results. The notifications dialog has separate tabs for the inbox and favorites.

@@ -119,10 +119,17 @@ func (h *Handler) recordOperation(w http.ResponseWriter, r *http.Request, p iam.
 		}
 		caps, err := repo.Capabilities(ctx, p, path.Object, ids, trash)
 		return Result{200, caps}, err
-	case "trash", "trashed":
+	case "trash", "trashed", "trash_summary":
 		repo, ok := h.Repository.(records.TrashRepository)
 		if !ok {
 			return Result{}, records.ErrUnavailable
+		}
+		if path.operation == "trash_summary" {
+			if p.KeyID != "" {
+				return Result{}, records.ErrNotFound
+			}
+			summary, err := repo.TrashSummary(ctx, p)
+			return Result{http.StatusOK, summary}, err
 		}
 		if path.ID != "" {
 			row, err := repo.GetTrash(ctx, p, path.Object, path.ID)

@@ -47,6 +47,69 @@ func verifyTrashMarkers(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) err
 
 var _ records.TrashRepository = (*RecordRepository)(nil)
 
+func (r *RecordRepository) TrashSummary(ctx context.Context, p access.Principal) (records.TrashSummary, error) {
+	if p.KeyID != "" {
+		return records.TrashSummary{}, records.ErrForbidden
+	}
+	out := records.TrashSummary{Items: []records.TrashCount{}}
+	err := r.run(ctx, p, func(t *recordTx) error {
+		if _, err := t.readWithWriteScope(""); err != nil {
+			return err
+		}
+		// Discover only nonempty objects in this snapshot. Administrator
+		// counts need no row predicate. Other readers use the exact same
+		// scope and private-list checks as readTrash, in a single batch.
+		rows, err := t.Query(ctx, `SELECT i.object_key, count(*) FROM `+lifecycle+` l
+ JOIN `+accountIdentities+` i USING (id)
+ WHERE l.deleted_at IS NOT NULL AND i.object_key <> 'User'
+ GROUP BY i.object_key ORDER BY i.object_key COLLATE "C"`)
+		if err != nil {
+			return err
+		}
+		counts, err := pgx.CollectRows(rows, pgx.RowToStructByPos[records.TrashCount])
+		if err != nil {
+			return err
+		}
+		batch := new(pgx.Batch)
+		for i := range counts {
+			item := &counts[i]
+			if !t.cat.HasRecordObject(item.Object) || !t.cat.ObjectUse(item.Object).Visible {
+				item.Total = 0
+				continue
+			}
+			d, err := t.decision(item.Object)
+			if err != nil {
+				return err
+			}
+			if !d.AllowsObject(item.Object, "read") {
+				item.Total = 0
+				continue
+			}
+			if !d.Admin {
+				plan := t.trashSelection(item.Object)
+				batch.Queue("SELECT count(*)"+plan.tables+plan.from, plan.args...).QueryRow(func(row pgx.Row) error {
+					return row.Scan(&item.Total)
+				})
+			}
+		}
+		if batch.Len() > 0 {
+			if err := t.SendBatch(ctx, batch).Close(); err != nil {
+				return err
+			}
+		}
+		for _, item := range counts {
+			if item.Total > 0 {
+				out.Items = append(out.Items, item)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return records.TrashSummary{}, err
+	}
+	return out, nil
+}
+
 func (r *RecordRepository) ListTrash(ctx context.Context, p access.Principal, object string, options records.ListOptions) ([]records.TrashedRow, error) {
 	if options.Limit < 1 || options.Limit > records.MaxRequestRecords || options.Offset < 0 {
 		return nil, records.ErrInvalid
