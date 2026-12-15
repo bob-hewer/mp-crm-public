@@ -1,0 +1,478 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"mpcrm/internal/core/expressions"
+	"mpcrm/internal/core/fieldtypes"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/iam"
+)
+
+const (
+	queryPageBytes = 4 << 20
+	maxQueryChunk  = 100
+)
+
+func validSearch(s string) bool {
+	return strings.TrimSpace(s) != "" && utf8.ValidString(s) && utf8.RuneCountInString(s) <= 256 && !strings.ContainsRune(s, 0)
+}
+
+func validQuery(q records.Query) bool {
+	return q.Limit >= 1 && q.Limit <= records.MaxRequestRecords && len(q.Fields) <= 1000 && len(q.Sort) <= 5 &&
+		(!q.CountOnly || q.Cursor == "" && len(q.RelatedFields) == 0) && (q.Search == "" || validSearch(q.Search))
+}
+
+func (r *RecordRepository) Query(ctx context.Context, p iam.Principal, object string, q records.Query) (records.QueryPage, error) {
+	if q.Limit == 0 {
+		q.Limit = records.DefaultPageSize
+	}
+	if !validQuery(q) {
+		return records.QueryPage{}, records.ErrInvalid
+	}
+	var page records.QueryPage
+	err := r.run(ctx, p, func(t *recordTx) error {
+		if err := t.allow(object, "read"); err != nil {
+			return err
+		}
+		var err error
+		page, err = t.queryPage(object, q)
+		return err
+	})
+	if err != nil {
+		return records.QueryPage{}, err
+	}
+	return page, nil
+}
+
+func (t *recordTx) queryPage(object string, q records.Query) (records.QueryPage, error) {
+	plan, err := t.querySelection(object, &q)
+	if err != nil {
+		return records.QueryPage{}, err
+	}
+	return t.pageFromSelection(object, q, plan)
+}
+
+// The table, board, calendar, metrics and activity share projection checks,
+// active rows, SQL permissions, the filter compiler and title search.
+func (t *recordTx) querySelection(object string, q *records.Query) (selection, error) {
+	plan := t.baseSelection(object)
+	plan.includeAvatar = q.IncludeAvatar
+	plan.includeCover = q.IncludeCover
+	plan.source = q.Source
+	if q.CandidateField != "" && q.Fields == nil {
+		var title string
+		q.Fields = []string{}
+		if json.Unmarshal(t.defs.Objects[object].Settings["titleField"], &title) == nil && records.ReadableField(t.cat, t.actor, object, title) && t.decisions[object].Permits("read", metadata.AnyScope, title) {
+			q.Fields = append(q.Fields, title)
+		}
+	}
+	if q.Fields != nil {
+		plan.fields = make(map[string]bool, len(q.Fields))
+		for _, key := range q.Fields {
+			if _, ok := t.defs.Objects[object].Fields[key]; !ok || plan.fields[key] || !records.ReadableField(t.cat, t.actor, object, key) || !t.decisions[object].Permits("read", metadata.AnyScope, key) {
+				return plan, records.ErrInvalid
+			}
+			plan.fields[key] = true
+		}
+	}
+	var predicate string
+	var err error
+	if q.CandidateField != "" {
+		predicate, err = t.candidateFilter(object, *q, &plan)
+	} else {
+		predicate, err = t.queryFilter(object, q.Filter, q.FilterText, &plan)
+	}
+	if err != nil {
+		return plan, err
+	}
+	plan.from += " AND (" + predicate + ")"
+	if q.Search != "" {
+		if _, err := t.matchTitle(object, q.Search, &plan); err != nil {
+			return plan, err
+		}
+	}
+	return plan, nil
+}
+
+func (t *recordTx) pageFromSelection(object string, q records.Query, plan selection) (records.QueryPage, error) {
+	page := records.QueryPage{Items: []records.Row{}}
+	countArgs := plan.args
+	order, err := t.queryOrder(object, q, &plan)
+	if err != nil {
+		return page, err
+	}
+	// A live reselection can keep the anchor issued for its old columns.
+	// All other inputs, including sort, predicates, actor and catalog, must
+	// still match. Subsequent cursors use the new projection as usual.
+	anchor := order
+	if old := plan.cursorProjection; old != nil && q.Cursor != "" {
+		previous := q
+		previous.Fields, previous.RelatedFields = old.Fields, old.RelatedFields
+		previous.IncludeAvatar, previous.IncludeCover = old.IncludeAvatar, old.IncludeCover
+		anchor.fingerprint, err = t.queryFingerprint(object, previous)
+		if err != nil {
+			return page, err
+		}
+	}
+	pos, err := anchor.decode(q.Cursor)
+	if err != nil {
+		return page, err
+	}
+	// Count the whole selection before seeking, even on an empty final page.
+	if q.IncludeTotal || q.CountOnly {
+		var total int64
+		if err := t.QueryRow(t.ctx, "SELECT count(*)"+plan.tables+plan.from, countArgs...).Scan(&total); err != nil {
+			return page, err
+		}
+		page.Total = &total
+	}
+	if q.CountOnly {
+		return page, nil
+	}
+	return t.readQueryPage(object, q, plan, order, pos, page)
+}
+
+// Encoder writes the same escaped JSON as Marshal plus one newline.
+// Count bytes without allocating a second copy of every encoded row.
+type rowSize int
+
+func (n *rowSize) Write(p []byte) (int, error) { *n += rowSize(len(p)); return len(p), nil }
+
+// A byte can expand to a six-byte JSON escape, including in object keys.
+// Cap the multiplication once the string alone would exhaust the page.
+func escapedBound(s string) int { return 6 * min(len(s), queryPageBytes) }
+
+// Projected multi-links can nest an image descriptor inside an array of
+// tuples. Deeper documents and unfamiliar types use the real encoder.
+func queryValueBound(value any, depth int) int {
+	if depth > 4 {
+		return queryPageBytes + 1
+	}
+	switch v := value.(type) {
+	case nil, bool:
+		return 5
+	case int, int64:
+		return 20
+	case string:
+		return 2 + escapedBound(v)
+	case map[string]any:
+		n := 4 // braces or null
+		for key, item := range v {
+			n += 4 + escapedBound(key) + queryValueBound(item, depth+1)
+			if n > queryPageBytes {
+				break
+			}
+		}
+		return n
+	case []any:
+		n := 4 // brackets or null
+		for _, item := range v {
+			n += 1 + queryValueBound(item, depth+1)
+			if n > queryPageBytes {
+				break
+			}
+		}
+		return n
+	default:
+		return queryPageBytes + 1
+	}
+}
+
+func imageBound(v *fieldtypes.ImageVariant) int {
+	if v == nil {
+		return 0
+	}
+	// Include the longer "avatar" key and 20 bytes per dimension.
+	return len(`,"avatar":{"id":"","width":0,"height":0}`) + 40 + escapedBound(v.ID)
+}
+
+func queryPageBound(rows []records.Row, remaining int) (int, bool) {
+	for _, row := range rows {
+		if len(row.Warnings) > 0 || len(row.RuleStates) > 0 {
+			return 0, false
+		}
+		remaining -= 64 + escapedBound(row.ID) + queryValueBound(row.Values, 0) // fixed keys, quotes, braces and version
+		remaining -= imageBound(row.Avatar) + imageBound(row.Cover)
+		if len(row.RelatedValues) > 0 {
+			remaining -= len(`,"relatedValues":`) + queryValueBound(row.RelatedValues, 0)
+		}
+		if len(row.RelationAccess) > 0 {
+			remaining -= len(`,"relationAccess":{}`)
+			for key, link := range row.RelationAccess {
+				remaining -= len(`"":{"canOpen":false},`) + escapedBound(key) + imageBound(link.Avatar) + imageBound(link.Cover)
+				if remaining < 0 {
+					return 0, false
+				}
+			}
+		}
+		if remaining < 0 {
+			return 0, false
+		}
+	}
+	return remaining, true
+}
+
+type queryPageBudget struct {
+	remaining int
+	exact     bool
+}
+
+// Return the accepted row count and a hint for the next SQL fetch. An
+// estimate can save encoding work, but must never shorten a page or force
+// smaller fetches. Switch to exact accounting at most once per page.
+func (b *queryPageBudget) take(previous, rows []records.Row, final bool) (int, int, error) {
+	if len(rows) == 0 {
+		return 0, 0, nil
+	}
+	if !b.exact {
+		left, ok := queryPageBound(rows, b.remaining)
+		meanBound := (b.remaining - left) / len(rows)
+		if ok && (final || left >= maxQueryChunk*meanBound) {
+			b.remaining = left
+			return len(rows), maxQueryChunk, nil
+		}
+	}
+	var size rowSize
+	encoder := json.NewEncoder(&size)
+	if !b.exact {
+		for i := range previous {
+			if err := encoder.Encode(&previous[i]); err != nil {
+				return 0, 0, err
+			}
+		}
+		b.remaining = queryPageBytes - int(size) + len(previous) // exclude one newline per row
+		b.exact = true
+	}
+	before := b.remaining
+	for i := range rows {
+		size = 0
+		if err := encoder.Encode(&rows[i]); err != nil {
+			return 0, 0, err
+		}
+		n := int(size) - 1
+		if n > b.remaining {
+			return i, 0, nil
+		}
+		b.remaining -= n
+	}
+	mean := (before - b.remaining) / len(rows)
+	return len(rows), min(maxQueryChunk, b.remaining/mean+1), nil
+}
+
+// Start with a small sample for free-form documents. The component is only
+// a cost hint, never a validation or size limit. Ordinary list projections
+// keep the single-round-trip path for up to 100 rows.
+func (t *recordTx) initialQueryChunk(object string, plan selection, related *relatedPlan) int {
+	large := func(f metadata.Field) bool {
+		switch t.defs.FieldTypes[f.Type].Component {
+		case "long_text", "rich_text", "string_array", "attachments":
+			return true
+		}
+		return false
+	}
+	if related != nil {
+		for _, p := range related.paths {
+			if large(t.defs.Objects[p.object].Fields[p.field]) {
+				return 8
+			}
+		}
+	}
+	for field, f := range t.defs.Objects[object].Fields {
+		if plan.fields != nil && !plan.fields[field] {
+			continue
+		}
+		if large(f) && records.ReadableField(t.cat, t.actor, object, field) && t.decisions[object].Permits("read", metadata.AnyScope, field) {
+			return 8
+		}
+	}
+	return maxQueryChunk
+}
+
+func (t *recordTx) readQueryPage(object string, q records.Query, base selection, order queryOrder, pos queryPosition, page records.QueryPage) (records.QueryPage, error) {
+	related, err := t.displayPlan(object, q.RelatedFields)
+	if err != nil {
+		return page, err
+	}
+	related.includeLinks(base.fields)
+	budget := queryPageBudget{remaining: queryPageBytes}
+	chunk := t.initialQueryChunk(object, base, related)
+	skip := q.LiveOffset
+	if w := base.liveWindow; w != nil && w.Start.ID != "" {
+		pos = queryPosition{ID: w.Start.ID, Values: w.Start.Values}
+		skip -= w.Start.Offset
+	}
+	for {
+		plan := base
+		plan.args = slices.Clone(base.args)
+		requested := q.Limit - len(page.Items)
+		// Only the final chunk needs an extra row for the cursor. Consume
+		// every accepted row of an intermediate chunk, including its last.
+		fetch := min(chunk, requested+1)
+		if fetch == requested {
+			fetch++
+		}
+		order.apply(&plan, pos, fetch)
+		// Once the first batch is consumed, the normal seek position
+		// already includes the offset. Never skip it again within a page.
+		if len(page.Items) == 0 && skip > 0 {
+			plan.from += " OFFSET " + addArg(&plan.args, skip)
+		}
+		rows, err := t.loadSelection(object, &plan, false)
+		if err != nil {
+			return page, err
+		}
+		final := len(rows) < fetch || len(rows) > requested
+		if !final && related != nil && related.memo == nil {
+			related.memo = make(displayMemo)
+		}
+		candidates := rows[:min(len(rows), requested)]
+		if err := related.project(t, object, candidates); err != nil {
+			return page, err
+		}
+		n, next, err := budget.take(page.Items, candidates, final)
+		if err != nil {
+			return page, err
+		}
+		if n > 0 {
+			if w := base.liveWindow; w != nil {
+				// Capture only accepted rows. Never advance past a row
+				// withheld by the byte budget or by the extra cursor probe.
+				save := func(i int) records.LiveAnchor {
+					a := records.LiveAnchor{Offset: q.LiveOffset + len(page.Items) + i + 1, ID: rows[i].ID}
+					if len(plan.positions) > 0 {
+						a.Values = plan.positions[i]
+						// Hidden sort keys can be much larger than the visible
+						// projection. Oversized anchors fall back to OFFSET.
+						size := 0
+						for _, value := range a.Values {
+							if value != nil {
+								size += len(*value)
+							}
+						}
+						if size > maxCursorBytes {
+							return records.LiveAnchor{}
+						}
+					}
+					return a
+				}
+				if mid := q.Limit/2 - len(page.Items) - 1; mid >= 0 && mid < n {
+					w.Middle = save(mid)
+				}
+				w.End = save(n - 1)
+			}
+			page.Items = append(page.Items, rows[:n]...)
+			pos = queryPosition{ID: rows[n-1].ID}
+			if len(plan.positions) > 0 {
+				pos.Values = plan.positions[n-1]
+			}
+		}
+		if n < len(rows) {
+			if len(page.Items) == 0 {
+				return page, records.ErrQueryTooLarge
+			}
+			page.NextCursor, err = order.encode(pos)
+			return page, err
+		}
+		if final {
+			return page, nil
+		}
+		chunk = next
+	}
+}
+
+func (t *recordTx) matchTitle(object, search string, plan *selection) (string, error) {
+	var field string
+	obj := t.defs.Objects[object]
+	if json.Unmarshal(obj.Settings["titleField"], &field) != nil || !expressions.QueryEnabled(obj.Fields[field], "search") {
+		return "", records.ErrInvalid
+	}
+	for _, a := range t.cat.Attributes(object) {
+		if a.Field != field || a.Kind != "text" || a.Storage != "column" {
+			continue
+		}
+		guard, err := t.queryVisibility(object, a, &plan.args)
+		if err != nil {
+			return "", err
+		}
+		plan.from += " AND (" + guard + ") AND strpos(" + lowerQueryText("o."+attr(a.Key)) + ", " + lowerQueryText(addArg(&plan.args, search)) + ") > 0"
+		return field, nil
+	}
+	return "", records.ErrInvalid
+}
+
+func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q records.Search) (records.SearchPage, error) {
+	if q.Limit == 0 {
+		q.Limit = records.DefaultPageSize
+	}
+	if q.Limit < 1 || q.Limit > records.MaxRequestRecords || !validSearch(q.Search) {
+		return records.SearchPage{}, records.ErrInvalid
+	}
+	page := records.SearchPage{Items: []records.SearchItem{}}
+	err := r.run(ctx, p, func(t *recordTx) error {
+		if err := authorizePrincipal(ctx, t.Tx, p, iam.RecordReadScope); err != nil {
+			return err
+		}
+		remaining := queryPageBytes
+		var filesReadable *bool // One file permission check across all searched objects.
+		for _, object := range slices.Sorted(t.cat.RecordObjects()) {
+			if !t.cat.ObjectUse(object).Visible {
+				continue
+			}
+			d, err := t.decision(object)
+			if errors.Is(err, records.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if !d.AllowsObject(object, "read") {
+				continue
+			}
+			plan := t.baseSelection(object)
+			plan.includeAvatar = q.IncludeAvatar
+			plan.includeCover = q.IncludeCover
+			title, err := t.matchTitle(object, q.Search, &plan)
+			if errors.Is(err, records.ErrInvalid) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			plan.fields = map[string]bool{title: true}
+			plan.from += " ORDER BY o.id LIMIT " + addArg(&plan.args, q.Limit-len(page.Items))
+			plan.filesReadable = filesReadable
+			rows, err := t.loadSelection(object, &plan, false)
+			filesReadable = plan.filesReadable
+			if err != nil {
+				return err
+			}
+			for _, row := range rows {
+				item := records.SearchItem{Object: object, Row: row}
+				data, err := json.Marshal(item)
+				if err != nil {
+					return err
+				}
+				remaining -= len(data)
+				if remaining < 0 {
+					return records.ErrQueryTooLarge
+				}
+				page.Items = append(page.Items, item)
+			}
+			if len(page.Items) == q.Limit {
+				break
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return records.SearchPage{}, err
+	}
+	return page, nil
+}

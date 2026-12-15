@@ -1,0 +1,423 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/planning"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/tasks"
+	"mpcrm/internal/core/workflows"
+)
+
+const TaskJobKind = "task_timer"
+
+type taskTicket struct {
+	ID, KeyID, Kind string
+	Revision        int64
+}
+
+type taskSchedule struct {
+	id, assignee, status         string
+	restoring                    bool
+	repeatActor                  string
+	start, end, deadline, anchor *time.Time
+	reminder                     *int
+	afterCompletion, advanced    bool
+	successor                    bool
+	repeat                       tasks.Repeat
+	version                      int64
+}
+
+func (s taskSchedule) base() *time.Time {
+	if s.start != nil {
+		return s.start
+	}
+	if s.deadline != nil {
+		return s.deadline
+	}
+	return s.end
+}
+
+func (t *recordTx) scheduleTasks(preview bool) error {
+	return t.scheduleTaskChanges(preview, nil)
+}
+
+// A non-nil actor map marks a restore. Imported tasks never announce an
+// assignment, replay a past alarm or generate a new daily digest.
+func (t *recordTx) scheduleTaskChanges(preview bool, restoredActors map[string]string) error {
+	for _, id := range sortedKeys(t.history) {
+		c := t.history[id]
+		if c.Object != "Task" || c.Action == "purge" {
+			continue
+		}
+		if c.Action == "delete" {
+			if preview {
+				continue
+			}
+			if _, err := t.Exec(t.ctx, "UPDATE "+taskState+" SET next_at=NULL, reminder_at=NULL, generation=-generation WHERE id=$1", id); err != nil {
+				return err
+			}
+			continue
+		}
+		if !c.affects("assignee", "status", "start", "end", "deadline", "repeat", "repeatEvery", "repeatZone", "repeatWeekdays", "repeatNth", "afterCompletion", "repeatUntil", "reminderMinutes") {
+			continue
+		}
+		var s taskSchedule
+		s.id = id
+		s.restoring, s.repeatActor = restoredActors != nil, restoredActors[id]
+		err := t.QueryRow(t.ctx, `SELECT l.version,coalesce(o.`+attr("assigneeId")+`::text,''),o.`+attr("status")+`,
+ o.`+attr("start")+`,o.`+attr("end")+`,o.`+attr("deadline")+`,o.`+attr("reminderMinutes")+`,
+ coalesce(o.`+attr("repeat")+`,''),coalesce(o.`+attr("repeatEvery")+`,1),coalesce(o.`+attr("repeatZone")+`,''),
+ o.`+attr("repeatWeekdays")+`,coalesce(o.`+attr("repeatNth")+`,0),o.`+attr("repeatUntil")+`,
+ coalesce(o.`+attr("afterCompletion")+`,false),s.anchor_at,coalesce(s.advanced,false),coalesce(s.ordinal>0,false)
+ FROM `+objectTable("Task")+` o JOIN `+lifecycle+` l USING(id) LEFT JOIN `+taskState+` s USING(id)
+ WHERE o.id=$1 AND l.deleted_at IS NULL`, id).Scan(&s.version, &s.assignee, &s.status, &s.start, &s.end, &s.deadline, &s.reminder, &s.repeat.Unit, &s.repeat.Every, &s.repeat.Zone, &s.repeat.Weekdays, &s.repeat.Nth, &s.repeat.Until, &s.afterCompletion, &s.anchor, &s.advanced, &s.successor)
+		if err != nil {
+			return err
+		}
+		if err = t.setTaskSchedule(s, c, preview); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *recordTx) setTaskSchedule(s taskSchedule, c *pendingChange, preview bool) error {
+	var next, remind time.Time
+	base := s.base()
+	if base == nil && (s.repeat.Unit != "" || s.reminder != nil) {
+		// A successor waiting for capacity can retain its series without
+		// inventing a deadline. Validate edits but arm no timer until booked.
+		if !s.successor || s.anchor == nil || s.repeat.Unit == "" || s.advanced ||
+			c.Action == "update" && c.affects("start", "end", "deadline") {
+			return taskInvalid("task_schedule")
+		}
+		if _, err := s.repeat.Next(*s.anchor, *s.anchor); err != nil {
+			return taskInvalid("task_recurrence")
+		}
+	}
+	if base != nil && s.repeat.Unit != "" {
+		last := *base
+		if s.afterCompletion && s.status == "completed" {
+			// A reminder or assignment edit cannot move an occurrence
+			// anchored to a previous completion.
+			if s.anchor == nil || matchesTaskEvent(c, []string{"task_completed"}) || string(c.After.Columns["afterCompletion"]) == "true" && string(c.Before.Columns["afterCompletion"]) != "true" {
+				s.anchor = &t.evaluationTime
+			}
+			last = *s.anchor
+		} else if s.anchor == nil || c.Action == "update" && (taskAnchorChanged(c) || matchesTaskEvent(c, []string{"task_reopened"})) {
+			s.anchor = base
+		}
+		candidate, err := s.repeat.Next(*s.anchor, last)
+		if err != nil {
+			return taskInvalid("task_recurrence")
+		}
+		if !s.advanced && s.status != "cancelled" && (!s.afterCompletion || s.status == "completed") {
+			next = candidate
+		}
+	}
+	if base != nil && s.reminder != nil && s.assignee != "" && s.status != "cancelled" && s.status != "completed" {
+		remind = base.Add(-time.Duration(*s.reminder) * time.Minute)
+	}
+	if preview {
+		return nil
+	}
+	if s.restoring {
+		if !remind.After(t.evaluationTime) {
+			remind = time.Time{}
+		}
+		if !next.After(t.evaluationTime) || s.repeatActor == "" {
+			next = time.Time{}
+		}
+	}
+	optional := func(v time.Time) *time.Time {
+		if v.IsZero() {
+			return nil
+		}
+		return &v
+	}
+	if _, err := t.Exec(t.ctx, `INSERT INTO `+taskState+` AS old(id,assignee,generation,series,ordinal,anchor_at,next_at,reminder_at)
+ VALUES($1,nullif($2,'')::uuid,$3,$1,0,$4,$5,$6)
+ ON CONFLICT(id) DO UPDATE SET assignee=excluded.assignee,
+ seen_at=CASE WHEN old.assignee IS NOT DISTINCT FROM excluded.assignee THEN old.seen_at END,
+ generation=excluded.generation,anchor_at=excluded.anchor_at,next_at=excluded.next_at,reminder_at=excluded.reminder_at`,
+		s.id, s.assignee, s.version, s.anchor, optional(next), optional(remind)); err != nil {
+		return err
+	}
+	if !s.restoring && matchesTaskEvent(c, []string{"task_assigned"}) && s.assignee != "" {
+		if err := t.deliverNotification(records.Ref{Object: "Task", ID: s.id}, s.assignee, "", records.TaskAssignment); err != nil {
+			return err
+		}
+	}
+	type timer struct {
+		kind string
+		due  time.Time
+	}
+	times := []timer{{"repeat", next}, {"reminder", remind}}
+	if !s.restoring && s.deadline != nil && s.assignee != "" && s.status != "completed" && s.status != "cancelled" {
+		due := s.deadline.UTC().Truncate(24 * time.Hour).Add(8 * time.Hour)
+		times = append(times, timer{"digest", due})
+	}
+	for _, v := range times {
+		if v.due.IsZero() {
+			continue
+		}
+		raw, err := json.Marshal(taskTicket{s.id, t.actor.KeyID, v.kind, s.version})
+		if err != nil {
+			return err
+		}
+		actor := t.actor.SubjectID
+		if s.restoring {
+			actor = s.assignee
+			if v.kind == "repeat" {
+				actor = s.repeatActor
+			}
+		}
+		if _, err = EnqueueJobTx(t.ctx, t.Tx, jobs.Request{Group: workflows.Group, Kind: TaskJobKind, SubjectID: actor, Payload: raw, NotBefore: v.due, DedupKey: fmt.Sprintf("%s:%d:%s", s.id, s.version, v.kind)}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func taskAnchorChanged(c *pendingChange) bool {
+	for _, field := range []string{"start", "deadline", "end", "repeat", "repeatZone", "repeatWeekdays", "repeatNth", "repeatEvery", "afterCompletion"} {
+		if value, ok := c.After.Columns[field]; ok && string(value) != string(c.Before.Columns[field]) {
+			return true
+		}
+	}
+	return false
+}
+
+// A schedule revision and the queue lease are both checked in the same
+// transaction as the new graph, notification and completion receipt.
+func (r *RecordRepository) RunTaskJob(ctx context.Context, j jobs.Job) (jobs.Step, error) {
+	var ticket taskTicket
+	if j.Kind != TaskJobKind || j.Group != workflows.Group || json.Unmarshal(j.Payload, &ticket) != nil || !records.ValidID(ticket.ID) || ticket.Revision < 1 {
+		return jobs.Step{}, jobs.ErrPermanent
+	}
+	if err := jobs.BeginAtomicStep(ctx); err != nil {
+		return jobs.Step{}, err
+	}
+	p := workflowActor(j.SubjectID, ticket.KeyID)
+	err := r.runMutation(ctx, p, "Task", func(t *recordTx) error {
+		if err := reserveJobFinish(ctx, t.Tx, j); err != nil {
+			return err
+		}
+		if err := t.runTaskTicket(ticket); err != nil {
+			return err
+		}
+		return finishReservedJobTx(ctx, t.Tx, j, jobs.Step{Done: true, Processed: 1})
+	})
+	if err != nil {
+		return jobs.Step{}, err
+	}
+	return jobs.Step{Done: true, Committed: true}, nil
+}
+
+func (t *recordTx) runTaskTicket(ticket taskTicket) error {
+	var recipient string
+	var next, reminder *time.Time
+	err := t.QueryRow(t.ctx, `SELECT coalesce(assignee::text,''),next_at,reminder_at FROM `+taskState+`
+ WHERE id=$1 AND generation=$2 FOR UPDATE`, ticket.ID, ticket.Revision).Scan(&recipient, &next, &reminder)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	ref := records.Ref{Object: "Task", ID: ticket.ID}
+	switch ticket.Kind {
+	case "repeat":
+		if next == nil {
+			return nil
+		}
+		return t.repeatTask(ref, *next)
+	case "reminder":
+		if reminder == nil || recipient == "" {
+			return nil
+		}
+		if _, err = t.Exec(t.ctx, "UPDATE "+taskState+" SET reminder_at=NULL WHERE id=$1", ref.ID); err != nil {
+			return err
+		}
+		return t.deliverNotification(ref, recipient, "", records.TaskReminder)
+	case "digest":
+		if recipient == "" {
+			return nil
+		}
+		// The per-user daily signal opens the authorized digest query. It
+		// contains no counts or labels from any other assignment.
+		tag, err := t.Exec(t.ctx, "INSERT INTO "+taskDigests+"(recipient,day) VALUES($1,(now() AT TIME ZONE 'UTC')::date) ON CONFLICT(recipient) DO UPDATE SET day=excluded.day WHERE "+taskDigests+".day<excluded.day", recipient)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		return t.deliverNotification(ref, recipient, "", records.TaskDigest)
+	default:
+		return jobs.ErrPermanent
+	}
+}
+
+func (t *recordTx) repeatTask(ref records.Ref, next time.Time) error {
+	row, err := t.read(ref)
+	if err != nil {
+		return err
+	}
+	values, err := t.repeatTemplate(row)
+	if err != nil {
+		return err
+	}
+	var shift time.Duration
+	var period planning.Interval
+	for _, field := range []string{"start", "deadline", "end"} {
+		if row.Values[field] == nil {
+			continue
+		}
+		raw, _ := row.Values[field].(string)
+		previous, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			return records.ErrInvalid
+		}
+		if shift == 0 {
+			shift = next.Sub(previous)
+		}
+		instant := previous.Add(shift).UTC()
+		values[field] = instant.Format(time.RFC3339Nano)
+		switch field {
+		case "start":
+			period.Start = instant
+		case "end":
+			period.End = instant
+		}
+	}
+	if shift == 0 {
+		return records.ErrForbidden
+	}
+	cmd, err := t.repeatReservation(row, period)
+	if err != nil {
+		return err
+	}
+	pinned := RecordRepository{transaction: t}
+	if cmd != nil {
+		query := planning.Availability{Interval: period, DurationSeconds: int64(period.End.Sub(period.Start) / time.Second)}
+		for _, a := range cmd.Allocations {
+			query.Requirements = append(query.Requirements, planning.Requirement{ResourceID: a.ResourceID, Quantity: a.Quantity})
+		}
+		free, err := pinned.Availability(t.ctx, t.actor, query)
+		if err != nil {
+			return err
+		}
+		// Only a genuine calendar miss sends the task to the backlog.
+		// Permission, validation and storage failures abort the whole job.
+		if len(free) == 0 {
+			delete(values, "start")
+			delete(values, "end")
+			delete(values, "duration")
+			cmd = nil
+		}
+	}
+	id := records.NewID()
+	candidate, err := records.CommandGraph(t.cat, records.Node{Object: "Task", ID: id, Values: values}, nil)
+	if err != nil {
+		return err
+	}
+	if _, err = t.persistGraph(candidate); err != nil {
+		return err
+	}
+	if cmd != nil {
+		cmd.TaskID = id
+		cmd.TaskVersion, err = t.recordVersion(records.Ref{Object: "Task", ID: id}, false)
+		if err != nil {
+			return err
+		}
+		if _, err = pinned.Reserve(t.ctx, t.actor, *cmd); err != nil {
+			return err
+		}
+	}
+	// Seed the next ordinal before history schedules the new record.
+	_, err = t.Exec(t.ctx, `WITH prior AS (UPDATE `+taskState+` SET advanced=true,next_at=NULL
+ WHERE id=$1 AND NOT advanced RETURNING series,ordinal,anchor_at)
+ INSERT INTO `+taskState+`(id,generation,series,ordinal,anchor_at)
+ SELECT $2,0,series,ordinal+1,anchor_at FROM prior`, ref.ID, id)
+	if err != nil {
+		return err
+	}
+	return t.copyTaskContexts(ref.ID, id)
+}
+
+// Missing projected attributes may be masked by a new role or a target's
+// ACL. In particular dropping a private list could make the successor public.
+// Confirm that missing values are actually empty without reading their content.
+func (t *recordTx) repeatTemplate(row records.Row) (map[string]any, error) {
+	values := map[string]any{}
+	var empty []string
+	for _, field := range []string{"name", "description", "boardId", "listId", "taskTypeId", "parentTaskId", "assigneeId", "start", "deadline", "end", "duration", "milestone", "reminderMinutes", "repeat", "repeatEvery", "repeatWeekdays", "repeatZone", "repeatNth", "repeatUntil", "afterCompletion"} {
+		if v, present := row.Values[field]; v != nil {
+			values[field] = v
+		} else if !present || strings.HasSuffix(field, "Id") {
+			empty = append(empty, attr(field)+" IS NULL")
+		}
+	}
+	if values["repeat"] == nil || values["name"] == nil {
+		return nil, records.ErrForbidden
+	}
+	if len(empty) > 0 {
+		var complete bool
+		if err := t.QueryRow(t.ctx, "SELECT "+strings.Join(empty, " AND ")+" FROM "+objectTable("Task")+" WHERE id=$1", row.ID).Scan(&complete); err != nil {
+			return nil, err
+		}
+		if !complete {
+			return nil, records.ErrForbidden
+		}
+	}
+	tags, err := t.members(records.Ref{Object: "Task", ID: row.ID}, "tags")
+	if err != nil {
+		return nil, err
+	}
+	projected, _ := row.Values["tags"].([]any)
+	if len(tags) != len(projected) {
+		return nil, records.ErrForbidden
+	}
+	if len(tags) > 0 {
+		links := make([]any, 0, len(tags))
+		for _, raw := range projected {
+			item, _ := raw.(map[string]any)
+			if item["canOpen"] != true || item["id"] == nil {
+				return nil, records.ErrForbidden
+			}
+			links = append(links, map[string]any{"id": item["id"]})
+		}
+		values["tags"] = links
+	}
+	return values, nil
+}
+
+func (t *recordTx) copyTaskContexts(from, to string) error {
+	rows, err := t.Query(t.ctx, "SELECT i.object_key,i.id::text FROM "+taskContexts+" c JOIN "+accountIdentities+" i ON i.id=c.context_id JOIN "+lifecycle+" l ON l.id=i.id WHERE c.task_id=$1 AND l.deleted_at IS NULL", from)
+	if err != nil {
+		return err
+	}
+	contexts, err := pgx.CollectRows(rows, pgx.RowToStructByPos[records.Ref])
+	if err != nil || len(contexts) == 0 {
+		return err
+	}
+	if err = t.checkTaskContextUpdate(records.Ref{Object: "Task", ID: to}); err != nil {
+		return err
+	}
+	ids := make([]string, 0, len(contexts))
+	for _, target := range contexts {
+		if err = t.taskContextAccess(target, true); err != nil {
+			return err
+		}
+		ids = append(ids, target.ID)
+	}
+	_, err = t.Exec(t.ctx, "INSERT INTO "+taskContexts+"(task_id,context_id) SELECT $1,unnest($2::text[])::uuid", to, ids)
+	return err
+}

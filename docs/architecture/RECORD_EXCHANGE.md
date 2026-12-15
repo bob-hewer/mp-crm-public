@@ -1,7 +1,97 @@
 # Record Exchange
 
-Record exchange operates on rows for an existing object. The client handles spreadsheet and delimited-file parsing or serialization. The [import routes](../../app/server/src/mp_crm/api/record_import_routes.py) receive the table and mapping, and expose separate preview and apply commands. Mapping supports field conversion, authorized relation resolution and explicit fallbacks. An import can also request supported new fields through configuration services.
+Choose the exchange operation by the data to transfer and by the point at which the receiver needs an atomic result. The browser sends the source file to the server for parsing. Background jobs run under the initiating user's current record permissions.
 
-The [import service](../../app/server/src/mp_crm/core/access/record_import.py) reports row-level problems during preparation. Apply checks the import against the current model and writes through normal record commands. The [export service](../../app/server/src/mp_crm/core/access/record_export.py) uses authorized selection, field projections and related columns.
+| Input or output | Entry point under `/api/web` | Commit boundary |
+| --- | --- | --- |
+| Selected custom objects and data as JSON | [`POST /admin/configuration/export`, `/preview` and `/apply`](#portable-configuration) | One synchronous transaction for accepted definitions and record creations. |
+| New rows in JSON or NDJSON | [`POST /jobs/imports`](GO_JOBS_API.md#bulk-imports-and-exports) | The worker creates a page at a time. NDJSON permits a stream larger than one JSON request. |
+| New rows in CSV or XLSX | [`POST /jobs/imports/preview` and `/apply`](GO_JOBS_API.md#csv-and-xlsx-exchange) | Application publishes any requested compatible fields and enqueues the job atomically. Each later page commits independently. |
+| Readable records as JSON | [`POST /jobs/exports`](GO_JOBS_API.md#bulk-imports-and-exports) | The owner retrieves completed pages through `GET /jobs/{id}/result`. |
+| Readable records as CSV or XLSX | [`POST /jobs/exports/file`](GO_JOBS_API.md#export-a-selection) | The worker checks the selected versions. Download rechecks all pages before sending the file. |
+| Selected ZIP sections or a whole-system export for a new installation | [`POST /admin/imports/legacy/sections`, `/preview` and `/apply`](GO_LEGACY_IMPORT.md) | The adapter submits the definitions and record graph to a single synchronous publication transaction. This archive format is accepted for import only. |
 
-Use [configuration transfer](CONFIGURATION_TRANSFER.md) for model and application archive exchange, and [operations](../OPERATIONS.md) for full-instance backup and recovery.
+## Interactive exchange
+
+For a worksheet import, preview the original bytes with the selected format. Map source columns to writable fields and preview the mapping. The server validates conversions and resolves authorized references. Submit the same bytes and mapping with the preview digest and a stable idempotency key. A stale digest requires a new preview. The [file contract](GO_JOBS_API.md#apply-and-track-progress) defines upload limits, progress and how to resume after a rejected page.
+
+For a worksheet export, select explicit IDs, a one-use selection, query criteria or the complete readable object. A projected relation label is display text. A protected or inaccessible value can be blank. A spreadsheet alone cannot reconstruct a graph of identities and relationships. A download can become unavailable if current records or grants differ from the processed result.
+
+Follow the returned `Location` for a queued command. Report the committed count if the job fails or is canceled. An earlier committed page remains in the database. Use [versioned record commands](RECORDS.md#saving-a-draft-graph) or [integration upsert](RECORDS.md#integration-intake) for updates to existing records.
+
+The [configuration adapter](../../mp-backend/internal/core/transfer) translates compatible archive rows into the [ordinary graph writer](../../mp-backend/internal/postgres/transfer.go). Selective import can preserve source UUIDs and resolve explicit replacements. [Whole-system migration](GO_LEGACY_IMPORT.md#whole-system-migration) handles identity, historical records and settings through the metadata publisher. An exchange file carries no installation recovery guarantee. Use [operations](../OPERATIONS.md) for backups.
+
+## Portable configuration
+
+A signed-in human administrator with `metadata.update` can move selected installation-defined objects and active business records as JSON. Use the same session, Origin and CSRF header as other browser writes. The [browser contract](../../mp-backend/tools/webopenapi/transfer.go) exposes three POST operations under `/api/web/admin/configuration`. Requests use `application/json` without query parameters or an idempotency key.
+
+Open **Transfer configuration** from the [object manager](GO_METADATA.md#browser-object-builder) or go to `/crm/settings/transfer`. In **Export package** select definitions independently of the records. For each source object, search the readable records by title and check the UUIDs. The [browser](../../mp-frontend/src/workspace/BuilderTransfer.tsx) downloads the server response directly, preserving exact numbers.
+
+In **Import package** choose one JSON file for the native format. Selecting a ZIP opens the [version 1 archive reader](GO_LEGACY_IMPORT.md#browser-requests) on the same screen. The JSON limits and record matching steps below apply to native packages only.
+
+For JSON, review the selected entries. The browser selects all definitions and records initially. Remove any unwanted entries and indicate which destination settings to keep. Preview shows dependencies, incompatible definitions, duplicate matches and external references. [Matching controls](../../mp-frontend/src/workspace/BuilderMatches.tsx) distinguish earlier package rows from existing records. Open an existing match in a separate tab to compare its values. Reusing the match redirects links and leaves the target unchanged. An external reference uses its original UUID unless you choose a readable replacement from the same object.
+
+Changing the selection or retention settings clears the previous review and choices. After changing a match or a replacement, preview again. The browser submits the [same source JSON](../../mp-frontend/src/workspace/builder-transfer.ts) with the reviewed selectors and choices, preserving numeric tokens. Only a conflict-free preview at the current revision with a digest and changes can be applied. An import that includes records requires a final confirmation. After a conflict or lost response preview the package again before applying.
+
+The [native package](../../mp-backend/internal/core/transfer/native.go) contains logical definitions, source record UUIDs and writable values. The supported scope excludes factory objects and their overrides, accounts, ACLs, field type definitions, processes, saved views, page layouts, history, file contents and file fields. Generated and calculated outputs are recomputed by the destination. All field types and other platform facilities used by a definition must already exist there. New objects follow the destination's ordinary [role initialization](ACL.md#role-templates-creation-and-migration).
+
+### Export a selection
+
+Send the definition keys and the record IDs independently to `/export`. This example exports a customer and its order.
+
+```json
+{
+  "objects": ["Client", "Purchase"],
+  "records": {
+    "Client": ["0ea818de-a5a2-42d2-bf75-f9ac39c8cd03"],
+    "Purchase": ["ea856b09-e6f3-4842-af18-89cb9a673168"]
+  }
+}
+```
+
+The server reads the accepted definitions and projects the requested records under current permissions. Links travel as typed inputs on the owning endpoint. Sending the reverse collection as well could replace unrelated memberships when the importer reuses an existing customer. Select the records that own the links to transfer. Exporting one object does not recursively include other objects or linked rows.
+
+Save the response as a JSON document. A package has `format: "mpcrm.configuration"`, `version: 1`, an `objects` map and a `records` array. The package version is independent of the legacy ZIP format. Each record has `object`, `id` and `values`. Keep numeric tokens exact. The export request and the extra envelope around an imported package are limited to 1 MiB each. A package can contain up to 200 definitions and 200 records in total, within 16 MiB. For larger independent data transfers use the paged jobs above.
+
+### Preview and resolve conflicts
+
+Send the response as the `package` property of a POST to `/preview`. For example, an administrator could preview a definition and a record together with the following body.
+
+```json
+{
+  "package": {
+    "format": "mpcrm.configuration",
+    "version": 1,
+    "objects": {"Client": {"fields": {"email": {"type": "email"}}}},
+    "records": [
+      {"object": "Client", "id": "0ea818de-a5a2-42d2-bf75-f9ac39c8cd03",
+       "values": {"name": "Example", "email": "contact@example.com"}}
+    ]
+  }
+}
+```
+
+Omit both outer selectors for the entire package. Once either selector is present, only the explicitly selected definition keys in `objects` and source UUIDs in `records` participate. An empty list selects none of that kind. Include at least one definition or record.
+
+The review reports `revision`, changed `objects`, record count, direct object `dependencies`, outside record references in `external`, `matches` by source UUID and `conflicts`. A successful HTTP 200 can still require decisions. Only a review with a `digest` can be applied. Preview never changes the installation.
+
+| Finding | Resolution in the next preview |
+| --- | --- |
+| `missing_object` | Include the referenced definition or install it first. Inspect the relation or shared option catalog path and the object's dependency list. |
+| `missing_option_catalog` | Neither the package nor the destination defines this catalog UUID. Export the object that owns the list and include it in the next preview, or correct `optionSource.catalogId`. |
+| `different_definition` | Preserve existing settings by listing the object in `keepExisting`. Compatible new fields are added. Different field types or relationship definitions still block the import. Exclude an incompatible definition or correct it explicitly. |
+| `missing_reference` | Supply a `replacements` map from external UUID to an existing readable target UUID of the correct type, or include the missing record in the selection. |
+| `duplicate` | For each source UUID, supply a matching UUID in `decisions` to reuse that record. For a suggestion alone, the value `"create"` permits a distinct record. |
+| `unique_conflict` | A unique key or an occupied UUID prevents creation. Select the existing record or change the selection. |
+
+[Duplicate search](RECORDS.md#finding-duplicates) checks selected rows against the database and one another. Both comparisons apply the graph writer's creation defaults under the importing administrator's permissions. An explicit assignment, including `null`, suppresses the default for that field. The database comparison and its transactional recheck use the published schema. Comparisons within the package use the proposed schema, so they also cover objects being created by the import.
+
+Each match includes the record ID, version, matching fields and whether the key is unique. An empty field list identifies a UUID match. Version zero identifies an earlier row of this package. The first matching row per incoming key represents the group. Reusing an existing customer leaves its fields intact and redirects the new order to that customer. The input cannot form chains through discarded rows. The [graph writer](../../mp-backend/internal/postgres/transfer.go) rechecks links and rights, including any inverse membership changes.
+
+For example, to use an existing customer, include `"decisions":{"0ea818de-a5a2-42d2-bf75-f9ac39c8cd03":"e7ed8245-0a40-4748-a3cf-7f6d5f17da21"}` beside `package`. If only the discarded customer referred to a sales agent, the import no longer requires that agent. Repeat preview after changing the selection or a decision. The destination assigns local identifiers to composite indexes.
+
+### Apply the reviewed package
+
+Send the same body to `/apply` with the returned `digest` at the outer level. The confirmation covers the actor, active revision, package, choices and observed matches. The server repeats validation and checks the stored matches and their versions inside the writing transaction. A concurrent change can require a new preview. The normal publication journal coordinates definition files with the SQL transaction. A failed insert rolls back the other rows and schema changes. The import suppresses outbound workflow triggers.
+
+Malformed or unsupported input returns 400, an unavailable administrator grant returns 403, a stale confirmation or conflicting write returns 409 and an oversized request returns 413. After a lost reply, preview again to discover already accepted identities. A transfer is separate from [installation recovery](../OPERATIONS.md#backup-and-recovery).

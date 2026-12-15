@@ -62,7 +62,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [mode, version, ...extra] = process.argv.slice(2);
   if (mode !== 'prepare' || !version || extra.length)
     throw new Error('Usage: pnpm release:prepare <version>');
-  const python = pythonVersion(version);
+  parseVersion(version);
   const git = (...args) =>
     execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
   const branch = `release/${version}`;
@@ -74,11 +74,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         git('rev-parse', 'HEAD') !== git('rev-parse', 'main')))
   )
     throw new Error('Prepare a release from a clean main branch');
-  const files = ['package.json', 'app/package.json'];
+  const files = ['package.json', 'mp-frontend/package.json'];
   const original = new Map(
-    [...files, 'app/server/pyproject.toml', 'app/server/uv.lock'].map(
-      (file) => [file, readFileSync(root + file, 'utf8')],
-    ),
+    files.map((file) => [file, readFileSync(root + file, 'utf8')]),
   );
   const manifests = files.map((file) => JSON.parse(original.get(file)));
   if (
@@ -88,27 +86,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     throw new Error(
       'The new release version must be ahead of consistent manifests',
     );
-  const projectFile = 'app/server/pyproject.toml';
-  const project = original.get(projectFile);
-  const oldPython = pythonVersion(manifests[0].version);
-  if (project.match(/^version = "([^"]+)"\r?$/m)?.[1] !== oldPython)
-    throw new Error('Python project version differs from the product version');
   if (currentBranch === 'main') git('switch', '--create', branch);
   try {
-    writeFileSync(
-      root + projectFile,
-      project.replace(`version = "${oldPython}"`, `version = "${python}"`),
-    );
     for (const [index, file] of files.entries()) {
       writeFileSync(
         root + file,
         JSON.stringify({ ...manifests[index], version }, null, 2) + '\n',
       );
     }
-    execFileSync('uv', ['lock', '--project', 'app/server'], {
-      cwd: root,
-      stdio: 'inherit',
-    });
   } catch (error) {
     for (const [file, content] of original) writeFileSync(root + file, content);
     throw error;

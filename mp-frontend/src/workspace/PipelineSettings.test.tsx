@@ -1,0 +1,179 @@
+import { I18nProvider } from '@lingui/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { createI18n } from '../i18n'
+import { Builder } from './Builder'
+import type { Definition } from './builder-model'
+import { readGraph, stageOptions } from './pipeline-editor'
+import { PipelineSettings } from './PipelineSettings'
+
+afterEach(() => vi.unstubAllGlobals())
+
+function start() {
+  const change = vi.fn<(next: Definition) => void>()
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.endsWith('/schema')) return Response.json({ object: 'Order', revision: 'one', maxHops: 2, fields: {} })
+    if (!url.includes('/admin/workflows')) return Response.json({ items: [] })
+    const process = { label: 'New draft', object: 'Quote', publishedObject: 'Order', pipeline: true, revision: 3, published: 2 }
+    if (url.includes('cursor=')) return Response.json({ items: [{ ...process, key: 'notify', publishedLabel: 'Notify' }] })
+    return Response.json({ items: [
+      { ...process, key: 'afterMove', publishedLabel: 'Moved' },
+      { ...process, key: 'wrong', publishedObject: 'Quote' },
+      { ...process, key: 'manual', pipeline: false },
+      { ...process, key: 'draft', published: 0 },
+    ], nextCursor: 'draft' })
+  }))
+  function Editor() {
+    const [draft, setDraft] = useState<Definition>({ settings: { label: 'Order' }, fields: { code: { type: 'short_text' } } })
+    return <PipelineSettings dark={false} object="Order" definition={draft} csrfToken="session"
+      onChange={next => { setDraft(next); change(next) }} />
+  }
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <Editor />
+  </QueryClientProvider></I18nProvider>)
+  const button = screen.getByRole('button', { name: 'Enable pipeline' })
+  expect(button).toHaveClass('h-control-md')
+  fireEvent.click(button)
+  return () => change.mock.calls.at(-1)![0]
+}
+
+it('edits the shared object draft without publishing, and discards cancelled stage edits', async () => {
+  const current = start()
+  expect(current().settings?.label).toBe('Order')
+  expect(current().fields?.code.type).toBe('short_text')
+  fireEvent.click(screen.getByRole('tab', { name: 'Stages' }))
+  fireEvent.click(screen.getByRole('button', { name: 'New' }))
+  const input = screen.getByRole('textbox', { name: 'Stage name' })
+  expect(input.closest('[data-field-usage]')).toHaveAttribute('data-field-usage', 'admin')
+  fireEvent.change(input, { target: { value: 'Ignore' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(stageOptions(current(), 'stage')[0].label).toBe('New')
+  fireEvent.click(screen.getByRole('button', { name: 'New' }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Stage name' }), { target: { value: 'Queue' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  expect(stageOptions(current(), 'stage')[0].label).toBe('Queue')
+  expect(screen.getByRole('button', { name: 'Queue' })).toBeVisible()
+})
+
+it('validates limits and binds only the published processes enabled for this object and transition', async () => {
+  const current = start()
+  fireEvent.click(screen.getByRole('button', { name: 'Pipeline settings' }))
+  const input = screen.getByRole('textbox', { name: 'Work in progress limit' })
+  fireEvent.change(input, { target: { value: '-1' } })
+  expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled()
+  fireEvent.change(input, { target: { value: '8' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  fireEvent.click(screen.getByRole('tab', { name: 'Transitions' }))
+  fireEvent.click(screen.getByRole('button', { name: 'New → In progress' }))
+  const editor = within(screen.getByRole('dialog'))
+  const create = editor.getByLabelText('New automation')
+  expect(create).toHaveAttribute('href', '/crm/workflows?new=1&pipelineObject=Order')
+  expect(create).toHaveAttribute('target', '_blank')
+  expect(create).toHaveClass('h-control-md')
+  const user = userEvent.setup()
+  await user.click(await editor.findByRole('button', { name: 'Load more processes' }))
+  await user.click(editor.getByRole('button', { name: 'Processes to run' }))
+  await user.click(await screen.findByRole('option', { name: /Moved/ }))
+  expect(screen.queryByRole('option', { name: /wrong|manual|draft/ })).toBeNull()
+  await user.click(screen.getByRole('option', { name: /Notify/ }))
+  await user.keyboard('{Escape}')
+  fireEvent.click(editor.getByRole('button', { name: 'Apply' }))
+  expect(readGraph(current())).toMatchObject({ wip: 8 })
+  expect(readGraph(current())!.transitions[0]).toEqual({ from: 'new', to: 'work', hooks: ['afterMove', 'notify'] })
+})
+
+it('creates an editable stage, identifies an unconnected graph and keeps the original enum', () => {
+  const current = start()
+  fireEvent.click(screen.getByRole('button', { name: 'Add stage' }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Stage name' }), { target: { value: 'Review' } })
+  fireEvent.change(screen.getByRole('textbox', { name: 'Stage key' }), { target: { value: 'review' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  expect(readGraph(current())!.stages).toContainEqual({ kind: 'normal', key: 'review' })
+  expect(screen.getByText('Every stage must be reachable from the start without reopening a card.')).toBeVisible()
+})
+
+it('opens the actual graph on enable and provides keyboard-accessible alternatives', async () => {
+  start()
+  expect(await screen.findByRole('button', { name: 'Fit graph' })).toHaveClass('h-control-md')
+  expect(document.querySelectorAll('.react-flow__node-stage')).toHaveLength(4)
+  fireEvent.click(document.querySelector('.react-flow__node-stage')!)
+  expect(await screen.findByRole('dialog', { name: 'Edit stage' })).toBeVisible()
+})
+
+it('publishes the same reviewed draft through the existing object builder, including active graph edits', async () => {
+  const revision = 'a'.repeat(64)
+  const candidate = 'b'.repeat(64)
+  const item = { key: 'Order', instance: true, open: true, addFields: true, addRelations: true,
+    properties: [{ path: '/settings/label', editable: true, value: 'Orders' }, { path: '/settings/pipeline', editable: true }] }
+  const graph = { field: 'phase', stages: [{ key: 'new', kind: 'start' }, { key: 'won', kind: 'success' },
+    { key: 'lost', kind: 'failure' }], transitions: [{ from: 'new', to: 'won' }, { from: 'new', to: 'lost' }] }
+  const object = { settings: { label: 'Orders', pipeline: graph }, fields: {
+    phase: { type: 'enum', settings: { options: ['new', 'won', 'lost'] } }, code: { type: 'integer', settings: { minimum: 0 } },
+  } }
+  const calls = vi.fn(async (url: string, init: RequestInit) => {
+    if (init.method === 'GET') return Response.json({ revision, objects: [item], fieldTypes: [], relationTargets: [] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: object }, records: [],
+    })
+    if (url.endsWith('/preview')) return Response.json({ revision, candidate, objects: [item] })
+    return Response.json({ revision: candidate })
+  })
+  vi.stubGlobal('fetch', calls)
+  const published = vi.fn()
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <Builder object="Order" dark={false} csrfToken="session" onPublished={published} />
+  </QueryClientProvider></I18nProvider>)
+  fireEvent.click(await screen.findByRole('tab', { name: 'Pipeline' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Pipeline settings' }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Work in progress limit' }), { target: { value: '5' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+  const publish = await screen.findByRole('button', { name: 'Publish' })
+  const preview = calls.mock.calls.at(-1)!
+  expect(preview[0]).toBe('/api/web/admin/metadata/preview')
+  expect(JSON.parse(String(preview[1].body))).toEqual({ revision, objects: { Order: {
+    ...object, settings: { ...object.settings, pipeline: { ...graph, wip: 5 } },
+  } } })
+  fireEvent.click(publish)
+  await waitFor(() => expect(published).toHaveBeenCalledWith('Order'))
+  expect(calls.mock.calls.at(-1)?.[1].body).toBe(preview[1].body)
+})
+
+it('requires confirmation to disable a pipeline and keeps the original stage field and options', async () => {
+  const current = start()
+  const enabled = current()
+  fireEvent.click(screen.getByRole('button', { name: 'Disable pipeline' }))
+  const warning = await screen.findByRole('dialog', { name: 'Disable pipeline?' })
+  expect(current()).toEqual(enabled)
+  fireEvent.click(within(warning).getByRole('button', { name: 'Disable pipeline' }))
+  expect(current().settings).toEqual({ label: 'Order' })
+  expect(current().fields).toEqual(enabled.fields)
+  expect(screen.getByRole('button', { name: 'Enable pipeline' })).toBeVisible()
+})
+
+it('allows activating stages from a shared list defined on another object without copying it locally', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ object: 'Order', revision: 'one', maxHops: 2, fields: {} })))
+  const change = vi.fn<(next: Definition) => void>()
+  const id = 'cfc047b3-2284-47de-be2a-86757f959940'
+  const source = { fields: { phase: { type: 'enum', settings: { optionSource: { kind: 'catalog', catalogId: id } } } } }
+  function Editor() {
+    const [definition, set] = useState<Definition>(source)
+    return <PipelineSettings dark={false} object="Order" definition={definition} csrfToken="session" allowNewField={false}
+      catalogs={{ [id]: [{ key: 'start', label: 'Received' }, 'accepted', 'rejected'] }}
+      onChange={next => { set(next); change(next) }} />
+  }
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <Editor />
+  </QueryClientProvider></I18nProvider>)
+  fireEvent.click(screen.getByRole('button', { name: 'Enable pipeline' }))
+  const next = change.mock.calls[0][0]
+  expect(next.fields).toEqual(source.fields)
+  expect(next.settings).not.toHaveProperty('optionCatalogs')
+  expect(readGraph(next)?.field).toBe('phase')
+  fireEvent.click(screen.getByRole('tab', { name: 'Stages' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Received' }))
+  expect(screen.getByRole('textbox', { name: 'Stage name' })).toBeDisabled()
+})

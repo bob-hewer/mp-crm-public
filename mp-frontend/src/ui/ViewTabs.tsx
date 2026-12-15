@@ -1,0 +1,117 @@
+import { Button } from '@base-ui/react/button'
+import { Tabs } from '@base-ui/react/tabs'
+import { IconPlus, type Icon } from '@tabler/icons-react'
+import { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
+import { Hint } from './Hint'
+import { colorTransition } from './button-preview'
+import { controlFrame, defaultAppearance } from './control-appearance'
+
+type Variant = 'underline' | 'pill'
+const TabVariant = createContext<Variant>('underline')
+
+const underline = 'after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-(--shell-tab-line)'
+const hover = 'hover:text-content hover:after:bg-(--shell-tab-hover)'
+export const viewTabIcon = 'size-(--shell-tab-icon) shrink-0'
+export const viewTabButton = {
+  iconClassName: `${viewTabIcon} absolute end-0 translate-x-[calc(50%_-_--spacing(0.75))]`,
+  className: `absolute end-0 h-full max-w-(--shell-tab-padding) opacity-0 pointer-events-none
+    group-hover/tab:pointer-events-auto group-hover/tab:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100
+    data-popup-open:opacity-100 motion-safe:transition-opacity pointer-coarse:pointer-events-auto pointer-coarse:opacity-100`,
+}
+
+type ViewTabProps = {
+  ref?: Ref<HTMLDivElement>
+  value: string
+  name: string
+  active: boolean
+  icon?: Icon
+  badge?: ReactNode
+  description?: string
+  actions?: ReactNode
+  dragging?: boolean
+  onKeyDownCapture?: KeyboardEventHandler<HTMLDivElement>
+}
+
+export function ViewTab({ ref, value, name, active, icon: Leading, badge, description, actions, dragging, onKeyDownCapture }: ViewTabProps) {
+  const sortable = dragging !== undefined
+  const pill = useContext(TabVariant) === 'pill'
+  const selected = pill ? 'text-action-normal-ink' : 'text-(color:--shell-tab-selected) after:bg-(--shell-tab-active)'
+  const idle = pill ? 'hover:text-content' : hover
+  return (
+    <div ref={ref} role="presentation" tabIndex={sortable ? -1 : undefined} onKeyDownCapture={onKeyDownCapture}
+      className={`group/tab relative flex h-full shrink-0 items-center font-medium ${pill ? colorTransition : underline}
+        ${dragging ? 'bg-(--shell-tab-bg) shadow-sm' : ''} ${active ? selected : idle}`}>
+      <Hint onlyOverflow hoverable={false} placement={{ side: 'bottom' }} content={name} trigger={
+        <Tabs.Tab value={value} aria-label={name} aria-description={description}
+          aria-keyshortcuts={sortable ? 'Shift+ArrowLeft Shift+ArrowRight' : undefined}
+          onFocus={event => {
+            // A pointer press may become a drag. Wait for the click to select.
+            if (sortable && !event.currentTarget.matches(':focus-visible')) event.preventBaseUIHandler()
+          }}
+          className={`flex h-full cursor-pointer items-center gap-1.5 px-(--shell-tab-padding) ${pill ? 'rounded-md' : ''}
+            focus-visible:inset-ring focus-visible:inset-ring-current`}>
+          {Leading && <Leading aria-hidden stroke={1.75} className={viewTabIcon} />}
+          <span className={`truncate ${pill ? 'max-w-[min(13rem,60cqw)]' : 'max-w-[min(13rem,round(down,35cqw,1px))]'}`}>{name}</span>
+          {badge}
+        </Tabs.Tab>
+      } />
+      {active && !dragging && actions}
+    </div>
+  )
+}
+
+export function ViewTabList({ ref, label, add, reveal, children, variant = 'underline', tone = 'primary', dark = false, ...attributes }: {
+  ref?: Ref<HTMLDivElement>
+  label: string
+  variant?: Variant
+  tone?: 'primary' | 'neutral'
+  dark?: boolean
+  add?: { label: string; onClick: () => void; disabled?: boolean }
+  reveal?: string
+  children: ReactNode
+}) {
+  const pill = variant === 'pill'
+  const strip = useRef<HTMLDivElement>(null)
+  useImperativeHandle(ref, () => strip.current!, [])
+  useLayoutEffect(() => {
+    const list = strip.current
+    const tab = list?.querySelector<HTMLElement>('[role=tab][aria-selected=true]')?.parentElement
+    if (!reveal || !tab || !list) return
+    // Reveal the tab and its menu without scrolling an ancestor card or page.
+    const scroll = () => {
+      if (list.scrollWidth <= list.clientWidth) return
+      const strip = list.getBoundingClientRect()
+      const item = tab.getBoundingClientRect()
+      if (item.right > strip.right || item.width > strip.width) list.scrollLeft += item.right - strip.right
+      else if (item.left < strip.left) list.scrollLeft -= strip.left - item.left
+    }
+    scroll()
+    const observer = new ResizeObserver(scroll)
+    observer.observe(tab)
+    observer.observe(list)
+    return () => observer.disconnect()
+  }, [reveal, label])
+  const colors = pill && controlFrame({
+    ...defaultAppearance, variant: 'solid', dark, tone: tone === 'primary' ? 'accent' : 'content',
+  }, 'button')
+  return (
+    <div {...attributes} className={`flex shrink-0 items-center gap-(--shell-tab-gap) text-sm text-(color:--shell-tab-text)
+      ${pill ? 'h-control-lg bg-page' : 'h-(--shell-tab-height) border-b border-divider bg-(--shell-tab-bg) px-[min(var(--shell-tab-gutter),6cqw)]'}`}>
+      <Tabs.List ref={strip} activateOnFocus aria-label={label} style={colors ? colors.style : undefined}
+        className={`flex h-full min-w-0 items-center overflow-x-auto ${pill
+          ? `relative isolate gap-1 rounded-lg p-1 ${dark ? 'bg-white/10' : 'bg-black/6'}`
+          : 'gap-(--shell-tab-gap)'}`}>
+        {pill && <Tabs.Indicator data-tab-pill="" className="pointer-events-none absolute top-(--active-tab-top) left-0
+          h-(--active-tab-height) w-(--active-tab-width) translate-x-(--active-tab-left) rounded-md bg-action-normal-fill shadow-sm
+          motion-safe:transition-[translate,width,background-color] motion-safe:duration-200 motion-safe:ease-out" />}
+        <TabVariant value={variant}>{children}</TabVariant>
+      </Tabs.List>
+      {add && <Hint hoverable={false} placement={{ side: 'bottom' }} content={add.label} trigger={
+        <Button aria-label={add.label} onClick={add.onClick} disabled={add.disabled}
+          className={`relative grid h-full shrink-0 cursor-pointer place-items-center disabled:cursor-default disabled:opacity-50 ${pill ? 'hover:text-content' : underline + ' ' + hover} ${colorTransition} w-[min(calc(var(--shell-tab-height)-0.5rem),2.5rem)]`}>
+          <IconPlus aria-hidden className={viewTabIcon} />
+        </Button>
+      } />}
+    </div>
+  )
+}

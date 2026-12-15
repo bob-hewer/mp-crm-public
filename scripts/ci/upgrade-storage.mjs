@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-// Use the same complete PostgreSQL catalogue probe as the owner migration tests.
+// Preserve the historical catalogue probe independently of the old application.
 const storageSql = readFileSync(
-  new URL('../../app/server/tests/service-storage.sql', import.meta.url),
+  new URL('./testdata/service-storage.sql', import.meta.url),
   'utf8',
 );
 const revisionsSql = `SELECT jsonb_build_object(

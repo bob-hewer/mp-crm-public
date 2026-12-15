@@ -1,0 +1,54 @@
+import { Tooltip } from '@base-ui/react/tooltip'
+import { useContext, useId, useState, type ReactElement } from 'react'
+import { ControlPortalContext, popupSurface } from './control-portal'
+
+const surfaces = {
+  neutral: popupSurface,
+  danger: 'bg-danger-surface text-danger ring ring-danger/30 shadow-md',
+  warning: 'bg-warning-surface text-warning ring ring-warning/30 shadow-md',
+}
+
+type Props = {
+  tone?: keyof typeof surfaces
+  trigger: ReactElement
+  content?: string
+  onlyOverflow?: boolean
+  pinned?: boolean
+  hoverable?: boolean
+  placement?: Pick<Tooltip.Positioner.Props, 'anchor' | 'side' | 'align' | 'sideOffset' | 'collisionAvoidance'>
+  closeOnClick?: boolean
+}
+
+// Measure on demand so changing the viewport or a label needs no observer.
+function clipped(trigger: Element | undefined) {
+  if (!trigger) return false
+  return [trigger, ...trigger.querySelectorAll('.truncate')].some(node => node.scrollWidth > node.clientWidth)
+}
+
+export function Hint({ content, trigger, onlyOverflow, closeOnClick, pinned = false, hoverable = true, placement, tone = 'neutral' }: Props) {
+  const portal = useContext(ControlPortalContext)
+  const id = useId()
+  const [active, setActive] = useState(false)
+  const open = (pinned || active) && !!content
+  return (
+    <Tooltip.Root open={open} disableHoverablePopup={pinned || !hoverable} onOpenChange={(next, details) => {
+      if (pinned) return
+      if (next && onlyOverflow && !clipped(details.trigger)) return details.cancel()
+      setActive(next)
+    }}>
+      <Tooltip.Trigger render={trigger} aria-describedby={open ? id : undefined}
+        delay={0} closeOnClick={closeOnClick} disabled={!content} />
+      <Tooltip.Portal container={portal}>
+        <Tooltip.Positioner sideOffset={6} {...placement}
+          className={`data-anchor-hidden:invisible ${pinned || !hoverable ? 'pointer-events-none!' : ''} ${pinned ? 'z-30' : 'z-40'}
+            ${placement?.align === 'end' ? 'max-w-[max(7rem,var(--anchor-width))]' : 'max-w-(--available-width)'}`}>
+          <Tooltip.Popup id={id} role="tooltip" data-tone={tone}
+            className={`cursor-default wrap-anywhere rounded-md ${surfaces[tone]} ${pinned
+              ? 'max-w-72 px-1.5 py-0.5 text-xs leading-tight' : 'max-w-64 px-2 py-1 text-sm'}`}>
+            {content}
+          </Tooltip.Popup>
+        </Tooltip.Positioner>
+      </Tooltip.Portal>
+    </Tooltip.Root>
+  )
+}

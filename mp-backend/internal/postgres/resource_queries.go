@@ -1,0 +1,167 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/planning"
+	"mpcrm/internal/core/records"
+)
+
+var _ planning.Repository = (*RecordRepository)(nil)
+
+// Operations which require all selected records cannot use a partial,
+// ACL-filtered page. Check both row scopes and the precise scalar/ID grants.
+func (t *recordTx) planningRead(object string, ids []string, attrs ...string) error {
+	if err := t.allow(object, "read"); err != nil {
+		return err
+	}
+	d := t.decisions[object]
+	plan := t.baseSelection(object)
+	plan.from += " AND o.id=ANY(" + addArg(&plan.args, ids) + "::text[]::uuid[])"
+	rows, err := t.Query(t.ctx, "SELECT "+plan.mask+plan.tables+plan.from, plan.args...)
+	if err != nil {
+		return err
+	}
+	var mask metadata.RowScopes
+	tag, err := pgx.ForEachRow(rows, []any{&mask}, func() error {
+		for _, a := range attrs {
+			field := strings.TrimSuffix(strings.TrimSuffix(a, "Ids"), "Id")
+			if !records.ReadableField(t.cat, t.actor, object, field) || !t.cat.AttributeUse(object, a).Visible || !d.PermitsValue("read", mask, field, a) {
+				return records.ErrForbidden
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if int(tag.RowsAffected()) != len(ids) {
+		return records.ErrNotFound
+	}
+	return nil
+}
+
+func (r *RecordRepository) Availability(ctx context.Context, p access.Principal, q planning.Availability) ([]planning.Interval, error) {
+	if !q.Valid() {
+		return nil, records.ErrInvalid
+	}
+	ids := make([]string, 0, len(q.Requirements))
+	for _, v := range q.Requirements {
+		ids = append(ids, v.ResourceID)
+	}
+	result := []planning.Interval{}
+	err := r.run(ctx, p, func(t *recordTx) error {
+		if err := t.planningRead("PlanningResource", ids, "timeZone", "capacity", "wipLimit"); err != nil {
+			return err
+		}
+		states, err := t.resourceStates(ids, false)
+		if err != nil {
+			return err
+		}
+		if len(states) != len(ids) {
+			return records.ErrNotFound
+		}
+		if err = t.loadCalendars(states, ids, &q.Interval); err != nil {
+			return err
+		}
+		shared := []planning.Interval{{Start: q.Start.UTC(), End: q.End.UTC()}}
+		for _, v := range q.Requirements {
+			s := states[v.ResourceID]
+			free, err := s.Available(q.Interval, s.loads, v.Quantity)
+			if err != nil {
+				return err
+			}
+			shared = planning.Intersect(shared, free)
+			if len(shared) == 0 {
+				break
+			}
+		}
+		for _, span := range shared {
+			if span.End.Sub(span.Start) >= time.Duration(q.DurationSeconds)*time.Second {
+				result = append(result, span)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// These projections share the standard filter compiler, attribute masks,
+// relation permissions and cursor format with the record query endpoints.
+func (r *RecordRepository) ResourceCalendar(ctx context.Context, p access.Principal, q planning.Calendar) (records.QueryPage, error) {
+	if !q.Interval.Valid() || len(q.ResourceIDs) == 0 || len(q.ResourceIDs) > planning.MaxAllocations {
+		return records.QueryPage{}, records.ErrInvalid
+	}
+	seen := map[string]bool{}
+	for _, id := range q.ResourceIDs {
+		if !records.ValidID(id) || seen[id] {
+			return records.QueryPage{}, records.ErrInvalid
+		}
+		seen[id] = true
+	}
+	filter, err := json.Marshal(map[string]any{"op": "and", "args": []map[string]any{
+		{"field": "start", "op": "lt", "value": q.End.UTC()},
+		{"field": "end", "op": "gt", "value": q.Start.UTC()},
+	}})
+	if err != nil {
+		return records.QueryPage{}, err
+	}
+	return r.planningTargets(ctx, p, "Occupancy", "resource", q.ResourceIDs, records.Query{Filter: filter, Limit: q.Limit, Cursor: q.Cursor, Sort: []records.QuerySort{{Field: "start"}}})
+}
+
+func (r *RecordRepository) ResourceBacklog(ctx context.Context, p access.Principal, q planning.Page) (records.QueryPage, error) {
+	return r.Query(ctx, p, "Task", records.Query{Limit: q.Limit, Cursor: q.Cursor, Filter: json.RawMessage(`{"op":"and","args":[{"field":"status","op":"oneOf","value":["open","in_progress"]},{"op":"or","args":[{"field":"start","op":"isNull"},{"field":"end","op":"isNull"}]}]}`)})
+}
+
+func (r *RecordRepository) TaskAssignments(ctx context.Context, p access.Principal, id string) (records.QueryPage, error) {
+	if !records.ValidID(id) {
+		return records.QueryPage{}, records.ErrInvalid
+	}
+	return r.planningTargets(ctx, p, "Booking", "task", []string{id}, records.Query{})
+}
+
+// UUIDs are references, not scalar expression fields. Verify every target
+// once, then apply one array predicate with the row-specific link guard.
+func (r *RecordRepository) planningTargets(ctx context.Context, p access.Principal, object, field string, ids []string, q records.Query) (records.QueryPage, error) {
+	if q.Limit == 0 {
+		q.Limit = records.DefaultPageSize
+	}
+	if !validQuery(q) {
+		return records.QueryPage{}, records.ErrInvalid
+	}
+	var page records.QueryPage
+	err := r.run(ctx, p, func(t *recordTx) error {
+		if err := t.allow(object, "read"); err != nil {
+			return err
+		}
+		link, err := t.cat.QueryLink(object, field)
+		binding, ok := t.cat.RelationBinding(object, field)
+		if err != nil || !ok || binding.Reversed || binding.OwnerCardinality != "one" {
+			return records.ErrInvalid
+		}
+		if err = t.planningRead(binding.TargetObject, ids); err != nil {
+			return err
+		}
+		plan, err := t.querySelection(object, &q)
+		if err != nil {
+			return err
+		}
+		guard, err := t.queryVisibility(object, link, &plan.args)
+		if err != nil {
+			return err
+		}
+		plan.from += " AND (" + guard + ") AND o." + attr(link.Key) + "=ANY(" + addArg(&plan.args, ids) + "::text[]::uuid[])"
+		page, err = t.pageFromSelection(object, q, plan)
+		return err
+	})
+	return page, err
+}

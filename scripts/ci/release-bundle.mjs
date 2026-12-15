@@ -1,6 +1,5 @@
 import { execFileSync } from 'node:child_process';
 import {
-  existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -10,6 +9,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stageDeployment } from './deployment-files.mjs';
 import { candidateReference } from './release-artifact.mjs';
 import { publicationVersion } from './publish-release.mjs';
 import { deploymentName, sha256 } from './deployment-artifact.mjs';
@@ -67,25 +67,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   const directory = mkdtempSync(join(tmpdir(), 'mp-crm-deployment-'));
   try {
-    const paths = [
-      '.env.example',
-      'compose.yaml',
-      'compose.https.yaml',
-      'compose.external-postgres.yaml',
-      'compose.external-proxy.yaml',
-      'compose.external-data.yaml',
-      'deploy/INSTALL.md',
-      'deploy/crm.sh',
-      'deploy/release.py',
-      'deploy/storage_snapshot.py',
-      'deploy/legacy-convert.py',
-      'deploy/adopt-legacy-database.sql',
-      ...['LICENSE', 'THIRD_PARTY_NOTICES.md'].filter(existsSync),
-    ];
-    const source = execFileSync('git', ['archive', head, '--', ...paths], {
-      maxBuffer: 8 * 1024 * 1024,
-    });
-    execFileSync('tar', ['-xf', '-', '-C', directory], { input: source });
+    const paths = stageDeployment(
+      (file) =>
+        execFileSync('git', ['show', head + ':' + file], { encoding: 'utf8' }),
+      directory,
+      reference,
+    );
     const manifest = 'deploy/release.json';
     paths.push(manifest);
     writeFileSync(
@@ -93,7 +80,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       JSON.stringify({ version, commit: head, image: reference }, null, 2) +
         '\n',
     );
-    execFileSync('bash', ['-n', join(directory, 'deploy/crm.sh')]);
+    for (const path of paths.filter((path) => path.endsWith('.sh')))
+      execFileSync('bash', ['-n', join(directory, path)]);
     mkdirSync(output, { recursive: true });
     const name = deploymentName(version);
     const archive = resolve(output, name);

@@ -1,0 +1,61 @@
+package main
+
+import (
+	"strings"
+
+	"mpcrm/internal/core/records"
+)
+
+func taskEndpoints() []endpoint {
+	return []endpoint{
+		{"POST", "/tasks/query", "Page assigned, open, related or all accessible tasks", "200", "TaskQuery"},
+		{"POST", "/tasks/preview", "Check a proposed task plan and roll back all changes", "200", "TaskPlan"},
+		{"POST", "/tasks/apply", "Apply a versioned set of task edits in one transaction", "200", "TaskPlan"},
+		{"POST", "/tasks/seen", "Acknowledge the current user's assignment", "204", "TaskVersion"},
+		{"POST", "/tasks/context", "Attach or detach a task root to an authorized CRM record", "204", "TaskContext"},
+	}
+}
+
+func taskSchemas() map[string]obj {
+	id := obj{"type": "string", "format": "uuid"}
+	version := obj{"type": "integer", "minimum": 1, "maximum": records.MaxSafeInteger}
+	object := func(props obj, required ...string) obj {
+		return obj{"type": "object", "properties": props, "required": required, "additionalProperties": false}
+	}
+	text := obj{"type": "string", "minLength": 1}
+	return map[string]obj{
+		"TaskVersion": object(obj{"id": id, "version": version}, "id", "version"),
+		"TaskContext": object(obj{"id": id, "version": version, "object": text, "recordId": id, "remove": obj{"type": "boolean"}}, "id", "version", "object", "recordId", "remove"),
+		"TaskQuery": object(obj{
+			"scope":        obj{"type": "string", "enum": []string{"all", "inbox", "list", "board", "children", "context", "digest"}},
+			"id":           id,
+			"object":       text,
+			"limit":        obj{"type": "integer", "minimum": 1, "maximum": records.MaxRequestRecords, "default": records.DefaultPageSize},
+			"offset":       obj{"type": "integer", "minimum": 0, "maximum": 2147483647},
+			"includeTotal": obj{"type": "boolean", "default": false, "description": "Count visible tasks in this scope before pagination."},
+		}, "scope"),
+		"TaskPlan": object(obj{"changes": obj{"type": "array", "minItems": 1, "maxItems": records.MaxRequestRecords, "items": object(obj{"id": id, "version": version, "values": obj{"type": "object", "minProperties": 1}}, "id", "version", "values")}}, "changes"),
+		"TaskPage": object(obj{
+			"items":      obj{"type": "array", "items": ref("Record")},
+			"unseen":     obj{"type": "array", "items": id},
+			"nextOffset": obj{"type": "integer", "minimum": 1},
+			"total":      obj{"type": "integer", "minimum": 0, "description": "Visible tasks across all pages, returned only for queries with includeTotal set to true."},
+		}, "items"),
+	}
+}
+
+func taskParameters(r endpoint, params []any, success, responses obj) []any {
+	if !strings.HasPrefix(r.path, "/tasks/") {
+		return params
+	}
+	if r.path != "/tasks/seen" && r.path != "/tasks/context" {
+		success["content"] = jsonContent(ref("TaskPage"))
+	}
+	if r.path == "/tasks/apply" {
+		params = append(params, obj{"name": "Idempotency-Key", "in": "header", "required": true, "schema": obj{"type": "string", "pattern": "^[ -~]{1,128}$"}})
+	}
+	for _, code := range []string{"400", "401", "403", "404", "409", "413", "415", "503"} {
+		responses[code] = webError(code)
+	}
+	return params
+}

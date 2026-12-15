@@ -19,7 +19,12 @@ test('candidate verification pulls the immutable digest and tests that exact pro
       return JSON.stringify([
         {
           Id: 'image-id',
-          Config: { Labels: { 'org.opencontainers.image.revision': commit } },
+          Config: {
+            Labels: {
+              'org.opencontainers.image.revision': commit,
+              'org.opencontainers.image.version': '0.1.0-alpha.2',
+            },
+          },
           RepoDigests: [reference],
         },
       ]);
@@ -33,6 +38,8 @@ test('candidate verification pulls the immutable digest and tests that exact pro
   assert.equal(calls[0].join(' '), `docker pull ${reference}`);
   assert.ok(calls.at(-1).includes(reference));
   assert.ok(calls.at(-1).includes('none'));
+  for (const check of ['mpcrm version', 'web/index.html', 'caddy validate'])
+    assert.ok(calls.at(-1).join(' ').includes(check));
   assert.throws(
     () => verifyCandidate(run, `${repository}:latest`, commit),
     /exact candidate/,

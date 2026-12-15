@@ -1,0 +1,13 @@
+{
+  "formatVersion": 2,
+  "key": "ExampleProject",
+  "titleField": "name",
+  "persistence": "physical",
+  "fields": {
+    "name": {"type": "short_text", "required": true},
+    "description": {"type": "long_text"},
+    "priority": {"type": "integer", "defaultValue": 0},
+    "plannedAt": {"type": "datetime"},
+    "completed": {"type": "boolean", "defaultValue": false}
+  }
+}

@@ -1,0 +1,262 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, expect, it, vi } from 'vitest'
+import type { RecordValues } from '../records'
+import { RecordFields } from '../ui/field-edit'
+import { FieldSet } from '../ui/field-presentation'
+import { RecordInput } from './RecordInput'
+import { PreferencesContext, resolvePreferences } from './preferences'
+import type { FieldInfo } from './schema'
+
+const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+const row = { object: 'Order', id, version: 4, values: { amount: '11.00', unit: 'EUR' } }
+const field: FieldInfo = { type: 'currency', create: true, update: true, multiple: false,
+  settings: { label: 'Price', precision: 2 },
+  attributes: [
+    { key: 'amount', role: 'value', kind: 'decimal', sortable: true },
+    { key: 'unit', role: 'currency', kind: 'text', sortable: false },
+  ],
+}
+const props = { name: 'price', field, dark: false, csrfToken: 'test', row }
+const edit = (value: string) => fireEvent.change(screen.getByRole('textbox'), { target: { value } })
+const commit = () => fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' })
+
+afterEach(() => vi.unstubAllGlobals())
+
+it.each(['createdAt', 'updatedAt', 'formula'])('renders %s instants in the selected zone without changing ordinary text', type => {
+  const raw = '2026-12-14T22:25:59.677007Z'
+  const date = { type, create: false, update: false, multiple: false,
+    attributes: [{ key: 'stamp', role: 'value', kind: 'datetime', sortable: true }] }
+  const current = { ...row, values: { stamp: raw } }
+  render(<PreferencesContext.Provider value={{ ...resolvePreferences(), timeZone: 'Europe/Moscow' }}>
+    <FieldSet locale="ru">
+      <RecordInput {...props} mode="saved" row={current} name="stamp" field={date} />
+      <RecordInput {...props} mode="saved" row={current} name="note" field={{ ...date, type: 'short_text',
+        attributes: [{ ...date.attributes[0], kind: 'text' }] }} />
+    </FieldSet>
+  </PreferencesContext.Provider>)
+  expect(screen.getByText('15.12.2026, 01:25')).toBeVisible()
+  expect(screen.getAllByText(raw)).toHaveLength(1)
+})
+
+const owner: FieldInfo = { type: 'relation', create: true, update: true, multiple: false,
+  relation: 'one', targets: ['Person'], attributes: [
+    { key: 'ownerId', role: 'id', kind: 'uuid', sortable: false },
+    { key: 'ownerName', role: 'name', kind: 'text', sortable: false },
+  ] }
+const person = 'ce9100b6-47f4-4d37-b6ee-000000000001'
+
+it('uses the projected candidate title and follows the selected card without posting display attributes', async () => {
+  const open = vi.fn()
+  const change = vi.fn()
+  const query = vi.fn(async (_url: string, _init: RequestInit) =>
+    Response.json({ items: [{ id: person, version: 3, values: { displayTitle: 'Anna' } }] }))
+  vi.stubGlobal('fetch', query)
+  render(<QueryClientProvider client={new QueryClient()}><FieldSet locale="en">
+    <RecordInput {...props} field={owner} name="owner" mode="transition" onChange={change} onOpen={open} />
+  </FieldSet></QueryClientProvider>)
+  const input = screen.getByRole('combobox')
+  expect(input.closest('[data-field-usage]')).toHaveAttribute('data-field-usage', 'admin')
+  await userEvent.click(input)
+  await userEvent.click(await screen.findByRole('option', { name: 'Anna' }))
+  const [url, init] = query.mock.calls[0]
+  expect(url).toBe('/api/web/records/Person/query')
+  expect(JSON.parse(String(init.body))).toEqual({ source: { object: 'Order', id }, candidateField: 'owner', limit: 100 })
+  expect(change).toHaveBeenLastCalledWith({ ownerId: person })
+  const link = screen.getByRole('link', { name: 'Anna' })
+  expect(link).toHaveAttribute('href', '/crm/Person/record/' + person)
+  await userEvent.click(link)
+  expect(open).toHaveBeenCalledWith('Person', person)
+})
+
+it('keeps reference titles readable without inventing a missing target route or membership', () => {
+  const shared = { ...row, values: { ownerId: person, ownerName: 'Anna' } }
+  const view = (field: FieldInfo, canOpen: boolean) => <QueryClientProvider client={new QueryClient()}>
+    <RecordInput {...props} name="owner" field={{ ...field, update: false }} mode="saved"
+      row={{ ...shared, relationAccess: { owner: { canOpen } } }} />
+  </QueryClientProvider>
+  const { rerender } = render(view(owner, false))
+  expect(screen.queryByRole('link')).toBeNull()
+  rerender(view({ ...owner, targets: [] }, true))
+  expect(screen.getByText('Anna')).toBeVisible()
+  expect(screen.queryByRole('link')).toBeNull()
+  rerender(view(owner, true))
+  expect(screen.getByRole('link', { name: 'Anna' })).toHaveAttribute('href', '/crm/Person/record/' + person)
+})
+
+it.each(['admin', 'transition'] as const)('uses the administrative CRM field and reports exact changes in %s', mode => {
+  const change = vi.fn()
+  const invalid = vi.fn()
+  render(<RecordInput {...props} mode={mode} onChange={change} onInvalid={invalid} />)
+  const input = screen.getByRole('textbox', { name: 'Price' })
+  expect(input.closest('[data-field-usage]')).toHaveAttribute('data-field-usage', 'admin')
+  edit('12,')
+  expect(invalid).toHaveBeenLastCalledWith('price', expect.any(String))
+  expect(input).toHaveValue('12,')
+  edit('12,30')
+  expect(invalid).toHaveBeenLastCalledWith('price', undefined)
+  expect(change).toHaveBeenLastCalledWith({ amount: '12.30', unit: 'EUR' })
+  edit('')
+  expect(change).toHaveBeenLastCalledWith({ amount: null, unit: null })
+})
+
+it('restores a canceled draft and replaces clean inputs when the server recalculates the row', () => {
+  const change = vi.fn()
+  const form = (values: RecordValues) => <RecordInput {...props} row={{ ...row, values }} mode="create" onChange={change} />
+  const { rerender } = render(form(row.values))
+  const input = screen.getByRole('textbox')
+  expect(input.closest('[data-field-usage]')).toHaveAttribute('data-field-usage', 'card')
+  edit('15')
+  rerender(form({ ...row.values, amount: '15' }))
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(change).toHaveBeenLastCalledWith(row.values)
+  expect(input).toHaveValue('11.00')
+  rerender(form({ amount: '100.00', unit: 'RUB' }))
+  expect(input).toHaveValue('100.00')
+})
+
+it('checks scale before writing both published attributes and clears issues after correction', async () => {
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
+    Response.json({ id, version: 5, values: { amount: '10.20', unit: 'EUR' } }))
+  vi.stubGlobal('fetch', fetch)
+  render(<RecordFields object="Order" csrfToken="test" snapshot={row} error="error" conflict="conflict">
+    <RecordInput {...props} mode="saved" />
+  </RecordFields>)
+  edit('10,200')
+  commit()
+  expect(screen.getByRole('alert')).toHaveTextContent('2')
+  expect(fetch).not.toHaveBeenCalled()
+  edit('10,20')
+  commit()
+  await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+  expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ version: 4, values: { amount: '10.20', unit: 'EUR' } })
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('shows every addressed rejection on the triggering input without exposing unrelated diagnostics', async () => {
+  const cause = { object: 'Order', id, field: 'price', action: 'update' }
+  const problem = { object: 'Order', id, field: 'total', code: 'invalid_when', severity: 'error' }
+  const fetch = vi.fn(async () => Response.json({ error: 'validation_failed', action: 'update', issues: [
+    { ...problem, field: 'price', severity: 'warning', params: { message: 'Advisory only' } },
+    { ...problem, field: 'hidden', causedBy: [{ ...cause, id: person }], params: { message: 'Wrong record' } },
+    { ...problem, object: 'Person', field: 'price', params: { message: 'Wrong object' } },
+    { ...problem, causedBy: [cause], params: { message: 'Payment required.' } },
+    { ...problem, field: 'folder', code: 'required', causedBy: [cause] },
+    { code: 'invalid_when', attribute: 'amount', params: { message: 'Limit exceeded.' } },
+    { ...problem, field: 'price', params: { message: 'Review price.' } },
+  ] }, { status: 400 }))
+  vi.stubGlobal('fetch', fetch)
+  const view = (locale: 'ru' | 'en') => <FieldSet locale={locale}>
+    <RecordFields object="Order" csrfToken="test" snapshot={row} error="error" conflict="conflict"
+      fieldLabel={name => name === 'total' ? 'Order total' : undefined}>
+      <RecordInput {...props} mode="saved" />
+    </RecordFields>
+  </FieldSet>
+  const { rerender } = render(view('en'))
+  edit('12')
+  commit()
+  const error = await screen.findByRole('alert')
+  expect(error).toHaveTextContent('Order total · Payment required.')
+  expect(error).toHaveTextContent('Fill in this field.')
+  expect(error).toHaveTextContent('Limit exceeded. Review price.')
+  expect(error).not.toHaveTextContent(/Wrong|Advisory|folder|hidden|439d64f1/)
+  rerender(view('ru'))
+  expect(error).toHaveTextContent('Заполните это поле.')
+  expect(fetch).toHaveBeenCalledOnce()
+  edit('13')
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('guards the card from blur through the last queued save and notifies the owner of the failure', async () => {
+  let first!: (response: Response) => void
+  let second!: (response: Response) => void
+  const fetch = vi.fn().mockReturnValueOnce(new Promise(resolve => { first = resolve }))
+    .mockReturnValueOnce(new Promise(resolve => { second = resolve }))
+  vi.stubGlobal('fetch', fetch)
+  const pending = vi.fn()
+  const failed = vi.fn()
+  render(<RecordFields object="Order" csrfToken="test" snapshot={row} error="error" conflict="conflict"
+    onPendingChange={pending} onFailure={failed}>
+    <RecordInput {...props} mode="saved" />
+  </RecordFields>)
+  const input = screen.getByRole('textbox')
+  fireEvent.focus(input)
+  fireEvent.blur(input)
+  expect(pending).not.toHaveBeenCalled()
+  edit('12')
+  fireEvent.blur(input)
+  expect(pending.mock.calls).toEqual([[true]])
+  await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+  edit('13')
+  commit()
+  first(Response.json({ id, version: 5, values: { amount: '12', unit: 'EUR' } }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+  expect(pending.mock.calls).toEqual([[true]])
+  second(Response.json({ error: 'conflict' }, { status: 409 }))
+  await waitFor(() => expect(pending.mock.calls).toEqual([[true], [false]]))
+  expect(failed).toHaveBeenCalledWith(expect.objectContaining({ status: 409 }))
+  expect(input).toHaveValue('13')
+})
+
+it('keeps withheld roles out of writes and applies visibility hints to the complete field', () => {
+  const { rerender } = render(<RecordInput {...props} mode="saved" row={{ ...row, values: { amount: '25.00' } }} />)
+  expect(screen.queryByRole('textbox')).toBeNull()
+  expect(screen.getByText('25.00')).toBeVisible()
+  rerender(<RecordInput {...props} mode="saved" row={{ ...row, ruleStates: { price: { visible: false } } }} />)
+  expect(screen.queryByText('Price')).toBeNull()
+})
+
+it('accepts safe integer input as a number, including zero, without truncating overflow', () => {
+  const change = vi.fn()
+  const invalid = vi.fn()
+  const integer = { ...field, type: 'integer', attributes: [field.attributes[0]] }
+  render(<RecordInput {...props} field={integer} mode="transition" onChange={change} onInvalid={invalid} />)
+  edit('0')
+  expect(change).toHaveBeenLastCalledWith({ amount: 0 })
+  edit('9007199254740992')
+  expect(invalid).toHaveBeenLastCalledWith('price', expect.any(String))
+  expect(screen.getByRole('textbox')).toHaveValue('9007199254740992')
+})
+
+it('does not edit a hidden currency unit or an administrator-defined additional role', () => {
+  const single = { ...field, attributes: field.attributes.slice(0, 1) }
+  const { rerender } = render(<RecordInput {...props} field={single} mode="saved" />)
+  expect(screen.queryByRole('textbox')).toBeNull()
+  const extended = { ...field, attributes: [...field.attributes, { ...field.attributes[1], key: 'tax', role: 'tax' }] }
+  rerender(<RecordInput {...props} field={extended} mode="create" />)
+  expect(screen.queryByRole('textbox')).toBeNull()
+})
+
+it('uses the rule state for editability and option selection', () => {
+  const stage = { ...field, type: 'enum', attributes: [field.attributes[0]],
+    settings: { options: [{ key: 'approved', label: 'Approved' }, { key: 'start', label: 'Start' }] } }
+  const record = { ...row, values: { amount: 'start' }, ruleStates: { price: { optionKeys: ['start'] } } }
+  const { rerender } = render(<RecordInput {...props} field={stage} row={record} mode="transition" />)
+  expect(screen.getByRole('combobox')).toHaveTextContent('Start')
+  rerender(<RecordInput {...props} field={stage} row={{ ...record, ruleStates: { price: { editable: false } } }} mode="saved" />)
+  expect(screen.queryByRole('combobox')).toBeNull()
+  expect(screen.getByText('Start')).toBeVisible()
+})
+
+it('respects per-field boolean presentation and preserves a false selection in administration', async () => {
+  const change = vi.fn()
+  const flag: FieldInfo = { ...field, type: 'boolean', settings: { displayMode: 'select', label: 'Enabled' },
+    attributes: [{ key: 'active', kind: 'boolean', role: 'value', sortable: true }] }
+  render(<FieldSet locale="en"><RecordInput {...props} name="active" field={flag} mode="admin" onChange={change} /></FieldSet>)
+  await userEvent.click(screen.getByRole('combobox', { name: 'Enabled' }))
+  await userEvent.click(screen.getByRole('option', { name: 'No' }))
+  expect(change).toHaveBeenLastCalledWith({ active: false })
+})
+
+it('keeps a non-inline field readable and honors its copy preference', () => {
+  const time: FieldInfo = { ...field, type: 'date', settings: { label: 'Start', displayFormat: 'yyyy/MM/dd',
+    presentation: { inlineEditable: false, copyable: false } },
+    attributes: [{ key: 'start', kind: 'date', role: 'value', sortable: true }] }
+  render(<FieldSet locale="en" copy={{ copy: 'Copy', copied: 'Done', failed: 'Failed' }}>
+    <RecordInput {...props} row={{ ...row, values: { start: '2026-03-19' } }} name="start" field={time} mode="saved" />
+  </FieldSet>)
+  expect(screen.getByText('2026/03/19')).toBeVisible()
+  expect(screen.queryByRole('textbox')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull()
+})

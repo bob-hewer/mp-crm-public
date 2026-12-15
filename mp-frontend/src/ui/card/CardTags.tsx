@@ -1,0 +1,126 @@
+import { Combobox } from '@base-ui/react/combobox'
+import { IconPlus } from '@tabler/icons-react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { ButtonControl } from '../ActionControls'
+import { ComboboxEntry, ComboboxPopup, itemClasses } from '../ChoiceControls'
+import type { FieldControl } from '../CrmField'
+import { Hint } from '../Hint'
+import type { InterfaceLocale } from '../InterfaceSettings'
+import { RelationCollection, type RelationRecord } from '../RelationControl'
+import { Tag } from '../Tag'
+import { defaultAppearance } from '../control-appearance'
+import { useCardChoiceLabels } from './card-choice-messages'
+
+export type CardTag = { id: string; name: string }
+type Choice = RelationRecord | { id: null; label: string }
+
+function record({ id, name }: CardTag): RelationRecord {
+  return { id, label: name, canOpen: true }
+}
+
+export function CardTags({ value, onChange, options, onCreate, locale, dark, control }: {
+  value: string[]
+  onChange: (ids: string[]) => void
+  options: CardTag[]
+  onCreate: (name: string) => CardTag
+  locale: InterfaceLocale
+  dark: boolean
+  control?: FieldControl
+}) {
+  const t = useCardChoiceLabels(locale)
+  const [input, setInput] = useState<string | null>(null)
+  const addButton = useRef<HTMLButtonElement>(null)
+  const editor = useRef<HTMLInputElement>(null)
+  const restoreFocus = useRef(false)
+  const editing = input !== null
+  useLayoutEffect(() => {
+    if (editing) editor.current?.focus()
+    else if (restoreFocus.current) addButton.current?.focus()
+    restoreFocus.current = false
+  }, [editing])
+
+  const records = options.map(record)
+  const byId = new Map(records.map(tag => [tag.id, tag]))
+  const values = [...new Set(value)].flatMap(id => byId.get(id) ?? [])
+  const appearance = { ...defaultAppearance, dark, size: 'xs', fontSize: 'xs', radius: 'rounded-full', tone: 'accent' } as const
+  const pill = { dark, border: defaultAppearance.border, variant: 'soft', tone: 'accent' } as const
+
+  function close(focus: boolean) {
+    restoreFocus.current = focus
+    setInput(null)
+  }
+
+  function entry(candidates: readonly RelationRecord[], add: (tag: RelationRecord) => void) {
+    if (input === null) return <Hint content={t('addTag')} trigger={
+      <ButtonControl data-field-view="" ref={addButton} appearance={appearance} leading={<IconPlus />} iconOnly
+        label={t('addTag')} className="w-8!" onClick={() => setInput('')} />
+    } />
+
+    const name = input.trim()
+    const normalize = (text: string) => text.trim().toLocaleLowerCase(locale)
+    const query = normalize(name)
+    const exact = records.find(tag => normalize(tag.label) === query)
+    const linked = exact && !candidates.includes(exact)
+    // Enter links an exact match or creates the typed name. Partial matches
+    // remain available by arrow key or click below the first option.
+    const choices: Choice[] = candidates.filter(tag => tag !== exact && normalize(tag.label).includes(query))
+    if (name && !exact) choices.unshift({ id: null, label: name })
+    if (exact && !linked) choices.unshift(exact)
+
+    function choose(choice: Choice | null) {
+      if (!choice) return
+      add(choice.id === null ? record(onCreate(choice.label)) : choice)
+      close(true)
+    }
+
+    return (
+      <div data-field-enter="" className="flex w-full min-w-0" onKeyDownCapture={event => {
+        // A combobox with no active option otherwise submits the surrounding card.
+        if (event.key !== 'Enter') return
+        if (event.nativeEvent.isComposing) return event.stopPropagation()
+        if (!editor.current?.hasAttribute('aria-activedescendant')) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+      }}>
+        <Combobox.Root<Choice> defaultOpen autoHighlight={!linked} items={choices} filter={null}
+          inputValue={input} itemToStringLabel={item => item.label}
+          onInputValueChange={(next, details) => { if (details.reason === 'input-change') setInput(next) }}
+          onValueChange={choose} onOpenChange={(open, details) => {
+            if (open) return
+            if (details.reason === 'escape-key') close(true)
+            if (details.reason === 'outside-press' || details.reason === 'focus-out') close(false)
+          }}>
+          <ComboboxEntry ref={editor} appearance={appearance} label={t('tagName')} items={[]} arrow="none"
+            placeholder={t('tagName')} emptyLabel={t('noTags')} />
+          <ComboboxPopup emptyLabel={t(exact ? 'alreadyLinked' : 'noTags')}>
+            <Combobox.List>
+              {(item: Choice) => (
+                <Combobox.Item key={item.id ?? ''} value={item} className={itemClasses({ ...defaultAppearance, size: 'sm', fontSize: 'sm' })}>
+                  {item.id === null ? <span className="truncate">{t('createTag', { name: item.label })}</span>
+                    : <Tag shape="pill" label={item.label} appearance={pill} />}
+                </Combobox.Item>
+              )}
+            </Combobox.List>
+          </ComboboxPopup>
+        </Combobox.Root>
+      </div>
+    )
+  }
+
+  return (
+    <RelationCollection label={t('tags')} appearance={appearance} {...control} presentation="pills"
+      records={records} values={values} removeLabel={name => t('removeTag', { name })}
+      renderAdd={(candidates, add) => (
+        // Reserve the same flex item for the plus and the editor so opening a
+        // combobox never reflows the chips or moves the next field.
+        <div className="flex max-w-[min(100%,8rem)] min-w-0 grow basis-20 items-center">
+          {entry(candidates, add)}
+        </div>
+      )}
+      onValuesChange={next => {
+        onChange(next.flatMap(tag => tag.id ?? []))
+        addButton.current?.focus()
+      }} />
+  )
+}

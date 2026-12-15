@@ -1,0 +1,263 @@
+package postgres
+
+import (
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/tasks"
+	"mpcrm/internal/iam"
+)
+
+func TestTaskGraphChecksAllMutations(t *testing.T) {
+	repo, _, p := recordFixture(t, nil)
+	ctx := t.Context()
+	schema, err := repo.RecordSchema(ctx, p, "Task")
+	if err != nil || schema.Fields["assignee"].Relation == "" || schema.Fields["start"].Type != "datetime" {
+		t.Fatal(schema, err)
+	}
+	a := fCreate(t, repo, p, "Task", map[string]any{"name": "Book hall", "start": "2026-03-01T10:00:00Z", "end": "2026-03-01T11:00:00Z"})
+	if a.Values["status"] != "open" {
+		t.Fatalf("default status %+v", a)
+	}
+	b := fCreate(t, repo, p, "Task", map[string]any{"name": "Deliver", "start": "2026-03-01T11:00:00Z", "end": "2026-03-01T12:00:00Z", "predecessors": []any{map[string]any{"id": a.ID}}})
+	for _, edit := range []map[string]any{
+		{"end": "2026-03-01T11:30:00Z"},
+		{"predecessors": []any{map[string]any{"id": b.ID}}},
+		{"duration": 100},
+		{"parentTaskId": a.ID},
+	} {
+		if _, err := repo.Update(ctx, p, "Task", a.ID, records.Change{Version: a.Version, Values: edit}); !errors.Is(err, records.ErrInvalid) {
+			t.Fatalf("graph accepted %v: %v", edit, err)
+		}
+	}
+	for _, attrs := range []map[string]any{
+		{"start": "2026-03-01T11:10:00Z"},
+		{"end": "2026-03-01T09:10:00Z"},
+		{"deadline": "2026-03-01T09:10:00Z"},
+	} {
+		attrs["parentTaskId"] = a.ID
+		attrs["name"] = "Out of bounds"
+		if _, err := repo.Create(ctx, p, "Task", records.Change{Values: attrs}); !errors.Is(err, records.ErrInvalid) {
+			t.Fatal("unbounded single date", attrs, err)
+		}
+	}
+	current, err := repo.Get(ctx, p, "Task", a.ID)
+	if err != nil || current.Version != a.Version {
+		t.Fatal(current, err)
+	}
+}
+
+func TestTaskMixedPlanningCycles(t *testing.T) {
+	r, _, p := recordFixture(t, nil)
+	ctx := t.Context()
+	create := func(name string, parent ...records.Row) records.Row {
+		t.Helper()
+		values := map[string]any{"name": name}
+		if len(parent) > 0 {
+			values["parentTaskId"] = parent[0].ID
+		}
+		return fCreate(t, r, p, "Task", values)
+	}
+	after := func(row records.Row) map[string]any {
+		return map[string]any{"predecessors": []any{map[string]any{"id": row.ID}}}
+	}
+	edit := func(row records.Row, values map[string]any) records.Row {
+		t.Helper()
+		next, err := r.Update(ctx, p, "Task", row.ID, records.Change{Version: row.Version, Values: values})
+		if err != nil {
+			t.Fatalf("valid plan rejected: %v", err)
+		}
+		return next
+	}
+	reject := func(row records.Row, values map[string]any) {
+		t.Helper()
+		_, err := r.Update(ctx, p, "Task", row.ID, records.Change{Version: row.Version, Values: values})
+		var issue *records.FieldError
+		if !errors.As(err, &issue) || issue.Code != "task_cycle" {
+			t.Fatalf("expected task_cycle for %v, got %v", values, err)
+		}
+		current, err := r.Get(ctx, p, "Task", row.ID)
+		if err != nil || current.Version != row.Version {
+			t.Fatalf("rejected plan changed task: %v, %v", current, err)
+		}
+	}
+
+	// No schedule dates. A child already contributes to its parent's finish.
+	parent := create("Parent")
+	child := create("Child", parent)
+	reject(child, after(parent))
+	reject(parent, map[string]any{"parentTaskId": child.ID})
+	// The same direction twice is legal, as are dependencies between siblings.
+	parent = edit(parent, after(child))
+	sibling := edit(create("Sibling", parent), after(child))
+	reject(child, after(sibling))
+
+	// Visit alternating edge kinds. Adding either the last explicit dependency
+	// or the last parent link must close exactly the same scheduling cycle.
+	other := create("Other")
+	leaf := edit(create("Leaf"), after(parent))
+	reject(leaf, map[string]any{"parentTaskId": parent.ID})
+	edit(leaf, map[string]any{"parentTaskId": other.ID})
+	reject(child, after(other))
+	edit(other, after(sibling))
+
+	a, b, c := create("A"), create("B"), create("C")
+	// All three edges are new. No pair alone forms a cycle.
+	first := after(c)
+	first["parentTaskId"] = b.ID
+	changes := []tasks.Edit{
+		{ID: a.ID, Version: a.Version, Values: first},
+		{ID: b.ID, Version: b.Version, Values: map[string]any{"parentTaskId": c.ID}},
+	}
+	for _, preview := range []bool{true, false} {
+		_, err := r.TaskPlan(ctx, p, changes, preview)
+		var issue *records.FieldError
+		if !errors.As(err, &issue) || issue.Code != "task_cycle" {
+			t.Fatalf("preview %v: unexpected cycle verdict %v", preview, err)
+		}
+	}
+	delete(first, "predecessors")
+	changes[1].Values = after(a)
+	changes[1].Values["parentTaskId"] = c.ID
+	if _, err := r.TaskPlan(ctx, p, changes, false); err != nil {
+		t.Fatal("parallel valid links were rejected or previous command did not roll back", err)
+	}
+}
+
+func TestTaskCompletionTriggersWorkflowOnce(t *testing.T) {
+	f := workflowDB(t)
+	f.publish("finish", `{"label":"Task completion","scope":"record","object":"Task","trigger":{"events":["task_completed"]},"start":"done","nodes":{"done":{"kind":"end"}}}`)
+	a := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{"name": "Book hall"})
+	for _, status := range []string{"in_progress", "completed", "completed"} {
+		var err error
+		a, err = f.Update(t.Context(), f.admin, "Task", a.ID, records.Change{Version: a.Version, Values: map[string]any{"status": status}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.drain()
+	var count int
+	if err := f.pool.QueryRow(t.Context(), "SELECT count(*) FROM "+workflowRuns+" WHERE key='finish' AND status='completed'").Scan(&count); err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
+}
+
+func TestPrivateTaskListAppliesBeyondWorkspace(t *testing.T) {
+	ctx := t.Context()
+	repo, pool, p := aclRecordFixture(t, nil)
+	if _, err := (&Service{sessionPool: pool}).OpenJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	accounts := (&Service{sessionPool: pool}).Accounts()
+	key, err := accounts.IssueRecordKey(ctx, p, "Client", []string{iam.RecordReadScope, iam.RecordWriteScope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor, err := accounts.AuthenticateKey(ctx, key.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := discussionMember(t, repo, p, "member@example.com")
+	members := []any{map[string]any{"id": actor.SubjectID}, map[string]any{"id": reader.SubjectID}}
+	role := fCreate(t, repo.RecordRepository, p, "Role", map[string]any{"key": "seller", "name": "Seller", "users": members})
+	for _, obj := range []string{"Task", "TaskList"} {
+		if err := repo.publishACL(ctx, p, obj, records.ObjectACL{Grants: []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all"}, {RoleID: role.ID, Action: "update", Scope: "all"}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := fCreate(t, repo.RecordRepository, p, "TaskList", map[string]any{"name": "Private", "private": true})
+	task := fCreate(t, repo.RecordRepository, p, "Task", map[string]any{"name": "Secret", "listId": list.ID})
+	for obj, id := range map[string]string{"Task": task.ID, "TaskList": list.ID} {
+		if _, err := repo.Get(ctx, actor, obj, id); !errors.Is(err, records.ErrNotFound) {
+			t.Fatalf("%s exposed: %v", obj, err)
+		}
+		if _, err := repo.Update(ctx, actor, obj, id, records.Change{Version: 1, Values: map[string]any{"name": "changed"}}); err == nil {
+			t.Fatal("private edit", obj)
+		}
+	}
+	if _, err := repo.Update(ctx, p, "TaskList", list.ID, records.Change{Version: list.Version, Values: map[string]any{"members": members}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Get(ctx, actor, "Task", task.ID); err != nil {
+		t.Fatal(err)
+	}
+	sub := records.Subscription{Object: "Task", ID: task.ID}
+	state, err := repo.LiveState(ctx, reader, sub, "", nil)
+	if err != nil || !slices.Contains(state.Sources, "TaskList") {
+		t.Fatalf("live task visibility sources %v: %v", state.Sources, err)
+	}
+	if _, err := repo.Update(ctx, p, "TaskList", list.ID, records.Change{Version: list.Version + 1, Values: map[string]any{"members": members[:1]}}); err != nil {
+		t.Fatal(err)
+	}
+	sub.Sources, sub.After = state.Sources, &state.Cursor
+	if _, err := repo.LiveState(ctx, reader, sub, "", nil); !errors.Is(err, records.ErrNotFound) {
+		t.Fatalf("expected the task subscription to end on list removal: %v", err)
+	}
+	// Losing access to the list attribute must never create a successor
+	// outside that list, even if the actor can still read and create tasks.
+	if err := repo.publishACL(ctx, p, "Task", records.ObjectACL{Grants: []records.RoleGrant{
+		{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{"list": metadata.AccessNone}},
+		{RoleID: role.ID, Action: "create", Scope: "all"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	source := fCreate(t, repo.RecordRepository, p, "Task", map[string]any{"name": "Recurring", "listId": list.ID, "repeat": "day", "deadline": "2028-01-01T10:00:00Z", "repeatZone": "UTC"})
+	err = repo.runMutation(ctx, actor, "Task", func(tx *recordTx) error {
+		return tx.repeatTask(records.Ref{Object: "Task", ID: source.ID}, time.Date(2028, 1, 2, 10, 0, 0, 0, time.UTC))
+	})
+	if !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("unreadable list on a repeat", err)
+	}
+}
+
+func TestTaskChecksIncludeDependantsAndRestores(t *testing.T) {
+	r, _, p := recordFixture(t, nil)
+	ctx := t.Context()
+	create := func(object string, values map[string]any) records.Row {
+		t.Helper()
+		return fCreate(t, r, p, object, values)
+	}
+	board := create("TaskBoard", map[string]any{"name": "Visits", "wipLimit": 2})
+	other := create("TaskBoard", map[string]any{"name": "Other"})
+	list := create("TaskList", map[string]any{"name": "List"})
+	typ := create("TaskType", map[string]any{"name": "Visit"})
+	resource := create("PlanningResource", map[string]any{"name": "Room", "capacity": 1, "kind": "place", "timeZone": "UTC"})
+	create("Task", map[string]any{"name": "Done", "boardId": board.ID, "listId": list.ID, "taskTypeId": typ.ID, "status": "completed"})
+	active := func() records.Row {
+		return create("Task", map[string]any{"name": "In progress", "boardId": board.ID, "status": "in_progress", "start": "2028-04-04T10:00:00Z", "end": "2028-04-04T11:00:00Z"})
+	}
+	first := active()
+	active()
+	for _, tc := range []struct {
+		object string
+		row    records.Row
+		values map[string]any
+		code   string
+	}{
+		{"TaskList", list, map[string]any{"boardId": other.ID}, "task_destination"},
+		{"TaskType", typ, map[string]any{"boardId": other.ID}, "task_destination"},
+		{"TaskType", typ, map[string]any{"requireOutcome": true}, "task_outcome"},
+		{"TaskBoard", board, map[string]any{"requireOutcome": true}, "task_outcome"},
+		{"TaskBoard", board, map[string]any{"wipLimit": 1}, "task_wip"},
+	} {
+		_, err := r.Update(ctx, p, tc.object, tc.row.ID, records.Change{Version: tc.row.Version, Values: tc.values})
+		var fe *records.FieldError
+		if !errors.As(err, &fe) || fe.Code != tc.code {
+			t.Fatalf("%s %v: got %v, want %s", tc.object, tc.values, err, tc.code)
+		}
+	}
+	if _, err := r.ChangeLink(ctx, p, "TaskBoard", board.ID, "resources", records.Ref{Object: "PlanningResource", ID: resource.ID}, true, board.Version); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("unreserved tasks", err)
+	}
+	if err := r.Delete(ctx, p, "Task", first.ID, first.Version); err != nil {
+		t.Fatal(err)
+	}
+	active()
+	if _, err := r.Restore(ctx, p, "Task", first.ID, first.Version+1); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("restored above WIP limit", err)
+	}
+}

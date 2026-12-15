@@ -1,0 +1,531 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"mpcrm/internal/config"
+	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/schema"
+	"mpcrm/internal/iam"
+	"mpcrm/internal/migrations"
+	"mpcrm/internal/postgres"
+	testmetadata "mpcrm/internal/testutil/metadata"
+)
+
+// Use the production listener and browser routes on an ephemeral loopback port.
+// The SQL repository also exercises the session manager's cache-miss path.
+func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
+	pool := testmetadata.Database(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	conn := pool.Config().ConnConfig
+	dbCfg := config.PostgresConfig{User: conn.User, Password: conn.Password, Host: conn.Host, Port: int(conn.Port), Database: conn.Database}
+	const origin = "http://crm.example.com"
+	const manager = "/api/web/admin/metadata"
+	const auth = "/api/web/iam/"
+	root, state := t.TempDir(), filepath.Join(t.TempDir(), "state")
+	var accounts *postgres.AccountRepository
+	var publish func(context.Context) error
+	start := func(first bool) (string, func()) {
+		t.Helper()
+		db, err := postgres.Open(ctx, dbCfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		store := databaseCatalogService(root, state, db)
+		publish = store.Publish
+		if err := store.Publish(ctx); err != nil {
+			t.Fatal(err)
+		}
+		repo := db.SessionRepository()
+		if err := repo.Prepare(ctx, first); err != nil {
+			t.Fatal(err)
+		}
+		sessions := iam.NewSessionManager(repo, nil, time.Hour, false)
+		accounts = db.Accounts().WithLoginLimits(iam.LoginLimits{Name: 2, IPInitial: 3, IPAfterHour: 2, IPAfterDay: 2})
+		recordRepository := db.Records(store.Snapshot).WithRolePublication(store.PublishPendingRoles)
+		srv, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: origin, HTTPTrustedProxy: "127.0.0.1"}, sessions, webProviders(accounts, sessions, store, recordRepository), recordAPI{repository: recordRepository, snapshot: store.Snapshot})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stop := func() {
+			if err := srv.Shutdown(context.Background()); err != nil {
+				t.Error(err)
+			}
+			db.Close()
+		}
+		return "http://" + srv.Addr().String(), stop
+	}
+	base, stop := start(true)
+	defer func() { stop() }()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	browser := &browserIAMClient{t: t, ctx: ctx, base: base, origin: origin, address: "192.0.2.1", client: client}
+	call := browser.call
+	marshal := func(in any) []byte {
+		t.Helper()
+		body, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	getView := func() metadata.ManagerView {
+		t.Helper()
+		var v metadata.ManagerView
+		call("GET", manager, "", nil, 200, &v)
+		return v
+	}
+	hasObject := func(v metadata.ManagerView, key string) bool {
+		return slices.ContainsFunc(v.Objects, func(o metadata.ManagerObjectView) bool { return o.Key == key })
+	}
+
+	call("GET", manager, "", nil, 401, nil)
+	var availability struct{ FirstAdminAvailable bool }
+	call("GET", auth+"register", "", nil, 200, &availability)
+	if !availability.FirstAdminAvailable {
+		t.Fatal("System record unexpectedly closed first administrator registration")
+	}
+	const login = "admin@example.com"
+	credentials := marshal(map[string]string{"login": login, "password": rand.Text()})
+	call("POST", auth+"register", "", credentials, 201, nil)
+	call("GET", auth+"register", "", nil, 200, &availability)
+	if availability.FirstAdminAvailable {
+		t.Fatal("administrator registration remained open")
+	}
+	users := pgx.Identifier{migrations.Namespace, schema.ObjectTable("User")}.Sanitize()
+	var uid, userType string
+	if err := pool.QueryRow(ctx, fmt.Sprintf("SELECT id::text,%s FROM %s WHERE %s=$1", schema.AttributeColumn("userType"), users, schema.AttributeColumn("login")), login).Scan(&uid, &userType); err != nil {
+		t.Fatal(err)
+	}
+	if uid == iam.SystemUserID || userType != "user" {
+		t.Fatal("registered browser principal was not a human User")
+	}
+	var challenge, session struct{ CSRFToken string }
+	call("POST", auth+"login/challenge", "", nil, 200, &challenge)
+	if challenge.CSRFToken == "" {
+		t.Fatal("challenge is missing CSRF token")
+	}
+	call("POST", auth+"login", "", credentials, 403, nil)
+	call("POST", auth+"login", challenge.CSRFToken, credentials, 200, &session)
+	if session.CSRFToken == "" || session.CSRFToken == challenge.CSRFToken {
+		t.Fatal("login did not issue a distinct session")
+	}
+	var who struct{ SubjectID, CSRFToken string }
+	call("GET", auth+"session", "", nil, 200, &who)
+	if who.SubjectID != uid || who.CSRFToken != session.CSRFToken {
+		t.Fatal("session does not represent the registered User")
+	}
+	call("GET", "/api/v1/admin/metadata", "", nil, 404, nil)
+	initial := getView()
+	if len(initial.Revision) != 64 || !hasObject(initial, "User") || hasObject(initial, "ProjectSite") {
+		t.Fatalf("unexpected initial metadata at %s", initial.Revision)
+	}
+
+	const spec = `{"fields":{"title":{"type":"short_text"}}}`
+	const expressionSpec = `{"fields":{"title":{"type":"short_text"},"caption":{"type":"expression","settings":{"expressionTemplate":{"source":"Project {title}"}}}}}`
+	checkProgram := func(v metadata.ManagerView) {
+		t.Helper()
+		for _, obj := range v.Objects {
+			if obj.Key != "ProjectCaption" {
+				continue
+			}
+			for _, f := range obj.Fields {
+				if f.Key != "caption" {
+					continue
+				}
+				if f.Program == nil || f.Program.Result != "text" || f.Program.Root.Op != "template" || !slices.Equal(f.Program.Dependencies, []string{"title"}) {
+					t.Fatalf("missing published program: %+v", f)
+				}
+				return
+			}
+		}
+		t.Fatal("missing expression field")
+	}
+	save := func(revision, object, doc string) []byte {
+		return marshal(map[string]any{"revision": revision, "objects": map[string]json.RawMessage{object: json.RawMessage(doc)}})
+	}
+	var saved struct{ Revision string }
+	body := marshal(map[string]any{"revision": initial.Revision, "objects": map[string]json.RawMessage{
+		"ProjectSite": json.RawMessage(spec), "ProjectCaption": json.RawMessage(expressionSpec),
+	}})
+	call("POST", manager, "", body, 403, nil)
+	call("POST", manager, session.CSRFToken, body, 200, &saved)
+	if saved.Revision == "" || saved.Revision == initial.Revision {
+		t.Fatal("explicit save did not publish a new revision")
+	}
+	view := getView()
+	checkProgram(view)
+	if view.Revision != saved.Revision || !hasObject(view, "ProjectSite") {
+		t.Fatal("GET did not load the committed snapshot")
+	}
+	path := filepath.Join(root, "definition", "objects", "ProjectSite.json")
+	readSpec := func() {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		testmetadata.AssertSource(t, data, 1, []byte(spec))
+		source, err := os.ReadFile(filepath.Join(filepath.Dir(path), "ProjectCaption.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		testmetadata.AssertSource(t, source, 1, []byte(expressionSpec))
+	}
+	readSpec()
+	var physical bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM information_schema.columns WHERE table_schema=$1 AND table_name=$2 AND column_name=$3 AND data_type='text')`, migrations.Namespace, schema.ObjectTable("ProjectSite"), schema.AttributeColumn("title")).Scan(&physical); err != nil || !physical {
+		t.Fatal("published field missing from PostgreSQL", err)
+	}
+	var problem struct {
+		Error  string `json:"error"`
+		Issues []struct {
+			Object string         `json:"object"`
+			Field  string         `json:"field"`
+			Path   string         `json:"path"`
+			Code   string         `json:"code"`
+			Params map[string]any `json:"params"`
+		} `json:"issues"`
+	}
+	checkIssue := func(doc, field, path, code string) {
+		t.Helper()
+		problem.Issues = nil
+		call("POST", manager, session.CSRFToken, save(saved.Revision, "ProjectSite", doc), 400, &problem)
+		if problem.Error != "invalid_metadata_change" || len(problem.Issues) != 1 {
+			t.Fatalf("metadata problem = %+v", problem)
+		}
+		issue := problem.Issues[0]
+		if issue.Object != "ProjectSite" || issue.Field != field || issue.Path != path || issue.Code != code {
+			t.Fatalf("metadata issue = %+v", issue)
+		}
+	}
+	checkIssue(`{"fields":{"title":{"type":"short_text"},"stage":{"type":"enum","settings":{"options":[{"key":"open","label":"Open","active":"private-value"}]}}}}`, "stage", "/fields/stage/settings/options/0/active", "invalid_type")
+	if problem.Issues[0].Params["expected"] != "boolean" {
+		t.Fatalf("missing value type: %+v", problem.Issues[0])
+	}
+	checkIssue(`{"fields":{"title":{"type":"short_text","settings":{"maxLength":0}}}}`, "title", "/fields/title/settings/maxLength", "value_out_of_range")
+	if problem.Issues[0].Params["min"] == nil {
+		t.Fatalf("missing range bound: %+v", problem.Issues[0])
+	}
+	checkIssue(`{"fields":{"title":{"type":"short_text"},"caption":{"type":"expression","settings":{"expressionTemplate":{"source":"SUM({missing})"}}}}}`, "caption", "/fields/caption/settings/expressionTemplate/source", "invalid_expression")
+	checkIssue(`{"settings":{"titleField":"missing"},"fields":{"title":{"type":"short_text"}}}`, "", "/settings/titleField", "invalid_title_field")
+	checkIssue(`{"fields":{"title":{"type":"short_text"},"stage":{"type":"enum","settings":{"options":["open","open"]}}}}`, "stage", "/fields/stage/settings/options", "duplicate_option_key")
+	checkIssue(`{"fields":{"title":{"type":"decimal"}}}`, "title", "/fields/title/type", "migration_required")
+	checkIssue(`{"fields":{"title":{"type":"short_text"},"link":{"type":"relation"}},"relations":{"link":{"targets":["Missing"]}}}`, "link", "/relations/link/targets/0", "unknown_relation_target")
+	checkIssue(`{"fields":{"title":{"type":"short_text"},"links":{"type":"relation_many"}},"relations":{"links":{"targets":["ProjectSite"],"inverseOf":"missing"}}}`, "links", "/relations/links/inverseOf", "invalid_inverse")
+	// Existing equal titles must reject the unique setting and report its source address.
+	call("POST", "/api/web/records/ProjectSite", session.CSRFToken, []byte(`{"values":{"name":"first","title":"duplicate"}}`), 201, nil)
+	call("POST", "/api/web/records/ProjectSite", session.CSRFToken, []byte(`{"values":{"name":"second","title":"duplicate"}}`), 201, nil)
+	checkIssue(`{"settings":{"indexes":{"fields":[{"field":"title","unique":true}]}},"fields":{"title":{"type":"short_text"}}}`, "", "/settings/indexes/fields/0", "unique_conflict")
+	// The formula compiles but cannot fit the result domain for existing rows.
+	overflow := fmt.Sprintf(`{"fields":{"title":{"type":"short_text"},"total":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"%s * 2"}}}}}`, bytes.Repeat([]byte("9"), 1000))
+	checkIssue(overflow, "total", "/fields/total/settings/expressionTemplate/source", "calculation_overflow")
+	readSpec()
+	// A protected-only edit is discarded and leaves the committed digest unchanged.
+	call("POST", manager, session.CSRFToken, save(saved.Revision, "User", spec), 200, nil)
+	call("POST", manager, session.CSRFToken, save(initial.Revision, "ProjectSite", `{}`), 409, nil)
+	readSpec()
+	if _, err := os.Lstat(filepath.Join(filepath.Dir(path), "User.json")); !os.IsNotExist(err) {
+		t.Fatal("protected edit created a User override", err)
+	}
+	if got := getView(); got.Revision != saved.Revision {
+		t.Fatal("protected or stale save changed the active metadata")
+	}
+	// Retyping a virtual input changes a stored dependent too. The confirmation
+	// must target that dependent, even though its authored source is unchanged.
+	computedSpec := func(source string) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"fields":{"dynamic":{"type":"expression","settings":{"expressionTemplate":{"source":%q}}},"captured":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{dynamic}"}}}}}`, source))
+	}
+	call("POST", manager, session.CSRFToken, save(saved.Revision, "Invoice", string(computedSpec("2 * 3"))), 200, &saved)
+	var invoice records.Row
+	call("POST", "/api/web/records/Invoice", session.CSRFToken, []byte(`{"values":{"name":"Sample"}}`), 201, &invoice)
+	if invoice.Values["dynamic"] != "6" || invoice.Values["captured"] != "6" {
+		t.Fatalf("computed POST response: %#v", invoice)
+	}
+	batch := map[string]any{"revision": saved.Revision, "objects": map[string]json.RawMessage{"Invoice": computedSpec("Total {{ 2 * 3 }}")}}
+	problem.Issues = nil
+	call("POST", manager, session.CSRFToken, marshal(batch), 400, &problem)
+	if len(problem.Issues) != 1 || problem.Issues[0].Field != "captured" || problem.Issues[0].Code != "migration_required" || problem.Issues[0].Params["irreversible"] != true || getView().Revision != saved.Revision {
+		t.Fatalf("retype response: %+v", problem)
+	}
+	batch["retypes"] = []metadata.RetypeConfirmation{{Object: "Invoice", Field: "captured", From: "decimal", To: "text", Irreversible: true}}
+	call("POST", manager, session.CSRFToken, marshal(batch), 200, &saved)
+	checkInvoice := func() {
+		var got records.Row
+		call("GET", "/api/web/records/Invoice/"+invoice.ID, "", nil, 200, &got)
+		if got.Values["dynamic"] != "Total 6" || got.Values["captured"] != "Total 6" {
+			t.Fatalf("rebuild: %#v", got)
+		}
+	}
+	checkInvoice()
+	// A GET is served from the accepted catalog even when an operator has
+	// started editing an instance file but has not explicitly applied it.
+	if err = os.WriteFile(path, []byte("{"), 0660); err != nil {
+		t.Fatal(err)
+	}
+	if got := getView(); got.Revision != saved.Revision || !hasObject(got, "ProjectSite") {
+		t.Fatal("GET reparsed an unpublished source")
+	}
+	if err = os.WriteFile(path, []byte(spec), 0660); err != nil {
+		t.Fatal(err)
+	}
+
+	// Rebuild the HTTP surface, SQL pool, catalog and session manager. The
+	// browser retains its original cookie and the target files stay in place.
+	stop()
+	base, stop = start(false)
+	browser.base = base
+	call("GET", auth+"session", "", nil, 200, &who)
+	if who.SubjectID != uid {
+		t.Fatal("restored session lost its durable subject")
+	}
+	restored := getView()
+	checkProgram(restored)
+	checkInvoice()
+	if restored.Revision != saved.Revision || !hasObject(restored, "ProjectSite") {
+		t.Fatal("published manager metadata failed to survive restart")
+	}
+	readSpec()
+	// Membership alone never grants access to the configuration manager.
+	const invitedLogin = "member@example.com"
+	key, err := accounts.IssueInvitation(ctx, iam.Principal{SubjectID: uid}, invitedLogin, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	memberJar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Jar = memberJar
+	memberPassword := rand.Text()
+	call("POST", auth+"register", "", marshal(map[string]string{"login": invitedLogin, "password": memberPassword, "invitationKey": key}), 201, nil)
+	call("POST", auth+"login/challenge", "", nil, 200, &challenge)
+	call("POST", auth+"login", challenge.CSRFToken, marshal(map[string]string{"login": invitedLogin, "password": memberPassword}), 200, &session)
+	call("GET", auth+"session", "", nil, 200, &who)
+	if who.SubjectID == "" || who.SubjectID == uid || who.SubjectID == iam.SystemUserID {
+		t.Fatal("invited account did not receive its own browser session")
+	}
+	call("GET", "/api/web/admin/acl/roles/general", "", nil, 403, nil)
+	call("PUT", "/api/web/admin/acl/roles/general", session.CSRFToken, []byte(`{}`), 403, nil)
+	call("GET", manager, "", nil, 403, nil)
+	call("POST", manager, session.CSRFToken, save(saved.Revision, "UnpublishedByMember", spec), 403, nil)
+	if _, err := os.Lstat(filepath.Join(filepath.Dir(path), "UnpublishedByMember.json")); !os.IsNotExist(err) {
+		t.Fatal("unprivileged save created an object", err)
+	}
+	t.Run("group rights for a creator without groups", func(t *testing.T) {
+		admin, creator, peer := *browser, *browser, *browser
+		admin.t, creator.t, peer.t = t, t, t
+		admin.client = &http.Client{Jar: jar, Timeout: client.Timeout}
+		peerJar, err := cookiejar.New(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		peer.client = &http.Client{Jar: peerJar, Timeout: client.Timeout}
+
+		const peerLogin = "group-peer@example.com"
+		peerInvite, err := accounts.IssueInvitation(ctx, iam.Principal{SubjectID: uid}, peerLogin, time.Now().Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		password := rand.Text()
+		peer.call("POST", auth+"register", "", marshal(map[string]string{"login": peerLogin, "password": password, "invitationKey": peerInvite}), 201, nil)
+		var challenge struct{ CSRFToken string }
+		peer.call("POST", auth+"login/challenge", "", nil, 200, &challenge)
+		peer.call("POST", auth+"login", challenge.CSRFToken, marshal(map[string]string{"login": peerLogin, "password": password}), 200, nil)
+		var peerSession, adminSession struct{ SubjectID, CSRFToken string }
+		peer.call("GET", auth+"session", "", nil, 200, &peerSession)
+		admin.call("GET", auth+"session", "", nil, 200, &adminSession)
+		for _, id := range []string{who.SubjectID, peerSession.SubjectID} {
+			var row records.Row
+			admin.call("GET", "/api/web/records/User/"+id, "", nil, 200, &row)
+			assertLinks(t, row, "groups", nil)
+		}
+
+		const name = "GroupProposal"
+		const collection = "/api/web/records/" + name
+		const acl = "/api/web/admin/acl/" + name
+		var policy metadata.ACLView
+		admin.call("GET", "/api/web/admin/acl/ProjectSite", "", nil, 200, &policy)
+		if slices.Contains(policy.AvailableScopes, "group") {
+			t.Fatal("group offered without a Group relation")
+		}
+		var view metadata.ManagerView
+		admin.call("GET", manager, "", nil, 200, &view)
+		admin.call("POST", manager, adminSession.CSRFToken, save(view.Revision, name, `{"fields":{"teams":{"type":"relation_many"},"assignee":{"type":"relation"}},"relations":{"teams":{"targets":["Group"]},"assignee":{"targets":["User"]}}}`), 200, nil)
+		admin.call("GET", acl, "", nil, 200, &policy)
+		if !slices.Contains(policy.AvailableScopes, "group") {
+			t.Fatal("group missing for M:M Group relation")
+		}
+
+		var role records.Row
+		admin.call("POST", "/api/web/records/Role", adminSession.CSRFToken, []byte(fmt.Sprintf(`{"values":{"key":"groupContributor","name":"Group contributor","users":[{"id":%q},{"id":%q}]}}`, who.SubjectID, peerSession.SubjectID)), 201, &role)
+		admin.call("GET", acl, "", nil, 200, &policy) // Creating the role published its initial grants.
+		admin.call("PUT", acl, adminSession.CSRFToken, marshal(metadata.ACLView{Revision: policy.Revision, ObjectACL: metadata.ObjectACL{OwnerField: "assignee", Grants: []metadata.RoleGrant{{RoleID: role.ID, Action: "create", Scope: "group"}, {RoleID: role.ID, Action: "read", Scope: "group"}}}}), 204, nil)
+		var created, fetched records.Row
+		creator.call("POST", collection, session.CSRFToken, []byte(`{"values":{"name":"Proposal"}}`), 201, &created)
+		creator.call("GET", collection+"/"+created.ID, "", nil, 200, &fetched)
+		if !records.ValidID(created.ID) || fetched.ID != created.ID || fetched.Values["name"] != "Proposal" {
+			t.Fatalf("creator cannot read their saved record: %#v", fetched)
+		}
+		assertLinks(t, fetched, "teams", nil)
+		peer.call("GET", collection+"/"+created.ID, "", nil, 404, nil)
+		var own, other struct{ Items []records.Row }
+		creator.call("GET", collection, "", nil, 200, &own)
+		peer.call("GET", collection, "", nil, 200, &other)
+		if len(own.Items) != 1 || own.Items[0].ID != created.ID || len(other.Items) != 0 {
+			t.Fatalf("unexpected group-scoped lists: creator=%v peer=%v", own.Items, other.Items)
+		}
+		testLiveUpdates(t, admin, creator, peer, created)
+	})
+	t.Run("theme defaults and personal preferences", func(t *testing.T) {
+		admin, member := *browser, *browser
+		admin.t, member.t = t, t
+		admin.client = &http.Client{Jar: jar, Timeout: 10 * time.Second}
+		testBrowserThemes(t, admin, member)
+		testBrowserPush(t, admin, member)
+		testBrowserProfiles(t, admin, member)
+	})
+	t.Run("delegated administrative settings", func(t *testing.T) {
+		admin, member := *browser, *browser
+		admin.t, member.t = t, t
+		admin.client = &http.Client{Jar: jar, Timeout: 10 * time.Second}
+		testDelegatedSettings(t, admin, member, publish, root)
+	})
+	t.Run("password admission and administrative reset", func(t *testing.T) {
+		admin := *browser
+		admin.t = t
+		admin.client = &http.Client{Jar: jar, Timeout: 10 * time.Second}
+		member := *browser
+		member.t = t
+		testLoginRestrictions(t, admin, member, credentials, marshal(map[string]string{"login": invitedLogin, "password": memberPassword}), uid)
+	})
+	// An existing browser cookie cannot continue authenticating a User whose
+	// stored identity type no longer permits browser login.
+	tag, err := pool.Exec(ctx, fmt.Sprintf("UPDATE %s SET %s='api' WHERE id=$1", users, schema.AttributeColumn("userType")), who.SubjectID)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatal("change account type", err)
+	}
+	call("GET", auth+"session", "", nil, 401, nil)
+	call("GET", manager, "", nil, 401, nil)
+
+}
+
+// browserIAMClient exercises the actual listener. The fixture configures its
+// immediate loopback peer as the reverse proxy to represent distinct clients.
+type browserIAMClient struct {
+	t                     *testing.T
+	ctx                   context.Context
+	base, origin, address string
+	client                *http.Client
+}
+
+func (b *browserIAMClient) call(method, path, csrf string, body []byte, want int, out any) {
+	b.t.Helper()
+	req, err := http.NewRequestWithContext(b.ctx, method, b.base+path, bytes.NewReader(body))
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	req.Header.Set("Origin", b.origin)
+	req.Header.Set("X-Forwarded-For", b.address)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if csrf != "" {
+		req.Header.Set("X-CSRF-Token", csrf)
+	}
+	resp, err := b.client.Do(req)
+	if err != nil {
+		b.t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != want {
+		b.t.Fatalf("%s %s returned %d, want %d", method, path, resp.StatusCode, want)
+	}
+	if out != nil {
+		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+			b.t.Fatal(err)
+		}
+	} else if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+func TestResourcePolicySourcesSurvivePublisherRestart(t *testing.T) {
+	pool := testmetadata.Database(t)
+	ctx := t.Context()
+	conn := pool.Config().ConnConfig
+	cfg := config.PostgresConfig{User: conn.User, Password: conn.Password, Host: conn.Host, Port: int(conn.Port), Database: conn.Database}
+	root, state := t.TempDir(), filepath.Join(t.TempDir(), "state")
+	const admin = "acl/admin/metadata.json"
+	const files = "acl/files/logs.json"
+	write := func(path, data string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(wantAdminRevision int, allowUpdate bool) {
+		t.Helper()
+		db, err := postgres.Open(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		service := databaseCatalogService(root, state, db)
+		if err := service.Publish(ctx); err != nil {
+			t.Fatal(err)
+		}
+		c := service.Snapshot()
+		digest, sources, err := db.CatalogSourceFiles(ctx)
+		if err != nil || c == nil || digest != c.Digest() {
+			t.Fatalf("inconsistent active publication: digest %q, err %v", digest, err)
+		}
+		for path, rev := range map[string]int{admin: wantAdminRevision, files: 1} {
+			b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var header struct{ FormatVersion, RevisionVersion int }
+			if err = json.Unmarshal(b, &header); err != nil || header.FormatVersion != 1 || header.RevisionVersion != rev || !bytes.Equal(b, sources[path]) {
+				t.Fatalf("source %s: header %+v, want revision %d, cached bytes match %t, err %v", path, header, rev, bytes.Equal(b, sources[path]), err)
+			}
+		}
+		actor := access.Membership{Roles: map[string]bool{metadata.GeneralRoleID: true}}
+		if !c.AllowsResource("files", "logs", "read", actor) || !c.AllowsResource("admin", "metadata", "read", actor) || c.AllowsResource("admin", "metadata", "update", actor) != allowUpdate {
+			t.Fatal("unexpected permissions in active catalog")
+		}
+	}
+	write(admin, `{"general":{"read":{}}}`)
+	write(files, `{"general":{"read":{}}}`)
+	run(1, false)
+	write(admin, `{"general":{"read":{},"update":{}}}`)
+	run(2, true)
+	// Restart again with a damaged file. The accepted bytes for this resource
+	// are available even after all publisher instances were closed.
+	write(files, "{broken")
+	run(2, true)
+}

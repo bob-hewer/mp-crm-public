@@ -1,0 +1,77 @@
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 3,
+  "attributes": [
+    {
+      "role": "value",
+      "suffix": "",
+      "kind": "json",
+      "storage": "column"
+    }
+  ],
+  "component": "image",
+  "settings": {
+    "label": {
+      "kind": "text"
+    },
+    "description": {
+      "kind": "text"
+    },
+    "editability": {
+      "kind": "text",
+      "choices": [
+        "editable",
+        "read_only",
+        "api_only",
+        "read_only_after_create"
+      ]
+    },
+    "api": {
+      "kind": "apiAccess"
+    },
+    "query": {
+      "kind": "queryAccess",
+      "members": []
+    },
+    "presentation": {
+      "kind": "fieldPresentation"
+    },
+    "showInFeed": {
+      "kind": "boolean"
+    },
+    "protected": {
+      "kind": "boolean"
+    },
+    "hidden": {
+      "kind": "boolean"
+    },
+    "archived": {
+      "kind": "boolean"
+    },
+    "deleted": {
+      "kind": "boolean"
+    },
+    "workflowService": {
+      "kind": "workflowService"
+    },
+    "rules": {
+      "kind": "fieldRules",
+      "members": [
+        "/editable",
+        "/required",
+        "/visible"
+      ]
+    },
+    "mode": {
+      "kind": "text",
+      "choices": [
+        "avatar",
+        "cover",
+        "none"
+      ]
+    },
+    "defaultValue": {
+      "kind": "fieldDefault"
+    }
+  }
+}

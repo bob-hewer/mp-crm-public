@@ -1,7 +1,167 @@
 # Authorization
 
-Users obtain grants through role bindings, including group membership. The [effective ACL](../../app/server/src/mp_crm/core/access/effective_acl.py) resolves policy inputs into object actions, field grants and row scopes. The [compiled access plan](../../app/server/src/mp_crm/core/access/access_plan.py) combines object metadata with that decision. An unrestricted scope admits all applicable rows. Owner and group scopes use the object's configured ownership relations.
+## Go record API
 
-Record reads and queries apply visibility before counts, pagination and field projection. Writes authorize the action, target and affected fields. Relation, calculated value and filter dependencies have their own visibility checks. Administrative actions and automation invocation use their specific authorization boundaries. UI affordances reflect the projected permissions.
+The [record repository](../../mp-backend/internal/postgres/records.go) enforces one access policy for both the browser and the versioned API. A session must identify a current human User. A key must identify a live credential and its dedicated API User. Key scopes further limit the actions available to that user. The built-in system identity cannot sign in. A human administrator retains full administrative access with or without direct or group roles. Record operations still enforce system-owned fields and credential protections.
 
-Extend existing access services when adding a route so the query scope, mutation checks and public response stay consistent. [Access scope tests](../../app/server/tests/test_access_scope_contracts.py) and [query proof tests](../../app/server/tests/test_acl_query_proof.py) cover these contracts.
+### Subjects and grants
+
+An administrator maintains `Role.users`, `Group.users` and `Group.roles` through the record API. The inverse relations describe the same memberships. A user receives the union of grants from their direct roles and the roles of their groups. Deleted roles and groups contribute no grants. A key uses the memberships of its own API User. Issuing the key gives that user no role or group and does not transfer the issuer's rights.
+
+The [membership editor](../../mp-frontend/src/workspace/Memberships.tsx) opens from the corresponding record or from an integration. On a Group or Role, it reads current members separately from eligible candidates so that an existing assignment can still be removed after the candidate rules change. For an inverse relation it searches the objects that own the assignment. The editor checks the writable field and the current source row's capabilities. [One-member writes](RECORDS.md#atomic-membership-edits) use the observed version of the owning Group or Role and preserve other members. Refresh the projection and permissions after each attempt.
+
+A role has a display `name`, a record UUID and a unique, case-sensitive `key`. Supply the key when creating the role. The standard `read_only_after_create` setting allows edits in an uncommitted draft and prevents changing the key after the first save. Renaming a role changes its display name only. The key uses the same grammar as a field type identifier (for example `salesManager` or `sales_manager`, up to 128 ASCII characters). The policy property names `actions`, `grants`, `ownerField` and `groupField` are reserved. Memberships and record grants identify roles by UUID. The role definition endpoint and policy files identify them by key, so another installation can read a policy after its administrator creates the corresponding roles. An unknown key prevents publication.
+
+On upgrade, General receives the key `general`. Each existing role without a key receives `role` followed by its UUID without separators. A numerical suffix resolves a collision with an already assigned key. Existing names, memberships and role UUIDs are preserved. A deleted role retains its key.
+
+The installation seeds a permanent Role named General. Its [factory template](../../mp-backend/resources/metadata/acl/roles/general.json) specifies object actions, administration actions and each storage area. General applies only after assignment to a user or group. A disabled General entry remains in the object's ACL.
+
+### Role templates, creation and migration
+
+Factory metadata and installation metadata have separate roots. The factory `acl/roles/general.json` ships with the binary. The same relative path under `custom/metadata/` is the editable role actually installed. The database Role record supplies its identity and memberships. The files under `acl/objects/`, `acl/admin/` and `acl/files/` supply the permissions used by requests. Reading records does not require loading a role template.
+
+| Event | Result |
+| --- | --- |
+| First installation | Create the General Role and its materialized definition, and publish its permissions. |
+| Create a role | Copy the installed General role settings into the new role. Publish a named entry in every existing object, administration section and storage ACL, including resources with no grants. Membership remains explicit. |
+| Create an object | Create its ACL in the same publication as its definition. General receives the current factory template's object rights. Other roles receive their own materialized object settings. |
+| Change one object's ACL | Only that object's grants change. Future objects keep their own initialization rules. |
+| Edit a role | A human administrator uses `GET` and `PUT /api/web/admin/acl/roles/{key}` with the publication revision. This edits the installed role. Operations that still match its previous settings are updated on existing resources. |
+| Upgrade the General template | Compare the previously accepted factory rule, the actual rule and the new factory rule. Apply the new rule where the actual and previous factory rules match. Preserve customized operations, including their scopes and field exceptions. Other roles retain their settings. |
+
+For example, if an administrator has disabled reading Orders, a template upgrade keeps that restriction. An unchanged Invoice read rule can adopt the new scope, and the next object starts with the new factory rule. General's reserved `$factoryBase` stores the migration baseline. It is not accepted as a browser edit. Reapplying the same factory content does not advance file revisions.
+
+A new Role record and its pending initialization are committed together. An uninitialized role grants no membership rights. A successful creation response requires publication of the role's ACL. After a lost response, retry with the same idempotency key or draft revision to finish interrupted initialization. If the application restarts with a pending role, the [catalog check](GO_METADATA.md#physical-storage-and-publication) reports a required migration. `mpcrm migrate` finishes initialization before service resumes.
+
+The [factory template](../../mp-backend/resources/metadata/acl/roles/general.json) grants General create, read, update, relationship changes (`relate`), assignment (`assign`), feed reading (`read_feed`), commenting and uploading attachments on all rows. Delete is limited to owned rows. The default ownership relation is `createdBy`. A protected object that hides its creator does not receive the template’s automatic own-row grant. Administrators can select an additional relation to the responsible user. General grants no archive, restore or settings administration rights. The Go record API enforces CRUD, relation and ownership operations, as well as separate [archive and restore permissions](RECORDS.md#trash-and-restoration). A delete grant alone cannot permanently remove records. Changing ACLs and assigning roles requires an authenticated human administrator. Access to the schema manager can be delegated separately.
+
+The [role editor](../../mp-frontend/src/workspace/IdentityPermissions.tsx) separates defaults from individual object policies because each has its own publication. The defaults tab loads the role by key and sends its complete object, administration and storage settings at the observed revision. Object permissions use the same editor as the object manager, with the current role UUID fixed. That editor preserves the other roles' grants when it saves the object policy. The ownership fields apply to the entire object. A change to a different object or tab asks before discarding pending changes. After a publication conflict, reload and reconcile the edits.
+
+Each grant belongs to one object, one role, one action and one row scope. There are no individual record exceptions or permissions attached directly to a user. The same role may grant several scopes, each with its own fields. For example, someone can see the names of all invoices and the amounts of invoices they created or are responsible for. The broader name grant gives no access to amounts on other invoices.
+
+| Scope | Rows covered |
+| --- | --- |
+| `all` | All active rows of the object. |
+| `own` | The authenticated user created the row or is its assigned responsible user. The optional `ownerField` selects a visible, forward, single User relation. Creator ownership always uses the immutable `createdBy`. |
+| `group` | The row is owned by the actor, or at least one group linked to the row is also a group of the actor. A many-to-many relation matches any of its linked groups. |
+
+A user with no groups can create and read a record with `create: group` and `read: group` because the repository sets the creator on insertion. Another user with no groups gets no access from the empty memberships. Assigning the record to a different responsible user gives both the creator and that user ownership. The last editor (`updatedBy`) and the responsible user’s group memberships do not confer access. The same predicates apply when validating a draft and saving its graph.
+
+### Field and attribute access
+
+A field inherits the access granted on the row for that action. Its attributes inherit the field's access. Adding a field or attribute writes nothing to the ACL file. An explicit `fieldAccess` or `attributeAccess` entry accepts one of the following levels.
+
+| Level | Effect within a matching grant |
+| --- | --- |
+| `all` | Allow on every row covered by the parent permission. |
+| `own` | Require the actor to be the creator or the assigned responsible user. |
+| `group` | Require ownership or a common group between the row and the actor. |
+| `none` | Deny this field or attribute for this grant. |
+
+An attribute cannot make a denied field readable, and a field cannot extend the grant to additional rows. Another matching role or grant can independently allow the value. The optional `fields` array limits a grant's initial field set. With an explicit list, newly added fields start excluded. An empty array starts with no fields. An omitted list covers all ordinarily accessible fields. Delete grants take no field or attribute rules. File and administration policies grant an action on a resource and have no row levels. Earlier boolean field exceptions are read as `all` or `none`.
+
+Metadata visibility, protected credentials, system-managed fields and API restrictions still apply. A compound write must authorize every stored attribute it replaces. The source record grants its [relation label](RECORDS.md#relation-labels-and-navigation) through the name attribute. For example, `Order.customerName` can display the current customer title even when `Customer` or its title field is outside the reader's grants. Restrict `customerName` on Order to withhold that label. Target row access still governs the linked identity and direct reads. System visibility and transport restrictions apply to the title in either case. With file read access the label of a closed target can also carry a [small avatar](GO_IMAGES.md#avatars-on-closed-relations). The source label grants no access to the original image or cover. For a readable target the image field must itself be readable. List pagination runs after the row scope has been applied. Mutations check the caller's action, row and written fields, including the affected physical relation endpoint. Ownership checks on a completed graph prevent an edit from moving a row outside its authorized scope. See the [Go record API](RECORDS.md#go-record-api) for record operations, versions, validation and retries.
+
+### Protected field values
+
+A human administrator can mark a field with `"settings": {"protected": true}`. An omitted setting is equivalent to `false`. This controls access to the field and all its attributes, independently of presentation and [factory protection](GO_METADATA.md#factory-protection).
+
+To allow a role to work with protected values on one object, add the following entry to that object's `grants`, using the role's UUID.
+
+```json
+{"roleId":"8fd6d70f-e372-4a2c-981b-4151dd508af1","action":"protected_fields","scope":"all"}
+```
+
+Omit the entry to disable it for that role. Only `all` is valid. The entry accepts no field lists or exceptions. In a role template, `objects.actions.protected_fields` accepts `none` or `all`. The factory General template and earlier templates without this action default to `none`.
+
+The repository resolves this permission once per object for the caller's direct and group roles. Any of those roles can supply it. Ordinary permissions still determine which rows, fields and attributes the user may read, set on creation, change or clear. For example, a reader with `protected_fields` can read a protected passport number only on otherwise authorized rows and cannot edit it without update access. Human administrators retain their usual access. API key scopes still apply.
+
+Without the permission, the field follows the same rules as a denied field in records, schemas, [API discovery](GO_OPENAPI.md), filters, sorting, history and file access. The editor can use the resulting projection directly, with no extra request or per-row flag. Changing the protected set invalidates the authorization fingerprint used to replay saved responses.
+
+Protection does not propagate through dependencies. [Computed fields](CALCULATIONS.md#computed-fields-in-go), including lookups and rollups, retain their own access rules. [Relation labels and navigation](RECORDS.md#relation-labels-and-navigation) follow the same rules as for any other field. For example, a permitted formula can reproduce a protected address, and a relation label can show a protected title even when `canOpen` is false. Administrators must restrict the result field, the source relation or its name attribute separately if those outputs are sensitive.
+
+### Managing a policy
+
+A signed-in human administrator can use `GET /api/web/admin/acl/{object}` to read one policy. The response includes the opaque publication token `revision` from the same snapshot as the policy. It also includes `availableScopes` with stable scope names. It includes `all` and `own` because every record has a creator. The catalog offers `group` only if the object definition declares an eligible relation to `Group`, regardless of existing role grants. A group rule without an explicit `groupField` can use the sole eligible relation. If several distinct relation fields qualify, select the one that determines access. Every group linked through that field participates. The response includes the permanent `defaultRoleId` for General. A fully disabled policy can have an empty `grants` array. The [metadata publisher](../../mp-backend/internal/core/metadata/publication) returns the policy from its published snapshot. Reading a table or its policy requires no file reads or compilation of the object manager catalog.
+
+To replace a policy, send its complete JSON representation to the same path with `PUT`, the session cookie, a trusted origin, `Content-Type: application/json` and the session's CSRF header. Clients may omit the derived `defaultRoleId` and `availableScopes` properties or echo the values returned by GET. Include the nonempty `revision` from the GET that supplied the policy being edited. Omitting it returns 400. A successful write returns 204. Unknown objects return 404. Invalid grants, unknown logical fields or attributes, and invalid ownership selections return 400. A change to the published catalog since that read returns 409 and leaves the policy unchanged. Fetch the policy again and reconcile any intended edits before resubmitting. This check also applies when another object changed, because a policy depends on the published catalog. This administration route is available only under `/api/web`.
+
+For example, suppose an Invoice object has a single User relation named `responsible`, a Group relation named `team`, a currency field named `amount` and an existing role with the UUID shown below. This example supplies the complete policy and disables grants omitted from it, including General grants. It gives the example role the name of every invoice. On invoices the caller created or is responsible for, the same role can also see the amount, with the currency attribute excluded.
+
+```json
+{
+  "revision": "<revision returned by GET>",
+  "ownerField": "responsible",
+  "groupField": "team",
+  "grants": [
+    {
+      "roleId": "f0bad75b-d9bb-434a-8665-a51c790ab07c",
+      "action": "read",
+      "scope": "all",
+      "fields": ["name"]
+    },
+    {
+      "roleId": "f0bad75b-d9bb-434a-8665-a51c790ab07c",
+      "action": "read",
+      "scope": "own",
+      "fields": [],
+      "fieldAccess": {"amount": "all"},
+      "attributeAccess": {"amountCurrency": "none"}
+    }
+  ]
+}
+```
+
+Saving an empty `grants` array with the current `revision` clears the object's policy. An effective policy change issues a new metadata publication and invalidates earlier replay authorizations. Sending an equivalent policy preserves the digest. On upgrade, existing accounts and keys keep their identities. An administrator must assign roles and configure grants before ordinary records become accessible to new users.
+
+When the accepted source files, embedded factory and role identities are unchanged, the editor recompiles only the edited object's policy. It compares the source bytes again before the journal can be committed. A change to another input requires the full catalog check. PostgreSQL locks the publication and verifies the accepted schema, administrator and role references even for an equivalent policy. For a single policy change it can retain the physical schema and stored calculations. Pending schema work and storage upgrades still go through the full transition. The new source receipt, effective digest and replay authorization revision commit together.
+
+The [shipped object ACLs](../../mp-backend/resources/metadata/acl/objects) and the installation's `custom/metadata/acl/objects/<Object>.json` identify each role by key. In object ACL format 2, each named block is the complete set of grants for that role. `"general": {}` explicitly grants nothing. Removing a role's last permission leaves an empty block. The publisher upgrades older sparse blocks and UUID-keyed removals using their effective permissions. If a required, previously materialized object ACL disappears, publication restores its accepted source. Removing an administration or file-storage override resets that resource to its shipped policy and regenerates the role entries. To revoke access on an object, save the intended policy.
+
+For example, the following object ACL disables General and lets a role with key `sales` read orders and limits the `margin` field to its own rows. Other fields inherit the read grant, and unrelated factory grants remain in effect.
+
+```json
+{
+  "FormatVersion": 2,
+  "RevisionVersion": 1,
+  "general": {},
+  "sales": {
+    "read": {
+      "all": {
+        "fieldAccess": {"margin": "own", "internalNote": "none"}
+      }
+    }
+  }
+}
+```
+
+Omitting a field exception from the role's complete grant restores inheritance from the object action. The web policy still uses UUIDs and the full `grants` array. The persisted role blocks use stable keys.
+
+During [migration](GO_CLI.md#migration-and-maintenance), the publisher reconciles pending policy writes with their database receipts. The publication lock protects the comparison between each source and its staged policy. Conflicting definitions stop publication. Preserve the affected files, resolve the reported discrepancy and retry the migration. Keep the custom files, database and installation state in one [backup set](../OPERATIONS.md#backup-and-recovery).
+
+The [record repository](../../mp-backend/internal/postgres/object_acl.go) resolves direct and group memberships through the indexed relation tables in the record transaction. It applies the corresponding grants from the metadata snapshot accepted by that transaction. PostgreSQL retains the live assignments, the accepted publication fingerprint and the information needed to invalidate replays.
+
+## File and administration permissions
+
+The active metadata catalog keeps separate policies for [storage purposes](../../mp-backend/resources/metadata/acl/files) and [administrative sections](../../mp-backend/resources/metadata/acl/admin). Effective rights are the union of a user's direct roles and the roles of their groups. Granting General to an object does not assign that role to any user. Human administrators retain full access. A public API key belongs to a separate API user whose role grants and key scopes must both permit a transfer.
+
+| Policy | Factory behavior |
+| --- | --- |
+| `files/files` | General can create and read files. |
+| `files/backups`, `files/logs` | General has no access. Each purpose can be granted separately. |
+| `admin/metadata` | A role can be granted `read` for the object manager and `update` for publishing object definitions. |
+| `admin/jobs` | `read` permits inspecting queue settings, run summaries and statistics. `update` permits changing queue capacity, release policy and schedules. Owners can [inspect their own bulk runs](GO_JOBS_API.md#bulk-imports-and-exports) independently. |
+| `admin/storage` | A role can be granted `read` for connection and assignment settings and `update` to change them. Responses never include connection credentials. |
+| `admin/apiKeys` | A role can be granted `update` to issue or revoke API keys. Creating a key gives its new API user no roles. |
+
+General has no factory grants in the administrative sections. Changing ACLs or memberships and resetting a blocked IP through the web API require a human administrator. An operator with private socket access can also use [the CLI](GO_CLI.md#iam-unblock-ip) for an address reset. Publishing definitions still enforces the factory protection on system objects and fields. Access to storage settings and access to stored content are independent.
+
+Each factory resource declares its supported actions. Instance files under `custom/metadata/acl/files/` and `custom/metadata/acl/admin/` can override individual grants. For example, the following `acl/files/files.json` removes upload permission from General and leaves its inherited download permission in place.
+
+```json
+{"FormatVersion":1,"RevisionVersion":1,"general":{"create":null}}
+```
+
+Within a role, each member names an action supported by the resource. The factory file declares these actions in `$actions`. An empty object grants that action. A null value removes the inherited grant. Omitted entries continue to inherit from the factory. Publish a local change using `mpcrm metadata apply`. The catalog validates role references and actions before activation. Resource permissions are part of the publication digest and can change on an existing session or key without reissuing credentials.
+
+File content is immutable. Upload consumes `create` and download consumes `read`. There is no `update` action. A `delete` action is defined for explicit grants, but the transfer API currently exposes only upload and download. The [file storage contract](GO_STORAGE.md#integration-api) lists the required key scopes.

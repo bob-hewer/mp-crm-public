@@ -1,0 +1,184 @@
+package instance
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/metadata/publication"
+	testmetadata "mpcrm/internal/testutil/metadata"
+	"mpcrm/resources"
+)
+
+func TestPublishCatalogOnlyInstallsAcceptedDefinitions(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(t.TempDir(), "state")
+	var mayCreate []bool
+	var fail bool
+	var accepted string
+	store := func(_ context.Context, c *metadata.Catalog, firstAllowed bool, _ string) error {
+		mayCreate = append(mayCreate, firstAllowed)
+		if fail {
+			return errors.New("db rejected migration")
+		}
+		accepted = c.Digest()
+		return nil
+	}
+	svc := newTestService(dir, state, store, func(context.Context) (string, error) { return accepted, nil })
+	if err := svc.Publish(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	first := svc.Snapshot()
+	if first == nil {
+		t.Fatal("no active catalog")
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "definition", "objects"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "definition", "objects", "Invoice.json")
+	if err := os.WriteFile(path, []byte(`{"fields":{"name":{"type":"short_text"}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fail = true
+	if err := svc.Publish(t.Context()); err == nil || svc.Snapshot() != first {
+		t.Fatal("rejected publication replaced active model", err)
+	}
+	fail = false
+	if err := svc.Publish(t.Context()); err != nil || svc.Snapshot().Digest() == first.Digest() {
+		t.Fatal("new model did not activate", err)
+	}
+	if len(mayCreate) != 3 || !mayCreate[0] || mayCreate[1] || mayCreate[2] {
+		t.Fatalf("unexpected bootstrap permissions: %v", mayCreate)
+	}
+	restarted := newTestService(dir, state, store, nil)
+	if err := restarted.Publish(t.Context()); err != nil || mayCreate[3] {
+		t.Fatal("restart forgot installed state", err)
+	}
+	published, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testmetadata.AssertSource(t, published, 1, []byte(`{"fields":{"name":{"type":"short_text"}}}`))
+	last := svc.Snapshot().Digest()
+	if err := os.WriteFile(path, []byte(`{}`+"broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Publish(t.Context()); err != nil || len(mayCreate) != 5 || svc.Snapshot().Digest() != last {
+		t.Fatal("failed to restore malformed source from accepted publication", err)
+	}
+	if raw, err := os.ReadFile(path); err != nil || !bytes.Equal(raw, published) {
+		t.Fatalf("recovered source changed: %s (%v)", raw, err)
+	}
+	// A new file has no accepted preimage to repair it from.
+	unknown := filepath.Join(filepath.Dir(path), "Unknown.json")
+	if err := os.WriteFile(unknown, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Publish(t.Context()); err == nil || len(mayCreate) != 5 || svc.Snapshot().Digest() != last {
+		t.Fatal("malformed new file reached storage", err)
+	}
+}
+func TestExplicitCustomDirMustExist(t *testing.T) {
+	svc := newTestService(filepath.Join(t.TempDir(), "missing"), t.TempDir(), nil, nil)
+	if err := svc.Publish(t.Context()); err == nil {
+		t.Fatal("invalid override path silently ignored")
+	}
+}
+
+func newTestService(dir, state string, apply func(context.Context, *metadata.Catalog, bool, string) error, current func(context.Context) (string, error)) *publication.Service {
+	return publication.New(resources.Factory(), NewFiles(dir, state), publication.Acceptance{Apply: apply, Current: current}, nil)
+}
+
+func TestLoadAcceptedIsReadOnly(t *testing.T) {
+	ctx := t.Context()
+	dir, state := t.TempDir(), filepath.Join(t.TempDir(), "state")
+	var digest string
+	var files map[string][]byte
+	var checked, applied, prepared int
+	blocked := errors.New("publication cannot be verified")
+	var failure error
+	db := publication.Acceptance{
+		Current:     func(context.Context) (string, error) { return digest, nil },
+		SourceFiles: func(context.Context) (string, map[string][]byte, error) { return digest, files, nil },
+		Apply: func(_ context.Context, c *metadata.Catalog, _ bool, _ string) error {
+			applied++
+			digest, files = c.Digest(), c.SourceFiles()
+			return nil
+		},
+		Verify: func(_ context.Context, c *metadata.Catalog) error {
+			checked++
+			if c.Digest() != digest {
+				return publication.ErrMigrationRequired
+			}
+			return failure
+		},
+	}
+	start := func() *publication.Service {
+		return publication.New(resources.Factory(), NewFiles(dir, state), db, func(*metadata.Catalog) { prepared++ })
+	}
+	requirePending := func() {
+		t.Helper()
+		svc := start()
+		if err := svc.LoadAccepted(ctx); !errors.Is(err, publication.ErrMigrationRequired) || svc.Snapshot() != nil {
+			t.Fatalf("unapplied changes: %v", err)
+		}
+	}
+	requirePending()
+	if _, err := os.Stat(state); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("status created state: %v", err)
+	}
+	if err := start().Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	restarted := start()
+	if err := restarted.LoadAccepted(ctx); err != nil || restarted.Snapshot() == nil || restarted.Snapshot().Digest() != digest || checked != 1 || prepared != 2 {
+		t.Fatal(err, checked, prepared)
+	}
+	failure = blocked
+	if err := start().LoadAccepted(ctx); !errors.Is(err, blocked) {
+		t.Fatal(err)
+	}
+	failure = nil
+	original := digest
+	digest = ""
+	if err := start().LoadAccepted(ctx); err == nil || errors.Is(err, publication.ErrMigrationRequired) {
+		t.Fatal("lost schema reported as a new installation", err)
+	}
+	digest = original
+	db.PendingRoleKeys = func(context.Context) (map[string]string, error) { return map[string]string{"newRole": "id"}, nil }
+	requirePending()
+	db.PendingRoleKeys = nil
+	docs := map[string]json.RawMessage{"Lead": json.RawMessage(`{"fields":{}}`)}
+	if err := stageObjectSave(dir, state, digest, newSaveRevision, docs); err != nil {
+		t.Fatal(err)
+	}
+	requirePending()
+	if pending, err := hasObjectSave(state); err != nil || !pending {
+		t.Fatal("read-only startup consumed a journal", err)
+	}
+	if err := NewFiles(dir, state).Recover(digest); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "definition", "objects", "Example.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"fields":{}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	requirePending()
+	if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := start().LoadAccepted(ctx); err == nil || errors.Is(err, publication.ErrMigrationRequired) {
+		t.Fatal("invalid source should fail verification", err)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "{" || applied != 1 || prepared != 2 {
+		t.Fatal("validation mutated sources or application", string(b), err, applied, prepared)
+	}
+}

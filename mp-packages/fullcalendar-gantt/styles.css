@@ -1,0 +1,206 @@
+/* Sibling of the scheduler's ResourceLane nodes in its scrollable canvas. */
+.mp-gantt {
+  position: absolute;
+  /* Share Scheduler's stacking context. The fill sits below its bars (z=1)
+     while deadlines and handles stay above the bars and the now indicator. */
+  --bar-radius: var(--calendar-event-radius, var(--radius-xs));
+  --bar-height: var(--gantt-bar-height, calc(var(--spacing) * 7));
+  inset: 0 auto auto 0;
+  pointer-events: none;
+  overflow: clip;
+  color: var(--color-muted);
+}
+
+.mp-gantt-reserve {
+  position: absolute;
+  height: var(--bar-height);
+  margin-top: calc(var(--bar-height) / -2);
+  border-start-start-radius: var(--bar-radius);
+  border-end-start-radius: var(--bar-radius);
+  background: color-mix(in srgb, var(--color-muted) 13%, transparent);
+}
+
+.mp-gantt-deadline {
+  position: absolute;
+  z-index: 4;
+  inset-block: 0;
+  inset-inline-end: 0;
+  translate: 50% 0;
+  width: calc(var(--spacing) * 3);
+  padding: 0;
+  border: 0;
+  display: grid;
+  justify-items: center;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: ew-resize;
+  background: transparent;
+}
+
+/* Don't cover the end grip when it meets the deadline. */
+.mp-gantt-reserve[data-tight] .mp-gantt-deadline {
+  width: calc(var(--spacing) * 1.5);
+  translate: 100% 0;
+  justify-items: start;
+}
+
+.mp-gantt-deadline::before {
+  content: '';
+  width: 2px;
+  background: var(--color-red-500);
+}
+
+.mp-gantt-deadline:is(:hover, :focus-visible, :active)::before {
+  width: 4px;
+}
+
+.mp-gantt-links {
+  z-index: 3;
+  position: absolute;
+  inset: 0;
+}
+
+.mp-gantt-link, .mp-gantt-guide {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.mp-gantt-link {
+  stroke-opacity: 0.8;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.mp-gantt-link:is(:hover, :focus-visible, [aria-pressed=true]) {
+  color: var(--color-danger);
+  stroke-opacity: 1;
+  stroke-width: 3;
+}
+
+.mp-gantt-guide {
+  color: var(--color-record-selection);
+  stroke-dasharray: 4 3;
+}
+
+.mp-gantt-port, .mp-gantt-point {
+  z-index: 3;
+  pointer-events: auto;
+  position: absolute;
+  translate: -50% -50%;
+  touch-action: none;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  cursor: crosshair;
+  border: none;
+  padding: 0;
+  width: calc(var(--spacing) * 3.5);
+  height: var(--bar-height);
+}
+
+.mp-gantt-port::before {
+  content: '';
+  border-radius: var(--radius-full, 9999px);
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid currentColor;
+  background: var(--color-record-row);
+}
+
+.mp-gantt-port:is(:hover, :focus-visible, [aria-pressed=true])::before {
+  background: currentColor;
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 20%, transparent);
+}
+
+.mp-gantt-port[data-drop]::before {
+  width: 10px;
+  height: 10px;
+  background: currentColor;
+  box-shadow: 0 0 0 5px color-mix(in srgb, currentColor 25%, transparent);
+}
+
+.mp-gantt-port[data-drop=blocked]::before {
+  color: var(--color-danger);
+}
+
+.mp-gantt-point {
+  /* Optical overshoot for the two narrow tips. Keep the centre on the task row. */
+  --point-size: calc(var(--bar-height) + 1px);
+  width: var(--point-size);
+  height: var(--point-size);
+  cursor: default;
+}
+
+.mp-gantt-point rect {
+  /* SVG retains the fractional side length before rotation. Only the span
+     between corner centres grows by √2, the two radii stay unchanged. */
+  --diameter: calc(2 * var(--bar-radius));
+  --side: calc((var(--point-size) - var(--diameter)) / sqrt(2) + var(--diameter));
+  --offset: calc((var(--point-size) - var(--side)) / 2);
+  width: var(--side);
+  height: var(--side);
+  x: var(--offset);
+  y: var(--offset);
+  rx: var(--bar-radius);
+  fill: var(--timeline-fill, currentColor);
+  transform-origin: center;
+  transform: rotate(45deg);
+}
+
+.mp-gantt .mp-gantt-link:focus {
+  /* Keyboard focus follows the highlighted path, not its bounding rectangle. */
+  outline: none;
+}
+
+.mp-gantt button:focus-visible {
+  outline: 2px solid var(--color-record-selection);
+}
+
+.mp-gantt-remove {
+  z-index: 5;
+  position: absolute;
+  translate: -50% -50%;
+  pointer-events: auto;
+  background: var(--color-record-row);
+  border-radius: var(--radius-md);
+}
+
+.mp-gantt-invalid {
+  z-index: 5;
+  position: absolute;
+  top: calc(var(--spacing) * 2);
+  left: calc(var(--spacing) * 2);
+  padding: var(--spacing) calc(var(--spacing) * 2);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  color: var(--color-danger);
+  background: var(--color-danger-surface);
+}
+
+/* Keep the original measured row height during a proposal, including when
+   a zero-length edit temporarily replaces the entire bar with a diamond. */
+[data-previewing] .calendar-event {
+  visibility: hidden;
+}
+
+[data-dragging=move]:has(> .mp-gantt) {
+  cursor: default;
+}
+
+:is([data-dragging=left], [data-dragging=right], [data-dragging=deadline]):has(> .mp-gantt) {
+  cursor: ew-resize;
+}
+
+.mp-gantt-preview {
+  position: absolute;
+  z-index: 2;
+  height: var(--bar-height);
+  translate: 0 -50%;
+  border-radius: var(--bar-radius);
+  overflow: hidden;
+  color: var(--color-record-ink);
+  background: var(--timeline-fill);
+}

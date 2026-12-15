@@ -1,0 +1,66 @@
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 3,
+  "settings": {
+    "titleField": "name",
+    "indexes": {
+      "fields": [
+        {
+          "field": "login",
+          "unique": true
+        }
+      ]
+    }
+  },
+  "fields": {
+    "name": {
+      "type": "short_text",
+      "settings": {
+        "required": true
+      }
+    },
+    "login": {
+      "type": "short_text"
+    },
+    "userType": {
+      "type": "enum",
+      "settings": {
+        "options": [
+          "user",
+          "api",
+          "system"
+        ],
+        "hidden": true,
+        "required": true,
+        "systemManaged": true
+      }
+    },
+    "passwordHash": {
+      "type": "password_hash",
+      "settings": {
+        "hidden": true,
+        "access": "credential"
+      }
+    },
+    "roles": {
+      "type": "relation_many"
+    },
+    "groups": {
+      "type": "relation_many"
+    }
+  },
+  "relations": {
+    "roles": {
+      "targets": [
+        "Role"
+      ],
+      "inverseOf": "users"
+    },
+    "groups": {
+      "targets": [
+        "Group"
+      ],
+      "inverseOf": "users"
+    }
+  }
+}

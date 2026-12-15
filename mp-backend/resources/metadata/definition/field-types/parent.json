@@ -1,0 +1,84 @@
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 3,
+  "relation": "parent",
+  "attributes": [
+    {
+      "role": "id",
+      "suffix": "Id",
+      "kind": "uuid",
+      "storage": "reference"
+    },
+    {
+      "role": "name",
+      "suffix": "Name",
+      "kind": "text",
+      "storage": "derived"
+    },
+    {
+      "role": "type",
+      "suffix": "ParentType",
+      "kind": "text",
+      "storage": "reference"
+    }
+  ],
+  "component": "parent",
+  "settings": {
+    "label": {
+      "kind": "text"
+    },
+    "description": {
+      "kind": "text"
+    },
+    "required": {
+      "kind": "boolean"
+    },
+    "editability": {
+      "kind": "text",
+      "choices": [
+        "editable",
+        "read_only",
+        "read_only_after_create"
+      ]
+    },
+    "api": {
+      "kind": "apiAccess"
+    },
+    "query": {
+      "kind": "queryAccess",
+      "members": [
+        "/filter"
+      ]
+    },
+    "presentation": {
+      "kind": "fieldPresentation"
+    },
+    "showInFeed": {
+      "kind": "boolean"
+    },
+    "protected": {
+      "kind": "boolean"
+    },
+    "hidden": {
+      "kind": "boolean"
+    },
+    "archived": {
+      "kind": "boolean"
+    },
+    "deleted": {
+      "kind": "boolean"
+    },
+    "workflowService": {
+      "kind": "workflowService"
+    },
+    "rules": {
+      "kind": "fieldRules"
+    },
+    "filters": {
+      "kind": "relationFilters"
+    },
+    "allowCreate": {
+      "kind": "boolean"
+    }
+  }
+}

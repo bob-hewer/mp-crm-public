@@ -1,0 +1,372 @@
+package transfer
+
+import (
+	"encoding/json"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"mpcrm/internal/core/records"
+	"mpcrm/resources"
+)
+
+func TestLegacyPresentation(t *testing.T) {
+	files := fstest.MapFS{}
+	old := entityCatalog(t, files)
+	contact, err := os.ReadFile("testdata/legacy-entities/ExampleContact.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := records.NewID()
+	sections := map[string][]byte{
+		"entity:ExampleContact":        contact,
+		"translations":                 []byte(`{"ru":{"entities":{"ExampleContact":{"singular":"Контакт","plural":"Контакты","fields":{"name":"Имя"}}}}}`),
+		"navigation":                   []byte(`[{"id":"work","kind":"folder","label":"Work"},{"id":"contact","kind":"object","objectKey":"ExampleContact","parentId":"work"}]`),
+		"layout:ExampleContact:create": []byte(`{"formatVersion":2,"kind":"create","entity":"ExampleContact","blocks":[{"rows":[{"columns":[{"fields":["name"]},{"fields":["email"]}]}]}]}`),
+		"layout:ExampleContact:detail": []byte(`{"formatVersion":5,"kind":"detail","entity":"ExampleContact","tabs":[{"id":"overview","title":"Owner","widgets":[{"kind":"field","id":"a","field":"email","labelPosition":"top"},{"kind":"field","id":"b","field":"name"}],"rows":[{"widgetIds":["b","a"]}]}],"cardTabs":[{"id":"main","title":"General","sectionIds":["overview"],"services":["files","tasks"]}],"startCardTab":"main","fullLayout":{"tabs":[{"id":"overview","widgets":[{"kind":"field","field":"active"}]}],"cardTabs":[{"id":"full","title":"Full","sectionIds":["overview"]}]}}`),
+		"layout:ExampleContact:list":   []byte(`{"formatVersion":3,"kind":"list","entity":"ExampleContact","blocks":[{"rows":[{"columns":[{"fields":["email"],"width":250},{"fields":["name"]}]}]}]}`),
+		"layout:ExampleContact:kanban": []byte(`{"formatVersion":3,"kind":"kanban","entity":"ExampleContact","fields":["email"]}`),
+		"settings":                     []byte(`{"mp_kanban_board/1":{"object_id":"ExampleContact","status_field_id":"ExampleContact.active"}}`),
+		"instancePreferences":          []byte(`{"theme":"dark","sidebarFolders":{"work":false}}`),
+		"preferences":                  []byte(`{"mp_user_preference/1":{"user_id":"` + user + `","values_json":"{\"scopes\":{\"tables\":{\"records\":{\"ExampleContact\":{\"view\":\"kanban\",\"sort\":{\"field\":\"name\",\"direction\":\"desc\"}}}}}}"},"mp_record_favorite/1":{"recipient":"` + user + `","object_id":"ExampleContact","record_id":"` + records.NewID() + `"}}`),
+	}
+	changes, err := ConvertEntities(old, sections)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = TranslateObjects(old, changes, sections); err != nil {
+		t.Fatal(err)
+	}
+	accepted, err := old.ManagerOverrides(resources.Factory(), files, changes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, doc := range accepted {
+		files["definition/objects/"+name+".json"] = &fstest.MapFile{Data: doc}
+	}
+	candidate := entityCatalog(t, files)
+	if candidate.Translations("ExampleContact")["ru"].Fields["name"] != "Имя" {
+		t.Fatal(candidate.Translations("ExampleContact"))
+	}
+	changes = map[string]json.RawMessage{}
+	if err := TranslateObjects(candidate, changes, sections); err != nil || len(changes) != 0 {
+		t.Fatal("translation changed on retry", err, changes)
+	}
+	result, err := ConvertPresentation(candidate, sections)
+	if err != nil || len(result.Warnings) > 0 || len(result.Layouts) != 3 || len(result.Favorites) != 1 || len(result.Preferences) != 3 {
+		t.Fatal(err, result.Warnings, len(result.Layouts), len(result.Favorites), len(result.Preferences))
+	}
+	if !slices.Equal(result.Layouts[1].Layout.Fields, []string{"name", "email"}) || !slices.Equal(result.Layouts[2].Layout.Fields, []string{"active"}) {
+		t.Fatal(result.Layouts)
+	}
+	var tabs []cardTab
+	if json.Unmarshal(result.Layouts[1].Layout.Content, &tabs) != nil || len(tabs) != 1 || !tabs[0].Start || len(tabs[0].Groups) != 3 || tabs[0].Groups[0].Settings["email"].Style != "tile" {
+		t.Fatal(tabs)
+	}
+	global := result.Preferences[1].Values
+	if !strings.Contains(string(global["navigation"]), menuID("work")) || !strings.Contains(string(global["sidebarFolders"]), menuID("work")) || !strings.Contains(string(global["recordViews.ExampleContact"]), `"width":250`) || !strings.Contains(string(global["recordViews.ExampleContact"]), `"groupBy":"active"`) {
+		t.Fatal(global)
+	}
+	if !strings.Contains(string(result.Preferences[2].Values["recordViews.ExampleContact"]), `"mode":"board"`) {
+		t.Fatal(result.Preferences)
+	}
+	for key, data := range map[string]string{
+		"layout:ExampleContact:detail": `{"formatVersion":5,"kind":"detail","entity":"ExampleContact","tabs":[{"id":"bad"}],"cardTabs":[{"sectionIds":["missing"]}]}`,
+		"navigation":                   `[{"kind":"object","objectKey":"ExampleContact","parentId":"missing","id":"x"}]`,
+		"preferences":                  `{"mp_user_preference/1":{"user_id":"bad","values_json":"{}"}}`,
+	} {
+		if _, err := ConvertPresentation(candidate, map[string][]byte{key: []byte(data)}); err == nil {
+			t.Fatal("bad section accepted", key)
+		}
+	}
+}
+
+func TestLegacyTaskSettings(t *testing.T) {
+	board, stage, list, task := records.NewID(), records.NewID(), records.NewID(), records.NewID()
+	taskRow := taskCatalogueRow(task, "Run")
+	val := property(taskRow, "values")
+	val["boardId"], val["stageId"], val["typeId"] = board, stage, "custom"
+	if err := taskLink(taskRow, "lists", list); err != nil {
+		t.Fatal(err)
+	}
+	plan := RestorePlan{Sections: map[string][]byte{
+		"settings":         []byte(`{"mp_task_type_catalog/[1]":{"types":[{"id":"custom","name":"Release","isMilestone":true}]},"mp_task_board/1":{"id":"` + board + `","list_id":"` + list + `","definition":{"id":"` + board + `","name":"Board","wipLimit":3,"allowedTypeIds":["custom"],"stages":[{"id":"` + stage + `","role":"success"}]}}}`),
+		"records:Task":     entityJSON(map[string]any{task: taskRow}),
+		"records:TaskList": entityJSON(map[string]any{list: taskCatalogueRow(list, "List")}),
+	}}
+	if err := PrepareTaskSettings(&plan); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := plan.RecordRows(entityCatalog(t, fstest.MapFS{}))
+	if err != nil || len(rows) != 4 {
+		t.Fatal(err, len(rows))
+	}
+	for key, id := range map[string]string{"Task": task, "TaskBoard": board, "TaskList": list, "TaskType": taskTypeID("custom")} {
+		rows, err := sectionRows(plan.Sections, "records:"+key)
+		if err != nil || rows[id] == nil {
+			t.Fatal(err, rows)
+		}
+		values := property(rows[id], "values")
+		if key == "TaskBoard" {
+			if values["wipLimit"] != json.Number("3") {
+				t.Fatal(values)
+			}
+			continue
+		}
+		if key == "Task" && (values["status"] != "completed" || values["milestone"] != true || !strings.Contains(string(entityJSON(rows)), taskTypeID("custom"))) {
+			t.Fatal(rows)
+		}
+		if !strings.Contains(string(entityJSON(property(rows[id], "relations"))), board) {
+			t.Fatal(key, rows)
+		}
+	}
+}
+
+func TestLegacyPresentationEntityDefaults(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{"name":{"type":"short_text"},"starts":{"type":"date"},"stage":{"type":"enum","settings":{"options":["one","two"]}}}}`)}})
+	sections := map[string][]byte{
+		"entity:Batch":       []byte(`{"key":"Batch","ui":{"navigation":{"folder":"Work","order":5},"recordViews":{"kanban":{"enabled":true,"statusField":"stage","columnOptions":["two"],"colorColumns":true},"calendar":{"enabled":true,"startField":"starts","defaultView":"list"}}}}`),
+		"navigation":         []byte("null"),
+		"layout:Task:detail": []byte(`{"entity":"Task","kind":"detail","formatVersion":5,"taskFieldScopes":{"dueAt":"all"},"taskListTemplates":{},"left":["name"],"tabs":[{"id":"first","titleKey":"details","widgets":[{"kind":"field","field":"dueAt"}]}],"cardTabs":[{"id":"page","titleKey":"main","sectionIds":["first"],"services":["tasks","subtasks","dependencies","files","history","bookingAccess","resourceLoad"]}]}`),
+	}
+	result, err := ConvertPresentation(cat, sections)
+	if err != nil || len(result.Warnings) > 0 || len(result.Preferences) != 1 || len(result.Layouts) != 2 {
+		t.Fatal(err, result.Warnings, len(result.Preferences), len(result.Layouts))
+	}
+	shared := result.Preferences[0].Values
+	if !strings.Contains(string(shared["navigation"]), `"label":"Work"`) {
+		t.Fatal(shared)
+	}
+	for _, value := range []string{`"groupBy":"stage"`, `"hidden":["one"]`, `"period":"schedule"`, `"startField":"starts"`, `"titleField":"name"`} {
+		if !strings.Contains(string(shared["recordViews.Batch"]), value) {
+			t.Fatal(value, string(shared["recordViews.Batch"]))
+		}
+	}
+	for _, layout := range result.Layouts {
+		if !slices.Equal(layout.Layout.Fields, []string{"name", "deadline", "predecessors"}) || !strings.Contains(string(layout.Layout.Content), `"titleKey":"details"`) || strings.Count(string(layout.Layout.Content), `"widget":"tasks"`) != 1 {
+			t.Fatal(layout.Layout.Fields, string(layout.Layout.Content))
+		}
+	}
+}
+
+func TestLegacyPresentationRecordOpening(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	sections := map[string][]byte{"entity:Task": []byte(`{"key":"Task","ui":{"recordOpening":{
+		"table":{"view":"full_drawer","create":"standard_modal"},
+		"kanban":{"view":"standard_modal"},
+		"calendar":{"view":"standard_drawer"},
+		"taskList":{"create":"full_drawer"},
+		"search":{"view":"standard_modal"},
+		"notification":{"view":"standard_drawer"},
+		"relation":{"view":"standard_drawer"},
+		"direct":{"view":"full_drawer"}
+	}}}`)}
+	result, err := ConvertPresentation(cat, sections)
+	if err != nil || len(result.Warnings) != 0 || len(result.Preferences) != 1 {
+		t.Fatal(err, result.Warnings)
+	}
+	var policy map[string]map[string]string
+	if err := json.Unmarshal(result.Preferences[0].Values["recordOpening.Task"], &policy); err != nil ||
+		policy["table"]["view"] != "expanded" || policy["table"]["create"] != "dialog" ||
+		policy["board"]["create"] != "dialog" || policy["board"]["view"] != "dialog" ||
+		policy["calendar"]["view"] != "panel" || policy["taskList"]["create"] != "expanded" ||
+		policy["direct"]["view"] != "expanded" || policy["search"]["view"] != "dialog" ||
+		policy["relation"]["view"] != "panel" || policy["notification"]["view"] != "panel" {
+		t.Fatal(err, policy)
+	}
+	sections["entity:Task"] = []byte(`{"key":"Task","ui":{"recordOpening":{
+		"table":{"view":"standard_modal","create":"full_modal"},
+		"relatedView":{"view":"standard_modal"},"search":{"create":"standard_drawer"}
+	}}}`)
+	result, err = ConvertPresentation(cat, sections)
+	if err != nil || !slices.Equal(result.Warnings, []string{"legacy_ui_preference"}) ||
+		len(result.Preferences) != 1 || string(result.Preferences[0].Values["recordOpening.Task"]) != `{"table":{"view":"dialog"}}` {
+		t.Fatal(err, result)
+	}
+}
+
+func TestLegacyPresentationRelationDisplays(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	detail := []byte(`{"entity":"Task","kind":"detail","formatVersion":5,
+		"taskFieldScopes":{"dueAt":"all"},"left":["name"],"tabs":[{"id":"first","widgets":[
+			{"kind":"relation","id":"a","field":"tags","view":{"views":["table"]},"miniTable":{"display":"tags"}},
+			{"kind":"relation","id":"b","field":"predecessors","view":{"views":["table"]},"miniTable":{"display":"list"}}]}],
+		"cardTabs":[{"id":"page","sectionIds":["first"],"services":["dependencies","bookingAccess","resourceLoad"]}]}`)
+	result, err := ConvertPresentation(cat, map[string][]byte{"layout:Task:detail": detail})
+	if err != nil || len(result.Layouts) != 2 || !slices.Equal(result.Warnings, []string{"legacy_widget"}) {
+		t.Fatal(err, result.Warnings)
+	}
+	for _, layout := range result.Layouts {
+		content := string(layout.Layout.Content)
+		if !strings.Contains(content, `"tags":{"relationView":"tags"}`) || !strings.Contains(content, `"predecessors":{"relationView":"rows"}`) {
+			t.Fatal(content)
+		}
+	}
+}
+
+func TestLegacyPresentationBoardVisibility(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{"old":{"type":"boolean"},"stage":{"type":"enum","settings":{"options":["a","b","c"]}}}}`)}})
+	sections := map[string][]byte{
+		"entity:Batch":        []byte(`{"key":"Batch","ui":{"recordViews":{"kanban":{"enabled":true,"statusField":"stage","columnOptions":["a","c"]}}}}`),
+		"settings":            []byte(`{"mp_kanban_board/1":{"object_id":"Batch","status_field_id":"Batch.old"}}`),
+		"instancePreferences": []byte(`{"records":{"Batch":{"hiddenKanbanColumns":["a"]}}}`),
+		"preferences": entityJSON(map[string]any{"mp_user_preference/1": map[string]string{
+			"user_id": records.NewID(), "values_json": `{"records":{"Batch":{"hiddenKanbanColumns":["__null","c"]}}}`,
+		}}),
+	}
+	result, err := ConvertPresentation(cat, sections)
+	if err != nil || len(result.Preferences) != 2 || len(result.Warnings) != 0 {
+		t.Fatal(err, result.Warnings)
+	}
+	shared, personal := string(result.Preferences[0].Values["recordViews.Batch"]), string(result.Preferences[1].Values["recordViews.Batch"])
+	if !strings.Contains(shared, `"groupBy":"stage"`) || !strings.Contains(shared, `"hidden":["b","a"]`) || !strings.Contains(personal, `"hidden":["b",null,"c"]`) {
+		t.Fatal(shared, personal)
+	}
+}
+
+func TestLegacyPresentationGlobalCalendar(t *testing.T) {
+	files := fstest.MapFS{}
+	sections := map[string][]byte{}
+	for _, name := range []string{"Pinned", "Excluded", "Optional"} {
+		files["definition/objects/"+name+".json"] = &fstest.MapFile{Data: []byte(`{"fields":{"name":{"type":"short_text"},"starts":{"type":"date"},"custom":{"type":"date"}}}`)}
+		ui := map[string]any{"recordViews": map[string]any{"calendar": map[string]any{"enabled": true, "startField": "starts"}}}
+		if name != "Optional" {
+			ui["globalCalendar"] = name == "Pinned"
+		}
+		sections["entity:"+name] = entityJSON(map[string]any{"key": name, "ui": ui})
+	}
+	cat := entityCatalog(t, files)
+	check := func(item ImportedPreferences, optional string) {
+		t.Helper()
+		var config struct {
+			Objects map[string]map[string]string
+			Hidden  []string
+			Display map[string]any
+		}
+		if err := json.Unmarshal(item.Values["calendar"], &config); err != nil {
+			t.Fatal(err)
+		}
+		if config.Objects["Pinned"]["startField"] != "starts" || config.Objects["Excluded"] != nil || config.Objects["Optional"]["startField"] != optional {
+			t.Fatal(config.Objects)
+		}
+		if slices.Contains(config.Hidden, "Pinned") || !slices.Contains(config.Hidden, "Excluded") || slices.Contains(config.Hidden, "Optional") != (optional == "") {
+			t.Fatal(config.Hidden)
+		}
+		if optional != "" && config.Display["period"] != "month" {
+			t.Fatal(config.Display)
+		}
+	}
+	result, err := ConvertPresentation(cat, sections)
+	if err != nil || len(result.Preferences) != 1 || len(result.Warnings) != 0 {
+		t.Fatal(err, result.Warnings)
+	}
+	check(result.Preferences[0], "")
+	sections["instancePreferences"] = []byte(`{"calendar":{"objects":[{"objectKey":"Optional"},{"objectKey":"Excluded"}],"defaultView":"month"}}`)
+	user := records.NewID()
+	sections["preferences"] = entityJSON(map[string]any{"mp_user_preference/1": map[string]string{
+		"user_id": user, "values_json": `{"calendar":{"objects":[{"objectKey":"Pinned","mapping":{"enabled":true,"startField":"custom","endField":"starts"}},{"objectKey":"Optional","mapping":{"enabled":true,"startField":"custom","endField":"starts"}}]}}`,
+	}})
+	result, err = ConvertPresentation(cat, sections)
+	if err != nil || len(result.Preferences) != 2 || len(result.Warnings) != 0 || result.Preferences[1].User != user {
+		t.Fatal(err, result.Warnings)
+	}
+	check(result.Preferences[0], "starts")
+	check(result.Preferences[1], "custom")
+}
+
+func TestLegacyPresentationSparsePreferences(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{"name":{"type":"short_text"},"starts":{"type":"date"}}}`)}})
+	user := records.NewID()
+	sections := map[string][]byte{
+		"entity:Batch":        []byte(`{"key":"Batch","ui":{"recordViews":{"calendar":{"enabled":true,"startField":"starts"}}}}`),
+		"instancePreferences": []byte(`{"theme":"dark","cardWidths":{"standard":840},"calendar":{"objects":[{"objectKey":"Batch"}],"endHour":19},"records":{"Batch":{"columns":["name","starts"],"widths":{"name":230},"sort":{"field":"starts","direction":"asc"}}}}`),
+		"preferences": entityJSON(map[string]any{"mp_user_preference/1": map[string]string{
+			"user_id": user, "values_json": `{"scopes":{"calendar":{"calendar":{"startHour":11}},"objectViews":{"records":{"Batch":{"view":"calendar"}}},"tables":{"records":{"Batch":{"sort":{"direction":"desc"},"widths":{"starts":170}}}}}}`,
+		}}),
+	}
+	result, err := ConvertPresentation(cat, sections)
+	if err != nil || len(result.Warnings) != 0 || len(result.Preferences) != 3 {
+		t.Fatal(err, result.Warnings, len(result.Preferences))
+	}
+	shared, personal := result.Preferences[1].Values, result.Preferences[2].Values
+	if string(shared["cardWidth"]) != "840" || personal["cardWidth"] != nil {
+		t.Fatal(shared, personal)
+	}
+	var calendar struct {
+		Objects map[string]map[string]string
+		Display struct{ StartHour, EndHour int }
+	}
+	if err := json.Unmarshal(personal["calendar"], &calendar); err != nil || calendar.Objects["Batch"]["startField"] != "starts" || calendar.Display.StartHour != 11 || calendar.Display.EndHour != 19 {
+		t.Fatal(err, calendar)
+	}
+	var view struct {
+		Tabs struct {
+			Table struct {
+				Columns []records.ViewColumn
+				Sort    []records.QuerySort
+				Mode    string
+			}
+		}
+	}
+	if err := json.Unmarshal(personal["recordViews.Batch"], &view); err != nil {
+		t.Fatal(err)
+	}
+	table := view.Tabs.Table
+	if table.Mode != "calendar" || len(table.Columns) != 2 || table.Columns[0].Width != 230 || table.Columns[1].Width != 170 || len(table.Sort) != 1 || !table.Sort[0].Desc || table.Sort[0].Field != "starts" {
+		t.Fatal(table)
+	}
+	sections["instancePreferences"] = []byte(`{"cardWidths":{"full":1600}}`)
+	result, err = ConvertPresentation(cat, sections)
+	if err != nil || !slices.Contains(result.Warnings, "legacy_ui_preference") || result.Preferences[0].Values["cardWidth"] != nil {
+		t.Fatal(err, result.Warnings)
+	}
+}
+
+func TestLegacyPresentationSnapshotDefaults(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	first, second := records.NewID(), records.NewID()
+	sections := map[string][]byte{
+		"instancePreferences": []byte(`{"cardWidths":{"standard":880},"timeZone":"Europe/Moscow","theme":"dark","calendar":{"startHour":11}}`),
+		"preferences": entityJSON(map[string]any{
+			"mp_user_preference/1": map[string]string{"user_id": first, "values_json": `{"theme":"system","timeZone":"UTC","cardWidths":{"standard":640,"full":1280},"calendar":{"objects":[],"startHour":8,"endHour":21}}`},
+			"mp_user_preference/2": map[string]string{"user_id": second, "values_json": `{"scopes":{"localization":{"timeZone":"UTC"},"global":{"cardWidths":{"standard":640}}}}`},
+		}),
+	}
+	result, err := ConvertPresentation(cat, sections)
+	if err != nil || len(result.Preferences) != 4 || len(result.Warnings) > 0 {
+		t.Fatal(err, result.Warnings, len(result.Preferences))
+	}
+	snapshot, scoped := result.Preferences[2], result.Preferences[3]
+	if snapshot.User != first || len(snapshot.Values) != 1 || !strings.Contains(string(snapshot.Values["calendar"]), `"startHour":11`) || !strings.Contains(string(snapshot.Values["calendar"]), `"endHour":21`) {
+		t.Fatal(snapshot)
+	}
+	if scoped.User != second || string(scoped.Values["timeZone"]) != `"UTC"` || string(scoped.Values["cardWidth"]) != "640" {
+		t.Fatal(scoped)
+	}
+}
+
+func TestLegacyPresentationDashboard(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{"name":{"type":"short_text"},"amount":{"type":"integer"}}}`)}})
+	prefs := []byte(`{"sidebarCollapsed":true,"cardWidths":{"standard":720,"full":1280},"dashboard":{"startTab":"main","tabs":[{"id":"main","title":"Home","widgets":[
+ {"kind":"analytics","title":"Sum","id":"total","x":0,"y":0.5,"width":6,"height":3.5,"analytics":{"type":"metric","objectKey":"Batch","field":"amount","aggregate":"sum"}},
+ {"kind":"analytics","title":"Activity","id":"skipped","x":6,"y":0,"width":6,"height":3,"analytics":{"type":"activity","objectKey":"Batch","filters":[{"field":"amount","op":"unsupported"}]}}]}],
+ "filters":{"Batch":[{"field":"amount","op":"gt","value":10}]}}}`)
+	output, err := ConvertPresentation(cat, map[string][]byte{"instancePreferences": prefs})
+	if err != nil || len(output.Preferences) != 1 || !slices.Equal(output.Warnings, []string{"legacy_view"}) {
+		t.Fatal(err, output.Warnings)
+	}
+	values := output.Preferences[0].Values
+	if string(values["cardWidth"]) != "720" || string(values["sidebarCollapsed"]) != "true" {
+		t.Fatal(values)
+	}
+	var dashboard struct{ Tabs []dashboardTab }
+	if err := json.Unmarshal(values["dashboard"], &dashboard); err != nil || len(dashboard.Tabs) != 1 || len(dashboard.Tabs[0].Widgets) != 1 {
+		t.Fatal(err, string(values["dashboard"]))
+	}
+	w := dashboard.Tabs[0].Widgets[0]
+	if w["op"] != "sum" || w["field"] != "amount" || w["h"] != float64(7) || w["y"] != float64(1) || property(w, "filter")["value"] != float64(10) {
+		t.Fatal(w)
+	}
+}

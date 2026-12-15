@@ -1,0 +1,159 @@
+package recordhttp
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"math"
+	"net/http"
+
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/tasks"
+	"mpcrm/internal/iam"
+)
+
+func matchTasks(op string) (Route, bool) {
+	switch op {
+	case "query", "preview", "apply", "seen", "context":
+		return Route{Object: "Task", Methods: "POST", operation: "task_" + op}, true
+	}
+	return Route{}, false
+}
+
+func decodeTaskQuery(body map[string]any) (tasks.Query, error) {
+	var q tasks.Query
+	if !viewText(body, "scope", &q.Scope) || !optionalText(body, "object", &q.Object) || !optionalText(body, "id", &q.ID) {
+		return q, records.ErrInvalid
+	}
+	for key, v := range body {
+		if key == "includeTotal" {
+			include, ok := v.(bool)
+			if !ok {
+				return q, records.ErrInvalid
+			}
+			q.IncludeTotal = include
+			continue
+		}
+		n, ok := v.(json.Number)
+		if !ok {
+			return q, records.ErrInvalid
+		}
+		count, err := n.Int64()
+		if err != nil || count < 0 || count > math.MaxInt32 {
+			return q, records.ErrInvalid
+		}
+		switch key {
+		case "limit":
+			if count == 0 {
+				return q, records.ErrInvalid
+			}
+			q.Limit = int(count)
+		case "offset":
+			q.Offset = int(count)
+		default:
+			return q, records.ErrInvalid
+		}
+	}
+	if !q.Valid() {
+		return q, records.ErrInvalid
+	}
+	return q, nil
+}
+
+func decodeTaskChanges(body map[string]any) ([]tasks.Edit, error) {
+	raw, _ := body["changes"].([]any)
+	if len(body) != 1 || len(raw) > records.MaxRequestRecords {
+		return nil, records.ErrInvalid
+	}
+	edits := make([]tasks.Edit, 0, len(raw))
+	for _, entry := range raw {
+		m, _ := entry.(map[string]any)
+		pair := m["values"]
+		delete(m, "values")
+		values, _ := pair.(map[string]any)
+		who, ok := decodeVersionedID(m)
+		if !ok {
+			return nil, records.ErrInvalid
+		}
+		edits = append(edits, tasks.Edit{ID: who.ID, Version: who.Version, Values: values})
+	}
+	if !tasks.ValidEdits(edits) {
+		return nil, records.ErrInvalid
+	}
+	return edits, nil
+}
+
+func (h *Handler) executeTask(w http.ResponseWriter, r *http.Request, p iam.Principal, op string) (Result, error) {
+	if p.KeyID != "" || r.URL.RawQuery != "" {
+		return Result{}, records.ErrInvalid
+	}
+	body, err := readCommandObject(w, r)
+	if err != nil {
+		return Result{}, err
+	}
+	keys := r.Header.Values("Idempotency-Key")
+	if op == "task_apply" {
+		if len(keys) != 1 || !records.ValidReplayKey(keys[0]) {
+			return Result{}, records.ErrInvalid
+		}
+	} else if len(keys) != 0 {
+		return Result{}, records.ErrInvalid
+	}
+	repo, ok := h.Repository.(tasks.Repository)
+	if !ok {
+		return Result{}, records.ErrUnavailable
+	}
+	ctx := r.Context()
+	switch op {
+	case "task_query":
+		q, err := decodeTaskQuery(body)
+		if err != nil {
+			return Result{}, err
+		}
+		page, err := repo.TaskWorkspace(ctx, p, q)
+		return Result{200, page}, err
+	case "task_seen":
+		who, ok := decodeVersionedID(body)
+		if !ok {
+			return Result{}, records.ErrInvalid
+		}
+		return Result{Status: 204}, repo.TaskSeen(ctx, p, who.ID, who.Version)
+	case "task_context":
+		var target records.Ref
+		remove, ok := body["remove"].(bool)
+		delete(body, "remove")
+		if !ok || !viewText(body, "object", &target.Object) || !viewText(body, "recordId", &target.ID) {
+			return Result{}, records.ErrInvalid
+		}
+		who, ok := decodeVersionedID(body)
+		if !ok {
+			return Result{}, records.ErrInvalid
+		}
+		return Result{Status: 204}, repo.TaskContext(ctx, p, who.ID, who.Version, target, remove)
+	case "task_preview", "task_apply":
+		edits, err := decodeTaskChanges(body)
+		if err != nil {
+			return Result{}, err
+		}
+		if op == "task_preview" {
+			page, err := repo.TaskPlan(ctx, p, edits, true)
+			return Result{200, page}, err
+		}
+		raw, err := json.Marshal(struct {
+			Op    string
+			Edits []tasks.Edit
+		}{op, edits})
+		if err != nil {
+			return Result{}, err
+		}
+		replay := records.ReplayCommand{Key: keys[0], Object: "Task", Action: "update", ReadRequired: true, Fingerprint: sha256.Sum256(raw)}
+		return h.executeReplay(ctx, p, replay, func(pinned *Handler) (Result, error) {
+			tx, ok := pinned.Repository.(tasks.Repository)
+			if !ok {
+				return Result{}, records.ErrUnavailable
+			}
+			page, err := tx.TaskPlan(ctx, p, edits, false)
+			return Result{200, page}, err
+		})
+	}
+	return Result{}, records.ErrInvalid
+}

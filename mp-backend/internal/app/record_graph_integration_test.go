@@ -1,0 +1,1222 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
+
+	"mpcrm/internal/config"
+	"mpcrm/internal/core/drafts"
+	core "mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/metadata/publication"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/iam"
+	"mpcrm/internal/postgres"
+	"mpcrm/internal/redis"
+	"mpcrm/internal/testutil/draftredis"
+	testmetadata "mpcrm/internal/testutil/metadata"
+)
+
+type recordHTTPFixture struct {
+	*testing.T
+	addr           string
+	client         *http.Client
+	csrf, key      string
+	idempotencyKey string
+}
+
+const graphOrigin = "http://records.example.com"
+
+func (f recordHTTPFixture) call(method, path string, value any, status int, dest any) {
+	f.Helper()
+	var body []byte
+	var err error
+	if value != nil {
+		body, err = json.Marshal(value)
+		if err != nil {
+			f.Fatal(err)
+		}
+	}
+	req, err := http.NewRequestWithContext(f.Context(), method, f.addr+path, bytes.NewReader(body))
+	if err != nil {
+		f.Fatal(err)
+	}
+	if f.idempotencyKey != "" {
+		req.Header.Set("Idempotency-Key", f.idempotencyKey)
+	}
+	if value != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if f.key == "" {
+		req.Header.Set("Origin", graphOrigin)
+		if f.csrf != "" {
+			req.Header.Set("X-CSRF-Token", f.csrf)
+		}
+	} else {
+		req.Header.Set("Authorization", "Bearer "+f.key)
+	}
+	resp, err := f.client.Do(req)
+	if err != nil {
+		f.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != status {
+		var msg struct{ Error string }
+		_ = json.NewDecoder(resp.Body).Decode(&msg)
+		f.Fatalf("%s %s returned %d (%s), want %d", method, path, resp.StatusCode, msg.Error, status)
+	}
+	if dest != nil {
+		if err := json.NewDecoder(resp.Body).Decode(dest); err != nil {
+			f.Fatal(err)
+		}
+	} else if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+		f.Fatal(err)
+	}
+}
+
+func (f recordHTTPFixture) recordsPath(object string) string {
+	if f.key != "" {
+		return "/api/v1/records/" + object
+	}
+	return "/api/web/records/" + object
+}
+func (f recordHTTPFixture) draft(object string) string {
+	f.Helper()
+	var out struct{ ID string }
+	f.call("POST", f.recordsPath(object)+"/drafts", nil, 201, &out)
+	if !records.ValidID(out.ID) {
+		f.Fatal("invalid draft UUID", out.ID)
+	}
+	return out.ID
+}
+func (f recordHTTPFixture) get(object, id string) records.Row {
+	f.Helper()
+	var row records.Row
+	f.call("GET", f.recordsPath(object)+"/"+id, nil, 200, &row)
+	if row.ID != id || row.Version < 1 {
+		f.Fatal("invalid record identity or version", object, id, row.ID, row.Version)
+	}
+	return row
+}
+func assertLinks(t *testing.T, row records.Row, field string, names map[string]string) {
+	t.Helper()
+	list, ok := row.Values[field].([]any)
+	if !ok || len(list) != len(names) {
+		t.Fatalf("%s.%s links: %#v", row.ID, field, row.Values[field])
+	}
+	seen := map[string]bool{}
+	for _, v := range list {
+		link, ok := v.(map[string]any)
+		id, _ := link["id"].(string)
+		n, expected := names[id]
+		if !ok || len(link) != 3 || link["canOpen"] != true || !expected || link["name"] != n || seen[id] {
+			t.Fatalf("invalid paired id and title for %s: %#v", field, v)
+		}
+		seen[id] = true
+	}
+}
+
+func grantsForRole(policy records.ObjectACL, role string) []records.RoleGrant {
+	var matches []records.RoleGrant
+	for _, grant := range policy.Grants {
+		if grant.RoleID == role {
+			matches = append(matches, grant)
+		}
+	}
+	return matches
+}
+
+// A read-only and a write-only key receive the same role. This isolates the
+// scope check from the ACL and proves that POST is a read on these routes.
+func checkQueryTransports(t *testing.T, web recordHTTPFixture, expected records.Row) {
+	t.Helper()
+	type body = map[string]any
+	const search = "oThEr"
+	query := body{"fields": []string{"name"}, "filterText": `name contains "oth"`, "sort": []body{{"field": "name"}}, "includeTotal": true}
+	verify := func(client recordHTTPFixture, prefix string, want int) {
+		t.Helper()
+		client.call("POST", prefix+"/expressions/compile", body{"object": "LineItem", "expression": "{qty}"}, 404, nil)
+		var catalog struct{ Functions []struct{ Name string } }
+		client.call("GET", prefix+"/expressions/functions", nil, want, &catalog)
+		if want == 200 && len(catalog.Functions) == 0 {
+			t.Fatal("empty expression catalog")
+		}
+		var page records.QueryPage
+		client.call("POST", prefix+"/records/Tag/query", query, want, &page)
+		var hits records.SearchPage
+		client.call("POST", prefix+"/search", body{"search": search}, want, &hits)
+		if want == 200 {
+			if page.Total == nil || *page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != expected.ID || len(page.Items[0].Values) != 1 || page.Items[0].Values["name"] != "Other" {
+				t.Fatalf("%s query %+v", prefix, page)
+			}
+			if len(hits.Items) != 1 || hits.Items[0].Object != "Tag" || hits.Items[0].Row.ID != expected.ID || len(hits.Items[0].Row.Values) != 1 {
+				t.Fatalf("%s search %+v", prefix, hits)
+			}
+		}
+	}
+	verify(web, "/api/web", 200)
+	for _, tc := range []struct {
+		scope  string
+		status int
+	}{{iam.RecordReadScope, 200}, {iam.RecordWriteScope, 403}} {
+		var key struct{ Token, UserID string }
+		web.call("POST", "/api/web/admin/api-keys", body{"name": "Query " + tc.scope, "scopes": []string{tc.scope}}, 201, &key)
+		role := web.get("Role", core.GeneralRoleID)
+		path := fmt.Sprintf("%s/%s/relations/users/User/%s", web.recordsPath("Role"), role.ID, key.UserID)
+		var linked records.Row
+		web.call("PUT", fmt.Sprintf("%s?version=%d", path, role.Version), nil, 200, &linked)
+		client := recordHTTPFixture{T: t, addr: web.addr, client: &http.Client{Timeout: 10 * time.Second}, key: key.Token}
+		verify(client, "/api/v1", tc.status)
+		checkDiscovery := func(visible bool) {
+			t.Helper()
+			var spec struct {
+				Paths map[string]map[string]json.RawMessage
+			}
+			client.call("GET", "/api/v1/openapi.json", nil, tc.status, &spec)
+			path := spec.Paths["/api/v1/records/Tag"]
+			if (path["get"] != nil) != visible || path["post"] != nil {
+				t.Fatalf("unexpected Tag operations with %s and visibility %t", tc.scope, visible)
+			}
+		}
+		checkDiscovery(tc.status == 200)
+		web.call("DELETE", fmt.Sprintf("%s?version=%d", path, linked.Version), nil, 204, nil)
+		checkDiscovery(false)
+		client.call("POST", "/api/v1/records/Tag/query", query, 403, nil)
+	}
+}
+
+func checkQueryDraftSource(t *testing.T, owner, other recordHTTPFixture, expected records.Row) {
+	t.Helper()
+	type body = map[string]any
+	path := owner.recordsPath("Tag")
+	var draft records.DraftView
+	owner.call("POST", path+"/drafts", nil, 201, &draft)
+	draftPath := path + "/drafts/" + draft.ID
+	owner.call("PATCH", draftPath, body{"revision": draft.Revision, "values": body{"name": expected.Values["name"]}}, 200, &draft)
+	source := body{"object": "Tag", "id": draft.ID, "draftRevision": draft.Revision}
+	q := body{"source": source, "filter": body{"field": "name", "op": "eq", "value": body{"source": "name"}}}
+	var result records.QueryPage
+	owner.call("POST", path+"/query", q, 200, &result)
+	if len(result.Items) != 1 || result.Items[0].ID != expected.ID {
+		t.Fatalf("draft source returned %+v", result)
+	}
+	other.call("POST", other.recordsPath("Tag")+"/query", q, 400, nil)
+	owner.call("PATCH", draftPath, body{"revision": draft.Revision, "values": body{"name": "Changed"}}, 200, &draft)
+	owner.call("POST", path+"/query", q, 409, nil)
+	owner.call("DELETE", fmt.Sprintf("%s?revision=%d", draftPath, draft.Revision), nil, 204, nil)
+	q["source"] = body{"object": "Tag", "id": expected.ID}
+	var saved records.QueryPage
+	owner.call("POST", path+"/query", q, 200, &saved)
+	if len(saved.Items) != 1 || saved.Items[0].ID != expected.ID {
+		t.Fatalf("stored source returned %+v", saved)
+	}
+}
+
+// Request two pages with the same browser draft or saved integration source. Neither expression is
+// part of the projection. Editing a condition invalidates its continuation.
+func checkNumericQuery(t *testing.T, client recordHTTPFixture) {
+	t.Helper()
+	type body = map[string]any
+	path := client.recordsPath("LineItem")
+	var source body
+	if client.key != "" {
+		var page records.QueryPage
+		client.call("POST", path+"/query", body{"search": "Gamma"}, 200, &page)
+		if len(page.Items) != 1 {
+			t.Fatal(page)
+		}
+		source = body{"object": "LineItem", "id": page.Items[0].ID}
+	} else {
+		var initial records.DraftView
+		client.call("POST", path+"/drafts", nil, 201, &initial)
+		if len(initial.Preview) != 1 || initial.Preview[0].Values["qty"] != float64(1) || len(initial.Values) != 0 {
+			t.Fatalf("%s initial defaults: %+v", path, initial)
+		}
+		draftPath := path + "/drafts/" + initial.ID
+		var draft records.DraftView
+		client.call("PATCH", draftPath, body{"revision": initial.Revision, "values": body{"limit": 8, "name": "Preview", "qty": 2, "price": "5.25"}}, 200, &draft)
+		var restored records.DraftView
+		client.call("GET", draftPath, nil, 200, &restored)
+		wantPreview := []records.DraftResult{{Object: "LineItem", ID: draft.ID, Values: body{"total": "10.5", "display": "Line Preview"}}}
+		if !reflect.DeepEqual(draft.Preview, wantPreview) || !reflect.DeepEqual(restored.Preview, wantPreview) || len(restored.Values) != 4 {
+			t.Fatalf("%s draft preview: %+v restored: %+v", path, draft, restored)
+		}
+		if v := draft.RuleStates["choice"].Visible; v == nil || *v {
+			t.Fatalf("expected hidden choice on draft: %+v", draft.RuleStates)
+		}
+		source = body{"object": "LineItem", "id": draft.ID, "draftRevision": draft.Revision}
+		defer client.call("DELETE", fmt.Sprintf("%s?revision=%d", draftPath, draft.Revision), nil, 204, nil)
+	}
+	var choices records.QueryPage
+	client.call("POST", client.recordsPath("Tag")+"/query", body{"candidateField": "choice", "source": source, "search": "Other"}, 200, &choices)
+	if len(choices.Items) != 1 || len(choices.Items[0].Values) != 1 || choices.Items[0].Values["name"] != "Other" {
+		t.Fatalf("picker: %+v", choices)
+	}
+	q := body{
+		"fields":       []string{"name"},
+		"source":       source,
+		"limit":        1,
+		"includeTotal": true,
+		"sort":         []body{{"field": "name"}},
+		"filter":       body{"expr": "qty * price", "op": "gt", "value": body{"expr": "$source.limit - used"}},
+	}
+	var first, second records.QueryPage
+	client.call("POST", path+"/query", q, 200, &first)
+	if len(first.Items) != 1 || len(first.Items[0].Values) != 1 || first.Items[0].Values["name"] != "Alpha" || first.Total == nil || *first.Total != 2 || first.NextCursor == "" {
+		t.Fatalf("first arithmetic page %+v", first)
+	}
+	line := client.get("LineItem", first.Items[0].ID)
+	if v := line.RuleStates["choice"].Visible; v == nil || !*v {
+		t.Fatalf("expected visible choice on record: %+v", line.RuleStates)
+	}
+	if line.Values["total"] != "10.5" || line.Values["display"] != "Line Alpha" {
+		t.Fatalf("computed values for %s: %#v", path, line.Values)
+	}
+	q["cursor"] = first.NextCursor
+	delete(q, "includeTotal")
+	client.call("POST", path+"/query", q, 200, &second)
+	if len(second.Items) != 1 || second.Items[0].Values["name"] != "Beta" || second.Total != nil || second.NextCursor != "" {
+		t.Fatalf("second arithmetic page %+v", second)
+	}
+	invalid := func(request body) {
+		t.Helper()
+		if client.key == "" {
+			var failure struct{ Error string }
+			client.call("POST", path+"/query", request, 400, &failure)
+			if failure.Error != "invalid_record" {
+				t.Fatalf("web arithmetic error %+v", failure)
+			}
+		} else {
+			var failure struct{ Error struct{ Code string } }
+			client.call("POST", path+"/query", request, 400, &failure)
+			if failure.Error.Code != "INVALID_RECORD" {
+				t.Fatalf("v1 arithmetic error %+v", failure)
+			}
+		}
+	}
+	q["filter"] = body{"field": "used", "op": "gt", "value": body{"expr": "$source.limit - qty * price"}}
+	invalid(q)
+	delete(q, "cursor")
+	q["countOnly"] = true
+	var count records.QueryPage
+	client.call("POST", path+"/query", q, 200, &count)
+	if count.Total == nil || *count.Total != 2 || len(count.Items) != 0 {
+		t.Fatal(count)
+	}
+	var precise records.QueryPage
+	client.call("POST", path+"/query", body{"filter": body{"expr": "qty * price", "op": "eq", "value": "10.50"}}, 200, &precise)
+	if len(precise.Items) != 1 || precise.Items[0].ID != first.Items[0].ID {
+		t.Fatal(precise)
+	}
+	var divided records.QueryPage
+	client.call("POST", path+"/query", body{"filter": body{"expr": "price / qty", "op": "eq", "value": "2.625"}}, 200, &divided)
+	if len(divided.Items) != 1 || divided.Items[0].ID != first.Items[0].ID {
+		t.Fatal(divided)
+	}
+	var called records.QueryPage
+	client.call("POST", path+"/query", body{
+		"source":    source,
+		"filter":    body{"expr": "ROUND([qty] * [price], 2)", "op": "gt", "value": body{"expr": "ABS([$source.limit] - [used])"}},
+		"countOnly": true,
+	}, 200, &called)
+	if called.Total == nil || *called.Total != 2 {
+		t.Fatal(called)
+	}
+	var braced records.QueryPage
+	client.call("POST", path+"/query", body{
+		"source":    source,
+		"filter":    body{"expr": "ROUND({qty} * {price}, 2)", "op": "gt", "value": body{"expr": "ABS({$source.limit} - {used})"}},
+		"countOnly": true,
+	}, 200, &braced)
+	if !reflect.DeepEqual(braced, called) {
+		t.Fatalf("braced field paths changed the selection: %+v", braced)
+	}
+	for _, condition := range []body{
+		{"expr": "ROUND(price, 25)", "op": "gt", "value": 0},
+		{"expr": "ABS(name)", "op": "gt", "value": 0},
+		{"expr": "UNKNOWN(price)", "op": "gt", "value": 0},
+		{"expr": "qty / name", "op": "gt", "value": 0},
+		{"expr": "qty + name", "op": "eq", "value": 0},
+		{"expr": "qty + 2", "op": "contains", "value": 1},
+		{"expr": "qty * price", "field": "qty", "op": "gt", "value": 0},
+		{"field": "qty", "op": "eq", "value": body{"expr": "$source.limit - used"}},
+	} {
+		invalid(body{"filter": condition})
+	}
+}
+
+func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
+	pool := testmetadata.Database(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
+	defer cancel()
+	conn := pool.Config().ConnConfig
+	db, err := postgres.Open(ctx, config.PostgresConfig{User: conn.User, Password: conn.Password, Host: conn.Host, Port: int(conn.Port), Database: conn.Database})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	directory, state := t.TempDir(), filepath.Join(t.TempDir(), "state")
+	store := databaseCatalogService(directory, state, db)
+	if err = store.Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	repo := db.SessionRepository()
+	if err = repo.Prepare(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	sessions := iam.NewSessionManager(repo, nil, time.Hour, false)
+	accounts := db.Accounts()
+	client, namespace := draftredis.Client(t)
+	serve := func(t *testing.T, store *publication.Service) string {
+		t.Helper()
+		recordsRepo := db.Records(store.Snapshot).WithRolePublication(store.PublishPendingRoles)
+		draftService := drafts.NewService(redis.NewDraftStore(client, namespace), recordsRepo)
+		server, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: graphOrigin}, sessions, webProviders(accounts, sessions, store, recordsRepo), recordAPI{drafts: draftService, repository: recordsRepo, keys: accounts, snapshot: store.Snapshot})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = server.Shutdown(context.Background()) })
+		return "http://" + server.Addr().String()
+	}
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := recordHTTPFixture{T: t, addr: serve(t, store), client: &http.Client{Jar: jar, Timeout: 10 * time.Second}}
+	credentials := map[string]string{"login": "graph-admin@example.com", "password": rand.Text()}
+	web.call("POST", "/api/web/iam/register", credentials, 201, nil)
+	var token struct{ CSRFToken string }
+	web.call("POST", "/api/web/iam/login/challenge", nil, 200, &token)
+	web.csrf = token.CSRFToken
+	web.call("POST", "/api/web/iam/login", credentials, 200, &token)
+	web.csrf = token.CSRFToken
+	var catalog struct{ Revision string }
+	const manager = "/api/web/admin/metadata"
+	web.call("GET", manager, nil, 200, &catalog)
+	type objectMap = map[string]any
+	var preview struct {
+		Revision, Candidate string
+		Objects             []struct{ Key string }
+	}
+	web.call("POST", manager+"/preview", objectMap{"revision": catalog.Revision, "objects": objectMap{"QuotePreview": objectMap{"fields": objectMap{"budget": objectMap{"type": "decimal"}}}}}, 200, &preview)
+	if len(preview.Objects) != 1 || preview.Objects[0].Key != "QuotePreview" || preview.Revision != catalog.Revision || preview.Candidate == catalog.Revision {
+		t.Fatal(preview)
+	}
+	web.call("GET", web.recordsPath("QuotePreview")+"/schema", nil, 404, nil)
+	web.call("POST", manager, objectMap{"revision": catalog.Revision, "objects": map[string]json.RawMessage{
+		"LineItem":  json.RawMessage(`{"relations":{"parent":{"targets":["Tag","Team"]},"choice":{"targets":["Tag"]}},"fields":{"parent":{"type":"parent"},"choice":{"type":"relation","settings":{"rules":{"visible":[{"field":"limit","op":"eq","value":8}]}}},"qty":{"type":"integer","settings":{"defaultValue":1}},"price":{"type":"decimal"},"used":{"type":"integer"},"limit":{"type":"integer"},"total":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{qty} * {price}"}}},"display":{"type":"expression","settings":{"expressionTemplate":{"source":"Line {name}"}}}}}`),
+		"BatchItem": batchItemDefinition(t, 0, "memo"),
+		"BatchLink": json.RawMessage(`{"settings":{"indexes":{"groups":[{"fields":["item","name"],"unique":true}]}},"fields":{"item":{"type":"relation"}},"relations":{"item":{"targets":["BatchItem"]}}}`),
+		"Team":      json.RawMessage(`{"fields":{"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"team"}}}`),
+		"Ticket":    json.RawMessage(`{"fields":{"budget":{"type":"currency"},"team":{"type":"relation"},"tags":{"type":"relation_many"}},"relations":{"team":{"targets":["Team"]},"tags":{"targets":["Tag"]}}}`),
+		"Tag":       json.RawMessage(`{"settings":{"indexes":{"fields":[{"field":"code","unique":true,"dedup":true}]}},"fields":{"code":{"type":"short_text"},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),
+	}}, 200, nil)
+	groupID, revision := checkIndexManager(t, web, "memo")
+	// The server owns the ID. An edit changes the group's members while
+	// preserving the ID read from the manager.
+	editGroup := func(id int64, status int) {
+		t.Helper()
+		web.call("POST", manager, objectMap{"revision": revision, "objects": map[string]json.RawMessage{
+			"BatchItem": batchItemDefinition(t, id, "position"),
+		}}, status, nil)
+	}
+	editGroup(groupID%core.MaxIndexGroupID+1, 400)
+	editGroup(groupID, 200)
+	if id, _ := checkIndexManager(t, web, "position"); id != groupID {
+		t.Fatal("index group identity changed during editing", groupID, id)
+	}
+	for _, object := range []string{"Team", "Ticket", "Tag"} {
+		raw, err := os.ReadFile(filepath.Join(directory, "acl", "objects", object+".json"))
+		if err != nil {
+			t.Fatalf("created %s without an ACL file: %v", object, err)
+		}
+		testmetadata.AssertObjectACL(t, raw, 1, testmetadata.InitialGeneralGrants(), nil)
+	}
+	var key struct{ Token, UserID, ID string }
+	web.call("POST", "/api/web/admin/api-keys", objectMap{"name": "Graph integration", "scopes": []string{"records:read", "records:write"}}, 201, &key)
+	if key.Token == "" {
+		t.Fatal("missing integration credential")
+	}
+	public := recordHTTPFixture{T: t, addr: web.addr, client: &http.Client{Timeout: 10 * time.Second}, key: key.Token}
+	public.call("GET", "/api/v1/admin/metadata", nil, 404, nil)
+	public.call("GET", "/api/v1/admin/acl/Ticket", nil, 404, nil)
+	public.call("PUT", "/api/v1/admin/acl/Ticket", objectMap{"grants": []objectMap{}}, 404, nil)
+	var acl core.ACLView
+	web.call("GET", "/api/web/admin/acl/Ticket", nil, 200, &acl)
+	if len(acl.AvailableScopes) != 2 || acl.AvailableScopes[0] != "all" || acl.AvailableScopes[1] != "own" || len(grantsForRole(acl.ObjectACL, core.GeneralRoleID)) != len(acl.Grants) {
+		t.Fatal("unexpected initial scope options", acl)
+	}
+	web.call("PUT", "/api/web/admin/acl/Ticket", objectMap{"revision": acl.Revision, "grants": []objectMap{{"roleId": records.NewID(), "action": "read", "scope": "group"}}}, 400, nil)
+	public.call("GET", public.recordsPath("Ticket"), nil, 403, nil)
+	public.call("GET", public.recordsPath("Ticket")+"/schema", nil, 403, nil)
+	for _, suffix := range []string{"/duplicates", "/upsert"} {
+		public.call("POST", public.recordsPath("BatchItem")+suffix, objectMap{"values": objectMap{"phone": "+12025550129"}}, 403, nil)
+	}
+	// General is never implicit for an API subject. Its default delete scope
+	// follows the creator and is narrower than its object-wide read grant.
+	general := web.get("Role", core.GeneralRoleID)
+	var assigned records.Row
+	web.call("PUT", fmt.Sprintf("%s/%s/relations/users/User/%s?version=%d", web.recordsPath("Role"), general.ID, key.UserID, general.Version), nil, 200, &assigned)
+	if _, err := db.OpenJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	checkWorkflowTransports(t, web, public, key.ID)
+	checkQuoteExample(t, web, public)
+	t.Run("conditional schema", func(t *testing.T) {
+		var tag string
+		for _, status := range []int{200, 304} {
+			req, err := http.NewRequestWithContext(t.Context(), "GET", web.addr+web.recordsPath("LineItem")+"/schema?fields=name", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Origin", graphOrigin)
+			if tag != "" {
+				req.Header.Set("If-None-Match", tag)
+			}
+			resp, err := web.client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if err != nil || resp.StatusCode != status || resp.Header.Get("ETag") == "" || resp.Header.Get("Access-Control-Expose-Headers") != "ETag" {
+				t.Fatal("conditional schema", resp.StatusCode, resp.Header.Get("Access-Control-Expose-Headers"), err)
+			}
+			if status == 304 && (resp.Header.Get("ETag") != tag || len(b) != 0) {
+				t.Fatal("cached schema response changed")
+			}
+			tag = resp.Header.Get("ETag")
+		}
+	})
+	for _, client := range []recordHTTPFixture{public, web} {
+		var info struct {
+			Revision, TitleField string
+			Indexes              json.RawMessage
+			Fields               map[string]struct {
+				Type       string
+				Program    any
+				Attributes []struct {
+					Key, Kind, Role          string
+					Operators, FilterTargets []string
+				}
+				Targets []string
+			}
+		}
+		client.call("GET", client.recordsPath("LineItem")+"/schema", nil, 200, &info)
+		if info.Indexes != nil {
+			t.Fatal("expected indexes to be omitted for an unindexed object", string(info.Indexes))
+		}
+		hasType := false
+		for _, a := range info.Fields["parent"].Attributes {
+			if a.Role == "type" {
+				hasType = a.Key == "parentParentType" && slices.Contains(a.Operators, "oneOf") && slices.Contains(a.FilterTargets, "Tag")
+			}
+		}
+		if !hasType {
+			t.Fatalf("missing polymorphic type choices: %#v", info.Fields["parent"])
+		}
+		price := info.Fields["price"]
+		if info.TitleField != "name" || info.Revision == "" || price.Type != "decimal" || len(price.Attributes) != 1 || price.Attributes[0].Kind != "decimal" || !slices.Contains(price.Attributes[0].Operators, "gt") || info.Fields["total"].Program == nil {
+			t.Fatalf("schema %#v", info)
+		}
+	}
+	var ownTag, otherTag records.Row
+	public.call("POST", public.recordsPath("Tag"), objectMap{"values": objectMap{"name": "Owned"}}, 201, &ownTag)
+	web.call("POST", web.recordsPath("Tag"), objectMap{"values": objectMap{"name": "Other"}}, 201, &otherTag)
+	public.get("Tag", otherTag.ID)
+	for _, line := range []objectMap{
+		{"name": "Alpha", "parentId": otherTag.ID, "parentParentType": "Tag", "qty": 2, "price": "5.25", "used": 1},
+		{"name": "Beta", "qty": 4, "price": "7.00", "used": 3},
+		{"name": "Gamma", "limit": 8, "qty": 1, "price": "1.00", "used": 0},
+	} {
+		web.call("POST", web.recordsPath("LineItem"), objectMap{"values": line}, 201, nil)
+	}
+	for _, client := range []recordHTTPFixture{public, web} {
+		for _, filter := range []objectMap{
+			{"field": "parent:Tag", "op": "has", "value": otherTag.ID},
+			{"field": "parentType", "op": "eq", "value": "Tag"},
+			{"field": "parentParentType", "op": "oneOf", "value": []string{"Tag", "Team"}},
+		} {
+			var result records.QueryPage
+			client.call("POST", client.recordsPath("LineItem")+"/query", objectMap{"filter": filter}, 200, &result)
+			if len(result.Items) != 1 || result.Items[0].Values["name"] != "Alpha" {
+				t.Fatal(filter, result)
+			}
+		}
+	}
+	checkRelatedDisplay(t, web, otherTag)
+	checkRelatedDisplay(t, public, otherTag)
+	checkNumericQuery(t, web)
+	checkNumericQuery(t, public)
+	checkRecordActions(t, web, groupID)
+	checkRecordActions(t, public, groupID)
+	checkMatchingCommands(t, web, public, groupID)
+	t.Run("phone validation in drafts and saved records", func(t *testing.T) { checkPhoneValidation(t, web, public) })
+	checkQueryDraftSource(t, web, public, otherTag)
+	testLiveRelationTable(t, web, otherTag, ownTag)
+	ownTag = web.get("Tag", ownTag.ID)
+	public.call("POST", public.recordsPath("Tag")+"/drafts", nil, 404, nil)
+	public.call("DELETE", fmt.Sprintf("%s/%s?version=%d", public.recordsPath("Tag"), otherTag.ID, otherTag.Version), nil, 404, nil)
+	public.call("DELETE", fmt.Sprintf("%s/%s?version=%d", public.recordsPath("Tag"), ownTag.ID, ownTag.Version), nil, 204, nil)
+	web.call("DELETE", fmt.Sprintf("%s/%s/relations/users/User/%s?version=%d", web.recordsPath("Role"), general.ID, key.UserID, assigned.Version), nil, 204, nil)
+	public.call("GET", public.recordsPath("Tag"), nil, 403, nil)
+	checkQueryTransports(t, web, otherTag)
+	var role records.Row
+	web.call("POST", web.recordsPath("Role"), objectMap{"values": objectMap{"name": "Missing key"}}, 400, nil)
+	createRole := objectMap{"values": objectMap{"name": "Graph operator", "key": "graphOperator", "users": []objectMap{{"id": key.UserID}}}}
+	web.idempotencyKey = "create-graph-operator"
+	// An unapplied host edit prevents permission publication after the role
+	// transaction commits. The role and its command receipt must survive together.
+	edited := filepath.Join(directory, "definition", "objects", "Ticket.json")
+	clean, err := os.ReadFile(edited)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(edited, append(bytes.Clone(clean), '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	web.call("POST", web.recordsPath("Role"), createRole, 503, nil)
+	pending, err := db.PendingRoleKeys(ctx)
+	if err != nil || len(pending) != 1 || pending["graphOperator"] == "" {
+		t.Fatalf("missing committed role publication: %v %v", pending, err)
+	}
+	public.call("GET", public.recordsPath("Ticket"), nil, 403, nil)
+	if err = os.WriteFile(edited, clean, 0600); err != nil {
+		t.Fatal(err)
+	}
+	web.call("POST", web.recordsPath("Role"), createRole, 201, &role)
+	if role.ID != pending["graphOperator"] {
+		t.Fatalf("retry changed pending role identity: %s", role.ID)
+	}
+	if pending, err = db.PendingRoleKeys(ctx); err != nil || len(pending) != 0 {
+		t.Fatalf("unconsumed role marker: %v %v", pending, err)
+	}
+
+	var replayedRole records.Row
+	web.call("POST", web.recordsPath("Role"), createRole, 201, &replayedRole)
+	web.idempotencyKey = ""
+	if role.ID != replayedRole.ID {
+		t.Fatal("role initialization did not retain its command receipt")
+	}
+	for _, object := range []string{"Team", "Ticket", "Tag"} {
+		raw, err := os.ReadFile(filepath.Join(directory, "acl", "objects", object+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		testmetadata.AssertObjectACL(t, raw, 2, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": testmetadata.InitialGeneralGrants()})
+	}
+
+	if role.Values["key"] != "graphOperator" || general.Values["key"] != "general" {
+		t.Fatal("role keys missing from records")
+	}
+	web.call("POST", web.recordsPath("Role"), objectMap{"values": objectMap{"name": "Duplicate key", "key": "graphOperator"}}, 400, nil)
+	web.call("PATCH", web.recordsPath("Role")+"/"+role.ID, objectMap{"version": role.Version, "values": objectMap{"key": "changed", "name": "Must roll back"}}, 403, nil)
+	if saved := web.get("Role", role.ID); saved.Version != role.Version || saved.Values["name"] != "Graph operator" || saved.Values["key"] != "graphOperator" {
+		t.Fatalf("forbidden PATCH changed role: %#v", saved)
+	}
+	web.call("PATCH", web.recordsPath("Role")+"/"+role.ID, objectMap{"version": role.Version, "values": objectMap{"name": "Graph manager"}}, 200, nil)
+	graphActions := []string{"create", "read", "update", "delete", "relate", "assign"}
+	graphPolicy := map[string]any{}
+	for _, action := range graphActions {
+		graphPolicy[action] = map[string]any{"all": map[string]any{}}
+	}
+	for _, obj := range []string{"Team", "Ticket", "Tag"} {
+		web.call("GET", "/api/web/admin/acl/"+obj, nil, 200, &acl)
+		grants := append([]records.RoleGrant{}, grantsForRole(acl.ObjectACL, core.GeneralRoleID)...)
+		for _, action := range graphActions {
+			grants = append(grants, records.RoleGrant{RoleID: role.ID, Action: action, Scope: "all"})
+		}
+		web.call("PUT", "/api/web/admin/acl/"+obj, objectMap{"revision": acl.Revision, "ownerField": acl.OwnerField, "grants": grants}, 204, nil)
+		var saved records.ObjectACL
+		web.call("GET", "/api/web/admin/acl/"+obj, nil, 200, &saved)
+		if len(grantsForRole(saved, role.ID)) != 6 {
+			t.Fatal("object grants not persisted", saved)
+		}
+	}
+	// Reload from the installation files and prove that the rejected grant did
+	// not leave a second source of authority. Only a factory override can disappear on reset.
+	restarted := databaseCatalogService(directory, state, db)
+	if err := restarted.Publish(ctx); err != nil || restarted.Snapshot().Digest() != store.Snapshot().Digest() {
+		t.Fatalf("reopen published installation: %v", err)
+	}
+	for _, object := range []string{"Team", "Ticket", "Tag"} {
+		raw, err := os.ReadFile(filepath.Join(directory, "acl", "objects", object+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		testmetadata.AssertObjectACL(t, raw, 3, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": graphPolicy})
+		policy, ok := restarted.Snapshot().ObjectACL(object)
+		if !ok || len(grantsForRole(policy, role.ID)) != 6 {
+			t.Fatalf("reloaded ACL for %s: %#v", object, policy)
+		}
+	}
+	var factoryUser, modified core.ACLView
+	web.call("GET", "/api/web/admin/acl/User", nil, 200, &factoryUser)
+	web.call("GET", "/api/web/admin/acl/User", nil, 200, &modified)
+	modified.Grants = append(grantsForRole(modified.ObjectACL, core.GeneralRoleID), records.RoleGrant{RoleID: role.ID, Action: "read", Scope: "all"})
+	web.call("PUT", "/api/web/admin/acl/User", modified, 204, nil)
+	web.call("PUT", "/api/web/admin/acl/User", factoryUser, 409, nil)
+	var currentPolicy core.ACLView
+	web.call("GET", "/api/web/admin/acl/User", nil, 200, &currentPolicy)
+	if currentPolicy.Revision == factoryUser.Revision || len(grantsForRole(currentPolicy.ObjectACL, role.ID)) != 1 {
+		t.Fatal("stale policy replaced the accepted grant", currentPolicy)
+	}
+	factoryUser.Revision = currentPolicy.Revision
+	web.call("PUT", "/api/web/admin/acl/User", factoryUser, 204, nil)
+	rawUser, err := os.ReadFile(filepath.Join(directory, "acl", "objects", "User.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	testmetadata.AssertObjectACL(t, rawUser, 4, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": testmetadata.InitialGeneralGrants()})
+	// A lost form allocation response is replayable in the browser.
+	allocation := web
+	allocation.idempotencyKey = "allocate-ticket"
+	if first := allocation.draft("Ticket"); first != allocation.draft("Ticket") {
+		t.Fatal("draft allocation not replayed")
+	}
+	noCSRF := web
+	noCSRF.csrf = ""
+	noCSRF.call("POST", noCSRF.recordsPath("Ticket")+"/drafts", nil, 403, nil)
+
+	type graphIDs struct{ ticket, team, first, last string }
+	reserve := func() graphIDs {
+		return graphIDs{web.draft("Ticket"), web.draft("Team"), web.draft("Tag"), web.draft("Tag")}
+	}
+	nodes := func(g graphIDs) []records.Node {
+		return []records.Node{{Object: "Team", ID: g.team, Values: objectMap{"name": "Engineering"}}, {Object: "Tag", ID: g.first, Values: objectMap{"name": "Priority", "code": "early-" + g.first}}, {Object: "Tag", ID: g.last, Values: objectMap{"name": "Urgent", "code": "late-" + g.last}}}
+	}
+	rootValues := func(g graphIDs) objectMap {
+		return objectMap{"name": "Deploy", "budgetValue": "2345.67", "budgetCurrency": "RUB", "teamId": g.team, "tags": []objectMap{{"id": g.first}, {"id": g.last}}}
+	}
+	graph := func(g graphIDs, raw objectMap, related []records.Node) objectMap {
+		return objectMap{"id": g.ticket, "values": raw, "related": related}
+	}
+	assertAbsent := func(g graphIDs) {
+		t.Helper()
+		for _, n := range []struct{ object, id string }{{"Ticket", g.ticket}, {"Team", g.team}, {"Tag", g.first}, {"Tag", g.last}} {
+			web.call("GET", web.recordsPath(n.object)+"/"+n.id, nil, 404, nil)
+		}
+		var count int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM mpcrm_data.record_identity WHERE id::text IN ($1,$2,$3,$4)`, g.ticket, g.team, g.first, g.last).Scan(&count); err != nil || count != 0 {
+			t.Fatal("failed graph has persisted identities", count, err)
+		}
+	}
+	// A failed graph may be corrected and resubmitted with the same draft IDs.
+	g := reserve()
+	for _, where := range []string{"root", "child", "last leaf"} {
+		related := nodes(g)
+		values := rootValues(g)
+		switch where {
+		case "root":
+			delete(values, "name")
+		case "child":
+			delete(related[0].Values, "name")
+		case "last leaf":
+			delete(related[2].Values, "name")
+		}
+		var problem struct {
+			Error, Message string
+			Issues         []records.FieldError
+		}
+		web.call("POST", web.recordsPath("Ticket"), graph(g, values, related), 400, &problem)
+		if where == "last leaf" && (problem.Error != "validation_failed" || len(problem.Issues) != 1 || problem.Issues[0].Object != "Tag" || problem.Issues[0].ID != g.last || problem.Issues[0].Field != "name" || problem.Issues[0].Code != "required") {
+			t.Fatalf("validation error did not identify the last draft and field: %+v", problem)
+		}
+		assertAbsent(g)
+	}
+	var ticket records.Row
+	web.call("POST", web.recordsPath("Ticket"), graph(g, rootValues(g), nodes(g)), 201, &ticket)
+	if ticket.ID != g.ticket {
+		t.Fatal("draft identity changed")
+	}
+	loaded := public.get("Ticket", g.ticket)
+	if !loaded.RelationAccess["team"].CanOpen || !ticket.RelationAccess["team"].CanOpen || loaded.Values["budgetValue"] != "2345.67" || loaded.Values["budgetCurrency"] != "RUB" || loaded.Values["teamId"] != g.team || loaded.Values["teamName"] != "Engineering" {
+		t.Fatalf("incorrect flat attributes %#v", loaded.Values)
+	}
+	if _, nested := loaded.Values["budget"]; nested {
+		t.Fatal("singular compound is nested")
+	}
+	assertLinks(t, loaded, "tags", map[string]string{g.first: "Priority", g.last: "Urgent"})
+	for _, ref := range []struct{ object, id string }{{"Team", g.team}, {"Tag", g.first}, {"Tag", g.last}} {
+		assertLinks(t, web.get(ref.object, ref.id), "tickets", map[string]string{g.ticket: "Deploy"})
+	}
+	// A duplicate stored key is detected by PostgreSQL while inserting this second graph.
+	duplicate := reserve()
+	duplicateNodes := nodes(duplicate)
+	duplicateNodes[2].Values["code"] = "late-" + g.last
+	web.call("POST", web.recordsPath("Ticket"), graph(duplicate, rootValues(duplicate), duplicateNodes), 400, nil)
+	assertAbsent(duplicate)
+	assertLinks(t, public.get("Team", g.team), "tickets", map[string]string{g.ticket: "Deploy"})
+
+	// A real three-level path traverses the inverse FK and then the forward edge table.
+	team2, child, leaf := web.draft("Team"), web.draft("Ticket"), web.draft("Tag")
+	web.call("POST", web.recordsPath("Team"), objectMap{"id": team2, "values": objectMap{"name": "Quality", "tickets": []objectMap{{"id": child}}}, "related": []records.Node{
+		{Object: "Ticket", ID: child, Values: objectMap{"name": "Inspect", "tags": []objectMap{{"id": leaf}}}},
+		{Object: "Tag", ID: leaf, Values: objectMap{"name": "Review"}},
+	}}, 201, nil)
+	depthTwo := public.get("Ticket", child)
+	if depthTwo.Values["teamId"] != team2 || depthTwo.Values["teamName"] != "Quality" {
+		t.Fatal("inverse FK was not saved")
+	}
+	assertLinks(t, depthTwo, "tags", map[string]string{leaf: "Review"})
+	assertLinks(t, public.get("Tag", leaf), "tickets", map[string]string{child: "Inspect"})
+
+	// Both transports operate on the same row, revision and memberships.
+	publicURL := public.recordsPath("Ticket") + "/" + g.ticket
+	public.call("PATCH", publicURL, objectMap{"version": loaded.Version, "values": objectMap{"name": "Shipped"}}, 200, nil)
+	web.call("PATCH", web.recordsPath("Ticket")+"/"+g.ticket, objectMap{"version": loaded.Version, "values": objectMap{"name": "Outdated"}}, 409, nil)
+	latest := web.get("Ticket", g.ticket)
+	if latest.Values["name"] != "Shipped" || latest.Version <= loaded.Version {
+		t.Fatal("stale update changed record")
+	}
+	public.call("PUT", publicURL+"/relations/tags", objectMap{"version": latest.Version, "values": objectMap{"tags": []objectMap{{"id": g.last}}}}, 200, nil)
+	var links records.Row
+	public.call("GET", publicURL+"/relations/tags", nil, 200, &links)
+	if links.ID != g.ticket || len(links.RelationAccess) != 0 || len(links.Values) != 1 {
+		t.Fatal("relation read did not return a scoped record")
+	}
+	assertLinks(t, links, "tags", map[string]string{g.last: "Urgent"})
+	assertLinks(t, web.get("Ticket", g.ticket), "tags", map[string]string{g.last: "Urgent"})
+	assertLinks(t, web.get("Tag", g.first), "tickets", map[string]string{})
+	// Mutating one membership preserves other links. Retrying an achieved
+	// mutation with the current version does not advance either endpoint.
+	targetURL := func(client recordHTTPFixture, version int64) string {
+		return fmt.Sprintf("%s/%s/relations/tags/Tag/%s?version=%d", client.recordsPath("Ticket"), g.ticket, g.first, version)
+	}
+	before := web.get("Ticket", g.ticket)
+	var linked records.Row
+	public.call("PUT", targetURL(public, before.Version), nil, 200, &linked)
+	if linked.ID != g.ticket || len(linked.Values) != 1 || linked.Version <= before.Version {
+		t.Fatalf("invalid membership creation result: %+v", linked)
+	}
+	assertLinks(t, linked, "tags", map[string]string{g.first: "Priority", g.last: "Urgent"})
+	targetLinked := web.get("Tag", g.first)
+	assertLinks(t, targetLinked, "tickets", map[string]string{g.ticket: "Shipped"})
+	var repeated records.Row
+	web.call("PUT", targetURL(web, linked.Version), nil, 200, &repeated)
+	if repeated.Version != linked.Version || public.get("Tag", g.first).Version != targetLinked.Version {
+		t.Fatal("repeated membership creation advanced a version")
+	}
+	assertLinks(t, repeated, "tags", map[string]string{g.first: "Priority", g.last: "Urgent"})
+	web.call("DELETE", targetURL(web, repeated.Version), nil, 204, nil)
+	unlinked := public.get("Ticket", g.ticket)
+	if unlinked.Version <= repeated.Version {
+		t.Fatal("membership removal left source version unchanged")
+	}
+	assertLinks(t, unlinked, "tags", map[string]string{g.last: "Urgent"})
+	targetCleared := web.get("Tag", g.first)
+	assertLinks(t, targetCleared, "tickets", map[string]string{})
+	public.call("DELETE", targetURL(public, unlinked.Version), nil, 204, nil)
+	latest = web.get("Ticket", g.ticket)
+	if latest.Version != unlinked.Version || public.get("Tag", g.first).Version != targetCleared.Version {
+		t.Fatal("repeated membership removal advanced a version")
+	}
+	assertLinks(t, latest, "tags", map[string]string{g.last: "Urgent"})
+	web.call("DELETE", web.recordsPath("Ticket")+"/"+g.ticket+"/relations/tags?version="+fmt.Sprint(latest.Version), nil, 204, nil)
+	assertLinks(t, public.get("Tag", g.last), "tickets", map[string]string{})
+	var list struct {
+		Items         []records.Row
+		Limit, Offset int
+	}
+	public.call("GET", public.recordsPath("Team")+"?limit=1&offset=0", nil, 200, &list)
+	if len(list.Items) != 1 || list.Limit != 1 || list.Offset != 0 {
+		t.Fatal("incorrect list page")
+	}
+	leafRow := web.get("Tag", g.first)
+	public.call("DELETE", public.recordsPath("Tag")+"/"+g.first+"?version="+fmt.Sprint(leafRow.Version), nil, 204, nil)
+	web.call("GET", web.recordsPath("Tag")+"/"+g.first, nil, 404, nil)
+	t.Run("conditional validation on both transports", func(t *testing.T) { checkConditionalValidation(t, web, public) })
+	// A blur on an unrelated field must remain possible for an old incomplete
+	// row, including when a freshly required field still contains SQL NULL.
+	aclFile := filepath.Join(directory, "acl", "objects", "Tag.json")
+	beforeField, err := os.ReadFile(aclFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	web.call("GET", manager, nil, 200, &catalog)
+	web.call("POST", manager, objectMap{"revision": catalog.Revision, "objects": map[string]json.RawMessage{
+		"Tag": json.RawMessage(`{"settings":{"indexes":{"fields":[{"field":"code","unique":true,"dedup":true}]}},"fields":{"reference":{"type":"short_text","settings":{"required":true}},"code":{"type":"short_text"},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),
+	}}, 200, nil)
+	if afterField, err := os.ReadFile(aclFile); err != nil || !bytes.Equal(afterField, beforeField) {
+		t.Fatalf("adding a field rewrote the object's ACL: %v, %s", err, afterField)
+	}
+	for _, client := range []recordHTTPFixture{web, public} {
+		legacy := client.get("Tag", g.last)
+		if len(legacy.Warnings) != 1 || legacy.Warnings[0].ID != g.last || legacy.Warnings[0].Field != "reference" || legacy.Warnings[0].Code != "required" || legacy.Warnings[0].Severity != "warning" {
+			t.Fatalf("missing nonblocking required warning: %#v", legacy)
+		}
+		var changed records.Row
+		client.call("PATCH", client.recordsPath("Tag")+"/"+legacy.ID, objectMap{"version": legacy.Version, "values": objectMap{"name": "Edited on blur"}}, 200, &changed)
+		if len(changed.Warnings) != 1 || changed.Warnings[0].Severity != "warning" || changed.Warnings[0].Field != "reference" {
+			t.Fatal("missing warning on saved partial edit", changed)
+		}
+		issues := client.rejectPatch(client.recordsPath("Tag")+"/"+legacy.ID, changed.Version, objectMap{"reference": nil})
+		if len(issues) != 1 || issues[0].Code != "required" || issues[0].ID != legacy.ID || issues[0].Field != "reference" {
+			t.Fatal("explicit null did not identify the field", issues)
+		}
+		var page struct{ Items []records.Row }
+		client.call("GET", client.recordsPath("Tag"), nil, 200, &page)
+		for _, listed := range page.Items {
+			if len(listed.Warnings) != 0 {
+				t.Fatal("list must not run detail validation")
+			}
+		}
+	}
+	var tagPolicy core.ACLView
+	web.call("GET", "/api/web/admin/acl/Tag", nil, 200, &tagPolicy)
+	for i := range tagPolicy.Grants {
+		r := &tagPolicy.Grants[i]
+		if r.RoleID == role.ID && r.Action == "read" {
+			r.FieldAccess = map[string]core.AccessLevel{"reference": core.AccessNone}
+		}
+	}
+	web.call("PUT", "/api/web/admin/acl/Tag", tagPolicy, 204, nil)
+	var deniedFile struct {
+		GraphOperator struct {
+			Read struct {
+				All struct{ FieldAccess map[string]string }
+			}
+		}
+	}
+	withDeny, err := os.ReadFile(aclFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testmetadata.ObjectACLBody(t, withDeny, 4)
+	if json.Unmarshal(withDeny, &deniedFile) != nil || len(deniedFile.GraphOperator.Read.All.FieldAccess) != 1 || deniedFile.GraphOperator.Read.All.FieldAccess["reference"] != "none" {
+		t.Fatalf("explicit denial missing from saved ACL: %v, %s", err, withDeny)
+	}
+	// A denied field cannot be probed via the count or sort path.
+	for _, q := range []objectMap{
+		{"fields": []string{"reference"}},
+		{"countOnly": true, "filter": objectMap{"op": "isNull", "field": "reference"}},
+		{"sort": []objectMap{{"field": "reference"}}},
+	} {
+		public.call("POST", public.recordsPath("Tag")+"/query", q, 400, nil)
+	}
+	hidden := public.get("Tag", g.last)
+	if _, ok := hidden.Values["reference"]; ok || len(hidden.Warnings) != 0 {
+		t.Fatal("hidden required field leaked through its warning", hidden)
+	}
+	web.call("GET", "/api/web/admin/acl/Tag", nil, 200, &tagPolicy)
+	for i := range tagPolicy.Grants {
+		if tagPolicy.Grants[i].RoleID == role.ID && tagPolicy.Grants[i].Action == "read" {
+			tagPolicy.Grants[i].FieldAccess = nil
+		}
+	}
+	web.call("PUT", "/api/web/admin/acl/Tag", tagPolicy, 204, nil)
+	if reset, err := os.ReadFile(aclFile); err != nil || !reflect.DeepEqual(testmetadata.ObjectACLBody(t, reset, 5), testmetadata.ObjectACLBody(t, beforeField, 3)) {
+		t.Fatalf("restoring inheritance left an ACL entry: %v, %s", err, reset)
+	}
+	stored := public.get("Tag", g.last)
+	public.call("PATCH", public.recordsPath("Tag")+"/"+stored.ID, objectMap{"version": stored.Version, "values": objectMap{"reference": "filled"}}, 200, nil)
+	if warnings := public.get("Tag", g.last).Warnings; len(warnings) != 0 {
+		t.Fatal("stale warning", warnings)
+	}
+
+	t.Run("protected fields and discovery", func(t *testing.T) { checkProtectedAPI(t, web, public, role.ID) })
+	t.Run("browser lifecycle and autosave", func(t *testing.T) { checkLifecycleAPI(t, web) })
+	t.Run("task plan replay", func(t *testing.T) { testTaskPlanReplay(t, web, public) })
+	t.Run("legacy import", func(t *testing.T) { testLegacyImport(t, web) })
+	t.Run("native transfer", func(t *testing.T) { testNativeTransfer(t, web) })
+	t.Run("stateful drafts", func(t *testing.T) { testRecordDraftsOverHTTP(t, pool, web, public) })
+	t.Run("explicitly disabled General survives a missing policy source", func(t *testing.T) {
+		const route = "/api/web/admin/acl/Team"
+		var team core.ACLView
+		web.call("GET", route, nil, 200, &team)
+		team.Grants = grantsForRole(team.ObjectACL, role.ID)
+		web.call("PUT", route, team, 204, nil)
+		path := filepath.Join(directory, "acl", "objects", "Team.json")
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		testmetadata.AssertObjectACL(t, raw, 4, map[string]any{}, map[string]any{"graphOperator": graphPolicy})
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		recovered := databaseCatalogService(directory, state, db)
+		if err := recovered.Publish(ctx); err != nil {
+			t.Fatal(err)
+		}
+		after, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(raw, after) {
+			t.Fatalf("missing accepted ACL was not restored verbatim: %s (%v)", after, err)
+		}
+		effective, ok := recovered.Snapshot().ObjectACL("Team")
+		if !ok || len(grantsForRole(effective, core.GeneralRoleID)) != 0 || len(grantsForRole(effective, role.ID)) != 6 {
+			t.Fatalf("recovery changed permissions: %#v", effective)
+		}
+	})
+
+	t.Run("only an administrator can initialize a related role in a draft", func(t *testing.T) {
+		web, public := web, public
+		web.T, public.T = t, t
+		var catalog struct{ Revision string }
+		web.call("GET", manager, nil, 200, &catalog)
+		web.call("POST", manager, objectMap{"revision": catalog.Revision, "objects": map[string]json.RawMessage{
+			"RoleEnvelope": json.RawMessage(`{"fields":{"role":{"type":"relation"}},"relations":{"role":{"targets":["Role"]}}}`),
+		}}, 200, nil)
+		def, err := os.ReadFile(filepath.Join(directory, "acl", "objects", "RoleEnvelope.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		testmetadata.AssertObjectACL(t, def, 1, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": testmetadata.InitialGeneralGrants()})
+		roleID := records.NewID()
+		change := objectMap{"revision": 1, "values": objectMap{"name": "With new role", "roleId": roleID}, "related": []objectMap{{"object": "Role", "id": roleID, "values": objectMap{"name": "Nested Role", "key": "nestedRole"}}}}
+		public.call("POST", public.recordsPath("RoleEnvelope"), objectMap{"values": change["values"], "related": change["related"]}, 403, nil)
+		id := web.draft("RoleEnvelope")
+		route := web.recordsPath("RoleEnvelope") + "/drafts/" + id
+		var patched struct{ Revision int64 }
+		web.call("PATCH", route, change, 200, &patched)
+		var saved, again records.Row
+		web.call("POST", route+"/save", objectMap{"revision": patched.Revision}, 201, &saved)
+		web.call("POST", route+"/save", objectMap{"revision": patched.Revision}, 201, &again)
+		if saved.ID != id || again.ID != id || again.Values["roleId"] != roleID {
+			t.Fatalf("unexpected draft replay: %#v", again)
+		}
+		if pending, err := db.PendingRoleKeys(ctx); err != nil || len(pending) != 0 {
+			t.Fatalf("orphaned pending role %v (%v)", pending, err)
+		}
+		raw, err := os.ReadFile(filepath.Join(directory, "acl", "objects", "RoleEnvelope.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		testmetadata.AssertObjectACL(t, raw, 2, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": testmetadata.InitialGeneralGrants(), "nestedRole": testmetadata.InitialGeneralGrants()})
+	})
+
+	t.Run("human administrator edits materialized role", func(t *testing.T) {
+		web := web
+		web.T = t
+		const route = "/api/web/admin/acl/roles/general"
+		var view struct {
+			Revision   string            `json:"revision"`
+			Definition core.RoleTemplate `json:"definition"`
+		}
+		web.call("GET", route, nil, 200, &view)
+		if view.Revision == "" || view.Definition.Objects.Actions["read"] != "all" {
+			t.Fatalf("unexpected materialized General definition: %#v", view)
+		}
+		if raw, err := os.ReadFile(filepath.Join(directory, core.RoleDefinitionPath("general"))); err != nil || len(raw) == 0 {
+			t.Fatal("missing materialized General file", err)
+		}
+		public.call("GET", "/api/v1/admin/acl/roles/general", nil, 404, nil)
+		withoutCSRF := web
+		withoutCSRF.csrf = ""
+		withoutCSRF.call("PUT", route, view, 403, nil)
+		web.call("PUT", route, objectMap{"revision": view.Revision, "definition": view.Definition, core.RoleFactoryBaseKey: view.Definition}, 400, nil)
+		view.Definition.Objects.Actions["archive"] = "own"
+		web.call("PUT", route, view, 204, nil)
+		web.call("PUT", route, view, 409, nil)
+		var child records.Row
+		command := objectMap{"values": objectMap{"name": "From edited General", "key": "fromEditedGeneral"}}
+		web.idempotencyKey = "role-created-before-restart"
+		current, err := os.ReadFile(edited)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(edited, append(bytes.Clone(current), '\n'), 0600); err != nil {
+			t.Fatal(err)
+		}
+		web.call("POST", web.recordsPath("Role"), command, 503, nil)
+		pending, err := db.PendingRoleKeys(ctx)
+		if err != nil || len(pending) != 1 || pending["fromEditedGeneral"] == "" {
+			t.Fatalf("missing role before restart: %v %v", pending, err)
+		}
+		if err = os.WriteFile(edited, current, 0600); err != nil {
+			t.Fatal(err)
+		}
+		// Simulate a process restart after commit and before the role's ACL publication.
+		cold := databaseCatalogService(directory, state, db)
+		if err = cold.Publish(ctx); err != nil {
+			t.Fatal(err)
+		}
+		web.addr = serve(t, cold)
+		web.call("POST", web.recordsPath("Role"), command, 201, &child)
+		if child.ID != pending["fromEditedGeneral"] {
+			t.Fatalf("restarted server returned a different role: %s", child.ID)
+		}
+		web.idempotencyKey = ""
+		var copy struct{ Definition core.RoleTemplate }
+		web.call("GET", "/api/web/admin/acl/roles/fromEditedGeneral", nil, 200, &copy)
+		if !reflect.DeepEqual(view.Definition, copy.Definition) {
+			t.Fatalf("new role did not copy accepted definition: %#v", copy.Definition)
+		}
+		var old struct{ Definition core.RoleTemplate }
+		web.call("GET", "/api/web/admin/acl/roles/graphOperator", nil, 200, &old)
+		if old.Definition.Objects.Actions["archive"] != "none" {
+			t.Fatalf("editing General rewrote an existing materialized role: %#v", old.Definition)
+		}
+	})
+
+}
+
+// The same JSON is consumable by browser contract tests. Real UUIDs,
+// versions and the installation revision come from the HTTP responses.
+func checkQuoteExample(t *testing.T, web, public recordHTTPFixture) {
+	t.Helper()
+	var example struct {
+		Objects              map[string]json.RawMessage
+		Tariff, Line, Change map[string]any
+		Expected             map[string]string
+	}
+	b, err := os.ReadFile("testdata/quote.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(b, &example); err != nil || len(example.Expected) != 4 {
+		t.Fatal("invalid quote fixture", err)
+	}
+	const manager = "/api/web/admin/metadata"
+	var catalog struct{ Revision string }
+	web.call("GET", manager, nil, 200, &catalog)
+	web.call("POST", manager, map[string]any{"revision": catalog.Revision, "objects": example.Objects}, 200, nil)
+	var tariff, line records.Row
+	public.call("POST", public.recordsPath("RateCard"), map[string]any{"values": example.Tariff}, 201, &tariff)
+	example.Line["tariffId"] = tariff.ID
+	web.call("POST", web.recordsPath("QuoteLine"), map[string]any{"values": example.Line}, 201, &line)
+	if line.Values["captured"] != example.Tariff["price"] || line.Values["current"] != example.Tariff["price"] {
+		t.Fatalf("initial rate: %v", line.Values)
+	}
+	current := web.get("RateCard", tariff.ID)
+	web.call("PATCH", web.recordsPath("RateCard")+"/"+tariff.ID, map[string]any{"version": current.Version, "values": example.Change}, 200, nil)
+	for _, f := range []recordHTTPFixture{public, web} {
+		got := f.get("QuoteLine", line.ID)
+		if got.Values["tariffId"] != tariff.ID {
+			t.Fatal("wrong tariff reference")
+		}
+		for field, want := range example.Expected {
+			if got.Values[field] != want {
+				t.Errorf("%s.%s = %v, want %s", f.recordsPath("QuoteLine"), field, got.Values[field], want)
+			}
+		}
+	}
+	web.call("DELETE", web.recordsPath("QuoteLine")+"/"+line.ID+"?version="+fmt.Sprint(web.get("QuoteLine", line.ID).Version), nil, 204, nil)
+	public.call("GET", public.recordsPath("QuoteLine")+"/"+line.ID, nil, 404, nil)
+}
+
+func checkProtectedAPI(t *testing.T, web, public recordHTTPFixture, roleID string) {
+	web.T, public.T = t, t
+	web.idempotencyKey, public.idempotencyKey = "", ""
+	type doc = map[string]any
+	const object = "MemberProfile"
+	const field = "passportNumber"
+	const admin = "/api/web/admin/metadata"
+	const policy = "/api/web/admin/acl/" + object
+	publish := func(protect bool) {
+		t.Helper()
+		var catalog struct{ Revision string }
+		web.call("GET", admin, nil, 200, &catalog)
+		definition := doc{"fields": doc{field: doc{"type": "short_text", "settings": doc{"protected": protect}}}}
+		web.call("POST", admin, doc{"revision": catalog.Revision, "objects": doc{object: definition}}, 200, nil)
+	}
+	publish(false)
+	path := public.recordsPath(object)
+	keyed := public
+	keyed.idempotencyKey = "protected-prior-create"
+	input := doc{"values": doc{"name": "Sample", field: "test value"}}
+	var row records.Row
+	keyed.call("POST", path, input, 201, &row)
+	check := func(visible bool) {
+		t.Helper()
+		got := public.get(object, row.ID)
+		_, present := got.Values[field]
+		if present != visible || got.Values["name"] != "Sample" {
+			t.Fatal("incorrect API row projection", visible)
+		}
+		var schema records.RecordSchema
+		public.call("GET", path+"/schema", nil, 200, &schema)
+		if _, ok := schema.Fields[field]; ok != visible {
+			t.Fatal("schema visibility", visible)
+		}
+		if _, advertised := schema.Fields[field].Settings["protected"]; advertised {
+			t.Fatal("runtime schema sent administrative flag")
+		}
+		var spec json.RawMessage
+		public.call("GET", "/api/v1/openapi.json", nil, 200, &spec)
+		if bytes.Contains(spec, []byte(field)) != visible {
+			t.Fatal("API discovery visibility", visible)
+		}
+	}
+	check(true)
+	publish(true)
+	check(false)
+	keyed.call("POST", path, input, 403, nil)
+	public.call("PATCH", path+"/"+row.ID, doc{"version": row.Version, "values": doc{field: nil}}, 403, nil)
+	if web.get(object, row.ID).Values[field] != "test value" {
+		t.Fatal("admin lost protected value")
+	}
+	var current core.ACLView
+	web.call("GET", policy, nil, 200, &current)
+	before := current
+	current.Grants = append(current.Grants, core.RoleGrant{RoleID: roleID, Action: core.ProtectedFieldsAction, Scope: "all"})
+	web.call("PUT", policy, current, 204, nil)
+	check(true)
+	var granted core.ACLView
+	web.call("GET", policy, nil, 200, &granted)
+	before.Revision = granted.Revision
+	web.call("PUT", policy, before, 204, nil)
+	check(false)
+	var currentCatalog struct{ Revision string }
+	web.call("GET", admin, nil, 200, &currentCatalog)
+	hidden := doc{"fields": doc{field: doc{"type": "short_text", "settings": doc{"hidden": true}}}}
+	web.call("POST", admin, doc{"revision": currentCatalog.Revision, "objects": doc{object: hidden}}, 200, nil)
+	check(false)
+	if _, present := web.get(object, row.ID).Values[field]; present {
+		t.Fatal("administrator received a hidden value")
+	}
+	publish(false)
+	check(true)
+}
+
+func checkRelatedDisplay(t *testing.T, client recordHTTPFixture, tag records.Row) {
+	t.Helper()
+	type body = map[string]any
+	path := client.recordsPath("LineItem")
+	const key = "parent:Tag.name"
+	const projection = "?relatedFields=" + key
+	var schema records.RecordSchema
+	client.call("GET", path+"/schema"+projection, nil, 200, &schema)
+	if f := schema.RelatedFields[key]; f.Type == "" || f.Update || f.Create || len(f.Attributes) != 1 || f.Attributes[0].Key != key {
+		t.Fatal("related schema", f)
+	}
+	var page records.QueryPage
+	client.call("POST", path+"/query", body{"search": "Alpha", "fields": []string{}, "relatedFields": []string{key}}, 200, &page)
+	if len(page.Items) != 1 || len(page.Items[0].Values) != 0 || len(page.Items[0].RelationAccess) != 0 || page.Items[0].RelatedValues[key] != tag.Values["name"] {
+		t.Fatal("related page", page)
+	}
+	card := path + "/" + page.Items[0].ID
+	var row records.Row
+	client.call("GET", card+projection+"&includeAvatar=false", nil, 200, &row)
+	if row.RelatedValues[key] != tag.Values["name"] {
+		t.Fatal("related card", row)
+	}
+	client.call("GET", card+projection+"&relatedFields="+key, nil, 400, nil)
+	client.call("GET", card+"?relatedFields=", nil, 400, nil)
+	client.call("GET", path+"/schema?relatedFields=parent.name", nil, 400, nil)
+	if client.key != "" {
+		return
+	}
+	var initial, edited, plain, reloaded records.DraftView
+	client.call("POST", path+"/drafts"+projection, nil, 201, &initial)
+	draft := path + "/drafts/" + initial.ID
+	client.call("PATCH", draft+"?relatedFields=parent:Tag.missing", body{"revision": initial.Revision, "values": body{"name": "Reject"}}, 400, nil)
+	client.call("PATCH", draft+projection, body{"revision": initial.Revision, "values": body{"parentId": tag.ID, "parentParentType": "Tag"}}, 200, &edited)
+	client.call("GET", draft, nil, 200, &plain)
+	client.call("GET", draft+projection, nil, 200, &reloaded)
+	if edited.RelatedValues[key] != tag.Values["name"] || reloaded.RelatedValues[key] != edited.RelatedValues[key] || plain.RelatedValues != nil || plain.Revision != edited.Revision {
+		t.Fatal("draft projection", edited, plain, reloaded)
+	}
+	client.call("DELETE", fmt.Sprintf("%s?revision=%d", draft, edited.Revision), nil, 204, nil)
+}

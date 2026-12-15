@@ -104,6 +104,10 @@ Place information according to the purpose of each document. When changing the s
 
 Documentation must be human-readable and sufficient for understanding, using, and further developing the system. Document the purpose of mechanisms, their operating principles, responsibility boundaries, contracts, invariants, constraints, extension methods, and the rationale behind significant decisions. Do not duplicate source code.
 
+When adding or changing a mechanism, document the implemented decision in the same change in ARCHITECTURE.md or its existing mechanism chapter. Cover what it does, who owns it, how its consumers interact with it, and why that design fits the requirements. Explain the consequential alternatives, known drawbacks, operational limits and failure behavior in enough detail for a future contributor to evaluate a change. Distinguish observed behavior and accepted trade-offs from proposals and future work. Keep architecture in the architecture documentation. Do not start a parallel specification or decision log for the same contract.
+
+Review the affected guides and architecture links as part of the change. Remove superseded descriptions, replace repeated contracts with links, and clearly label still-supported older implementations. Keep procedures in the relevant development or operations guide. Limit cleanup to documentation touched by the decision.
+
 When a conflict between documentation and implementation is discovered, determine its cause. Distinguish outdated documentation, implementation defects, unimplemented requirements, and the need to reconsider an existing decision.
 
 Do not change requirements or architectural constraints solely to justify an existing implementation or simplify the current task.
@@ -119,6 +123,21 @@ Canonical project documentation must be maintained within the project repository
 ## Implementation and Verification
 
 Follow the product requirements, architectural contracts, and engineering conventions defined in REQUIREMENTS.md, ARCHITECTURE.md, DEVELOPMENT.md, and the documentation of the corresponding mechanisms.
+
+### Environment variables
+
+Treat an environment variable as optional unless the requirements explicitly mark it as required. Keep optional variables out of the standard Compose file, the default `.env` and templates that generate it, including `.env.example`. Do not add a placeholder or repeat its default in those files. Define the default in the component that consumes it. Document the name, accepted values, units, default and effect in the relevant environment variable reference. Operators can add an override to their own `.env` when needed. For the Go backend see its [environment variable reference](mp-backend/README.md#environment-variables).
+
+### CRM frontend terminology
+
+In UI discussions, **поле** (field) always means our own CRM field component. Design its presentation from scratch. Call the element inside it a control, input or primitive. A form element, text input or library primitive alone is not a CRM field. The field type determines which component displays and edits the value. For example, **поле номера телефона** contains a phone input.
+
+- **Обычное**, **стандартное** and **плиточное** describe the same two-row layout. The heading (label) sits above the control.
+- **Линейное**, **строчное** and **0.5U** describe the same single-row layout. The label and control sit side by side.
+- Agree the presentation of each **специальное поле** separately. Examples include **поле заголовка**, **поле тегов** and **поле текстового редактора**. Treat **аватар** and **обложка** as special fields representing two display variants of the same primary card image.
+- **Файловое**, **табличное**, **массивное** (also **коллекция**) and **составное** refer to information presentation widgets.
+
+A **составной контрол** or **сгруппированный контрол** (`GroupField`, `GroupInput`, `GroupButton`) combines adjacent controls or primitives within one shared border, with no gaps and only the four outer corners rounded. Even `GroupField` in this context groups controls, never multiple CRM fields. Such a group can be the control inside a single CRM field. For example, a currency selector and a text input together serve a **валютное** or **денежное поле**. Distinguish this control grouping from a **составное поле** presentation widget.
 
 ### Core Engineering Principles
 

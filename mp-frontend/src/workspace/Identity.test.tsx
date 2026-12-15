@@ -1,0 +1,162 @@
+import { I18nProvider } from '@lingui/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, expect, it, vi } from 'vitest'
+import { createI18n } from '../i18n'
+import { IdentityActions } from './Identity'
+
+const id = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
+const userId = '09d8cc4f-db6e-498f-a4ba-07086045fecc'
+const roleId = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+const revision = '4'.repeat(64)
+const definition = {
+  objects: { ownerField: 'createdBy', actions: {
+    create: 'none', read: 'all', update: 'own', delete: 'none', assign: 'all', relate: 'all',
+    archive: 'none', restore: 'none', read_feed: 'own', comment: 'all', attach: 'all', protected_fields: 'none',
+  } },
+  admin: { metadata: { read: true, update: false } }, files: { logs: { read: false, delete: false } },
+}
+const catalog = { revision, items: ['Role', 'User', 'Group'].map(object => ({
+  object, navigation: false, actions: ['read', 'update'],
+})) }
+const members = { type: 'relation_many', create: true, update: true, multiple: true, attributes: [] }
+const role = { id, version: 3, values: { name: 'Report editors', key: 'report_editor' } }
+const user = { id: userId, version: 7, values: { name: 'Jordan', login: 'jordan' } }
+const group = { id, version: 9, values: { name: 'Team' } }
+
+afterEach(() => vi.unstubAllGlobals())
+
+function mount(object: 'Role' | 'Group' | 'User', respond: (url: string, init: RequestInit) => Response, subject = 'admin') {
+  const calls = vi.fn(async (url: string, init: RequestInit) => {
+    if (init.method !== 'GET') expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf')
+    if (url === '/api/web/records') return Response.json(catalog)
+    if (url.endsWith('Group/schema')) return Response.json({ object: 'Group', revision, maxHops: 1, fields: {
+      users: { ...members, targets: ['User'] }, roles: { ...members, targets: ['Role'] },
+    } })
+    return respond(url, init)
+  })
+  vi.stubGlobal('fetch', calls)
+  const client = new QueryClient()
+  client.setQueryData(['web', 'iam', 'auth'], { subjectId: subject })
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+    <IdentityActions dark={false} csrfToken="csrf" disabled={false}
+      schema={{ object, revision, fields: {}, maxHops: 1 }} row={object === 'Role' ? role : object === 'Group' ? group : user} />
+  </QueryClientProvider></I18nProvider>)
+  return calls
+}
+
+const click = async (name: string) => userEvent.click(await screen.findByRole('button', { name }))
+
+it('edits the materialized template by role key, preserving unrelated resources and the observed revision', async () => {
+  const calls = mount('Role', (_url, init) => init.method === 'GET'
+    ? Response.json({ revision, definition }) : new Response(null, { status: 204 }))
+  await click('Role permissions')
+  const read = await screen.findByRole('combobox', { name: 'Read' })
+  await userEvent.click(read)
+  await userEvent.click(await screen.findByRole('option', { name: 'Own records' }))
+  await click('Save permissions')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  const [url, init] = calls.mock.calls.find(([, init]) => init.method === 'PUT')!
+  expect(url).toBe('/api/web/admin/acl/roles/report_editor')
+  expect(JSON.parse(String(init.body))).toEqual({ revision, definition: { ...definition,
+    objects: { ...definition.objects, actions: { ...definition.objects.actions, read: 'own' } } } })
+})
+
+it('keeps unsaved permission edits after a publication conflict and asks before leaving', async () => {
+  const calls = mount('Role', (_url, init) => init.method === 'GET'
+    ? Response.json({ revision, definition }) : Response.json({ error: 'acl_conflict' }, { status: 409 }))
+  await click('Role permissions')
+  await userEvent.click(await screen.findByRole('checkbox', { name: 'Read · Logs' }))
+  await click('Save permissions')
+  expect(await screen.findByRole('alert')).toHaveTextContent(/data has changed/)
+  expect(screen.getByRole('checkbox', { name: 'Read · Logs' })).toBeChecked()
+  await click('Close')
+  await click('Cancel')
+  expect(screen.getByRole('checkbox', { name: 'Read · Logs' })).toBeChecked()
+  expect(calls.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(1)
+})
+
+it('edits an object permission for the active role only, without replacing other roles', async () => {
+  const other = { roleId, action: 'read', scope: 'all', fieldAccess: { cost: 'own' } }
+  const access = { revision, defaultRoleId: roleId, availableScopes: ['all', 'own'], grants: [other] }
+  const calls = mount('Role', (url, init) => {
+    if (url.endsWith('/metadata')) return Response.json({ revision, objects: [
+      { key: 'Invoice', open: true, addFields: true, addRelations: true },
+    ], relationTargets: [], fieldTypes: [] })
+    if (url.endsWith('/acl/Invoice')) return init.method === 'GET' ? Response.json(access) : new Response(null, { status: 204 })
+    return Response.json({ revision, definition })
+  })
+  await click('Role permissions')
+  await userEvent.click(await screen.findByRole('tab', { name: 'Object permissions' }))
+  await userEvent.click(await screen.findByRole('combobox', { name: 'Read' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Own records' }))
+  await click('Save permissions')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  const [url, init] = calls.mock.calls.find(([, init]) => init.method === 'PUT')!
+  expect(url).toBe('/api/web/admin/acl/Invoice')
+  expect(JSON.parse(String(init.body))).toEqual({ ...access, grants: [other, { roleId: id, action: 'read', scope: 'own' }] })
+  expect(calls.mock.calls.some(([url]) => url.endsWith('/Role/query'))).toBe(false)
+})
+
+it('searches group candidates in relation context and writes one member at the reviewed source version', async () => {
+  let assigned = false
+  const calls = mount('Group', (url, init) => {
+    const version = assigned ? 10 : 9
+    if (url.endsWith('/capabilities')) return Response.json({ revision, items: [{ id, version, actions: ['update'] }] })
+    if (url.endsWith('/User/query')) return Response.json({ items: JSON.parse(String(init.body)).search === 'Jord' ? [user] : [] })
+    if (init.method === 'PUT') { assigned = true; return Response.json({ ...group, version: 10 }) }
+    return Response.json({ ...group, version, values: { users: assigned ? [{ id: userId, name: 'Jordan', canOpen: true }] : [] } })
+  })
+  await click('Members and roles')
+  await userEvent.type(await screen.findByRole('textbox', { name: /Find by name/ }), 'Jord')
+  await click('Assign · Jordan')
+  await screen.findByRole('button', { name: 'Remove · Jordan' })
+  const query = calls.mock.calls.find(([url, init]) => url.endsWith('/User/query') && JSON.parse(String(init.body)).search)
+  expect(JSON.parse(String(query?.[1].body))).toMatchObject({ candidateField: 'users', source: { object: 'Group', id }, search: 'Jord' })
+  const [url, init] = calls.mock.calls.find(([, init]) => init.method === 'PUT')!
+  expect(url).toBe('/api/web/records/Group/' + id + '/relations/users/User/' + userId + '?version=9')
+  expect(init.body).toBeUndefined()
+})
+
+it('removes a group from the inverse side of a role through Group.roles and respects denied rows', async () => {
+  const calls = mount('Role', (url, init) => {
+    if (url.endsWith('/capabilities')) return Response.json({ revision, items: [
+      { id: roleId, version: 7, actions: ['update'] }, { id: userId, version: 5, actions: ['read'] },
+    ] })
+    if (url.endsWith('/Group/query')) return Response.json({ items: [
+      { id: roleId, version: 7, values: { name: 'Accounting', roles: [{ id, canOpen: true }] } },
+      { id: userId, version: 5, values: { name: 'Training', roles: [] } },
+    ] })
+    if (init.method === 'DELETE') return new Response(null, { status: 204 })
+    return Response.json({ object: 'Role', revision, maxHops: 1, fields: {} })
+  })
+  await click('Members and groups')
+  await userEvent.click(await screen.findByRole('tab', { name: 'Groups' }))
+  await click('Remove · Accounting')
+  expect(screen.queryByRole('button', { name: 'Assign · Training' })).toBeNull()
+  expect(calls.mock.calls.find(([, init]) => init.method === 'DELETE')?.[0])
+    .toBe('/api/web/records/Group/' + roleId + '/relations/roles/Role/' + id + '?version=7')
+})
+
+it('asks for confirmation against the selected user without a second lookup by login', async () => {
+  const calls = mount('User', () => new Response(null, { status: 204 }))
+  await click('Accounts')
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByText('Jordan')).toBeVisible()
+  await userEvent.click(dialog.getByRole('combobox'))
+  await userEvent.click(await screen.findByRole('option', { name: 'Block account' }))
+  expect(calls).not.toHaveBeenCalled()
+  await click('Confirm block')
+  await screen.findByText('Account blocked')
+  expect(calls).toHaveBeenCalledTimes(1)
+  const [url, init] = calls.mock.calls[0]
+  expect(url).toBe('/api/web/admin/iam/accounts/' + userId + '/block')
+  expect(JSON.parse(String(init.body))).toEqual({ blocked: true })
+})
+
+it('does not offer account controls on the current administrator', () => {
+  mount('User', () => new Response(null, { status: 204 }), userId)
+  expect(screen.queryByRole('button', { name: 'Accounts' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Roles and groups' })).toBeEnabled()
+})

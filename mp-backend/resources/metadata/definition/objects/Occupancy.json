@@ -1,0 +1,59 @@
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 1,
+  "settings": {
+    "titleField": "name"
+  },
+  "fields": {
+    "name": {
+      "type": "short_text",
+      "settings": {
+        "required": true
+      }
+    },
+    "start": {
+      "type": "datetime",
+      "settings": {
+        "required": true
+      }
+    },
+    "end": {
+      "type": "datetime",
+      "settings": {
+        "required": true
+      }
+    },
+    "quantity": {
+      "type": "integer",
+      "settings": {
+        "min": 1,
+        "max": 1000000,
+        "required": true
+      }
+    },
+    "resource": {
+      "type": "relation",
+      "settings": {
+        "required": true
+      }
+    },
+    "booking": {
+      "type": "relation",
+      "settings": {
+        "required": true
+      }
+    }
+  },
+  "relations": {
+    "resource": {
+      "targets": [
+        "PlanningResource"
+      ]
+    },
+    "booking": {
+      "targets": [
+        "Booking"
+      ]
+    }
+  }
+}

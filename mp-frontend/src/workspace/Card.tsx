@@ -1,0 +1,264 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { IconDeviceFloppy, IconTrash } from '@tabler/icons-react'
+import { useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useLocation, useNavigate } from 'react-router'
+import { z } from 'zod'
+import { useLiveRecords } from '../record-live'
+import { issue, recordRow, recordNeedsReload, RecordRequestError, request, type RecordRow, type RecordValues } from '../records'
+import { useDraftGuard } from '../unsaved'
+import { ButtonControl } from '../ui/ActionControls'
+import { RecordFields } from '../ui/field-edit'
+import { Alert, MessageDialog } from '../ui/feedback/Feedback'
+import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
+import { FieldSet } from '../ui/field-presentation'
+import { frameLabels, type FrameLabels } from '../ui/card/card-frame-labels'
+import { CardHeaderButton, RecordCard } from '../ui/card/CardFrame'
+import { CardHeader } from '../ui/card/CardHeader'
+import { useTaskHeader } from './useTaskHeader'
+import { ShellLoading } from '../ui/shell/ShellLoading'
+import { initialCardLayout } from '../ui/card/card-layout'
+import { IdentityActions } from './Identity'
+import { cardEntry, PreferencesContext, type recordOpening } from './preferences'
+import { Favorite } from './Personal'
+import { Presence } from './Presence'
+import { Actions } from './Actions'
+import { Lifecycle } from './Trash'
+import { PipelineStrip } from './PipelineStrip'
+import { CardLayout } from './CardLayout'
+import { ResourceSchedule } from './ResourceSchedule'
+import { quiet, type Screen, useCapabilities, useLabels } from './runtime'
+import { fieldVisible, label } from './schema'
+
+type Props = Screen & {
+  opening: ReturnType<typeof recordOpening>
+  requestLeave: Ref<(proceed: () => void) => void>
+  id: string; draft: boolean; admin: boolean; previous?: string; next?: string; refresh: () => void; onClose: () => void
+}
+const draftView = recordRow.pick({ id: true, values: true, ruleStates: true, relatedValues: true }).extend({
+  revision: z.int().positive(), issues: issue.array().optional(),
+  preview: z.array(z.object({ id: z.guid(), object: z.string(), values: recordRow.shape.values })).optional(),
+})
+
+// Keep the panel size while paging. Each address owns a fresh edit session.
+export function Card(props: Props) {
+  const { i18n } = useLabels(props.dark)
+  const labels = frameLabels[i18n.locale === 'ru' ? 'ru' : 'en']
+  // Preference refetches must not remount an open editor.
+  const [opening] = useState(props.opening)
+  const [expanded, expand] = useState(opening.mode === 'expanded')
+  const { cardWidth } = useContext(PreferencesContext)
+  const [resized, resize] = useState<number>()
+  const width = resized ?? cardWidth ?? initialCardLayout.width
+  return <CardSession key={(props.draft ? 'draft' : 'record') + props.id} {...props} opening={opening} card={labels}
+    expanded={expanded} expand={expand} width={width} resize={resize} />
+}
+
+type Timing = ReturnType<typeof useTaskHeader>
+function WithTaskHeader({ children, ...props }: Parameters<typeof useTaskHeader>[0] & {
+  children: (timing: Timing) => ReactNode
+}) {
+  const timing = useTaskHeader(props)
+  return children(timing)
+}
+
+function CardSession(props: Props & {
+  card: FrameLabels; expanded: boolean; expand: (expanded: boolean) => void; width: number; resize: (width: number) => void
+}) {
+  const { card, expanded, expand } = props
+  const { schema, id, csrfToken, dark, draft, refresh, onClose } = props
+  const { t, action, primary, i18n, problem } = useLabels(dark)
+  const { object } = schema
+  const client = useQueryClient()
+  const navigate = useNavigate()
+  const { search, state } = useLocation()
+  const modal = props.opening.mode === 'dialog'
+  const layout = { ...initialCardLayout, width: props.width, modal }
+  const locale = i18n.locale === 'ru' ? 'ru' : 'en'
+  const focusComments = z.guid().safeParse(new URLSearchParams(search).get('comment')).data
+  const [pending, setPending] = useState(false)
+  const [failure, setFailure] = useState<unknown>()
+  const [departure, confirmLeave] = useState<() => void>()
+  const [discard, confirmDiscard] = useState(false)
+  const [edits, setEdits] = useState<RecordValues>({})
+  const [invalid, setInvalid] = useState<Record<string, string | undefined>>({})
+  const [editing, configure] = useState(false)
+  const [publishing, setPublishing] = useState(false)
+  const [last, remember] = useState<RecordRow>()
+  const [retry, remount] = useState(false)
+  const panel = useRef<HTMLDivElement>(null)
+  const confirmedLink = useRef<HTMLAnchorElement | null>(null)
+  const draftPath = 'records/' + object + '/drafts/' + id
+  const draftKey = ['crm', 'draft', draftPath]
+  const server = useQuery({
+    ...quiet, queryKey: draftKey, enabled: draft, refetchOnWindowFocus: false, refetchOnReconnect: false,
+    queryFn: async ({ signal }) => draftView.extend({ id: z.literal(id) }).parse(await request(draftPath, { method: 'GET' }, signal)),
+  })
+  const live = useLiveRecords(draft || retry ? null : {
+    object, id, csrfToken, query: { fields: Object.keys(schema.fields) }, onReset: refresh,
+  })
+  useLayoutEffect(() => { if (retry) remount(false) }, [retry])
+  const paused = live.status === 'reconnecting'
+  const snapshot = paused ? last : live.rows[0]
+  useLayoutEffect(() => { remember(snapshot) }, [snapshot])
+  const rights = useCapabilities(props, snapshot ? [id] : [], false, snapshot?.version)
+  const [canEdit, setCanEdit] = useState(false)
+  const grants = rights.data?.find(row => row.id === id && row.version === snapshot?.version)?.actions ?? []
+  useLayoutEffect(() => {
+    if (!rights.isFetching) setCanEdit(grants.includes('update'))
+  }, [rights.data, rights.isFetching, snapshot?.version])
+  const dirty = Object.keys(edits).length > 0 || Object.values(invalid).some(Boolean)
+  const save = useMutation({
+    mutationFn: async (operation: 'create' | 'draft' | 'discard') => {
+      if (!server.data) throw new RecordRequestError(404)
+      let { revision } = server.data
+      if (operation === 'discard') {
+        await request(draftPath + '?revision=' + revision, { method: 'DELETE', csrfToken })
+        return
+      }
+      if (Object.keys(edits).length) {
+        const accepted = draftView.extend({ id: z.literal(id) }).parse(await request(draftPath, {
+          method: 'PATCH', csrfToken, body: { revision, values: edits },
+        }))
+        revision = accepted.revision
+        client.setQueryData(draftKey, accepted)
+        setEdits({})
+      }
+      if (operation === 'create') {
+        return recordRow.parse(await request(draftPath + '/save', { method: 'POST', csrfToken, body: { revision } }))
+      }
+    },
+    onSuccess(row, operation) {
+      if (operation === 'discard') onClose()
+      if (row) void navigate('/crm/' + object + '/record/' + row.id, { replace: true, state })
+    },
+  })
+  const blocked = pending || save.isPending || publishing
+  const unsaved = !!(dirty || editing || failure)
+  function requestLeave(proceed: () => void) {
+    if (blocked) return
+    if (unsaved) confirmLeave(() => proceed)
+    else proceed()
+  }
+  useImperativeHandle(props.requestLeave, () => requestLeave)
+  useDraftGuard(unsaved || blocked)
+  useEffect(() => {
+    if (!unsaved && !blocked) return
+    const guard = (event: MouseEvent) => {
+      if (!(event.target instanceof Element) || panel.current?.contains(event.target) ||
+        event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return
+      const link = event.target.closest<HTMLAnchorElement>('a[href]')
+      if (!link || link === confirmedLink.current || link.target === '_blank' || link.hasAttribute('download')) return
+      event.preventDefault()
+      event.stopPropagation()
+      const href = link.href
+      requestLeave(() => {
+        // Replay the original router link only if it still points at the chosen destination.
+        if (!link.isConnected || link.href !== href) return
+        confirmedLink.current = link
+        try { link.click() } finally { confirmedLink.current = null }
+      })
+    }
+    document.addEventListener('click', guard, true)
+    return () => document.removeEventListener('click', guard, true)
+  }, [unsaved, blocked])
+  const current = server.data
+  const defaults = current?.preview?.find(item => item.id === id && item.object === object)?.values
+  const row = draft && current ? { ...current, values: { ...defaults, ...current.values, ...edits } } : snapshot
+  const error = server.error ?? save.error ?? rights.error ?? failure
+  const failed = !draft && (['invalid', 'resync', 'revoked'].includes(live.status) || live.status === 'ready' && !row)
+  const inputIssues = save.error instanceof RecordRequestError ? save.error.issues : current?.issues ?? []
+  const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
+  const invalidInput = Object.values(invalid).some(Boolean)
+  const disabled = save.isPending || invalidInput || editing
+  const change = (values: RecordValues) => {
+    save.reset()
+    setEdits(prev => ({ ...prev, ...values }))
+  }
+  const content = (projected: NonNullable<typeof row>, timing?: Timing) => <CardLayout key={expanded ? 'detail' : 'compact'} {...props}
+    expanded={expanded} editing={editing} configure={configure} disabled={paused || blocked} publishing={setPublishing}
+    focusComments={focusComments} timingFields={timing?.fields}
+    stages={snapshot && !draft && <div inert={editing || pending} className="empty:hidden">
+      <PipelineStrip key={snapshot.version} {...props} paused={paused} row={{ ...snapshot, object }} version={snapshot.version} />
+    </div>}
+    row={{ ...projected, object }} version={snapshot?.version} revision={current?.revision}
+    writable={rights.isFetching ? canEdit : grants.includes('update')} issues={inputIssues}
+    onOpen={(target, key) => requestLeave(() => void navigate('/crm/' + target + '/record/' + key, { state: cardEntry('relation') }))}
+    onChange={change}
+    onInvalid={(key, message) => setInvalid(prev => ({ ...prev, [key]: message }))} />
+  function neighbor(target?: string) {
+    if (!target || modal || blocked || editing || draft || paused || !snapshot) return
+    return () => requestLeave(() => void navigate('/crm/' + object + '/record/' + target, { replace: true, state }))
+  }
+  const close = () => requestLeave(() => {
+    if (props.opening.back) void navigate(-1)
+    else onClose()
+  })
+  const actions = <>
+    {draft && current && <>
+      {save.isSuccess && save.variables === 'draft' && <span role="status" className="text-sm text-muted">{t('saved')}</span>}
+      <CardHeaderButton dark={dark} label={t('discard')} icon={<IconTrash />}
+        onClick={save.isPending || editing ? undefined : () => confirmDiscard(true)} />
+      <CardHeaderButton dark={dark} label={t('draft')} icon={<IconDeviceFloppy />}
+        onClick={disabled || !dirty ? undefined : () => save.mutate('draft')} />
+      <ButtonControl label={t('create')} appearance={primary} disabled={disabled} onClick={() => save.mutate('create')} />
+    </>}
+    {props.admin && !draft && snapshot && !paused && !editing &&
+      <IdentityActions {...props} row={snapshot} disabled={blocked} />}
+    {object === 'PlanningResource' && !draft && snapshot && !paused && !editing &&
+      <ResourceSchedule dark={dark} csrfToken={csrfToken} row={snapshot} disabled={blocked} />}
+    {!draft && snapshot && !paused && !editing && <>
+      <Presence {...props} panel={panel} discussion={live.discussion} writable={grants.includes('update')} />
+      <Favorite {...props} /><Actions {...props} />
+    </>}
+    {!draft && snapshot && !paused && !editing && (grants.includes('delete') || grants.includes('archive')) &&
+      <Lifecycle {...props} row={snapshot} operation={grants.includes('delete') ? 'delete' : 'archive'} done={onClose} />}
+  </>
+  function contents(projected?: NonNullable<typeof row>, timing?: Timing) {
+    return <>
+      <CardHeader layout={layout} t={card} dark={dark} locale={locale} expanded={expanded}
+        zoomLabel={expanded ? t('collapse') : t('expand')} closeLabel={t('close')}
+        previous={neighbor(props.previous)} next={neighbor(props.next)}
+        expand={editing || blocked || timing?.busy ? undefined : () => expand(!expanded)}
+        close={blocked || timing?.busy ? undefined : close} task={timing?.task} actions={actions} />
+      {timing?.feedback}
+      {paused && <Alert dark={dark} tone="warning" title={t('reconnect')} />}
+      {!!error && <Alert dark={dark} tone="error" title={problem(error)}
+        description={inputIssues.map(item => describeIssue(item, labels)).join(' ')} />}
+      {failed && <Alert dark={dark} tone="warning" title={t('denied')} />}
+      {(failed || !!error) && <ButtonControl appearance={action} label={t('reload')} onClick={() => requestLeave(() => {
+        save.reset(); setFailure(undefined); setEdits({}); setInvalid({}); configure(false)
+        if (draft) void server.refetch()
+        else { refresh(); remount(true) }
+      })} />}
+      {!failed && !row && !error && <ShellLoading>{t('loading')}</ShellLoading>}
+      {projected && <div className="relative flex min-h-0 flex-1 flex-col" inert={save.isPending}>
+        {content(projected, timing)}
+      </div>}
+    </>
+  }
+  function render(projected?: NonNullable<typeof row>) {
+    if (object !== 'Task' || !projected) return contents(projected)
+    return <WithTaskHeader schema={schema} row={{ ...projected, object }} dark={dark} csrfToken={csrfToken}
+      locale={locale} expanded={expanded} grants={grants} draft={draft} onChange={change} refresh={refresh}
+      disabled={paused || editing || blocked || rights.isFetching}>
+      {timing => contents(projected, timing)}
+    </WithTaskHeader>
+  }
+  return <RecordCard label={t('record')} resizeLabel={card('resizeCard')} canvas={panel} close={close}
+    layout={layout} onResize={props.resize} expanded={expanded}>
+    <FieldSet usage="card" locale={locale}>
+      {!draft && snapshot ? <RecordFields object={object} csrfToken={csrfToken} snapshot={snapshot}
+        fieldLabel={name => {
+          if (!Object.hasOwn(schema.fields, name) || snapshot.ruleStates?.[name]?.visible === false) return
+          const field = schema.fields[name]
+          if (fieldVisible(field, expanded ? 'detail' : 'compact')) return label(name, field)
+        }}
+        onPendingChange={setPending} onFailure={reason => { if (recordNeedsReload(reason)) setFailure(reason) }}
+        paused={paused || rights.isFetching} error={t('error')} conflict={t('conflict')}>{render}</RecordFields> : render(row)}
+    </FieldSet>
+    {departure && <MessageDialog open tone="warning" dark={dark} title={t('unsaved')} onClose={() => confirmLeave(undefined)}
+      confirm={{ label: t('leave'), onClick: () => { confirmLeave(undefined); if (!blocked) departure() } }} cancelLabel={t('cancel')} />}
+    {draft && current && <MessageDialog open={discard} tone="warning" dark={dark} title={t('discardCheck')} onClose={() => confirmDiscard(false)}
+      confirm={{ label: t('discard'), onClick: () => { confirmDiscard(false); save.mutate('discard') } }} cancelLabel={t('cancel')} />}
+  </RecordCard>
+}

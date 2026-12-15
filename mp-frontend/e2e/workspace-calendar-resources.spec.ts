@@ -1,0 +1,176 @@
+import { expect, test } from './iam'
+
+const resource = 'ce9100b6-47f4-4d37-b6ee-000000000001'
+const shift = 'ce9100b6-47f4-4d37-b6ee-000000000002'
+const booking = 'ce9100b6-47f4-4d37-b6ee-000000000003'
+const slot = 'ce9100b6-47f4-4d37-b6ee-000000000004'
+const task = 'ce9100b6-47f4-4d37-b6ee-000000000005'
+const user = 'ce9100b6-47f4-4d37-b6ee-000000000006'
+const actions = ['read', 'update', 'create', 'relate', 'delete']
+const row = { id: resource, version: 3, values: { name: 'Technician', capacity: 2, timeZone: 'Europe/Moscow',
+  kind: 'person', contactId: user, contactName: 'Alex' }, relationAccess: { contact: { canOpen: true } } }
+const views = { items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: false }
+const descriptor = (object: string, keys: string[]) => ({ object, revision: 'r', maxHops: 2, titleField: 'name',
+  fields: Object.fromEntries(keys.map(key => [key, {
+    type: key === 'kind' ? 'enum' : ['name', 'timeZone'].includes(key) ? 'short_text' : 'integer',
+    multiple: false, create: true, update: true,
+    settings: key === 'kind' ? { options: ['person', 'place', 'equipment'] } : {},
+    attributes: [{ key, kind: 'text', role: 'value', sortable: true, operators: ['eq'] }],
+  }])) })
+
+test.beforeEach(async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
+  await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(message => {
+    if ('field' in JSON.parse(String(message))) return
+    ws.send(JSON.stringify({ type: 'ready', selection: 1, cursor: 1, page: { items: [row], order: [resource], total: 1, nextCursor: '' } }))
+  }))
+  await page.route(/\/api\/web\/records(\/.*)?$/, async route => {
+    const request = route.request()
+    const send = (json: object) => route.fulfill({ json })
+    switch (new URL(request.url()).pathname.slice('/api/web/records'.length)) {
+      case '': return send({ revision: 'r', items: ['PlanningResource', 'ResourceWorkingHours', 'Booking', 'Occupancy'].map(object =>
+        ({ object, actions: object === 'PlanningResource' || object === 'ResourceWorkingHours' ? actions : ['read'],
+          navigation: object === 'PlanningResource' })) })
+      case '/PlanningResource/schema': return send(descriptor('PlanningResource', ['name', 'kind', 'timeZone', 'capacity']))
+      case '/PlanningResource/views': return send(views)
+      case '/PlanningResource/query': return send({ items: [row] })
+      case '/PlanningResource/' + resource: return send(row)
+      case '/PlanningResource/capabilities': return send({ revision: 'r', items: [{ id: resource, version: 3, actions }] })
+      case '/ResourceWorkingHours/schema':
+        return send(descriptor('ResourceWorkingHours', ['name', 'weekday', 'startMinute', 'endMinute', 'resource']))
+      case '/PlanningResource/layouts/compact': return route.fulfill({ status: 404 })
+      case '/PlanningResource/' + resource + '/pipeline': return route.fulfill({ status: 404 })
+      default: return route.fallback()
+    }
+  })
+})
+
+test('resource card adds a working interval in local time and reports the loaded weekly unit hours', async ({ page }) => {
+  let saved: object | undefined
+  await page.route('**/api/web/records/ResourceWorkingHours**/*', route => {
+    const request = route.request()
+    if (request.url().endsWith('/capabilities')) return route.fulfill({
+      json: { revision: 'r', items: [{ id: shift, version: 1, actions }] },
+    })
+    if (!request.url().endsWith('/query')) return route.fallback()
+    expect(request.postDataJSON().filter).toEqual({ op: 'has', field: 'resource', value: resource })
+    return route.fulfill({ json: { items: saved ? [saved] : [] } })
+  })
+  await page.route('**/api/web/records/ResourceWorkingHours', route => {
+    const request = route.request()
+    expect(request.headers()['idempotency-key']).toBeTruthy()
+    expect(request.postDataJSON().values).toEqual({ name: 'Morning', weekday: 1, startMinute: 540, endMinute: 1080, resourceId: resource })
+    saved = { id: shift, version: 1, values: request.postDataJSON().values }
+    return route.fulfill({ status: 201, json: saved })
+  })
+  await page.route('**/api/web/planning/calendar', route => {
+    const { start } = route.request().postDataJSON()
+    expect(start).toContain('T21:00:00.000Z')
+    return route.fulfill({ json: { items: [{ id: slot, version: 4, values: {
+      resourceId: resource, start, end: new Date(Date.parse(start) + 3600000).toISOString(), quantity: 2,
+    } }] } })
+  })
+  await page.goto('/crm/PlanningResource/record/' + resource)
+  const card = page.getByRole('region', { name: 'Record' })
+  await expect(card).toContainText('Resource type')
+  await expect(card).toContainText('Person')
+  await card.getByRole('button', { name: 'Availability' }).click()
+  const dialog = page.getByRole('dialog', { name: /Availability/ })
+  await expect(dialog.getByRole('list', { name: 'Weekly utilization' }).getByText('2 unit h', { exact: true })).toBeVisible()
+  const week = dialog.getByRole('list', { name: 'Working hours' })
+  await expect(week.getByRole('listitem')).toHaveCount(7)
+  await week.getByRole('button', { name: 'Add interval' }).first().press('Enter')
+  await dialog.getByRole('textbox', { name: 'Name' }).fill('Morning')
+  await dialog.getByRole('button', { name: 'Save changes' }).click()
+  await expect(week).toContainText('Morning · 09:00–18:00')
+  await expect(dialog.getByRole('button', { name: 'Edit', exact: true })).toBeVisible()
+})
+
+test('resource calendar finds a new interval and assigns the selected performer to a backlog task', async ({ page }) => {
+  let start: number | undefined
+  let saved = false
+  await page.route('**/api/web/planning/**', route => {
+    const request = route.request()
+    const body = request.postDataJSON()
+    if (request.url().endsWith('/calendar')) return route.fulfill({ json: { items: [] } })
+    if (request.url().endsWith('/backlog')) return route.fulfill({ json: { items: [{ id: task, version: 5, values: { name: 'Draft' } }] } })
+    if (request.url().endsWith('/availability')) {
+      start ??= Date.parse(body.start) + 3600000
+      expect(body.requirements).toEqual([{ resourceId: resource, quantity: 1 }])
+      return route.fulfill({ json: [{ start: new Date(start).toISOString(), end: new Date(start + 3600000).toISOString() }] })
+    }
+    expect(request.url()).toContain('/create')
+    expect(request.headers()['idempotency-key']).toBeTruthy()
+    expect(body).toMatchObject({ name: 'Review', performerId: resource, taskId: task, taskVersion: 5,
+      allocations: [{ resourceId: resource, resourceVersion: 3, quantity: 1 }] })
+    expect(Date.parse(body.start)).toEqual(start)
+    saved = true
+    return route.fulfill({ status: 201, json: { id: booking, version: 1, values: {} } })
+  })
+  await page.goto('/crm/PlanningResource')
+  await page.getByRole('tab', { name: 'Calendar', exact: true }).click()
+  await page.getByRole('button', { name: 'New booking' }).click()
+  const form = page.getByRole('dialog')
+  await form.getByRole('combobox', { name: 'Unscheduled task' }).click()
+  await page.getByRole('option', { name: 'Draft' }).click()
+  await form.getByRole('combobox', { name: 'Performer' }).click()
+  await page.getByRole('option', { name: 'Technician' }).click()
+  await form.getByRole('textbox', { name: 'Booking name' }).fill('Review')
+  const check = form.getByRole('button', { name: 'Check availability' })
+  const submit = form.getByRole('button', { name: 'Reserve', exact: true })
+  await check.click()
+  await expect(form).toContainText('Available starts')
+  await expect(submit).toBeDisabled()
+  await form.getByRole('button', { name: /\d{4}/ }).click()
+  await check.click()
+  await submit.click()
+  await expect(form).toHaveCount(0)
+  expect(saved).toBe(true)
+})
+
+test('resource calendar reloads the full booking, preserves the performer and edits the quantity before release', async ({ page }) => {
+  let version = 5
+  let quantity = 1
+  let released = false
+  const today = await page.evaluate(() => new Date().setHours(10, 0, 0, 0))
+  const dates = { start: new Date(today).toISOString(), end: new Date(today + 3600000).toISOString() }
+  const current = () => ({ id: booking, version, values: { name: 'Session', taskId: task, performerId: resource, ...dates },
+    relationAccess: { task: { canOpen: true }, performer: { canOpen: true } } })
+  const occupancy = () => ({ id: slot, version, values: { name: 'Session', bookingId: booking, resourceId: resource, quantity, ...dates },
+    relationAccess: { booking: { canOpen: true }, resource: { canOpen: true } } })
+  await page.route('**/api/web/records/Booking/' + booking, route => route.fulfill({ json: current() }))
+  await page.route('**/api/web/records/Task/' + task, route => route.fulfill({ json: { id: task, version: 8, values: { name: 'Design' } } }))
+  await page.route('**/api/web/records/Occupancy/query', route => {
+    expect(route.request().postDataJSON().filter).toEqual({ op: 'has', field: 'booking', value: booking })
+    return route.fulfill({ json: { items: [occupancy()] } })
+  })
+  await page.route('**/api/web/planning/**', route => {
+    const request = route.request()
+    if (request.url().endsWith('/calendar')) return route.fulfill({ json: { items: released ? [] : [occupancy()] } })
+    expect(request.headers()['idempotency-key']).toBeTruthy()
+    if (request.url().endsWith('/change')) {
+      expect(request.postDataJSON()).toEqual({ id: booking, version: 5, name: 'Session', ...dates, taskId: task, taskVersion: 8,
+        performerId: resource, allocations: [{ resourceId: resource, resourceVersion: 3, quantity: 2 }] })
+      version++
+      quantity = 2
+      return route.fulfill({ json: current() })
+    }
+    expect(request.url()).toContain('/release')
+    expect(request.postDataJSON()).toEqual({ id: booking, version: 6, taskVersion: 8 })
+    released = true
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/crm/PlanningResource')
+  await page.getByRole('tab', { name: 'Calendar', exact: true }).click()
+  await page.getByText('Session · 1', { exact: true }).click()
+  await page.getByRole('button', { name: 'Edit booking' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit booking' })
+  await expect(dialog.getByRole('combobox', { name: 'Performer' })).toContainText('Technician')
+  await dialog.getByRole('textbox', { name: 'Units per resource' }).fill('2')
+  await dialog.getByRole('button', { name: 'Save changes' }).click()
+  await page.getByText('Session · 2', { exact: true }).click()
+  await page.getByRole('button', { name: 'Release booking' }).click()
+  await expect(page.getByText('Booking released.')).toBeVisible()
+  expect(released).toBe(true)
+})

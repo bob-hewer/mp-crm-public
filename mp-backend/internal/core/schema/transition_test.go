@@ -1,0 +1,141 @@
+package schema
+
+import (
+	"encoding/json"
+	"strconv"
+	"testing"
+
+	"mpcrm/internal/core/metadata"
+)
+
+func TestTransitionRejectsNewerAndReinterpretedDefinitions(t *testing.T) {
+	c := loadCatalog(t, "")
+	base, err := json.Marshal(c.Definitions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var other map[string]any
+	if err = json.Unmarshal(base, &other); err != nil {
+		t.Fatal(err)
+	}
+	other["futureContract"] = true
+	future, _ := json.Marshal(other)
+	if CheckTransition(future, base) == nil {
+		t.Fatal("newer metadata silently downgraded")
+	}
+	delete(other, "futureContract")
+	obj := other["objects"].(map[string]any)["User"].(map[string]any)
+	obj["settings"].(map[string]any)["lifecycle"] = "unknown"
+	future, _ = json.Marshal(other)
+	if CheckTransition(future, base) == nil {
+		t.Fatal("unknown object setting silently removed")
+	}
+}
+
+func TestMigrationRequiredIdentifiesAffectedProperty(t *testing.T) {
+	receipt := func(doc string) []byte {
+		t.Helper()
+		data, err := json.Marshal(loadCatalog(t, doc).Definitions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	const amount = `{"fields":{"amount":{"type":"integer"}}}`
+	const links = `{"fields":{"links":{"type":"relation_many"},"items":{"type":"relation_many"}},"relations":{"links":{"targets":["Payment"]},"items":{"targets":["Payment"]}}}`
+	for _, tc := range []struct{ before, after, field, path string }{
+		{amount, `{"fields":{"amount":{"type":"decimal"}}}`, "amount", "/fields/amount/type"},
+		{amount, `{}`, "amount", "/fields/amount"},
+		{`{"settings":{"legacy/key~name":1}}`, `{}`, "", "/settings/legacy~1key~0name"},
+		{`{"fields":{"stage":{"type":"enum","settings":{"options":["a","b"]}}}}`, `{"fields":{"stage":{"type":"enum","settings":{"options":["a"]}}}}`, "stage", "/fields/stage/settings/options"},
+		{`{"fields":{"item":{"type":"parent"}},"relations":{"item":{"targets":["User","Payment"]}}}`, `{"fields":{"item":{"type":"parent"}},"relations":{"item":{"targets":["User"]}}}`, "item", "/relations/item/targets"},
+		{links, `{"fields":{"links":{"type":"relation_many"},"items":{"type":"relation_many"}},"relations":{"links":{"targets":["Payment"]},"items":{"targets":["Payment"],"inverseOf":"links"}}}`, "items", "/relations/items/inverseOf"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			err := CheckTransition(receipt(tc.before), receipt(tc.after))
+			issue, ok := metadata.ObjectChangeIssue(err)
+			if !ok || issue.Object != "Payment" || issue.Field != tc.field || issue.Path != tc.path || issue.Code != "migration_required" {
+				t.Fatalf("issue %+v, error %v", issue, err)
+			}
+		})
+	}
+}
+
+func TestExistingFieldSettingsChangeWithoutReinterpretingRecords(t *testing.T) {
+	receipt := func(options, editability string) []byte {
+		t.Helper()
+		object := `{"fields":{"stage":{"type":"enum","settings":{"options":` + options + `,"editability":"` + editability + `"}}}}`
+		data, err := json.Marshal(loadCatalog(t, object).Definitions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	initial := receipt(`["open","closed"]`, "editable")
+	extended := receipt(`["closed","open","pending"]`, "read_only")
+	if err := CheckTransition(initial, extended); err != nil {
+		t.Fatalf("adding a choice and changing editability must preserve prior values: %v", err)
+	}
+	if err := CheckTransition(extended, initial); err == nil {
+		t.Fatal("removing a possible stored value needs an explicit conversion")
+	}
+}
+
+func TestConfigureExistingFieldWithoutRewritingValues(t *testing.T) {
+	receipt := func(settings string, unique bool) []byte {
+		t.Helper()
+		data, err := json.Marshal(loadCatalog(t, `{"settings":{"indexes":{"fields":[{"field":"note","unique":`+strconv.FormatBool(unique)+`}]}},"fields":{"note":{"type":"short_text","settings":`+settings+`}}}`).Definitions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	empty := receipt(`{}`, false)
+	configured := receipt(`{"presentation":{"copyable":false},"rules":{"visible":[{}],"validation":{"invalidWhen":[{}],"message":"Check note"}},"defaultValue":"hello","query":{"filter":true},"required":true,"maxLength":80}`, true)
+	if err := CheckTransition(empty, configured); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckTransition(configured, empty); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMembershipUpgradeRefusesToAdoptBusinessObjects(t *testing.T) {
+	current := loadCatalog(t, "")
+	next, err := json.Marshal(current.Definitions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, collision := range []string{"", "Role", "Group"} {
+		t.Run("previous-"+collision, func(t *testing.T) {
+			old := current.Definitions()
+			user := old.Objects["User"]
+			for _, field := range []string{"roles", "groups"} {
+				delete(user.Fields, field)
+				delete(user.Relations, field)
+				delete(old.Protection["objects/User"].Fields, field)
+			}
+			for _, object := range []string{"Role", "Group"} {
+				if object == collision {
+					// Even a prior business object containing only a name and a users
+					// relation can be physically compatible with these factory tables.
+					for _, field := range []string{"roles", "groups"} {
+						delete(old.Objects[object].Fields, field)
+						delete(old.Objects[object].Relations, field)
+					}
+				} else {
+					delete(old.Objects, object)
+				}
+				delete(old.Protection, "objects/"+object)
+			}
+			previous, err := json.Marshal(old)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = CheckTransition(previous, next)
+			if collision == "" && err != nil || collision != "" && err == nil {
+				t.Fatalf("previous object %q: %v", collision, err)
+			}
+		})
+	}
+}

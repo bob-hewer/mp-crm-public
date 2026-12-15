@@ -1,0 +1,390 @@
+package postgres
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
+)
+
+func addArg(args *[]any, value any) string {
+	*args = append(*args, value)
+	return fmt.Sprintf("$%d", len(*args))
+}
+
+// Build predicates only from the published relation binding. Values are bound
+// parameters. Group membership is resolved once per object in this transaction.
+func (t *recordTx) scopeExpr(object string, d metadata.RecordAccess, scopes metadata.RowScopes, args *[]any) string {
+	parts := []string{fmt.Sprint(metadata.ScopeAll)}
+	if scopes&metadata.ScopeOwn != 0 {
+		subject := addArg(args, t.actor.SubjectID) + "::uuid"
+		owner := "o." + attr("createdById") + "=" + subject
+		if field := d.AssigneeField(); field != "" {
+			owner += " OR o." + attr(field+"Id") + "=" + subject
+		}
+		parts = append(parts, fmt.Sprintf("CASE WHEN %s THEN %d ELSE 0 END", owner, metadata.ScopeOwn))
+	}
+	if scopes&metadata.ScopeGroup != 0 && len(d.Groups) > 0 {
+		b, ok := t.cat.RelationBinding(object, d.GroupField)
+		if ok && b.TargetObject == "Group" {
+			var condition string
+			switch {
+			case b.OwnerCardinality == "one" && !b.Reversed:
+				condition = "o." + attr(b.OwnerField+"Id") + " IN (SELECT unnest(" + addArg(args, d.Groups) + "::text[])::uuid)"
+			case b.OwnerCardinality == "many":
+				anchor, group := "source_id", "target_id"
+				if b.Reversed {
+					anchor, group = group, anchor
+				}
+				condition = "EXISTS(SELECT FROM " + edgeTable(b.OwnerObject, b.OwnerField) + " gm WHERE gm." + anchor + "=o.id AND gm." + group + " IN (SELECT unnest(" + addArg(args, d.Groups) + "::text[])::uuid))"
+			}
+			if condition != "" {
+				parts = append(parts, fmt.Sprintf("CASE WHEN %s THEN %d ELSE 0 END", condition, metadata.ScopeGroup))
+			}
+		}
+	}
+	expr := "(" + strings.Join(parts, " + ") + ")"
+	if taskPrivateObject(object) && !d.Admin {
+		return "(CASE WHEN " + t.taskVisibility(object, d, args) + " THEN " + expr + " ELSE 0 END)"
+	}
+	return expr
+}
+func (t *recordTx) scopeFilter(object string, d metadata.RecordAccess, action string, args *[]any) string {
+	if d.Scopes(action)&metadata.ScopeAll != 0 && !taskPrivateObject(object) {
+		return "TRUE"
+	}
+	return fmt.Sprintf("(%s & %d) <> 0", t.scopeExpr(object, d, d.Scopes(action), args), d.Scopes(action))
+}
+
+// Cache row masks only for the current phase of a graph mutation. Every
+// endpoint still checks its own action, field and attribute grants. The
+// post-write phase reloads these masks because ownership may have changed.
+type relationScopes map[records.Ref]metadata.RowScopes
+
+func (g *recordGraph) loadRelationScopes(refs map[records.Ref]bool, before bool) error {
+	g.relationScopes = nil
+	if len(refs) < 2 {
+		return nil
+	}
+	byObject := map[string][]string{}
+	for ref := range refs {
+		if before && g.isNew(ref) {
+			continue
+		}
+		byObject[ref.Object] = append(byObject[ref.Object], ref.ID)
+	}
+	t := g.t
+	for object, ids := range byObject {
+		if len(ids) < 2 {
+			continue
+		}
+		d, err := t.decision(object)
+		if err != nil {
+			return err
+		}
+		needed := d.RequiredScopes("update") | d.RequiredScopes("assign") | d.RequiredScopes("relate") | d.RequiredScopes("create")
+		if needed&(metadata.ScopeOwn|metadata.ScopeGroup) == 0 {
+			continue
+		}
+		args := []any{ids}
+		mask := t.scopeExpr(object, d, needed, &args)
+		rows, err := t.Query(t.ctx, "SELECT o.id::text,"+mask+" FROM "+objectTable(object)+" o WHERE o.id=ANY($1::text[]::uuid[])", args...)
+		if err != nil {
+			return err
+		}
+		if g.relationScopes == nil {
+			g.relationScopes = relationScopes{}
+		}
+		var id string
+		var matched metadata.RowScopes
+		_, err = pgx.ForEachRow(rows, []any{&id, &matched}, func() error {
+			g.relationScopes[records.Ref{Object: object, ID: id}] = matched
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *recordTx) checkAccess(ref records.Ref, action string, fields []string) error {
+	return t.checkAccessWith(nil, ref, action, fields)
+}
+
+func (t *recordTx) checkAccessWith(batch relationScopes, ref records.Ref, action string, fields []string) error {
+	if err := t.allow(ref.Object, action); err != nil {
+		return err
+	}
+	d := t.decisions[ref.Object]
+	if d.Admin {
+		return nil
+	}
+	matched := metadata.ScopeAll
+	needed := d.Scopes(action)
+	if len(fields) != 0 {
+		needed = d.RequiredScopes(action)
+	}
+	if mask, ok := batch[ref]; ok {
+		matched = mask
+	} else if taskPrivateObject(ref.Object) || needed&(metadata.ScopeOwn|metadata.ScopeGroup) != 0 {
+		args := []any{ref.ID}
+		expr := t.scopeExpr(ref.Object, d, needed, &args)
+		if err := t.QueryRow(t.ctx, "SELECT "+expr+" FROM "+objectTable(ref.Object)+" o WHERE o.id=$1", args...).Scan(&matched); err != nil {
+			return err
+		}
+	}
+	if !d.Permits(action, matched, "") {
+		return records.ErrNotFound
+	}
+	return t.checkFields(ref.Object, d, action, matched, fields)
+}
+func (t *recordTx) checkFields(object string, d metadata.RecordAccess, action string, matched metadata.RowScopes, fields []string) error {
+	if d.Admin {
+		return nil
+	}
+	for _, f := range fields {
+		if !d.Permits(action, matched, f) {
+			return records.ErrForbidden
+		}
+		if action == "read" {
+			continue
+		}
+		// Compound writes replace every stored role, including identities of relation items.
+		_, ft, exists := t.cat.RecordField(object, f)
+		if !exists {
+			return records.ErrInvalid
+		}
+		for _, a := range ft.Attributes {
+			if a.Storage != "derived" && !d.PermitsValue(action, matched, f, f+a.Suffix) {
+				return records.ErrForbidden
+			}
+		}
+	}
+	return nil
+}
+func (t *recordTx) writtenFields(object string, data records.Input) []string {
+	fields := map[string]bool{}
+	for k := range data.Relations {
+		fields[k] = true
+	}
+	for _, a := range t.cat.Attributes(object) {
+		_, byAttr := data.Columns[a.Key]
+		_, byField := data.Columns[a.Field]
+		if byAttr || byField {
+			fields[a.Field] = true
+		}
+	}
+	return sortedKeys(fields)
+}
+
+// A relationship reveals the target's existence even when no title is emitted.
+func (t *recordTx) readableTarget(ref records.Ref) error {
+	if err := t.checkAccess(ref, "read", nil); err != nil {
+		return err
+	}
+	return t.requireActive(ref)
+}
+
+func (t *recordTx) checkReadableTargets(object string, ids []string) error {
+	if err := t.allow(object, "read"); err != nil {
+		return err
+	}
+	args := []any{ids, object}
+	scope := t.scopeFilter(object, t.decisions[object], "read", &args)
+	stmt := "SELECT count(*) FROM " + objectTable(object) + " o JOIN " + accountIdentities +
+		" i ON i.id=o.id AND i.object_key=$2 LEFT JOIN " + lifecycle +
+		" l ON l.id=o.id WHERE o.id=ANY($1::text[]::uuid[]) AND " + activeClause(object) + " AND " + scope
+	var count int
+	if err := t.QueryRow(t.ctx, stmt, args...).Scan(&count); err != nil {
+		return err
+	}
+	if count != len(ids) {
+		return records.ErrNotFound
+	}
+	return nil
+}
+
+// A configured ownership relation is an assignment. The normal create/update
+// checks on the object, row and attributes still apply to every relation.
+func (t *recordTx) checkRelationMutation(ep endpoint) error {
+	return t.checkRelationWith(nil, ep)
+}
+func (t *recordTx) checkRelationWith(batch relationScopes, ep endpoint) error {
+	d, err := t.decision(ep.anchor.Object)
+	if err != nil {
+		return err
+	}
+	return t.checkAccessWith(batch, ep.anchor, relationAction(d, ep.field), []string{ep.field})
+}
+
+func relationAction(d metadata.RecordAccess, field string) string {
+	if field == d.OwnerField || field == d.GroupField {
+		return "assign"
+	}
+	return "relate"
+}
+
+// An inverse edit changes the physical owner's field. A physical edit can also
+// change a logical group assignment on its opposite, many-to-many endpoint.
+func (t *recordTx) oppositeWriteField(anchor endpoint, target records.Ref) (string, error) {
+	b, _ := t.cat.RelationBinding(anchor.anchor.Object, anchor.field)
+	if b.Reversed {
+		return b.OwnerField, nil
+	}
+	if b.InverseField != "" && b.OwnerCardinality == "many" && anchor.anchor.Object == "Group" {
+		d, err := t.decision(target.Object)
+		if err != nil {
+			return "", err
+		}
+		if b.InverseField == d.GroupField {
+			return b.InverseField, nil
+		}
+	}
+	return "", nil
+}
+
+// A retained member of an inverse assignment is still explicitly submitted.
+// Validate it even when no physical UPDATE or edge insertion will be emitted.
+func (t *recordTx) checkRetainedInverse(anchor endpoint, target records.Ref) error {
+	return t.checkOtherEndpoint(anchor, target, false)
+}
+
+func (t *recordTx) checkOtherEndpoint(anchor endpoint, target records.Ref, fresh bool) error {
+	return t.checkOtherWith(nil, anchor, target, fresh)
+}
+func (t *recordTx) checkOtherWith(batch relationScopes, anchor endpoint, target records.Ref, fresh bool) error {
+	field, err := t.oppositeWriteField(anchor, target)
+	if err != nil || field == "" {
+		return err
+	}
+	if !records.WritableField(t.cat, t.actor, target.Object, field, fresh) {
+		return records.ErrForbidden
+	}
+	action := "update"
+	if fresh {
+		action = "create"
+	}
+	if err := t.checkAccessWith(batch, target, action, []string{field}); err != nil {
+		return err
+	}
+	return t.checkRelationWith(batch, endpoint{target, field})
+}
+
+// A retained membership may coexist with a change to the same target's ownership.
+func (g *recordGraph) checkFinalInverse(anchor endpoint, target records.Ref) error {
+	if !g.changed[target] {
+		return nil
+	}
+	return g.t.checkOtherWith(g.relationScopes, anchor, target, g.isNew(target))
+}
+
+func (g *recordGraph) writtenEndpoints() (map[endpoint]bool, error) {
+	out := make(map[endpoint]bool)
+	for ep := range g.single {
+		out[ep] = true
+	}
+	for e := range g.edges {
+		out[e.owner] = true
+		field, err := g.t.oppositeWriteField(e.owner, e.target)
+		if err != nil {
+			return nil, err
+		}
+		if field != "" {
+			out[endpoint{e.target, field}] = true
+		}
+	}
+	return out, nil
+}
+
+// Check the submitted logical endpoint and the physical owner of an inverse
+// write. A submitted empty/no-op replacement needs the same authorization.
+func (g *recordGraph) checkRelationMutations(before bool) error {
+	endpoints, err := g.writtenEndpoints()
+	if err != nil {
+		return err
+	}
+	for ep := range g.scopes {
+		endpoints[ep] = true
+	}
+	for ep := range endpoints {
+		if before && g.isNew(ep.anchor) {
+			continue
+		}
+		if err := g.t.checkRelationWith(g.relationScopes, ep); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Ownership may itself be edited from a reverse endpoint. Check the completed
+// graph as well as the original rows before committing, including related drafts.
+func (g *recordGraph) authorizeResult() error {
+	for _, node := range g.nodes {
+		action := "update"
+		if node.create {
+			action = "create"
+		}
+		if err := g.t.checkAccess(node.ref, action, g.t.writtenFields(node.ref.Object, node.data)); err != nil {
+			return err
+		}
+	}
+	endpoints, err := g.writtenEndpoints()
+	if err != nil {
+		return err
+	}
+	invalidate := false
+	changedMembership := false
+	for _, node := range g.nodes {
+		if node.ref.Object == "TaskList" && !node.create {
+			if _, changed := node.data.Columns["private"]; changed {
+				invalidate = true
+			}
+		}
+	}
+	for ep := range endpoints {
+		action := "update"
+		if g.isNew(ep.anchor) {
+			action = "create"
+		}
+		if err := g.t.checkAccessWith(g.relationScopes, ep.anchor, action, []string{ep.field}); err != nil {
+			return err
+		}
+		d := g.t.decisions[ep.anchor.Object]
+		membership := ep.anchor.Object == "Role" && ep.field == "users" || ep.anchor.Object == "Group" && (ep.field == "users" || ep.field == "roles")
+		changedMembership = changedMembership || membership
+		if membership || !g.isNew(ep.anchor) && (ep.field == d.OwnerField || ep.field == d.GroupField || ep.anchor.Object == "Task" && ep.field == "list" || ep.anchor.Object == "TaskList" && ep.field == "members") {
+			invalidate = true
+		}
+	}
+	for ep, refs := range g.scopes {
+		for _, ref := range refs {
+			if g.isNew(ref) {
+				if err := g.t.checkAccess(ref, "read", nil); err != nil {
+					return err
+				}
+			}
+		}
+		// A change applied through an inverse endpoint can also move the anchor
+		// itself out of its authorized update scope.
+		if !g.isNew(ep.anchor) {
+			if err := g.t.checkAccess(ep.anchor, "update", []string{ep.field}); err != nil {
+				return err
+			}
+		}
+	}
+	if changedMembership {
+		// Project the response using the memberships just written.
+		g.relationScopes = nil
+		g.t.membership = nil
+		clear(g.t.decisions)
+		clear(g.t.permissions)
+	}
+	if invalidate {
+		return bumpRecordACLRevision(g.t.ctx, g.t.Tx)
+	}
+	return nil
+}

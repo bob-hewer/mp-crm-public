@@ -1,0 +1,140 @@
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 2,
+  "visible": true,
+  "open": false,
+  "objectUse": {
+    "visible": true,
+    "navigation": true,
+    "relatable": true,
+    "filterable": true,
+    "calculable": true,
+    "manualRelationTarget": false
+  },
+  "fields": {
+    "name": {
+      "visible": true,
+      "open": false
+    },
+    "description": {
+      "visible": true,
+      "open": false
+    },
+    "status": {
+      "visible": true,
+      "open": false
+    },
+    "position": {
+      "visible": true,
+      "open": false
+    },
+    "start": {
+      "visible": true,
+      "open": false
+    },
+    "end": {
+      "visible": true,
+      "open": false
+    },
+    "deadline": {
+      "visible": true,
+      "open": false
+    },
+    "duration": {
+      "visible": true,
+      "open": false
+    },
+    "milestone": {
+      "visible": true,
+      "open": false
+    },
+    "outcome": {
+      "visible": true,
+      "open": false
+    },
+    "reminderMinutes": {
+      "visible": true,
+      "open": false
+    },
+    "repeat": {
+      "visible": true,
+      "open": false
+    },
+    "repeatEvery": {
+      "visible": true,
+      "open": false
+    },
+    "repeatWeekdays": {
+      "visible": true,
+      "open": false
+    },
+    "repeatNth": {
+      "visible": true,
+      "open": false
+    },
+    "repeatZone": {
+      "visible": true,
+      "open": false
+    },
+    "repeatUntil": {
+      "visible": true,
+      "open": false
+    },
+    "afterCompletion": {
+      "visible": true,
+      "open": false
+    },
+    "board": {
+      "visible": true,
+      "open": false
+    },
+    "list": {
+      "visible": true,
+      "open": false
+    },
+    "taskType": {
+      "visible": true,
+      "open": false
+    },
+    "tags": {
+      "visible": true,
+      "open": false
+    },
+    "assignee": {
+      "visible": true,
+      "open": false
+    },
+    "parentTask": {
+      "visible": true,
+      "open": false
+    },
+    "predecessors": {
+      "visible": true,
+      "open": false
+    },
+    "importedCompletedAt": {
+      "visible": false,
+      "open": false
+    },
+    "importedCrmRoot": {
+      "visible": false,
+      "open": false
+    },
+    "importedWorkflowStatus": {
+      "visible": false,
+      "open": false
+    },
+    "importedRollUpDueDate": {
+      "visible": false,
+      "open": false
+    },
+    "importedLocation": {
+      "visible": false,
+      "open": false
+    },
+    "importedLocationObject": {
+      "visible": false,
+      "open": false
+    }
+  }
+}

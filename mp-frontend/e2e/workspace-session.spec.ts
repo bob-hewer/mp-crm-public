@@ -1,0 +1,439 @@
+import { expect, registration, test } from './iam'
+import { openUserMenu } from './user-menu'
+
+test.use({ locale: 'ru-RU' })
+
+test('settings use the session profile revision and keep personal pages separate from administration', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const changes: unknown[] = []
+  await page.route('**/api/web/profile', async route => {
+    const request = route.request()
+    if (request.method() === 'GET') return route.fallback()
+    expect(request.method()).toBe('PUT')
+    expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    const body = request.postDataJSON()
+    changes.push(body)
+    await route.fulfill({ json: { ...iam.profile, subjectId: iam.subjectId, name: body.name, version: 2 } })
+  })
+  await page.goto('/crm')
+  await page.getByRole('button', { name: 'Настройки', exact: true }).click()
+  const sidebar = page.locator('[data-shell=menu]')
+  await expect(sidebar.getByRole('button', { name: 'Автоматизации' })).toBeVisible()
+  await expect(sidebar.getByRole('button', { name: 'Учётные записи' })).toHaveCount(0)
+  await sidebar.getByRole('button', { name: 'Профиль' }).click()
+  const field = page.getByRole('textbox', { name: 'Полное имя' })
+  await expect(field).toHaveValue(registration.name)
+  await field.fill('Алексей Иванов')
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await expect(page.getByText('Профиль обновлён')).toBeVisible()
+  expect(changes).toEqual([{ name: 'Алексей Иванов', version: 1 }])
+  const menu = await openUserMenu(page, 'Меню пользователя')
+  await expect(menu.getByText('Алексей Иванов')).toBeVisible()
+})
+
+for (const operation of ['password/change', 'sessions/revoke']) {
+  test('profile returns to login after ' + operation, async ({ page, iam }) => {
+    iam.state = 'authenticated'
+    const change = operation === 'password/change'
+    const passwords = { currentPassword: registration.password, newPassword: registration.password + 'New' }
+    let submitted = 0
+    await page.route('**/api/web/iam/' + operation, async route => {
+      submitted++
+      const request = route.request()
+      expect(request.method()).toBe('POST')
+      expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+      if (change) expect(request.postDataJSON()).toEqual(passwords)
+      else expect(request.postData()).toBeNull()
+      iam.state = 'login_required'
+      await route.fulfill({ status: 204 })
+    })
+    await page.goto('/crm/profile')
+    if (change) {
+      await page.getByRole('button', { name: 'Сменить пароль' }).click()
+      await page.locator('input[name="currentPassword"]').fill(passwords.currentPassword)
+      await page.locator('input[name="newPassword"]').fill(passwords.newPassword)
+      await page.getByRole('button', { name: 'Сохранить пароль' }).click()
+    } else {
+      const button = { name: 'Завершить все сеансы', exact: true }
+      await page.getByRole('button', button).click()
+      await expect(page.getByRole('dialog').getByRole('button', button)).toHaveCSS('height', '32px')
+      await page.getByRole('button', { name: 'Отмена', exact: true }).click()
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+      expect(submitted).toBe(0)
+      await page.getByRole('button', button).click()
+      await page.getByRole('dialog').getByRole('button', button).click()
+    }
+    await expect(page).toHaveURL('/login')
+    await expect(page.getByTestId('work-area')).toHaveCount(0)
+    expect(submitted).toBe(1)
+  })
+}
+
+test('opens the localized workspace directly for a valid session and signs out from navigation', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const navigations: string[] = []
+  page.on('framenavigated', frame => {
+    if (frame === page.mainFrame()) navigations.push(new URL(frame.url()).pathname)
+  })
+  await page.goto('/?view=mine#today')
+  await expect(page.getByTestId('work-area')).toContainText('Нет объектов в меню')
+  const menu = await openUserMenu(page, 'Меню пользователя')
+  await expect(menu.getByText(registration.name, { exact: true })).toBeVisible()
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ru')
+  await expect(page).toHaveURL('/crm?view=mine#today')
+  expect(navigations).not.toContain('/login')
+  expect(navigations).not.toContain('/register')
+  expect(iam.requests.map(request => new URL(request.url()).pathname)).toEqual(expect.arrayContaining([
+    '/api/web/iam/auth', '/api/web/profile', '/api/web/records',
+  ]))
+  await menu.getByRole('button', { name: 'Выйти' }).click()
+  await expect(page).toHaveURL('/login')
+  await expect(page.getByRole('heading', { name: 'Вход' })).toBeVisible()
+  await expect(page.getByTestId('work-area')).toHaveCount(0)
+  await expect(page.getByText(registration.name)).toHaveCount(0)
+  expect(iam.requests.filter(request => request.method() === 'POST').map(request => new URL(request.url()).pathname))
+    .toEqual(['/api/web/iam/logout'])
+})
+
+test('a different session profile is never shown under the previous identity', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/profile', route => route.fulfill({ json: {
+    subjectId: 'different-user', login: 'other-user', name: 'Other User', version: 2,
+  } }))
+  await page.goto('/')
+  const menu = await openUserMenu(page)
+  await expect(menu.getByRole('alert')).toContainText('Не удалось загрузить профиль')
+  await expect(page.getByText('Other User')).toHaveCount(0)
+  await expect(page.getByText('other-user')).toHaveCount(0)
+  await page.unroute('**/api/web/profile')
+  await menu.getByRole('button', { name: 'Повторить' }).click()
+  await expect(menu.getByText(registration.name)).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('a session change refreshes the menu, profile and preferences without copying prior choices', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { mode: 'dark', locale: 'ru' }
+  await page.goto('/login')
+  await expect(page).toHaveURL('/crm')
+  const initial = await openUserMenu(page)
+  await expect(initial.getByText(registration.name)).toBeVisible()
+  await expect(page.getByTestId('work-area')).toHaveCSS('color-scheme', 'dark')
+  await page.keyboard.press('Escape')
+  await expect(initial).toBeHidden()
+  iam.subjectId = 'another-user'
+  iam.profile = { name: '', login: 'other.user' }
+  iam.preferences = { mode: 'light', locale: 'en' }
+  const next = page.waitForResponse('**/api/web/records')
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  expect((await next).status()).toBe(200)
+  const current = await openUserMenu(page, 'User menu')
+  await expect(current.getByText('other.user', { exact: true })).toBeVisible()
+  await expect(current.getByText(registration.name)).toHaveCount(0)
+  await expect(current.getByRole('button', { name: 'Sign out' })).toBeVisible()
+  await expect(page.getByTestId('work-area')).toHaveCSS('color-scheme', 'light')
+  expect(iam.requests.every(request => request.method() === 'GET')).toBe(true)
+})
+
+test('sign out stays available after an unsuccessful attempt', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/iam/logout', route => route.fulfill({
+    status: 503, json: { error: 'iam_unavailable' },
+  }), { times: 1 })
+  await page.goto('/crm')
+  const menu = await openUserMenu(page)
+  const logout = menu.getByRole('button', { name: 'Выйти' })
+  await expect(menu.getByText(registration.name)).toBeVisible()
+  await logout.click()
+  await expect(menu.getByRole('alert')).toContainText('Не удалось выйти')
+  await expect(page).toHaveURL('/crm')
+  await logout.click()
+  await expect(page).toHaveURL('/login')
+  await expect(page.getByRole('heading', { name: 'Вход' })).toBeVisible()
+})
+
+test('an expired profile request leaves the protected page and sign-in restores the whole address', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const destination = '/crm/preferences?mode=all#appearance'
+  // These independent reads can arrive after the profile's 401.
+  const concurrent = /\/api\/web\/(theme|workspace|notifications)(?:\?.*)?$/
+  await page.route(concurrent, route => route.fulfill({ status: 401, json: { error: 'unauthorized' } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [] } }))
+  await page.route('**/api/web/profile', async route => {
+    iam.state = 'login_required'
+    await route.fulfill({ status: 401, json: { error: 'unauthorized' } })
+  })
+  await page.goto(destination)
+  await expect(page).toHaveURL('/login')
+  await expect(page.getByRole('heading', { name: 'Вход' })).toBeVisible()
+  await expect(page.getByTestId('work-area')).toHaveCount(0)
+  expect(iam.requests.filter(request => request.url().endsWith('/iam/auth')).length).toBeGreaterThan(1)
+  expect(iam.requests.every(request => request.method() === 'GET')).toBe(true)
+  await page.unroute(concurrent)
+  await page.unroute('**/api/web/profile')
+  await page.reload()
+  await page.getByLabel('Логин', { exact: true }).fill(registration.login)
+  await page.getByLabel('Пароль', { exact: true }).fill(registration.password)
+  await page.getByRole('button', { name: 'Войти' }).click()
+  await expect(page).toHaveURL(destination)
+  await expect(page.getByRole('button', { name: 'Сбросить личные настройки' })).toBeVisible()
+})
+
+test('offers a client update without stealing focus and preserves unsaved input when reload is cancelled', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const file = '**/client-revision.json'
+  const response = page.waitForResponse(file)
+  await page.goto('/crm/profile')
+  const initial = await (await response).json()
+  await expect(page.locator('meta[name=mp-crm-revision]')).toHaveAttribute('content', initial.revision)
+  const name = page.getByRole('textbox', { name: 'Полное имя' })
+  await name.fill('Новое имя')
+  await page.route(file, route => route.fulfill({ json: { revision: 'new-build', version: initial.version } }))
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  const title = page.getByText('Доступно обновление · ' + initial.version)
+  await expect(title).toBeVisible()
+  await expect(name).toBeFocused()
+  const reload = { name: 'Перезагрузить страницу', exact: true }
+  const offer = page.getByRole('status').getByRole('button', reload)
+  await offer.click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('Несохранённые изменения могут пропасть')
+  await dialog.getByRole('button', { name: 'Позже' }).click()
+  await expect(name).toHaveValue('Новое имя')
+  await offer.click()
+  let prompt: string | undefined
+  page.once('dialog', async native => {
+    prompt = native.type()
+    await native.dismiss()
+  })
+  await dialog.getByRole('button', reload).click()
+  await expect.poll(() => prompt).toBe('beforeunload')
+  await dialog.getByRole('button', { name: 'Позже' }).click()
+  await expect(name).toHaveValue('Новое имя')
+  await name.fill(registration.name)
+  await page.unroute(file)
+  await offer.click()
+  await Promise.all([page.waitForEvent('load'), dialog.getByRole('button', reload).click()])
+  await expect(name).toHaveValue(registration.name)
+  await expect(title).toHaveCount(0)
+})
+
+test('the inbox is attached to the rail, follows the dark shell and closes without blocking the workspace', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { mode: 'dark', locale: 'ru' }
+  const item = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', category: 'mention',
+    object: 'Order', recordId: '639d64f1-2432-4453-a3ba-911d5c9ca0cd', createdAt: '2026-03-08T12:00:00Z' }
+  let read = false
+  await page.route(/\/api\/web\/notifications(?:\?limit=20)?$/, route => route.fulfill({
+    json: { items: [read ? { ...item, readAt: item.createdAt } : item], unread: read ? 0 : 1 },
+  }))
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({
+    json: { object: 'Order', revision: 'fixture', maxHops: 1, fields: {} },
+  }))
+  await page.route('**/api/web/notifications/' + item.id + '/read', route => {
+    expect(route.request().method()).toBe('POST')
+    expect(route.request().headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    read = true
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/crm')
+  const bell = page.locator('[data-shell=rail]').getByRole('button', { name: 'Уведомления' })
+  const popup = page.getByRole('dialog', { name: 'Уведомления', exact: true })
+  await expect(bell).toHaveAttribute('aria-description', 'Непрочитанные 1')
+  await expect(bell.getByText('1')).toBeVisible()
+  await bell.click()
+  await expect(popup).toBeVisible()
+  await expect(popup).toHaveCSS('color-scheme', 'dark')
+  await expect(popup).toHaveCSS('background-color', await page.locator('[data-shell=menu]').evaluate(menu => getComputedStyle(menu).backgroundColor))
+  const button = (await bell.boundingBox())!
+  expect(Math.abs((await popup.boundingBox())!.x - button.x - button.width)).toBeLessThan(16)
+  await expect(popup.getByText('Не прочитано', { exact: true })).toBeVisible()
+  await popup.getByRole('button', { name: 'Отметить прочитанным' }).click()
+  await expect(popup.getByText('Прочитано', { exact: true })).toBeVisible()
+  await expect(bell.getByText('1')).toHaveCount(0)
+  await popup.getByRole('button', { name: 'Закрыть' }).click()
+  await expect(popup).toBeHidden()
+  await bell.click()
+  await page.keyboard.press('Escape')
+  await expect(popup).toBeHidden()
+  await bell.click()
+  await page.getByTestId('work-area').click()
+  await expect(popup).toBeHidden()
+})
+
+test('appearance previews the live shell, cancels and saves only personal changes for the selected scheme', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { mode: 'dark', 'sizes.menu': 340, 'other.theme': true }
+  await page.goto('/crm/preferences')
+  const shell = page.getByTestId('work-area')
+  const menuWidth = () => shell.evaluate(area => getComputedStyle(area).getPropertyValue('--shell-menu').trim())
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const customize = button('Настроить оформление')
+  await expect.poll(menuWidth).toBe('340px')
+  await customize.click()
+  await button('Светлая тема').click()
+  await expect(shell).toHaveCSS('color-scheme', 'light')
+  await page.getByRole('tab', { name: 'Меню', exact: true }).click()
+  await button('Сбросить · Ширина меню').click()
+  await expect.poll(menuWidth).toBe('260px')
+  await button('Отмена').click()
+  await expect(shell).toHaveCSS('color-scheme', 'dark')
+  await expect.poll(menuWidth).toBe('340px')
+  expect(iam.requests.filter(request => request.method() === 'PUT')).toHaveLength(0)
+  await customize.click()
+  await page.getByRole('tab', { name: 'Цвета' }).click()
+  const primary = page.getByRole('radiogroup', { name: 'Primary' })
+  await primary.getByRole('radio', { name: 'emerald' }).click()
+  await button('Сохранить оформление').click()
+  await expect(customize).toBeVisible()
+  expect(iam.preferences).toEqual({ mode: 'dark', 'sizes.menu': 340, 'other.theme': true, 'dark.roles.primary': 'emerald' })
+  await page.reload()
+  await customize.click()
+  await page.getByRole('tab', { name: 'Цвета' }).click()
+  await expect(primary.getByRole('radio', { name: 'emerald' })).toBeChecked()
+})
+
+test('personal workspace settings preserve unknown values, reset a single field and affect the actual sidebar', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { mode: 'dark', locale: 'ru', 'other.theme': true }
+  let revision = 4
+  let values: Record<string, unknown> = { 'other.value': true, kanbanColumnWidth: 360 }
+  await page.route('**/api/web/workspace{,/preferences}', async route => {
+    const request = route.request()
+    if (request.method() === 'PUT') {
+      expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+      const body = request.postDataJSON()
+      expect(body).toMatchObject({ workspaceRevision: 7, revision })
+      revision++
+      values = body.values
+    }
+    await route.fulfill({ json: {
+      workspace: { revision: 7, formatVersion: 1, values: { kanbanColumnWidth: 280 } },
+      personal: { revision, values }, canManage: false,
+    } })
+  })
+  await page.goto('/crm/preferences')
+  await page.getByRole('button', { name: /Сбросить.*Тема/ }).click()
+  await expect.poll(() => iam.preferences).toEqual({ locale: 'ru', 'other.theme': true })
+  await page.getByRole('button', { name: /Сбросить.*Язык интерфейса/ }).click()
+  await expect.poll(() => iam.preferences).toEqual({ 'other.theme': true })
+  const width = page.getByRole('combobox', { name: 'Ширина колонки канбана' })
+  await expect(width).toContainText('360')
+  await width.click()
+  await page.getByRole('option', { name: '420' }).click()
+  await expect.poll(() => values).toEqual({ 'other.value': true, kanbanColumnWidth: 420 })
+  await page.getByRole('button', { name: /Сбросить.*Ширина колонки/ }).click()
+  await expect(width).toContainText('280')
+  expect(values).toEqual({ 'other.value': true })
+  const mentions = page.getByRole('switch', { name: 'В CRM · Упоминания' })
+  await mentions.click()
+  await expect(mentions).not.toBeChecked()
+  expect(values).toMatchObject({ 'other.value': true, notifications: { categories: { mention: { popup: false, push: true } } } })
+  await page.getByRole('button', { name: /Сбросить.*Уведомления/ }).click()
+  await expect(mentions).toBeChecked()
+  expect(values).toEqual({ 'other.value': true })
+  expect(iam.requests.some(request => request.url().includes('/notifications/push/'))).toBe(false)
+  await page.getByRole('combobox', { name: 'Режим интерфейса' }).click()
+  await page.getByRole('option', { name: 'Мобильный' }).click()
+  await expect(page.locator('[data-shell=logo] button')).toHaveAttribute('aria-expanded', 'false')
+  await page.reload()
+  await expect(page.locator('[data-shell=logo] button')).toHaveAttribute('aria-expanded', 'false')
+  await page.goto('/crm/general')
+  await expect(page.getByRole('combobox', { name: 'Часовой пояс' })).toBeVisible()
+  await expect(page.getByText('Страна по умолчанию для телефонов')).toHaveCount(0)
+})
+
+test('preserves personal input across workspace conflicts, discards on request and resets both settings layers', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { mode: 'dark', locale: 'ru', 'sizes.menu': 340, 'other.theme': true }
+  let revision = 2
+  let shared = 3
+  let values: Record<string, unknown> = { kanbanColumnWidth: 360, taskDayStart: '07:00', 'other.value': true }
+  let writes = 0
+  await page.route('**/api/web/workspace{,/preferences}', async route => {
+    const request = route.request()
+    if (request.method() === 'PUT') {
+      writes++
+      const body = request.postDataJSON()
+      expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+      expect(body).toMatchObject({ workspaceRevision: shared, revision })
+      revision++
+      if (writes === 1 || writes === 3) {
+        shared++
+        values = { ...values, 'other.value': 'changed', kanbanColumnWidth: writes === 1 ? 440 : 460 }
+        return route.fulfill({ status: 409, json: { error: 'workspace_conflict' } })
+      }
+      values = body.values
+    }
+    return route.fulfill({ json: {
+      workspace: { revision: shared, formatVersion: 1, values: { kanbanColumnWidth: 280 } },
+      personal: { revision, values }, canManage: false,
+    } })
+  })
+  await page.goto('/crm/preferences')
+  const width = page.getByRole('combobox', { name: 'Ширина колонки канбана' })
+  await width.click()
+  await page.getByRole('option', { name: '420' }).click()
+  const conflict = page.getByRole('alert').filter({ hasText: 'Настройки на сервере изменились' })
+  await expect(conflict).toBeVisible()
+  await expect(width).toContainText('420')
+  expect(writes).toBe(1)
+  await page.getByRole('button', { name: 'Применить к новой версии' }).click()
+  await expect(conflict).toHaveCount(0)
+  await expect(width).toContainText('420')
+  expect(values).toEqual({ 'other.value': 'changed', kanbanColumnWidth: 420, taskDayStart: '07:00' })
+  await page.getByRole('button', { name: /Сбросить.*Ширина колонки/ }).click()
+  await expect(conflict).toBeVisible()
+  await expect(width).toContainText('280')
+  await page.getByRole('button', { name: 'Загрузить с сервера' }).click()
+  await expect(width).toContainText('460')
+  expect(writes).toBe(3)
+  const reset = page.getByRole('button', { name: 'Сбросить личные настройки' })
+  await reset.click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('button', { name: 'Сбросить', exact: true })).toHaveCSS('height', '32px')
+  await dialog.getByRole('button', { name: 'Отмена' }).click()
+  expect(writes).toBe(3)
+  expect(iam.preferences['sizes.menu']).toBe(340)
+  await reset.click()
+  await dialog.getByRole('button', { name: 'Сбросить', exact: true }).click()
+  await expect.poll(() => values).toEqual({ 'other.value': 'changed' })
+  await expect.poll(() => iam.preferences).toEqual({ 'other.theme': true })
+  await expect(width).toContainText('280')
+  await page.reload()
+  await expect(width).toContainText('280')
+  expect(writes).toBe(4)
+})
+
+test('profile avatar uses the current account and binds only the returned image', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+  const value = { id, image: { small: { id: '299d64f1-2432-4453-a3ba-911d5c9ca0cc', width: 48, height: 48 }, format: 'png' } }
+  let saved = false
+  await page.route('**/api/web/profile/avatar', async route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: { value: saved ? value : null } })
+    expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    if (req.method() === 'PUT') expect(req.postDataJSON()).toEqual(value)
+    else expect(req.method()).toBe('DELETE')
+    saved = req.method() === 'PUT'
+    await route.fulfill({ status: 204 })
+  })
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  await page.route('**/api/web/attachments/**', route => route.fulfill({ body: png, contentType: 'application/octet-stream' }))
+  await page.route('**/api/web/attachments?*', route => {
+    const request = route.request()
+    expect(new URL(request.url()).searchParams.get('field')).toBe('$avatar')
+    expect(request.headers()['content-type']).toBe('application/octet-stream')
+    return route.fulfill({ status: 201, json: { id, value } })
+  })
+  await page.goto('/crm/profile')
+  await page.locator('input[type=file]').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: png })
+  const remove = page.getByRole('button', { name: 'Удалить аватар' })
+  await expect(remove).toBeVisible()
+  expect(saved).toBeTruthy()
+  await page.locator('[data-image-frame]').hover()
+  await remove.click()
+  await expect(remove).toHaveCount(0)
+  expect(saved).toBeFalsy()
+})

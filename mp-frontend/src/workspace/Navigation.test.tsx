@@ -1,0 +1,103 @@
+import { I18nProvider } from '@lingui/react'
+import { IconTable } from '@tabler/icons-react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
+import { afterEach, expect, it, vi } from 'vitest'
+import { createI18n } from '../i18n'
+import { Navigation } from './Navigation'
+import { useNavigation } from './navigation'
+import { useWorkspacePreferences } from './preferences'
+
+const id = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
+const items = ['Order', 'Invoice', 'User'].map(object => ({ object, navigation: object !== 'User', actions: ['read'] }))
+const navigation = [
+  { id, kind: 'folder', parentId: null, label: 'Sales', icon: 'folder', color: '#334455' },
+  { id: 'object-Order', kind: 'object', objectKey: 'Order', parentId: id },
+  { id: 'object-User', kind: 'object', objectKey: 'User', parentId: null },
+]
+const snapshot = {
+  canManage: true,
+  workspace: { revision: 3, formatVersion: 1, values: { defaultCountry: 'RU', navigation } },
+  personal: { revision: 7, values: { accentColor: 'blue' } },
+}
+
+function Workspace({ settings }: { settings: boolean }) {
+  const preferences = useWorkspacePreferences('staff', 'csrf')
+  const menu = useNavigation({ preferences, items, current: 'Order', iconFor: () => IconTable,
+    go: vi.fn(), label: 'Objects', admin: true })
+  if (settings) return <Navigation preferences={preferences} items={items} dark={false} />
+  return <>{menu.groups.flatMap(group => group.items.map(row =>
+    <button key={row.id} aria-expanded={row.expanded} onClick={row.select}>{row.label}</button>))}</>
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+function mount(settings: boolean, admin = true, conflict = false) {
+  const calls = vi.fn(async (_url: string, init: RequestInit) => {
+    if (init.method === 'GET') return Response.json({ ...snapshot, canManage: admin })
+    if (conflict) return Response.json({ error: 'workspace_conflict' }, { status: 409 })
+    const body = JSON.parse(String(init.body))
+    const layer = settings ? 'workspace' : 'personal'
+    return Response.json({ ...snapshot, [layer]: { ...snapshot[layer], revision: body.revision + 1, values: body.values } })
+  })
+  vi.stubGlobal('fetch', calls)
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <MemoryRouter><Workspace settings={settings} /></MemoryRouter>
+  </QueryClientProvider></I18nProvider>)
+  return calls
+}
+
+const click = async (name: string) => userEvent.click(await screen.findByRole('button', { name }))
+
+it('opens the current folder by default and stores a collapse only for this account', async () => {
+  const calls = mount(false, false)
+  expect(await screen.findByRole('button', { name: 'Sales' })).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.queryByText('User')).toBeNull()
+  expect(screen.queryByText('Menu settings')).toBeNull()
+  await click('Sales')
+  await waitFor(() => expect(screen.queryByText('Order')).toBeNull())
+  expect(screen.getByText('Invoice')).toBeVisible()
+  const [url, init] = calls.mock.calls[1]
+  expect(url).toBe('/api/web/workspace/preferences')
+  expect(JSON.parse(String(init.body))).toEqual({ revision: 7, workspaceRevision: 3,
+    values: { accentColor: 'blue', sidebarFolders: { [id]: false } } })
+})
+
+it('saves an explicit object placement without removing an inaccessible entry or another workspace setting', async () => {
+  const calls = mount(true)
+  await click('Edit · Invoice')
+  const form = within(await screen.findByRole('dialog'))
+  await userEvent.click(form.getByRole('combobox', { name: 'Folder' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Sales' }))
+  await userEvent.click(form.getByRole('button', { name: 'Apply' }))
+  expect(calls).toHaveBeenCalledTimes(1)
+  await click('Save menu')
+  await screen.findByText('Menu saved')
+  const [url, init] = calls.mock.calls[1]
+  expect(url).toBe('/api/web/admin/workspace')
+  expect(JSON.parse(String(init.body))).toEqual({ revision: 3, formatVersion: 1,
+    values: { defaultCountry: 'RU', navigation: [...navigation,
+      { id: 'object-Invoice', kind: 'object', objectKey: 'Invoice', parentId: id }] } })
+})
+
+it('keeps unsaved menu changes after a conflict and never silently overwrites the newer document', async () => {
+  const calls = mount(true, true, true)
+  await click('Add folder')
+  const form = within(await screen.findByRole('dialog'))
+  await userEvent.type(form.getByRole('textbox', { name: /Menu label/ }), 'New folder')
+  await userEvent.click(form.getByRole('button', { name: 'Apply' }))
+  await click('Save menu')
+  expect(await screen.findByRole('alert')).toHaveTextContent(/data has changed/)
+  expect(screen.getByRole('button', { name: 'Edit · New folder' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Save menu' })).toBeDisabled()
+  expect(calls.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(1)
+})
+
+it('does not render a shared editor without the workspace grant', async () => {
+  const calls = mount(true, false)
+  await screen.findByRole('alert')
+  expect(screen.queryByRole('button', { name: 'Add folder' })).toBeNull()
+  expect(calls).toHaveBeenCalledTimes(1)
+})

@@ -1,0 +1,123 @@
+import { I18nProvider } from '@lingui/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, expect, it, vi } from 'vitest'
+import { createI18n } from '../i18n'
+import { Integrations } from './Integrations'
+import { Memberships } from './Memberships'
+
+const id = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
+const userId = '09d8cc4f-db6e-498f-a4ba-07086045fecc'
+const subscription = 'a45d5ad5-2362-4c8f-a691-501c310dda7d'
+const key = { id, userId, name: 'Albums', scopes: ['records:read'], createdAt: '2026-03-20T08:30:00Z' }
+const list = { items: [key], more: false }
+const catalog = { revision: 'r', items: ['Role', 'Group', 'Album', 'User'].map(object => ({
+  object, navigation: true, actions: ['read', 'update'],
+})) }
+const props = { dark: false, csrfToken: 'csrf' }
+const hooks = '/api/web/admin/webhooks'
+const keys = '/api/web/admin/api-keys'
+
+afterEach(() => vi.unstubAllGlobals())
+
+function mount(reply: (path: string, init: RequestInit) => Response, memberships = false) {
+  const calls = vi.fn(async (path: string, init: RequestInit) => {
+    if (init.method !== 'GET') expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf')
+    return reply(path, init)
+  })
+  vi.stubGlobal('fetch', calls)
+  const client = new QueryClient()
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+    {memberships ? <Memberships {...props} id={userId} close={vi.fn()} /> : <Integrations {...props} />}
+  </QueryClientProvider></I18nProvider>)
+  return { calls, client }
+}
+
+it('issues a key with explicit scopes and drops its one-time value when closed', async () => {
+  const { calls, client } = mount((_url, init) => init.method === 'POST'
+    ? Response.json({ id, userId, token: 'test-only', scopes: key.scopes }, { status: 201 }) : Response.json(list))
+  await userEvent.click(await screen.findByRole('button', { name: 'New integration' }))
+  const form = within(await screen.findByRole('dialog'))
+  await userEvent.type(form.getByRole('textbox', { name: /Integration name/ }), 'Albums')
+  await userEvent.click(form.getByRole('checkbox', { name: 'Read records' }))
+  await userEvent.click(form.getByRole('button', { name: 'Issue API key' }))
+  expect(await screen.findByDisplayValue('test-only')).toHaveAttribute('readonly')
+  const [url, init] = calls.mock.calls.find(([, init]) => init.method === 'POST')!
+  expect(url).toBe(keys)
+  expect(JSON.parse(String(init.body))).toEqual({ name: 'Albums', scopes: ['records:read'] })
+  expect(client.getMutationCache().getAll().map(mutation => mutation.state.data)).not.toContain('test-only')
+  await userEvent.click(form.getByRole('button', { name: 'Close' }))
+  await waitFor(() => expect(screen.queryByDisplayValue('test-only')).toBeNull())
+  expect(JSON.stringify(client.getQueryCache().getAll().map(query => query.state))).not.toContain('test-only')
+})
+
+it('requires confirmation for an empty-body rotation and revocation, then removes the controls', async () => {
+  let revoked = false
+  const { calls } = mount((_url, init) => {
+    if (init.method === 'POST') return Response.json({ ...key, token: 'second-test-value' })
+    if (init.method === 'DELETE') { revoked = true; return new Response(null, { status: 204 }) }
+    return Response.json(revoked ? { items: [{ ...key, revokedAt: key.createdAt }], more: false } : list)
+  })
+  await userEvent.click(await screen.findByRole('button', { name: 'Rotate key' }))
+  expect(calls).toHaveBeenCalledTimes(1)
+  await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Rotate key' }))
+  await screen.findByDisplayValue('second-test-value')
+  expect(calls.mock.calls[1][0]).toBe(keys + '/' + id + '/rotate')
+  expect(calls.mock.calls[1][1].body).toBeUndefined()
+  await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Revoke key' }))
+  await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Revoke key' }))
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Rotate key' })).toBeNull())
+  expect(calls.mock.calls.find(([, init]) => init.method === 'DELETE')?.[0]).toBe(keys + '/' + id)
+})
+
+it('does not present issue controls when key administration is denied', async () => {
+  mount(() => Response.json({ error: 'api_key_forbidden' }, { status: 403 }))
+  await screen.findByRole('alert')
+  expect(screen.queryByRole('button', { name: 'New integration' })).toBeNull()
+})
+
+it('registers events for an eligible object, shows the signing value once and lists the public origin only', async () => {
+  let created = false
+  const hook = { id: subscription, keyId: id, object: 'Album', actions: ['create'], origin: 'https://receiver.example.org' }
+  const { calls } = mount((url, init) => {
+    if (url === '/api/web/records') return Response.json(catalog)
+    if (url === hooks && init.method === 'POST') { created = true; return Response.json({ ...hook, secret: 'hook-test-value' }) }
+    if (url === hooks + '?keyId=' + id) return Response.json({ items: created ? [hook] : [] })
+    return Response.json(list)
+  })
+  await userEvent.click(await screen.findByRole('button', { name: 'Outgoing webhooks' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Add webhook' }))
+  await userEvent.click(await screen.findByRole('combobox', { name: /Object/ }))
+  expect(screen.queryByRole('option', { name: 'User' })).toBeNull()
+  await userEvent.click(await screen.findByRole('option', { name: 'Album' }))
+  await userEvent.type(screen.getByRole('textbox', { name: /Destination URL/ }), hook.origin + '/invoices')
+  await userEvent.click(screen.getByRole('checkbox', { name: 'Creation' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Add webhook' }))
+  await screen.findByDisplayValue('hook-test-value')
+  const init = calls.mock.calls.find(([url]) => url === hooks)![1]
+  expect(JSON.parse(String(init.body))).toEqual({ keyId: id, object: 'Album', actions: ['create'], endpoint: hook.origin + '/invoices' })
+  await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Outgoing webhooks' }))
+  expect(await screen.findByText(hook.origin)).toBeVisible()
+  expect(screen.queryByDisplayValue('hook-test-value')).toBeNull()
+})
+
+it('edits the specific user membership at the reviewed version without replacing the other members', async () => {
+  let assigned = false
+  const { calls } = mount((url, init) => {
+    if (url === '/api/web/records') return Response.json(catalog)
+    if (url.endsWith('/schema')) return Response.json({ object: 'Role', revision: 'r', maxHops: 1,
+      fields: { users: { type: 'relation_many', create: true, update: true, multiple: true, attributes: [] } } })
+    if (url.endsWith('/capabilities')) return Response.json({ revision: 'r', items: [{ id, version: 3, actions: ['update'] }] })
+    if (init.method === 'PUT') { assigned = true; return Response.json({ id, version: 4, values: {} }) }
+    return Response.json({ items: [{ id, version: 3, values: { name: 'Reader',
+      users: assigned ? [{ id: userId, name: 'Albums', canOpen: true }] : [] } }] })
+  }, true)
+  await userEvent.click(await screen.findByRole('button', { name: 'Assign · Reader' }))
+  expect(await screen.findByRole('button', { name: 'Remove · Reader' })).toBeEnabled()
+  const write = calls.mock.calls.find(([, init]) => init.method === 'PUT')
+  expect(write?.[0]).toBe('/api/web/records/Role/' + id + '/relations/users/User/' + userId + '?version=3')
+  expect(write?.[1].body).toBeUndefined()
+})

@@ -1,0 +1,80 @@
+import { z } from 'zod'
+import { objectKey, type CatalogItem } from './schema'
+
+const label = z.string().trim().min(1)
+const root = { id: z.guid(), parentId: z.null(), label }
+const parentId = z.guid().nullable()
+const entry = z.discriminatedUnion('kind', [
+  z.strictObject({ ...root, kind: z.literal('section') }),
+  z.strictObject({ ...root, kind: z.literal('folder'), icon: z.string(), color: z.string().regex(/^#[0-9a-f]{6}$/i) }),
+  z.strictObject({ ...root, kind: z.literal('link'), parentId, target: z.string() }),
+  z.strictObject({ id: z.string(), kind: z.literal('object'), parentId, objectKey, label: label.optional(), hidden: z.literal(true).optional() }),
+])
+export type NavigationEntry = z.infer<typeof entry>
+export const canNest = (parent: NavigationEntry, child: NavigationEntry) =>
+  parent.kind === 'folder' && (child.kind === 'link' || child.kind === 'object')
+export const navigationDocument = entry.array().refine(rows => {
+  const byId = new Map(rows.map(row => [row.id, row]))
+  if (byId.size !== rows.length) return false
+  for (const row of rows) {
+    if (row.kind === 'object' && row.id !== 'object-' + row.objectKey) return false
+    if (row.parentId && byId.get(row.parentId)?.kind !== 'folder') return false
+  }
+  return true
+})
+
+// Keep placement for temporarily unavailable objects. The current catalog
+// determines what is visible. An explicit removal must survive a new publication.
+export function buildEntries(rows: NavigationEntry[], items: CatalogItem[]) {
+  const known = new Set(rows.map(row => row.id))
+  const entries = [...rows]
+  for (const { object, navigation } of items) {
+    const id = 'object-' + object
+    if (navigation && !known.has(id)) entries.push({ id, kind: 'object', objectKey: object, parentId: null })
+  }
+  return entries
+}
+
+export function moveEntry(entries: NavigationEntry[], id: string, parentId: string | null, before?: string) {
+  const row = entries.find(item => item.id === id)
+  if (!row) return entries
+  if (parentId && !entries.some(parent => parent.id === parentId && canNest(parent, row))) return entries
+  const next = entries.filter(item => item.id !== id)
+  const index = before ? next.findIndex(item => item.id === before && item.parentId === parentId) : next.length
+  if (index < 0) return entries
+  next.splice(index, 0, row.kind === 'object' || row.kind === 'link' ? { ...row, parentId } : row)
+  return next
+}
+
+export function removeEntry(entries: NavigationEntry[], id: string) {
+  const row = entries.find(item => item.id === id)
+  if (!row) return entries
+  if (row.kind === 'object') return entries.map(item => item === row ? { ...row, parentId: null, hidden: true as const } : item)
+  const children = entries.filter(item => item.parentId === id).map(item => ({ ...item, parentId: null }))
+  const next = entries.filter(item => item.parentId !== id)
+  next.splice(next.indexOf(row), 1, ...children)
+  return next
+}
+
+const destinations = new Set(['', 'profile', 'preferences', 'general', 'tasks', 'calendar', 'workflows'])
+export function linkTarget(value: string, objects: ReadonlySet<string>) {
+  try {
+    const decoded = decodeURIComponent(value)
+    if (/[\u0000-\u001f\\]/.test(decoded) || decoded.startsWith('//') || value.includes(' ')) return
+    if (!/^(?:https?:\/\/|mailto:|tel:|\/crm(?:\/|$|\?|#))/i.test(value)) return
+    const url = new URL(value, location.origin)
+    if (url.username || url.password) return
+    if (url.protocol === 'mailto:' || url.protocol === 'tel:') {
+      if (url.pathname && !url.host) return { external: url.href }
+      return
+    }
+    if (url.origin !== location.origin) return { external: url.href }
+    const route = /^\/crm(?:\/([^/]+))?\/?$/.exec(url.pathname)
+    if (!route) return
+    const key = route[1] ?? ''
+    if (!destinations.has(key) && !objects.has(key)) return
+    return { path: url.pathname.slice(4) + url.search + url.hash }
+  } catch {
+    return
+  }
+}

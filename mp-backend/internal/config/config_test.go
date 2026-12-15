@@ -1,0 +1,363 @@
+package config
+
+import (
+	"math"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+const credentials = "DB_USER=app\nDB_PASSWORD='file value!$'\nDB_NAME=crm\nREDIS_PASSWORD=cache\n"
+
+func cleanEnvironment(t *testing.T) {
+	t.Helper()
+	for _, key := range strings.Fields("DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME POSTGRES_PORT REDIS_HOST REDIS_PORT REDIS_PASSWORD HTTP_ENABLED HTTP_HOST HTTP_PORT HTTP_TRUSTED_ORIGIN HTTP_TRUSTED_PROXY MP_CRM_HOST MPCRM_ENV_FILE STORAGE_DIR MAX_UPLOAD_SIZE_MIB METADATA_DIR SESSION_TTL_MINUTES SESSION_IDLE_MINUTES SESSION_SLIDING_EXPIRATION LOGIN_ACCOUNT_ATTEMPTS LOGIN_IP_INITIAL_ATTEMPTS LOGIN_IP_AFTER_HOUR_ATTEMPTS LOGIN_IP_AFTER_DAY_ATTEMPTS") {
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(t.TempDir())
+}
+
+func writeFile(t *testing.T, path, contents string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReadFileWithoutExportingSecrets(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, "settings", credentials)
+	if _, err := Load("settings"); err != nil {
+		t.Error(err)
+	}
+	if _, ok := os.LookupEnv("DB_PASSWORD"); ok {
+		t.Error("Load set a password in the process environment")
+	}
+}
+
+func TestMalformedFileRedactsSource(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, "malformed", credentials+"BAD_KEY='sensitive-value-must-be-redacted\n")
+	_, err := Load("malformed")
+	if err == nil || strings.Contains(err.Error(), "sensitive-value") {
+		t.Fatal("Load must reject malformed dotenv without returning its contents")
+	}
+}
+
+func TestExplicitFileRequired(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, "available", credentials)
+	t.Setenv("MPCRM_ENV_FILE", "absent")
+	if _, err := Load(""); err == nil || !strings.Contains(err.Error(), "absent") {
+		t.Fatal("missing explicit file must be reported")
+	}
+	if _, err := Load("available"); err != nil {
+		t.Fatalf("explicit argument should take precedence over MPCRM_ENV_FILE: %v", err)
+	}
+}
+
+func TestUploadSizeMiB(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, "settings", credentials)
+	cfg, err := Load("settings")
+	if err != nil || cfg.MaxUploadBytes != 200<<20 {
+		t.Fatal(cfg.MaxUploadBytes, err)
+	}
+	writeFile(t, "settings", credentials+"MAX_UPLOAD_SIZE_MIB=500\n")
+	cfg, err = Load("settings")
+	if err != nil || cfg.MaxUploadBytes != 500<<20 {
+		t.Fatal(cfg.MaxUploadBytes, err)
+	}
+	t.Setenv("MAX_UPLOAD_SIZE_MIB", "1")
+	cfg, err = Load("settings")
+	if err != nil || cfg.MaxUploadBytes != 1<<20 {
+		t.Fatal(cfg.MaxUploadBytes, err)
+	}
+	for _, v := range []string{"", "0", "-1", "1.5", "8589934592", "18446744073709551616"} {
+		t.Setenv("MAX_UPLOAD_SIZE_MIB", v)
+		if _, err = Load("settings"); err == nil || !strings.Contains(err.Error(), "MAX_UPLOAD_SIZE_MIB") {
+			t.Fatalf("%q: %v", v, err)
+		}
+	}
+}
+
+func TestDefaultsAndProcessOverrides(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, "settings", credentials)
+	t.Setenv("MPCRM_ENV_FILE", "settings")
+	t.Setenv("POSTGRES_PORT", "15432")
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Postgres != (PostgresConfig{Host: "db", Port: 5432, Database: "crm", User: "app", Password: "file value!$"}) ||
+		cfg.Redis != (RedisConfig{Host: "redis", Port: 6379, Password: "cache"}) || cfg.HTTPEnabled || cfg.HTTPAddress != "" {
+		t.Fatal("file values or network defaults were lost")
+	}
+
+	for k, v := range map[string]string{
+		"DB_HOST": "p.example", "DB_PORT": "5543", "DB_USER": "other", "DB_NAME": "override", "DB_PASSWORD": " process$ ",
+		"REDIS_HOST": "2001:db8::1", "REDIS_PORT": "6378", "REDIS_PASSWORD": "process",
+		"HTTP_ENABLED": "true", "HTTP_HOST": "::1", "HTTP_PORT": "4000",
+	} {
+		t.Setenv(k, v)
+	}
+	cfg, err = Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Postgres != (PostgresConfig{Host: "p.example", Port: 5543, Database: "override", User: "other", Password: " process$ "}) ||
+		cfg.Redis != (RedisConfig{Host: "2001:db8::1", Port: 6378, Password: "process"}) || cfg.HTTPAddress != "[::1]:3200" {
+		t.Fatal("process overrides lost or trimmed")
+	}
+}
+
+func TestCheckoutDotenv(t *testing.T) {
+	cleanEnvironment(t)
+	if err := os.Mkdir("mp-backend", 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, "mp-backend/go.mod", "module mpcrm\n")
+	writeFile(t, ".env", credentials)
+	writeFile(t, "mp-backend/.env", "BAD_KEY='unterminated\n")
+	for _, dir := range []string{".", "mp-backend"} {
+		t.Run(dir, func(t *testing.T) {
+			t.Chdir(dir)
+			cfg, err := Load("")
+			if err != nil || cfg.Postgres.User != "app" {
+				t.Fatalf("expected checkout settings: %v", err)
+			}
+		})
+	}
+	if err := os.Remove(".env"); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir("mp-backend")
+	for k, v := range map[string]string{"DB_USER": "app", "DB_PASSWORD": "db", "DB_NAME": "crm", "REDIS_PASSWORD": "redis"} {
+		t.Setenv(k, v)
+	}
+	if _, err := Load(""); err != nil {
+		t.Fatalf("module-local .env interfered with process config: %v", err)
+	}
+}
+
+// A program launched elsewhere should never consume credentials from an unrelated .env.
+func TestOutsideCheckoutUsesEnvironment(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, ".env", "BAD_KEY='unterminated\n")
+	t.Setenv("DB_USER", "user")
+	t.Setenv("DB_NAME", "db")
+	t.Setenv("DB_PASSWORD", "pw")
+	t.Setenv("REDIS_PASSWORD", "pw")
+	if _, err := Load(""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInvalidSettingsNameOnly(t *testing.T) {
+	for _, tc := range []struct{ key, value string }{
+		{"DB_USER", ""}, {"DB_NAME", ""}, {"DB_PASSWORD", ""}, {"REDIS_PASSWORD", ""},
+		{"STORAGE_DIR", "relative-dir"}, {"DB_HOST", ""}, {"REDIS_HOST", "redis:9090"}, {"HTTP_ENABLED", "sensitive-value-must-be-redacted"},
+		{"DB_PORT", "0"}, {"DB_PORT", "-1"}, {"REDIS_PORT", "65536"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			cleanEnvironment(t)
+			writeFile(t, "settings", credentials)
+			t.Setenv(tc.key, tc.value)
+			_, err := Load("settings")
+			if err == nil || !strings.Contains(err.Error(), tc.key) || strings.Contains(err.Error(), "sensitive-value") {
+				t.Fatalf("expected validation error naming only %s", tc.key)
+			}
+		})
+	}
+}
+
+func TestCheckoutCanItselfBeNamedMPBackend(t *testing.T) {
+	cleanEnvironment(t)
+	if err := os.MkdirAll("mp-backend/mp-backend", 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir("mp-backend")
+	writeFile(t, "mp-backend/go.mod", "module mpcrm\n")
+	writeFile(t, ".env", credentials)
+	if _, err := Load(""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDisabledHTTPDoesNotValidateUnusedWebSettings(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, "settings", credentials)
+	t.Setenv("HTTP_HOST", "not a host")
+	t.Setenv("HTTP_TRUSTED_ORIGIN", "not an origin")
+	t.Setenv("HTTP_TRUSTED_PROXY", "not a proxy")
+	t.Setenv("HTTP_PORT", "-1")
+	cfg, err := Load("settings")
+	if err != nil || cfg.HTTPEnabled || cfg.HTTPTrustedOrigin != "" || cfg.HTTPAddress != "" {
+		t.Fatal("CLI-only daemon must ignore web settings", err)
+	}
+}
+
+func TestEnabledHTTPOrigin(t *testing.T) {
+	for _, tc := range []struct{ name, host, port, origin, want string }{
+		{"development defaults", "", "", "", "http://localhost:3200"},
+		{"published address", "crm.test", "3433", "", "http://crm.test:3433"},
+		{"standard port", "crm.test", "80", "", "http://crm.test"},
+		{"ephemeral publication", "crm.test", "0", "", ""},
+		{"TLS override with ephemeral publication", "crm.test", "0", "https://crm.example:8443", "https://crm.example:8443"},
+		{"TLS at default port", "", "", "https://CRM.example:443", "https://crm.example"},
+		{"IPv6", "", "", "http://[::1]:4000", "http://[::1]:4000"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cleanEnvironment(t)
+			writeFile(t, "settings", credentials)
+			t.Setenv("HTTP_ENABLED", "true")
+			for key, v := range map[string]string{"HTTP_PORT": tc.port, "MP_CRM_HOST": tc.host, "HTTP_TRUSTED_ORIGIN": tc.origin} {
+				if v != "" {
+					t.Setenv(key, v)
+				}
+			}
+			cfg, err := Load("settings")
+			if err != nil || !cfg.HTTPEnabled || cfg.HTTPAddress != "127.0.0.1:3200" || cfg.HTTPTrustedOrigin != tc.want {
+				t.Fatalf("got origin %q, address %q, err %v", cfg.HTTPTrustedOrigin, cfg.HTTPAddress, err)
+			}
+		})
+	}
+}
+
+func TestEnabledHTTPRejectsInvalidConfiguration(t *testing.T) {
+	for _, tc := range []struct{ key, value string }{
+		{"HTTP_HOST", "http://localhost"}, {"MP_CRM_HOST", "example.com:8080"}, {"HTTP_PORT", "65536"},
+		{"HTTP_TRUSTED_ORIGIN", "*"}, {"HTTP_TRUSTED_ORIGIN", "ftp://crm.test"}, {"HTTP_TRUSTED_ORIGIN", "https://crm.test/extra"},
+		{"HTTP_TRUSTED_ORIGIN", "https://user:sensitive-value@crm.test"}, {"HTTP_TRUSTED_ORIGIN", "https://crm.test?#frag"},
+		{"HTTP_TRUSTED_ORIGIN", "https://crm.test:0"}, {"HTTP_TRUSTED_ORIGIN", "http://crm.test:"},
+		{"HTTP_TRUSTED_ORIGIN", "https://[crm.test]"}, {"HTTP_TRUSTED_ORIGIN", "http://::1"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			cleanEnvironment(t)
+			writeFile(t, "settings", credentials)
+			t.Setenv("HTTP_ENABLED", "true")
+			t.Setenv(tc.key, tc.value)
+			_, err := Load("settings")
+			if err == nil || !strings.Contains(err.Error(), tc.key) || strings.Contains(err.Error(), "sensitive-value") {
+				t.Fatalf("expected a safe configuration error naming %s", tc.key)
+			}
+		})
+	}
+}
+
+func TestSessionSettings(t *testing.T) {
+	cleanEnvironment(t)
+	if err := os.Mkdir("mp-backend", 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, "mp-backend/go.mod", "module mpcrm\n")
+	check := func(ttl, idle time.Duration, sliding bool) {
+		t.Helper()
+		cfg, err := Load("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.SessionTTL != ttl || cfg.SessionIdleTimeout != idle || cfg.SessionSlidingExpiration != sliding {
+			t.Fatalf("session TTL/idle/sliding: got %v/%v/%t, want %v/%v/%t", cfg.SessionTTL, cfg.SessionIdleTimeout, cfg.SessionSlidingExpiration, ttl, idle, sliding)
+		}
+	}
+	writeFile(t, ".env", credentials)
+	check(24*time.Hour, time.Hour, true)
+	writeFile(t, ".env", credentials+"SESSION_TTL_MINUTES=750\nSESSION_IDLE_MINUTES=75\nSESSION_SLIDING_EXPIRATION=false\n")
+	check(750*time.Minute, 75*time.Minute, false)
+	t.Setenv("SESSION_TTL_MINUTES", "360")
+	t.Setenv("SESSION_IDLE_MINUTES", "0")
+	t.Setenv("SESSION_SLIDING_EXPIRATION", "true")
+	check(6*time.Hour, 0, true)
+	// The greatest integral number of representable minutes is inclusive.
+	maxMinutes := math.MaxInt64 / int64(time.Minute)
+	t.Setenv("SESSION_TTL_MINUTES", strconv.FormatInt(maxMinutes, 10))
+	check(time.Duration(maxMinutes)*time.Minute, 0, true)
+}
+
+func TestSessionSettingsValidation(t *testing.T) {
+	tooManyMinutes := strconv.FormatInt(math.MaxInt64/int64(time.Minute)+1, 10)
+	for _, tc := range []struct{ key, value string }{
+		{"SESSION_TTL_MINUTES", "0"}, {"SESSION_TTL_MINUTES", "-2"}, {"SESSION_TTL_MINUTES", "24h"},
+		{"SESSION_TTL_MINUTES", "1.5"}, {"SESSION_TTL_MINUTES", "+10"}, {"SESSION_TTL_MINUTES", "1_000"},
+		{"SESSION_TTL_MINUTES", tooManyMinutes}, {"SESSION_TTL_MINUTES", "999999999999999999999999"},
+		{"SESSION_IDLE_MINUTES", "-1"}, {"SESSION_IDLE_MINUTES", "invalid-sensitive-value"}, {"SESSION_IDLE_MINUTES", tooManyMinutes},
+		{"SESSION_SLIDING_EXPIRATION", "invalid-sensitive-value"}, {"SESSION_SLIDING_EXPIRATION", ""},
+		{"SESSION_TTL_MINUTES", ""}, {"SESSION_IDLE_MINUTES", ""},
+	} {
+		t.Run(tc.key+"="+tc.value, func(t *testing.T) {
+			cleanEnvironment(t)
+			writeFile(t, "settings", credentials+"SESSION_TTL_MINUTES=60\nSESSION_IDLE_MINUTES=1\nSESSION_SLIDING_EXPIRATION=true\n")
+			t.Setenv(tc.key, tc.value)
+			_, err := Load("settings")
+			if err == nil || !strings.Contains(err.Error(), tc.key) || strings.Contains(err.Error(), "sensitive-value") {
+				t.Fatalf("expected validation error naming only %s", tc.key)
+			}
+		})
+	}
+}
+
+func TestMetadataDirectory(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, "settings", credentials+"METADATA_DIR=/configured/instance\n")
+	check := func(want string) {
+		t.Helper()
+		got, err := Load("settings")
+		if err != nil || got.MetadataDir != want {
+			t.Fatalf("metadata directory = %q, want %q (error %v)", got.MetadataDir, want, err)
+		}
+	}
+	check("/configured/instance")
+	t.Setenv("METADATA_DIR", "/overridden/instance")
+	check("/overridden/instance")
+
+	t.Setenv("METADATA_DIR", "")
+	if err := os.Mkdir("mp-backend", 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, "mp-backend/go.mod", "module mpcrm\n")
+	// The integration image uses its mounted instance directory even inside a checkout.
+	if _, err := os.Stat("/data/mpcrm"); err == nil {
+		check("/data/mpcrm/custom/metadata")
+	} else if os.IsNotExist(err) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(filepath.Join(cwd, "mpcrm-data", "custom", "metadata"))
+	} else {
+		t.Fatal(err)
+	}
+}
+
+func TestTrustedLoginProxySetting(t *testing.T) {
+	for _, tc := range []struct {
+		raw   string
+		valid bool
+	}{
+		{"", true}, {"proxy", true}, {"192.0.2.1", true}, {"2001:db8::1", true},
+		{"192.0.2.0/24", false}, {"*", false}, {"fe80::1%eth0", false}, {"proxy:8080", false}, {"proxy,other", false},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			cleanEnvironment(t)
+			writeFile(t, "settings", credentials)
+			t.Setenv("HTTP_ENABLED", "true")
+			t.Setenv("HTTP_TRUSTED_PROXY", tc.raw)
+			c, err := Load("settings")
+			if tc.valid {
+				if err != nil || c.HTTPTrustedProxy != tc.raw {
+					t.Fatal(c.HTTPTrustedProxy, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "HTTP_TRUSTED_PROXY") {
+				t.Fatal("invalid proxy accepted", tc.raw, err)
+			}
+		})
+	}
+}

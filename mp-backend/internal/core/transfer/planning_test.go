@@ -1,0 +1,118 @@
+package transfer
+
+import (
+	"maps"
+	"slices"
+	"testing"
+	"testing/fstest"
+
+	"mpcrm/internal/core/planning"
+	"mpcrm/internal/core/records"
+)
+
+func TestPreparePlanningRestoresHoursAndContact(t *testing.T) {
+	c := entityCatalog(t, fstest.MapFS{})
+	local, source, contact := records.NewID(), records.NewID(), records.NewID()
+	people, places, person, room := records.NewID(), records.NewID(), records.NewID(), records.NewID()
+	task, booking, slot, single := records.NewID(), records.NewID(), records.NewID(), records.NewID()
+	type row = map[string]any
+	item := func(id, name string, values row, links map[string]string) row {
+		out := taskCatalogueRow(id, name)
+		maps.Copy(property(out, "values"), values)
+		for key, target := range links {
+			if err := taskLink(out, key, target); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return out
+	}
+	start, end := "2026-03-01T23:00:00Z", "2026-03-02T01:00:00Z"
+	plan := &RestorePlan{Sections: map[string][]byte{
+		"records:User":             entityJSON(row{source: item(source, "Administrator", row{"accountType": "human"}, map[string]string{"contact": contact})}),
+		"records:ResourceSection":  entityJSON(row{people: item(people, "Artists", row{"kind": "person"}, nil), places: item(places, "Rooms", row{"kind": "place"}, nil)}),
+		"records:Performer":        entityJSON(row{person: item(person, "Singer", row{"timeZone": "UTC", "workingHours": []string{"7 23:00-01:00"}, "wipLimit": 2}, map[string]string{"contact": contact, "section": people})}),
+		"records:PlanningResource": entityJSON(row{room: item(room, "Studio", row{"timeZone": "UTC", "capacity": 3, "allBookingUsers": false}, map[string]string{"section": places})}),
+		"records:Task":             entityJSON(row{task: item(task, "Session", row{"startAt": start, "scheduledEndAt": end}, map[string]string{"assignee": source})}),
+		"records:Booking":          entityJSON(row{booking: item(booking, "Session", row{"startAt": start, "scheduledEndAt": end}, map[string]string{"responsible": source})}),
+		"collaboration":            entityJSON(row{"mp_board_booking_session/1": row{"task_id": task, "booking_id": booking}}),
+		"records:Occupancy": entityJSON(row{
+			slot:   item(slot, "Session", row{"startAt": start, "scheduledEndAt": end, "quantity": 1}, map[string]string{"booking": booking, "performer": person}),
+			single: item(single, "Studio", row{"startAt": start, "scheduledEndAt": end, "quantity": 3}, map[string]string{"resource": room}),
+		}),
+	}}
+	if err := PreparePlanning(plan); err != nil {
+		t.Fatal(err)
+	}
+	if err := plan.resolveIdentities(map[string]string{source: local}, local); err != nil {
+		t.Fatal(err)
+	}
+	data, err := plan.RecordRows(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]ArchiveRow{}
+	windows := map[string]bool{}
+	for _, r := range data {
+		byID[r.Ref.ID] = r
+		if r.Ref.Object == "ResourceWorkingHours" {
+			hours := r.Data.Columns
+			if len(r.Data.Relations["resource"]) != 1 || r.Data.Relations["resource"][0].ID != person {
+				t.Fatal(r)
+			}
+			windows[hours["name"].(string)] = true
+		}
+	}
+	if len(windows) != 2 || !windows["7 23:00-24:00"] || !windows["1 00:00-01:00"] {
+		t.Fatal(windows)
+	}
+	if byID[room].Data.Columns["kind"] != "place" || byID[person].Data.Columns["kind"] != "person" || byID[room].Data.Columns["capacity"] != int64(3) || byID[person].Data.Columns["wipLimit"] != int64(2) {
+		t.Fatal(byID[person], byID[room])
+	}
+	for _, check := range []struct{ id, key, want string }{{person, "contact", local}, {task, "assignee", local}, {booking, "performer", person}, {booking, "task", task}, {slot, "resource", person}} {
+		links := byID[check.id].Data.Relations[check.key]
+		if len(links) != 1 || links[0].ID != check.want {
+			t.Fatal(check, links)
+		}
+	}
+	generated := byID[single].Data.Relations["booking"]
+	if len(generated) != 1 || generated[0].ID == booking || byID[generated[0].ID].Data.Columns["start"] != start {
+		t.Fatal(generated)
+	}
+	if !slices.Contains(plan.Warnings, "legacy_permission") || !slices.Contains(plan.Warnings, "legacy_planning") {
+		t.Fatal(plan.Warnings)
+	}
+}
+
+func TestPreparePlanningRejectsInvalidOrConflictingHours(t *testing.T) {
+	for _, bad := range []string{"1 00:00-00:00", "0 09:00-09:30", "8 10:00-11:00", "1 10:00-24:05", "2 24:00-14:00", "1 15:60-16:00", "1 10:30-11:00 x"} {
+		if _, ok := splitWeeklyHours(bad); ok {
+			t.Fatal(bad)
+		}
+	}
+	if day, ok := splitWeeklyHours("1 10:00-00:00"); !ok || !slices.Equal(day, []planning.WorkingHours{{Weekday: 1, StartMinute: 600, EndMinute: 1440}}) {
+		t.Fatal(day)
+	}
+	section, resource, id := records.NewID(), records.NewID(), records.NewID()
+	group := taskCatalogueRow(section, "Spaces")
+	property(group, "values")["kind"] = "place"
+	room := taskCatalogueRow(resource, "Studio")
+	if err := taskLink(room, "section", section); err != nil {
+		t.Fatal(err)
+	}
+	maps.Copy(property(room, "values"), map[string]any{"capacity": 1, "workingHours": []string{"1 10:00-12:00"}, "timeZone": "UTC"})
+	slot := taskCatalogueRow(id, "Call")
+	if err := taskLink(slot, "resource", resource); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		quantity int
+		start    string
+	}{{2, "2026-03-02T10:00:00Z"}, {1, "2026-03-02T09:00:00Z"}} {
+		maps.Copy(property(slot, "values"), map[string]any{"startAt": test.start, "scheduledEndAt": "2026-03-02T12:00:00Z", "quantity": test.quantity})
+		plan := &RestorePlan{Sections: map[string][]byte{"records:PlanningResource": entityJSON(map[string]any{resource: room}), "records:ResourceSection": entityJSON(map[string]any{section: group}), "records:Occupancy": entityJSON(map[string]any{id: slot})}}
+		issues := records.ValidationIssues(PreparePlanning(plan))
+		if len(issues) != 1 || issues[0].Code != "legacy_planning" {
+			t.Fatal(test, issues)
+		}
+	}
+}

@@ -1,0 +1,295 @@
+import { Tabs } from '@base-ui/react/tabs'
+import { useLingui } from '@lingui/react'
+import { IconCalendar, IconChartGantt, IconLayoutKanban, IconList, IconListTree, IconPlus, IconRefresh, IconSettings, IconUsers } from '@tabler/icons-react'
+import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { lazy, Suspense, useContext, useMemo, useState } from 'react'
+import { PreferencesContext } from './preferences'
+import { localDateTime } from './field-display'
+import { queryRecords, RecordRequestError, recordRow, request, taskPage, type RecordRow } from '../records'
+import { ButtonControl } from '../ui/ActionControls'
+import { ActionMenu, type Command } from '../ui/ActionMenu'
+import { MoreButton } from '../ui/MoreButton'
+import { ViewTab, viewTabButton, ViewTabList } from '../ui/ViewTabs'
+import { calendarFormats } from '../ui/calendar-values'
+import { Alert } from '../ui/feedback/Feedback'
+import { RecordLine } from '../ui/records/RecordLine'
+import { RecordList } from '../ui/records/RecordList'
+import { ShellLoading } from '../ui/shell/ShellLoading'
+import { capabilities, quiet, schemaQuery, useLabels, useSubject } from './runtime'
+import type { CatalogItem } from './schema'
+import { boardFields } from './board-model'
+import { calendarFields } from './calendar-model'
+import { contextTargets, TaskCatalog, TaskContext } from './TaskCatalog'
+import { useTaskEditor } from './TaskEditor'
+import { editableTaskField, taskName as title, taskObjects, taskScopes as scopes, type TaskMode } from './task-model'
+import { taskOrder } from './task-order'
+import { useTaskPlan } from './task-plan'
+
+const Board = lazy(() => import('./Boards').then(module => ({ default: module.Board })))
+const Calendar = lazy(() => import('./Calendar').then(module => ({ default: module.Calendar })))
+const TaskGantt = lazy(() => import('./TaskGantt').then(module => ({ default: module.TaskGantt })))
+
+function position(row: RecordRow) {
+  return typeof row.values.position === 'number' ? row.values.position : Number.MAX_SAFE_INTEGER
+}
+
+type Entry = { id: string; label: string; folder?: string; folderName?: string }
+async function taskLists(csrfToken: string, signal: AbortSignal, folders: boolean): Promise<Entry[]> {
+  const rows = new Map<string, RecordRow>()
+  const cursors = new Set<string>()
+  let cursor: string | undefined
+  do {
+    const page = await queryRecords('TaskList', {
+      cursor, limit: 200, fields: folders ? ['name', 'position', 'folder'] : ['name', 'position'],
+      includeAvatar: false, includeCover: false,
+    }, csrfToken, signal).catch(error => {
+      if (folders && error instanceof RecordRequestError && [400, 403].includes(error.status)) return undefined
+      throw error
+    })
+    if (!page) return taskLists(csrfToken, signal, false)
+    for (const row of page.items) rows.set(row.id, row)
+    cursor = page.nextCursor
+    if (cursor && cursors.has(cursor)) throw new RecordRequestError(409)
+    if (cursor) cursors.add(cursor)
+  } while (cursor)
+  return [...rows.values()]
+    .sort((a, b) => position(a) - position(b) || a.id.localeCompare(b.id))
+    .map(row => {
+      const { folderId: folder, folderName } = row.values
+      const entry = { id: row.id, label: title(row) }
+      return typeof folder === 'string' && typeof folderName === 'string' ? { ...entry, folder, folderName } : entry
+    })
+}
+
+export function useTaskLists(enabled: boolean, csrfToken: string, listsVisible = true, folders = false) {
+  const { i18n } = useLingui()
+  const subject = useSubject()
+  const result = useQuery({
+    ...quiet, enabled: enabled && listsVisible, queryKey: ['crm', 'task-lists', subject, folders],
+    queryFn: ({ signal }) => taskLists(csrfToken, signal, folders),
+  })
+  const items: Entry[] = enabled ? scopes.map(id => ({ id, label: i18n._('tasks.' + id) })) : []
+  if (enabled && listsVisible && result.isSuccess) items.push(...result.data)
+  const sections = new Map<string, Entry[]>([['', []]])
+  for (const item of items) {
+    const folder = item.folder ?? ''
+    if (!sections.has(folder)) sections.set(folder, [])
+    sections.get(folder)!.push(item)
+  }
+  return { items, sections, isLoading: result.isLoading, isError: result.isError, error: result.error, refetch: result.refetch }
+}
+
+type Props = { dark: boolean; csrfToken: string; scope: string; open: (id: string) => void; catalog?: CatalogItem[] }
+type Setup = CatalogItem & { object: typeof taskObjects[number] }
+
+export function Tasks({ dark, csrfToken, scope, open, catalog = [] }: Props) {
+  const { t, i18n, action, problem } = useLabels(dark)
+  const text = (key: string) => i18n._('tasks.' + key)
+  const subject = useSubject()
+  const client = useQueryClient()
+  const item = catalog.find(entry => entry.object === 'Task')
+  const schema = useQuery({ ...schemaQuery(subject, 'Task', i18n.locale), enabled: !!item })
+  const descriptor = schema.data
+  const byList = !scopes.includes(scope) && recordRow.shape.id.safeParse(scope).success
+  const setup = catalog.filter((entry): entry is Setup => taskObjects.some(key => key === entry.object) &&
+    (entry.actions.includes('create') || entry.actions.includes('update')))
+  const [manager, manage] = useState<Setup>()
+  const [context, link] = useState<RecordRow>()
+  const targets = contextTargets(catalog)
+  const [view, switchView] = useState('list')
+  const editor = useTaskEditor({ dark, csrfToken })
+  const [hierarchical, setHierarchical] = useState(true)
+  // Gantt and resource planning reuse these pages for their loading progress.
+  const timelineScope = !!item && (scope === 'all' || byList)
+  const result = useInfiniteQuery({
+    ...quiet, queryKey: ['crm', 'task-workspace', subject, scope], initialPageParam: 0,
+    queryFn: async ({ pageParam: offset, signal }) => {
+      const byList = !scopes.includes(scope)
+      if (byList && !recordRow.shape.id.safeParse(scope).success) throw new RecordRequestError(404)
+      const selection = byList ? { scope: 'list', id: scope } : { scope }
+      const body = { ...selection, limit: 50, offset, includeTotal: timelineScope && offset === 0 || undefined }
+      const page = taskPage.parse(await request('tasks/query', { method: 'POST', csrfToken, body }, signal))
+      if (page.nextOffset !== undefined && page.nextOffset <= offset) throw new RecordRequestError(409)
+      return page
+    },
+    getNextPageParam: page => page.nextOffset,
+  })
+  const pages = result.data?.pages ?? []
+  // Rows can cross an offset between reads. Render each ID only once and
+  // attach a child only when its parent is present in the loaded projection.
+  const { records, rows, unseen } = useMemo(() => {
+    const records = new Map<string, RecordRow>()
+    const unseen = new Set<string>()
+    for (const page of result.data?.pages ?? []) {
+      for (const row of page.items) {
+        records.set(row.id, row)
+        if (page.unseen?.includes(row.id)) unseen.add(row.id)
+        else unseen.delete(row.id)
+      }
+    }
+    return { records, rows: [...records.values()], unseen }
+  }, [result.data])
+  const rights = useQueries({ queries: descriptor && item?.actions.includes('update') ? pages.map(page => {
+    const ids = page.items.map(row => row.id)
+    return {
+      ...quiet, enabled: ids.length > 0, queryKey: ['crm', 'rights', 'Task', descriptor.revision, ids, page.items.map(row => row.version)],
+      queryFn: async ({ signal }: { signal: AbortSignal }) => {
+        const result = capabilities.parse(await request('records/Task/capabilities', {
+          method: 'POST', csrfToken, body: { ids },
+        }, signal))
+        if (result.revision !== descriptor.revision) throw new RecordRequestError(409)
+        return result.items
+      },
+    }
+  }) : [] })
+  const grants = new Map(rights.flatMap(page => page.isError ? [] : page.data ?? []).map(row => [row.id, row]))
+  const seen = useMutation({
+    ...quiet,
+    mutationFn: (row: RecordRow) => request('tasks/seen', { method: 'POST', csrfToken, body: { id: row.id, version: row.version } }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['crm', 'task-workspace'] }),
+  })
+  const canCreate = item?.actions.includes('create') && descriptor && editableTaskField(descriptor, 'name', true) &&
+    (!byList || editableTaskField(descriptor, 'list', true))
+  const quick = (parent?: RecordRow) => {
+    const list = parent?.values.listId ?? (byList ? scope : undefined)
+    editor.create({ object: 'Task', initial: {
+      ...(list ? { listId: list } : {}),
+      ...(parent ? { parentTaskId: parent.id } : {}),
+      ...(!parent && (scope === 'inbox' || scope === 'digest') && subject ? { assigneeId: subject } : {}),
+    } })
+  }
+  function commands(row: RecordRow) {
+    const rights = grants.get(row.id)
+    const update = rights?.version === row.version && rights.actions.includes('update')
+    const relate = update && rights?.actions.includes('relate')
+    const items: Command[] = []
+    function add(id: string, onClick: () => void) {
+      items.push({ id, label: text(id), onClick })
+    }
+    const edit = (mode: TaskMode) => add(mode, () => editor.show({ object: 'Task', mode, row }))
+    if (unseen.has(row.id)) add('markSeen', () => seen.mutate(row))
+    if (canCreate && descriptor && editableTaskField(descriptor, 'parentTask', true)) add('subtask', () => quick(row))
+    if (update && descriptor) {
+      const writable = (name: string) => editableTaskField(descriptor, name, false)
+      if (writable('status')) edit(['completed', 'cancelled'].includes(String(row.values.status)) ? 'reopen' : 'complete')
+      if (writable('name') || writable('assignee')) edit('organize')
+      if (writable('start') || writable('deadline')) edit('schedule')
+      if (relate && writable('predecessors')) edit('dependencies')
+      if (relate && writable('list')) edit('move')
+      if (relate && targets.length) add('context', () => link(row))
+    }
+    return items
+  }
+  const { timeZone } = useContext(PreferencesContext)
+  const date = calendarFormats[i18n.locale === 'ru' ? 'ru' : 'en']
+  const plan = useTaskPlan({ schema: descriptor, dark, csrfToken, records, grants,
+    loading: result.isFetching, reload: () => void result.refetch() })
+  const reload = plan.refresh
+  const more = () => void result.fetchNextPage()
+  const options = text('options')
+  // An inbox or digest has server-side visibility and time rules. Never
+  // substitute an unfiltered presentation when an exact scope is unavailable.
+  const allowedView = scope === 'all' || byList && descriptor?.fields.list?.attributes.some(attr =>
+    attr.key === 'listId' && attr.operators?.includes('eq'))
+  const criteria = byList ? { filter: { field: 'listId', op: 'eq', value: scope } } : {}
+  const board = descriptor && allowedView && boardFields(descriptor).length > 0
+  const calendar = descriptor && allowedView && calendarFields(descriptor).length > 0
+  const gantt = timelineScope && descriptor?.fields.start?.type === 'datetime' &&
+    descriptor.fields.end?.type === 'datetime'
+  const selected = view === 'board' && board || view === 'calendar' && calendar ||
+    (view === 'gantt' || view === 'planning') && gantt ? view : 'list'
+  const loadState = result.isError ? <>
+    <Alert dark={dark} tone="error" title={problem(result.error)} />
+    <ButtonControl label={t('retry')} appearance={action} disabled={result.isFetching}
+      onClick={result.isFetchNextPageError ? more : reload} />
+  </> : result.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : null
+  const error = seen.error ?? schema.error ?? rights.find(page => page.isError)?.error
+  const order = taskOrder(descriptor, records, grants, hierarchical, result.hasNextPage)
+  const hierarchy = hierarchical ? {
+    parentId: (row: RecordRow) => typeof row.values.parentTaskId === 'string' ? row.values.parentTaskId : undefined,
+    completed: (row: RecordRow) => row.values.status === 'completed',
+    countLabel: text('subtasks'), expandAllLabel: text('expandAll'), collapseAllLabel: text('collapseAll'),
+    toggleLabel: (row: RecordRow, expanded: boolean) => text(expanded ? 'collapse' : 'expand') + ' ' + title(row),
+  } : undefined
+  const listProps = rows.some(order.canMove) ? {
+    readOnly: false as const,
+    hierarchy: hierarchy && { ...hierarchy, rootLabel: text('root'), canAccept: order.canAccept },
+    moveLabel: (row: RecordRow) => text('move') + ' · ' + title(row),
+    canMove: (row: RecordRow) => !plan.busy && !editor.busy && order.canMove(row),
+    onReorder: (row: RecordRow, siblings: readonly RecordRow[], index: number, parent?: RecordRow) =>
+      plan.propose(order.change(row, siblings, index, parent)),
+  } : { readOnly: true as const, hierarchy }
+  return <Tabs.Root value={selected} onValueChange={value => switchView(String(value))}
+    className="@container flex min-h-0 min-w-0 flex-1 flex-col">
+    <div className="flex flex-wrap items-center justify-between gap-1">
+    <ViewTabList label={t('tasks')} reveal={selected}>
+      <ViewTab active={selected === 'list'} value="list" name={text('list')} icon={IconList}
+        actions={<ActionMenu label={options} appearance={action} trigger={<MoreButton {...viewTabButton} aria-label={options} />}
+          items={[
+            { id: 'hierarchy', label: text(hierarchical ? 'flat' : 'hierarchy'), icon: hierarchical ? <IconList /> : <IconListTree />,
+              onClick: () => setHierarchical(value => !value) },
+            { id: 'reload', label: t('reload'), icon: <IconRefresh />, disabled: plan.busy, onClick: reload },
+          ]} />} />
+      {board && <ViewTab active={selected === 'board'} value="board" name={text('boardView')} icon={IconLayoutKanban} />}
+      {calendar && <ViewTab active={selected === 'calendar'} value="calendar" name={text('calendar')} icon={IconCalendar} />}
+      {gantt && <ViewTab active={selected === 'gantt'} value="gantt" name={text('gantt')} icon={IconChartGantt} />}
+      {gantt && <ViewTab active={selected === 'planning'} value="planning" name={text('planning')} icon={IconUsers} />}
+    </ViewTabList>
+    <div className="flex items-center gap-1 pe-2">
+      {canCreate && <ButtonControl label={text('quick')} appearance={action} leading={<IconPlus />}
+        disabled={editor.busy} onClick={() => quick()} />}
+      {!!setup.length && <ActionMenu label={text('setup')} appearance={action}
+        trigger={<ButtonControl label={text('setup')} appearance={action} iconOnly leading={<IconSettings />} />}
+        items={setup.map(entry => ({ id: entry.object, label: text(entry.object), onClick: () => manage(entry) }))} />}
+    </div>
+    </div>
+    {error && <div className="flex items-center gap-1">
+      <Alert dark={dark} tone="error" title={problem(error)} />
+      <ButtonControl label={t('retry')} appearance={action} onClick={() => {
+        if (seen.isError) seen.mutate(seen.variables)
+        if (schema.isError) void schema.refetch()
+        for (const page of rights) if (page.isError) void page.refetch()
+      }} />
+    </div>}
+    {editor.content}
+    {manager && <TaskCatalog item={manager} dark={dark} csrfToken={csrfToken} close={() => manage(undefined)} />}
+    {context && targets.length > 0 && <TaskContext row={context} dark={dark} csrfToken={csrfToken} targets={targets} close={() => link(undefined)} />}
+    {selected !== 'list' && descriptor && <Tabs.Panel value={selected} className="flex min-h-0 flex-1 flex-col">
+      <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+        {selected === 'board' ? <Board dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} item={item}
+          options={{ groupBy: 'status' }} criteria={criteria} /> :
+          selected === 'calendar' ? <Calendar dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} criteria={criteria} /> :
+          loadState ?? <TaskGantt key={scope} dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} combined={selected === 'planning'}
+            catalog={catalog} rows={rows} grants={grants} reload={reload} loading={result.isFetching}
+            total={pages[0]?.total} more={result.hasNextPage ? more : undefined} />}
+      </Suspense>
+    </Tabs.Panel>}
+    <Tabs.Panel value="list" className="flex min-h-0 flex-1 flex-col gap-2 p-2">
+      {plan.feedback}
+      {loadState ?? <>
+        <RecordList {...listProps} key={scope} label={t('tasks')} emptyLabel={text('empty')} data={rows} rowId={row => row.id}>
+          {(row, branch) => {
+            const { description, status, deadline } = row.values
+            const due = typeof deadline === 'string' && Date.parse(deadline)
+            const known = typeof status === 'string' && ['open', 'in_progress', 'completed', 'cancelled'].includes(status)
+            const actions = commands(row)
+            const menu = text('actions') + ' · ' + title(row)
+            return <><RecordLine layout="twoLines" title={title(row)} branch={branch} onOpen={() => {
+              if (unseen.has(row.id) && item) seen.mutate(row)
+              open(row.id)
+            }}
+              status={known && text(status)} detail={typeof description === 'string' && description}
+              reference={typeof row.values.listName === 'string' && row.values.listName}
+              person={typeof row.values.assigneeName === 'string' && row.values.assigneeName} amount={unseen.has(row.id) && text('new')}
+              date={typeof deadline === 'string' && typeof due === 'number' && Number.isFinite(due) &&
+                <time dateTime={deadline}>{date.display(localDateTime(new Date(due).toISOString(), timeZone))}</time>} />
+              {!!actions.length && <ActionMenu label={menu} items={actions} appearance={action}
+                trigger={<MoreButton aria-label={menu} disabled={editor.busy} />} />}
+            </>
+          }}
+        </RecordList>
+        {result.hasNextPage && <ButtonControl label={t('more')} appearance={action} disabled={result.isFetching} onClick={more} />}
+      </>}
+    </Tabs.Panel>
+  </Tabs.Root>
+}

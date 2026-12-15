@@ -1,0 +1,226 @@
+import { I18nProvider } from '@lingui/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { Editor } from '@tiptap/react'
+import userEvent from '@testing-library/user-event'
+import { createRef, type ReactNode } from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { createI18n } from '../i18n'
+import { Activity } from './Activity'
+import { Presence } from './Presence'
+
+const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+const parent = 'ce9100b6-47f4-4d37-b6ee-000000000001'
+const fileId = 'ce9100b6-47f4-4d37-b6ee-000000000002'
+const name = { type: 'short_text', create: true, update: true, multiple: false, settings: { label: 'Subject' },
+  attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true }] }
+const schema = { object: 'Album', revision: 'r1', maxHops: 1, titleField: 'name', fields: { name } }
+const props = { schema, id, dark: false, csrfToken: 'csrf' }
+const root = '/api/web/records/Album/' + id
+const createdAt = '2026-03-08T12:00:00Z'
+
+function mount(content: ReactNode) {
+  return render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    {content}
+  </QueryClientProvider></I18nProvider>)
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+it('requests older pages to focus a linked comment, stages the reply file once and keeps the entire command on retry', async () => {
+  const submitted: object[] = []
+  const uploads: Blob[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url.startsWith('/api/web/attachments?')) {
+      const params = new URL(url, location.href).searchParams
+      expect(Object.fromEntries(params)).toEqual({ object: 'Album', recordId: id, field: '$comment', name: 'test.txt' })
+      expect(new Headers(init.headers).get('Content-Type')).toBe('application/octet-stream')
+      uploads.push(init.body as Blob)
+      return Response.json({ id: fileId })
+    }
+    if (url === root + '/comments?before=earlier%2B%2F') {
+      return Response.json({ items: [{ id: parent, text: 'Original', createdAt }] })
+    }
+    expect(url).toBe(root + '/comments')
+    if (init.method === 'GET') return Response.json({
+      items: [{ id: fileId, text: 'Newest', createdAt, replyTo: parent }], nextCursor: 'earlier+/',
+    })
+    expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf')
+    submitted.push(JSON.parse(String(init.body)))
+    if (submitted.length === 1) throw new Error('lost response')
+    return Response.json(submitted[0], { status: 201 })
+  })
+  const { container } = mount(<Activity {...props} widget="comments" focusComments={parent} />)
+  const article = (await screen.findByText('Original')).closest('article')!
+  await waitFor(() => expect(article).toHaveFocus())
+  await userEvent.click(within(article).getByRole('button', { name: 'Reply' }))
+  const text = screen.getByRole('textbox', { name: 'Record comment' })
+  expect(text).toHaveFocus()
+  const file = new File(['hello'], 'test.txt')
+  await userEvent.upload(container.querySelector<HTMLInputElement>('input[type=file]')!, file)
+  await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+  expect(await screen.findByRole('alert')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Retry sending' }))
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  expect(uploads).toEqual([file])
+  expect(submitted).toHaveLength(2)
+  expect(submitted[1]).toEqual(submitted[0])
+  expect(submitted[0]).toEqual({ id: expect.any(String), text: '', replyTo: parent, attachments: [fileId] })
+})
+
+it('counts UTF-8 bytes and requires a successful reload after a conflicting comment', async () => {
+  const attempts: string[] = []
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    if (init.method === 'GET') return Response.json({ items: [] })
+    attempts.push(JSON.parse(String(init.body)).id)
+    return Response.json({}, { status: attempts.length === 1 ? 409 : 201 })
+  })
+  mount(<Activity {...props} widget="comments" />)
+  const text = await screen.findByRole('textbox', { name: 'Record comment' })
+  const editor = 'editor' in text && text.editor
+  if (!(editor instanceof Editor)) throw Error('Comment editor missing')
+  act(() => text.focus())
+  const send = screen.getByRole('button', { name: 'Send' })
+  act(() => { editor.commands.setContent('я'.repeat(8193)) })
+  expect(send).toBeDisabled()
+  act(() => { editor.commands.setContent('я'.repeat(8192)) })
+  expect(send).toBeEnabled()
+  fireEvent.keyDown(text, { key: 'Enter', shiftKey: true })
+  expect(attempts).toEqual([])
+  expect(send).toBeDisabled()
+  act(() => { editor.commands.setContent('я'.repeat(8192)) })
+  fireEvent.keyDown(text, { key: 'Enter' })
+  const reload = await screen.findByRole('button', { name: 'Refresh' })
+  expect(send).toBeDisabled()
+  await userEvent.click(reload)
+  act(() => text.focus())
+  await waitFor(() => expect(send).toBeEnabled())
+  await userEvent.click(send)
+  await waitFor(() => expect(text).toHaveTextContent(/^$/))
+  expect(new Set(attempts).size).toBe(2)
+})
+
+it('preserves the field filter when paging the projected history', async () => {
+  const paths: string[] = []
+  vi.stubGlobal('fetch', async (url: string) => {
+    paths.push(url)
+    if (url.includes('before=3')) return Response.json({ items: [{
+      eventId: 2, at: createdAt, action: 'update', before: { name: 'Sunday' }, after: { name: 'Monday' },
+    }], nextBefore: 2 })
+    if (url.includes('before=2')) return Response.json({}, { status: 403 })
+    return Response.json({ items: [{
+      eventId: 3, at: createdAt, action: 'update', before: { name: 'Monday' }, after: { name: 'Tuesday' },
+    }], nextBefore: 3 })
+  })
+  mount(<Activity {...props} widget="history" />)
+  expect(await screen.findByRole('listitem')).toHaveTextContent('Subject · Monday → Tuesday')
+  const filter = screen.getByRole('button', { name: 'Filter' })
+  expect(filter).toHaveAttribute('aria-expanded', 'false')
+  await userEvent.click(filter)
+  await userEvent.click(screen.getByRole('combobox', { name: 'Field' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Subject' }))
+  await userEvent.click(filter)
+  expect(filter).toHaveAttribute('aria-expanded', 'false')
+  await userEvent.click(await screen.findByRole('button', { name: 'More' }))
+  await waitFor(() => expect(paths).toContain(root + '/history?field=name&before=3'))
+  expect(await screen.findByText(/Subject · Sunday → Monday/)).toBeVisible()
+  expect(screen.getAllByRole('listitem')).toHaveLength(2)
+  await userEvent.click(screen.getByRole('button', { name: 'More' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Access denied')
+  expect(screen.queryByRole('listitem')).toBeNull()
+})
+
+it('keeps the root identity when opening comment files and renders the authorized download', async () => {
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    expect(url).toBe(root + '/attachment-tree')
+    const { field } = JSON.parse(String(init.body))
+    return Response.json({
+      maxDepth: 3, items: field === '$comment' ? [{ kind: 'file', id: fileId, name: 'invoice.csv', size: 20 }] :
+        [{ kind: 'comments', field: '$comment' }],
+    })
+  })
+  mount(<Activity {...props} widget="files" />)
+  const folder = await screen.findByRole('row', { name: 'Comments' })
+  expect(folder).toHaveAttribute('aria-expanded', 'false')
+  await userEvent.click(folder)
+  const download = await screen.findByLabelText('Download invoice.csv')
+  expect(download).toHaveAttribute('href', '/api/web/attachments/' + fileId)
+  expect(download).toHaveAttribute('download')
+  await userEvent.click(folder)
+  await waitFor(() => expect(screen.queryByLabelText('Download invoice.csv')).toBeNull())
+})
+
+it('pages a related folder on demand and drops its whole projection on a denied response', async () => {
+  const path = [{ field: 'artists', object: 'Artist', id: parent }]
+  const requests: object[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    expect(url).toBe(root + '/attachment-tree')
+    const body = JSON.parse(String(init.body))
+    requests.push(body)
+    if (body.offset) return Response.json({}, { status: 403 })
+    if (body.field === 'artists') return Response.json({ maxDepth: 3, items: [{ kind: 'record', object: 'Artist', id: parent, name: 'Band' }] })
+    if (body.field === 'docs') return Response.json({
+      maxDepth: 3, items: [{ kind: 'file', id: fileId, name: 'invoice.csv', size: 20 }], nextOffset: 1,
+    })
+    return Response.json({ maxDepth: 3, items: body.path ? [{ kind: 'attachments', field: 'docs', label: 'Documents' }]
+      : [{ kind: 'relation', field: 'artists', label: 'Artists' }] })
+  })
+  mount(<Activity {...props} widget="files" />)
+  const folder = await screen.findByRole('row', { name: 'Artists' })
+  expect(requests).toEqual([{ offset: 0 }])
+  await userEvent.click(folder)
+  await userEvent.click(await screen.findByRole('row', { name: 'Band' }))
+  await userEvent.click(await screen.findByRole('row', { name: 'Documents' }))
+  expect(await screen.findByLabelText('Download invoice.csv')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'More' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Access denied')
+  expect(screen.queryByLabelText('Download invoice.csv')).toBeNull()
+  expect(requests).toEqual([{ offset: 0 }, { field: 'artists', offset: 0 }, { path, offset: 0 },
+    { path, field: 'docs', offset: 0 }, { path, field: 'docs', offset: 1 }])
+})
+
+it('renders only projected task details, pages in context and opens a task without offering a write', async () => {
+  const open = vi.fn()
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    expect(url).toBe('/api/web/tasks/query')
+    const body = JSON.parse(String(init.body))
+    expect(body).toMatchObject({ scope: 'context', object: schema.object, id })
+    if (body.offset === 1) return Response.json({ items: [{ id: fileId, version: 1, values: { name: 'Mix' } }] })
+    return Response.json({ items: [{
+      id: parent, version: 1, values: { name: 'Record', status: 'in_progress', deadline: createdAt, assigneeName: 'Hidden' },
+      ruleStates: { assignee: { visible: false } },
+    }], nextOffset: 1 })
+  })
+  mount(<Activity {...props} widget="tasks" onOpen={open} />)
+  const list = await screen.findByRole('list', { name: 'Tasks' })
+  expect(list).toHaveTextContent('In progress')
+  expect(list).toHaveTextContent('2026')
+  expect(list).not.toHaveTextContent('Hidden')
+  expect(list).not.toHaveTextContent('Unassigned')
+  expect(screen.queryByRole('checkbox')).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'More' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Mix' }))
+  expect(screen.getAllByRole('listitem')).toHaveLength(2)
+  expect(open).toHaveBeenCalledWith('Task', fileId)
+})
+
+it('reports focus for editable record fields only, clears it on blur and deduplicates viewers', async () => {
+  const panel = createRef<HTMLDivElement>()
+  const report = vi.fn()
+  const discussion = { report, peers: [{ userId: parent }, { userId: parent, field: 'name' }], comments: 0, personal: 0 }
+  const { unmount } = mount(<div ref={panel}>
+    <Presence {...props} discussion={discussion} panel={panel} writable />
+    <div data-placement="name"><input aria-label="Subject" /></div>
+    <div data-placement="comments"><textarea aria-label="Discussion" /></div>
+  </div>)
+  expect(screen.getByRole('button', { name: 'Viewing this record · 1' })).toBeVisible()
+  const subject = screen.getByLabelText('Subject')
+  subject.focus()
+  await waitFor(() => expect(report).toHaveBeenLastCalledWith('name'))
+  screen.getByLabelText('Discussion').focus()
+  await waitFor(() => expect(report).toHaveBeenLastCalledWith(''))
+  subject.focus()
+  await waitFor(() => expect(report).toHaveBeenLastCalledWith('name'))
+  unmount()
+  expect(report.mock.calls).toEqual([['name'], [''], ['name'], ['']])
+})

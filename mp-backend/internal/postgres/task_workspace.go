@@ -1,0 +1,252 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"slices"
+
+	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/tasks"
+)
+
+var _ tasks.Repository = (*RecordRepository)(nil)
+
+func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal, q tasks.Query) (tasks.Page, error) {
+	if !q.Valid() {
+		return tasks.Page{}, records.ErrInvalid
+	}
+	if q.Limit == 0 {
+		q.Limit = records.DefaultPageSize
+	}
+	var page tasks.Page
+	err := r.run(ctx, p, func(t *recordTx) error {
+		if err := t.allow("Task", "read"); err != nil {
+			return err
+		}
+		plan := t.baseSelection("Task")
+		plan.skipHints = true
+		var required []string
+		switch q.Scope {
+		case "inbox", "digest":
+			required = []string{"assigneeId", "status"}
+			plan.from += " AND o." + attr("assigneeId") + "=" + addArg(&plan.args, p.SubjectID) + " AND o." + attr("status") + " NOT IN ('cancelled','completed')"
+			if q.Scope == "digest" {
+				required = append(required, "deadline")
+				plan.from += " AND o." + attr("deadline") + "<=" + addArg(&plan.args, t.evaluationTime) + "::timestamptz+interval '24 hours'"
+			}
+		case "children", "list", "board":
+			field := map[string]string{"list": "listId", "board": "boardId", "children": "parentTaskId"}[q.Scope]
+			obj := map[string]string{"list": "TaskList", "board": "TaskBoard", "children": "Task"}[q.Scope]
+			if err := t.readableTarget(records.Ref{Object: obj, ID: q.ID}); err != nil {
+				return err
+			}
+			required = []string{field}
+			plan.from += " AND o." + attr(field) + "=" + addArg(&plan.args, q.ID)
+		case "context":
+			if err := t.taskContextAccess(records.Ref{Object: q.Object, ID: q.ID}, false); err != nil {
+				return err
+			}
+			plan.from += " AND EXISTS (SELECT FROM " + taskContexts + " tc WHERE tc.task_id=o.id AND tc.context_id=" + addArg(&plan.args, q.ID) + ")"
+		}
+		for _, a := range t.cat.Attributes("Task") {
+			if slices.Contains(required, a.Key) {
+				guard, err := t.queryVisibility("Task", a, &plan.args)
+				if err != nil {
+					return err
+				}
+				plan.from += " AND " + guard
+			}
+		}
+		// Count the authorized selection even if the offset is past the last row.
+		if q.IncludeTotal {
+			var total int64
+			if err := t.QueryRow(t.ctx, "SELECT count(*)"+plan.tables+plan.from, plan.args...).Scan(&total); err != nil {
+				return err
+			}
+			page.Total = &total
+		}
+		if t.decisions["Task"].PermitsValue("read", metadata.ScopeAll, "position", "position") {
+			plan.from += " ORDER BY o." + attr("position") + " NULLS LAST,o.id"
+		} else {
+			plan.from += " ORDER BY o.id"
+		}
+		plan.from += " LIMIT " + addArg(&plan.args, q.Limit+1) + " OFFSET " + addArg(&plan.args, q.Offset)
+		rows, err := t.loadSelection("Task", &plan, false)
+		if err != nil {
+			return err
+		}
+		if len(rows) > q.Limit {
+			next := q.Offset + q.Limit
+			page.NextOffset = &next
+			rows = rows[:q.Limit]
+		}
+		page.Items = rows
+		var assigned []string
+		for _, row := range rows {
+			if row.Values["assigneeId"] == p.SubjectID {
+				assigned = append(assigned, row.ID)
+			}
+		}
+		if len(assigned) == 0 {
+			return nil
+		}
+		unseen, err := t.Query(ctx, "SELECT id::text FROM "+taskState+" WHERE id=ANY($1::text[]::uuid[]) AND assignee=$2 AND seen_at IS NULL ORDER BY id", assigned, p.SubjectID)
+		if err != nil {
+			return err
+		}
+		defer unseen.Close()
+		for unseen.Next() {
+			var id string
+			if err := unseen.Scan(&id); err != nil {
+				return err
+			}
+			page.Unseen = append(page.Unseen, id)
+		}
+		return unseen.Err()
+	})
+	if err != nil {
+		return tasks.Page{}, err
+	}
+	return page, nil
+}
+
+var errTaskPreview = errors.New("discard task preview")
+
+// Apply the complete user-selected resolution in one transaction. Each
+// participant has its own record version, permissions and normal graph hooks.
+// The candidate can temporarily violate a dependency between two edits.
+func (r *RecordRepository) TaskPlan(ctx context.Context, p access.Principal, edits []tasks.Edit, preview bool) (tasks.Page, error) {
+	if !tasks.ValidEdits(edits) || preview && r.transaction != nil {
+		return tasks.Page{}, records.ErrInvalid
+	}
+	var page tasks.Page
+	err := r.runMutation(ctx, p, "Task", func(t *recordTx) error {
+		ids := make([]string, 0, len(edits))
+		for _, edit := range edits {
+			node := records.Node{Object: "Task", ID: edit.ID, Version: edit.Version, Values: edit.Values}
+			graph, err := records.CommandGraph(t.cat, node, nil)
+			if err != nil {
+				return err
+			}
+			if _, err = t.persistGraph(graph); err != nil {
+				return err
+			}
+			ids = append(ids, edit.ID)
+		}
+		if preview {
+			if err := t.validateTaskChanges(); err != nil {
+				return err
+			}
+			if err := t.scheduleTasks(true); err != nil {
+				return err
+			}
+			if err := t.validateResourceTasks(); err != nil {
+				return err
+			}
+		}
+		rows, err := t.readMany("Task", ids)
+		if err != nil {
+			return err
+		}
+		if len(rows) != len(ids) {
+			return records.ErrForbidden
+		}
+		byID := map[string]records.Row{}
+		for _, row := range rows {
+			byID[row.ID] = row
+		}
+		page.Items = make([]records.Row, 0, len(ids))
+		for _, id := range ids {
+			page.Items = append(page.Items, byID[id])
+		}
+		if preview {
+			return errTaskPreview
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, errTaskPreview) {
+		return tasks.Page{}, err
+	}
+	return page, nil
+}
+
+func (r *RecordRepository) TaskSeen(ctx context.Context, p access.Principal, id string, version int64) error {
+	if !records.ValidID(id) || version < 1 {
+		return records.ErrInvalid
+	}
+	return r.runMutation(ctx, p, "Task", func(t *recordTx) error {
+		row, err := t.read(records.Ref{Object: "Task", ID: id})
+		if err != nil {
+			return err
+		}
+		if row.Version != version {
+			return records.ErrVersionConflict
+		}
+		if row.Values["assigneeId"] != p.SubjectID {
+			return records.ErrForbidden
+		}
+		tag, err := t.Exec(ctx, "UPDATE "+taskState+" SET seen_at=coalesce(seen_at,statement_timestamp()) WHERE id=$1 AND assignee=$2", id, p.SubjectID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return records.ErrConflict
+		}
+		return nil
+	})
+}
+
+func (t *recordTx) taskContextAccess(target records.Ref, edit bool) error {
+	if !metadata.ValidObjectKey(target.Object) || !records.ValidID(target.ID) || !t.cat.ObjectUse(target.Object).ManualRelationTarget || target.Object == "User" || target.Object == "Group" || target.Object == "Role" {
+		return records.ErrInvalid
+	}
+	if err := t.readableTarget(target); err != nil {
+		return err
+	}
+	if edit {
+		return t.checkAccess(target, "relate", nil)
+	}
+	return nil
+}
+
+func (t *recordTx) checkTaskContextUpdate(task records.Ref) error {
+	if err := t.readableTarget(task); err != nil {
+		return err
+	}
+	if err := t.checkAccess(task, "relate", nil); err != nil {
+		return err
+	}
+	return t.checkAccess(task, "update", nil)
+}
+
+// CRM contexts are keyed by both identities. A custom object never needs
+// to author a relation targeting the protected factory task object.
+func (r *RecordRepository) TaskContext(ctx context.Context, p access.Principal, id string, version int64, target records.Ref, remove bool) error {
+	if !records.ValidID(id) || version < 1 {
+		return records.ErrInvalid
+	}
+	return r.runMutation(ctx, p, "Task", func(t *recordTx) error {
+		task := records.Ref{Object: "Task", ID: id}
+		if err := t.taskContextAccess(target, true); err != nil {
+			return err
+		}
+		if err := t.checkTaskContextUpdate(task); err != nil {
+			return err
+		}
+		current, err := t.recordVersion(task, true)
+		if err != nil {
+			return err
+		}
+		if current != version {
+			return records.ErrVersionConflict
+		}
+		stmt := "INSERT INTO " + taskContexts + " (task_id,context_id) VALUES($1,$2) ON CONFLICT DO NOTHING"
+		if remove {
+			stmt = "DELETE FROM " + taskContexts + " WHERE task_id=$1 AND context_id=$2"
+		}
+		_, err = t.Exec(ctx, stmt, id, target.ID)
+		return err
+	})
+}

@@ -1,30 +1,44 @@
 # Identity
 
-The ordinary metadata-backed User record is the public identity. [Identity contracts](../../app/server/src/mp_crm/core/identity/models.py) wrap that record for use by account services. The credential repository owns access to private password hashes. Profile and account administration consult authorized user state and use controlled commands for enabling, blocking and credential changes.
+The [factory User definition](../../mp-backend/resources/metadata/definition/objects/User.json) gives every CRM actor a record UUID. This ID identifies the actor across profile changes, assignments and audit history. The [IAM principal](../../mp-backend/internal/iam/principal.go) carries a verified subject into each operation. Request bodies cannot choose an acting account by supplying a User ID.
 
-[Invitation and password-reset services](../../app/server/src/mp_crm/core/identity) implement dedicated credential lifecycles. Both the normalized username and email identify the same password credential. User and role administration commands own account changes after setup.
+## Account types
 
-[Initial administrator setup](../../app/server/src/mp_crm/core/identity/initial_setup.py)
-creates the first human administrator through the ordinary User and credential
-commands. Deployment records setup as pending on a clean installation and closed
-when adopting an already installed database. Existing setup state survives
-version transitions and subsequent account changes. The registration form is
-available only while setup is pending and there are no human accounts. The
-system identity created during installation leaves registration available.
+| `User.userType` | Identity and authority |
+| --- | --- |
+| `user` | A human account signs in with a login and password. A [browser session](AUTHENTICATION.md#browser-sign-in) identifies the human. Administrator authority has its own durable grant. |
+| `api` | Each [API key](INTEGRATIONS.md#api-key-lifecycle) has a dedicated API User. Integration requests exercise that User's current rights within the key's scopes. It has no password login. |
+| `system` | [System](../../mp-backend/internal/iam/system.go) is the installed actor for system operations. It has a stable UUID, self-referencing initial audit links and no login credential. |
 
-The browser sends the account fields in a same-origin request. The account
-administration lock serializes submissions. One transaction creates the account
-and closes initial registration. Subsequent requests to the site show sign-in.
+Generic record commands cannot create or edit User accounts. [Registration and invitations](../../mp-backend/internal/postgres/accounts.go), profile operations, credential changes and API key management enforce their own rules. A display name can change independently of the login. The [credential store](../../mp-backend/internal/postgres/account_credentials.go) keeps password verifiers separate from visible User values.
 
-New human account addresses use email-validator without DNS checks. The account
-key is trimmed, lowercase ASCII with a dotted domain and an alphabetic suffix.
-Punycode stays in ASCII, and the complete address is limited to 254 characters.
-The validator rejects special-use domains such as `.test`, reserved domain labels
-and invalid IDNA. It also checks the length of the decoded IDNA form. Login and
-credential verification accept the syntax used by existing accounts. Profile edits
-and acceptance of a pending invitation keep the stored address.
-The browser checks basic mailbox shape locally. On submission of a new invitation,
-the create command returns failures from the account policy as a localized error
-on the email field and the browser keeps the draft for correction.
+A human administrator maintains `Role.users`, `Group.users` and `Group.roles`. A subject receives the union of current direct and group grants. The General role applies only through assignment. A role called Administrator does not confer the separate administrator grant. See [subjects and grants](ACL.md#subjects-and-grants) for membership and resource permissions.
 
-Virtual identities are also represented as User records. The system actor has a stable application identity. An integration identity has its own role and group assignments and API-key lifecycle, which remain separate from browser password and session management. See [authentication](AUTHENTICATION.md) and [authorization](ACL.md).
+## First administrator
+
+A clean [installation](GO_CLI.md#migrate) publishes the System identity and General role. The [registration service](../../mp-backend/internal/iam/registration.go) permits uninvited setup only while all of these conditions hold.
+
+- The permanent registration seal is open.
+- There are no human User records.
+- There are no business record identities. The business data check excludes User records and the factory General role.
+
+Keep the endpoint private until the intended operator has completed setup. Anyone who can reach the open registration endpoint and satisfy the registration requirements can claim the first administrator slot.
+
+`GET /api/web/iam/auth` reports the [browser entry state](AUTHENTICATION.md#browser-sign-in). `GET /api/web/iam/register` returns `{"firstAdminAvailable":true}` while setup is open. Both are hints. Neither reserves a slot.
+
+Send `POST /api/web/iam/register` with the trusted browser origin and a JSON object containing `name`, `email`, `login` and `password`. Use a full display name, an email address and a separate username. The display name follows the [profile rules](AUTHENTICATION.md#browser-profile-and-invitations-in-go). Omit `invitationKey` for first setup. The server checks availability before password hashing and again while holding the installation lock. Account creation, the initial administrator grant and closing registration commit together. A concurrent registration must pass the same checks. Deleting users or business data does not reopen a sealed installation.
+
+For invited registration, include `invitationKey` from the [invitation link](AUTHENTICATION.md#browser-profile-and-invitations-in-go) and the four fields. The [invitation preview](AUTHENTICATION.md#browser-profile-and-invitations-in-go) identifies the fixed value. The server verifies it before hashing and again when redeeming the key. Supplying the key always selects invitation redemption. The single-use invitation and the new human account commit together. Neither the inviter nor the recipient can use the registration body to select roles or administrator privileges.
+
+Success returns 201 with an empty body and no session cookie. The [React client](CLIENT_RUNTIME.md#entry-and-navigation) then starts the [normal sign-in exchange](AUTHENTICATION.md#browser-sign-in) automatically. Registration stays committed if that exchange fails. Invalid input returns 400 `invalid_registration`. A username or address conflict returns 409 `registration_conflict`. A `field` value identifies the affected input where possible. Missing or rejected invitations return 403. Unavailable registration state returns 503. The registration handler never relies on an existing session or a login challenge.
+
+Existing API clients that supply only `login` and `password` retain the single-identifier operation. An optional invitation still binds that identifier. The normalized login supplies the display name for these accounts. An address login also supplies the email. Providing either profile property requires both. The browser always sends the complete profile.
+
+## Login names
+
+The [normalizer](../../mp-backend/internal/iam/password.go) trims surrounding whitespace, requires ASCII input after trimming and converts letters to lowercase. A profile has a unique username and a unique email address. Submit either as `login` for password sign-in. Both resolve to the same User ID and use the same password and account limit.
+
+- **Username** of 8 to 254 characters. Start with a letter, then use letters, digits, periods or underscores. The normalized form matches `^[a-z][a-z0-9._]{7,253}$`.
+- **Email address** of up to 254 bytes. The local part uses nonempty dot-separated ASCII atoms. The domain needs at least two labels, valid DNS label syntax and an alphabetic suffix of 2 to 63 letters. The suffixes `arpa`, `invalid`, `local`, `localhost`, `onion` and `test` are reserved. An ASCII representation of an internationalized domain must round-trip through IDNA. The address with the decoded domain must also fit in 254 UTF-8 bytes.
+
+The server checks syntax without DNS lookups. The published `User` holds the display name and login. The [private IAM store](../../mp-backend/internal/postgres/account_credentials.go) holds the normalized email under a unique constraint. It is returned in the caller’s own profile and stays out of generic User projections and history. Migration preserves existing logins and account IDs. Existing address logins populate the address column. Where an address already serves as a login or display name, it retains the visibility of that field. Existing username-only accounts keep their username without an invented address. Editing the [profile](AUTHENTICATION.md#browser-profile-and-invitations-in-go) changes the display name only. See [password requirements](AUTHENTICATION.md#browser-credentials-in-go) and [sign-in limits](AUTHENTICATION.md#password-sign-in-limits-in-go).

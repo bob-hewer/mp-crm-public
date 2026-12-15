@@ -1,0 +1,318 @@
+import { Field } from '@base-ui/react/field'
+import { Popover } from '@base-ui/react/popover'
+import { IconCalendarEvent, IconPlus, IconRepeat, IconX } from '@tabler/icons-react'
+import { useContext, useState } from 'react'
+import { ButtonControl, InputControl, ToggleControl } from '../ActionControls'
+import { CalendarControl } from '../CalendarControl'
+import { SelectControl } from '../ChoiceControls'
+import { CrmField } from '../CrmField'
+import { FieldControlHelp } from '../FieldActions'
+import { Hint } from '../Hint'
+import type { InterfaceLocale } from '../InterfaceSettings'
+import { CheckboxControl } from '../ValueControls'
+import { calendarFormats, rangeSeparator } from '../calendar-values'
+import { defaultAppearance, type ControlAppearance } from '../control-appearance'
+import { ControlPortalContext, popupSurface } from '../control-portal'
+import { FieldSet } from '../field-presentation'
+import { cardMetrics } from './card-layout'
+import { useScheduleLabels } from './card-schedule-messages'
+import {
+  changeDates, changeDuration, editSchedule, readSchedule, reminderIssue, reminderPresets, repeats, scheduleIssues, units,
+  type Reminder, type ScheduleDraft, type ScheduleValue,
+} from './schedule'
+
+export { emptySchedule, type ScheduleValue } from './schedule'
+
+export type ScheduleProps = {
+  value: ScheduleValue
+  onChange: (value: ScheduleValue) => void
+  locale: InterfaceLocale
+  dark: boolean
+  compact?: boolean
+  columnWidth?: number
+  disabled?: boolean
+  available?: { interval: boolean; deadline: boolean }
+}
+
+type Labels = ReturnType<typeof useScheduleLabels>
+type Label = Parameters<Labels>[0]
+type EditorProps = {
+  draft: ScheduleDraft
+  issues: ReturnType<typeof scheduleIssues>
+  update: (next: ScheduleDraft) => void
+  locale: InterfaceLocale
+  t: Labels
+  appearance: ControlAppearance
+  attempted: boolean
+  available?: ScheduleProps['available']
+}
+
+export function scheduleSummary(value: ScheduleValue, locale: InterfaceLocale) {
+  const [first, last] = value.range.split(rangeSeparator)
+  const { display } = calendarFormats[locale]
+  if (!first) return value.deadline ? display(value.deadline) : undefined
+  const span = display(first === last ? first : value.range)
+  return value.allDay ? span : span + ', ' + value.from + '–' + value.to
+}
+
+function ScheduleDates({ draft, update, issues, t, locale, appearance, attempted, available }: EditorProps) {
+  const issue = (key?: Label) => key && attempted ? t(key) : undefined
+  const { dark } = appearance
+  const calendar = { t, locale, clearLabel: t('clear') }
+  const setDuration = (text: string) => update(changeDuration(draft, text))
+  return (
+    <>
+      <div className={available ? 'col-span-4' : 'col-span-4 @min-[26rem]:col-span-3'}>
+        <CrmField standalone dark={dark} widthUnits="full" fieldType="dateRange" label={t('scheduleDate')} issue={issue(issues.dates)}>
+          {control => <CalendarControl {...control} {...calendar} kind="dateRange" value={draft.range}
+            onValueChange={range => update(changeDates(draft, { range }))} />}
+        </CrmField>
+      </div>
+      {!available && <div className="col-span-4 w-fit @min-[26rem]:col-span-1">
+        <CheckboxControl appearance={{ ...appearance, variant: 'none' }} label={t('allDay')} checked={draft.allDay}
+          onCheckedChange={allDay => update(changeDates(draft, { allDay }))} />
+      </div>}
+      {!draft.allDay && <>
+        <div className="col-span-2">
+          <CrmField standalone dark={dark} widthUnits="full" fieldType="time" label={t('from')} issue={issue(issues.time)}>
+            {control => <CalendarControl {...control} {...calendar} kind="time" value={draft.from}
+              onValueChange={from => update(changeDates(draft, { from }))} />}
+          </CrmField>
+        </div>
+        <div className="col-span-2">
+          <CrmField standalone dark={dark} widthUnits="full" fieldType="time" label={t('to')} issue={issue(issues.time)}>
+            {control => <CalendarControl {...control} {...calendar} kind="time" value={draft.to.slice(0, 5)}
+              onValueChange={to => {
+                // Reapplying an unchanged minute must preserve seconds from the duration control.
+                if (to !== draft.to.slice(0, 5)) update(changeDates(draft, { to }))
+              }} />}
+          </CrmField>
+        </div>
+      </>}
+      <div className="col-span-4 @min-[22rem]:col-span-2">
+        {draft.allDay ? (
+          <CrmField standalone dark={dark} widthUnits="full" fieldType="integer" label={t('lengthDays')} issue={issue(issues.duration)}>
+            {control => <InputControl {...control} inputMode="numeric" className="tabular-nums" value={draft.duration}
+              clear={{ label: t('clear'), onClear: () => setDuration('') }} onValueChange={setDuration} />}
+          </CrmField>
+        ) : (
+          <CrmField standalone dark={dark} widthUnits="full" fieldType="duration" label={t('duration')}
+            description={t('taskDurationHelp')} issue={issue(issues.duration)}>
+            {control => <CalendarControl {...control} {...calendar} kind="duration" durationPrecision="seconds"
+              value={draft.duration} onValueChange={setDuration} />}
+          </CrmField>
+        )}
+      </div>
+    </>
+  )
+}
+
+function Choice<K extends Label>({ t, label, options, value, change, appearance, repeat = false }: {
+  t: Labels
+  label: Label
+  options: readonly K[]
+  value: K
+  change: (value: K) => void
+  appearance: ControlAppearance
+  repeat?: boolean
+}) {
+  const labels = Object.fromEntries(options.map(key => [key, t(key === 'deadline' ? 'beforeDeadline' : key)]))
+  return (
+    <SelectControl items={options} label={t(label)} emptyLabel={t('empty')} itemLabels={labels}
+      appearance={repeat ? { ...appearance, variant: 'ghost' } : appearance} value={value}
+      triggerClassName={repeat ? 'w-fit! max-w-full' : undefined}
+      renderValue={repeat ? key => <><IconRepeat aria-hidden className="me-1.5 size-icon-sm shrink-0" />
+        <span className="truncate">{labels[key]}</span></> : undefined}
+      onValueChange={key => {
+        const selected = options.find(item => item === key)
+        if (selected) change(selected)
+      }} />
+  )
+}
+
+function RepeatOptions({ draft, update, issues, locale, t, appearance, attempted }: EditorProps) {
+  const { repeat } = draft
+  const { dark } = appearance
+  const patch = (change: Partial<typeof repeat>) => update({ ...draft, repeat: { ...repeat, ...change } })
+  const { repeatInterval, until } = issues
+  return (
+    <>
+      <Field.Root invalid={attempted && !!issues.repeatDate} className="col-span-4 flex min-w-0 items-center gap-1 @min-[22rem]:col-span-2">
+        <Choice label="repeat" options={repeats} appearance={appearance} t={t} repeat
+          value={repeat.preset} change={preset => patch({ preset })} />
+        {attempted && issues.repeatDate && <FieldControlHelp issue={t(issues.repeatDate)} />}
+      </Field.Root>
+      {repeat.preset === 'custom' && <>
+        <div className="col-span-2">
+          <CrmField standalone dark={dark} widthUnits="full" fieldType="integer" label={t('interval')}
+            issue={attempted && repeatInterval ? t(repeatInterval) : undefined}>
+            {control => <InputControl {...control} value={repeat.interval} inputMode="numeric" className="tabular-nums"
+              clear={{ label: t('clear'), onClear: () => patch({ interval: '' }) }} onValueChange={interval => patch({ interval })} />}
+          </CrmField>
+        </div>
+        <div className="col-span-2">
+          <CrmField standalone dark={dark} widthUnits="full" fieldType="enum" label={t('unit')}>
+            {control => <Choice label="unit" options={units} appearance={control.appearance} t={t} value={repeat.unit}
+              change={unit => patch({ unit })} />}
+          </CrmField>
+        </div>
+        {repeat.unit === 'week' && (
+          <div role="group" aria-label={t('weekDaysLabel')} className="col-span-4 flex flex-wrap gap-1">
+            {Array.from({ length: 7 }, (_, index) => {
+              const day = new Date(2024, 0, index + 1)
+              const pressed = repeat.weekdays.includes(index)
+              return <ToggleControl key={index} appearance={{ ...appearance, variant: 'soft' }}
+                label={day.toLocaleDateString(locale, { weekday: 'short' })}
+                aria-label={day.toLocaleDateString(locale, { weekday: 'long' })} pressed={pressed}
+                onPressedChange={selected => patch({ weekdays: selected
+                  ? [...repeat.weekdays, index] : repeat.weekdays.filter(current => current !== index) })} />
+            })}
+          </div>
+        )}
+        <div className="col-span-4 @min-[22rem]:col-span-2">
+          <CrmField standalone dark={dark} widthUnits="full" fieldType="date" label={t('until')}
+            issue={attempted && until ? t(until) : undefined}>
+            {control => <CalendarControl {...control} kind="date" locale={locale} t={t} value={repeat.until}
+              clearLabel={t('clear')} onValueChange={until => patch({ until })} />}
+          </CrmField>
+        </div>
+      </>}
+    </>
+  )
+}
+
+function Reminders({ draft, update, t, locale, appearance, attempted }: EditorProps) {
+  const { reminders } = draft
+  const { dark } = appearance
+  const setRows = (reminders: Reminder[]) => update({ ...draft, reminders })
+  function add() {
+    const id = Math.max(0, ...reminders.map(row => row.id)) + 1
+    setRows([...reminders, {
+      id, preset: draft.range ? '15' : draft.deadline ? 'custom' : 'at',
+      before: draft.range ? 'start' : 'deadline', amount: '15', unit: 'minutes', at: '',
+    }])
+  }
+
+  return (
+    <section className="col-span-4 grid grid-cols-subgrid gap-y-2" aria-label={t('reminders')}>
+      <div className="col-span-4 flex items-center gap-1 text-sm">
+        {t('reminders')}
+        <ButtonControl label={t('addReminder')} iconOnly leading={<IconPlus />} disabled={reminders.length >= 10}
+          appearance={{ ...appearance, variant: 'ghost', tone: 'accent', size: 'xs' }} onClick={add} />
+      </div>
+      {reminders.map(row => {
+        const patch = (change: Partial<Reminder>) => setRows(reminders.map(item => item.id === row.id ? { ...item, ...change } : item))
+        const issue = attempted && reminderIssue(row, draft)
+        const options = reminderPresets.filter(preset => draft.range || preset === 'at' || (preset === 'custom' && draft.deadline) || row.preset === preset)
+        return (
+          <div key={row.id} className="col-span-4 grid grid-cols-subgrid gap-y-2">
+            <div className="col-span-4 flex min-w-0 items-end gap-1">
+              <CrmField standalone dark={dark} widthUnits="full" fieldType="enum" label={t('reminder')}
+                issue={issue && row.preset !== 'at' ? t(issue) : undefined}>
+                {control => <Choice label="reminder" options={options} value={row.preset} appearance={control.appearance} t={t}
+                  change={preset => patch({ preset })} />}
+              </CrmField>
+              <ButtonControl iconOnly label={t('removeReminder')} leading={<IconX />}
+                appearance={{ ...appearance, variant: 'ghost', tone: 'content' }}
+                onClick={() => setRows(reminders.filter(item => item.id !== row.id))} />
+            </div>
+            {row.preset === 'custom' && <>
+              <div className="col-span-2">
+                <CrmField standalone dark={dark} widthUnits="full" fieldType="integer" label={t('offset')}>
+                  {control => <InputControl {...control} inputMode="numeric" className="tabular-nums" value={row.amount}
+                    clear={{ label: t('clear'), onClear: () => patch({ amount: '' }) }} onValueChange={amount => patch({ amount })} />}
+                </CrmField>
+              </div>
+              <div className="col-span-2">
+                <CrmField standalone dark={dark} widthUnits="full" fieldType="enum" label={t('offsetUnit')}>
+                  {control => <Choice label="offsetUnit" options={['minutes', 'hours', 'days'] as const} t={t}
+                    appearance={control.appearance} value={row.unit} change={unit => patch({ unit })} />}
+                </CrmField>
+              </div>
+              <div className="col-span-4">
+                <CrmField standalone dark={dark} widthUnits="full" fieldType="enum" label={t('before')}>
+                  {control => <Choice label="before" options={['start', 'end', 'deadline'] as const} t={t}
+                    appearance={control.appearance} value={row.before} change={before => patch({ before })} />}
+                </CrmField>
+              </div>
+            </>}
+            {row.preset === 'at' && (
+              <div className="col-span-4 @min-[22rem]:col-span-3">
+                <CrmField standalone dark={dark} widthUnits="full" fieldType="datetime" label={t('at')}
+                  issue={issue ? t(issue) : undefined}>
+                  {control => <CalendarControl {...control} t={t} locale={locale} kind="datetime"
+                    value={row.at} clearLabel={t('clear')} onValueChange={at => patch({ at })} />}
+                </CrmField>
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </section>
+  )
+}
+
+export function CardSchedule({ value, onChange, locale, dark, compact, disabled, available,
+  columnWidth = cardMetrics.scheduleColumnWidth[0] }: ScheduleProps) {
+  const t = useScheduleLabels(locale)
+  const portal = useContext(ControlPortalContext)
+  const [open, setOpen] = useState(false)
+  const [draft, setDraft] = useState<ScheduleDraft>()
+  const [attempted, setAttempted] = useState(false)
+  const current = draft ?? editSchedule(value)
+  const appearance = { ...defaultAppearance, dark }
+  const issues = scheduleIssues(current)
+  const props = { draft: current, update: setDraft, issues, locale, t, appearance, attempted, available }
+  const label = scheduleSummary(value, locale)
+  function finish(cancel = false) {
+    if (!cancel && !disabled && draft) {
+      const result = readSchedule(draft)
+      if (result) onChange(result)
+    }
+    setOpen(false)
+    setDraft(undefined)
+  }
+  return (
+    <Popover.Root open={open && !disabled} onOpenChange={(next, details) => {
+      if (next) {
+        setDraft(undefined)
+        setAttempted(false)
+        setOpen(true)
+      } else finish(details.reason === 'escape-key')
+    }}>
+      <Hint content={t('schedule')} trigger={
+        <Popover.Trigger disabled={disabled} render={<ButtonControl label={label ?? t('schedule')} aria-label={t('schedule')}
+          iconOnly={compact && !label} leading={<IconCalendarEvent />} data-card-schedule=""
+          className="min-w-0 max-w-full overflow-hidden"
+          appearance={{ ...appearance, size: 'sm', fontSize: 'sm', variant: 'ghost', tone: 'content' }} />} />
+      } />
+      <Popover.Portal container={portal}>
+        <Popover.Positioner align="start" sideOffset={4} collisionPadding={8} className="z-20">
+          <Popover.Popup aria-label={t('schedule')} style={{ width: columnWidth * 4 }} onBlur={() => setAttempted(true)}
+            onKeyDown={event => {
+              if (event.key !== 'Enter' || !(event.target instanceof HTMLInputElement) || event.nativeEvent.isComposing) return
+              event.preventDefault()
+              if (readSchedule(current)) finish()
+              else setAttempted(true)
+            }}
+            className={`@container grid max-h-(--available-height) max-w-(--available-width) grid-cols-4 items-end gap-2.5 overflow-auto rounded-lg p-2.5 outline-none ${popupSurface}`}>
+            <FieldSet usage="admin" locale={locale} layout="tile">
+              {(!available || available.interval) && <ScheduleDates {...props} />}
+              {!available && <RepeatOptions {...props} />}
+              {!available && <Reminders {...props} />}
+              {(!available || available.deadline) && <div className="col-span-4 grid grid-cols-subgrid border-t border-divider pt-2">
+                <div className="col-span-4 @min-[22rem]:col-span-3">
+                  <CrmField standalone dark={dark} widthUnits="full" fieldType="datetime" label={t('deadline')}
+                    issue={attempted && issues.deadline ? t(issues.deadline) : undefined}>
+                    {control => <CalendarControl {...control} kind="datetime" locale={locale} t={t} value={current.deadline}
+                      clearLabel={t('clear')} onValueChange={deadline => setDraft({ ...current, deadline })} />}
+                  </CrmField>
+                </div>
+              </div>}
+            </FieldSet>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  )
+}

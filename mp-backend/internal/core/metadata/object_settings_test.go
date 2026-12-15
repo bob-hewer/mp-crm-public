@@ -1,0 +1,213 @@
+package metadata
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+
+	"mpcrm/resources"
+)
+
+func TestEmptyObjectDiscoversTypedSettingsWithProtectedFieldChoices(t *testing.T) {
+	source := sourceFiles(map[string]string{"definition/objects/Empty.json": "{}", "definition/objects/Contact.json": `{"fields":{"caption":{"type":"long_text"},"address":{"type":"email"},"hiddenKey":{"type":"short_text"},"somethingElse":{"type":"currency"}},"settings":{"titleField":"hiddenKey","indexes":{"fields":[{"field":"address","dedup":true},{"field":"hiddenKey","dedup":true}],"groups":[{"fields":["hiddenKey","caption"],"unique":true}]}}}`})
+	c, err := Load(resources.Factory(), source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := c.Definitions()
+	p := d.Protection["objects/Contact"]
+	p.Fields["hiddenKey"].Settings["/key"] = SettingAccess{}
+	p.Settings["/settings/description"] = SettingAccess{}
+	d.Protection["objects/Contact"] = p
+	c = mustCompile(t, d)
+	for _, o := range c.ManagerView().Objects {
+		properties := map[string]ManagerProperty{}
+		for _, p := range o.Properties {
+			properties[p.Path] = p
+		}
+		switch o.Key {
+		case "Empty":
+			for _, key := range []string{"label", "pluralLabel", "icon", "color", "description", "titleField"} {
+				p := properties["/settings/"+key]
+				want := ""
+				if key == "titleField" {
+					want = `"name"`
+				}
+				if p.Kind != "text" || p.Declaration == nil || !p.Editable || string(p.Value) != want {
+					t.Errorf("%s unavailable: %+v", key, p)
+				}
+			}
+		case "User":
+			if len(o.Properties) != 0 {
+				t.Fatal("closed object exposed values")
+			}
+		case "Contact":
+			if _, ok := properties["/settings/description"]; ok {
+				t.Fatal("hidden unset setting disclosed")
+			}
+			matches := properties["/settings/indexes"]
+			if matches.Value != nil || !matches.Editable || matches.Declaration == nil || matches.Declaration.Shape == nil || len(matches.Declaration.Shape.Properties) != 2 {
+				t.Fatalf("protected index exposed or missing declaration: %+v", matches)
+			}
+			variants := matches.Declaration.Shape.Properties
+			want := []string{"address", "caption", "name", "somethingElse"}
+			group := variants["groups"].Items
+			id := group.Properties["id"]
+			if id.Kind != "integer" || id.Minimum == nil || *id.Minimum != 1 || id.Maximum == nil || *id.Maximum != MaxIndexGroupID || slices.Contains(group.Required, "id") {
+				t.Fatalf("invalid automatic ID declaration: %+v", group)
+			}
+			fields := variants["groups"].Items.Properties["fields"]
+			if !slices.Equal(variants["fields"].Items.Properties["field"].Choices, want) || fields.MinItems != 2 || fields.MaxItems != 8 || !slices.Equal(fields.Items.Choices, want) || !*variants["groups"].Items.Properties["unique"].Const || *variants["groups"].Items.Properties["dedup"].Const {
+				t.Fatalf("wrong index choices: %+v", variants)
+			}
+			title := properties["/settings/titleField"]
+			if title.Value != nil || title.Declaration == nil || !slices.Equal(title.Declaration.Choices, []string{"address", "caption", "name"}) {
+				t.Errorf("title leaked hidden field or has wrong eligible choices: %+v", title)
+			}
+		}
+	}
+}
+
+func TestCollectionsDoNotOfferWholeArrayUniqueness(t *testing.T) {
+	for _, typ := range []string{"multi_email", "multi_phone", "string_array", "multi_contact", "attachments", "multi_enum", "multi_url"} {
+		c, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Entry.json": `{"fields":{"grouped":{"type":"` + typ + `"}}}`}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings, _ := c.AvailableTypeSettings(typ)
+		if _, ok := settings["unique"]; ok {
+			t.Errorf("%s exposes array uniqueness", typ)
+		}
+		_, err = Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Entry.json": `{"settings":{"indexes":{"fields":[{"field":"grouped","unique":true}]}},"fields":{"grouped":{"type":"` + typ + `"}}}`}))
+		if err == nil {
+			t.Errorf("accepted unique %s", typ)
+		}
+	}
+}
+
+func TestObjectSettingValidationKeepsExtensionSettings(t *testing.T) {
+	for _, tc := range []struct {
+		name, settings, field string
+		valid                 bool
+	}{
+		{"basic", `{"label":"Caption","description":"Description","titleField":"caption"}`, `{"type":"short_text"}`, true},
+		{"translations", `{"translations":{"ru":{"label":"Заказ","pluralLabel":"Заказы","fields":{"caption":"Описание"}}}}`, `{"type":"short_text"}`, true},
+		{"unknown translated field", `{"translations":{"ru":{"fields":{"absent":"Описание"}}}}`, `{"type":"short_text"}`, false},
+		{"non-text translation", `{"translations":{"en":{"label":123}}}`, `{"type":"short_text"}`, false},
+		{"menu appearance", `{"pluralLabel":"Orders","icon":"shopping-cart","color":"#12Ab4C"}`, `{"type":"short_text"}`, true},
+		{"invalid menu color", `{"color":"blue"}`, `{"type":"short_text"}`, false},
+		{"invalid icon", `{"icon":"IconUser"}`, `{"type":"short_text"}`, false},
+		{"icon path", `{"icon":"folder/document"}`, `{"type":"short_text"}`, false},
+		{"non-text plural", `{"pluralLabel":123}`, `{"type":"short_text"}`, false},
+		{"new object without title", `{}`, `{"type":"short_text"}`, true},
+		{"factory extension retained", `{"display":{"number":10000000000000000001}}`, `{"type":"integer"}`, true},
+		{"obsolete groups", `{"uniqueSets":[["name","caption"]]}`, `{"type":"short_text"}`, false},
+		{"obsolete hints", `{"duplicateFields":["caption"]}`, `{"type":"short_text"}`, false},
+		{"obsolete field switch", `{}`, `{"type":"short_text","settings":{"unique":true}}`, false},
+		{"wrong label type", `{"label":14}`, `{"type":"short_text"}`, false},
+		{"wrong description type", `{"description":false}`, `{"type":"short_text"}`, false},
+		{"title must name a field", `{"titleField":"absent"}`, `{"type":"short_text"}`, false},
+		{"wrong title type", `{"titleField":true}`, `{"type":"short_text"}`, false},
+		{"numeric title", `{"titleField":"caption"}`, `{"type":"integer"}`, false},
+		{"excluded rich text", `{"titleField":"caption"}`, `{"type":"rich_text"}`, false},
+		{"archived", `{"titleField":"caption"}`, `{"type":"short_text","settings":{"archived":true}}`, false},
+		{"deleted", `{"titleField":"caption"}`, `{"type":"short_text","settings":{"deleted":true}}`, false},
+		{"audit field", `{"titleField":"createdAt"}`, `{"type":"short_text"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Contact.json": `{"settings":` + tc.settings + `,"fields":{"caption":` + tc.field + `}}`}))
+			if (err == nil) != tc.valid {
+				t.Fatal(err)
+			}
+			if tc.valid {
+				raw, _ := json.Marshal(c.Definitions())
+				if !strings.Contains(string(raw), `"Contact"`) {
+					t.Fatal("object missing from receipt")
+				}
+			}
+		})
+	}
+}
+
+func TestObjectNavigationOnlyNarrowsPublishedVisibility(t *testing.T) {
+	c, err := Load(resources.Factory(), sourceFiles(map[string]string{
+		"definition/objects/Proposal.json": `{"settings":{"showNavigation":false}}`,
+		"definition/objects/Offer.json":    `{"settings":{"showNavigation":true}}`,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if use := c.ObjectUse("Proposal"); use.Navigation || !use.Visible || !use.Relatable {
+		t.Fatalf("hiding the menu item affected other consumers: %+v", use)
+	}
+	d := c.Definitions()
+	d.Protection["objects/Offer"].ObjectUse.Navigation = false
+	if mustCompile(t, d).ObjectUse("Offer").Navigation {
+		t.Fatal("instance preference enabled navigation denied by factory policy")
+	}
+}
+
+func TestRecordImageUniqueness(t *testing.T) {
+	for _, settings := range []string{`{}`, `{"mode":"none"}`, `{"mode":"avatar"}`, `{"hidden":true}`} {
+		_, err := Load(resources.Factory(), sourceFiles(map[string]string{
+			"definition/objects/Contact.json": `{"fields":{"profile":{"type":"image","settings":{"mode":"cover"}},"alternate":{"type":"image","settings":` + settings + `}}}`,
+		}))
+		issue, ok := ObjectChangeIssue(err)
+		if !ok || issue.Object != "Contact" || issue.Field != "profile" || issue.Path != "/fields/profile/type" || issue.Code != "duplicate_image_field" {
+			t.Errorf("second active image with %s: %+v (%v)", settings, issue, err)
+		}
+	}
+}
+
+func TestRecordImageIndex(t *testing.T) {
+	c, err := Load(resources.Factory(), sourceFiles(map[string]string{
+		"definition/objects/Contact.json": `{"fields":{"profile":{"type":"image","settings":{"mode":"avatar"}}}}`,
+		"definition/objects/Event.json": `{"fields":{
+		  "archived":{"type":"image","settings":{"mode":"avatar","archived":true}},
+		  "deleted":{"type":"image","settings":{"mode":"avatar","deleted":true}},
+		  "banner":{"type":"image","settings":{"mode":"cover"}}
+		}}`,
+		"definition/objects/Legacy.json":    `{"fields":{"photo":{"type":"image"}}}`,
+		"definition/objects/NoPreview.json": `{"fields":{"photo":{"type":"image","settings":{"mode":"none"}}}}`,
+		"definition/objects/Hidden.json":    `{"fields":{"photo":{"type":"image","settings":{"mode":"avatar","hidden":true}}}}`,
+		"definition/objects/Archived.json":  `{"settings":{"archived":true},"fields":{"photo":{"type":"image","settings":{"mode":"cover"}}}}`,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for object, want := range map[string][2]string{
+		"Contact": {"profile", "avatar"}, "Event": {"banner", "cover"},
+		"Legacy": {}, "NoPreview": {}, "Hidden": {}, "Archived": {}, "Absent": {},
+	} {
+		if field, mode := c.RecordImage(object); field != want[0] || mode != want[1] {
+			t.Errorf("%s image = (%q, %q), want %v", object, field, mode, want)
+		}
+	}
+}
+
+func TestObjectCaptionsHonorFieldVisibility(t *testing.T) {
+	c, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Contact.json": `{"fields":{"caption":{"type":"short_text"},"hidden":{"type":"short_text"}},"settings":{"translations":{"ru":{"label":"Контакт","pluralLabel":"Контакты","fields":{"caption":"Описание","hidden":"Скрыто"}}}}}`}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := c.Definitions()
+	p := d.Protection["objects/Contact"]
+	p.Fields["hidden"].Settings["/key"] = SettingAccess{}
+	d.Protection["objects/Contact"] = p
+	c = mustCompile(t, d)
+	captions := c.Translations("Contact")["ru"]
+	if captions.Label != "Контакт" || captions.PluralLabel != "Контакты" || len(captions.Fields) != 1 || captions.Fields["caption"] != "Описание" {
+		t.Fatalf("incorrect captions: %+v", captions)
+	}
+	for _, obj := range c.ManagerView().Objects {
+		if obj.Key != "Contact" {
+			continue
+		}
+		for _, property := range obj.Properties {
+			if property.Path == "/settings/translations" && len(property.Value) > 0 {
+				t.Fatal("manager disclosed a hidden field caption")
+			}
+		}
+	}
+}

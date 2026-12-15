@@ -1,0 +1,10 @@
+package records
+
+// RuleState contains only evaluated overrides. It cannot grant permissions.
+// A non-nil empty option list means a matching rule excludes every option.
+type RuleState struct {
+	Visible    *bool     `json:"visible,omitempty"`
+	Required   *bool     `json:"required,omitempty"`
+	Editable   *bool     `json:"editable,omitempty"`
+	OptionKeys *[]string `json:"optionKeys,omitempty"`
+}

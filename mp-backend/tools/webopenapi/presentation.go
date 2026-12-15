@@ -1,0 +1,115 @@
+package main
+
+import (
+	"mpcrm/internal/core/presentation"
+	"mpcrm/internal/core/records"
+)
+
+func presentationEndpoints() []endpoint {
+	return []endpoint{
+		{"POST", "/presentation/kanban", "Read independent ordered columns and full counts", "200", "BoardQuery"},
+		{"POST", "/presentation/calendar", "Read overlapping events for a local range across sources", "200", "CalendarQuery"},
+		{"POST", "/presentation/analytics", "Read a chart, metric, record list or activity stream", "200", "DatasetQuery"},
+		{"POST", "/presentation/kanban/move", "Change a group and optional sort value. Use transition for pipeline stages.", "200", "BoardMove"},
+		{"POST", "/presentation/calendar/move", "Move or resize an event with an exclusive end", "200", "CalendarMove"},
+	}
+}
+
+func presentationParameters(r endpoint, params []any, success, responses obj) []any {
+	var response string
+	switch r.path {
+	case "/presentation/kanban":
+		response = "BoardPage"
+	case "/presentation/calendar":
+		response = "CalendarPage"
+	case "/presentation/analytics":
+		response = "DatasetPage"
+	case "/presentation/kanban/move", "/presentation/calendar/move":
+		response = "Record"
+		params = append(params, obj{"name": "Idempotency-Key", "in": "header", "required": true, "schema": obj{"type": "string", "pattern": "^[ -~]{1,128}$"}})
+	default:
+		return params
+	}
+	success["content"] = jsonContent(ref(response))
+	for _, code := range []string{"400", "401", "403", "404", "409", "413", "415", "503"} {
+		responses[code] = webError(code)
+	}
+	return params
+}
+
+func presentationSchemas() map[string]obj {
+	object := func(props obj, required ...string) obj {
+		s := obj{"type": "object", "properties": props, "additionalProperties": false}
+		if len(required) > 0 {
+			s["required"] = required
+		}
+		return s
+	}
+	list := func(item obj, min, max int) obj {
+		return obj{"type": "array", "minItems": min, "maxItems": max, "items": item}
+	}
+	text := obj{"type": "string", "minLength": 1}
+	date := obj{"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}
+	id := obj{"type": "integer", "minimum": 0, "maximum": records.MaxSafeInteger}
+	scalar := obj{"type": []string{"string", "integer", "boolean", "null"}}
+	position := obj{"type": "string", "minLength": 1, "maxLength": 65536}
+	query := func(needFields bool, forbidden ...string) obj {
+		props := obj{"countOnly": obj{"const": false}}
+		for _, k := range append(forbidden, "source", "candidateField", "relatedFields") {
+			props[k] = false
+			if k == "includeTotal" {
+				props[k] = obj{"const": false}
+			}
+		}
+		extra := obj{"type": "object", "properties": props}
+		if needFields {
+			extra["required"] = []string{"fields"}
+		}
+		return obj{"allOf": []any{ref("RecordQuery"), extra}}
+	}
+	scope := object(obj{"objects": obj{"type": "array", "items": text, "minItems": 1}, "revision": text, "acl": id, "cursor": id}, "objects", "revision", "acl", "cursor")
+	col := object(obj{"value": scalar, "cursor": position}, "value")
+	board := object(obj{"object": text, "groupBy": text, "query": query(true, "cursor"), "columns": list(col, 1, presentation.MaxColumns)}, "object", "groupBy", "query", "columns")
+	board["description"] = "Send columns in display order. Limit applies to each column, with 200 rows in all. Every column returns its own total."
+	source := object(obj{"object": text, "query": query(false, "sort"), "startField": text, "endField": text, "titleField": text, "colorField": text}, "object", "startField")
+	calendar := object(obj{"from": date, "to": date, "timeZone": text, "sources": list(source, 1, presentation.MaxSources)}, "from", "to", "timeZone", "sources")
+	calendar["description"] = "Local dates [from,to) in the IANA timeZone. Date fields are all-day, datetime fields are instants. Combined page limits must not exceed 200."
+	event := object(obj{"source": obj{"type": "integer", "minimum": 0, "maximum": presentation.MaxSources - 1}, "allDay": obj{"type": "boolean"}, "row": ref("Record")}, "source", "row", "allDay")
+	continuation := object(obj{"nextCursor": position, "total": id})
+	boardMove := object(obj{"object": text, "id": ref("RecordId"), "version": ref("RecordVersion"), "groupBy": text, "value": scalar, "orderField": text, "order": obj{"type": []string{"string", "integer"}}}, "object", "id", "version", "groupBy", "value")
+	boardMove["dependentRequired"] = obj{"orderField": []string{"order"}, "order": []string{"orderField"}}
+	// Some JSON Schema validators treat format only as an annotation. Keep
+	// the branches disjoint even when the validator omits format checks.
+	instant := obj{"type": "string", "format": "date-time", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,6}0*)?(Z|[+-][0-9]{2}:[0-9]{2})$"}
+	timestamp := obj{"oneOf": []any{date, instant}}
+	calendarMove := object(obj{"object": text, "id": ref("RecordId"), "version": ref("RecordVersion"), "startField": text, "start": timestamp, "endField": text, "end": timestamp}, "object", "id", "version", "startField", "start")
+	calendarMove["dependentRequired"] = obj{"endField": []string{"end"}, "end": []string{"endField"}}
+	measure := obj{"oneOf": []any{
+		object(obj{"op": obj{"const": "count"}, "field": text}, "op"),
+		object(obj{"op": obj{"enum": []string{"sum", "avg", "min", "max"}}, "field": text}, "op", "field"),
+	}}
+	measures := list(measure, 1, presentation.MaxMeasures)
+	grouping := list(text, 1, presentation.MaxDimensions)
+	grouping["uniqueItems"] = true
+	criteria := query(false, "cursor", "sort", "limit", "fields", "includeTotal")
+	dataset := obj{"oneOf": []any{
+		object(obj{"object": text, "kind": obj{"const": "chart"}, "query": criteria, "measures": measures, "groupBy": grouping}, "object", "kind", "groupBy", "measures"),
+		object(obj{"object": text, "kind": obj{"const": "metric"}, "query": criteria, "measures": measures}, "object", "kind", "measures"),
+		object(obj{"object": text, "kind": obj{"const": "records"}, "query": query(true)}, "object", "kind", "query"),
+		object(obj{"object": text, "kind": obj{"const": "activity"}, "query": query(false, "cursor", "sort", "fields", "includeTotal"), "before": obj{"type": "integer", "minimum": 1, "maximum": records.MaxSafeInteger}}, "object", "kind"),
+	}}
+	change := object(obj{"eventId": id, "id": ref("RecordId"), "object": text, "version": ref("RecordVersion"), "action": text, "at": obj{"type": "string", "format": "date-time"}}, "eventId", "id", "object", "version", "action", "at")
+	activity := object(obj{"items": list(change, 0, records.MaxRequestRecords), "nextBefore": id}, "items")
+	group := object(obj{"keys": list(scalar, 0, presentation.MaxDimensions), "values": list(scalar, 1, presentation.MaxMeasures), "drilldown": ref("RecordQuery")}, "keys", "values", "drilldown")
+	group["description"] = "Keys and measures follow the supplied order. Counts are integers. Numeric totals, averages and extrema are exact decimal strings. Pass drilldown with the desired fields to the table query."
+	return map[string]obj{
+		"PresentationScope": scope, "BoardQuery": board, "CalendarQuery": calendar, "DatasetQuery": dataset, "CalendarMove": calendarMove, "BoardMove": boardMove,
+		"BoardPage":    object(obj{"scope": ref("PresentationScope"), "columns": list(ref("QueryPage"), 1, presentation.MaxColumns)}, "scope", "columns"),
+		"CalendarPage": object(obj{"scope": ref("PresentationScope"), "sources": list(continuation, 1, presentation.MaxSources), "items": list(event, 0, records.MaxRequestRecords)}, "scope", "sources", "items"),
+		"DatasetPage": {"oneOf": []any{
+			object(obj{"scope": ref("PresentationScope"), "records": ref("QueryPage")}, "scope", "records"),
+			object(obj{"scope": ref("PresentationScope"), "activity": activity}, "scope", "activity"),
+			object(obj{"scope": ref("PresentationScope"), "groups": list(group, 0, records.MaxRequestRecords)}, "scope", "groups"),
+		}},
+	}
+}

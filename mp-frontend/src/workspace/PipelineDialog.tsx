@@ -1,0 +1,281 @@
+import { useLingui } from '@lingui/react'
+import { IconPlus, IconTrash } from '@tabler/icons-react'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useState, type ReactNode } from 'react'
+import { z } from 'zod'
+import { request } from '../records'
+import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
+import { CrmField } from '../ui/CrmField'
+import { Alert, MessageDialog } from '../ui/feedback/Feedback'
+import { Modal } from '../ui/Modal'
+import { MultiChoiceControl } from '../ui/MultiChoiceControl'
+import { useRoleOptions } from './builder-access'
+import { Choice, TextEntry } from './BuilderFields'
+import { Conditions } from './BuilderConditions'
+import { PipelineEffects, type DraftEffect } from './PipelineEffects'
+import type { PipelineProps } from './PipelineSettings'
+import {
+  canLink, kinds, removeStage, saveStage, stageOptions, userFields, writeGraph, type Graph, type Stage,
+} from './pipeline-editor'
+import { usePipelineLabels } from './pipeline-labels'
+import { quiet, useSubject } from './runtime'
+import { options, recordSchema, type Schema } from './schema'
+import { catalog } from './workflow-model'
+
+export type Selection = { type: 'settings' } | { type: 'stage'; key?: string } |
+  { type: 'edge'; index?: number; from?: string; to?: string }
+type Props = PipelineProps & { graph: Graph; close: () => void }
+
+export function PipelineDialog({ editing, ...props }: Props & { editing: Selection }) {
+  const subject = useSubject()
+  const result = useQuery({
+    ...quiet, enabled: editing.type !== 'settings', queryKey: ['crm', 'schema', subject, props.object],
+    queryFn: async ({ signal }) => recordSchema.parse(await request('records/' + props.object + '/schema', { method: 'GET' }, signal)),
+  })
+  const { t, action } = usePipelineLabels(props.dark)
+  const schema = result.data
+  const error = result.isError && <div className="flex items-center gap-2">
+    <Alert dark={props.dark} tone="warning" title={t('schemaError')} />
+    <ButtonControl label={t('retry')} appearance={action} onClick={() => void result.refetch()} />
+  </div>
+  if (editing.type === 'settings') return <Settings {...props} />
+  if (editing.type === 'stage') return <StageDialog {...props} stageKey={editing.key} schema={schema} error={error} />
+  return <TransitionDialog {...props} editing={editing} schema={schema} error={error} />
+}
+
+function Editor({ dark, title, apply, close, remove, detail, children }: {
+  dark: boolean; title: string; apply?: () => void; close: () => void; children: ReactNode
+  remove?: () => void; detail?: string
+}) {
+  const { t, action, primary } = usePipelineLabels(dark)
+  const [confirm, ask] = useState(false)
+  return <Modal title={title} open onClose={close}>
+    <div className="flex max-h-[92dvh] w-[min(42rem,94vw)] max-w-full flex-col gap-3 p-3">
+      <h2 className="text-lg font-semibold">{title}</h2>
+      <div className="grid min-h-0 gap-3 overflow-auto p-1">{children}</div>
+      <footer className="flex flex-wrap justify-end gap-2">
+        {remove && <ButtonControl className="me-auto" label={t('remove')} appearance={action} leading={<IconTrash />}
+          onClick={() => ask(true)} />}
+        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
+        <ButtonControl label={t('apply')} appearance={primary} disabled={!apply} onClick={apply} />
+      </footer>
+    </div>
+    {confirm && remove && <MessageDialog open dark={dark} tone="warning" size="md" title={t(detail ? 'deleteStage' : 'deleteEdge')}
+      description={detail} cancelLabel={t('cancel')} confirm={{ label: t('remove'), onClick: remove }} onClose={() => ask(false)} />}
+  </Modal>
+}
+
+export function useLimits(dark: boolean, source: { wip?: number; perAssignee?: number }, assignee?: string) {
+  const { t } = usePipelineLabels(dark)
+  const [wip, setWip] = useState(String(source.wip ?? ''))
+  const [perAssignee, setIndividual] = useState(String(source.perAssignee ?? ''))
+  const valid = (value: string) => !value || /^[1-9]\d{0,9}$/.test(value) && Number(value) <= 1000000000
+  const individualIssue = perAssignee && !assignee ? t('missingAssignee') : undefined
+  return {
+    valid: valid(wip) && valid(perAssignee) && !individualIssue,
+    values: { wip: Number(wip) || undefined, perAssignee: Number(perAssignee) || undefined },
+    controls: <div className="grid gap-3 sm:grid-cols-2">
+      <TextEntry dark={dark} label={t('wip')} required={false} value={wip} change={setWip}
+        issue={!valid(wip) ? t('invalidLimit') : undefined} />
+      <TextEntry dark={dark} label={t('perAssignee')} required={false} value={perAssignee} change={setIndividual}
+        disabled={!assignee && !perAssignee} issue={individualIssue ?? (!valid(perAssignee) ? t('invalidLimit') : undefined)} />
+    </div>,
+  }
+}
+
+function fieldNames({ definition }: Props) {
+  const names: Record<string, string> = {}
+  for (const [key, { settings, type }] of Object.entries(definition.fields ?? {})) {
+    if (settings?.archived || settings?.deleted || type === 'result') continue
+    names[key] = typeof settings?.label === 'string' ? settings.label : key
+  }
+  return names
+}
+
+function Settings(props: Props) {
+  const { dark, graph, definition, onChange, close } = props
+  const { t } = usePipelineLabels(dark)
+  const [assignee, select] = useState(graph.assignee)
+  const { valid, values, controls } = useLimits(dark, graph, assignee)
+  const issue = !assignee && graph.stages.some(item => item.perAssignee)
+  const names = fieldNames(props)
+  const apply = () => {
+    onChange(writeGraph(definition, { ...graph, ...values, assignee }))
+    close()
+  }
+  return <Editor {...props} title={t('settings')} apply={valid && !issue ? apply : undefined}>
+    <Choice dark={dark} label={t('assignee')} value={assignee ?? '$none'} items={['$none', ...userFields(definition)]}
+      display={key => key === '$none' ? t('none') : names[key] ?? key} change={key => select(key === '$none' ? undefined : key)} />
+    {controls}
+    {issue && <Alert tone="error" dark={dark} title={t('missingAssignee')} />}
+  </Editor>
+}
+
+function Multiple({ dark, label, value = [], names, change, limit, placeholder }: {
+  dark: boolean; label: string; value?: string[]; names: Record<string, string>; change: (next?: string[]) => void
+  limit: number; placeholder?: string
+}) {
+  const { t } = usePipelineLabels(dark)
+  const keys = new Set([...Object.keys(names), ...value])
+  return <CrmField dark={dark} standalone widthUnits="full" fieldType="multi_enum" label={label}>
+    {control => <MultiChoiceControl {...control} items={[...keys]} itemLabels={names} value={value}
+      width="full" placeholder={placeholder} removeLabel={t('remove')} emptyLabel={t('none')}
+      onValueChange={items => { if (items.length <= limit) change(items.length ? items : undefined) }} />}
+  </CrmField>
+}
+
+type FormProps = Props & { schema?: Schema; error: ReactNode }
+
+function StageDialog({ stageKey, ...props }: FormProps & { stageKey?: string }) {
+  const { dark, definition, graph, onChange, close, schema } = props
+  const { t, action } = usePipelineLabels(dark)
+  const local = stageOptions(definition, graph.field, props.catalogs)
+  const shared = !Array.isArray(definition.fields?.[graph.field]?.settings?.options)
+  const field = schema?.fields[graph.field]
+  const choices = shared && !local.length && field ? options(field) : local
+  const available = choices.filter(option => option.active && !graph.stages.some(item => item.key === option.key))
+  const existing = graph.stages.find(item => item.key === stageKey)
+  const before = choices.find(option => option.key === stageKey)
+  const [stage, update] = useState<Stage>(existing ?? { key: '', kind: 'normal' })
+  const [chosen, select] = useState('$new')
+  const [name, rename] = useState(before?.label ?? stageKey ?? '')
+  const [color, recolor] = useState(before?.color ?? '')
+  const [position, move] = useState(existing ? graph.stages.indexOf(existing) : Math.max(0, graph.stages.length - 2))
+  const { controls, values, valid } = useLimits(dark, stage, graph.assignee)
+  const key = stage.key.trim()
+  const unique = !!existing || !graph.stages.some(item => item.key === key) &&
+    (chosen !== '$new' || !choices.some(option => option.key === key))
+  const ok = valid && key && unique && [...key].length <= 128 && name.trim() && [...name.trim()].length <= 120
+  const apply = () => {
+    onChange(saveStage(definition, graph, { ...stage, key, ...values }, name.trim(), color, position))
+    close()
+  }
+  const remove = () => {
+    onChange(writeGraph(definition, removeStage(graph, key)))
+    close()
+  }
+  return <Editor {...props} title={t(existing ? 'editStage' : 'addStage')} apply={ok ? apply : undefined}
+    remove={existing?.kind === 'normal' ? remove : undefined} detail={t('keepOption')}>
+    {!existing && !!available.length && <Choice dark={dark} label={t('option')} value={shared && chosen === '$new' ? '' : chosen}
+      items={[...(shared ? [] : ['$new']), ...available.map(option => option.key)]}
+      display={key => available.find(option => option.key === key)?.label ?? t('newOption')}
+      change={key => {
+        const item = available.find(option => option.key === key)
+        select(key)
+        update({ ...stage, key: item?.key ?? '' })
+        rename(item?.label ?? '')
+        recolor(item?.color ?? '')
+      }} />}
+    <div className="grid gap-3 sm:grid-cols-2">
+      <TextEntry dark={dark} label={t('name')} value={name} change={rename} disabled={shared} />
+      <TextEntry dark={dark} label={t('key')} value={stage.key} disabled={shared || !!existing || chosen !== '$new'}
+        change={key => update({ ...stage, key })} issue={!unique ? t('invalidStage') : undefined} />
+      <Choice dark={dark} label={t('kind')} items={kinds.filter(kind => kind !== 'normal' || !existing || existing.kind === 'normal')}
+        display={kind => t(kind as Stage['kind'])} value={stage.kind}
+        change={kind => update({ ...stage, kind: z.enum(kinds).parse(kind) })} />
+      <Choice dark={dark} label={t('position')} items={Array.from({ length: graph.stages.length + Number(!existing) }, (_, i) => String(i + 1))}
+        value={String(position + 1)} change={key => move(Number(key) - 1)} />
+    </div>
+    {stage.kind !== 'normal' && stage.kind !== existing?.kind && <p className="text-sm text-muted">{t('roleHint')}</p>}
+    {!shared && <div className="flex items-end gap-3">
+      <CrmField dark={dark} standalone widthUnits="full" fieldType="text" label={t('color')}>
+        {control => <InputControl {...control} type="color" value={/^#[0-9a-f]{6}$/i.test(color) ? color : '#64748b'} onValueChange={recolor} />}
+      </CrmField>
+      <ButtonControl label={t('clearColor')} appearance={action} onClick={() => recolor('')} disabled={!color} />
+    </div>}
+    {controls}
+    <Multiple dark={dark} label={t('required')} names={fieldNames(props)} limit={200}
+      value={stage.required} change={required => update({ ...stage, required })} />
+    {props.error}
+    {(['entry', 'exit'] as const).map(key => <Conditions {...props} key={key} label={t(key)} value={stage[key]}
+      change={value => update({ ...stage, [key]: value })} />)}
+  </Editor>
+}
+
+function Roles({ dark, csrfToken, value, change }: Pick<Props, 'dark' | 'csrfToken'> & {
+  value?: string[]; change: (roles?: string[]) => void
+}) {
+  const { t, action } = usePipelineLabels(dark)
+  const { roles, names } = useRoleOptions(csrfToken)
+  return <>
+    <Multiple dark={dark} label={t('roles')} names={names} value={value} change={change} limit={100} placeholder={t('allRoles')} />
+    {roles.isError && <div className="flex items-center gap-2">
+      <Alert dark={dark} tone="warning" title={t('roleError')} />
+      <ButtonControl appearance={action} label={t('retry')} onClick={() => void roles.refetch()} />
+    </div>}
+    {roles.hasNextPage && <ButtonControl label={t('loadRoles')} appearance={action} disabled={roles.isFetching}
+      onClick={() => void roles.fetchNextPage()} />}
+  </>
+}
+
+function Processes({ dark, object, value = [], change }: Pick<Props, 'dark' | 'object'> & {
+  value?: string[]; change: (keys?: string[]) => void
+}) {
+  const { t, action } = usePipelineLabels(dark)
+  const { i18n } = useLingui()
+  const subject = useSubject()
+  const list = useInfiniteQuery({
+    ...quiet, queryKey: ['crm', 'pipeline-processes', subject], initialPageParam: '',
+    queryFn: async ({ pageParam, signal }) =>
+      catalog.parse(await request('admin/workflows?limit=200' + (pageParam ? '&cursor=' + pageParam : ''),
+        { method: 'GET' }, signal)),
+    getNextPageParam: result => result.nextCursor,
+  })
+  // An unpublished draft may have a different trigger, title and target.
+  const names = Object.fromEntries((list.data?.pages ?? []).flatMap(page => page.items
+    .filter(item => item.published > 0 && item.pipeline && item.publishedObject === object)
+    .map(item => [item.key, item.publishedLabel ? item.publishedLabel + ' · ' + item.key : item.key])))
+  const unavailable = value.filter(key => !Object.hasOwn(names, key))
+  return <>
+    <Multiple dark={dark} label={t('hooks')} names={names} value={value} change={change} limit={30} />
+    <ButtonControl label={i18n._('workflows.new')} leading={<IconPlus />} appearance={action} nativeButton={false}
+      render={<a href={'/crm/workflows?new=1&pipelineObject=' + encodeURIComponent(object)} target="_blank" rel="noopener" />} />
+    {list.isError ? <div className="flex items-center gap-2">
+      <Alert dark={dark} tone="warning" title={t('processError')} />
+      <ButtonControl appearance={action} label={t('retry')} onClick={() => void list.refetch()} />
+    </div> : list.hasNextPage ?
+      <ButtonControl label={t('loadProcesses')} appearance={action} disabled={list.isFetching}
+        onClick={() => void list.fetchNextPage()} /> :
+      !list.isPending && unavailable.length > 0 && <Alert dark={dark} tone="warning" title={t('unavailableProcesses')}
+        description={unavailable.join(', ')} />}
+    <p className="text-sm text-muted">{t('hookHint')}</p>
+  </>
+}
+
+function TransitionDialog({ editing, ...props }: FormProps & { editing: Extract<Selection, { type: 'edge' }> }) {
+  const { dark, definition, graph, onChange, close } = props
+  const { t } = usePipelineLabels(dark)
+  const existing = editing.index === undefined ? undefined : graph.transitions[editing.index]
+  const [item, update] = useState(existing ?? { from: editing.from ?? '', to: editing.to ?? '' })
+  const [effects, setEffects] = useState<DraftEffect[]>(() =>
+    existing?.effects?.map(effect => ({ id: crypto.randomUUID(), effect })) ?? [])
+  const names = new Map(stageOptions(definition, graph.field, props.catalogs).map(option => [option.key, option.label]))
+  const keys = graph.stages.map(stage => stage.key)
+  const validEdge = canLink(graph, item.from, item.to, editing.index)
+  const validEffects = effects.every(({ effect, issue }) => !issue && effect.field && (effect.kind !== 'set' || effect.value != null))
+  function save(remove: boolean) {
+    const transitions = graph.transitions.slice()
+    if (remove) transitions.splice(editing.index!, 1)
+    else transitions[editing.index ?? transitions.length] = {
+      ...item,
+      effects: effects.length ? effects.map(draft => draft.effect) : undefined,
+    }
+    onChange(writeGraph(definition, { ...graph, transitions }))
+    close()
+  }
+  return <Editor {...props} title={t(existing ? 'editEdge' : 'addEdge')} remove={existing ? () => save(true) : undefined}
+    apply={validEdge && validEffects ? () => save(false) : undefined}>
+    <div className="grid gap-3 sm:grid-cols-2">
+      {(['from', 'to'] as const).map(key =>
+        <Choice key={key} dark={dark} label={t(key)} items={keys} value={item[key]} display={key => names.get(key) ?? key}
+          change={value => update({ ...item, [key]: value })} />)}
+    </div>
+    {item.from && item.to && !validEdge && <Alert dark={dark} tone="error" title={t('invalidEdge')} />}
+    <Multiple dark={dark} label={t('required')} names={fieldNames(props)} limit={200}
+      value={item.required} change={required => update({ ...item, required })} />
+    <Roles {...props} value={item.roles} change={roles => update({ ...item, roles })} />
+    <Processes {...props} value={item.hooks} change={hooks => update({ ...item, hooks })} />
+    {props.error}
+    <PipelineEffects {...props} effects={effects} change={setEffects} names={fieldNames(props)} />
+  </Editor>
+}

@@ -1,0 +1,8 @@
+{
+  "board.min": "Minimum",
+  "board.max": "Maximum",
+  "board.legend": "Chart legend",
+  "board.negative": "A donut chart cannot show negative values. See the amounts below.",
+  "board.noSlices": "No positive values to display.",
+  "board.invalidSource": "The widget source has changed. Check its fields and grouping."
+}

@@ -1,0 +1,328 @@
+// Package pipelines binds stage graphs to a published record model. A transition
+// produces one ordinary record command, including all of its effects.
+package pipelines
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/expressions"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/workflows"
+)
+
+type Limits struct {
+	WIP         int `json:"wip"`
+	PerAssignee int `json:"perAssignee"`
+}
+
+type Model struct {
+	Limits
+	Field       string
+	Assignee    string
+	Start       string
+	Stages      map[string]Stage
+	Transitions []Transition
+}
+
+type Stage struct {
+	Limits
+	Kind        string
+	Required    []string
+	Entry, Exit *expressions.Predicate
+}
+
+func (s Stage) Final() bool { return s.Kind == "success" || s.Kind == "failure" }
+
+type Transition struct {
+	Action
+	Roles, Hooks []string
+	Effects      []effect
+}
+
+type effect struct {
+	field, kind string
+	columns     map[string]any
+}
+
+type definition struct {
+	Limits
+	Field, Assignee string
+	Stages          []struct {
+		Limits
+		Key, Kind   string
+		Required    []string
+		Entry, Exit []json.RawMessage
+	}
+	Transitions []struct {
+		From, To               string
+		Required, Roles, Hooks []string
+		Effects                []struct {
+			Field, Kind string
+			Value       json.RawMessage
+		}
+	}
+}
+
+// Compile runs before schema publication and again when preparing a record
+// model. The same catalog and settings supply both the graph and its guards.
+func Compile(c *metadata.Catalog, defs metadata.Definitions) (map[string]*Model, error) {
+	models := map[string]*Model{}
+	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {
+		raw := defs.Objects[object].Settings["pipeline"]
+		if raw == nil {
+			continue
+		}
+		m, err := compileModel(c, object, raw)
+		if err != nil {
+			issue := metadata.InvalidSetting("invalid_pipeline", nil, err)
+			return nil, metadata.AtObjectSource(object, metadata.AtSourcePath("/settings/pipeline", issue))
+		}
+		models[object] = m
+	}
+	return models, nil
+}
+
+func compileModel(c *metadata.Catalog, object string, raw json.RawMessage) (*Model, error) {
+	var def definition
+	if err := json.Unmarshal(raw, &def); err != nil {
+		return nil, err
+	}
+	f, _, ok := c.RecordField(object, def.Field)
+	if !ok || !c.HasRecordObject(object) || object == "User" || object == "Role" || object == "Group" || f.Type != "enum" || !records.WritableField(c, access.Principal{}, object, def.Field, false) || string(f.Settings["allowCustomOptions"]) == "true" {
+		return nil, errors.New("pipeline requires a writable enum with fixed options")
+	}
+	if def.Assignee != "" && !userField(c, object, def.Assignee) {
+		return nil, errors.New("assignee must be a single User relation")
+	}
+	m := &Model{Limits: def.Limits, Field: def.Field, Assignee: def.Assignee, Stages: map[string]Stage{}}
+	if m.PerAssignee > 0 && m.Assignee == "" {
+		return nil, errors.New("missing assignee field")
+	}
+	kinds := map[string]int{}
+	for _, s := range def.Stages {
+		if _, found := m.Stages[s.Key]; found || s.PerAssignee > 0 && m.Assignee == "" {
+			return nil, fmt.Errorf("duplicate stage or missing assignee for %q", s.Key)
+		}
+		if _, err := records.DecodeValues(c, access.Principal{}, object, map[string]any{m.Field: s.Key}, false); err != nil {
+			return nil, fmt.Errorf("unknown or inactive stage option %q", s.Key)
+		}
+		if err := validateRequired(c, object, s.Required); err != nil {
+			return nil, err
+		}
+		stage := Stage{Limits: s.Limits, Kind: s.Kind, Required: s.Required}
+		var err error
+		stage.Entry, err = expressions.BindPredicate(c, object, "", s.Entry)
+		if err == nil {
+			stage.Exit, err = expressions.BindPredicate(c, object, "", s.Exit)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("stage %q: %w", s.Key, err)
+		}
+		if s.Kind == "start" {
+			m.Start = s.Key
+		}
+		kinds[s.Kind]++
+		m.Stages[s.Key] = stage
+	}
+	if kinds["start"] != 1 || kinds["success"] != 1 || kinds["failure"] != 1 {
+		return nil, errors.New("expected one start, success and failure stage")
+	}
+	if value := f.Settings["defaultValue"]; value != nil {
+		var key string
+		if json.Unmarshal(value, &key) != nil || key != m.Start {
+			return nil, errors.New("stage default must be the start option")
+		}
+	}
+	pairs := map[[2]string]bool{}
+	for _, e := range def.Transitions {
+		pair := [2]string{e.From, e.To}
+		from, fromOK := m.Stages[e.From]
+		to, toOK := m.Stages[e.To]
+		if !fromOK || !toOK || e.From == e.To || pairs[pair] || from.Final() && to.Final() {
+			return nil, fmt.Errorf("invalid or duplicate transition %q to %q", e.From, e.To)
+		}
+		pairs[pair] = true
+		if err := validateRequired(c, object, e.Required); err != nil {
+			return nil, err
+		}
+		edge := Transition{Action: Action{From: e.From, To: e.To, Kind: transitionKind(from, to), Required: slices.Clone(to.Required)}, Roles: e.Roles, Hooks: e.Hooks}
+		for _, field := range e.Required {
+			if !slices.Contains(edge.Required, field) {
+				edge.Required = append(edge.Required, field)
+			}
+		}
+		if !uniqueKeys(e.Roles, records.ValidID) || !uniqueKeys(e.Hooks, workflows.ValidName) {
+			return nil, errors.New("expected unique role UUIDs and process keys")
+		}
+		used := map[string]bool{m.Field: true}
+		for _, a := range e.Effects {
+			if used[a.Field] {
+				return nil, fmt.Errorf("conflicting effect on %q", a.Field)
+			}
+			used[a.Field] = true
+			effect, err := compileEffect(c, object, a.Field, a.Kind, a.Value)
+			if err != nil {
+				return nil, fmt.Errorf("effect on %q: %w", a.Field, err)
+			}
+			edge.Effects = append(edge.Effects, effect)
+		}
+		m.Transitions = append(m.Transitions, edge)
+	}
+	// A reopen edge cannot make an otherwise unreachable terminal reachable.
+	seen := map[string]bool{m.Start: true}
+	for n := 0; n < len(seen); {
+		n = len(seen)
+		for _, e := range m.Transitions {
+			if seen[e.From] && !m.Stages[e.From].Final() {
+				seen[e.To] = true
+			}
+		}
+	}
+	if len(seen) != len(m.Stages) {
+		return nil, errors.New("unreachable pipeline stage")
+	}
+	return m, nil
+}
+
+func transitionKind(from, to Stage) string {
+	switch {
+	case from.Final():
+		return "reopen"
+	case to.Kind == "success":
+		return "complete"
+	case to.Kind == "failure":
+		return "cancel"
+	default:
+		return "move"
+	}
+}
+
+func uniqueKeys(keys []string, valid func(string) bool) bool {
+	seen := map[string]bool{}
+	for _, key := range keys {
+		if seen[key] || !valid(key) {
+			return false
+		}
+		seen[key] = true
+	}
+	return true
+}
+
+func validateRequired(c *metadata.Catalog, object string, fields []string) error {
+	if !uniqueKeys(fields, func(key string) bool {
+		_, ft, ok := c.RecordField(object, key)
+		return ok && records.ReadableField(c, access.Principal{}, object, key) && !slices.ContainsFunc(ft.Attributes, func(a metadata.AttributeTemplate) bool { return a.Kind == "result" })
+	}) {
+		return errors.New("unknown or duplicate required field")
+	}
+	return nil
+}
+
+func userField(c *metadata.Catalog, object, key string) bool {
+	b, ok := c.RelationBinding(object, key)
+	return ok && !b.Reversed && b.OwnerCardinality == "one" && b.TargetObject == "User" && records.WritableField(c, access.Principal{}, object, key, false)
+}
+
+func compileEffect(c *metadata.Catalog, object, field, kind string, raw json.RawMessage) (effect, error) {
+	f, ft, ok := c.RecordField(object, field)
+	if !ok || !records.WritableField(c, access.Principal{}, object, field, false) || (kind == "set") != (raw != nil) {
+		return effect{}, records.ErrInvalid
+	}
+	a := effect{field: field, kind: kind, columns: map[string]any{}}
+	switch kind {
+	case "now":
+		if f.Type != "datetime" {
+			return effect{}, records.ErrInvalid
+		}
+		a.columns[field] = nil
+		return a, nil
+	case "actor":
+		if !userField(c, object, field) {
+			return effect{}, records.ErrInvalid
+		}
+		a.columns[field+"Id"] = nil
+		return a, nil
+	case "clear":
+		for key := range ft.RecordInputKeys(field) {
+			a.columns[key] = nil
+		}
+	case "set":
+		var value any
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.UseNumber()
+		if err := d.Decode(&value); err != nil || value == nil {
+			return effect{}, records.ErrInvalid
+		}
+		keys := slices.Collect(ft.RecordInputKeys(field))
+		if len(keys) == 1 {
+			a.columns[keys[0]] = value
+		} else {
+			tuple, ok := value.(map[string]any)
+			if !ok || len(tuple) != len(keys) {
+				return effect{}, records.ErrInvalid
+			}
+			for _, attr := range ft.Attributes {
+				if attr.Storage == "derived" {
+					continue
+				}
+				member, ok := tuple[attr.Role]
+				if !ok {
+					return effect{}, records.ErrInvalid
+				}
+				a.columns[field+attr.Suffix] = member
+			}
+		}
+	default:
+		return effect{}, records.ErrInvalid
+	}
+	_, err := records.DecodeValues(c, access.Principal{}, object, a.columns, false)
+	return a, err
+}
+
+func (e Transition) Allows(m *access.Membership) bool {
+	if m == nil {
+		return false
+	}
+	return m.Administrator || len(e.Roles) == 0 || slices.ContainsFunc(e.Roles, func(id string) bool { return m.Roles[id] })
+}
+
+func (e Transition) EffectFields() []string {
+	fields := make([]string, len(e.Effects))
+	for i, a := range e.Effects {
+		fields[i] = a.field
+	}
+	return fields
+}
+
+// Assignments is rebuilt for every serialization retry. Input cannot override
+// the stage or a configured effect, even with an explicit null.
+func (m *Model) Assignments(e Transition, input map[string]any, actor string, now time.Time) (map[string]any, error) {
+	if _, ok := input[m.Field]; ok {
+		return nil, records.ErrInvalid
+	}
+	values := map[string]any{m.Field: e.To}
+	maps.Copy(values, input)
+	for _, a := range e.Effects {
+		for attr, value := range a.columns {
+			if _, ok := values[attr]; ok {
+				return nil, records.ErrInvalid
+			}
+			switch a.kind {
+			case "actor":
+				value = actor
+			case "now":
+				value = now.UTC().Format(time.RFC3339Nano)
+			}
+			values[attr] = value
+		}
+	}
+	return values, nil
+}

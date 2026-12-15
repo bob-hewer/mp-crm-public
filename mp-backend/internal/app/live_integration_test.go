@@ -1,0 +1,232 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+	"mpcrm/internal/core/records"
+)
+
+type socketEvent struct {
+	Type      string
+	Cursor    int64
+	Selection int64
+	Changes   []records.RecordChange
+	Page      *struct {
+		Items  []records.Row
+		Extend []records.Row
+		Order  *[]string
+	}
+	Presence           []records.Presence
+	Personal, Comments bool
+}
+
+// Changing the target and changing its title must both replace one complete
+// row. The second update need not change the source record version.
+func testLiveRelationTable(t *testing.T, web recordHTTPFixture, original, replacement records.Row) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(web.addr, "http")+"/api/web/live", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": []string{graphOrigin}},
+		HTTPClient: &http.Client{Jar: web.client.Jar},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	type body = map[string]any
+	const path = "parent:Tag.name"
+	query := body{"fields": []string{"parent"}, "relatedFields": []string{path}, "search": "Alpha", "limit": 1}
+	if err := wsjson.Write(ctx, conn, body{"csrfToken": web.csrf, "object": "LineItem", "query": query}); err != nil {
+		t.Fatal(err)
+	}
+	receive := func(kind, target, name string) records.Row {
+		t.Helper()
+		var event socketEvent
+		if err := wsjson.Read(ctx, conn, &event); err != nil || event.Type != kind || event.Page == nil || len(event.Page.Items) != 1 {
+			t.Fatalf("expected one %s projection, got %+v: %v", kind, event, err)
+		}
+		row := event.Page.Items[0]
+		if row.Values["parentId"] != target || row.Values["parentParentType"] != "Tag" || !row.RelationAccess["parent"].CanOpen ||
+			row.Values["parentName"] != name || row.RelatedValues[path] != name || len(row.Values) != 3 {
+			t.Fatal("inconsistent link or unrelated fields", row)
+		}
+		return row
+	}
+	row := receive("ready", original.ID, "Other")
+	switchTarget := func(target records.Row) records.Row {
+		t.Helper()
+		var saved records.Row
+		web.call("PATCH", web.recordsPath("LineItem")+"/"+row.ID, body{"version": row.Version, "values": body{
+			"parentId": target.ID, "parentParentType": "Tag",
+		}}, 200, &saved)
+		result := receive("update", target.ID, target.Values["name"].(string))
+		if result.ID != saved.ID || result.Version != saved.Version {
+			t.Fatal("acknowledgement and socket disagree", saved, result)
+		}
+		return result
+	}
+	row = switchTarget(replacement)
+	web.call("PATCH", web.recordsPath("Tag")+"/"+replacement.ID, body{"version": replacement.Version, "values": body{"name": "Renamed"}}, 200, nil)
+	if updated := receive("update", replacement.ID, "Renamed"); updated.Version != row.Version || updated.ID != row.ID {
+		t.Fatal("renaming the target changed the source", updated)
+	}
+	switchTarget(original)
+}
+
+func testLiveUpdates(t *testing.T, admin, creator, peer browserIAMClient, row records.Row) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	const object = "GroupProposal"
+	const prefix = "/api/web/records/" + object + "/"
+	path := prefix + row.ID
+	dial := func(user browserIAMClient, after *int64, fields ...string) *websocket.Conn {
+		t.Helper()
+		var s struct{ CSRFToken string }
+		user.call("GET", "/api/web/iam/session", "", nil, 200, &s)
+		conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(user.base, "http")+"/api/web/live", &websocket.DialOptions{
+			HTTPHeader: http.Header{"Origin": []string{user.origin}},
+			HTTPClient: &http.Client{Jar: user.client.Jar},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.CloseNow() })
+		body := map[string]any{"csrfToken": s.CSRFToken, "object": object, "id": row.ID}
+		if len(fields) > 0 {
+			body["query"] = map[string]any{"fields": fields, "includeAvatar": false}
+		}
+		if after != nil {
+			body["after"] = *after
+		}
+		if err = wsjson.Write(ctx, conn, body); err != nil {
+			t.Fatal(err)
+		}
+		return conn
+	}
+	receive := func(c *websocket.Conn, want string) socketEvent {
+		t.Helper()
+		var msg socketEvent
+		if err := wsjson.Read(ctx, c, &msg); err != nil || msg.Type != want {
+			t.Fatalf("expected %s, got %+v: %v", want, msg, err)
+		}
+		return msg
+	}
+	// No messages about the record are sent to a different group.
+	stranger := receive(dial(peer, nil, "name"), "revoked")
+	if len(stranger.Changes) > 0 || len(stranger.Presence) > 0 || stranger.Page != nil {
+		t.Fatal(stranger)
+	}
+	projected := dial(creator, nil, "name")
+	initial := receive(projected, "ready")
+	if initial.Selection != 1 || initial.Page == nil || initial.Page.Order == nil || len(*initial.Page.Order) != 1 || (*initial.Page.Order)[0] != row.ID ||
+		len(initial.Page.Items) != 1 || len(initial.Page.Items[0].Values) != 1 || initial.Page.Items[0].Values["name"] != "Proposal" {
+		t.Fatal("missing initial projection", initial)
+	}
+	watch := dial(creator, nil)
+	first := receive(watch, "ready")
+	// Hide the name before a concurrent save. Its new value must be sent
+	// on reveal without waiting for another journal entry or reloading teams.
+	reselect := func(n int64, fields ...string) socketEvent {
+		t.Helper()
+		if err := wsjson.Write(ctx, projected, map[string]any{"query": map[string]any{"fields": fields, "includeAvatar": false}}); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			evt := receive(projected, "update")
+			if evt.Selection == n && evt.Page != nil {
+				return evt
+			}
+		}
+	}
+	hidden := reselect(2, "teams")
+	if len(hidden.Page.Items) != 1 || len(hidden.Page.Items[0].Values) != 1 || hidden.Page.Items[0].Values["teams"] == nil {
+		t.Fatal("column replacement retained hidden values", hidden.Page)
+	}
+	editor := dial(admin, nil)
+	receive(editor, "ready")
+	if err := wsjson.Write(ctx, editor, map[string]string{"field": "name"}); err != nil {
+		t.Fatal(err)
+	}
+	var who struct{ SubjectID, CSRFToken string }
+	admin.call("GET", "/api/web/iam/session", "", nil, 200, &who)
+	observed := receive(watch, "update")
+	if len(observed.Presence) > 0 && observed.Presence[0].Field == "" {
+		observed = receive(watch, "update")
+	}
+	if len(observed.Presence) != 1 || observed.Presence[0].UserID != who.SubjectID || observed.Presence[0].Field != "name" {
+		t.Fatal("missing or incorrect field presence", observed)
+	}
+	var saved records.Row
+	admin.call("PATCH", path, who.CSRFToken, []byte(fmt.Sprintf(`{"version":%d,"values":{"name":"Revised"}}`, row.Version)), 200, &saved)
+	var conflict struct {
+		Error   string
+		Current *records.Row
+	}
+	admin.call("PATCH", path, who.CSRFToken, []byte(fmt.Sprintf(`{"version":%d,"values":{"name":"stale"}}`, row.Version)), 409, &conflict)
+	if conflict.Error != "record_version_conflict" || conflict.Current == nil || conflict.Current.Version != saved.Version || conflict.Current.Values["name"] != "Revised" {
+		t.Fatal("missing authorized comparison", conflict)
+	}
+	var change socketEvent
+	for len(change.Changes) == 0 {
+		change = receive(watch, "update")
+	}
+	if change.Page != nil || len(change.Changes) != 1 || change.Changes[0].ID != row.ID || change.Changes[0].Action != "update" || change.Changes[0].Version != saved.Version || change.Cursor <= first.Cursor {
+		t.Fatal(change)
+	}
+	for {
+		event := receive(projected, "update")
+		if event.Page == nil {
+			continue // presence
+		}
+		if event.Selection != 2 || event.Page.Order != nil || len(event.Changes) != 0 || len(event.Page.Items) != 1 ||
+			event.Page.Items[0].Version != saved.Version || len(event.Page.Items[0].Values) != 1 || event.Page.Items[0].Values["teams"] == nil {
+			t.Fatal("unexpected projected change", event)
+		}
+		break
+	}
+	revealed := reselect(3, "teams", "name")
+	if len(revealed.Page.Items) != 0 || len(revealed.Page.Extend) != 1 || len(revealed.Page.Extend[0].Values) != 1 ||
+		revealed.Page.Extend[0].Values["name"] != "Revised" || revealed.Page.Extend[0].Version != saved.Version {
+		t.Fatal("expected only the current value of the added column", revealed.Page)
+	}
+	replay := receive(dial(creator, &first.Cursor), "ready")
+	if len(replay.Changes) != 1 || replay.Changes[0].EventID != change.Changes[0].EventID {
+		t.Fatal(replay)
+	}
+	future := change.Cursor + 999
+	receive(dial(creator, &future), "resync")
+	var history records.HistoryPage
+	admin.call("GET", path+"/history?field=name&limit=1", "", nil, 200, &history)
+	if len(history.Items) != 1 || history.Items[0].Before["name"] != "Proposal" || history.Items[0].After["name"] != "Revised" || history.Items[0].EventID != change.Changes[0].EventID {
+		raw, _ := json.Marshal(history)
+		t.Fatalf("unexpected history: %s", raw)
+	}
+	admin.call("GET", path+"/history?limit=999", "", nil, 400, nil)
+	// An access change fences an already established stream.
+	admin.call("DELETE", path+fmt.Sprintf("?version=%d", saved.Version), who.CSRFToken, nil, 204, nil)
+	if event := receive(projected, "revoked"); event.Page != nil {
+		t.Fatal("revocation retained a page", event)
+	}
+	for {
+		var event socketEvent
+		if err := wsjson.Read(ctx, watch, &event); err != nil {
+			t.Fatal(err)
+		}
+		if event.Type == "revoked" {
+			break
+		}
+		if event.Type != "update" || len(event.Changes) != 0 {
+			t.Fatal(event)
+		}
+	}
+}

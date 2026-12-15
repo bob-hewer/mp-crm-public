@@ -18,9 +18,8 @@ test('example gate accepts only empty operator fields', () => {
   try {
     for (const file of [
       'package.json',
-      'app/package.json',
-      'app/server/pyproject.toml',
-      'app/server/uv.lock',
+      'mp-frontend/package.json',
+      'deploy/go-production/.env.example',
       '.env.example',
     ]) {
       mkdirSync(dirname(join(directory, file)), { recursive: true });
@@ -48,19 +47,19 @@ test('example gate accepts only empty operator fields', () => {
       0,
       'Empty operator-owned credentials are valid',
     );
-    const lockFile = join(directory, 'app/server/uv.lock');
+    const lockFile = join(directory, 'mp-frontend/package.json');
     const lock = readFileSync(lockFile, 'utf8');
     writeFileSync(lockFile, lock.replaceAll('\n', '\r\n'));
-    assert.equal(check().status, 0, 'Windows CRLF lockfile is valid');
+    assert.equal(check().status, 0, 'Windows CRLF manifest is valid');
     writeFileSync(
       lockFile,
-      lock.replace(/(name = "mp-crm-server"\nversion = ")[^"]+/, '$10.0.0'),
+      JSON.stringify({ ...JSON.parse(lock), version: '0.0.0' }),
     );
     const stale = check();
     assert.notEqual(stale.status, 0);
     assert.match(stale.stderr, /version differs/);
     writeFileSync(lockFile, lock);
-    for (const key of ['DB_PASSWORD', 'MP_CRM_IMAGE', 'S3_SECRET_KEY']) {
+    for (const key of ['DB_PASSWORD', 'REDIS_PASSWORD']) {
       writeFileSync(
         example,
         original.replace(new RegExp(`^${key}=$`, 'm'), `${key}=already-filled`),
@@ -68,6 +67,18 @@ test('example gate accepts only empty operator fields', () => {
       const result = check();
       assert.notEqual(result.status, 0, `${key} must fail the example gate`);
       assert.match(result.stderr, new RegExp(`${key} must be blank`));
+    }
+    writeFileSync(example, original);
+    const production = join(directory, 'deploy/go-production/.env.example');
+    const template = readFileSync(production, 'utf8');
+    for (const changed of [
+      template + 'DB_PASSWORD=\n',
+      template + 'EXTRA=\n',
+      template.replace('DB_USER=', 'DB_USER=operator'),
+      template.replace('REDIS_PASSWORD=', ''),
+    ]) {
+      writeFileSync(production, changed);
+      assert.notEqual(check().status, 0);
     }
   } finally {
     rmSync(directory, { recursive: true, force: true });

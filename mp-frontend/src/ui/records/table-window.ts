@@ -1,0 +1,204 @@
+import { useVirtualizer, type Range, type VirtualItem } from '@tanstack/react-virtual'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { splitWheelAxes } from '../wheel-scroll'
+
+export type TableWindow = {
+  /** Absolute indexes, end excluded. Includes the prefetch margin. */
+  start: number
+  end: number
+  firstVisible: number
+  columnIds: string[]
+}
+
+export type ColumnStyle = { width?: number; pinned?: 'left' | 'right' }
+export type ColumnLayout = Record<string, ColumnStyle>
+
+export type VirtualTable = {
+  height: number
+  rowHeight?: number
+  /** Default width for a virtualized flat column set. */
+  columnWidth?: number
+  columnLayout?: ColumnLayout
+  /** A server page starts at offset. The full row count owns the scroll extent. */
+  offset?: number
+  total?: number
+  /** Byte-limited windows that cannot fill the viewport use explicit paging. */
+  pageOnly?: boolean
+  /** Criteria changes restart the row window without losing the horizontal position. */
+  criteria?: string
+  onWindowChange?: (range: TableWindow) => void
+}
+
+type Direction = 'forward' | 'backward' | null
+
+export function bufferedRange(range: Range, direction: Direction) {
+  const { count, overscan } = range
+  return {
+    start: Math.max(0, range.startIndex - overscan * (direction === 'backward' ? 2 : 1)),
+    end: Math.min(count, range.endIndex + 1 + overscan * (direction === 'forward' ? 2 : 1)),
+  }
+}
+
+function indexes(range: Range, direction: Direction, focused: number) {
+  const { start, end } = bufferedRange(range, direction)
+  const result = Array.from({ length: end - start }, (_, i) => start + i)
+  // Keep the focused editor mounted without rendering every intervening cell.
+  if (focused >= 0 && focused < start) result.unshift(focused)
+  if (focused >= end && focused < range.count) result.push(focused)
+  return result
+}
+
+// Real table rows and cells keep native layout and keyboard navigation. Leave
+// space for unmounted regions, including the gap to a pinned, focused cell.
+function tracks(items: VirtualItem[], size: number, margin = 0) {
+  const slots: (number | { gap: number })[] = []
+  let edge = margin
+  for (const item of items) {
+    if (item.start > edge) slots.push({ gap: item.start - edge })
+    slots.push(item.index)
+    edge = item.end
+  }
+  if (margin + size > edge) slots.push({ gap: margin + size - edge })
+  return slots
+}
+
+type Entry = { id: string }
+
+function columnGeometry(columns: Entry[], layout: ColumnLayout | undefined, width: number | undefined, viewportWidth: number, endInset: number) {
+  if (!width || !layout) return
+  const styles: CSSProperties[] = []
+  const pinned: number[] = []
+  let left = 0
+  let right = endInset
+  let explicit = false
+  for (const [index, column] of columns.entries()) {
+    const item = layout[column.id]
+    const size = item?.width ?? width
+    explicit ||= item?.width !== undefined
+    styles.push({ width: size })
+    if (item?.pinned) {
+      pinned.push(index)
+      if (item.pinned === 'left') left += size
+      else right += size
+    }
+  }
+  // Keep the middle columns reachable on narrow screens. Release both
+  // edges temporarily instead of covering the entire scrollable area.
+  if (left + right + 40 > viewportWidth) pinned.length = 0
+  left = 0
+  for (const index of pinned) {
+    const side = layout[columns[index].id].pinned!
+    const size = Number(styles[index].width)
+    if (side === 'right') right -= size
+    styles[index] = { width: size, position: 'sticky', zIndex: 1, [side]: side === 'left' ? left : right }
+    if (side === 'left') left += size
+  }
+  return { styles, pinned, explicit, signature: styles.map(item => item.width).join(',') }
+}
+
+export function useTableWindow(
+  options: VirtualTable | undefined, rows: Entry[], columns: Entry[], flat: boolean, endInset = 0,
+) {
+  const viewport = useRef<HTMLDivElement>(null)
+  const [viewportWidth, setViewportWidth] = useState(0)
+  const mount = useCallback((element: HTMLDivElement | null) => {
+    viewport.current = element
+    if (!element) return
+    const release = splitWheelAxes(element)
+    return () => {
+      release?.()
+      viewport.current = null
+    }
+  }, [])
+  const hasPinned = !!options?.columnLayout && Object.values(options.columnLayout).some(item => !!item.pinned)
+  useLayoutEffect(() => {
+    const element = viewport.current
+    if (!element || !hasPinned) return
+    const measure = () => setViewportWidth(element.clientWidth)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [hasPinned])
+  useLayoutEffect(() => {
+    if (viewport.current) viewport.current.scrollTop = 0
+  }, [options?.criteria])
+  const [focus, setFocus] = useState<{ row?: string; column: string }>()
+  const [margin, setMargin] = useState(0)
+  const header = useCallback((element: HTMLTableSectionElement | null) => {
+    if (!element) return
+    const measure = () => setMargin(element.offsetHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  const offset = options?.pageOnly ? 0 : options?.offset ?? 0
+  const total = options?.pageOnly ? rows.length : options?.total ?? offset + rows.length
+  const width = flat ? options?.columnWidth : undefined
+  const layout = options?.columnLayout
+  const geometry = useMemo(() => columnGeometry(columns, layout, width, viewportWidth, endInset),
+    [columns, layout, width, viewportWidth, endInset])
+  const signature = geometry?.signature
+  const height = options?.rowHeight ?? 41
+  const rowFocus = focus?.row ? rows.findIndex(row => row.id === focus.row) : -1
+  const columnFocus = focus ? columns.findIndex(column => column.id === focus.column) : -1
+  // Both axes observe the same scroll event. Batch them into a single frame
+  // and keep the last direction at rest so stopping never requests a new page.
+  const directions = useRef<{ x: Direction; y: Direction }>({ x: null, y: null })
+  const vertical = useVirtualizer<HTMLDivElement, HTMLTableRowElement>({
+    enabled: !!options, getScrollElement: () => viewport.current, count: total,
+    estimateSize: () => height, overscan: 3, scrollMargin: margin,
+    useFlushSync: false,
+    onChange: axis => { if (axis.scrollDirection) directions.current.y = axis.scrollDirection },
+    rangeExtractor: range => indexes(range, directions.current.y, rowFocus < 0 ? -1 : offset + rowFocus),
+  })
+  const horizontal = useVirtualizer<HTMLDivElement, HTMLTableCellElement>({
+    enabled: !!width, getScrollElement: () => viewport.current, count: columns.length,
+    horizontal: true, estimateSize: i => Number(geometry?.styles[i]?.width ?? width ?? 0), overscan: 1,
+    useFlushSync: false,
+    onChange: axis => { if (axis.scrollDirection) directions.current.x = axis.scrollDirection },
+    rangeExtractor: range => {
+      const visible = indexes(range, directions.current.x, columnFocus)
+      if (!geometry?.pinned.length) return visible
+      return [...new Set([...visible, ...geometry.pinned])].sort((a, b) => a - b)
+    },
+  })
+
+  const dimensions = useRef({ width, height, signature })
+  useLayoutEffect(() => {
+    if (dimensions.current.width !== width || dimensions.current.signature !== signature) horizontal.measure()
+    if (dimensions.current.height !== height) vertical.measure()
+    dimensions.current = { width, height, signature }
+  }, [width, height, signature, horizontal, vertical])
+
+  const rowItems = vertical.getVirtualItems().filter(item => item.index >= offset && item.index < offset + rows.length)
+  const columnItems = horizontal.getVirtualItems()
+  const previous = useRef<TableWindow>(undefined)
+  useEffect(() => {
+    const range = vertical.range
+    if (!options?.onWindowChange || (total && !range) || (width && columns.length && !columnItems.length)) return
+    const { start, end } = range
+      ? bufferedRange({ ...range, count: total, overscan: vertical.options.overscan }, directions.current.y)
+      : { start: 0, end: 0 }
+    const columnIds = width ? columnItems.map(item => columns[item.index].id) : columns.map(column => column.id)
+    const firstVisible = range?.startIndex ?? 0
+    const last = previous.current
+    if (last && last.firstVisible === firstVisible && last.start === start && last.end === end && last.columnIds.length === columnIds.length &&
+      last.columnIds.every((id, i) => id === columnIds[i])) return
+    previous.current = { start, end, firstVisible, columnIds }
+    options.onWindowChange(previous.current)
+  })
+
+  return {
+    mount, viewport, header, setFocus, offset, total, height, width,
+    // Keep the table's scroll extent stable even when the virtualizer is
+    // between measurements during a change of search criteria.
+    totalWidth: width ? geometry?.explicit ? geometry.styles.reduce((sum, item) => sum + Number(item.width), 0) : width * columns.length : undefined,
+    fixedWidth: geometry?.explicit,
+    styles: geometry?.styles,
+    measure: vertical.measureElement,
+    rows: options ? tracks(rowItems, vertical.getTotalSize(), margin) : undefined,
+    columns: width ? tracks(columnItems, horizontal.getTotalSize()) : undefined,
+  }
+}

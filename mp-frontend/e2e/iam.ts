@@ -1,0 +1,148 @@
+import { expect, test as base, type Request } from '@playwright/test'
+
+type AuthState = 'authenticated' | 'login_required' | 'setup_required' | 'unavailable'
+interface BrowserIAM {
+  state: AuthState
+  subjectId: string
+  profile: { login: string; email?: string; name: string }
+  requests: Request[]
+  preferences: Record<string, unknown>
+  canManageTheme?: boolean
+  invitation?: { login: string } | { email: string }
+}
+
+export const credentials = { login: 'qa@example.com', password: 'Test-password-123!' }
+export const registration = { name: 'Alex Doe', email: credentials.login, login: 'alex.doe', password: credentials.password }
+
+// Mock only the HTTP boundary. The React router, history, forms and cookie jar
+// still run in Chromium. An unrecognized API call must fail the test.
+export const test = base.extend<{ iam: BrowserIAM }>({
+  iam: [async ({ page }, use) => {
+    const iam: BrowserIAM = {
+      state: 'login_required', subjectId: 'fixture-user', requests: [], preferences: {},
+      profile: { login: registration.login, email: registration.email, name: registration.name },
+    }
+    const unexpected: string[] = []
+    const challenge = 'fixture-challenge'
+    const csrfToken = 'fixture-session-csrf'
+    let revision = 1
+    const workspace = {
+      workspace: { formatVersion: 1, revision: 0, values: {} },
+      personal: { revision: 0, values: {} }, canManage: false,
+    }
+    const theme = () => ({
+      theme: { formatVersion: 1, revision: 2, values: {} },
+      personal: { revision, values: iam.preferences }, canManage: iam.canManageTheme ?? false,
+    })
+    await page.route('**/api/**', async route => {
+      const req = route.request()
+      const key = req.method() + ' ' + new URL(req.url()).pathname
+      iam.requests.push(req)
+      switch (key) {
+        case 'GET /api/web/profile/avatar':
+          expect(iam.state).toBe('authenticated')
+          await route.fulfill({ json: { value: null } })
+          break
+        case 'GET /api/web/profile':
+          expect(iam.state).toBe('authenticated')
+          await route.fulfill({ json: {
+            subjectId: iam.subjectId, ...iam.profile, version: 1,
+          } })
+          break
+        case 'GET /api/web/notifications':
+          expect(iam.state).toBe('authenticated')
+          expect(new URL(req.url()).search).toBe('?limit=20')
+          await route.fulfill({ json: { items: [], unread: 0 } })
+          break
+        case 'GET /api/web/actions':
+          expect(iam.state).toBe('authenticated')
+          await route.fulfill({ json: { items: [] } })
+          break
+        case 'GET /api/web/records':
+          expect(iam.state).toBe('authenticated')
+          await route.fulfill({ json: { revision: 'fixture', items: [] } })
+          break
+        case 'GET /api/web/workspace':
+          expect(iam.state).toBe('authenticated')
+          await route.fulfill({ json: workspace })
+          break
+        case 'PUT /api/web/workspace/preferences': {
+          expect(iam.state).toBe('authenticated')
+          expect(req.headers()['x-csrf-token']).toBe(csrfToken)
+          const edit = req.postDataJSON()
+          expect(edit).toMatchObject({ workspaceRevision: workspace.workspace.revision, revision: workspace.personal.revision })
+          workspace.personal = { revision: workspace.personal.revision + 1, values: edit.values }
+          await route.fulfill({ json: workspace })
+          break
+        }
+        case 'GET /api/web/theme':
+          expect(iam.state).toBe('authenticated')
+          await route.fulfill({ json: theme() })
+          break
+        case 'PUT /api/web/theme/preferences': {
+          expect(iam.state).toBe('authenticated')
+          expect(req.headers()['x-csrf-token']).toBe(csrfToken)
+          const edit = req.postDataJSON()
+          expect(edit).toMatchObject({ themeRevision: 2, revision })
+          iam.preferences = edit.values
+          revision++
+          await route.fulfill({ json: theme() })
+          break
+        }
+        case 'GET /api/web/iam/auth':
+          if (iam.state === 'unavailable') {
+            await route.fulfill({ status: 503, json: { error: 'iam_unavailable' } })
+          } else {
+            const json = iam.state === 'authenticated'
+              ? { state: iam.state, subjectId: iam.subjectId, csrfToken } : { state: iam.state }
+            await route.fulfill({ json })
+          }
+          break
+        case 'POST /api/web/iam/login/challenge':
+          await route.fulfill({
+            json: { csrfToken: challenge },
+            headers: { 'Set-Cookie': 'challenge=fixture; Path=/; HttpOnly; SameSite=Lax' },
+          })
+          break
+        case 'POST /api/web/iam/login':
+          if (req.headers()['x-csrf-token'] !== challenge ||
+              !(await req.headerValue('cookie'))?.includes('challenge=fixture')) {
+            await route.fulfill({ status: 403, json: { error: 'invalid_csrf' } })
+            break
+          }
+          iam.state = 'authenticated'
+          await route.fulfill({ json: { csrfToken } })
+          break
+        case 'POST /api/web/iam/logout':
+          expect(iam.state).toBe('authenticated')
+          expect(req.headers()['x-csrf-token']).toBe(csrfToken)
+          iam.state = 'login_required'
+          await route.fulfill({ status: 204 })
+          break
+        case 'POST /api/web/iam/password/reset':
+          iam.state = 'login_required'
+          await route.fulfill({ status: 204 })
+          break
+        case 'POST /api/web/iam/invitations/preview':
+          await route.fulfill({ json: iam.invitation ?? { email: registration.email } })
+          break
+        case 'POST /api/web/iam/register':
+          iam.state = 'login_required'
+          await route.fulfill({ status: 201, body: '' })
+          break
+        default:
+          if (/^GET \/api\/web\/records\/[A-Za-z][A-Za-z0-9_]*\/[a-f0-9-]{36}\/comments$/.test(key)) {
+            expect(iam.state).toBe('authenticated')
+            await route.fulfill({ json: { items: [] } })
+            break
+          }
+          unexpected.push(key)
+          await route.fulfill({ status: 404, json: { error: 'unexpected_request' } })
+      }
+    })
+    await use(iam)
+    expect(unexpected, 'unexpected API requests').toEqual([])
+  }, { auto: true }],
+})
+
+export { expect }

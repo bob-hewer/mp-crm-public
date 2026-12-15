@@ -1,0 +1,14 @@
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 1,
+  "attributes": [
+    {
+      "role": "value",
+      "suffix": "",
+      "kind": "datetime",
+      "storage": "column"
+    }
+  ],
+  "component": "datetime",
+  "settings": {}
+}

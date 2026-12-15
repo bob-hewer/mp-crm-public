@@ -1,0 +1,306 @@
+package postgres
+
+import (
+	"encoding/json"
+	"strings"
+
+	"mpcrm/internal/core/expressions"
+	"mpcrm/internal/core/records"
+)
+
+// Membership always compares one scalar and one collection. Both directions
+// share the same predicate. Apply negation inside authorization so a hidden
+// collection or scalar is still unknown after NOT.
+func (c *filterCompiler) collection(n *expressions.Node) (string, bool, error) {
+	switch n.Op {
+	case "has":
+		if c.inverse != nil {
+			// has always takes a literal ID. The open card therefore supplies
+			// this entire leaf and it can be evaluated once for every page.
+			ref := c.inputs.graph.Root().Ref()
+			in := c.tx.ruleInputs(c.inputs.graph)
+			if err := in.load([]records.Ref{ref}); err != nil {
+				return "", true, err
+			}
+			path := c.inverse.Inputs[n.Field]
+			match, err := in.match(ref, records.Ref{}, &expressions.Predicate{Tree: n, Inputs: map[string]expressions.Path{n.Field: path}})
+			if err != nil {
+				return "", true, err
+			}
+			if match {
+				return "TRUE", true, nil
+			}
+			return "FALSE", true, nil
+		}
+		a, err := expressions.LinkAttribute(c.tx.cat, c.object, n.Field)
+		if err != nil {
+			return "", true, err
+		}
+		guard, err := c.tx.queryVisibility(c.object, a, c.args)
+		if err != nil {
+			return "", true, err
+		}
+		id, err := c.tx.environment().Literal("has", "relation", n.Value)
+		if err != nil {
+			return "", true, err
+		}
+		_, target, _ := strings.Cut(n.Field, ":")
+		pred, err := c.memberOfLink(queryList{object: c.object, field: a.Field, alias: "o", target: target}, addArg(c.args, id)+"::text::uuid")
+		if err != nil {
+			return "", true, err
+		}
+		return guarded(guard, pred), true, nil
+	case "oneOf", "notOneOf", "contains", "notContains":
+	default:
+		return "", false, nil
+	}
+	var item operand
+	var list queryList
+	var err error
+	if n.Op == "oneOf" || n.Op == "notOneOf" {
+		item, err = c.scalarInput(n.Field, false)
+		if err != nil {
+			return "", true, err
+		}
+		switch {
+		case n.Reference != "":
+			list, err = c.listInput(n.Reference, false)
+		case n.Source != "":
+			list, err = c.listInput(n.Source, true)
+		default:
+			var normalized any
+			normalized, err = c.literal(n, item.kind)
+			if err != nil {
+				return "", true, err
+			}
+			// One parameter keeps the statement shape independent of the list length.
+			data, marshalErr := json.Marshal(normalized)
+			if marshalErr != nil {
+				return "", true, marshalErr
+			}
+			list.operand = operand{addArg(c.args, string(data)) + "::jsonb", "TRUE", item.kind + "[]"}
+		}
+		if err == nil {
+			err = expressions.Validate(n.Op, item.kind, list.kind)
+		}
+	} else {
+		list, err = c.listInput(n.Field, false)
+		if err != nil {
+			// A scalar text field keeps its substring semantics.
+			if n.Op == "contains" && err == records.ErrInvalid {
+				return "", false, nil
+			}
+			return "", true, err
+		}
+		switch {
+		case n.Reference != "":
+			item, err = c.scalarInput(n.Reference, false)
+		case n.Source != "":
+			item, err = c.scalarInput(n.Source, true)
+		default:
+			var normalized any
+			normalized, err = c.literal(n, list.kind)
+			if err != nil {
+				return "", true, err
+			}
+			kind := strings.TrimSuffix(list.kind, "[]")
+			arg := addArg(c.args, normalized)
+			switch kind {
+			case "date", "datetime", "decimal", "uuid":
+				arg += "::text::" + elementCast[kind]
+			}
+			item = operand{arg, "TRUE", kind}
+		}
+		if err == nil {
+			err = expressions.Validate(n.Op, list.kind, item.kind)
+		}
+	}
+	if err != nil {
+		return "", true, err
+	}
+	pred, err := c.includes(list, item)
+	if err != nil {
+		return "", true, err
+	}
+	if n.Op == "notOneOf" || n.Op == "notContains" {
+		pred = "NOT (" + pred + ")"
+	}
+	return guarded(combineGuards(list.guard, item.guard), pred), true, nil
+}
+
+type queryList struct {
+	operand
+	object, field, alias, target string
+	role                         string
+	projection                   *expressions.Path
+}
+
+func (c *filterCompiler) listInput(key string, source bool) (queryList, error) {
+	if source == (c.inverse != nil) {
+		return c.listField(key)
+	}
+	if c.plan.source == nil {
+		return queryList{}, records.ErrInvalid
+	}
+	if _, err := expressions.ResolveCollection(c.tx.cat, c.plan.source.Object, key); err != nil {
+		return queryList{}, err
+	}
+	v, err := c.source(key)
+	return queryList{operand: v}, err
+}
+
+func (c *filterCompiler) listField(key string) (queryList, error) {
+	path, err := expressions.ResolveCollection(c.tx.cat, c.object, key)
+	if err != nil {
+		return queryList{}, err
+	}
+	source, guard, err := c.bindPath(path)
+	if err != nil {
+		return queryList{}, err
+	}
+	list := queryList{target: path.Target, projection: path.Projection, operand: operand{kind: path.Kind, guard: guard}}
+	if path.Attribute.Storage == "reference" {
+		list.object, list.field, list.alias = path.Object, path.Attribute.Field, source.alias
+	} else {
+		list.sql = source.alias + "." + attr(path.Attribute.Field)
+		_, ft, _ := c.tx.cat.RecordField(path.Object, path.Attribute.Field)
+		if len(ft.Attributes) > 1 {
+			// The physical JSON items are keyed by role. Keep the query's
+			// public attribute key and its ACL separate from that JSON key.
+			list.role = addArg(c.args, path.Attribute.Role) + "::text"
+		}
+	}
+	return list, nil
+}
+
+// Preserve typed equality, including differently formatted decimal strings.
+var elementCast = map[string]string{"objectType": "text", "integer": "bigint", "decimal": "numeric", "date": "date", "datetime": "timestamptz", "text": "text", "boolean": "boolean", "uuid": "uuid"}
+
+func (c *filterCompiler) includes(list queryList, item operand) (string, error) {
+	if list.object != "" {
+		return c.memberOfLink(list, item.sql)
+	}
+	rows, err := jsonListRows(list)
+	if err != nil {
+		return "", err
+	}
+	if (item.kind == "text" || item.kind == "objectType") && list.role == "" {
+		// The JSONB existence operator checks whole strings in a top-level array.
+		return "COALESCE((" + list.sql + ") ? (" + item.sql + ")::text,FALSE)", nil
+	}
+	return "COALESCE(" + item.sql + " IN (" + rows + "),FALSE)", nil
+}
+
+func jsonListRows(list queryList) (string, error) {
+	cast, ok := elementCast[strings.TrimSuffix(list.kind, "[]")]
+	if !ok {
+		return "", records.ErrInvalid
+	}
+	if list.role != "" {
+		return "SELECT (element->>" + list.role + ")::" + cast + " AS value FROM jsonb_array_elements(" + list.sql + ") AS valueset(element)", nil
+	}
+	return "SELECT element::" + cast + " AS value FROM jsonb_array_elements_text(" + list.sql + ") AS valueset(element)", nil
+}
+
+// A scalar argument belongs to the caller's ordinary expression path.
+func (c *filterCompiler) aggregateInput(key string, source bool) (rowsSQL, kind, guard string, err error) {
+	object := c.object
+	if source != (c.inverse != nil) {
+		if c.plan.source == nil {
+			return "", "", "", records.ErrInvalid
+		}
+		object = c.plan.source.Object
+	}
+	if _, err := expressions.ResolveCollection(c.tx.cat, object, key); err != nil {
+		return "", "", "", nil
+	}
+	list, err := c.listInput(key, source)
+	if err != nil {
+		return "", "", "", err
+	}
+	if list.object != "" {
+		rowsSQL, err = c.linkRows(list)
+	} else {
+		rowsSQL, err = jsonListRows(list)
+	}
+	return rowsSQL, list.kind, list.guard, err
+}
+
+// Match only a visible, live target. The target subquery has its own o/i/l
+// aliases so it can reuse the ordinary row policy without alias rewriting.
+// Compare the needle outside that subquery so o refers to the candidate.
+func (c *filterCompiler) memberOfLink(list queryList, needle string) (string, error) {
+	rows, err := c.linkRows(list)
+	if err != nil {
+		return "", err
+	}
+	return "EXISTS (SELECT FROM (" + rows + ") members WHERE members.value=" + needle + ")", nil
+}
+
+func (c *filterCompiler) linkRows(list queryList) (string, error) {
+	t := c.tx
+	if list.kind == "objectType[]" && list.projection == nil {
+		c.memberJoins++
+		if len(c.joins)+c.memberJoins > maxQueryJoins {
+			return "", records.ErrInvalid
+		}
+		visible, err := t.visibleObjectTypes(list.object, list.field, c.args)
+		if err != nil {
+			return "", err
+		}
+		return "SELECT v.object_key AS value FROM " + edgeTable(list.object, list.field) + " e JOIN (" + visible + ") v ON v.id=e.target_id WHERE e.source_id=" + list.alias + ".id", nil
+	}
+	b, ok := t.cat.RelationBinding(list.object, list.field)
+	target := b.TargetObject
+	if target == "" {
+		target = list.target
+	}
+	if !ok || target == "" || !t.cat.ObjectUse(target).Filterable {
+		return "", records.ErrInvalid
+	}
+	if err := t.allow(target, "read"); err != nil {
+		return "", err
+	}
+	scope := t.scopeFilter(target, t.decisions[target], "read", c.args)
+	// Each membership predicate has its own correlated relation scope. Only
+	// the candidate's to-one prefix can share joins with other predicates.
+	c.memberJoins++
+	if list.projection != nil {
+		c.memberJoins += len(list.projection.Steps)
+		if list.projection.Kind == "objectType" {
+			c.memberJoins++
+		}
+	}
+	if len(c.joins)+c.memberJoins > maxQueryJoins {
+		return "", records.ErrInvalid
+	}
+	tables := " FROM " + objectTable(target) + " o JOIN " + accountIdentities +
+		" i ON i.id=o.id AND i.object_key=" + addArg(c.args, target) + " LEFT JOIN " + lifecycle + " l ON l.id=o.id"
+	member := "o.id"
+	if suffix := list.projection; suffix != nil {
+		nested := filterCompiler{tx: t, object: target, plan: &selection{}, args: c.args, joins: make(map[string]pathSource)}
+		source, guard, err := nested.bindPath(*suffix)
+		if err != nil {
+			return "", err
+		}
+		tables += nested.plan.tables
+		scope += " AND " + guard
+		member, err = t.queryColumn(suffix.Object, suffix.Attribute, source.alias)
+		if err != nil {
+			return "", err
+		}
+		if suffix.Kind == "text" {
+			member += ` COLLATE "C"`
+		}
+	}
+	visible := "SELECT o.id," + member + " AS member" + tables + " WHERE " + activeClause(target) + " AND " + scope
+	from, key, value := objectTable(b.OwnerObject), "id", attr(b.OwnerField+"Id")
+	if b.OwnerCardinality == "many" || b.OwnerCardinality == "parents" {
+		from, key, value = edgeTable(b.OwnerObject, b.OwnerField), "source_id", "target_id"
+	}
+	if b.Reversed {
+		key, value = value, key
+	}
+	return "SELECT v.member AS value FROM " + from + " e JOIN (" + visible + ") v ON v.id=e." + value +
+		" WHERE e." + key + "=" + list.alias + ".id", nil
+}

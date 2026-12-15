@@ -1,0 +1,201 @@
+/* The palette picker can select colors absent from static utility names. */
+@import "tailwindcss" theme(static);
+@import "@fontsource-variable/nunito-sans/ytlc.css";
+@import "@fontsource-variable/nunito-sans/ytlc-italic.css";
+
+/* Monaco sanitizes decoration classes to letters, digits, underscores and
+   hyphens. The native editor and inline source share these Tailwind tokens. */
+@source inline("syntax-{red,orange,amber,yellow,lime,green,emerald,teal,cyan,sky,blue,indigo,violet,purple,fuchsia,pink,rose,slate,gray,zinc,neutral,stone,mauve,olive,mist,taupe}-{400,500}");
+@utility syntax-* {
+  --color-syntax: --value(--color-*);
+}
+
+@theme {
+  --font-sans: "Nunito Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans--font-variation-settings: "YTLC" 518;
+}
+
+@theme {
+  --font-onest: "Onest Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-commissioner: "Commissioner Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-geologica: "Geologica Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-rubik: "Rubik Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-montserrat: "Montserrat Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-ibm-plex-sans: "IBM Plex Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-source-sans-3: "Source Sans 3 Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mulish: "Mulish Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-golos-text: "Golos Text Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-inter: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-manrope: "Manrope Variable", ui-sans-serif, system-ui, sans-serif;
+  --text-tag-initials: 43cqi;
+  --text-11px: 11px;
+  --text-13px: 13px;
+  --text-15px: 15px;
+  --text-22px: 22px;
+  --text-28px: 28px;
+  --text-32px: 32px;
+  --text-40px: 40px;
+  --leading-compact: 1.1;
+  --leading-heading: 1.2;
+  --leading-spacious: 1.75;
+  --tracking-near: -0.01em;
+  --tracking-open: 0.01em;
+}
+
+@theme {
+  --color-page: var(--color-zinc-100);
+  --color-surface: var(--color-white);
+  --color-content: var(--color-slate-900);
+  --color-neutral-ink: var(--color-slate-700);
+  --color-elevated: var(--color-slate-100);
+  --color-accented: var(--color-slate-200);
+  --color-control-border: var(--color-slate-300);
+  --color-popup-border: var(--color-slate-200);
+  --color-danger: var(--color-red-700);
+  --color-danger-surface: var(--color-red-50);
+  --color-warning: var(--color-amber-700);
+  --color-warning-surface: var(--color-amber-50);
+  --color-muted: var(--color-slate-600);
+  --color-outline: var(--color-slate-200);
+  --color-divider: var(--color-slate-200);
+  --color-elevation: var(--color-black);
+  --opacity-elevation: 21%;
+  --border-width-card: 1px;
+  --border-width-rule: 1px;
+  --border-width-action: 0px;
+  --color-accent: var(--color-blue-500);
+  --color-record-header: var(--color-elevated);
+  --color-record-header-ink: var(--color-muted);
+  --color-record-row: var(--color-surface);
+  --color-record-ink: var(--color-content);
+  --color-record-hover: var(--color-elevated);
+  --color-record-divider: var(--color-divider);
+  --color-record-sort: var(--color-accent);
+  --color-record-link: var(--color-accent);
+  --color-record-selection: var(--color-accent);
+  --color-action-normal-fill: var(--color-accent);
+  --opacity-action-normal-fill: 100%;
+  --color-action-normal-stroke: var(--color-accent);
+  --opacity-action-normal-stroke: 100%;
+  --color-action-normal-ink: var(--color-white);
+  --opacity-action-normal-ink: 100%;
+  --color-action-hover-fill: var(--color-accent);
+  --opacity-action-hover-fill: 75%;
+  --color-action-hover-stroke: var(--color-accent);
+  --opacity-action-hover-stroke: 100%;
+  --color-action-hover-ink: var(--color-white);
+  --opacity-action-hover-ink: 100%;
+  --color-action-pressed-fill: var(--color-accent);
+  --opacity-action-pressed-fill: 75%;
+  --color-action-pressed-stroke: var(--color-accent);
+  --opacity-action-pressed-stroke: 100%;
+  --color-action-pressed-ink: var(--color-white);
+  --opacity-action-pressed-ink: 100%;
+}
+
+/* Shared dimensions for single-line controls. */
+@theme {
+  --spacing-scroll-thumb: 0.375rem;
+  --spacing-auth: 20rem;
+  --spacing-field-label: 11rem;
+  --spacing-field-empty: 12.5rem;
+  --spacing-field-date: 11.5rem;
+  --spacing-field-datetime: 14rem;
+  --spacing-field-date-range: 18.5rem;
+  --spacing-field-datetime-range: 24.5rem;
+  --spacing-entry: 8ch;
+  --spacing-segment: 5ch;
+  --spacing-choice-limit: 100px;
+  --spacing-control-2xs: 1.25rem;
+  --spacing-inset-2xs: 0.3125rem;
+  --spacing-icon-2xs: 0.75rem;
+  --spacing-gutter-2xs: 0.25rem;
+  --spacing-control-xs: 1.5rem;
+  --spacing-inset-xs: 0.3125rem;
+  --spacing-icon-xs: 0.875rem;
+  --spacing-gutter-xs: 0.25rem;
+  --spacing-control-sm: 1.75rem;
+  --spacing-inset-sm: 0.3125rem;
+  --spacing-icon-sm: 1rem;
+  --spacing-gutter-sm: 0.375rem;
+  --spacing-control-md: 2rem;
+  --spacing-inset-md: 0.3125rem;
+  --spacing-icon-md: 1.125rem;
+  --spacing-gutter-md: 0.5rem;
+  --spacing-control-lg: 2.25rem;
+  --spacing-inset-lg: 0.3125rem;
+  --spacing-icon-lg: 1.25rem;
+  --spacing-gutter-lg: 0.5rem;
+  --spacing-control-xl: 2.625rem;
+  --spacing-inset-xl: 0.3125rem;
+  --spacing-icon-xl: 1.375rem;
+  --spacing-gutter-xl: 0.625rem;
+  --spacing-control-2xl: 3.5rem;
+  --spacing-inset-2xl: 0.3125rem;
+  --spacing-icon-2xl: 1.5rem;
+  --spacing-gutter-2xl: 0.75rem;
+  --spacing-control-3xl: 4rem;
+  --spacing-inset-3xl: 0.3125rem;
+  --spacing-icon-3xl: 1.875rem;
+  --spacing-gutter-3xl: 0.875rem;
+  --spacing-control-4xl: 5rem;
+  --spacing-inset-4xl: 0.3125rem;
+  --spacing-icon-4xl: 2.25rem;
+  --spacing-gutter-4xl: 1rem;
+  --spacing-control-5xl: 6rem;
+  --spacing-inset-5xl: 0.3125rem;
+  --spacing-icon-5xl: 3rem;
+  --spacing-gutter-5xl: 1.25rem;
+}
+
+/* The next segment owns each join. Paint outside the leaf's content box
+   into the reserved divider pixel, keeping both group layouts identical. */
+@utility segment-borders {
+  & .control-frame:not([data-control-group]) {
+    @apply relative border-0! inset-ring-0!;
+    &::after {
+      @apply pointer-events-none absolute inset-0 rounded-[inherit] border-action border-inherit;
+      content: '';
+      border-style: inherit;
+      inset-inline-start: var(--join-start, 0);
+      inset-block-start: var(--join-top, 0);
+      border-inline-end-width: var(--join-end, var(--border-width-action));
+      border-block-end-width: var(--join-bottom, var(--border-width-action));
+    }
+  }
+}
+
+/* A compound field has one action area. Each collection row has its own.
+   Keep the controls discoverable on devices without hover and in open popups. */
+@custom-variant field-idle {
+  @media (hover: hover) {
+    [data-field-mode="view"]:not([data-readonly]) [data-field-controls]:not(:hover, :focus-within, :has([aria-expanded="true"])) & {
+      @slot;
+    }
+  }
+}
+
+/* The selection boundary also covers popups portaled outside the app root. */
+@layer base {
+  body { @apply cursor-default select-none; }
+  /* dnd-kit injects a document-wide grabbing cursor during a drag. */
+  :root:has([data-dnd-dragging]), :root:has([data-dnd-dragging]) * {
+    cursor: default !important;
+  }
+  :is(input, textarea, [contenteditable]):read-write { @apply select-text; }
+  [contenteditable]:read-write { @apply cursor-text; }
+  :is(input, textarea):is(:disabled, [readonly]) { @apply cursor-default caret-transparent; }
+}
+
+/* Keep the browser's scrolling, snapping and keyboard behavior. Hide native
+   tracks only while the floating indicators are mounted. */
+@layer base {
+  :root[data-overlay-scroll], :root[data-overlay-scroll] * {
+    scrollbar-width: none;
+    scrollbar-gutter: auto;
+  }
+  :root[data-overlay-scroll]::-webkit-scrollbar, :root[data-overlay-scroll] *::-webkit-scrollbar {
+    display: none;
+  }
+  :focus-visible { @apply outline-1 -outline-offset-1; }
+}

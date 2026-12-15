@@ -1,0 +1,407 @@
+# Go CRM metadata
+
+The source of truth for CRM schemas and record-access policies is the factory metadata together with the installation’s custom files. The [metadata publisher](../../mp-backend/internal/core/metadata/publication) loads and publishes these files and owns the active in-memory catalog. The [instance file store](../../mp-backend/internal/core/metadata/instance) owns the on-disk format and the recovery journal. The [operator commands](../../mp-backend/internal/cli/metadatacmd) call the same publisher as the web service. The [compiler](../../mp-backend/internal/core/metadata) resolves definitions, protection and access rules into an immutable snapshot. Each authored file has a format version and an edit revision. A separate content digest identifies the effective published catalog. The [operator guide](../../mp-backend/README.md#custom-files-and-persistent-data) covers publication and recovery.
+
+## Definitions
+
+The [factory tree](../../mp-backend/resources/metadata) is embedded in the binary. The instance directory supplies additional definitions and permitted overrides. Each tree uses `definition/field-types/<type>.json` and `definition/objects/<Object>.json`. The separate `acl/objects/<Object>.json` files declare [access to records](ACL.md#managing-a-policy). A filename supplies the stable key. Each object document owns its fields, relations and object settings. A relation uses the field key to bind its allowed target objects. Its field type determines the shape of the endpoint. Object keys use UpperCamelCase and field keys use lowerCamelCase. Technical keys identify persisted data. Changing an object's display label leaves its storage intact.
+
+An instance can supply the following `definition/objects/Payment.json`.
+
+```json
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 1,
+  "fields": {
+    "amount": {"type": "currency"},
+    "payer": {"type": "parent"}
+  },
+  "relations": {
+    "payer": {"targets": ["User", "Payment"]}
+  }
+}
+```
+
+A field type declares its available settings and its attribute roles, suffixes, value kinds and storage. Its component key identifies the control used to present the field. An attribute can occupy a typed column, come from a relation or be derived on read. For example, `payerName` has no independent column. A `currency` field has an exact decimal value and a currency attribute. The [record projection](RECORDS.md#go-read-projection) defines their wire representation independently of the SQL layout.
+
+Field keys ending in `ParentType` or `ParentTypes`, including `parentType` and `parentTypes` themselves, are reserved. The compiler checks all other generated names against fields and attributes in the same object. A scalar `payerType` and a polymorphic `payer` can coexist. An independent `payerId` conflicts with the generated ID of that relation. The complete candidate is checked before any DDL runs.
+
+Every object receives the four server-owned audit field types `createdAt`, `createdBy`, `updatedAt` and `updatedBy`. They reuse timestamps and single references to `User`. The [factory types](FIELD_VALUES_GO.md#factory-types) include single and multiple polymorphic references and [single and multiple contacts](FIELD_VALUES_GO.md#contacts-and-shared-choices). A declared type supplies metadata. Generators, record validation, file management and expression evaluation each need their corresponding runtime. Lookup and Rollup can be virtual or stored. Record projection requires a checked result type.
+
+### Settings declared by a field type
+
+Even an empty custom object offers a label, description and optional title field. Title choices are restricted to eligible fields of that object. Each field type declares its own configurable settings. The technical key identifies the field and is read-only after creation. Settings include editability, presentation and copying, defaults and applicable query capabilities. Enum types also declare options and option sources. A setting declaration can restrict structured values to the members supported by that type. For example, an ordinary field can offer conditional visibility, editability, requiredness and invalidity (with a message). Generated and calculated types offer only visibility among those conditions. The catalog validates configuration and binds calculation programs. The [record repository](CALCULATIONS.md#computed-fields-in-go) evaluates computed fields and manages Lookup copies. The [rule compiler](FIELD_VALUES_GO.md#dynamic-rules) binds ordinary conditions to the same catalog before publication.
+
+Configurable field types declare the boolean [protected value setting](ACL.md#protected-field-values). The four server-owned audit types have fixed settings. A delegated metadata editor sees `/settings/protected` as read-only and can preserve it when editing other settings. Only a human administrator can change the effective set of protected fields through the manager. The server compares the published and proposed definitions, including omissions in replacement documents, and rechecks authorization when applying a background change.
+
+The [record image settings](GO_IMAGES.md#record-images-in-collections) determine which image appears in collections. The compiler checks the active field count and indexes its key and mode in the published catalog.
+
+### Hidden record fields
+
+Set `settings.hidden` to `true` on a configurable field to remove it from the runtime projection for every principal. Omission defaults to false. The metadata manager still follows factory setting protection so an authorized editor can reverse the change. The four system audit fields have fixed definitions and the factory identity discriminator stays hidden.
+
+This setting covers editor schemas, values, direct edits, related paths, search, filters, history and file access through the field. A hidden title cannot supply a relation label. An old draft containing a now-inaccessible assignment cannot be read back as authorized input. The setting preserves the stored column, data and record version. A separate calculation that uses the value retains its own output policy. Review those outputs when hiding an input.
+
+Use `presentation` for layout preferences and [protected fields](ACL.md#protected-field-values) for a role-dependent grant. A layout preference alone can leave a value available to the browser. The global visibility gate applies before role checks.
+
+### Default titles and paired relations
+
+An ordinary new object receives a short text field named `name`, with `required: true`, and uses it as its default title. This is an ordinary editable field. Set `fields.name.settings.required` to `false` on a declared `short_text` field to make it optional. An explicit title selection survives publication. An existing field named `name` with an incompatible type is preserved and does not become an automatic title.
+
+An upgrade can add a required title field to a populated object. Existing rows keep their values, including nulls. Publishing the definition does not generate titles or require a backfill. The [record write contract](RECORDS.md#go-record-api) determines when the field must be filled.
+
+A relation may have a named inverse. Both objects declare their respective fields. The owner declares ordinary targets. The reverse side must have one fixed target. Its `inverseOf` names the owning field on that target. A new inverse may be added to an existing owner. Changing an already published binding requires a conversion.
+
+Render a **Cascade delete** checkbox for each declared endpoint. Bind the checkbox beside Item to `Item.relations.order.cascadeDelete`. Checking it makes the **Item** eligible for deletion when the Order goes to the trash. The location of the foreign key does not determine the direction. Each boolean defaults to false. Omit a false flag or publish it explicitly. Both ends can opt in. In these object fragments deleting a line leaves the order intact.
+
+```json
+{
+  "Order": {
+    "fields": {"items": {"type": "relation_many"}},
+    "relations": {"items": {"targets": ["Item"], "inverseOf": "order"}}
+  },
+  "Item": {
+    "fields": {"order": {"type": "relation"}},
+    "relations": {"order": {"targets": ["Order"], "cascadeDelete": true}}
+  }
+}
+```
+
+If the checked endpoint holds a collection, deletion must remove its last active peer **in that field**. Other relations are independent. Publication rejects enabling the flag on User, Role, Group, audit fields or system-managed fields. Archived and deleted fields do not propagate deletion. See [preview and restore](RECORDS.md#cascade-preview-and-restoration) before building a confirmation dialog.
+
+| Owner | Inverse | Physical storage |
+| --- | --- | --- |
+| `relation` with an individual `unique` index | `relation` | One unique foreign key, read from either side as a single reference |
+| `relation` | `relation_many` | One foreign key, read in reverse as a collection |
+| `relation_many` | `relation_many` | One edge table with the endpoints reversed |
+
+For example, the following instance definitions pair a vehicle with at most one permit. The foreign key belongs to Permit. The inverse field cannot declare its own unique constraint. A second unpaired ordinary reference would be an independent link.
+
+```json
+{
+  "Vehicle": {
+    "fields": {"permit": {"type": "relation"}},
+    "relations": {"permit": {"targets": ["Permit"], "inverseOf": "vehicle"}}
+  },
+  "Permit": {
+    "settings": {"indexes": {"fields": [{"field": "vehicle", "unique": true}]}},
+    "fields": {"vehicle": {"type": "relation"}},
+    "relations": {"vehicle": {"targets": ["Vehicle"]}}
+  }
+}
+```
+
+This excerpt shows the `objects` member of a manager save. On disk, place each entry in its own object definition. Both fields use the single-reference wire shape described under [relation changes](RECORDS.md#paired-relations-and-unique-sets).
+
+### Object indexes
+
+The object setting `settings.indexes` holds two ordered arrays. Each entry in `fields` describes one logical field. Each entry in `groups` identifies a combination by `id` and lists its logical field keys in `fields`. Use field keys from the same object. The following example reserves each email address, checks names independently for possible duplicates and indexes status for ordinary filtering.
+
+```json
+{
+  "settings": {
+    "indexes": {
+      "fields": [
+        {"field": "email", "unique": true, "dedup": true},
+        {"field": "name", "dedup": true},
+        {"field": "status"}
+      ],
+      "groups": []
+    }
+  }
+}
+```
+
+| Entry | May the value repeat? | How clients use it |
+| --- | --- | --- |
+| `{"field":"status"}` | Yes | Ordinary lookup. No duplicate suggestions. |
+| `{"field":"name","dedup":true}` | Yes | Offer a comparison when the name matches. |
+| `{"field":"code","unique":true}` | No | Identify one active record by its exact key and allow navigation on collision. |
+| `{"field":"name","unique":true,"dedup":true}` | Only distinct stored spellings | Enforce the key and also suggest names differing in case or outer spaces. |
+| `{"fields":["invoice","order","orderLine"],"unique":true}` | Only individual components may repeat in a complete tuple | Check the combination as one key. |
+
+Optional flags default to false. Responses include both booleans. A field may have a single individual entry and also participate in multiple groups. Set both flags on that one entry if both behaviors are needed. Repeating a single-field entry or using an ineligible field returns `invalid_index_field`. The object accepts up to eight lookup-only entries and up to eight entries with `dedup` enabled, including those also marked unique. Individual unique keys have no separate count limit.
+
+Use active stored scalars, including compound scalars, and owning single references. A currency contributes both amount and currency code. A relation contributes its globally unique target ID. Collections, JSON documents, derived values, inverse links, system-managed fields, audit fields and credentials are ineligible.
+
+In the manager, find `/settings/indexes`. Under `declaration.shape.properties`, populate the single picker from `fields.items.properties.field.choices` and the group picker from `groups.items.properties.fields.items.choices`. The group declaration exposes fixed booleans through `const`. Preserve both arrays and the order of group members. The manager withholds the entire value when it references a hidden field. Omit changes to hidden settings when saving. The [record schema](QUERY_API_GO.md#record-schema-for-editors) contains a reader-specific subset and cannot serve as a manager save payload.
+
+### Composite uniqueness in Go
+
+On an invoice line, declare the following key with three owning references.
+
+```json
+{
+  "settings": {
+    "indexes": {
+      "fields": [{"field": "code", "dedup": true}],
+      "groups": [
+        {"fields": ["invoice", "order", "orderLine"], "unique": true}
+      ]
+    }
+  }
+}
+```
+
+Another invoice can cover the same line. Omitting `invoice` would prohibit this across all invoices. The key does not check whether the line belongs to the order. Use the relation filter for that business rule.
+
+Omit `id` when creating a group. The server assigns a positive integer unique within the object and persists it in the definition. After a successful manager save, refresh `GET /api/web/admin/metadata` and use the returned `id` for edits, including member changes and reordering. Preserve it as a JSON number from 1 through 9,007,199,254,740,991. Its value has no ordering or sequence semantics. A copy with different members gets a new ID by omitting the property.
+
+Initial assignment uses the object and sorted member keys with collision checks. Repeating an unchanged group without an ID recovers its current ID. A duplicated ID returns `duplicate_index_group_id` at the repeated member. An ID unknown to the active object or reassigned to another existing combination returns `invalid_index_group_id`. Strings, null, fractions, zero and out-of-range numbers are invalid. The SQL index name depends on the table and columns. Reordering groups alone therefore leaves the physical keys intact.
+
+A group requires `unique: true` and permits only false or omitted `dedup`. Configure an independent suggestion on a member with a separate `field` entry. Allow up to eight groups per object, each with two to eight distinct fields and at most sixteen physical columns. The limits bound write and preview costs when groups overlap. A repeated member returns `invalid_unique_member`. Repeating a set in another order returns `invalid_unique_set`.
+
+The [projector](../../mp-backend/internal/core/schema/unique_sets.go) expands each group into one unique index. An incomplete key with any SQL null does not collide. An empty string is a value. Moving a business record to the trash releases its keys. [Restoring](RECORDS.md#trash-and-restoration) must reacquire them. Enabling uniqueness checks existing active rows. If the combination above already occurs twice, publication returns `unique_conflict` at `/settings/indexes/groups/0`. A single-field conflict addresses `/settings/indexes/fields/{i}`. JSON Pointers use positions in the submitted arrays. Resolve a group error against the submitted snapshot before mapping the ID to the current editor state. An unindexable value can return `index_value_too_large`. A failed publication preserves the accepted definition and records.
+
+### Independent duplicate fields
+
+Each `dedup: true` entry provides an independent reason to show a matching record, even when other fields disagree. To match by title, select the current title field key (`name` by default). Changing the title does not retarget an explicit index. Only complete unique keys can identify records for integration updates. See [finding duplicates](RECORDS.md#finding-duplicates) for comparisons, permissions and examples.
+
+If `indexes` is absent, the first eight eligible email and phone fields in key order supply default suggestions. An explicit `indexes` object replaces the defaults. Supply at least one array. An omitted array means no entries of that kind, so a group-only definition also turns off contact suggestions. Send both arrays when editing the complete configuration. Sending `{"fields":[],"groups":[]}` removes all configurable indexes, including unique keys. To disable suggestions while retaining uniqueness, keep the keys and set `dedup` to false. Protected identity keys remain mandatory.
+
+## Factory protection
+
+Trusted policies use `protection/objects/<Object>.json` and `protection/field-types/<type>.json`. Only the factory layer supplies them. The object manager must check separately whether it may list an item, open its settings, show a particular setting and edit it. The field type declares which settings exist, including settings with no assigned value. Policies can further restrict a field of an individual object.
+
+Use of CRM data has separate capabilities. An object can be excluded from navigation while remaining a valid relation target, filter source or calculation source. A field and each of its attributes have independent visibility, filtering and calculation flags. The effective permission cannot exceed the restrictions on its owners. These trusted restrictions also apply to administrators and cannot be relaxed by an instance document. Actor-specific permissions on operations and individual records remain a separate check. Public clients can read the [scoped record schema](QUERY_API_GO.md#record-schema-for-editors). Configuration management remains administrative.
+
+The [User policy](../../mp-backend/resources/metadata/protection/objects/User.json) separately permits references to users and offers User as a target when an administrator defines a relation. The candidate list requires both `relatable` and `manualRelationTarget`. The same check applies when an instance file introduces or rebinds a target. A factory-defined link may point to a target that is unavailable for new manual relationships. [Tasks](GO_TASKS.md) use factory objects and published relations. Check the target's policy before offering it in the metadata editor, even when an existing system field already points to it.
+
+The [currency declaration](../../mp-backend/resources/metadata/definition/field-types/currency.json) defines the composition and available settings of a monetary field. Its [protection policy](../../mp-backend/resources/metadata/protection/field-types/currency.json) has three groups.
+
+| Group | Scope | Example |
+| --- | --- | --- |
+| `composition` | Viewing and editing the type's attribute templates in a future type editor | All shipped type compositions are visible and read-only. There is no type editor endpoint. |
+| `field` | Listing and opening each field of this type in the object manager, with separate rules per attribute role | `Payment.amount` opens. Its generated `amountValue` and `amountCurrency` can be listed, with their own settings closed. `use` governs visibility of the value, filtering and calculations independently of manager access. |
+| `settings` | Visibility and editability of each setting on an instance of the type | `default` applies when no matching rule is declared. `properties` can protect `/settings/editability` and `/settings/options` individually. For an ordered string list a rule can protect a particular index. Relation target allowlists are unordered and are protected as a whole. |
+
+The object and its fields can further limit the factory rules. A field uses stable role names such as `currency` to identify its attributes in policy. A missing attribute manager permission leaves the attribute closed. A role inherits the field's data-use permissions unless explicitly restricted. The four audit fields demonstrate this distinction on every object. Their settings remain closed while their values stay available. Policy changes participate in the revision fingerprint.
+
+The factory `User` is listed in the manager, with its settings closed. Its hidden identity discriminator distinguishes humans, API identities and System. The password verifier is credential-only. General record projection rejects it. Queries and calculations check the corresponding catalog capability before binding a field or attribute.
+
+### Identity membership
+
+The factory ships `Role` and `Group` with protected definitions. Both are available as targets for custom relations and omitted from navigation. The following many-to-many fields share one edge table per pair.
+
+| Owning field | Inverse field |
+| --- | --- |
+| `Role.users` | `User.roles` |
+| `Group.users` | `User.groups` |
+| `Group.roles` | `Role.groups` |
+
+A human administrator uses the [record API](RECORDS.md#go-record-api) to create roles and groups and edit their membership. For example, the administrator can add a human or API user through the `users` relation of a role or group. Membership edits leave credentials and the separate human administrator grant unchanged. Generic writes to `User` remain prohibited.
+
+An upgrade adds both objects and all three empty edge tables to an installation with no prior `Role` or `Group` objects. Existing accounts start without memberships. An installation with a custom object using either name requires explicit data conversion before publication. Removing the instance definition alone cannot convert its records into security principals.
+
+## Physical storage and publication
+
+The [SQL model](../../mp-backend/internal/core/schema) maps objects to tables in `mpcrm_data`. Each record has a UUID and a row in `record_identity`. Ordinary single references have a foreign key to the target table. Multiple references use an edge table with non-null endpoints and a unique pair. Polymorphic references point to the identity table, where the target's object key is stored. A writer must also enforce the allowed object types and keep identities and concrete record rows consistent in the same transaction. An object-specific foreign key alone cannot enforce those checks for a polymorphic target. The [record repository](RECORDS.md#go-record-api) checks these invariants during the transaction that creates or changes a record graph.
+
+Typed scalar attributes have native PostgreSQL columns. An ordinary value collection uses one JSONB column to keep item attributes together. The record writer enforces product requiredness at creation and when the field is submitted or cleared. Enabling it preserves existing empty values. Physical non-null constraints protect record identifiers, the identity's object key, audit fields, the User account-type discriminator and both endpoints of each edge. The physical projection since version 2 maintains partial unique indexes with `WHERE in_trash IS NULL`. The record writer changes this marker to true on deletion or archive in the same transaction as the lifecycle and audit fields. User and Role retain unconditional keys for authentication and policy identity. A linked record's display name is derived on read. Edge collections do not store a user-selected order.
+
+A single foreign key has a supporting B-tree index for reverse lookups. A primary key, unconditional unique key or modeled index with that column first covers the lookup. A partial key needs a separate lookup index because reverse traversal and purge also inspect tombstones. Edge tables have a unique key on `(source_id, target_id)` and a reverse index on `(target_id, source_id)`. Both ends of a reciprocal relation share those indexes. Changes to field uniqueness transfer lookups between the unique and ordinary indexes as needed.
+
+Version 3 projects [object indexes](#object-indexes) onto PostgreSQL. Plain lookups and exact comparisons use B-trees. A compatible leading key of an existing index can serve the same search. The active-row condition lets ordinary filters and duplicate checks use partial unique indexes. PostgreSQL decides whether an index is useful for a particular query. Very wide B-tree entries can exceed the server's tuple limit.
+
+For short and long text suggestions, a hash index covers the same server-defined lowercase and trim expression used by the matcher. This handles equality on long names without storing a full B-tree key. PostgreSQL rechecks the expression on matches. A simultaneous unique key still uses the original stored value. A single logical entry can therefore require two physical indexes. Removing a declaration retains any index required by a relation or another key.
+
+The [migrator](../../mp-backend/internal/migrations) takes a transaction-scoped advisory lock. It verifies the accepted definition, tables, columns, constraints and supporting indexes before applying a change. It can add an object or field without rewriting old values. Enabling a unique constraint checks the stored rows. Duplicates or an unindexable value reject the save. Ordinary saves require a conversion to remove or retype a stored field. See [archiving and restoring definitions](#archiving-and-restoring-definitions) for reversible changes and operator removal of an empty archive.
+
+A versioned physical model in the acceptance record permits an upgrade when the effective metadata digest is unchanged. Upgrading to version 2 backfills the marker from the record lifecycle, replaces business uniqueness constraints and verifies the partial predicates. Publication rejects missing or inconsistent markers. Before this [upgrade](../../mp-backend/README.md#upgrading-record-keys), pause the application and stop independent writers. Upgrading the pre-index model relaxes old field-level non-null constraints and builds missing relation indexes in the publication transaction. The migrator verifies and renames the original Role and Group user-membership indexes in place. A missing or differently defined index in an already accepted versioned model stops publication.
+
+Application startup, resume and `mpcrm migrate status` use [the same catalog check](../../mp-backend/internal/core/metadata/publication/service.go). The publisher compiles the observed sources and compares them with the accepted digest and source snapshot. It [verifies the physical model](../../mp-backend/internal/postgres/catalog_verify.go) in a read-only transaction. A first installation, a pending journal, changed valid sources or unfinished role initialization require publication through `mpcrm migrate` before the application can start. Unreadable sources and inconsistent storage can fail the check. Inspection leaves files, roles and tables unchanged.
+
+### File versions and manual recovery
+
+Every definition, protection and ACL file starts with `FormatVersion`, followed by `RevisionVersion`. Object ACLs use format 2 for complete role blocks. Object definitions, role definitions, resource ACLs and protection files use format 1. See [role templates and migration](ACL.md#role-templates-creation-and-migration). A new file or a legacy installation file starts at revision 1. Each accepted change to its authorable JSON advances its revision by one. After 65,535 the next revision is 1. Whitespace, member ordering, submitting an unchanged value and repairing a file to its exact accepted content do not advance it. The publisher assigns these numbers to custom files, including sparse overrides. A reset that removes an override removes its file. A later new override starts again at 1. Shipped factory files carry their own headers. An unsupported format stops publication. Use the catalog digest supplied by the manager for concurrency checks, since a per-file revision can repeat.
+
+During `mpcrm migrate` or `mpcrm metadata apply`, the publisher can recover a damaged custom file from the last accepted source snapshot. When validation identifies a specific property or array element, the publisher restores its accepted value or its previous absence and keeps independent valid edits. It matches elements of a list with declared identifiers, such as enum option keys, by their unique identifiers across both copies. For a list without declared identifiers, it can recover a single damaged fragment when the surroundings identify its position or when a preserved prefix identifies an append. If the file is unreadable JSON, the whole file is the smallest safely recoverable unit. If there is no accepted copy, the path is ambiguous or the format is unsupported, the candidate is rejected and the input remains on disk. Repair diagnostics identify the file, the affected path when available and the outcome in the backend process log. A foreground daemon writes to stderr. In the Go development deployment an operator can inspect these messages with `docker compose logs server`. There is currently no browser log viewer. If migration rejects the source, correct it before retrying. Interactive web and CLI saves continue to return validation errors for malformed requests.
+
+PostgreSQL stores the current custom source snapshot in `mpcrm_metadata.accepted_sources` in the same transaction as the publication receipt and schema changes. The digest ties that snapshot to the effective catalog. An upgrade from a release without a snapshot needs one successful publication of valid sources before automatic repair is available. The process activates its compiled cache after acceptance and journal recovery. Redis does not participate in metadata publication. Keep the instance files and database together when restoring an installation. The snapshot contains only the latest accepted custom sources.
+
+### Field expression programs
+
+The object file is the source of truth. Save an Expression through the existing object definition workflow. For example, the following is the body of a LineItem object definition apart from its file version headers.
+
+```json
+{
+  "fields": {
+    "qty": {"type":"integer"},
+    "price": {"type":"decimal"},
+    "total": {
+      "type":"expression",
+      "settings":{"expressionTemplate":{"source":"{qty} * {price}"}}
+    },
+    "caption": {
+      "type":"expression",
+      "settings":{"expressionTemplate":{"source":"Итого {{ ROUND({total}, 2) }}"}}
+    }
+  }
+}
+```
+
+The [catalog compiler](../../mp-backend/internal/core/metadata/expression.go) runs after relation binding on publication and reload. It also reads an enabled field's `settings.formula.expression` string or its structured `source` member. Disabled formulas and templates without source produce no program. Author the [expression language](QUERY_FILTERS_GO.md#editor-expressions-and-text-templates) with technical paths inside braces. This compiler does not interpret legacy workbook tag dictionaries. A saved field has one root object. The `$source` context available to a [query with a source](QUERY_API_GO.md#filter-candidates-using-the-open-card) is unavailable in calculated field definitions.
+
+Each dependency must be eligible for calculation, including intermediate links. A field excluded from filtering can still be a calculation input. Paths obey the shared two-hop limit and collections require an aggregate. Dependencies on other computed fields use their inferred results. An ordinary field with a formula rule retains its declared column type. A cycle, unknown path or invalid call rejects the candidate with `invalid_expression` at the source property. The previous published revision remains active.
+
+When the failing node is known, the issue's `params` includes `node`, `start` and `end`. These offsets select a zero-based, half-open UTF-16 range in the authored string. Pass each offset to Monaco's `getPositionAt`. An empty range can denote a missing trailing operand. A type mismatch adds `actual` and an array of `expected` kinds. Incompatible fixed currencies add `reason: "currency_mismatch"`. Keep a field-level fallback for errors outside the parsed tree.
+
+The existing manager metadata view includes an optional read-only `program` on an open field when its formula source is visible. The following excerpt shows the computed part of the total field.
+
+```json
+{
+  "key":"total",
+  "program":{
+    "version":1,
+    "result":"decimal",
+    "dependencies":["qty","price"],
+    "root":{"op":"*","args":[{"op":"field","path":"qty"},{"op":"field","path":"price"}]}
+  }
+}
+```
+
+Use the original source property for editing. Save only authored definitions. Never copy the generated program into files or POST it back. The program is derived in memory, so it cannot drift independently of the definition or change its digest. Program version identifies the instruction format. The enclosing catalog revision identifies the definitions.
+
+| Member or operation | Meaning |
+| --- | --- |
+| `result`, `dependencies` | Inferred scalar kind and unique direct paths in first-use order. The caption depends on total, which depends on qty and price. |
+| `field` | Read `path` from the current row or draft. Missing inputs must not be treated as accessible nulls. |
+| `number`, `text` | Read the string `value`, preserving decimal digits or literal whitespace. |
+| `+`, `-`, `*`, `/` | Apply [decimal arithmetic](QUERY_FILTERS_GO.md#grammar-and-evaluation) to the two ordered `args`. |
+| `eq`, `ne`, `gt`, `gte`, `lt`, `lte` | Compare two numeric arguments and return a boolean. |
+| `call` | Apply the named function in `name` to `args` using [function semantics](QUERY_FILTERS_GO.md#function-behavior). |
+| `template` | Concatenate the literal and computed parts in `args` order. |
+
+The administrative manager controls configuration access. Ordinary record editors use the [authorized record schema](QUERY_API_GO.md#record-schema-for-editors) for their object and identity. They receive permitted programs with the field descriptions, without access to the manager snapshot or installation files. See [computed fields in Go](CALCULATIONS.md#computed-fields-in-go) for record reads, invalidation and storage. The [result limits](CALCULATIONS.md#result-limits-and-recovery) apply during materialization. A rejected calculation returns an addressed metadata issue and leaves the previous revision active. Ordinary [query predicates](QUERY_FILTERS_GO.md) compile directly to SQL under the querying principal.
+
+### Saving an object
+
+The web manager uses the [administrative section permissions](ACL.md#file-and-administration-permissions) for viewing and explicitly saving definitions. `GET /api/web/admin/metadata` reads the active catalog, including the publication digest, available settings and their effective protection. It never writes files. `POST` to the same route accepts a trusted origin, the session cookie and its CSRF header. The JSON body contains the digest returned by GET in `revision` and an `objects` map of object keys to complete **instance** documents. The server reduces an override of a factory object to the settings that differ. Restoring factory values removes redundant overrides. An object defined solely by the installation keeps its own definition, including an explicit empty object. Generated fields need no entries in these files. One save may include both ends of a relation. A malformed definition returns 400, insufficient permissions return 403 and a stale publication returns 409. No part of this interface is exposed on `/api/v1`.
+
+The [metadata handler](../../mp-backend/internal/api/web/admin_metadata.go) can compile a proposed batch with `POST /api/web/admin/metadata/preview`. Supply the active `revision` and `objects` from a normal publication request. Omit query parameters, background preparation and retype approvals. Only users with read and update access to the metadata manager can preview it. The response includes the base `revision`, proposed `candidate` digest and filtered manager views for the submitted objects. Preview checks definitions and references in memory. Publication checks SQL constraints, stored data, dependencies on saved layouts and any necessary retype confirmation. Publish against the original revision through the normal manager endpoint.
+
+For a supported calculation rebuild or index addition, the manager can request [background preparation](GO_SCHEMA_PLANS.md) with `"background": true`. HTTP 202 returns a job to monitor. The current revision remains active during preparation.
+
+The [job panel](../../mp-frontend/src/workspace/BuilderPlan.tsx) remembers the job UUID per account and object in tab session storage. Reopening the object resumes monitoring when that storage is available. The panel checks a running or queued job every two seconds in the active tab. A failed status read requires an explicit retry. Cancellation requires confirmation. Success refreshes the catalog and record schemas and lets the user open the published object without resubmitting the change.
+
+A rejected definition returns `invalid_metadata_change`. When the server can locate the problem in a submitted object, the response includes an `issues` array with the object key, an optional field key, a JSON Pointer within the object document when available, a stable reason code and any safe localization parameters. For example, `invalid_type` can include the expected value kind, `value_out_of_range` can include the declared bounds, and an existing duplicate blocking a unique constraint produces `unique_conflict` at the corresponding `/settings/indexes/fields/{i}` or `/settings/indexes/groups/{i}` entry. The response omits internal diagnostics and existing record values.
+
+Under the publication lock, the migrator checks the accepted definition before planning physical changes. This preserves the source address when both checks would reject an edit. A change that needs conversion returns `migration_required` at the affected property, such as `/fields/amount/type`. Removing a field identifies its former path. The compiler reports `unknown_relation_target` or `invalid_relation_target` at the submitted target index before sorting the allowlist. It reports `duplicate_relation_target` and `invalid_target_count` on the list, and `invalid_inverse` on the reverse field's `inverseOf` property. A relation error may involve several declarations, so its address helps the author locate it without directing automatic source recovery to rewrite one endpoint.
+
+Factory protection applies both to a submitted object and to a hand-edited object override. A protected value keeps its factory definition. Saving a structurally valid mixed document removes the protected override and preserves the permitted settings. Manual source recovery runs before this protection filter. A fully redundant override is removed. Invalid values in editable settings still reject the publication. Instance files cannot define their own protection policy.
+
+The daemon compiles the candidate and checks factory protections. It records the pending file replacements in a private, durable journal, applies the schema changes and updates a single PostgreSQL acceptance record under the same lock. That record holds the current model and fingerprint for compatibility and drift checks. It retains only the current accepted state. The acceptance record includes a fingerprint of effective ACLs. The sparse grants in the custom source snapshot are also available for recovery. Once PostgreSQL accepts the change, the daemon finishes the specified files and swaps the in-memory catalog. Unchanged objects keep their files. Submitting the same effective definition is a no-op. Before exposing a newly active catalog, the daemon prepares the shared record model and its projection rules. The first request for a table uses these prepared bindings. Journal recovery follows the same activation path.
+
+The filesystem and PostgreSQL have separate commit boundaries. If the process stops in between, recovery consults the accepted digest and finishes a committed save or discards uncommitted replacements. A conflicting external file edit stops recovery. Preserve the journal and reconcile the affected source file with its intended state before retrying. Host editors should avoid writing the same file during a manager save. After editing files on disk while the application is ready, run `mpcrm metadata apply` to publish them. If pending changes prevent startup, use `mpcrm migrate` with application services offline.
+
+The first publication creates the factory System identity with a stable UUID, self-referencing audit links and no password or login. Replays verify that identity and refuse to recreate a missing actor. The first human administrator can register while System already exists. The [web IAM contract](../ARCHITECTURE.md#browser-and-integration-api-contracts) covers sign-in, session ownership and the separate administrator grant. Generic writes cannot modify User. Integration keys are issued through the authenticated administration API.
+
+An installation marker outside PostgreSQL prevents silently initializing an empty namespace after the loss of accepted CRM tables. Preserve it together with the database. Relation OIDs and column positions identify accepted physical storage. Restoring a logical dump with new OIDs needs a deliberate verification and re-baselining procedure, which this version does not provide. Structural checks cannot restore rows, detect every direct SQL edit or distinguish a first installation after the loss of both the database and its external installation state.
+
+#### Browser object builder
+
+The [object manager](../../mp-frontend/src/workspace/Builder.tsx) lists [active and archived objects](#archiving-and-restoring-definitions) separately at `/crm/settings`. Search by label or technical key. `instance` on a manager object identifies an installation-defined object, including one in the archive. A factory override remains a factory object. The manager still enforces the separate listing, opening, addition and property permissions.
+
+`/crm/settings/new` starts a new installation object from its key and label. It offers field types supported by the record editor and open in the manager, including attachments and images. An image can serve as the avatar, the cover or a regular field. Checking a boolean field can make another new field required. The builder leaves generated fields to the compiler.
+
+Search field types by name, key or description. The [default editor](../../mp-frontend/src/workspace/BuilderParameters.tsx) and [field preview](../../mp-frontend/src/workspace/BuilderFieldPreview.tsx) use administrative record fields with the component and attribute roles from the manager. The default editor reads the authored value and writes changes only to the definition draft. A money field keeps its exact amount and currency together. A collection keeps its individual items. Calendar fields show the local format and convert to the stored representation on edit. A required field can still have no default.
+
+The preview takes its initial value from the draft default. Trial input stays local and is discarded on closing the preview. Relations, files and generated fields are read-only here. Boolean defaults distinguish no default from false. For an enumeration, the default picker uses the current inline options or the chosen shared catalog. Switching the option source clears the previous default.
+
+On a new object an enum can define a simple [pipeline](GO_PIPELINES.md). The first option is the start, the last two are success and failure. Each active stage initially allows advancing or cancelling. Administrators can select distinct destinations for each active stage, including branches and returns. The builder checks reachability before preview. Enabling reopening adds a transition from each terminal stage to the start.
+
+The browser requires `metadata.read` to open the manager. [Read-only views](../../mp-frontend/src/workspace/BuilderOverview.tsx) show the returned values for objects, fields, relations, indexes, shared options, pipeline stages and transitions, and localized captions. A delegated user with both `metadata.read` and `metadata.update` can also create, preview and publish a new object. The server marks the protected-field setting as non-editable for delegates. Only administrators can open the permissions tab, and configuration transfer additionally requires `metadata.update`.
+
+The manager view supplies available properties, targets, permissions and the base revision. It can omit settings. Before editing an installation object the builder requests its complete authored definition through a [configuration export](RECORD_EXCHANGE.md#portable-configuration) with no records. Without that source the definition stays read-only. This includes factory objects. The definition editor uses property permissions to offer supported controls. It preserves unrelated settings when replacing the document.
+
+The editor inspects numeric tokens on import. Decimal bounds and decimal defaults that would change in the browser's numeric representation are converted to accepted exact decimal strings. The editor refuses a replacement when another value would change during encoding. Browsers without source tokens can edit definitions containing only small integer numbers and text values. The [transfer page](RECORD_EXCHANGE.md#portable-configuration) retains numeric tokens even for opaque metadata.
+
+* Set singular and plural labels, description, title field, icon, RGB color and menu visibility. The server supplies eligible title fields. `showNavigation: false` can remove a published item from navigation. Setting it to true cannot override the publication or the actor's permissions. The [object catalog](QUERY_API_GO.md#object-catalog-and-row-actions) carries `label`, `pluralLabel`, `icon` and `color` when visible. Store the lowercase hyphenated icon name, independent of the component used to render it. Archive or restore an object or field through the same review as other edits.
+* Search and open a field to edit permitted settings such as the label, description, requiredness, editability and length limits. Published keys and types are fixed in the browser. Edit local [choices](FIELD_VALUES_GO.md) by stable key, including their order and active state. A new choice field can use a shared list defined on this or another object.
+* The type declaration determines which defaults, limits and display options the editor offers. A single **Protected value** checkbox controls the field’s [additional ACL requirement](ACL.md#protected-field-values) where the setting is editable. [Factory protection](#factory-protection) belongs to the installation. The editor preserves technical API, query and presentation policies in the definition and excludes them from the field dialog. On a published field the [rule editor](../../mp-frontend/src/workspace/BuilderRules.tsx) uses the authorized record schema and the same filter editor as pipeline conditions. It edits visibility, requiredness, editability, validation, related candidate filters and ordered option rules. The [server rule compiler](FIELD_VALUES_GO.md#dynamic-rules) checks their types and referenced fields at publication.
+* Define [computed fields](CALCULATIONS.md) through expressions, lookup paths, aggregation and capture settings. The [expression editor](../../mp-frontend/src/workspace/BuilderCalculation.tsx) keeps Fx active. It inserts SQL-capable functions, attribute paths and the configured number tag at the cursor. The draft keeps the original `settings.expressionTemplate.source` with technical keys, even when the menu displays captions. A field's compiled result type appears in the preview when exposed by the manager. The ordinary `formula` setting does not execute a calculation.
+* The expression menu and the lookup and rollup [path picker](../../mp-frontend/src/workspace/builder-calculation.ts) follow up to two fixed relations and allow one collection, including a new link in the same object draft. Rollup can count a collection directly. A projected value determines which aggregates are offered when its kind is known. Every path still goes through the server's permission, cardinality and type checks.
+* Create fixed or polymorphic links from the declared targets. A new fixed link can refer to an existing owner for a named inverse. Cascade deletion is configured on the endpoint that follows its target into the trash. The browser leaves a published binding in place.
+* Configure [indexes](#object-indexes), duplicate detection and composite uniqueness using the manager's eligible field lists. Configuration exports omit local group IDs. The editor matches an existing group by member set to recover its ID from the manager before changing its members.
+* Edit a [pipeline](GO_PIPELINES.md) and its stage field in the same object draft. The pipeline editor owns the stage options.
+
+Applying a field dialog updates the local draft. Preview sends the complete definition to the server and shows the candidate's visible field list. Confirmation sends the same request against the original revision. A stale revision requires reloading the object and reconciling changes. The browser submits one object at a time. A supported result type change asks for separate confirmation after the first publication reports `migration_required`. Approval is restricted to that object, field and exact type pair at the same revision. Cross-object batches use the manager API.
+
+For an existing object the [permissions tab](../../mp-frontend/src/workspace/BuilderAccess.tsx) independently reads and updates the [object policy](ACL.md) against its own revision. Select a role, edit action scopes and configure exceptions for listed fields and attributes. An assignment of `scopeTarget` in the manager identifies an eligible User or Group relation. The ownership selectors use these candidates. Unrelated grants and unlisted exceptions survive a change.
+
+The following administrative routes share the same catalog and authorization rules.
+
+* `/crm/settings/catalogs` lists [shared choices](FIELD_VALUES_GO.md#contacts-and-shared-choices) across active objects. The directory shows active and total option counts. Search by owner, list UUID, option key, label or a visible field that references the list. Usage counts cover only fields visible in the manager projection.
+  The [editor](../../mp-frontend/src/workspace/BuilderOptions.tsx) changes the owning object's draft. A new list may start empty. Its installation-wide UUID identifies the list. Labels, colors, descriptions and availability belong to individual options. Drag a row, use the keyboard or use the arrow buttons to reorder options. The editor keeps explicit order numbers in step with array positions and preserves published keys and option IDs. Remove a new option while it is still a draft. Deactivate a published option to prevent new selections while preserving historical values. Preview and publish the object to apply changes to all consumers.
+* `/crm/settings/localization` edits [installation captions](LOCALIZATION.md#installation-captions) by object.
+* `/crm/settings/transfer` imports and exports selected definitions and records, including [conflict review and confirmation](RECORD_EXCHANGE.md#portable-configuration). The same screen can [migrate a v1 ZIP to a new installation](GO_LEGACY_IMPORT.md#whole-system-migration).
+* `/crm/settings/metadata` reloads the published revision and lists archived objects and fields. Selecting an entry opens its owner. Reading this screen never applies pending files. Source recovery, offline migration and permanent retirement remain operator commands.
+
+#### Archiving and restoring definitions
+
+Save the complete installation document through the manager or `mpcrm metadata save` with `settings.archived` set to `true` on the object or field. For example, an installation object with one archived field can have the document `{"fields":{"detail":{"type":"short_text","settings":{"archived":true}}}}`. To restore it, submit the same document with that flag cleared at the current publication revision. The usual authorization, factory protection, validation and concurrency checks apply. Use synchronous publication for these operations.
+
+The manager retains archived definitions and names. Tables, columns and stored values remain in place. The archived object leaves the record catalog. An archived field leaves the object's record input and output, queries, required-field checks and active calculation inputs. Restoring it makes its retained values available according to current permissions. Archiving metadata leaves individual record lifecycles unchanged.
+
+Keep `User`, `Role` and `Group` active. Objects must be free of authored incoming and outgoing relations and external consumers of their option catalogs. A paired or cascading relation cannot be archived on one side. Resolve dependencies such as titles, indexes, active formulas, rules, selectors and ownership fields before archiving a field. Under the publication lock the server also checks personal and shared views, including hidden columns, sort keys and filter paths. A rejection reveals no private view content.
+
+##### Permanent removal by the operator
+
+A trusted operator can retire one empty archive over the private control socket. Review the active catalog with `mpcrm metadata view` and use the exact digest from `mpcrm metadata status`. The field argument selects one column. Omitting it selects the entire object.
+
+```text
+mpcrm metadata purge <digest> <object> <field> --confirm
+mpcrm metadata purge <digest> <object> --confirm
+```
+
+The operator must explicitly confirm each request. The browser and integration APIs expose no such command. Only an archived installation object with no rows, or an independently archived simple scalar column of an installation object with only SQL nulls, can qualify. Trashed records count. Generated, credential, relation, collection, compound and protected identity fields are excluded from column removal. Historical data, active references, saved views, relevant queued work or pending schema preparation can also prevent removal.
+
+The publisher derives the exact source deletion from the accepted archive. Under the publication lock the migrator verifies the current storage, checks emptiness under an exclusive table lock and performs a restricted drop. The standard transition and storage plan still check the remaining catalog. A failure rolls back the DDL. Journal recovery finishes only a committed publication. The accepted physical model permanently reserves retired names, including against a future virtual field with the same key. **A purged definition cannot be restored through the manager.**
+
+#### Confirming a change of stored result type
+
+A virtual calculation has no result column. Its inferred kind can change whenever the candidate and all its consumers still compile. For a [stored calculation](CALCULATIONS.md#computed-fields-in-go), publication checks the inferred kind against the accepted column under the migration lock. This includes changes caused by another field. The initial save of a type change returns HTTP 400 without applying any part of the batch. For an affected field in the submitted objects the response looks like this.
+
+```json
+{
+  "error": "invalid_metadata_change",
+  "issues": [{
+    "object": "Payment",
+    "field": "total",
+    "path": "/fields/total/settings",
+    "code": "migration_required",
+    "params": {"from": "decimal", "to": "text", "irreversible": true}
+  }]
+}
+```
+
+The manager must show the object, field and both result types. Warn that the migration is irreversible through the application, the previous values will be archived outside the record API and the new value will be calculated from current data. A copied Lookup will begin a new capture. Cancel leaves the accepted definition and records intact. Only after explicit user confirmation may the manager repeat `POST /api/web/admin/metadata` at the same revision. Include this optional member alongside `revision` and `objects`.
+
+```json
+{
+  "retypes": [
+    {"object": "Payment", "field": "total", "from": "decimal", "to": "text", "irreversible": true}
+  ]
+}
+```
+
+List every affected field exactly once and include each affected object in the batch. A malformed confirmation returns `invalid_metadata_request` (400). Missing, mismatched and unused approvals cannot authorize a migration. A stale revision returns `metadata_revision_conflict` (409). Reload the definitions and review the new change before requesting another confirmation. The approval is never saved in a definition. Neither `mpcrm migrate` nor `mpcrm metadata apply` can grant one. Other `migration_required` errors without the type pair and irreversible flag have no such confirmation path. For example, removing materialization, changing a stored Lookup mode or switching a captured path without changing its type requires a separate data conversion.
+
+[Schema preparation](../../mp-backend/internal/core/schema/retype.go) preserves previous results by renaming the original PostgreSQL column, together with the capture state column when applicable. [The transaction](../../mp-backend/internal/migrations/apply.go) then adds a nullable column under the original name, rebuilds stored results and accepts the revision. A failed rebuild rolls back the DDL as well. Private archive columns remain in the physical model across restarts and later migrations. They have no editable field or record API key. After success, reload metadata and invalidate cached values for the previous revision even when field keys are unchanged.
+
+## Editor layouts
+
+See [loading an editor](LAYOUTS.md#loading-an-editor) for field selection, fallback and cache behavior. A shared layout stores an opaque renderer document with an explicit list of all local field keys it needs. It contains presentation data only. Keep record values, private rules, secrets and per-user settings out of it. The renderer owns the internal format and must declare its inputs. The server never infers references by searching JSON strings.
+
+| Browser request under `/api/web/records/{object}` | Contract |
+| --- | --- |
+| `PUT /layouts/{key}` | Administrator publishes `{"version":0,"revision":"<catalog digest>","fields":["name","amount"],"content":{"sections":[]}}`. Use zero for creation and the last returned version for replacement. Content must be non-null JSON. The whole request body is limited to 1 MiB. Declare up to 1,000 different local field keys. The response returns the accepted layout and version. |
+| `GET /layouts/{key}` | Returns `{layout,schema}` in a single transaction. The schema contains the requested fields and the readable inputs required by their local rules and published calculations. |
+| `DELETE /layouts/{key}?version=…` | Administrator removes that exact version. Returns 204. A stale write or delete returns 409. |
+| `GET /schema?fields=name,amount` | Requests an [editor projection](FIELD_VALUES_GO.md#browser-editor) independently of a layout. Omit `fields` for the full authorized schema. |
+
+A shared layout whose declared fields cannot all be described for the caller is unavailable (404). The client can request the authorized schema to build a fallback. The catalog publisher checks layout dependencies before archiving or purging a referenced field or object. Retire or replace affected layouts first.
+
+The standalone schema GET also accepts [related display paths](QUERY_API_GO.md#related-display-fields). The ETag includes the requested local fields and paths. Shared layout declarations remain local.
+
+Keep the exact `ETag` from either GET and send it as `If-None-Match` for that same request. The [repository](../../mp-backend/internal/postgres/layout.go) rechecks live membership, publication and layout version on every read. A match returns 304 with no body and skips fetching the content. The ETag covers metadata only. Read actual row values under their own current permissions. Cached responses are private and require revalidation.

@@ -1,0 +1,161 @@
+import { expect, test } from './iam'
+
+const revision = 'a'.repeat(64)
+
+test.beforeEach(async ({ iam, page }) => {
+  iam.state = 'authenticated'
+  await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', cursor: 1 }))))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [] } }))
+  await page.route('**/api/web/theme', route => route.fulfill({ json: {
+    theme: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 1, values: {} }, canManage: true,
+  } }))
+})
+
+test('shared options support keyboard and pointer reordering and retain option metadata', async ({ page }) => {
+  const id = 'eeb11b42-42e5-4db4-b254-c9faf388e537'
+  const review = { id: '60c91187-57d2-48c5-a91d-5d06f8731013', key: 'review', label: 'Review', order: 1, color: '#808080' }
+  const lists = { [id]: ['draft', review] }
+  const item = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
+    fields: [{ key: 'status', open: true, properties: [
+      { path: '/settings/optionSource', editable: false, value: { kind: 'catalog', catalogId: id } },
+    ] }],
+    properties: [{ path: '/settings/optionCatalogs', editable: true, value: lists }] }
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, relationTargets: [], objects: [item], fieldTypes: [],
+  } }))
+  await page.route('**/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: { settings: { label: 'Deals', optionCatalogs: lists } } }, records: [],
+  } }))
+  await page.route('**/admin/metadata/preview', route =>
+    route.fulfill({ json: { revision, candidate: 'b'.repeat(64), objects: [item] } }))
+  await page.goto('/crm/settings/catalogs')
+  const catalog = page.getByRole('row', { name: /Review/ })
+  await catalog.focus()
+  await page.keyboard.press('Tab')
+  const usage = catalog.getByText('1', { exact: true })
+  await expect(usage).toBeFocused()
+  await expect(page.getByRole('tooltip')).toHaveText('Deal.status')
+  await expect(usage).toHaveAccessibleDescription('Deal.status')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('tooltip')).toBeHidden()
+  await catalog.click()
+  const list = page.getByRole('list', { name: 'Choices' })
+  const moving = list.getByRole('listitem', { name: 'Move option · review' })
+  const first = list.getByRole('listitem').first()
+  await moving.press('Space')
+  await page.keyboard.press('ArrowUp')
+  await expect(first).toHaveAttribute('data-record', 'review')
+  await page.keyboard.press('Escape')
+  await expect(first).toHaveAttribute('data-record', 'draft')
+  await expect(moving).not.toHaveAttribute('data-drop-slot')
+  await moving.getByText('review', { exact: true }).dragTo(first, { targetPosition: { x: 16, y: 4 } })
+  await expect(first).toHaveAttribute('data-record', 'review')
+  await moving.getByRole('switch', { name: 'Available for selection' }).click()
+  await moving.getByRole('button', { name: 'Color and description · review' }).click()
+  const dialog = page.getByRole('dialog', { name: /Color and description/ })
+  await dialog.getByRole('textbox', { name: 'Description' }).fill('Awaiting review')
+  await dialog.getByRole('button', { name: 'Apply' }).click()
+  await expect(dialog).toBeHidden()
+  const request = page.waitForRequest('**/api/web/admin/metadata/preview')
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  expect((await request).postDataJSON().objects.Deal.settings.optionCatalogs)
+    .toEqual({ [id]: [{ ...review, order: 0, active: false, description: 'Awaiting review' }, 'draft'] })
+})
+
+test('saved date and rich text defaults use the administrative calendar and document editor', async ({ page }) => {
+  const item = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
+    fields: [['due', 'date', 'Due date'], ['notes', 'rich_text', 'Notes']].map(([key, type, label]) => ({ key, open: true, properties: [
+      { path: '/type', editable: false, value: type },
+      { path: '/settings/label', editable: false, value: label },
+      { path: '/settings/defaultValue', editable: true },
+    ] })) }
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, relationTargets: [], objects: [item], fieldTypes: [['date', 'date'], ['rich_text', 'json']].map(([key, kind]) => ({
+      key, instanceOpen: true, composition: { attributes: [{ kind, role: 'value', suffix: '', storage: 'column' }] },
+    })),
+  } }))
+  const paragraph = (text: string) => ({ schemaVersion: 1, doc: { type: 'doc', content: [
+    { type: 'paragraph', content: [{ type: 'text', text }] },
+  ] } })
+  await page.route('**/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: { settings: { label: 'Deals' }, fields: {
+      due: { type: 'date', settings: { label: 'Due date', defaultValue: '2026-12-15' } },
+      notes: { type: 'rich_text', settings: { label: 'Notes', defaultValue: paragraph('Draft') } },
+    } } }, records: [],
+  } }))
+  await page.route('**/admin/metadata/preview', route =>
+    route.fulfill({ json: { revision, candidate: 'b'.repeat(64), objects: [item] } }))
+  await page.goto('/crm/settings/Deal')
+  await page.getByRole('row', { name: /Due date/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Due date' })
+  const date = dialog.getByRole('textbox', { name: 'Default value' })
+  await expect(date).toHaveValue('12/15/2026')
+  await expect(dialog.getByRole('button', { name: 'Choose date' })).toBeVisible()
+  await date.selectText()
+  await date.pressSequentially('12242026')
+  await expect(date).toHaveValue('12/24/2026')
+  await dialog.getByRole('button', { name: 'Try field' }).click()
+  await expect(dialog.getByRole('textbox', { name: 'Due date' })).toHaveValue('12/24/2026')
+  await expect(dialog.locator('[data-field-usage=card]')).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Apply changes' }).click()
+  await page.getByRole('row', { name: /Notes/ }).click()
+  const notes = page.getByRole('dialog', { name: 'Notes' })
+  const editor = notes.getByRole('textbox', { name: 'Default value' })
+  await expect(editor).toHaveText('Draft')
+  await editor.press('End')
+  await editor.pressSequentially(' content')
+  await notes.getByRole('button', { name: 'Apply changes' }).click()
+  const review = page.waitForRequest('**/api/web/admin/metadata/preview')
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  const fields = (await review).postDataJSON().objects.Deal.fields
+  expect(fields.due.settings.defaultValue).toBe('2026-12-24')
+  expect(fields.notes.settings.defaultValue).toEqual(paragraph('Draft content'))
+})
+
+test('finds a field type by its description and tries local choices without changing the default', async ({ page }) => {
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, relationTargets: [], objects: [],
+    fieldTypes: ['short_text', 'enum', 'multi_enum'].map(key => ({
+      key, instanceOpen: true,
+      properties: ['description', 'defaultValue'].map(name => ({ path: '/settings/' + name, editable: true })),
+      composition: { attributes: [{ kind: 'text', role: 'value', suffix: '', storage: 'column' }] },
+    })),
+  } }))
+  await page.route('**/api/web/admin/metadata/preview', route => route.fulfill({ json: {
+    revision, candidate: 'b'.repeat(64),
+    objects: [{ key: 'Deal', open: true, addFields: true, addRelations: true, fields: [{ key: 'priority', open: true }] }],
+  } }))
+  await page.goto('/crm/settings')
+  const input = (name: string) => page.getByRole('textbox', { name, exact: true })
+  const box = (name: string) => page.getByRole('combobox', { name, exact: true })
+  await input('Object name').fill('Deals')
+  await input('Object key').fill('Deal')
+  await page.getByRole('button', { name: 'Add field' }).click()
+  await input('Field name').fill('Priority')
+  await input('Field key').fill('priority')
+  await box('Field type').fill('multi_enum')
+  await expect(page.getByRole('option')).toHaveCount(1)
+  await box('Field type').fill('one option')
+  await expect(page.getByRole('option')).toHaveCount(1)
+  await expect(page.getByRole('option')).toContainText('Choose one option')
+  await box('Field type').press('Enter')
+  await expect(box('Field type')).toHaveValue('Single choice')
+  await input('Description').last().fill('Delivery priority')
+  await page.getByRole('textbox', { name: /Options/ }).fill('normal = Normal\nhigh = High')
+  await box('Default value').click()
+  await page.getByRole('option', { name: 'Normal' }).click()
+  await page.getByRole('button', { name: 'Try field' }).click()
+  await expect(box('Priority')).toContainText('Normal')
+  await box('Priority').click()
+  await page.getByRole('option', { name: 'High' }).click()
+  await expect(box('Priority')).toContainText('High')
+  await expect(box('Default value')).toContainText('Normal')
+  await expect(page.locator('[data-field-usage=card]')).toHaveCount(0)
+  const review = page.waitForRequest('**/api/web/admin/metadata/preview')
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  expect((await review).postDataJSON().objects.Deal.fields.priority).toEqual({ type: 'enum', settings: {
+    label: 'Priority', description: 'Delivery priority', defaultValue: 'normal',
+    options: [{ key: 'normal', label: 'Normal' }, { key: 'high', label: 'High' }],
+  } })
+  await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeVisible()
+})

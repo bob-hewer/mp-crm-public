@@ -1,0 +1,10 @@
+import type { Meta, StoryObj } from '@storybook/react-vite'
+import { CardPreview } from './CardPreview'
+
+const meta = { title: 'Components/Record Card', component: CardPreview } satisfies Meta<typeof CardPreview>
+export default meta
+type Story = StoryObj<typeof meta>
+
+export const Panel: Story = {}
+export const Dialog: Story = { args: { modal: true } }
+export const Company: Story = { args: { initialIndex: 2 } }

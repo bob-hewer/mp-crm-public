@@ -1,0 +1,319 @@
+import { expect, test } from './iam'
+
+const task = 'ede08886-c59e-434d-bf36-30bf12e06c07'
+const previous = 'b92ac30f-b9b4-43c9-b3f0-159831937f46'
+const list = '95e91ce9-57c4-4858-8ff6-a30d92759293'
+const folder = '7edf48d1-ec71-4383-8120-c0a2004ead72'
+const member = '70856c2e-d298-4a59-9ef7-04ca5f558b96'
+
+function field(key: string, type = 'short_text') {
+  return { type, multiple: false, create: true, update: true,
+    attributes: [{ key, role: 'value', kind: 'text', sortable: true }] }
+}
+function relation(key: string, target: string, multiple = false) {
+  return { ...field(key, multiple ? 'relation_many' : 'relation'), relation: multiple ? 'many' : 'one', multiple,
+    targets: [target], attributes: [
+      { key: key + 'Id', role: 'id', kind: 'uuid', sortable: false },
+      { key: key + 'Name', role: 'name', kind: 'text', sortable: false },
+    ] }
+}
+
+const actions = ['read', 'create', 'update', 'relate', 'assign']
+const shared = { revision: 'r', maxHops: 2, titleField: 'name' }
+const schema = { ...shared, object: 'Task', fields: {
+  name: field('name'), list: relation('list', 'TaskList'), assignee: relation('assignee', 'User'),
+  status: { ...field('status', 'enum'), settings: { options: ['open', 'completed'] } },
+  outcome: field('outcome', 'long_text'), predecessors: relation('predecessors', 'Task', true),
+} }
+
+test('a private list uses real task drafts, eligible members, predecessor preview and completion result', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const path = '/api/web/records'
+  const values: Record<string, unknown> = {}
+  let version = 0
+  let discarded = 0
+  let proposal: object | undefined
+  const projected = () => ({ id: task, version, values, relationAccess: { list: { canOpen: true }, assignee: { canOpen: true } } })
+  await page.route(/\/api\/web\/(records|tasks)(\/|$)/, async route => {
+    const req = route.request()
+    const endpoint = new URL(req.url()).pathname
+    const send = (json: object) => route.fulfill({ json })
+    const key = req.headers()['idempotency-key']
+    if (req.method() !== 'GET') expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    switch (req.method() + ' ' + endpoint) {
+      case 'GET ' + path: return send({ revision: 'r', items: ['Task', 'TaskList', 'TaskFolder'].map(object =>
+        ({ object, actions, navigation: object === 'Task' })) })
+      case 'GET ' + path + '/Task/schema': return send(schema)
+      case 'GET ' + path + '/TaskList/' + list:
+        return send({ id: list, version: 3, values: { name: 'Production', private: true, members: [{ id: member }] } })
+      case 'POST ' + path + '/TaskList/query':
+        return send({ items: [{ id: list, version: 3, values: { name: 'Production', folderId: folder, folderName: 'Art studio' } }] })
+      case 'POST ' + path + '/TaskFolder/query': return send({ items: [{ id: folder, version: 1, values: { name: 'Art studio' } }] })
+      case 'POST ' + path + '/Task/drafts':
+        expect(key).toBeTruthy()
+        return send({ id: task, revision: 1, values: {} })
+      case 'DELETE ' + path + '/Task/drafts/' + task:
+        expect(new URL(req.url()).searchParams.get('revision')).toBe('1')
+        discarded++
+        return route.fulfill({ status: 204 })
+      case 'POST ' + path + '/User/query':
+        expect(req.postDataJSON()).toMatchObject({ candidateField: 'assignee', source: { object: 'Task', id: task, draftRevision: 1 } })
+        return send({ items: [{ id: member, version: 1, values: { name: 'Anna' } }, { id: previous, version: 2, values: { name: 'Ben' } }] })
+      case 'PATCH ' + path + '/Task/drafts/' + task:
+        expect(req.postDataJSON()).toEqual({ revision: 1, values: { name: 'Send designs', listId: list, assigneeId: member } })
+        Object.assign(values, req.postDataJSON().values)
+        return send({ id: task, revision: 2, values })
+      case 'POST ' + path + '/Task/drafts/' + task + '/save':
+        expect(key).toBeUndefined()
+        expect(req.postDataJSON()).toEqual({ revision: 2 })
+        Object.assign(values, { status: 'open', listName: 'Production', assigneeName: 'Anna', predecessors: [] })
+        version = 1
+        return send(projected())
+      case 'POST ' + path + '/Task/capabilities': return send({ revision: 'r', items: [{ id: task, version, actions }] })
+      case 'POST ' + path + '/Task/query':
+        expect(req.postDataJSON()).toMatchObject({ candidateField: 'predecessors', source: { object: 'Task', id: task } })
+        return send({ items: [{ id: previous, version: 2, values: { name: 'Approve draft' } }] })
+      case 'POST /api/web/tasks/query':
+        expect(req.postDataJSON()).toMatchObject({ scope: 'list', id: list })
+        return send({ items: version ? [projected()] : [], total: version ? 1 : 0 })
+      case 'POST /api/web/tasks/preview':
+        expect(key).toBeUndefined()
+        proposal = req.postDataJSON()
+        expect(proposal).toEqual({ changes: [{ id: task, version, values: version === 1 ?
+          { predecessors: [{ id: previous }] } : { status: 'completed', outcome: 'Delivered' } }] })
+        return send({ items: [{ ...projected(), version: version + 1,
+          values: { ...values, ...req.postDataJSON().changes[0].values } }] })
+      case 'POST /api/web/tasks/apply':
+        expect(key).toBeTruthy()
+        expect(req.postDataJSON()).toEqual(proposal)
+        version++
+        Object.assign(values, req.postDataJSON().changes[0].values)
+        return send({ items: [projected()] })
+      default: return route.fallback()
+    }
+  })
+  await page.goto('/crm/tasks/' + list)
+  await expect(page.locator('[data-shell=menu]')).toContainText('Production')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('Task settings').click()
+  await page.getByRole('menuitem', { name: 'Folders' }).click()
+  await expect(page.getByRole('dialog').getByRole('list').getByRole('button', { name: 'Art studio' })).toBeVisible()
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
+  await button('Quick task').click()
+  await page.getByRole('textbox', { name: 'Name' }).fill('Not ready')
+  await button('Cancel').click()
+  const discard = page.getByRole('dialog', { name: 'Delete this draft and all of its changes?' })
+  await discard.getByRole('button', { name: 'Continue editing' }).click()
+  await expect(page.getByRole('textbox', { name: 'Name' })).toHaveValue('Not ready')
+  expect(discarded).toBe(0)
+  await button('Cancel').click()
+  await discard.getByRole('button', { name: 'Discard draft' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(discarded).toBe(1)
+  await button('Quick task').click()
+  await page.getByRole('textbox', { name: 'Name' }).fill('Send designs')
+  await page.getByRole('combobox', { name: 'Assignee' }).click()
+  await expect(page.getByRole('option', { name: 'Anna' })).toBeVisible()
+  await expect(page.getByRole('option', { name: 'Ben' })).toHaveCount(0)
+  await page.getByRole('option', { name: 'Anna' }).click()
+  await button('Create').click()
+  await expect(page.getByRole('listitem').filter({ hasText: 'Send designs' })).toContainText('Anna')
+  await button('Task actions · Send designs').click()
+  await page.getByRole('menuitem', { name: 'Dependencies' }).click()
+  await page.getByRole('combobox', { name: 'Predecessors' }).click()
+  await page.getByRole('option', { name: 'Approve draft' }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('link', { name: 'Approve draft' })).toBeVisible()
+  await button('Preview changes').click()
+  await expect(page.getByRole('dialog').getByRole('term', { name: '' }).filter({ hasText: 'Predecessors' })).toBeVisible()
+  await button('Apply changes').click()
+  await button('Task actions · Send designs').click()
+  await page.getByRole('menuitem', { name: 'Complete task' }).click()
+  await page.getByRole('textbox', { name: 'Result' }).fill('Delivered')
+  await button('Cancel').click()
+  await expect(page.getByRole('dialog', { name: 'Leave without saving changes?' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('textbox', { name: 'Result' })).toHaveValue('Delivered')
+  expect(discarded).toBe(1)
+  await button('Preview changes').click()
+  await expect(page.getByRole('dialog')).toContainText('Delivered')
+  await button('Apply changes').click()
+  await expect(page.getByRole('listitem').filter({ hasText: 'Send designs' })).toContainText('Completed')
+  expect(version).toBe(3)
+})
+
+test('task list drops preview the server order and parent together and survive a reload', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  type Change = { id: string; version: number; values: { position?: number; parentTaskId?: string | null } }
+  const rows = [task, previous, member].map((id, i) => ({
+    id, version: 3, values: { name: ['First', 'Second', 'Third'][i], listId: list,
+      parentTaskId: null as string | null, position: 10 * (i + 1) },
+  }))
+  const project = (row: typeof rows[number]) => ({ ...row, values: { ...row.values,
+    parentTaskName: rows.find(item => item.id === row.values.parentTaskId)?.values.name ?? null },
+    relationAccess: { list: { canOpen: true }, parentTask: { canOpen: true } } })
+  let preview: Change[] = []
+  let commits = 0
+  await page.route(/\/api\/web\/(records|tasks)(\/|$)/, async route => {
+    const req = route.request()
+    const send = (json: object) => route.fulfill({ json })
+    const key = req.headers()['idempotency-key']
+    switch (req.method() + ' ' + new URL(req.url()).pathname.slice('/api/web/'.length)) {
+      case 'GET records': return send({ revision: 'r', items: [{ object: 'Task', actions, navigation: true }] })
+      case 'GET records/Task/schema': return send({ ...schema, fields: {
+        ...schema.fields, parentTask: relation('parentTask', 'Task'), position: field('position', 'integer'),
+      } })
+      case 'POST records/Task/capabilities':
+        return send({ revision: 'r', items: rows.map(({ id, version }) => ({ id, version, actions: id === previous ? ['read'] : actions })) })
+      case 'POST tasks/query':
+        expect(req.postDataJSON()).toMatchObject({ scope: 'all' })
+        return send({ items: rows.map(project).sort((a, b) => a.values.position - b.values.position) })
+      case 'POST tasks/preview':
+      case 'POST tasks/apply': {
+        expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+        const changes: Change[] = req.postDataJSON().changes
+        const write = req.url().endsWith('/apply')
+        if (write) {
+          expect(key).toBeTruthy()
+          expect(changes).toEqual(preview)
+          commits++
+        } else {
+          expect(key).toBeUndefined()
+          preview = changes
+        }
+        const items = changes.map(change => {
+          const row = rows.find(item => item.id === change.id)!
+          expect(change.version).toBe(row.version)
+          const next = { ...row, version: row.version + 1, values: { ...row.values, ...change.values } }
+          if (write) Object.assign(row, next)
+          return project(next)
+        })
+        return send({ items })
+      }
+      default: return route.fallback()
+    }
+  })
+  await page.goto('/crm/tasks/all')
+  const item = (id: string) => page.locator('[data-record="' + id + '"]')
+  const first = item(task)
+  const third = item(member)
+  const order = () => page.locator('li[data-record]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-record')))
+  const dialog = page.getByRole('dialog', { name: 'Preview changes' })
+  const apply = dialog.getByRole('button', { name: 'Apply changes' })
+  await expect(third).toHaveAttribute('tabindex', '0')
+  await expect(item(previous)).not.toHaveAttribute('tabindex')
+  const from = (await third.boundingBox())!
+  const to = (await first.boundingBox())!
+  await page.mouse.move(from.x + 5, from.y + from.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(from.x + 22, from.y + from.height / 2, { steps: 4 })
+  await expect(page.locator('[data-row-preview]')).toBeVisible()
+  await page.mouse.move(to.x + 40, to.y + 2, { steps: 10 })
+  await page.mouse.up()
+  await expect(dialog).toContainText('Position')
+  expect(preview).toEqual([{ id: member, version: 3, values: { position: expect.any(Number) } }])
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(await order()).toEqual([task, previous, member])
+  expect(commits).toBe(0)
+  await third.press('Space')
+  await page.keyboard.press('ArrowUp')
+  await expect.poll(order).toEqual([task, member, previous])
+  await page.keyboard.press('Enter')
+  await expect(dialog).toBeVisible()
+  expect(preview).toEqual([{ id: member, version: 3, values: { position: 15 } }])
+  await apply.click()
+  await expect.poll(order).toEqual([task, member, previous])
+  await expect(third).toHaveAttribute('tabindex', '0')
+  await third.press('Space')
+  await page.keyboard.press('ArrowRight')
+  await expect(third).toHaveAttribute('data-parent', task)
+  await page.keyboard.press('Enter')
+  await expect(dialog).toContainText('Parent task')
+  await expect(dialog).toContainText('First')
+  expect(preview).toEqual([{ id: member, version: 4, values: { parentTaskId: task } }])
+  await apply.click()
+  await expect(third).toHaveAttribute('data-parent', task)
+  await page.reload()
+  await expect(third).toHaveAttribute('data-parent', task)
+  expect(await order()).toEqual([task, member, previous])
+  expect(commits).toBe(2)
+  await page.getByRole('tab', { name: 'List', exact: true }).hover()
+  await page.getByRole('button', { name: 'List options' }).click()
+  await page.getByRole('menuitem', { name: 'Show flat list' }).click()
+  await expect(third).not.toHaveAttribute('data-parent')
+  await expect(item(previous)).not.toHaveAttribute('tabindex')
+  await third.press('Space')
+  await page.keyboard.press('ArrowDown')
+  await expect.poll(order).toEqual([task, previous, member])
+  await page.keyboard.press('Enter')
+  await expect(dialog).toContainText('Position')
+  expect(preview).toEqual([{ id: member, version: 5, values: { position: expect.any(Number) } }])
+  await apply.click()
+  await expect.poll(order).toEqual([task, previous, member])
+  expect(rows[2].values.parentTaskId).toBe(task)
+  expect(commits).toBe(3)
+})
+
+test('task card writes only the selected real priority and the changed schedule through the field queue', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const fields = {
+    ...schema.fields, start: field('start', 'datetime'), end: field('end', 'datetime'), deadline: field('deadline', 'datetime'),
+    duration: field('duration', 'integer'),
+    priority: { ...field('priority', 'enum'), settings: { label: 'Urgency', options: [
+      { key: 'p1', label: 'Standard' }, { key: 'p2', label: 'Critical' }, { key: 'p3', label: 'Special' },
+    ] } },
+  }
+  const row = { version: 3, id: task, values: { name: 'Delivery', status: 'open', priority: 'p1', deadline: null,
+    start: '2026-03-20T08:30:00Z', end: '2026-03-20T09:30:00Z', duration: 3600 },
+    ruleStates: { priority: { optionKeys: ['p1', 'p2'] } } }
+  const send = new Set<() => void>()
+  await page.routeWebSocket('**/api/web/live', ws => {
+    let count = 0
+    const emit = () => ws.send(JSON.stringify({ type: count ? 'update' : 'ready', selection: 1, cursor: ++count,
+      page: { items: [row], order: [row.id], total: 1, nextCursor: '' } }))
+    ws.onMessage(() => { if (!count) emit() })
+    ws.onClose(() => send.delete(emit))
+    send.add(emit)
+  })
+  await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
+  await page.route(/\/api\/web\/records(\/.*)?$/, async route => {
+    const req = route.request()
+    const reply = (json: object) => route.fulfill({ json })
+    switch (req.method() + ' ' + new URL(req.url()).pathname.slice('/api/web/records'.length)) {
+      case 'GET ': return reply({ revision: 'r', items: [{ object: 'Task', actions, navigation: true }] })
+      case 'GET /Task/schema': return reply({ ...schema, fields })
+      case 'GET /Task/views': return reply({ items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: false })
+      case 'GET /Task/layouts/compact': case 'GET /Task/' + task + '/pipeline': return route.fulfill({ status: 404 })
+      case 'POST /Task/capabilities': return reply({ revision: 'r', items: [{ id: task, version: row.version, actions }] })
+      case 'PATCH /Task/' + task: {
+        const { version, values } = req.postDataJSON()
+        expect(version).toBe(row.version)
+        expect(req.headers()['idempotency-key']).toBeTruthy()
+        expect(values).toEqual(version === 3 ? { priority: 'p2' } : { end: '2026-03-20T10:30:10Z', duration: 7210 })
+        row.version++
+        Object.assign(row.values, values)
+        send.forEach(emit => emit())
+        return reply(row)
+      }
+      default: return route.fallback()
+    }
+  })
+  await page.goto('/crm/Task/record/' + task)
+  const timing = page.locator('[data-card-timing]')
+  const priority = timing.getByRole('combobox', { name: 'Urgency' })
+  await priority.click()
+  await expect(page.getByRole('option', { name: 'Special' })).toHaveCount(0)
+  await page.getByRole('option', { name: 'Critical' }).click()
+  await expect(priority).toContainText('Critical')
+  await timing.getByRole('button', { name: 'Dates and reminders' }).click()
+  const dates = page.getByRole('dialog', { name: 'Dates and reminders' })
+  await expect(dates.getByRole('checkbox', { name: 'All day' })).toHaveCount(0)
+  const duration = dates.locator('[data-field-type=duration]').getByRole('textbox')
+  await duration.press('Control+a')
+  await duration.pressSequentially('00020010')
+  await duration.press('Enter')
+  await expect.poll(() => row.version).toBe(5)
+  await timing.getByRole('checkbox', { name: 'Complete task' }).click()
+  await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Result' })).toBeVisible()
+})

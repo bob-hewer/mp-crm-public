@@ -1,0 +1,357 @@
+package postgres
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+	"testing"
+	"testing/fstest"
+
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/iam"
+)
+
+func TestSavedViewLifecycle(t *testing.T) {
+	ctx := t.Context()
+	repo, pool, admin := recordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{"fields":{"rank":{"type":"integer"}}}`)}})
+	list, err := repo.Views(ctx, admin, "Deal")
+	if err != nil || !list.CanCreateShared || !list.CanCreatePersonal || list.Items == nil || list.Preferences.Favorites == nil {
+		t.Fatal(list, err)
+	}
+	spec := records.ViewSpec{
+		Name: "Ranked", Scope: records.PersonalView,
+		Columns: []records.ViewColumn{{Field: "name", Width: 180, Pinned: "left"}, {Field: "rank", Hidden: true}},
+		Sort:    []records.QuerySort{{Field: "rank", Desc: true}},
+		Filter:  json.RawMessage(`{"expr":"{rank} * 2","op":"gt","value":"5"}`),
+	}
+	view, err := repo.CreateView(ctx, admin, "Deal", spec)
+	if err != nil || !records.ValidID(view.ID) || view.Version != 1 || !view.Editable {
+		t.Fatal(view, err)
+	}
+	// Public configuration is replayable without losing individual choices.
+	db := &Service{sessionPool: pool}
+	if err := db.PublishCatalog(ctx, repo.snapshot(), false); err != nil {
+		t.Fatal(err)
+	}
+	list, err = repo.Views(ctx, admin, "Deal")
+	if err != nil || len(list.Items) != 1 || !slices.Equal(list.Items[0].Columns, spec.Columns) || !slices.Equal(list.Items[0].Sort, spec.Sort) {
+		t.Fatal(list, err)
+	}
+	fCreate(t, repo, admin, "Deal", map[string]any{"name": "low", "rank": 2})
+	high := fCreate(t, repo, admin, "Deal", map[string]any{"name": "high", "rank": 4})
+	page, err := repo.Query(ctx, admin, "Deal", records.Query{Filter: list.Items[0].Filter, Sort: list.Items[0].Sort})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != high.ID {
+		t.Fatal(page, err)
+	}
+	if _, err := repo.ReplaceView(ctx, admin, "Deal", view.ID, 1, records.ViewSpec{Scope: records.SharedView, Name: "changed"}); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("scope changed", err)
+	}
+	spec.Name = "Renamed"
+	updated, err := repo.ReplaceView(ctx, admin, "Deal", view.ID, 1, spec)
+	if err != nil || updated.Version != 2 || updated.Name != spec.Name {
+		t.Fatal(updated, err)
+	}
+	if _, err := repo.ReplaceView(ctx, admin, "Deal", view.ID, 1, spec); !errors.Is(err, records.ErrVersionConflict) {
+		t.Fatal(err)
+	}
+	if err := repo.DeleteView(ctx, admin, "Deal", view.ID, 1); !errors.Is(err, records.ErrVersionConflict) {
+		t.Fatal(err)
+	}
+	prefs := records.ViewPreferences{Favorites: []string{view.ID}, DefaultID: view.ID}
+	first, err := repo.SetViewPreferences(ctx, admin, "Deal", prefs)
+	if err != nil || first.Version != 1 {
+		t.Fatal(first, err)
+	}
+	if _, err := repo.SetViewPreferences(ctx, admin, "Deal", prefs); !errors.Is(err, records.ErrVersionConflict) {
+		t.Fatal(err)
+	}
+	if _, err := repo.SetViewPreferences(ctx, admin, "User", prefs); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("cross-object reference", err)
+	}
+	if _, err := repo.SetViewPreferences(ctx, admin, "Deal", first); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.DeleteView(ctx, admin, "Deal", view.ID, 2); err != nil {
+		t.Fatal(err)
+	}
+	list, err = repo.Views(ctx, admin, "Deal")
+	if err != nil || len(list.Items) != 0 || list.Preferences.DefaultID != "" || list.Preferences.Version != 3 || len(list.Preferences.Favorites) != 0 || list.Preferences.Favorites == nil {
+		t.Fatal(list, err)
+	}
+	if _, err := pool.Exec(ctx, "ALTER TABLE "+savedViews+" RENAME TO lost_views; CREATE TABLE "+savedViews+"(LIKE mpcrm_records.lost_views INCLUDING ALL)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PublishCatalog(ctx, repo.snapshot(), false); err == nil {
+		t.Fatal("accepted replaced view store")
+	}
+}
+
+func TestSavedViewAccess(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{
+	"fields":{"owner":{"type":"relation"},"peers":{"type":"relation_many"},"secret":{"type":"short_text"}},
+	"relations":{"owner":{"targets":["User"]},"peers":{"targets":["Deal"]}}}`)}})
+	accounts := repo.service.Accounts()
+	key, err := accounts.IssueRecordKey(ctx, admin, "View reader", []string{iam.RecordReadScope, iam.RecordWriteScope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor, err := accounts.AuthenticateKey(ctx, key.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := fCreate(t, repo, admin, "Role", map[string]any{"name": "Reader", "key": "reader", "users": []any{map[string]any{"id": actor.SubjectID}}})
+	policy := records.ObjectACL{OwnerField: "owner", Grants: []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "own", Fields: []string{"name", "peers"}}}}
+	if err := repo.publishACL(ctx, admin, "Deal", policy); err != nil {
+		t.Fatal(err)
+	}
+	hidden := fCreate(t, repo, admin, "Deal", map[string]any{"name": "hidden", "ownerId": admin.SubjectID})
+	create := func(p iam.Principal, s records.ViewSpec) records.SavedView {
+		t.Helper()
+		view, err := repo.CreateView(ctx, p, "Deal", s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	private := create(admin, records.ViewSpec{Name: "private", Scope: records.PersonalView})
+	shared := create(admin, records.ViewSpec{Name: "shared", Scope: records.SharedView, Filter: json.RawMessage(`{"field":"name","op":"eq","value":"ok"}`)})
+	for _, s := range []records.ViewSpec{
+		{Name: "secret filter", Filter: json.RawMessage(`{"op":"or","args":[{"field":"name","op":"isNull"},{"field":"secret","op":"eq","value":"secret"}]}`)},
+		{Name: "secret sort", Sort: []records.QuerySort{{Field: "secret"}}},
+		{Name: "secret column", Columns: []records.ViewColumn{{Field: "secret", Hidden: true}}},
+		{Name: "secret link", Filter: json.RawMessage(`{"field":"peers","op":"has","value":"` + hidden.ID + `"}`)},
+		{Name: "secret link membership", Filter: json.RawMessage(`{"field":"peers","op":"notContains","value":"` + hidden.ID + `"}`)},
+	} {
+		s.Scope = records.SharedView
+		create(admin, s)
+		s.Scope = records.PersonalView
+		if _, err := repo.CreateView(ctx, actor, "Deal", s); !errors.Is(err, records.ErrInvalid) {
+			t.Fatal(s.Name, err)
+		}
+	}
+	list, err := repo.Views(ctx, actor, "Deal")
+	if err != nil || len(list.Items) != 1 || list.Items[0].ID != shared.ID || list.Items[0].Editable || !list.CanCreatePersonal || list.CanCreateShared {
+		t.Fatal(list, err)
+	}
+	if _, err := repo.CreateView(ctx, actor, "Deal", shared.ViewSpec); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("published as reader", err)
+	}
+	if err := repo.DeleteView(ctx, actor, "Deal", shared.ID, 1); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal(err)
+	}
+	if err := repo.DeleteView(ctx, actor, "Deal", private.ID, 1); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := repo.SetViewPreferences(ctx, actor, "Deal", records.ViewPreferences{Favorites: []string{private.ID}}); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal(err)
+	}
+	mine := create(actor, private.ViewSpec)
+	if err := repo.DeleteView(ctx, admin, "Deal", mine.ID, 1); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("admin deleted someone else's preferences", err)
+	}
+	if _, err := repo.SetViewPreferences(ctx, actor, "Deal", records.ViewPreferences{Favorites: []string{mine.ID, shared.ID}, DefaultID: shared.ID}); err != nil {
+		t.Fatal(err)
+	}
+	list, err = repo.Views(ctx, admin, "Deal")
+	if err != nil || list.Preferences.Version != 0 || len(list.Items) != 7 {
+		t.Fatal(list, err)
+	}
+	// Recheck the whole definition and preferences against the current ACL.
+	policy.Grants[0].Fields = []string{"peers"}
+	if err := repo.publishACL(ctx, admin, "Deal", policy); err != nil {
+		t.Fatal(err)
+	}
+	actor.KeyScopes = []string{iam.RecordReadScope}
+	list, err = repo.Views(ctx, actor, "Deal")
+	if err != nil || len(list.Items) != 1 || list.Items[0].ID != mine.ID || list.Items[0].Editable || list.CanCreatePersonal || list.Preferences.DefaultID != "" || !slices.Equal(list.Preferences.Favorites, []string{mine.ID}) {
+		t.Fatal(list, err)
+	}
+	if err := repo.DeleteView(ctx, actor, "Deal", mine.ID, 1); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("read-only key mutated view", err)
+	}
+	actor.KeyScopes = []string{iam.RecordWriteScope}
+	if _, err := repo.CreateView(ctx, actor, "Deal", private.ViewSpec); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("write-only key read view metadata", err)
+	}
+	actor.KeyScopes = key.Scopes
+	if err := accounts.RevokeRecordKey(ctx, admin, key.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Views(ctx, actor, "Deal"); !errors.Is(err, iam.ErrInvalidCredential) {
+		t.Fatal("revoked key", err)
+	}
+}
+
+func TestSavedViewConcurrentReplacement(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := recordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{}`)}})
+	view, err := repo.CreateView(ctx, admin, "Deal", records.ViewSpec{Name: "original", Scope: records.SharedView})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	done := make(chan error, 2)
+	for _, title := range []string{"first tab", "second tab"} {
+		go func() {
+			<-start
+			_, err := repo.ReplaceView(ctx, admin, "Deal", view.ID, view.Version, records.ViewSpec{Name: title, Scope: records.SharedView})
+			done <- err
+		}()
+	}
+	close(start)
+	a, b := <-done, <-done
+	if a != nil {
+		a, b = b, a
+	}
+	if a != nil || !errors.Is(b, records.ErrVersionConflict) {
+		t.Fatalf("expected one replacement and one stale request, got %v, %v", a, b)
+	}
+	list, err := repo.Views(ctx, admin, "Deal")
+	if err != nil || len(list.Items) != 1 || list.Items[0].Version != 2 || list.Items[0].Name == "original" {
+		t.Fatal(list, err)
+	}
+}
+
+func TestShareSavedView(t *testing.T) {
+	ctx := t.Context()
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{
+		"fields":{"secret":{"type":"short_text"},"peers":{"type":"relation_many"}},
+		"relations":{"peers":{"targets":["Deal"]}}}`)}})
+	sender := discussionMember(t, repo, admin, "view_sender")
+	recipient := discussionMember(t, repo, admin, "recipient")
+	unassigned := discussionMember(t, repo, admin, "unassigned")
+	accounts := repo.service.Accounts()
+	key, err := accounts.IssueRecordKey(ctx, admin, "View integration", []string{iam.RecordReadScope, iam.RecordWriteScope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	integration, err := accounts.AuthenticateKey(ctx, key.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := fCreate(t, repo, admin, "Role", map[string]any{
+		"name": "Readers", "key": "view_readers",
+		"users": []any{map[string]any{"id": sender.SubjectID}, map[string]any{"id": recipient.SubjectID}, map[string]any{"id": integration.SubjectID}},
+	})
+	policy := records.ObjectACL{Grants: []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "own", Fields: []string{"name", "peers"}}}}
+	publish := func() {
+		t.Helper()
+		if err := repo.publishACL(ctx, admin, "Deal", policy); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish()
+	create := func(owner iam.Principal, spec records.ViewSpec) records.SavedView {
+		t.Helper()
+		v, err := repo.CreateView(ctx, owner, "Deal", spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	source := create(sender, records.ViewSpec{Name: "Mine", Scope: records.PersonalView, Filter: json.RawMessage(`{"field":"name","op":"eq","value":"ok"}`)})
+	source.Name = "Edited"
+	source, err = repo.ReplaceView(ctx, sender, "Deal", source.ID, 1, source.ViewSpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SetViewPreferences(ctx, sender, "Deal", records.ViewPreferences{Favorites: []string{source.ID}, DefaultID: source.ID}); err != nil {
+		t.Fatal(err)
+	}
+	share := func(p iam.Principal, v records.SavedView, to string, want error) {
+		t.Helper()
+		if err := repo.ShareView(ctx, p, "Deal", v.ID, v.Version, to); !errors.Is(err, want) {
+			t.Fatalf("share %q: got %v, want %v", v.Name, err, want)
+		}
+	}
+	stale := source
+	stale.Version--
+	share(sender, stale, recipient.SubjectID, records.ErrVersionConflict)
+	share(admin, source, recipient.SubjectID, records.ErrNotFound)
+	share(sender, source, sender.SubjectID, records.ErrInvalid)
+	share(sender, source, records.NewID(), records.ErrNotFound)
+	share(sender, source, iam.SystemUserID, records.ErrNotFound)
+	share(sender, source, unassigned.SubjectID, records.ErrNotFound)
+	share(sender, source, integration.SubjectID, records.ErrNotFound)
+	share(integration, create(integration, source.ViewSpec), recipient.SubjectID, records.ErrForbidden)
+	private := create(admin, records.ViewSpec{Name: "Private", Scope: records.PersonalView, Columns: []records.ViewColumn{{Field: "secret", Hidden: true}}})
+	share(admin, private, recipient.SubjectID, records.ErrNotFound)
+	row := fCreate(t, repo, admin, "Deal", map[string]any{"name": "unreadable"})
+	reference := create(admin, records.ViewSpec{Name: "Reference", Scope: records.PersonalView, Filter: json.RawMessage(`{"field":"peers","op":"has","value":"` + row.ID + `"}`)})
+	share(admin, reference, recipient.SubjectID, records.ErrNotFound)
+	global := create(admin, records.ViewSpec{Name: "Global", Scope: records.SharedView})
+	share(admin, global, recipient.SubjectID, records.ErrForbidden)
+	if err := repo.DeleteView(ctx, admin, "Deal", global.ID, global.Version); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.service.SessionRepository().Prepare(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.SetAccountBlocked(ctx, admin, recipient.SubjectID, true); err != nil {
+		t.Fatal(err)
+	}
+	share(sender, source, recipient.SubjectID, records.ErrNotFound)
+	if err := accounts.SetAccountBlocked(ctx, admin, recipient.SubjectID, false); err != nil {
+		t.Fatal(err)
+	}
+	// Refused deliveries must never create a hidden view that can reappear.
+	var count int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM "+savedViews+" WHERE owner_id=$1", recipient.SubjectID).Scan(&count); err != nil || count != 0 {
+		t.Fatal("rejected copy was persisted", count, err)
+	}
+	share(sender, source, recipient.SubjectID, nil)
+	list, err := repo.Views(ctx, recipient, "Deal")
+	if err != nil || len(list.Items) != 1 || list.Preferences.DefaultID != "" || len(list.Preferences.Favorites) != 0 || list.Preferences.Version != 0 {
+		t.Fatal("unexpected recipient settings", list, err)
+	}
+	received := list.Items[0]
+	if received.ID == source.ID || received.Scope != records.PersonalView || !received.Editable || received.Version != 1 || received.Name != source.Name || string(received.Filter) != string(source.Filter) {
+		t.Fatal("wrong personal copy", received)
+	}
+	if err := repo.DeleteView(ctx, sender, "Deal", received.ID, received.Version); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("sender could delete recipient's copy", err)
+	}
+	received.Name = "Independent"
+	if _, err := repo.ReplaceView(ctx, recipient, "Deal", received.ID, received.Version, received.ViewSpec); err != nil {
+		t.Fatal(err)
+	}
+	original, err := repo.Views(ctx, sender, "Deal")
+	if err != nil || len(original.Items) != 1 || original.Items[0].Name != source.Name || original.Items[0].Version != source.Version || original.Preferences.DefaultID != source.ID {
+		t.Fatal("original changed", original, err)
+	}
+	// A reader who lost access to a filter cannot relay it to an administrator.
+	policy.Grants[0].Fields = []string{"peers"}
+	publish()
+	share(sender, source, admin.SubjectID, records.ErrNotFound)
+	if hidden, err := repo.Views(ctx, recipient, "Deal"); err != nil || len(hidden.Items) != 0 {
+		t.Fatal("copy remained visible", hidden, err)
+	}
+	policy.Grants[0].Fields = []string{"name", "peers"}
+	publish()
+	if _, err := pool.Exec(ctx, "INSERT INTO "+savedViews+"(object_key,owner_id,version,spec) SELECT object_key,owner_id,1,spec FROM "+savedViews+" CROSS JOIN generate_series(1,$2::integer) WHERE id=$1", received.ID, records.MaxViewsPerScope-1); err != nil {
+		t.Fatal(err)
+	}
+	share(sender, source, recipient.SubjectID, records.ErrConflict)
+}
+
+func TestSavedViewInvalidCriteria(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := recordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{}`)}})
+	for _, spec := range []records.ViewSpec{
+		{Filter: json.RawMessage(`{"field":"name","op":"eq","value":{"source":"name"}}`)},
+		{Filter: json.RawMessage(`{"expr":"{$source.name}","op":"isNull"}`)},
+		{Filter: json.RawMessage(`{"op":"not","args":[{"field":"lost","op":"isNull"}]}`)},
+		{Sort: []records.QuerySort{{Field: "name"}, {Field: "name"}}},
+		{Columns: []records.ViewColumn{{Field: "lost", Hidden: true}}},
+	} {
+		spec.Scope, spec.Name = records.PersonalView, "invalid"
+		if _, err := repo.CreateView(ctx, admin, "Deal", spec); !errors.Is(err, records.ErrInvalid) {
+			t.Errorf("accepted %+v, %v", spec, err)
+		}
+	}
+	list, err := repo.Views(ctx, admin, "Deal")
+	if err != nil || len(list.Items) != 0 {
+		t.Fatal(list, err)
+	}
+}

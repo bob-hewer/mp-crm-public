@@ -26,6 +26,10 @@ DB_HOST=postgres.example.test REDIS_HOST=redis "${compose[@]}" --profile cache \
 DB_PORT=15441 REDIS_PORT=16381 bash "$root/deploy/crm.sh" \
   --env-file "$temporary/.env" --development --publish-postgres --cache \
   --override "$root/compose.local.yaml" compose config --format json > "$temporary/development-ports.json"
+POSTGRES_PORT=5432 REDIS_PORT=16381 REDIS_PUBLISH_PORT=6379 bash "$root/deploy/crm.sh" \
+  --env-file "$temporary/.env" --development --publish-postgres --cache \
+  --override "$root/compose.redis-port.yaml" --project-name mp-crm-data-test \
+  compose config --format json > "$temporary/development-data.json"
 MP_CRM_WEB_ADDRESS=crm.example.test WEB_HOST=0.0.0.0 WEB_PORT=443 \
   "${compose[@]}" -f "$root/compose.https.yaml" config --format json > "$temporary/https.json"
 MP_CRM_ENV=production \
@@ -127,6 +131,14 @@ assert development_ports["app"]["environment"]["MP_CRM_DATABASE_PORT"] == "15441
 assert development_ports["app"]["environment"]["MP_CRM_CACHE_REDIS_URL"] == "redis://redis:16381/0"
 assert development_ports["redis"]["environment"]["REDIS_PORT"] == "16381"
 assert "ports" not in development_ports["redis"]
+data_config = json.loads((path / "development-data.json").read_text())
+assert data_config["name"] == "mp-crm-data-test"
+assert data_config["volumes"]["postgres-data"]["name"] == "mp-crm-data-test_postgres-data"
+for service, published, target in (("db", "5432", 5432), ("redis", "6379", 16381)):
+    settings = data_config["services"][service]
+    assert not settings.get("depends_on")
+    port, = settings["ports"]
+    assert (port["host_ip"], port["published"], port["target"]) == ("127.0.0.1", published, target)
 https = load("https")
 assert https["web"]["environment"]["MP_CRM_WEB_ADDRESS"] == "crm.example.test"
 assert {(port["published"], port["target"]) for port in https["web"]["ports"]} == {

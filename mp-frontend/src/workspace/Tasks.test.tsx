@@ -1,0 +1,308 @@
+import { I18nProvider } from '@lingui/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { PropsWithChildren } from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { createI18n } from '../i18n'
+import type { RecordValues } from '../records'
+import { Tasks, useTaskLists } from './Tasks'
+import { useTaskPlan } from './task-plan'
+
+const first = '00000000-0000-4000-8000-000000000001'
+const second = '00000000-0000-4000-8000-000000000002'
+const list = '00000000-0000-4000-8000-000000000003'
+const task = { id: first, version: 3, values: { name: 'Prepare notes', status: 'in_progress', deadline: '2026-03-08T12:00:00Z' } }
+const failures = () => Response.json({ error: 'unavailable' }, { status: 503 })
+const props = { dark: false, csrfToken: 'session' }
+
+function setup(language = 'en') {
+  const client = new QueryClient()
+  const i18n = createI18n([language])
+  const fetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>()
+  vi.stubGlobal('fetch', fetch)
+  const calls = () => fetch.mock.calls.map(([url, init]) => {
+    expect(init.method).toBe('POST')
+    expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('session')
+    return { url, body: JSON.parse(String(init.body)) }
+  })
+  const wrapper = ({ children }: PropsWithChildren) =>
+    <I18nProvider i18n={i18n}><QueryClientProvider client={client}>{children}</QueryClientProvider></I18nProvider>
+  return { wrapper, fetch, calls }
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+it('only loads lists with task access, follows every cursor and orders by position then ID', async () => {
+  const { wrapper, fetch, calls } = setup()
+  fetch.mockResolvedValueOnce(Response.json({ items: [
+    { id: list, version: 1, values: { name: 'No position' } },
+    { id: second, version: 1, values: { name: 'Studio', position: 0 } },
+  ], nextCursor: 'another' })).mockResolvedValueOnce(Response.json({ items: [
+    { id: first, version: 1, values: { name: 'Home', position: 0 } },
+  ] }))
+  const { result, rerender } = renderHook(enabled => useTaskLists(enabled, 'session'), { wrapper, initialProps: false })
+  expect(result.current.items).toEqual([])
+  expect(fetch).not.toHaveBeenCalled()
+  rerender(true)
+  await waitFor(() => expect(result.current.items).toHaveLength(6))
+  expect(result.current.items).toEqual([
+    { id: 'inbox', label: 'Inbox' }, { id: 'all', label: 'All tasks' }, { id: 'digest', label: 'Due within 24 hours or overdue' },
+    { id: first, label: 'Home' }, { id: second, label: 'Studio' }, { id: list, label: 'No position' },
+  ])
+  const query = { fields: ['name', 'position'], limit: 200, includeAvatar: false, includeCover: false }
+  const url = '/api/web/records/TaskList/query'
+  expect(calls()).toEqual([{ url, body: query }, { url, body: { ...query, cursor: 'another' } }])
+  rerender(false)
+  expect(result.current.items).toEqual([])
+})
+
+it('keeps built-in scopes usable when list loading fails and retries from the beginning', async () => {
+  const { wrapper, fetch } = setup('ru')
+  fetch.mockResolvedValueOnce(failures()).mockResolvedValueOnce(Response.json({ items: [{ id: list, version: 2, values: {} }] }))
+  const { result } = renderHook(() => useTaskLists(true, 'session'), { wrapper })
+  await waitFor(() => expect(result.current.isError).toBe(true))
+  expect(result.current.items.map(item => item.id)).toEqual(['inbox', 'all', 'digest'])
+  expect(result.current.items[0].label).toBe('Входящие')
+  await result.current.refetch()
+  await waitFor(() => expect(result.current.items[3]).toEqual({ id: list, label: list }))
+})
+
+it('loads the inbox in server order, opens cards by click or Enter and starts each scope at zero', async () => {
+  const { wrapper, fetch, calls } = setup()
+  fetch.mockResolvedValueOnce(Response.json({ items: [task], unseen: [first], nextOffset: 1, total: 2 }))
+    .mockResolvedValueOnce(Response.json({ items: [{ id: second, version: 1, values: {} }] }))
+    .mockResolvedValueOnce(Response.json({ items: [], total: 0 }))
+    .mockResolvedValueOnce(Response.json({ items: [task] }))
+    .mockResolvedValueOnce(Response.json({ items: [], total: 0 }))
+  const open = vi.fn()
+  const show = (scope: string) => <Tasks {...props} scope={scope} open={open} />
+  const { rerender } = render(show('inbox'), { wrapper })
+  fireEvent.click(await screen.findByText('Prepare notes'))
+  expect(screen.getByText('In progress')).toBeVisible()
+  expect(screen.getByText('New assignment')).toBeVisible()
+  expect(screen.getByRole('tab', { name: 'List' })).toHaveTextContent(/^List$/)
+  expect(document.querySelector('time')).toHaveAttribute('datetime', task.values.deadline)
+  fireEvent.click(screen.getByRole('button', { name: 'More' }))
+  const title = await screen.findByRole('button', { name: second })
+  title.focus()
+  await userEvent.keyboard('{Enter}')
+  expect(open.mock.calls).toEqual([[first], [second]])
+  expect(screen.getByText('Prepare notes')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'More' })).toBeNull()
+  rerender(show(list))
+  await screen.findByText('No tasks')
+  expect(screen.queryByText('Prepare notes')).toBeNull()
+  rerender(show('all'))
+  await screen.findByText('Prepare notes')
+  expect(screen.queryByText('New assignment')).toBeNull()
+  rerender(show('digest'))
+  await screen.findByText('No tasks')
+  const page = { limit: 50, offset: 0 }
+  expect(calls()).toEqual([
+    { scope: 'inbox', ...page }, { scope: 'inbox', limit: 50, offset: 1 },
+    { scope: 'list', id: list, ...page }, { scope: 'all', ...page }, { scope: 'digest', ...page },
+  ].map(body => ({ url: '/api/web/tasks/query', body })))
+})
+
+it('nests visible tasks across pages and changes hierarchy through the list tab without offering drag or selection', async () => {
+  const { wrapper, fetch } = setup()
+  fetch.mockResolvedValueOnce(Response.json({ items: [
+    { ...task, values: { ...task.values, parentTaskId: second } },
+  ], nextOffset: 1 })).mockResolvedValueOnce(Response.json({ items: [
+    { id: second, version: 2, values: { name: 'Conference' } },
+  ] }))
+  render(<Tasks {...props} scope="all" open={vi.fn()} />, { wrapper })
+  const item = () => screen.getByText('Prepare notes').closest('li')
+  await screen.findByText('Prepare notes')
+  expect(item()).not.toHaveAttribute('data-parent')
+  expect(screen.getByRole('tab', { name: 'List' })).toHaveAttribute('aria-selected', 'true')
+  fireEvent.click(screen.getByRole('button', { name: 'More' }))
+  await screen.findByText('Conference')
+  expect(item()).toHaveAttribute('data-parent', second)
+  expect(item()).not.toHaveAttribute('tabindex')
+  expect(screen.queryByRole('checkbox')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /Collapse subtasks Conference/ }))
+  expect(screen.queryByText('Prepare notes')).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'List options' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Show flat list' }))
+  expect(item()).not.toHaveAttribute('data-parent')
+  expect(screen.queryByRole('button', { name: /Expand subtasks/ })).toBeNull()
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('retries the failed page and never falls back to all tasks on an invalid scope', async () => {
+  const { wrapper, fetch, calls } = setup()
+  fetch.mockResolvedValueOnce(failures()).mockResolvedValueOnce(Response.json({ items: [task], nextOffset: 5 }))
+    .mockResolvedValueOnce(failures()).mockResolvedValueOnce(Response.json({ items: [{ id: second, version: 1, values: {} }] }))
+  const { rerender } = render(<Tasks {...props} scope={list} open={vi.fn()} />, { wrapper })
+  await screen.findByRole('alert')
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'More' }))
+  await screen.findByRole('alert')
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  await screen.findByText(second)
+  expect(calls().map(call => call.body.offset)).toEqual([0, 0, 5, 5])
+  rerender(<Tasks {...props} scope="unknown" open={vi.fn()} />)
+  await screen.findByRole('alert')
+  expect(screen.queryByText(second)).toBeNull()
+  expect(fetch).toHaveBeenCalledTimes(4)
+})
+
+const member = '00000000-0000-4000-8000-000000000004'
+const field = (name: string, type = 'short_text') => ({
+  type, create: true, update: true, multiple: false,
+  attributes: [{ key: name, role: 'value', kind: 'text', sortable: true }],
+})
+const relation = (name: string, target: string) => ({
+  ...field(name, 'relation'), relation: 'one', targets: [target], attributes: [
+    { key: name + 'Id', role: 'id', kind: 'uuid', sortable: false },
+    { key: name + 'Name', role: 'name', kind: 'text', sortable: false },
+  ],
+})
+const descriptor = { object: 'Task', revision: 'r', maxHops: 1, titleField: 'name', fields: {
+  name: field('name'), outcome: field('outcome', 'long_text'),
+  status: { ...field('status', 'enum'), settings: { options: ['open', 'in_progress', 'completed', 'cancelled'] } },
+  assignee: relation('assignee', 'User'), list: relation('list', 'TaskList'), board: relation('board', 'TaskBoard'),
+  predecessors: { ...relation('predecessors', 'Task'), relation: 'many', multiple: true },
+} }
+const catalog = ['Task', 'TaskList', 'TaskFolder'].map(object => ({
+  object, navigation: object === 'Task', actions: ['read', 'create', 'update', 'relate'],
+}))
+function loadTasks(other: (path: string, body: Record<string, unknown>, init: RequestInit) => Response, scope = 'all') {
+  const { wrapper, fetch } = setup()
+  fetch.mockImplementation(async (url, init) => {
+    const path = init.method + ' ' + url.slice('/api/web/'.length)
+    const body = init.body ? JSON.parse(String(init.body)) : undefined
+    if (init.method !== 'GET') expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('session')
+    if (path === 'GET records/Task/schema') return Response.json(descriptor)
+    if (path === 'POST tasks/query') return Response.json({ items: [task], unseen: [first] })
+    if (path === 'POST records/Task/capabilities') return Response.json({
+      revision: 'r', items: [{ id: first, version: 3, actions: ['read', 'update', 'relate'] }],
+    })
+    return other(path, body, init)
+  })
+  render(<Tasks {...props} catalog={catalog} scope={scope} open={vi.fn()} />, { wrapper })
+  return fetch
+}
+const click = async (name: string, role = 'button') => userEvent.click(await screen.findByRole(role, { name }))
+
+it.each<{ field: string; values: RecordValues; allowed: string; revoked: string }>([
+  { field: 'predecessors', values: { predecessors: [{ id: second }] }, allowed: 'relate', revoked: 'assign' },
+  { field: 'assignee', values: { assigneeId: member }, allowed: 'assign', revoked: 'read' },
+])('withdraws the confirmation if $field rights change during task review', async ({ field, values, allowed, revoked }) => {
+  const { wrapper, fetch, calls } = setup()
+  fetch.mockResolvedValueOnce(Response.json({ items: [{ ...task, values: { ...task.values, ...values } }] }))
+  const reload = vi.fn()
+  function Review({ permission, editable = true }: { permission: string; editable?: boolean }) {
+    const plan = useTaskPlan({ ...props, schema: descriptor, loading: false, reload,
+      records: new Map([[first, { ...task, ruleStates: { [field]: { editable } } }]]),
+      grants: new Map([[first, { version: task.version, actions: ['update', permission] }]]),
+    })
+    return <><button onClick={() => plan.propose([{ id: first, version: task.version, values }])}>Start</button>{plan.feedback}</>
+  }
+  const { rerender } = render(<Review permission={allowed} />, { wrapper })
+  await click('Start')
+  await screen.findByRole('button', { name: 'Apply changes' })
+  rerender(<Review permission={revoked} />)
+  expect(screen.queryByRole('button', { name: 'Apply changes' })).toBeNull()
+  rerender(<Review permission="relate" />)
+  expect(screen.getByRole('button', { name: 'Apply changes' })).toBeVisible()
+  rerender(<Review permission={allowed} editable={false} />)
+  expect(screen.queryByRole('button', { name: 'Apply changes' })).toBeNull()
+  await click('Refresh')
+  expect(reload).toHaveBeenCalledOnce()
+  expect(calls().map(call => call.url)).toEqual(['/api/web/tasks/preview'])
+})
+
+it('creates a quick task in its list and board, filtering private assignees and keeping draft save revision based', async () => {
+  const paths: string[] = []
+  loadTasks((path, body, init) => {
+    paths.push(path)
+    if (path === 'POST records/Task/drafts') {
+      expect(new Headers(init.headers).get('Idempotency-Key')).toBeTruthy()
+      return Response.json({ id: second, revision: 1, values: {} })
+    }
+    if (path === 'GET records/TaskList/' + list) return Response.json({ id: list, version: 2, values: {
+      name: 'Team', private: true, boardId: first, boardName: 'Production', members: [{ id: member }],
+    } })
+    if (path === 'POST records/User/query') {
+      expect(body).toMatchObject({ candidateField: 'assignee', source: { id: second, object: 'Task', draftRevision: 1 } })
+      return Response.json({ items: [{ id: member, version: 1, values: { name: 'Anna' } }, { id: first, version: 1, values: { name: 'Ben' } }] })
+    }
+    if (path === 'PATCH records/Task/drafts/' + second) {
+      expect(body).toEqual({ revision: 1, values: { name: 'Prepare notes', listId: list, boardId: first, assigneeId: member } })
+      return Response.json({ id: second, revision: 2, values: body.values })
+    }
+    expect(path).toBe('POST records/Task/drafts/' + second + '/save')
+    expect(new Headers(init.headers).get('Idempotency-Key')).toBeNull()
+    expect(body).toEqual({ revision: 2 })
+    return Response.json({ ...task, id: second })
+  }, list)
+  await click('Quick task')
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: 'Prepare notes' } })
+  await click('Assignee', 'combobox')
+  await screen.findByRole('option', { name: 'Anna' })
+  expect(screen.queryByRole('option', { name: 'Ben' })).toBeNull()
+  await click('Anna', 'option')
+  await click('Create')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(paths).toContain('POST records/Task/drafts/' + second + '/save')
+})
+
+it('previews completion with the outcome and retries only the approved versions with a stable key', async () => {
+  const keys: (string | null)[] = []
+  const bodies: unknown[] = []
+  loadTasks((path, body, init) => {
+    expect(['POST tasks/preview', 'POST tasks/apply']).toContain(path)
+    bodies.push(body)
+    keys.push(new Headers(init.headers).get('Idempotency-Key'))
+    if (keys.length === 2) return failures()
+    return Response.json({ items: [{ ...task, version: 4, values: { ...task.values, outcome: 'Done', status: 'completed' } }] })
+  })
+  await click('Task actions · Prepare notes')
+  await click('Complete task', 'menuitem')
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Result' }), { target: { value: 'Done' } })
+  await click('Preview changes')
+  await screen.findByText('Proposed changes')
+  await click('Apply changes')
+  await screen.findByRole('alert')
+  await click('Apply changes')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  const expected = { changes: [{ id: first, version: 3, values: { status: 'completed', outcome: 'Done' } }] }
+  expect(bodies).toEqual([expected, expected, expected])
+  expect(keys[0]).toBeNull()
+  expect(keys[1]).toBeTruthy()
+  expect(keys[1]).toBe(keys[2])
+})
+
+it('marks only a versioned unseen task as viewed and opens settings for a non-navigation object', async () => {
+  const fetch = loadTasks((path, body) => {
+    if (path === 'POST tasks/seen') {
+      expect(body).toEqual({ id: first, version: 3 })
+      return new Response(null, { status: 204 })
+    }
+    expect(path).toBe('POST records/TaskFolder/query')
+    return Response.json({ items: [{ id: second, version: 1, values: { name: 'Marketing' } }] })
+  })
+  await click('Task actions · Prepare notes')
+  await click('Mark as seen', 'menuitem')
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.endsWith('/tasks/seen'))).toBe(true))
+  await click('Task settings')
+  await click('Folders', 'menuitem')
+  await screen.findByRole('button', { name: 'Marketing' })
+})
+
+it('loads every visible descendant before previewing a list transfer and preserves child versions', async () => {
+  const { planTaskChange } = await import('./task-model')
+  const { fetch } = setup()
+  fetch.mockResolvedValueOnce(Response.json({ items: [{ id: second, version: 7, values: {} }], nextOffset: 1 }))
+    .mockResolvedValueOnce(Response.json({ items: [{ id: member, version: 5, values: {} }] }))
+  fetch.mockImplementation(async () => Response.json({ items: [] }))
+  const values = { listId: list, boardId: first, parentTaskId: null }
+  const changes = await planTaskChange(task, values, 'session')
+  expect(changes).toEqual([{ id: first, version: 3, values },
+    { id: second, version: 7, values: { listId: list, boardId: first } },
+    { id: member, version: 5, values: { listId: list, boardId: first } }])
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init.body)).offset)).toEqual([0, 1, 0, 0])
+})

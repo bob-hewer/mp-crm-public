@@ -1,0 +1,10 @@
+packages:
+  - ../mp-packages/fullcalendar-gantt
+patchedDependencies:
+  '@fullcalendar/react-scheduler@7.1.5': ../mp-packages/fullcalendar-gantt/patches/react-scheduler-7.1.5.patch
+saveExact: true
+strictPeerDependencies: true
+engineStrict: true
+allowBuilds:
+  esbuild: true
+  core-js-pure: false

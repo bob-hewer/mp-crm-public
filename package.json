@@ -5,20 +5,21 @@
   "type": "module",
   "packageManager": "pnpm@12.26.0",
   "scripts": {
-    "setup:dev": "pnpm install --frozen-lockfile && pnpm exec node scripts/ci/check.mjs setup",
-    "dev": "python3 deploy/install.py dev-start",
-    "dev:down": "bash deploy/crm.sh --development stop",
-    "dev:reload": "bash deploy/crm.sh --development reload",
+    "setup:dev": "node scripts/ci/check.mjs setup",
+    "dev": "bash scripts/dev/test-up.sh --build",
+    "dev:down": "bash scripts/dev/test-down.sh",
+    "dev:reload": "bash scripts/dev/test-up.sh --build",
     "build": "pnpm build:server && pnpm build:client",
-    "build:server": "uv build --project app/server",
-    "build:client": "pnpm --dir app build",
+    "build:server": "cd mp-backend && go build -mod=readonly -o bin/mpcrm ./cmd",
+    "build:client": "pnpm --dir mp-frontend build",
     "format:check": "node scripts/ci/check.mjs format",
     "lint": "node scripts/ci/check.mjs static",
-    "typecheck": "uv run --directory app/server --locked pyright && pnpm --dir app prepare:ui && pnpm --dir app typecheck",
+    "typecheck": "cd mp-backend && go vet ./... && cd .. && pnpm --dir mp-frontend typecheck",
     "preflight": "node scripts/ci/check.mjs preflight",
     "test": "node scripts/ci/check.mjs test",
     "release:prepare": "node scripts/ci/version.mjs prepare",
-    "release:publish": "node scripts/ci/publish-release.mjs"
+    "release:publish": "node scripts/ci/publish-release.mjs",
+    "test:e2e": "node scripts/ci/browser-fixtures.mjs"
   },
   "devEngines": {
     "runtime": {
@@ -26,5 +27,8 @@
       "version": "26.14.0",
       "onFail": "download"
     }
+  },
+  "devDependencies": {
+    "prettier": "3.9.6"
   }
 }

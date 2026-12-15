@@ -1,0 +1,589 @@
+package transfer
+
+import (
+	"cmp"
+	"encoding/json"
+	"slices"
+	"strings"
+
+	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/records"
+)
+
+// In v2/3 each form has its own document. The v4/v5 detail document
+// describes the standard card, with an optional independent full variant.
+type oldLayout struct {
+	FormatVersion   int
+	Entity, Kind    string
+	Fields, Sidebar []string
+	Blocks          []struct {
+		Title, TitleKey string
+		Rows            []struct {
+			Columns []struct {
+				Fields []string
+				Width  int
+			}
+		}
+	}
+	TableColoring map[string]any
+	oldVariant
+	FullLayout                          *oldVariant
+	TaskFieldScopes                     map[string]string
+	MiniTableDefaults, MiniTablePresets json.RawMessage
+}
+type oldVariant struct {
+	Main                   *oldWidget
+	Left                   []string
+	LeftWidgets            []oldWidget
+	StartTab, StartCardTab string
+	Tabs                   []oldSection
+	CardTabs               []oldCardTab
+	TaskListTemplates      json.RawMessage
+}
+type oldCardTab struct {
+	ID, Title, TitleKey  string
+	SectionIDs, Services []string
+}
+type oldSection struct {
+	ID, Title, TitleKey string
+	Widgets             []oldWidget
+	Rows                []struct{ WidgetIDs []string }
+	ExpandedOnOpen      *bool
+}
+type oldWidget struct {
+	ID, Kind, Field, Title, LabelPosition, CollectionStyle string
+	X, LabelWidth, WidthUnits                              int
+	Y, Height                                              float64
+	HideTitle                                              bool
+	Children                                               []oldWidget
+	View                                                   json.RawMessage
+	MiniTable                                              *struct {
+		Display string
+		Presets map[string]string
+	}
+}
+
+type cardTab struct {
+	TitleKey string        `json:"titleKey,omitempty"`
+	Title    string        `json:"title"`
+	Start    bool          `json:"start,omitempty"`
+	Sections []cardSection `json:"sections,omitempty"`
+	Groups   []cardGroup   `json:"groups"`
+}
+type cardSection struct {
+	TitleKey  string `json:"titleKey,omitempty"`
+	Title     string `json:"title"`
+	Columns   int    `json:"columns"`
+	Collapsed bool   `json:"collapsed,omitempty"`
+}
+type cardGroup struct {
+	TitleKey   string                   `json:"titleKey,omitempty"`
+	Title      string                   `json:"title"`
+	Style      string                   `json:"style"`
+	Width      string                   `json:"width"`
+	LabelWidth int                      `json:"labelWidth"`
+	Widget     string                   `json:"widget"`
+	Section    int                      `json:"section,omitempty"`
+	HideTitle  bool                     `json:"hideTitle,omitempty"`
+	Rows       [][]string               `json:"rows"`
+	Settings   map[string]cardPlacement `json:"settings,omitempty"`
+}
+type cardPlacement struct {
+	Title        string `json:"title,omitempty"`
+	Style        string `json:"style,omitempty"`
+	Units        int    `json:"units,omitempty"`
+	LabelWidth   int    `json:"labelWidth,omitempty"`
+	RelationView string `json:"relationView,omitempty"`
+}
+
+func layoutGroup(widget, title string) cardGroup {
+	return cardGroup{Title: title, Style: "linear", LabelWidth: 160, Widget: widget, Width: "full", Rows: [][]string{}}
+}
+
+type cardBuilder struct {
+	*presentationBuilder
+	object string
+	fields []string
+	used   map[string]bool
+}
+
+func (b *presentationBuilder) fieldKey(object, key string) string {
+	key = DestinationField(object, key)
+	switch key {
+	case "$createdAt", "$createdBy", "$updatedAt", "$updatedBy":
+		key = key[1:]
+	}
+	if !records.ReadableField(b.cat, access.Principal{}, object, key) {
+		b.warn("legacy_placement")
+		return ""
+	}
+	return key
+}
+
+func (b *presentationBuilder) titleKey(title, key string) string {
+	if title != "" || key == "" {
+		return ""
+	}
+	switch key {
+	case "details", "main", "taskRecordInfo", "taskOverview":
+		return key
+	default:
+		b.warn("legacy_widget")
+		return ""
+	}
+}
+
+func configured(raw json.RawMessage) bool {
+	switch strings.TrimSpace(string(raw)) {
+	case "", "{}", "[]", "null":
+		return false
+	default:
+		return true
+	}
+}
+
+func (c *cardBuilder) accept(raw string) string {
+	name := c.fieldKey(c.object, raw)
+	if name == "" || c.used[name] {
+		c.warn("legacy_placement")
+		return ""
+	}
+	c.used[name] = true
+	c.fields = append(c.fields, name)
+	return name
+}
+func (c *cardBuilder) fieldRows(group *cardGroup, fields []string, limit int) {
+	names := []string{}
+	for _, name := range fields {
+		if key := c.accept(name); key != "" {
+			names = append(names, key)
+		}
+	}
+	for row := range slices.Chunk(names, limit) {
+		group.Rows = append(group.Rows, row)
+	}
+}
+
+func (b *presentationBuilder) layout(key string, data []byte, sections map[string][]byte, shared *display) error {
+	var doc oldLayout
+	if !parsePresentation(data, &doc) || doc.FormatVersion < 2 || doc.FormatVersion > 5 || key != "layout:"+doc.Entity+":"+doc.Kind || !b.cat.HasRecordObject(DestinationObject(doc.Entity)) {
+		return SectionError("legacy_layout")
+	}
+	source := doc.Entity
+	doc.Entity = DestinationObject(source)
+	switch doc.Kind {
+	case "list", "kanban":
+		return b.viewLayout(doc, shared)
+	case "mobile_create", "mobile_detail":
+		// There is no separate mobile renderer. Only use the single-column
+		// document when a dedicated desktop layout would not be displaced.
+		doc.Kind = strings.TrimPrefix(doc.Kind, "mobile_")
+		if sections["layout:"+source+":"+doc.Kind] != nil {
+			b.warn("legacy_widget")
+			return nil
+		}
+	case "compact", "detail", "create":
+	default:
+		return SectionError("legacy_layout")
+	}
+	if doc.FormatVersion < 4 {
+		return b.storeLayout(doc, doc.Kind, nil)
+	}
+	if doc.Kind != "detail" {
+		return SectionError("legacy_layout")
+	}
+	for _, scope := range doc.TaskFieldScopes {
+		if scope != "all" {
+			b.warn("legacy_widget")
+			break
+		}
+	}
+	if configured(doc.MiniTableDefaults) || configured(doc.MiniTablePresets) {
+		b.warn("legacy_widget")
+	}
+	if sections["layout:"+source+":compact"] == nil {
+		if err := b.storeLayout(doc, "compact", &doc.oldVariant); err != nil {
+			return err
+		}
+	}
+	variant := doc.FullLayout
+	if variant == nil {
+		variant = &doc.oldVariant
+	}
+	return b.storeLayout(doc, "detail", variant)
+}
+
+func (b *presentationBuilder) storeLayout(doc oldLayout, kind string, variant *oldVariant) error {
+	c := cardBuilder{presentationBuilder: b, object: doc.Entity, fields: []string{}, used: map[string]bool{}}
+	var tabs []cardTab
+	if variant == nil {
+		if doc.Blocks == nil && doc.Fields == nil {
+			return SectionError("legacy_layout")
+		}
+		tab := cardTab{}
+		limit := 2
+		if kind == "detail" {
+			limit = 4
+		}
+		for _, block := range doc.Blocks {
+			group := layoutGroup("fields", block.Title)
+			group.TitleKey = b.titleKey(block.Title, block.TitleKey)
+			for _, row := range block.Rows {
+				var names []string
+				for _, col := range row.Columns {
+					names = append(names, col.Fields...)
+				}
+				c.fieldRows(&group, names, limit)
+			}
+			tab.Groups = append(tab.Groups, group)
+		}
+		if len(doc.Fields)+len(doc.Sidebar) > 0 {
+			group := layoutGroup("fields", "")
+			c.fieldRows(&group, doc.Fields, 1)
+			c.fieldRows(&group, doc.Sidebar, 1)
+			tab.Groups = append(tab.Groups, group)
+		}
+		if len(tab.Groups) > 0 {
+			tabs = append(tabs, tab)
+		}
+	} else {
+		var err error
+		tabs, err = c.widgetTabs(*variant, doc.FormatVersion)
+		if err != nil {
+			return err
+		}
+	}
+	if len(tabs) == 0 || len(c.fields) == 0 && !hasService(tabs) {
+		b.warn("legacy_placement")
+		return nil
+	}
+	content, err := json.Marshal(tabs)
+	if err != nil || len(content) > 1<<20 || len(c.fields) > 1000 {
+		return SectionError("legacy_layout")
+	}
+	b.Layouts = append(b.Layouts, ImportedLayout{Object: doc.Entity, Kind: kind, Layout: records.Layout{
+		Fields: c.fields, Revision: b.cat.Digest(), Content: content,
+	}})
+	return nil
+}
+
+func hasService(tabs []cardTab) bool {
+	for _, tab := range tabs {
+		for _, group := range tab.Groups {
+			if group.Widget != "fields" && group.Widget != "relations" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (b *presentationBuilder) viewLayout(doc oldLayout, shared *display) error {
+	object := doc.Entity
+	if doc.Kind == "kanban" {
+		if len(doc.Fields) == 0 {
+			return SectionError("legacy_layout")
+		}
+		extra := b.fieldList(object, doc.Fields)
+		shared.tab(object, "board")["extra"] = extra
+		return nil
+	}
+	if doc.Blocks == nil && doc.TableColoring == nil {
+		return SectionError("legacy_layout")
+	}
+	table := shared.tab(object, "table")
+	var columns []records.ViewColumn
+	seen := map[string]bool{}
+	for _, block := range doc.Blocks {
+		for _, row := range block.Rows {
+			for _, col := range row.Columns {
+				if col.Width != 0 && (col.Width < 40 || col.Width > 4096) {
+					return SectionError("legacy_layout")
+				}
+				for _, name := range col.Fields {
+					key := b.fieldKey(object, name)
+					if key == "" || seen[key] {
+						b.warn("legacy_placement")
+						continue
+					}
+					seen[key] = true
+					columns = append(columns, records.ViewColumn{Field: key, Width: col.Width})
+				}
+			}
+		}
+	}
+	if len(columns) > 0 {
+		table["columns"] = columns
+	}
+	if color := doc.TableColoring; color != nil {
+		b.coloring(object, table, "tableColors", color)
+	}
+	return nil
+}
+
+func (c *cardBuilder) widgetTabs(source oldVariant, version int) ([]cardTab, error) {
+	if len(source.Tabs) == 0 {
+		return nil, SectionError("legacy_layout")
+	}
+	if configured(source.TaskListTemplates) {
+		c.warn("legacy_widget")
+	}
+	byID := map[string]oldSection{}
+	var ids []string
+	for _, section := range source.Tabs {
+		if section.ID == "" || byID[section.ID].ID != "" {
+			return nil, SectionError("legacy_layout")
+		}
+		byID[section.ID] = section
+		ids = append(ids, section.ID)
+	}
+	if version == 4 {
+		source.CardTabs = []oldCardTab{{SectionIDs: ids}}
+	}
+	var tabs []cardTab
+	for i, page := range source.CardTabs {
+		tab := cardTab{Title: page.Title, TitleKey: c.titleKey(page.Title, page.TitleKey), Start: page.ID != "" && source.StartCardTab == page.ID}
+		if i == 0 {
+			if source.Main != nil {
+				tab.Groups = append(tab.Groups, c.widgets([]oldWidget{*source.Main})...)
+			} else if len(source.Left) > 0 {
+				group := layoutGroup("fields", "")
+				c.fieldRows(&group, source.Left, 1)
+				tab.Groups = append(tab.Groups, group)
+			}
+			tab.Groups = append(tab.Groups, c.widgets(source.LeftWidgets)...)
+			if len(tab.Groups) > 0 {
+				tab.Sections = append(tab.Sections, cardSection{Columns: 1})
+			}
+		}
+		for _, key := range page.SectionIDs {
+			section, ok := byID[key]
+			if !ok {
+				return nil, SectionError("legacy_layout")
+			}
+			delete(byID, key)
+			ordered, ok := widgetOrder(section)
+			if !ok {
+				return nil, SectionError("legacy_layout")
+			}
+			var groups []cardGroup
+			for _, row := range ordered {
+				groups = append(groups, c.widgets(row)...)
+			}
+			if len(groups) == 0 {
+				groups = append(groups, layoutGroup("fields", ""))
+			}
+			for j := range groups {
+				groups[j].Section = len(tab.Sections)
+			}
+			tab.Groups = append(tab.Groups, groups...)
+			tab.Sections = append(tab.Sections, cardSection{Title: section.Title, TitleKey: c.titleKey(section.Title, section.TitleKey), Columns: 1,
+				Collapsed: section.ExpandedOnOpen != nil && !*section.ExpandedOnOpen})
+		}
+		for _, service := range page.Services {
+			// The old default included all services even when the object
+			// renderer never displayed them. Only project applicable slots.
+			var group cardGroup
+			switch service {
+			case "tasks":
+				if c.object == "Task" {
+					continue
+				}
+				group = layoutGroup("tasks", "")
+			case "subtasks":
+				if c.object != "Task" {
+					continue
+				}
+				group = layoutGroup("tasks", "")
+			case "dependencies":
+				if c.object != "Task" || c.used["predecessors"] {
+					continue
+				}
+				group = layoutGroup("relations", "")
+				c.fieldRows(&group, []string{"predecessors"}, 1)
+			case "files", "history", "comments":
+				group = layoutGroup(service, "")
+			case "resources", "resourceLoad", "bookingAccess":
+				if service == "resources" && c.object == "Task" || service != "resources" && c.object == "PlanningResource" {
+					c.warn("legacy_widget")
+				}
+				continue
+			default:
+				c.warn("legacy_widget")
+				continue
+			}
+			group.Section = len(tab.Sections)
+			tab.Groups = append(tab.Groups, group)
+			tab.Sections = append(tab.Sections, cardSection{Columns: 1})
+		}
+		if len(tab.Groups) > 0 {
+			tabs = append(tabs, tab)
+		} else {
+			c.warn("legacy_widget")
+		}
+	}
+	if len(byID) != 0 {
+		return nil, SectionError("legacy_layout")
+	}
+	return tabs, nil
+}
+
+func widgetOrder(section oldSection) ([][]oldWidget, bool) {
+	var rows [][]oldWidget
+	if section.Rows != nil {
+		widgets := map[string]oldWidget{}
+		for _, item := range section.Widgets {
+			if item.ID == "" || widgets[item.ID].ID != "" {
+				return nil, false
+			}
+			widgets[item.ID] = item
+		}
+		for _, src := range section.Rows {
+			var row []oldWidget
+			for _, id := range src.WidgetIDs {
+				item, ok := widgets[id]
+				if !ok {
+					return nil, false
+				}
+				row = append(row, item)
+				delete(widgets, id)
+			}
+			rows = append(rows, row)
+		}
+		return rows, len(widgets) == 0
+	}
+	ordered := slices.Clone(section.Widgets)
+	slices.SortStableFunc(ordered, func(left, right oldWidget) int {
+		return cmp.Or(cmp.Compare(left.Y, right.Y), cmp.Compare(left.X, right.X))
+	})
+	for i, item := range ordered {
+		if i == 0 || ordered[i-1].Y != item.Y {
+			rows = append(rows, nil)
+		}
+		n := len(rows) - 1
+		rows[n] = append(rows[n], item)
+	}
+	return rows, true
+}
+
+func (c *cardBuilder) labelWidth(width int) int {
+	if width == 0 {
+		return 0
+	}
+	if width < 64 || width > 320 {
+		c.warn("legacy_placement")
+	}
+	return min(max(64, width), 320)
+}
+
+func (c *cardBuilder) widgets(row []oldWidget) []cardGroup {
+	var groups []cardGroup
+	fields := layoutGroup("fields", "")
+	var names []string
+	flush := func() {
+		if len(names) == 0 {
+			return
+		}
+		fields.Rows = append(fields.Rows, names)
+		groups = append(groups, fields)
+		names = nil
+		fields = layoutGroup("fields", "")
+	}
+	for _, item := range row {
+		// The collection can retain tags or list rows, but it does not
+		// support the expanded related view or its column presets.
+		if configured(item.View) {
+			c.warn("legacy_widget")
+		}
+		miniDisplay := ""
+		if item.MiniTable != nil {
+			miniDisplay = item.MiniTable.Display
+			if len(item.MiniTable.Presets) != 0 || miniDisplay != "list" && miniDisplay != "tags" {
+				c.warn("legacy_widget")
+			}
+		}
+		switch item.Kind {
+		case "field", "relation":
+			name := c.accept(item.Field)
+			if name == "" {
+				continue
+			}
+			_, kind, _ := c.cat.RecordField(c.object, name)
+			settings := cardPlacement{Title: item.Title, LabelWidth: c.labelWidth(item.LabelWidth), Units: item.WidthUnits}
+			if settings.Units < 0 || settings.Units > 8 {
+				settings.Units = 0
+				c.warn("legacy_placement")
+			}
+			if item.LabelPosition == "top" {
+				settings.Style = "tile"
+			}
+			if item.LabelPosition == "left" || item.Height == 0.5 {
+				settings.Style = "linear"
+			}
+			if kind.Relation == "many" || kind.Relation == "parents" {
+				if item.CollectionStyle == "chips" || miniDisplay == "tags" {
+					settings.RelationView = "tags"
+				} else if item.Kind == "relation" || configured(item.View) {
+					settings.RelationView = "rows"
+				}
+			}
+			if item.Kind == "relation" && kind.Relation != "" {
+				flush()
+				fields = layoutGroup("relations", item.Title)
+				fields.HideTitle = item.HideTitle
+			}
+			names = append(names, name)
+			if settings != (cardPlacement{}) {
+				if fields.Settings == nil {
+					fields.Settings = map[string]cardPlacement{}
+				}
+				fields.Settings[name] = settings
+			}
+			if item.Kind == "relation" {
+				flush()
+			}
+		case "group":
+			flush()
+			group := layoutGroup("fields", item.Title)
+			group.HideTitle = item.HideTitle
+			if item.LabelPosition == "top" {
+				group.Style = "tile"
+			}
+			if width := c.labelWidth(item.LabelWidth); width != 0 {
+				group.LabelWidth = width
+			}
+			lines, _ := widgetOrder(oldSection{Widgets: item.Children})
+			for _, line := range lines {
+				for _, part := range c.widgets(line) {
+					if part.Widget != "fields" || part.Title != "" {
+						if len(group.Rows) > 0 {
+							groups = append(groups, group)
+							group = layoutGroup("fields", "")
+						}
+						groups = append(groups, part)
+						continue
+					}
+					group.Rows = append(group.Rows, part.Rows...)
+					if len(part.Settings) > 0 {
+						if group.Settings == nil {
+							group.Settings = map[string]cardPlacement{}
+						}
+						for key, setting := range part.Settings {
+							group.Settings[key] = setting
+						}
+					}
+				}
+			}
+			if len(group.Rows) > 0 {
+				groups = append(groups, group)
+			}
+		case "actions":
+			flush()
+			groups = append(groups, layoutGroup("recordActions", item.Title))
+		default:
+			c.warn("legacy_widget")
+		}
+	}
+	flush()
+	return groups
+}

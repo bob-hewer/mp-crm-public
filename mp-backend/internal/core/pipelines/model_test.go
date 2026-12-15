@@ -1,0 +1,67 @@
+package pipelines
+
+import (
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/resources"
+)
+
+func TestPipelineGraphPublication(t *testing.T) {
+	const definition = `{
+    "fields":{"phase":{"type":"enum","settings":{"options":["a","b","c"]}},"value":{"type":"integer"}},
+    "settings":{"pipeline":{"field":"phase","stages":[
+        {"key":"a","kind":"start","exit":[{"field":"value","op":"gt","value":2}]},
+        {"key":"b","kind":"success"},{"key":"c","kind":"failure"}],
+        "transitions":[
+            {"from":"a","to":"b","roles":["` + metadata.GeneralRoleID + `"],"effects":[{"field":"value","kind":"set","value":12}]},
+            {"from":"a","to":"c","required":["name"]},
+            {"from":"c","to":"a","hooks":["onReopen"]}
+        ]}}}`
+	check := func(raw string) (*Model, error) {
+		c, err := metadata.Load(resources.Factory(), fstest.MapFS{"definition/objects/Proposal.json": {Data: []byte(raw)}})
+		if err != nil {
+			return nil, err
+		}
+		models, err := Compile(c, c.Definitions())
+		return models["Proposal"], err
+	}
+	m, err := check(definition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Start != "a" || m.Transitions[0].Kind != "complete" || m.Transitions[1].Kind != "cancel" || m.Transitions[2].Kind != "reopen" {
+		t.Fatal(m)
+	}
+	if m.Transitions[0].Allows(&access.Membership{}) || !m.Transitions[0].Allows(&access.Membership{Roles: map[string]bool{metadata.GeneralRoleID: true}}) {
+		t.Fatal("role check")
+	}
+	for _, pair := range [][2]string{
+		{`"key":"b"`, `"key":"z"`},
+		{`"key":"b"`, `"key":"a"`},
+		{`"kind":"start"`, `"kind":"normal"`},
+		{`"field":"phase"`, `"field":"value"`},
+		{`"to":"c"`, `"to":"b"`},
+		{`"from":"a","to":"c"`, `"from":"b","to":"c"`},
+		{`"field":"value","op"`, `"field":"unknown","op"`},
+		{`"required":["name"]`, `"required":["missing"]`},
+		{`"kind":"set","value":12`, `"kind":"set","value":"oops"`},
+		{`"kind":"set","value":12`, `"kind":"actor"`},
+		{`"kind":"set","value":12`, `"kind":"clear","value":false`},
+		{`"kind":"set","value":12`, `"kind":"now"`},
+		{`"kind":"set","value":12`, `"kind":"set"`},
+		{`"field":"value","kind":"set","value":12`, `"field":"phase","kind":"set","value":"c"`},
+		{`"kind":"start"`, `"kind":"start","perAssignee":2`},
+		{`"kind":"start"`, `"kind":"start","wip":0`},
+		{`"kind":"start"`, `"kind":"start","limit":2`},
+		{`"onReopen"`, `"onReopen","onReopen"`},
+		{`"onReopen"`, `"bad name"`},
+	} {
+		if _, err := check(strings.Replace(definition, pair[0], pair[1], 1)); err == nil {
+			t.Errorf("accepted %v", pair)
+		}
+	}
+}

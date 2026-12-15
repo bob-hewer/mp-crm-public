@@ -1,0 +1,96 @@
+package outbound
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"mpcrm/internal/core/jobs"
+)
+
+func TestPushClientRestrictsResolvedDestinations(t *testing.T) {
+	for _, addr := range []string{"127.0.0.1:443", "[::1]:443", "[::ffff:10.1.1.1]:443", "192.168.10.1:443", "169.254.169.254:443", "[fc00::1]:443", "100.64.10.1:443", "8.8.8.8:80"} {
+		if err := checkAddress("tcp", addr, nil); err == nil {
+			t.Errorf("accepted %q", addr)
+		}
+	}
+	if err := checkAddress("tcp", "8.8.8.8:443", nil); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestWebhookTransportSignsAndDoesNotRedirect(t *testing.T) {
+	var calls atomic.Int32
+	body := []byte(`{"subject":"demo"}`)
+	var secret [32]byte
+	rand.Read(secret[:])
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		raw, err := io.ReadAll(r.Body)
+		if err != nil || !bytes.Equal(raw, body) || r.Method != "POST" || r.Host != "receiver.example.test" || r.URL.Path != "/entry" ||
+			r.Header.Get("Content-Type") != "application/json" || r.Header.Get("Idempotency-Key") != "delivery-1" || r.Header.Get("Authorization") != "" {
+			t.Error("unexpected webhook request")
+		}
+		stamp := r.Header.Get("X-MP-Timestamp")
+		ts, err := strconv.ParseInt(stamp, 10, 64)
+		mac := hmac.New(sha256.New, secret[:])
+		mac.Write([]byte(stamp + "."))
+		mac.Write(raw)
+		if err != nil || time.Since(time.Unix(ts, 0)) > time.Minute || r.Header.Get("X-MP-Signature") != "sha256="+hex.EncodeToString(mac.Sum(nil)) {
+			t.Error("invalid webhook signature")
+		}
+		w.Header().Set("Location", "/moved")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+	}))
+	defer server.Close()
+	client := NewClient()
+	tr := client.http.Transport.(*http.Transport)
+	defer tr.CloseIdleConnections()
+	if tr.Proxy != nil || client.http.Timeout <= 0 || tr.MaxResponseHeaderBytes == 0 {
+		t.Fatal("unbounded transport")
+	}
+	// Exercise the real resolver and socket guard before routing only the
+	// successful TLS case to the local, test-owned listener.
+	if conn, err := tr.DialContext(t.Context(), "tcp", "localhost:443"); !errors.Is(err, jobs.ErrPermanent) {
+		if conn != nil {
+			conn.Close()
+		}
+		t.Fatal("resolved local address was not rejected by policy", err)
+	}
+	tr.TLSClientConfig = server.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	tr.TLSClientConfig.ServerName = "example.com"
+	tr.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", server.Listener.Addr().String())
+	}
+	for _, url := range []string{"http://receiver.test", "https://user@receiver.test", "https://127.0.0.1", "https://a.local", "https://receiver.test:9443", "https://receiver.test/?key=data", "https://receiver.test/#fragment", "https://receiver.test/\n"} {
+		if _, err := client.Post(t.Context(), url, "delivery-1", body, secret[:]); !errors.Is(err, jobs.ErrPermanent) {
+			t.Error("accepted invalid endpoint", err)
+		}
+	}
+	if _, err := client.Post(t.Context(), "https://receiver.example.test/entry", "delivery-1", body, nil); !errors.Is(err, jobs.ErrPermanent) {
+		t.Fatal("sent unsigned delivery", err)
+	}
+	status, err := client.Post(t.Context(), "https://receiver.example.test/entry", "delivery-1", body, secret[:])
+	if err != nil || status != 307 || calls.Load() != 1 {
+		t.Fatal("redirect followed", status, err, calls.Load())
+	}
+	tr.CloseIdleConnections()
+	tr.DialContext = func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("private upstream error")
+	}
+	_, err = client.Post(t.Context(), "https://receiver.example.test/private", "delivery-1", body, secret[:])
+	if !errors.Is(err, errUnavailable) {
+		t.Fatal("unexpected provider error")
+	}
+}

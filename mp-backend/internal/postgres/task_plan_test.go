@@ -1,0 +1,382 @@
+package postgres
+
+import (
+	"errors"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/planning"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/tasks"
+)
+
+func TestTaskPlanAtomicPreviewAndWorkspace(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	note := fCreate(t, f.RecordRepository, f.admin, "Note", map[string]any{"name": "Context"})
+	list := fCreate(t, f.RecordRepository, f.admin, "TaskList", map[string]any{"name": "Sprint"})
+	first := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{"name": "Plan", "assigneeId": f.admin.SubjectID, "start": "2026-03-01T10:00:00Z", "end": "2026-03-01T11:00:00Z"})
+	second := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{"name": "Part", "parentTaskId": first.ID, "start": "2026-03-01T10:00:00Z", "end": "2026-03-01T11:00:00Z"})
+	inbox := tasks.Query{Scope: "inbox"}
+	page, err := f.TaskWorkspace(ctx, f.admin, inbox)
+	if err != nil || len(page.Items) != 1 || len(page.Unseen) != 1 || page.Items[0].ID != first.ID || page.Total != nil {
+		t.Fatal(page, err)
+	}
+	if err := f.TaskSeen(ctx, f.admin, first.ID, first.Version); err != nil {
+		t.Fatal(err)
+	}
+	if page, err = f.TaskWorkspace(ctx, f.admin, inbox); err != nil || len(page.Unseen) != 0 {
+		t.Fatal(page, err)
+	}
+	root := records.Ref{Object: "Note", ID: note.ID}
+	if err = f.TaskContext(ctx, f.admin, first.ID, first.Version, root, false); err != nil {
+		t.Fatal(err)
+	}
+	page, err = f.TaskWorkspace(ctx, f.admin, tasks.Query{Scope: "context", Object: "Note", ID: note.ID})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != first.ID {
+		t.Fatal(page, err)
+	}
+	change := []tasks.Edit{
+		{ID: first.ID, Version: first.Version, Values: map[string]any{"listId": list.ID, "start": "2026-03-01T10:30:00Z"}},
+		{ID: second.ID, Version: second.Version, Values: map[string]any{"listId": list.ID, "start": "2026-03-01T10:30:00Z"}},
+	}
+	if _, err = f.TaskPlan(ctx, f.admin, change[:1], true); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal(err)
+	}
+	if page, err = f.TaskPlan(ctx, f.admin, change, true); err != nil || len(page.Items) != 2 || page.Items[1].Values["listId"] != list.ID {
+		t.Fatal(page, err)
+	}
+	if row, err := f.Get(ctx, f.admin, "Task", first.ID); err != nil || row.Version != first.Version {
+		t.Fatal(row, err)
+	}
+	if page, err = f.TaskPlan(ctx, f.admin, change, false); err != nil || len(page.Items) != 2 {
+		t.Fatal(page, err)
+	}
+	if _, err = f.TaskPlan(ctx, f.admin, change, false); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("stale plan", err)
+	}
+	if page, err = f.TaskWorkspace(ctx, f.admin, tasks.Query{Scope: "list", ID: list.ID}); err != nil || len(page.Items) != 2 {
+		t.Fatal(page, err)
+	}
+}
+
+func TestTaskWorkspaceTotalRespectsScopeAndVisibility(t *testing.T) {
+	ctx := t.Context()
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Note.json": {Data: []byte(`{"fields":{"name":{"type":"short_text"}}}`)},
+	})
+	if _, err := (&Service{sessionPool: pool}).OpenJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reader := discussionMember(t, repo, admin, "reader@example.com")
+	role := fCreate(t, repo, admin, "Role", map[string]any{"name": "Reader", "key": "reader", "users": []any{map[string]any{"id": reader.SubjectID}}})
+	for _, object := range []string{"Task", "TaskList", "Note"} {
+		policy := records.ObjectACL{Grants: []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all"}}}
+		if err := repo.publishACL(ctx, admin, object, policy); err != nil {
+			t.Fatal(err)
+		}
+	}
+	note := fCreate(t, repo, admin, "Note", map[string]any{"name": "Context"})
+	list := fCreate(t, repo, admin, "TaskList", map[string]any{"name": "Private", "private": true})
+	hidden := fCreate(t, repo, admin, "Task", map[string]any{"name": "Hidden", "listId": list.ID, "position": 0})
+	first := fCreate(t, repo, admin, "Task", map[string]any{"name": "First", "position": 1})
+	second := fCreate(t, repo, admin, "Task", map[string]any{"name": "Second", "position": 2})
+	child := fCreate(t, repo, admin, "Task", map[string]any{"name": "Child", "parentTaskId": first.ID})
+	for _, row := range []records.Row{hidden, first, second} {
+		if err := repo.TaskContext(ctx, admin, row.ID, row.Version, records.Ref{Object: "Note", ID: note.ID}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := tasks.Query{Scope: "context", Object: "Note", ID: note.ID, IncludeTotal: true, Limit: 1}
+	page, err := repo.TaskWorkspace(ctx, admin, q)
+	if err != nil || page.Total == nil || *page.Total != 3 {
+		t.Fatal("administrator context", page, err)
+	}
+	for offset, want := range []string{first.ID, second.ID, ""} {
+		q.Offset = offset
+		page, err := repo.TaskWorkspace(ctx, reader, q)
+		if err != nil || page.Total == nil || *page.Total != 2 {
+			t.Fatal("reader context", offset, page, err)
+		}
+		if want == "" && len(page.Items) != 0 || want != "" && (len(page.Items) != 1 || page.Items[0].ID != want) {
+			t.Fatal("unexpected page", offset, page.Items)
+		}
+		if offset == 0 && (page.NextOffset == nil || *page.NextOffset != 1) || offset > 0 && page.NextOffset != nil {
+			t.Fatal("unexpected continuation", offset, page.NextOffset)
+		}
+	}
+	for parent, want := range map[string]int64{first.ID: 1, child.ID: 0} {
+		page, err := repo.TaskWorkspace(ctx, reader, tasks.Query{Scope: "children", ID: parent, IncludeTotal: true})
+		if err != nil || page.Total == nil || *page.Total != want || int64(len(page.Items)) != want {
+			t.Fatal("children", parent, page, err)
+		}
+	}
+}
+
+func TestTaskRecurrenceReminderAndRecovery(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	due := now.Add(-25 * time.Hour)
+	tag := fCreate(t, f.RecordRepository, f.admin, "TaskTag", map[string]any{"name": "Sales"})
+	note := fCreate(t, f.RecordRepository, f.admin, "Note", map[string]any{"name": "A"})
+	base := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{"name": "Check", "tags": []any{map[string]any{"id": tag.ID}}, "deadline": due.Format(time.RFC3339), "assigneeId": f.admin.SubjectID,
+		"repeat": "day", "repeatZone": "UTC", "repeatUntil": now.Format(time.RFC3339), "reminderMinutes": 5})
+	if err := f.TaskContext(ctx, f.admin, base.ID, base.Version, records.Ref{Object: "Note", ID: note.ID}, false); err != nil {
+		t.Fatal(err)
+	}
+	restarted := (&Service{sessionPool: f.pool}).Records(f.snapshot)
+	for range 8 {
+		j, err := f.queue.Claim(ctx, []string{TaskJobKind}, time.Minute)
+		if errors.Is(err, jobs.ErrEmpty) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		step, err := restarted.RunTaskJob(ctx, j)
+		if err != nil || !step.Committed {
+			t.Fatal(step, err)
+		}
+		if _, err := restarted.RunTaskJob(ctx, j); err == nil {
+			t.Fatal("duplicate completion accepted")
+		}
+	}
+	rows, err := f.List(ctx, f.admin, "Task", records.ListOptions{Limit: 10})
+	if err != nil || len(rows) != 2 {
+		t.Fatal(rows, err)
+	}
+	for _, row := range rows {
+		if row.ID != base.ID && row.Values["deadline"] != due.Add(24*time.Hour).Format(time.RFC3339) {
+			t.Fatal(row)
+		}
+	}
+	page, err := restarted.TaskWorkspace(ctx, f.admin, tasks.Query{Scope: "context", Object: "Note", ID: note.ID})
+	if err != nil || len(page.Items) != 2 {
+		t.Fatal("missing repeated context", err)
+	}
+	for _, item := range page.Items {
+		tags, _ := item.Values["tags"].([]any)
+		if len(tags) != 1 || tags[0].(map[string]any)["id"] != tag.ID {
+			t.Fatal("missing repeated tag", item.ID)
+		}
+	}
+	var reminders int
+	if err = f.pool.QueryRow(ctx, "SELECT count(*) FROM "+recordInbox+" WHERE category='task_reminder'").Scan(&reminders); err != nil || reminders != 2 {
+		t.Fatal(reminders, err)
+	}
+}
+
+func TestTaskRecurrenceWithRequiredResource(t *testing.T) {
+	for _, scenario := range []string{"free", "occupied", "closed", "optional", "released"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := workflowDB(t)
+			ctx := t.Context()
+			room := fCreate(t, f.RecordRepository, f.admin, "PlanningResource", map[string]any{"name": "Room", "capacity": 2, "kind": "place", "timeZone": "UTC"})
+			boardValues := map[string]any{"name": "Visits"}
+			if scenario != "optional" {
+				boardValues["resources"] = []any{map[string]any{"id": room.ID}}
+			}
+			board := fCreate(t, f.RecordRepository, f.admin, "TaskBoard", boardValues)
+			cmd := reservationFixture(room)
+			cmd.Allocations[0].Quantity = 2
+			period := planning.Interval{Start: cmd.Start.Add(24 * time.Hour), End: cmd.End.Add(24 * time.Hour)}
+			task := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{
+				"name": "Private visit", "boardId": board.ID, "deadline": cmd.End.Format(time.RFC3339),
+				"repeat": "day", "repeatZone": "UTC", "repeatUntil": period.Start.Format(time.RFC3339),
+			})
+			cmd.TaskID, cmd.TaskVersion = task.ID, task.Version
+			original, err := f.Reserve(ctx, f.admin, cmd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch scenario {
+			case "released":
+				current, err := f.Get(ctx, f.admin, "Task", task.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				closed, err := f.Update(ctx, f.admin, "Task", task.ID, records.Change{Version: current.Version, Values: map[string]any{"status": "completed"}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = f.Release(ctx, f.admin, planning.Release{ID: original.ID, Version: original.Version, TaskVersion: closed.Version}); err != nil {
+					t.Fatal(err)
+				}
+			case "occupied":
+				// One seat is free, but the original reservation requires two.
+				competing := reservationFixture(room)
+				competing.Interval = period
+				if _, err := f.Reserve(ctx, f.admin, competing); err != nil {
+					t.Fatal(err)
+				}
+			case "closed":
+				// Only Monday is open. The next occurrence is on Tuesday.
+				fCreate(t, f.RecordRepository, f.admin, "ResourceWorkingHours", map[string]any{"name": "Monday", "resourceId": room.ID, "weekday": 1, "startMinute": 540, "endMinute": 780})
+				current, err := f.Get(ctx, f.admin, "Task", task.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = f.Update(ctx, f.admin, "Task", task.ID, records.Change{Version: current.Version, Values: map[string]any{"deadline": nil}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := f.pool.Exec(ctx, "UPDATE mpcrm_jobs.jobs SET due=now() WHERE kind=$1 AND state='queued'", TaskJobKind); err != nil {
+				t.Fatal(err)
+			}
+			for range 3 {
+				job, err := f.queue.Claim(ctx, []string{TaskJobKind}, time.Minute)
+				if errors.Is(err, jobs.ErrEmpty) {
+					break
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if step, err := f.RunTaskJob(ctx, job); err != nil || !step.Committed {
+					t.Fatal(step, err)
+				}
+				if _, err = f.RunTaskJob(ctx, job); !errors.Is(err, jobs.ErrLeaseLost) {
+					t.Fatal("timer replay", err)
+				}
+			}
+			rows, err := f.List(ctx, f.admin, "Task", records.ListOptions{Limit: 10})
+			if err != nil || len(rows) != 2 {
+				t.Fatal(rows, err)
+			}
+			next := rows[0]
+			if next.ID == task.ID {
+				next = rows[1]
+			}
+			if next.Values["boardId"] != board.ID || next.Values["repeat"] != "day" || next.Values["status"] != "open" {
+				t.Fatal(next)
+			}
+			bookings, err := f.TaskAssignments(ctx, f.admin, next.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calendar, err := f.ResourceCalendar(ctx, f.admin, planning.Calendar{Interval: period, ResourceIDs: []string{room.ID}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "occupied" || scenario == "closed" {
+				if len(bookings.Items) != 0 || next.Values["start"] != nil || next.Values["end"] != nil || next.Values["duration"] != nil {
+					t.Fatal(next, bookings)
+				}
+				backlog, err := f.ResourceBacklog(ctx, f.admin, planning.Page{})
+				if err != nil || len(backlog.Items) != 1 || backlog.Items[0].ID != next.ID {
+					t.Fatal(backlog, err)
+				}
+				if scenario == "occupied" {
+					if next.Values["deadline"] != period.End.Format(time.RFC3339) || len(calendar.Items) != 1 || calendar.Items[0].Values["quantity"] != int64(1) {
+						t.Fatal(next, calendar)
+					}
+				} else {
+					if next.Values["deadline"] != nil || len(calendar.Items) != 0 {
+						t.Fatal(next, calendar)
+					}
+					// No deadline was available to anchor the waiting occurrence.
+					cmd.TaskID, cmd.TaskVersion = next.ID, next.Version
+					cmd.Start, cmd.End = cmd.Start.AddDate(0, 0, 7), cmd.End.AddDate(0, 0, 7)
+					if _, err = f.Reserve(ctx, f.admin, cmd); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return
+			}
+			if next.Values["start"] != period.Start.Format(time.RFC3339) || next.Values["end"] != period.End.Format(time.RFC3339) {
+				t.Fatal(next)
+			}
+			if scenario == "optional" {
+				if len(bookings.Items) != 0 || len(calendar.Items) != 0 {
+					t.Fatal(bookings, calendar)
+				}
+				return
+			}
+			name, quantity := cmd.Name, int64(2)
+			if scenario == "released" {
+				name, quantity = "Visits", 1
+			}
+			if len(bookings.Items) != 1 || bookings.Items[0].Values["name"] != name || len(calendar.Items) != 1 || calendar.Items[0].Values["bookingId"] != bookings.Items[0].ID || calendar.Items[0].Values["quantity"] != quantity {
+				t.Fatal(bookings, calendar)
+			}
+		})
+	}
+}
+
+func TestTaskBoardCompletionAndCapacity(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	board := fCreate(t, f.RecordRepository, f.admin, "TaskBoard", map[string]any{"name": "Delivery", "wipLimit": 1, "requireOutcome": true})
+	first := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{"name": "Prepare", "boardId": board.ID})
+	second := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{"name": "Inspect", "boardId": board.ID})
+	type result struct {
+		row records.Row
+		err error
+	}
+	attempts := make(chan result, 2)
+	for _, task := range []records.Row{first, second} {
+		go func() {
+			item, err := f.Update(ctx, f.admin, "Task", task.ID, records.Change{Version: task.Version, Values: map[string]any{"status": "in_progress"}})
+			attempts <- result{item, err}
+		}()
+	}
+	a, b := <-attempts, <-attempts
+	if a.err != nil {
+		a, b = b, a
+	}
+	if a.err != nil || !errors.Is(b.err, records.ErrInvalid) {
+		t.Fatal(a, b)
+	}
+	if _, err := f.Update(ctx, f.admin, "Task", a.row.ID, records.Change{Version: a.row.Version, Values: map[string]any{"status": "completed"}}); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("missing outcome", err)
+	}
+	if _, err := f.Update(ctx, f.admin, "Task", a.row.ID, records.Change{Version: a.row.Version, Values: map[string]any{"status": "completed", "outcome": "Delivered"}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTaskAfterCompletionAndObsoleteJobs(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	due := time.Now().UTC().Truncate(time.Second).Add(-48 * time.Hour)
+	row := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{"name": "Report", "deadline": due.Format(time.RFC3339), "repeat": "day", "repeatZone": "UTC"})
+	row, err := f.Update(ctx, f.admin, "Task", row.ID, records.Change{Version: row.Version, Values: map[string]any{"afterCompletion": true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := f.queue.Claim(ctx, []string{TaskJobKind}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.RunTaskJob(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := f.List(ctx, f.admin, "Task", records.ListOptions{Limit: 10}); err != nil || len(rows) != 1 {
+		t.Fatal(rows, err)
+	}
+	if row, err = f.Update(ctx, f.admin, "Task", row.ID, records.Change{Version: row.Version, Values: map[string]any{"status": "completed"}}); err != nil {
+		t.Fatal(err)
+	}
+	var next time.Time
+	if err = f.pool.QueryRow(ctx, "SELECT next_at FROM "+taskState+" WHERE id=$1", row.ID).Scan(&next); err != nil || next.Before(due.Add(72*time.Hour)) {
+		t.Fatal(next, err)
+	}
+	if _, err = f.Update(ctx, f.admin, "Task", row.ID, records.Change{Version: row.Version, Values: map[string]any{"reminderMinutes": 15}}); err != nil {
+		t.Fatal(err)
+	}
+	var same time.Time
+	if err = f.pool.QueryRow(ctx, "SELECT next_at FROM "+taskState+" WHERE id=$1", row.ID).Scan(&same); err != nil || !same.Equal(next) {
+		t.Fatal("completion anchor changed", same, next, err)
+	}
+}
+
+func TestTaskPreviewRejectsInvalidRecurrence(t *testing.T) {
+	f := workflowDB(t)
+	row := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{"name": "Review", "deadline": "2028-04-04T11:00:00Z"})
+	edit := tasks.Edit{ID: row.ID, Version: row.Version, Values: map[string]any{"repeat": "day", "repeatZone": "Invalid/Zone"}}
+	if _, err := f.TaskPlan(t.Context(), f.admin, []tasks.Edit{edit}, true); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("invalid preview", err)
+	}
+}

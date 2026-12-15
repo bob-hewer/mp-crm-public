@@ -1,0 +1,79 @@
+import { Dialog } from '@base-ui/react/dialog'
+import { useContext, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
+import { ControlDisabledContext, GroupSegment } from './ControlGroup'
+import { ControlPortalContext } from './control-portal'
+
+type ModalProps = {
+  open: boolean
+  onClose: () => void
+  title: string
+  anchor?: RefObject<HTMLElement | null>
+  variant?: 'default' | 'card'
+  initialFocus?: 'dialog' | 'first'
+  children: ReactNode
+}
+
+// Mount inside the portal so both measurements are available before the first paint.
+function ModalViewport({ anchor, title, initialFocus, variant, children }: Pick<ModalProps, 'anchor' | 'title' | 'initialFocus' | 'variant' | 'children'>) {
+  const viewport = useRef<HTMLDivElement>(null)
+  const popup = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const trigger = anchor?.current
+    const area = viewport.current
+    const panel = popup.current
+    if (!trigger || !area || !panel) return
+
+    const place = () => {
+      const bounds = area.getBoundingClientRect()
+      const target = trigger.getBoundingClientRect()
+      const { width, height } = panel.getBoundingClientRect()
+      // Use the viewport inset as the gap. Prefer opening below the anchor.
+      const gap = bounds.top
+      const below = target.bottom + gap
+      const above = target.top - gap - height
+      const top = below + height > bounds.bottom && above >= bounds.top ? above : below
+      const x = Math.max(0, Math.min(target.right - width, bounds.right - width) - bounds.left)
+      const y = Math.max(0, Math.min(top, bounds.bottom - height) - bounds.top)
+      panel.style.setProperty('--modal-left', `${x}px`)
+      panel.style.setProperty('--modal-top', `${y}px`)
+    }
+    place()
+    const observer = new ResizeObserver(place)
+    observer.observe(area)
+    observer.observe(panel)
+    observer.observe(trigger)
+    return () => {
+      observer.disconnect()
+      panel.style.removeProperty('--modal-left')
+      panel.style.removeProperty('--modal-top')
+    }
+  }, [anchor])
+
+  return (
+    <Dialog.Viewport ref={viewport} className={`fixed z-30 flex items-center justify-center ${variant === 'card' ? 'inset-0' : 'inset-1'}`}>
+      <Dialog.Popup ref={popup} initialFocus={initialFocus === 'dialog' ? popup : undefined} finalFocus={anchor}
+        className={`absolute top-(--modal-top) left-(--modal-left) flex max-h-full w-max max-w-full flex-col
+          overflow-auto rounded-lg p-1.25 text-content shadow-lg ring ring-popup-border outline-none ${variant === 'card' ? 'bg-page' : 'bg-surface'}`}>
+        <Dialog.Title className="sr-only">{title}</Dialog.Title>
+        <ControlPortalContext.Provider value={viewport}>
+          <GroupSegment.Provider value={null}>
+            <ControlDisabledContext.Provider value={false}>{children}</ControlDisabledContext.Provider>
+          </GroupSegment.Provider>
+        </ControlPortalContext.Provider>
+      </Dialog.Popup>
+    </Dialog.Viewport>
+  )
+}
+
+export function Modal({ open, onClose, title, anchor, initialFocus, variant, children }: ModalProps) {
+  const portal = useContext(ControlPortalContext)
+  return (
+    <Dialog.Root open={open} disablePointerDismissal onOpenChange={next => { if (!next) onClose() }}>
+      <Dialog.Portal container={portal}>
+        <Dialog.Backdrop className="fixed inset-0 z-30 bg-elevation/(--opacity-elevation)" />
+        <ModalViewport variant={variant} title={title} anchor={anchor} initialFocus={initialFocus}>{children}</ModalViewport>
+      </Dialog.Portal>
+    </Dialog.Root>
+  )
+}

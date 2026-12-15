@@ -1,0 +1,141 @@
+import { IconRefresh } from '@tabler/icons-react'
+import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
+import { useContext, useState } from 'react'
+import { Link } from 'react-router'
+import { z } from 'zod'
+import { request } from '../records'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
+import { Alert } from '../ui/feedback/Feedback'
+import { Modal } from '../ui/Modal'
+import { ConfirmWorkflowCancel, controlDenied, runSchema, WorkflowDialog } from './Actions'
+import { PreferencesContext } from './preferences'
+import { quiet, useSubject, type Screen } from './runtime'
+import { useWorkflowLabels } from './WorkflowFields'
+
+type Props = Pick<Screen, 'dark' | 'csrfToken'>
+const stepPage = 50
+const entry = z.object({
+  node: z.string(), iteration: z.int(), status: z.string(), child: z.guid().optional(),
+  delivery: z.string().optional(), at: z.string(),
+})
+const runDetails = runSchema.extend({
+  history: entry.array(), version: z.int(), wakeAt: z.string().optional(),
+  assignee: z.guid().optional(),
+})
+const page = z.object({
+  nextCursor: z.guid().optional(),
+  items: runSchema.pick({ id: true, process: true, node: true, status: true }).extend({ version: z.int(), createdAt: z.string() }).array(),
+})
+
+export function WorkflowHistory({ process, close, ...props }: Props & { process?: string; close?: () => void }) {
+  const { dark } = props
+  const { w, action, problem, t, i18n } = useWorkflowLabels(dark)
+  const subject = useSubject()
+  const [picked, select] = useState<string>()
+  const [confirm, ask] = useState(false)
+  const [answer, respond] = useState<z.infer<typeof runDetails>>()
+  const [depth, show] = useState(stepPage)
+  const list = useInfiniteQuery({
+    ...quiet, queryKey: ['crm', 'workflowRuns', subject, process],
+    initialPageParam: '',
+    queryFn: async ({ pageParam, signal }) => {
+      const params = new URLSearchParams()
+      if (process) params.set('process', process)
+      if (pageParam) params.set('cursor', pageParam)
+      return page.parse(await request('workflow-runs' + (params.size ? '?' + params : ''), { method: 'GET' }, signal))
+    },
+    getNextPageParam: result => result.nextCursor,
+  })
+  const detail = useQuery({
+    ...quiet, enabled: !!picked, queryKey: ['crm', 'workflowRun', subject, picked],
+    queryFn: async ({ signal }) => runDetails.parse(await request('workflow-runs/' + picked, { method: 'GET' }, signal)),
+    refetchInterval: query => {
+      const { data, error } = query.state
+      return !answer && !confirm && !error && data && ['pending', 'running', 'waiting'].includes(data.status) ? 5_000 : false
+    },
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: !answer && !confirm,
+  })
+  function refresh() {
+    void list.refetch()
+    if (picked) void detail.refetch()
+  }
+  const control = useMutation({
+    ...quiet, mutationFn: (command: 'retry' | 'cancel') =>
+      request('workflow-runs/' + picked + '/' + command, { method: 'POST', csrfToken: props.csrfToken }),
+    onSuccess: refresh,
+  })
+  const selectRun = (id?: string) => {
+    control.reset()
+    select(id)
+    show(stepPage)
+    if (!id) void list.refetch()
+  }
+  const busy = control.isPending || detail.isFetching || list.isFetching
+  const rows = list.data?.pages.flatMap(page => page.items) ?? []
+  const run = detail.error ? undefined : detail.data
+  const pending = run?.status === 'waiting' && !!run.form && !!subject && run.assignee === subject
+  const error = control.error ?? detail.error ?? list.error
+  const { timeZone } = useContext(PreferencesContext)
+  const date = (value: string) => new Date(value).toLocaleString(i18n.locale, { timeZone })
+  const status = (state: string) => ['pending', 'running', 'waiting', 'completed', 'failed', 'cancelled'].includes(state)
+    ? i18n._('flow.' + state) : w(state)
+  const content = <>
+    <div className={close ? 'flex max-h-[85dvh] w-[min(48rem,94vw)] flex-col gap-3 p-3' : 'grid gap-3'}>
+      <header className="flex flex-wrap items-center gap-2">
+        <h2 className="me-auto font-semibold">{w('history')}{process && ' · ' + process}</h2>
+        <ButtonControl label={t('reload')} iconOnly leading={<IconRefresh />} appearance={action}
+          disabled={busy} onClick={() => { control.reset(); refresh() }} />
+        {close && <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} disabled={control.isPending} onClick={close} />}
+      </header>
+      {error && <Alert dark={dark} tone="error" title={problem(error)} />}
+      <div className="grid min-h-0 gap-2 overflow-auto text-sm">
+        {picked ? <>
+          <div className="flex flex-wrap items-center gap-2">
+            <ButtonControl label={t('back')} appearance={close ? dialogSecondary(dark) : action} disabled={control.isPending} onClick={() => selectRun()} />
+            {run?.parent && <ButtonControl label={w('parent')} appearance={action} disabled={busy} onClick={() => selectRun(run.parent)} />}
+            {run?.status === 'failed' && !controlDenied(control.error) && <ButtonControl label={i18n._('flow.retry')} appearance={action}
+              disabled={busy} onClick={() => control.mutate('retry')} />}
+            {run && !controlDenied(control.error) && !run.parent && !['completed', 'cancelled'].includes(run.status) &&
+              <ButtonControl label={i18n._('flow.cancel')} appearance={action} disabled={busy} onClick={() => ask(true)} />}
+            {pending && <ButtonControl label={i18n._('flow.answer')} appearance={action} disabled={busy} onClick={() => respond(run)} />}
+          </div>
+          <p className="break-all text-muted">{picked}</p>
+          {run && <>
+            <p className="font-semibold">{run.process} · {w('version')} {run.version} · {run.node} · {status(run.status)}</p>
+            {run.recordId && <Link className="break-all hover:underline" to={'/crm/' + run.object + '/record/' + run.recordId}>
+              {run.object} · {run.recordId}
+            </Link>}
+            {run.task?.title && <p className="font-semibold wrap-anywhere">{run.task.title}</p>}
+            {run.task?.description && <p className="whitespace-pre-wrap wrap-anywhere">{run.task.description}</p>}
+            {run.wakeAt && <p>{w('wakeAt')} · {date(run.wakeAt)}</p>}
+            {run.history.length > depth && <ButtonControl label={w('earlier')} appearance={action}
+              onClick={() => show(depth + stepPage)} />}
+            {run.history.slice(-depth).map((item, index) => <div key={index} className="flex flex-wrap items-center gap-2 border-t border-divider py-2">
+              <time className="text-muted">{date(item.at)}</time>
+              <span>{item.node} · {w('iteration')} {item.iteration}</span>
+              <strong>{status(item.status)}</strong>
+              {item.delivery && <span className="break-all text-muted">{w('delivery')} · {item.delivery}</span>}
+              {item.child && <ButtonControl label={w('child')} appearance={action} disabled={busy} onClick={() => selectRun(item.child)} />}
+            </div>)}
+          </>}
+        </> : <>
+          {list.isSuccess && !rows.length && <p>{w('noRuns')}</p>}
+          {rows.map(item => <div key={item.id} className="flex flex-wrap items-center gap-2 border-b border-divider py-1">
+            <time className="text-muted">{date(item.createdAt)}</time>
+            <span>{item.process} · {w('version')} {item.version} · {item.node}</span>
+            <strong className="me-auto">{status(item.status)}</strong>
+            <ButtonControl label={t('details')} appearance={action} onClick={() => selectRun(item.id)} />
+          </div>)}
+          {list.hasNextPage && <ButtonControl label={w('more')} appearance={action} disabled={busy}
+            onClick={() => void list.fetchNextPage()} />}
+        </>}
+        {busy && <p role="status">{t('loading')}</p>}
+      </div>
+    </div>
+    {confirm && <ConfirmWorkflowCancel dark={dark} close={() => ask(false)} cancel={() => control.mutate('cancel')} />}
+    {answer && <WorkflowDialog {...props} picked={{ task: answer, title: answer.task?.title || answer.node }}
+      close={() => { respond(undefined); refresh() }} />}
+  </>
+  return close ? <Modal open onClose={() => { if (!control.isPending) close() }} title={w('history')}>{content}</Modal> : content
+}

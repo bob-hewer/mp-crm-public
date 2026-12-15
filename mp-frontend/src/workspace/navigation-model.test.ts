@@ -1,0 +1,49 @@
+import { expect, it } from 'vitest'
+import { buildEntries, canNest, linkTarget, moveEntry, navigationDocument, removeEntry, type NavigationEntry } from './navigation-model'
+
+const items = ['Order', 'Invoice', 'User'].map(object => ({ object, navigation: object !== 'User', actions: ['read'] }))
+const id = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
+const folder: NavigationEntry = { id, kind: 'folder', parentId: null, label: 'Sales', icon: 'folder', color: '#cccccc' }
+const link: NavigationEntry = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', kind: 'link',
+  label: 'News', target: 'https://example.org/news', parentId: id }
+
+it('preserves explicit removals, appends new destinations and omits inaccessible objects', () => {
+  const [order] = buildEntries([], items.slice(0, 1))
+  const removed = removeEntry([order], order.id)
+  expect(buildEntries(removed, items)).toEqual([
+    { ...order, hidden: true }, { id: 'object-Invoice', kind: 'object', parentId: null, objectKey: 'Invoice' },
+  ])
+})
+
+it('allows only objects and links in folders, preserving sibling order when a folder is removed', () => {
+  const rows = buildEntries([folder, link], items)
+  const order = rows[2]
+  const invoice = rows[3]
+  expect(canNest(folder, folder)).toBe(false)
+  expect(canNest(folder, link)).toBe(true)
+  const moved = moveEntry(rows, order.id, id, link.id)
+  expect(moved.map(item => item.id)).toEqual([id, order.id, link.id, invoice.id])
+  expect(moveEntry(moved, folder.id, folder.id)).toBe(moved)
+  expect(moveEntry(moved, order.id, link.id)).toBe(moved)
+  expect(removeEntry(moved, id)).toEqual([order, { ...link, parentId: null }, invoice])
+  expect(moveEntry(moved, link.id, null, invoice.id).find(entry => entry.id === link.id)?.parentId).toBeNull()
+})
+
+it('rejects broken, duplicate and incompatible documents', () => {
+  expect(navigationDocument.safeParse([folder, link]).success).toBe(true)
+  for (const invalid of [[folder, folder], [link], [{ ...folder, parentId: id }], [{ ...folder, unknown: true }]]) {
+    expect(navigationDocument.safeParse(invalid).success).toBe(false)
+  }
+})
+
+it('keeps permitted link schemes, query and fragment, and checks the current object catalog for internal routes', () => {
+  const allowed = new Set(['Order'])
+  for (const url of ['mailto:help@example.org', 'tel:+12025550129', 'https://example.org/news?lang=en#topic',
+    'http://example.org/', '/crm/Order?view=mine', '/crm/calendar']) {
+    expect(linkTarget(url, allowed)).toBeDefined()
+  }
+  for (const url of ['javascript:void(0)', '//example.org', 'https://staff@example.org', 'https://example.org/%0a',
+    '/crm/User', '/crm/Hidden', '/unknown', '/crm/Order/record/' + id, '/crm/%2f%2fother']) {
+    expect(linkTarget(url, allowed)).toBeUndefined()
+  }
+})

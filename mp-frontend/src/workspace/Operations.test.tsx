@@ -1,0 +1,243 @@
+import { I18nProvider } from '@lingui/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, expect, it, vi } from 'vitest'
+import { createI18n } from '../i18n'
+import { Audit } from './Audit'
+import { Jobs } from './Jobs'
+
+const id = '97ea885b-49f0-49d5-87be-7e4584dfed8a'
+const record = '3b4dafc3-e753-4841-9c64-2656fa0ca895'
+const at = '2026-03-24T11:25:00Z'
+const group = { id: 'bulk', enabled: true, queues: 1, cron: '', timezone: 'UTC', nextRun: null }
+const job = { id, group: 'bulk', kind: 'record_export', state: 'running', attempts: 2, processed: 15, createdAt: at }
+
+function mount(Component: typeof Jobs, respond: (path: string, init: RequestInit) => Response) {
+  const fetch = vi.fn(async (url: string, init: RequestInit) => {
+    if (init.method !== 'GET') expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf')
+    return respond(init.method + ' ' + url.slice('/api/web/'.length), init)
+  })
+  vi.stubGlobal('fetch', fetch)
+  const client = new QueryClient()
+  client.setQueryData(['web', 'iam', 'auth'], { subjectId: id })
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+    <Component dark={false} csrfToken="csrf" />
+  </QueryClientProvider></I18nProvider>)
+  return fetch
+}
+
+const click = async (name: string, role = 'button') => userEvent.click(await screen.findByRole(role, { name }))
+function fill(name: string, value: string) {
+  fireEvent.change(screen.getByRole('textbox', { name }), { target: { value } })
+}
+afterEach(() => vi.unstubAllGlobals())
+
+it('pages the audit by event, filters on object and record, and renders projected details', async () => {
+  const event = { eventId: 7, object: 'Album', id: record, action: 'update', at, version: 3, before: { name: 'Old' }, after: { name: 'New' } }
+  const fetch = mount(Audit, path => {
+    if (path === 'GET admin/audit?limit=50') return Response.json({ items: [event], nextBefore: 7 })
+    if (path === 'GET admin/audit?limit=50&before=7') return Response.json({ items: [] })
+    expect(path).toBe('GET admin/audit?limit=50&object=Album&recordId=' + record)
+    return Response.json({ items: [event] })
+  })
+  const table = await screen.findByRole('table', { name: 'Audit log' })
+  expect(within(table).getByRole('cell', { name: record })).toBeVisible()
+  for (const header of within(table).getAllByRole('columnheader')) {
+    expect(within(header).queryByRole('button')).toBeNull()
+  }
+  await click('Next page')
+  await screen.findByText('No events.')
+  fill('Object', 'Album')
+  fill('Record ID', 'invalid')
+  expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled()
+  fill('Record ID', record)
+  await click('Apply')
+  await click('Details')
+  expect(await screen.findByRole('dialog')).toHaveTextContent('Old')
+  expect(fetch).toHaveBeenCalledTimes(3)
+})
+
+it('keeps schedule creation available without requesting a denied jobs overview', async () => {
+  const fetch = mount(props => <Jobs {...props} canRead={false} />, path => {
+    expect(path).toBe('GET records')
+    return Response.json({ revision: 'r1', items: [{ object: 'Album', navigation: true, actions: ['read'] }] })
+  })
+  expect(screen.queryByRole('tab', { name: 'Queues' })).toBeNull()
+  await click('Schedule export')
+  await screen.findByText('Album')
+  expect(fetch).toHaveBeenCalledTimes(1)
+})
+
+it('shows only monitoring controls for delegates with jobs.read', async () => {
+  mount(props => <Jobs {...props} canManage={false} />, path => {
+    if (path === 'GET admin/jobs/groups') return Response.json([group])
+    if (path === 'GET admin/jobs/schedules') return Response.json([
+      { id: record, group: 'bulk', kind: 'record_export', subjectId: id, enabled: true, cron: '0 9 * * *', timezone: 'UTC', nextRun: null },
+    ])
+    return Response.json([])
+  })
+  await click('Queues', 'tab')
+  await screen.findByText('bulk')
+  expect(screen.queryByRole('button', { name: 'Add queue' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Edit group' })).toBeNull()
+  await click('Schedules', 'tab')
+  await screen.findByText('0 9 * * *')
+  for (const name of ['Schedule export', 'Edit schedule', 'Replace schedule', 'Delete schedule']) {
+    expect(screen.queryByRole('button', { name })).toBeNull()
+  }
+})
+
+it('loads the authorized queue diagnostics, saves group settings and confirms extra capacity', async () => {
+  let saved = false
+  let created = false
+  mount(Jobs, (path, init) => {
+    if (path.startsWith('GET admin/jobs/runs?')) return Response.json([])
+    if (path === 'GET admin/jobs/groups') return Response.json([{ ...group, cron: saved ? '0 7 * * *' : '', queues: created ? 2 : 1 }])
+    if (path === 'GET admin/jobs/statistics') return Response.json([{ group: 'bulk', running: 1, queued: 0,
+      failed: 0, canceled: 0, succeeded: 16, oldestAgeSeconds: 0 }])
+    if (path === 'GET admin/jobs/queues') return Response.json([{ id, group: 'bulk', jobId: record }])
+    if (path === 'PUT admin/jobs/groups/bulk') {
+      expect(JSON.parse(String(init.body))).toEqual({ cron: '0 7 * * *', timezone: 'UTC', enabled: true })
+      saved = true
+      return new Response(null, { status: 204 })
+    }
+    expect(path).toBe('POST admin/jobs/groups/bulk/queues')
+    expect(init.body).toBeUndefined()
+    created = true
+    return Response.json({ id: record, group: 'bulk' }, { status: 201 })
+  })
+  await click('Queues', 'tab')
+  await screen.findByText('16')
+  await click('Edit group')
+  fill('Cron expression', '0 7 * * *')
+  await click('Save')
+  await screen.findByText(/0 7 \* \* \*/)
+  await click('Add queue')
+  expect(created).toBe(false)
+  await click('Confirm')
+  await screen.findByText('2')
+  expect(saved && created).toBe(true)
+})
+
+it('keeps unattributed runs read-only and cancels an owned import or export only after confirmation', async () => {
+  let canceled = false
+  mount(Jobs, path => {
+    if (path === 'GET admin/jobs/groups') return Response.json([group])
+    if (path.startsWith('GET admin/jobs/runs?')) return Response.json([job])
+    if (path.startsWith('GET jobs?')) return Response.json([{ ...job, state: canceled ? 'canceled' : 'running' }])
+    expect(path).toBe('DELETE jobs/' + id)
+    canceled = true
+    return Response.json({ ...job, state: 'canceled' })
+  })
+  await click('Details')
+  expect(await screen.findByRole('dialog')).toHaveTextContent(id)
+  expect(screen.queryByRole('button', { name: 'Cancel job' })).toBeNull()
+  await click('Close')
+  await click('My imports and exports', 'tab')
+  await click('Cancel job')
+  expect(canceled).toBe(false)
+  await click('Confirm')
+  await screen.findByText('Canceled')
+  expect(canceled).toBe(true)
+})
+
+it('uses the server cancellation permission for an owned scheduled change and refreshes the run', async () => {
+  let canceled = false
+  mount(Jobs, path => {
+    if (path === 'GET admin/jobs/groups') return Response.json([group])
+    if (path.startsWith('GET admin/jobs/runs?')) return Response.json([
+      { ...job, kind: 'record_batch', runAt: at, canCancel: canceled ? undefined : true, state: canceled ? 'canceled' : 'queued' },
+      { ...job, id: record, kind: 'record_batch', state: 'queued' },
+    ])
+    expect(path).toBe('DELETE jobs/' + id)
+    canceled = true
+    return Response.json({ ...job, kind: 'record_batch', state: 'canceled' })
+  })
+  await click('Cancel job')
+  expect(canceled).toBe(false)
+  await click('Confirm')
+  await screen.findByText('Canceled')
+  expect(screen.queryByRole('button', { name: 'Cancel job' })).toBeNull()
+})
+
+it('protects system schedules and submits a recurring export with the selected object', async () => {
+  let sent = false
+  mount(Jobs, (path, init) => {
+    if (path === 'GET admin/jobs/groups') return Response.json([group])
+    if (path.startsWith('GET admin/jobs/runs?')) return Response.json([])
+    if (path === 'GET records') return Response.json({ revision: 'r1', items: [{ object: 'Album', navigation: true, actions: ['read'] }] })
+    const schedule = { id: record, group: 'bulk', kind: 'record_export', subjectId: id, enabled: true, cron: '0 9 * * *', timezone: 'UTC', nextRun: null }
+    if (path === 'GET admin/jobs/schedules') return Response.json(sent ? [schedule] : [{ ...schedule, kind: 'trash_retention', subjectId: '' }])
+    expect(path).toBe('POST admin/jobs/schedules')
+    expect(JSON.parse(String(init.body))).toEqual({ group: 'bulk', kind: 'record_export', enabled: true, cron: '0 9 * * *',
+      timezone: 'UTC', payload: { object: 'Album', batchSize: 50 } })
+    sent = true
+    return Response.json(schedule, { status: 201 })
+  })
+  await click('Schedules', 'tab')
+  await screen.findByText('Trash retention')
+  expect(screen.queryByRole('button', { name: 'Delete schedule' })).toBeNull()
+  await click('Schedule export')
+  await screen.findByText('Album')
+  fill('Cron expression', '0 9 * * *')
+  await click('Save')
+  await screen.findByRole('button', { name: 'Replace schedule' })
+  expect(sent).toBe(true)
+})
+
+it('edits the schedule of an owned export without loading or sending its selection', async () => {
+  let cron = '0 9 * * *'
+  mount(Jobs, (path, init) => {
+    if (path === 'GET admin/jobs/groups') return Response.json([group])
+    if (path.startsWith('GET admin/jobs/runs?')) return Response.json([])
+    const schedule = { id: record, group: 'bulk', kind: 'record_export', subjectId: id, enabled: true, cron, timezone: 'UTC', nextRun: null }
+    if (path === 'GET admin/jobs/schedules') return Response.json([schedule, { ...schedule, subjectId: record, id }])
+    expect(path).toBe('PATCH admin/jobs/schedules/' + record)
+    expect(JSON.parse(String(init.body))).toEqual({ enabled: true, timezone: 'UTC', cron: '0 11 * * *' })
+    cron = '0 11 * * *'
+    return Response.json({ ...schedule, cron })
+  })
+  await click('Schedules', 'tab')
+  await click('Edit schedule')
+  expect(screen.queryByRole('combobox', { name: 'Object' })).toBeNull()
+  expect(screen.getByRole('textbox', { name: 'Cron expression' })).toHaveValue(cron)
+  fill('Cron expression', '0 11 * * *')
+  await click('Save')
+  await screen.findAllByText('0 11 * * *')
+})
+
+it.each([false, true])('queues a versioned patch and retries it unchanged after a lost response (deferred %s)', async deferred => {
+  const keys: (string | null)[] = []
+  mount(Jobs, (path, init) => {
+    if (path === 'GET admin/jobs/groups') return Response.json([group])
+    if (path.startsWith('GET admin/jobs/runs?')) return Response.json([])
+    if (path === 'GET records') return Response.json({ revision: 'r1', items: [{ object: 'Album', navigation: true, actions: ['read', 'update'] }] })
+    if (path === 'GET records/Album/schema') return Response.json({ object: 'Album', maxHops: 1, revision: 'r1', fields: {
+      name: { type: 'short_text', create: true, update: true, multiple: false, attributes: [{ key: 'name', kind: 'text', role: 'value', sortable: true }] },
+    } })
+    if (path === 'GET records/Album/' + record) return Response.json({ id: record, version: 4, values: { name: 'Old' } })
+    expect(path).toBe('POST records/Album/bulk')
+    keys.push(new Headers(init.headers).get('Idempotency-Key'))
+    expect(keys[0]).toBeTruthy()
+    expect(JSON.parse(String(init.body))).toEqual({ mode: 'chunked', action: 'update', items: [{ id: record, version: 4 }],
+      values: { name: 'New' }, ...(deferred ? { runAt: new Date(2027, 11, 27, 12, 30).toISOString() } : {}) })
+    if (keys.length === 1) return Response.json({ error: 'unavailable' }, { status: 503 })
+    return Response.json({ state: 'queued', mode: 'chunked', jobId: id, action: 'update', total: 1, processed: 0 }, { status: 201 })
+  })
+  await click('New job')
+  await screen.findByText('Album')
+  fill('Record ID', record)
+  await click('Load record')
+  const dialog = within(screen.getByRole('dialog'))
+  await dialog.findByDisplayValue('Old')
+  expect(dialog.getByRole('button', { name: 'Queue update' })).toBeDisabled()
+  fill('name', 'New')
+  if (deferred) await userEvent.type(dialog.getByRole('textbox', { name: /^Run at/ }), '122720271230')
+  await click('Queue update')
+  await dialog.findByRole('alert')
+  await click('Queue update')
+  await dialog.findByText('Job queued')
+  expect(keys).toEqual([keys[0], keys[0]])
+  expect(screen.getByRole('dialog')).toHaveTextContent(id)
+})

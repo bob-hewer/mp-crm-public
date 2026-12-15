@@ -1,0 +1,325 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+
+	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/document"
+	"mpcrm/internal/core/expressions"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/schema"
+)
+
+func (r *RecordRepository) RecordSchema(ctx context.Context, p access.Principal, object string, relatedFields ...string) (records.RecordSchema, error) {
+	var view records.RecordSchema
+	err := r.run(ctx, p, func(t *recordTx) error {
+		canWrite, err := t.readWithWriteScope(object)
+		if err != nil {
+			return err
+		}
+		view, err = t.recordSchema(object, canWrite)
+		if err != nil {
+			return err
+		}
+		return t.describeRelated(&view, relatedFields)
+	})
+	if err != nil {
+		return records.RecordSchema{}, err
+	}
+	return view, nil
+}
+
+func (t *recordTx) recordSchema(object string, canWrite bool) (records.RecordSchema, error) {
+	return t.projectSchema(object, canWrite, nil)
+}
+
+func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (records.RecordSchema, error) {
+	canWrite = canWrite && !reservationObject(object)
+	view := records.RecordSchema{Object: object, Revision: t.cat.Digest(), MaxHops: expressions.MaxHops, Fields: map[string]records.FieldDescription{}}
+	if t.actor.KeyID == "" {
+		view.Validation = records.EditorValidation()
+	}
+	partial := keys != nil
+	if !partial {
+		keys, _ = t.cat.RecordFields(object)
+	}
+	translations := t.cat.Translations(object)
+	pending := slices.Clone(keys)
+	seen := map[string]bool{}
+	for len(pending) > 0 {
+		key := pending[0]
+		pending = pending[1:]
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		attrs := t.editorFields[object][key]
+		if len(attrs) == 0 {
+			continue
+		}
+		field, err := t.describeRecordField(object, key, attrs, canWrite)
+		if err != nil {
+			return records.RecordSchema{}, err
+		}
+		if len(field.Attributes) == 0 {
+			continue
+		}
+		captions := map[string]string{}
+		for locale, text := range translations {
+			if label := text.Fields[key]; label != "" {
+				captions[locale] = label
+			}
+		}
+		if len(captions) > 0 {
+			if field.Settings == nil {
+				field.Settings = map[string]json.RawMessage{}
+			}
+			field.Settings["translations"], _ = json.Marshal(captions)
+		}
+		view.Fields[key] = field
+		if partial {
+			if field.Program != nil {
+				for _, path := range field.Program.Dependencies {
+					first, _, _ := strings.Cut(path, ".")
+					name, _, _ := strings.Cut(first, ":")
+					if input, ok := t.cat.RecordInputField(object, name); ok {
+						pending = append(pending, input)
+					} else {
+						pending = append(pending, name)
+					}
+				}
+			}
+			if rule, ok := t.editorRules[object][key]; ok {
+				pending = append(pending, t.localInputs(object, rule)...)
+			}
+		}
+	}
+	t.describeIndexes(&view)
+	if err := t.describeLocalRules(view); err != nil {
+		return records.RecordSchema{}, err
+	}
+	var title string
+	if json.Unmarshal(t.defs.Objects[object].Settings["titleField"], &title) == nil {
+		if _, visible := view.Fields[title]; visible {
+			view.TitleField = title
+		}
+	}
+	return view, nil
+}
+
+// A partial key would misrepresent a constraint and could reveal hidden
+// attributes. Use the same physical columns as the corresponding index.
+func (t *recordTx) describeIndexes(view *records.RecordSchema) {
+	object := view.Object
+	indexes := t.cat.Indexes(object)
+	if (len(indexes.Fields) == 0 && len(indexes.Groups) == 0) || !t.cat.ObjectSetting(object, "/settings/indexes").Visible {
+		return
+	}
+	// Presence means readable. The value indicates whether the caller can
+	// also use the attribute to filter records.
+	filterable := map[string]bool{}
+	for name, f := range view.Fields {
+		if !t.cat.FieldSetting(object, name, "/key").Visible {
+			continue
+		}
+		for _, a := range f.Attributes {
+			filterable[schema.AttributeColumn(a.Key)] = len(a.Operators) > 0
+		}
+	}
+	hidden := func(col string) bool {
+		_, ok := filterable[col]
+		return !ok
+	}
+	// Once either list is visible, the other is always an array, even if
+	// all of its entries are hidden from this principal.
+	visible := metadata.ObjectIndexes{Fields: []metadata.FieldIndex{}, Groups: []metadata.IndexGroup{}}
+	canFilter := t.cat.ObjectUse(object).Filterable
+	for _, index := range indexes.Fields {
+		key := t.uniqueFields[object][index.Field]
+		if !index.Unique {
+			key = schema.ComparisonKey(t.cat, object, []string{index.Field})
+		}
+		if len(key.Columns) == 0 || slices.ContainsFunc(key.Columns, hidden) {
+			continue
+		}
+		// A readable unique constraint still applies when searching is disabled.
+		if !canFilter || slices.ContainsFunc(key.Columns, func(col string) bool { return !filterable[col] }) {
+			if !index.Unique {
+				continue
+			}
+			index.Dedup = false
+		}
+		index.Dedup = index.Dedup && schema.HasTrashMarker(object)
+		visible.Fields = append(visible.Fields, index)
+	}
+	for _, group := range indexes.Groups {
+		key := schema.ComparisonKey(t.cat, object, group.Fields)
+		if len(key.Columns) != 0 && !slices.ContainsFunc(key.Columns, hidden) {
+			visible.Groups = append(visible.Groups, group)
+		}
+	}
+	if len(visible.Fields) != 0 || len(visible.Groups) != 0 {
+		view.Indexes = &visible
+	}
+}
+
+func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attribute, canWrite bool) (records.FieldDescription, error) {
+	var out records.FieldDescription
+	d := t.decisions[object]
+	if !d.Permits("read", metadata.AnyScope, key) || !records.ReadableField(t.cat, t.actor, object, key) {
+		return out, nil
+	}
+	f, ft, _ := t.cat.RecordField(object, key)
+	out.Type, out.Component, out.Relation = f.Type, ft.Component, ft.Relation
+	if f.Type == "rich_text" {
+		out.Document = document.Describe()
+	}
+	out.Multiple = ft.Collection || ft.Relation == "many" || ft.Relation == "parents"
+	labelsOnly := false
+	if ft.Relation != "" {
+		targets := t.cat.RelationTargets(object, key)
+		for _, target := range targets {
+			err := t.allow(target, "read")
+			if errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return out, err
+			}
+			out.Targets = append(out.Targets, target)
+		}
+		if len(out.Targets) == 0 {
+			// A source label can still be displayed without offering a
+			// target to open, edit or use as a query path.
+			if !slices.ContainsFunc(targets, func(target string) bool { return t.relationTitle(target) != "" }) {
+				return out, nil
+			}
+			labelsOnly = true
+			canWrite = false
+		}
+	}
+	// Never send raw object definitions, candidate policies, validation
+	// predicates, hidden program inputs, defaults, ACLs or workflow settings.
+	out.Settings = map[string]json.RawMessage{}
+	settings := []string{
+		"label", "description", "presentation", "required", "editability", "nullable", "min", "max",
+		"minLength", "maxLength", "minItems", "maxItems", "preserveEmpty", "precision", "currency",
+		"allowCustomOptions", "options", "materialized", "allowCreate", "displayMode", "displayFormat",
+		"relativeDisplay", "format", "defaultCountry",
+	}
+	if labelsOnly {
+		settings = []string{"label", "description"}
+	} else if f.Type == "image" {
+		settings = append(settings, "mode")
+	}
+	for _, name := range settings {
+		if raw := f.Settings[name]; raw != nil && t.cat.FieldSetting(object, key, "/settings/"+name).Visible {
+			// JSON numbers lose significant digits in a browser before a field
+			// editor can apply an exact decimal bound. Keep v1 unchanged.
+			if t.actor.KeyID == "" && (name == "min" || name == "max") && (f.Type == "decimal" || f.Type == "currency") && len(raw) > 0 && raw[0] != '"' {
+				raw, _ = json.Marshal(strings.TrimSpace(string(raw)))
+			}
+			out.Settings[name] = raw
+		}
+	}
+	can := func(action string) bool {
+		if object == "User" || !canWrite || !d.AllowsObject(object, action) || !records.WritableField(t.cat, t.actor, object, key, action == "create") {
+			return false
+		}
+		if t.checkFields(object, d, action, metadata.AnyScope, []string{key}) != nil {
+			return false
+		}
+		return ft.Relation == "" || t.checkFields(object, d, relationAction(d, key), metadata.AnyScope, []string{key}) == nil
+	}
+	out.Create, out.Update = can("create"), can("update")
+	if m := t.pipelines[object]; m != nil && key == m.Field {
+		out.Update = false
+	}
+	for _, a := range attrs {
+		if labelsOnly && a.Role != "name" {
+			continue
+		}
+		use := t.cat.AttributeUse(object, a.Key)
+		if !use.Visible || !d.PermitsValue("read", metadata.AnyScope, key, a.Key) {
+			if a.Storage != "derived" {
+				out.Create = false
+				out.Update = false
+			}
+			continue
+		}
+		info := records.AttributeDescription{Key: a.Key, Role: a.Role, Kind: a.Kind}
+		if a.Kind == "result" {
+			calc, ok := t.cat.Computation(object, key)
+			if !ok {
+				continue
+			}
+			info.Kind = calc.Program.Result
+			share, err := t.canShareProgram(object, key, nil)
+			if err != nil {
+				return out, err
+			}
+			if share {
+				out.Program = t.cat.VisibleProgram(object, key)
+				if calc.SettingKind == metadata.LookupCalculation && t.cat.FieldSetting(object, key, "/settings/calculation/mode").Visible {
+					out.Settings["mode"], _ = json.Marshal(calc.Mode)
+				}
+			}
+		}
+		if use.Filterable && !labelsOnly {
+			_, err := t.queryVisibility(object, a, &[]any{})
+			if err != nil && !errors.Is(err, records.ErrInvalid) {
+				return out, err
+			}
+			if err == nil {
+				if ft.Relation != "" {
+					if a.Role == "type" && metadata.QueryEnabled(f, "filter") {
+						if path, err := t.cat.QueryPath(object, a.Key, out.Multiple); err == nil {
+							for _, target := range out.Targets {
+								if t.cat.ObjectUse(target).Filterable {
+									info.FilterTargets = append(info.FilterTargets, target)
+								}
+							}
+							if len(info.FilterTargets) > 0 {
+								info.Operators = fieldOperators(path.Kind)
+							}
+						}
+					}
+					if a.Role == "id" && metadata.QueryEnabled(f, "filter") {
+						info.Operators = []string{"has"}
+					}
+				} else {
+					info.Sortable = !ft.Collection && elementCast[info.Kind] != "" && metadata.QueryEnabled(f, "sort")
+					if path, err := t.cat.QueryPath(object, a.Key, ft.Collection); err == nil {
+						info.Operators = fieldOperators(path.Kind)
+					}
+				}
+			}
+		}
+		out.Attributes = append(out.Attributes, info)
+	}
+	return out, nil
+}
+
+// Use the comparison type checker also used by SQL. The value to the right
+// of oneOf is a list, while the value to the right of contains is scalar.
+func fieldOperators(kind string) []string {
+	var supported []string
+	for _, op := range []string{"eq", "ne", "lt", "lte", "gt", "gte", "contains", "notContains", "startsWith", "oneOf", "notOneOf", "isNull"} {
+		rhs := strings.TrimSuffix(kind, "[]")
+		switch op {
+		case "oneOf", "notOneOf":
+			rhs = kind + "[]"
+		case "isNull":
+			rhs = ""
+		}
+		if expressions.Validate(op, kind, rhs) == nil {
+			supported = append(supported, op)
+		}
+	}
+	return supported
+}

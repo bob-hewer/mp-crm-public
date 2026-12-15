@@ -1,0 +1,65 @@
+import { Menu } from '@base-ui/react/menu'
+import { IconChevronRight, IconListSearch } from '@tabler/icons-react'
+import { useContext, useRef } from 'react'
+import { ButtonControl } from './ActionControls'
+import { itemClasses, popup } from './ChoiceControls'
+import { useControlDisabled } from './ControlGroup'
+import type { ControlAppearance } from './control-appearance'
+import { ControlPortalContext } from './control-portal'
+import type { ExpressionItem, ExpressionLeaf } from './expression'
+
+type MenuItems = {
+  appearance: ControlAppearance
+  items: readonly ExpressionItem[]
+  onPick: (item: ExpressionLeaf) => void
+}
+
+export function ExpressionPopup({ appearance, items, onPick, finalFocus, side }: MenuItems & {
+  finalFocus?: Menu.Popup.Props['finalFocus']
+  side?: 'right'
+}) {
+  const portal = useContext(ControlPortalContext)
+  const row = `${itemClasses(appearance)} outline-none`
+  return (
+    <Menu.Portal container={portal}>
+      <Menu.Positioner side={side} align="start" sideOffset={4} className="z-20">
+        <Menu.Popup finalFocus={finalFocus} className={`${popup} outline-none`}>
+          {items.map(item => item.kind === 'group' ? (
+            <Menu.SubmenuRoot key={item.key}>
+              <Menu.SubmenuTrigger className={`${row} justify-between data-popup-open:bg-elevated/50`}>
+                <span className="truncate">{item.label}</span>
+                <IconChevronRight aria-hidden className="shrink-0" />
+              </Menu.SubmenuTrigger>
+              <ExpressionPopup appearance={appearance} items={item.items} onPick={onPick} />
+            </Menu.SubmenuRoot>
+          ) : (
+            <Menu.Item key={item.key} className={row} onClick={() => onPick(item)}>
+              <span className="truncate">{item.label}</span>
+            </Menu.Item>
+          ))}
+        </Menu.Popup>
+      </Menu.Positioner>
+    </Menu.Portal>
+  )
+}
+
+export function ExpressionMenu({ appearance, disabled, label, items, onPick }: MenuItems & {
+  disabled?: boolean
+  label: string
+}) {
+  const unavailable = useControlDisabled(disabled || !items.length)
+  // A successful insertion returns focus to Monaco. Escape still returns to the trigger.
+  const picked = useRef<ExpressionLeaf | null>(null)
+  return (
+    <Menu.Root modal={false} disabled={unavailable}
+      onOpenChange={open => { if (open) picked.current = null }}
+      onOpenChangeComplete={open => { if (!open && picked.current) onPick(picked.current) }}>
+      <Menu.Trigger render={
+        <ButtonControl label={label} appearance={{ ...appearance, variant: 'subtle', tone: 'content' }}
+          iconOnly leading={<IconListSearch />} />
+      } />
+      <ExpressionPopup appearance={appearance} items={items} finalFocus={() => !picked.current}
+        onPick={item => { picked.current = item }} />
+    </Menu.Root>
+  )
+}

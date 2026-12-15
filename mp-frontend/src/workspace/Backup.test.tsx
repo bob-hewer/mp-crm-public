@@ -1,0 +1,306 @@
+import { I18nProvider } from '@lingui/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
+import { afterEach, expect, it, vi } from 'vitest'
+import { createI18n } from '../i18n'
+import { Backup } from './Backup'
+
+const requestPath = '/api/web/admin/imports/legacy/'
+const selected = ['entity:Invoice', 'records:Invoice']
+const inventory = { selected, unsupported: ['permissions'] }
+const review = { ...inventory, digest: 'c'.repeat(64), revision: 'v1', records: 3, objects: ['Invoice'] }
+const imported = { ...review, revision: 'v2' }
+const entire = { selected, unsupported: ['access', 'records:User', 'credentials', 'layout:Invoice:detail', 'navigation'], restoreAvailable: true }
+const restored = { ...review, records: 513, selected: [...entire.unsupported, ...selected], unsupported: [] }
+const restore = 'Transfer the entire system'
+const source = '09d8cc4f-db6e-498f-a4ba-07086045fecc'
+const target = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
+
+afterEach(() => vi.unstubAllGlobals())
+
+const button = (name: string) => screen.getByRole('button', { name })
+const click = async (name: string) => userEvent.click(await screen.findByRole('button', { name }))
+const check = async (name: string) => userEvent.click(await screen.findByRole('checkbox', { name }))
+
+async function mount(...responses: (Response | Error)[]) {
+  const file = new File(['archive'], 'customer.zip', { type: 'application/octet-stream' })
+  const calls = vi.fn(async (_url: string, _init: RequestInit) => {
+    const next = responses.shift()
+    if (next instanceof Error) throw next
+    if (!next) throw new Error('Unexpected request')
+    return next
+  })
+  vi.stubGlobal('fetch', calls)
+  const client = new QueryClient()
+  client.setQueryData(['crm', 'schema', 'Invoice'], { revision: 'v1' })
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+    <MemoryRouter><Backup dark={false} csrfToken="csrf" /></MemoryRouter>
+  </QueryClientProvider></I18nProvider>)
+  await userEvent.upload(screen.getByLabelText('Configuration ZIP'), file)
+  await click('Inspect archive')
+  return { calls, file, client }
+}
+
+it('offers a full transfer by default and submits the same ZIP, even for more than 200 records', async () => {
+  const { calls, file } = await mount(Response.json(entire), Response.json(restored),
+    Response.json({ ...restored, revision: 'v2' }), Response.json({ revision: 'v2' }))
+  expect(await screen.findByRole('checkbox', { name: restore })).toBeChecked()
+  expect(screen.getByText(/keeps its administrator credentials/)).toBeVisible()
+  expect(screen.queryByText('External references')).toBeNull()
+  expect(screen.queryByText(/Excluded sections/)).toBeNull()
+  const sections = screen.getByRole('table', { name: 'Sections to transfer' })
+  expect(sections).toHaveTextContent('Layout · Invoice · Full card')
+  for (const key of restored.selected) expect(sections).toHaveTextContent(key)
+  await click('Preview import')
+  await screen.findByText('Records · 513')
+  await click('Apply transfer')
+  await screen.findByText('Import verified')
+  expect(calls.mock.calls.map(([url]) => url)).toEqual([
+    requestPath + 'sections', requestPath + 'preview?restore=true',
+    requestPath + 'apply?restore=true&digest=' + review.digest, '/api/web/admin/metadata',
+  ])
+  for (const [, init] of calls.mock.calls.slice(0, 3)) {
+    expect(init.body).toBe(file)
+    expect(init.headers).toMatchObject({ 'X-CSRF-Token': 'csrf', 'Content-Type': 'application/zip' })
+  }
+})
+
+it('invalidates full and partial reviews on a mode change or a ZIP replacement, keeping mappings out of full transfers', async () => {
+  const { calls } = await mount(Response.json(entire), Response.json(restored), Response.json(review),
+    Response.json(restored), Response.json(inventory))
+  await click('Preview import')
+  await screen.findByRole('button', { name: 'Apply transfer' })
+  await check(restore)
+  expect(screen.queryByRole('button', { name: 'Apply transfer' })).toBeNull()
+  expect(button('Preview import')).toBeDisabled()
+  await check('Definition · Invoice')
+  await check('Records · Invoice')
+  await click('Preview import')
+  await screen.findByRole('button', { name: 'Import selection' })
+  await click('Map a reference')
+  expect(button('Preview import')).toBeDisabled()
+  await check(restore)
+  expect(button('Preview import')).toBeEnabled()
+  await click('Preview import')
+  await screen.findByRole('button', { name: 'Apply transfer' })
+  const next = new File(['second archive'], 'customer.zip')
+  await userEvent.upload(screen.getByLabelText('Configuration ZIP'), next)
+  expect(screen.queryByRole('button', { name: 'Apply transfer' })).toBeNull()
+  await click('Inspect archive')
+  await screen.findByRole('checkbox', { name: 'Definition · Invoice' })
+  expect(screen.queryByRole('checkbox', { name: restore })).toBeNull()
+  expect(calls.mock.calls[2][0]).toBe(requestPath + 'preview?section=entity%3AInvoice&section=records%3AInvoice')
+  expect(calls.mock.calls[3][0]).toBe(requestPath + 'preview?restore=true')
+  expect(calls.mock.calls[4][1].body).toBe(next)
+})
+
+it('blocks incomplete or duplicate section lists and reports individual conflicts without exposing imported values', async () => {
+  const { calls } = await mount(Response.json(entire),
+    Response.json({ ...restored, selected }),
+    Response.json({ ...restored, selected: [...restored.selected.slice(1), restored.selected[1]] }),
+    Response.json({ ...restored, unsupported: ['navigation'] }),
+    Response.json({ error: 'invalid_import', issues: [
+      { code: 'legacy_layout', object: 'Invoice', field: 'agent', params: { message: 'private value' } },
+      { code: 'legacy_translation', object: 'Company' },
+      { code: 'task_cycle', object: 'Task' },
+    ] }, { status: 400 }), Response.json(restored),
+    Response.json({ error: 'import_conflict' }, { status: 409 }))
+  for (let i = 0; i < 3; i++) {
+    await click('Preview import')
+    expect(await screen.findByRole('alert')).toHaveTextContent(/does not match/)
+    expect(screen.queryByRole('button', { name: 'Apply transfer' })).toBeNull()
+  }
+  await click('Preview import')
+  const errors = await screen.findByRole('table', { name: 'Import errors' })
+  expect(errors).toHaveTextContent(/Invoice.agent.*layout.*legacy_layout/)
+  expect(errors).toHaveTextContent(/Company.*translations.*legacy_translation/)
+  expect(errors).toHaveTextContent(/Task.*cannot depend on itself.*task_cycle/)
+  expect(document.body).not.toHaveTextContent('private value')
+  await click('Preview import')
+  await click('Apply transfer')
+  expect(await screen.findByRole('alert')).toHaveTextContent(/requires a new installation/)
+  expect(screen.queryByRole('button', { name: 'Apply transfer' })).toBeNull()
+  expect(calls).toHaveBeenCalledTimes(7)
+})
+
+it('keeps omissions visible after the receipt and revision check, including archives without partial sections', async () => {
+  const full = { ...restored, records: 1, objects: [], selected: ['access', 'records:User', 'layout:Invoice:detail'] }
+  await mount(Response.json({ selected: [], unsupported: full.selected, restoreAvailable: true }),
+    Response.json({ ...full, warnings: ['legacy_widget', 'legacy_permission'] }),
+    Response.json({ ...full, warnings: ['legacy_permission', 'legacy_notification'] }),
+    Response.json({ revision: full.revision }))
+  await click('Preview import')
+  await screen.findByText('Some data will not be transferred')
+  expect(screen.getByText(/widget settings/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Apply transfer' })).toBeNull()
+  await click('Transfer with omissions')
+  await screen.findByText('Catalog revision verified')
+  expect(screen.getByText('Transfer partially completed')).toBeVisible()
+  expect(screen.getByText(/widget settings/)).toBeVisible()
+  expect(screen.getByText(/access rights have no equivalent/)).toBeVisible()
+  expect(screen.getByText(/notification data/)).toBeVisible()
+  expect(screen.queryByText(/Import verified|Import applied/)).toBeNull()
+})
+
+it('requires explicit selection, preserves the ZIP and mapping, then verifies the accepted revision', async () => {
+  const { calls, file, client } = await mount(Response.json(inventory), Response.json(review),
+    Response.json(imported), Response.json({ revision: 'v2' }))
+  expect(await screen.findByText(/permissions/)).toBeInTheDocument()
+  expect(screen.queryByRole('checkbox', { name: 'permissions' })).toBeNull()
+  expect(button('Preview import')).toBeDisabled()
+  await check('Records · Invoice')
+  await check('Definition · Invoice')
+  await click('Map a reference')
+  expect(button('Preview import')).toBeDisabled()
+  await userEvent.type(screen.getByRole('textbox', { name: /Source UUID/ }), source)
+  await userEvent.type(screen.getByRole('textbox', { name: /Target UUID/ }), target)
+  await click('Preview import')
+  await screen.findByText('Catalog revision · ' + review.revision)
+  expect(calls).toHaveBeenCalledTimes(2)
+  await click('Import selection')
+  await screen.findByText('Import verified')
+  expect(screen.getByText('Catalog revision · ' + imported.revision)).toBeInTheDocument()
+  expect(client.getQueryState(['crm', 'schema', 'Invoice'])?.isInvalidated).toBe(true)
+  expect(calls).toHaveBeenCalledTimes(4)
+  const query = new URLSearchParams()
+  selected.forEach(key => query.append('section', key))
+  query.append('replace', source + ':' + target)
+  expect(calls.mock.calls.map(([url]) => url)).toEqual([
+    requestPath + 'sections', requestPath + 'preview?' + query, requestPath + 'apply?' + query + '&digest=' + review.digest,
+    '/api/web/admin/metadata',
+  ])
+  for (const [, init] of calls.mock.calls.slice(0, 3)) {
+    expect(init.method).toBe('POST')
+    expect(init.body).toBe(file)
+    expect(init.headers).toMatchObject({ 'X-CSRF-Token': 'csrf', 'Content-Type': 'application/zip' })
+  }
+  expect(calls.mock.calls[3][1].method).toBe('GET')
+  expect(screen.queryByRole('button', { name: 'Import selection' })).toBeNull()
+})
+
+it('invalidates preview on edits and forces another preview after a stale digest', async () => {
+  const unchanged = { ...review, unsupported: [] }
+  const { calls } = await mount(Response.json(unchanged), Response.json(unchanged), Response.json(unchanged),
+    Response.json({ error: 'import_conflict' }, { status: 409 }))
+  await click('Preview import')
+  await screen.findByRole('button', { name: 'Import selection' })
+  await check('Records · Invoice')
+  expect(screen.queryByRole('button', { name: 'Import selection' })).toBeNull()
+  await check('Records · Invoice')
+  await click('Preview import')
+  await click('Import selection')
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Preview again/)
+  expect(screen.queryByRole('button', { name: 'Import selection' })).toBeNull()
+  expect(button('Preview import')).toBeEnabled()
+  expect(calls).toHaveBeenCalledTimes(4)
+})
+
+it('preserves the import receipt on a changed revision and retries only verification', async () => {
+  const { calls } = await mount(Response.json({ selected, unsupported: [] }), Response.json(review), Response.json(imported),
+    Response.json({ revision: 'other' }), Response.json({ revision: 'v2' }))
+  await click('Preview import')
+  await click('Import selection')
+  expect(await screen.findByRole('alert')).toHaveTextContent(/revision/)
+  expect(screen.queryByRole('button', { name: 'Import selection' })).toBeNull()
+  await click('Retry verification')
+  await screen.findByText('Import verified')
+  expect(calls.mock.calls.slice(-2).map(([, init]) => init.method)).toEqual(['GET', 'GET'])
+})
+
+it('reports field-level import issues and rejects a preview of a different subset', async () => {
+  await mount(Response.json(inventory), Response.json({ error: 'invalid_import',
+    issues: [{ code: 'required', object: 'Invoice', field: 'name' }] }, { status: 400 }), Response.json(review))
+  await check('Definition · Invoice')
+  await click('Preview import')
+  expect(await screen.findByRole('table', { name: 'Import errors' })).toHaveTextContent(/Invoice.name.*required/)
+  await click('Preview import')
+  expect(await screen.findByRole('alert')).toHaveTextContent(/selection/)
+  expect(screen.queryByRole('button', { name: 'Import selection' })).toBeNull()
+})
+
+it('rejects overlapping section lists and explains when full transfer is unavailable', async () => {
+  const { calls } = await mount(Response.json({ selected, unsupported: [selected[0]], restoreAvailable: true }),
+    Response.json({ ...inventory, restoreAvailable: false }),
+    Response.json({ ...review, unsupported: [selected[0]] }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(/archive is damaged/)
+  expect(screen.queryByRole('button', { name: 'Preview import' })).toBeNull()
+  await click('Inspect archive')
+  await screen.findByText(/full transfer requires the user and access sections/)
+  await check('Definition · Invoice')
+  await check('Records · Invoice')
+  await click('Preview import')
+  expect(await screen.findByRole('alert')).toHaveTextContent(/does not match/)
+  expect(screen.queryByRole('button', { name: 'Import selection' })).toBeNull()
+  expect(calls).toHaveBeenCalledTimes(3)
+})
+
+it('never echoes arbitrary diagnostic strings, untrusted paths or unknown warning codes', async () => {
+  await mount(Response.json(entire), Response.json({ error: 'invalid_import', issues: [
+    { code: 'legacy_formula', object: 'Invoice', field: 'total', params: { message: 'private formula' } },
+    { code: 'legacy_private', object: 'private object', field: 'private field', attribute: 'private value', path: 'private path', id: 'private id' },
+    { code: 'invalid_when', params: { message: 'private validation' } },
+  ] }, { status: 400 }), Response.json({ ...restored, warnings: ['private warning', 'legacy_comment_format', 'legacy_formula_stored'] }))
+  await click('Preview import')
+  const errors = await screen.findByRole('table', { name: 'Import errors' })
+  expect(errors).toHaveTextContent(/Invoice.total.*field formula.*legacy_formula/)
+  expect(document.body).not.toHaveTextContent('private')
+  await click('Preview import')
+  await screen.findByText(/Comment formatting is omitted/)
+  expect(screen.getByText(/Formulas and values of ordinary fields are preserved/)).toBeVisible()
+  expect(screen.getByText('Some archive data is unsupported')).toBeVisible()
+  expect(document.body).not.toHaveTextContent('private')
+})
+
+it('does not apply an archive with no supported sections', async () => {
+  const { calls } = await mount(Response.json({ selected: [], unsupported: ['credentials'] }))
+  await screen.findByText(/credentials/)
+  expect(screen.queryByRole('button', { name: 'Preview import' })).toBeNull()
+  expect(calls).toHaveBeenCalledTimes(1)
+  expect(screen.getByRole('link')).toHaveAttribute('href', '/crm/settings/transfer')
+})
+
+it('drops confirmation after a lost response and never retries a write automatically', async () => {
+  const { calls } = await mount(Response.json({ selected, unsupported: [] }), Response.json(review), new TypeError('Disconnected'))
+  await click('Preview import')
+  await click('Import selection')
+  expect(await screen.findByRole('alert')).toHaveTextContent(/result is unknown/)
+  expect(screen.queryByRole('button', { name: 'Import selection' })).toBeNull()
+  expect(screen.queryByText('Import applied')).toBeNull()
+  expect(button('Preview import')).toBeEnabled()
+  expect(calls).toHaveBeenCalledTimes(3)
+})
+
+it('discards the reviewed digest on a mapping edit and clears all choices when removing the ZIP', async () => {
+  const { calls } = await mount(Response.json({ selected, unsupported: [] }), Response.json(review))
+  await click('Preview import')
+  await screen.findByRole('button', { name: 'Import selection' })
+  await click('Map a reference')
+  expect(screen.queryByRole('button', { name: 'Import selection' })).toBeNull()
+  expect(button('Preview import')).toBeDisabled()
+  await click('Remove customer.zip')
+  expect(screen.queryByRole('checkbox')).toBeNull()
+  expect(screen.queryByRole('textbox')).toBeNull()
+  expect(button('Inspect archive')).toBeDisabled()
+  expect(calls).toHaveBeenCalledTimes(2)
+})
+
+it('lists incompatible objects and fields with individual reasons without echoing archive contents', async () => {
+  await mount(Response.json({ selected, unsupported: ['permissions', 'settings', 'layout', 'navigation'] }),
+    Response.json({ error: 'invalid_import', issues: [
+      { object: 'Invoice', field: 'agent', code: 'legacy_ownership', params: { message: 'private label' } },
+      { object: 'Service', code: 'legacy_ownership' },
+      { object: 'Event', code: 'legacy_managed' },
+    ] }, { status: 400 }))
+  await check('Definition · Invoice')
+  expect(button('Excluded sections · 4')).toHaveAttribute('aria-expanded', 'false')
+  await click('Excluded sections · 4')
+  expect(screen.getByText(/permissions/)).toBeVisible()
+  await click('Preview import')
+  const errors = await screen.findByRole('table', { name: 'Import errors' })
+  expect(errors).toHaveTextContent(/Invoice.agent.*owner or group field.*Service.*owner or group field/)
+  expect(errors).toHaveTextContent(/Event.*system module/)
+  expect(errors).not.toHaveTextContent(/UUID|private label/)
+  expect(screen.queryByRole('button', { name: 'Import selection' })).toBeNull()
+})

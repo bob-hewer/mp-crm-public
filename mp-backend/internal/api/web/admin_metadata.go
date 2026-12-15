@@ -1,0 +1,317 @@
+package web
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+
+	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/iam"
+	"mpcrm/internal/utils/jsonutil"
+)
+
+// Metadata supplies the manager's filtered view and commits a batch against the
+// revision the administrator saw. GET must never stage or publish a change.
+type Metadata interface {
+	View(context.Context) (metadata.ManagerView, error)
+	SubmitAs(ctx context.Context, actor iam.Principal, expectedRevision string, objects map[string]json.RawMessage, retypes ...metadata.RetypeConfirmation) (string, error)
+}
+
+type metadataPreviewer interface {
+	Snapshot() *metadata.Catalog
+	PreviewObjects(context.Context, string, map[string]json.RawMessage) (*metadata.Catalog, error)
+}
+
+type backgroundMetadata interface {
+	QueueAs(context.Context, iam.Principal, string, map[string]json.RawMessage) (jobs.Job, error)
+}
+
+func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
+	_, session, err := rt.lookupSession(r)
+	if err != nil {
+		iamError(w, err)
+		return
+	}
+	if r.Method == http.MethodPost && !csrfOK(r, session.CSRFToken) {
+		reject(w, 403, "invalid_csrf")
+		return
+	}
+	if rt.canAccessResource == nil {
+		reject(w, 503, "metadata_unavailable")
+		return
+	}
+	permitted, err := rt.canAccessResource(r.Context(), session.Principal, "admin", "metadata", settingsAction(r.Method))
+	if err != nil {
+		reject(w, 503, "metadata_unavailable")
+		return
+	}
+	if !permitted {
+		reject(w, 403, "metadata_forbidden")
+		return
+	}
+	if rt.metadataProvider == nil {
+		reject(w, 503, "metadata_unavailable")
+		return
+	}
+
+	// Only the manager needs edit hints. Record projections never resolve
+	// administrator status separately for each field or each row.
+	var admin bool
+	if (r.Method == http.MethodGet || r.URL.Path == "/admin/metadata/preview") && rt.isAdministrator != nil {
+		admin, err = rt.isAdministrator(r.Context(), session.Principal)
+		if err != nil {
+			reject(w, 503, "metadata_unavailable")
+			return
+		}
+	}
+	if r.Method == http.MethodGet {
+		view, err := rt.metadataProvider.View(r.Context())
+		if err != nil {
+			metadataError(w, err, nil)
+			return
+		}
+		if !validMetadataRevision(view.Revision) {
+			reject(w, 503, "metadata_unavailable")
+			return
+		}
+		if !admin {
+			view.RestrictProtectedSetting()
+		}
+		reply(w, http.StatusOK, view)
+		return
+	}
+	change, ok := readMetadataChange(w, r)
+	if !ok {
+		return
+	}
+	if r.URL.Path == "/admin/metadata/preview" {
+		if change.background || len(change.retypes) != 0 || r.URL.RawQuery != "" {
+			reject(w, 400, "invalid_metadata_request")
+			return
+		}
+		provider, ok := rt.metadataProvider.(metadataPreviewer)
+		if !ok {
+			reject(w, 503, "metadata_unavailable")
+			return
+		}
+		allowed, err := rt.canAccessResource(r.Context(), session.Principal, "admin", "metadata", "read")
+		if err != nil {
+			reject(w, 503, "metadata_unavailable")
+			return
+		}
+		if !allowed {
+			reject(w, 403, "metadata_forbidden")
+			return
+		}
+		candidate, err := provider.PreviewObjects(r.Context(), change.revision, change.objects)
+		if err != nil {
+			metadataError(w, err, change.objects)
+			return
+		}
+		if !admin {
+			active := provider.Snapshot()
+			if active == nil || active.Digest() != change.revision {
+				reject(w, 409, "metadata_revision_conflict")
+				return
+			}
+			if !candidate.HasSameProtectedFields(active) {
+				reject(w, 403, "metadata_forbidden")
+				return
+			}
+		}
+		// Project through the manager's protection rules. Neither raw source
+		// documents nor unrelated objects belong in the preview.
+		objects := make([]metadata.ManagerObjectView, 0, len(change.objects))
+		view := candidate.ManagerView()
+		if !admin {
+			view.RestrictProtectedSetting()
+		}
+		for _, item := range view.Objects {
+			if _, selected := change.objects[item.Key]; selected {
+				objects = append(objects, item)
+			}
+		}
+		reply(w, 200, struct {
+			Revision  string                       `json:"revision"`
+			Candidate string                       `json:"candidate"`
+			Objects   []metadata.ManagerObjectView `json:"objects"`
+		}{change.revision, candidate.Digest(), objects})
+		return
+	}
+	if change.background {
+		provider, ok := rt.metadataProvider.(backgroundMetadata)
+		if !ok || rt.jobs.Repository == nil {
+			reject(w, 503, "metadata_unavailable")
+			return
+		}
+		job, err := provider.QueueAs(r.Context(), session.Principal, change.revision, change.objects)
+		if err != nil {
+			metadataError(w, err, change.objects)
+			return
+		}
+		jobAccepted(w, job)
+		return
+	}
+	revision, err := rt.metadataProvider.SubmitAs(r.Context(), session.Principal, change.revision, change.objects, change.retypes...)
+	if err != nil {
+		metadataError(w, err, change.objects)
+		return
+	}
+	if !validMetadataRevision(revision) {
+		reject(w, 503, "metadata_unavailable")
+		return
+	}
+	reply(w, http.StatusOK, struct {
+		Revision string `json:"revision"`
+	}{revision})
+}
+
+func settingsAction(method string) string {
+	if method == http.MethodGet {
+		return "read"
+	}
+	return "update"
+}
+
+func metadataError(w http.ResponseWriter, err error, submitted map[string]json.RawMessage) {
+	switch {
+	case errors.Is(err, metadata.ErrInvalidChange):
+		issue, ok := metadata.ObjectChangeIssue(err)
+		if _, included := submitted[issue.Object]; !ok || !included {
+			reject(w, 400, "invalid_metadata_change")
+			return
+		}
+		reply(w, http.StatusBadRequest, struct {
+			Error  string                 `json:"error"`
+			Issues []metadata.ChangeIssue `json:"issues"`
+		}{Error: "invalid_metadata_change", Issues: []metadata.ChangeIssue{issue}})
+	case errors.Is(err, metadata.ErrChangeForbidden), errors.Is(err, records.ErrForbidden):
+		reject(w, 403, "metadata_forbidden")
+	case errors.Is(err, metadata.ErrRevisionConflict):
+		reject(w, 409, "metadata_revision_conflict")
+	default:
+		reject(w, 503, "metadata_unavailable")
+	}
+}
+
+func validMetadataRevision(s string) bool {
+	if len(s) != 2*sha256.Size {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+const maxMetadataChangeBytes = 1 << 20
+
+type metadataChange struct {
+	background bool
+	revision   string
+	objects    map[string]json.RawMessage
+	retypes    []metadata.RetypeConfirmation
+}
+
+func readMetadataChange(w http.ResponseWriter, r *http.Request) (metadataChange, bool) {
+	var out metadataChange
+	media, _, err := mime.ParseMediaType(single(r.Header, "Content-Type"))
+	if err != nil || media != "application/json" {
+		reject(w, 415, "unsupported_media_type")
+		return out, false
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxMetadataChangeBytes))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			reject(w, 413, "request_too_large")
+		} else {
+			reject(w, 400, "invalid_metadata_request")
+		}
+		return out, false
+	}
+	// The envelope and its objects map add two levels to each standalone definition.
+	body, err := jsonutil.ParseObjectWithDepth(data, jsonutil.MaxDepth+2)
+	_, hasRetypes := body["retypes"]
+	if background, exists := body["background"]; exists {
+		enabled, ok := background.(bool)
+		if !ok || enabled && hasRetypes {
+			reject(w, 400, "invalid_metadata_request")
+			return out, false
+		}
+		out.background = enabled
+		delete(body, "background")
+	}
+	if err != nil || (!hasRetypes && len(body) != 2) || (hasRetypes && len(body) != 3) {
+		reject(w, 400, "invalid_metadata_request")
+		return out, false
+	}
+	revision, _ := body["revision"].(string)
+	docs, ok := body["objects"].(map[string]any)
+	if !validMetadataRevision(revision) || !ok || len(docs) == 0 {
+		reject(w, 400, "invalid_metadata_request")
+		return out, false
+	}
+	out.revision = revision
+	out.objects = make(map[string]json.RawMessage, len(docs))
+	for key, value := range docs {
+		doc, ok := value.(map[string]any)
+		if !ok || !metadata.ValidObjectKey(key) {
+			reject(w, 400, "invalid_metadata_request")
+			return out, false
+		}
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			reject(w, 400, "invalid_metadata_request")
+			return out, false
+		}
+		out.objects[key] = raw
+	}
+	if hasRetypes {
+		retypes, valid := readRetypes(body["retypes"], out.objects)
+		if !valid {
+			reject(w, 400, "invalid_metadata_request")
+			return out, false
+		}
+		out.retypes = retypes
+	}
+	return out, true
+}
+
+// Only the explicit save envelope can carry a one-use confirmation. Never
+// merge acknowledgements into the object definitions or source journal.
+func readRetypes(value any, objects map[string]json.RawMessage) ([]metadata.RetypeConfirmation, bool) {
+	items, ok := value.([]any)
+	if !ok || len(items) == 0 {
+		return nil, false
+	}
+	retypes := make([]metadata.RetypeConfirmation, 0, len(items))
+	seen := map[[2]string]bool{}
+	for _, item := range items {
+		entry, ok := item.(map[string]any)
+		if !ok || len(entry) != 5 {
+			return nil, false
+		}
+		var r metadata.RetypeConfirmation
+		r.Object, _ = entry["object"].(string)
+		r.Field, _ = entry["field"].(string)
+		r.From, _ = entry["from"].(string)
+		r.To, _ = entry["to"].(string)
+		r.Irreversible, _ = entry["irreversible"].(bool)
+		key := [2]string{r.Object, r.Field}
+		if objects[r.Object] == nil || !r.Valid() || seen[key] {
+			return nil, false
+		}
+		seen[key] = true
+		retypes = append(retypes, r)
+	}
+	return retypes, true
+}

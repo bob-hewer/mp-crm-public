@@ -1,0 +1,139 @@
+import { ButtonControl } from '../ActionControls'
+import { defaultAppearance } from '../control-appearance'
+import { setupI18n } from '@lingui/core'
+import { hashKey } from '@tanstack/react-query'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useLiveRecords, type LiveQuery, type LiveRecords, type LiveRecordsOptions } from '../../record-live'
+import type { RecordRow } from '../../records'
+import en from '../../../resources/i18n/en/fields.json'
+import ru from '../../../resources/i18n/ru/fields.json'
+import { useFieldPresentation } from '../field-presentation'
+import { RecordTable, type EditColumns, type RecordColumns, type RowActions, type TableFooter, type TableWindow, type VirtualTable } from './RecordTable'
+
+type Props = Pick<LiveRecordsOptions, 'object' | 'csrfToken' | 'onReset'> & {
+  dark?: boolean
+  label: string
+  emptyLabel: string
+  initialSort?: LiveQuery['sort']
+  onOrderChange?: (order: LiveQuery['sort']) => void
+  onRowOpen?: (row: RecordRow) => void
+  selectRow?: (row: RecordRow) => ReactNode
+  lineCount?: 1 | 2 | 4
+  editColumns?: EditColumns
+  footer?: TableFooter
+  rowActions?: RowActions<RecordRow>
+  decoration?: { fields: string[]; color: (row: RecordRow) => string | undefined }
+  onStatusChange?: (status: LiveRecords['status']) => void
+  onTotalChange?: (total: number | undefined) => void
+  onVisibleOrder?: (ids: string[]) => void
+  // Column IDs are logical field names or related display paths. Values can
+  // contain several wire attributes and are decoded by the column accessor.
+  // Supply an attribute marked sortable by the schema, e.g. priceValue for price.
+  columns: (RecordColumns<RecordRow>[number] & { id: string; sortAttribute?: string })[]
+  viewport: Pick<VirtualTable, 'height' | 'rowHeight' | 'columnWidth' | 'columnLayout'>
+  query?: Pick<LiveQuery, 'search' | 'filter' | 'filterText' | 'includeAvatar' | 'includeCover'>
+}
+
+function windowOffset(range: TableWindow, offset: number, limit: number) {
+  if (range.start >= offset && range.end <= offset + limit) return offset
+  const free = Math.max(0, limit - (range.end - range.start))
+  const backward = range.start < offset
+  return Math.max(0, range.start - Math.floor(free * (backward ? 0.75 : 0.25)))
+}
+
+// A virtual table owns one subscription regardless of how often the viewport
+// moves. The visible page keeps its own offset until the server confirms a move.
+export function LiveRecordTable({ dark = false, object, csrfToken, onReset, label, emptyLabel, columns, viewport, query,
+  initialSort, onOrderChange, onRowOpen, onStatusChange, onTotalChange, onVisibleOrder, selectRow, lineCount, editColumns, decoration, footer, rowActions }: Props) {
+  const limit = Math.min(200, Math.max(50, Math.ceil(viewport.height / (viewport.rowHeight ?? 41)) * 3 + 12))
+  const criteria = hashKey([object, query?.search, query?.filter, query?.filterText])
+  const [position, setPosition] = useState<{ criteria: string; offset: number; pages?: number[] }>({ criteria, offset: 0 })
+  const offset = position.criteria === criteria ? position.offset : 0
+  if (position.criteria !== criteria) setPosition({ criteria, offset })
+  const [visible, setVisible] = useState<string[]>()
+  const [sort, setSort] = useState<LiveQuery['sort']>(initialSort)
+  const tableColumns = useMemo(() => columns.map(column => ({
+    ...column, enableSorting: !!column.sortAttribute && !column.id.includes('.') && column.enableSorting !== false,
+  })), [columns])
+  const keys = viewport.columnWidth ? visible : columns.map(column => column.id)
+  const relatedFields = keys?.filter(key => key.includes('.'))
+  const direct = keys?.filter(key => !key.includes('.')) ?? []
+  const projection = decoration ? [...new Set([...direct, ...decoration.fields])] : direct
+  const fits = projection.length <= 1000
+  const selection = keys && {
+    ...query, sort, fields: fits ? projection : direct,
+    relatedFields: relatedFields?.length ? relatedFields : undefined,
+    includeTotal: true, offset, limit,
+  }
+  const live = useLiveRecords(selection ? { object, csrfToken, query: selection, onReset } : null)
+  const reportStatus = useEffectEvent(() => onStatusChange?.(live.status))
+  const reportTotal = useEffectEvent(() => onTotalChange?.(live.total))
+  useEffect(() => { reportStatus() }, [live.status])
+  useEffect(() => { reportTotal() }, [live.total])
+  useLayoutEffect(() => { onVisibleOrder?.(live.status === 'ready' ? live.rows.map(row => row.id) : []) },
+    [live.rows, live.status, onVisibleOrder])
+  const { locale } = useFieldPresentation()
+  const labels = useMemo(() => setupI18n({ locale: locale === 'en' ? 'en' : 'ru', messages: { en, ru } }), [locale])
+
+  // The byte limit can end a page before the requested row count. Never
+  // count these missing rows as prefetched or leave a distant jump empty.
+  const rangeRef = useRef<TableWindow>(undefined)
+  // A short first page can arrive before the browser reports the scroll back to the top.
+  // Never use the last visible row of the previous selection to request another page.
+  useLayoutEffect(() => { rangeRef.current = undefined }, [criteria, sort])
+
+  const short = live.nextCursor && live.query?.offset === offset && live.rows.length < limit
+  // When the server's byte cap is smaller than the viewport, scrolling
+  // cannot reveal the next offset. Keep exactly one live page at a time.
+  const pageOnly = !!position.pages || !!short && live.rows.length * (viewport.rowHeight ?? 41) < viewport.height
+  useLayoutEffect(() => {
+    const range = rangeRef.current
+    if (!pageOnly && short && range && range.firstVisible > offset && range.end > offset + live.rows.length) {
+      setPosition({ criteria, offset: range.firstVisible })
+    }
+  }, [short, pageOnly, offset, criteria, live.rows.length])
+
+  function onWindowChange(range: TableWindow) {
+    rangeRef.current = range
+    if (viewport.columnWidth) {
+      const keys = range.columnIds
+      setVisible(previous => previous?.length === keys.length && keys.every((key, i) => previous[i] === key)
+        ? previous : keys)
+    }
+    if (range.end && !pageOnly && live.status === 'ready') {
+      const next = short
+        ? range.firstVisible < offset || range.end > offset + live.rows.length ? range.firstVisible : offset
+        : windowOffset(range, offset, limit)
+      if (next !== offset) setPosition({ criteria, offset: next })
+    }
+  }
+
+  const pages = position.pages ?? []
+  const pending = live.status !== 'ready' || live.query?.offset !== offset
+  const button = { ...defaultAppearance, dark, variant: 'ghost', tone: 'content', size: 'sm' } as const
+  return <><RecordTable label={label} emptyLabel={live.status === 'ready' ? emptyLabel : ''}
+    columns={tableColumns} data={live.rows} rowId={row => row.id} onRowOpen={onRowOpen} selectRow={selectRow} lineCount={lineCount}
+    editColumns={editColumns} rowColor={fits ? decoration?.color : undefined}
+    rowActions={rowActions}
+    footer={live.status === 'ready' && criteria === hashKey([object, live.query?.search, live.query?.filter, live.query?.filterText])
+      ? footer : undefined}
+    sort={sort?.flatMap(entry => {
+      const field = columns.find(column => column.sortAttribute === entry.field)?.id
+      return field ? [{ field, desc: !!entry.desc }] : []
+    })}
+    virtual={{ ...viewport, criteria, pageOnly, total: live.total, offset: live.query?.offset, onWindowChange }}
+    onSortChange={next => {
+      const field = columns.find(column => column.id === next[0]?.field)?.sortAttribute
+      setPosition({ criteria, offset: 0 })
+      const order = field ? [{ field, desc: next[0].desc }] : undefined
+      setSort(order)
+      onOrderChange?.(order)
+    }} />
+    {pageOnly && live.status === 'ready' && <div className="flex items-center justify-between gap-2">
+      <ButtonControl label={labels._('previousPage')} appearance={button} disabled={pending || !offset} onClick={() =>
+        setPosition({ criteria, offset: pages.at(-1) ?? offset - 1, pages: pages.slice(0, -1) })} />
+      <ButtonControl label={labels._('nextPage')} appearance={button} disabled={pending || !live.nextCursor || !live.rows.length} onClick={() =>
+        setPosition({ criteria, offset: offset + live.rows.length, pages: [...pages, offset] })} />
+    </div>}
+  </>
+}

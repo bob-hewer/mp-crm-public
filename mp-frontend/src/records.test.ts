@@ -1,0 +1,405 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { createRecordPatcher, getRecord, queryAttachmentTree, queryCardTasks, queryRecords, recordNeedsReload, RecordRequestError, request, requestRaw, searchRecords } from './records'
+
+const record = {
+  object: 'Project', id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', version: 3, csrfToken: 'session-csrf',
+}
+const path = '/api/web/records/Project/' + record.id
+const saved = (version: number) => Response.json({ id: record.id, version, values: {} })
+
+afterEach(() => { vi.unstubAllGlobals() })
+
+it('preserves numeric tokens in configuration exports and imported request bodies', async () => {
+  const rawJSON = '{"value":1234567890123456789.0123400}'
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(new Response(rawJSON))
+    .mockResolvedValueOnce(Response.json({ revision: 'v1' }))
+    .mockResolvedValueOnce(Response.json({ error: 'invalid_import' }, { status: 400 }))
+  vi.stubGlobal('fetch', fetch)
+  const options = { method: 'POST', csrfToken: 'token' } as const
+  const file = await requestRaw('admin/configuration/export', { ...options, body: { objects: ['Order'] } })
+  expect(await file.text()).toBe(rawJSON)
+  const value = await request('admin/configuration/preview', { ...options, rawJSON })
+  expect(value).toEqual({ revision: 'v1' })
+  expect(fetch.mock.calls[1][1]).toMatchObject({
+    body: rawJSON, headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': 'token' },
+  })
+  await expect(requestRaw('admin/configuration/apply', { ...options, rawJSON })).rejects.toMatchObject({ status: 400 })
+})
+
+it('retains the input and node identified by workflow publication errors', async () => {
+  const issue = { node: 'waitForReview', input: 'seconds' }
+  vi.stubGlobal('fetch', async () => Response.json({ error: 'invalid_record', issue }, { status: 400 }))
+  await expect(request('admin/workflows/review/publish', {
+    method: 'POST', body: { revision: 1, active: true }, csrfToken: 'token',
+  })).rejects.toMatchObject({ status: 400, workflowIssue: issue })
+})
+
+it('sends a replacement or an empty delete and accepts a no-content response', async () => {
+  const fetch = vi.fn(async (_url: string, _options: RequestInit) => new Response(null, { status: 204 }))
+  vi.stubGlobal('fetch', fetch)
+  await expect(request('views/v', { method: 'PUT', body: { name: 'A' }, csrfToken: 'token' })).resolves.toBeUndefined()
+  await expect(request('views/v', { method: 'DELETE', csrfToken: 'token' })).resolves.toBeUndefined()
+  await expect(request('records/Order/drafts', { method: 'POST', csrfToken: 'token' })).resolves.toBeUndefined()
+  expect(fetch.mock.calls[0][1].body).toBe('{"name":"A"}')
+  expect(fetch.mock.calls[1][1].headers).toEqual({ 'X-CSRF-Token': 'token' })
+  expect(fetch.mock.calls[1][1].body).toBeUndefined()
+  expect(fetch.mock.calls[2][1].body).toBeUndefined()
+})
+
+it('disposes of a paused queue on unmount without sending stale writes', async () => {
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  const scope = new AbortController()
+  const patch = createRecordPatcher(record, scope.signal)
+  patch.setPaused(true)
+  const edit = patch({ name: 'West' })
+  await Promise.resolve()
+  scope.abort()
+  await expect(edit).rejects.toMatchObject({ name: 'AbortError' })
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('rechecks the queued field on reconnect before using the replacement version', async () => {
+  let release!: (response: Response) => void
+  const fetch = vi.fn().mockReturnValueOnce(new Promise(resolve => { release = resolve }))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  const first = patch({ ownerId: null })
+  const next = patch({ name: 'West' }, row => row.values.name === 'East')
+  await Promise.resolve()
+  patch.setPaused(true)
+  release(saved(4))
+  await first
+  expect(fetch).toHaveBeenCalledOnce()
+  patch.observe({ id: record.id, version: 5, values: { name: 'North' } })
+  patch.setPaused(false)
+  await expect(next).rejects.toMatchObject({ status: 409 })
+  expect(fetch).toHaveBeenCalledOnce()
+})
+
+it('keeps thumbnails separate from projected attributes in collection queries and global search', async () => {
+  const thumbnail = { id: '1ab9f7fe-b1a3-4f98-8577-595e578efe31', width: 128, height: 96 }
+  const row = { id: record.id, version: 3, values: { avatar: 'ordinary field' } }
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ items: [{ ...row, avatar: thumbnail }], total: 1 }))
+    .mockResolvedValueOnce(Response.json({ items: [{ object: 'Project', row: { ...row, cover: thumbnail } }] }))
+  vi.stubGlobal('fetch', fetch)
+  const page = await queryRecords('Project', { fields: [], includeTotal: true }, record.csrfToken)
+  expect(fetch).toHaveBeenNthCalledWith(1, '/api/web/records/Project/query', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ fields: [], includeTotal: true }),
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': record.csrfToken },
+  }))
+  expect(page).toEqual({ items: [{ ...row, object: 'Project', avatar: thumbnail }], total: 1 })
+  const options = { search: 'North', includeAvatar: false, includeCover: true }
+  expect(await searchRecords(options, record.csrfToken)).toEqual([{ ...row, object: 'Project', cover: thumbnail }])
+  expect(fetch).toHaveBeenNthCalledWith(2, '/api/web/search', expect.objectContaining({
+    method: 'POST', body: JSON.stringify(options),
+  }))
+})
+
+it('reads previews from a saved source or a single relation with explicit image options', async () => {
+  const avatar = { id: '1ab9f7fe-b1a3-4f98-8577-595e578efe31', width: 128, height: 96 }
+  const row = { id: record.id, version: 3, values: { ownerName: 'Alex' } }
+  const access = { owner: { canOpen: false, avatar } }
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ...row, avatar }))
+    .mockResolvedValueOnce(Response.json({ ...row, relationAccess: access }))
+  vi.stubGlobal('fetch', fetch)
+  expect(await getRecord(record.object, record.id)).toEqual({ ...row, object: 'Project', avatar })
+  expect(fetch).toHaveBeenNthCalledWith(1, path, expect.objectContaining({ method: 'GET', credentials: 'same-origin' }))
+  const options = { relation: 'owner', includeAvatar: true, includeCover: false }
+  expect(await getRecord(record.object, record.id, options)).toEqual({ ...row, object: 'Project', relationAccess: access })
+  expect(fetch).toHaveBeenNthCalledWith(2, path + '/relations/owner?includeAvatar=true&includeCover=false',
+    expect.objectContaining({ method: 'GET' }))
+  expect(fetch.mock.calls[1][1]).not.toHaveProperty('body')
+})
+
+it('serializes field snapshots against the last acknowledged version for this record', async () => {
+  let acknowledge!: (response: Response) => void
+  const first = new Promise<Response>(resolve => { acknowledge = resolve })
+  const fetch = vi.fn().mockReturnValueOnce(first).mockResolvedValueOnce(saved(12))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  const name = patch({ name: 'North' })
+  const values = { ownerId: null, amountValue: '10.00', amountCurrency: 'EUR' }
+  const assignment = patch(values)
+  values.amountValue = '20.00'
+  await Promise.resolve()
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(fetch).toHaveBeenCalledWith(path, expect.objectContaining({
+    method: 'PATCH', credentials: 'same-origin', redirect: 'error',
+    headers: { 'Idempotency-Key': expect.any(String), 'Content-Type': 'application/json', 'X-CSRF-Token': record.csrfToken },
+    body: JSON.stringify({ version: 3, values: { name: 'North' } }),
+  }))
+  acknowledge(saved(11))
+  await Promise.all([name, assignment])
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(fetch).toHaveBeenLastCalledWith(path, expect.objectContaining({
+    body: JSON.stringify({ version: 11, values: { ownerId: null, amountValue: '10.00', amountCurrency: 'EUR' } }),
+  }))
+})
+
+it('reports a rejected value and allows a correction with the unchanged version', async () => {
+  const issues = [{ object: record.object, field: 'name', code: 'min_length', severity: 'error',
+    params: { minLength: 3 }, causedBy: [{ object: record.object, id: record.id, field: 'name', action: 'update' }] }]
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ error: 'invalid_record', action: 'update', issues }, { status: 400 }))
+    .mockResolvedValueOnce(saved(4))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  await expect(patch({ name: 'X' })).rejects.toMatchObject({ status: 400, code: 'invalid_record', action: 'update', issues })
+  await patch({ name: 'Corrected' })
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(fetch).toHaveBeenLastCalledWith(path, expect.objectContaining({
+    body: JSON.stringify({ version: 3, values: { name: 'Corrected' } }),
+  }))
+})
+
+it('requires a fresh record after a version conflict and never replays pending edits', async () => {
+  const current = { id: record.id, version: 9, values: { name: 'Remote' } }
+  const fetch = vi.fn(async () => Response.json({ error: 'record_version_conflict', current, action: 'update' }, { status: 409 }))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  const first = patch({ name: 'North' })
+  const second = patch({ ownerId: null })
+  await Promise.all([
+    expect(first).rejects.toMatchObject({ status: 409, code: 'record_version_conflict', current, action: 'update' }),
+    expect(second).rejects.toBeInstanceOf(RecordRequestError),
+  ])
+  expect(fetch).toHaveBeenCalledOnce()
+})
+
+it('preserves detail warnings separately when the live acknowledgement arrives first', async () => {
+  const warnings = [{ code: 'invalid_when', field: 'name', severity: 'warning', params: { message: 'Unusual' } }]
+  const fetch = vi.fn(async () => Response.json({ id: record.id, version: 4, values: { ownerName: 'Old' }, warnings }))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  const result = patch({ name: 'North' })
+  await Promise.resolve()
+  patch.observe({ id: record.id, version: 4, values: { ownerName: 'New' } })
+  await expect(result).resolves.toMatchObject({ values: { ownerName: 'New' }, warnings })
+})
+
+it('rejects invalid acknowledgements and preserves an HTTP failure without JSON', async () => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ id: 'other', version: 10, values: {} }))
+    .mockResolvedValueOnce(saved(1.5))
+    .mockResolvedValueOnce(new Response('Unavailable', { status: 503 }))
+  vi.stubGlobal('fetch', fetch)
+  await expect(createRecordPatcher(record)({ name: 'A' })).rejects.toThrow()
+  await expect(createRecordPatcher(record)({ name: 'B' })).rejects.toThrow()
+  await expect(createRecordPatcher(record)({ name: 'C' })).rejects.toMatchObject({ status: 503 })
+  expect(fetch).toHaveBeenCalledTimes(3)
+})
+
+it('does not send an empty edit or coerce a non-finite number to a clear', async () => {
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  await patch({})
+  await expect(patch({ amount: NaN })).rejects.toThrow()
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+const member = { object: 'Contact', id: '1ab9f7fe-b1a3-4f98-8577-595e578efe31', add: false }
+const members = path + '/relations/people'
+
+it('sends one atomic delta between patches without re-reading the relation', async () => {
+  const values = { people: [{ name: 'Private', canOpen: false }] }
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(saved(7))
+    .mockResolvedValueOnce(Response.json({ id: record.id, version: 19, values }))
+    .mockResolvedValueOnce(saved(20))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  const addition = { object: 'Company', id: '32cdcd38-78d8-4e31-b3c9-03d92f298866' }
+  const edits = [{ ...addition, add: true }, member]
+  const first = patch({ name: 'North' })
+  const batch = patch.changeMembers('people', edits)
+  const duplicate = patch.changeMembers('people', edits)
+  const last = patch({ name: 'South' })
+  edits[0].add = false
+  await first
+  await expect(batch).resolves.toEqual({ object: record.object, id: record.id, version: 19, values })
+  await expect(duplicate).resolves.toEqual(await batch)
+  await last
+  expect(fetch.mock.calls.map(([url, init]) => [init.method, url])).toEqual([
+    ['PATCH', path], ['POST', members + '/delta'], ['PATCH', path],
+  ])
+  const keys = fetch.mock.calls.map(([, init]) => init.headers['Idempotency-Key'])
+  expect(keys).toEqual([expect.any(String), expect.any(String), expect.any(String)])
+  expect(new Set(keys).size).toBe(3)
+  const init = fetch.mock.calls[1][1]
+  expect(init.credentials).toBe('same-origin')
+  expect(init.headers['X-CSRF-Token']).toBe(record.csrfToken)
+  expect(init.headers['Content-Type']).toBe('application/json')
+  expect(JSON.parse(init.body)).toEqual({
+    version: 7, add: [addition], remove: [{ object: member.object, id: member.id }],
+  })
+  expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({ version: 19, values: { name: 'South' } })
+})
+
+it('validates every member before starting and skips empty batches', async () => {
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  await expect(patch.changeMembers('people', [])).resolves.toBeUndefined()
+  await expect(patch.changeMembers('bad/key', [member])).rejects.toThrow()
+  await expect(patch.changeMembers('people', [member, { ...member, object: '../' }])).rejects.toThrow()
+  await expect(patch.changeMembers('people', [member, { ...member, id: 'bad' }])).rejects.toThrow()
+  await expect(patch.changeMembers('people', [member, { ...member, object: 'Company', add: true }])).rejects.toThrow()
+  await expect(patch.changeMembers('people', Array(2049).fill(member))).rejects.toThrow()
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('allows a correction after a rejected delta and returns the projected membership', async () => {
+  const values = { people: [{ id: member.id, canOpen: true }] }
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ error: 'validation_failed' }, { status: 400 }))
+    .mockResolvedValueOnce(Response.json({ id: record.id, version: 3, values }))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  await expect(patch.changeMembers('people', [member])).rejects.toMatchObject({ status: 400, code: 'validation_failed' })
+  await expect(patch.changeMembers('people', [{ ...member, add: true }])).resolves.toMatchObject({ object: record.object, values })
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(fetch.mock.calls[1][0]).toBe(members + '/delta')
+  const target = { object: member.object, id: member.id }
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ version: 3, add: [], remove: [target] })
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ version: 3, add: [target], remove: [] })
+})
+
+it.each(['network', 'malformed', 'stale', 'conflict', 'unavailable'])('blocks the queue on %s without assuming the write succeeded', async failure => {
+  const fetch = vi.fn()
+  if (failure === 'network') fetch.mockRejectedValueOnce(new TypeError('Connection lost'))
+  if (failure === 'malformed') fetch.mockResolvedValueOnce(new Response(null, { status: 204 }))
+  if (failure === 'stale') fetch.mockResolvedValueOnce(saved(2))
+  if (failure === 'conflict') fetch.mockResolvedValueOnce(new Response(null, { status: 409 }))
+  if (failure === 'unavailable') fetch.mockResolvedValueOnce(new Response(null, { status: 503 }))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  const edit = failure === 'network' ? patch({ name: 'West' }) : patch.changeMembers('people', [member])
+  const queued = patch({ name: 'North' })
+  const failureReason = await edit.catch((error: unknown) => error)
+  expect(recordNeedsReload(failureReason)).toBe(true)
+  if (failure === 'conflict') expect(failureReason).toMatchObject({ status: 409 })
+  await expect(queued).rejects.toBe(failureReason)
+  patch.observe({ id: record.id, version: 6, values: {} })
+  await expect(patch.changeMembers('people', [member])).rejects.toBe(failureReason)
+  expect(fetch).toHaveBeenCalledOnce()
+})
+
+it.each([5, 6])('keeps the complete live row at version %i when HTTP arrives late', async version => {
+  let resolve!: (response: Response) => void
+  const promise = new Promise<Response>(accept => { resolve = accept })
+  const fetch = vi.fn().mockReturnValueOnce(promise).mockResolvedValueOnce(saved(7))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  const first = patch({ ownerId: member.id })
+  const second = patch({ name: 'North' })
+  await Promise.resolve()
+  const live = {
+    id: record.id, version, values: { ownerName: 'Restricted' },
+    relatedValues: { 'owner.email': null }, ruleStates: { name: { required: true } },
+    relationAccess: { owner: { canOpen: false, avatar: { id: member.id, width: 10, height: 10 } } },
+  }
+  patch.observe(live)
+  patch.observe({ id: record.id, version: 4, values: {} })
+  patch.observe({ id: member.id, version: 15, values: {} })
+  resolve(Response.json({ id: record.id, version: 5, values: { ownerId: member.id, ownerName: 'Before' },
+    relationAccess: { owner: { canOpen: true } } }))
+  await expect(first).resolves.toEqual({ ...live, object: record.object })
+  await expect(second).resolves.toMatchObject({ version: 7 })
+  expect(JSON.parse(fetch.mock.calls[1][1].body).version).toBe(version)
+})
+
+it('checks a queued field against intervening changes before using the latest version', async () => {
+  let finish!: (response: Response) => void
+  const fetch = vi.fn().mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve }))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  patch.observe({ id: record.id, version: 3, values: { name: 'Old' } })
+  const first = patch({ amount: 10 })
+  const queued = patch({ name: 'Local' }, row => row.values.name === 'Old')
+  await Promise.resolve()
+  patch.observe({ id: record.id, version: 5, values: { name: 'Remote' } })
+  finish(saved(4))
+  await first
+  await expect(queued).rejects.toMatchObject({ status: 409 })
+  expect(fetch).toHaveBeenCalledOnce()
+})
+
+it('combines duplicate pending commits without swallowing a deliberate revert', async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(saved(4)).mockResolvedValueOnce(saved(5)).mockResolvedValueOnce(saved(6))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  const first = patch({ amountCurrency: 'EUR', amountValue: '8' })
+  const duplicate = patch({ amountValue: '8', amountCurrency: 'EUR' })
+  const second = patch({ amountValue: '10' })
+  const revert = patch({ amountCurrency: 'EUR', amountValue: '8' })
+  const results = await Promise.all([first, duplicate, second, revert])
+  expect(results.map(row => row?.version)).toEqual([4, 4, 5, 6])
+  expect(fetch).toHaveBeenCalledTimes(3)
+})
+
+it('preserves related fields including null and rule state overrides on card and query reads', async () => {
+  const row = {
+    id: record.id, version: 2, values: {}, relatedValues: { 'owner.phone': null, 'owner.office.city': 'Moscow' },
+    ruleStates: { stage: { visible: false, editable: false, required: true, optionKeys: [] } },
+  }
+  const scope = new AbortController()
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json(row)).mockResolvedValueOnce(Response.json({ items: [row] }))
+  vi.stubGlobal('fetch', fetch)
+  const relatedFields = ['owner.phone', 'owner.office.city']
+  const result = await getRecord(record.object, record.id, { relatedFields }, scope.signal)
+  expect(result).toEqual({ ...row, object: record.object })
+  const [url, init] = fetch.mock.calls[0]
+  expect(new URL(url, 'http://localhost').searchParams.get('relatedFields')).toBe(relatedFields.join(','))
+  expect(init.signal).toBe(scope.signal)
+  const query = { fields: [], relatedFields }
+  const page = await queryRecords(record.object, query, record.csrfToken, scope.signal)
+  expect(page.items).toEqual([result])
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual(query)
+  expect(fetch.mock.calls[1][1].signal).toBe(scope.signal)
+})
+
+it('cancels the queue when its editing session ends', async () => {
+  const scope = new AbortController()
+  const fetch = vi.fn().mockResolvedValueOnce(saved(5))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record, scope.signal)
+  const edit = patch({ name: 'North' })
+  const second = patch({ name: 'South' })
+  await Promise.resolve()
+  expect(fetch.mock.calls[0][1].signal).toBe(scope.signal)
+  scope.abort()
+  const result = await Promise.allSettled([edit, second])
+  expect(result.map(item => item.status)).toEqual(['rejected', 'rejected'])
+  expect(fetch).toHaveBeenCalledOnce()
+})
+
+it('keeps the root when paging linked discussion files and distinguishes missing and zero totals', async () => {
+  const comments = { kind: 'comments', field: '$comment' }
+  const file = { kind: 'file', id: '1ab9f7fe-b1a3-4f98-8577-595e578efe31', name: 'Note.txt', size: 0 }
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ items: [comments], total: 1, maxDepth: 4 }))
+    .mockResolvedValueOnce(Response.json({ items: [file], maxDepth: 4, nextOffset: 3 }))
+    .mockResolvedValueOnce(Response.json({ items: [], total: 0 }))
+    .mockResolvedValueOnce(Response.json({ items: [] }))
+  vi.stubGlobal('fetch', fetch)
+  expect(await queryAttachmentTree(record, { includeTotal: true })).toEqual({ items: [comments], total: 1, maxDepth: 4 })
+  const folder = { path: [{ field: 'client', object: 'Company', id: '34bc6faf-0524-456e-a9a8-b213a9ef767a' }],
+    field: comments.field, offset: 2, limit: 1 }
+  expect(await queryAttachmentTree(record, folder)).toEqual({ items: [file], maxDepth: 4, nextOffset: 3 })
+  expect(fetch).toHaveBeenNthCalledWith(2, path + '/attachment-tree', expect.objectContaining({
+    method: 'POST', body: JSON.stringify(folder),
+  }))
+  expect(await queryCardTasks(record, { includeTotal: true })).toEqual({ items: [], total: 0 })
+  expect(await queryCardTasks({ ...record, object: 'Task' }, {})).toEqual({ items: [] })
+  expect(fetch).toHaveBeenNthCalledWith(3, '/api/web/tasks/query', expect.objectContaining({
+    body: JSON.stringify({ scope: 'context', object: record.object, id: record.id, includeTotal: true }),
+  }))
+  expect(fetch).toHaveBeenNthCalledWith(4, '/api/web/tasks/query', expect.objectContaining({
+    body: JSON.stringify({ scope: 'children', id: record.id }),
+  }))
+})

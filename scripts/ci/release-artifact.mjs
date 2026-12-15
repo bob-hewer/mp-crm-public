@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { parseVersion } from './version.mjs';
 import { imageDigest } from './publish-release.mjs';
 
 const requireState = (condition, message) => {
@@ -31,16 +32,25 @@ export function verifyCandidate(run, reference, head) {
       inspected.RepoDigests?.includes(reference),
     'Pulled production candidate does not match its commit and digest',
   );
+  const version = inspected.Config.Labels['org.opencontainers.image.version'];
+  parseVersion(version);
   run('docker', [
     'run',
     '--rm',
     '--network',
     'none',
     '--entrypoint',
-    'python',
+    '/bin/sh',
     reference,
-    '-c',
-    "import importlib.metadata; import mp_crm.bootstrap.application; from pathlib import Path; assert importlib.metadata.version('mp-crm-server'); assert Path('/app/client/dist/index.html').is_file(); assert Path('/usr/bin/caddy').is_file(); assert Path('/etc/caddy/Caddyfile').is_file()",
+    '-ec',
+    [
+      'test "$(mpcrm version)" = "mpcrm version $1"',
+      'test -s /usr/share/mpcrm/web/index.html',
+      'test -s /usr/share/mpcrm/catalog.json',
+      'MP_CRM_HOST=localhost caddy validate --config /etc/caddy/Caddyfile',
+    ].join(' && '),
+    'verify',
+    version,
   ]);
   return { commit: head, reference, imageId: inspected.Id };
 }

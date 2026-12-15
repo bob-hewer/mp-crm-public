@@ -1,0 +1,216 @@
+package schema
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"reflect"
+	"slices"
+
+	"mpcrm/internal/core/metadata"
+)
+
+// CheckTransition runs while holding the migration lock. A storage-equivalent
+// rename or a changed relation allowlist is still a change to existing values.
+// Interpretation changes need an explicit conversion and are refused here.
+func CheckTransition(previous, next []byte) error {
+	before, err := metadata.DecodeDefinitions(previous)
+	if err != nil {
+		return fmt.Errorf("decode applied metadata: %w", err)
+	}
+	after, err := metadata.DecodeDefinitions(next)
+	if err != nil {
+		return fmt.Errorf("decode proposed metadata: %w", err)
+	}
+	// User's protected inverse is introduced with its factory membership object.
+	// Older business objects could use the same name and even the same edge
+	// shape. Adopting their existing user links would silently grant authority.
+	for _, membership := range []struct{ field, object string }{{"roles", "Role"}, {"groups", "Group"}} {
+		was := before.Objects["User"].Relations[membership.field]
+		now := after.Objects["User"].Relations[membership.field]
+		if _, exists := before.Objects[membership.object]; exists && was.InverseOf == "" && now.InverseOf == "users" {
+			return fmt.Errorf("existing %s object conflicts with factory membership and requires an explicit migration", membership.object)
+		}
+	}
+	for key, old := range before.FieldTypes {
+		updated, ok := after.FieldTypes[key]
+		if !ok || old.Collection != updated.Collection || old.Relation != updated.Relation || !reflect.DeepEqual(old.Attributes, updated.Attributes) {
+			return fmt.Errorf("type %s changed its value contract and requires a migration", key)
+		}
+		for name, setting := range old.Settings {
+			next, exists := updated.Settings[name]
+			if !exists || !reflect.DeepEqual(setting, next) {
+				return fmt.Errorf("changing the declaration of %s.%s requires a migration", key, name)
+			}
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(before.Objects)) {
+		old := before.Objects[key]
+		updated, ok := after.Objects[key]
+		if !ok {
+			return migrationRequired(key, fmt.Errorf("removing object %s requires a migration", key))
+		}
+		if err := stableSettings(key, "", old.Settings, updated.Settings, nil); err != nil {
+			return fmt.Errorf("object %s: %w", key, err)
+		}
+		for _, name := range slices.Sorted(maps.Keys(old.Fields)) {
+			field := old.Fields[name]
+			newField, ok := updated.Fields[name]
+			if !ok {
+				return migrationRequired(key, fmt.Errorf("removing %s.%s requires a migration", key, name), "fields", name)
+			}
+			if newField.Type != field.Type {
+				return migrationRequired(key, fmt.Errorf("retyping %s.%s requires a migration", key, name), "fields", name, "type")
+			}
+			ft := before.FieldTypes[field.Type]
+			if err := stableSettings(key, name, field.Settings, newField.Settings, &ft); err != nil {
+				return fmt.Errorf("field %s.%s: %w", key, name, err)
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(old.Relations)) {
+			r := old.Relations[name]
+			current := updated.Relations[name]
+			if r.InverseOf != current.InverseOf {
+				return migrationRequired(key, fmt.Errorf("changing the storage owner of %s.%s requires a migration", key, name), "relations", name, "inverseOf")
+			}
+			targets := current.Targets
+			for _, target := range r.Targets {
+				if !slices.Contains(targets, target) {
+					return migrationRequired(key, fmt.Errorf("removing target %s from %s.%s requires a migration", target, key, name), "relations", name, "targets")
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func migrationRequired(object string, err error, path ...string) error {
+	reason := metadata.InvalidSetting("migration_required", nil, err)
+	return metadata.AtObjectSource(object, metadata.AtSourcePath(metadata.SourcePointer(path...), reason))
+}
+
+// Reject changes which could reinterpret or invalidate existing data until a
+// conversion is available. Management permissions are checked by the loader.
+func stableSettings(object, field string, before, after map[string]json.RawMessage, ft *metadata.FieldType) error {
+	keys := map[string]bool{}
+	for key := range before {
+		keys[key] = true
+	}
+	for key := range after {
+		keys[key] = true
+	}
+	for _, key := range slices.Sorted(maps.Keys(keys)) {
+		old, next := before[key], after[key]
+		if string(old) == string(next) || key == "label" || key == "description" {
+			continue
+		}
+		if ft == nil && key == "optionCatalogs" {
+			var prev, candidate map[string]json.RawMessage
+			if len(old) == 0 {
+				continue
+			}
+			if json.Unmarshal(old, &prev) == nil && json.Unmarshal(next, &candidate) == nil {
+				keep := true
+				for id, items := range prev {
+					if !retainsOptions(items, candidate[id], true) {
+						keep = false
+						break
+					}
+				}
+				if keep {
+					continue
+				}
+			}
+		}
+		if ft != nil && key == "optionSource" {
+			var previous, proposed struct{ CatalogID string }
+			if len(old) > 0 && json.Unmarshal(old, &previous) != nil || len(next) > 0 && json.Unmarshal(next, &proposed) != nil || previous.CatalogID != proposed.CatalogID {
+				return migrationRequired(object, fmt.Errorf("changing option catalog requires conversion"), "fields", field, "settings", key)
+			}
+		}
+		if ft == nil && key == "pipeline" {
+			// The enum storage stays unchanged. Activation checks all current
+			// values, including archived rows, and enforces the candidate limits.
+			continue
+		}
+		if ft == nil && key == "indexes" {
+			// The SQL planner checks existing rows while installing each key.
+			continue
+		}
+		if ft == nil && key == "archived" {
+			continue
+		}
+		if ft == nil && key == "titleField" {
+			// The configured display field does not identify a stored record.
+			continue
+		}
+		if ft != nil {
+			if decl, declared := ft.Settings[key]; declared {
+				switch key {
+				case "options":
+					if (decl.Kind == "textList" || decl.Kind == "optionList") && retainsOptions(old, next, false) {
+						continue
+					}
+				case "access", "systemManaged", "pipelineRole", "pipelinePolicyRevision", "workflowService", "version":
+					// Internal contracts are established at creation. Reinterpreting
+					// accepted values (in particular credentials) needs a conversion.
+				default:
+					// Ordinary settings configure the field. The SQL planner separately
+					// checks any requested constraint against the actual stored rows.
+					continue
+				}
+			}
+		}
+		err := fmt.Errorf("changing setting %s requires a migration", key)
+		if ft == nil {
+			return migrationRequired(object, err, "settings", key)
+		}
+		return migrationRequired(object, err, "fields", field, "settings", key)
+	}
+	return nil
+}
+
+// An existing finite list can be reordered or extended without invalidating
+// a stored key. Introducing a first inline list may narrow an unrestricted
+// field. A shared UUID already names a finite list, even when it is empty.
+func retainsOptions(before, after json.RawMessage, shared bool) bool {
+	index := func(raw json.RawMessage) (map[string]string, bool) {
+		var items []json.RawMessage
+		if json.Unmarshal(raw, &items) != nil || items == nil || !shared && len(items) == 0 {
+			return nil, false
+		}
+		options := make(map[string]string, len(items))
+		for _, item := range items {
+			var key, id string
+			if json.Unmarshal(item, &key) != nil {
+				var opt struct {
+					Key string
+					ID  string
+				}
+				if json.Unmarshal(item, &opt) != nil {
+					return nil, false
+				}
+				key, id = opt.Key, opt.ID
+			}
+			if _, dup := options[key]; dup || key == "" {
+				return nil, false
+			}
+			options[key] = id
+		}
+		return options, true
+	}
+	old, ok := index(before)
+	if !ok {
+		return false
+	}
+	next, ok := index(after)
+	if !ok {
+		return false
+	}
+	for key, id := range old {
+		if newID, exists := next[key]; !exists || id != newID {
+			return false
+		}
+	}
+	return true
+}

@@ -1,0 +1,15 @@
+{
+  "tags": "Tags",
+  "addTag": "Add tag",
+  "tagName": "Tag name",
+  "createTag": "Create “{name}”",
+  "removeTag": "Remove tag {name}",
+  "alreadyLinked": "Tag already added",
+  "noTags": "Enter a tag name",
+  "priority": "Priority",
+  "none": "No priority",
+  "low": "Low",
+  "normal": "Normal",
+  "high": "High",
+  "urgent": "Urgent"
+}

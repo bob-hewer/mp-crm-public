@@ -1,0 +1,93 @@
+package recordhttp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/tasks"
+)
+
+type taskWebRepo struct{ records.Repository }
+
+func (taskWebRepo) TaskWorkspace(_ context.Context, _ access.Principal, q tasks.Query) (tasks.Page, error) {
+	if q.Scope != "inbox" || q.Limit != 7 {
+		return tasks.Page{}, records.ErrInvalid
+	}
+	page := tasks.Page{Items: []records.Row{}}
+	if q.IncludeTotal {
+		page.Total = new(int64)
+	}
+	return page, nil
+}
+
+func (taskWebRepo) TaskPlan(_ context.Context, _ access.Principal, edits []tasks.Edit, preview bool) (tasks.Page, error) {
+	if !preview || len(edits) != 1 || edits[0].Version != 2 {
+		return tasks.Page{}, records.ErrInvalid
+	}
+	return tasks.Page{Items: []records.Row{{ID: edits[0].ID}}}, nil
+}
+
+func (taskWebRepo) TaskContext(context.Context, access.Principal, string, int64, records.Ref, bool) error {
+	return nil
+}
+
+func (taskWebRepo) TaskSeen(context.Context, access.Principal, string, int64) error { return nil }
+
+func TestTaskRoutesRequireExplicitTypedRequests(t *testing.T) {
+	id := records.NewID()
+	plan := `{"changes":[{"id":"` + id + `","version":2,"values":{"position":3}}]}`
+	for _, tc := range []struct {
+		op, body string
+		valid    bool
+	}{
+		{"query", `{"scope":"inbox","limit":7}`, true},
+		{"query", `{"scope":"inbox","limit":0}`, false},
+		{"query", `{"scope":"inbox","limit":7,"owner":"self"}`, false},
+		{"query", `{"scope":"inbox","limit":7,"includeTotal":null}`, false},
+		{"query", `{"scope":"inbox","limit":7,"includeTotal":1}`, false},
+		{"query", `{"scope":"inbox","limit":7,"includeTotal":"true"}`, false},
+		{"preview", plan, true}, {"apply", plan, false}, {"preview", `{"changes":[]}`, false},
+		{"seen", `{"id":"` + id + `","version":2}`, true},
+		{"context", `{"id":"` + id + `","version":2,"object":"Note","recordId":"` + records.NewID() + `","remove":false}`, true},
+	} {
+		path := "/tasks/" + tc.op
+		route, ok := Match(path)
+		if !ok || !route.BrowserOnly() || route.Methods != "POST" {
+			t.Fatal(path, route)
+		}
+		req := httptest.NewRequest("POST", path, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		h := Handler{Repository: taskWebRepo{}}
+		_, err := h.Execute(httptest.NewRecorder(), req, access.Principal{}, route)
+		if tc.valid && err != nil || !tc.valid && !errors.Is(err, records.ErrInvalid) {
+			t.Fatal(tc, err)
+		}
+	}
+}
+
+func TestTaskQueryOptionalTotal(t *testing.T) {
+	h := Handler{Repository: taskWebRepo{}}
+	route, _ := Match("/tasks/query")
+	for _, tc := range []struct{ body, want string }{
+		{`{"scope":"inbox","limit":7}`, `{"items":[]}`},
+		{`{"scope":"inbox","limit":7,"includeTotal":false}`, `{"items":[]}`},
+		{`{"scope":"inbox","limit":7,"includeTotal":true}`, `{"items":[],"total":0}`},
+	} {
+		req := httptest.NewRequest("POST", "/tasks/query", strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		res, err := h.Execute(httptest.NewRecorder(), req, access.Principal{}, route)
+		if err != nil || res.Status != 200 {
+			t.Fatal(tc.body, res.Status, err)
+		}
+		raw, err := json.Marshal(res.Body)
+		if err != nil || string(raw) != tc.want {
+			t.Errorf("%s returned %s, want %s: %v", tc.body, raw, tc.want, err)
+		}
+	}
+}

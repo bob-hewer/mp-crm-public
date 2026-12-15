@@ -9,7 +9,7 @@ import {
   verifiedRun,
   verifyTag,
 } from './publish-release.mjs';
-import { pythonVersion, releaseChannel } from './version.mjs';
+import { releaseChannel } from './version.mjs';
 import { deploymentName, sha256 } from './deployment-artifact.mjs';
 
 const head = 'a'.repeat(40);
@@ -28,12 +28,9 @@ const ci = {
 const notes = '### Added\n\n- Include the first public build.\n';
 
 function manifestFiles(version) {
-  const python = pythonVersion(version);
   return {
     'package.json': JSON.stringify({ version }),
-    'app/package.json': JSON.stringify({ version }),
-    'app/server/pyproject.toml': `version = "${python}"\r\n`,
-    'app/server/uv.lock': `[[package]]\nname = "mp-crm-server"\nversion = "${python}"\n`,
+    'mp-frontend/package.json': JSON.stringify({ version }),
     'CHANGELOG.md': `# Changelog\n\n## ${version} - 2026-12-03\n\n${notes}\n## 0.0.1\n\n- An unrelated release.\n`,
   };
 }
@@ -233,15 +230,15 @@ function fixture(overrides = {}) {
   return { run, read: (path) => files[path], writes, publishedRelease };
 }
 
-test('publication checks semver and PEP 440 in both manifests and the named lock package', () => {
+test('publication checks semver in the product and frontend manifests', () => {
   const version = '0.1.0-alpha.1';
   const { read } = fixture({ version });
   assert.equal(publicationVersion(read), version);
   assert.throws(
     () =>
       publicationVersion((path) =>
-        path.endsWith('uv.lock')
-          ? '[[package]]\nname = "other"\nversion = "0.1.0a1"'
+        path === 'mp-frontend/package.json'
+          ? JSON.stringify({ version: '0.1.0-alpha.2' })
           : read(path),
       ),
     /version differs/,
