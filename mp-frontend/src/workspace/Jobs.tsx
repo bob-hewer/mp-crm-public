@@ -14,7 +14,7 @@ import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { RecordTable, type RecordColumns } from '../ui/records/RecordTable'
 import { Choice, TextEntry } from './BuilderFields'
 import { JobEditor } from './JobEditor'
-import { ExportEditor, Queues, Schedules } from './JobSettings'
+import { ExportEditor, groupLabel, Queues, Schedules } from './JobSettings'
 import { groups, handler, run, states, useJobData, useRefreshJobs, type Run } from './jobs-model'
 import { Navigation, OperationDialog, projectedText, useOperations, type OperationsProps } from './Operations'
 import { quiet } from './runtime'
@@ -22,21 +22,28 @@ import { quiet } from './runtime'
 const tabs = { runs: IconHistory, mine: IconDatabaseExport, queues: IconListDetails, schedules: IconCalendarClock }
 const output = z.object({ number: z.int().positive().nullable(), rows: recordRow.array() })
 
-export function Jobs({ canManage = true, canRead = true, ...props }: OperationsProps & { canManage?: boolean; canRead?: boolean }) {
+export function Jobs({ canManage = true, canRead = true, canCreate = true, ...props }: OperationsProps & {
+  canManage?: boolean; canRead?: boolean; canCreate?: boolean
+}) {
   const { dark } = props
-  const { op, i18n } = useOperations(dark)
+  const { op, i18n, action } = useOperations(dark)
   const [selected, select] = useState('runs')
+  const [editing, edit] = useState(false)
   const allowed = Object.entries(tabs).filter(([key]) =>
     key === 'mine' || canRead || (key === 'schedules' && canManage))
   const tab = allowed.some(([key]) => key === selected) ? selected : canManage ? 'schedules' : 'mine'
   return <FieldSet usage="admin" locale={i18n.locale}>
     <section className="@container min-h-0 flex-1 overflow-auto p-3 sm:p-5" aria-label={op('jobs')}>
       <Tabs.Root value={tab} onValueChange={select} className="mx-auto grid max-w-7xl gap-3">
-        <h1 className="text-xl font-semibold">{op('jobs')}</h1>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-xl font-semibold">{op('jobs')}</h1>
+          {canCreate && <ButtonControl label={op('newJob')} appearance={action} onClick={() => edit(true)} />}
+        </div>
         <ViewTabList label={op('jobs')} variant="pill" dark={dark}>
           {allowed.map(([key, icon]) =>
             <ViewTab key={key} value={key} icon={icon} name={op(key)} active={tab === key} />)}
         </ViewTabList>
+        {tab !== 'queues' && <p className="text-sm text-muted">{op(tab + 'Help')}</p>}
         {canRead && <Tabs.Panel value="runs" className="min-w-0"><Runs {...props} mine={false} /></Tabs.Panel>}
         <Tabs.Panel value="mine" className="min-w-0"><Runs {...props} mine /></Tabs.Panel>
         {canRead && <Tabs.Panel value="queues" className="min-w-0"><Queues {...props} canManage={canManage} /></Tabs.Panel>}
@@ -44,6 +51,7 @@ export function Jobs({ canManage = true, canRead = true, ...props }: OperationsP
           <Schedules {...props} canRead={canRead} canManage={canManage} />
         </Tabs.Panel>}
       </Tabs.Root>
+      {canCreate && editing && <JobEditor {...props} close={() => edit(false)} />}
     </section>
   </FieldSet>
 }
@@ -79,20 +87,20 @@ function Runs({ dark, csrfToken, mine }: OperationsProps & { mine: boolean }) {
           issue={invalid ? op('invalidId') : undefined} change={id => { setSchedule(id.trim()); go(0) }} />
       </div> : <div className="grid min-w-0 flex-1 gap-2 @xl:grid-cols-2">
         <Choice dark={dark} label={op('group')} items={['all', ...(choices.data?.map(item => item.id) ?? [])]}
-          value={group} display={key => key === 'all' ? op(key) : key} change={value => { setGroup(value); go(0) }} />
+          value={group} display={key => key === 'all' ? op(key) : groupLabel(key, op)} change={value => { setGroup(value); go(0) }} />
         <Choice dark={dark} label={op('state')} items={['all', ...states]} value={state}
           display={op} change={value => { setState(value); go(0) }} />
       </div>}
       <ButtonControl label={t('reload')} iconOnly leading={<IconRefresh />} appearance={action}
         disabled={list.isFetching || invalid} onClick={() => { cancel.reset(); void refresh() }} />
-      <ButtonControl label={op(mine ? 'exportNow' : 'newJob')} appearance={primary} onClick={() => create(true)} />
+      {mine && <ButtonControl label={op('exportNow')} appearance={primary} onClick={() => create(true)} />}
     </div>
     {error && <Alert dark={dark} tone="error" title={problem(error)} />}
     {!invalid && !list.isError && (list.isPending ? <p role="status">{t('loading')}</p> :
       <RecordTable data={list.data.slice(0, pageSize)} rowId={row => row.id}
         label={op(mine ? 'mine' : 'runs')} emptyLabel={op('noJobs')} columns={[
           { id: 'handler', header: op('handler'), cell: ({ row }) =>
-            <>{handler(row.original.kind, op)}<div className="text-xs text-muted">{row.original.group}</div></> },
+            <>{handler(row.original.kind, op)}<div className="text-xs text-muted">{groupLabel(row.original.group, op)}</div></> },
           { id: 'state', header: op('state'), cell: ({ row }) => op(row.original.state) },
           { id: 'attempts', header: op('attempts'), cell: ({ row }) => row.original.attempts },
           { id: 'runAt', header: op('runAt'), cell: ({ row }) => date(row.original.runAt || row.original.createdAt) },
@@ -107,8 +115,7 @@ function Runs({ dark, csrfToken, mine }: OperationsProps & { mine: boolean }) {
       previous={offset ? () => go(offset - pageSize) : undefined}
       next={(list.data?.length ?? 0) > pageSize && offset < 1_000_000 ? () => go(offset + pageSize) : undefined} />
     {detail && <RunDetails dark={dark} row={detail} mine={mine} close={() => open(undefined)} />}
-    {creating && (mine ? <ExportEditor dark={dark} csrfToken={csrfToken} manual close={close} /> :
-      <JobEditor dark={dark} csrfToken={csrfToken} close={close} />)}
+    {creating && mine && <ExportEditor dark={dark} csrfToken={csrfToken} manual close={close} />}
     {toCancel && <MessageDialog open dark={dark} size="md" tone="warning" title={op('stopHelp')} description={toCancel}
       onClose={() => confirm(undefined)} cancelLabel={t('cancel')}
       confirm={{ label: t('confirm'), onClick: () => { cancel.mutate(toCancel); confirm(undefined) } }} />}

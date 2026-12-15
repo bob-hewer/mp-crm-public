@@ -1,9 +1,13 @@
 package transfer
 
 import (
+	"cmp"
+	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"mpcrm/internal/core/records"
 )
@@ -46,6 +50,20 @@ func (stages taskBoardStages) status(values map[string]any) string {
 
 const inactiveBoardPosition = "columnMismatch"
 
+func sourceBoardColumn(value any, choices []string, boolean, taskStage bool) (string, bool) {
+	if value == nil {
+		return "u", true
+	}
+	status, ok := value.(string)
+	if checked, flag := value.(bool); flag && boolean {
+		status, ok = strconv.FormatBool(checked), true
+	}
+	if !ok || !taskStage && !slices.Contains(choices, status) {
+		return "", false
+	}
+	return "v:" + status, true
+}
+
 func (b *presentationBuilder) boardPosition(owner, key string, values, rows map[string]any, rank int64, stages taskBoardStages) (BoardPosition, string) {
 	if owner == "" || key == "" {
 		return BoardPosition{}, "unsupportedField"
@@ -65,18 +83,11 @@ func (b *presentationBuilder) boardPosition(owner, key string, values, rows map[
 		return BoardPosition{}, "unknownOption"
 	}
 	value, present := source[key]
-	current := "u"
 	taskStage := owner == "Task" && key == "stageId"
-	if value != nil {
-		status, ok := value.(string)
-		if checked, boolean := value.(bool); boolean {
-			kind, _, known := b.cat.RecordField(object, field)
-			status, ok = strconv.FormatBool(checked), known && kind.Type == "boolean"
-		}
-		if !ok || !taskStage && !slices.Contains(choices, status) {
-			return BoardPosition{}, "unknownOption"
-		}
-		current = "v:" + status
+	kind, _, _ := b.cat.RecordField(object, field)
+	current, ok := sourceBoardColumn(value, choices, kind.Type == "boolean", taskStage)
+	if !ok {
+		return BoardPosition{}, "unknownOption"
 	}
 	target := current
 	if taskStage {
@@ -94,31 +105,68 @@ func (b *presentationBuilder) boardPosition(owner, key string, values, rows map[
 		return BoardPosition{}, "unknownOption"
 	}
 	if column != current {
-		return BoardPosition{}, inactiveBoardPosition
+		return BoardPosition{object, field, current, id, 0}, inactiveBoardPosition
 	}
 	return BoardPosition{object, field, target, id, rank}, ""
 }
 
-// V1 ordered a board by manual rank. A configured record sort is the
-// automatic fallback only where there is no position to preserve.
-func (b *presentationBuilder) boardMode(d *display, object string) {
-	tabs := d.tabs[object]
-	field, _ := tabs["board"]["groupBy"].(string)
-	hasSort := tabs["table"]["sort"] != nil
-	if d.base != nil {
-		if field == "" {
-			field, _ = d.base.tabs[object]["board"]["groupBy"].(string)
-		}
-		if !hasSort {
-			return
-		}
-	}
-	if field == "" {
+// V1 sorted manual lanes by rank NULLS LAST, identity.created_at and ID.
+// The native board breaks ties by ID, so materialize that order once during
+// import. Only a position which joined its current source column can lead.
+func (b *presentationBuilder) completeBoardOrder(object, field string, rows map[string]any, positions map[[3]string]int) {
+	choices, valid := b.boardOptions(object, field)
+	if !valid || len(rows) == 0 {
 		return
 	}
-	mode := "manual"
-	if hasSort && !b.rankedBoards[[2]string{object, field}] {
-		mode = "automatic"
+	kind, _, _ := b.cat.RecordField(object, field)
+	type card struct {
+		id      string
+		created time.Time
+		rank    int64
 	}
-	d.tab(object, "board")["boardOrder"] = mode
+	columns := map[string][]card{}
+	for id, row := range rows {
+		identity := property(row, "identity")
+		value, present := property(row, "values")[field]
+		if !present || identity["deleted_at"] != nil || !records.ValidID(id) {
+			continue
+		}
+		column, ok := sourceBoardColumn(value, choices, kind.Type == "boolean", false)
+		if !ok {
+			continue
+		}
+		created, err := time.Parse(time.RFC3339Nano, stringValue(identity, "created_at"))
+		index, ranked := positions[[3]string{object, field, id}]
+		if err != nil && !ranked {
+			// Partial exports without timestamps supply no order to preserve.
+			continue
+		}
+		item := card{id: id, created: created}
+		if ranked {
+			item.rank = b.BoardPositions[index].Rank
+		}
+		columns[column] = append(columns[column], item)
+	}
+	for _, column := range slices.Sorted(maps.Keys(columns)) {
+		cards := columns[column]
+		slices.SortFunc(cards, func(a, b card) int {
+			if (a.rank == 0) != (b.rank == 0) {
+				return cmp.Compare(b.rank, a.rank)
+			}
+			return cmp.Or(cmp.Compare(a.rank, b.rank), a.created.Compare(b.created), strings.Compare(a.id, b.id))
+		})
+		var previous int64
+		for i, item := range cards {
+			// Keep existing ranks where possible and reserve one integer
+			// for each remaining card, even near the bigint upper bound.
+			rank := min(max(item.rank, previous+1), math.MaxInt64-int64(len(cards)-i-1))
+			previous = rank
+			if item.rank != 0 {
+				index := positions[[3]string{object, field, item.id}]
+				b.BoardPositions[index].Rank = rank
+			} else {
+				b.BoardPositions = append(b.BoardPositions, BoardPosition{object, field, column, item.id, rank})
+			}
+		}
+	}
 }

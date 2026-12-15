@@ -150,11 +150,16 @@ The active metadata catalog keeps separate policies for [storage purposes](../..
 | `files/files` | General can create and read files. |
 | `files/backups`, `files/logs` | General has no access. Each purpose can be granted separately. |
 | `admin/metadata` | A role can be granted `read` for the object manager and `update` for publishing object definitions. |
-| `admin/jobs` | `read` permits inspecting queue settings, run summaries and statistics. `update` permits changing queue capacity, release policy and schedules. Owners can [inspect their own bulk runs](GO_JOBS_API.md#bulk-imports-and-exports) independently. |
+| `admin/jobs` | `read` permits inspecting [queues, runs and schedules](GO_JOBS_API.md#operating-the-queues). `update` permits adding queues and changing group settings and schedules. `create` permits [deferring a single record update](RECORDS.md#selecting-and-changing-multiple-records) under the caller’s record permissions. Owners can [inspect their own bulk runs](GO_JOBS_API.md#bulk-imports-and-exports) independently. |
+| `admin/audit` | `read` opens the [cross-object audit log](GO_HISTORY.md#administrative-audit). Each entry still requires record and history access. |
 | `admin/storage` | A role can be granted `read` for connection and assignment settings and `update` to change them. Responses never include connection credentials. |
 | `admin/crm`, `admin/tasks` | General receives both module entry grants. Each module has an independent `read` action. |
-| `admin/actions` | `read`, `create` and `update` govern [manual action settings](GO_WORKFLOWS.md#editing-and-running-in-the-browser). Graph editing and publication require a human administrator. |
+| `admin/actions` | `read`, `create` and `update` govern [manual action settings](GO_WORKFLOWS.md#editing-and-running-in-the-browser). Graph editors also need the corresponding action grant to add or change a manual launch option. |
+| `admin/automations` | `read` exposes complete workflow drafts. `create` starts a draft and `update` edits an existing one. |
+| `admin/triggers`, `admin/webhooks` | [Publishing or deactivating a workflow](GO_WORKFLOWS.md#publish-a-process) requires `automations.read`, `automations.update` and `triggers.update`. A live or newly activated inbound webhook also requires `webhooks.update`. |
 | `admin/apiKeys` | `read` lists [keys](INTEGRATIONS.md#api-key-lifecycle), `create` issues a key and `update` rotates or revokes one and manages [outgoing subscriptions](GO_WEBHOOKS.md). |
+
+For roles accepted before the introduction of `jobs.create`, migration preserves the ability to defer record edits unless the role explicitly disables it. The upgrade grants no queue administration, audit or workflow management access. On a fresh installation General has none of these grants.
 
 The [record authorization layer](../../mp-backend/internal/core/metadata/record_access.go) checks the module before applying object grants. Tasks covers Task, TaskFolder, TaskList, TaskBoard, TaskTag, TaskType, PlanningResource, ResourceSection, ResourceWorkingHours, Booking and Occupancy. User, Role and Group are shared identity objects with independent policies. All other record objects require CRM. A module grant and an object grant may come from different memberships. Without the module grant even an explicit object grant cannot open its records. Entering a module alone gives no access to its records.
 

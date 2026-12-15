@@ -39,7 +39,6 @@ func (d *display) tab(object, kind string) map[string]any {
 }
 func (b *presentationBuilder) addDisplay(d *display) error {
 	for object, tabs := range d.tabs {
-		b.boardMode(d, object)
 		d.workspace["recordViews."+object] = entityJSON(map[string]any{"tabs": tabs})
 	}
 	for _, entry := range []ImportedPreferences{{preferences.Theme, d.user, d.theme}, {preferences.Workspace, d.user, d.workspace}} {
@@ -767,8 +766,8 @@ func (b *presentationBuilder) personal(data []byte, sections map[string][]byte, 
 	return nil
 }
 
-func (b *presentationBuilder) boardSettings(data []byte, d *display, sections map[string][]byte) error {
-	settings, err := jsonutil.ParseObject(data)
+func (b *presentationBuilder) boardSettings(d *display, sections map[string][]byte) error {
+	settings, err := sectionRows(sections, "settings")
 	if err != nil {
 		return SectionError("legacy_setting")
 	}
@@ -777,8 +776,8 @@ func (b *presentationBuilder) boardSettings(data []byte, d *display, sections ma
 	fallback := map[string]string{}
 	rows := map[string]map[string]any{}
 	var stages taskBoardStages
-	seen := map[[3]string]bool{}
-	b.rankedBoards = map[[2]string]bool{}
+	positions := map[[3]string]int{}
+	taskStatus := false
 	for _, key := range slices.Sorted(maps.Keys(settings)) {
 		row := settings[key]
 		table, _, _ := strings.Cut(key, "/")
@@ -826,32 +825,60 @@ func (b *presentationBuilder) boardSettings(data []byte, d *display, sections ma
 				}
 				pos, reason := b.boardPosition(owner, field, values, rows[owner], value, stages)
 				id := [3]string{pos.Object, pos.Field, pos.Record}
-				if seen[id] {
+				if _, duplicate := positions[id]; reason == "" && duplicate {
 					reason = "duplicatePosition"
 				}
 				if reason != "" {
 					code := "legacy_board_position"
+					location := WarningLocation{Object: owner, Field: field, Section: "kanban", Setting: reason}
 					if reason == inactiveBoardPosition {
 						code = "legacy_board_inactive"
+						location.RecordID = pos.Record
+						location.SavedColumn = stringValue(values, "column_key")
+						location.CurrentColumn = pos.Column
 					}
-					b.WarnAt(code, WarningLocation{Object: owner, Field: field, Section: "kanban", Setting: reason})
+					b.WarnAt(code, location)
 					continue
 				}
-				seen[id] = true
+				positions[id] = len(b.BoardPositions)
 				b.BoardPositions = append(b.BoardPositions, pos)
-				b.rankedBoards[[2]string{pos.Object, pos.Field}] = true
+				if pos.Object == "Task" && pos.Field == "status" {
+					taskStatus = true
+				}
 			}
 		}
 	}
 	// The dedicated v1 task workspace used stageId independently of the
 	// object's view definition. Its ranks alone identify the status board.
-	if b.rankedBoards[[2]string{"Task", "status"}] && d.tabs["Task"]["board"]["groupBy"] == nil {
+	if taskStatus && d.tabs["Task"]["board"]["groupBy"] == nil {
 		fallback["Task"] = "status"
 	}
 	for object, field := range fallback {
 		if field != "" {
 			d.tab(object, "board")["groupBy"] = field
 		}
+	}
+	for _, object := range slices.Sorted(maps.Keys(d.tabs)) {
+		board := d.tabs[object]["board"]
+		field, _ := board["groupBy"].(string)
+		if field == "" {
+			continue
+		}
+		// RecordListPage never passed its table sort to the v1 KanbanBoard.
+		// Personal table settings must not override this shared default.
+		board["boardOrder"] = "manual"
+		if object == "Task" && field == "status" {
+			// A status can combine several unrelated workspace stages.
+			continue
+		}
+		source, ok := rows[object]
+		if !ok {
+			source, err = sectionRows(sections, "records:"+object)
+			if err != nil {
+				return SectionError("legacy_record")
+			}
+		}
+		b.completeBoardOrder(object, field, source, positions)
 	}
 	return nil
 }

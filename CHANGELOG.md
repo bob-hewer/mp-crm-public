@@ -6,6 +6,8 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
+- Administrators can delegate [audit, automation and scheduling permissions](docs/architecture/ACL.md#file-and-administration-permissions). Published record buttons without inputs run in one click. The [queue screen](docs/architecture/GO_JOBS_API.md#operating-the-queues) shows capacity changes before confirmation and supports record lookup by name for deferred edits.
+
 - The task menu supports [resource categories](docs/architecture/GO_RESOURCES.md#planning-views) with list, timeline and calendar views. Individual limits can be set within a category maximum. Scheduled attendance is checked across roles of the same user.
 - [CRM root tasks](docs/architecture/GO_TASKS.md#synchronizing-a-crm-record-and-its-root-task) synchronize dates and outcomes. ZIP v1 migration restores supported schedule bindings, task card fields, resource requests and list templates. The pipeline strip shows current entry time and elapsed duration.
 - [Role settings](docs/architecture/ACL.md) separate entry to CRM and Tasks and allow delegated access to manual actions and API keys.
@@ -86,6 +88,9 @@ Published sections describe their respective releases. For current installation 
 - [Detached startup](docs/architecture/GO_CLI.md#process-control) with `mpcrm start -d` reports the child process and its control state. Check `mpcrm status` for application readiness.
 
 ### Fixed
+
+- CRM opens Home when the menu has no visible objects, including on a new installation with Tasks enabled.
+- [ZIP v1 migration](docs/architecture/GO_LEGACY_IMPORT.md) restores supported administrative permissions, button definitions and the active board order. The report lists all distinct warning locations and identifies obsolete board positions by record and column.
 
 - ZIP v1 migration restores compatible earlier phone and email history, metric formatting and calendar mappings. Preview distinguishes inactive board positions and generated pipeline fields from missing data.
 - [ZIP v1 import](docs/architecture/GO_LEGACY_IMPORT.md#reading-the-preview-and-receipt) preserves manual task positions across stage conversion and stops reporting skipped fields introduced by automatic column selection. Preview and receipt show how often each warning occurred and where to check the affected settings.

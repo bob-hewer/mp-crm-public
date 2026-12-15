@@ -73,7 +73,8 @@ func TestWebContract(t *testing.T) {
 			t.Fatal("the legacy review must describe codes and diagnostic samples")
 		}
 		details := schemas["LegacyWarningDetail"]["properties"].(obj)
-		if details["count"].(obj)["minimum"] != 1 || details["examples"].(obj)["maxItems"] != 5 {
+		if details["count"].(obj)["minimum"] != 1 || details["examples"].(obj)["maxItems"] != nil || details["examples"].(obj)["uniqueItems"] != true ||
+			!strings.Contains(dump(schemas["LegacyWarningLocation"]), "currentColumn") {
 			t.Fatal(details)
 		}
 	})

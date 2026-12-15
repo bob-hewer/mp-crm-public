@@ -14,7 +14,7 @@ import { branching, kinds, targets, triggerId, type Definition, type Kind, type 
 type Props = {
   dark: boolean; graph: Definition; triggerType: string; selected: string; select: (key: string, branch?: Target) => void
   insert?: (kind: Kind) => string | undefined
-  connect: (source: string, branch: Target, target: string) => void
+  connect?: (source: string, branch: Target, target: string) => void
 }
 type StepNode = Node<{ label: string; caption: string; start: boolean; end: boolean; split: boolean }, 'step'>
 const Selected = createContext('')
@@ -149,8 +149,8 @@ function Diagram({ dark, graph, triggerType, selected, select, connect, insert, 
     }}
     nodeTypes={nodeTypes} deleteKeyCode={null} onSelectionChange={selection} onNodeClick={(_, node) => select(node.id)}
     onEdgeClick={(_, edge) => select(edge.source, edge.sourceHandle === 'else' ? 'else' : 'next')}
-    isValidConnection={({ source, target }) => source !== target && target !== triggerId}
-    onConnect={({ source, target, sourceHandle }) => connect(source, sourceHandle === 'else' ? 'else' : 'next', target)}>
+    nodesConnectable={!!connect} isValidConnection={({ source, target }) => source !== target && target !== triggerId}
+    onConnect={({ source, target, sourceHandle }) => connect?.(source, sourceHandle === 'else' ? 'else' : 'next', target)}>
     <Background gap={22} size={1} bgColor="var(--color-page)" color="var(--color-divider)" />
     <GraphControls dark={dark} reset={reset} />
   </ReactFlow>

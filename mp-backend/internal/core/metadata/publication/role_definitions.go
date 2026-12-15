@@ -123,6 +123,30 @@ func upgradeWorkspaceRole(old metadata.RoleTemplate, keyManager bool) (template,
 	return withKeys(old.Admin["apiKeys"]["update"]), withKeys(keyManager)
 }
 
+// Earlier installations let any record editor defer a single update. Keep
+// that operation independently of queue administration. Audit and process
+// authoring were administrator-only and must stay off on existing roles.
+func upgradeDelegatedRole(role metadata.RoleTemplate) metadata.RoleTemplate {
+	role.Admin = maps.Clone(role.Admin)
+	for resource, actions := range map[string]map[string]bool{
+		"audit":       {"read": false},
+		"automations": {"read": false, "create": false, "update": false},
+		"triggers":    {"update": false},
+		"webhooks":    {"update": false},
+	} {
+		if role.Admin[resource] == nil {
+			role.Admin[resource] = actions
+		}
+	}
+	if jobs := role.Admin["jobs"]; jobs != nil {
+		if _, decided := jobs["create"]; !decided {
+			role.Admin["jobs"] = maps.Clone(jobs)
+			role.Admin["jobs"]["create"] = true
+		}
+	}
+	return role
+}
+
 func (src sources) roleDefinitions(c *metadata.Catalog, ch *Changes, pending metadata.RoleKeys, operator bool) (map[string]metadata.RoleTemplate, []roleChange, error) {
 	defs := map[string]metadata.RoleTemplate{}
 	if !src.instance.HasCustom() {
@@ -190,6 +214,10 @@ func (src sources) roleDefinitions(c *metadata.Catalog, ch *Changes, pending met
 					granted = current.Admin["apiKeys"]["update"]
 				}
 				current, policy = upgradeWorkspaceRole(current, granted)
+			}
+			if _, hadCreate := old.Admin["jobs"]["create"]; operator && !hadCreate && c.ValidResourceAction("admin", "jobs", "create") {
+				current = upgradeDelegatedRole(current)
+				policy = upgradeDelegatedRole(policy)
 			}
 			if !reflect.DeepEqual(old, current) {
 				edits = append(edits, roleChange{key, old, policy, false})

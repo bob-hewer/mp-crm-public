@@ -54,8 +54,7 @@ type ImportedStar struct{ User, View string }
 type ImportedAssignment struct{ User, Task string }
 
 type presentationBuilder struct {
-	rankedBoards map[[2]string]bool
-	pipelines    map[string]*pipelineOwner
+	pipelines map[string]*pipelineOwner
 	Presentation
 	cat             *metadata.Catalog
 	identities      map[string]string
@@ -123,14 +122,17 @@ func (plan *RestorePlan) ConvertPresentation(candidate *metadata.Catalog) (Prese
 	for object, tabs := range shared.tabs {
 		b.listColumns[object], _ = tabs["table"]["columns"].([]records.ViewColumn)
 	}
+	// A board which has never been reordered has no position rows. Its
+	// creation-time order still applies even without a settings supplement.
+	if err := b.boardSettings(shared, sections); err != nil {
+		return Presentation{}, err
+	}
 	for _, key := range keys {
 		data := sections[key]
 		var err error
 		switch {
 		case key == "navigation":
 			err = b.menu(data, shared, sections)
-		case key == "settings":
-			err = b.boardSettings(data, shared, sections)
 		case key == "translations":
 			err = b.checkTranslations(sections)
 		}
@@ -169,6 +171,7 @@ func (plan *RestorePlan) ConvertPresentation(candidate *metadata.Catalog) (Prese
 		return Presentation{}, err
 	}
 	b.Preferences = append(b.Preferences, personal...)
+	b.sortLocations()
 	slices.Sort(b.Warnings)
 	return b.Presentation, nil
 }

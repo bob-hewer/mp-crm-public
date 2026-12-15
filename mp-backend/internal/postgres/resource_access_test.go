@@ -15,6 +15,25 @@ import (
 	"mpcrm/resources"
 )
 
+func (f *aclFixture) publishAdminPolicy(t *testing.T, resource, grants string) {
+	t.Helper()
+	ctx := t.Context()
+	keys, err := f.service.RoleKeys(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.files["acl/admin/"+resource+".json"] = &fstest.MapFile{Data: []byte(grants)}
+	c, err := metadata.LoadWithRoleKeys(resources.Factory(), f.files, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.PublishCatalogExpected(ctx, c, false, f.catalog.Digest()); err != nil {
+		t.Fatal(err)
+	}
+	f.catalog = c
+	f.service.PrepareRecordModel(c)
+}
+
 func TestResourceGrantsUseLiveHumanAndPublishedMemberships(t *testing.T) {
 	ctx := t.Context()
 	repo, pool, admin := aclRecordFixture(t, nil)
@@ -75,7 +94,8 @@ func TestResourceGrantsUseLiveHumanAndPublishedMemberships(t *testing.T) {
 			files["acl/files/"+name+".json"] = &fstest.MapFile{Data: []byte(fmt.Sprintf(`{%q:{%q:{}}}`, roleKey, op))}
 		}
 		for name, grants := range map[string]string{
-			"jobs": `"read":{}`, "metadata": `"update":{}`, "storage": `"read":{},"update":{}`, "apiKeys": `"update":{}`,
+			"jobs": `"read":{},"create":{}`, "metadata": `"update":{}`, "storage": `"read":{},"update":{}`, "apiKeys": `"update":{}`,
+			"audit": `"read":{}`, "automations": `"read":{},"create":{},"update":{}`, "triggers": `"update":{}`, "webhooks": `"update":{}`,
 		} {
 			files["acl/admin/"+name+".json"] = &fstest.MapFile{Data: []byte(fmt.Sprintf(`{%q:{%s}}`, roleKey, grants))}
 		}
@@ -108,7 +128,7 @@ func TestResourceGrantsUseLiveHumanAndPublishedMemberships(t *testing.T) {
 		t.Fatal("administrator should use canManage", snapshot, err)
 	}
 	expected := map[string][]string{}
-	for _, resource := range []string{"jobs", "metadata", "storage", "apiKeys", "crm", "tasks", "actions"} {
+	for _, resource := range []string{"jobs", "metadata", "storage", "apiKeys", "crm", "tasks", "actions", "audit", "automations", "triggers", "webhooks"} {
 		for _, action := range []string{"read", "create", "update"} {
 			allowed, err := repo.CanAccessResource(ctx, human, "admin", resource, action)
 			if err != nil {
@@ -119,8 +139,11 @@ func TestResourceGrantsUseLiveHumanAndPublishedMemberships(t *testing.T) {
 			}
 		}
 	}
-	if snapshot, err := reader.ReadPreferences(ctx, human, preferences.Workspace); err != nil || snapshot.CanManage || len(expected) != 6 || !reflect.DeepEqual(expected, snapshot.AdminActions) {
+	if snapshot, err := reader.ReadPreferences(ctx, human, preferences.Workspace); err != nil || snapshot.CanManage || len(expected) != 10 || !reflect.DeepEqual(expected, snapshot.AdminActions) {
 		t.Fatal("workspace delegation differs from resource grants", expected, snapshot, err)
+	}
+	if _, err := repo.Audit(ctx, human, records.Ref{}, records.HistoryQuery{}); err != nil {
+		t.Fatal("delegated audit read through group", err)
 	}
 	if snapshot, err := reader.SavePersonal(ctx, human, preferences.Workspace, 0, preferences.Personal{Values: preferences.Values{}}); err != nil || !reflect.DeepEqual(expected, snapshot.AdminActions) {
 		t.Fatal("lost grants after personal change", snapshot, err)
@@ -134,6 +157,9 @@ func TestResourceGrantsUseLiveHumanAndPublishedMemberships(t *testing.T) {
 	check(human, "backups", "read", false, nil)
 	if err := repo.Delete(ctx, admin, "Group", group.ID, group.Version); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := repo.Audit(ctx, human, records.Ref{}, records.HistoryQuery{}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("audit still allowed after group deletion", err)
 	}
 	check(human, "files", "delete", false, nil)
 	check(human, "logs", "read", false, nil)

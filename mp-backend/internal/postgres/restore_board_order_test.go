@@ -11,6 +11,86 @@ import (
 	"mpcrm/internal/core/transfer"
 )
 
+func TestRestoreArchiveOrderBoardPositions(t *testing.T) {
+	f := publishedFactoryFixture(t)
+	ctx := t.Context()
+	type obj = map[string]any
+	admin := records.NewID()
+	ids := []string{records.NewID(), records.NewID(), records.NewID(), records.NewID()}
+	slices.Sort(ids)
+	row := func(id, created string, values obj) obj {
+		values["record_id"] = id
+		return obj{"identity": obj{"id": id, "version": 1, "created_by_user_id": admin, "created_at": created},
+			"values": values, "relations": obj{}}
+	}
+	position := func(index, rank int, column string) obj {
+		return obj{"object_id": "Order", "status_field_id": "Order.status", "record_id": ids[index], "column_key": column, "rank_value": rank}
+	}
+	archive := migrationArchive(t, obj{
+		"access":       obj{},
+		"records:User": obj{admin: row(admin, "2024-01-01T00:00:00Z", obj{"accountType": "human", "isSystemAdministrator": true})},
+		"entity:Order": json.RawMessage(`{"formatVersion":2,"key":"Order","titleField":"name","fields":{
+			"name":{"type":"short_text"},"status":{"type":"enum","config":{"options":["new","closed"]}}},
+			"ui":{"recordViews":{"kanban":{"enabled":true,"statusField":"status"}}}}`),
+		"records:Order": obj{
+			ids[0]: row(ids[0], "2025-01-02T00:00:00Z", obj{"name": "A", "status": "new"}),
+			ids[1]: row(ids[1], "2025-01-01T00:00:00Z", obj{"name": "B", "status": "new"}),
+			ids[2]: row(ids[2], "2025-01-04T00:00:00Z", obj{"name": "C", "status": "new"}),
+			ids[3]: row(ids[3], "2025-01-03T00:00:00Z", obj{"name": "D", "status": "new"}),
+		},
+		"settings": obj{
+			"mp_kanban_position/1": position(0, 1, "v:closed"),
+			"mp_kanban_position/2": position(2, 200, "v:new"),
+			"mp_kanban_position/3": position(3, 200, "v:new"),
+		},
+		"instancePreferences": obj{"records": obj{"Order": obj{"sort": obj{"field": "name", "direction": "asc"}}}},
+	})
+	process := func(digest string) (transfer.Review, error) {
+		return archive.Process(ctx, f.actor, transfer.Selection{Restore: true}, digest, f.catalog, f.repo)
+	}
+	preview, err := process("")
+	if err != nil || !slices.Equal(preview.Warnings, []string{"legacy_board_inactive"}) || len(preview.WarningDetails) != 1 {
+		t.Fatal(err, preview.WarningDetails)
+	}
+	location := transfer.WarningLocation{Object: "Order", Field: "status", Section: "kanban", Setting: "columnMismatch",
+		RecordID: ids[0], SavedColumn: "v:closed", CurrentColumn: "v:new"}
+	if !slices.Equal(preview.WarningDetails[0].Examples, []transfer.WarningLocation{location}) {
+		t.Fatal(preview.WarningDetails)
+	}
+	if _, err := process(preview.Digest); err != nil {
+		t.Fatal(err)
+	}
+	f.launch(t)
+	workspace, err := f.db.Accounts().ReadPreferences(ctx, f.actor, preferences.Workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var view struct {
+		Tabs struct {
+			Board struct{ BoardOrder, GroupBy string }
+			Table struct{ Sort []records.QuerySort }
+		}
+	}
+	if err := json.Unmarshal(workspace.Defaults.Values["recordViews.Order"], &view); err != nil ||
+		view.Tabs.Board.BoardOrder != "manual" || view.Tabs.Board.GroupBy != "status" ||
+		!slices.Equal(view.Tabs.Table.Sort, []records.QuerySort{{Field: "name"}}) {
+		t.Fatal(err, view)
+	}
+	board := presentation.Board{Object: "Order", GroupBy: view.Tabs.Board.GroupBy, Manual: true,
+		Columns: []presentation.Column{{Value: "new"}}, Query: records.Query{Fields: []string{"name", "status"}, Limit: 2}}
+	for i, want := range [][]string{{ids[3], ids[2]}, {ids[1], ids[0]}} {
+		page, err := f.repo.Kanban(ctx, f.actor, board)
+		if err != nil || len(page.Columns) != 1 || len(page.Columns[0].Items) != 2 {
+			t.Fatal(err, page)
+		}
+		items := page.Columns[0].Items
+		if items[0].ID != want[0] || items[1].ID != want[1] || (page.Columns[0].NextCursor == "") != (i == 1) {
+			t.Fatal(want, page)
+		}
+		board.Columns[0].Cursor = page.Columns[0].NextCursor
+	}
+}
+
 func TestRestoreArchiveTaskBoardPositions(t *testing.T) {
 	f := publishedFactoryFixture(t)
 	ctx := t.Context()

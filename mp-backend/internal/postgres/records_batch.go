@@ -59,6 +59,13 @@ func (t *recordTx) authorizeBatch(object string, b records.BatchCommand) error {
 	if err := t.allow(object, b.Permission()); err != nil {
 		return err
 	}
+	// Only explicitly deferred updates need scheduling permission. Recheck
+	// alongside the record ACL when the worker applies the command.
+	if !b.RunAt.IsZero() {
+		if err := requirePublishedSettings(t.ctx, t.Tx, t.cat, t.actor, "jobs", "create", records.ErrForbidden); err != nil {
+			return err
+		}
+	}
 	if b.Action == "purge" {
 		if !t.decisions[object].Admin {
 			return records.ErrForbidden

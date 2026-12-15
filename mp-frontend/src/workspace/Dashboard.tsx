@@ -1,7 +1,7 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { useQuery } from '@tanstack/react-query'
 import { IconGripVertical, IconStarFilled } from '@tabler/icons-react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { GridLayout, noCompactor, useContainerWidth } from 'react-grid-layout'
 import 'react-grid-layout/css/styles.css'
 import { z } from 'zod'
@@ -28,6 +28,7 @@ import type { CatalogItem } from './schema'
 type Props = {
   csrfToken: string; dark: boolean; items: CatalogItem[]; preferences: WorkspacePreferences
   open: (object: string, id: string) => void
+  emptyActions?: ReactNode
 }
 type Editor = { layer: 'personal' | 'workspace'; base: WorkspaceSnapshot; value: DashboardDocument }
 type Dialog = { kind: 'addTab' | 'rename' | 'removeTab' | 'reset' } |
@@ -161,7 +162,10 @@ export function Dashboard(props: Props) {
     <DatasetSubscriptions csrfToken={csrfToken} mode="periodic">
       <section className="min-h-0 flex-1 overflow-auto p-(--shell-gutter)">
         <div ref={containerRef}>
-          {!widgets.length ? <p className="p-6 text-center text-muted">{d('empty')}</p> : mounted && (compact ?
+          {!widgets.length ? <>
+            <p className="p-6 text-center text-muted">{d('empty')}</p>
+            {!editor && props.emptyActions}
+          </> : mounted && (compact ?
             <div className="grid gap-3" style={{ gridAutoRows: 'minmax(14rem, 40dvh)' }}>
               {[...widgets].sort((a, b) => a.y - b.y || a.x - b.x).map(card)}
             </div> :

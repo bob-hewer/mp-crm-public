@@ -80,15 +80,17 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 		return s
 	}
 	// The previously accepted role and its factory baseline predate
-	// protected fields, module access and split API key operations.
+	// protected fields, module access, split key operations, audit, automations and
+	// the grant for scheduling one update.
 	prior, err := metadata.ReadGeneralRoleTemplate(original)
 	if err != nil {
 		t.Fatal(err)
 	}
 	delete(prior.Objects.Actions, metadata.ProtectedFieldsAction)
-	for _, name := range []string{"crm", "tasks", "actions"} {
+	for _, name := range []string{"crm", "tasks", "actions", "audit", "automations", "triggers", "webhooks"} {
 		delete(prior.Admin, name)
 	}
+	delete(prior.Admin["jobs"], "create")
 	prior.Admin["apiKeys"] = map[string]bool{"update": false}
 	legacy, err := json.Marshal(map[string]any{
 		"FormatVersion": 1, "RevisionVersion": 7,
@@ -140,6 +142,16 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 		t.Fatalf("role and baseline were not upgraded safely: %s", migrated)
 	}
 	general := access.Membership{Roles: map[string]bool{metadata.GeneralRoleID: true}}
+	if !s.Snapshot().AllowsResource("admin", "jobs", "create", general) ||
+		s.Snapshot().AllowsResource("admin", "jobs", "read", general) ||
+		s.Snapshot().AllowsResource("admin", "jobs", "update", general) {
+		t.Fatal("only deferred update creation was available before the upgrade")
+	}
+	for _, op := range [][2]string{{"audit", "read"}, {"automations", "read"}, {"automations", "update"}, {"automations", "create"}, {"triggers", "update"}, {"webhooks", "update"}} {
+		if !s.Snapshot().ValidResourceAction("admin", op[0], op[1]) || s.Snapshot().AllowsResource("admin", op[0], op[1], general) {
+			t.Fatal("missing or granted administrative operation after upgrade", op)
+		}
+	}
 	for _, module := range []string{"crm", "tasks"} {
 		if !s.Snapshot().AllowsResource("admin", module, "read", general) {
 			t.Fatal("lost access to", module)
@@ -177,6 +189,11 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 		t.Fatal(err)
 	}
 	salesMember := access.Membership{Roles: map[string]bool{sales.ID: true}}
+	if s.Snapshot().AllowsResource("admin", "jobs", "read", salesMember) ||
+		s.Snapshot().AllowsResource("admin", "jobs", "update", salesMember) ||
+		s.Snapshot().AllowsResource("admin", "audit", "read", salesMember) {
+		t.Fatal("new role gained audit or queue administration after migration")
+	}
 	if d, ok := s.Snapshot().RecordPermissions("ResourceSection", salesMember); !ok || !d.AllowsObject("ResourceSection", "read") {
 		t.Fatal("missing planning folder grant after migration")
 	}
@@ -203,6 +220,7 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 		t.Fatal(err)
 	}
 	role.Definition.Objects.Actions["attach"] = "none"
+	role.Definition.Admin["jobs"]["create"] = false
 	edited, err := json.Marshal(role.Definition)
 	if err != nil {
 		t.Fatal(err)
@@ -221,6 +239,9 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 	recipe.Objects.Actions["archive"] = "all"
 	next := releaseWithDelivery(t, original, recipe)
 	s = launch(next)
+	if s.Snapshot().AllowsResource("admin", "jobs", "create", general) {
+		t.Fatal("upgrade restored an explicitly revoked scheduling grant")
+	}
 	check := func(object string, restricted, fresh bool) {
 		t.Helper()
 		active, ok := s.Snapshot().ObjectACL(object)

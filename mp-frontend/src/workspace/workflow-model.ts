@@ -70,14 +70,14 @@ const definition = z.strictObject({
   suppressTriggers: z.boolean().optional(), compensation: workflowKey.optional(),
 })
 export const draftSchema = z.object({
-  revision: z.int().positive(), published: z.int().nonnegative(), definition,
+  revision: z.int().positive(), published: z.int().nonnegative(), publishedWebhook: z.boolean().optional(), definition,
 })
 export const catalog = z.object({
   items: draftSchema.omit({ definition: true }).extend({
     key: workflowKey, object: z.string(), label: z.string(),
     publishedLabel: z.string().optional(), publishedObject: z.string().optional(), pipeline: z.boolean().optional(),
     scope: z.enum(scopes).optional(), placements: z.string().array().optional(), button: buttonSchema.optional(),
-    publishedScope: z.enum(scopes).optional(),
+    publishedScope: z.enum(scopes).optional(), webhook: z.boolean().optional(), combined: z.boolean().optional(),
   }).array(),
   nextCursor: workflowKey.optional(),
 })
@@ -107,10 +107,10 @@ export function triggerKind(d: Definition) {
   return sources.length > 1 ? 'combined' : sources[0] ?? 'subworkflow'
 }
 
-export function newDraft(object: string, pipeline = false, label = 'Untitled-01'): Draft {
+export function newDraft(object: string, pipeline = false, label = 'Untitled-01', manual = true): Draft {
   return { revision: 0, published: 0, definition: {
     object, label, start: '', nodes: {},
-    ...pipeline ? { scope: 'record', trigger: { pipeline: true } } as const : { scope: 'object' as const, placements: ['button'] },
+    ...pipeline ? { scope: 'record', trigger: { pipeline: true } } as const : { scope: 'object' as const, placements: manual ? ['button'] : undefined },
   } }
 }
 

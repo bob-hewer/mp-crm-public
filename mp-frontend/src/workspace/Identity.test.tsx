@@ -16,6 +16,8 @@ const definition = {
     archive: 'none', restore: 'none', read_feed: 'own', comment: 'all', attach: 'all', protected_fields: 'none',
   } },
   admin: {
+    audit: { read: false }, automations: { read: true, create: false, update: false },
+    webhooks: { update: false }, triggers: { update: false }, jobs: { create: false },
     metadata: { read: true, update: false }, crm: { read: true }, tasks: { read: true },
     actions: { read: true, create: false, update: false }, apiKeys: { read: true, create: false, update: false },
   }, files: { logs: { read: false, delete: false } },
@@ -58,7 +60,8 @@ it('edits the materialized template by role key, preserving unrelated resources 
   const read = await screen.findByRole('combobox', { name: 'Read' })
   await userEvent.click(read)
   await userEvent.click(await screen.findByRole('option', { name: 'Own records' }))
-  for (const name of ['Read · CRM access', 'Create · API keys', 'Edit · Workflow actions']) {
+  for (const name of ['Read · CRM access', 'Create · API keys', 'Edit · Workflow actions', 'Read · Audit log', 'Create · Automations',
+    'Edit · Automation triggers', 'Edit · Incoming webhooks', 'Create · Background jobs']) {
     await userEvent.click(screen.getByRole('checkbox', { name }))
   }
   expect(screen.getByRole('checkbox', { name: 'Read · Task workspace access' })).toBeChecked()
@@ -67,7 +70,8 @@ it('edits the materialized template by role key, preserving unrelated resources 
   const [url, init] = calls.mock.calls.find(([, init]) => init.method === 'PUT')!
   expect(url).toBe('/api/web/admin/acl/roles/report_editor')
   expect(JSON.parse(String(init.body))).toEqual({ revision, definition: { ...definition,
-    admin: { ...definition.admin, crm: { read: false },
+    admin: { ...definition.admin, crm: { read: false }, audit: { read: true },
+      automations: { ...definition.admin.automations, create: true }, triggers: { update: true }, webhooks: { update: true }, jobs: { create: true },
       apiKeys: { ...definition.admin.apiKeys, create: true }, actions: { ...definition.admin.actions, update: true } },
     objects: { ...definition.objects, actions: { ...definition.objects.actions, read: 'own' } } } })
 })

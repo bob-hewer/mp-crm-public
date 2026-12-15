@@ -74,10 +74,18 @@ test('a full transfer shows affected roles and fields before confirmation and ke
   const unsupported = ['access', 'records:User']
   const digest = '2'.repeat(64)
   const requests: string[] = []
+  const rights = ['settings.read', 'settings.update', 'users.read', 'users.create', 'users.update', 'roles.read',
+    'roles.create', 'roles.update', 'sharedFilters.update', 'jobs.update', 'jobs.*']
+  const positions = [
+    ['v:new', 'v:review'], ['v:review', 'v:won'], ['u', 'v:closed'], ['v:sent', 'u'],
+  ].map(([savedColumn, currentColumn], index) => ({
+    section: 'kanban', object: 'Order', field: 'status', setting: 'columnMismatch',
+    recordId: '61157829-f542-4621-b0b6-6b7cd8b715a' + index, savedColumn, currentColumn,
+  }))
   const warningDetails = [
-    { code: 'legacy_board_inactive', count: 4, examples: [
-      { section: 'kanban', object: 'Deal', field: 'status', setting: 'columnMismatch' },
-    ] },
+    { code: 'legacy_board_inactive', count: positions.length, examples: positions },
+    { code: 'legacy_permission_admin', count: rights.length,
+      examples: rights.map(setting => ({ section: 'permissions', role: 'sales_lead', setting })) },
     { code: 'legacy_view_color', count: 2, examples: [
       { section: 'list', object: 'Invoice', field: 'assignee.name', setting: 'tableColoring' },
     ] },
@@ -112,8 +120,21 @@ test('a full transfer shows affected roles and fields before confirmation and ke
   await expect(page.getByRole('button', { name: 'Apply transfer' })).toHaveCount(0)
   const adjustments = page.getByRole('region', { name: 'Automatic adjustments' })
   await adjustments.getByRole('button', { name: /Occurrences · 4/ }).click()
-  await expect(adjustments.getByText(/Deal.*status.*columnMismatch/)).toBeVisible()
+  const column = (key: string) => key === 'u' ? 'unassigned' : key.slice(2)
+  for (const { recordId, savedColumn, currentColumn } of positions) {
+    const row = adjustments.getByText(new RegExp('Order.*status.*Record ' + recordId))
+    await expect(row).toContainText('Saved column ' + column(savedColumn))
+    await expect(row).toContainText('Current column ' + column(currentColumn))
+  }
+  await adjustments.getByRole('button', { name: /Occurrences · 4/ }).click()
   const access = page.getByRole('region', { name: 'Access and data' })
+  const admin = access.getByRole('button', { name: /Occurrences · 11/ })
+  const permissions = access.getByRole('list', { name: 'Archive details' })
+  await admin.click()
+  await expect(permissions.getByRole('listitem')).toHaveCount(11)
+  for (const right of rights) await expect(permissions).toContainText('Setting ' + right + ' (')
+  await expect(permissions).toContainText('jobs.update (cancel and retry background jobs)')
+  await admin.click()
   const toggle = access.getByRole('button', { name: /Occurrences · 13/ })
   const role = access.getByText(/Permissions.*Role sales_lead.*Setting tasks.read/)
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
@@ -128,7 +149,10 @@ test('a full transfer shows affected roles and fields before confirmation and ke
   await page.getByRole('button', { name: 'Transfer with omissions' }).click()
   await expect(page.getByText('Catalog revision matches the import receipt')).toBeVisible()
   await expect(page.getByText('Import completed with warnings')).toBeVisible()
-  await expect(page.getByText('Warnings · 2')).toBeVisible()
+  await expect(page.getByText('Warnings · 3')).toBeVisible()
+  await admin.click()
+  await expect(permissions.getByRole('listitem')).toHaveCount(11)
+  await admin.click()
   await toggle.click()
   await expect(role).toBeVisible()
   expect(requests).toEqual(['sections', 'preview', 'apply'])

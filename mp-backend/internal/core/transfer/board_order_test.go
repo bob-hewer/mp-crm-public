@@ -1,7 +1,9 @@
 package transfer
 
 import (
+	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -30,11 +32,17 @@ func TestLegacyOrderBoardPositions(t *testing.T) {
 	}
 	// All four rows fail the v1 column join. Neither an archived option
 	// nor SQL NULL is a reason to drop a position if its own column matches.
-	add("new", "v:old")
-	add("old", "v:new")
-	add(nil, "v:new")
-	add("new", "u")
-	check := func(mode string, want ...BoardPosition) {
+	stale := func(value any, saved, current string) WarningLocation {
+		p := add(value, saved)
+		return WarningLocation{Object: "Order", Field: "status", Section: "kanban", Setting: "columnMismatch",
+			RecordID: p.Record, SavedColumn: saved, CurrentColumn: current}
+	}
+	examples := []WarningLocation{
+		stale("new", "v:old", "v:new"), stale("old", "v:new", "v:old"),
+		stale(nil, "v:new", "u"), stale("new", "u", "v:new"),
+	}
+	slices.SortFunc(examples, compareLocations)
+	check := func(want ...BoardPosition) {
 		t.Helper()
 		sections["records:Order"], sections["settings"] = entityJSON(rows), entityJSON(settings)
 		result, err := ConvertPresentation(catalog, sections)
@@ -42,19 +50,90 @@ func TestLegacyOrderBoardPositions(t *testing.T) {
 			t.Fatal(err, result)
 		}
 		w := result.WarningDetails[0]
-		if w.Code != "legacy_board_inactive" || w.Count != 4 ||
-			!slices.Equal(w.Examples, []WarningLocation{{Object: "Order", Field: "status", Section: "kanban", Setting: "columnMismatch"}}) {
+		if w.Code != "legacy_board_inactive" || w.Count != 4 || !slices.Equal(w.Examples, examples) {
 			t.Fatal(w)
 		}
-		if doc := string(result.Preferences[0].Values["recordViews.Order"]); !strings.Contains(doc, `"boardOrder":"`+mode+`"`) {
+		if doc := string(result.Preferences[0].Values["recordViews.Order"]); !strings.Contains(doc, `"boardOrder":"manual"`) {
 			t.Fatal(doc)
 		}
 	}
-	check("automatic")
+	check()
 	delete(sections, "instancePreferences")
-	check("manual")
+	check()
 	sections["instancePreferences"] = []byte(`{"records":{"Order":{"sort":{"field":"name","direction":"desc"}}}}`)
-	check("manual", add("new", "v:new"), add(nil, "u"), add("old", "v:old"))
+	check(add("new", "v:new"), add(nil, "u"), add("old", "v:old"))
+}
+
+func TestLegacyOrderBoardCreationOrder(t *testing.T) {
+	type obj = map[string]any
+	catalog := entityCatalog(t, fstest.MapFS{"definition/objects/Order.json": {Data: []byte(`{"fields":{"status":{"type":"enum","settings":{"options":["new","closed"]}}}}`)}})
+	ids := make([]string, 9)
+	for i := range ids {
+		ids[i] = records.NewID()
+	}
+	slices.Sort(ids)
+	rows := obj{}
+	for i, created := range []string{
+		"2026-03-01T10:00:00Z", "2026-03-01T09:00:00+01:00", "2026-03-01T09:00:00Z", "2026-03-01T11:00:00+03:00",
+		"2026-03-01T07:00:00Z", "2026-03-01T10:00:00Z", "2026-03-01T09:00:00Z", "2026-03-01T08:00:00Z", "2026-03-01T07:00:00Z",
+	} {
+		identity := obj{"id": ids[i], "created_at": created}
+		values := obj{"record_id": ids[i], "status": "new"}
+		if i >= 6 {
+			values["status"] = nil
+		}
+		if i == 8 {
+			identity["deleted_at"] = "2026-03-02T09:00:00Z"
+		}
+		rows[ids[i]] = obj{"identity": identity, "values": values}
+	}
+	sections := map[string][]byte{
+		"records:Order":       entityJSON(rows),
+		"instancePreferences": []byte(`{"records":{"Order":{"sort":{"field":"name","direction":"desc"}}}}`),
+	}
+	result, err := ConvertPresentation(catalog, sections)
+	if err != nil || len(result.BoardPositions) != 0 {
+		t.Fatal("no board", err, result)
+	}
+	sections["entity:Order"] = []byte(`{"key":"Order","ui":{"recordViews":{"kanban":{"enabled":true,"statusField":"status"}}}}`)
+	check := func(want []int) {
+		t.Helper()
+		result, err := ConvertPresentation(catalog, sections)
+		if err != nil || len(result.BoardPositions) != 8 || len(result.Preferences) != 1 {
+			t.Fatal(err, result)
+		}
+		doc := string(result.Preferences[0].Values["recordViews.Order"])
+		if !strings.Contains(doc, `"boardOrder":"manual"`) || !strings.Contains(doc, `"sort":[{"field":"name","desc":true}]`) {
+			t.Fatal(doc)
+		}
+		slices.SortFunc(result.BoardPositions, func(a, b BoardPosition) int {
+			return cmp.Or(strings.Compare(a.Column, b.Column), cmp.Compare(a.Rank, b.Rank), strings.Compare(a.Record, b.Record))
+		})
+		for i, index := range append([]int{7, 6}, want...) {
+			p := result.BoardPositions[i]
+			column := "v:new"
+			if i < 2 {
+				column = "u"
+			}
+			if p.Object != "Order" || p.Field != "status" || p.Column != column || p.Record != ids[index] || p.Rank <= 0 {
+				t.Fatal(i, index, result.BoardPositions)
+			}
+		}
+	}
+	// No settings section. The main v1 board ignored the table's sort.
+	check([]int{4, 1, 3, 2, 0, 5})
+	position := func(index int, column string, rank int64) obj {
+		return obj{"object_id": "Order", "status_field_id": "Order.status", "record_id": ids[index], "column_key": column, "rank_value": rank}
+	}
+	sections["settings"] = entityJSON(obj{
+		"mp_kanban_position/0": position(0, "v:closed", 1),
+		"mp_kanban_position/2": position(2, "v:new", 100),
+		"mp_kanban_position/3": position(3, "v:new", 100),
+		"mp_kanban_position/4": position(4, "v:new", math.MaxInt64),
+	})
+	// Stale rank one is ignored. The valid tie uses timestamps, with
+	// unranked records last even if the old rank space is exhausted.
+	check([]int{3, 2, 4, 1, 0, 5})
 }
 
 func TestLegacyOrderPipelineBoardPositions(t *testing.T) {
@@ -169,13 +248,18 @@ func TestLegacyTaskBoardPositions(t *testing.T) {
 			}
 			if tc.reason != "" {
 				code := "legacy_board_position"
+				want := WarningLocation{Object: "Task", Field: "stageId", Section: "kanban", Setting: tc.reason}
 				if tc.reason == "columnMismatch" {
 					code = "legacy_board_inactive"
+					want.RecordID, want.SavedColumn, want.CurrentColumn = id, tc.column, "u"
+					if stageID, ok := tc.values["stageId"].(string); ok {
+						want.CurrentColumn = "v:" + stageID
+					}
 				}
 				if len(result.BoardPositions) != 0 || !slices.Equal(result.Warnings, []string{code}) || len(result.WarningDetails) != 1 {
 					t.Fatal(result)
 				}
-				if !slices.Equal(result.WarningDetails[0].Examples, []WarningLocation{{Object: "Task", Field: "stageId", Section: "kanban", Setting: tc.reason}}) {
+				if !slices.Equal(result.WarningDetails[0].Examples, []WarningLocation{want}) {
 					t.Fatal(result.WarningDetails)
 				}
 				return

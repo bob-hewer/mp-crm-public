@@ -6,19 +6,25 @@ import (
 	"slices"
 	"strings"
 
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
 )
 
-// WarningLocation identifies source configuration. Never include a record
-// value, user, free-form label, expression, or raw section in the response.
+// WarningLocation contains technical references only. The administrator may
+// compare a stale board position by record UUID and column keys. Exclude row
+// contents, user names, free-form labels, expressions and raw sections.
 type WarningLocation struct {
-	Object  string `json:"object,omitempty"`
-	Field   string `json:"field,omitempty"`
-	Section string `json:"section,omitempty"`
-	Setting string `json:"setting,omitempty"`
-	Role    string `json:"role,omitempty"`
-	Tab     int    `json:"tab,omitempty"`
-	Widget  int    `json:"widget,omitempty"`
+	Object        string `json:"object,omitempty"`
+	Field         string `json:"field,omitempty"`
+	Section       string `json:"section,omitempty"`
+	Setting       string `json:"setting,omitempty"`
+	Role          string `json:"role,omitempty"`
+	Tab           int    `json:"tab,omitempty"`
+	Widget        int    `json:"widget,omitempty"`
+	RecordID      string `json:"recordId,omitempty"`
+	SavedColumn   string `json:"savedColumn,omitempty"`
+	CurrentColumn string `json:"currentColumn,omitempty"`
 }
 
 type WarningDetail struct {
@@ -27,7 +33,16 @@ type WarningDetail struct {
 	Examples []WarningLocation `json:"examples,omitempty"`
 }
 
-const maxWarningExamples = 5
+func warningColumn(column string) string {
+	if column == "u" {
+		return column
+	}
+	key, ok := strings.CutPrefix(column, "v:")
+	if ok && (fieldtypes.ValidOption(key) || records.ValidID(key)) {
+		return column
+	}
+	return ""
+}
 
 // Some identifiers belong to removed fields, so they cannot be validated
 // against the new catalog. Permit only bounded keys and dotted field paths.
@@ -50,33 +65,50 @@ func (l WarningLocation) checked() WarningLocation {
 	l.Field = warningKey(l.Field)
 	l.Setting = warningKey(l.Setting)
 	l.Section = warningKey(l.Section)
+	if l.Section == "kanban" && l.Setting == "columnMismatch" && records.ValidID(l.RecordID) {
+		l.SavedColumn = warningColumn(l.SavedColumn)
+		l.CurrentColumn = warningColumn(l.CurrentColumn)
+	} else {
+		l.RecordID, l.SavedColumn, l.CurrentColumn = "", "", ""
+	}
 	return l
 }
 
 func compareLocations(a, b WarningLocation) int {
 	return cmp.Or(strings.Compare(a.Object, b.Object), strings.Compare(a.Section, b.Section),
-		cmp.Compare(a.Tab, b.Tab), cmp.Compare(a.Widget, b.Widget), strings.Compare(a.Field, b.Field), strings.Compare(a.Setting, b.Setting), strings.Compare(a.Role, b.Role))
+		cmp.Compare(a.Tab, b.Tab), cmp.Compare(a.Widget, b.Widget), strings.Compare(a.Field, b.Field), strings.Compare(a.Setting, b.Setting), strings.Compare(a.Role, b.Role),
+		strings.Compare(a.RecordID, b.RecordID), strings.Compare(a.SavedColumn, b.SavedColumn), strings.Compare(a.CurrentColumn, b.CurrentColumn))
 }
 
-// Retain a deterministic sample even when a converter visits an unordered
-// map. Repeated occurrences at one location still contribute to the count.
-func (d *WarningDetail) addExample(l WarningLocation) {
+// Keep every distinct location. Inserting into a sorted slice per row would
+// be quadratic on a large board. Sort once when the report is handed off.
+func (r *warningReport) addExample(d *WarningDetail, l WarningLocation) {
 	if l == (WarningLocation{}) {
 		return
 	}
-	index, found := slices.BinarySearchFunc(d.Examples, l, compareLocations)
-	if found || index >= maxWarningExamples {
+	if r.seen == nil {
+		r.seen = make(map[string]map[WarningLocation]struct{})
+	}
+	if r.seen[d.Code] == nil {
+		r.seen[d.Code] = make(map[WarningLocation]struct{})
+	}
+	if _, duplicate := r.seen[d.Code][l]; duplicate {
 		return
 	}
-	if len(d.Examples) == maxWarningExamples {
-		d.Examples = d.Examples[:maxWarningExamples-1]
+	r.seen[d.Code][l] = struct{}{}
+	d.Examples = append(d.Examples, l)
+}
+
+func (r *warningReport) sortLocations() {
+	for _, d := range r.WarningDetails {
+		slices.SortFunc(d.Examples, compareLocations)
 	}
-	d.Examples = slices.Insert(d.Examples, index, l)
 }
 
 type warningReport struct {
 	Warnings       []string
 	WarningDetails []WarningDetail
+	seen           map[string]map[WarningLocation]struct{}
 }
 
 func (r *warningReport) detail(code string) *WarningDetail {
@@ -99,7 +131,7 @@ func (r *warningReport) Warn(code string) {
 func (r *warningReport) WarnAt(code string, location WarningLocation) {
 	detail := r.detail(code)
 	detail.Count++
-	detail.addExample(location.checked())
+	r.addExample(detail, location.checked())
 }
 
 // The publication layer joins the converted presentation to the restore.
@@ -110,7 +142,8 @@ func (p *RestorePlan) SetPresentation(view Presentation) {
 		detail := p.detail(incoming.Code)
 		detail.Count += incoming.Count
 		for _, location := range incoming.Examples {
-			detail.addExample(location)
+			p.addExample(detail, location)
 		}
 	}
+	p.sortLocations()
 }

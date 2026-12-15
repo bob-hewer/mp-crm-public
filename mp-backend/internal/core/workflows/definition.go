@@ -115,9 +115,10 @@ type Definition struct {
 }
 
 type Draft struct {
-	Revision   int64      `json:"revision"`
-	Published  int64      `json:"published"`
-	Definition Definition `json:"definition"`
+	Revision         int64      `json:"revision"`
+	Published        int64      `json:"published"`
+	Definition       Definition `json:"definition"`
+	PublishedWebhook bool       `json:"publishedWebhook,omitempty"`
 }
 
 type Page[T any] struct {
@@ -126,18 +127,21 @@ type Page[T any] struct {
 }
 
 type DraftSummary struct {
-	Key             string   `json:"key"`
-	Label           string   `json:"label"`
-	Object          string   `json:"object"`
-	Revision        int64    `json:"revision"`
-	Published       int64    `json:"published"`
-	PublishedLabel  string   `json:"publishedLabel,omitempty"`
-	PublishedObject string   `json:"publishedObject,omitempty"`
-	Pipeline        bool     `json:"pipeline,omitempty"`
-	Scope           string   `json:"scope,omitempty"`
-	Placements      []string `json:"placements,omitempty"`
-	Button          Button   `json:"button,omitzero"`
-	PublishedScope  string   `json:"publishedScope,omitempty"`
+	Key              string   `json:"key"`
+	Label            string   `json:"label"`
+	Object           string   `json:"object"`
+	Revision         int64    `json:"revision"`
+	Published        int64    `json:"published"`
+	PublishedLabel   string   `json:"publishedLabel,omitempty"`
+	PublishedObject  string   `json:"publishedObject,omitempty"`
+	Pipeline         bool     `json:"pipeline,omitempty"`
+	Scope            string   `json:"scope,omitempty"`
+	Placements       []string `json:"placements,omitempty"`
+	Button           Button   `json:"button,omitzero"`
+	PublishedScope   string   `json:"publishedScope,omitempty"`
+	Webhook          bool     `json:"webhook,omitempty"`
+	PublishedWebhook bool     `json:"publishedWebhook,omitempty"`
+	Combined         bool     `json:"combined,omitempty"`
 }
 
 type RunSummary struct {

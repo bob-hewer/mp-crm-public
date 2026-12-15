@@ -84,7 +84,7 @@ func TestRestoreArchivePermissionRules(t *testing.T) {
 			t.Fatal("field restriction lost", g.Action)
 		}
 	}
-	if !seen["read"] || !seen["create"] || !seen["update"] || !plan.Admin[role]["jobs"]["update"] || !plan.Admin[role]["jobs"]["read"] {
+	if !seen["read"] || !seen["create"] || !seen["update"] || plan.Admin[role]["jobs"]["update"] || !plan.Admin[role]["jobs"]["create"] || !plan.Admin[role]["jobs"]["read"] {
 		t.Fatal("missing wildcard action")
 	}
 	if len(plan.Policies["Book"].Grants) != 1 {

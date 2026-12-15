@@ -63,11 +63,12 @@ func TestResourceACLFactoryActionsAndDefaultAccess(t *testing.T) {
 			}
 		}
 	}
-	for _, section := range []string{"metadata", "storage", "jobs", "apiKeys", "actions", "crm", "tasks", "acl", "login-ip"} {
+	for _, section := range []string{"metadata", "storage", "jobs", "apiKeys", "actions", "crm", "tasks", "audit", "automations", "triggers", "webhooks", "acl", "login-ip"} {
 		for _, action := range []string{"create", "read", "update", "delete"} {
-			want := (section == "metadata" || section == "storage" || section == "jobs") && (action == "read" || action == "update") ||
-				(section == "apiKeys" || section == "actions") && (action == "read" || action == "create" || action == "update") ||
-				(section == "crm" || section == "tasks") && action == "read"
+			want := (section == "metadata" || section == "storage") && (action == "read" || action == "update") ||
+				(section == "apiKeys" || section == "actions" || section == "automations" || section == "jobs") && (action == "read" || action == "create" || action == "update") ||
+				(section == "crm" || section == "tasks" || section == "audit") && action == "read" ||
+				(section == "triggers" || section == "webhooks") && action == "update"
 			if got := c.ValidResourceAction("admin", section, action); got != want {
 				t.Errorf("admin action %s/%s exists=%t, want %t", section, action, got, want)
 			}

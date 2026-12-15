@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 3,
+  "RevisionVersion": 4,
   "objects": {
     "ownerField": "createdBy",
     "actions": {
@@ -30,6 +30,20 @@
       "create": false,
       "update": false
     },
+    "audit": {
+      "read": false
+    },
+    "automations": {
+      "read": false,
+      "create": false,
+      "update": false
+    },
+    "triggers": {
+      "update": false
+    },
+    "webhooks": {
+      "update": false
+    },
     "apiKeys": {
       "read": false,
       "create": false,
@@ -37,6 +51,7 @@
     },
     "jobs": {
       "read": false,
+      "create": false,
       "update": false
     },
     "metadata": {

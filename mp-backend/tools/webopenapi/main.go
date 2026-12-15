@@ -393,7 +393,9 @@ func themeSchemas() map[string]obj {
 		return obj{"type": "array", "minItems": 1, "uniqueItems": true, "items": obj{"enum": names}}
 	}
 	delegated := obj{"type": "object", "additionalProperties": false, "minProperties": 1, "properties": obj{
-		"jobs": actions("read", "update"), "storage": actions("read", "update"),
+		"audit": actions("read"), "automations": actions("read", "create", "update"),
+		"webhooks": actions("update"), "triggers": actions("update"),
+		"jobs": actions("read", "create", "update"), "storage": actions("read", "update"),
 		"metadata": actions("read", "update"), "apiKeys": actions("read", "create", "update"),
 		"actions": actions("read", "create", "update"), "crm": actions("read"), "tasks": actions("read"),
 	}}

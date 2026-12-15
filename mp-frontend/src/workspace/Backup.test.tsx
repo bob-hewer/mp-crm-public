@@ -198,12 +198,36 @@ it('groups import consequences, merging examples and counts without counting the
   expect(screen.getByText(/Compact card.*\$createdAt/)).toBeVisible()
 })
 
-it('requires confirmation even with details alone and only shows bounded schema identifiers', async () => {
+it('reveals every distinct administrative grant including the original job actions in both languages', async () => {
+  const rights = ['settings.read', 'settings.update', 'users.read', 'users.create', 'users.update', 'roles.read',
+    'roles.create', 'roles.update', 'sharedFilters.update', 'jobs.update', 'jobs.*']
+  const response = { ...restored, warningDetails: [{ code: 'legacy_permission_admin', count: rights.length,
+    examples: rights.map(setting => ({ section: 'permissions', role: 'sales_lead', setting })) }] }
+  const { i18n } = await mount(Response.json(entire), Response.json(response), Response.json(response),
+    Response.json({ revision: restored.revision }))
+  await click('Preview import')
+  await userEvent.click(await screen.findByRole('button', { name: /Occurrences · 11/ }))
+  const details = screen.getByRole('list', { name: 'Archive details' })
+  expect(within(details).getAllByRole('listitem')).toHaveLength(11)
+  for (const right of rights) expect(details).toHaveTextContent('Setting ' + right + ' (')
+  expect(details).toHaveTextContent('jobs.update (cancel and retry background jobs)')
+  act(() => i18n.activate('ru'))
+  expect(details).toHaveTextContent('jobs.update (отмена и повторный запуск фоновых заданий)')
+  expect(details).toHaveTextContent('sharedFilters.update (управление общими фильтрами)')
+  act(() => i18n.activate('en'))
+  await click('Transfer with omissions')
+  await screen.findByText('Catalog revision matches the import receipt')
+  const toggle = screen.getByRole('button', { name: /Occurrences · 11/ })
+  if (toggle.getAttribute('aria-expanded') === 'false') await userEvent.click(toggle)
+  expect(within(screen.getByRole('list', { name: 'Archive details' })).getAllByRole('listitem')).toHaveLength(11)
+})
+
+it('requires confirmation, loads long reports in batches and only shows bounded identifiers', async () => {
   await mount(Response.json(entire), Response.json({ ...restored, warningDetails: [
     { code: 'private code', count: 9, examples: [{ object: 'Private', field: 'private', setting: 'private' }] },
-    { code: 'legacy_placement_field', count: 6, examples: [
+    { code: 'legacy_placement_field', count: 56, examples: [
       { section: 'private', field: 'private text', object: 'private name', setting: 'private value', role: 'private name' },
-      ...Array.from({ length: 6 }, (_, index) => ({ object: 'Invoice', field: 'ref' + index, params: 'private content' })),
+      ...Array.from({ length: 55 }, (_, index) => ({ object: 'Invoice', field: 'ref' + index, params: 'private content' })),
     ] },
   ] }))
   await click('Preview import')
@@ -213,9 +237,12 @@ it('requires confirmation even with details alone and only shows bounded schema 
   expect(screen.getByText('Some archive data is unsupported')).toBeVisible()
   expect(screen.getByText('Occurrences · 9')).toBeVisible()
   expect(screen.queryByRole('button', { name: /Occurrences · 9/ })).toBeNull()
-  await userEvent.click(screen.getByRole('button', { name: /Occurrences · 6.*unavailable field/ }))
-  expect(screen.getAllByText(/Invoice.*ref/)).toHaveLength(5)
-  expect(document.body).not.toHaveTextContent(/private|ref5/i)
+  await userEvent.click(screen.getByRole('button', { name: /Occurrences · 56.*unavailable field/ }))
+  expect(screen.getAllByText(/Invoice.*ref/)).toHaveLength(50)
+  await userEvent.click(screen.getByRole('button', { name: /Show more.*50.*55/ }))
+  expect(screen.getAllByText(/Invoice.*ref/)).toHaveLength(55)
+  expect(screen.queryByRole('button', { name: /Show more/ })).toBeNull()
+  expect(document.body).not.toHaveTextContent(/private/i)
 })
 
 it('does not request confirmation of a loss for ranks already ignored by the source', async () => {
@@ -229,13 +256,35 @@ it('does not request confirmation of a loss for ranks already ignored by the sou
   expect(screen.getByText('Automatic adjustments · 1')).toBeVisible()
 })
 
-it('distinguishes inactive board positions from lost ranks and missing pipeline layouts', async () => {
-  const { i18n } = await mount(Response.json(entire), Response.json({ ...restored, warningDetails: [
+it('omits invalid position identifiers and arbitrary column text while keeping the diagnostic available', async () => {
+  const location = { section: 'kanban', object: 'Order', field: 'status', setting: 'columnMismatch' }
+  await mount(Response.json(entire), Response.json({ ...restored, warningDetails: [
     { code: 'legacy_board_inactive', count: 4, examples: [
-      { section: 'kanban', object: 'Order', field: 'status', setting: 'columnMismatch' },
+      { ...location, recordId: 'private name', savedColumn: 'v:private', currentColumn: 'v:private' },
+      { ...location, recordId: source, savedColumn: 'v:private caption', currentColumn: 'v:private-key' },
+      { ...location, recordId: target, savedColumn: 'v:' + 'p'.repeat(64), currentColumn: 'v:review_2' },
+      { ...location, recordId: '00000000-0000-0000-0000-000000000000', currentColumn: 'v:private' },
     ] },
+  ] }))
+  await click('Preview import')
+  await userEvent.click(await screen.findByRole('button', { name: /Occurrences · 4/ }))
+  expect(screen.getByText(/Order.*status.*columnMismatch/)).toBeVisible()
+  expect(screen.getByText(new RegExp('Record ' + source + '$'))).toBeVisible()
+  expect(screen.getByText(new RegExp('Record ' + target + '.*Current column review_2'))).toBeVisible()
+  expect(document.body).not.toHaveTextContent(/private|Saved column|pppppp|00000000-/i)
+})
+
+it('distinguishes inactive board positions from lost ranks and missing pipeline layouts', async () => {
+  const ids = [source, target, '088c1a0b-9ef0-413e-9228-3da24c7acc04', 'ad323fb5-47ed-40f1-b68c-cfe1902daed7']
+  const columns = [['v:new', 'v:closed'], ['u', 'v:open'], ['v:closed', 'u'], ['v:review', 'v:' + source]]
+  const { i18n } = await mount(Response.json(entire), Response.json({ ...restored, warningDetails: [
+    { code: 'legacy_board_inactive', count: 4, examples: ids.map((recordId, index) => ({
+      section: 'kanban', object: 'Order', field: 'status', setting: 'columnMismatch', recordId,
+      savedColumn: columns[index][0], currentColumn: columns[index][1], title: 'Private text',
+    })) },
     { code: 'legacy_board_position', count: 1, examples: [
-      { section: 'kanban', object: 'Order', field: 'status', setting: 'missingRecord' },
+      { section: 'kanban', object: 'Order', field: 'status', setting: 'missingRecord',
+        recordId: source, savedColumn: 'v:private', currentColumn: 'v:private' },
     ] },
     { code: 'legacy_pipeline_presentation', count: 2 },
   ] }))
@@ -245,7 +294,13 @@ it('distinguishes inactive board positions from lost ranks and missing pipeline 
   act(() => i18n.activate('ru'))
   await userEvent.click(screen.getByRole('button', { name: /Срабатываний · 4/ }))
   await userEvent.click(screen.getByRole('button', { name: /Срабатываний · 1/ }))
-  expect(screen.getByText(/Order.*status.*другой колонки/)).toBeVisible()
+  const details = within(screen.getByRole('region', { name: 'Автоматические изменения' }))
+  for (const id of ids) expect(details.getByText(new RegExp('Order.*status.*Запись ' + id))).toBeVisible()
+  expect(details.getByText(/Сохранённая колонка new.*Текущая колонка closed/)).toBeVisible()
+  expect(details.getByText(/Сохранённая колонка без значения.*Текущая колонка open/)).toBeVisible()
+  expect(details.getByText(/Сохранённая колонка closed.*Текущая колонка без значения/)).toBeVisible()
+  expect(details.getByText(new RegExp('Сохранённая колонка review.*Текущая колонка ' + source))).toBeVisible()
+  expect(document.body).not.toHaveTextContent(/private/i)
   expect(screen.getByText(/Order.*status.*запись не найдена/)).toBeVisible()
   expect(screen.getByText(/истории переходов/)).toBeVisible()
 })

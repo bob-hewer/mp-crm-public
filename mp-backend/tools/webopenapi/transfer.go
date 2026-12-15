@@ -27,15 +27,18 @@ func transferSchemas() map[string]obj {
 		"LegacyArchive":  {"type": "string", "format": "binary", "description": "MP_CRM v1 ZIP, up to 128 MiB compressed and 512 MiB expanded."},
 		"LegacyWarningLocation": {
 			"type": "object", "additionalProperties": false,
-			"description": "Configuration keys only. Locations exclude record contents and expressions.",
+			"description": "Distinct configuration keys and affected Kanban record identifiers. Locations exclude free-form values, labels and expressions.",
 			"properties": obj{
-				"object":  obj{"type": "string", "maxLength": 128},
-				"field":   obj{"type": "string", "maxLength": 160},
-				"section": obj{"type": "string", "maxLength": 160},
-				"setting": obj{"type": "string", "maxLength": 160},
-				"role":    obj{"type": "string", "maxLength": 128},
-				"tab":     obj{"type": "integer", "minimum": 1, "maximum": 50, "description": "One-based tab index in the source dashboard."},
-				"widget":  obj{"type": "integer", "minimum": 1, "maximum": 100, "description": "One-based widget index within the source tab."},
+				"object":        obj{"type": "string", "maxLength": 128},
+				"field":         obj{"type": "string", "maxLength": 160},
+				"section":       obj{"type": "string", "maxLength": 160},
+				"setting":       obj{"type": "string", "maxLength": 160},
+				"role":          obj{"type": "string", "maxLength": 128},
+				"recordId":      ref("RecordId"),
+				"savedColumn":   obj{"type": "string", "maxLength": 65, "description": "Previous position column, u for empty or v: followed by a key."},
+				"currentColumn": obj{"type": "string", "maxLength": 65, "description": "Current source column, u for empty or v: followed by a key."},
+				"tab":           obj{"type": "integer", "minimum": 1, "maximum": 50, "description": "One-based tab index in the source dashboard."},
+				"widget":        obj{"type": "integer", "minimum": 1, "maximum": 100, "description": "One-based widget index within the source tab."},
 			},
 		},
 		"LegacyWarningDetail": {
@@ -43,7 +46,7 @@ func transferSchemas() map[string]obj {
 			"properties": obj{
 				"code":     obj{"type": "string"},
 				"count":    obj{"type": "integer", "minimum": 1, "description": "Occurrences during this conversion. A single record or placement may contribute more than once."},
-				"examples": obj{"type": "array", "maxItems": 5, "uniqueItems": true, "items": ref("LegacyWarningLocation")},
+				"examples": obj{"type": "array", "uniqueItems": true, "items": ref("LegacyWarningLocation")},
 			},
 		},
 		"LegacyReview": {

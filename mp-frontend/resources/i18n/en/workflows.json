@@ -221,7 +221,7 @@
   "workflows.rejectLabel": "Reject label",
   "workflows.actionSettings": "Workflow actions",
   "workflows.newAction": "Add action",
-  "workflows.delegatedActionHelp": "These settings control how an action starts. An administrator configures the steps and publishes changes before they take effect.",
+  "workflows.delegatedActionHelp": "These settings control how an action starts. Editing the automation steps and publishing changes require separate permissions.",
   "workflows.actionHelp": "An action starts its published automation. After saving a new action, open its graph to configure the steps before publishing.",
   "workflows.editSteps": "Edit automation",
   "workflows.linkStyle": "Link",

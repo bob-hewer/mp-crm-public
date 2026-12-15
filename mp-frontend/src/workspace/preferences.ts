@@ -19,7 +19,10 @@ const actions = z.array(z.enum(['read', 'create', 'update'])).optional()
 const document = z.object({ revision: z.int().nonnegative(), values: z.record(z.string(), z.json()) })
 export const workspaceSnapshot = z.object({
   workspace: document.extend({ formatVersion: z.literal(1) }), personal: document, canManage: z.boolean(),
-  adminActions: z.object({ jobs: actions, metadata: actions, storage: actions, apiKeys: actions, actions, crm: actions, tasks: actions }).optional(),
+  adminActions: z.object({
+    jobs: actions, metadata: actions, storage: actions, apiKeys: actions, actions, crm: actions, tasks: actions,
+    audit: actions, automations: actions, triggers: actions, webhooks: actions,
+  }).optional(),
 })
 export type WorkspaceSnapshot = z.infer<typeof workspaceSnapshot>
 

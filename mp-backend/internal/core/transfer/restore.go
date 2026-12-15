@@ -97,6 +97,7 @@ func (a *Archive) restore(ctx context.Context, actor access.Principal, publisher
 	review.Revision = revision
 	review.Objects = append([]string{}, slices.Sorted(maps.Keys(plan.Objects))...)
 	review.Records = plan.Count
+	plan.sortLocations()
 	slices.Sort(plan.Warnings)
 	review.Warnings = plan.Warnings
 	review.WarningDetails = plan.WarningDetails

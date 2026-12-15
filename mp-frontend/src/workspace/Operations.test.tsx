@@ -69,16 +69,28 @@ it('keeps schedule creation available without requesting a denied jobs overview'
   expect(fetch).toHaveBeenCalledTimes(1)
 })
 
+it('opens a job editor for jobs.create without queue access', async () => {
+  const calls = mount(props => <Jobs {...props} canCreate canRead={false} canManage={false} />, path => {
+    if (path === 'GET records') return Response.json({ revision: 'r1', items: [{ object: 'Album', navigation: true, actions: ['read', 'update'] }] })
+    return Response.json([])
+  })
+  await click('Update one record')
+  await screen.findByText('Album')
+  expect(screen.queryByRole('tab', { name: 'Queues' })).toBeNull()
+  expect(calls.mock.calls.some(([url]) => url.includes('admin/jobs'))).toBe(false)
+})
+
 it('shows only monitoring controls for delegates with jobs.read', async () => {
-  mount(props => <Jobs {...props} canManage={false} />, path => {
+  mount(props => <Jobs {...props} canManage={false} canCreate={false} />, path => {
     if (path === 'GET admin/jobs/groups') return Response.json([group])
     if (path === 'GET admin/jobs/schedules') return Response.json([
       { id: record, group: 'bulk', kind: 'record_export', subjectId: id, enabled: true, cron: '0 9 * * *', timezone: 'UTC', nextRun: null },
     ])
     return Response.json([])
   })
+  expect(screen.queryByRole('button', { name: 'Update one record' })).toBeNull()
   await click('Queues', 'tab')
-  await screen.findByText('bulk')
+  await screen.findByRole('article', { name: 'Bulk operations (bulk)' })
   expect(screen.queryByRole('button', { name: 'Add queue' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Edit group' })).toBeNull()
   await click('Schedules', 'tab')
@@ -109,15 +121,77 @@ it('loads the authorized queue diagnostics, saves group settings and confirms ex
   })
   await click('Queues', 'tab')
   await screen.findByText('16')
+  const header = screen.getByRole('heading', { name: 'Queue groups' }).closest('header')!
+  expect(within(header).getByRole('button', { name: 'Add queue' })).toBeVisible()
   await click('Edit group')
+  expect(await screen.findByRole('dialog', { name: 'Edit group · Bulk operations (bulk)' })).toHaveTextContent('Schedules')
   fill('Cron expression', '0 7 * * *')
   await click('Save')
   await screen.findByText(/0 7 \* \* \*/)
   await click('Add queue')
+  const dialog = within(await screen.findByRole('dialog', { name: 'Add queue' }))
+  expect(dialog.getByRole('combobox', { name: 'Group' })).toHaveTextContent('Bulk operations (bulk)')
+  expect(dialog.getByText('1 → 2')).toBeVisible()
   expect(created).toBe(false)
   await click('Confirm')
+  await screen.findByText('Queue added')
   await screen.findByText('2')
   expect(saved && created).toBe(true)
+})
+
+it('adds capacity only to the selected group and retains the group timing and other queues', async () => {
+  const additions: string[] = []
+  mount(Jobs, (path, init) => {
+    if (path === 'GET admin/jobs/groups') return Response.json([
+      group, { ...group, id: 'workflows', queues: 3 + additions.length, cron: '0 6 * * *', timezone: 'Europe/Moscow', enabled: false },
+      { ...group, id: 'custom_group' },
+    ])
+    if (path.startsWith('GET ')) return Response.json([])
+    expect(init.body).toBeUndefined()
+    additions.push(path)
+    return Response.json({ id: record, group: 'workflows' }, { status: 201 })
+  })
+  await click('Queues', 'tab')
+  const workflows = within(await screen.findByRole('article', { name: 'Workflows (workflows)' }))
+  expect(workflows.getByText('Europe/Moscow')).toBeVisible()
+  await click('Add queue')
+  await click('Group', 'combobox')
+  await click('Workflows (workflows)', 'option')
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByText('3 → 4')).toBeVisible()
+  expect(dialog.getByText(/group is disabled/i)).toBeVisible()
+  await click('Close')
+  expect(additions).toEqual([])
+  await click('Add queue')
+  await click('Group', 'combobox')
+  expect(await screen.findByRole('option', { name: 'custom_group' })).toBeVisible()
+  await click('Workflows (workflows)', 'option')
+  await click('Confirm')
+  await workflows.findByText('4')
+  expect(workflows.getByText('0 6 * * *')).toBeVisible()
+  expect(within(screen.getByRole('article', { name: 'Bulk operations (bulk)' })).getByText('1')).toBeVisible()
+  expect(additions).toEqual(['POST admin/jobs/groups/workflows/queues'])
+})
+
+it('refreshes capacity after a lost response without submitting a duplicate queue', async () => {
+  let additions = 0
+  mount(Jobs, path => {
+    if (path === 'GET admin/jobs/groups') return Response.json([{ ...group, queues: 1 + additions }])
+    if (path.startsWith('GET ')) return Response.json([])
+    expect(path).toBe('POST admin/jobs/groups/bulk/queues')
+    additions++
+    return Response.json({ error: 'unavailable' }, { status: 503 })
+  })
+  await click('Queues', 'tab')
+  await screen.findByRole('article', { name: 'Bulk operations (bulk)' })
+  await click('Add queue')
+  await click('Confirm')
+  const dialog = within(screen.getByRole('dialog'))
+  expect(await dialog.findByRole('alert')).toHaveTextContent('Check the queue count')
+  expect(dialog.getByText('2 → 3')).toBeVisible()
+  await click('Close')
+  expect(additions).toBe(1)
+  expect(screen.queryByText('Queue added')).toBeNull()
 })
 
 it('keeps unattributed runs read-only and cancels an owned import or export only after confirmation', async () => {
@@ -216,6 +290,7 @@ it.each([false, true])('queues a versioned patch and retries it unchanged after 
     if (path === 'GET records/Album/schema') return Response.json({ object: 'Album', maxHops: 1, revision: 'r1', fields: {
       name: { type: 'short_text', create: true, update: true, multiple: false, attributes: [{ key: 'name', kind: 'text', role: 'value', sortable: true }] },
     } })
+    if (path === 'POST records/Album/query') return Response.json({ items: [{ id: record, version: 4, values: { name: 'Spring' } }] })
     if (path === 'GET records/Album/' + record) return Response.json({ id: record, version: 4, values: { name: 'Old' } })
     expect(path).toBe('POST records/Album/bulk')
     keys.push(new Headers(init.headers).get('Idempotency-Key'))
@@ -225,11 +300,19 @@ it.each([false, true])('queues a versioned patch and retries it unchanged after 
     if (keys.length === 1) return Response.json({ error: 'unavailable' }, { status: 503 })
     return Response.json({ state: 'queued', mode: 'chunked', jobId: id, action: 'update', total: 1, processed: 0 }, { status: 201 })
   })
-  await click('New job')
+  await click('Update one record')
   await screen.findByText('Album')
-  fill('Record ID', record)
-  await click('Load record')
   const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.queryByRole('textbox', { name: 'Record ID' })).toBeNull()
+  if (deferred) {
+    await userEvent.click(dialog.getByRole('combobox', { name: 'Record' }))
+    await click('Spring', 'option')
+    expect(dialog.queryByRole('button', { name: 'Load record' })).toBeNull()
+  } else {
+    await userEvent.click(dialog.getByText('Enter record ID'))
+    fill('Record ID', record)
+    await click('Load record')
+  }
   await dialog.findByDisplayValue('Old')
   expect(dialog.getByRole('button', { name: 'Queue update' })).toBeDisabled()
   fill('name', 'New')

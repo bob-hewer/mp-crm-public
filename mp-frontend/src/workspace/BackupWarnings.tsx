@@ -1,13 +1,19 @@
 import { Collapsible } from '@base-ui/react/collapsible'
 import { useLingui } from '@lingui/react'
 import { IconChevronRight } from '@tabler/icons-react'
+import { useMemo, useState } from 'react'
 import { z } from 'zod'
+import { recordRow } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { objectKey } from './schema'
 
 // Removed fields may not exist in the current schema. Only display technical
 // identifiers, never an arbitrary message, expression or value from the ZIP.
 const path = z.string().max(160).regex(/^(?:\$?[a-zA-Z_][a-zA-Z_0-9]*\.)*(?:\$?[a-zA-Z_][a-zA-Z_0-9]*|\*)$/)
+// Mirror warningColumn on the server. An unassigned column, an enum key
+// and a task stage UUID are the only portable forms supplied by v1.
+const column = z.string().max(65).refine(key => key === 'u' || /^v:[a-z][a-z0-9_]{0,62}$/.test(key) ||
+  key.startsWith('v:') && recordRow.shape.id.safeParse(key.slice(2)).success)
 const location = z.object({
   tab: z.int().positive().max(50).optional().catch(undefined),
   widget: z.int().positive().max(100).optional().catch(undefined),
@@ -16,6 +22,9 @@ const location = z.object({
   setting: path.optional().catch(undefined),
   section: path.optional().catch(undefined),
   role: z.string().max(128).regex(/^[a-z][A-Za-z0-9]*(_[a-z][A-Za-z0-9]*)*$/).optional().catch(undefined),
+  recordId: recordRow.shape.id.optional().catch(undefined),
+  savedColumn: column.optional().catch(undefined),
+  currentColumn: column.optional().catch(undefined),
 })
 export const warningReport = z.object({
   warnings: z.string().array().optional(),
@@ -26,7 +35,7 @@ export const warningReport = z.object({
 type Warning = { code: string; count?: number; examples: z.infer<typeof location>[] }
 
 // Preview and apply describe the same conversion. The receipt may omit a
-// warning, add a new one, or repeat it with a different sample of locations.
+// warning, add a new one, or repeat it with a different set of locations.
 export function mergeWarnings(...reports: (z.infer<typeof warningReport> | undefined)[]) {
   const merged = new Map<string, Warning>()
   for (const report of reports) {
@@ -67,20 +76,49 @@ function warningGroup(code: string, known: boolean) {
   return appearance.has(code) ? 'appearance' : 'settings'
 }
 
+const batchSize = 50
+
+function WarningDetails({ dark, examples, describe }: {
+  dark: boolean
+  examples: Warning['examples']
+  describe: (item: z.infer<typeof location>) => string
+}) {
+  const { i18n } = useLingui()
+  const [limit, setLimit] = useState(batchSize)
+  // Preview and receipt often overlap. Format the full list only when
+  // expanded, and count distinct visible locations after redaction.
+  const rows = useMemo(() => [...new Set(examples.map(describe).filter(Boolean))], [examples, describe])
+  return <>
+    <ul aria-label={i18n._('backup.examples')} className="mt-2 grid gap-1 border-s-2 border-divider ps-3 wrap-anywhere">
+      {rows.slice(0, limit).map(text => <li key={text}>{text}</li>)}
+    </ul>
+    {rows.length > limit && <ButtonControl label={i18n._('backup.showMore') + ' · ' + limit + ' / ' + rows.length}
+      appearance={dialogSecondary(dark, 'sm')} className="mt-2" onClick={() => setLimit(limit + batchSize)} />}
+  </>
+}
+
 export function BackupWarnings({ warnings, dark, automatic = false }: { warnings: Warning[]; dark: boolean; automatic?: boolean }) {
   const { i18n } = useLingui()
   const b = (key: string) => i18n._('backup.' + key)
   const known = (key: string) => Object.hasOwn(i18n.messages, 'backup.' + key)
-  const describe = ({ section, object, field, role, setting, tab, widget }: z.infer<typeof location>) => [
-    section && (known('layout.' + section) ? b('layout.' + section) :
-      known('section.' + section) && b('section.' + section)),
-    tab && b('sourceTab') + ' ' + tab,
-    widget && b('sourceWidget') + ' ' + widget,
-    object && b('object') + ' ' + object,
-    field && b('field') + ' ' + field,
-    role && b('role') + ' ' + role,
-    setting && b('setting') + ' ' + setting + (known('warningSetting.' + setting) ? ' (' + b('warningSetting.' + setting) + ')' : ''),
-  ].filter(Boolean).join(' · ')
+  const columnName = (key: string) => key === 'u' ? b('emptyColumn') : key.slice(2)
+  const details = (code: string) => (item: z.infer<typeof location>) => {
+    const { section, object, field, role, setting, tab, widget, recordId, savedColumn, currentColumn } = item
+    const position = code === 'legacy_board_inactive' && section === 'kanban' && setting === 'columnMismatch' && recordId
+    return [
+      section && (known('layout.' + section) ? b('layout.' + section) :
+        known('section.' + section) && b('section.' + section)),
+      tab && b('sourceTab') + ' ' + tab,
+      widget && b('sourceWidget') + ' ' + widget,
+      object && b('object') + ' ' + object,
+      field && b('field') + ' ' + field,
+      role && b('role') + ' ' + role,
+      !position && setting && b('setting') + ' ' + setting + (known('warningSetting.' + setting) ? ' (' + b('warningSetting.' + setting) + ')' : ''),
+      position && b('record') + ' ' + recordId,
+      position && savedColumn && b('savedColumn') + ' ' + columnName(savedColumn),
+      position && currentColumn && b('currentColumn') + ' ' + columnName(currentColumn),
+    ].filter(Boolean).join(' · ')
+  }
 
   const groups: Record<ReturnType<typeof warningGroup>, Warning[]> = { access: [], settings: [], appearance: [] }
   for (const warning of warnings) groups[warningGroup(warning.code, known('warning.' + warning.code))].push(warning)
@@ -99,20 +137,19 @@ export function BackupWarnings({ warnings, dark, automatic = false }: { warnings
             const supported = known('warning.' + code)
             const reason = supported ? b('warning.' + code) : b('unknownWarning')
             const occurrences = count && b('occurrences') + ' · ' + count
-            const sample = supported ? [...new Set(examples.map(describe).filter(Boolean))].slice(0, 5) : []
+            const describe = details(code)
+            const hasDetails = supported && examples.some(describe)
             return <Collapsible.Root key={code} render={<li />} className="px-3 py-2">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="min-w-0 flex-[1_1_16rem]">{reason}</p>
-                {occurrences && (sample.length ? <Collapsible.Trigger render={
+                {occurrences && (hasDetails ? <Collapsible.Trigger render={
                   <ButtonControl label={occurrences} aria-label={occurrences + ' · ' + reason}
                     appearance={dialogSecondary(dark, 'sm')} className="group/warning"
                     leading={<IconChevronRight className="group-aria-expanded/warning:rotate-90" />} />
                 } /> : <span className="text-muted">{occurrences}</span>)}
               </div>
-              {!!sample.length && <Collapsible.Panel>
-                <ul aria-label={b('examples')} className="mt-2 grid gap-1 border-s-2 border-divider ps-3 wrap-anywhere">
-                  {sample.map(text => <li key={text}>{text}</li>)}
-                </ul>
+              {hasDetails && <Collapsible.Panel>
+                <WarningDetails dark={dark} examples={examples} describe={describe} />
               </Collapsible.Panel>}
             </Collapsible.Root>
           })}

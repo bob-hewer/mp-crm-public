@@ -33,13 +33,18 @@ func TestRestoreArchiveTaskFolderPermissions(t *testing.T) {
 		"records:Role":           obj{common: row(common, obj{"name": "Everyone", "systemKey": "common"}), editor: row(editor, obj{"name": "Editor"})},
 		"entity:TaskListFolder":  obj{"key": "TaskListFolder", "formatVersion": 2, "serviceManaged": true, "access": obj{"ownerField": "owner"}},
 		"access": obj{
-			"access_role_permission/1": obj{"role_id": common, "object_key": "$admin.tasks", "action": "read", "scope": "all"},
-			"access_role_permission/2": obj{"role_id": common, "object_key": "*", "action": "read", "scope": "all"},
-			"access_role_permission/3": obj{"role_id": common, "object_key": "TaskListFolder", "action": "read", "scope": "denied", "field_key": "position"},
-			"access_role_permission/4": obj{"role_id": editor, "object_key": "TaskListFolder", "action": "update", "scope": "all"},
-			"access_role_permission/5": obj{"role_id": editor, "object_key": "TaskListFolder", "action": "delete", "scope": "own"},
-			"access_role_permission/6": obj{"role_id": editor, "object_key": "$admin.actions", "action": "create", "scope": "all"},
-			"access_role_permission/7": obj{"role_id": common, "object_key": "$admin.apiKeys", "action": "read", "scope": "all"},
+			"access_role_permission/1":  obj{"role_id": common, "object_key": "$admin.tasks", "action": "read", "scope": "all"},
+			"access_role_permission/2":  obj{"role_id": common, "object_key": "*", "action": "read", "scope": "all"},
+			"access_role_permission/3":  obj{"role_id": common, "object_key": "TaskListFolder", "action": "read", "scope": "denied", "field_key": "position"},
+			"access_role_permission/4":  obj{"role_id": editor, "object_key": "TaskListFolder", "action": "update", "scope": "all"},
+			"access_role_permission/5":  obj{"role_id": editor, "object_key": "TaskListFolder", "action": "delete", "scope": "own"},
+			"access_role_permission/6":  obj{"role_id": editor, "object_key": "$admin.actions", "action": "create", "scope": "all"},
+			"access_role_permission/7":  obj{"role_id": common, "object_key": "$admin.apiKeys", "action": "read", "scope": "all"},
+			"access_role_permission/8":  obj{"role_id": editor, "object_key": "$admin.audit", "action": "read", "scope": "all"},
+			"access_role_permission/9":  obj{"role_id": editor, "object_key": "$admin.jobs", "action": "create", "scope": "all"},
+			"access_role_permission/10": obj{"role_id": editor, "object_key": "$admin.automations", "action": "update", "scope": "all"},
+			"access_role_permission/11": obj{"role_id": editor, "object_key": "$admin.webhooks", "action": "update", "scope": "all"},
+			"access_role_permission/12": obj{"role_id": editor, "object_key": "$admin.triggers", "action": "update", "scope": "all"},
 		},
 	})
 	process := func(digest string) (transfer.Review, error) {
@@ -57,10 +62,10 @@ func TestRestoreArchiveTaskFolderPermissions(t *testing.T) {
 	cat := f.catalog.Snapshot()
 	for role, expected := range map[string]map[string]string{
 		metadata.GeneralRoleID: {"tasks": "read", "apiKeys": "read"},
-		editor:                 {"actions": "create"},
+		editor:                 {"actions": "create", "audit": "read", "jobs": "create", "automations": "update", "triggers": "update", "webhooks": "update"},
 	} {
 		member := access.Membership{Roles: map[string]bool{role: true}}
-		for _, resource := range []string{"tasks", "crm", "apiKeys", "actions"} {
+		for _, resource := range []string{"tasks", "crm", "apiKeys", "actions", "audit", "jobs", "automations", "triggers", "webhooks"} {
 			for _, action := range []string{"read", "create", "update"} {
 				if cat.AllowsResource("admin", resource, action, member) != (expected[resource] == action) {
 					t.Fatal(role, resource, action)

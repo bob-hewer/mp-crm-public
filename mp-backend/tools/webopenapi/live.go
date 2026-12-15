@@ -8,7 +8,7 @@ func liveEndpoints() []endpoint {
 	return []endpoint{
 		{"GET", "/live", "Follow a card, table window or change notifications over WebSocket", "101", ""},
 		{"GET", historyEndpoint, "Read authorized record history, newest first", "200", ""},
-		{"GET", "/admin/audit", "List authorized record history across objects for a human administrator", "200", ""},
+		{"GET", "/admin/audit", "List authorized record history across objects with audit read access", "200", ""},
 	}
 }
 

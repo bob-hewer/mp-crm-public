@@ -129,9 +129,30 @@ func TestRestoreArchiveModulePermissions(t *testing.T) {
 	if !plan.Admin[general]["crm"]["read"] || !plan.Admin[general]["tasks"]["read"] || plan.Admin[other]["crm"]["read"] ||
 		!plan.Admin[other]["tasks"]["read"] || !maps.Equal(plan.Admin[other]["apiKeys"], map[string]bool{"read": true}) ||
 		!maps.Equal(plan.Admin[other]["actions"], map[string]bool{"read": true, "create": true, "update": true}) ||
-		!slices.Equal(plan.Warnings, []string{"legacy_permission_admin"}) || plan.WarningDetails[0].Count != 1 ||
-		plan.WarningDetails[0].Examples[0].Setting != "audit.read" {
+		!plan.Admin[other]["audit"]["read"] || plan.Admin[general]["audit"]["read"] || len(plan.Warnings) != 0 {
 		t.Fatal(plan.Admin, plan.WarningDetails)
+	}
+}
+
+func TestRestoreDelegatedAutomationAndJobPermissions(t *testing.T) {
+	id := records.NewID()
+	plan := RestorePlan{Admin: map[string]map[string]map[string]bool{}}
+	for _, resource := range []string{"automations", "triggers", "webhooks", "audit"} {
+		plan.grantAdministration(id, "operator", resource, "*")
+	}
+	plan.grantAdministration(id, "operator", "jobs", "create")
+	grants := plan.Admin[id]
+	if len(plan.Warnings) != 0 || len(grants) != 5 ||
+		!maps.Equal(grants["automations"], map[string]bool{"read": true, "create": true, "update": true}) ||
+		!maps.Equal(grants["audit"], map[string]bool{"read": true}) ||
+		!maps.Equal(grants["webhooks"], map[string]bool{"update": true}) ||
+		!maps.Equal(grants["triggers"], map[string]bool{"update": true}) ||
+		!maps.Equal(grants["jobs"], map[string]bool{"create": true}) {
+		t.Fatal(grants, plan.WarningDetails)
+	}
+	plan.grantAdministration(id, "operator", "jobs", "update")
+	if len(plan.WarningDetails) != 1 || plan.WarningDetails[0].Examples[0].Setting != "jobs.update" || grants["jobs"]["update"] {
+		t.Fatal("v1 retry must not grant control over queue configuration", grants, plan.WarningDetails)
 	}
 }
 

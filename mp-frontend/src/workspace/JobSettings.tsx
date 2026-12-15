@@ -1,4 +1,4 @@
-import { IconRefresh } from '@tabler/icons-react'
+import { IconPlus, IconRefresh } from '@tabler/icons-react'
 import { useMutation } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { request } from '../records'
@@ -19,6 +19,12 @@ import { WorkflowTargets } from './WorkflowTargets'
 
 type Dialog = OperationsProps & { close: () => void }
 
+const queueGroups = new Set(['bulk', 'workflows', 'webhooks', 'mail', 'storage'])
+
+export function groupLabel(key: string, op: (key: string) => string) {
+  return queueGroups.has(key) ? op('queueGroup.' + key) + ' (' + key + ')' : key
+}
+
 function timing(source?: Timing): Timing {
   return { cron: source?.cron ?? '', enabled: source?.enabled ?? true, timezone: source?.timezone ?? 'UTC' }
 }
@@ -37,59 +43,91 @@ function TimingFields({ dark, value, change, group }: {
 }
 
 export function Queues({ dark, csrfToken, canManage }: OperationsProps & { canManage: boolean }) {
-  const { t, op, action, problem, date } = useOperations(dark)
+  const { t, op, action, primary, problem, date, timeZone } = useOperations(dark)
   const configured = useJobData('admin/jobs/groups', groups)
   const stats = useJobData('admin/jobs/statistics', statistics)
   const available = useJobData('admin/jobs/queues', queues)
   const refresh = useRefreshJobs()
   const [edit, select] = useState<Group>()
-  const [add, confirm] = useState<string>()
+  const [groupId, chooseGroup] = useState<string>()
+  const choices = configured.isSuccess ? configured.data : []
+  const selected = choices.find(group => group.id === groupId)
   const create = useMutation({
     ...quiet,
     mutationFn: (id: string) => request('admin/jobs/groups/' + id + '/queues', { method: 'POST', csrfToken }),
+    onSuccess: () => chooseGroup(undefined),
     onSettled: refresh,
   })
-  const error = configured.error || stats.error || available.error || create.error
+  const error = configured.error || stats.error || available.error
   const busy = configured.isFetching || stats.isFetching || available.isFetching || create.isPending
-  return <div className="grid gap-3">
-    <div className="flex items-center justify-between gap-2">
-      <h2 className="font-semibold">{op('diagnostics')}</h2>
+  const blocked = configured.isFetching || create.isPending
+  return <div className="grid min-w-0 gap-3">
+    <header className="flex flex-wrap items-center gap-2">
+      <h2 className="me-auto font-semibold">{op('queueGroups')}</h2>
       <ButtonControl label={t('reload')} iconOnly leading={<IconRefresh />} appearance={action}
         disabled={busy} onClick={() => { create.reset(); void refresh() }} />
-    </div>
+      {canManage && <ButtonControl label={op('newQueue')} leading={<IconPlus />} appearance={primary}
+        disabled={blocked || !choices.length} onClick={() => { create.reset(); chooseGroup(choices[0]?.id) }} />}
+    </header>
+    <p className="text-sm text-muted">{op('queuesHelp')}</p>
     {error && <Alert dark={dark} tone="error" title={problem(error)} />}
+    {create.isSuccess && <Alert dark={dark} tone="success" title={op('queueAdded')}
+      description={groupLabel(create.variables, op)} dismiss={{ label: t('close'), onClick: () => create.reset() }} />}
+    {configured.isSuccess && (choices.length ? <div className="min-w-0 divide-y divide-divider rounded-lg border border-divider bg-surface">
+      {choices.map(group => <article key={group.id} aria-label={groupLabel(group.id, op)}
+        className="flex flex-wrap items-center gap-3 p-3 text-sm">
+        <div className="grid min-w-0 flex-1 basis-72 gap-2 @2xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)]">
+          <div className="min-w-0">
+            <h3 className="font-semibold wrap-anywhere">{groupLabel(group.id, op)}</h3>
+            <div className="flex flex-wrap gap-x-2">
+              <span className="text-muted">{op(group.enabled ? 'enabled' : 'disabled')}</span>
+              <span>{op('queues')} · <strong className="tabular-nums">{group.queues}</strong></span>
+            </div>
+          </div>
+          <div className="min-w-0">
+            <p className="text-muted">{op('groupDispatch')}</p>
+            <p className="wrap-anywhere"><span>{group.cron || op('immediate')}</span> · <span>{group.timezone}</span></p>
+          </div>
+          <div>
+            <p className="text-muted">{op('nextRun')}</p>
+            <p className="wrap-anywhere">{group.nextRun ? date(group.nextRun) + ' · ' + timeZone : op('none')}</p>
+          </div>
+        </div>
+        {canManage && <ButtonControl label={op('editGroup')} appearance={action} disabled={blocked}
+          onClick={() => select(group)} />}
+      </article>)}
+    </div> : <p>{t('empty')}</p>)}
+    <h2 className="mt-2 font-semibold">{op('diagnostics')}</h2>
     {!stats.isError && stats.data && <RecordTable label={op('diagnostics')} emptyLabel={t('empty')}
       data={stats.data} rowId={row => row.group} columns={[
-        { id: 'group', header: op('group'), cell: ({ row }) => row.original.group },
+        { id: 'group', header: op('group'), cell: ({ row }) => groupLabel(row.original.group, op) },
         ...states.map(state => ({ accessorKey: state, header: op(state), enableSorting: false })),
         { id: 'oldest', header: op('oldest'), cell: ({ row: { original: item } }) =>
           item.oldestQueuedAt ? date(item.oldestQueuedAt) + ' · ' + item.oldestAgeSeconds + ' ' + op('seconds') : op('none') },
       ]} />}
-    <p className="text-sm text-muted">{op('queuesHelp')}</p>
-    {!configured.isError && configured.data && <RecordTable label={op('group')} emptyLabel={t('empty')}
-      data={configured.data} rowId={row => row.id} columns={[
-        { id: 'group', header: op('group'), cell: ({ row }) => row.original.id },
-        { id: 'state', header: op('state'), cell: ({ row }) => op(row.original.enabled ? 'enabled' : 'disabled') },
-        { id: 'cron', header: op('cron'), cell: ({ row }) => row.original.cron || op('immediate') },
-        { id: 'zone', header: op('zone'), cell: ({ row }) => row.original.timezone },
-        { id: 'nextRun', header: op('nextRun'), cell: ({ row }) => row.original.nextRun ? date(row.original.nextRun) : op('none') },
-        { id: 'queues', header: op('queues'), cell: ({ row }) => row.original.queues },
-        { id: 'actions', header: '', cell: ({ row }) => canManage && <div className="flex flex-wrap justify-end gap-1">
-          <ButtonControl label={op('editGroup')} appearance={action} disabled={busy} onClick={() => select(row.original)} />
-          <ButtonControl label={op('newQueue')} appearance={action} disabled={busy} onClick={() => confirm(row.original.id)} />
-        </div> },
-      ]} />}
+    <h2 className="mt-2 font-semibold">{op('queueAssignments')}</h2>
     {!available.isError && available.data && <RecordTable label={op('queues')} emptyLabel={t('empty')}
       data={available.data} rowId={row => row.id} columns={[
-        { id: 'group', header: op('group'), cell: ({ row }) => row.original.group },
+        { id: 'group', header: op('group'), cell: ({ row }) => groupLabel(row.original.group, op) },
         { id: 'queue', header: op('queue'), cell: ({ row }) => <span className="font-mono text-xs">{row.original.id}</span> },
-        { id: 'job', header: op('id'), cell: ({ row }) => <span className="font-mono text-xs">{row.original.jobId}</span> },
+        { id: 'job', header: op('id'), cell: ({ row }) => row.original.jobId
+          ? <span className="font-mono text-xs">{row.original.jobId}</span> : op('queueFree') },
       ]} />}
     {busy && <p role="status">{t('loading')}</p>}
     {canManage && edit && <TimingEditor dark={dark} csrfToken={csrfToken} target={edit} close={() => select(undefined)} />}
-    {canManage && add && <MessageDialog open dark={dark} size="md" tone="warning" title={op('addQueue')} description={add}
-      onClose={() => confirm(undefined)} cancelLabel={t('cancel')}
-      confirm={{ label: t('confirm'), onClick: () => { create.mutate(add); confirm(undefined) } }} />}
+    {canManage && selected && <OperationDialog dark={dark} title={op('newQueue')} pending={create.isPending}
+      close={() => chooseGroup(undefined)}>
+      <p className="text-sm text-muted">{op('addQueue')}</p>
+      <Choice dark={dark} label={op('group')} items={choices.map(item => item.id)} display={key => groupLabel(key, op)}
+        value={selected.id} change={id => { create.reset(); chooseGroup(id) }} disabled={create.isPending} />
+      <div className="flex flex-wrap items-center justify-between gap-2" aria-live="polite">
+        <span>{op('queueCapacity')}</span>
+        <strong className="text-lg tabular-nums">{selected.queues} → {selected.queues + 1}</strong>
+      </div>
+      {!selected.enabled && <Alert dark={dark} tone="warning" title={op('queueDisabled')} />}
+      {create.isError && <Alert dark={dark} tone="error" title={problem(create.error)} description={op('queueCheck')} />}
+      <ButtonControl label={t('confirm')} appearance={primary} disabled={blocked} onClick={() => create.mutate(selected.id)} />
+    </OperationDialog>}
   </div>
 }
 
@@ -104,8 +142,9 @@ function TimingEditor({ dark, csrfToken, target, close }: Dialog & { target: Gro
     }),
     onSuccess: () => { close(); void refresh() },
   })
-  return <OperationDialog dark={dark} title={op(group ? 'editGroup' : 'editTiming') + ' · ' + target.id} close={close} pending={save.isPending}>
-    {!group && <p className="text-sm text-muted">{op('timingHelp')}</p>}
+  const title = group ? op('editGroup') + ' · ' + groupLabel(target.id, op) : op('editTiming') + ' · ' + target.id
+  return <OperationDialog dark={dark} title={title} close={close} pending={save.isPending}>
+    <p className="text-sm text-muted">{op(group ? 'groupTimingHelp' : 'timingHelp')}</p>
     <div className="grid gap-3" inert={save.isPending}><TimingFields dark={dark} group={group} value={value} change={set} /></div>
     {save.isError && <Alert dark={dark} tone="error" title={problem(save.error)} />}
     <ButtonControl label={op('save')} appearance={primary} disabled={save.isPending || (!group && !value.cron.trim())}

@@ -215,7 +215,13 @@ func (p *RestorePlan) permissions() error {
 	// absent grants. A data-only archive has no General role to replace.
 	for _, id := range p.Identities {
 		if id == metadata.GeneralRoleID {
-			p.Admin[id] = map[string]map[string]bool{"crm": {"read": false}, "tasks": {"read": false}}
+			p.Admin[id] = map[string]map[string]bool{}
+			for resource, actions := range legacyAdministration {
+				p.Admin[id][resource] = map[string]bool{}
+				for _, action := range actions {
+					p.Admin[id][resource][action] = false
+				}
+			}
 			break
 		}
 	}
@@ -359,6 +365,15 @@ func (p *RestorePlan) permissions() error {
 // protected_fields. New platform permissions require a separate decision.
 var legacyActions = []string{"read", "create", "update", "archive", "restore", "delete", "relate", "assign", "read_feed", "comment", "attach"}
 
+// Only source operations with a destination of the same scope belong here.
+// V1 jobs.update controlled cancellation and retries, not queue settings.
+var legacyAdministration = map[string][]string{
+	"crm": {"read"}, "tasks": {"read"}, "audit": {"read"},
+	"actions": {"read", "create", "update"}, "apiKeys": {"read", "create", "update"},
+	"automations": {"read", "create", "update"}, "triggers": {"update"}, "webhooks": {"update"},
+	"jobs": {"read", "create"},
+}
+
 func (p *RestorePlan) grantAdministration(role, roleKey, resource, action string) {
 	loc := WarningLocation{Role: roleKey, Section: "permissions", Setting: resource + "." + action}
 	if resource == "crm" && (action == "read" || action == "*") {
@@ -366,18 +381,10 @@ func (p *RestorePlan) grantAdministration(role, roleKey, resource, action string
 		// two module grants independently after conversion.
 		p.grantAdministration(role, roleKey, "tasks", "read")
 	}
-	var supported []string
-	switch resource {
-	case "jobs":
-		supported = []string{"read", "update"}
-	case "crm", "tasks":
-		supported = []string{"read"}
-	case "actions", "apiKeys":
-		supported = []string{"read", "create", "update"}
-	}
+	supported := legacyAdministration[resource]
 	matched := slices.Contains(supported, action)
 	if action == "*" {
-		// Of the mapped capabilities, only v1 jobs had an extra operation (create).
+		// A jobs wildcard includes the unmatched retry operation.
 		matched = len(supported) > 0 && resource != "jobs"
 	}
 	if !matched {

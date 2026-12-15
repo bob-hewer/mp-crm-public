@@ -113,7 +113,7 @@ func TestLegacyPresentationBoardPositions(t *testing.T) {
 		"instancePreferences": []byte(`{"records":{"Batch":{"sort":{"field":"name","direction":"desc"}}}}`),
 	}
 	result, err := ConvertPresentation(cat, sections)
-	if err != nil || len(result.Warnings) > 0 || !strings.Contains(string(result.Preferences[0].Values["recordViews.Batch"]), `"boardOrder":"automatic"`) {
+	if err != nil || len(result.Warnings) > 0 || !strings.Contains(string(result.Preferences[0].Values["recordViews.Batch"]), `"boardOrder":"manual"`) {
 		t.Fatal(err, result)
 	}
 	sections["settings"] = []byte(`{"mp_kanban_position/1":{"object_id":"Batch","status_field_id":"Batch.stage","rank_value":100,"record_id":"` + id + `","column_key":"v:a"}}`)

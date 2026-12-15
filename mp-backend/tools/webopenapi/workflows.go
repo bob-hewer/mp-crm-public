@@ -7,7 +7,7 @@ import (
 
 func workflowEndpoints() []endpoint {
 	return []endpoint{
-		{"GET", "/admin/workflows", "List draft summaries in key order for a human administrator", "200", ""},
+		{"GET", "/admin/workflows", "List authorized workflow or manual action summaries in key order", "200", ""},
 		{"GET", "/workflow-runs", "List this account's runs, optionally for one process, newest first", "200", ""},
 		{"GET", "/admin/workflows/{key}", "Read a workflow draft and active revision", "200", ""},
 		{"PUT", "/admin/workflows/{key}", "Save a draft at its current revision or create it at revision zero", "200", "SaveWorkflow"},
@@ -119,6 +119,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	draftSummary := object(obj{"key": key, "label": text, "object": text, "revision": ref("RecordVersion"), "published": revision,
 		"publishedLabel": text, "publishedObject": text, "pipeline": flag, "scope": enum("object", "record", "selection"),
 		"publishedScope": enum("object", "record", "selection"), "button": ref("WorkflowButton"),
+		"webhook": flag, "publishedWebhook": flag, "combined": flag,
 		"placements": obj{"type": "array", "items": enum("button", "api"), "uniqueItems": true}},
 		"key", "label", "object", "revision", "published")
 	runSummary := object(obj{"id": ref("RecordId"), "process": key, "version": ref("RecordVersion"), "status": enum("pending", "running", "waiting", "completed", "failed", "cancelled"),
@@ -132,7 +133,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 			object(obj{"ref": text}, "ref"), object(obj{"literal": obj{}}, "literal"), object(obj{"expression": text}, "expression"),
 		}, "description": "A frame reference, typed JSON literal or expression. Only outputs available along every incoming path are in scope."},
 		"WorkflowCommand": command, "WorkflowNode": node, "WorkflowDefinition": definition,
-		"WorkflowDraft":   object(obj{"revision": ref("RecordVersion"), "published": revision, "definition": ref("WorkflowDefinition")}, "revision", "published", "definition"),
+		"WorkflowDraft":   object(obj{"revision": ref("RecordVersion"), "published": revision, "publishedWebhook": flag, "definition": ref("WorkflowDefinition")}, "revision", "published", "definition"),
 		"SaveWorkflow":    object(obj{"revision": revision, "definition": ref("WorkflowDefinition")}, "revision", "definition"),
 		"PublishWorkflow": object(obj{"revision": ref("RecordVersion"), "active": flag}, "revision", "active"),
 		"WorkflowInbox":   object(obj{"items": obj{"type": "array", "maxItems": records.MaxRequestRecords, "items": ref("WorkflowRun")}}, "items"),

@@ -49,12 +49,40 @@ func TestRestoreArchiveWarningBounds(t *testing.T) {
 	if len(p.WarningDetails) != 2 || len(p.WarningDetails[0].Examples) != 0 {
 		t.Fatal(p.WarningDetails)
 	}
+	p.sortLocations()
 	d := p.WarningDetails[1]
 	var fields []string
 	for _, ex := range d.Examples {
 		fields = append(fields, ex.Field)
 	}
-	if d.Count != 9 || !slices.Equal(fields, []string{"$updatedAt", "a", "a.name", "b", "c"}) {
+	if d.Count != 9 || !slices.Equal(fields, []string{"$updatedAt", "a", "a.name", "b", "c", "x", "y", "z"}) {
+		t.Fatal(d)
+	}
+}
+
+func TestBoardDiagnosticIdentifiers(t *testing.T) {
+	id := "11111111-1234-4123-a123-123456789013"
+	loc := WarningLocation{Section: "kanban", Setting: "columnMismatch", RecordID: id, SavedColumn: "v:secret name", CurrentColumn: "v:new"}
+	if got := loc.checked(); got.SavedColumn != "" || got.CurrentColumn != "v:new" || got.RecordID != id {
+		t.Fatal(got)
+	}
+	loc.Section = "history"
+	if got := loc.checked(); got.CurrentColumn != "" || got.RecordID != "" {
+		t.Fatal(got)
+	}
+}
+
+func TestAllRoleWarningLocationsSurviveMerge(t *testing.T) {
+	var p RestorePlan
+	var view Presentation
+	for _, key := range []string{"audit.read", "automations.create", "automations.read", "automations.update", "jobs.create", "roles.create", "roles.read", "roles.update", "users.create", "users.read", "users.update"} {
+		loc := WarningLocation{Role: "sales", Section: "permissions", Setting: key}
+		p.WarnAt("legacy_permission_admin", loc)
+		view.WarnAt("legacy_permission_admin", loc)
+	}
+	p.SetPresentation(view)
+	d := p.WarningDetails[0]
+	if d.Count != 22 || len(d.Examples) != 11 {
 		t.Fatal(d)
 	}
 }

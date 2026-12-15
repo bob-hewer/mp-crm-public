@@ -89,7 +89,7 @@ function AccountMenu({ appearance, account }: Pick<Props, 'appearance'> & { acco
 
 // Keep all query data, mutations and open sockets inside the authenticated route.
 export default function Workspace({ session, appearance }: Props) {
-  const { dark, admin, locale } = appearance
+  const { dark, locale } = appearance
   const { csrfToken, subjectId } = session
   const { object, section, key: routeKey } = useParams()
   const { pathname, search, hash } = useLocation()
@@ -98,6 +98,8 @@ export default function Workspace({ session, appearance }: Props) {
   const { i18n, t, action, problem } = useLabels(dark)
   const labels = useShellLabels(locale)
   const preferences = useWorkspacePreferences(subjectId, csrfToken)
+  // The workspace can arrive before the independently loaded theme.
+  const admin = preferences.read.data?.canManage === true || appearance.admin
   const { interfaceMode, accentColor, kanbanColumnWidth } = preferences.values
   const menu = useShellMenu(interfaceMode, preferences.values.sidebarCollapsed)
   const shell = useMemo(() => resolveShell(appearance.snapshot, accentColor), [appearance.snapshot, accentColor])
@@ -144,7 +146,9 @@ export default function Workspace({ session, appearance }: Props) {
   const AdminScreen = object && Object.hasOwn(adminScreens, object) ? adminScreens[object as keyof typeof adminScreens] : undefined
   const canVisit = (id: string) => {
     switch (id) {
-      case 'storage': case 'jobs': return allowed(id, 'read') || allowed(id, 'update')
+      case 'audit': return allowed('audit', 'read')
+      case 'storage': return allowed('storage', 'read') || allowed('storage', 'update')
+      case 'jobs': return allowed('jobs', 'read') || allowed('jobs', 'create') || allowed('jobs', 'update')
       case 'integrations': return allowed('apiKeys', 'read') || allowed('apiKeys', 'create')
       case 'workflow-actions': return allowed('actions', 'read') || allowed('actions', 'create')
       case 'settings': case 'catalogs': case 'metadata': case 'localization': return allowed('metadata', 'read')
@@ -174,13 +178,15 @@ export default function Workspace({ session, appearance }: Props) {
   const crm = crmEnabled ? visible.filter(item => !taskMenu(item.object)) : []
   const navigation = useNavigation({ preferences, items: crm, current: object, go, iconFor, label: labels('objects'), admin })
   const first = !preferences.read.isPending && !result.error ? navigation.first : undefined
+  const home = crmEnabled ? first?.object ?? 'dashboard' : taskHome
 
   function go(path: string, entry?: ReturnType<typeof cardEntry>) {
     closeOverlay()
     if ('/crm' + path !== pathname + search + hash) void navigate('/crm' + path, { state: entry })
   }
   function showSection(key: Section) {
-    go(key === 'crm' ? first ? '/' + first.object : '' : '/' + (key === 'tasks' ? taskHome : key))
+    const target = key === 'crm' ? home : key === 'tasks' ? taskHome : key
+    if (target) go('/' + target)
   }
   function open(name: string, id: string) {
     go('/' + name + '/record/' + id, cardEntry(category ? 'relation' : calendar ? 'calendar' : object === 'tasks' ? 'taskList' : 'other'))
@@ -356,20 +362,28 @@ export default function Workspace({ session, appearance }: Props) {
       {result.isError ? <><Alert dark={dark} tone="error" title={problem(result.error)} />
         <ButtonControl label={t('reload')} appearance={action} onClick={() => void result.refetch()} /></> :
         !result.data || (!object && preferences.read.isPending) ? <ShellLoading>{t('loading')}</ShellLoading> :
-        !object && first ? <Navigate replace to={'/crm/' + first.object + search + hash} /> :
-        !object && taskHome ? <Navigate replace to={'/crm/' + taskHome + search + hash} /> :
+        !object && home ? <Navigate replace to={'/crm/' + home + search + hash} /> :
         object === 'dashboard' && crmEnabled ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-          <Dashboard {...screen} preferences={preferences} items={items} open={open} />
+          <Dashboard {...screen} preferences={preferences} items={items} open={open}
+            emptyActions={!first && canVisit('settings') && <div className="flex flex-wrap justify-center gap-2">
+              <ButtonControl label={t('builder')} appearance={action} onClick={() => selectObject()} />
+              {admin && <ButtonControl label={i18n._('backup.title')} appearance={action} onClick={() => go('/backup')} />}
+            </div>} />
         </Suspense> :
         object === 'profile' ? <Profile dark={dark} account={account} session={session} /> :
-        object === 'workflows' && (!section || admin) ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-          <Workflows {...screen} admin={admin} items={items} workflowKey={section} />
+        object === 'workflows' && (!section || allowed('automations', 'read')) ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+          <Workflows {...screen} admin={admin} items={items} workflowKey={section}
+            canRead={allowed('automations', 'read')} canCreate={allowed('automations', 'create')}
+            canUpdate={allowed('automations', 'update')} canPublish={allowed('triggers', 'update')}
+            canWebhook={allowed('webhooks', 'update')} canAddAction={allowed('actions', 'create')}
+            canEditAction={allowed('actions', 'update')} />
         </Suspense> :
         object === 'navigation' && admin ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           <Navigation dark={dark} preferences={preferences} items={crm} />
         </Suspense> :
         AdminScreen && object && canVisit(object) ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-          <AdminScreen {...screen} onRestored={onRestored} admin={admin} canCreate={allowed('apiKeys', 'create')}
+          <AdminScreen {...screen} onRestored={onRestored} admin={admin}
+            canCreate={allowed(object === 'jobs' ? 'jobs' : 'apiKeys', 'create')}
             canRead={object === 'storage' || object === 'jobs' ? allowed(object, 'read') :
               object === 'integrations' ? allowed('apiKeys', 'read') : admin}
             canManage={object === 'storage' || object === 'jobs' ? allowed(object, 'update') :
@@ -377,6 +391,7 @@ export default function Workspace({ session, appearance }: Props) {
         </Suspense> :
         object === 'workflow-actions' && canVisit(object) ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           <WorkflowActions {...screen} admin={admin} items={items} canRead={allowed('actions', 'read')}
+            canReadGraph={allowed('automations', 'read')}
             canCreate={allowed('actions', 'create')} canUpdate={allowed('actions', 'update')} />
         </Suspense> :
         object === 'general' || object === 'preferences' ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
