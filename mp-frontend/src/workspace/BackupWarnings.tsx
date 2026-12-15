@@ -5,16 +5,16 @@ import { useMemo, useState } from 'react'
 import { z } from 'zod'
 import { recordRow } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
-import { optionKey } from '../ui/catalog-model'
 import { objectKey } from './schema'
 
 // Removed fields may not exist in the current schema. Only display technical
 // identifiers, never an arbitrary message, expression or value from the ZIP.
 const path = z.string().max(160).regex(/^(?:\$?[a-zA-Z_][a-zA-Z_0-9]*\.)*(?:\$?[a-zA-Z_][a-zA-Z_0-9]*|\*)$/)
-// Older servers included inactive Kanban positions. Only accept the v1
-// unassigned column, an enum key or a task stage UUID in these diagnostics.
+// Only older servers reported inactive positions. Those reports used
+// lowercase enum keys, before catalogs admitted uppercase letters and hyphens.
+const legacyColumnKey = /^[a-z][a-z0-9_]{0,62}$/
 const column = z.string().max(65).refine(key => key === 'u' || key.startsWith('v:') &&
-  (optionKey.test(key.slice(2)) || recordRow.shape.id.safeParse(key.slice(2)).success))
+  (legacyColumnKey.test(key.slice(2)) || recordRow.shape.id.safeParse(key.slice(2)).success))
 const location = z.object({
   tab: z.int().positive().max(50).optional().catch(undefined),
   widget: z.int().positive().max(100).optional().catch(undefined),

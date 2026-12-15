@@ -582,9 +582,9 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 		// Published exclusions already use destination keys. Convert only
 		// the v1 visibility preferences, then combine the two sets.
 		omitted, _ := base.tabs[object]["board"]["hidden"].([]string)
-		hidden := make([]any, 0, len(omitted)+len(src.HiddenKanbanColumns))
-		for _, key := range omitted {
-			hidden = append(hidden, key)
+		hidden := make([]any, len(omitted))
+		for i, key := range omitted {
+			hidden[i] = key
 		}
 		for _, key := range src.HiddenKanbanColumns {
 			options := []any{key}
