@@ -11,7 +11,7 @@ import { FieldSet } from '../ui/field-presentation'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { SwitchControl } from '../ui/ValueControls'
 import {
-  bookingInstant, bookingWindows, editAllocations, eligible, projectedRange, reservation, validQuantity, validRange,
+  bookingInstant, bookingWindows, editAllocations, eligible, isClosedTask, projectedRange, reservation, validQuantity, validRange,
   type Allocation, type TaskStatus,
 } from './booking-model'
 import type { Interval } from './calendar-model'
@@ -80,7 +80,8 @@ function Existing(props: Props & { bookingId: string }) {
   const performer = data?.row.relationAccess?.performer?.canOpen && data.row.ruleStates?.performer?.visible !== false &&
     [...props.resources, ...props.choices ?? []].find(row => row.id === data.row.values.performerId)
   const range = data && projectedRange(data.row)
-  const canEdit = data && range && typeof data.row.values.name === 'string' &&
+  const closed = isClosedTask(data?.task)
+  const canEdit = data && range && !closed && typeof data.row.values.name === 'string' &&
     data.row.ruleStates?.name?.visible !== false &&
     (data.row.values.taskId === null || !!data.task) &&
     (data.row.values.performerId === null || data.row.relationAccess?.performer?.canOpen)
@@ -90,7 +91,7 @@ function Existing(props: Props & { bookingId: string }) {
     queryFn: ({ signal }) => editAllocations(bookingId, props.csrfToken, signal),
   })
   const error = booking.error ?? write.error ?? allocations.error
-  if (edit && data && range && allocations.isSuccess) {
+  if (edit && canEdit && allocations.isSuccess) {
     return <Editor {...props} existing={{ ...data, rows: allocations.data, range }}
       refresh={() => { setEdit(false); void booking.refetch(); void allocations.refetch(); props.refresh?.() }} />
   }
@@ -100,7 +101,7 @@ function Existing(props: Props & { bookingId: string }) {
       {mismatch && <Alert dark={dark} tone="warning" title={t('missing')} />}
       {data && <p>{String(data.row.values.name ?? data.row.id)}</p>}
       {performer && <p>{t('performer')} · {resourceName(performer, props.sections)}</p>}
-      {data?.task && <p>{t('releaseTask')}</p>}
+      {data?.task && <p>{t(closed ? 'releaseClosedTask' : 'releaseTask')}</p>}
       {canEdit && <ButtonControl label={t('changeBooking')} appearance={dialogSecondary(dark)} disabled={write.isPending || allocations.isFetching}
         onClick={() => { setEdit(true); if (allocations.isError) void allocations.refetch() }} />}
       {!!error && <Alert dark={dark} tone="error" title={write.error instanceof RecordRequestError && write.error.status === 403
@@ -217,7 +218,9 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
   const free = checked && available.data.includes(0)
   const write = useBookingWrite(props)
   const error = write.error ?? available.error ?? backlogError
-  const conflict = write.error instanceof RecordRequestError && write.error.status === 409
+  // A concurrent claim of Booking.task is a field error on the new booking.
+  const conflict = write.error instanceof RecordRequestError && (write.error.status === 409 ||
+    write.error.issues.some(issue => issue.object === 'Booking' && issue.field === 'task' && issue.code === 'relation_occupied'))
   const denied = write.error instanceof RecordRequestError && write.error.status === 403
   const refresh = () => {
     if (existing) {

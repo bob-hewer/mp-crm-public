@@ -77,12 +77,20 @@ func TestPresentationBrowserRoutes(t *testing.T) {
 	request("calendar", `{"from":"2026-03-01","to":"2026-04-01","timeZone":"UTC","sources":[{"object":"Visit","startField":"start","durationField":"seconds","allDayField":"whole"}]}`, "session-csrf", 200)
 	request("calendar", `{"from":"2026-03-01","to":"2026-04-01","timeZone":"UTC","sources":[{"object":"Deal","startField":"start","durationField":null}]}`, "session-csrf", 400)
 	request("analytics", `{"object":"Deal","kind":"metric","measures":[{"op":"sum"}]}`, "session-csrf", 400)
+	const membership = `{"object":"Order","id":"f30bf683-20ab-407a-b45d-b220cd9852b7","field":"items","version":1}`
+	checkMembers := func(raw string, want int) {
+		t.Helper()
+		request("kanban", `{"object":"Deal","membersOf":`+raw+`,"groupBy":"phase","query":{"fields":[],"limit":2},"columns":[{"value":"new"}]}`, "session-csrf", want)
+		request("calendar", `{"from":"2026-03-01","to":"2026-04-01","timeZone":"UTC","sources":[{"object":"Deal","startField":"start","membersOf":`+raw+`}]}`, "session-csrf", want)
+	}
+	checkMembers(membership, 200)
 	for _, invalid := range []string{
 		`null`,
 		`{"object":"Order","id":"f30bf683-20ab-407a-b45d-b220cd9852b7","field":"items"}`,
 		`{"object":"Order","id":"f30bf683-20ab-407a-b45d-b220cd9852b7","field":"items","version":1,"draft":true}`,
 		`{"object":"Order","id":"invalid","field":"items","version":1}`,
 	} {
+		checkMembers(invalid, 400)
 		request("analytics", `{"object":"Deal","kind":"metric","membersOf":`+invalid+`,"measures":[{"op":"count"}]}`, "session-csrf", 400)
 	}
 	request("analytics", `{"object":"Deal","kind":"chart","groupBy":["phase"],"measures":[{"op":"count"}],
@@ -99,7 +107,7 @@ func TestPresentationBrowserRoutes(t *testing.T) {
 	for _, invalid := range []string{`null`, `{}`, `{"field":"phase","operation":"count"}`, `{"field":"phase","operation":"transition_count","stage":null}`, `{"field":"phase","operation":"transition_count","groupByStage":true}`} {
 		request("analytics", `{"object":"Deal","kind":"chart","pipelineMetric":`+invalid+`}`, "session-csrf", 400)
 	}
-	if store.calls != 6 {
+	if store.calls != 8 {
 		t.Fatal("unexpected repository calls", store.calls)
 	}
 }

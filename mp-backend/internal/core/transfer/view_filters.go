@@ -135,6 +135,23 @@ func (f *viewFilter) condition(raw, op string, value any) map[string]any {
 	default:
 		return nil
 	}
+	if f.object == "Task" && raw == "taskOutcome" && op != "isNull" {
+		items, list := value.([]any)
+		if op == "eq" || op == "ne" {
+			items = []any{value}
+			if op == "eq" {
+				op = "oneOf"
+			} else {
+				op = "notOneOf"
+			}
+		} else if !list || op != "oneOf" && op != "notOneOf" {
+			return nil
+		}
+		value, ok = taskOutcomeOptions(items)
+		if !ok {
+			return nil
+		}
+	}
 	term := map[string]any{"field": field, "op": op}
 	if op != "isNull" {
 		if source, ok := value.(map[string]any); ok {

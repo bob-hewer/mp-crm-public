@@ -85,16 +85,41 @@ const labelPixels = z.int().min(64).max(320)
 export { totalOperation }
 const tableColumns = z.string().array().max(1000).refine(keys => new Set(keys).size === keys.length)
 const tableWidths = z.record(z.string(), z.int().min(40).max(4096))
-const relationTable = z.strictObject({
+const personalTable = z.strictObject({
   columns: tableColumns.optional(),
   widths: tableWidths.optional(),
+})
+const relationMode = z.enum(['table', 'kanban', 'calendar'])
+export type RelationMode = z.infer<typeof relationMode>
+const relationTable = personalTable.extend({
+  preference: z.guid().optional(),
+  views: relationMode.array().max(3).refine(keys => new Set(keys).size === keys.length).optional(),
   expandedColumns: tableColumns.optional(),
   expandedWidths: tableWidths.optional(),
+  boardFields: tableColumns.optional(),
+  calendarFields: tableColumns.optional(),
   filter: z.record(z.string(), z.json()).optional(),
   sort: z.array(z.strictObject({ field: z.string(), desc: z.boolean().optional() })).max(5).optional(),
   totals: z.record(z.string().regex(/^[a-z][A-Za-z0-9]{0,127}$/), totalOperation).optional(),
 })
 export type RelationTable = z.infer<typeof relationTable>
+
+export function relationModes(table?: RelationTable): RelationMode[] {
+  const views = table?.views?.filter(key => key === 'table' ||
+    (key === 'kanban' ? table.boardFields : table.calendarFields) !== undefined)
+  return views?.length ? views : ['table']
+}
+
+export function expandedTable(table: RelationTable, override: unknown): RelationTable {
+  const personal = personalTable.safeParse(override)
+  if (!personal.success) return table
+  const { columns, widths } = personal.data
+  return {
+    ...table,
+    expandedColumns: columns ?? table.expandedColumns,
+    expandedWidths: widths ? { ...(table.expandedWidths ?? table.widths), ...widths } : table.expandedWidths,
+  }
+}
 
 export function listFields(schema: Schema) {
   return Object.keys(schema.fields).filter(key => fieldVisible(schema.fields[key], 'list'))

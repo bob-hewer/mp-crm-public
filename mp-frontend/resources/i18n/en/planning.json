@@ -148,6 +148,7 @@
   "release": "Release booking",
   "confirmRelease": "Release this booking for all its resources?",
   "releaseTask": "This also removes the schedule from an active task.",
+  "releaseClosedTask": "The closed task keeps its schedule.",
   "releaseDone": "Booking released.",
   "saved": "Booking saved.",
   "refresh": "Refresh",

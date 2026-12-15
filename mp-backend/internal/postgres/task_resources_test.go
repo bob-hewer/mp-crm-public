@@ -68,6 +68,60 @@ func TestTaskResourceBacklogSources(t *testing.T) {
 	}
 }
 
+func TestRestoreArchiveBookingSources(t *testing.T) {
+	f := publishedFactoryFixture(t)
+	ctx := t.Context()
+	type obj = map[string]any
+	admin, order, linked, other := records.NewID(), records.NewID(), records.NewID(), records.NewID()
+	row := func(id string, values, relations obj) obj {
+		values["record_id"] = id
+		return obj{"identity": obj{"id": id, "version": 1, "created_by_user_id": admin}, "values": values, "relations": relations}
+	}
+	entity := func(name string, enabled bool) obj {
+		return obj{"formatVersion": 2, "key": name, "titleField": "name", "fields": obj{"name": obj{"type": "short_text"}},
+			"ui": obj{"tasksEnabled": true, "bookingEnabled": enabled}}
+	}
+	source := func(name string, enabled bool) obj {
+		return obj{"list_id": name, "crm_owner": name, "revision": 1, "record_owner": nil, "resource_ids": nil,
+			"crm_options": obj{"manualBooking": enabled, "subtaskDepth": 4}, "auto_schedule_parents": false}
+	}
+	archive := migrationArchive(t, obj{
+		"access":         obj{},
+		"records:User":   obj{admin: row(admin, obj{"accountType": "human", "isSystemAdministrator": true}, obj{})},
+		"entity:Order":   entity("Order", false),
+		"entity:Invoice": entity("Invoice", true),
+		"records:Order":  obj{order: row(order, obj{"name": "Session"}, obj{})},
+		"records:Task": obj{
+			linked: row(linked, obj{"name": "Booking"}, obj{
+				"contexts": []obj{{"source_id": linked, "target_object_id": "Order", "target_id": order}},
+			}),
+			other: row(other, obj{"name": "Unrelated"}, obj{}),
+		},
+		"settings": obj{
+			`mp_task_board_list/["Order"]`:   source("Order", true),
+			`mp_task_board_list/["Invoice"]`: source("Invoice", false),
+		},
+	})
+	process := func(digest string) (transfer.Review, error) {
+		return archive.Process(ctx, f.actor, transfer.Selection{Restore: true}, digest, f.catalog, f.repo)
+	}
+	preview, err := process("")
+	if err != nil || len(preview.Warnings) != 0 || f.catalog.Snapshot().Digest() != f.base {
+		t.Fatal(err, preview.WarningDetails)
+	}
+	if done, err := process(preview.Digest); err != nil || len(done.Warnings) != 0 {
+		t.Fatal(err, done.WarningDetails)
+	}
+	f.launch(t)
+	page, err := f.repo.ResourceBacklog(ctx, f.actor, planning.Backlog{SourceObject: "Order"})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != linked {
+		t.Fatal(page, err)
+	}
+	if _, err := f.repo.ResourceBacklog(ctx, f.actor, planning.Backlog{SourceObject: "Invoice"}); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("disabled CRM source", err)
+	}
+}
+
 func priorTaskFixture(t *testing.T) (*Service, *metadata.Catalog, *aclFixture, iam.Principal) {
 	t.Helper()
 	ctx := t.Context()

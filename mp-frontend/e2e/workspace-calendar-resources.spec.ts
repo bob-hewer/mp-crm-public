@@ -103,11 +103,12 @@ test('resource card adds a working interval in local time and reports the loaded
   await expect(dialog.getByRole('button', { name: 'Edit', exact: true })).toBeVisible()
 })
 
-test('task card keeps requests separate from bookings and reserves a chosen role for this task', async ({ page }) => {
+test('imported task card keeps requests separate from bookings and allows one booking until release', async ({ page }) => {
   await page.route('**/api/web/tasks/contexts', route => route.fulfill({ json: { items: [] } }))
   const taskSchema = descriptor('Task', ['name'])
   const request = { type: 'relation_many', relation: 'many', multiple: true, create: true, update: true,
     targets: ['PlanningResource'], attributes: [] }
+  const group = { title: '', style: 'linear', labelWidth: 160, width: 'full' }
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r',
     items: ['Task', 'Booking', 'Occupancy', 'PlanningResource'].map(object => ({
       object, navigation: object === 'Task', actions: object === 'Task' ? actions : ['read'],
@@ -118,12 +119,22 @@ test('task card keeps requests separate from bookings and reserves a chosen role
       case 'schema': return send({ ...taskSchema, fields: {
         ...taskSchema.fields, requestedPerformers: request, requestedResources: request,
       } })
+      case 'compact': return send({ schema: { ...taskSchema, fields: { requestedPerformers: request } },
+        layout: { revision: 'r', version: 1, fields: ['requestedPerformers'], content: [{ title: '', groups: [
+          { ...group, widget: 'fields', rows: [['requestedPerformers']] },
+          { ...group, widget: 'resources', rows: [] },
+        ] }] } })
+      case task: return send({ ...requestTask, version: 6 })
       case 'views': return send(views)
       case 'capabilities': return send({ revision: 'r', items: [{ id: task, version: 5, actions }] })
       default: return route.fulfill({ status: 404 })
     }
   })
   let saved: { start: string; end: string } | undefined
+  await page.route('**/api/web/records/Booking/' + booking, route => route.fulfill({ json: {
+    id: booking, version: 1, values: { ...saved, name: 'Sound check', taskId: task, performerId: resource },
+    relationAccess: { task: { canOpen: true }, performer: { canOpen: true } },
+  } }))
   await page.route('**/api/web/records/Occupancy/query', route => {
     expect(route.request().postDataJSON().filter).toEqual({ field: 'booking', op: 'has', value: booking })
     return route.fulfill({ json: { items: [{ id: slot, version: 1, values: {
@@ -142,6 +153,11 @@ test('task card keeps requests separate from bookings and reserves a chosen role
       expect(body.requirements).toEqual([{ resourceId: resource, quantity: 1 }])
       return route.fulfill({ json: [{ start: body.start, end: body.end }] })
     }
+    if (req.url().endsWith('/reservations/release')) {
+      expect(body).toEqual({ id: booking, version: 1, taskVersion: 6 })
+      saved = undefined
+      return route.fulfill({ status: 204 })
+    }
     expect(req.url()).toContain('/reservations/create')
     expect(body).toMatchObject({ name: 'Sound check', performerId: resource, taskId: task, taskVersion: 5,
       allocations: [{ resourceId: resource, resourceVersion: 3, quantity: 1 }] })
@@ -149,9 +165,9 @@ test('task card keeps requests separate from bookings and reserves a chosen role
     return route.fulfill({ status: 201, json: { id: booking, version: 1, values: {} } })
   })
   await page.goto('/crm/Task/record/' + task)
-  await page.getByRole('tab', { name: 'Resources', exact: true }).click()
   const section = page.locator('[data-widget=resources]')
-  await expect(section).toContainText('Technician')
+  await expect(page.locator('[data-widget=fields]')).toContainText('Technician')
+  await expect(page.locator('[data-placement=requestedPerformers]')).toHaveCount(1)
   await expect(section).toContainText('Requested resources')
   expect(saved).toBeUndefined()
   await section.getByRole('button', { name: 'New booking' }).click()
@@ -166,6 +182,14 @@ test('task card keeps requests separate from bookings and reserves a chosen role
   await expect(section).toContainText('Sound check')
   await expect(section).toContainText('Units · 1')
   await expect(section.getByRole('button', { name: 'Edit or release' })).toBeVisible()
+  await expect(section.getByRole('button', { name: 'New booking' })).toHaveCount(0)
+  await section.getByRole('button', { name: 'Edit or release' }).click()
+  const release = page.getByRole('dialog', { name: 'Release booking' })
+  await expect(release.getByRole('button', { name: 'Edit booking' })).toBeVisible()
+  await release.getByRole('button', { name: 'Release booking' }).click()
+  await expect(section.getByRole('button', { name: 'New booking' })).toBeEnabled()
+  await expect(section).not.toContainText('Sound check')
+  await expect(page.locator('[data-widget=fields]')).toContainText('Technician')
 })
 
 test('booking choices distinguish roles by folder and omit ongoing work', async ({ page }) => {

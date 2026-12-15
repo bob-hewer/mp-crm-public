@@ -346,19 +346,27 @@ it('locates a dashboard widget without exposing its contents', async () => {
   expect(document.body).not.toHaveTextContent('Private text')
 })
 
-it('distinguishes an archived schedule from a task deadline setting in Russian', async () => {
+it('distinguishes schedule, deadline and task list settings in Russian', async () => {
   const { i18n } = await mount(Response.json(entire), Response.json({ ...restored, warningDetails: [
     { code: 'legacy_object_schedule', count: 12, examples: [
       { section: 'settings', object: 'Visit', field: 'start', setting: 'schedule.archived' },
       { section: 'settings', object: 'Invoice', field: 'due', setting: 'taskDeadlineField' },
     ] },
+    { code: 'legacy_task_settings', count: 2, examples: [
+      { section: 'task', object: 'Visit', setting: 'crm_options.subtaskDepth' },
+      { section: 'task', object: 'TaskList', setting: 'resource_ids' },
+    ] },
   ] }))
   await click('Preview import')
-  await screen.findByText('Warnings · 1')
+  await screen.findByText('Warnings · 2')
+  await userEvent.click(screen.getByRole('button', { name: /Occurrences · 2/ }))
+  expect(screen.getByText(/TaskList.*resource choices for the board/)).toBeVisible()
   act(() => i18n.activate('ru'))
   await userEvent.click(screen.getByRole('button', { name: /Срабатываний · 12/ }))
   expect(screen.getByText(/Настройки.*Объект Visit.*Поле start.*архивное расписание/)).toBeVisible()
   expect(screen.getByText(/Настройки.*Объект Invoice.*Поле due.*срок задачи/)).toBeVisible()
+  expect(screen.getByText(/Задачи.*Объект Visit.*ограничение вложенности подзадач/)).toBeVisible()
+  expect(screen.getByText(/Задачи.*Объект TaskList.*включение бронирования переносится отдельно/)).toBeVisible()
 })
 
 it('requires explicit selection, preserves the ZIP and mapping, then verifies the accepted revision', async () => {

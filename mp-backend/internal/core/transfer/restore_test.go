@@ -168,3 +168,29 @@ func TestRestoreArchiveBoardSourceOverride(t *testing.T) {
 		}
 	}
 }
+
+func TestRestoreArchiveBoardSourceWithoutUI(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	plan := RestorePlan{Policies: map[string]metadata.ObjectACL{}, Sections: map[string][]byte{
+		"settings": []byte(`{"mp_task_board_list/1":{"list_id":"Order","crm_owner":"Order","crm_options":{"manualBooking":true}}}`),
+	}}
+	defs := map[string][]byte{"entity:Order": []byte(`{"formatVersion":2,"key":"Order"}`)}
+	if err := plan.adaptDefinitions(cat, defs); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := sectionRows(defs, "entity:Order")
+	ui := property(doc, "ui")
+	if err != nil || ui["bookingEnabled"] != true || ui["tasksEnabled"] != nil {
+		t.Fatal("retain the override without implicitly enabling tasks", err, doc)
+	}
+}
+
+func TestRestoreArchiveDuplicateBoardSource(t *testing.T) {
+	plan := RestorePlan{Sections: map[string][]byte{
+		"settings": []byte(`{"mp_task_board_list/1":{"list_id":"Order","crm_owner":"Order"},
+			"mp_task_board_list/2":{"list_id":"Order","crm_owner":"Order"}}`),
+	}}
+	if _, err := plan.bookingSources(); err == nil {
+		t.Fatal("duplicate owners without overrides must still be rejected")
+	}
+}

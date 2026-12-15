@@ -7,10 +7,12 @@ import (
 	"testing/fstest"
 	"time"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/planning"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/transfer"
 	"mpcrm/internal/iam"
+	"mpcrm/resources"
 )
 
 func TestTransferCollaborationArchiveWizard(t *testing.T) {
@@ -236,6 +238,29 @@ func TestTransferCollaborationTaskGraph(t *testing.T) {
 	}
 }
 
+func TestTransferCollaborationTaskWorkflowCancellation(t *testing.T) {
+	catalog, err := metadata.Load(resources.Factory(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := &recordTx{recordModel: newRecordModel(catalog)}
+	for _, test := range []struct{ extra, before, after string }{
+		{"", "", `"cancelled"`},
+		{`,"completed":{"fieldId":"Task.completed","fieldType":"boolean","before":false,"after":false}`, `"open"`, `"cancelled"`},
+		{`,"taskOutcome":{"fieldId":"Task.taskOutcome","fieldType":"enum","before":"open","after":"success"}`, `"open"`, `"completed"`},
+	} {
+		plan := &transfer.RestorePlan{}
+		raw := []byte(fmt.Sprintf(`{"sequence":1,"event_type":"record.update","record_id":"%s","object_id":"Task",
+ "created_at":"2026-03-08T00:00:00Z","changes":{
+ "workflowStatus":{"fieldId":"Task.workflowStatus","fieldType":"enum","before":"approval","after":"cancelled"}%s}}`, records.NewID(), test.extra))
+		e, err := tx.parseArchivedEvent(raw, plan)
+		if err != nil || len(plan.Warnings) != 0 || string(e.After.Columns["importedWorkflowStatus"]) != `"cancelled"` ||
+			string(e.Before.Columns["status"]) != test.before || string(e.After.Columns["status"]) != test.after {
+			t.Errorf("%s: %v %v %s -> %s", test.extra, err, plan.Warnings, e.Before.Columns["status"], e.After.Columns["status"])
+		}
+	}
+}
+
 func TestTransferCollaborationTaskHistory(t *testing.T) {
 	ctx := t.Context()
 	repo, pool, p := recordFixture(t, fstest.MapFS{})
@@ -246,6 +271,7 @@ func TestTransferCollaborationTaskHistory(t *testing.T) {
 		"collaboration": []byte(fmt.Sprintf(`{"mp_record_feed/2":{"sequence":2,"event_type":"record.update","record_id":"%[1]s","author_id":"%[2]s","object_id":"Task",
  "created_at":"2026-03-05T00:00:00Z","changes":{
  "completed":{"fieldId":"Task.completed","fieldType":"boolean","before":false,"after":true},
+ "taskOutcome":{"fieldId":"Task.taskOutcome","fieldType":"enum","before":"open","after":"failure"},
  "completedAt":{"fieldId":"Task.completedAt","fieldType":"datetime","after":"2026-03-04T10:00:00Z"},
  "isCrmRoot":{"fieldId":"Task.isCrmRoot","fieldType":"boolean","after":true},
  "rollUpDueDate":{"fieldId":"Task.rollUpDueDate","fieldType":"boolean","after":true},
@@ -256,6 +282,15 @@ func TestTransferCollaborationTaskHistory(t *testing.T) {
  "boardId":{"fieldId":"Task.boardId","fieldType":"short_text","after":"%[4]s"},
  "typeId":{"fieldId":"Task.typeId","fieldType":"short_text","after":"custom"},
  "name":{"fieldId":"%[5]s","fieldType":"short_text","after":"unverified"}
+ }},
+ "mp_record_feed/3":{"sequence":3,"event_type":"record.update","record_id":"%[1]s","author_id":"%[2]s","object_id":"Task",
+ "created_at":"2026-03-06T00:00:00Z","changes":{
+ "completed":{"fieldId":"Task.completed","fieldType":"boolean","before":true,"after":false},
+ "taskOutcome":{"fieldId":"Task.taskOutcome","fieldType":"enum","before":"failure","after":"open"}
+ }},
+ "mp_record_feed/4":{"sequence":4,"event_type":"record.update","record_id":"%[1]s","author_id":"%[2]s","object_id":"Task",
+ "created_at":"2026-03-07T00:00:00Z","changes":{
+ "taskOutcome":{"fieldId":"Task.taskOutcome","fieldType":"enum","before":"open","after":"failure"}
  }}}`, task.ID, p.SubjectID, stage, board, records.NewID())),
 	}}
 	if err := transfer.PrepareTaskSettings(plan); err != nil {
@@ -279,14 +314,18 @@ func TestTransferCollaborationTaskHistory(t *testing.T) {
 		t.Fatal(stored, err)
 	}
 	h, err := repo.History(ctx, p, records.Ref{Object: "Task", ID: task.ID}, records.HistoryQuery{Field: "status", Action: "update"})
-	if err != nil || len(h.Items) != 1 || h.Items[0].After["status"] != "cancelled" || h.Items[0].After["updatedById"] != p.SubjectID {
+	if err != nil || len(h.Items) != 3 || h.Items[2].After["status"] != "cancelled" || h.Items[2].After["updatedById"] != p.SubjectID {
 		t.Fatal(h, err)
 	}
-	if h.Items[0].After["completedAt"] != "2026-03-04T10:00:00Z" || h.Items[0].After["isCrmRoot"] != true {
-		t.Fatal("missing visible task history", h.Items[0].After)
+	if h.Items[1].Before["status"] != "cancelled" || h.Items[1].After["status"] != "open" ||
+		h.Items[0].Before["status"] != "open" || h.Items[0].After["status"] != "cancelled" {
+		t.Fatal("task outcome lost in history", h)
 	}
-	for _, key := range []string{"importedCompletedAt", "importedWorkflowStatus", "importedRollUpDueDate", "importedCrmRoot", "name"} {
-		if _, ok := h.Items[0].After[key]; ok {
+	if h.Items[2].After["completedAt"] != "2026-03-04T10:00:00Z" || h.Items[2].After["isCrmRoot"] != true {
+		t.Fatal("missing visible task history", h.Items[2].After)
+	}
+	for _, key := range []string{"importedCompletedAt", "importedWorkflowStatus", "importedRollUpDueDate", "importedCrmRoot", "name", "outcome"} {
+		if _, ok := h.Items[2].After[key]; ok {
 			t.Fatal("hidden or unverified history", key)
 		}
 	}

@@ -253,7 +253,7 @@ func TestLegacyPresentationPlacementWarnings(t *testing.T) {
 	if err != nil || len(result.Layouts) != 2 || !slices.Equal(result.Warnings, []string{"legacy_placement_size"}) {
 		t.Fatal(err, result.Warnings)
 	}
-	placement := relationGroups(t, result.Layouts[0], 1)[0].Settings["deadline"]
+	placement := relationGroups(t, result.Layouts[0], 2)[0].Settings["deadline"]
 	if placement.LabelWidth != 64 || placement.Units != 0 {
 		t.Fatal(placement)
 	}
@@ -332,8 +332,9 @@ func TestLegacyPresentationAdditionalSection(t *testing.T) {
 		t.Fatal(err, result.Warnings)
 	}
 	var tabs []cardTab
-	if err := json.Unmarshal(result.Layouts[0].Layout.Content, &tabs); err != nil || len(tabs) != 1 || len(tabs[0].Sections) != 3 ||
-		len(tabs[0].Groups) != 3 || tabs[0].Groups[1].Section != 1 || tabs[0].Groups[1].Settings["status"].Title != "Details" || !slices.Equal(slices.Concat(tabs[0].Groups[1].Rows...), []string{"status"}) {
+	if err := json.Unmarshal(result.Layouts[0].Layout.Content, &tabs); err != nil || len(tabs) != 1 || len(tabs[0].Sections) != 4 ||
+		len(tabs[0].Groups) != 4 || tabs[0].Groups[3].Widget != "resources" || tabs[0].Groups[3].Section != 3 ||
+		tabs[0].Groups[1].Section != 1 || tabs[0].Groups[1].Settings["status"].Title != "Details" || !slices.Equal(slices.Concat(tabs[0].Groups[1].Rows...), []string{"status"}) {
 		t.Fatal(err, tabs)
 	}
 }

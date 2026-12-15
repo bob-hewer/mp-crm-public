@@ -96,7 +96,7 @@ func TestRestoreArchiveTaskBoardPositions(t *testing.T) {
 	ctx := t.Context()
 	type obj = map[string]any
 	admin, board, stage, other := records.NewID(), records.NewID(), records.NewID(), records.NewID()
-	ids := []string{records.NewID(), records.NewID(), records.NewID(), records.NewID(), records.NewID()}
+	ids := []string{records.NewID(), records.NewID(), records.NewID(), records.NewID(), records.NewID(), records.NewID(), records.NewID()}
 	slices.Sort(ids)
 	row := func(id string, values obj) obj {
 		values["record_id"] = id
@@ -114,6 +114,8 @@ func TestRestoreArchiveTaskBoardPositions(t *testing.T) {
 			ids[2]: row(ids[2], obj{"name": "Third", "boardId": board, "stageId": other}),
 			ids[3]: row(ids[3], obj{"name": "Fourth", "completed": false}),
 			ids[4]: row(ids[4], obj{"name": "Fifth", "completed": false}),
+			ids[5]: row(ids[5], obj{"name": "Unsuccessful", "completed": true, "taskOutcome": "failure"}),
+			ids[6]: row(ids[6], obj{"name": "Cancelled", "completed": false, "workflowStatus": "cancelled", "taskOutcome": "failure"}),
 		},
 		"settings": obj{
 			"mp_task_board/1": obj{"id": board, "list_id": records.NewID(), "definition": obj{
@@ -125,6 +127,8 @@ func TestRestoreArchiveTaskBoardPositions(t *testing.T) {
 			"mp_kanban_position/3": position(2, "v:"+other, 100),
 			"mp_kanban_position/4": position(3, "u", 200),
 			"mp_kanban_position/5": position(4, "u", 100),
+			"mp_kanban_position/6": position(5, "u", 400),
+			"mp_kanban_position/7": position(6, "u", 300),
 		},
 		"instancePreferences": obj{"records": obj{"Task": obj{"sort": obj{"field": "name", "direction": "desc"}}}},
 	})
@@ -157,17 +161,20 @@ func TestRestoreArchiveTaskBoardPositions(t *testing.T) {
 	}
 	page, err := f.repo.Kanban(ctx, f.actor, presentation.Board{
 		Object: "Task", GroupBy: view.Tabs.Board.GroupBy, Manual: true,
-		Columns: []presentation.Column{{Value: "in_progress"}, {Value: "open"}},
-		Query:   records.Query{Fields: []string{"name", "status"}, Limit: 10},
+		Columns: []presentation.Column{{Value: "in_progress"}, {Value: "open"}, {Value: "cancelled"}},
+		Query:   records.Query{Fields: []string{"name", "status", "outcome"}, Limit: 10},
 	})
-	if err != nil || page.BoardVersion != 1 || len(page.Columns) != 2 {
+	if err != nil || page.BoardVersion != 1 || len(page.Columns) != 3 {
 		t.Fatal(err, page)
 	}
 	// Both normal stages keep their original ranks. Equal ranks use the
 	// regular ID tie-break, with no synthetic priority for either stage.
-	for i, want := range [][]string{{ids[1], ids[2], ids[0]}, {ids[4], ids[3]}} {
+	for i, want := range [][]string{{ids[1], ids[2], ids[0]}, {ids[4], ids[3]}, {ids[6], ids[5]}} {
 		var got []string
 		for _, row := range page.Columns[i].Items {
+			if row.Values["outcome"] != nil {
+				t.Fatal("technical task outcome copied into result text", row)
+			}
 			got = append(got, row.ID)
 		}
 		if !slices.Equal(got, want) {

@@ -10,6 +10,10 @@ export type TaskStatus = 'open' | 'in_progress'
 const day = 86400000
 const free = z.array(z.object({ start: z.string(), end: z.string() }))
 
+export function isClosedTask(task?: RecordRow) {
+  return task?.values.status === 'completed' || task?.values.status === 'cancelled'
+}
+
 export function bookingInstant(raw: string, zone: string, current?: Date) {
   if (!raw || temporalIssue('datetime', raw)) return
   if (current && localDateTime(current.toISOString(), zone) === raw) return current

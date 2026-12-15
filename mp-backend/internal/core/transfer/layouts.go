@@ -130,11 +130,47 @@ type cardBuilder struct {
 // The layout manifest declares each dependency once across all sections and tabs.
 type sectionBuilder struct {
 	*cardBuilder
-	placed map[string]string
+	placed         map[string]bool
+	hasTaskControl bool
 }
 
 func (c *cardBuilder) section() *sectionBuilder {
-	return &sectionBuilder{cardBuilder: c, placed: map[string]string{}}
+	return &sectionBuilder{cardBuilder: c, placed: map[string]bool{}}
+}
+
+// taskOutcome was a read-only projection of completion. Prefer the
+// editable placement even when the projection came first in this section.
+func (c *sectionBuilder) checkTaskControls(fields ...string) {
+	for _, field := range fields {
+		if (field == "completed" || field == "stageId" || field == "status") && !c.skipField(field) {
+			c.hasTaskControl = true
+		}
+	}
+}
+
+func (c *sectionBuilder) findTaskControls(widgets []oldWidget) {
+	for _, w := range widgets {
+		switch w.Kind {
+		case "group":
+			c.findTaskControls(w.Children)
+		case "field", "relation":
+			c.checkTaskControls(w.Field)
+		}
+	}
+}
+
+func (c *cardBuilder) widgetSection(rows ...[]oldWidget) []cardGroup {
+	section := c.section()
+	if c.object == "Task" {
+		for _, row := range rows {
+			section.findTaskControls(row)
+		}
+	}
+	var groups []cardGroup
+	for _, row := range rows {
+		groups = append(groups, section.widgets(row)...)
+	}
+	return groups
 }
 
 func (tab *cardTab) addSection(section cardSection, groups []cardGroup) {
@@ -219,17 +255,21 @@ func (c *sectionBuilder) accept(raw string) string {
 		c.hasNativeField = true
 		return ""
 	}
-	if first := c.placed[name]; first != "" {
-		// V1 placed the completion checkbox and the board stage separately.
-		// Both are represented by one status now. Only merge the pair once.
-		if c.object == "Task" && (first == "completed" && raw == "stageId" || first == "stageId" && raw == "completed") {
-			c.placed[name] = name
+	if c.object == "Task" && name == "status" && raw != name {
+		if c.placed[raw] {
+			c.warnLayout("legacy_placement_duplicate", raw, "fields")
 			return ""
 		}
+		c.placed[raw] = true
+		if c.placed[name] || raw == "taskOutcome" && c.hasTaskControl {
+			return ""
+		}
+	}
+	if c.placed[name] {
 		c.warnLayout("legacy_placement_duplicate", raw, "fields")
 		return ""
 	}
-	c.placed[name] = raw
+	c.placed[name] = true
 	if !c.declared[name] {
 		c.declared[name] = true
 		c.fields = append(c.fields, name)
@@ -358,6 +398,10 @@ func (b *presentationBuilder) matchesMobile(doc oldLayout, layout records.Layout
 	}
 	var desktop, mobile []string
 	for _, group := range tabs[0].Groups {
+		if doc.Entity == "Task" && doc.Kind == "detail" && group.Widget == "resources" {
+			// A mobile field list receives this same implicit service.
+			continue
+		}
 		if group.Widget != "fields" {
 			return false
 		}
@@ -408,6 +452,17 @@ func (b *presentationBuilder) storeCard(source string, doc oldLayout, kind strin
 		}
 		tab := cardTab{}
 		section := c.section()
+		if doc.Entity == "Task" {
+			section.checkTaskControls(doc.Fields...)
+			section.checkTaskControls(doc.Sidebar...)
+			for _, block := range doc.Blocks {
+				for _, row := range block.Rows {
+					for _, column := range row.Columns {
+						section.checkTaskControls(column.Fields...)
+					}
+				}
+			}
+		}
 		limit := 2
 		if kind == "detail" {
 			limit = 4
@@ -443,6 +498,16 @@ func (b *presentationBuilder) storeCard(source string, doc oldLayout, kind strin
 	if len(tabs) == 0 || len(c.fields) == 0 && !c.hasNativeField && !hasService(tabs) {
 		c.warnLayout("legacy_placement_empty", "", "fields")
 		return nil
+	}
+	// Before format 5 the v1 card renderer added the task resource service
+	// automatically. Newer layouts can explicitly move it or leave it out.
+	if doc.Entity == "Task" && doc.FormatVersion < 5 && kind != "create" {
+		resources := layoutGroup("resources", "")
+		if len(tabs[0].Sections) == 0 {
+			tabs[0].Groups = append(tabs[0].Groups, resources)
+		} else {
+			tabs[0].addSection(cardSection{Columns: 1}, []cardGroup{resources})
+		}
 	}
 	content, err := json.Marshal(tabs)
 	if err != nil || len(content) > 1<<20 || len(c.fields) > 1000 {
@@ -657,11 +722,15 @@ func (c *cardBuilder) widgetTabs(source oldVariant, version int) ([]cardTab, err
 		if i == 0 {
 			var main []cardGroup
 			if source.Main != nil {
-				main = c.section().widgets([]oldWidget{*source.Main})
+				main = c.widgetSection([]oldWidget{*source.Main})
 			} else if len(source.Left) > 0 {
 				group := layoutGroup("fields", "")
 				left := cardTab{}
-				c.section().cardRows(&left, &group, source.Left, 1)
+				section := c.section()
+				if c.object == "Task" {
+					section.checkTaskControls(source.Left...)
+				}
+				section.cardRows(&left, &group, source.Left, 1)
 				main = left.Groups
 				if len(group.Rows) > 0 {
 					main = append(main, group)
@@ -670,7 +739,7 @@ func (c *cardBuilder) widgetTabs(source oldVariant, version int) ([]cardTab, err
 			if len(main) > 0 {
 				tab.addSection(cardSection{Columns: 1}, main)
 			}
-			if extra := c.section().widgets(source.LeftWidgets); len(extra) > 0 {
+			if extra := c.widgetSection(source.LeftWidgets); len(extra) > 0 {
 				tab.addSection(cardSection{TitleKey: "details", Columns: 1}, extra)
 			}
 		}
@@ -684,11 +753,7 @@ func (c *cardBuilder) widgetTabs(source oldVariant, version int) ([]cardTab, err
 			if !ok {
 				return nil, SectionError("legacy_layout")
 			}
-			var groups []cardGroup
-			builder := c.section()
-			for _, row := range ordered {
-				groups = append(groups, builder.widgets(row)...)
-			}
+			groups := c.widgetSection(ordered...)
 			if len(groups) == 0 {
 				groups = append(groups, layoutGroup("fields", ""))
 			}
@@ -830,11 +895,11 @@ func (c *sectionBuilder) widgets(row []oldWidget) []cardGroup {
 				if c.skipField(item.Field) {
 					continue
 				}
-				if c.placed[item.Field] != "" {
+				if c.placed[item.Field] {
 					c.warnLayout("legacy_placement_duplicate", item.Field, "fields")
 					continue
 				}
-				c.placed[item.Field] = item.Field
+				c.placed[item.Field] = true
 				if item.View != nil || item.MiniTable != nil {
 					c.warnLayout("legacy_layout_relation", item.Field, "view")
 				}

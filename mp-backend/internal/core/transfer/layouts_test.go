@@ -3,6 +3,7 @@ package transfer
 import (
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -36,7 +37,7 @@ func TestLegacyTaskBuiltinLayout(t *testing.T) {
 	}
 	info := [][]string{{"completedAt"}, {"$createdAt"}, {"$createdBy"}, {"$updatedAt"}, {"$updatedBy"}}
 	want := []string{"deadline", "allDay", "start", "end", "duration", "assignee",
-		"priority", "status", "list", "parentTask", "subtasks", "isCrmRoot", "outcome", "board", "taskType",
+		"priority", "status", "list", "parentTask", "subtasks", "isCrmRoot", "board", "taskType",
 		"requestedResources", "requestedPerformers", "predecessors", "successors", "description",
 		"completedAt", "createdAt", "createdBy", "updatedAt", "updatedBy"}
 	for _, kind := range []string{"detail", "compact"} {
@@ -50,11 +51,12 @@ func TestLegacyTaskBuiltinLayout(t *testing.T) {
 			t.Fatal(kind, err, result.WarningDetails)
 		}
 		layout := result.Layouts[0]
-		groups := relationGroups(t, layout, 4)
+		groups := relationGroups(t, layout, 5)
 		if layout.Kind != kind || !slices.Equal(layout.Layout.Fields, want) || groups[1].Widget != "taskContexts" ||
+			groups[4].Widget != "resources" || len(groups[4].Rows) != 0 ||
 			!slices.Equal(slices.Concat(groups[0].Rows...), want[:9]) ||
-			!slices.Equal(slices.Concat(groups[2].Rows...), want[9:20]) ||
-			!slices.Equal(slices.Concat(groups[3].Rows...), want[20:]) {
+			!slices.Equal(slices.Concat(groups[2].Rows...), want[9:19]) ||
+			!slices.Equal(slices.Concat(groups[3].Rows...), want[19:]) {
 			t.Fatal(kind, layout.Layout.Fields, groups)
 		}
 	}
@@ -66,6 +68,36 @@ func TestLegacyTaskBuiltinLayout(t *testing.T) {
 	for _, field := range []string{"importedCompletedAt", "importedCrmRoot"} {
 		if records.ReadableField(cat, access.Principal{}, "Task", field) {
 			t.Fatal("old private snapshot became readable", field)
+		}
+	}
+}
+
+func TestLegacyTaskResourceService(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	sections := map[string][]byte{
+		"layout:Task:create":        []byte(`{"entity":"Task","kind":"create","formatVersion":3,"fields":["name","dueAt"]}`),
+		"layout:Task:detail":        []byte(`{"entity":"Task","kind":"detail","formatVersion":3,"fields":["name","dueAt"]}`),
+		"layout:Task:mobile_detail": []byte(`{"entity":"Task","kind":"mobile_detail","formatVersion":3,"fields":["name","dueAt"]}`),
+	}
+	result, err := ConvertPresentation(cat, sections)
+	if err != nil || len(result.Layouts) != 2 || len(result.Warnings) != 0 {
+		t.Fatal(err, result.WarningDetails)
+	}
+	for _, layout := range result.Layouts {
+		if !slices.Equal(layout.Layout.Fields, []string{"deadline"}) {
+			t.Fatal(layout.Kind, layout.Layout.Fields)
+		}
+		switch layout.Kind {
+		case "detail":
+			if groups := relationGroups(t, layout, 2); groups[1].Widget != "resources" {
+				t.Fatal(groups)
+			}
+		case "create":
+			if groups := relationGroups(t, layout, 1); groups[0].Widget != "fields" {
+				t.Fatal(groups)
+			}
+		default:
+			t.Fatal(layout.Kind)
 		}
 	}
 }
@@ -82,12 +114,21 @@ func requireLayoutWarning(t *testing.T, result Presentation, code string, locati
 
 func TestLegacyLayoutTaskStatusPlacements(t *testing.T) {
 	cat := entityCatalog(t, fstest.MapFS{})
+	legacy, err := ConvertPresentation(cat, map[string][]byte{
+		"layout:Task:detail": []byte(`{"entity":"Task","kind":"detail","formatVersion":3,"fields":["taskOutcome","priority","completed","stageId"]}`),
+	})
+	if err != nil || len(legacy.Warnings) != 0 || len(legacy.Layouts) != 1 || !slices.Equal(legacy.Layouts[0].Layout.Fields, []string{"priority", "status"}) {
+		t.Fatal(err, legacy)
+	}
 	for _, test := range []struct {
 		first, second string
 		want          []string
 	}{
 		{"completed", "stageId", nil},
 		{"stageId", "completed", nil},
+		{"completed", "taskOutcome", nil},
+		{"taskOutcome", "stageId", nil},
+		{"taskOutcome", "taskOutcome", []string{"legacy_placement_duplicate"}},
 		{"stageId", "stageId", []string{"legacy_placement_duplicate"}},
 		{"completed", "completed", []string{"legacy_placement_duplicate"}},
 	} {
@@ -101,7 +142,11 @@ func TestLegacyLayoutTaskStatusPlacements(t *testing.T) {
 		}
 		for _, layout := range result.Layouts {
 			group := relationGroups(t, layout, 2)[0]
-			if !slices.Equal(slices.Concat(group.Rows...), []string{"status"}) || group.Settings["status"].LabelWidth != 112 {
+			width := 112
+			if test.first == "taskOutcome" && test.second != test.first {
+				width = 150
+			}
+			if !slices.Equal(slices.Concat(group.Rows...), []string{"status"}) || group.Settings["status"].LabelWidth != width {
 				t.Fatal(test, group)
 			}
 		}
@@ -116,38 +161,105 @@ func TestLegacyLayoutRelatedViewAvailability(t *testing.T) {
 			"relations":{"artists":{"targets":["Artist"],"inverseOf":"contacts"}}}`)},
 	})
 	const board = `"kanban":{"enabled":true,"statusField":"active"}`
+	const calendar = `"calendar":{"enabled":true,"startField":"starts"}`
+	const both = board + "," + calendar
+	const all = `["table","kanban","calendar"]`
 	for _, test := range []struct {
-		field, views, setting string
+		field, views, requested string
+		want, warnings          []string
 	}{
-		{"contacts", "", ""},
-		{"other", board, ""},
-		{"contacts", board, "kanban"},
-		{"contacts", `"calendar":{"enabled":true,"startField":"starts"}`, "calendar"},
+		{"contacts", "", all, nil, nil},
+		{"other", both, all, nil, nil},
+		{"contacts", board, all, []string{"table", "kanban"}, nil},
+		{"contacts", calendar, all, []string{"table", "calendar"}, nil},
+		{"contacts", both, all, []string{"table", "kanban", "calendar"}, nil},
+		{"contacts", both, `["calendar","kanban","table"]`, []string{"calendar", "kanban", "table"}, nil},
+		{"contacts", both, `["calendar","kanban","calendar"]`, []string{"calendar", "kanban"}, nil},
+		{"contacts", both, `["calendar"]`, []string{"calendar"}, nil},
+		{"contacts", both, `["table"]`, nil, nil},
+		{"contacts", strings.Replace(both, "active", "missing", 1), all, []string{"table", "calendar"}, []string{"legacy_board_group"}},
+		{"contacts", strings.Replace(both, "starts", "missing", 1), all, []string{"table", "kanban"}, []string{"legacy_calendar_mapping"}},
 	} {
 		result, err := ConvertPresentation(cat, map[string][]byte{
 			"entity:Contact": []byte(`{"key":"Contact","ui":{"recordViews":{` + test.views + `}}}`),
 			"layout:Artist:detail": []byte(`{"entity":"Artist","kind":"detail","formatVersion":5,
 				"tabs":[{"id":"details","widgets":[{"kind":"relation","id":"a","field":"` + test.field + `",
-					"view":{"views":["table","kanban","calendar"],"cardFields":["name"],"calendarFields":["name"],"columns":["name"],
+					"view":{"views":` + test.requested + `,"cardFields":["name"],"calendarFields":["name"],"columns":["name"],
 						"sort":{"field":"name","direction":"desc"},"filters":[{"field":"active","op":"eq","value":true}]}}]}],
 				"cardTabs":[{"id":"home","sectionIds":["details"]}]}`),
 		})
 		if err != nil || len(result.Layouts) != 2 {
 			t.Fatal(test, err)
 		}
-		if test.setting == "" {
-			if len(result.Warnings) != 0 {
-				t.Error(test, result.WarningDetails)
-			}
-		} else {
-			requireLayoutWarning(t, result, "legacy_relation_view", WarningLocation{Object: "Artist", Section: "detail", Field: test.field, Setting: test.setting})
+		if !slices.Equal(result.Warnings, test.warnings) {
+			t.Error(test, result.WarningDetails)
 		}
 		for _, layout := range result.Layouts {
 			table := relationGroups(t, layout, 1)[0].Settings[test.field].Tables["Contact"]
+			if !slices.Equal(table.Views, test.want) ||
+				slices.Equal(table.BoardFields, []string{"name"}) != slices.Contains(test.want, "kanban") ||
+				slices.Equal(table.CalendarFields, []string{"name"}) != slices.Contains(test.want, "calendar") {
+				t.Error("unexpected expanded relation views", test, table)
+			}
 			if !slices.Equal(table.Columns, []string{"name"}) || len(table.Sort) != 1 || table.Sort[0].Field != "name" ||
 				!table.Sort[0].Desc || string(table.Filter) != `{"field":"active","op":"eq","value":true}` {
 				t.Fatal(test, table, string(table.Filter))
 			}
+		}
+	}
+	for _, test := range []struct {
+		field, views, display string
+		warnings              []string
+	}{
+		{"contacts", "", "tags", nil},
+		{"other", both, "list", nil},
+		{"contacts", both, "list", []string{"legacy_relation_view"}},
+	} {
+		result, err := ConvertPresentation(cat, map[string][]byte{
+			"entity:Contact": []byte(`{"key":"Contact","ui":{"recordViews":{` + test.views + `}}}`),
+			"layout:Artist:detail": []byte(`{"entity":"Artist","kind":"detail","formatVersion":5,
+				"tabs":[{"id":"details","widgets":[{"kind":"relation","id":"a","field":"` + test.field + `",
+					"miniTable":{"display":"` + test.display + `"},"view":{"views":` + all + `}}]}],
+				"cardTabs":[{"id":"home","sectionIds":["details"]}]}`),
+		})
+		if err != nil || len(result.Layouts) != 2 || !slices.Equal(result.Warnings, test.warnings) {
+			t.Error(test, err, result.WarningDetails)
+		}
+	}
+}
+
+func TestLegacyLayoutRelatedViewFieldLimit(t *testing.T) {
+	fields := map[string]any{
+		"artists": map[string]string{"type": "relation_many"},
+		"active":  map[string]string{"type": "boolean"},
+		"starts":  map[string]string{"type": "date"},
+	}
+	keys := make([]string, 1001)
+	for i := range keys {
+		keys[i] = "field" + strconv.Itoa(i)
+		fields[keys[i]] = map[string]string{"type": "short_text"}
+	}
+	cat := entityCatalog(t, fstest.MapFS{
+		"definition/objects/Artist.json": {Data: []byte(`{"fields":{"contacts":{"type":"relation_many"}},
+			"relations":{"contacts":{"targets":["Contact"]}}}`)},
+		"definition/objects/Contact.json": {Data: []byte(`{"fields":` + string(entityJSON(fields)) + `,
+			"relations":{"artists":{"targets":["Artist"],"inverseOf":"contacts"}}}`)},
+	})
+	result, err := ConvertPresentation(cat, map[string][]byte{
+		"entity:Contact": []byte(`{"key":"Contact","ui":{"recordViews":{
+			"kanban":{"enabled":true,"statusField":"active"},"calendar":{"enabled":true,"startField":"starts"}}}}`),
+		"layout:Artist:detail": []byte(`{"entity":"Artist","kind":"detail","formatVersion":5,
+			"tabs":[{"id":"details","widgets":[{"kind":"relation","id":"a","field":"contacts",
+				"view":{"views":["kanban","calendar"],"cardFields":` + string(entityJSON(keys)) + `}}]}],
+			"cardTabs":[{"id":"home","sectionIds":["details"]}]}`),
+	})
+	if err != nil || len(result.Layouts) != 2 || !slices.Equal(result.Warnings, []string{"legacy_placement_limit"}) {
+		t.Fatal(err, result.WarningDetails)
+	}
+	for _, layout := range result.Layouts {
+		table := relationGroups(t, layout, 1)[0].Settings["contacts"].Tables["Contact"]
+		if !slices.Equal(table.BoardFields, keys[:1000]) || !slices.Equal(table.CalendarFields, keys[:1000]) {
+			t.Fatal("unexpected board or calendar projection", len(table.BoardFields), len(table.CalendarFields))
 		}
 	}
 }

@@ -108,6 +108,39 @@ func TestRestoreArchiveTaskFolderPermissions(t *testing.T) {
 	}
 }
 
+func TestRestoreArchiveTaskStatusPermissions(t *testing.T) {
+	catalog := entityCatalog(t, fstest.MapFS{})
+	rule := func(field, scope string) map[string]string {
+		return map[string]string{"role_id": metadata.GeneralRoleID, "object_key": "Task", "action": "read", "field_key": field, "scope": scope}
+	}
+	for _, denied := range []string{"taskOutcome", "completed", "stageId"} {
+		rows := map[string]any{"access_role_permission/0": rule("", "all")}
+		for _, field := range []string{"completed", "taskOutcome", "stageId"} {
+			scope := "all"
+			if field == denied {
+				scope = "denied"
+			}
+			rows["access_role_permission/"+field] = rule(field, scope)
+		}
+		plan := RestorePlan{Sections: map[string][]byte{"access": entityJSON(rows)}, Policies: map[string]metadata.ObjectACL{"Task": {}}}
+		if err := plan.permissions(); err != nil {
+			t.Fatal(denied, err)
+		}
+		policy := plan.Policies["Task"]
+		if len(policy.Grants) != 1 || !maps.Equal(policy.Grants[0].FieldAccess, map[string]metadata.AccessLevel{"status": metadata.AccessNone}) {
+			t.Fatal(denied, policy)
+		}
+		if _, err := catalog.ACLOverride("Task", policy); err != nil {
+			t.Fatal(err)
+		}
+		rows["access_role_permission/again"] = rule(denied, "all")
+		plan.Sections["access"] = entityJSON(rows)
+		if err := plan.permissions(); err == nil {
+			t.Fatal("duplicate permission accepted", denied)
+		}
+	}
+}
+
 func TestRestoreArchiveModulePermissions(t *testing.T) {
 	general, other := metadata.GeneralRoleID, records.NewID()
 	module := func(role, name, scope string) map[string]string {

@@ -57,6 +57,9 @@ func (p *RestorePlan) bookingSources() (map[string]bool, error) {
 		return nil, SectionError("legacy_setting")
 	}
 	out := map[string]bool{}
+	// A source that inherits the object default still owns its row.
+	// Validate uniqueness independently of which override is visited first.
+	seen := map[string]bool{}
 	for key, raw := range rows {
 		if !strings.HasPrefix(key, "mp_task_board_list/") {
 			continue
@@ -66,9 +69,10 @@ func (p *RestorePlan) bookingSources() (map[string]bool, error) {
 		if object == "" {
 			continue
 		}
-		if _, duplicate := out[object]; duplicate || object != stringValue(row, "list_id") || !metadata.ValidObjectKey(object) || row["record_owner"] != nil {
+		if seen[object] || object != stringValue(row, "list_id") || !metadata.ValidObjectKey(object) || row["record_owner"] != nil {
 			return nil, SectionError("legacy_setting")
 		}
+		seen[object] = true
 		resources, _ := row["resource_ids"].([]any)
 		manual, set := property(row, "crm_options")["manualBooking"].(bool)
 		if len(resources) > 0 || set {

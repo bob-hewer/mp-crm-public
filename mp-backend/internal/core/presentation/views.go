@@ -36,11 +36,12 @@ const (
 )
 
 type Board struct {
-	Manual  bool          `json:"manual,omitempty"`
-	Object  string        `json:"object"`
-	Query   records.Query `json:"query"`
-	GroupBy string        `json:"groupBy"`
-	Columns []Column      `json:"columns"`
+	MembersOf *Membership   `json:"membersOf,omitempty"`
+	Manual    bool          `json:"manual,omitempty"`
+	Object    string        `json:"object"`
+	Query     records.Query `json:"query"`
+	GroupBy   string        `json:"groupBy"`
+	Columns   []Column      `json:"columns"`
 }
 
 type Column struct {
@@ -63,7 +64,7 @@ func Limit(n, streams int) int {
 }
 
 func (b Board) Pages() ([]records.Query, error) {
-	if len(b.Columns) == 0 || len(b.Columns) > MaxColumns || b.GroupBy == "" || b.Manual && len(b.Query.Sort) > 0 ||
+	if b.MembersOf != nil && !b.MembersOf.valid() || len(b.Columns) == 0 || len(b.Columns) > MaxColumns || b.GroupBy == "" || b.Manual && len(b.Query.Sort) > 0 ||
 		b.Query.Fields == nil || b.Query.Cursor != "" || b.Query.CountOnly ||
 		b.Query.Limit < 0 || b.Query.Limit > records.MaxRequestRecords/len(b.Columns) {
 		return nil, records.ErrInvalid
@@ -96,11 +97,16 @@ type Dataset struct {
 	Before         int64           `json:"before,omitempty"`
 }
 
-// Membership identifies a saved card and a plural relation on it. Dataset.Object
-// selects one target type even for a polymorphic relation.
+// Membership identifies a saved card and a plural relation on it. Each
+// presentation selects one target type even for a polymorphic relation.
 type Membership struct {
 	Target
 	Field string `json:"field"`
+}
+
+func (m Membership) valid() bool {
+	return metadata.ValidObjectKey(m.Object) && records.ValidID(m.ID) && m.Version > 0 &&
+		m.Version <= records.MaxSafeInteger && m.Field != ""
 }
 
 type Measure struct {
@@ -141,8 +147,7 @@ func (d Dataset) Validate() error {
 	if d.Before != 0 && d.Kind != "activity" || q.CountOnly || q.CandidateField != "" || q.Source != nil {
 		return records.ErrInvalid
 	}
-	if m := d.MembersOf; m != nil && (d.Kind != "metric" && d.Kind != "records" || !metadata.ValidObjectKey(m.Object) ||
-		!records.ValidID(m.ID) || m.Version <= 0 || m.Version > records.MaxSafeInteger || m.Field == "") {
+	if m := d.MembersOf; m != nil && (d.Kind != "metric" && d.Kind != "records" || !m.valid()) {
 		return records.ErrInvalid
 	}
 	if m := d.PipelineMetric; m != nil {

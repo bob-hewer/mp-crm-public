@@ -161,13 +161,16 @@ func (p *RestorePlan) systemValues(name, id string, v map[string]any) error {
 	case "Task":
 		// The native completion time and root flag retain their v1 keys.
 		// The two remaining workflow flags are historical values only.
-		moveValue(v, "workflowStatus", "importedWorkflowStatus")
-		moveValue(v, "rollUpDueDate", "importedRollUpDueDate")
-		moveValue(v, "dueAt", "deadline")
-		moveValue(v, "taskOutcome", "outcome")
+		if v["taskOutcome"] != nil && TaskOutcomeStatus(stringValue(v, "taskOutcome")) == "" {
+			return SectionError("legacy_record")
+		}
 		if v["status"] == nil {
 			v["status"] = backlogStatus(v)
 		}
+		moveValue(v, "workflowStatus", "importedWorkflowStatus")
+		moveValue(v, "rollUpDueDate", "importedRollUpDueDate")
+		moveValue(v, "dueAt", "deadline")
+		delete(v, "taskOutcome")
 		delete(v, "completed")
 		if v["descriptionMarkdown"] != nil {
 			v["description"] = v["descriptionMarkdown"]
@@ -331,7 +334,7 @@ func DestinationField(source, field string) string {
 		return "login"
 	case "User.accountType":
 		return "userType"
-	case "Task.completed":
+	case "Task.completed", "Task.taskOutcome", "Task.stageId":
 		return "status"
 	case "Task.workflowStatus":
 		return "importedWorkflowStatus"
@@ -345,14 +348,10 @@ func DestinationField(source, field string) string {
 		return "list"
 	case "Task.dueAt":
 		return "deadline"
-	case "Task.taskOutcome":
-		return "outcome"
 	case "Task.typeId":
 		return "taskType"
 	case "Task.boardId":
 		return "board"
-	case "Task.stageId":
-		return "status"
 	case "TaskList.isPrivate":
 		return "private"
 	case "Booking.responsible":

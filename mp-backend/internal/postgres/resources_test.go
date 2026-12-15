@@ -375,6 +375,38 @@ func TestResourceCalendarAndBacklog(t *testing.T) {
 	if page, err := r.ResourceCalendar(ctx, p, query); err != nil || len(page.Items) != 0 {
 		t.Fatal(page, err)
 	}
+
+	// A second room has no conflicting occupancy. Only the task's existing
+	// booking prevents its independent reservation for the same interval.
+	other := fCreate(t, r, p, "PlanningResource", map[string]any{"name": "Other", "capacity": 1, "kind": "place", "timeZone": "UTC"})
+	current, err := r.Get(ctx, p, "Task", task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := reservationFixture(other)
+	next.TaskID, next.TaskVersion = task.ID, current.Version
+	_, err = r.Reserve(ctx, p, next)
+	if issues := records.ValidationIssues(err); len(issues) != 1 || issues[0].Object != "Booking" || issues[0].Field != "task" || issues[0].Code != "relation_occupied" {
+		t.Fatalf("expected the task to be occupied: %v %+v", err, issues)
+	}
+	if err := r.Release(ctx, p, planning.Release{ID: row.ID, Version: row.Version, TaskVersion: current.Version}); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := r.TaskAssignments(ctx, p, task.ID); err != nil || len(page.Items) != 0 {
+		t.Fatal(page, err)
+	}
+	current, err = r.Get(ctx, p, "Task", task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next.TaskVersion = current.Version
+	rebooked, err := r.Reserve(ctx, p, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page, err := r.TaskAssignments(ctx, p, task.ID); err != nil || len(page.Items) != 1 || page.Items[0].ID != rebooked.ID {
+		t.Fatal(page, err)
+	}
 }
 
 func TestResourceAvailabilityIncludesPrivateOccupancies(t *testing.T) {

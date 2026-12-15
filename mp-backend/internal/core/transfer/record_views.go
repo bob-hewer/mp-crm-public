@@ -34,10 +34,7 @@ func (b *presentationBuilder) objectViews(sections map[string][]byte, d *display
 		views := property(ui, "recordViews")
 		// V1 disabled unconfigured views. Keep this distinction from an
 		// archive without the target definition, where availability is unknown.
-		enabled := b.relatedViews[object]
-		enabled.kanban = enabled.kanban || property(views, "kanban")["enabled"] == true
-		enabled.calendar = enabled.calendar || property(views, "calendar")["enabled"] == true
-		b.relatedViews[object] = enabled
+		b.relatedViews[object] = oldRelatedViews{}
 		if len(ui) == 0 || !b.cat.HasRecordObject(object) {
 			continue
 		}
@@ -91,6 +88,15 @@ func (b *presentationBuilder) objectViews(sections map[string][]byte, d *display
 				return err
 			}
 			current["display"] = display
+		}
+	}
+	// Several source objects can share a destination. Offer only mappings
+	// that actually survived conversion into the published tabs.
+	for object := range b.relatedViews {
+		tabs := d.tabs[object]
+		b.relatedViews[object] = oldRelatedViews{
+			kanban:   tabs["board"]["groupBy"] != nil,
+			calendar: tabs["calendar"]["calendar"] != nil,
 		}
 	}
 	// The old generated menu grouped ordered entries into named sections.
@@ -184,7 +190,19 @@ func (b *presentationBuilder) boardView(d *display, object string, src map[strin
 		board["colorColumns"] = flag
 	}
 	visible := choices
+	taskOutcome := object == "Task" && src["statusField"] == "taskOutcome"
+	if taskOutcome {
+		d.taskOutcomeBoard = true
+	}
 	if cols := src["columnOptions"]; cols != nil {
+		if options, ok := cols.([]any); ok && taskOutcome {
+			if translated, valid := taskOutcomeOptions(options); valid {
+				cols = translated
+			} else {
+				b.WarnAt("legacy_board_columns", WarningLocation{Object: object, Section: "kanban", Field: "taskOutcome", Setting: "columnOptions"})
+				cols = choices
+			}
+		}
 		var enabled []string
 		if json.Unmarshal(entityJSON(cols), &enabled) != nil {
 			return SectionError("legacy_presentation")
@@ -218,6 +236,9 @@ func (b *presentationBuilder) boardView(d *display, object string, src map[strin
 		b.coloring(object, board, "boardColors", property(src, "coloring"))
 	}
 	if options, _ := src["createInOptions"].([]any); len(options) > 0 {
+		if taskOutcome {
+			options, _ = taskOutcomeOptions(options)
+		}
 		for _, column := range visible {
 			if !slices.Contains(options, any(column)) {
 				b.WarnAt("legacy_board_create", WarningLocation{Object: object, Section: "kanban", Field: stringValue(src, "statusField"), Setting: "createInOptions"})

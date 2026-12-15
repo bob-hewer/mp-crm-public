@@ -84,13 +84,17 @@ func (b *presentationBuilder) boardPosition(owner, key string, values, rows map[
 	}
 	value, present := source[key]
 	taskStage := owner == "Task" && key == "stageId"
+	taskOutcome := owner == "Task" && key == "taskOutcome"
 	kind, _, _ := b.cat.RecordField(object, field)
-	current, ok := sourceBoardColumn(value, choices, kind.Type == "boolean", taskStage)
+	current, ok := sourceBoardColumn(value, choices, kind.Type == "boolean", taskStage || taskOutcome)
+	if taskOutcome && value != nil && TaskOutcomeStatus(stringValue(source, key)) == "" {
+		return BoardPosition{}, "unknownOption"
+	}
 	if !ok {
 		return BoardPosition{}, "unknownOption"
 	}
 	target := current
-	if taskStage {
+	if taskStage || taskOutcome {
 		status := stages.status(source)
 		if !slices.Contains(choices, status) {
 			return BoardPosition{}, "unknownOption"

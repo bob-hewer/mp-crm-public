@@ -89,6 +89,9 @@ Published sections describe their respective releases. For current installation 
 
 ### Fixed
 
+- [ZIP v1 migration](docs/architecture/GO_LEGACY_IMPORT.md) preserves cancelled task outcomes and history, booking sources and resource sections on older task cards. A task with a reservation now offers management of that booking instead of creating a duplicate.
+- Expanded [related records](docs/architecture/LAYOUTS.md) restore personal table columns and the configured order of table, Kanban and calendar views. Switching views keeps the search and filters within the saved links.
+
 - [Trash](docs/architecture/RECORDS.md#trash-and-restoration) is accessible from every workspace page. Administrators can permanently delete a record or empty one object’s trash after confirmation. A full ZIP transfer blocked by deleted tasks links directly to the affected trash.
 
 - CRM opens Home when the menu has no visible objects, including on a new installation with Tasks enabled.

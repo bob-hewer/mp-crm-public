@@ -16,6 +16,7 @@ type Calendar struct {
 }
 
 type Source struct {
+	MembersOf     *Membership   `json:"membersOf,omitempty"`
 	Object        string        `json:"object"`
 	StartField    string        `json:"startField"`
 	EndField      string        `json:"endField,omitempty"`
@@ -55,7 +56,7 @@ func (c Calendar) Location() (*time.Location, error) {
 	}
 	total := 0
 	for _, s := range c.Sources {
-		if s.Query.Limit < 0 || s.Query.Limit > records.MaxRequestRecords || s.Query.CountOnly || s.Query.Sort != nil {
+		if s.MembersOf != nil && !s.MembersOf.valid() || s.Query.Limit < 0 || s.Query.Limit > records.MaxRequestRecords || s.Query.CountOnly || s.Query.Sort != nil {
 			return nil, records.ErrInvalid
 		}
 		total += Limit(s.Query.Limit, len(c.Sources))

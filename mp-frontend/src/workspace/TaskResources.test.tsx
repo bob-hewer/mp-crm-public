@@ -1,6 +1,6 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
@@ -57,25 +57,26 @@ it('reserves the resource widget for tasks and keeps the request controls togeth
   expect(parseLayout(layout, [], { ...model, object: 'Project' })).toBeUndefined()
 })
 
-function mount(objects: string[], writable = true) {
+function mount(objects: string[], assignments = async () => Response.json({ items: [] }), status = 'open') {
   const fetch = vi.fn(async (url: string, init: RequestInit) => {
     if (url === '/api/web/records') return Response.json({ revision: 'r', items: objects.map(object => ({
       object, navigation: true, actions: ['read'],
     })) })
     if (url.endsWith('planning/assignments')) {
       expect(JSON.parse(String(init.body))).toEqual({ taskId: task })
-      return Response.json({ items: [] })
+      return assignments()
     }
     if (url.endsWith('/PlanningResource/query')) return Response.json({ items: [
       { id: role, version: 3, values: { name: 'Engineer' } },
       { id: hidden, version: 1, values: { name: 'Technician' } },
     ] })
+    if (url.endsWith('/Occupancy/query')) return Response.json({ items: [] })
     throw new Error(url)
   })
   vi.stubGlobal('fetch', fetch)
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
-    <TaskResources dark={false} csrfToken="csrf" writable={writable} task={{ id: task, version: 7, object: 'Task',
-      values: { name: 'Session', status: 'open', requestedPerformers: [
+    <TaskResources dark={false} csrfToken="csrf" writable task={{ id: task, version: 7, object: 'Task',
+      values: { name: 'Session', status, requestedPerformers: [
         { id: role, name: 'Engineer', canOpen: true }, { id: hidden, name: 'Technician', canOpen: false },
       ] } }} />
   </QueryClientProvider></I18nProvider>)
@@ -96,6 +97,66 @@ it('does not request assignments or candidate resources without read access', as
   await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
   expect(fetch.mock.calls[0][0]).toBe('/api/web/records')
   expect(screen.queryByRole('button', { name: 'New booking' })).toBeNull()
+})
+
+it('waits for a successful empty assignment page before offering a new booking', async () => {
+  let respond!: (result: Response) => void
+  const pending = new Promise<Response>(resolve => { respond = resolve })
+  const assignments = vi.fn().mockReturnValueOnce(pending)
+    .mockResolvedValueOnce(Response.json({ items: [{ id: role, version: 1, values: { name: 'Booked', taskId: task },
+      relationAccess: { task: { canOpen: true } } }] }))
+    .mockResolvedValueOnce(Response.json({ items: [] }))
+  mount(['Booking', 'Occupancy', 'PlanningResource'], assignments)
+  const refresh = await screen.findByRole('button', { name: 'Refresh' })
+  expect(refresh).toBeDisabled()
+  expect(screen.queryByRole('button', { name: 'New booking' })).toBeNull()
+  respond(new Response(null, { status: 500 }))
+  await screen.findByRole('alert')
+  expect(screen.queryByRole('button', { name: 'New booking' })).toBeNull()
+  await userEvent.click(refresh)
+  expect(await screen.findByRole('button', { name: 'Edit or release' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'New booking' })).toBeNull()
+  await userEvent.click(refresh)
+  expect(await screen.findByRole('button', { name: 'New booking' })).toBeEnabled()
+  expect(screen.queryByRole('button', { name: 'Edit or release' })).toBeNull()
+})
+
+it('reloads the task reservation when someone else booked it after the initial read', async () => {
+  const assignments = vi.fn().mockResolvedValueOnce(Response.json({ items: [] }))
+    .mockResolvedValueOnce(Response.json({ items: [{ id: hidden, version: 1, values: { name: 'Session booked', taskId: task },
+      relationAccess: { task: { canOpen: true } } }] }))
+  const fetch = mount(['Booking', 'Occupancy', 'PlanningResource'], assignments)
+  await userEvent.click(await screen.findByRole('button', { name: 'New booking' }))
+  const form = within(await screen.findByRole('dialog'))
+  fireEvent.change(form.getByRole('textbox', { name: 'Booking name' }), { target: { value: 'Studio' } })
+  fetch.mockImplementationOnce(async (url, init) => {
+    expect(url).toBe('/api/web/planning/availability')
+    const { start, end } = JSON.parse(String(init.body))
+    return Response.json([{ start, end }])
+  }).mockImplementationOnce(async url => {
+    expect(url).toBe('/api/web/planning/reservations/create')
+    return Response.json({ error: 'invalid_record', issues: [{ object: 'Booking', field: 'task', code: 'relation_occupied' }] },
+      { status: 400 })
+  })
+  await userEvent.click(form.getByRole('button', { name: 'Check availability' }))
+  const submit = form.getByRole('button', { name: 'Reserve' })
+  await waitFor(() => expect(submit).toBeEnabled())
+  await userEvent.click(submit)
+  const refresh = await form.findByRole('button', { name: 'Refresh' })
+  expect(submit).toBeDisabled()
+  await userEvent.click(refresh)
+  expect(await screen.findByText('Session booked')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'New booking' })).toBeNull()
+})
+
+it.each(['completed', 'cancelled'])('offers release alone for a %s task', async status => {
+  mount(['Booking', 'Occupancy', 'PlanningResource'], async () => Response.json({ items: [
+    { id: role, version: 2, values: { name: 'Session', taskId: task }, relationAccess: { task: { canOpen: true } } },
+  ] }), status)
+  await screen.findByText('Session')
+  expect(screen.queryByRole('button', { name: 'Edit or release' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'New booking' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Release booking' })).toBeEnabled()
 })
 
 it('shows categories for readable occupied roles without following restricted resource links', async () => {

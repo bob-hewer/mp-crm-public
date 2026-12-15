@@ -157,9 +157,9 @@ func (t *recordTx) ensureRoot(source, root records.Ref, s metadata.RecordSchedul
 	if s.DateOnly {
 		values["allDay"] = true
 	}
-	// A duration-based calendar may have no end column. The task
-	// validator requires an exact end whenever the duration is present.
-	if s.End == "" && s.Duration != "" {
+	// Match calendar projection when the end is unbound or the cell is
+	// empty. An explicit end must still pass the task's duration check.
+	if values["end"] == nil && s.Duration != "" {
 		values["end"] = nil
 		if values["duration"] != nil {
 			start, _ := values["start"].(string)

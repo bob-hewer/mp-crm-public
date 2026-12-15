@@ -50,7 +50,7 @@ const settings = z.strictObject({
   tabs: z.record(key, tab).optional(),
   resources: z.record(key, z.guid().array().max(100)).optional(),
 })
-const defaults = settings.omit({ order: true, resources: true, rowOrder: true })
+export const publishedViewSettings = settings.omit({ order: true, resources: true, rowOrder: true })
 export type ViewSettings = z.infer<typeof tab>
 export type WorkspacePreferences = ReturnType<typeof useWorkspacePreferences>
 type Settings = z.infer<typeof settings>
@@ -175,7 +175,7 @@ export function useViewSettings(object: string, preferences?: WorkspacePreferenc
   const key = `recordViews.${object}` as const
   const snapshot = preferences?.read.data
   const shared = snapshot?.workspace.values[key]
-  const baseline = useMemo(() => defaults.safeParse(shared === undefined ? {} : shared), [shared])
+  const baseline = useMemo(() => publishedViewSettings.safeParse(shared === undefined ? {} : shared), [shared])
   const { current: value, setDraft, busy, failure, reload, setFailure, writing } = usePersonalDocument(key, settings, preferences)
   const current: Settings = value ?? {}
   const save = preferences?.save

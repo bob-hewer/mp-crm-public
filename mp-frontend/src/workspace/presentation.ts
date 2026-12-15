@@ -3,6 +3,8 @@ import { useEffect, useEffectEvent } from 'react'
 import { z } from 'zod'
 import { objectKey } from './schema'
 
+export type Membership = { object: string; field: string; id: string; version: number }
+
 export const scope = z.object({
   revision: z.string(), acl: z.int().nonnegative(), cursor: z.int().nonnegative(), objects: objectKey.array(),
 })

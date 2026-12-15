@@ -79,7 +79,9 @@ func orderBoard(plan *selection, field string, value any, version int64) {
 	plan.tables += " LEFT JOIN " + boardPositions +
 		" bp ON bp.object_key=$1 AND bp.field_key=" + key + " AND bp.column_key=" + column + " AND bp.record_id=o.id"
 	plan.manualBoard = true
-	plan.cursorScope, _ = json.Marshal([]any{"manual", field, version})
+	// Preserve both the source card and the shared manual order in the cursor.
+	order, _ := json.Marshal([]any{"manual", field, version})
+	plan.cursorScope = append(order, plan.cursorScope...)
 }
 
 // Keep internal ranks off the wire. Seek from the same authorized card

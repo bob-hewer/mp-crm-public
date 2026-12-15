@@ -251,12 +251,12 @@ func TestPresentationRelationTotals(t *testing.T) {
 	ctx := t.Context()
 	r, _, admin := aclRecordFixture(t, fstest.MapFS{
 		"definition/objects/Order.json":   {Data: []byte(`{"fields":{"members":{"type":"parent_many"}},"relations":{"members":{"targets":["Contact","Order"]}}}`)},
-		"definition/objects/Contact.json": {Data: []byte(`{"fields":{"price":{"type":"decimal"},"owner":{"type":"relation"}},"relations":{"owner":{"targets":["User"]}}}`)},
+		"definition/objects/Contact.json": {Data: []byte(`{"fields":{"price":{"type":"decimal"},"active":{"type":"boolean"},"day":{"type":"date"},"owner":{"type":"relation"}},"relations":{"owner":{"targets":["User"]}}}`)},
 	})
 	p := discussionMember(t, r, admin, "metric.reader")
 	role := fCreate(t, r, admin, "Role", map[string]any{"name": "Viewer", "key": "viewer", "users": []any{map[string]any{"id": p.SubjectID}}})
 	contact := func(price, owner string) records.Row {
-		return fCreate(t, r, admin, "Contact", map[string]any{"name": "Name", "ownerId": owner, "price": price})
+		return fCreate(t, r, admin, "Contact", map[string]any{"name": "Name", "ownerId": owner, "price": price, "day": "2026-03-11", "active": true})
 	}
 	closed, open := contact("420", admin.SubjectID), contact("0.001", p.SubjectID)
 	contact("1500", p.SubjectID)
@@ -276,6 +276,29 @@ func TestPresentationRelationTotals(t *testing.T) {
 	}
 	grant("Order", "all", "", nil, nil)
 	grant("Contact", "own", "owner", nil, nil)
+	// A linked row can be unreadable, and a readable row can be unrelated.
+	source := &presentation.Membership{Target: presentation.Target{Object: "Order", ID: order.ID, Version: order.Version}, Field: "members"}
+	board := presentation.Board{Object: "Contact", GroupBy: "active", MembersOf: source, Query: records.Query{Fields: []string{}}, Columns: []presentation.Column{{Value: true}, {Value: false}}}
+	calendar := presentation.Calendar{From: "2026-03-01", To: "2026-04-01", TimeZone: "UTC", Sources: []presentation.Source{{
+		Object: "Contact", StartField: "day", MembersOf: source, Query: records.Query{IncludeTotal: true},
+	}}}
+	checkViews := func(want error) {
+		t.Helper()
+		lanes, err := r.Kanban(ctx, p, board)
+		if !errors.Is(err, want) || want == nil && (len(lanes.Columns) != 2 || *lanes.Columns[0].Total != 1 || *lanes.Columns[1].Total != 0 ||
+			lanes.Columns[0].Items[0].ID != open.ID || !slices.Equal(lanes.Scope.Objects, []string{"Contact", "Order"})) {
+			t.Fatal("related board", lanes, err)
+		}
+		events, err := r.Calendar(ctx, p, calendar)
+		if !errors.Is(err, want) || want == nil && (len(events.Items) != 1 || *events.Sources[0].Total != 1 ||
+			events.Items[0].Row.ID != open.ID || !slices.Equal(events.Scope.Objects, []string{"Contact", "Order"})) {
+			t.Fatal("related calendar", events, err)
+		}
+	}
+	checkViews(nil)
+	source.Version++
+	checkViews(records.ErrVersionConflict)
+	source.Version--
 	base := `{"object":"Contact","membersOf":{"object":"Order","id":"` + order.ID + `","field":"members","version":1},`
 	body := base + `"kind":"metric","measures":[{"op":"count"},{"op":"sum","field":"price"},{"op":"count","field":"price"}]}`
 	page := base + `"kind":"records","query":{"fields":[],"includeAvatar":false,"includeTotal":true,"limit":200}}`
@@ -338,6 +361,27 @@ func TestPresentationRelationTotals(t *testing.T) {
 	request(body, records.ErrInvalid)
 	run(prices, records.ErrInvalid)
 	grant("Contact", "all", "owner", nil, nil)
+	board.Manual, board.Query.Limit = true, 1
+	calendar.Sources[0].Query.Limit = 1
+	lanes, err := r.Kanban(ctx, p, board)
+	if err != nil || len(lanes.Columns) != 2 || lanes.Columns[0].NextCursor == "" || *lanes.Columns[0].Total != 2 {
+		t.Fatal("related manual page", lanes, err)
+	}
+	events, err := r.Calendar(ctx, p, calendar)
+	if err != nil || len(events.Sources) != 1 || events.Sources[0].NextCursor == "" || *events.Sources[0].Total != 2 {
+		t.Fatal("related events page", events, err)
+	}
+	board.Columns[0].Cursor = lanes.Columns[0].NextCursor
+	calendar.Sources[0].Query.Cursor = events.Sources[0].NextCursor
+	if next, err := r.Kanban(ctx, p, board); err != nil || len(next.Columns[0].Items) != 1 || next.Columns[0].Items[0].ID == lanes.Columns[0].Items[0].ID {
+		t.Fatal("board continuation", next, err)
+	}
+	if next, err := r.Calendar(ctx, p, calendar); err != nil || len(next.Items) != 1 || next.Items[0].Row.ID == events.Items[0].Row.ID {
+		t.Fatal("calendar continuation", next, err)
+	}
+	board.MembersOf, calendar.Sources[0].MembersOf = nil, nil
+	checkViews(records.ErrInvalid)
+	board.MembersOf, calendar.Sources[0].MembersOf = source, source
 	filtered := strings.Replace(page, `"fields":[]`, `"fields":[],"search":"Nam","filter":{"field":"price","op":"gt","value":"5"}`, 1)
 	rows = run(filtered, nil).Records
 	if *rows.Total != 1 || len(rows.Items) != 1 || rows.Items[0].ID != closed.ID {
@@ -351,13 +395,16 @@ func TestPresentationRelationTotals(t *testing.T) {
 		grant("Order", "all", "", nil, map[string]metadata.AccessLevel{key: metadata.AccessNone})
 		request(body, records.ErrForbidden)
 		run(page, records.ErrForbidden)
+		checkViews(records.ErrForbidden)
 	}
 	grant("Order", "all", "", map[string]metadata.AccessLevel{"members": metadata.AccessNone}, nil)
 	request(body, records.ErrForbidden)
 	run(page, records.ErrForbidden)
+	checkViews(records.ErrForbidden)
 	grant("Order", "own", "", nil, nil)
 	request(body, records.ErrNotFound)
 	run(page, records.ErrNotFound)
+	checkViews(records.ErrNotFound)
 }
 
 func TestPresentationRelationTotalsAcrossPages(t *testing.T) {

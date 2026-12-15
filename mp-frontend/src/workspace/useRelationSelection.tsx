@@ -10,7 +10,7 @@ import { conjunction } from './filter-model'
 import { SearchDialog } from './RecordListDialogs'
 import { quiet, type Screen, useLabels } from './runtime'
 import type { RelationTable } from './schema'
-import type { Membership } from './useTableTotals'
+import type { Membership } from './presentation'
 
 type Choice = Criteria & { sort?: RelationTable['sort'] }
 type Options = Omit<Screen, 'schema'> & {
@@ -20,11 +20,12 @@ type Options = Omit<Screen, 'schema'> & {
   members: readonly RelationValue[]
   end?: number
   expanded: boolean
+  showTable: boolean
 }
 
 // The card owns the full membership for updates. A presentation query selects
 // only its readable rows and determines their order without rewriting the links.
-export function useRelationSelection({ schema, dark, csrfToken, table, membersOf, members, end, expanded }: Options) {
+export function useRelationSelection({ schema, dark, csrfToken, table, membersOf, members, end, expanded, showTable }: Options) {
   const { t, action } = useLabels(dark)
   const [dialog, open] = useState<'search' | 'filter'>()
   const [state, set] = useState<{ object: string; choice: Choice }>()
@@ -39,7 +40,7 @@ export function useRelationSelection({ schema, dark, csrfToken, table, membersOf
   const criteria = { filter, search: expanded ? choice.search : undefined }
   const order = choice.sort ?? table?.sort
   const sorted = !!order?.length
-  const enabled = !!screen && !!(sorted || filter || criteria.search)
+  const enabled = showTable && !!screen && !!(sorted || filter || criteria.search)
   const body = { kind: 'records', membersOf, query: { ...criteria, sort: sorted ? order : undefined, fields: [],
     limit: 200, includeAvatar: false } }
   const result = useInfiniteQuery({
@@ -83,7 +84,7 @@ export function useRelationSelection({ schema, dark, csrfToken, table, membersOf
       onApply={filter => change({ filter })} />}
   </>
   return {
-    rows, commands, controls, criteria, sort, sortable,
+    rows, commands, controls, criteria, order, sort, sortable,
     count: enabled ? pages?.[0]?.records.total ?? rows.length : rows.length,
     failed: enabled && failed, retry: reload, pending: enabled && result.isPending,
     orderBy: (next: typeof sort) => change({ sort: next.flatMap(({ field, desc }) => {

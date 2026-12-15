@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"mpcrm/internal/core/pipelines"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/tasks"
+	"mpcrm/internal/core/transfer"
 )
 
 const scheduledDeal = `{
@@ -131,5 +133,99 @@ func TestTaskCRMRootDurationWithoutEndField(t *testing.T) {
 	row, err := r.Get(ctx, actor, "Deal", source.ID)
 	if err != nil || fmt.Sprint(row.Values["seconds"]) != "7200" {
 		t.Fatal(row, err)
+	}
+}
+
+func TestTaskCRMRootDurationWithEmptyEnd(t *testing.T) {
+	ctx := t.Context()
+	r, _, actor := recordFixture(t, pipelineFiles(scheduledDeal))
+	source := fCreate(t, r, actor, "Deal", map[string]any{"name": "Studio", "startTime": "2026-01-02T15:00:00Z", "seconds": 3600})
+	read := func() records.Row {
+		t.Helper()
+		page, err := r.TaskWorkspace(ctx, actor, tasks.Query{Scope: "context", Object: "Deal", ID: source.ID})
+		if err != nil || len(page.Items) != 1 {
+			t.Fatal(page, err)
+		}
+		return page.Items[0]
+	}
+	root := read()
+	if root.Values["end"] != "2026-01-02T16:00:00Z" || source.Values["endTime"] != nil {
+		t.Fatal(source, root)
+	}
+	if _, err := r.Update(ctx, actor, "Deal", source.ID, records.Change{Version: source.Version,
+		Values: map[string]any{"endTime": "2026-01-02T18:00:00Z"}}); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("accepted explicit end inconsistent with duration", err)
+	}
+	if _, err := r.Update(ctx, actor, "Deal", source.ID, records.Change{Version: source.Version,
+		Values: map[string]any{"seconds": 7200}}); err != nil {
+		t.Fatal(err)
+	}
+	updated := read()
+	if updated.ID != root.ID || updated.Values["end"] != "2026-01-02T17:00:00Z" {
+		t.Fatal(updated)
+	}
+}
+
+func TestRestoreArchiveTaskCRMRoot(t *testing.T) {
+	ctx := t.Context()
+	f := publishedFactoryFixture(t)
+	type obj = map[string]any
+	admin, deal, task := records.NewID(), records.NewID(), records.NewID()
+	const pipeline = "11111111-1234-4123-a123-123456789013"
+	const entered = "2026-03-01T10:00:00Z"
+	const due = "2026-03-04T10:00:00Z"
+	row := func(id string, values obj) obj {
+		values["record_id"] = id
+		return obj{"identity": obj{"id": id, "version": 1, "created_at": entered, "created_by_user_id": admin}, "values": values, "relations": obj{}}
+	}
+	archive := migrationArchive(t, obj{
+		"access":       obj{},
+		"records:User": obj{admin: row(admin, obj{"accountType": "human", "displayName": "Owner", "isSystemAdministrator": true})},
+		"entity:Deal": json.RawMessage(`{"formatVersion":2,"key":"Deal","titleField":"name",
+ "ui":{"tasksEnabled":true,"taskDeadlineField":"due","schedule":{"mapping":{"enabled":true,"startField":"starts","endField":"ends"}}},
+ "fields":{"name":{"type":"short_text","required":true},"due":{"type":"datetime"},"starts":{"type":"datetime"},"ends":{"type":"datetime"},
+ "status":{"type":"enum","required":true,"defaultValue":"new","config":{"pipelineRole":"status","options":["new","won","lost"]}},
+ "pipeline":{"type":"short_text","defaultValue":"` + pipeline + `","config":{"pipelineRole":"model"}},
+ "stageEnteredAt":{"type":"datetime","config":{"pipelineRole":"enteredAt"}},
+ "stageDuration":{"type":"duration","storage":"virtual","config":{"pipelineRole":"duration"}}}}`),
+		"pipeline:Deal": json.RawMessage(`{"objectKey":"Deal","configuration":{"pipelines":[{"id":"` + pipeline + `","name":"Sale","key":"sale","isDefault":true,"stages":[
+ {"id":"11111111-1234-4123-a123-123456789014","key":"new","label":"new","role":"start"},
+ {"id":"11111111-1234-4123-a123-123456789015","key":"won","label":"won","role":"success"},
+ {"id":"11111111-1234-4123-a123-123456789016","key":"lost","label":"lost","role":"failure"}],
+ "transitions":[
+ {"id":"11111111-1234-4123-a123-123456789017","fromStageId":"11111111-1234-4123-a123-123456789014","toStageId":"11111111-1234-4123-a123-123456789015"},
+ {"id":"11111111-1234-4123-a123-123456789018","fromStageId":"11111111-1234-4123-a123-123456789014","toStageId":"11111111-1234-4123-a123-123456789016"}]}]}}`),
+		"records:Deal":  obj{deal: row(deal, obj{"name": "Session", "status": "lost", "pipeline": pipeline, "stageEnteredAt": entered})},
+		"records:Task":  obj{task: row(task, obj{"name": "Session", "isCrmRoot": true, "completed": true, "taskOutcome": "failure"})},
+		"collaboration": obj{"mp_crm_task_root/1": obj{"object_key": "Deal", "record_id": deal, "task_id": task}},
+	})
+	process := func(digest string) (transfer.Review, error) {
+		return archive.Process(ctx, f.actor, transfer.Selection{Restore: true}, digest, f.catalog, f.repo)
+	}
+	preview, err := process("")
+	if err != nil {
+		t.Fatal(err, records.ValidationIssues(err))
+	}
+	if _, err := process(preview.Digest); err != nil {
+		t.Fatal(err)
+	}
+	f.launch(t)
+	root, err := f.repo.Get(ctx, f.actor, "Task", task)
+	if err != nil || root.Values["status"] != "cancelled" || root.Values["outcome"] != nil {
+		t.Fatal(root, err)
+	}
+	if _, err := f.repo.Update(ctx, f.actor, "Task", task, records.Change{Version: root.Version, Values: obj{"status": "open", "deadline": due}}); err != nil {
+		t.Fatal(err)
+	}
+	source, err := f.repo.Get(ctx, f.actor, "Deal", deal)
+	if err != nil || source.Values["status"] != "new" || source.Values["due"] != due {
+		t.Fatal(source, err)
+	}
+	if _, err := f.repo.Update(ctx, f.actor, "Deal", deal, records.Change{Version: source.Version, Values: obj{"starts": entered}}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := f.repo.TaskWorkspace(ctx, f.actor, tasks.Query{Scope: "context", Object: "Deal", ID: deal})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != task || page.Items[0].Values["start"] != entered {
+		t.Fatal("expected the original linked task after the next edit", page, err)
 	}
 }

@@ -41,6 +41,7 @@ import type { ColorPlan } from './record-colors'
 type Props = Screen & {
   open: (id: string) => void
   criteria: Criteria
+  membersOf?: BoardRequest['membersOf']
   settingsOpen?: boolean
   onCloseSettings?: () => void
   kanbanWidth?: number
@@ -165,11 +166,11 @@ export function Board(props: Props) {
   const groups = all.filter(group => !hidden.has(group.value))
   const extra = (options?.extra ?? ['createdBy', 'updatedAt']).filter(key => key !== groupBy && key !== titleKey(schema)
     && Object.hasOwn(schema.fields, key) && fieldVisible(schema.fields[key], 'list'))
-  const identity = [schema.object, schema.revision, groupBy, criteria, options?.boardOrder, props.order, groups.map(g => g.value), extra, props.decoration?.fields]
+  const identity = [schema.object, schema.revision, groupBy, props.membersOf, criteria, options?.boardOrder, props.order, groups.map(g => g.value), extra, props.decoration?.fields]
   return <FieldSet usage="admin" locale={i18n.locale}>
     {props.settingsOpen && props.onCloseSettings && <BoardSettings key={schema.revision} {...props} initialGroup={groupBy} />}
     {!criteria || !groups.length ? <Alert dark={dark} tone="error" title={b('pipelineMissing')} /> :
-      <DatasetSubscriptions csrfToken={props.csrfToken} mode="periodic">
+      <DatasetSubscriptions csrfToken={props.csrfToken} mode={props.membersOf ? 'changes' : 'periodic'}>
         <Columns {...props} criteria={criteria} key={JSON.stringify(identity)} groupBy={groupBy} groups={groups} extra={extra} />
       </DatasetSubscriptions>}
   </FieldSet>
@@ -190,7 +191,9 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
   const { b, t, action, i18n } = useBoardLabels(dark)
   const display = useFieldDisplay()
   const { groups } = props
-  const setting = props.options?.boardTotal
+  // Grouped dashboard measures have no membership constraint. The scoped
+  // board already returns an exact count for every related lane.
+  const setting = props.membersOf ? undefined : props.options?.boardTotal
   const total = setting && tableMeasures(schema, [setting.field], { [setting.field]: setting.op })[0]
   // One grouped request covers the complete selection, including unloaded cards.
   const totals = useGroups(props, criteria, groupBy, total ? [{ op: total.op, field: total.field }] : [])
@@ -203,7 +206,7 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
   const projection = [...new Set([...included, ...(props.decoration?.fields ?? [])])]
   const fits = projection.length <= 1000
   const base: BoardRequest = {
-    object: schema.object, groupBy, manual: manual || undefined,
+    object: schema.object, groupBy, manual: manual || undefined, membersOf: props.membersOf,
     query: { ...criteria, sort: manual ? undefined : props.order, fields: fits ? projection : [...new Set(included)],
       includeAvatar: false, limit: Math.min(20, Math.floor(200 / groups.length)) },
   }

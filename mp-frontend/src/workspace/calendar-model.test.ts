@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { Schema } from './schema'
 import { reservation } from './booking-model'
 import {
-  calendarFields, calendarEntry, calendarMove, calendarStreams, defaultCalendarSource, loadCalendar,
+  calendarFields, calendarEntry, calendarMove, calendarStreams, calendarTerms, defaultCalendarSource, loadCalendar,
   loadCalendarStreams, resourcePage, workspaceEntries, configuredSource, calendarDisplay, globalCalendar,
 } from './calendar-model'
 
@@ -99,6 +99,41 @@ it('checks field visibility before turning calendar values into a title, time or
   expect(masked?.title).toEqual('Order')
   expect(masked?.color).toBeUndefined()
   expect(calendarEntry(mapping, { ...event, row: { ...full, ruleStates: { starts: hidden } } })).toBeUndefined()
+})
+
+it('orders related events across loaded pages, with hidden values last and ties by start, original title and id', () => {
+  const fee = { ...field('feeValue', 'decimal'), type: 'currency' }
+  const model = { ...schema, fields: { ...schema.fields, fee } }
+  const order = calendarTerms(model, [{ field: 'feeValue', desc: true }])
+  const related = { ...source, extra: ['label'], order }
+  const scope = { revision: 'v1', acl: 1, cursor: 1, objects: ['Order'] }
+  function event(number: number, title: string, starts: string, feeValue: string | null, hidden = false) {
+    return { source: 0, allDay: true, row: { id: id.slice(0, -1) + number, version: 1, values: { title, starts, feeValue },
+      ruleStates: hidden ? { fee: { visible: false } } : undefined } }
+  }
+  const pages = [
+    { scope, items: [event(1, 'A', '2026-03-01', '100', true), event(2, 'Z', '2026-03-04', '8'),
+      event(4, 'C', '2026-03-04', '8.0'), event(6, 'Early', '2026-03-03', '8')] },
+    { scope, items: [event(3, 'C', '2026-03-04', '8'), event(5, 'D', '2026-03-05', '8.000000000000000001'),
+      event(7, 'B', '2026-03-01', null)] },
+  ]
+  const entries = workspaceEntries([related], pages, 'UTC', (_, row) => row.id.endsWith('3') ? 'Z' : 'A')
+  expect(entries.map(item => item.recordId.at(-1))).toEqual(['5', '6', '3', '4', '2', '1', '7'])
+  expect(entries[2].title).toEqual('C · Z')
+  expect(workspaceEntries([source], pages).map(item => item.recordId.at(-1))).toEqual(['1', '7', '6', '2', '4', '3', '5'])
+})
+
+it('uses the saved option order for related calendar events and a secondary sort within each option', () => {
+  const stage = { ...field('stage', 'text'), type: 'enum', settings: {
+    options: [{ key: 'alpha', order: 2 }, { key: 'zeta', order: 1 }],
+  } }
+  const model = { ...schema, fields: { ...schema.fields, stage } }
+  const order = calendarTerms(model, [{ field: 'stage' }, { field: 'title', desc: true }])
+  const items = ['alpha', 'other', 'zeta', 'zeta'].map((stage, index) => ({ source: 0, allDay: true,
+    row: { ...row, id: id.slice(0, -1) + index, values: { ...row.values, stage, title: 'Order ' + index } } }))
+  const scope = { revision: 'v1', acl: 1, cursor: 1, objects: ['Order'] }
+  expect(workspaceEntries([{ ...source, order }], [{ scope, items }]).map(item => item.title))
+    .toEqual(['Order 3', 'Order 2', 'Order 0', 'Order 1'])
 })
 
 it('preserves local days on a move and omits the visual fallback end of a point', () => {

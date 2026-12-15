@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/gofrs/uuid/v5"
+
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
@@ -19,8 +21,12 @@ type tableColumns struct {
 
 type relationTable struct {
 	tableColumns
+	Preference      string              `json:"preference,omitempty"`
 	ExpandedColumns []string            `json:"expandedColumns,omitzero"`
 	ExpandedWidths  map[string]int      `json:"expandedWidths,omitzero"`
+	Views           []string            `json:"views,omitempty"`
+	BoardFields     []string            `json:"boardFields,omitzero"`
+	CalendarFields  []string            `json:"calendarFields,omitzero"`
 	Filter          json.RawMessage     `json:"filter,omitempty"`
 	Sort            []records.QuerySort `json:"sort,omitempty"`
 }
@@ -32,38 +38,84 @@ type oldTableCatalog struct {
 
 type relationScope struct{ object, widget, target string }
 
+type personalTable struct {
+	display  *display
+	settings expandedDefaults
+}
+
 type expandedDefaults struct {
 	tableColumns
 	ColumnOrder []string
 	used        bool
 }
 
-// Expanded tables in v1 could inherit installation-wide overrides for one
-// widget and target. Personal overrides must never enter a shared card.
-func (b *presentationBuilder) readRelatedDefaults(records map[string]any) {
-	b.relatedDefaults = map[relationScope]*expandedDefaults{}
-	for name, raw := range records {
-		object, _ := raw.(map[string]any)
-		for id, item := range property(object, "relatedTables") {
-			widget, target, ok := strings.Cut(id, ":")
-			var defaults expandedDefaults
-			if !ok || widget == "" || target == "" || json.Unmarshal(entityJSON(item), &defaults) != nil {
-				b.WarnAt("legacy_relation_view", WarningLocation{Object: name, Section: "detail", Setting: "relatedTables"})
-				continue
+// Read the shared and personal layers before converting the layouts. The
+// widget supplies the eligible fields when its target is resolved.
+func (b *presentationBuilder) readRelatedTables(object string, settings map[string]any, personal *display) {
+	for id, item := range property(settings, "relatedTables") {
+		widget, target, ok := strings.Cut(id, ":")
+		var defaults expandedDefaults
+		if !ok || widget == "" || target == "" || json.Unmarshal(entityJSON(item), &defaults) != nil {
+			code := "legacy_relation_view"
+			if personal != nil {
+				code = "legacy_relation_personal"
 			}
-			if defaults.Columns != nil || len(defaults.ColumnOrder) > 0 || len(defaults.Widths) > 0 {
-				b.relatedDefaults[relationScope{DestinationObject(name), widget, DestinationObject(target)}] = &defaults
-			}
+			b.WarnAt(code, WarningLocation{Object: object, Section: "detail", Setting: "relatedTables"})
+			continue
+		}
+		if defaults.Columns == nil && len(defaults.ColumnOrder) == 0 && len(defaults.Widths) == 0 {
+			continue
+		}
+		scope := relationScope{object, widget, DestinationObject(target)}
+		if personal == nil {
+			b.relatedDefaults[scope] = &defaults
+		} else {
+			b.personalTables[scope] = append(b.personalTables[scope], personalTable{personal, defaults})
 		}
 	}
 }
 
-func (c *cardBuilder) expandedTable(target, widget string, base tableColumns, settings tableColumns) tableColumns {
-	defaults := c.relatedDefaults[relationScope{c.object, widget, target}]
+// A stable widget reference connects a private document to both card
+// variants. The layout carries neither an account ID nor its preferences.
+func (c *cardBuilder) expandedTable(target, widget string, table *relationTable, base, settings tableColumns) tableColumns {
+	scope := relationScope{c.object, widget, target}
+	defaults := c.relatedDefaults[scope]
+	if widget != "" {
+		table.Preference = uuid.NewV5(uuid.NamespaceURL, "mpcrm/relatedTable/"+c.object+"/"+widget+"/"+target).String()
+		// Process a private document only once even when both card
+		// variants reference the same widget and target.
+		for _, entry := range c.personalTables[scope] {
+			override := entry.settings
+			selectColumns := override.Columns != nil || len(override.ColumnOrder) > 0
+			if defaults != nil && selectColumns {
+				if override.Columns == nil {
+					override.Columns = defaults.Columns
+				}
+				if override.ColumnOrder == nil {
+					override.ColumnOrder = defaults.ColumnOrder
+				}
+			}
+			// Store only personal widths. Inherited sizes follow the shared
+			// layout, and a resize alone must not freeze the column list.
+			var source tableColumns
+			if selectColumns {
+				source.Columns = settings.Columns
+			}
+			converted := c.resolveExpanded(target, source, override)
+			if converted.Columns != nil || len(converted.Widths) > 0 {
+				entry.display.workspace["relatedTable."+table.Preference] = entityJSON(converted)
+			}
+		}
+		delete(c.personalTables, scope)
+	}
 	if defaults == nil {
 		return base
 	}
 	defaults.used = true
+	return c.resolveExpanded(target, settings, *defaults)
+}
+
+func (c *cardBuilder) resolveExpanded(target string, settings tableColumns, defaults expandedDefaults) tableColumns {
 	source := settings
 	if defaults.Columns != nil {
 		source.Columns = slices.Clone(defaults.Columns)
@@ -123,21 +175,89 @@ type oldRelationView struct {
 
 type oldRelatedViews struct{ kanban, calendar bool }
 
-// V1 always rendered the embedded table. In its expanded dialog additional
-// views required both an inverse relation and an enabled target view.
-func (c *cardBuilder) relatedViewAvailable(name, mode string) bool {
+// V1 always rendered a table inline. In the expanded widget the table
+// was optional and the configured order determined the first fallback.
+func (c *cardBuilder) relatedModes(target, name string, item oldWidget) []string {
+	requested := item.View.Views
+	if !slices.Contains(requested, "kanban") && !slices.Contains(requested, "calendar") {
+		return nil
+	}
 	binding, exists := c.cat.RelationBinding(c.object, name)
-	enabled, known := c.relatedViews[binding.TargetObject]
+	if exists && binding.InverseField == "" && !factoryObject(c.source) {
+		return nil
+	}
+	enabled, known := c.relatedViews[target]
 	if !exists || !known {
-		return true
+		c.warnLayout("legacy_relation_view", item.Field, "view")
+		return nil
 	}
-	if binding.InverseField == "" && !factoryObject(c.source) {
-		return false
+	var modes []string
+	for _, mode := range requested {
+		available := mode == "table" || mode == "kanban" && enabled.kanban || mode == "calendar" && enabled.calendar
+		if available && !slices.Contains(modes, mode) {
+			modes = append(modes, mode)
+		}
 	}
-	if mode == "kanban" {
-		return enabled.kanban
+	if len(modes) == 1 && modes[0] == "table" {
+		return nil
 	}
-	return enabled.calendar
+	return modes
+}
+
+func (c *cardBuilder) expandedViews(target, name string, item oldWidget, table *relationTable) {
+	table.Views = c.relatedModes(target, name, item)
+	if len(table.Views) == 0 {
+		return
+	}
+	view := item.View
+	fieldsFor := func(keys []string, mode, setting string) []string {
+		fields := c.fieldList(target, keys, mode)
+		if len(fields) > 1000 {
+			c.warnLayout("legacy_placement_limit", item.Field, setting)
+			return fields[:1000]
+		}
+		return fields
+	}
+	// A present, empty list enables the view with just the title. The
+	// target's published board and calendar own their respective mappings.
+	var cards []string
+	if len(view.CardFields) != 0 && string(view.CardFields) != "null" {
+		if json.Unmarshal(view.CardFields, &cards) != nil {
+			c.warnLayout("legacy_relation_view", item.Field, "cardFields")
+			cards = nil
+		}
+	}
+	if cards == nil {
+		fields, _ := c.cat.RecordFields(target)
+		for _, key := range fields {
+			if _, kind, ok := c.listField(target, key); ok && kind.Relation == "" {
+				cards = append(cards, key)
+				if len(cards) == 5 {
+					break
+				}
+			}
+		}
+	}
+	if slices.Contains(table.Views, "kanban") {
+		table.BoardFields = fieldsFor(cards, "kanban", "cardFields")
+	}
+	if slices.Contains(table.Views, "calendar") {
+		var fields []string
+		if len(view.CalendarFields) != 0 && string(view.CalendarFields) != "null" {
+			if json.Unmarshal(view.CalendarFields, &fields) != nil {
+				c.warnLayout("legacy_relation_view", item.Field, "calendarFields")
+				fields = nil
+			}
+		}
+		if fields == nil {
+			for _, key := range cards {
+				if !strings.Contains(key, ".") {
+					fields = append(fields, key)
+				}
+			}
+		}
+		table.CalendarFields = fieldsFor(fields, "calendar", "calendarFields")
+	}
 }
 
 func (c *cardBuilder) relationPlacement(name string, item oldWidget, settings *cardPlacement) {
@@ -167,13 +287,7 @@ func (c *cardBuilder) relationPlacement(name string, item oldWidget, settings *c
 			settings.AllowAdd = view.AllowAdd
 		}
 		for _, mode := range view.Views {
-			switch mode {
-			case "table":
-			case "kanban", "calendar":
-				if c.relatedViewAvailable(name, mode) {
-					c.warnLayout("legacy_relation_view", item.Field, mode)
-				}
-			default:
+			if mode != "table" && mode != "kanban" && mode != "calendar" {
 				c.warnLayout("legacy_relation_view", item.Field, "view")
 			}
 		}
@@ -185,6 +299,13 @@ func (c *cardBuilder) relationPlacement(name string, item oldWidget, settings *c
 			c.warnLayout("legacy_view_color", item.Field, "colors")
 		}
 		if settings.RelationView != "table" {
+			for _, target := range c.cat.RelationTargets(c.object, name) {
+				for _, mode := range c.relatedModes(target, name, item) {
+					if mode != "table" {
+						c.warnLayout("legacy_relation_view", item.Field, mode)
+					}
+				}
+			}
 			if configured(view.Filters) {
 				c.warnLayout("legacy_relation_filter", item.Field, "filters")
 			}
@@ -245,7 +366,7 @@ func (c *cardBuilder) relationTables(name string, item oldWidget) map[string]rel
 			if !ok {
 				table.tableColumns = base
 			}
-			expanded := c.expandedTable(target, item.ID, base, view.tableColumns)
+			expanded := c.expandedTable(target, item.ID, &table, base, view.tableColumns)
 			if expanded.Columns != nil && (table.Columns == nil || !slices.Equal(expanded.Columns, table.Columns)) {
 				table.ExpandedColumns = expanded.Columns
 			}
@@ -254,8 +375,10 @@ func (c *cardBuilder) relationTables(name string, item oldWidget) map[string]rel
 				table.ExpandedWidths = expanded.Widths
 			}
 			c.tableQuery(target, item.Field, view, &table)
+			c.expandedViews(target, name, item, &table)
 		}
-		if table.Columns != nil || len(table.Widths) != 0 || table.ExpandedColumns != nil || table.ExpandedWidths != nil || table.Filter != nil || table.Sort != nil {
+		if table.Preference != "" || table.Columns != nil || len(table.Widths) != 0 || table.ExpandedColumns != nil || table.ExpandedWidths != nil ||
+			table.BoardFields != nil || table.CalendarFields != nil || table.Filter != nil || table.Sort != nil {
 			tables[target] = table
 		}
 	}

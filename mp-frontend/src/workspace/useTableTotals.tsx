@@ -4,10 +4,9 @@ import { type Criteria, chart, dataset, formatMeasure, memberMetric } from './bo
 import { LoadError } from './Boards'
 import { useDatasetUpdates } from './DatasetSubscriptions'
 import { maxTableMeasures, tableMeasures, type ViewSettings } from './record-view-settings'
+import type { Membership } from './presentation'
 import { quiet, type Screen, useLabels } from './runtime'
 import type { useFieldDisplay } from './field-display'
-
-export type Membership = { object: string; field: string; id: string; version: number }
 
 export function useTableTotals({ schema, fields, totals, criteria, dark, csrfToken, display, membersOf }:
   Omit<Screen, 'schema'> & {

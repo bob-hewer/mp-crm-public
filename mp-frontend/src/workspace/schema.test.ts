@@ -1,5 +1,25 @@
 import { expect, it } from 'vitest'
-import { describeLayout, display, parseLayout, recordSchema, relationColumns, stageWindow, translateCatalog, translateSchema } from './schema'
+import {
+  describeLayout, display, expandedTable, parseLayout, recordSchema, relationColumns, relationModes, stageWindow,
+  translateCatalog, translateSchema,
+} from './schema'
+
+it('keeps the configured order of available expanded views, even without a table', () => {
+  expect(relationModes({ views: ['calendar', 'kanban'], calendarFields: [], boardFields: [] })).toEqual(['calendar', 'kanban'])
+  expect(relationModes({ views: ['calendar'], calendarFields: [] })).toEqual(['calendar'])
+  expect(relationModes({ views: ['kanban'] })).toEqual(['table'])
+  expect(relationModes()).toEqual(['table'])
+})
+
+it('merges personal expanded columns and widths without altering shared criteria or inline settings', () => {
+  const shared = { columns: ['name'], expandedColumns: ['name', 'day'], expandedWidths: { day: 150 }, filter: { op: 'eq' } }
+  const resized = expandedTable(shared, { widths: { name: 368 } })
+  expect(resized).toEqual({ ...shared, expandedWidths: { day: 150, name: 368 } })
+  expect(expandedTable(shared, { columns: [] })).toEqual({ ...shared, expandedColumns: [] })
+  expect(expandedTable(shared, { columns: ['day'], filter: {} })).toBe(shared)
+  expect(expandedTable(shared, { widths: { day: 0 } })).toBe(shared)
+  expect(shared.expandedWidths).toEqual({ day: 150 })
+})
 
 const field = { type: 'short_text', create: true, update: true, multiple: false }
 it('localizes a resource category, its resources and work mode independently of user fields', () => {

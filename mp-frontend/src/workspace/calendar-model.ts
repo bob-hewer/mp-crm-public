@@ -4,11 +4,11 @@ import { z } from 'zod'
 import { page, recordRow, RecordRequestError, request } from '../records'
 import { systemZone } from './preferences'
 import type { CalendarRange } from '../ui/shell/shell-records'
-import { objectKey, options, type Schema } from './schema'
-import type { Criteria } from './board-model'
+import { objectKey, options, type RelationTable, type Schema } from './schema'
+import { boardTerms, compareTerms, type Criteria } from './board-model'
 import { paint } from './pipeline'
 import { enumColors } from './record-colors'
-import { scope } from './presentation'
+import { scope, type Membership } from './presentation'
 
 export const planningObjects = new Set(['Task', 'Booking', 'PlanningResource', 'Occupancy'])
 
@@ -30,6 +30,7 @@ function startOfDay(raw: string, zone: string, offset = 0) {
 }
 export type Source = Mapping & {
   object: string; label?: string; revision?: string
+  membersOf?: Membership; extra?: string[]; order?: ReturnType<typeof boardTerms>
   criteria?: Criteria; colors?: Record<string, string>; color?: string
 }
 const key = z.string().regex(/^[a-z][A-Za-z0-9]{0,127}$/)
@@ -51,6 +52,22 @@ export const globalCalendar = z.strictObject({
 })
 export type GlobalCalendar = z.infer<typeof globalCalendar>
 export type CalendarSource = { schema: Schema; label: string; color?: string }
+
+// Related calendars use the configured option order. Automatic boards must
+// follow the server's scalar order when inserting a provisional card.
+export function calendarTerms(schema: Schema, sort: RelationTable['sort']) {
+  return boardTerms(schema, sort).map(term => {
+    const field = schema.fields[term.key]
+    const values = field.settings?.options
+    if (field.type !== 'enum' || !Array.isArray(values)) return term
+    const ordered = values.flatMap((item, index) => {
+      if (typeof item === 'string') return [{ key: item, order: index }]
+      if (!item || typeof item !== 'object' || Array.isArray(item) || typeof item.key !== 'string') return []
+      return [{ key: item.key, order: typeof item.order === 'number' ? item.order : index }]
+    }).sort((a, b) => a.order - b.order)
+    return { ...term, ranks: Object.fromEntries(ordered.map(({ key }, index) => [key, index])) }
+  })
+}
 
 const event = z.object({ source: z.int().nonnegative(), allDay: z.boolean(), row: recordRow })
 const calendarPage = z.object({
@@ -142,9 +159,10 @@ async function batch(sources: Source[], streams: Stream[], range: Interval, csrf
   const body = {
     from: localDay(range.start, range.timeZone), to: localDay(range.end, range.timeZone), timeZone: range.timeZone ?? systemZone,
     sources: streams.map(({ index, cursor, limit }) => {
-      const { object, startField, endField, titleField, colorField, allDayField, durationField, criteria } = sources[index]
-      return { object, startField, endField, titleField, colorField, allDayField, durationField, query: {
-        search: criteria?.search, filter: criteria?.filter, cursor, limit, fields: [], includeAvatar: false, includeCover: false,
+      const { object, startField, endField, titleField, colorField, allDayField, durationField, criteria, membersOf, extra, order } = sources[index]
+      const fields = [...new Set([...(extra ?? []), ...(order ?? []).map(term => term.key)])]
+      return { object, membersOf, startField, endField, titleField, colorField, allDayField, durationField, query: {
+        search: criteria?.search, filter: criteria?.filter, cursor, limit, fields, includeAvatar: false, includeCover: false,
       } }
     }),
   }
@@ -230,19 +248,33 @@ export function calendarEntry(source: Source, { row, allDay }: z.infer<typeof ev
 type Entry = NonNullable<ReturnType<typeof calendarEntry>>
 
 export type EventPage = Pick<Awaited<ReturnType<typeof loadCalendarStreams>>, 'items' | 'scope'>
-export function workspaceEntries(sources: Source[], pages: EventPage[], zone = systemZone) {
-  const entries = new Map<string, Entry & { object: string; recordId: string; sourceLabel: string; fieldsEditable: boolean }>()
+export function workspaceEntries(sources: Source[], pages: EventPage[], zone = systemZone,
+  describe?: (source: Source, row: z.infer<typeof recordRow>, key: string) => string) {
+  const entries = new Map<string, { entry: Entry; source: Source; row: z.infer<typeof recordRow> }>()
   for (const page of pages) for (const item of page.items) {
     const source = sources[item.source]
     const entry = calendarEntry(source, item, zone)
     if (!entry) continue
     const id = item.source + ':' + source.object + ':' + entry.id
-    const states = item.row.ruleStates
+    entries.set(id, { entry: { ...entry, id }, source, row: item.row })
+  }
+  // The server pages chronologically. Rank all loaded rows together before
+  // adding card details so they cannot affect the original title tie-breaker.
+  const order = sources.length === 1 && sources[0].order
+  return Array.from(entries.values()).sort((a, b) => {
+    const start = +a.entry.date - +b.entry.date
+    if (!order || !order.length) return start
+    return compareTerms(a.row, b.row, order) || start || a.entry.title.localeCompare(b.entry.title) || a.entry.id.localeCompare(b.entry.id)
+  }).map(({ entry, source, row }) => {
+    if (source.extra && describe) {
+      const values = source.extra.map(key => row.ruleStates?.[key]?.visible === false ? '' : describe(source, row, key))
+      entry.title = [entry.title, ...values].filter(Boolean).join(' · ')
+    }
+    const states = row.ruleStates
     const fieldsEditable = states?.[source.startField]?.editable !== false &&
       [source.endField, source.durationField].every(key => !key || states?.[key]?.visible !== false && states?.[key]?.editable !== false)
-    entries.set(id, { ...entry, id, object: source.object, recordId: entry.id, sourceLabel: source.label || source.object, fieldsEditable })
-  }
-  return Array.from(entries.values()).sort((a, b) => +a.date - +b.date)
+    return { ...entry, object: source.object, recordId: row.id, sourceLabel: source.label || source.object, fieldsEditable }
+  })
 }
 
 export function calendarMove(source: Source, item: Entry, range: CalendarRange, zone = systemZone) {

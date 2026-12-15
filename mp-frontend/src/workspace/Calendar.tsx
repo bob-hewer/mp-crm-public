@@ -2,6 +2,8 @@ import type { CalendarOptions } from '@fullcalendar/react'
 import { IconSettings } from '@tabler/icons-react'
 import { useInfiniteQuery, useMutation, useQueries } from '@tanstack/react-query'
 import { useContext, useState } from 'react'
+import { useFieldDisplay } from './field-display'
+import { fieldVisible, type RelationTable } from './schema'
 import { PreferencesContext } from './preferences'
 import { recordRow, RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -12,7 +14,7 @@ import { ShellCalendar, timeSlots } from '../ui/shell/ShellCalendar'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { CalendarRange } from '../ui/shell/shell-records'
 import {
-  calendarMove, calendarStreams, configuredSource, defaultMapping, initialDisplay, loadCalendar,
+  calendarMove, calendarStreams, calendarTerms, configuredSource, defaultMapping, initialDisplay, loadCalendar,
   loadCalendarStreams, planningObjects, workspaceEntries, type Source, type EventPage, type CalendarSource, type GlobalCalendar,
 } from './calendar-model'
 import { CalendarSettings } from './CalendarSettings'
@@ -26,6 +28,8 @@ import type { ViewSettings } from './record-view-settings'
 type Props = Screen & {
   open: (id: string) => void
   criteria?: Criteria
+  membersOf?: Source['membersOf']
+  order?: RelationTable['sort']
   settingsOpen?: boolean
   onCloseSettings?: () => void
   options?: ViewSettings
@@ -86,7 +90,11 @@ function useCalendarMoves(sources: Source[], schemas: Screen['schema'][], pages:
     onError: (_, { revert }) => revert?.(),
     onSettled: async () => { await refresh() },
   })
-  const records = workspaceEntries(sources, pages, timeZone).map(entry => {
+  const display = useFieldDisplay()
+  const records = workspaceEntries(sources, pages, timeZone, (source, row, key) => {
+    const field = schemas.find(schema => schema.object === source.object)?.fields[key]
+    return field ? display(field, row.values, key) : ''
+  }).map(entry => {
     const editable = !move.isPending && entry.fieldsEditable && allowed.get(entry.object + ':' + entry.recordId) === entry.version
     return { ...entry, editable, durationEditable: editable && !entry.point }
   })
@@ -158,7 +166,10 @@ export function Calendar(props: Props) {
   const { input, primary, t } = usePlanningLabels(dark)
   const mapping = props.options?.calendar ?? defaultMapping(schema)
   const source = mapping && configuredSource(schema, mapping)
-  const canPlan = planningObjects.has(schema.object) && !props.criteria?.filter && !props.criteria?.search
+  const extra = props.membersOf && props.options?.extra?.filter(key => key !== mapping?.titleField &&
+    Object.hasOwn(schema.fields, key) && fieldVisible(schema.fields[key], 'list'))
+  const order = props.membersOf && props.order && calendarTerms(schema, props.order)
+  const canPlan = !props.membersOf && planningObjects.has(schema.object) && !props.criteria?.filter && !props.criteria?.search
   const [planning, setPlanning] = useState(!mapping || schema.object === 'PlanningResource' && !props.options?.calendar)
   return <FieldSet usage="admin" stretch>
     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto bg-surface p-3">
@@ -175,7 +186,7 @@ export function Calendar(props: Props) {
           onClick={() => setPlanning(true)} />
       </div>}
       {canPlan && planning ? <Planning {...props} /> : source
-        ? <ObjectCalendar {...props} source={{ ...source, criteria: props.criteria }} />
+        ? <ObjectCalendar {...props} source={{ ...source, criteria: props.criteria, membersOf: props.membersOf, extra, order }} />
         : <Alert dark={dark} tone="warning" title={t('missingField')} />}
     </div>
   </FieldSet>
@@ -195,7 +206,7 @@ function ObjectCalendar({ dark, schema, csrfToken, open, source, options }: Prop
     },
     getNextPageParam: page => page.nextCursor || undefined,
   })
-  usePresentationUpdates(result.data?.pages[0]?.scope, csrfToken, () => { void result.refetch() })
+  usePresentationUpdates(result.data?.pages[0]?.scope, csrfToken, () => { void result.refetch() }, source.membersOf ? 'changes' : 'periodic')
   const moves = useCalendarMoves([source], [schema], result.isError ? [] : result.data?.pages ?? [], timeZone,
     csrfToken, result.refetch)
   const error = result.error ?? moves.error

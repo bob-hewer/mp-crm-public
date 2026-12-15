@@ -333,6 +333,7 @@ func (t *recordTx) parseArchivedEvent(data []byte, plan *transfer.RestorePlan) (
 		return archivedEvent{}, nil
 	}
 	seen := map[string]bool{}
+	var taskStatus map[string]map[string]any
 	for source, value := range changes {
 		loc.Field = source
 		change, ok := value.(map[string]any)
@@ -361,21 +362,16 @@ func (t *recordTx) parseArchivedEvent(data []byte, plan *transfer.RestorePlan) (
 			plan.WarnAt("legacy_history", loc)
 			continue
 		}
-		if raw.Object == "Task" && source == "stageId" {
-			if flag, ok := changes["completed"].(map[string]any); ok && flag["fieldId"] == "Task.completed" && flag["fieldType"] == "boolean" {
-				// One v1 transition can emit both changes. A resolved stage
-				// carries the precise status, including cancelled/in_progress.
-				continue
+		// Before taskOutcome existed, a workflow cancellation could be
+		// the only change. Keep its private snapshot alongside the status.
+		cancelled := source == "workflowStatus" && (change["before"] == "cancelled" || change["after"] == "cancelled")
+		if raw.Object == "Task" && (key == "status" && source != key || cancelled) {
+			if taskStatus == nil {
+				taskStatus = map[string]map[string]any{}
 			}
-		}
-		if raw.Object == "Task" && source == "completed" {
-			if stage, ok := changes["stageId"].(map[string]any); ok && stage["fieldId"] == "Task.stageId" && stage["fieldType"] == "short_text" {
-				for _, side := range []string{"before", "after"} {
-					id, _ := stage[side].(string)
-					if status := plan.TaskHistoryTarget("stageId", id); status != "" {
-						change[side] = status
-					}
-				}
+			taskStatus[source] = change
+			if key == "status" {
+				continue
 			}
 		}
 		if seen[key] {
@@ -396,10 +392,48 @@ func (t *recordTx) parseArchivedEvent(data []byte, plan *transfer.RestorePlan) (
 		mergeHistoryValue(&event.Before, before)
 		mergeHistoryValue(&event.After, after)
 	}
+	if len(taskStatus) > 0 {
+		if seen["status"] {
+			return archivedEvent{}, transfer.SectionError("legacy_collaboration")
+		}
+		// A move to or from the backlog can supply a stage on only one
+		// side. Resolve each side independently, after identity checks.
+		for side, target := range map[string]*historyValues{"before": &event.Before, "after": &event.After} {
+			value, present := archivedTaskStatus(taskStatus, side)
+			if !present {
+				continue
+			}
+			var status historyValues
+			if !t.archivedHistoryValue(plan, "Task", "status", value, &status) {
+				loc.Field = "status"
+				plan.WarnAt("legacy_history", loc)
+				continue
+			}
+			mergeHistoryValue(target, status)
+		}
+	}
 	if event.Action == "update" && len(event.After.Columns)+len(event.After.Links) == 0 {
 		return archivedEvent{}, nil
 	}
 	return event, nil
+}
+
+func archivedTaskStatus(changes map[string]map[string]any, side string) (any, bool) {
+	present := false
+	for _, field := range []string{"stageId", "taskOutcome", "workflowStatus", "completed"} {
+		change := changes[field]
+		if change == nil || side == "before" && change["beforePresent"] == false {
+			continue
+		}
+		if field == "workflowStatus" && change[side] != "cancelled" {
+			continue
+		}
+		present = true
+		if value := change[side]; value != nil {
+			return value, true
+		}
+	}
+	return nil, present
 }
 
 // Only known physical migrations can bridge different source and
@@ -408,6 +442,22 @@ func adaptArchivedField(plan *transfer.RestorePlan, object, source, destination 
 	typeName, _ := change["fieldType"].(string)
 	if destination == "" || typeName == "" {
 		return false
+	}
+	if object == "Task" && source == "taskOutcome" {
+		if typeName != "enum" || destination != "enum" {
+			return false
+		}
+		for _, side := range []string{"before", "after"} {
+			if change[side] != nil {
+				value, _ := change[side].(string)
+				status := transfer.TaskOutcomeStatus(value)
+				if status == "" {
+					return false
+				}
+				change[side] = status
+			}
+		}
+		return true
 	}
 	if destination == source {
 		switch source {
@@ -481,8 +531,6 @@ func adaptArchivedField(plan *transfer.RestorePlan, object, source, destination 
 			}
 		}
 		return true
-	case "Task.taskOutcome":
-		return typeName == "enum" && destination == "long_text"
 	case "Task.descriptionMarkdown":
 		return typeName == "short_text" && destination == "long_text"
 	case "Task.duration":

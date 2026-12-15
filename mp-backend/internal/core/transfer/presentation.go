@@ -56,13 +56,15 @@ type ImportedAssignment struct{ User, Task string }
 type presentationBuilder struct {
 	pipelines map[string]*pipelineOwner
 	Presentation
-	cat             *metadata.Catalog
-	identities      map[string]string
-	viewLinks       map[string]bool
-	tableCatalogs   map[string]oldTableCatalog
-	listColumns     map[string][]records.ViewColumn
-	relatedDefaults map[relationScope]*expandedDefaults
-	relatedViews    map[string]oldRelatedViews
+	cat              *metadata.Catalog
+	identities       map[string]string
+	viewLinks        map[string]bool
+	tableCatalogs    map[string]oldTableCatalog
+	listColumns      map[string][]records.ViewColumn
+	relatedDefaults  map[relationScope]*expandedDefaults
+	personalTables   map[relationScope][]personalTable
+	personalDisplays []*display
+	relatedViews     map[string]oldRelatedViews
 }
 
 func (b *presentationBuilder) warn(code string) {
@@ -110,7 +112,12 @@ func (plan *RestorePlan) ConvertPresentation(candidate *metadata.Catalog) (Prese
 			restoreAppearanceDefaults(shared.defaults)
 		}
 	}
-	b.readRelatedDefaults(property(shared.defaults, "records"))
+	b.relatedDefaults = map[relationScope]*expandedDefaults{}
+	for name, raw := range property(shared.defaults, "records") {
+		settings, _ := raw.(map[string]any)
+		b.readRelatedTables(DestinationObject(name), settings, nil)
+	}
+	b.personalTables = map[relationScope][]personalTable{}
 	keys := slices.Sorted(maps.Keys(sections))
 	cards, err := b.readLayouts(keys, sections, shared)
 	if err != nil {
@@ -157,8 +164,11 @@ func (plan *RestorePlan) ConvertPresentation(candidate *metadata.Catalog) (Prese
 			b.WarnAt("legacy_relation_view", WarningLocation{Object: scope.object, Section: "detail", Setting: "relatedTables"})
 		}
 	}
-	personal := b.Preferences
-	b.Preferences = nil
+	for scope, entries := range b.personalTables {
+		for range entries {
+			b.WarnAt("legacy_relation_personal", WarningLocation{Object: scope.object, Section: "detail", Setting: "relatedTables"})
+		}
+	}
 	if err := b.preferenceScope(shared, shared.defaults); err != nil {
 		return Presentation{}, err
 	}
@@ -170,7 +180,11 @@ func (plan *RestorePlan) ConvertPresentation(candidate *metadata.Catalog) (Prese
 	if err := b.addDisplay(shared); err != nil {
 		return Presentation{}, err
 	}
-	b.Preferences = append(b.Preferences, personal...)
+	for _, d := range b.personalDisplays {
+		if err := b.addDisplay(d); err != nil {
+			return Presentation{}, err
+		}
+	}
 	b.sortLocations()
 	slices.Sort(b.Warnings)
 	return b.Presentation, nil

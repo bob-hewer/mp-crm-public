@@ -6,7 +6,7 @@ import { readRelationMembers } from '../relations'
 import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { BookingDialog } from './BookingDialog'
-import { projectedRange, relatedRows } from './booking-model'
+import { isClosedTask, projectedRange, relatedRows } from './booking-model'
 import { usePlanningLabels } from './planning-labels'
 import { PreferencesContext } from './preferences'
 import { catalogQuery, quiet, useSubject } from './runtime'
@@ -28,8 +28,8 @@ function requested(task: Props['task']) {
   return ids
 }
 
-function Reservation({ dark, csrfToken, dialog, close, done }: Pick<Props, 'dark' | 'csrfToken'> & {
-  dialog: Dialog; close: () => void; done: (status: 'releaseDone' | 'saved') => void
+function Reservation({ dark, csrfToken, dialog, close, refresh, done }: Pick<Props, 'dark' | 'csrfToken'> & {
+  dialog: Dialog; close: () => void; refresh: () => void; done: (status: 'releaseDone' | 'saved') => void
 }) {
   const { t, input, problem } = usePlanningLabels(dark)
   const { bookingId, task } = dialog
@@ -46,7 +46,7 @@ function Reservation({ dark, csrfToken, dialog, close, done }: Pick<Props, 'dark
     sections={sections} skippedWip={skippedWip} missingResources={inaccessible || ids.length > 100}
     task={task} day={new Date()} bookingId={bookingId}
     moreResources={resources.hasNextPage ? { busy: resources.isFetching, load: () => void resources.fetchNextPage() } : undefined}
-    refresh={close} close={close} done={done} />
+    refresh={refresh} close={close} done={done} />
 }
 
 function TimeWindow({ row }: { row: RecordRow }) {
@@ -94,17 +94,24 @@ export default function TaskResources({ dark, csrfToken, task, writable }: Props
   if (catalog.error) return <Alert dark={dark} tone="error" title={problem(catalog.error)} />
   if (!read('Booking')) return null
   const canBook = writable && read('Occupancy') && read('PlanningResource')
+  const closed = isClosedTask(task)
+  // Booking.task is unique. An incomplete or failed read cannot establish
+  // whether the user should be offered creation or the existing reservation.
+  const canCreate = canBook && !closed && assignments.isSuccess && !assignments.data.items.length && !assignments.data.nextCursor
   const start = (bookingId?: string) => {
     setNotice(undefined)
     // Keep the version presented to the user even if another tab changes
     // the task while availability is being checked.
     show({ task, bookingId })
   }
-  const refresh = () => void client.invalidateQueries({ queryKey: ['crm', 'planning'] })
+  const refresh = () => {
+    show(undefined)
+    void client.invalidateQueries({ queryKey: ['crm', 'planning'] })
+  }
   return <>
     <div className="flex flex-wrap items-center gap-2">
-      {canBook && task.values.status !== 'completed' && task.values.status !== 'cancelled' &&
-        <ButtonControl label={t('booking')} appearance={primary} disabled={!!dialog} onClick={() => start()} />}
+      {canCreate &&
+        <ButtonControl label={t('booking')} appearance={primary} disabled={!!dialog || assignments.isFetching} onClick={() => start()} />}
       <ButtonControl label={t('refresh')} appearance={input} disabled={assignments.isFetching} onClick={refresh} />
     </div>
     {canBook && <p className="text-sm text-muted">{t('workloadHint')}</p>}
@@ -117,14 +124,13 @@ export default function TaskResources({ dark, csrfToken, task, writable }: Props
         <strong>{row.ruleStates?.name?.visible !== false && typeof row.values.name === 'string' ? row.values.name : t('Booking')}</strong>
         <TimeWindow row={row} />
         {canBook && row.values.taskId === task.id && row.ruleStates?.task?.visible !== false && row.relationAccess?.task?.canOpen &&
-          <ButtonControl label={t('manage')} appearance={input} disabled={!!dialog} onClick={() => start(row.id)} />}
+          <ButtonControl label={t(closed ? 'release' : 'manage')} appearance={input} disabled={!!dialog} onClick={() => start(row.id)} />}
       </div>
       {read('Occupancy') && <Slots booking={row} csrfToken={csrfToken} dark={dark} />}
     </div>)}
     {assignments.data?.nextCursor && <Alert dark={dark} tone="warning" title={t('unseen')} />}
     {dialog && canBook && dialog.task.id === task.id && <Reservation dark={dark} csrfToken={csrfToken} dialog={dialog}
-      close={() => show(undefined)} done={result => {
-        show(undefined)
+      close={() => show(undefined)} refresh={refresh} done={result => {
         setNotice(result)
         refresh()
         void client.invalidateQueries({ queryKey: ['crm', 'task-workspace'] })

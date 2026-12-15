@@ -1,5 +1,5 @@
 import { skipToken, useQueries, useQuery } from '@tanstack/react-query'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { queryRecords, RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
 import { readRelation, readRelationMembers, relationBinding, relationCandidate } from '../relations'
 import { IconArrowsMaximize, IconPlus, IconUnlink, IconX } from '@tabler/icons-react'
@@ -15,15 +15,20 @@ import {
 } from '../ui/RelationControl'
 import { useInputLabels } from './input-labels'
 import type { RecordInputProps } from './RecordInput'
-import { quiet, schemaQuery, useSubject } from './runtime'
+import { catalogQuery, quiet, schemaQuery, useLabels, useSubject } from './runtime'
 import { useFieldDisplay } from './field-display'
-import { label, taskRequests } from './schema'
-import { dataset, details } from './board-model'
+import { expandedTable, label, relationModes, taskRequests, type RelationMode } from './schema'
+import { Board } from './Boards'
+import { boardFields, dataset, details } from './board-model'
+import { publishedViewSettings } from './record-view-settings'
+import { workspaceQuery } from './preferences'
 import { resourceName, sectionIdOf, useResourceSections } from './useResourceSections'
 import { useRelationColumns } from './useRelationColumns'
 import { useRelationSelection } from './useRelationSelection'
 import { editableColumn, useRelationCell } from './useRelationCell'
 import { useTableTotals } from './useTableTotals'
+
+const Calendar = lazy(async () => ({ default: (await import('./Calendar')).Calendar }))
 
 type Props = RecordInputProps & { control: FieldControl; editable: boolean }
 
@@ -265,17 +270,30 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
   const subject = useSubject()
   const display = useFieldDisplay()
   const [expanded, expand] = useState(false)
+  const [selected, select] = useState<RelationMode>('table')
+  const labels = useLabels(dark)
   const [filter, choose] = useState('')
   const [window, show] = useState<TableWindow>()
   const object = polymorphic ? filter : field.targets?.[0] ?? ''
   const source = useQuery({ ...schemaQuery(subject, object, locale), enabled: !!object })
   const schema = !source.isError && object ? source.data : undefined
   const table = props.tables?.[object]
-  const selection = useRelationColumns(schema, table, expanded)
   const drafts = new Map(relatedDrafts?.filter(row => row.object === object).map(row => [row.id, row]))
   const version = props.mode === 'saved' ? editor?.snapshot?.version : undefined
   const membersOf = version ? { object: props.row.object, id: props.row.id, version, field: props.name } : undefined
-  const view = useRelationSelection({ schema, dark, csrfToken, table, membersOf, expanded, end: window?.end,
+  const modes: RelationMode[] = expanded && membersOf && subject && schema ? relationModes(table) : ['table']
+  const mode = modes.includes(selected) ? selected : modes[0]
+  const showTable = mode === 'table'
+  const preference = expanded && subject ? table?.preference : undefined
+  const workspace = useQuery({ ...workspaceQuery(subject), enabled: !!preference || !showTable })
+  const catalog = useQuery({ ...catalogQuery(subject, locale), enabled: mode === 'kanban', refetchOnMount: false })
+  const snapshot = workspace.isError ? undefined : workspace.data
+  const shared = snapshot?.workspace.values['recordViews.' + object]
+  const tabs = !showTable ? publishedViewSettings.safeParse(shared).data?.tabs : undefined
+  const settings = showTable && preference && snapshot && table
+    ? expandedTable(table, snapshot.personal.values['relatedTable.' + preference]) : table
+  const selection = useRelationColumns(showTable ? schema : undefined, settings, expanded)
+  const view = useRelationSelection({ schema, dark, csrfToken, table, membersOf, expanded, showTable, end: window?.end,
     members: polymorphic && filter ? values.filter(value => value.object === filter) : values })
   const editing = version && selection?.columns.some(key => editableColumn(selection.fields[key]))
   const projection = editing || selection?.columns.some(key => key !== schema?.titleField)
@@ -286,7 +304,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
   const { records, failed } = edit
   const totals = table?.totals
   const summary = useTableTotals({ dark, csrfToken, schema, fields: selection?.columns ?? [], display,
-    criteria: view.criteria, totals: version ? totals : undefined, membersOf })
+    criteria: view.criteria, totals: version && showTable ? totals : undefined, membersOf })
   const action = { ...control.appearance, variant: 'ghost', size: 'sm', tone: 'content' } as const
   const data = view.rows.map((member, index) => ({ member, index }))
   type Row = typeof data[number]
@@ -312,16 +330,42 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
   const columnLayout = Object.fromEntries(Object.entries(selection?.widths ?? {}).map(([id, width]) => [id, { width }]))
   if (edit.column) columnLayout[edit.column] = { width: Math.max(columnLayout[edit.column]?.width ?? 0, 320) }
   const create = !edit.active && pick && schema && createMember?.(schema)
-  const heading = <div className="flex min-w-0 items-center gap-1">
+  function close() {
+    if (edit.active) return
+    select('table')
+    expand(false)
+  }
+  function open(id: string) {
+    if (onOpen) {
+      close()
+      onOpen(object, id)
+    }
+  }
+  function expandedView() {
+    if (!schema || !membersOf) return null
+    if (workspace.isPending) return <p role="status">{t('loading')}</p>
+    const common = { dark, csrfToken, schema, open, membersOf, criteria: view.criteria, order: view.order }
+    if (mode === 'kanban' && tabs?.board?.groupBy && boardFields(schema).includes(tabs.board.groupBy)) {
+      return <Board {...common} item={catalog.data?.items.find(entry => entry.object === object)}
+        options={{ ...tabs.board, extra: table?.boardFields, boardOrder: view.order?.length ? 'automatic' : tabs.board.boardOrder }} />
+    }
+    if (mode === 'calendar' && tabs?.calendar?.calendar) {
+      return <Calendar {...common} options={{ ...tabs.calendar, extra: table?.calendarFields }} />
+    }
+    return <Alert dark={dark} tone="warning" title={t('relationLoadFailed')} />
+  }
+  const heading = <div className="flex min-w-0 flex-wrap items-center gap-1">
     <strong className="truncate">{control.label}</strong>
-    <span className="me-auto text-sm text-muted">{view.pending ? '…' : view.count}</span>
+    <span className="me-auto text-sm text-muted">{showTable && (view.pending ? '…' : view.count)}</span>
+    {modes.length > 1 && modes.map(key => <ButtonControl key={key} label={labels.t(key === 'kanban' ? 'board' : key)} disabled={edit.active}
+      appearance={mode === key ? labels.primary : labels.action} aria-pressed={mode === key} onClick={() => select(key)} />)}
     {!edit.active && view.commands}
     {edit.cancelButton}
-    {!edit.active && polymorphic && <RelationObjectSelect config={polymorphic} value={filter} appearance={action} onChange={choose} />}
+    {!edit.active && polymorphic && <RelationObjectSelect config={polymorphic} value={filter} appearance={action} onChange={key => { select('table'); choose(key) }} />}
     {!edit.active && pick && <ButtonControl appearance={action} iconOnly leading={<IconPlus />} label={t('addRelationHint')} onClick={pick} />}
     {create && <ButtonControl appearance={action} label={t('create')} onClick={create} />}
     <ButtonControl appearance={action} iconOnly leading={expanded ? <IconX /> : <IconArrowsMaximize />}
-      disabled={edit.active} label={expanded ? t('close') : t('expandRelation') + ' ' + control.label} onClick={() => expand(!expanded)} />
+      disabled={edit.active} label={expanded ? t('close') : t('expandRelation') + ' ' + control.label} onClick={expanded ? close : () => expand(true)} />
   </div>
   const content = <>
     {heading}
@@ -338,7 +382,10 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
         for (const result of failed) void result.refetch()
       }} />
     </>}
-    <RecordTable label={control.label} emptyLabel={t(view.pending ? 'loading' : 'empty')} data={data} columns={columns}
+    {!showTable && <div className="flex h-[75vh] min-w-0 flex-col">
+      <Suspense fallback={<p role="status">{t('loading')}</p>}>{expandedView()}</Suspense>
+    </div>}
+    {showTable && <RecordTable label={control.label} emptyLabel={t(view.pending ? 'loading' : 'empty')} data={data} columns={columns}
       sort={view.sort} onSortChange={view.orderBy}
       footer={summary.footer}
       renderCell={({ member }, column, value) => edit.cell(member, column, value)}
@@ -355,9 +402,9 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
       } : undefined}
       rowActions={!edit.active && remove ? { label: t('unlink'), render: ({ member }) => member.id && member.canOpen &&
         <ButtonControl appearance={action} label={t('unlink') + ' ' + memberLabel(member)} iconOnly leading={<IconUnlink />}
-          onClick={() => remove(member)} /> } : undefined} />
+          onClick={() => remove(member)} /> } : undefined} />}
   </>
-  return expanded ? <Modal open onClose={() => { if (!edit.active) expand(false) }} title={control.label}>
+  return expanded ? <Modal open onClose={close} title={control.label}>
     <div className="grid w-[94vw] min-w-0 grid-cols-1 gap-1">{content}</div>
   </Modal> : <div className="grid min-w-0 grid-cols-1 gap-1">{content}</div>
 }

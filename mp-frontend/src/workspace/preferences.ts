@@ -85,13 +85,18 @@ export function resolvePreferences(data?: WorkspaceSnapshot) {
 }
 export const PreferencesContext = createContext(resolvePreferences())
 
+export function workspaceQuery(subject?: string) {
+  return {
+    ...quiet, queryKey: ['web', 'workspace', subject], staleTime: Infinity, refetchOnWindowFocus: false,
+    queryFn: async ({ signal }: { signal: AbortSignal }) => workspaceSnapshot.parse(await request('workspace', { method: 'GET' }, signal)),
+  }
+}
+
 export function useWorkspacePreferences(subject: string, csrfToken: string) {
   const client = useQueryClient()
-  const queryKey = ['web', 'workspace', subject]
-  const read = useQuery({
-    ...quiet, queryKey, staleTime: Infinity, refetchOnWindowFocus: false,
-    queryFn: async ({ signal }) => workspaceSnapshot.parse(await request('workspace', { method: 'GET' }, signal)),
-  })
+  const query = workspaceQuery(subject)
+  const { queryKey } = query
+  const read = useQuery(query)
   const save = useMutation({
     ...quiet,
     mutationFn: async ({ layer, patch, base }: {

@@ -68,10 +68,16 @@ func presentationSchemas() map[string]obj {
 		return obj{"allOf": []any{ref("RecordQuery"), extra}}
 	}
 	scope := object(obj{"objects": obj{"type": "array", "items": text, "minItems": 1}, "revision": text, "acl": id, "cursor": id}, "objects", "revision", "acl", "cursor")
+	membersOf := object(obj{
+		"object": obj{"type": "string", "pattern": "^[A-Z][A-Za-z0-9]{0,127}$"},
+		"id":     ref("RecordId"), "version": obj{"type": "integer", "minimum": 1, "maximum": records.MaxSafeInteger},
+		"field": obj{"type": "string", "pattern": "^[a-z][A-Za-z0-9]{0,127}$"},
+	}, "object", "id", "version", "field")
+	membersOf["description"] = "Restrict this selection to readable members of this saved card's plural relation. The requested object selects one target type. A stale card version returns 409. Repeat membersOf unchanged with each cursor."
 	col := object(obj{"value": scalar, "cursor": position}, "value")
-	board := object(obj{"object": text, "groupBy": text, "manual": obj{"type": "boolean"}, "query": query(true, "cursor"), "columns": list(col, 1, presentation.MaxColumns)}, "object", "groupBy", "query", "columns")
+	board := object(obj{"object": text, "membersOf": membersOf, "groupBy": text, "manual": obj{"type": "boolean"}, "query": query(true, "cursor"), "columns": list(col, 1, presentation.MaxColumns)}, "object", "groupBy", "query", "columns")
 	board["description"] = "Send columns in display order. Limit applies to each column, with 200 rows in all. Manual order replaces query.sort and returns a boardVersion."
-	source := object(obj{"object": text, "query": query(false, "sort"), "startField": text, "endField": text, "titleField": text, "colorField": text,
+	source := object(obj{"object": text, "membersOf": membersOf, "query": query(false, "sort"), "startField": text, "endField": text, "titleField": text, "colorField": text,
 		"allDayField": text, "durationField": text}, "object", "startField")
 	calendar := object(obj{"from": date, "to": date, "timeZone": text, "sources": list(source, 1, presentation.MaxSources)}, "from", "to", "timeZone", "sources")
 	calendar["description"] = "Local dates [from,to) in the IANA timeZone. Date fields are all-day, datetime fields are instants. Combined page limits must not exceed 200."
@@ -100,12 +106,6 @@ func presentationSchemas() map[string]obj {
 	grouping := list(text, 1, presentation.MaxDimensions)
 	grouping["uniqueItems"] = true
 	criteria := query(false, "cursor", "sort", "limit", "fields", "includeTotal")
-	membersOf := object(obj{
-		"object": obj{"type": "string", "pattern": "^[A-Z][A-Za-z0-9]{0,127}$"},
-		"id":     ref("RecordId"), "version": obj{"type": "integer", "minimum": 1, "maximum": records.MaxSafeInteger},
-		"field": obj{"type": "string", "pattern": "^[a-z][A-Za-z0-9]{0,127}$"},
-	}, "object", "id", "version", "field")
-	membersOf["description"] = "Restrict records or a metric to readable members of this saved card's plural relation. The dataset object selects one target type. A stale card version returns 409. Repeat membersOf unchanged with each cursor."
 	pipelineMetric := object(obj{
 		"operation": obj{"enum": []string{"stage_duration_avg", "stage_duration_total", "transition_count"}},
 		"field":     text, "pipeline": text, "stage": text, "from": instant, "to": instant,

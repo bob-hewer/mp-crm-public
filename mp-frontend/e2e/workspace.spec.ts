@@ -1670,6 +1670,86 @@ test('imported to-many table shows allowed columns, expands and changes only the
   await expect(table.getByText('Restricted')).toBeVisible()
 })
 
+test('expanded related views keep the saved membership and filter in Kanban and calendar', async ({ page }) => {
+  const person = '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
+  const members = [{ id: person, name: 'Anna', canOpen: true }, { name: 'Restricted', canOpen: false }]
+  const owner = { ...schema, fields: { ...fields, people: peopleField } }
+  const customer = { ...schema, object: 'Person', fields: {
+    name: { ...fields.name, update: false },
+    stage: { ...fields.stage, attributes: [{ ...fields.stage.attributes[0], operators: ['eq', 'isNull'] }] },
+    day: { ...fields.name, update: false, type: 'date',
+      attributes: [{ key: 'day', role: 'value', kind: 'date', sortable: true, operators: ['lt', 'gte'] }] },
+  } }
+  const filter = { field: 'name', op: 'ne', value: 'Hidden' }
+  const settings = { people: { relationView: 'table', tables: { Person: {
+    columns: ['name'], expandedWidths: { name: 280 }, preference: person, filter,
+    views: ['calendar', 'kanban', 'table'], boardFields: ['name'], calendarFields: ['name', 'stage'],
+  } } } }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 3, values: { 'recordViews.Person': { tabs: {
+      board: { groupBy: 'stage', boardOrder: 'manual', boardTotal: { field: 'stage', op: 'count' } },
+      calendar: { calendar: { startField: 'day', titleField: 'name' } },
+    } } } }, personal: { revision: 2, values: { ['relatedTable.' + person]: { widths: { name: 368 } } } }, canManage: true,
+  } }))
+  await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: customer }))
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
+  await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
+    schema: owner, layout: { revision: 'r', version: 1, fields: ['people'], content: [{
+      title: 'Details', groups: [{
+        title: '', style: 'linear', labelWidth: 160, width: 'full', widget: 'relations', rows: [['people']], settings,
+      }],
+    }] },
+  } }))
+  await liveCard(page, () => ({ id, version: 2, values: { name: 'First', stage: 'new', people: members } }))
+  const scope = { objects: ['Order', 'Person'], revision: 'r', acl: 1, cursor: 9 }
+  const membersOf = { object: 'Order', id, version: 2, field: 'people' }
+  const item = { id: person, version: 1, values: { name: 'Anna', stage: 'new' } }
+  await page.route('**/api/web/presentation/analytics', route => {
+    expect(route.request().postDataJSON()).toMatchObject({ kind: 'records', object: 'Person', membersOf, query: { filter } })
+    return route.fulfill({ json: { scope, records: { items: [item], total: 1 } } })
+  })
+  await page.route('**/api/web/presentation/kanban', route => {
+    const body = route.request().postDataJSON()
+    expect(body).toMatchObject({ object: 'Person', groupBy: 'stage', manual: true, membersOf, query: { filter, search: 'Ann' } })
+    const columns = body.columns.map(({ value }: { value: string }) =>
+      value === 'new' ? { items: [item], total: 1 } : { items: [], total: 0 })
+    return route.fulfill({ json: { scope, columns, boardVersion: 1 } })
+  })
+  await page.route('**/api/web/presentation/calendar', route => {
+    const body = route.request().postDataJSON()
+    expect(body.sources).toEqual([expect.objectContaining({ object: 'Person', startField: 'day', membersOf,
+      query: expect.objectContaining({ filter, fields: ['stage'] }) })])
+    expect(body.sources[0].query.search).toBe(settings.people.tables.Person.views.length > 1 ? 'Ann' : undefined)
+    const row = { ...item, values: { ...item.values, day: body.from } }
+    return route.fulfill({ json: { scope, items: [{ row, source: 0, allDay: true }], sources: [{}] } })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  const table = page.getByRole('table', { name: 'People' })
+  await expect(table.getByText('Anna')).toBeVisible()
+  await page.getByRole('button', { name: 'Expand People' }).click()
+  const modal = page.getByRole('dialog', { name: 'People' })
+  await expect(modal.getByRole('button', { name: 'Table', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(table.getByRole('columnheader', { name: 'Subject' })).toHaveCSS('width', '368px')
+  await modal.getByRole('button', { name: 'Search records' }).click()
+  await page.getByRole('textbox', { name: 'Search records' }).fill('Ann')
+  await page.getByRole('dialog', { name: 'Search records' }).getByRole('button', { name: 'Apply' }).click()
+  await modal.getByRole('button', { name: 'Kanban', exact: true }).click()
+  await expect(modal.getByText('Anna', { exact: true })).toBeVisible()
+  await expect(table).toHaveCount(0)
+  await modal.getByRole('button', { name: 'Calendar', exact: true }).click()
+  await expect(modal.getByText('Anna · new')).toBeVisible()
+  await modal.getByRole('button', { name: 'Table', exact: true }).click()
+  await expect(table.getByText('Anna')).toBeVisible()
+
+  // An inline table remains available even if only the calendar was enabled in the dialog.
+  settings.people.tables.Person.views = ['calendar']
+  await page.reload()
+  await expect(table.getByText('Anna')).toBeVisible()
+  await page.getByRole('button', { name: 'Expand People' }).click()
+  await expect(modal.getByText('Anna · new')).toBeVisible()
+  await expect(modal.getByRole('button', { name: 'Table', exact: true })).toHaveCount(0)
+})
+
 test('a related table filters, sorts, searches and reads expanded paths within one membership', async ({ page }) => {
   await page.clock.install()
   const members = ['Anna', 'Anya', 'Anton', 'Artem', 'Boris'].map((name, i) => ({

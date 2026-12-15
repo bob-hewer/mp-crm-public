@@ -26,6 +26,38 @@ func TestPreparePlanningListSources(t *testing.T) {
 	if err != nil || property(rows[list], "values")["bookingEnabled"] != true || property(rows[other], "values")["bookingEnabled"] != nil {
 		t.Fatal(rows, err)
 	}
+	if len(plan.WarningDetails) != 1 || plan.WarningDetails[0].Count != 1 ||
+		!slices.Equal(plan.WarningDetails[0].Examples, []WarningLocation{{Object: "TaskList", Section: "task", Setting: "resource_ids"}}) {
+		t.Fatal("only the list's resource selection has no equivalent", plan.WarningDetails)
+	}
+}
+
+func TestPreparePlanningSourceSettings(t *testing.T) {
+	plan := &RestorePlan{Sections: map[string][]byte{
+		"entity:Order": []byte(`{"key":"Order","formatVersion":2,"ui":{"tasksEnabled":true}}`),
+		"settings": []byte(`{"mp_task_board_list/1":{"list_id":"Order","crm_owner":"Order","revision":1,
+			"record_owner":null,"resource_ids":null,"allowed_type_ids":null,"default_child_type_id":null,
+			"auto_schedule_parents":false,"crm_options":{"manualBooking":true,"subtaskDepth":4}}}`),
+	}}
+	if err := PrepareTaskSettings(plan); err != nil || len(plan.Warnings) != 0 {
+		t.Fatal("supported settings", err, plan.WarningDetails)
+	}
+	plan.Sections["settings"] = []byte(`{"mp_task_board_list/1":{"list_id":"Order","crm_owner":"Order",
+		"allowed_type_ids":["meeting"],"default_child_type_id":"meeting","auto_schedule_parents":true,
+		"crm_options":{"manualBooking":false,"subtaskDepth":2}}}`)
+	if err := PrepareTaskSettings(plan); err != nil {
+		t.Fatal(err)
+	}
+	plan.sortLocations()
+	if len(plan.WarningDetails) != 1 || plan.WarningDetails[0].Code != "legacy_task_settings" || plan.WarningDetails[0].Count != 4 ||
+		!slices.Equal(plan.WarningDetails[0].Examples, []WarningLocation{
+			{Object: "Order", Section: "task", Setting: "allowed_type_ids"},
+			{Object: "Order", Section: "task", Setting: "auto_schedule_parents"},
+			{Object: "Order", Section: "task", Setting: "crm_options.subtaskDepth"},
+			{Object: "Order", Section: "task", Setting: "default_child_type_id"},
+		}) {
+		t.Fatal("missing source-specific settings", plan.WarningDetails)
+	}
 }
 
 func TestPreparePlanningAccountWithoutRole(t *testing.T) {

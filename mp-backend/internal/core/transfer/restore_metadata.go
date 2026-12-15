@@ -90,8 +90,14 @@ func (p *RestorePlan) adaptDefinitions(current *metadata.Catalog, sections map[s
 		if doc["feedEnabled"] == true {
 			delete(doc, "feedEnabled")
 		}
+		// A board can retain its own booking setting when all object UI
+		// settings were reset. Preserve it without switching tasks back on.
+		enabled, override := overrides[name]
+		if _, present := doc["ui"]; override && !present {
+			doc["ui"] = map[string]any{}
+		}
 		if ui := property(doc, "ui"); ui != nil {
-			if enabled, set := overrides[name]; set {
+			if override {
 				ui["bookingEnabled"] = enabled
 			}
 			for setting := range ui {
@@ -227,6 +233,7 @@ func (p *RestorePlan) permissions() error {
 	}
 	grants := map[rule]string{}
 	fields := map[rule]map[string]metadata.AccessLevel{}
+	statusFields := map[rule]map[string]bool{}
 	for _, token := range slices.Sorted(maps.Keys(rows)) {
 		table, _, _ := strings.Cut(token, "/")
 		if table != "access_role_permission" {
@@ -279,11 +286,25 @@ func (p *RestorePlan) permissions() error {
 		if r.Action != "read" && r.Action != "update" || scope != "all" && scope != "denied" {
 			return bad
 		}
-		field = DestinationField(r.Object, field)
+		source := field
+		field = DestinationField(r.Object, source)
 		if fields[r] == nil {
 			fields[r] = map[string]metadata.AccessLevel{}
 		}
-		if _, duplicate := fields[r][field]; duplicate {
+		if r.Object == "Task" && field == "status" {
+			// A single status reveals all three v1 fields. Within this grant
+			// any denied source must withhold the merged field as well.
+			if statusFields[r] == nil {
+				statusFields[r] = map[string]bool{}
+			}
+			if statusFields[r][source] || statusFields[r]["status"] || source == "status" && len(statusFields[r]) > 0 {
+				return bad
+			}
+			statusFields[r][source] = true
+			if fields[r][field] == metadata.AccessNone {
+				continue
+			}
+		} else if _, duplicate := fields[r][field]; duplicate {
 			return bad
 		}
 		if scope == "all" {

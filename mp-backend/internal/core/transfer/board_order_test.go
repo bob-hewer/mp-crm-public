@@ -221,6 +221,8 @@ func TestLegacyTaskBoardPositions(t *testing.T) {
 		{"different stage with same role", "v:" + other, "in_progress", "", task(left, other)},
 		{"backlog", "u", "open", "", obj{"boardId": nil, "stageId": nil, "completed": false}},
 		{"completed backlog", "u", "completed", "", obj{"completed": true}},
+		{"unsuccessful CRM root", "u", "cancelled", "", obj{"isCrmRoot": true, "completed": true, "taskOutcome": "failure"}},
+		{"cancelled workflow", "u", "cancelled", "", obj{"completed": false, "workflowStatus": "cancelled", "taskOutcome": "failure"}},
 		{"stale source even if both roles match", "v:" + stage, "", "columnMismatch", task(left, other)},
 		{"unknown stage on this board", "v:" + left, "", "unknownOption", task(right, left)},
 		{"missing board", "v:" + stage, "", "unknownOption", task(records.NewID(), stage)},
@@ -273,6 +275,78 @@ func TestLegacyTaskBoardPositions(t *testing.T) {
 				t.Fatal(doc)
 			}
 		})
+	}
+}
+
+func TestLegacyTaskOutcomeBoard(t *testing.T) {
+	catalog := entityCatalog(t, fstest.MapFS{})
+	type obj = map[string]any
+	task, stage, board := records.NewID(), records.NewID(), records.NewID()
+	sections := map[string][]byte{
+		"entity:Task": []byte(`{"key":"Task","ui":{"recordViews":{"kanban":{"enabled":true,"statusField":"taskOutcome","columnOptions":["failure","open"]}}}}`),
+		"settings": entityJSON(obj{
+			"mp_task_board/1": obj{"id": board, "list_id": records.NewID(), "definition": obj{
+				"id": board, "name": "Board", "stages": []obj{{"id": stage, "role": "normal"}},
+			}},
+			"mp_kanban_position/1": obj{"object_id": "Task", "status_field_id": "Task.taskOutcome", "record_id": task,
+				"column_key": "v:open", "rank_value": 125},
+		}),
+		"records:Task": entityJSON(obj{task: obj{"values": obj{"taskOutcome": "open", "boardId": board, "stageId": stage}}}),
+	}
+	result, err := ConvertPresentation(catalog, sections)
+	want := BoardPosition{"Task", "status", "v:in_progress", task, 125}
+	if err != nil || len(result.WarningDetails) != 0 || !slices.Equal(result.BoardPositions, []BoardPosition{want}) || len(result.Preferences) != 1 {
+		t.Fatal(err, result)
+	}
+	doc := string(result.Preferences[0].Values["recordViews.Task"])
+	if !strings.Contains(doc, `"hidden":["completed"]`) || !strings.Contains(doc, `"laneOrder":["cancelled","open","in_progress"]`) {
+		t.Fatal(doc)
+	}
+	settings, err := sectionRows(sections, "settings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"mp_kanban_position/0", "mp_kanban_position/2"} {
+		settings[key] = obj{"object_id": "Task", "status_field_id": "Task.stageId", "record_id": task,
+			"column_key": "v:" + stage, "rank_value": 300}
+		sections["settings"] = entityJSON(settings)
+		result, err = ConvertPresentation(catalog, sections)
+		want.Rank = 300
+		if err != nil || len(result.WarningDetails) != 1 || !slices.Equal(result.BoardPositions, []BoardPosition{want}) {
+			t.Fatal(err, result)
+		}
+		requireLayoutWarning(t, result, "legacy_board_position", WarningLocation{Object: "Task", Field: "taskOutcome", Section: "kanban", Setting: "duplicatePosition"})
+		delete(settings, key)
+	}
+}
+
+func TestLegacyTaskOutcomeBoardVisibility(t *testing.T) {
+	catalog := entityCatalog(t, fstest.MapFS{})
+	sections := map[string][]byte{
+		"entity:Task": []byte(`{"key":"Task","ui":{"recordViews":{"kanban":{"enabled":true,
+			"statusField":"taskOutcome","columnOptions":["failure","open"]}}}}`),
+		"instancePreferences": []byte(`{"records":{"Task":{"hiddenKanbanColumns":["open","success","__null"]}}}`),
+		"preferences": entityJSON(map[string]any{"mp_user_preference/1": map[string]string{
+			"user_id": records.NewID(), "values_json": `{"records":{"Task":{"hiddenKanbanColumns":["failure","success"]}}}`,
+		}}),
+	}
+	result, err := ConvertPresentation(catalog, sections)
+	if err != nil || len(result.Preferences) != 2 || len(result.Warnings) != 0 {
+		t.Fatal(err, result.Warnings)
+	}
+	for i, want := range []string{`"hidden":["completed","open","in_progress",null]`, `"hidden":["completed","cancelled"]`} {
+		got := string(result.Preferences[i].Values["recordViews.Task"])
+		if !strings.Contains(got, `"groupBy":"status"`) || !strings.Contains(got, want) {
+			t.Errorf("missing %s from %s", want, got)
+		}
+	}
+	sections["entity:Task"] = []byte(`{"key":"Task","ui":{"recordViews":{"kanban":{"enabled":true,"statusField":"priority"}}}}`)
+	sections["instancePreferences"] = []byte(`{"records":{"Task":{"hiddenKanbanColumns":["urgent"]}}}`)
+	delete(sections, "preferences")
+	result, err = ConvertPresentation(catalog, sections)
+	if err != nil || len(result.Preferences) != 1 || len(result.Warnings) != 0 ||
+		!strings.Contains(string(result.Preferences[0].Values["recordViews.Task"]), `"hidden":["urgent"]`) {
+		t.Fatal("priority board must keep its own option keys", err, result)
 	}
 }
 

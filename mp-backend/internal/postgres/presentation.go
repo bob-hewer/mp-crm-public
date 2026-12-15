@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"slices"
 	"time"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/presentation"
 	"mpcrm/internal/core/records"
 )
@@ -80,6 +82,46 @@ func (t *recordTx) viewPage(object string, q records.Query) (records.QueryPage, 
 	return t.pageFromSelection(object, q, plan)
 }
 
+// A label-only projection cannot authorize a target's rows or totals. Read just the
+// current source mask and version, leaving even large memberships in SQL.
+// Authorize a board once, then apply the same restriction to each lane.
+func (t *recordTx) viewMembers(target string, source *presentation.Membership) (func(*selection), error) {
+	if source == nil {
+		return nil, nil
+	}
+	if err := t.allow(source.Object, "read"); err != nil {
+		return nil, err
+	}
+	binding, ok := t.cat.RelationBinding(source.Object, source.Field)
+	_, ft, _ := t.cat.RecordField(source.Object, source.Field)
+	if !ok || (ft.Relation != "many" && ft.Relation != "parents") ||
+		!slices.Contains(t.cat.RelationTargets(source.Object, source.Field), target) {
+		return nil, records.ErrInvalid
+	}
+	card := t.baseSelection(source.Object)
+	card.from += " AND o.id=" + addArg(&card.args, source.ID) + "::uuid"
+	var mask metadata.RowScopes
+	var version int64
+	stmt := "SELECT " + card.mask + ",coalesce(l.version,1)" + card.tables + card.from
+	if err := t.QueryRow(t.ctx, stmt, card.args...).Scan(&mask, &version); err != nil {
+		return nil, err
+	}
+	if !t.relationIdentityVisible(source.Object, source.Field, mask) {
+		return nil, records.ErrForbidden
+	}
+	if version != source.Version {
+		return nil, records.ErrVersionConflict
+	}
+	scope, err := json.Marshal(source)
+	if err != nil {
+		return nil, err
+	}
+	return func(plan *selection) {
+		plan.restrictMembers(binding, source.ID)
+		plan.cursorScope = scope
+	}, nil
+}
+
 func (r *RecordRepository) Kanban(ctx context.Context, p access.Principal, b presentation.Board) (presentation.BoardPage, error) {
 	pages, err := b.Pages()
 	if err != nil {
@@ -95,10 +137,17 @@ func (r *RecordRepository) Kanban(ctx context.Context, p access.Principal, b pre
 			}
 			out.BoardVersion = version
 		}
+		members, err := t.viewMembers(b.Object, b.MembersOf)
+		if err != nil {
+			return err
+		}
 		for i, q := range pages {
 			plan, err := t.viewPlan(b.Object, q)
 			if err != nil {
 				return err
+			}
+			if members != nil {
+				members(&plan)
 			}
 			if b.Manual {
 				orderBoard(&plan, b.GroupBy, b.Columns[i].Value, out.BoardVersion)
@@ -112,7 +161,6 @@ func (r *RecordRepository) Kanban(ctx context.Context, p access.Principal, b pre
 			}
 			out.Columns = append(out.Columns, page)
 		}
-		var err error
 		out.Scope, err = t.presentationScope()
 		return err
 	})
@@ -191,6 +239,13 @@ func (r *RecordRepository) Calendar(ctx context.Context, p access.Principal, c p
 			if err != nil {
 				return err
 			}
+			members, err := t.viewMembers(s.Object, s.MembersOf)
+			if err != nil {
+				return err
+			}
+			if members != nil {
+				members(&plan)
+			}
 			if s.DurationField != "" {
 				if err = t.calendarOverlap(&plan, s, c.Start(loc)); err != nil {
 					return err
@@ -235,10 +290,12 @@ func (r *RecordRepository) Analytics(ctx context.Context, p access.Principal, d 
 			plan.from += " AND o.id=" + addArg(&plan.args, d.RecordID) + "::uuid"
 			plan.cursorScope = []byte(d.RecordID)
 		}
-		if d.MembersOf != nil {
-			if err := t.analyticsMembers(&plan, d.Object, *d.MembersOf); err != nil {
-				return err
-			}
+		members, err := t.viewMembers(d.Object, d.MembersOf)
+		if err != nil {
+			return err
+		}
+		if members != nil {
+			members(&plan)
 		}
 		switch d.Kind {
 		case "records":

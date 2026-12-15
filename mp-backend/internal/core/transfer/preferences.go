@@ -20,6 +20,7 @@ type display struct {
 	theme, workspace preferences.Values
 	base             *display
 	tabs             map[string]map[string]map[string]any
+	taskOutcomeBoard bool
 	globalCalendar   map[string]bool
 	defaults         map[string]any
 }
@@ -510,13 +511,7 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 		}
 	}
 	if d.base != nil {
-		for _, value := range property(raw, "relatedTables") {
-			settings, _ := value.(map[string]any)
-			order, _ := settings["columnOrder"].([]any)
-			if settings["columns"] != nil || len(order) > 0 || len(property(settings, "widths")) > 0 {
-				b.WarnAt("legacy_relation_personal", WarningLocation{Object: object, Section: "detail", Setting: "relatedTables"})
-			}
-		}
+		b.readRelatedTables(object, raw, d)
 	}
 	table := d.tab(object, "table")
 	if src.Columns != nil || src.ColumnOrder != nil || src.Widths != nil {
@@ -581,17 +576,29 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 		if d.base != nil {
 			base = d.base
 		}
-		// Personal choices operate within the published set of lanes.
-		// V1 used a string sentinel for an empty status.
+		// Published exclusions already use destination keys. Convert only
+		// the v1 visibility preferences, then combine the two sets.
 		omitted, _ := base.tabs[object]["board"]["hidden"].([]string)
-		hidden := []any{}
-		for _, key := range append(slices.Clone(omitted), src.HiddenKanbanColumns...) {
-			var value any = key
+		hidden := make([]any, 0, len(omitted)+len(src.HiddenKanbanColumns))
+		for _, key := range omitted {
+			hidden = append(hidden, key)
+		}
+		for _, key := range src.HiddenKanbanColumns {
+			options := []any{key}
 			if key == "__null" {
-				value = nil
+				options[0] = nil
+			} else if object == "Task" && base.taskOutcomeBoard {
+				translated, ok := taskOutcomeOptions(options)
+				if !ok {
+					b.WarnAt("legacy_board_columns", WarningLocation{Object: object, Section: "kanban", Field: "taskOutcome", Setting: "hiddenKanbanColumns"})
+					continue
+				}
+				options = translated
 			}
-			if !slices.Contains(hidden, value) {
-				hidden = append(hidden, value)
+			for _, value := range options {
+				if !slices.Contains(hidden, value) {
+					hidden = append(hidden, value)
+				}
 			}
 		}
 		board := d.tab(object, "board")
@@ -665,9 +672,9 @@ func (b *presentationBuilder) personal(data []byte, sections map[string][]byte, 
 			if err := b.preferenceScope(d, overrides); err != nil {
 				return err
 			}
-			if err := b.addDisplay(d); err != nil {
-				return err
-			}
+			// Resolve per-widget overrides against the published layouts
+			// before validating and emitting this account's documents.
+			b.personalDisplays = append(b.personalDisplays, d)
 		case "mp_record_favorite":
 			if !records.ValidID(row.Recipient) || !records.ValidID(row.Record) || !b.cat.HasRecordObject(row.Object) {
 				return bad
@@ -777,6 +784,7 @@ func (b *presentationBuilder) boardSettings(d *display, sections map[string][]by
 	rows := map[string]map[string]any{}
 	var stages taskBoardStages
 	positions := map[[3]string]int{}
+	byOutcome := map[string]bool{}
 	taskStatus := false
 	for _, key := range slices.Sorted(maps.Keys(settings)) {
 		row := settings[key]
@@ -820,13 +828,20 @@ func (b *presentationBuilder) boardSettings(d *display, sections map[string][]by
 				if !qualified {
 					field = ""
 				}
-				if stages == nil && owner == "Task" && field == "stageId" {
+				if stages == nil && owner == "Task" && (field == "stageId" || field == "taskOutcome") {
 					stages = sourceTaskStages(settings)
 				}
 				pos, reason := b.boardPosition(owner, field, values, rows[owner], value, stages)
 				id := [3]string{pos.Object, pos.Field, pos.Record}
-				if _, duplicate := positions[id]; reason == "" && duplicate {
+				if index, duplicate := positions[id]; reason == "" && duplicate {
 					reason = "duplicatePosition"
+					// The task workspace's own stage rank takes priority over
+					// a second board grouped by the coarser outcome enum.
+					if owner == "Task" && field == "stageId" && byOutcome[pos.Record] {
+						b.BoardPositions[index] = pos
+						delete(byOutcome, pos.Record)
+						field = "taskOutcome"
+					}
 				}
 				if reason != "" {
 					code := "legacy_board_position"
@@ -844,6 +859,7 @@ func (b *presentationBuilder) boardSettings(d *display, sections map[string][]by
 				b.BoardPositions = append(b.BoardPositions, pos)
 				if pos.Object == "Task" && pos.Field == "status" {
 					taskStatus = true
+					byOutcome[pos.Record] = field == "taskOutcome"
 				}
 			}
 		}

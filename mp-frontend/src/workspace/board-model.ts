@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { getRecord, RecordRequestError, page, recordRow, request, type RecordRow, type RecordValues } from '../records'
 import { compareDecimal } from '../ui/feedback/validation'
 import { pipeline, previewTransition, transitionRecord } from './pipeline'
-import { scope } from './presentation'
+import { scope, type Membership } from './presentation'
 import type { Screen } from './runtime'
 import { fieldVisible, label, listFields, options, totalOperation as operation, type display as renderField, type FieldInfo, type Schema } from './schema'
 import type { LiveQuery } from '../record-live'
@@ -94,7 +94,7 @@ export function boardSort(schema: Schema, saved: LiveQuery['sort'], fallback: Li
   return sort.length ? sort : undefined
 }
 
-type BoardTerm = { key: string; attr: string; kind: string; desc?: boolean }
+type BoardTerm = { key: string; attr: string; kind: string; desc?: boolean; ranks?: Record<string, number> }
 
 export function boardTerms(schema: Schema, sort: LiveQuery['sort']): BoardTerm[] {
   const available = listFields(schema)
@@ -113,7 +113,7 @@ function sortValue(row: RecordRow, term: BoardTerm) {
   return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? value : null
 }
 
-function compareCards(a: RecordRow, b: RecordRow, terms: BoardTerm[]) {
+export function compareTerms(a: RecordRow, b: RecordRow, terms: BoardTerm[]) {
   for (const term of terms) {
     const left = sortValue(a, term)
     const right = sortValue(b, term)
@@ -122,6 +122,11 @@ function compareCards(a: RecordRow, b: RecordRow, terms: BoardTerm[]) {
     if (left === null || right === null) return left === null ? 1 : -1
     let order = left < right ? -1 : 1
     if (typeof left === 'string' && typeof right === 'string') {
+      if (term.ranks) {
+        const ranks = term.ranks
+        const rank = (value: string) => Object.hasOwn(ranks, value) ? ranks[value] : Number.MAX_SAFE_INTEGER
+        order = rank(left) - rank(right) || left.localeCompare(right)
+      }
       if (term.kind === 'decimal') order = compareDecimal(left, right)
       if (term.kind === 'datetime') {
         const micros = (value: string) => Number((value.match(/\.(\d+)/)?.[1] ?? '').padEnd(6, '0'))
@@ -130,19 +135,23 @@ function compareCards(a: RecordRow, b: RecordRow, terms: BoardTerm[]) {
     }
     if (order) return term.desc ? -order : order
   }
-  return a.id === b.id ? 0 : a.id < b.id ? -1 : 1
+  return 0
 }
 
 // Keep the authorized server order of the loaded prefix. Only the provisional
 // card needs an insertion point, including when a later page is still unloaded.
 export function automaticSlot(terms: BoardTerm[], row: RecordRow, records: readonly RecordRow[]) {
-  const index = records.findIndex(item => compareCards(row, item, terms) < 0)
+  const index = records.findIndex(item => {
+    const order = compareTerms(row, item, terms)
+    return order ? order < 0 : row.id < item.id
+  })
   return index < 0 ? records.length : index
 }
 
 const boardPage = z.object({ scope, boardVersion: z.int().positive().optional(), columns: page.extend({ total: z.int().nonnegative() }).array() })
 export type BoardPage = z.infer<typeof boardPage>
 export type BoardRequest = {
+  membersOf?: Membership
   object: string
   groupBy: string
   manual?: boolean

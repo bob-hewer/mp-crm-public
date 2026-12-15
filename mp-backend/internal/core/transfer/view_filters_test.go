@@ -52,6 +52,27 @@ func TestLegacyPresentationDynamicFilters(t *testing.T) {
 	}
 }
 
+func TestLegacyTaskOutcomeFilters(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	c := cardBuilder{presentationBuilder: &presentationBuilder{cat: cat}}
+	for _, test := range []struct{ op, value, want string }{
+		{"eq", `"open"`, `"value":["open","in_progress"]`},
+		{"ne", `"failure"`, `"value":["cancelled"]`},
+		{"in", `["success","failure"]`, `"value":["completed","cancelled"]`},
+		{"not_in", `["open","failure"]`, `"value":["open","in_progress","cancelled"]`},
+		{"eq", `"unsupported"`, ""},
+	} {
+		raw, ok := c.tableFilter("Task", []byte(`[{"field":"taskOutcome","op":"`+test.op+`","value":`+test.value+`}]`))
+		op := "oneOf"
+		if test.op == "ne" || test.op == "not_in" {
+			op = "notOneOf"
+		}
+		if ok != (test.want != "") || ok && (!strings.Contains(string(raw), test.want) || !strings.Contains(string(raw), `"op":"`+op+`"`) || !strings.Contains(string(raw), `"field":"status"`)) {
+			t.Errorf("%s %s: %v %s", test.op, test.value, ok, raw)
+		}
+	}
+}
+
 func TestLegacyPresentationFilterJoins(t *testing.T) {
 	f := viewFilter{presentationBuilder: &presentationBuilder{cat: cardAnalyticsCatalog(t)}, object: "Order", allowLinks: true}
 	var users []any
@@ -173,26 +194,68 @@ func TestLegacyPresentationSavedLinks(t *testing.T) {
 
 func TestLegacyPresentationExpandedTableDefaults(t *testing.T) {
 	cat := entityCatalog(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{"lines":{"type":"relation_many"},"starts":{"type":"date"},"ends":{"type":"date"},"owner":{"type":"relation"}},"relations":{"lines":{"targets":["Batch"]},"owner":{"targets":["User"]}}}`)}})
+	first, second := records.NewID(), records.NewID()
 	sections := map[string][]byte{
 		"layout:Batch:detail": []byte(`{"entity":"Batch","kind":"detail","formatVersion":5,
 		"tabs":[{"id":"a","widgets":[{"kind":"relation","id":"rows","field":"lines","view":{"views":["table"],"columns":["name","starts","ends"],"widths":{"name":150,"ends":220},"filters":[{"field":"ends","op":"gt","value":{"$expr":"currentRecord.values.starts"}}]}}]}],
 		"cardTabs":[{"id":"home","sectionIds":["a"]}]}`),
 		"instancePreferences": []byte(`{"records":{"Batch":{"relatedTables":{"rows:Batch":{"columns":["name","starts","owner.username"],"columnOrder":["owner.username","starts"],"widths":{"name":180,"owner.username":250}}}}}}`),
 		"preferences": entityJSON(map[string]any{"mp_user_preference/1": map[string]string{
-			"user_id": records.NewID(), "values_json": `{"records":{"Batch":{"relatedTables":{"rows:Batch":{"widths":{"name":999}}}}}}`,
+			"user_id": first, "values_json": `{"records":{"Batch":{"relatedTables":{"rows:Batch":{"widths":{"name":999}}}}}}`,
+		}, "mp_user_preference/2": map[string]string{
+			"user_id": second, "values_json": `{"records":{"Batch":{"relatedTables":{"rows:Batch":{"columns":["ends","name","owner.username"],"columnOrder":["owner.username","ends"],"widths":{"owner.username":344}}}}}}`,
 		}}),
 	}
 	result, err := ConvertPresentation(cat, sections)
-	if err != nil || len(result.Layouts) == 0 || !slices.Equal(result.Warnings, []string{"legacy_relation_personal"}) {
+	if err != nil || len(result.Layouts) == 0 || len(result.Warnings) != 0 {
 		t.Fatal(err, result.Warnings)
 	}
+	var preference string
 	for _, layout := range result.Layouts {
+		if strings.Contains(string(layout.Layout.Content), "999") || strings.Contains(string(layout.Layout.Content), "344") {
+			t.Fatal("personal settings in shared layout")
+		}
 		table := relationGroups(t, layout, 1)[0].Settings["lines"].Tables["Batch"]
+		key := table.Preference
+		if !records.ValidID(key) || preference != "" && preference != key {
+			t.Fatal("missing or inconsistent table preference identity", key)
+		}
+		preference = key
 		if !slices.Equal(table.Columns, []string{"name", "starts", "ends"}) || table.Widths["name"] != 150 ||
 			!slices.Equal(table.ExpandedColumns, []string{"owner.login", "starts", "name"}) ||
 			table.ExpandedWidths["name"] != 180 || table.ExpandedWidths["owner.login"] != 250 || table.ExpandedWidths["ends"] != 220 ||
 			!strings.Contains(string(table.Filter), `"value":{"field":"starts"}`) {
 			t.Fatal(table)
+		}
+	}
+	personal := map[string]tableColumns{}
+	for _, prefs := range result.Preferences {
+		raw := prefs.Values["relatedTable."+preference]
+		if raw == nil {
+			continue
+		}
+		var columns tableColumns
+		if prefs.User == "" || json.Unmarshal(raw, &columns) != nil {
+			t.Fatal(prefs)
+		}
+		personal[prefs.User] = columns
+	}
+	if len(personal) != 2 || personal[first].Columns != nil || personal[first].Widths["name"] != 999 ||
+		!slices.Equal(personal[second].Columns, []string{"owner.login", "ends", "name"}) ||
+		personal[second].Widths["owner.login"] != 344 || personal[second].Widths["name"] != 0 {
+		t.Fatal(personal)
+	}
+	// No user choice can be applied to another widget, even on the same target.
+	sections["preferences"] = entityJSON(map[string]any{"mp_user_preference/1": map[string]string{
+		"user_id": first, "values_json": `{"records":{"Batch":{"relatedTables":{"other:Batch":{"widths":{"name":999}}}}}}`,
+	}})
+	result, err = ConvertPresentation(cat, sections)
+	if err != nil || !slices.Equal(result.Warnings, []string{"legacy_relation_personal"}) {
+		t.Fatal(err, result.WarningDetails)
+	}
+	for _, prefs := range result.Preferences {
+		if prefs.Values["relatedTable."+preference] != nil {
+			t.Fatal("unmatched preference changed a different table")
 		}
 	}
 }

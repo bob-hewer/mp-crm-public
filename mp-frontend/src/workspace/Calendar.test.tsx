@@ -36,6 +36,31 @@ it('keeps early hours available when opening the day view for a timed field', as
   expect(document.querySelector('.crm-calendar')).toHaveTextContent('02:00')
 })
 
+it('projects only readable sort fields and shows related calendar events in the selected order', async () => {
+  const field = (key: string, type: string, kind = type) => ({
+    type, multiple: false, create: true, update: false,
+    attributes: [{ key, kind, role: 'value', sortable: true, operators: ['lt', 'gte'] }],
+  })
+  const fields = { start: field('start', 'date'), name: field('name', 'text'), fee: field('feeValue', 'currency', 'decimal'),
+    hidden: { ...field('hidden', 'text'), settings: { presentation: { list: false } } } }
+  const schema = { object: 'Order', revision: 'v1', fields, maxHops: 2 }
+  const membersOf = { object: 'Account', id, version: 1, field: 'orders' }
+  const order = [{ field: 'removed' }, { field: 'hidden' }, { field: 'feeValue', desc: true }]
+  const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+    const { from: start } = JSON.parse(String(init.body))
+    const items = [{ id, name: 'Lower', feeValue: '5.1' }, { id: taskId, name: 'Higher', feeValue: '10' }]
+      .map(({ id, ...values }) => ({ source: 0, allDay: true, row: { id, version: 1, values: { ...values, start } } }))
+    return Response.json({ scope: { objects: [], revision: 'v1', acl: 1, cursor: 1 }, items, sources: [{}] })
+  })
+  vi.stubGlobal('fetch', fetcher)
+  mount(<Calendar {...props} schema={schema} open={vi.fn()} membersOf={membersOf} order={order} />)
+  await waitFor(() => expect(document.querySelector('.crm-calendar')).toHaveTextContent(/Higher.*Lower/))
+  const [request] = JSON.parse(String(fetcher.mock.calls[0][1].body)).sources
+  expect(request).toMatchObject({ membersOf, query: { fields: ['fee'] } })
+  expect(request.query).not.toHaveProperty('sort')
+  expect(document.querySelector('.crm-calendar')).not.toHaveTextContent('5.1')
+})
+
 it('keeps an unavailable saved resource out of the calendar and requires an explicit selection before booking', async () => {
   const pickResources = vi.fn()
   const fetcher = vi.fn(async (url: string, _init: RequestInit) => {
@@ -123,4 +148,23 @@ it('releases a booking against both current versions and safely repeats a lost r
   await waitFor(() => expect(done).toHaveBeenCalledWith('releaseDone'))
   expect(keys[0]).toBeTruthy()
   expect(keys[1]).toBe(keys[0])
+})
+
+it('keeps the dates when releasing a closed task and does not offer a conflicting schedule change', async () => {
+  const done = vi.fn()
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('Booking/' + id)) return Response.json({ id, version: 7, values: {
+      name: 'Studio', taskId, performerId: null, start: '2026-03-01T10:00:00Z', end: '2026-03-01T11:00:00Z',
+    }, relationAccess: { task: { canOpen: true } } })
+    if (url.endsWith('Task/' + taskId)) return Response.json({ id: taskId, version: 12, values: { status: 'completed' } })
+    expect(url).toBe('/api/web/planning/reservations/release')
+    expect(JSON.parse(String(init.body))).toEqual({ id, version: 7, taskVersion: 12 })
+    return new Response(null, { status: 204 })
+  }))
+  mount(<BookingDialog {...booking} bookingId={id} done={done} />)
+  await screen.findByText('Studio')
+  expect(screen.queryByRole('button', { name: 'Edit booking' })).toBeNull()
+  expect(screen.getByText('The closed task keeps its schedule.')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Release booking' }))
+  await waitFor(() => expect(done).toHaveBeenCalledWith('releaseDone'))
 })

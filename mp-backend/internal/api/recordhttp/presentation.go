@@ -70,9 +70,24 @@ func optionalText(m map[string]any, name string, dst *string) bool {
 	}
 	return viewText(m, name, dst)
 }
-func viewSelection(m map[string]any, object *string, q *records.Query) bool {
+func viewSelection(m map[string]any, object *string, q *records.Query, membership **presentation.Membership) bool {
 	if !viewText(m, "object", object) || !metadata.ValidObjectKey(*object) {
 		return false
+	}
+	if raw, present := m["membersOf"]; present {
+		delete(m, "membersOf")
+		source, _ := raw.(map[string]any)
+		var members presentation.Membership
+		if !viewText(source, "object", &members.Object) || !metadata.ValidObjectKey(members.Object) ||
+			!viewText(source, "field", &members.Field) || !fieldKey.MatchString(members.Field) {
+			return false
+		}
+		row, ok := decodeVersionedID(source)
+		if !ok {
+			return false
+		}
+		members.ID, members.Version = row.ID, row.Version
+		*membership = &members
 	}
 	raw, present := m["query"]
 	if !present {
@@ -99,7 +114,7 @@ func decodeBoard(m map[string]any) (presentation.Board, error) {
 		delete(m, "manual")
 	}
 	cols, _ := m["columns"].([]any)
-	if !viewSelection(m, &b.Object, &b.Query) || !viewText(m, "groupBy", &b.GroupBy) ||
+	if !viewSelection(m, &b.Object, &b.Query, &b.MembersOf) || !viewText(m, "groupBy", &b.GroupBy) ||
 		len(m) != 1 || len(cols) == 0 || len(cols) > presentation.MaxColumns {
 		return b, records.ErrInvalid
 	}
@@ -125,7 +140,7 @@ func decodeCalendar(m map[string]any) (presentation.Calendar, error) {
 	for _, raw := range list {
 		entry, _ := raw.(map[string]any)
 		var s presentation.Source
-		if !viewSelection(entry, &s.Object, &s.Query) || !viewText(entry, "startField", &s.StartField) ||
+		if !viewSelection(entry, &s.Object, &s.Query, &s.MembersOf) || !viewText(entry, "startField", &s.StartField) ||
 			!optionalText(entry, "endField", &s.EndField) || !optionalText(entry, "titleField", &s.TitleField) ||
 			!optionalText(entry, "allDayField", &s.AllDayField) || !optionalText(entry, "durationField", &s.DurationField) ||
 			!optionalText(entry, "colorField", &s.ColorField) || len(entry) != 0 {
@@ -138,7 +153,7 @@ func decodeCalendar(m map[string]any) (presentation.Calendar, error) {
 
 func decodeDataset(m map[string]any) (presentation.Dataset, error) {
 	var d presentation.Dataset
-	if !viewSelection(m, &d.Object, &d.Query) || !viewText(m, "kind", &d.Kind) || !optionalText(m, "recordId", &d.RecordID) {
+	if !viewSelection(m, &d.Object, &d.Query, &d.MembersOf) || !viewText(m, "kind", &d.Kind) || !optionalText(m, "recordId", &d.RecordID) {
 		return d, records.ErrInvalid
 	}
 	for key, value := range m {
@@ -152,18 +167,6 @@ func decodeDataset(m map[string]any) (presentation.Dataset, error) {
 				return d, records.ErrInvalid
 			}
 			d.PipelineMetric = &metric
-		case "membersOf":
-			source, _ := value.(map[string]any)
-			var members presentation.Membership
-			if !viewText(source, "object", &members.Object) || !viewText(source, "field", &members.Field) || !fieldKey.MatchString(members.Field) {
-				return d, records.ErrInvalid
-			}
-			row, ok := decodeVersionedID(source)
-			if !ok {
-				return d, records.ErrInvalid
-			}
-			members.ID, members.Version = row.ID, row.Version
-			d.MembersOf = &members
 		case "before":
 			n, ok := parseVersion(value)
 			if !ok {

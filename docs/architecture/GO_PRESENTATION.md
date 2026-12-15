@@ -99,6 +99,10 @@ PostgreSQL can inline a projected value at each use. When a virtual input feeds 
 
 For a table inside a saved card, send `membersOf` with both the `records` page and its `metric`. Identify the source card by its object, ID and current version and supply its logical relation field. The dataset's `object` selects one declared target type. When a polymorphic table switches types, restart the selection with the new type's columns and measures.
 
+For an expanded [related-records widget](LAYOUTS.md), `POST /api/web/presentation/kanban` accepts this same `membersOf` on the board. `POST /api/web/presentation/calendar` accepts it on each source independently. The server verifies the source once per board or calendar source and restricts every lane or date range before counting and paging. The cursor includes the membership and, for manual boards, the shared order version. Reordering still affects the target’s shared board. A related board shows the matching counts returned with its lanes. It omits custom grouped totals because that dataset aggregates across the object.
+
+The related calendar uses the ordinary chronological cursor and orders loaded events for display. It cannot switch into the global planning view. Both modes listen for changes while expanded and avoid periodic background reads. A failing membership check never retries with a wider selection.
+
 Use the [ordinary table criteria](QUERY_API_GO.md) for the page. A client that already has the card's labels can request just the matching IDs and versions in server order.
 
 ```json
