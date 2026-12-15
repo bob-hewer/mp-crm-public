@@ -14,6 +14,8 @@ it('keeps the initially open catalog and its appearance menu inside the changing
   const dialog = await screen.findByRole('dialog')
   const theme = dialog.closest('[style*="color-scheme"]')
   expect(theme).toHaveStyle({ colorScheme: 'dark' })
+  expect(dialog).toHaveTextContent(/Цвет\s*Ключ\s*Значение\s*Предпросмотр/)
+  expect(dialog.querySelector('input[placeholder]')).toBeNull()
   await user.click(screen.getByRole('combobox', { name: 'Внешний вид' }))
   const menu = await screen.findByRole('listbox')
   expect(theme).toContainElement(menu)

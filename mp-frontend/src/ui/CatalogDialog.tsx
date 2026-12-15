@@ -22,6 +22,8 @@ export type { CatalogValue } from './catalog-model'
 const previews = ['listText', 'badgeSoft', 'badgeSubtle', 'pillSoft', 'pillSubtle'] as const
 type Preview = typeof previews[number]
 const blank: CatalogOption = { key: '', label: '', active: true, color: 'neutral' }
+const optionLayout = 'relative grid min-w-0 flex-1 grid-cols-[calc(2*var(--spacing-control-md))_minmax(0,1fr)_auto] items-center gap-1'
+const valueColumns = 'grid min-w-0 grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] items-center gap-1 @min-[33rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,0.9fr)]'
 
 function ChoicePreview({ name, icon, color, mode, dark }: {
   name: string; icon?: string; color?: string; mode: Preview; dark: boolean
@@ -154,6 +156,9 @@ export function CatalogDialog({ source, dark, creating, tags = false, readOnly, 
     })
     onSave({ key: key.trim(), name: name.trim(), options })
   }
+  // Reserve the same trailing column in every row, including lists with an activation action.
+  const actions = rows.some(row => row.option.active === false)
+    ? 'w-[calc(2*var(--spacing-control-md)+var(--spacing))]' : 'w-control-md'
   function content(row: CatalogRow) {
     const { option, fixed, rowId } = row
     const adding = row === draft
@@ -168,21 +173,21 @@ export function CatalogDialog({ source, dark, creating, tags = false, readOnly, 
       update(rows.map(item => item.rowId === rowId ? { ...item, option: next } : item))
     }
     const display = adding ? option.label : option.labels?.[language] ?? optionLabel(option, language)
-    return <div data-field-usage="admin" className="relative flex min-w-0 flex-1 items-center gap-1">
+    return <div data-field-usage="admin" className={optionLayout}>
       {!readOnly && !adding && <IconGripVertical aria-hidden
         className="absolute -left-3.5 top-1/2 size-3.5 -translate-y-1/2 touch-none text-muted opacity-0 in-[li:hover]:opacity-100" />}
       <ColorIconField label={b('appearance') + suffix} dark={dark} disabled={readOnly || saving}
         color={option.color || 'neutral'} icon={option.icon} onChange={next => change({ ...option, ...next })} />
-      <div className="grid min-w-0 flex-1 grid-cols-1 items-center gap-1 @min-[26rem]:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] @min-[33rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,0.9fr)]">
+      <div className={valueColumns}>
         <div data-option-key="" className={!adding && !readOnly ? '[&>*]:pointer-events-none' : undefined}>
           <InputControl label={b('valueKey')} appearance={input} value={option.key} readOnly={!adding}
             tabIndex={!adding && !readOnly ? -1 : undefined} onKeyDown={adding ? addOnEnter : undefined}
-            placeholder={tags ? b('generatedKey') : b('keyInList')} autoComplete="off"
+            autoComplete="off" aria-description={tags && !option.key ? b('generatedKey') : undefined}
             aria-invalid={issue === 'optionKeyHint' || issue === 'duplicateOption'}
             onValueChange={adding ? key => change({ ...option, key }) : undefined} />
         </div>
-        <InputControl label={b('valueName')} appearance={input} value={display} readOnly={readOnly}
-          placeholder={b('labelInList')} autoComplete="off" onKeyDown={adding ? addOnEnter : undefined}
+        <InputControl label={b('valueInList')} appearance={input} value={display} readOnly={readOnly}
+          autoComplete="off" onKeyDown={adding ? addOnEnter : undefined}
           aria-invalid={!!issue && issue !== 'optionKeyHint' && issue !== 'duplicateOption'}
           onValueChange={text => change(adding ? { ...option, label: text }
             : { ...option, labels: { ...option.labels, [language]: text } })} />
@@ -190,16 +195,18 @@ export function CatalogDialog({ source, dark, creating, tags = false, readOnly, 
           <ChoicePreview name={display.trim()} icon={option.icon} color={option.color} mode={preview} dark={dark} />
         </div>
       </div>
-      {!readOnly && option.active === false && <Hint content={b('activateChoice')} trigger={
-        <ButtonControl label={b('activateChoice') + suffix} appearance={action} iconOnly leading={<IconRefresh />}
-          onClick={() => change({ ...option, active: true })} />
-      } />}
-      {adding ? <Hint content={b('addValue')} trigger={
-        <ButtonControl label={b('addValue')} appearance={action} iconOnly leading={<IconPlus />} disabled={!canAdd} onClick={add} />
-      } /> : !readOnly && <Hint content={b('removeValue')} trigger={
-        <ButtonControl label={b('removeValue') + suffix} appearance={action} iconOnly leading={<IconTrash />}
-          onClick={() => fixed && (tags || multiUse || usages.length > 1) ? confirm(row) : remove(row)} />
-      } />}
+      {!readOnly && <div className={`flex justify-end gap-1 ${actions}`}>
+        {option.active === false && <Hint content={b('activateChoice')} trigger={
+          <ButtonControl label={b('activateChoice') + suffix} appearance={action} iconOnly leading={<IconRefresh />}
+            onClick={() => change({ ...option, active: true })} />
+        } />}
+        {adding ? <Hint content={b('addValue')} trigger={
+          <ButtonControl label={b('addValue')} appearance={action} iconOnly leading={<IconPlus />} disabled={!canAdd} onClick={add} />
+        } /> : <Hint content={b('removeValue')} trigger={
+          <ButtonControl label={b('removeValue') + suffix} appearance={action} iconOnly leading={<IconTrash />}
+            onClick={() => fixed && (tags || multiUse || usages.length > 1) ? confirm(row) : remove(row)} />
+        } />}
+      </div>}
     </div>
   }
   const list = { label: b('values'), emptyLabel: b('noChoices'), data: rows, rowId: (row: CatalogRow) => row.rowId }
@@ -230,6 +237,17 @@ export function CatalogDialog({ source, dark, creating, tags = false, readOnly, 
           </div>
           <h3 className="ps-1 text-sm font-semibold">{b('values')}</h3>
           <div className="flex min-w-0 flex-col gap-1">
+            {(!readOnly || rows.length > 0) && <div aria-hidden className={`sticky top-0 z-10 border-card border-transparent bg-surface py-0.5! text-xs font-medium text-muted ${rowContent(true)}`}>
+              <div className={optionLayout}>
+                <span className="ps-1">{b('colorInList')}</span>
+                <div className={valueColumns}>
+                  <span className="ps-1">{b('keyInList')}</span>
+                  <span className="ps-1">{b('valueInList')}</span>
+                  <span className="hidden ps-1 @min-[33rem]:block">{b('preview')}</span>
+                </div>
+                {!readOnly && <span className={actions} />}
+              </div>
+            </div>}
             {readOnly ? <RecordList {...list} dragSurface readOnly>{content}</RecordList> : rows.length > 0 &&
               <RecordList {...list} dragSurface canMove={() => !saving}
                 moveLabel={row => b('moveValue') + ' · ' + (row.option.key || row.option.label)}

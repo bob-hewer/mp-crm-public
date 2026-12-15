@@ -995,7 +995,7 @@ it('edits stored currency and collection defaults through the same administrativ
   expect(draft.recipients.settings.defaultValue).toEqual(['a@example.org', 'new@example.org'])
 })
 
-function optionEntry(name: 'Option name' | 'Option key') {
+function optionEntry(name: 'Value' | 'Option key') {
   const inputs = screen.getAllByRole('textbox', { name }).filter(input => !input.closest('[data-record]'))
   expect(inputs).toHaveLength(1)
   return inputs[0]
@@ -1022,7 +1022,7 @@ it('saves system tag choices in the catalog dialog, confirms removal and keeps d
   await click('Remove option · tag_second')
   expect(await screen.findByRole('dialog', { name: /Remove .*Second/ })).toHaveTextContent('All objects')
   await click('Remove')
-  const entry = optionEntry('Option name')
+  const entry = optionEntry('Value')
   const add = screen.getByRole('button', { name: 'Add option' })
   expect(add).toBeDisabled()
   for (const value of [' priority ', 'a'.repeat(129)]) {
@@ -1034,7 +1034,7 @@ it('saves system tag choices in the catalog dialog, confirms removal and keeps d
   expect(optionEntry('Option key')).toHaveValue('')
   expect(add).toBeEnabled()
   fireEvent.click(add)
-  expect(optionEntry('Option name')).toHaveValue('')
+  expect(optionEntry('Value')).toHaveValue('')
   expect(optionEntry('Option key')).toHaveValue('')
   await click('Save list')
   fireEvent.click(await screen.findByRole('row', { name: /Tags.*Priority, Третий/ }))
@@ -1058,9 +1058,9 @@ it('keeps unsaved system tags after a version conflict and discards them only on
     return Response.json({ error: 'conflict' }, { status: 409 })
   }, 'catalogs')
   fireEvent.click(await screen.findByRole('row', { name: /Tags.*0 \/ 0/ }))
-  await input('Option name', 'First tag')
-  fireEvent.keyDown(optionEntry('Option name'), { key: 'Enter' })
-  expect(optionEntry('Option name')).toHaveValue('')
+  await input('Value', 'First tag')
+  fireEvent.keyDown(optionEntry('Value'), { key: 'Enter' })
+  expect(optionEntry('Value')).toHaveValue('')
   await click('Save list')
   expect(await screen.findByRole('alert')).toHaveTextContent('The data has changed')
   expect(screen.getByDisplayValue('First tag')).toBeVisible()
@@ -1119,7 +1119,7 @@ it('opens a shared catalog by a visible field and preserves published identities
   const key = optionEntry('Option key')
   const add = screen.getByRole('button', { name: 'Add option' })
   expect(key).not.toHaveAttribute('readonly')
-  fireEvent.change(optionEntry('Option name'), { target: { value: 'Review' } })
+  fireEvent.change(optionEntry('Value'), { target: { value: 'Review' } })
   expect(add).toBeDisabled()
   for (const value of ['Bad key', 'done']) {
     fireEvent.change(key, { target: { value } })
@@ -1131,7 +1131,7 @@ it('opens a shared catalog by a visible field and preserves published identities
   fireEvent.keyDown(key, { key: 'Enter' })
   expect(screen.getByDisplayValue('review')).toHaveAttribute('readonly')
   expect(optionEntry('Option key')).toHaveValue('')
-  expect(optionEntry('Option name')).toHaveValue('')
+  expect(optionEntry('Value')).toHaveValue('')
   await click('Remove option · review')
   await click('Save list')
   await screen.findByRole('button', { name: 'Create list' })
