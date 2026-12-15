@@ -175,7 +175,10 @@ func TestUpgradeManagedTags(t *testing.T) {
 		delete(model.Tables[owner], "a_tags")
 		o.Fields["tags"] = member
 		o.Relations["tags"] = metadata.Relation{Targets: []string{target}}
-		prior.Objects[target] = metadata.Object{Settings: settings, Fields: map[string]metadata.Field{"name": name}}
+		prior.Objects[target] = metadata.Object{
+			Settings: settings, Fields: map[string]metadata.Field{"name": name},
+			Relations: map[string]metadata.Relation{},
+		}
 		model.Tables[table] = map[string]string{"a_name": "text", "in_trash": "boolean"}
 		model.Tables[edge] = map[string]string{"source_id": "uuid", "target_id": "uuid"}
 		model.References[edge] = map[string]string{"source_id": owner, "target_id": table}

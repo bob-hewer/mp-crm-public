@@ -141,7 +141,11 @@ func TestContactTupleQueryAndSharedChoices(t *testing.T) {
 		t.Fatal(err)
 	}
 	choices := schema.Fields["channel"].Settings
-	if choices["optionSource"] != nil || len(choices["options"]) == 0 {
+	var source struct{ Kind, CatalogID string }
+	var options []json.RawMessage
+	if json.Unmarshal(choices["optionSource"], &source) != nil || source.Kind != "catalog" ||
+		source.CatalogID != "7fe7314b-e496-45d2-8b2f-b60e445db0d1" ||
+		json.Unmarshal(choices["options"], &options) != nil || len(options) != 2 {
 		t.Fatal(choices)
 	}
 	attrs := schema.Fields["contacts"].Attributes

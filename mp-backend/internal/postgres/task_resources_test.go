@@ -141,6 +141,11 @@ func priorTaskFixture(t *testing.T) (*Service, *metadata.Catalog, *aclFixture, i
 		delete(defs.Objects["Task"].Relations, field)
 		delete(defs.Protection["objects/Task"].Fields, field)
 	}
+	// The pre-upgrade factory marked the two archive snapshots as hidden.
+	// Only that historical shape qualifies for promotion to native fields.
+	for _, field := range []string{"importedCompletedAt", "importedCrmRoot"} {
+		defs.Objects["Task"].Fields[field].Settings["hidden"] = json.RawMessage("true")
+	}
 	old, err := metadata.Compile(defs)
 	if err != nil {
 		t.Fatal(err)
@@ -198,7 +203,8 @@ func TestTaskSnapshotUpgrade(t *testing.T) {
 		return row
 	}
 	current := read(closed.ID)
-	if current.Version != closed.Version || current.Values["completedAt"] != when || current.Values["isCrmRoot"] != true {
+	if current.Version != closed.Version || current.Values["completedAt"] != when || current.Values["isCrmRoot"] != true ||
+		current.Values["importedCompletedAt"] != when || current.Values["importedCrmRoot"] != true {
 		t.Fatal("missing snapshot", current)
 	}
 	for _, id := range []string{reopened.ID, finishedAgain.ID, restored.ID, blank.ID} {

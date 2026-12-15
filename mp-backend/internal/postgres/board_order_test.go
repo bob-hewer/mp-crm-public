@@ -156,11 +156,11 @@ func TestPresentationBoardPositions(t *testing.T) {
 	selected.Query.Limit = 20
 	read(selected, 3, "Second", "Other", "Third", "First")
 	if err := r.run(ctx, p, func(tx *recordTx) error {
-		var phase, flag int
-		err := tx.QueryRow(ctx, "SELECT count(*) FILTER (WHERE field_key='phase'),count(*) FILTER (WHERE field_key='flag') FROM "+
-			boardPositions+" WHERE record_id=$1", rows[0].ID).Scan(&phase, &flag)
-		if phase != 0 || flag != 1 {
-			t.Fatalf("unexpected positions after reopening: phase=%d flag=%d", phase, flag)
+		var phase, tier int
+		err := tx.QueryRow(ctx, "SELECT count(*) FILTER (WHERE field_key='phase'),count(*) FILTER (WHERE field_key='tier') FROM "+
+			boardPositions+" WHERE record_id=$1", rows[0].ID).Scan(&phase, &tier)
+		if phase != 0 || tier != 1 {
+			t.Fatalf("unexpected positions after reopening: phase=%d tier=%d", phase, tier)
 		}
 		return err
 	}); err != nil {

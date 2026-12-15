@@ -182,7 +182,7 @@ func testRecordDraftLifecycle(t *testing.T, pool *pgxpool.Pool, owner, other rec
 	}
 	assertLinks(t, saved, "tickets", map[string]string{childID: "Draft child"})
 	other.get(object, id)
-	assertLinks(t, other.get("Ticket", childID), "tags", map[string]string{id: "Draft parent"})
+	assertLinks(t, other.get("Ticket", childID), "markers", map[string]string{id: "Draft parent"})
 	assertBusinessCount(2)
 
 	// Closing without a save leaves neither a resumable draft nor a business row.
